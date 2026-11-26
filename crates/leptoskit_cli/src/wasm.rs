@@ -624,6 +624,111 @@ pub fn bindgen(
 	Ok(())
 }
 
+/// The binaryen release leptoskit builds and tests release clients with: the
+/// one its generated Dockerfiles install. [`BINARYEN_MIN_VERSION`] is the
+/// oldest release anything else may be.
+pub const BINARYEN_TESTED_VERSION: u32 = 132;
+
+/// The oldest binaryen release leptoskit supports. Versions 108 and 109 write
+/// every table export with index 0 (`WasmBinaryWriter::writeExports`, fixed in
+/// 110), so after `wasm-opt` a release client's `__wbindgen_externrefs` export
+/// points at the fixed-size function table; the glue then throws
+/// `RangeError: WebAssembly.Table.grow(): failed to grow table by 4` before any
+/// page hydrates.
+pub const BINARYEN_MIN_VERSION: u32 = 110;
+
+/// What a `wasm-opt --version` line says about the release leptoskit needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binaryen {
+	/// The release is at or above [`BINARYEN_MIN_VERSION`].
+	Supported(u32),
+	/// The release predates [`BINARYEN_MIN_VERSION`] and corrupts the client.
+	TooOld(u32),
+	/// The line names no release: warned about, never failed on.
+	Unreadable,
+}
+
+impl Binaryen {
+	/// The release leptoskit finds in `version_line`, and whether it supports
+	/// it. Only the release number's digits are read, so a checkout's
+	/// `wasm-opt version 132 (version_132-12-gabc1234)` reads as 132.
+	#[must_use]
+	pub fn detect(version_line: &str) -> Self {
+		let mut words = version_line.split_whitespace();
+
+		if !words.any(|word| word == "version") {
+			return Self::Unreadable;
+		}
+
+		let digits: String = words
+			.next()
+			.unwrap_or_default()
+			.chars()
+			.take_while(char::is_ascii_digit)
+			.collect();
+
+		match digits.parse() {
+			Ok(release) if release >= BINARYEN_MIN_VERSION => Self::Supported(release),
+			Ok(release) => Self::TooOld(release),
+			Err(_) => Self::Unreadable,
+		}
+	}
+}
+
+/// The error for a `wasm-opt` older than [`BINARYEN_MIN_VERSION`]: the version
+/// found, why it breaks the site, the version leptoskit tests with, and the two
+/// ways out.
+#[must_use]
+pub fn unsupported_binaryen_message(release: u32) -> String {
+	format!(
+		"wasm-opt version {release} is older than the version {BINARYEN_MIN_VERSION} leptoskit \
+		 requires: releases before 110 write every table export with index 0, so the client's \
+		 `__wbindgen_externrefs` export points at the function table and the browser throws \
+		 `RangeError: WebAssembly.Table.grow(): failed to grow table by 4` before any page \
+		 hydrates. Install binaryen {BINARYEN_TESTED_VERSION}, the release leptoskit tests with \
+		 (https://leptoskit.dev/docs/guide/01-installation.html#binaryen), or set \
+		 `bundle.wasm_opt = false` under [bundle] in leptoskit.toml to ship the client \
+		 unoptimized."
+	)
+}
+
+/// Whether a build has already warned about a `wasm-opt --version` line that
+/// names no release: a release build checks it before compiling and again for
+/// every module it then optimizes, and should say it once.
+static UNREADABLE_BINARYEN_WARNED: std::sync::atomic::AtomicBool =
+	std::sync::atomic::AtomicBool::new(false);
+
+/// Fails when the `wasm-opt` on `PATH` cannot build a release client: missing,
+/// or older than [`BINARYEN_MIN_VERSION`]. Every path that runs `wasm-opt` —
+/// the web client's modules and a native guest — goes through this one check.
+///
+/// A `--version` line with no release number is warned about once and
+/// accepted: a malformed line is not evidence of a known-bad tool.
+///
+/// # Errors
+///
+/// Fails when `wasm-opt` does not run, or reports a release older than
+/// [`BINARYEN_MIN_VERSION`].
+pub fn ensure_supported_binaryen() -> Result<()> {
+	let line = wasm_opt_version()?;
+
+	match Binaryen::detect(&line) {
+		Binaryen::Supported(_) => Ok(()),
+		Binaryen::TooOld(release) => Err(anyhow::anyhow!(unsupported_binaryen_message(release))),
+		Binaryen::Unreadable => {
+			if !UNREADABLE_BINARYEN_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+				crate::ui::warning(format!(
+					"`wasm-opt --version` printed `{line}`, which names no binaryen release; \
+					 leptoskit needs version {BINARYEN_MIN_VERSION} or newer and continues \
+					 without checking it"
+				));
+			}
+
+			Ok(())
+		}
+	}
+}
+
 /// The wasm features `wasm-opt` must accept: the ones rustc emits for
 /// `wasm32-unknown-unknown` by default since Rust 1.87.
 const WASM_OPT_FEATURES: [&str; 6] = [
@@ -703,7 +808,13 @@ pub fn esbuild_version() -> Result<String> {
 /// Optimizes the processed wasm in place with `wasm-opt -Oz`, stripping
 /// producer metadata and enabling `--low-memory-unused` (LLVM reserves low
 /// linear memory as a null guard). Pure.
+///
+/// # Errors
+///
+/// Fails before running `wasm-opt` when the installed binaryen is missing or
+/// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
 pub fn optimize(wasm_path: &Path) -> Result<()> {
+	ensure_supported_binaryen()?;
 	let status = Command::new("wasm-opt")
 		.arg("-Oz")
 		.args(WASM_OPT_FEATURES)
@@ -841,7 +952,13 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 
 /// Optimizes a wasm guest in place: strips dead browser `wasm-bindgen`
 /// metadata/exports, then runs `wasm-opt -Oz` with `--strip-producers`.
+///
+/// # Errors
+///
+/// Fails before running `wasm-opt` when the installed binaryen is missing or
+/// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
 pub fn optimize_guest(wasm_path: &Path) -> Result<()> {
+	ensure_supported_binaryen()?;
 	strip_guest_metadata(wasm_path)?;
 	let status = Command::new("wasm-opt")
 		.arg("-Oz")
@@ -1207,5 +1324,78 @@ mod tests {
 
 		assert_eq!(kept_exports, ["leptoskit_main"]);
 		assert_eq!(custom_names, [] as [String; 0]);
+	}
+
+	#[test]
+	fn binaryen_before_110_is_rejected_with_the_two_ways_out() {
+		for release in [108, 109] {
+			let line = format!("wasm-opt version {release}");
+
+			assert_eq!(
+				Binaryen::detect(&line),
+				Binaryen::TooOld(release),
+				"{line} must be rejected"
+			);
+
+			let message = unsupported_binaryen_message(release);
+
+			for expected in [
+				format!("wasm-opt version {release}"),
+				BINARYEN_MIN_VERSION.to_string(),
+				format!("binaryen {BINARYEN_TESTED_VERSION}"),
+				"bundle.wasm_opt = false".to_owned(),
+				"01-installation.html#binaryen".to_owned(),
+				"WebAssembly.Table.grow()".to_owned(),
+			] {
+				assert!(
+					message.contains(&expected),
+					"{expected} missing from {message}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn binaryen_110_and_later_pass_the_gate() {
+		for (line, release) in [
+			("wasm-opt version 110", 110),
+			("wasm-opt version 132 (version_132)", 132),
+			("wasm-opt version 132 (version_132-12-gabc1234)", 132),
+		] {
+			assert_eq!(
+				Binaryen::detect(line),
+				Binaryen::Supported(release),
+				"{line} must pass"
+			);
+		}
+	}
+
+	#[test]
+	fn a_wasm_opt_version_line_without_a_release_is_unreadable() {
+		for line in [
+			"wasm-opt, version unknown",
+			"wasm-opt version version_132",
+			"",
+			"wasm-opt",
+		] {
+			assert_eq!(
+				Binaryen::detect(line),
+				Binaryen::Unreadable,
+				"{line:?} must be warned about, not failed on"
+			);
+		}
+	}
+
+	#[test]
+	fn the_installation_guide_names_the_versions_the_gate_uses() {
+		let guide = include_str!("../../../docs/src/guide/01-installation.md");
+
+		for release in [BINARYEN_MIN_VERSION, BINARYEN_TESTED_VERSION] {
+			assert!(
+				guide.contains(&format!("binaryen {release}")),
+				"`docs/src/guide/01-installation.md` must name binaryen {release}; the gate's \
+				 BINARYEN_MIN_VERSION and BINARYEN_TESTED_VERSION are the source of truth"
+			);
+		}
 	}
 }
