@@ -23,7 +23,7 @@ If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenT
 
 ## Quickstart
 
-Start a cloud-ready project (or use an existing leptoskit project) and ship it in four steps:
+The cloud CLI and server software can be installed and run on your own infrastructure. The managed service is currently unavailable at the default origin `https://cloud.leptoskit.dev`. To deploy, use a running control plane with a registered cluster and build and cluster workers. Replace `https://cloud.example.com` below with the origin your operator gives you.
 
 <!-- {=cloudQuickstart} -->
 
@@ -32,10 +32,11 @@ Start a cloud-ready project (or use an existing leptoskit project) and ship it i
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Sign in to LeptosKit Cloud in your browser
+# 2. Set your operator's control-plane URL and approve the device code
+export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
 lk cloud login
 
-# 3. Create & link the project, preview monthly cost, and ship the first release
+# 3. Create and link the project, then ship the first release
 lk cloud launch
 
 # 4. Ship subsequent changes, check readiness, and stream logs
@@ -46,9 +47,34 @@ lk cloud logs --follow
 
 <!-- {/cloudQuickstart} -->
 
-`lk new notes --cloud --auth --web-only` writes a starter `[cloud]` table, skips the mobile and desktop host folders so builds stay fast, and defaults `--auth` to Postgres instead of SQLite so your local schema matches managed cloud Postgres.
+`lk new notes --cloud --auth --web-only` skips the mobile and desktop runners and configures shared Postgres under `[cloud.database]`. Choose a cluster with shared Postgres configured.
 
 When `[cloud].project` is set in `leptoskit.toml`, plain `lk deploy` automatically ships to LeptosKit Cloud—no separate deploy flag is needed.
+
+The CLI checks `--url`, `LEPTOSKIT_CLOUD_URL`, and `[cloud].url` in that order before falling back to the default. Use an HTTPS origin or an HTTP origin on loopback, with no path, query, fragment, or credentials.
+
+### Check a local control plane
+
+Use the address printed by a development control plane. After you approve the device code, the CLI reports `signed_in`.
+
+```sh
+LEPTOSKIT_CLOUD_URL=http://127.0.0.1:8080 lk cloud login --no-browser --json
+```
+
+```json
+{
+	"signed_in": true
+}
+```
+
+Put the same address in the project's `[cloud]` table to use it for subsequent commands. Add the `[cloud]` header if the scaffold contains only `[cloud.database]`.
+
+```toml
+[cloud]
+url = "http://127.0.0.1:8080"
+```
+
+`lk cloud launch --detach` returns after the control plane queues the build. Launch needs a registered cluster in the project's region. The build and rollout need workers.
 
 ## Day-to-day commands
 

@@ -36,7 +36,7 @@ The `leptoskit` command (or `lk`) does the work. Run it from the project root. `
 
 ## Shipping to LeptosKit Cloud
 
-When shipping a new app (or any app with `[cloud]` in `leptoskit.toml`), prefer **LeptosKit Cloud** first:
+Use a running control plane with a registered cluster and workers. Replace `https://cloud.example.com` with the origin your operator gives you. The managed service is currently unavailable at the default origin `https://cloud.leptoskit.dev`.
 
 <!-- {=cloudQuickstart} -->
 
@@ -45,10 +45,11 @@ When shipping a new app (or any app with `[cloud]` in `leptoskit.toml`), prefer 
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Sign in to LeptosKit Cloud in your browser
+# 2. Set your operator's control-plane URL and approve the device code
+export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
 lk cloud login
 
-# 3. Create & link the project, preview monthly cost, and ship the first release
+# 3. Create and link the project, then ship the first release
 lk cloud launch
 
 # 4. Ship subsequent changes, check readiness, and stream logs

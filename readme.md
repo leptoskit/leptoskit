@@ -127,14 +127,14 @@ lk dev                                   # run every platform, rebuild on change
 lk routes                                # write the typed Route enum from src/routes/
 lk build --release --platform web        # cached builds
 lk mcp                                   # start the MCP server for coding agents (live DevTools + cloud tools)
-lk cloud login && lk cloud launch        # ship straight to LeptosKit Cloud from leptoskit.toml
+lk cloud login && lk cloud launch        # requires a configured, running cloud control plane
 lk deploy                                # deploy to LeptosKit Cloud (or self-hosted OpenTofu/Kamal)
 lk codepush release                      # pack dist/ into a versioned over-the-air release
 lk verify build --recipe recipe.json     # build a reproducible, SLSA-provenanced backend release
 lk doctor                                # check the toolchain
 ```
 
-The install includes `lk`, a shorter alias for `leptoskit`. Help and completions answer to whichever name you type.
+The install includes `lk`, a shorter alias for `leptoskit`. Help and completions answer to whichever name you type. For cloud commands, see the [endpoint setup in the Cloud Quickstart](docs/src/guide/41-leptoskit-cloud.md#quickstart).
 
 ## Shipping your app
 
