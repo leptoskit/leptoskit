@@ -229,7 +229,7 @@ impl Auth {
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
 		let limits = self.inner.limits;
 
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(&[b"password-ip", ip.as_bytes()], limits.verify_per_ip)
 				.await?;
 		}
@@ -425,7 +425,7 @@ impl Auth {
 		// The breach check below asks another service: the code check's own
 		// limit comes after it, so this one stops a stranger making the
 		// server ask on every request.
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"password-reset-ip", ip.as_bytes()],
 				self.inner.limits.verify_per_ip,

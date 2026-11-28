@@ -662,6 +662,22 @@ impl RequestInfo {
 		}
 	}
 
+	/// The client's address as the limits per address count it: the address,
+	/// or for IPv6 its /64, since one network hands a machine all of that.
+	/// An IPv4 address written as an IPv6 one is that address: as IPv6 they
+	/// would all share one /64.
+	pub(crate) fn limit_ip_text(&self) -> Option<String> {
+		match self.ip.map(|ip| ip.to_canonical()) {
+			Some(IpAddr::V4(address)) => Some(address.to_string()),
+			Some(IpAddr::V6(address)) => {
+				let [a, b, c, d, ..] = address.segments();
+				Some(format!("{a:x}:{b:x}:{c:x}:{d:x}::/64"))
+			}
+			None => None,
+		}
+	}
+
+	/// The client's exact address, as the audit trail records it.
 	pub(crate) fn ip_text(&self) -> Option<String> {
 		self.ip.map(|ip| ip.to_string())
 	}
@@ -1082,6 +1098,38 @@ mod tests {
 
 		assert_eq!(request.ip_text().as_deref(), Some("203.0.113.9"));
 		assert_eq!(request.user_agent_text().unwrap().len(), 512);
+	}
+
+	#[test]
+	fn the_audit_trail_keeps_the_exact_address() {
+		let request = RequestInfo {
+			ip: Some("2001:db8:1:2::1".parse().unwrap()),
+			..RequestInfo::default()
+		};
+
+		assert_eq!(request.ip_text().as_deref(), Some("2001:db8:1:2::1"));
+	}
+
+	#[test]
+	fn limits_count_the_addresses_one_network_covers() {
+		let limit = |ip: &str| {
+			RequestInfo {
+				ip: Some(ip.parse().unwrap()),
+				..RequestInfo::default()
+			}
+			.limit_ip_text()
+		};
+
+		assert_eq!(limit("203.0.113.9").as_deref(), Some("203.0.113.9"));
+		// An IPv4 address written as IPv6 is that address.
+		assert_eq!(limit("::ffff:203.0.113.9").as_deref(), Some("203.0.113.9"));
+		// Every address in one /64 is one source.
+		assert_eq!(
+			limit("2001:db8:1:2:aaaa::1").as_deref(),
+			Some("2001:db8:1:2::/64")
+		);
+		assert_eq!(limit("2001:db8:1:2:bbbb::9"), limit("2001:db8:1:2::1"));
+		assert_eq!(RequestInfo::default().limit_ip_text(), None);
 	}
 
 	#[test]

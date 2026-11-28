@@ -72,7 +72,7 @@ let signed_in = auth.resolve(&sign_in.token).await?;                      // on 
 
 - **Sessions** are opaque 256-bit tokens, and the database keeps only their SHA-256 hash. They have idle and absolute lifetimes, and can be signed out, revoked, or rotated, all taking effect at once.
 - **Codes** are keyed hashes. Each works once, for 10 minutes, for its own address, and allows five guesses.
-- **Rate limits** apply per address and per IP address, with counters that concurrent attempts can't overrun.
+- **Rate limits** apply per address and per IP address, with an IPv6 caller counted by their /64, and counters that concurrent attempts can't overrun.
 - **The audit trail** records sign-ups, sign-ins, failures and revocations, with the IP address and user agent, and never credentials.
 
 Policies read the signed-in person through `cx.signed_in`, which matches nothing for a signed-out request:
