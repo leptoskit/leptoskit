@@ -1341,6 +1341,13 @@ impl Shared {
 /// specification gives a canvas two alpha modes, and every browser has both.
 /// wgpu lists only `Opaque` for it, which would draw every transparent scene
 /// over black.
+///
+/// A `CAMetalLayer` lists only `Opaque` and `PostMultiplied`. wgpu turns the
+/// latter into `isOpaque = false`, keeping the alpha the scene writes;
+/// `Opaque`, or letting wgpu fall back to it, would paint every transparent
+/// scene over black. Metal has no premultiplied mode, but it also has no way
+/// to multiply the layer's colours again, so the scene's premultiplied output
+/// is what the compositor takes.
 #[cfg(any(
 	test,
 	all(feature = "host", not(target_arch = "wasm32")),
@@ -1352,6 +1359,14 @@ pub(crate) fn surface_alpha_mode(
 ) -> wgpu::CompositeAlphaMode {
 	if backend == wgpu::Backend::BrowserWebGpu {
 		return wgpu::CompositeAlphaMode::PreMultiplied;
+	}
+	// Only where no premultiplied mode is offered, so a future Metal driver
+	// that lists one keeps it.
+	if backend == wgpu::Backend::Metal
+		&& !listed.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+		&& listed.contains(&wgpu::CompositeAlphaMode::PostMultiplied)
+	{
+		return wgpu::CompositeAlphaMode::PostMultiplied;
 	}
 
 	[
@@ -1380,15 +1395,17 @@ mod tests {
 
 	#[test]
 	fn other_surfaces_take_the_best_mode_they_list() {
+		// wgpu lists no premultiplied mode for a `CAMetalLayer`, only this
+		// one, which keeps the layer's alpha.
 		assert_eq!(
 			surface_alpha_mode(
 				Backend::Metal,
 				&[
 					CompositeAlphaMode::Opaque,
-					CompositeAlphaMode::PreMultiplied
+					CompositeAlphaMode::PostMultiplied
 				]
 			),
-			CompositeAlphaMode::PreMultiplied
+			CompositeAlphaMode::PostMultiplied
 		);
 		assert_eq!(
 			surface_alpha_mode(
@@ -1396,6 +1413,19 @@ mod tests {
 				&[CompositeAlphaMode::Opaque, CompositeAlphaMode::Inherit]
 			),
 			CompositeAlphaMode::Inherit
+		);
+		// A surface that lists only post-multiplied elsewhere would multiply
+		// the scene's premultiplied colours a second time, so it is left as
+		// wgpu's automatic choice.
+		assert_eq!(
+			surface_alpha_mode(
+				Backend::Vulkan,
+				&[
+					CompositeAlphaMode::Opaque,
+					CompositeAlphaMode::PostMultiplied
+				]
+			),
+			CompositeAlphaMode::Auto
 		);
 		// WebGL2 lists only opaque, and wgpu refuses anything it does not list.
 		assert_eq!(
