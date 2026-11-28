@@ -48,7 +48,7 @@ impl Auth {
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
 		let limits = self.inner.limits;
 
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(&[b"email-code-ip", ip.as_bytes()], limits.code_per_ip)
 				.await?;
 		}
@@ -136,7 +136,7 @@ impl Auth {
 	) -> Result<Challenge> {
 		let address = address.clone();
 
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"email-code-verify-ip", ip.as_bytes()],
 				self.inner.limits.verify_per_ip,

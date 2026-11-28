@@ -365,7 +365,7 @@ impl Auth {
 		proof: impl FnOnce(Id<Challenge>) -> Proof<'a>,
 		request: &RequestInfo,
 	) -> Result<SignIn> {
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"second-factor-ip", ip.as_bytes()],
 				self.inner.limits.verify_per_ip,
@@ -550,7 +550,7 @@ impl Auth {
 		proof: Proof<'_>,
 		request: &RequestInfo,
 	) -> Result<SignIn> {
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"second-factor-ip", ip.as_bytes()],
 				self.inner.limits.verify_per_ip,

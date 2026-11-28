@@ -1661,7 +1661,7 @@ impl Auth {
 		let provider = self.provider(provider)?;
 		let redirect_to = crate::providers::return_path(redirect_to)?;
 
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"ceremony-ip", ip.as_bytes()],
 				self.inner.limits.ceremony_per_ip,

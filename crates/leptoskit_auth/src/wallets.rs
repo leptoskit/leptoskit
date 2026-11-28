@@ -579,7 +579,7 @@ impl Auth {
 			return Err(sign_in_off());
 		}
 
-		if let Some(ip) = request.ip_text() {
+		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"wallet-ip", ip.as_bytes()],
 				self.inner.limits.verify_per_ip,
@@ -762,7 +762,7 @@ impl Auth {
 	}
 
 	async fn limit_wallet_start(&self, request: &RequestInfo) -> Result<()> {
-		match request.ip_text() {
+		match request.limit_ip_text() {
 			Some(ip) => {
 				self.limit(
 					&[b"ceremony-ip", ip.as_bytes()],

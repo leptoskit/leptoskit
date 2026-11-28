@@ -156,7 +156,9 @@ impl RateLimiter for DbRateLimiter {
 	}
 }
 
-/// The limits on each sign-in step.
+/// The limits on each sign-in step. Those per IP address count an IPv6
+/// network's `/64` as one address, since one network gives a machine all of
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
 	/// Codes sent to one address.
@@ -197,6 +199,230 @@ impl Default for Limits {
 			ceremony_per_ip: Limit::new(120, Duration::from_mins(15)),
 			failures_before_lock: Limit::new(20, Duration::from_hours(24)),
 			lock_for: Duration::from_hours(1),
+		}
+	}
+}
+
+#[cfg(all(
+	test,
+	feature = "oauth",
+	feature = "passkey",
+	feature = "password",
+	feature = "solana",
+	feature = "sqlite"
+))]
+mod tests {
+	use leptoskit_db::Id;
+	use leptoskit_db::Pubkey;
+	use leptoskit_db::Signature;
+
+	use super::*;
+	use crate::Aal;
+	use crate::Auth;
+	use crate::Mailbox;
+	use crate::PasswordOptions;
+	use crate::Provider;
+	use crate::RequestInfo;
+	use crate::SessionToken;
+	use crate::SignedIn;
+	use crate::SolanaOptions;
+	use crate::WalletProof;
+
+	/// Each step that has a limit per address.
+	#[derive(Clone, Copy, Debug)]
+	enum Step {
+		CodeSent,
+		CodeChecked,
+		PasswordTried,
+		PasswordReset,
+		PasskeyStarted,
+		PasskeyFinished,
+		ProviderStarted,
+		SecondStepFinished,
+		SteppedUp,
+		WalletStarted,
+		WalletFinished,
+	}
+
+	const STEPS: [Step; 11] = [
+		Step::CodeSent,
+		Step::CodeChecked,
+		Step::PasswordTried,
+		Step::PasswordReset,
+		Step::PasskeyStarted,
+		Step::PasskeyFinished,
+		Step::ProviderStarted,
+		Step::SecondStepFinished,
+		Step::SteppedUp,
+		Step::WalletStarted,
+		Step::WalletFinished,
+	];
+
+	fn from(ip: &str) -> RequestInfo {
+		RequestInfo {
+			ip: Some(ip.parse().expect("an IP address")),
+			..RequestInfo::default()
+		}
+	}
+
+	/// Sign-in over a fresh database, with every way to sign in on, and one
+	/// attempt per address at each step that has a limit per address.
+	async fn sign_in() -> Auth {
+		let db = leptoskit_db::testing::sqlite().await;
+		Auth::builder(&db, crate::Keys::single("test", [3; 32]))
+			.mailer(Mailbox::new())
+			.origin("https://notes.example")
+			.provider(Provider::github("client", "secret"))
+			.passwords(PasswordOptions::default())
+			.solana(SolanaOptions {
+				sign_in: true,
+				..SolanaOptions::default()
+			})
+			.limits(Limits {
+				code_per_ip: Limit::new(1, Duration::from_mins(15)),
+				verify_per_ip: Limit::new(1, Duration::from_mins(15)),
+				ceremony_per_ip: Limit::new(1, Duration::from_mins(15)),
+				..Limits::default()
+			})
+			.build()
+			.expect("sign-in builds")
+	}
+
+	/// Whether `result` says a limit per address refused it.
+	fn limited<T>(result: Result<T>) -> bool {
+		result.is_err_and(|error| matches!(error, AuthError::RateLimited { .. }))
+	}
+
+	/// Asks for `step` from `request`: whether a limit per address refused it.
+	async fn refused(step: Step, auth: &Auth, request: &RequestInfo) -> bool {
+		match step {
+			Step::CodeSent => limited(auth.send_email_code("ada@example.com", request).await),
+			Step::CodeChecked => {
+				limited(
+					auth.verify_email_code("ada@example.com", "AAAA-AAAA", request)
+						.await,
+				)
+			}
+			Step::PasswordTried => {
+				limited(
+					auth.sign_in_with_password("ada@example.com", "a wrong password", request)
+						.await,
+				)
+			}
+			Step::PasswordReset => {
+				limited(
+					auth.reset_password("ada@example.com", "AAAA-AAAA", "short", request)
+						.await,
+				)
+			}
+			Step::PasskeyStarted => limited(auth.begin_passkey_sign_in(request).await),
+			Step::PasskeyFinished => {
+				// Nothing of the answer is read before the limit.
+				let credential = serde_json::from_value(serde_json::json!({
+					"id": "AA",
+					"rawId": "AA",
+					"type": "public-key",
+					"extensions": {},
+					"response": {
+						"authenticatorData": "AA",
+						"clientDataJSON": "AA",
+						"signature": "AA"
+					}
+				}))
+				.expect("a passkey's answer");
+				limited(
+					auth.finish_passkey_sign_in(
+						&SessionToken::new("unissued"),
+						&credential,
+						request,
+					)
+					.await,
+				)
+			}
+			Step::ProviderStarted => {
+				limited(auth.start_provider("github", None, None, request).await)
+			}
+			Step::SecondStepFinished => {
+				limited(
+					auth.complete_sign_in(&SessionToken::new("unissued"), "123456", request)
+						.await,
+				)
+			}
+			Step::SteppedUp => {
+				let me = SignedIn {
+					account: Id::new(),
+					session: Id::new(),
+					aal: Aal::One,
+					authenticated_at: leptoskit_db::now(),
+					mfa_at: None,
+				};
+				limited(auth.step_up(&me, "123456", request).await)
+			}
+			Step::WalletStarted => limited(auth.begin_wallet_sign_in(request).await),
+			Step::WalletFinished => {
+				let proof = WalletProof {
+					address: Pubkey::from_bytes([1; 32]),
+					message: String::new(),
+					signature: Signature::from_bytes([2; 64]),
+				};
+				limited(
+					auth.finish_wallet_sign_in(&SessionToken::new("unissued"), &proof, request)
+						.await,
+				)
+			}
+		}
+	}
+
+	/// Whether the limit per address that `first` used refuses `second` at
+	/// `step`.
+	async fn refused_after(first: &str, second: &str, step: Step) -> bool {
+		let auth = sign_in().await;
+		assert!(
+			!refused(step, &auth, &from(first)).await,
+			"{step:?}: {first} is the first request"
+		);
+		refused(step, &auth, &from(second)).await
+	}
+
+	#[tokio::test]
+	async fn addresses_of_one_ipv6_network_share_the_limits_per_address() {
+		for step in STEPS {
+			assert!(
+				refused_after("2001:db8:1:2::1", "2001:db8:1:2::1", step).await,
+				"{step:?}"
+			);
+			assert!(
+				refused_after("2001:db8:1:2::1", "2001:db8:1:2::2", step).await,
+				"{step:?}"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn other_ipv6_networks_and_other_ipv4_addresses_count_apart() {
+		for step in STEPS {
+			assert!(
+				!refused_after("2001:db8:1:2::1", "2001:db8:1:3::1", step).await,
+				"{step:?}"
+			);
+			assert!(
+				!refused_after("203.0.113.9", "203.0.113.10", step).await,
+				"{step:?}"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn an_ipv4_address_written_as_ipv6_is_still_that_address() {
+		for step in STEPS {
+			assert!(
+				refused_after("203.0.113.9", "::ffff:203.0.113.9", step).await,
+				"{step:?}"
+			);
+			assert!(
+				!refused_after("::ffff:203.0.113.9", "::ffff:203.0.113.10", step).await,
+				"{step:?}"
+			);
 		}
 	}
 }

@@ -717,7 +717,7 @@ mod ceremonies {
 			credential: &PublicKeyCredential,
 			request: &RequestInfo,
 		) -> Result<SignIn> {
-			if let Some(ip) = request.ip_text() {
+			if let Some(ip) = request.limit_ip_text() {
 				self.limit(
 					&[b"passkey-ip", ip.as_bytes()],
 					self.inner.limits.verify_per_ip,
@@ -898,7 +898,7 @@ mod ceremonies {
 		}
 
 		async fn limit_ceremony(&self, request: &RequestInfo) -> Result<()> {
-			match request.ip_text() {
+			match request.limit_ip_text() {
 				Some(ip) => {
 					self.limit(
 						&[b"ceremony-ip", ip.as_bytes()],

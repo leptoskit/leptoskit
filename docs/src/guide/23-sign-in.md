@@ -862,7 +862,7 @@ Every step is rate limited, by address and by IP address:
 | Passwords tried for one address                 | 10 per 15 minutes                                    |
 | Wrong passwords for one address                 | 20 per day, then password sign-in pauses for an hour |
 
-Change them with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
+Change them with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. An IPv6 caller is counted by their /64 rather than their exact address: one network hands a machine a whole /64, so changing address inside it doesn't reset the count. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
 
 ## Test sign-in
 
