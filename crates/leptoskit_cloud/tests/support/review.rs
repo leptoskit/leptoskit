@@ -710,11 +710,15 @@ pub async fn a_removal_that_then_works_is_done(app: &App) {
 }
 
 /// The most steps a build's report keeps, and the longest a step's name is
-/// kept, in bytes: `workers::MAX_BUILD_STEPS` and
+/// kept, in bytes, an ellipsis and all: `workers::MAX_BUILD_STEPS` and
 /// `workers::MAX_BUILD_STEP_NAME`, written out so a change to either has to
 /// change what [`a_builds_steps_are_bounded`] expects.
 const BUILD_STEPS: usize = 200;
 const BUILD_STEP_NAME: usize = 500;
+
+/// The bytes a cut name's trailing ellipsis takes: the mark is inside
+/// [`BUILD_STEP_NAME`], not past it.
+const ELLIPSIS: usize = '…'.len_utf8();
 
 /// The server's line of a deployment's sheet.
 fn server(sheet: &Value) -> &Value {
@@ -745,8 +749,9 @@ pub async fn a_builds_steps_are_bounded(app: &App) {
 	let shop = Shop::open(app).await;
 
 	// 40,000 steps: what a build's 1 MiB output file holds of the smallest
-	// one. Two have names past their own bound: one cut at exactly 500
-	// bytes, and one whose 500th byte falls inside a three-byte character.
+	// one. Two have names past their own bound: one cut to exactly 500
+	// bytes, its ellipsis included, and one whose 497th byte falls inside a
+	// three-byte character.
 	let digest = shop.upload(b"a build with too much to say").await;
 	let number = shop
 		.deploy("production", &digest, json!({}))
@@ -779,11 +784,22 @@ pub async fn a_builds_steps_are_bounded(app: &App) {
 	let sheet = shop.sheet("production", number).await;
 	let kept = server(&sheet)["steps"].as_array().expect("steps");
 	assert_eq!(kept.len(), BUILD_STEPS);
-	assert_eq!(kept[0]["name"], format!("{}…", "x".repeat(BUILD_STEP_NAME)));
+	assert_eq!(
+		kept[0]["name"],
+		format!("{}…", "x".repeat(BUILD_STEP_NAME - ELLIPSIS))
+	);
 	assert_eq!(
 		kept[1]["name"],
-		format!("{}…", "日".repeat(BUILD_STEP_NAME / 3))
+		format!("{}…", "日".repeat((BUILD_STEP_NAME - ELLIPSIS) / 3))
 	);
+	for index in [0, 1] {
+		let name = kept[index]["name"].as_str().expect("a name");
+		assert!(
+			name.len() <= BUILD_STEP_NAME,
+			"kept[{index}] is {} bytes: {name}",
+			name.len()
+		);
+	}
 	assert_eq!(kept[BUILD_STEPS - 2]["name"], "a");
 	assert_eq!(
 		kept[BUILD_STEPS - 1]["name"],
