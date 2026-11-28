@@ -40,7 +40,7 @@ final class MacVectorView: NSView {
 
     private func paint() {
         guard let layer else { return }
-        shapes.paint(drawing, in: layer)
+        withLayerActionsDisabled { shapes.paint(drawing, in: layer) }
     }
 }
 
