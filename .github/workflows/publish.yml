@@ -65,6 +65,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       revision: ${{ steps.version.outputs.revision }}
+      tag: ${{ steps.version.outputs.tag }}
+      cloud_eligible: ${{ steps.version.outputs.cloud_eligible }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -74,12 +76,29 @@ jobs:
 
       - name: extract the version from the tag
         id: version
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          cloud_eligible=false
+          if [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            cloud_eligible=true
+          fi
+          {
+            echo "version=$version"
+            echo "revision=$(git rev-parse HEAD)"
+            echo "tag=$RELEASE_TAG"
+            echo "cloud_eligible=$cloud_eligible"
+          } >> "$GITHUB_OUTPUT"
           echo "Releasing version $version"
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            echo "::notice::Dry run: cloud images and the production rollout are skipped."
+          elif [ "$cloud_eligible" = "true" ]; then
+            echo "Cloud production rollout is eligible for ${RELEASE_TAG}."
+          else
+            echo "::notice::Cloud production rollout is skipped: ${RELEASE_TAG} is not a canonical vMAJOR.MINOR.PATCH release tag."
+          fi
 
       - name: verify every manifest carries the release version
         # Publishing a crate whose version disagrees with its tag is not recoverable: crates.io will
@@ -787,6 +806,60 @@ jobs:
 
           echo "Publishing $remaining crates at $VERSION."
           cargo publish --workspace --locked --allow-dirty --no-verify "${excluded[@]}"
+
+  # Defined before `finalize-release` so future jobs appended at the end of this
+  # file keep their own anchor; `needs` controls execution order.
+  #
+  # The four images a release deploys are built at the released commit, after
+  # the GitHub release is public, and tagged with the release version. Their
+  # manifest-list digests are the only image inputs the protected rollout
+  # accepts.
+  cloud-images:
+    name: build cloud release images
+    needs: [validate, finalize-release]
+    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/cloud-images.yml
+    with:
+      release_tag: ${{ needs.validate.outputs.tag }}
+      release_sha: ${{ needs.validate.outputs.revision }}
+
+  # Hands the release to the protected workflow that owns the production
+  # credential. This job runs on the release tag and holds no such secret: it
+  # dispatches `deploy-cloud-release.yml` at main with `actions: write`, then
+  # follows the exact run GitHub returns to a terminal conclusion.
+  deploy-cloud-release:
+    name: dispatch the cloud production rollout
+    needs: [validate, finalize-release, cloud-images]
+    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true'
+    runs-on: ubuntu-24.04
+    # The protected workflow can wait behind one live rollout (about 107
+    # minutes) and then take about 107 minutes of its own; the script stops at
+    # 230 minutes, before this job timeout.
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      # Dispatch needs write, which includes the read the poll uses.
+      actions: write
+    steps:
+      - name: checkout the released revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
+
+      - name: dispatch and follow the rollout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_SHA: ${{ needs.validate.outputs.revision }}
+          CONTROL_DIGEST: ${{ needs.cloud-images.outputs.control_digest }}
+          WORKER_DIGEST: ${{ needs.cloud-images.outputs.worker_digest }}
+          BUILDER_DIGEST: ${{ needs.cloud-images.outputs.builder_digest }}
+          NOTIFICATIONS_DIGEST: ${{ needs.cloud-images.outputs.notifications_digest }}
+        run: bash setup/scripts/dispatch_cloud_release.sh
 
   # The release was created as a draft by the release workflow so a half-published release is
   # never visible. Every target's binaries are now attached and attested, and the registry has
