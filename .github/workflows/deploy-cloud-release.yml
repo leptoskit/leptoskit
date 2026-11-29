@@ -1,0 +1,157 @@
+name: deploy cloud production
+
+# Rolls a published LeptosKit release into the production cloud cluster.
+#
+# `publish.yml` dispatches this workflow at `main` after the GitHub release is
+# public and the four images are on GHCR. It never dispatches at the release
+# tag: the `cloud-production` environment admits `main` only, and the tag-run
+# job that calls this one holds no production credential.
+#
+# Every input is untrusted. Before a kubeconfig exists, `preflight` proves that
+# the tag is a real release on main, that the public release is the newest
+# stable one, and that the four digests name the canonical GHCR version
+# manifests. The deployment job repeats the newest-release check immediately
+# before the one step that reads `OP_SERVICE_ACCOUNT_TOKEN`.
+#
+# `concurrency` queues rather than cancels: interrupting a live rollout can
+# leave half a release serving. A queued stale run fails its own preflight
+# instead of rolling production back.
+#
+# The deploy job selects its runner from the repository Actions variable
+# `LEPTOSKIT_DEPLOY_RUNNER`, an optional label of an existing trusted Linux x64
+# runner that can reach the cluster's admin network. The variable is read at
+# job scheduling, before environment protection, so it must be a repository
+# variable; leaving it unset uses `ubuntu-24.04`. Build, Pages, and preflight
+# stay on hosted runners.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag, such as v0.4.0"
+        required: true
+        type: string
+      release_sha:
+        description: "Commit the release tag names"
+        required: true
+        type: string
+      control_digest:
+        description: "sha256 digest of the control image"
+        required: true
+        type: string
+      worker_digest:
+        description: "sha256 digest of the cluster worker image"
+        required: true
+        type: string
+      builder_digest:
+        description: "sha256 digest of the build worker image"
+        required: true
+        type: string
+      notifications_digest:
+        description: "sha256 digest of the notifications hub image"
+        required: true
+        type: string
+
+run-name: "cloud production ${{ inputs.release_tag }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-production
+  cancel-in-progress: false
+
+jobs:
+  # A run dispatched at a tag or branch must fail visibly, not sit skipped.
+  ref-guard:
+    name: require main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: refuse anything but main
+        if: github.ref != 'refs/heads/main'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          echo "::error::cloud production deploys only from refs/heads/main; this run is ${REF}"
+          exit 1
+
+  preflight:
+    name: verify the release
+    needs: ref-guard
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: verify the tag, release, and images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          CONTROL_DIGEST: ${{ inputs.control_digest }}
+          WORKER_DIGEST: ${{ inputs.worker_digest }}
+          BUILDER_DIGEST: ${{ inputs.builder_digest }}
+          NOTIFICATIONS_DIGEST: ${{ inputs.notifications_digest }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_release_preflight.sh
+
+  deploy:
+    name: roll out production
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.LEPTOSKIT_DEPLOY_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    environment: cloud-production
+    permissions:
+      contents: read
+    steps:
+      - name: checkout the release main carries
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      # Installed before the credential step, so a broken tool install never
+      # reads OP_SERVICE_ACCOUNT_TOKEN. Every archive is pinned by digest and
+      # checked against its member list and reported version.
+      - name: install MonoSecret, kubectl, and 1Password CLI
+        run: bash setup/scripts/install_cloud_release_tools.sh
+
+      # Closes the window between the preflight job and the credential step:
+      # a run that waited behind an older rollout must not ship after a newer
+      # release became the public latest.
+      - name: re-check the release is still the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: bash setup/scripts/cloud_release_preflight.sh --public-only
+
+      - name: roll out
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          CONTROL_DIGEST: ${{ inputs.control_digest }}
+          WORKER_DIGEST: ${{ inputs.worker_digest }}
+          BUILDER_DIGEST: ${{ inputs.builder_digest }}
+          NOTIFICATIONS_DIGEST: ${{ inputs.notifications_digest }}
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh
