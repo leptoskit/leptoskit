@@ -1,13 +1,22 @@
 name: docs
 
-# Builds the public website on main when the site sources change, and deploys
-# it to GitHub Pages. Pull requests do not build the site. The artifact is the real public-only
-# packager output: the landing page with its live Wasm example at the root,
-# the book from docs/src under /docs/ with the web builds of the examples it
-# plays under /docs/play/, and the schema aliases at their stable root paths
-# — with no console entrypoint. The same packaging runs in the
-# hosted pilot workflow with the console for operators, so a broken link, an
-# unknown component, or a bad prop fails this check before it can ship.
+# Builds the public website and publishes it to GitHub Pages for exactly one released version.
+# The artifact is the real public-only packager output: the landing page with its live Wasm example
+# at the root, the book from docs/src under /docs/ with the web builds of the examples it plays
+# under /docs/play/, and the schema aliases at their stable root paths — with no console entrypoint.
+# The same packaging runs in the hosted pilot workflow with the console for operators, so a broken
+# link, an unknown component, or a bad prop fails this check before it can ship.
+#
+# A main push builds and smoke-tests that output without deploying it, so a later main commit never
+# replaces a released site. A release deploys through `workflow_dispatch` on main: resolve verifies
+# the tag, its ancestry and its published release from trusted main before any release code runs;
+# build checks out that exact commit; deploy rechecks the release under the production lock.
+#
+# The automatic dispatch from publish.yml also names the commit that run validated as
+# `expected_sha`. Resolve refuses a tag that no longer points at it, so a tag moved between the
+# published release and the dispatch fails instead of deploying code the release never validated.
+# A manual retry may leave `expected_sha` empty; resolve then verifies the tag itself. Either way the
+# SHA a checkout uses comes only from resolve's own tag lookup, never from the input.
 
 on:
   push:
@@ -33,26 +42,167 @@ on:
       - ".github/workflows/docs.yml"
 
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to deploy, for example v0.2.0"
+        required: false
+        type: string
+        default: ""
+      expected_sha:
+        description: "Commit the publishing run validated (automatic dispatch); leave empty for a manual retry"
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: "Deploy this release to https://leptoskit.dev (dispatch from main)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: docs-${{ inputs.publish && format('release-{0}', inputs.release_tag) || github.ref }}
+  cancel-in-progress: ${{ inputs.publish != true && github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Runs on trusted main and executes no release code. Its output is the only commit the build and
+  # deploy are allowed to use, so a dispatch input can never select an arbitrary SHA.
+  resolve:
+    name: resolve
+    if: inputs.publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.release.outputs.revision }}
+    steps:
+      - name: refuse a publish dispatch outside main
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::A website deployment must be dispatched from main; the github-pages environment rejects any other ref."
+          exit 1
+
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: resolve the release commit
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${RELEASE_TAG:-<empty>} is not a release tag: expected vX.Y.Z."
+            exit 1
+          fi
+          if ! tag_commit="$(git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}^{commit}")"; then
+            echo "::error::Tag ${RELEASE_TAG} is not in this repository."
+            exit 1
+          fi
+          # The automatic dispatch names the commit publish.yml validated. The tag has to still
+          # point at it here, before any release code can run: a tag moved to any other commit,
+          # including another ancestor of main, fails instead of deploying unvalidated code. A
+          # manual retry sends nothing and trusts only the commit this job looked up itself.
+          if [ -n "$EXPECTED_SHA" ]; then
+            if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::expected_sha is not a full lowercase commit SHA: ${EXPECTED_SHA}."
+              exit 1
+            fi
+            if [ "$EXPECTED_SHA" != "$tag_commit" ]; then
+              echo "::error::Tag ${RELEASE_TAG} is ${tag_commit}, but the publishing run validated ${EXPECTED_SHA}; the tag moved."
+              exit 1
+            fi
+          fi
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::origin/main is missing from the checkout, so the tag's ancestry cannot be checked."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$tag_commit" refs/remotes/origin/main; then
+            echo "::error::Tag ${RELEASE_TAG} (${tag_commit}) is not on main."
+            exit 1
+          fi
+
+          if ! release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,publishedAt)"; then
+            echo "::error::Release ${RELEASE_TAG} does not exist; only a published release deploys the site."
+            exit 1
+          fi
+          if [ "$(jq -r '.isDraft' <<<"$release")" != "false" ]; then
+            echo "::error::Release ${RELEASE_TAG} is a draft; the site deploys only after the release is finalized."
+            exit 1
+          fi
+          if [ "$(jq -r '.isPrerelease' <<<"$release")" = "true" ]; then
+            echo "::error::Release ${RELEASE_TAG} is a prerelease; only a full release deploys the public site."
+            exit 1
+          fi
+          if [ -z "$(jq -r '.publishedAt // ""' <<<"$release")" ]; then
+            echo "::error::Release ${RELEASE_TAG} has no publication time."
+            exit 1
+          fi
+
+          echo "revision=$tag_commit" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${RELEASE_TAG} to ${tag_commit}."
+
   build:
     name: build
+    needs: resolve
+    # A main push has no resolve job; a release build starts only after resolve succeeds.
+    if: ${{ !cancelled() && (inputs.publish != true || needs.resolve.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: 4
+    outputs:
+      revision: ${{ steps.revision.outputs.revision }}
     steps:
+      # A release build may only check out the commit resolve verified. The guard runs before the
+      # checkout so an empty or malformed output fails the job instead of silently building main.
+      - name: require the verified revision
+        if: inputs.publish == true
+        shell: bash
+        env:
+          VERIFIED_REVISION: ${{ needs.resolve.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERIFIED_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::A release build has no verified revision to check out."
+            exit 1
+          fi
+
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # A release build is pinned to the commit resolve verified. Every other run builds the
+          # ref that triggered it.
+          ref: ${{ needs.resolve.outputs.revision || github.sha }}
           persist-credentials: false
+
+      - name: record the built revision
+        id: revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ needs.resolve.outputs.revision }}
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          if [ -n "$EXPECTED_REVISION" ] && [ "$revision" != "$EXPECTED_REVISION" ]; then
+            echo "::error::Checked out ${revision}, but the verified release is ${EXPECTED_REVISION}."
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
       - name: install rust
         uses: ./.github/actions/rust
@@ -67,7 +217,7 @@ jobs:
             . -> target
             examples/file_routes -> .leptoskit/web/target
 
-      - uses: $/.github/actions/ubuntu-archive
+      - uses: ./.github/actions/ubuntu-archive
 
       - name: install build dependencies
         run: |
@@ -180,21 +330,134 @@ jobs:
 
   deploy:
     name: deploy
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [resolve, build]
+    if: inputs.publish == true && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # Deploying to Pages needs these two, scoped to this job alone.
+      # deploy-pages needs pages and id-token; the release checks and checkout need contents.
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      # One production queue, never cancelled: the release check below runs while this lock is
+      # held, so a delayed older build cannot overwrite a newer site.
+      group: pages-production
+      cancel-in-progress: false
     steps:
+      # Both the tag check and the checkout use resolve's own output. The guard runs first so an
+      # empty output fails the deployment instead of checking out the dispatch's main ref.
+      - name: require the verified revision
+        shell: bash
+        env:
+          VERIFIED_REVISION: ${{ needs.resolve.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERIFIED_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The deployment has no verified revision to check out."
+            exit 1
+          fi
+
+      # Checkout is pinned to the verified commit, not the tag: the tag is rechecked below and a
+      # moved tag fails rather than changing what is deployed.
+      - name: checkout the verified release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: verify the release under the production lock
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          VERIFIED_REVISION: ${{ needs.resolve.outputs.revision }}
+          BUILT_REVISION: ${{ needs.build.outputs.revision }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$RELEASE_TAG" ] || [ -z "$VERIFIED_REVISION" ] || [ -z "$BUILT_REVISION" ]; then
+            echo "::error::The deployment is missing its release tag or verified revision."
+            exit 1
+          fi
+          if [ "$BUILT_REVISION" != "$VERIFIED_REVISION" ]; then
+            echo "::error::The build is ${BUILT_REVISION}, but resolve verified ${VERIFIED_REVISION}."
+            exit 1
+          fi
+
+          if ! tag_commit="$(git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}^{commit}")"; then
+            echo "::error::Tag ${RELEASE_TAG} is not in this repository."
+            exit 1
+          fi
+          if [ "$tag_commit" != "$BUILT_REVISION" ]; then
+            echo "::error::The build is ${BUILT_REVISION} but tag ${RELEASE_TAG} is ${tag_commit}; refusing to deploy a different commit."
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::origin/main is missing from the checkout, so the tag's ancestry cannot be checked."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$tag_commit" refs/remotes/origin/main; then
+            echo "::error::Tag ${RELEASE_TAG} (${tag_commit}) is not on main."
+            exit 1
+          fi
+
+          if ! release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,publishedAt)"; then
+            echo "::error::Release ${RELEASE_TAG} does not exist; only a published release deploys the site."
+            exit 1
+          fi
+          if [ "$(jq -r '.isDraft' <<<"$release")" != "false" ]; then
+            echo "::error::Release ${RELEASE_TAG} is a draft; the site deploys only after the release is finalized."
+            exit 1
+          fi
+          if [ "$(jq -r '.isPrerelease' <<<"$release")" = "true" ]; then
+            echo "::error::Release ${RELEASE_TAG} is a prerelease; only a full release deploys the public site."
+            exit 1
+          fi
+          if [ -z "$(jq -r '.publishedAt // ""' <<<"$release")" ]; then
+            echo "::error::Release ${RELEASE_TAG} has no publication time."
+            exit 1
+          fi
+
+          # The newest published stable release decides what the site belongs to. Comparing versions
+          # is reliable on replay; the latest-release marker is not, because finalization of an
+          # older release must not promote it over a newer site.
+          if ! releases="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false and .published_at != null) | .tag_name')"; then
+            echo "::error::Could not list the published releases."
+            exit 1
+          fi
+          highest="$(printf '%s\n' "$releases" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [ -z "$highest" ]; then
+            echo "::error::No published stable release is available to compare against."
+            exit 1
+          fi
+          if [ "$highest" != "$RELEASE_TAG" ]; then
+            echo "::notice::${RELEASE_TAG} is older than the newest published release (${highest}); the site already belongs to a newer version, so this deployment is skipped."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          {
+            echo "### Website deployment"
+            echo
+            echo "- release: \`${RELEASE_TAG}\`"
+            echo "- revision: \`${tag_commit}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+
       - name: configure pages
+        if: steps.verify.outputs.deploy == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: deploy
+        if: steps.verify.outputs.deploy == 'true'
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

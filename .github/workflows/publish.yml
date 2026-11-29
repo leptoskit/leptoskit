@@ -790,7 +790,9 @@ jobs:
 
   # The release was created as a draft by the release workflow so a half-published release is
   # never visible. Every target's binaries are now attached and attested, and the registry has
-  # accepted every crate, so this is the step that makes the release public and marks it latest.
+  # accepted every crate, so this is the step that makes the release public. It becomes `latest`
+  # only when no newer stable release is already public: replaying an older release must not
+  # promote it over the newer site.
   finalize-release:
     name: publish the github release
     needs: [validate, upload-assets, attest-assets, publish-crates]
@@ -799,6 +801,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      # Serialize finalization so the latest decision and the edit are one step: a replayed older
+      # release cannot read the release list before a newer release publishes and then promote
+      # itself after it.
+      group: release-finalize
+      cancel-in-progress: false
     steps:
       - name: flip the draft release public
         env:
@@ -806,6 +814,150 @@ jobs:
         run: |
           set -euo pipefail
 
-          gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          if ! releases="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false and .published_at != null) | .tag_name')"; then
+            echo "::error::Could not list the published releases."
+            exit 1
+          fi
+          highest="$(printf '%s\n' "$releases" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+
+          stable=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            stable=true
+          fi
+          newest=false
+          if [ -z "$highest" ] || [ "$(printf '%s\n%s\n' "$highest" "$RELEASE_TAG" | sort -V | tail -n 1)" = "$RELEASE_TAG" ]; then
+            newest=true
+          fi
+
+          if [ "$stable" = "true" ] && [ "$newest" = "true" ]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false --repo "$GITHUB_REPOSITORY"
+            if [ -n "$highest" ]; then
+              echo "::notice::${RELEASE_TAG} is public, but ${highest} is the newest published release; ${RELEASE_TAG} is not marked latest."
+            else
+              echo "::notice::${RELEASE_TAG} is public but is not an eligible stable release; it is not marked latest."
+            fi
+          fi
 
           echo "Release $RELEASE_TAG is public: every crate is on crates.io."
+
+  # Dispatches docs.yml on main after the release is public, then follows that exact run. The
+  # dispatch API returns the run id, so no title or prior-run matching is involved. The dispatched
+  # run must find the release tag at the commit this run validated, so a tag moved in between fails
+  # instead of deploying unvalidated code. A Pages failure is retryable here without republishing
+  # anything, and a manual retry of docs.yml may resolve the tag itself.
+  deploy-website:
+    name: deploy the website
+    needs: [validate, finalize-release]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: write
+      # `gh run watch` reads the check-run annotations for the run it follows.
+      checks: read
+      contents: read
+    env:
+      # The job runs without a checkout; every gh call also names the repository explicitly.
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: confirm only a stable release deploys the site
+        id: stable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # The publisher creates stable releases today, but publish.yml also runs for any `v*` tag
+          # and for a manual dispatch, so the site dispatch is guarded instead of assumed. A
+          # prerelease is published without a site deployment and without failing the release.
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::${RELEASE_TAG} is not a stable vX.Y.Z release; the public site deploys only stable releases."
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease)"; then
+            echo "::error::Could not read release ${RELEASE_TAG} after finalization."
+            exit 1
+          fi
+          if [ "$(jq -r '.isDraft' <<<"$release")" != "false" ]; then
+            echo "::error::Release ${RELEASE_TAG} is still a draft; the site deploys only a published release."
+            exit 1
+          fi
+          if [ "$(jq -r '.isPrerelease' <<<"$release")" = "true" ]; then
+            echo "::notice::${RELEASE_TAG} is a prerelease; the public site deploys only stable releases."
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "stable=true" >> "$GITHUB_OUTPUT"
+
+      - name: dispatch the website deployment
+        id: dispatch
+        if: steps.stable.outputs.stable == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA: ${{ needs.validate.outputs.revision }}
+        run: |
+          set -euo pipefail
+
+          # resolve in docs.yml compares this with its own tag lookup before it builds anything;
+          # it never checks the input out, so only a tag that still names this commit deploys.
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The validated release commit is missing or malformed: ${EXPECTED_SHA:-<empty>}."
+            exit 1
+          fi
+          body="$(jq -cn --arg tag "$RELEASE_TAG" --arg sha "$EXPECTED_SHA" \
+            '{ref: "main", inputs: {release_tag: $tag, expected_sha: $sha, publish: "true"}}')"
+          if ! response="$(gh api --method POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/docs.yml/dispatches" \
+            --input - <<<"$body")"; then
+            echo "::error::Could not dispatch docs.yml for ${RELEASE_TAG}."
+            exit 1
+          fi
+          run_id="$(jq -r '.workflow_run_id // empty' <<<"$response" 2>/dev/null || true)"
+          if ! [[ "$run_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The dispatch returned no usable workflow_run_id: ${response}"
+            exit 1
+          fi
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+          echo "Dispatched https://github.com/${GITHUB_REPOSITORY}/actions/runs/${run_id}"
+
+      - name: follow the website deployment
+        if: steps.stable.outputs.stable == 'true'
+        shell: bash
+        timeout-minutes: 70
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::No website deployment run id was recorded."
+            exit 1
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          if ! gh run watch "$RUN_ID" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status; then
+            echo "::error::The website deployment failed: ${url}"
+            exit 1
+          fi
+          # Read the run itself: a cancelled, timed-out or unfinished child must never be recorded
+          # as a success even if the watch exits zero.
+          if ! run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"; then
+            echo "::error::Could not read the website deployment run: ${url}"
+            exit 1
+          fi
+          status="$(jq -r '.status // empty' <<<"$run")"
+          conclusion="$(jq -r '.conclusion // empty' <<<"$run")"
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "::error::The website deployment finished as ${status:-unknown}/${conclusion:-none}: ${url}"
+            exit 1
+          fi
+          echo "Website deployment for ${RELEASE_TAG}: ${url}" >> "$GITHUB_STEP_SUMMARY"
