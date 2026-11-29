@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_plugin_ble"
-version = "0.3.1"
+version.workspace = true
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true

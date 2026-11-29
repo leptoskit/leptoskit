@@ -275,6 +275,7 @@ jobs:
             benchmarks/arena/apps/leptoskit/Cargo.toml \
             crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml \
             devtools/Cargo.toml \
+            docs/agents/migration-window-fixture/Cargo.toml \
             examples/commonplace/Cargo.toml \
             examples/dev_client/Cargo.toml \
             examples/file_routes/Cargo.toml \
