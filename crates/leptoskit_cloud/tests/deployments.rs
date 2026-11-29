@@ -567,6 +567,22 @@ async fn a_failed_release_does_not_print_the_password() {
 }
 
 #[tokio::test]
+async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota() {
+	databases::a_shared_database_routes_through_the_pooler_and_carries_its_quota(
+		&support::app().await,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace() {
+	databases::a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(
+		&support::app().await,
+	)
+	.await;
+}
+
+#[tokio::test]
 async fn an_app_with_notifications_is_served_by_the_hub() {
 	notifications::an_app_with_notifications_is_served_by_the_hub(&support::app().await).await;
 }

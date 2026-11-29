@@ -174,6 +174,38 @@ fn check_facts(facts: &ClusterFacts) -> rpc::Result<()> {
 		));
 	}
 
+	if let Some(pooler_host) = &postgres.pooler_host
+		&& !is_host(pooler_host)
+	{
+		return Err(rpc::Error::invalid(
+			"invalid_facts: the Postgres pooler's host is a DNS name in lower case, such as \
+			 `shared-pooler-rw.leptoskit-postgres.svc`",
+		));
+	}
+
+	if let Some(pooler_port) = postgres.pooler_port {
+		if pooler_port == 0 {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: the Postgres pooler's port is 1 to 65535",
+			));
+		}
+
+		if postgres.pooler_host.is_none() {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: `pooler_port` requires `pooler_host`",
+			));
+		}
+	}
+
+	if let Some(storage_class) = &postgres.dedicated_storage_class
+		&& !is_host(storage_class)
+	{
+		return Err(rpc::Error::invalid(
+			"invalid_facts: the dedicated Postgres storage class is a DNS name in lower case, \
+			 such as `hcloud-volumes`",
+		));
+	}
+
 	Ok(())
 }
 
@@ -195,16 +227,32 @@ fn is_host(host: &str) -> bool {
 
 /// A cluster's facts in a line, for the audit log.
 fn described(facts: &ClusterFacts) -> String {
+	use std::fmt::Write as _;
+
 	let postgres = facts.postgres.as_ref().map_or_else(
 		|| "none".to_owned(),
 		|server| {
-			format!(
+			let mut summary = format!(
 				"{}:{} in {}{}",
 				server.host,
 				server.port,
 				server.namespace,
 				if server.tls { ", tls" } else { ", no tls" }
-			)
+			);
+
+			if let Some(pooler_host) = &server.pooler_host {
+				let _ = write!(summary, ", pooler {pooler_host}:{}", server.app_port());
+			}
+
+			if server.dedicated_supported {
+				summary.push_str(", dedicated");
+			}
+
+			if let Some(limit_mib) = server.shared_storage_limit_mib {
+				let _ = write!(summary, ", shared limit {limit_mib}MiB");
+			}
+
+			summary
 		},
 	);
 	let notifications = facts.notifications.as_ref().map_or_else(

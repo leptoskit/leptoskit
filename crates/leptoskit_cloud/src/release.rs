@@ -23,6 +23,8 @@
 use std::collections::BTreeMap;
 
 use leptoskit_cloud_runtime::DatabaseAccess;
+use leptoskit_cloud_runtime::DedicatedDatabase;
+use leptoskit_cloud_runtime::DedicatedDatabaseSize;
 use leptoskit_cloud_runtime::Egress;
 use leptoskit_cloud_runtime::EnvironmentRef;
 use leptoskit_cloud_runtime::Image;
@@ -82,6 +84,14 @@ pub const SQLITE_URL: &str = "sqlite:///data/app.db";
 
 /// The name a process finds its database's address under.
 pub const DATABASE_URL: &str = "DATABASE_URL";
+
+/// The default database pool size environment variable set automatically for
+/// managed Postgres processes when not overridden.
+pub const DB_MAX_CONNECTIONS: &str = "LEPTOSKIT_DB_MAX_CONNECTIONS";
+
+/// The leased secret key carrying a dedicated database role's password for its
+/// in-namespace `CloudNativePG` credentials Secret (`db-credentials`).
+pub const DEDICATED_DATABASE_PASSWORD_SECRET: &str = "LEPTOSKIT_DB_PASSWORD";
 
 /// The path prefix a public service is reached under on the app's hostname.
 #[must_use]
@@ -473,11 +483,11 @@ pub fn plan(
 	};
 	let postgres = match resolved.database {
 		ResolvedDatabase::Postgres { size, backups } => {
-			if cluster.postgres.is_none() {
+			let Some(server) = &cluster.postgres else {
 				return Err(PlanError::PostgresUnavailable);
-			}
+			};
 
-			if size != DatabaseSize::Shared {
+			if size != DatabaseSize::Shared && !server.dedicated_supported {
 				return Err(PlanError::DedicatedDatabase { size });
 			}
 
@@ -550,13 +560,32 @@ pub fn plan(
 		);
 	}
 
-	if postgres.is_some() {
-		fine_print.push(
-			"Its Postgres database is a database and a role of its own on the cluster's shared \
-			 server. It isn't backed up on a schedule yet, whatever `[cloud.database] backups` \
-			 says: `create_backup` takes one when asked."
-				.to_owned(),
-		);
+	if let Some(planned_db) = &postgres {
+		if planned_db.size == DatabaseSize::Shared {
+			fine_print.push(
+				"Its Postgres database is a database and a role of its own on the cluster's \
+				 shared server. It isn't backed up on a schedule yet, whatever `[cloud.database] \
+				 backups` says: `create_backup` takes one when asked."
+					.to_owned(),
+			);
+		} else if let Some(profile) = dedicated_profile(planned_db.size) {
+			fine_print.push(format!(
+				"Its Postgres database runs as a dedicated `{}` CloudNativePG cluster ({} vCPU, \
+				 {} MiB memory, {} GiB disk, {} {}, max {} connections) in the environment's own \
+				 namespace behind a local PgBouncer pooler.",
+				profile.label,
+				profile.cpu_millis / 1000,
+				profile.memory_mib,
+				profile.storage_gib,
+				profile.instances,
+				if profile.instances == 1 {
+					"instance"
+				} else {
+					"instances"
+				},
+				profile.max_connections,
+			));
+		}
 	}
 
 	if sqlite {
@@ -807,6 +836,21 @@ pub fn spec(
 			// release it claims.
 			env.remove(DATABASE_URL);
 			secret_env.insert(DATABASE_URL.to_owned(), DATABASE_URL.to_owned());
+
+			if !env.contains_key(DB_MAX_CONNECTIONS)
+				&& !secret_env.contains_key(DB_MAX_CONNECTIONS)
+				&& let Some(planned_db) = &plan.postgres
+			{
+				let pooled_shared = target
+					.cluster
+					.postgres
+					.as_ref()
+					.is_some_and(|server| server.pooler_host.is_some());
+				env.insert(
+					DB_MAX_CONNECTIONS.to_owned(),
+					default_db_max_connections(planned_db.size, pooled_shared).to_string(),
+				);
+			}
 		}
 
 		if let (ProcessKind::App, Some(hub)) = (planned.kind, &hub) {
@@ -873,32 +917,130 @@ pub fn spec(
 		bridge_notifications(hub, target, &mut routes)
 	});
 
-	let database = match (&plan.postgres, &target.cluster.postgres) {
-		(None, _) => None,
-		(Some(_), None) => return Err(SpecBuildError::NoPostgres),
-		(Some(_), Some(server)) => {
-			Some(DatabaseAccess {
-				namespace: server.namespace.clone(),
-				port: server.port,
-			})
-		}
-	};
-	let quota = Quota::for_processes(&processes);
+	let (database_access, dedicated_database) = spec_database(plan, target)?;
+	let quota = Quota::for_release(&processes, dedicated_database.as_ref());
 	let spec = ReleaseSpec {
 		platform,
 		environment: target.environment.clone(),
 		deployment: target.deployment,
 		processes,
 		routes,
+		database: dedicated_database,
 		policy: Policy {
 			runtime_class: target.cluster.runtime_class.clone(),
 			egress: Egress::Internet,
 			quota,
-			database,
+			database: database_access,
 		},
 	};
 	spec.validate()?;
 	Ok(spec)
+}
+
+fn spec_database(
+	plan: &Plan,
+	target: &SpecTarget<'_>,
+) -> Result<(Option<DatabaseAccess>, Option<DedicatedDatabase>), SpecBuildError> {
+	match (&plan.postgres, &target.cluster.postgres) {
+		(None, _) => Ok((None, None)),
+		(Some(_), None) => Err(SpecBuildError::NoPostgres),
+		(Some(planned_db), Some(server)) if planned_db.size == DatabaseSize::Shared => {
+			Ok((
+				Some(DatabaseAccess {
+					namespace: server.namespace.clone(),
+					port: server.port,
+					pooler_port: server.distinct_pooler_port(),
+				}),
+				None,
+			))
+		}
+		(Some(planned_db), Some(server)) => {
+			if !server.dedicated_supported {
+				return Err(SpecBuildError::NoPostgres);
+			}
+
+			let Some(profile) = dedicated_profile(planned_db.size) else {
+				return Err(SpecBuildError::NoPostgres);
+			};
+			let dedicated = DedicatedDatabase {
+				size: profile.size,
+				name: format!("env_{}", target.environment.environment.id.simple()),
+				storage_gib: profile.storage_gib,
+				cpu_millis: profile.cpu_millis,
+				memory_mib: profile.memory_mib,
+				instances: profile.instances,
+				max_connections: profile.max_connections,
+				storage_class: server.dedicated_storage_class.clone(),
+				backup_bucket: None,
+				secret_key: DEDICATED_DATABASE_PASSWORD_SECRET.to_owned(),
+			};
+			Ok((None, Some(dedicated)))
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DedicatedProfile {
+	label: &'static str,
+	size: DedicatedDatabaseSize,
+	cpu_millis: u32,
+	memory_mib: u32,
+	storage_gib: u32,
+	instances: u16,
+	max_connections: u32,
+}
+
+const fn dedicated_profile(size: DatabaseSize) -> Option<DedicatedProfile> {
+	match size {
+		DatabaseSize::Shared => None,
+		DatabaseSize::S => {
+			Some(DedicatedProfile {
+				label: "s",
+				size: DedicatedDatabaseSize::S,
+				cpu_millis: 1_000,
+				memory_mib: 1_024,
+				storage_gib: 20,
+				instances: 1,
+				max_connections: 200,
+			})
+		}
+		DatabaseSize::M => {
+			Some(DedicatedProfile {
+				label: "m",
+				size: DedicatedDatabaseSize::M,
+				cpu_millis: 2_000,
+				memory_mib: 4_096,
+				storage_gib: 50,
+				instances: 2,
+				max_connections: 400,
+			})
+		}
+		DatabaseSize::L => {
+			Some(DedicatedProfile {
+				label: "l",
+				size: DedicatedDatabaseSize::L,
+				cpu_millis: 4_000,
+				memory_mib: 8_192,
+				storage_gib: 200,
+				instances: 3,
+				max_connections: 800,
+			})
+		}
+	}
+}
+
+/// Default per-process database connection pool size for a managed Postgres
+/// tier. Shared apps keep tiny pools (4 direct, 8 when multiplexed behind
+/// `PgBouncer`) so thousands of tenants cannot exhaust Postgres's
+/// `max_connections`.
+const fn default_db_max_connections(size: DatabaseSize, pooled_shared: bool) -> u32 {
+	match size {
+		DatabaseSize::Shared if pooled_shared => 8,
+		DatabaseSize::Shared => 4,
+		DatabaseSize::S => 20,
+		DatabaseSize::M => 40,
+		DatabaseSize::L => 80,
+	}
 }
 
 /// The hub serving a plan's hosted notifications: what is planned, where
@@ -1067,6 +1209,15 @@ mod tests {
 			postgres: Some(server()),
 			notifications: Some(hub()),
 		};
+		built_on(plan, names, &cluster, &BTreeMap::new())
+	}
+
+	fn built_on(
+		plan: &Plan,
+		names: &[&str],
+		cluster: &ClusterFacts,
+		variables: &BTreeMap<String, String>,
+	) -> ReleaseSpec {
 		let spec = spec(
 			plan,
 			&output(names),
@@ -1074,18 +1225,21 @@ mod tests {
 				environment: environment(),
 				deployment: 1,
 				hostname: "notes-acme.leptoskit.app",
-				cluster: &cluster,
-				variables: &BTreeMap::new(),
+				cluster,
+				variables,
 				secrets: &[],
 				domains: &[],
 				notifications: Some(TENANT),
 			},
 		)
 		.expect("a spec");
-		// Every spec validates, and its quota fits its processes at full
-		// scale with their surge.
+		// Every spec validates, and its quota fits its processes (plus any
+		// dedicated database) at full scale with their surge.
 		assert_eq!(spec.validate(), Ok(()));
-		assert_eq!(spec.policy.quota, Quota::for_processes(&spec.processes));
+		assert_eq!(
+			spec.policy.quota,
+			Quota::for_release(&spec.processes, spec.database.as_ref())
+		);
 		spec
 	}
 
@@ -1112,6 +1266,11 @@ mod tests {
 			host: "postgres-rw.leptoskit-postgres.svc".to_owned(),
 			port: 5432,
 			tls: true,
+			pooler_host: None,
+			pooler_port: None,
+			dedicated_supported: false,
+			dedicated_storage_class: None,
+			shared_storage_limit_mib: None,
 		}
 	}
 
@@ -1266,19 +1425,80 @@ mod tests {
 			);
 		}
 
+		// Shared unpooled Postgres defaults to 4 connections per process.
+		assert_eq!(
+			spec.processes[0]
+				.env
+				.get(DB_MAX_CONNECTIONS)
+				.map(String::as_str),
+			Some("4")
+		);
+		assert!(
+			!spec.processes[1].env.contains_key(DB_MAX_CONNECTIONS),
+			"services without DB should not get DB_MAX_CONNECTIONS"
+		);
+
 		// More than one replica, unlike SQLite.
 		assert_eq!(spec.processes[0].scale.max, 3);
+		assert_eq!(spec.database, None);
 		assert_eq!(
 			spec.policy.database,
 			Some(DatabaseAccess {
 				namespace: "leptoskit-postgres".to_owned(),
 				port: 5432,
+				pooler_port: None,
 			})
 		);
 	}
 
 	#[test]
-	fn a_dedicated_instance_is_refused() {
+	fn shared_postgres_with_pooler_sets_pool_size_and_opens_distinct_port() {
+		let cloud = resolve(
+			"[app]\nname = \"notes\"\n[db]\ndialect = \"postgres\"\n[cloud]\nproject = \
+			 \"notes\"\n[cloud.environments.production]\nmin = 1\n",
+		);
+		let mut pooled_server = server();
+		pooled_server.pooler_host = Some("shared-pooler-rw.leptoskit-postgres.svc".to_owned());
+		pooled_server.pooler_port = Some(6432);
+		let cluster = ClusterFacts {
+			runtime_class: Some("gvisor".to_owned()),
+			wakes_sleeping: true,
+			postgres: Some(pooled_server),
+			notifications: None,
+		};
+		let plan = plan(production(&cloud), None, &AppFacts::default(), &cluster).unwrap();
+		let spec = built_on(&plan, &["app"], &cluster, &BTreeMap::new());
+		assert_eq!(
+			spec.processes[0]
+				.env
+				.get(DB_MAX_CONNECTIONS)
+				.map(String::as_str),
+			Some("8")
+		);
+		assert_eq!(
+			spec.policy.database,
+			Some(DatabaseAccess {
+				namespace: "leptoskit-postgres".to_owned(),
+				port: 5432,
+				pooler_port: Some(6432),
+			})
+		);
+
+		// Explicit user override in variables is respected.
+		let mut vars = BTreeMap::new();
+		vars.insert(DB_MAX_CONNECTIONS.to_owned(), "12".to_owned());
+		let overridden = built_on(&plan, &["app"], &cluster, &vars);
+		assert_eq!(
+			overridden.processes[0]
+				.env
+				.get(DB_MAX_CONNECTIONS)
+				.map(String::as_str),
+			Some("12")
+		);
+	}
+
+	#[test]
+	fn a_dedicated_instance_is_refused_unless_cluster_supports_dedicated() {
 		let cloud = resolve(
 			"[app]\nname = \"notes\"\n[db]\ndialect = \"postgres\"\n[cloud]\nproject = \
 			 \"notes\"\n[cloud.database]\nsize = \"m\"\n",
@@ -1293,6 +1513,84 @@ mod tests {
 				size: DatabaseSize::M
 			})
 		);
+
+		// When the cluster advertises dedicated_supported, S/M/L plan and
+		// produce a validated ReleaseSpec with DedicatedDatabase and no
+		// shared DB door.
+		for (size_str, expected_size, cpu, mem, gib, instances, max_conn, app_pool) in [
+			(
+				"s",
+				DedicatedDatabaseSize::S,
+				1_000,
+				1_024,
+				20,
+				1,
+				200,
+				"20",
+			),
+			(
+				"m",
+				DedicatedDatabaseSize::M,
+				2_000,
+				4_096,
+				50,
+				2,
+				400,
+				"40",
+			),
+			(
+				"l",
+				DedicatedDatabaseSize::L,
+				4_000,
+				8_192,
+				200,
+				3,
+				800,
+				"80",
+			),
+		] {
+			let toml = format!(
+				"[app]\nname = \"notes\"\n[db]\ndialect = \"postgres\"\n[cloud]\nproject = \
+				 \"notes\"\n[cloud.database]\nsize = \"{size_str}\"\n"
+			);
+			let cloud = resolve(&toml);
+			let mut dedicated_server = server();
+			dedicated_server.dedicated_supported = true;
+			dedicated_server.dedicated_storage_class = Some("hcloud-volumes".to_owned());
+			let cluster = ClusterFacts {
+				runtime_class: Some("gvisor".to_owned()),
+				wakes_sleeping: true,
+				postgres: Some(dedicated_server),
+				notifications: None,
+			};
+			let plan = plan(production(&cloud), None, &AppFacts::default(), &cluster).unwrap();
+			assert!(
+				plan.fine_print
+					.iter()
+					.any(|line| line.contains("dedicated") && line.contains("CloudNativePG")),
+				"{:?}",
+				plan.fine_print
+			);
+			let spec = built_on(&plan, &["app"], &cluster, &BTreeMap::new());
+			assert_eq!(spec.policy.database, None);
+			assert_eq!(
+				spec.processes[0]
+					.env
+					.get(DB_MAX_CONNECTIONS)
+					.map(String::as_str),
+				Some(app_pool)
+			);
+			let db = spec.database.as_ref().expect("dedicated database");
+			assert_eq!(db.size, expected_size);
+			assert_eq!(db.cpu_millis, cpu);
+			assert_eq!(db.memory_mib, mem);
+			assert_eq!(db.storage_gib, gib);
+			assert_eq!(db.instances, instances);
+			assert_eq!(db.max_connections, max_conn);
+			assert_eq!(db.storage_class.as_deref(), Some("hcloud-volumes"));
+			assert_eq!(db.secret_key, DEDICATED_DATABASE_PASSWORD_SECRET);
+			assert!(db.name.starts_with("env_"));
+		}
 	}
 
 	#[test]

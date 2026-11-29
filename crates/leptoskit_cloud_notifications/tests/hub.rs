@@ -683,6 +683,8 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 				role: name.clone(),
 				size: leptoskit_cloud::size::DatabaseSize::Shared,
 				backups: leptoskit_cloud::size::Backups::Daily,
+				storage_limit_bytes: None,
+				dedicated: false,
 			},
 			"tenant-password",
 		)
@@ -747,6 +749,8 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 		role: name.clone(),
 		size: leptoskit_cloud::size::DatabaseSize::Shared,
 		backups: leptoskit_cloud::size::Backups::Daily,
+		storage_limit_bytes: None,
+		dedicated: false,
 	};
 	leptoskit_cloud_worker::Postgres::new(admin.as_str())
 		.expect("an administrator")

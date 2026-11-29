@@ -290,3 +290,62 @@ fn cold_storage_max_connections_and_per_node_isolation() {
 	}
 	assert!(config.validate().is_err());
 }
+
+#[test]
+fn postgres_pooler_shards_and_storage_limit_validation() {
+	use leptoskit_cloud_platform::config::PoolMode;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
+	assert!(config.postgres.pooler.enabled);
+	assert_eq!(config.postgres.pooler.instances, 2);
+	assert_eq!(config.postgres.pooler.pool_mode, PoolMode::Transaction);
+	assert_eq!(config.postgres.pooler.max_client_conn, 2000);
+	assert_eq!(config.postgres.pooler.default_pool_size, 25);
+	assert_eq!(config.postgres.pooler.max_db_connections, 50);
+	assert_eq!(config.postgres.tenant_storage_limit_mib, 1024);
+	assert_eq!(config.postgres.shards, 1);
+
+	// Custom TOML overrides parse cleanly and round-trip.
+	let with_pooler = include_str!("../examples/launch.toml").replace(
+		"[postgres]\n",
+		"[postgres]\nshards = 3\ntenant_storage_limit_mib = 2048\n",
+	) + "\n[postgres.pooler]\nenabled = true\ninstances = 3\npool_mode = \
+	                       \"session\"\nmax_client_conn = 4000\ndefault_pool_size = \
+	                       40\nmax_db_connections = 80\n";
+	let parsed = PlatformConfig::parse(&with_pooler).unwrap();
+	parsed.validate().unwrap();
+	assert_eq!(parsed.postgres.shards, 3);
+	assert_eq!(parsed.postgres.tenant_storage_limit_mib, 2048);
+	assert!(parsed.postgres.pooler.enabled);
+	assert_eq!(parsed.postgres.pooler.instances, 3);
+	assert_eq!(parsed.postgres.pooler.pool_mode, PoolMode::Session);
+	assert_eq!(parsed.postgres.pooler.max_client_conn, 4000);
+	assert_eq!(parsed.postgres.pooler.default_pool_size, 40);
+	assert_eq!(parsed.postgres.pooler.max_db_connections, 80);
+	let roundtrip = PlatformConfig::parse(&toml::to_string(&parsed).unwrap()).unwrap();
+	assert_eq!(roundtrip.postgres.pooler, parsed.postgres.pooler);
+	assert_eq!(roundtrip.postgres.shards, parsed.postgres.shards);
+	assert_eq!(
+		roundtrip.postgres.tenant_storage_limit_mib,
+		parsed.postgres.tenant_storage_limit_mib
+	);
+
+	config.postgres.shards = 64;
+	config.postgres.tenant_storage_limit_mib = 0;
+	config.postgres.pooler.pool_mode = PoolMode::Session;
+	config.validate().unwrap();
+
+	let invalid_cases: [fn(&mut PlatformConfig); 6] = [
+		|c| c.postgres.shards = 0,
+		|c| c.postgres.shards = 65,
+		|c| c.postgres.pooler.instances = 0,
+		|c| c.postgres.pooler.max_client_conn = 49,
+		|c| c.postgres.pooler.default_pool_size = 0,
+		|c| c.postgres.pooler.max_db_connections = 0,
+	];
+	for mutate in invalid_cases {
+		let mut bad = config.clone();
+		mutate(&mut bad);
+		assert!(bad.validate().is_err());
+	}
+}

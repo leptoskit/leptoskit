@@ -30,7 +30,11 @@ use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 
+use crate::spec::DEDICATED_POOLER_CPU_LIMIT_MILLIS;
+use crate::spec::DEDICATED_POOLER_CPU_REQUEST_MILLIS;
+use crate::spec::DEDICATED_POOLER_MEMORY_MIB;
 use crate::spec::DatabaseAccess;
+use crate::spec::DedicatedDatabase;
 use crate::spec::Egress;
 use crate::spec::PlatformService;
 use crate::spec::Policy;
@@ -136,6 +140,11 @@ pub fn worker_rbac(
 			rule(
 				"policy",
 				&["poddisruptionbudgets"],
+				&["list", "patch", "delete"],
+			),
+			rule(
+				"postgresql.cnpg.io",
+				&["clusters", "poolers"],
 				&["list", "patch", "delete"],
 			),
 		]),
@@ -725,6 +734,8 @@ pub enum Object {
 	Ingress(networking::Ingress),
 	InterceptorRoute(InterceptorRoute),
 	ScaledObject(ScaledObject),
+	CnpgCluster(CnpgCluster),
+	CnpgPooler(CnpgPooler),
 }
 
 impl Object {
@@ -746,6 +757,8 @@ impl Object {
 			Self::Ingress(_) => "Ingress",
 			Self::InterceptorRoute(_) => "InterceptorRoute",
 			Self::ScaledObject(_) => "ScaledObject",
+			Self::CnpgCluster(_) => "Cluster",
+			Self::CnpgPooler(_) => "Pooler",
 		}
 	}
 
@@ -787,6 +800,8 @@ impl Object {
 			Self::Ingress(o) => &o.metadata,
 			Self::InterceptorRoute(o) => &o.metadata,
 			Self::ScaledObject(o) => &o.metadata,
+			Self::CnpgCluster(o) => &o.metadata,
+			Self::CnpgPooler(o) => &o.metadata,
 		}
 	}
 }
@@ -877,10 +892,141 @@ pub struct Concurrency {
 	pub target_value: u32,
 }
 
+/// `CloudNativePG` `Cluster` (`postgresql.cnpg.io/v1`) for a tenant's
+/// dedicated managed Postgres instance inside its own namespace.
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgCluster {
+	#[serde(rename = "apiVersion")]
+	pub api_version: &'static str,
+	pub kind: &'static str,
+	pub metadata: meta::ObjectMeta,
+	pub spec: CnpgClusterSpec,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgClusterSpec {
+	pub instances: u16,
+	pub enable_superuser_access: bool,
+	pub bootstrap: CnpgBootstrap,
+	pub postgresql: CnpgPostgresqlConfig,
+	pub resources: core::ResourceRequirements,
+	pub storage: CnpgStorage,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub affinity: Option<CnpgAffinity>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub backup: Option<CnpgBackup>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgBootstrap {
+	pub initdb: CnpgInitDb,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgInitDb {
+	pub database: String,
+	pub owner: String,
+	pub secret: core::LocalObjectReference,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgPostgresqlConfig {
+	pub parameters: BTreeMap<String, String>,
+	pub pg_hba: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgStorage {
+	pub size: String,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub storage_class: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgAffinity {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub pod_anti_affinity_type: Option<&'static str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub node_selector: Option<BTreeMap<String, String>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tolerations: Option<Vec<core::Toleration>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgBackup {
+	pub barman_object_store: CnpgBarmanObjectStore,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgBarmanObjectStore {
+	pub destination_path: String,
+	pub wal: CnpgWalConfig,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgWalConfig {
+	pub compression: &'static str,
+}
+
+/// `CloudNativePG` `Pooler` (`postgresql.cnpg.io/v1`) running `PgBouncer` in
+/// transaction mode in front of a dedicated `Cluster/db`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgPooler {
+	#[serde(rename = "apiVersion")]
+	pub api_version: &'static str,
+	pub kind: &'static str,
+	pub metadata: meta::ObjectMeta,
+	pub spec: CnpgPoolerSpec,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgPoolerSpec {
+	pub cluster: core::LocalObjectReference,
+	pub instances: u16,
+	#[serde(rename = "type")]
+	pub pooler_type: &'static str,
+	pub pgbouncer: CnpgPgBouncer,
+	pub template: CnpgPoolerTemplate,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgPgBouncer {
+	pub pool_mode: &'static str,
+	pub parameters: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgPoolerTemplate {
+	pub spec: CnpgPoolerPodSpec,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CnpgPoolerPodSpec {
+	pub containers: Vec<CnpgPoolerContainer>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub node_selector: Option<BTreeMap<String, String>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tolerations: Option<Vec<core::Toleration>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgPoolerContainer {
+	pub name: &'static str,
+	pub resources: core::ResourceRequirements,
+}
+
 /// The Kubernetes objects of one release, in one deterministic order: the
 /// namespace first, then what shapes it (quota, limit range, network), then
-/// what runs in it (account, secrets, claims, deployments, services,
-/// scaling, disruption budgets), then what fronts it (ingresses).
+/// what runs in it (account, secrets, claims, dedicated database, deployments,
+/// services, scaling, disruption budgets), then what fronts it (ingresses).
 ///
 /// # Errors
 /// [`ManifestError`] when the spec cannot be honored: an invalid spec, a
@@ -917,6 +1063,9 @@ pub fn manifests(
 	objects.push(service_account_object(&namespace, &labels));
 	objects.extend(secret_objects(spec, secrets, &namespace, &labels)?);
 	objects.extend(claim_objects(spec, &namespace, &labels));
+	objects.extend(dedicated_database_objects(
+		spec, cluster, &namespace, &labels,
+	));
 	objects.extend(deployment_objects(spec, cluster, &namespace, &labels)?);
 	objects.extend(service_objects(spec, &namespace, &labels));
 	objects.extend(platform_objects(spec, &namespace, &labels));
@@ -1096,6 +1245,24 @@ fn quota_objects(
 		}),
 		status: None,
 	})];
+	// When a dedicated CloudNativePG cluster runs in this namespace, CNPG's
+	// operator-managed containers (`postgres`, `bootstrap-controller`,
+	// `pgbouncer`) do not declare `ephemeral-storage` requests/limits. Supply
+	// LimitRange defaults so Kubernetes's `ResourceQuota` admits them.
+	let (default_limits, default_requests) = if spec.database.is_some() {
+		(
+			Some(BTreeMap::from([(
+				"ephemeral-storage".to_owned(),
+				memory_mib(ephemeral_limit_mib),
+			)])),
+			Some(BTreeMap::from([(
+				"ephemeral-storage".to_owned(),
+				memory_mib(ephemeral_request_mib),
+			)])),
+		)
+	} else {
+		(None, None)
+	};
 	objects.push(Object::LimitRange(core::LimitRange {
 		metadata: object_meta(Some(namespace), "limits", labels),
 		spec: Some(core::LimitRangeSpec {
@@ -1110,8 +1277,8 @@ fn quota_objects(
 					),
 				])),
 				min: None,
-				default: None,
-				default_request: None,
+				default: default_limits,
+				default_request: default_requests,
 				max_limit_request_ratio: None,
 			}],
 		}),
@@ -1158,6 +1325,9 @@ fn network_policies(
 	}
 	if let Some(database) = &spec.policy.database {
 		policies.push(database_policy(database, namespace, labels));
+	}
+	if spec.database.is_some() {
+		policies.push(dedicated_database_policy(namespace, labels));
 	}
 	for service in &spec.platform {
 		policies.push(platform_policy(service, namespace, labels));
@@ -1397,15 +1567,22 @@ fn internet_policy(
 	)
 }
 
-/// The database's namespace, on its port and nothing else.
+/// The database's namespace, on its port (and optional `PgBouncer` pooler port)
+/// and nothing else.
 fn database_policy(
 	database: &DatabaseAccess,
 	namespace: &str,
 	labels: &BTreeMap<String, String>,
 ) -> Object {
+	let mut ports = vec![tcp_door(database.port)];
+	if let Some(pooler_port) = database.pooler_port
+		&& pooler_port != database.port
+	{
+		ports.push(tcp_door(pooler_port));
+	}
 	let to = vec![networking::NetworkPolicyEgressRule {
 		to: Some(vec![peer_from_namespace(&database.namespace)]),
-		ports: Some(vec![tcp_door(database.port)]),
+		ports: Some(ports),
 	}];
 	network_policy(
 		"allow-database",
@@ -1414,6 +1591,34 @@ fn database_policy(
 		&["Egress"],
 		None,
 		Some(to),
+	)
+}
+
+/// Explicit intra-namespace TCP 5432 access between tenant pods,
+/// `Pooler/db-pooler`, and `Cluster/db`, plus `cnpg-system` operator probes on
+/// TCP 8000 / 9127.
+fn dedicated_database_policy(namespace: &str, labels: &BTreeMap<String, String>) -> Object {
+	let ingress = vec![
+		networking::NetworkPolicyIngressRule {
+			from: Some(vec![same_namespace_peer()]),
+			ports: Some(vec![tcp_door(5432)]),
+		},
+		networking::NetworkPolicyIngressRule {
+			from: Some(vec![peer_from_namespace("cnpg-system")]),
+			ports: Some(vec![tcp_door(8000), tcp_door(9127)]),
+		},
+	];
+	let egress = vec![networking::NetworkPolicyEgressRule {
+		to: Some(vec![same_namespace_peer()]),
+		ports: Some(vec![tcp_door(5432)]),
+	}];
+	network_policy(
+		"allow-dedicated-database",
+		namespace,
+		labels,
+		&["Ingress", "Egress"],
+		Some(ingress),
+		Some(egress),
 	)
 }
 
@@ -1481,8 +1686,9 @@ fn service_account_object(namespace: &str, labels: &BTreeMap<String, String>) ->
 	})
 }
 
-/// One Secret per process that reads any, with the values base64-encoded
-/// into the data — the only place a secret value ever appears.
+/// One Secret per process that reads any, plus `db-credentials` when the
+/// release provisions a dedicated CNPG database — with the values
+/// base64-encoded into the data, the only place a secret value ever appears.
 fn secret_objects(
 	spec: &ReleaseSpec,
 	secrets: &SecretValues,
@@ -1510,6 +1716,32 @@ fn secret_objects(
 		objects.push(Object::Secret(core::Secret {
 			metadata: object_meta(Some(namespace), &secret_name(process), labels),
 			type_: Some("Opaque".to_owned()),
+			data: Some(data),
+			immutable: None,
+			string_data: None,
+		}));
+	}
+	if let Some(db) = &spec.database {
+		let password = secrets.get(&db.secret_key).ok_or_else(|| {
+			ManifestError::MissingSecret {
+				process: "db".to_owned(),
+				variable: "password".to_owned(),
+				key: db.secret_key.clone(),
+			}
+		})?;
+		let data = BTreeMap::from([
+			(
+				"username".to_owned(),
+				ByteString(db.name.as_bytes().to_vec()),
+			),
+			(
+				"password".to_owned(),
+				ByteString(password.as_bytes().to_vec()),
+			),
+		]);
+		objects.push(Object::Secret(core::Secret {
+			metadata: object_meta(Some(namespace), "db-credentials", labels),
+			type_: Some("kubernetes.io/basic-auth".to_owned()),
 			data: Some(data),
 			immutable: None,
 			string_data: None,
@@ -1544,6 +1776,187 @@ fn claim_objects(
 		}
 	}
 	objects
+}
+
+fn dedicated_database_objects(
+	spec: &ReleaseSpec,
+	cluster: &ClusterProfile,
+	namespace: &str,
+	labels: &BTreeMap<String, String>,
+) -> Vec<Object> {
+	let Some(db) = &spec.database else {
+		return Vec::new();
+	};
+	vec![
+		dedicated_cnpg_cluster(db, cluster, namespace, labels),
+		dedicated_cnpg_pooler(db, cluster, namespace, labels),
+	]
+}
+
+fn cluster_tolerations(cluster: &ClusterProfile) -> Option<Vec<core::Toleration>> {
+	(!cluster.tenant_tolerations.is_empty()).then(|| {
+		cluster
+			.tenant_tolerations
+			.iter()
+			.map(|toleration| {
+				core::Toleration {
+					key: Some(toleration.key.clone()),
+					operator: Some(toleration.operator.clone()),
+					value: toleration.value.clone(),
+					effect: Some(toleration.effect.clone()),
+					toleration_seconds: None,
+				}
+			})
+			.collect()
+	})
+}
+
+fn dedicated_cnpg_cluster(
+	db: &DedicatedDatabase,
+	cluster: &ClusterProfile,
+	namespace: &str,
+	labels: &BTreeMap<String, String>,
+) -> Object {
+	let node_selector =
+		(!cluster.tenant_node_selector.is_empty()).then(|| cluster.tenant_node_selector.clone());
+	let tolerations = cluster_tolerations(cluster);
+	let pod_anti_affinity_type = (db.instances > 1).then_some("preferred");
+	let affinity =
+		(pod_anti_affinity_type.is_some() || node_selector.is_some() || tolerations.is_some())
+			.then_some(CnpgAffinity {
+				pod_anti_affinity_type,
+				node_selector,
+				tolerations,
+			});
+	let backup = db.backup_bucket.as_ref().map(|destination_path| {
+		CnpgBackup {
+			barman_object_store: CnpgBarmanObjectStore {
+				destination_path: destination_path.clone(),
+				wal: CnpgWalConfig {
+					compression: "gzip",
+				},
+			},
+		}
+	});
+	let resources = core::ResourceRequirements {
+		limits: Some(BTreeMap::from([
+			("cpu".to_owned(), cpu_millis(db.cpu_millis)),
+			("memory".to_owned(), memory_mib(db.memory_mib)),
+		])),
+		requests: Some(BTreeMap::from([
+			("cpu".to_owned(), cpu_millis(db.cpu_millis)),
+			("memory".to_owned(), memory_mib(db.memory_mib)),
+		])),
+		claims: None,
+	};
+	Object::CnpgCluster(CnpgCluster {
+		api_version: "postgresql.cnpg.io/v1",
+		kind: "Cluster",
+		metadata: object_meta(Some(namespace), "db", labels),
+		spec: CnpgClusterSpec {
+			instances: db.instances,
+			enable_superuser_access: false,
+			bootstrap: CnpgBootstrap {
+				initdb: CnpgInitDb {
+					database: db.name.clone(),
+					owner: db.name.clone(),
+					secret: core::LocalObjectReference {
+						name: "db-credentials".to_owned(),
+					},
+				},
+			},
+			postgresql: CnpgPostgresqlConfig {
+				parameters: BTreeMap::from([(
+					"max_connections".to_owned(),
+					db.max_connections.to_string(),
+				)]),
+				pg_hba: vec![
+					"hostnossl all all 0.0.0.0/0 reject",
+					"hostnossl all all ::/0 reject",
+					"hostssl all all 0.0.0.0/0 scram-sha-256",
+					"hostssl all all ::/0 scram-sha-256",
+				],
+			},
+			resources,
+			storage: CnpgStorage {
+				size: format!("{}Gi", db.storage_gib),
+				storage_class: db.storage_class.clone(),
+			},
+			affinity,
+			backup,
+		},
+	})
+}
+
+fn dedicated_cnpg_pooler(
+	db: &DedicatedDatabase,
+	cluster: &ClusterProfile,
+	namespace: &str,
+	labels: &BTreeMap<String, String>,
+) -> Object {
+	let max_client_conn = db.max_connections.saturating_mul(4).max(200);
+	let max_db_connections = (db.max_connections.saturating_mul(3) / 4).max(15);
+	let default_pool_size = (max_db_connections / 2).max(10);
+	let node_selector =
+		(!cluster.tenant_node_selector.is_empty()).then(|| cluster.tenant_node_selector.clone());
+	let tolerations = cluster_tolerations(cluster);
+	let resources = core::ResourceRequirements {
+		limits: Some(BTreeMap::from([
+			(
+				"cpu".to_owned(),
+				cpu_millis(DEDICATED_POOLER_CPU_LIMIT_MILLIS),
+			),
+			("memory".to_owned(), memory_mib(DEDICATED_POOLER_MEMORY_MIB)),
+		])),
+		requests: Some(BTreeMap::from([
+			(
+				"cpu".to_owned(),
+				cpu_millis(DEDICATED_POOLER_CPU_REQUEST_MILLIS),
+			),
+			("memory".to_owned(), memory_mib(DEDICATED_POOLER_MEMORY_MIB)),
+		])),
+		claims: None,
+	};
+	Object::CnpgPooler(CnpgPooler {
+		api_version: "postgresql.cnpg.io/v1",
+		kind: "Pooler",
+		metadata: object_meta(Some(namespace), "db-pooler", labels),
+		spec: CnpgPoolerSpec {
+			cluster: core::LocalObjectReference {
+				name: "db".to_owned(),
+			},
+			instances: db.pooler_instances(),
+			pooler_type: "rw",
+			pgbouncer: CnpgPgBouncer {
+				pool_mode: "transaction",
+				parameters: BTreeMap::from([
+					(
+						"default_pool_size".to_owned(),
+						default_pool_size.to_string(),
+					),
+					(
+						"ignore_startup_parameters".to_owned(),
+						"extra_float_digits,search_path".to_owned(),
+					),
+					("max_client_conn".to_owned(), max_client_conn.to_string()),
+					(
+						"max_db_connections".to_owned(),
+						max_db_connections.to_string(),
+					),
+				]),
+			},
+			template: CnpgPoolerTemplate {
+				spec: CnpgPoolerPodSpec {
+					containers: vec![CnpgPoolerContainer {
+						name: "pgbouncer",
+						resources,
+					}],
+					node_selector,
+					tolerations,
+				},
+			},
+		},
+	})
 }
 
 fn deployment_objects(

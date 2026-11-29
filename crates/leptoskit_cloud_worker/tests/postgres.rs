@@ -36,6 +36,8 @@ fn step(name: &str) -> DatabaseStep {
 		role: name.to_owned(),
 		size: DatabaseSize::Shared,
 		backups: Backups::default(),
+		storage_limit_bytes: None,
+		dedicated: false,
 	}
 }
 
@@ -313,4 +315,161 @@ async fn a_hosted_notifications_database_is_made_closed_and_dropped() {
 		.await
 		.expect("asks");
 	assert!(left.is_none());
+}
+
+#[tokio::test]
+async fn shared_database_disk_metering_and_read_only_quota_enforcement() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, _admin) = administrator(&server).await;
+	let postgres = Postgres::new(&address).expect("an address");
+
+	let env_a = "env_11111111111111111111111111111111";
+	let env_b = "env_22222222222222222222222222222222";
+	let ntf_a = "ntf_11111111111111111111111111111111";
+	postgres.ensure(&step(env_a), "pw-a").await.expect("env_a");
+	postgres.ensure(&step(env_b), "pw-b").await.expect("env_b");
+	postgres.ensure(&step(ntf_a), "pw-n").await.expect("ntf_a");
+
+	// Non-managed names are rejected before issuing any SQL.
+	assert!(postgres.measure_database_bytes("postgres").await.is_err());
+	assert!(postgres.set_read_only("postgres", true).await.is_err());
+	assert!(
+		postgres
+			.enforce_storage_quota("template1", 1)
+			.await
+			.is_err()
+	);
+
+	// Single-DB and batch size measurement return realistic positive sizes and
+	// batch measurement only reports env_* tenant databases.
+	let size_a = postgres
+		.measure_database_bytes(env_a)
+		.await
+		.expect("measure env_a");
+	assert!(
+		size_a > 0,
+		"expected positive pg_database_size, got {size_a}"
+	);
+
+	let all_sizes = postgres
+		.measure_all_database_bytes()
+		.await
+		.expect("measure all");
+	assert_eq!(all_sizes.len(), 2, "{all_sizes:?}");
+	assert_eq!(all_sizes.get(env_a), Some(&size_a));
+	assert!(all_sizes.contains_key(env_b));
+	assert!(!all_sizes.contains_key(ntf_a));
+
+	// Connect as tenant env_a and create a table while read-write.
+	let connect_tenant = |db_name: &str, pw: &str| {
+		let mut url = url::Url::parse(&address).expect("url");
+		url.set_username(db_name).expect("user");
+		url.set_password(Some(pw)).expect("pw");
+		url.set_path(&format!("/{db_name}"));
+		async move {
+			let (client, connection) = tokio_postgres::connect(url.as_str(), tokio_postgres::NoTls)
+				.await
+				.expect("tenant connects");
+			tokio::spawn(connection);
+			client
+		}
+	};
+
+	let tenant = connect_tenant(env_a, "pw-a").await;
+	tenant
+		.batch_execute(
+			"CREATE TABLE items (id INT PRIMARY KEY, body TEXT); INSERT INTO items VALUES (1, \
+			 'ok');",
+		)
+		.await
+		.expect("initial write succeeds");
+	drop(tenant);
+
+	// Enforce a quota smaller than env_a's current size -> flips read-only.
+	let (measured, read_only) = postgres
+		.enforce_storage_quota(env_a, 1)
+		.await
+		.expect("enforce low quota");
+	assert!(measured >= size_a);
+	assert!(read_only);
+	assert!(
+		postgres
+			.read_only_databases()
+			.await
+			.expect("read_only_databases")
+			.contains(env_a)
+	);
+
+	// New tenant sessions can SELECT, while INSERT / CREATE TABLE fail with
+	// SQLSTATE 25006 (read_only_sql_transaction).
+	let read_only_client = connect_tenant(env_a, "pw-a").await;
+	let body: String = read_only_client
+		.query_one("SELECT body FROM items WHERE id = 1", &[])
+		.await
+		.expect("SELECT still succeeds in read-only mode")
+		.get(0);
+	assert_eq!(body, "ok");
+
+	let insert_err = read_only_client
+		.batch_execute("INSERT INTO items VALUES (2, 'blocked')")
+		.await
+		.expect_err("INSERT must be blocked when read-only");
+	assert_eq!(
+		insert_err.code().map(tokio_postgres::error::SqlState::code),
+		Some("25006")
+	);
+	let ddl_err = read_only_client
+		.batch_execute("CREATE TABLE blocked (id INT)")
+		.await
+		.expect_err("CREATE TABLE must be blocked when read-only");
+	assert_eq!(
+		ddl_err.code().map(tokio_postgres::error::SqlState::code),
+		Some("25006")
+	);
+	drop(read_only_client);
+
+	// Redeploying with a storage_limit_bytes still below current size keeps
+	// the database read-only despite `ALTER DATABASE ... RESET ALL`.
+	let mut over_quota_step = step(env_a);
+	over_quota_step.storage_limit_bytes = Some(1);
+	postgres
+		.ensure(&over_quota_step, "pw-a")
+		.await
+		.expect("re-ensure preserves quota");
+	assert!(
+		postgres
+			.read_only_databases()
+			.await
+			.expect("read_only_databases")
+			.contains(env_a)
+	);
+
+	// Raising the quota above current size restores read-write immediately.
+	let (measured_after, read_only_after) = postgres
+		.enforce_storage_quota(env_a, measured.saturating_add(1024 * 1024))
+		.await
+		.expect("enforce higher quota");
+	assert!(measured_after > 0);
+	assert!(!read_only_after);
+	assert!(
+		!postgres
+			.read_only_databases()
+			.await
+			.expect("read_only_databases")
+			.contains(env_a)
+	);
+
+	let restored_client = connect_tenant(env_a, "pw-a").await;
+	restored_client
+		.batch_execute("INSERT INTO items VALUES (2, 'restored')")
+		.await
+		.expect("writes succeed again once back under quota");
+	let count: i64 = restored_client
+		.query_one("SELECT count(*) FROM items", &[])
+		.await
+		.expect("count")
+		.get(0);
+	assert_eq!(count, 2);
 }

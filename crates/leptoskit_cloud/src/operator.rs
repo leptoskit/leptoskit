@@ -74,6 +74,62 @@ pub struct ClusterPostgres {
 	/// `?sslmode=require` or `?sslmode=disable`. It must be said. `require`
 	/// encrypts and doesn't check the server's certificate.
 	pub tls: bool,
+	/// Optional `PgBouncer` pooler Service host (such as
+	/// `shared-pooler-rw.leptoskit-postgres.svc`). When set, app processes
+	/// connect through this host while cluster workers still connect directly
+	/// to `host` for role and database administration.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_host: Option<String>,
+	/// Optional `PgBouncer` pooler port. Defaults to `port` when omitted.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_port: Option<u16>,
+	/// Whether this cluster can host dedicated `CloudNativePG` clusters
+	/// (`DatabaseSize::{S, M, L}`) inside tenant namespaces.
+	#[serde(default)]
+	pub dedicated_supported: bool,
+	/// Optional Kubernetes `StorageClass` used for dedicated Postgres PVCs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub dedicated_storage_class: Option<String>,
+	/// Optional per-database disk quota in MiB enforced by the cluster worker
+	/// on shared Postgres databases.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shared_storage_limit_mib: Option<u64>,
+}
+
+impl ClusterPostgres {
+	/// The host app processes connect to for shared databases: the `PgBouncer`
+	/// pooler when configured, or the direct Postgres Service otherwise.
+	#[must_use]
+	pub fn app_host(&self) -> &str {
+		self.pooler_host.as_deref().unwrap_or(&self.host)
+	}
+
+	/// The port app processes connect to for shared databases: `pooler_port`
+	/// when `pooler_host` is configured, defaulting to `port`.
+	#[must_use]
+	pub const fn app_port(&self) -> u16 {
+		if self.pooler_host.is_some() {
+			match self.pooler_port {
+				Some(port) => port,
+				None => self.port,
+			}
+		} else {
+			self.port
+		}
+	}
+
+	/// A pooler port to open in the network policy when it differs from `port`.
+	#[must_use]
+	pub const fn distinct_pooler_port(&self) -> Option<u16> {
+		if self.pooler_host.is_some()
+			&& let Some(pooler_port) = self.pooler_port
+			&& pooler_port != self.port
+		{
+			return Some(pooler_port);
+		}
+
+		None
+	}
 }
 
 /// A cluster environments run on.

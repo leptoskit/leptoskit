@@ -1221,6 +1221,6 @@ What the code doesn't establish, and the docs mustn't claim until someone has do
 - no live Hetzner/Cloudflare/S3/Stripe cluster acceptance run has been completed yet (offline tests, loopback kube tests, fake control-plane CLI tests, and Postgres tests pass, but live provider credentials have not been exercised);
 - [Apple's macOS licence](https://www.apple.com/legal/sla/docs/macOSSequoia.pdf) restricts running other people's builds on our own Macs, and needs legal review before a macOS pool is offered;
 - isolation is designed around gVisor and single-tenant build sandboxes (`--build-sandbox`), and hasn't had a live penetration test or external audit;
-- dedicated Postgres tiers (`s`, `m`, `l`), cluster-worker database dump/restore, and automatic bucket provisioning for `[cloud.storage.buckets.<name>]` are not wired yet;
+- dedicated Postgres tiers (`s`, `m`, `l`) now plan and render in-namespace CloudNativePG `Cluster`/`Pooler` manifests when a cluster advertises `dedicated_supported: true` (alongside PgBouncer pooling and worker-enforced shared DB disk quotas), while live-cluster CNPG operator testing, cluster-worker database dump/restore, and automatic bucket provisioning for `[cloud.storage.buckets.<name>]` remain unexercised or unwired;
 - the control plane's operation rate limits remain in-process memory per replica;
 - the default domains (`cloud.leptoskit.dev`, `*.leptoskit.app`) are configuration defaults, not registered infrastructure.

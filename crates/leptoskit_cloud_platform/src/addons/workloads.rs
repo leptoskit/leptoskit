@@ -391,6 +391,8 @@ pub(super) fn worker_documents(
 		"database".to_owned(),
 		"--postgres-ca".to_owned(),
 		"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+		"--postgres-storage-limit-mib".to_owned(),
+		config.postgres.tenant_storage_limit_mib.to_string(),
 		"--status-interval-seconds".to_owned(),
 		workers.status_interval_seconds.to_string(),
 	];

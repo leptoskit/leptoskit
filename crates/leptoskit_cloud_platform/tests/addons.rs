@@ -679,3 +679,138 @@ fn every_control_plane_replica_runs_the_sweeper() {
 		]
 	);
 }
+
+#[test]
+fn shared_postgres_pooler_and_multi_shard_generation() {
+	use leptoskit_cloud_platform::config::PoolMode;
+
+	// Default growth config emits shared-pooler-rw targeting Cluster/shared on
+	// the platform pool.
+	let mut config = PlatformConfig::parse(include_str!("../examples/growth.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let pooler = docs
+		.iter()
+		.find(|d| d["kind"] == "Pooler" && d["metadata"]["name"] == "shared-pooler-rw")
+		.expect("shared-pooler-rw Pooler");
+	assert_eq!(pooler["apiVersion"], "postgresql.cnpg.io/v1");
+	assert_eq!(pooler["metadata"]["namespace"], "database");
+	assert_eq!(pooler["spec"]["cluster"]["name"], "shared");
+	assert_eq!(pooler["spec"]["type"], "rw");
+	assert_eq!(pooler["spec"]["instances"], 2);
+	assert_eq!(pooler["spec"]["pgbouncer"]["poolMode"], "transaction");
+	assert_eq!(
+		pooler["spec"]["pgbouncer"]["parameters"]["max_client_conn"],
+		"2000"
+	);
+	assert_eq!(
+		pooler["spec"]["pgbouncer"]["parameters"]["default_pool_size"],
+		"25"
+	);
+	assert_eq!(
+		pooler["spec"]["pgbouncer"]["parameters"]["max_db_connections"],
+		"50"
+	);
+	assert_eq!(
+		pooler["spec"]["pgbouncer"]["parameters"]["ignore_startup_parameters"],
+		"extra_float_digits,search_path"
+	);
+	assert_eq!(
+		pooler["spec"]["template"]["spec"]["nodeSelector"]["leptoskit.dev/pool"],
+		"platform"
+	);
+
+	// Enabling 3 shards with session mode emits shared, shared-2, shared-3 and
+	// matching poolers.
+	config.postgres.shards = 3;
+	config.postgres.pooler.pool_mode = PoolMode::Session;
+	config.postgres.pooler.instances = 3;
+	let sharded: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let clusters: Vec<&str> = sharded
+		.iter()
+		.filter(|d| d["kind"] == "Cluster" && d["metadata"]["namespace"] == "database")
+		.map(|d| d["metadata"]["name"].as_str().unwrap())
+		.collect();
+	assert_eq!(clusters, ["shared", "shared-2", "shared-3"]);
+
+	let poolers: Vec<(&str, &str)> = sharded
+		.iter()
+		.filter(|d| d["kind"] == "Pooler" && d["metadata"]["namespace"] == "database")
+		.map(|d| {
+			(
+				d["metadata"]["name"].as_str().unwrap(),
+				d["spec"]["cluster"]["name"].as_str().unwrap(),
+			)
+		})
+		.collect();
+	assert_eq!(
+		poolers,
+		[
+			("shared-pooler-rw", "shared"),
+			("shared-2-pooler-rw", "shared-2"),
+			("shared-3-pooler-rw", "shared-3"),
+		]
+	);
+	for doc in sharded
+		.iter()
+		.filter(|d| d["kind"] == "Pooler" && d["metadata"]["namespace"] == "database")
+	{
+		assert_eq!(doc["spec"]["pgbouncer"]["poolMode"], "session");
+		assert_eq!(doc["spec"]["instances"], 3);
+	}
+
+	// Each shard gets a distinct WAL archive destination path so shards never
+	// overwrite each other.
+	let paths: BTreeSet<&str> = sharded
+		.iter()
+		.filter(|d| d["kind"] == "Cluster" && d["metadata"]["namespace"] == "database")
+		.map(|d| {
+			d["spec"]["backup"]["barmanObjectStore"]["destinationPath"]
+				.as_str()
+				.unwrap()
+		})
+		.collect();
+	assert_eq!(paths.len(), 3);
+
+	// Disabling the pooler omits all Pooler manifests.
+	config.postgres.pooler.enabled = false;
+	let without_pooler: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	assert!(!without_pooler.iter().any(|d| d["kind"] == "Pooler"));
+}
+
+#[test]
+fn cluster_worker_receives_postgres_storage_limit_arg() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.postgres.tenant_storage_limit_mib = 2048;
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let worker = docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "cluster-worker")
+		.expect("cluster-worker Deployment");
+	let args: Vec<&str> = worker["spec"]["template"]["spec"]["containers"][0]["args"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|a| a.as_str().unwrap())
+		.collect();
+	assert!(
+		args.windows(2)
+			.any(|w| w == ["--postgres-storage-limit-mib", "2048"]),
+		"expected --postgres-storage-limit-mib 2048 in {args:?}"
+	);
+}

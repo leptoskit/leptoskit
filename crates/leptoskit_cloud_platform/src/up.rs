@@ -335,6 +335,7 @@ fn wait_after_phase(
 		"20-charts" => {
 			for crd in [
 				"crd/clusters.postgresql.cnpg.io",
+				"crd/poolers.postgresql.cnpg.io",
 				"crd/scaledobjects.keda.sh",
 				"crd/certificates.cert-manager.io",
 			] {

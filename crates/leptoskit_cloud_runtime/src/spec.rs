@@ -219,6 +219,17 @@ pub struct Quota {
 	pub storage_gib: u32,
 }
 
+/// CPU request in millicores reserved for each dedicated `PgBouncer` pooler
+/// pod.
+pub const DEDICATED_POOLER_CPU_REQUEST_MILLIS: u32 = 100;
+
+/// CPU limit in millicores reserved for each dedicated `PgBouncer` pooler pod.
+pub const DEDICATED_POOLER_CPU_LIMIT_MILLIS: u32 = 250;
+
+/// Memory request and limit in MiB reserved for each dedicated `PgBouncer`
+/// pooler pod.
+pub const DEDICATED_POOLER_MEMORY_MIB: u32 = 128;
+
 impl Quota {
 	/// Minimum quota for full scale and simultaneous rolling updates.
 	/// CPU counts limits, memory counts requests (which equal limits), and
@@ -226,7 +237,15 @@ impl Quota {
 	/// validation still rejects totals that exceed the representable quota.
 	#[must_use]
 	pub fn for_processes(processes: &[Process]) -> Self {
-		let [cpu, memory, pods, storage] = quota_totals(processes);
+		Self::for_release(processes, None)
+	}
+
+	/// Minimum quota for full scale, simultaneous rolling updates, and an
+	/// optional dedicated managed Postgres cluster plus its `PgBouncer` pooler
+	/// running in the same namespace.
+	#[must_use]
+	pub fn for_release(processes: &[Process], database: Option<&DedicatedDatabase>) -> Self {
+		let [cpu, memory, pods, storage] = quota_totals(processes, database);
 		let bounded = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
 		Self {
 			cpu_millis: bounded(cpu),
@@ -237,7 +256,7 @@ impl Quota {
 	}
 }
 
-fn quota_totals(processes: &[Process]) -> [u64; 4] {
+fn quota_totals(processes: &[Process], database: Option<&DedicatedDatabase>) -> [u64; 4] {
 	let mut totals = [0u64; 4];
 	for process in processes {
 		let replicas = u64::from(process.scale.max) + u64::from(process.volumes.is_empty());
@@ -249,7 +268,69 @@ fn quota_totals(processes: &[Process]) -> [u64; 4] {
 			totals[3] = totals[3].saturating_add(u64::from(volume.size_gib));
 		}
 	}
+	if let Some(db) = database {
+		let db_instances = u64::from(db.instances);
+		let pooler_instances = u64::from(db.pooler_instances());
+		totals[0] = totals[0]
+			.saturating_add(db_instances.saturating_mul(u64::from(db.cpu_millis)))
+			.saturating_add(
+				pooler_instances.saturating_mul(u64::from(DEDICATED_POOLER_CPU_LIMIT_MILLIS)),
+			);
+		totals[1] = totals[1]
+			.saturating_add(db_instances.saturating_mul(u64::from(db.memory_mib)))
+			.saturating_add(
+				pooler_instances.saturating_mul(u64::from(DEDICATED_POOLER_MEMORY_MIB)),
+			);
+		// Reserve one extra pod slot for CNPG's initdb / failover job pod.
+		totals[2] = totals[2]
+			.saturating_add(db_instances)
+			.saturating_add(pooler_instances)
+			.saturating_add(1);
+		totals[3] =
+			totals[3].saturating_add(db_instances.saturating_mul(u64::from(db.storage_gib)));
+	}
 	totals
+}
+
+/// Capacity tier for a dedicated managed Postgres cluster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DedicatedDatabaseSize {
+	S,
+	M,
+	L,
+}
+
+/// A dedicated `CloudNativePG` Postgres cluster provisioned inside the
+/// environment's own namespace, fronted by a transaction-mode `PgBouncer`
+/// `Pooler`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DedicatedDatabase {
+	pub size: DedicatedDatabaseSize,
+	/// Database and owner role name, such as `env_<32hex>`.
+	pub name: String,
+	pub storage_gib: u32,
+	pub cpu_millis: u32,
+	pub memory_mib: u32,
+	pub instances: u16,
+	pub max_connections: u32,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub storage_class: Option<String>,
+	/// Optional S3 WAL/backup destination URL (for example `s3://bucket/path`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub backup_bucket: Option<String>,
+	/// Secret key in the release's secret values holding the owner role's
+	/// password for the CNPG bootstrap Secret `db-credentials`.
+	pub secret_key: String,
+}
+
+impl DedicatedDatabase {
+	/// Number of `PgBouncer` pooler pods backing this dedicated database.
+	#[must_use]
+	pub fn pooler_instances(&self) -> u16 {
+		self.instances.clamp(1, 2)
+	}
 }
 
 /// A database the processes may reach: the namespace it runs in and the
@@ -260,6 +341,9 @@ fn quota_totals(processes: &[Process]) -> [u64; 4] {
 pub struct DatabaseAccess {
 	pub namespace: String,
 	pub port: u16,
+	/// Optional `PgBouncer` pooler port when distinct from `port`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_port: Option<u16>,
 }
 
 /// A service the platform runs outside the environment, such as its
@@ -311,17 +395,22 @@ pub struct ReleaseSpec {
 	/// they existed has none.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub platform: Vec<PlatformService>,
+	/// Optional dedicated managed Postgres cluster provisioned inside this
+	/// environment's own namespace.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub database: Option<DedicatedDatabase>,
 }
 
 impl ReleaseSpec {
 	/// Refuses a spec no runtime could honor, naming the first reason in a
-	/// fixed order: processes, then quota, then platform services, then
-	/// routes.
+	/// fixed order: processes, dedicated database, quota, platform services,
+	/// then routes.
 	///
 	/// # Errors
 	/// A [`SpecError`] naming the rule the spec breaks.
 	pub fn validate(&self) -> Result<(), SpecError> {
 		self.validate_processes()?;
+		self.validate_database()?;
 		self.validate_quota()?;
 		self.validate_platform()?;
 		self.validate_routes()?;
@@ -489,12 +578,64 @@ impl ReleaseSpec {
 		Ok(())
 	}
 
+	fn validate_database(&self) -> Result<(), SpecError> {
+		let Some(db) = &self.database else {
+			return Ok(());
+		};
+		if !is_database_name(&db.name) {
+			return Err(SpecError::DatabaseName {
+				name: db.name.clone(),
+			});
+		}
+		if db.storage_gib == 0 {
+			return Err(SpecError::DatabaseStorageZero);
+		}
+		if db.instances == 0 {
+			return Err(SpecError::DatabaseInstancesZero);
+		}
+		if db.cpu_millis == 0 {
+			return Err(SpecError::DatabaseCpuZero);
+		}
+		if db.memory_mib == 0 {
+			return Err(SpecError::DatabaseMemoryZero);
+		}
+		if db.max_connections < 20 {
+			return Err(SpecError::DatabaseMaxConnectionsTooLow {
+				max_connections: db.max_connections,
+			});
+		}
+		if let Some(storage_class) = &db.storage_class
+			&& !is_dns_label(storage_class)
+		{
+			return Err(SpecError::DatabaseStorageClass {
+				storage_class: storage_class.clone(),
+			});
+		}
+		if let Some(backup_bucket) = &db.backup_bucket
+			&& (!backup_bucket.starts_with("s3://")
+				|| backup_bucket.len() <= "s3://".len()
+				|| backup_bucket
+					.chars()
+					.any(|c| c.is_control() || c.is_whitespace()))
+		{
+			return Err(SpecError::DatabaseBackupBucket {
+				backup_bucket: backup_bucket.clone(),
+			});
+		}
+		if db.secret_key.is_empty() {
+			return Err(SpecError::DatabaseSecretKeyEmpty);
+		}
+		Ok(())
+	}
+
 	/// The totals are what the environment may take at full scale: every
-	/// process at its maximum replica count plus its rolling surge. Storage
-	/// counts each volume once, not per replica — a claim is shared, and a
+	/// process at its maximum replica count plus its rolling surge, plus any
+	/// dedicated Postgres cluster and its `PgBouncer` pooler. Storage counts
+	/// each claim once, not per app replica — a claim is shared, and a
 	/// process with volumes cannot scale past one replica anyway.
 	fn validate_quota(&self) -> Result<(), SpecError> {
-		let [cpu_millis, memory_mib, pods, storage_gib] = quota_totals(&self.processes);
+		let [cpu_millis, memory_mib, pods, storage_gib] =
+			quota_totals(&self.processes, self.database.as_ref());
 
 		let quota = &self.policy.quota;
 		if cpu_millis > u64::from(quota.cpu_millis) {
@@ -628,11 +769,48 @@ pub enum SpecError {
 	PlatformNamespace { name: String, namespace: String },
 	#[error("platform service {name:?} answers on {host:?}, which isn't a host name")]
 	PlatformHost { name: String, host: String },
+	#[error(
+		"dedicated database name {name:?} must be a lower-case Postgres identifier: a letter \
+		 first, then letters, digits, and underscores, at most 63 characters"
+	)]
+	DatabaseName { name: String },
+	#[error("dedicated database storage_gib must be greater than zero")]
+	DatabaseStorageZero,
+	#[error("dedicated database instances must be at least 1")]
+	DatabaseInstancesZero,
+	#[error("dedicated database cpu_millis must be greater than zero")]
+	DatabaseCpuZero,
+	#[error("dedicated database memory_mib must be greater than zero")]
+	DatabaseMemoryZero,
+	#[error("dedicated database max_connections must be at least 20, not {max_connections}")]
+	DatabaseMaxConnectionsTooLow { max_connections: u32 },
+	#[error("dedicated database storage_class {storage_class:?} must be a lower-case DNS label")]
+	DatabaseStorageClass { storage_class: String },
+	#[error(
+		"dedicated database backup_bucket {backup_bucket:?} must be a non-empty `s3://` URL \
+		 without whitespace or control characters"
+	)]
+	DatabaseBackupBucket { backup_bucket: String },
+	#[error("dedicated database secret_key must not be empty")]
+	DatabaseSecretKeyEmpty,
 }
 
 /// The bridge to the KEDA HTTP add-on's interceptor that a release with a
 /// sleeping process gets: no platform service may take its name.
 pub(crate) const INTERCEPTOR: &str = "http-interceptor";
+
+/// A lower-case Postgres database / role identifier: a lower-case ASCII letter
+/// first, then lower-case ASCII letters, digits, and underscores, at most 63
+/// characters.
+fn is_database_name(name: &str) -> bool {
+	let bytes = name.as_bytes();
+	!bytes.is_empty()
+		&& bytes.len() <= 63
+		&& bytes[0].is_ascii_lowercase()
+		&& bytes
+			.iter()
+			.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+}
 
 /// An RFC 1035 label, the shape every name this crate builds needs: a
 /// lower-case letter first, then letters, digits and hyphens, ending in a
@@ -726,6 +904,7 @@ mod tests {
 	fn base_spec() -> ReleaseSpec {
 		ReleaseSpec {
 			platform: Vec::new(),
+			database: None,
 			environment: environment(),
 			deployment: 1,
 			processes: vec![Process {
@@ -1313,6 +1492,127 @@ mod tests {
 			Err(SpecError::DuplicateProcess {
 				name: "notifications".to_owned()
 			})
+		);
+	}
+
+	#[test]
+	fn dedicated_database_is_validated_and_counted_in_quota() {
+		let valid_db = || {
+			DedicatedDatabase {
+				size: DedicatedDatabaseSize::M,
+				name: "env_0123456789abcdef0123456789abcdef".to_owned(),
+				storage_gib: 50,
+				cpu_millis: 2000,
+				memory_mib: 4096,
+				instances: 2,
+				max_connections: 400,
+				storage_class: Some("local-path".to_owned()),
+				backup_bucket: Some("s3://backups/env".to_owned()),
+				secret_key: "LEPTOSKIT_DB_PASSWORD".to_owned(),
+			}
+		};
+
+		let mut spec = base_spec();
+		let db = valid_db();
+		spec.policy.quota = Quota::for_release(&spec.processes, Some(&db));
+		spec.database = Some(db);
+		assert_passes(&spec, "valid dedicated database");
+
+		// Round-trip preserves None omission when absent and includes database
+		// when set.
+		let none_json = serde_json::to_value(base_spec()).expect("json");
+		assert!(none_json.get("database").is_none());
+		let set_json = serde_json::to_value(&spec).expect("json");
+		assert_eq!(set_json["database"]["size"], "m");
+		assert_eq!(
+			serde_json::from_value::<ReleaseSpec>(set_json).expect("roundtrip"),
+			spec
+		);
+
+		type MutateDb = fn(&mut DedicatedDatabase);
+		let bad_cases: [(MutateDb, SpecError); 10] = [
+			(
+				|d| d.name = String::new(),
+				SpecError::DatabaseName {
+					name: String::new(),
+				},
+			),
+			(
+				|d| d.name = "Bad-Name".to_owned(),
+				SpecError::DatabaseName {
+					name: "Bad-Name".to_owned(),
+				},
+			),
+			(|d| d.storage_gib = 0, SpecError::DatabaseStorageZero),
+			(|d| d.instances = 0, SpecError::DatabaseInstancesZero),
+			(|d| d.cpu_millis = 0, SpecError::DatabaseCpuZero),
+			(|d| d.memory_mib = 0, SpecError::DatabaseMemoryZero),
+			(
+				|d| d.max_connections = 19,
+				SpecError::DatabaseMaxConnectionsTooLow {
+					max_connections: 19,
+				},
+			),
+			(
+				|d| d.storage_class = Some("Bad Class".to_owned()),
+				SpecError::DatabaseStorageClass {
+					storage_class: "Bad Class".to_owned(),
+				},
+			),
+			(
+				|d| d.backup_bucket = Some("http://insecure".to_owned()),
+				SpecError::DatabaseBackupBucket {
+					backup_bucket: "http://insecure".to_owned(),
+				},
+			),
+			(
+				|d| d.secret_key = String::new(),
+				SpecError::DatabaseSecretKeyEmpty,
+			),
+		];
+		for (mutate, expected) in bad_cases {
+			let mut invalid = spec.clone();
+			mutate(invalid.database.as_mut().unwrap());
+			assert_eq!(assert_fails(&invalid, "invalid dedicated db"), expected);
+		}
+
+		// Insufficient storage quota rejects the dedicated DB.
+		let mut tight = spec.clone();
+		tight.policy.quota.storage_gib = 50; // needs 2 * 50 = 100 GiB
+		assert!(matches!(
+			assert_fails(&tight, "tight storage quota"),
+			SpecError::QuotaStorage {
+				used: 100,
+				allowed: 50
+			}
+		));
+	}
+
+	#[test]
+	fn observed_telemetry_fields_are_backwards_compatible() {
+		let legacy = serde_json::json!({
+			"environment": environment(),
+			"processes": []
+		});
+		let parsed: crate::runtime::Observed =
+			serde_json::from_value(legacy.clone()).expect("legacy Observed parses");
+		assert_eq!(parsed.database_bytes, None);
+		assert_eq!(parsed.egress_bytes, None);
+		// None fields are omitted to preserve exact legacy JSON representation.
+		assert_eq!(serde_json::to_value(&parsed).expect("serialize"), legacy);
+
+		let populated = crate::runtime::Observed {
+			environment: environment(),
+			processes: Vec::new(),
+			database_bytes: Some(12_345_678),
+			egress_bytes: Some(98_765),
+		};
+		let value = serde_json::to_value(&populated).expect("serialize");
+		assert_eq!(value["database_bytes"], 12_345_678);
+		assert_eq!(value["egress_bytes"], 98_765);
+		assert_eq!(
+			serde_json::from_value::<crate::runtime::Observed>(value).expect("roundtrip"),
+			populated
 		);
 	}
 }
