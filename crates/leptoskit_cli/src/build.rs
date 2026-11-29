@@ -296,6 +296,7 @@ fn run_with(
 		&mut server_options,
 		&mut client_options,
 	);
+
 	let (server_binary, services, wasm_path) = compile_sides(
 		&config,
 		&root,
@@ -572,6 +573,13 @@ fn compile_sides(
 		server: server_job,
 		client: client_job,
 	} = sides;
+
+	// Before cargo spends minutes compiling: a release client optimized by a
+	// `wasm-opt` that writes table exports with the wrong index serves pages
+	// that never hydrate.
+	if client_job && release && config.bundle.wasm_opt {
+		wasm::ensure_supported_binaryen()?;
+	}
 
 	if server_job && client_job {
 		let client = client.context("this build has a wasm client but no client crate")?;

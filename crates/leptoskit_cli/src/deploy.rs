@@ -20,6 +20,8 @@ use leptoskit_config::ServiceTrust;
 use services::DeployService;
 use services::SERVICES_DIR;
 
+use crate::wasm::BINARYEN_TESTED_VERSION;
+
 /// Where the server is deployed. Each target writes the container recipe
 /// and, except `docker`, the platform's own file beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -99,9 +101,6 @@ const DATA_DIR: &str = "/data";
 
 /// Where the site goes: `leptoskit build`'s default output directory.
 const DIST_DIR: &str = "dist";
-
-/// The binaryen release whose `wasm-opt` shrinks the release client.
-const BINARYEN_VERSION: &str = "132";
 
 /// The esbuild release whose `--minify` shrinks the release client's
 /// JavaScript. Keep it in step with the `esbuild` package the development
@@ -1231,7 +1230,7 @@ ARG LEPTOSKIT_VERSION={version}
 		let _ = writeln!(
 			out,
 			"# binaryen's wasm-opt shrinks the release client.\nARG \
-			 BINARYEN_VERSION={BINARYEN_VERSION}"
+			 BINARYEN_VERSION={BINARYEN_TESTED_VERSION}"
 		);
 		let _ = writeln!(
 			out,

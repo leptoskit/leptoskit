@@ -55,9 +55,7 @@ pub fn run(all: bool) -> Result<()> {
 		Check {
 			name: "wasm-opt",
 			required: false,
-			outcome: version_of("wasm-opt").map_err(|error| {
-				format!("{error}; release builds need it unless `bundle.wasm_opt = false`")
-			}),
+			outcome: wasm_opt_check(),
 		},
 		Check {
 			name: "esbuild",
@@ -538,6 +536,28 @@ fn version_of(program: &str) -> Result<String, String> {
 /// Xcode's version, which unlike most tools spells the flag `-version`.
 fn xcodebuild_version() -> Result<String, String> {
 	tool_version("xcodebuild", "-version")
+}
+
+/// The `wasm-opt` row: the binaryen release it reports, or why a release
+/// build cannot use it.
+fn wasm_opt_check() -> Result<String, String> {
+	let line = version_of("wasm-opt").map_err(|error| {
+		format!("{error}; release builds need it unless `bundle.wasm_opt = false`")
+	})?;
+
+	match crate::wasm::Binaryen::detect(&line) {
+		crate::wasm::Binaryen::Supported(_) => Ok(line),
+		crate::wasm::Binaryen::TooOld(release) => {
+			Err(crate::wasm::unsupported_binaryen_message(release))
+		}
+		crate::wasm::Binaryen::Unreadable => {
+			Ok(format!(
+				"{line} (no release number; leptoskit needs binaryen {} or newer and builds \
+				 without checking this)",
+				crate::wasm::BINARYEN_MIN_VERSION
+			))
+		}
+	}
 }
 
 fn tool_version(program: &str, flag: &str) -> Result<String, String> {
