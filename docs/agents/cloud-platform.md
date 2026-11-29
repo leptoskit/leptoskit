@@ -42,6 +42,8 @@ Every node must already have a root-owned mode-0600 `/etc/rancher/k3s/registries
 
 The generated `required-secrets` ConfigMap lists names, namespaces, keys, purpose, source and owner. It contains no values. Entries owned by cert-manager are outputs, not Secrets to precreate.
 
+The control plane's own values — its two keyrings, the hot object store pair, the sign-in mail URL and from address — are resolved for one release by [`with_cloud_release_secrets.sh`](../../setup/scripts/with_cloud_release_secrets.sh) from the `Deployment` and `Runtime` items of the dedicated `LeptosKit` 1Password vault. [Cloud release credentials](cloud-release-secrets.md) is the operator contract: exact item fields, the read-only reader, the manifest path, and what never sees the service-account token.
+
 | Namespace                       | Secret                         | Keys                          | Source and purpose                                                          |
 | ------------------------------- | ------------------------------ | ----------------------------- | --------------------------------------------------------------------------- |
 | database                        | configured object-storage name | configured access/secret keys | S3 credentials for WAL and base backups                                     |
