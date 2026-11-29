@@ -814,6 +814,14 @@ pub struct DatabaseStep {
 	pub role: String,
 	pub size: crate::size::DatabaseSize,
 	pub backups: crate::size::Backups,
+	/// Optional per-database storage quota in bytes enforced on shared
+	/// Postgres databases. When omitted, the worker's own default applies.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub storage_limit_bytes: Option<u64>,
+	/// Whether this database runs as a dedicated `CloudNativePG` cluster inside
+	/// the environment's own namespace rather than on the shared server.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub dedicated: bool,
 }
 
 /// `release`'s input: the spec to apply, and what it does to the database.

@@ -541,4 +541,202 @@ pub async fn a_clusters_postgres_is_checked(app: &App) {
 		)),
 		"{target}"
 	);
+
+	// New optional pooler and dedicated storage class fields are validated too.
+	set(json!({
+		"namespace": "leptoskit-postgres",
+		"host": HOST,
+		"port": 5432,
+		"tls": true,
+		"pooler_host": "Bad Host",
+	}))
+	.await
+	.refused(400, "invalid_facts");
+	set(json!({
+		"namespace": "leptoskit-postgres",
+		"host": HOST,
+		"port": 5432,
+		"tls": true,
+		"pooler_port": 6432,
+	}))
+	.await
+	.refused(400, "invalid_facts");
+	set(json!({
+		"namespace": "leptoskit-postgres",
+		"host": HOST,
+		"port": 5432,
+		"tls": true,
+		"pooler_host": "shared-pooler-rw.leptoskit-postgres.svc",
+		"pooler_port": 0,
+	}))
+	.await
+	.refused(400, "invalid_facts");
+	set(json!({
+		"namespace": "leptoskit-postgres",
+		"host": HOST,
+		"port": 5432,
+		"tls": true,
+		"dedicated_storage_class": "Invalid Class",
+	}))
+	.await
+	.refused(400, "invalid_facts");
+}
+
+/// When a cluster configures `pooler_host`/`pooler_port` and
+/// `shared_storage_limit_mib`, app `DATABASE_URL` routes through `PgBouncer`,
+/// the network policy opens the distinct pooler port,
+/// `LEPTOSKIT_DB_MAX_CONNECTIONS` defaults to 8, and `DatabaseStep` carries the
+/// byte quota.
+pub async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota(app: &App) {
+	let shop = Shop::open(app).await;
+	let pooler_host = "shared-pooler-rw.leptoskit-postgres.svc";
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"postgres": {
+					"namespace": "leptoskit-postgres",
+					"host": HOST,
+					"port": 5432,
+					"tls": true,
+					"pooler_host": pooler_host,
+					"pooler_port": 6432,
+					"shared_storage_limit_mib": 512,
+				},
+			},
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+
+	let _ = build(&shop, "production", b"pooled").await;
+	let release = shop.cluster.take().await;
+	let input = &release["input"];
+	let name = input["database"]["name"].as_str().expect("db name");
+	assert_eq!(input["database"]["storage_limit_bytes"], 512 * 1024 * 1024);
+	assert!(input["database"].get("dedicated").is_none());
+	assert_eq!(
+		input["spec"]["policy"]["database"],
+		json!({
+			"namespace": "leptoskit-postgres",
+			"port": 5432,
+			"pooler_port": 6432,
+		})
+	);
+	assert_eq!(
+		input["spec"]["processes"][0]["env"]["LEPTOSKIT_DB_MAX_CONNECTIONS"],
+		"8"
+	);
+	let url = release["secrets"]["DATABASE_URL"]
+		.as_str()
+		.expect("DATABASE_URL");
+	assert!(
+		url.contains(&format!("@{pooler_host}:6432/{name}?sslmode=require")),
+		"expected app DATABASE_URL to route through pooler: {url}"
+	);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+}
+
+/// On a cluster with `dedicated_supported: true`, dedicated Postgres sizes
+/// (`s`/`m`/`l`) plan a `DedicatedDatabase` in `ReleaseSpec`, lease both
+/// `DATABASE_URL` (via in-namespace `db-pooler`) and `LEPTOSKIT_DB_PASSWORD`,
+/// mark `DatabaseStep.dedicated = true`, and omit the shared DB drop on delete.
+pub async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(app: &App) {
+	let shop = Shop::open(app).await;
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"postgres": {
+					"namespace": "leptoskit-postgres",
+					"host": HOST,
+					"port": 5432,
+					"tls": true,
+					"dedicated_supported": true,
+					"dedicated_storage_class": "hcloud-volumes",
+				},
+			},
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+
+	staging(&shop).await;
+	let digest = shop.upload(b"dedicated-app").await;
+	let mut deploy = place(&shop, "staging");
+	deploy["source"] = json!({ "kind": "upload", "archive": digest });
+	deploy["config"] = json!({
+		"app": { "database": "postgres" },
+		"cloud": { "database": { "size": "m" } },
+	});
+	app.call("deploy", deploy, shop.as_ana()).await.expect(200);
+
+	let job = shop.build.take().await;
+	shop.build
+		.finish(&job, built(&job, b"dedicated-app", &[]))
+		.await
+		.expect(200);
+
+	let release = shop.cluster.take().await;
+	let input = &release["input"];
+	let name = input["database"]["name"]
+		.as_str()
+		.expect("db name")
+		.to_owned();
+	assert_eq!(input["database"]["size"], "m");
+	assert_eq!(input["database"]["dedicated"], true);
+	assert!(input["database"].get("storage_limit_bytes").is_none());
+	assert!(input["spec"]["policy"]["database"].is_null());
+	assert_eq!(
+		input["spec"]["processes"][0]["env"]["LEPTOSKIT_DB_MAX_CONNECTIONS"],
+		"40"
+	);
+	assert_eq!(
+		input["spec"]["database"],
+		json!({
+			"size": "m",
+			"name": name,
+			"storage_gib": 50,
+			"cpu_millis": 2000,
+			"memory_mib": 4096,
+			"instances": 2,
+			"max_connections": 400,
+			"storage_class": "hcloud-volumes",
+			"secret_key": "LEPTOSKIT_DB_PASSWORD",
+		})
+	);
+
+	let secrets = release["secrets"].as_object().expect("secrets");
+	assert_eq!(secrets.len(), 2, "{:?}", secrets.keys());
+	let pw = secrets["LEPTOSKIT_DB_PASSWORD"]
+		.as_str()
+		.expect("LEPTOSKIT_DB_PASSWORD");
+	assert_eq!(
+		secrets["DATABASE_URL"].as_str(),
+		Some(format!("postgres://{name}:{pw}@db-pooler:5432/{name}?sslmode=require").as_str())
+	);
+
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	let made = summary(&shop, "staging").await;
+	assert_eq!(made["size"], "m");
+	assert_eq!(made["ready"], true);
+
+	// Deleting a dedicated-DB environment lets namespace deletion clean up CNPG
+	// rather than dropping a database on the shared server.
+	let mut delete = place(&shop, "staging");
+	delete["confirm"] = json!("staging");
+	app.call("delete_environment", delete, shop.as_ana())
+		.await
+		.expect(200);
+	let destroy = shop.cluster.take().await;
+	assert_eq!(destroy["input"]["kind"], "destroy_environment");
+	assert!(destroy["input"].get("database").is_none(), "{destroy}");
 }

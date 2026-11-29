@@ -363,6 +363,93 @@ const fn default_max_connections() -> u32 {
 	300
 }
 
+const fn default_pooler_instances() -> u16 {
+	2
+}
+
+const fn default_pooler_max_client_conn() -> u32 {
+	2000
+}
+
+const fn default_pooler_default_pool_size() -> u32 {
+	25
+}
+
+const fn default_pooler_max_db_connections() -> u32 {
+	50
+}
+
+const fn default_shared_storage_limit_mib() -> u64 {
+	1024
+}
+
+const fn default_shards() -> u16 {
+	1
+}
+
+/// `PgBouncer` pooling mode for shared `CloudNativePG` poolers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PoolMode {
+	/// Release backend connections after each transaction (recommended for
+	/// multi-tenant pools).
+	#[default]
+	Transaction,
+	/// Pin a backend connection for the duration of a client session.
+	Session,
+}
+
+impl PoolMode {
+	/// `CloudNativePG` `Pooler.spec.pgbouncer.poolMode` string representation.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Transaction => "transaction",
+			Self::Session => "session",
+		}
+	}
+}
+
+/// `CloudNativePG` `PgBouncer` pooler settings for the shared Postgres cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostgresPooler {
+	/// Emit a `CloudNativePG` `Pooler` (`<cluster>-pooler-rw`) in front of each
+	/// shared cluster.
+	#[serde(default = "default_true")]
+	pub enabled: bool,
+	/// Number of `PgBouncer` pods per pooler (validated `>= 1`).
+	#[serde(default = "default_pooler_instances")]
+	pub instances: u16,
+	/// `PgBouncer` pooling mode (`transaction` or `session`).
+	#[serde(default)]
+	pub pool_mode: PoolMode,
+	/// Maximum total client connections accepted by `PgBouncer` (validated `>=
+	/// 50`).
+	#[serde(default = "default_pooler_max_client_conn")]
+	pub max_client_conn: u32,
+	/// Default backend server connections per `(user, database)` pair
+	/// (validated `>= 1`).
+	#[serde(default = "default_pooler_default_pool_size")]
+	pub default_pool_size: u32,
+	/// Hard cap on backend connections per database (validated `>= 1`).
+	#[serde(default = "default_pooler_max_db_connections")]
+	pub max_db_connections: u32,
+}
+
+impl Default for PostgresPooler {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			instances: default_pooler_instances(),
+			pool_mode: PoolMode::Transaction,
+			max_client_conn: default_pooler_max_client_conn(),
+			default_pool_size: default_pooler_default_pool_size(),
+			max_db_connections: default_pooler_max_db_connections(),
+		}
+	}
+}
+
 /// `CloudNativePG` shared database inputs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -381,6 +468,18 @@ pub struct Postgres {
 	/// roles with `CONNECTION LIMIT 20` do not exhaust Postgres' default 100).
 	#[serde(default = "default_max_connections")]
 	pub max_connections: u32,
+	/// `CloudNativePG` `PgBouncer` pooler settings.
+	#[serde(default)]
+	pub pooler: PostgresPooler,
+	/// Per-tenant shared database disk quota in MiB (defaults to 1024 MiB =
+	/// 1 GiB; `0` disables enforcement).
+	#[serde(default = "default_shared_storage_limit_mib")]
+	pub tenant_storage_limit_mib: u64,
+	/// Number of shared `CloudNativePG` clusters to emit (`1..=64`; defaults to
+	/// `1`). Additional shards are named `shared-2`, …, `shared-N` with
+	/// matching `ScheduledBackup` and `Pooler` manifests.
+	#[serde(default = "default_shards")]
+	pub shards: u16,
 }
 
 /// A reference to credentials; secret material is never accepted.
@@ -694,6 +793,18 @@ impl PlatformConfig {
 				&& self.postgres.retention_days > 0
 				&& self.postgres.max_connections >= 100,
 			"postgres instances, retention, and max_connections (>= 100) must be positive",
+		)?;
+		require(
+			(1..=64).contains(&self.postgres.shards),
+			"postgres shards must be between 1 and 64",
+		)?;
+		require(
+			self.postgres.pooler.instances >= 1
+				&& self.postgres.pooler.max_client_conn >= 50
+				&& self.postgres.pooler.default_pool_size >= 1
+				&& self.postgres.pooler.max_db_connections >= 1,
+			"postgres pooler requires instances >= 1, max_client_conn >= 50, default_pool_size >= \
+			 1, and max_db_connections >= 1",
 		)?;
 		require(
 			self.postgres.wal_bucket == self.object_storage.backups,

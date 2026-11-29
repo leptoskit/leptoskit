@@ -27,6 +27,7 @@
 //! it failed, which leaves the database as it was.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -88,6 +89,27 @@ pub trait Databases: Send + Sync {
 	/// Drops the database `name` and its role, both called `name`, if they
 	/// are there.
 	fn remove<'a>(&'a self, name: &'a str) -> Pending<'a, Result<(), String>>;
+
+	/// Measures on-disk size in bytes for every `env_<32hex>` shared database
+	/// on the server in a single query.
+	fn measure_all_database_bytes(&self) -> Pending<'_, Result<BTreeMap<String, u64>, String>> {
+		Box::pin(async { Ok(BTreeMap::new()) })
+	}
+
+	/// Lists `env_<32hex>` shared databases currently configured with
+	/// `default_transaction_read_only = on`.
+	fn read_only_databases(&self) -> Pending<'_, Result<BTreeSet<String>, String>> {
+		Box::pin(async { Ok(BTreeSet::new()) })
+	}
+
+	/// Toggles `default_transaction_read_only` on the named shared database.
+	fn set_read_only<'a>(
+		&'a self,
+		_name: &'a str,
+		_read_only: bool,
+	) -> Pending<'a, Result<(), String>> {
+		Box::pin(async { Ok(()) })
+	}
 }
 
 /// A [`Place`] that is a Kubernetes cluster, reached with the worker's own
@@ -186,14 +208,21 @@ impl Bounds {
 			));
 		}
 
-		match &policy.database {
-			Some(door) if self.database.as_ref() != Some(door) => {
+		match (&policy.database, &self.database) {
+			(None, _) => Ok(()),
+			(Some(door), Some(allowed))
+				if door.namespace == allowed.namespace
+					&& door.port == allowed.port
+					&& (door.pooler_port.is_none() || door.pooler_port == allowed.pooler_port) =>
+			{
+				Ok(())
+			}
+			(Some(_), _) => {
 				Err(
 					"it opens its network to a database server that isn't this cluster's"
 						.to_owned(),
 				)
 			}
-			_ => Ok(()),
 		}
 	}
 
@@ -265,6 +294,16 @@ pub struct ClusterRole {
 	place: Arc<dyn Place>,
 	databases: Option<Arc<dyn Databases>>,
 	bounds: Bounds,
+	/// Default per-database disk storage quota in bytes enforced on shared
+	/// Postgres databases (`None` disables quota enforcement).
+	storage_limit_bytes: Option<u64>,
+	/// Optional per-database storage quota overrides reported via
+	/// [`DatabaseStep::storage_limit_bytes`], keyed by database name
+	/// (`env_<32hex>`). `Some(None)` marks a database explicitly unlimited.
+	per_db_storage_limits: Arc<std::sync::Mutex<BTreeMap<String, Option<u64>>>>,
+	/// Cached set of shared databases currently marked read-only so quota
+	/// enforcement only issues `ALTER DATABASE` on state transitions.
+	read_only_databases: Arc<std::sync::Mutex<BTreeSet<String>>>,
 	/// Environments observed on this cluster since the worker started, keyed
 	/// by environment ID, so periodic status and runtime-log reports keep
 	/// `environment_status`, `runtime_logs`, and compute metering current.
@@ -284,7 +323,7 @@ struct EnvLogCursor {
 #[derive(Clone, Debug)]
 struct PodCursor {
 	at_millis: i64,
-	seen_messages: std::collections::BTreeSet<String>,
+	seen_messages: BTreeSet<String>,
 }
 
 impl EnvLogCursor {
@@ -331,7 +370,7 @@ impl EnvLogCursor {
 				}
 				Some(_) => {}
 				None => {
-					let mut seen_messages = std::collections::BTreeSet::new();
+					let mut seen_messages = BTreeSet::new();
 					seen_messages.insert(line.message.clone());
 					self.by_pod.insert(
 						pod_key,
@@ -357,6 +396,7 @@ impl std::fmt::Debug for ClusterRole {
 			.debug_struct("ClusterRole")
 			.field("databases", &self.databases.is_some())
 			.field("bounds", &self.bounds)
+			.field("storage_limit_bytes", &self.storage_limit_bytes)
 			.field("tracked_environments", &tracked)
 			.finish_non_exhaustive()
 	}
@@ -371,6 +411,11 @@ impl ClusterRole {
 			place,
 			databases: None,
 			bounds: Bounds::default(),
+			storage_limit_bytes: Some(
+				crate::postgres::DEFAULT_STORAGE_LIMIT_MIB.saturating_mul(1024 * 1024),
+			),
+			per_db_storage_limits: Arc::default(),
+			read_only_databases: Arc::default(),
 			tracked: Arc::default(),
 			log_cursors: Arc::default(),
 		}
@@ -390,6 +435,14 @@ impl ClusterRole {
 		self
 	}
 
+	/// Sets the default per-database disk quota in MiB enforced on shared
+	/// Postgres databases (`0` disables quota enforcement).
+	#[must_use]
+	pub fn storage_limit_mib(mut self, limit_mib: u64) -> Self {
+		self.storage_limit_bytes = (limit_mib > 0).then(|| limit_mib.saturating_mul(1024 * 1024));
+		self
+	}
+
 	/// Records `environment` as active on this cluster for periodic status and
 	/// log reporting.
 	pub fn track(&self, environment: EnvironmentRef) {
@@ -406,6 +459,24 @@ impl ClusterRole {
 		if let Ok(mut guard) = self.log_cursors.lock() {
 			guard.remove(&environment_id);
 		}
+		let db_name = format!("env_{}", environment_id.simple());
+		if let Ok(mut guard) = self.per_db_storage_limits.lock() {
+			guard.remove(&db_name);
+		}
+		if let Ok(mut guard) = self.read_only_databases.lock() {
+			guard.remove(&db_name);
+		}
+	}
+
+	/// Effective storage quota in bytes for `db_name`, considering any
+	/// per-database override first and then the worker's default.
+	fn effective_storage_limit(&self, db_name: &str) -> Option<u64> {
+		if let Ok(guard) = self.per_db_storage_limits.lock()
+			&& let Some(override_limit) = guard.get(db_name)
+		{
+			return *override_limit;
+		}
+		self.storage_limit_bytes
 	}
 
 	/// Re-hydrates tracked environments from the control plane on startup so
@@ -437,8 +508,89 @@ impl ClusterRole {
 			.unwrap_or_default()
 	}
 
+	/// Measures all shared Postgres databases in a single query and enforces
+	/// per-database disk storage quotas (flipping over-quota databases to
+	/// `default_transaction_read_only = on` and restoring read-write once back
+	/// under limit).
+	async fn meter_and_enforce_shared_databases(&self) -> BTreeMap<String, u64> {
+		let Some(databases) = &self.databases else {
+			return BTreeMap::new();
+		};
+
+		let db_sizes = match databases.measure_all_database_bytes().await {
+			Ok(sizes) => sizes,
+			Err(error) => {
+				eprintln!("leptoskit-cloud-worker: shared Postgres size scrape failed: {error}");
+				return BTreeMap::new();
+			}
+		};
+
+		let mut current_read_only = match databases.read_only_databases().await {
+			Ok(set) => {
+				if let Ok(mut guard) = self.read_only_databases.lock() {
+					guard.clone_from(&set);
+				}
+				set
+			}
+			Err(error) => {
+				eprintln!(
+					"leptoskit-cloud-worker: shared Postgres read-only check failed: {error}"
+				);
+				self.read_only_databases
+					.lock()
+					.map(|guard| guard.clone())
+					.unwrap_or_default()
+			}
+		};
+
+		for (db_name, &bytes) in &db_sizes {
+			let currently_ro = current_read_only.contains(db_name);
+			let should_be_ro = self
+				.effective_storage_limit(db_name)
+				.filter(|limit| *limit > 0)
+				.is_some_and(|limit| bytes > limit);
+
+			if should_be_ro == currently_ro {
+				continue;
+			}
+
+			match databases.set_read_only(db_name, should_be_ro).await {
+				Ok(()) => {
+					if should_be_ro {
+						current_read_only.insert(db_name.clone());
+						eprintln!(
+							"leptoskit-cloud-worker: database {db_name} exceeded storage quota \
+							 ({bytes} bytes); flipped to read-only"
+						);
+					} else {
+						current_read_only.remove(db_name);
+						eprintln!(
+							"leptoskit-cloud-worker: database {db_name} is within storage quota \
+							 ({bytes} bytes); restored read-write"
+						);
+					}
+					if let Ok(mut guard) = self.read_only_databases.lock() {
+						guard.clone_from(&current_read_only);
+					}
+				}
+				Err(error) => {
+					eprintln!(
+						"leptoskit-cloud-worker: failed to toggle read-only={should_be_ro} on \
+						 {db_name}: {error}"
+					);
+				}
+			}
+		}
+
+		db_sizes
+	}
+
 	/// Scrapes `Runtime::status` and recent `Runtime::logs` for every tracked
 	/// environment and reports them to `control` via `report_status`.
+	///
+	/// Also runs a single batch Postgres size scrape across shared databases
+	/// to populate `Observed::database_bytes` and enforce shared DB storage
+	/// quotas.
 	///
 	/// Environments that the control plane reports as `environment_not_found`
 	/// are automatically untracked. Returns `(environment_id, result)` for
@@ -463,12 +615,13 @@ impl ClusterRole {
 			}
 		};
 
+		let db_sizes = self.meter_and_enforce_shared_databases().await;
 		let mut results = Vec::with_capacity(environments.len());
 		let limit = u32::try_from(leptoskit_cloud::workers::MAX_STATUS_LOG_LINES).unwrap_or(500);
 
 		for environment in environments {
 			let env_id = environment.environment.id;
-			let observed = match runtime.status(&environment).await {
+			let mut observed = match runtime.status(&environment).await {
 				Ok(observed) => observed,
 				Err(error) => {
 					eprintln!(
@@ -478,6 +631,10 @@ impl ClusterRole {
 					continue;
 				}
 			};
+			let db_name = database_name(&environment);
+			if let Some(&bytes) = db_sizes.get(&db_name) {
+				observed.database_bytes = Some(bytes);
+			}
 
 			let cursor = self
 				.log_cursors
@@ -611,6 +768,17 @@ impl ClusterRole {
 			return not_ready(format!("the release is refused: {reason}"));
 		}
 
+		// A dedicated database declared in the spec must belong to this
+		// environment alone.
+		let expected_db_name = database_name(&spec.environment);
+		if let Some(dedicated_spec) = &spec.database
+			&& dedicated_spec.name != expected_db_name
+		{
+			let reason = "its database: it isn't this environment's".to_owned();
+			log.line(format!("worker: {reason}"));
+			return not_ready(reason);
+		}
+
 		// Checked before either database is touched: the hub's password must
 		// be its role's, and in nothing the release's processes are given.
 		if input.notifications.is_some()
@@ -624,14 +792,67 @@ impl ClusterRole {
 		}
 
 		if let Some(step) = &input.database {
-			log.line("worker: making sure of the environment's database");
+			if step.dedicated {
+				if step.name != expected_db_name || step.role != expected_db_name {
+					let reason = "it isn't this environment's".to_owned();
+					log.line(format!("worker: the database: {reason}"));
+					return not_ready(format!("its database: {reason}"));
+				}
 
-			let name = database_name(&spec.environment);
-			let password = secrets.get(DATABASE_URL).map(String::as_str);
+				let Some(dedicated_spec) = &spec.database else {
+					let reason = "dedicated database step has no dedicated database in the \
+					              release spec"
+						.to_owned();
+					log.line(format!("worker: the database: {reason}"));
+					return not_ready(format!("its database: {reason}"));
+				};
 
-			if let Err(reason) = self.database(step, &name, password).await {
-				log.line(format!("worker: the database: {reason}"));
-				return not_ready(format!("its database: {reason}"));
+				if !secrets.contains_key(&dedicated_spec.secret_key) {
+					let reason = "its password wasn't leased with the release".to_owned();
+					log.line(format!("worker: the database: {reason}"));
+					return not_ready(format!("its database: {reason}"));
+				}
+
+				log.line(
+					"worker: dedicated database is provisioned by CloudNativePG in the \
+					 environment's namespace",
+				);
+			} else {
+				if spec.database.is_some() {
+					let reason = "shared database step conflicts with a dedicated database in the \
+					              release spec"
+						.to_owned();
+					log.line(format!("worker: the database: {reason}"));
+					return not_ready(format!("its database: {reason}"));
+				}
+
+				log.line("worker: making sure of the environment's database");
+				let password = secrets.get(DATABASE_URL).map(String::as_str);
+
+				let mut effective_step = step.clone();
+				if let Ok(mut guard) = self.per_db_storage_limits.lock() {
+					match step.storage_limit_bytes {
+						Some(0) => {
+							guard.insert(expected_db_name.clone(), None);
+							effective_step.storage_limit_bytes = None;
+						}
+						Some(bytes) => {
+							guard.insert(expected_db_name.clone(), Some(bytes));
+						}
+						None => {
+							guard.remove(&expected_db_name);
+							effective_step.storage_limit_bytes = self.storage_limit_bytes;
+						}
+					}
+				}
+
+				if let Err(reason) = self
+					.database(&effective_step, &expected_db_name, password)
+					.await
+				{
+					log.line(format!("worker: the database: {reason}"));
+					return not_ready(format!("its database: {reason}"));
+				}
 			}
 		}
 
@@ -692,7 +913,8 @@ impl ClusterRole {
 
 		if step.size.instance().is_some() {
 			return Err(format!(
-				"this cluster's worker doesn't run dedicated `{}` databases yet",
+				"this cluster's worker doesn't provision dedicated `{}` databases on the shared \
+				 server",
 				step.size.name()
 			));
 		}
@@ -809,6 +1031,7 @@ mod tests {
 				DatabaseAccess {
 					namespace: namespace.to_owned(),
 					port,
+					pooler_port: None,
 				}
 			}),
 		}
@@ -821,6 +1044,7 @@ mod tests {
 			database: Some(DatabaseAccess {
 				namespace: "postgres".to_owned(),
 				port: 5432,
+				pooler_port: Some(6432),
 			}),
 			notifications: None,
 		};
@@ -829,6 +1053,12 @@ mod tests {
 			bounds.check(&policy(Some("gvisor"), Some(("postgres", 5432)))),
 			Ok(())
 		);
+		let mut pooled = policy(Some("gvisor"), Some(("postgres", 5432)));
+		pooled.database.as_mut().unwrap().pooler_port = Some(6432);
+		assert_eq!(bounds.check(&pooled), Ok(()));
+		let mut wrong_pooler = policy(Some("gvisor"), Some(("postgres", 5432)));
+		wrong_pooler.database.as_mut().unwrap().pooler_port = Some(7432);
+		assert!(bounds.check(&wrong_pooler).is_err());
 		assert!(bounds.check(&policy(None, None)).is_err());
 		assert!(bounds.check(&policy(Some("runc"), None)).is_err());
 		assert!(
@@ -924,6 +1154,10 @@ mod tests {
 		Remove {
 			name: String,
 		},
+		SetReadOnly {
+			name: String,
+			read_only: bool,
+		},
 		/// A runtime, and whether it held the app's and the notifications
 		/// database's addresses.
 		Runtime {
@@ -936,6 +1170,8 @@ mod tests {
 	struct Recording {
 		asked: Arc<std::sync::Mutex<Vec<Asked>>>,
 		fake: Arc<leptoskit_cloud_runtime::testing::Fake>,
+		sizes: Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+		read_only: Arc<std::sync::Mutex<BTreeSet<String>>>,
 	}
 
 	impl Recording {
@@ -965,6 +1201,34 @@ mod tests {
 			self.push(Asked::Remove {
 				name: name.to_owned(),
 			});
+			Box::pin(async { Ok(()) })
+		}
+
+		fn measure_all_database_bytes(&self) -> Pending<'_, Result<BTreeMap<String, u64>, String>> {
+			let sizes = self.sizes.lock().expect("not poisoned").clone();
+			Box::pin(async move { Ok(sizes) })
+		}
+
+		fn read_only_databases(&self) -> Pending<'_, Result<BTreeSet<String>, String>> {
+			let read_only = self.read_only.lock().expect("not poisoned").clone();
+			Box::pin(async move { Ok(read_only) })
+		}
+
+		fn set_read_only<'a>(
+			&'a self,
+			name: &'a str,
+			read_only: bool,
+		) -> Pending<'a, Result<(), String>> {
+			self.push(Asked::SetReadOnly {
+				name: name.to_owned(),
+				read_only,
+			});
+			let mut guard = self.read_only.lock().expect("not poisoned");
+			if read_only {
+				guard.insert(name.to_owned());
+			} else {
+				guard.remove(name);
+			}
 			Box::pin(async { Ok(()) })
 		}
 	}
@@ -1046,6 +1310,8 @@ mod tests {
 			name,
 			size: leptoskit_cloud::size::DatabaseSize::Shared,
 			backups: leptoskit_cloud::size::Backups::Daily,
+			storage_limit_bytes: None,
+			dedicated: false,
 		}
 	}
 
@@ -1085,6 +1351,7 @@ mod tests {
 				volumes: Vec::new(),
 			}],
 			routes: Vec::new(),
+			database: None,
 			policy: policy(None, Some(("postgres", 5432))),
 			environment: environment.clone(),
 		};
@@ -1126,10 +1393,134 @@ mod tests {
 				database: Some(DatabaseAccess {
 					namespace: "postgres".to_owned(),
 					port: 5432,
+					pooler_port: None,
 				}),
 				notifications,
 			})
 			.databases(Arc::new(recording.clone()))
+	}
+
+	#[tokio::test]
+	async fn dedicated_database_release_skips_shared_postgres_provisioning() {
+		let recording = Recording::default();
+		let (log, _lines) = LogSink::collecting();
+		let environment = environment();
+		let db_name = database_name(&environment);
+		let mut input = release(Vec::new());
+		input.notifications = None;
+		input.spec.0.policy.database = None;
+		let dedicated = leptoskit_cloud_runtime::DedicatedDatabase {
+			size: leptoskit_cloud_runtime::DedicatedDatabaseSize::S,
+			name: db_name.clone(),
+			storage_gib: 20,
+			cpu_millis: 1_000,
+			memory_mib: 1_024,
+			instances: 1,
+			max_connections: 200,
+			storage_class: Some("local-path".to_owned()),
+			backup_bucket: None,
+			secret_key: leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET.to_owned(),
+		};
+		input.spec.0.policy.quota = Quota::for_release(&input.spec.0.processes, Some(&dedicated));
+		input.spec.0.database = Some(dedicated);
+		input.database = Some(DatabaseStep {
+			name: db_name.clone(),
+			role: db_name.clone(),
+			size: leptoskit_cloud::size::DatabaseSize::S,
+			backups: leptoskit_cloud::size::Backups::Daily,
+			storage_limit_bytes: None,
+			dedicated: true,
+		});
+
+		let mut secrets = BTreeMap::from([
+			(
+				DATABASE_URL.to_owned(),
+				format!("postgres://{db_name}:ded-pw@db-pooler:5432/{db_name}?sslmode=require"),
+			),
+			(
+				leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET.to_owned(),
+				"ded-pw".to_owned(),
+			),
+		]);
+		let outcome = role(&recording, None)
+			.release(&input, secrets.clone(), &log)
+			.await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+		// Shared Postgres ensure() is NEVER called for dedicated databases.
+		assert_eq!(
+			recording.asked(),
+			vec![Asked::Runtime {
+				database_url: true,
+				notifications: false,
+			}]
+		);
+
+		// Missing dedicated password secret is refused before touching the
+		// cluster.
+		let recording = Recording::default();
+		secrets.remove(leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET);
+		let outcome = role(&recording, None).release(&input, secrets, &log).await;
+		assert!(matches!(outcome, ReleaseOutcome::NotReady { .. }));
+		assert_eq!(recording.asked(), Vec::new());
+	}
+
+	#[tokio::test]
+	async fn meter_and_enforce_shared_databases_toggles_and_restores_read_only() {
+		let recording = Recording::default();
+		let db_name = database_name(&environment());
+		let role = role(&recording, None).storage_limit_mib(1); // 1 MiB = 1_048_576 bytes
+
+		// Under quota -> no ALTER DATABASE issued.
+		recording
+			.sizes
+			.lock()
+			.unwrap()
+			.insert(db_name.clone(), 500_000);
+		let sizes = role.meter_and_enforce_shared_databases().await;
+		assert_eq!(sizes.get(&db_name), Some(&500_000));
+		assert_eq!(recording.asked(), Vec::new());
+
+		// Over quota -> flipped read-only once.
+		recording
+			.sizes
+			.lock()
+			.unwrap()
+			.insert(db_name.clone(), 2_000_000);
+		let sizes = role.meter_and_enforce_shared_databases().await;
+		assert_eq!(sizes.get(&db_name), Some(&2_000_000));
+		assert_eq!(
+			recording.asked(),
+			vec![Asked::SetReadOnly {
+				name: db_name.clone(),
+				read_only: true,
+			}]
+		);
+
+		// Still over quota on next tick -> idempotent, no duplicate ALTER
+		// DATABASE.
+		let _ = role.meter_and_enforce_shared_databases().await;
+		assert_eq!(recording.asked().len(), 1);
+
+		// Back under quota -> restored to read-write.
+		recording
+			.sizes
+			.lock()
+			.unwrap()
+			.insert(db_name.clone(), 1_000_000);
+		let _ = role.meter_and_enforce_shared_databases().await;
+		assert_eq!(
+			recording.asked(),
+			vec![
+				Asked::SetReadOnly {
+					name: db_name.clone(),
+					read_only: true,
+				},
+				Asked::SetReadOnly {
+					name: db_name,
+					read_only: false,
+				},
+			]
+		);
 	}
 
 	#[tokio::test]

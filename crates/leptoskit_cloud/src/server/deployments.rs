@@ -669,6 +669,7 @@ pub(crate) async fn release_secrets(
 			&environment,
 			deployment.cluster_id,
 			input.spec.0.policy.database.as_ref(),
+			input.spec.0.database.as_ref(),
 		)
 		.await?
 		{
@@ -699,8 +700,13 @@ pub(crate) async fn release_secrets(
 	match super::config::lease(tx, vault, &lessee, &names).await {
 		Ok(mut values) => {
 			if let Some(address) = address {
-				let url = super::databases::leased(tx, &lessee, address).await?;
-				values.insert(DATABASE_URL.to_owned(), url);
+				let dedicated_key = input
+					.spec
+					.0
+					.database
+					.as_ref()
+					.map(|database| database.secret_key.as_str());
+				values.extend(super::databases::leased(tx, &lessee, address, dedicated_key).await?);
 			}
 
 			if let Some(credentials) = credentials {
@@ -1265,7 +1271,7 @@ async fn rollback_database(
 	target: &Deployment,
 	environment: &Environment,
 	cluster: Id<Cluster>,
-) -> rpc::Result<Option<(crate::workers::DatabaseStep, DatabaseAccess)>> {
+) -> rpc::Result<Option<(crate::workers::DatabaseStep, Option<DatabaseAccess>)>> {
 	if target.plan.0.postgres.is_none() {
 		return Ok(None);
 	}
@@ -1275,12 +1281,6 @@ async fn rollback_database(
 			"rollback_unavailable: #{} uses a Postgres database, and {why}",
 			target.number
 		))
-	};
-	let Some(step) = super::databases::step(tx, environment.id).await? else {
-		return Err(unavailable(&format!(
-			"`{}` no longer has one",
-			environment.name
-		)));
 	};
 	let server = Cluster::query()
 		.filter(|row| row.id.eq(cluster))
@@ -1294,12 +1294,31 @@ async fn rollback_database(
 			"its cluster no longer says where its server is",
 		));
 	};
+	let Some(step) = super::databases::step(tx, environment.id, Some(&server)).await? else {
+		return Err(unavailable(&format!(
+			"`{}` no longer has one",
+			environment.name
+		)));
+	};
+
+	if step.dedicated {
+		if !server.dedicated_supported {
+			return Err(unavailable(
+				"its cluster no longer supports dedicated Postgres databases",
+			));
+		}
+
+		return Ok(Some((step, None)));
+	}
+
+	let pooler_port = server.distinct_pooler_port();
 	Ok(Some((
 		step,
-		DatabaseAccess {
+		Some(DatabaseAccess {
 			namespace: server.namespace,
 			port: server.port,
-		},
+			pooler_port,
+		}),
 	)))
 }
 
@@ -1355,6 +1374,17 @@ fn repoint(
 ) -> Option<crate::workers::DatabaseStep> {
 	let (step, hub, tenant) = hosted?;
 	super::notifications::point(spec, &hub, tenant);
+	Some(step)
+}
+
+/// Points a recorded spec's database door where the cluster's server is now,
+/// and gives the release's step for its database.
+fn repoint_database(
+	spec: &mut leptoskit_cloud_runtime::ReleaseSpec,
+	database: Option<(crate::workers::DatabaseStep, Option<DatabaseAccess>)>,
+) -> Option<crate::workers::DatabaseStep> {
+	let (step, door) = database?;
+	spec.policy.database = door;
 	Some(step)
 }
 
@@ -1422,7 +1452,6 @@ pub(crate) async fn rollback(
 		hosted.is_some(),
 	)
 	.await?;
-	let (database, door) = database.unzip();
 
 	if !missing.is_empty() {
 		return Err(rpc::Error::conflict(format!(
@@ -1451,7 +1480,7 @@ pub(crate) async fn rollback(
 
 	// Its notifications and its database's door where they are now.
 	let notifications = repoint(&mut spec, hosted);
-	spec.policy.database = door.or(spec.policy.database);
+	let database = repoint_database(&mut spec, database);
 	spec.validate()
 		.map_err(|error| rpc::Error::server(format!("a rollback's spec is invalid: {error}")))?;
 	let signer = signer(cx.tx(), &access.caller, None).await?;
@@ -1772,7 +1801,6 @@ pub(crate) async fn apply_live_scale(
 		hosted.is_some(),
 	)
 	.await?;
-	let (database, door) = database.unzip();
 	if !missing.is_empty() {
 		return Err(rpc::Error::conflict(format!(
 			"secret_missing: scaling `{}` requires {} that it no longer has: {}. Set {} again, or \
@@ -1787,11 +1815,10 @@ pub(crate) async fn apply_live_scale(
 			if missing.len() == 1 { "it" } else { "them" },
 		)));
 	}
-	if door.is_some() {
-		spec.policy.database = door;
-	}
+	let database = repoint_database(&mut spec, database);
 	let notifications = repoint(&mut spec, hosted);
-	spec.policy.quota = leptoskit_cloud_runtime::Quota::for_processes(&spec.processes);
+	spec.policy.quota =
+		leptoskit_cloud_runtime::Quota::for_release(&spec.processes, spec.database.as_ref());
 
 	let number = next_number(cx.tx(), environment).await?;
 	spec.deployment = self::number(number);
@@ -2202,10 +2229,13 @@ pub(crate) async fn before_removal(
 	placement.removing = true;
 	placement.save(tx).await?;
 	super::domains::environment_removed(tx, environment_id, true).await?;
-	// Its database goes with it: the row with the environment's, and the
-	// database itself when the cluster's worker removes the environment.
+	// Its database goes with it: the row with the environment's, and (for
+	// shared Postgres) the database itself when the cluster's worker removes
+	// the environment. Dedicated CNPG clusters live inside the tenant's
+	// namespace and are removed with the namespace.
 	let database = super::databases::for_environment(tx, environment_id)
 		.await?
+		.filter(|row| row.settings.0.size == crate::size::DatabaseSize::Shared)
 		.map(|row| row.name);
 	// And its notifications: the hub drops the tenant now, and the
 	// cluster's worker its database.
@@ -2564,8 +2594,13 @@ async fn built(tx: &Tx, mut changing: Changing, output: &BuildServerOutput) -> r
 			pending,
 		}
 	};
-	let (database, notifications) =
-		database_steps(tx, &changing.row.plan.0, environment_id).await?;
+	let (database, notifications) = database_steps(
+		tx,
+		&changing.row.plan.0,
+		environment_id,
+		cluster.facts.0.postgres.as_ref(),
+	)
+	.await?;
 	changing.advance(DeploymentState::RollingOut)?;
 	let previous = live_number(tx, environment_id).await?;
 	let deployment_number = number(changing.row.number);
@@ -2605,12 +2640,13 @@ async fn database_steps(
 	tx: &Tx,
 	plan: &Plan,
 	environment: Id<Environment>,
+	server: Option<&crate::operator::ClusterPostgres>,
 ) -> rpc::Result<(
 	Option<crate::workers::DatabaseStep>,
 	Option<crate::workers::DatabaseStep>,
 )> {
 	let database = if plan.postgres.is_some() {
-		let Some(step) = super::databases::step(tx, environment).await? else {
+		let Some(step) = super::databases::step(tx, environment, server).await? else {
 			return Err(rpc::Error::server(
 				"a deployment planned with Postgres has no database",
 			));

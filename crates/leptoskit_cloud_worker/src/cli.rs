@@ -210,6 +210,10 @@ pub struct Run {
 		default_value_t = 5432
 	)]
 	pub postgres_port: u16,
+	/// For a cluster's worker: optional `PgBouncer` pooler port in the Postgres
+	/// namespace when it differs from `--postgres-port`.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_POSTGRES_POOLER_PORT")]
+	pub postgres_pooler_port: Option<u16>,
 	/// Per-environment role `CONNECTION LIMIT` on the shared Postgres server.
 	#[arg(
 		long,
@@ -217,6 +221,14 @@ pub struct Run {
 		default_value_t = crate::postgres::CONNECTION_LIMIT
 	)]
 	pub postgres_connection_limit: u32,
+	/// Default per-database disk storage quota in MiB enforced on shared
+	/// Postgres databases (`0` disables quota enforcement).
+	#[arg(
+		long,
+		env = "LEPTOSKIT_CLOUD_WORKER_POSTGRES_STORAGE_LIMIT_MIB",
+		default_value_t = crate::postgres::DEFAULT_STORAGE_LIMIT_MIB
+	)]
+	pub postgres_storage_limit_mib: u64,
 	/// Warn instead of failing when the Postgres admin role does not own
 	/// system databases (`postgres`, `template1`) on managed Postgres.
 	#[arg(
@@ -526,6 +538,12 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 		));
 	}
 
+	if arguments.postgres_pooler_port == Some(0) {
+		return Err(CommandError::Usage(
+			"--postgres-pooler-port must be between 1 and 65535".to_owned(),
+		));
+	}
+
 	Ok(())
 }
 
@@ -655,11 +673,16 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 				bounds.database = Some(DatabaseAccess {
 					namespace,
 					port: arguments.postgres_port,
+					pooler_port: arguments
+						.postgres_pooler_port
+						.filter(|port| *port != arguments.postgres_port),
 				});
 				databases = Some(Arc::new(postgres));
 			}
 
-			let mut cluster = ClusterRole::new(Arc::new(place)).bounds(bounds);
+			let mut cluster = ClusterRole::new(Arc::new(place))
+				.bounds(bounds)
+				.storage_limit_mib(arguments.postgres_storage_limit_mib);
 
 			if let Some(postgres) = databases {
 				cluster = cluster.databases(postgres);

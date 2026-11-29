@@ -80,6 +80,12 @@ pub enum ProcessState {
 pub struct Observed {
 	pub environment: EnvironmentRef,
 	pub processes: Vec<ObservedProcess>,
+	/// Observed managed database disk usage in bytes, when measured.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub database_bytes: Option<u64>,
+	/// Cumulative or delta network egress bytes observed for the environment.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub egress_bytes: Option<u64>,
 }
 
 /// Which process's logs to read, and how much of them.

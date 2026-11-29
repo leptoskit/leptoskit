@@ -491,8 +491,114 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			// rejects plaintext TCP connections before CNPG's defaults.
 			let mut affinity = platform.clone();
 			affinity["podAntiAffinityType"] = json!("preferred");
-			documents.push(("30-database",object("postgresql.cnpg.io/v1","Cluster","shared",Some("database"),json!({"spec":{"instances":config.postgres.instances,"enableSuperuserAccess":true,"postgresql":{"parameters":{"max_connections":config.postgres.max_connections.to_string()},"pg_hba":["hostnossl all all 0.0.0.0/0 reject","hostnossl all all ::/0 reject","hostssl all all 0.0.0.0/0 scram-sha-256","hostssl all all ::/0 scram-sha-256"]},"storage":{"size":config.postgres.storage_size,"storageClass":config.postgres.storage_class},"affinity":affinity,"backup":{"retentionPolicy":format!("{}d",config.postgres.retention_days),"barmanObjectStore":{"destinationPath":format!("s3://{}/{region}/{name}",config.postgres.wal_bucket),"endpointURL":backups_endpoint,"s3Credentials":{"accessKeyId":{"name":db_secret,"key":db_access},"secretAccessKey":{"name":db_secret,"key":db_key}},"wal":{"compression":"gzip"}}}}}))));
-			documents.push(("30-database",object("postgresql.cnpg.io/v1","ScheduledBackup","shared-daily",Some("database"),json!({"spec":{"schedule":"0 0 2 * * *","backupOwnerReference":"self","cluster":{"name":"shared"},"method":"barmanObjectStore"}}))));
+			for shard in 1..=config.postgres.shards {
+				let cluster_name = if shard == 1 {
+					"shared".to_owned()
+				} else {
+					format!("shared-{shard}")
+				};
+				let backup_name = format!("{cluster_name}-daily");
+				let destination_path = if shard == 1 {
+					format!("s3://{}/{region}/{name}", config.postgres.wal_bucket)
+				} else {
+					format!(
+						"s3://{}/{region}/{name}/{cluster_name}",
+						config.postgres.wal_bucket
+					)
+				};
+				documents.push((
+					"30-database",
+					object(
+						"postgresql.cnpg.io/v1",
+						"Cluster",
+						&cluster_name,
+						Some("database"),
+						json!({
+							"spec": {
+								"instances": config.postgres.instances,
+								"enableSuperuserAccess": true,
+								"postgresql": {
+									"parameters": {
+										"max_connections": config.postgres.max_connections.to_string()
+									},
+									"pg_hba": [
+										"hostnossl all all 0.0.0.0/0 reject",
+										"hostnossl all all ::/0 reject",
+										"hostssl all all 0.0.0.0/0 scram-sha-256",
+										"hostssl all all ::/0 scram-sha-256"
+									]
+								},
+								"storage": {
+									"size": config.postgres.storage_size,
+									"storageClass": config.postgres.storage_class
+								},
+								"affinity": affinity,
+								"backup": {
+									"retentionPolicy": format!("{}d", config.postgres.retention_days),
+									"barmanObjectStore": {
+										"destinationPath": destination_path,
+										"endpointURL": backups_endpoint,
+										"s3Credentials": {
+											"accessKeyId": {"name": db_secret, "key": db_access},
+											"secretAccessKey": {"name": db_secret, "key": db_key}
+										},
+										"wal": {"compression": "gzip"}
+									}
+								}
+							}
+						}),
+					),
+				));
+				documents.push((
+					"30-database",
+					object(
+						"postgresql.cnpg.io/v1",
+						"ScheduledBackup",
+						&backup_name,
+						Some("database"),
+						json!({
+							"spec": {
+								"schedule": "0 0 2 * * *",
+								"backupOwnerReference": "self",
+								"cluster": {"name": cluster_name},
+								"method": "barmanObjectStore"
+							}
+						}),
+					),
+				));
+				if config.postgres.pooler.enabled {
+					let pooler = &config.postgres.pooler;
+					let pooler_name = format!("{cluster_name}-pooler-rw");
+					documents.push((
+						"30-database",
+						object(
+							"postgresql.cnpg.io/v1",
+							"Pooler",
+							&pooler_name,
+							Some("database"),
+							json!({
+								"spec": {
+									"cluster": {"name": cluster_name},
+									"instances": pooler.instances,
+									"type": "rw",
+									"pgbouncer": {
+										"poolMode": pooler.pool_mode.as_str(),
+										"parameters": {
+											"default_pool_size": pooler.default_pool_size.to_string(),
+											"ignore_startup_parameters": "extra_float_digits,search_path",
+											"max_client_conn": pooler.max_client_conn.to_string(),
+											"max_db_connections": pooler.max_db_connections.to_string()
+										}
+									},
+									"template": {
+										"spec": platform
+									}
+								}
+							}),
+						),
+					));
+				}
+			}
 			documents.extend(platform_network_policies(cluster, &namespaces));
 			for (index, (phase, mut document)) in documents.into_iter().enumerate() {
 				if document["kind"] == "Cluster" {

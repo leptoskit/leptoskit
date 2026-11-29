@@ -435,6 +435,8 @@ pub(crate) async fn step(
 			name: row.database,
 			size: DatabaseSize::Shared,
 			backups: Backups::Daily,
+			storage_limit_bytes: None,
+			dedicated: false,
 		}
 	}))
 }

@@ -208,6 +208,8 @@ impl Fake {
 		Ok(Observed {
 			environment: environment.clone(),
 			processes,
+			database_bytes: None,
+			egress_bytes: None,
 		})
 	}
 
@@ -297,6 +299,7 @@ mod tests {
 		};
 		ReleaseSpec {
 			platform: Vec::new(),
+			database: None,
 			environment,
 			deployment: 7,
 			processes: vec![Process {

@@ -11,6 +11,8 @@
 //! warning, such as on a managed server where the administrator isn't the
 //! owner, fails the step instead of passing as done.
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +28,9 @@ use crate::cluster::Pending;
 
 /// How many connections an environment's role may hold at once.
 pub const CONNECTION_LIMIT: u32 = 20;
+
+/// Default per-database disk storage quota on shared Postgres, in MiB (1 GiB).
+pub const DEFAULT_STORAGE_LIMIT_MIB: u64 = 1024;
 
 /// How long one statement, or connecting, may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -378,6 +383,16 @@ impl Postgres {
 			.await
 			.map_err(|error| said(&error))?;
 
+		// `ALTER DATABASE ... RESET ALL` clears database-level GUCs, so
+		// re-apply read-only enforcement immediately when the database is
+		// already over its configured storage quota.
+		if let Some(limit_bytes) = step.storage_limit_bytes.filter(|limit| *limit > 0) {
+			let bytes = measure_bytes_on(&client, &step.name).await?;
+			if bytes > limit_bytes {
+				set_read_only_on(&client, &step.name, true).await?;
+			}
+		}
+
 		Ok(())
 	}
 
@@ -394,6 +409,122 @@ impl Postgres {
 			.await
 			.map_err(|error| said(&error))
 	}
+
+	/// Measures the on-disk size in bytes of a single managed database via
+	/// `pg_database_size($1)`.
+	///
+	/// # Errors
+	///
+	/// Returns an error if `name` is not an environment/notifications database
+	/// name, or if the query fails.
+	pub async fn measure_database_bytes(&self, name: &str) -> Result<u64, String> {
+		ours(name)?;
+		let client = self.connect().await?;
+		measure_bytes_on(&client, name).await
+	}
+
+	/// Measures the on-disk size in bytes of every managed environment database
+	/// (`env_<32hex>`) on the server in a single SQL query (zero N+1 overhead).
+	///
+	/// # Errors
+	///
+	/// Returns an error if the server cannot be reached or the query fails.
+	pub async fn measure_all_database_bytes(&self) -> Result<BTreeMap<String, u64>, String> {
+		let client = self.connect().await?;
+		let rows = client
+			.query(
+				"SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname ~ \
+				 '^env_[0-9a-f]{32}$'",
+				&[],
+			)
+			.await
+			.map_err(|error| said(&error))?;
+		let mut sizes = BTreeMap::new();
+		for row in rows {
+			let name: String = row.get(0);
+			let bytes: i64 = row.get(1);
+			sizes.insert(name, u64::try_from(bytes.max(0)).unwrap_or(0));
+		}
+		Ok(sizes)
+	}
+
+	/// Lists managed environment databases (`env_<32hex>`) currently marked
+	/// `default_transaction_read_only = on`.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the server cannot be reached or the query fails.
+	pub async fn read_only_databases(&self) -> Result<BTreeSet<String>, String> {
+		let client = self.connect().await?;
+		let rows = client
+			.query(
+				"SELECT d.datname FROM pg_db_role_setting AS s JOIN pg_database AS d ON d.oid = \
+				 s.setdatabase WHERE s.setrole = 0 AND d.datname ~ '^env_[0-9a-f]{32}$' AND \
+				 'default_transaction_read_only=on' = ANY(s.setconfig)",
+				&[],
+			)
+			.await
+			.map_err(|error| said(&error))?;
+		Ok(rows.into_iter().map(|row| row.get(0)).collect())
+	}
+
+	/// Toggles `default_transaction_read_only` on the named managed database.
+	///
+	/// # Errors
+	///
+	/// Returns an error if `name` is not a managed database name or the
+	/// `ALTER DATABASE` statement fails.
+	pub async fn set_read_only(&self, name: &str, read_only: bool) -> Result<(), String> {
+		ours(name)?;
+		let client = self.connect().await?;
+		set_read_only_on(&client, name, read_only).await
+	}
+
+	/// Measures `name`'s disk usage via `pg_database_size`, toggles
+	/// `default_transaction_read_only = on` when `bytes > limit_bytes`
+	/// (returning `(bytes, true)`), and restores `off` when
+	/// `bytes <= limit_bytes` (returning `(bytes, false)`).
+	///
+	/// # Errors
+	///
+	/// Returns an error if `name` is not a managed database name or either
+	/// Postgres statement fails.
+	pub async fn enforce_storage_quota(
+		&self,
+		name: &str,
+		limit_bytes: u64,
+	) -> Result<(u64, bool), String> {
+		ours(name)?;
+		let client = self.connect().await?;
+		let bytes = measure_bytes_on(&client, name).await?;
+		let read_only = bytes > limit_bytes;
+		set_read_only_on(&client, name, read_only).await?;
+		Ok((bytes, read_only))
+	}
+}
+
+async fn measure_bytes_on(client: &tokio_postgres::Client, name: &str) -> Result<u64, String> {
+	let bytes: i64 = client
+		.query_one("SELECT pg_database_size($1)", &[&name])
+		.await
+		.map_err(|error| said(&error))?
+		.get(0);
+	Ok(u64::try_from(bytes.max(0)).unwrap_or(0))
+}
+
+async fn set_read_only_on(
+	client: &tokio_postgres::Client,
+	name: &str,
+	read_only: bool,
+) -> Result<(), String> {
+	let database = escape_identifier(name);
+	let setting = if read_only { "on" } else { "off" };
+	client
+		.batch_execute(&format!(
+			"ALTER DATABASE {database} SET default_transaction_read_only = {setting}"
+		))
+		.await
+		.map_err(|error| said(&error))
 }
 
 /// Clears `role`'s settings, everywhere, and every membership it has or
@@ -478,6 +609,22 @@ impl Databases for Postgres {
 
 	fn remove<'a>(&'a self, name: &'a str) -> Pending<'a, Result<(), String>> {
 		Box::pin(self.remove_named(name))
+	}
+
+	fn measure_all_database_bytes(&self) -> Pending<'_, Result<BTreeMap<String, u64>, String>> {
+		Box::pin(self.measure_all_database_bytes())
+	}
+
+	fn read_only_databases(&self) -> Pending<'_, Result<BTreeSet<String>, String>> {
+		Box::pin(self.read_only_databases())
+	}
+
+	fn set_read_only<'a>(
+		&'a self,
+		name: &'a str,
+		read_only: bool,
+	) -> Pending<'a, Result<(), String>> {
+		Box::pin(self.set_read_only(name, read_only))
 	}
 }
 

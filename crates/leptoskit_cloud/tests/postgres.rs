@@ -592,6 +592,22 @@ mod databases {
 			databases::a_failed_release_does_not_print_the_password(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_shared_database_routes_through_the_pooler_and_carries_its_quota(&app)
+				.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(&app)
+				.await;
+		}
+	}
 }
 
 /// Backups and restores (`support/backups.rs`), on Postgres.

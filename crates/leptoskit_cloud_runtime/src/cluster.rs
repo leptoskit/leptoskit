@@ -174,12 +174,15 @@ impl Cluster {
 			}
 		}
 		for resource in RESOURCES {
-			if resource.kind == "PersistentVolumeClaim" {
+			if matches!(resource.kind, "PersistentVolumeClaim" | "Cluster") {
 				continue;
 			}
 			if self.profile.keda_http.is_none()
 				&& matches!(resource.group, "http.keda.sh" | "keda.sh")
 			{
+				continue;
+			}
+			if spec.database.is_none() && resource.group == "postgresql.cnpg.io" {
 				continue;
 			}
 			let existing = self
@@ -298,6 +301,8 @@ impl Cluster {
 		Ok(Observed {
 			environment: environment.clone(),
 			processes,
+			database_bytes: None,
+			egress_bytes: None,
 		})
 	}
 
@@ -562,6 +567,18 @@ const RESOURCES: &[Resource] = &[
 		kind: "Ingress",
 		plural: "ingresses",
 	},
+	Resource {
+		group: "postgresql.cnpg.io",
+		version: "v1",
+		kind: "Cluster",
+		plural: "clusters",
+	},
+	Resource {
+		group: "postgresql.cnpg.io",
+		version: "v1",
+		kind: "Pooler",
+		plural: "poolers",
+	},
 ];
 
 fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -> Vec<String> {
@@ -577,8 +594,9 @@ fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -
 		.filter_map(|object| {
 			let kind = object.types.as_ref()?.kind.clone();
 			let name = object.name_any();
-			(kind != "PersistentVolumeClaim" && !desired.contains(&(kind, name.clone())))
-				.then_some(name)
+			(!matches!(kind.as_str(), "PersistentVolumeClaim" | "Cluster")
+				&& !desired.contains(&(kind, name.clone())))
+			.then_some(name)
 		})
 		.collect()
 }

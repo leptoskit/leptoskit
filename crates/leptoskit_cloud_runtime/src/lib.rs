@@ -56,6 +56,8 @@ pub use runtime::Runtime;
 pub use runtime::RuntimeError;
 pub use runtime::RuntimeFuture;
 pub use spec::DatabaseAccess;
+pub use spec::DedicatedDatabase;
+pub use spec::DedicatedDatabaseSize;
 pub use spec::Egress;
 pub use spec::EnvironmentRef;
 pub use spec::Image;

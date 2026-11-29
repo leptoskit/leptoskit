@@ -159,13 +159,24 @@ pub(crate) async fn ensure(
 pub(crate) async fn step(
 	db: &impl leptoskit_db::Read,
 	environment: Id<Environment>,
+	server: Option<&ClusterPostgres>,
 ) -> leptoskit_db::Result<Option<DatabaseStep>> {
 	Ok(for_environment(db, environment).await?.map(|row| {
+		let dedicated = row.settings.0.size != crate::size::DatabaseSize::Shared;
+		let storage_limit_bytes = if dedicated {
+			None
+		} else {
+			server
+				.and_then(|server| server.shared_storage_limit_mib)
+				.map(|mib| mib.saturating_mul(1024 * 1024))
+		};
 		DatabaseStep {
 			role: row.name.clone(),
 			name: row.name,
 			size: row.settings.0.size,
 			backups: row.settings.0.backups,
+			storage_limit_bytes,
+			dedicated,
 		}
 	}))
 }
@@ -190,6 +201,7 @@ pub(crate) async fn applied(
 pub(crate) struct Address {
 	row: Database,
 	url: String,
+	password: String,
 }
 
 impl std::fmt::Debug for Address {
@@ -198,13 +210,15 @@ impl std::fmt::Debug for Address {
 			.debug_struct("Address")
 			.field("database", &self.row.name)
 			.field("url", &"[redacted]")
+			.field("password", &"[redacted]")
 			.finish()
 	}
 }
 
-/// The `DATABASE_URL` of a role called `name` on `server`. The name and
-/// the password are lower-case hex and `_`, and the host was checked when
-/// the facts were set, so nothing needs escaping.
+/// The direct `DATABASE_URL` of a role called `name` on `server` (bypassing any
+/// `PgBouncer` pooler). Used for control-plane / platform services such as the
+/// hosted notifications hub. The name and password are lower-case hex and `_`,
+/// and the host was checked when the facts were set, so nothing needs escaping.
 pub(crate) fn url(server: &ClusterPostgres, name: &str, password: &str) -> String {
 	format!(
 		"postgres://{name}:{password}@{}:{}/{name}?sslmode={}",
@@ -213,6 +227,25 @@ pub(crate) fn url(server: &ClusterPostgres, name: &str, password: &str) -> Strin
 		// Said either way, so no client falls back to its own default.
 		if server.tls { "require" } else { "disable" }
 	)
+}
+
+/// The `DATABASE_URL` an app process connects to for a shared database on
+/// `server`: routed through `pooler_host` (and `pooler_port`) when configured,
+/// or directly to `host:port` otherwise.
+pub(crate) fn app_url(server: &ClusterPostgres, name: &str, password: &str) -> String {
+	format!(
+		"postgres://{name}:{password}@{}:{}/{name}?sslmode={}",
+		server.app_host(),
+		server.app_port(),
+		if server.tls { "require" } else { "disable" }
+	)
+}
+
+/// The `DATABASE_URL` an app process connects to for a dedicated in-namespace
+/// `CloudNativePG` database, routed through the local `db-pooler` `PgBouncer`
+/// Service.
+pub(crate) fn dedicated_url(name: &str, password: &str) -> String {
+	format!("postgres://{name}:{password}@db-pooler:5432/{name}?sslmode=require")
 }
 
 /// The address of `environment`'s database, for a release on `cluster`.
@@ -232,6 +265,7 @@ pub(crate) async fn address(
 	environment: &Environment,
 	cluster: Id<Cluster>,
 	door: Option<&DatabaseAccess>,
+	dedicated: Option<&leptoskit_cloud_runtime::DedicatedDatabase>,
 ) -> rpc::Result<Result<Address, String>> {
 	let Some(row) = for_environment(db, environment.id).await? else {
 		return Ok(Err(format!(
@@ -260,12 +294,32 @@ pub(crate) async fn address(
 		               is; ask the operator"
 			.to_owned()));
 	};
-	// The spec opens the network to where the server was when the release
-	// was built. An address somewhere else would be one nothing can reach.
-	if door.is_none_or(|door| door.namespace != server.namespace || door.port != server.port) {
-		return Ok(Err("its cluster's Postgres server moved after this \
-		               release was built; deploy again"
-			.to_owned()));
+
+	if let Some(dedicated_spec) = dedicated {
+		if !server.dedicated_supported {
+			return Ok(Err("its cluster no longer supports dedicated Postgres \
+			               databases; ask the operator"
+				.to_owned()));
+		}
+
+		if dedicated_spec.name != row.name {
+			return Ok(Err("this release's dedicated database no longer matches \
+			               the environment's database; deploy again"
+				.to_owned()));
+		}
+	} else {
+		// The spec opens the network to where the server (and pooler, if on a
+		// distinct port) was when the release was built. An address somewhere
+		// else would be one nothing can reach.
+		if door.is_none_or(|door| {
+			door.namespace != server.namespace
+				|| door.port != server.port
+				|| door.pooler_port != server.distinct_pooler_port()
+		}) {
+			return Ok(Err("its cluster's Postgres server moved after this \
+			               release was built; deploy again"
+				.to_owned()));
+		}
 	}
 
 	let unreadable = || {
@@ -291,12 +345,20 @@ pub(crate) async fn address(
 		Err(error) if vault::is_unavailable(&error) => return Ok(Err(unreadable())),
 		Err(error) => return Err(error),
 	};
-	let url = url(&server, &row.name, &password);
-	Ok(Ok(Address { row, url }))
+	let url = if dedicated.is_some() {
+		dedicated_url(&row.name, &password)
+	} else {
+		app_url(&server, &row.name, &password)
+	};
+	Ok(Ok(Address { row, url, password }))
 }
 
 /// Records that `address` goes to the lessee's worker, in the transaction
-/// that leases the job, and gives the value to send.
+/// that leases the job, and gives the secret key/value pairs to send.
+///
+/// For shared databases, only `DATABASE_URL` is returned. For dedicated
+/// databases, `dedicated_secret_key` (e.g. `LEPTOSKIT_DB_PASSWORD`) is also
+/// leased so the worker can write the CNPG bootstrap credentials Secret.
 ///
 /// # Errors
 ///
@@ -305,7 +367,10 @@ pub(crate) async fn leased(
 	tx: &impl leptoskit_db::Connection,
 	lessee: &Lessee<'_>,
 	address: Address,
-) -> leptoskit_db::Result<String> {
+	dedicated_secret_key: Option<&str>,
+) -> leptoskit_db::Result<Vec<(String, String)>> {
+	let secret_id = Id::from_uuid(address.row.id.uuid());
+	let version = address.row.credential_version;
 	NewSecretLease {
 		job_id: lessee.job.id,
 		attempt: lessee.job.attempt,
@@ -313,13 +378,31 @@ pub(crate) async fn leased(
 		organization_id: lessee.organization.id,
 		environment_id: lessee.environment.id,
 		// The lease table's one ID column: the database's row.
-		secret_id: Id::from_uuid(address.row.id.uuid()),
+		secret_id,
 		name: DATABASE_URL.to_owned(),
-		version: address.row.credential_version,
+		version,
 	}
 	.insert(tx)
 	.await?;
-	Ok(address.url)
+	let mut values = vec![(DATABASE_URL.to_owned(), address.url)];
+
+	if let Some(key) = dedicated_secret_key {
+		NewSecretLease {
+			job_id: lessee.job.id,
+			attempt: lessee.job.attempt,
+			worker_id: lessee.worker,
+			organization_id: lessee.organization.id,
+			environment_id: lessee.environment.id,
+			secret_id,
+			name: key.to_owned(),
+			version,
+		}
+		.insert(tx)
+		.await?;
+		values.push((key.to_owned(), address.password));
+	}
+
+	Ok(values)
 }
 
 #[cfg(test)]
@@ -344,13 +427,46 @@ mod tests {
 			host: "postgres-rw.leptoskit-postgres.svc".to_owned(),
 			port: 5432,
 			tls: false,
+			pooler_host: None,
+			pooler_port: None,
+			dedicated_supported: false,
+			dedicated_storage_class: None,
+			shared_storage_limit_mib: None,
 		};
 		assert_eq!(
 			url(&server, "env_ab", "c0ffee"),
 			"postgres://env_ab:c0ffee@postgres-rw.leptoskit-postgres.svc:5432/env_ab?\
 			 sslmode=disable"
 		);
+		assert_eq!(
+			app_url(&server, "env_ab", "c0ffee"),
+			url(&server, "env_ab", "c0ffee")
+		);
 		server.tls = true;
 		assert!(url(&server, "env_ab", "c0ffee").ends_with("/env_ab?sslmode=require"));
+
+		// App URL routes through the PgBouncer pooler while direct url() keeps
+		// host:port.
+		server.pooler_host = Some("shared-pooler-rw.leptoskit-postgres.svc".to_owned());
+		assert_eq!(
+			app_url(&server, "env_ab", "c0ffee"),
+			"postgres://env_ab:c0ffee@shared-pooler-rw.leptoskit-postgres.svc:5432/env_ab?\
+			 sslmode=require"
+		);
+		assert_eq!(
+			url(&server, "env_ab", "c0ffee"),
+			"postgres://env_ab:c0ffee@postgres-rw.leptoskit-postgres.svc:5432/env_ab?\
+			 sslmode=require"
+		);
+		server.pooler_port = Some(6432);
+		assert_eq!(
+			app_url(&server, "env_ab", "c0ffee"),
+			"postgres://env_ab:c0ffee@shared-pooler-rw.leptoskit-postgres.svc:6432/env_ab?\
+			 sslmode=require"
+		);
+		assert_eq!(
+			dedicated_url("env_ab", "c0ffee"),
+			"postgres://env_ab:c0ffee@db-pooler:5432/env_ab?sslmode=require"
+		);
 	}
 }

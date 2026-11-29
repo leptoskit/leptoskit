@@ -10,6 +10,8 @@ use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1 as core;
 use leptoskit_cloud_runtime::ClusterProfile;
 use leptoskit_cloud_runtime::DatabaseAccess;
+use leptoskit_cloud_runtime::DedicatedDatabase;
+use leptoskit_cloud_runtime::DedicatedDatabaseSize;
 use leptoskit_cloud_runtime::Egress;
 use leptoskit_cloud_runtime::EnvironmentRef;
 use leptoskit_cloud_runtime::Image;
@@ -135,6 +137,7 @@ fn cluster() -> ClusterProfile {
 fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 	let spec = ReleaseSpec {
 		platform: Vec::new(),
+		database: None,
 		environment: environment(),
 		deployment: 1,
 		processes: vec![Process {
@@ -186,6 +189,7 @@ fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 	let spec = ReleaseSpec {
 		platform: Vec::new(),
+		database: None,
 		environment: environment(),
 		deployment: 2,
 		processes: vec![
@@ -295,6 +299,7 @@ fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 			database: Some(DatabaseAccess {
 				namespace: "database".to_owned(),
 				port: 5432,
+				pooler_port: None,
 			}),
 		},
 	};
@@ -525,6 +530,7 @@ fn every_spec_builds_the_same_manifests_the_same_way() {
 			spec.policy.database = Some(DatabaseAccess {
 				namespace: "database".to_owned(),
 				port: 5432,
+				pooler_port: None,
 			});
 			spec.policy.quota = Quota::for_processes(&spec.processes);
 			("private".to_owned(), spec, cluster, secrets, vec![])
@@ -1204,4 +1210,109 @@ fn the_manifests_pass_kubectl_dry_run() {
 
 fn to_yaml_of((spec, cluster, secrets): (ReleaseSpec, ClusterProfile, SecretValues)) -> String {
 	as_yaml(&build(&spec, &cluster, &secrets))
+}
+
+#[test]
+fn an_app_with_a_dedicated_database_renders_cnpg_cluster_pooler_and_policy() {
+	let (mut spec, cluster, _) = minimal_sleeping_app();
+	spec.deployment = 3;
+	spec.processes[0].scale = Scale {
+		min: 1,
+		max: 2,
+		sleep: false,
+	};
+	spec.processes[0].secret_env =
+		BTreeMap::from([("DATABASE_URL".to_owned(), "DATABASE_URL".to_owned())]);
+	let db = DedicatedDatabase {
+		size: DedicatedDatabaseSize::M,
+		name: "env_00000000000000000000000000000003".to_owned(),
+		storage_gib: 50,
+		cpu_millis: 2000,
+		memory_mib: 4096,
+		instances: 2,
+		max_connections: 400,
+		storage_class: Some("local-path".to_owned()),
+		backup_bucket: Some(
+			"s3://example-backups/eu/launch/env_00000000000000000000000000000003".to_owned(),
+		),
+		secret_key: "LEPTOSKIT_DB_PASSWORD".to_owned(),
+	};
+	spec.policy.quota = Quota::for_release(&spec.processes, Some(&db));
+	spec.database = Some(db);
+
+	// Missing dedicated DB password secret fails before rendering.
+	let missing = manifests(
+		&spec,
+		&cluster,
+		&SecretValues::new(BTreeMap::from([(
+			"DATABASE_URL".to_owned(),
+			"postgres://env_00000000000000000000000000000003:pw@db-pooler:5432/\
+			 env_00000000000000000000000000000003?sslmode=require"
+				.to_owned(),
+		)])),
+	)
+	.expect_err("missing db secret key must fail");
+	assert!(matches!(
+		missing,
+		ManifestError::MissingSecret { key, .. } if key == "LEPTOSKIT_DB_PASSWORD"
+	));
+
+	let secrets = SecretValues::new(BTreeMap::from([
+		(
+			"DATABASE_URL".to_owned(),
+			"postgres://env_00000000000000000000000000000003:pw-secret@db-pooler:5432/\
+			 env_00000000000000000000000000000003?sslmode=require"
+				.to_owned(),
+		),
+		("LEPTOSKIT_DB_PASSWORD".to_owned(), "pw-secret".to_owned()),
+	]));
+	let objects = build(&spec, &cluster, &secrets);
+	let yaml = as_yaml(&objects);
+	insta::assert_snapshot!("an_app_with_a_dedicated_database", yaml);
+
+	// Structural checks: Cluster/db, Pooler/db-pooler, Secret/db-credentials,
+	// and NetworkPolicy.
+	assert!(
+		objects
+			.iter()
+			.any(|o| o.kind() == "Cluster" && o.name() == Some("db"))
+	);
+	assert!(
+		objects
+			.iter()
+			.any(|o| o.kind() == "Pooler" && o.name() == Some("db-pooler"))
+	);
+	assert!(
+		objects
+			.iter()
+			.any(|o| o.kind() == "Secret" && o.name() == Some("db-credentials"))
+	);
+	assert!(
+		objects.iter().any(|o| {
+			o.kind() == "NetworkPolicy" && o.name() == Some("allow-dedicated-database")
+		})
+	);
+	// Secret plaintext never appears anywhere in the rendered YAML (only base64
+	// in Secrets).
+	assert!(!yaml.contains("pw-secret"));
+}
+
+#[test]
+fn shared_database_policy_opens_distinct_pooler_port() {
+	let (mut spec, cluster, secrets) = minimal_sleeping_app();
+	spec.policy.database = Some(DatabaseAccess {
+		namespace: "database".to_owned(),
+		port: 5432,
+		pooler_port: Some(6432),
+	});
+	let objects = build(&spec, &cluster, &secrets);
+	let db_policy = objects
+		.iter()
+		.find(|o| o.kind() == "NetworkPolicy" && o.name() == Some("allow-database"))
+		.expect("allow-database policy");
+	let value = serde_json::to_value(db_policy).expect("json");
+	let ports = value["spec"]["egress"][0]["ports"].as_array().unwrap();
+	assert_eq!(ports.len(), 2);
+	assert_eq!(ports[0]["port"], 5432);
+	assert_eq!(ports[1]["port"], 6432);
 }
