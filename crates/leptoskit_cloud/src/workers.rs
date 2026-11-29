@@ -530,18 +530,20 @@ pub const MAX_PUBLISH_REASON: usize = 500;
 /// kept says how many. The platform's own builder reports two.
 pub const MAX_BUILD_STEPS: usize = 200;
 
-/// The longest a build's step name is kept, in bytes; a longer one is cut,
-/// saying so.
+/// The longest a build's step name is kept, in bytes, an ellipsis and all;
+/// a longer one is cut, saying so.
 pub const MAX_BUILD_STEP_NAME: usize = 500;
 
 /// `name` cut to [`MAX_BUILD_STEP_NAME`] bytes at a character boundary,
-/// ending in `…` when it was cut.
+/// ending in `…` when it was cut: the ellipsis is part of the bound, so a
+/// cut name never runs past the one it documents.
 fn cut(name: &str) -> String {
 	if name.len() <= MAX_BUILD_STEP_NAME {
 		return name.to_owned();
 	}
 
-	let mut end = MAX_BUILD_STEP_NAME;
+	let suffix = '…';
+	let mut end = MAX_BUILD_STEP_NAME.saturating_sub(suffix.len_utf8());
 
 	while !name.is_char_boundary(end) {
 		end -= 1;
@@ -1263,6 +1265,83 @@ pub async fn cluster_environments(cx: &rpc::QueryCx) -> rpc::Result<Vec<ClusterE
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_long_step_name_is_cut_within_the_bound_it_names() {
+		let ellipsis = '…';
+
+		// ASCII: 600 bytes become 497 and the 3-byte ellipsis, exactly the
+		// bound and never a byte past it.
+		let ascii = cut(&"x".repeat(MAX_BUILD_STEP_NAME + 100));
+		assert_eq!(ascii.len(), MAX_BUILD_STEP_NAME);
+		assert_eq!(
+			ascii,
+			format!("{}…", "x".repeat(MAX_BUILD_STEP_NAME - ellipsis.len_utf8()))
+		);
+
+		// A name at or inside the bound is kept whole.
+		for length in [MAX_BUILD_STEP_NAME - 1, MAX_BUILD_STEP_NAME] {
+			let name = "y".repeat(length);
+			assert_eq!(cut(&name), name);
+		}
+
+		// Three bytes a character: the boundary retreats to a character, and
+		// the ellipsis still fits inside the bound.
+		let wide = cut(&"日".repeat(300));
+		assert_eq!(
+			wide,
+			format!(
+				"{}…",
+				"日".repeat((MAX_BUILD_STEP_NAME - ellipsis.len_utf8()) / 3)
+			)
+		);
+		assert!(wide.len() <= MAX_BUILD_STEP_NAME, "{}", wide.len());
+
+		// Two bytes a character, an odd bound: the same, one byte further in.
+		let accented = cut(&"é".repeat(400));
+		assert_eq!(
+			accented,
+			format!(
+				"{}…",
+				"é".repeat((MAX_BUILD_STEP_NAME - ellipsis.len_utf8()) / 2)
+			)
+		);
+		assert!(accented.len() <= MAX_BUILD_STEP_NAME, "{}", accented.len());
+	}
+
+	#[test]
+	fn a_build_outcome_keeps_its_steps_inside_their_bounds() {
+		let steps: Vec<BuildStep> = (0..=MAX_BUILD_STEPS)
+			.map(|n| {
+				BuildStep {
+					name: format!("{n}{}", "z".repeat(MAX_BUILD_STEP_NAME)),
+					millis: 0,
+					cached_percent: None,
+				}
+			})
+			.collect();
+		let BuildOutcome::Failed { steps, .. } = BuildOutcome::Failed {
+			reason: "boom".to_owned(),
+			steps,
+		}
+		.bounded() else {
+			panic!("a failed build stays failed");
+		};
+
+		assert_eq!(steps.len(), MAX_BUILD_STEPS);
+		assert!(
+			steps
+				.iter()
+				.all(|step| step.name.len() <= MAX_BUILD_STEP_NAME)
+		);
+		assert!(
+			steps
+				.last()
+				.expect("a last step")
+				.name
+				.contains("more steps not kept")
+		);
+	}
 
 	#[test]
 	fn only_a_well_formed_key_parses() {
