@@ -157,8 +157,10 @@ pub(crate) struct Shipping {
 	pub(crate) vault: vault::Vault,
 	/// What reads a domain's challenge record.
 	pub(crate) resolver: SharedResolver,
-	/// How payment is taken, when it is.
+	/// How payment is taken through Stripe, when it is.
 	pub(crate) payments: Option<PaymentsConfig>,
+	/// How payment is taken through on-chain Solana Subscriptions, when it is.
+	pub(crate) solana_payments: Option<SolanaPaymentsConfig>,
 	/// How often each kind of caller may ask, and the counts so far.
 	pub(crate) rates: RateLimits,
 	pub(crate) throttle: Arc<throttle::Throttle>,

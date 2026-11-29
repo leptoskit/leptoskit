@@ -1317,3 +1317,505 @@ pub async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
 		.await
 		.expect(200);
 }
+
+/// Deterministic on-chain Solana Subscriptions test cluster backed by
+/// [`leptoskit_cloud::server::FakeSolanaRpc`].
+pub struct SolanaTestCluster {
+	pub rpc: Arc<leptoskit_cloud::server::FakeSolanaRpc>,
+	pub program_id: leptoskit_cloud::solana::SolanaAddress,
+	pub merchant: leptoskit_cloud::solana::SolanaAddress,
+	pub mint: leptoskit_cloud::solana::SolanaAddress,
+	pub token_program: leptoskit_cloud::solana::SolanaAddress,
+	pub plan_id: u64,
+	pub plan_pda: leptoskit_cloud::solana::SolanaAddress,
+	pub plan_bump: u8,
+	pub amount: u64,
+	pub period_hours: u64,
+	pub created_at: i64,
+}
+
+impl Default for SolanaTestCluster {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl SolanaTestCluster {
+	pub fn new() -> Self {
+		use leptoskit_cloud::solana::*;
+
+		let rpc = Arc::new(leptoskit_cloud::server::FakeSolanaRpc::new());
+		let program_id = subscriptions_program_id();
+		let merchant = SolanaAddress::from_bytes([17; 32]);
+		let mint = usdc_devnet_mint();
+		let token_program = spl_token_program_id();
+		let plan_id = 1_u64;
+		let amount = 29_000_000_u64;
+		let period_hours = 720_u64;
+		let created_at = 1_700_000_000_i64;
+		let plan_derived = find_plan(&program_id, &merchant, plan_id).expect("plan PDA");
+
+		let plan_account = PlanAccount {
+			discriminator: AccountDiscriminator::Plan.as_u8(),
+			owner: merchant,
+			bump: plan_derived.bump,
+			status: PlanStatus::Active,
+			data: PlanData {
+				plan_id,
+				mint,
+				terms: PlanTerms {
+					amount,
+					period_hours,
+					created_at,
+				},
+				end_ts: 0,
+				destinations: [SolanaAddress::from_bytes([0; 32]); PLAN_ADDRESS_SLOTS],
+				pullers: [SolanaAddress::from_bytes([0; 32]); PLAN_ADDRESS_SLOTS],
+				metadata_uri: "https://cloud.leptoskit.dev/plans/pro.json".to_owned(),
+			},
+		};
+		rpc.set_plan(plan_derived.address, program_id, &plan_account);
+
+		Self {
+			rpc,
+			program_id,
+			merchant,
+			mint,
+			token_program,
+			plan_id,
+			plan_pda: plan_derived.address,
+			plan_bump: plan_derived.bump,
+			amount,
+			period_hours,
+			created_at,
+		}
+	}
+
+	pub fn config(&self) -> leptoskit_cloud::server::SolanaPaymentsConfig {
+		leptoskit_cloud::server::SolanaPaymentsConfig {
+			rpc: Arc::clone(&self.rpc) as leptoskit_cloud::server::SharedSolanaRpc,
+			rpc_url_public: "https://api.devnet.solana.com".to_owned(),
+			cluster: "devnet".to_owned(),
+			program_id: self.program_id,
+			merchant: self.merchant,
+			mint: self.mint,
+			token_program: self.token_program,
+			plans: BTreeMap::from([(
+				"pro".to_owned(),
+				leptoskit_cloud::server::SolanaPlanSpec {
+					plan_id: self.plan_id,
+					plan_pda: self.plan_pda,
+					amount: self.amount,
+					period_hours: self.period_hours,
+					created_at: self.created_at,
+				},
+			)]),
+		}
+	}
+
+	/// Populates `SubscriptionAuthority`, `SubscriptionDelegation`, and
+	/// subscriber ATA on chain for `subscriber` with `delegated_amount` and
+	/// `expires_at_ts`.
+	pub fn seed_subscription(
+		&self,
+		subscriber: leptoskit_cloud::solana::SolanaAddress,
+		delegated_amount: u64,
+		expires_at_ts: i64,
+	) -> (
+		leptoskit_cloud::solana::SolanaAddress,
+		leptoskit_cloud::solana::SolanaAddress,
+	) {
+		use leptoskit_cloud::solana::*;
+
+		let authority_derived =
+			find_subscription_authority(&self.program_id, &subscriber, &self.mint)
+				.expect("authority PDA");
+		let sub_derived =
+			find_subscription_delegation(&self.program_id, &self.plan_pda, &subscriber)
+				.expect("subscription PDA");
+		let ata_derived =
+			find_associated_token_address(&subscriber, &self.mint, &self.token_program)
+				.expect("ATA PDA");
+
+		let init_id = 42_i64;
+		let now_ts = leptoskit_db::now().timestamp();
+
+		self.rpc.set_authority(
+			authority_derived.address,
+			self.program_id,
+			&SubscriptionAuthorityAccount {
+				discriminator: AccountDiscriminator::SubscriptionAuthority.as_u8(),
+				user: subscriber,
+				token_mint: self.mint,
+				payer: subscriber,
+				bump: authority_derived.bump,
+				init_id,
+			},
+		);
+		self.rpc.set_subscription(
+			sub_derived.address,
+			self.program_id,
+			&SubscriptionDelegationAccount {
+				header: DelegationHeader {
+					discriminator: AccountDiscriminator::SubscriptionDelegation.as_u8(),
+					version: 1,
+					bump: sub_derived.bump,
+					delegator: subscriber,
+					delegatee: self.plan_pda,
+					payer: subscriber,
+					init_id,
+				},
+				terms: PlanTerms {
+					amount: self.amount,
+					period_hours: self.period_hours,
+					created_at: self.created_at,
+				},
+				amount_pulled_in_period: 0,
+				current_period_start_ts: now_ts - 60,
+				expires_at_ts,
+			},
+		);
+		self.rpc.set_token_account(
+			ata_derived.address,
+			self.token_program,
+			&SplTokenAccountSummary {
+				mint: self.mint,
+				owner: subscriber,
+				amount: self.amount * 3,
+				delegate: Some(authority_derived.address),
+				state: SplTokenAccountState::Initialized,
+				delegated_amount,
+			},
+		);
+
+		(authority_derived.address, sub_derived.address)
+	}
+}
+
+/// Dual-provider control-plane config enabling BOTH Stripe (`Till`) and
+/// on-chain Solana Subscriptions (`SolanaTestCluster`) over the scale-limited
+/// catalogue (`hobby` requires sleep + xs + 1 replica; `pro` allows always-on
+/// larger workloads).
+pub fn taking_dual_stripe_and_solana_payments(
+	till: &Till,
+	solana: &SolanaTestCluster,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let stripe_cfg = taking_payment_with_scale_limits(till);
+	let solana_cfg = solana.config();
+	move |config| {
+		stripe_cfg(config);
+		config.solana_payments = Some(solana_cfg);
+	}
+}
+
+/// Autonomous AI agent self-funds an organisation on chain using a `billing`
+/// API token, deploys a Pro-sized always-on app, tests double-spend & Stripe
+/// mutual exclusion, prepares cancel & resume transactions, verifies sweeper
+/// batch downgrade + automatic `SuspendEnvironment`, and verifies immediate
+/// auto-resume on re-subscription.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "end-to-end agentic dual-provider billing lifecycle scenario"
+)]
+pub async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	use leptoskit_cloud::server::SolanaRpcError;
+	use leptoskit_cloud::solana::SolanaAddress;
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+	let (org, ana) = (shop.org.as_str(), shop.as_ana());
+
+	// Owner mints an autonomous agent token carrying billing + manage + deploy,
+	// plus narrower tokens to prove exact scope & binding enforcement.
+	let (agent_token, _) = app
+		.token(ana, org, &["billing", "manage", "deploy"], None)
+		.await;
+	let (deploy_only, _) = app.token(ana, org, &["deploy"], None).await;
+	let (project_bound_billing, _) = app.token(ana, org, &["billing"], Some("notes")).await;
+
+	let agent = As::Bearer(&agent_token);
+	let subscriber = SolanaAddress::from_bytes([88; 32]);
+	let subscriber_str = subscriber.to_string();
+	let tx_sig = leptoskit_db::base58::encode(&[5u8; 64]);
+
+	// Narrower & project-bound tokens are refused before touching Solana RPC.
+	app.call(
+		"solana_subscription_prepare",
+		json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+		As::Bearer(&deploy_only),
+	)
+	.await
+	.refused(403, "insufficient_scope");
+	app.call(
+		"solana_subscription_prepare",
+		json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+		As::Bearer(&project_bound_billing),
+	)
+	.await
+	.refused(403, "project_token");
+
+	// Agent inspects subscription and discovers Solana `pro` plan.
+	let initial = app
+		.call("subscription", json!({ "organization": org }), agent)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(initial["plan"], "hobby");
+	assert_eq!(initial["solana_payments"], true);
+	assert_eq!(initial["solana_sold"][0]["plan"], "pro");
+	assert_eq!(initial["solana_sold"][0]["amount"], solana.amount);
+
+	// Agent prepares transaction instructions (ATA + InitAuthority +
+	// Subscribe).
+	let prepared = app
+		.call(
+			"solana_subscription_prepare",
+			json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+			agent,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(prepared["needs_ata_create"], true);
+	assert_eq!(prepared["needs_authority_init"], true);
+	assert_eq!(
+		prepared["instructions"].as_array().unwrap().len(),
+		3,
+		"{prepared}"
+	);
+
+	// Verifying before on-chain confirmation is refused cleanly.
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+		agent,
+	)
+	.await
+	.refused(409, "solana_subscription_not_found");
+	is_on(&shop, "hobby").await;
+
+	// Under-approved token allowance is refused cleanly.
+	solana.seed_subscription(subscriber, solana.amount - 1, 0);
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+		agent,
+	)
+	.await
+	.refused(409, "solana_token_not_approved");
+	is_on(&shop, "hobby").await;
+
+	// Full on-chain delegation verifies and upgrades org to `pro`.
+	let (authority_pda, delegation_pda) = solana.seed_subscription(subscriber, solana.amount, 0);
+	let verified = app
+		.call(
+			"solana_subscription_verify",
+			json!({
+				"organization": org,
+				"plan": "pro",
+				"subscriber": subscriber_str,
+				"tx_signature": tx_sig,
+			}),
+			agent,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(verified["plan"], "pro");
+	assert_eq!(verified["provider"], "solana");
+	assert_eq!(verified["status"], "active");
+	assert_eq!(verified["solana"]["cluster"], "devnet");
+	assert_eq!(verified["solana"]["subscriber"], subscriber_str);
+	assert_eq!(
+		verified["solana"]["delegation_pda"],
+		delegation_pda.to_string()
+	);
+	assert_eq!(
+		verified["solana"]["authority_pda"],
+		authority_pda.to_string()
+	);
+	assert_eq!(verified["solana"]["tx_signature"], tx_sig);
+	assert_eq!(audited(app, "billing.solana_subscribe").await, 1);
+	assert_eq!(audited(app, "billing.solana_plan_changed").await, 1);
+
+	// Another organisation cannot double-spend the same on-chain delegation
+	// PDA.
+	let bob = app.sign_in("bob-solana@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": bob_org, "plan": "pro", "subscriber": subscriber_str }),
+		As::Session(&bob),
+	)
+	.await
+	.refused(409, "solana_subscription_already_bound");
+
+	// Mutual exclusion: active Solana org cannot start a Stripe checkout.
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		ana,
+	)
+	.await
+	.refused(409, "already_subscribed");
+
+	// Agent scales `production` to Pro size (always-on, M, 2-4 replicas) &
+	// deploys.
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": 0,
+			"scale": {
+				"app": { "size": "m", "min": 2, "max": 4, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		agent,
+	)
+	.await
+	.expect(200);
+	super::billing::ship_after(&shop, b"solana-pro-app", 30).await;
+
+	// Agent prepares cancel instruction, then simulates on-chain cancel at
+	// period end.
+	let cancel_prep = app
+		.call(
+			"solana_subscription_cancel_prepare",
+			json!({ "organization": org }),
+			agent,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(cancel_prep["instructions"].as_array().unwrap().len(), 1);
+	assert_eq!(cancel_prep["subscription_pda"], delegation_pda.to_string());
+
+	let future_expiry = leptoskit_db::now().timestamp() + 3600;
+	solana.seed_subscription(subscriber, solana.amount, future_expiry);
+
+	// Sweeper syncs `cancel_at_period_end = true` while keeping `pro` until
+	// expiry.
+	let swept = app.control.sweep().await.expect("sweep");
+	assert_eq!(swept.subscriptions, 1);
+	let cancelling = app
+		.call("subscription", json!({ "organization": org }), agent)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(cancelling["plan"], "pro");
+	assert_eq!(cancelling["cancel_at_period_end"], true);
+
+	// Agent prepares resume instruction against live on-chain `expires_at_ts`.
+	let resume_prep = app
+		.call(
+			"solana_subscription_resume_prepare",
+			json!({ "organization": org }),
+			agent,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(resume_prep["instructions"].as_array().unwrap().len(), 1);
+
+	// Once expired on chain, RPC outage NEVER downgrades; once RPC recovers,
+	// sweeper downgrades to `hobby` and queues `SuspendEnvironment` (`Sleep`).
+	let past_expiry = leptoskit_db::now().timestamp() - 10;
+	solana.seed_subscription(subscriber, solana.amount, past_expiry);
+	solana.rpc.fail_all(SolanaRpcError::Unavailable);
+	app.control.sweep().await.expect("sweep during RPC outage");
+	is_on(&shop, "pro").await;
+
+	solana.rpc.clear_failures();
+	let swept = app.control.sweep().await.expect("sweep after expiry");
+	assert_eq!(swept.subscriptions, 1);
+	is_on(&shop, "hobby").await;
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "plan_limit_exceeded");
+	assert_eq!(suspend_job["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// Re-subscribing on Solana immediately upgrades back to `pro` and wakes the
+	// suspended environment without waiting for another sweep.
+	solana.seed_subscription(subscriber, solana.amount, 0);
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": org, "plan": "pro", "subscriber": subscriber_str }),
+		agent,
+	)
+	.await
+	.expect(200);
+	is_on(&shop, "pro").await;
+
+	let resumed_placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(resumed_placement.suspended_reason, None);
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_job, super::shipping::applied())
+		.await
+		.expect(200);
+
+	// Reverse mutual exclusion: an active Stripe org cannot prepare or verify
+	// a Solana subscription until Stripe ends.
+	app.call(
+		"checkout",
+		json!({ "organization": bob_org, "plan": "pro" }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	till.subscribe("sub_bob", "cus_1", SubscriptionStatus::Active, PRO_PRICE);
+	sent(
+		app,
+		"evt_bob_stripe",
+		"customer.subscription.created",
+		"sub_bob",
+	)
+	.await;
+
+	let bob_wallet = SolanaAddress::from_bytes([99; 32]);
+	solana.seed_subscription(bob_wallet, solana.amount, 0);
+	app.call(
+		"solana_subscription_prepare",
+		json!({ "organization": bob_org, "plan": "pro", "subscriber": bob_wallet.to_string() }),
+		As::Session(&bob),
+	)
+	.await
+	.refused(409, "already_subscribed");
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": bob_org, "plan": "pro", "subscriber": bob_wallet.to_string() }),
+		As::Session(&bob),
+	)
+	.await
+	.refused(409, "already_subscribed");
+}

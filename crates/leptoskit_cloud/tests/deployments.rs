@@ -796,6 +796,20 @@ async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes() {
 }
 
 #[tokio::test]
+async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules() {
+	let till = subscriptions::Till::default();
+	let solana = subscriptions::SolanaTestCluster::new();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(
+		db,
+		subscriptions::taking_dual_stripe_and_solana_payments(&till, &solana),
+	)
+	.await;
+	subscriptions::solana_autonomous_agent_lifecycle_and_dual_provider_rules(&app, &till, &solana)
+		.await;
+}
+
+#[tokio::test]
 async fn an_estimate_prices_a_table() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;

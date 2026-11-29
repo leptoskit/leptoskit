@@ -217,7 +217,16 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		}
 		// It takes no payment either: a caller who may manage the bill gets
 		// as far as finding that out.
-		_ if operation == "checkout" || operation == "portal" => {
+		_ if matches!(
+			operation,
+			"checkout"
+				| "portal"
+				| "solana_subscription_prepare"
+				| "solana_subscription_verify"
+				| "solana_subscription_cancel_prepare"
+				| "solana_subscription_resume_prepare"
+		) =>
+		{
 			Outcome::Refused(409, "payments_unavailable")
 		}
 		_ if operation == "create_backup" => Outcome::Refused(409, "no_database"),
@@ -577,7 +586,13 @@ impl Fixture {
 			"redeem_cloud_invite" => {
 				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
 			}
-			"members" | "projects" | "invitations" | "tokens" | "in_flight" => {
+			"members"
+			| "projects"
+			| "invitations"
+			| "tokens"
+			| "in_flight"
+			| "solana_subscription_cancel_prepare"
+			| "solana_subscription_resume_prepare" => {
 				json!({ "organization": organization })
 			}
 			"invite_member" => {
@@ -777,6 +792,13 @@ impl Fixture {
 			}
 			"usage" | "subscription" | "portal" => json!({ "organization": organization }),
 			"checkout" => json!({ "organization": organization, "plan": "pro" }),
+			"solana_subscription_prepare" | "solana_subscription_verify" => {
+				json!({
+					"organization": organization,
+					"plan": "pro",
+					"subscriber": "11111111111111111111111111111111",
+				})
+			}
 			"estimate" => json!({ "organization": organization, "config": {} }),
 			"set_spend_cap" => json!({ "organization": organization, "cap": 100 }),
 			"register_cluster" => json!({ "name": "eu-two", "region": "eu-central" }),

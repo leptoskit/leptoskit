@@ -204,5 +204,6 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ManageConfig => "set or remove variables and secrets",
 		Permission::ViewBilling => "see its usage and what it costs",
 		Permission::ManageBilling => "change its spend cap, its subscription and how it pays",
+		Permission::ManageCryptoBilling => "manage its Solana subscriptions",
 	}
 }

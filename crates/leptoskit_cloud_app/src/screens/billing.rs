@@ -281,7 +281,12 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 
 	let mut card = card.children(lines);
 
-	if !subscription.payments {
+	if let Some(solana) = &subscription.solana {
+		card = card.child(solana_details(solana));
+	}
+
+	let takes_payment = subscription.payments || subscription.solana_payments;
+	if !takes_payment {
 		return card.child(Text("This cloud doesn't take payment.").class(style::MUTED));
 	}
 
@@ -292,57 +297,86 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	let organization = billing.organization.slug.clone();
 	let busy = billing.opening.then_some("Opening…");
 	let mut actions = Vec::new();
+	let is_solana =
+		subscription.provider == Some(leptoskit_cloud::billing::BillingProvider::Solana);
 
 	if subscription
 		.status
 		.is_some_and(SubscriptionStatus::keeps_plan)
 	{
-		let portal = console.billing.portal;
-		actions.push(focus_ring(
-			console.focus,
-			"billing-portal",
-			plain_button(Kind::Secondary, "Payment and invoices", busy, move || {
-				console.billing.checkout.reset();
-				console.billing.owner.set(Some(organization.clone()));
-				portal.mutate(Portal {
-					organization: organization.clone(),
-				});
-			}),
-		));
-	} else {
-		for sold in subscription
-			.sold
-			.iter()
-			.filter(|plan| **plan != subscription.plan)
-		{
-			let checkout = console.billing.checkout;
-			let organization = organization.clone();
-			let plan = sold.clone();
+		if is_solana {
+			let verb = if subscription.cancel_at_period_end {
+				"resume"
+			} else {
+				"cancel"
+			};
+			card = card.child(
+				Text(format!(
+					"Manage on chain with the CLI: lk cloud billing solana {verb} --org \
+					 {organization}"
+				))
+				.class(style::MUTED),
+			);
+		} else if subscription.payments {
+			let portal = console.billing.portal;
 			actions.push(focus_ring(
 				console.focus,
-				&format!("billing-checkout-{sold}"),
-				plain_button(
-					Kind::Secondary,
-					format!("Move to {}", plan_name(sold)),
-					busy,
-					move || {
-						console.billing.portal.reset();
-						console.billing.owner.set(Some(organization.clone()));
-						checkout.mutate(Checkout {
-							organization: organization.clone(),
-							plan: plan.clone(),
-						});
-					},
-				),
+				"billing-portal",
+				plain_button(Kind::Secondary, "Payment and invoices", busy, move || {
+					console.billing.checkout.reset();
+					console.billing.owner.set(Some(organization.clone()));
+					portal.mutate(Portal {
+						organization: organization.clone(),
+					});
+				}),
+			));
+		}
+	} else {
+		if subscription.payments {
+			for sold in subscription
+				.sold
+				.iter()
+				.filter(|plan| **plan != subscription.plan)
+			{
+				let checkout = console.billing.checkout;
+				let organization = organization.clone();
+				let plan = sold.clone();
+				actions.push(focus_ring(
+					console.focus,
+					&format!("billing-checkout-{sold}"),
+					plain_button(
+						Kind::Secondary,
+						format!("Move to {}", plan_name(sold)),
+						busy,
+						move || {
+							console.billing.portal.reset();
+							console.billing.owner.set(Some(organization.clone()));
+							checkout.mutate(Checkout {
+								organization: organization.clone(),
+								plan: plan.clone(),
+							});
+						},
+					),
+				));
+			}
+		}
+
+		if subscription.solana_payments && !subscription.solana_sold.is_empty() {
+			card = card.child(solana_offer(
+				&organization,
+				&subscription.plan,
+				&subscription.solana_sold,
 			));
 		}
 	}
 
-	card = card.child(
-		View()
-			.class("flex-row flex-wrap items-center gap-3")
-			.children(actions),
-	);
+	if !actions.is_empty() {
+		card = card.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3")
+				.children(actions),
+		);
+	}
 
 	if let Some(url) = &billing.provider_link {
 		card = card
@@ -357,6 +391,54 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	card.children(billing.provider_problem.clone().map(problem))
+}
+
+/// On-chain Solana subscription metadata displayed on the plan card.
+fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> Element {
+	let rail = if solana.cluster.is_empty() {
+		"Paid with Solana Subscriptions".to_owned()
+	} else {
+		format!("Paid with Solana Subscriptions ({})", solana.cluster)
+	};
+	View()
+		.class("flex-col gap-1 pt-2")
+		.child(Text(rail).class(style::SECONDARY))
+		.child(Text(format!("Subscriber: {}", solana.subscriber)).class(style::CODE))
+		.child(Text(format!("Delegation: {}", solana.delegation_pda)).class(style::CODE))
+}
+
+/// Available Solana Subscriptions plans and CLI onboarding command for wallets
+/// and autonomous agents.
+fn solana_offer(
+	organization: &str,
+	current_plan: &str,
+	plans: &[leptoskit_cloud::billing::SolanaPlanInfo],
+) -> Element {
+	let offered: Vec<&leptoskit_cloud::billing::SolanaPlanInfo> = plans
+		.iter()
+		.filter(|entry| entry.plan != current_plan)
+		.collect();
+	let first = offered.first().map_or("pro", |entry| entry.plan.as_str());
+	let labels = offered
+		.iter()
+		.map(|entry| format!("{} ({}h)", plan_name(&entry.plan), entry.period_hours))
+		.collect::<Vec<_>>()
+		.join(", ");
+	View()
+		.class("flex-col gap-1 pt-2")
+		.child(
+			Text(format!(
+				"Or pay on chain with Solana Subscriptions: {labels}"
+			))
+			.class(style::SECONDARY),
+		)
+		.child(
+			Text(format!(
+				"lk cloud billing solana prepare --plan {first} --wallet <pubkey> --org \
+				 {organization}"
+			))
+			.class(style::CODE),
+		)
 }
 
 /// "Pro · $20.00 a month", or the name alone when nothing says its price.
@@ -406,10 +488,14 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 			))
 		}
 		SubscriptionStatus::PastDue => {
-			Some((
-				Tone::Bad,
-				"A payment didn't go through; the provider is trying again".to_owned(),
-			))
+			let message = if subscription.provider
+				== Some(leptoskit_cloud::billing::BillingProvider::Solana)
+			{
+				"Token delegation needs attention on chain".to_owned()
+			} else {
+				"A payment didn't go through; the provider is trying again".to_owned()
+			};
+			Some((Tone::Bad, message))
 		}
 		SubscriptionStatus::Incomplete => {
 			Some((Tone::Warn, "Waiting for the first payment".to_owned()))

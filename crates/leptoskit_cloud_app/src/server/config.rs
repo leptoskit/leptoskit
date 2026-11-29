@@ -17,6 +17,7 @@ use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
 use leptoskit_cloud::server::DevMode;
 use leptoskit_cloud::server::DnsOverHttps;
+use leptoskit_cloud::server::HttpSolanaRpc;
 use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::PaymentsConfig;
 use leptoskit_cloud::server::S3Config;
@@ -24,10 +25,17 @@ use leptoskit_cloud::server::SecretValue;
 use leptoskit_cloud::server::SharedMailer;
 use leptoskit_cloud::server::SharedResolver;
 use leptoskit_cloud::server::ShippingSettings;
+use leptoskit_cloud::server::SolanaPaymentsConfig;
+use leptoskit_cloud::server::SolanaPlanSpec;
 use leptoskit_cloud::server::StorageConfig;
 use leptoskit_cloud::server::Stripe;
 use leptoskit_cloud::server::catalogue_from_json;
 use leptoskit_cloud::size::Region;
+use leptoskit_cloud::solana::SolanaAddress;
+use leptoskit_cloud::solana::find_plan;
+use leptoskit_cloud::solana::spl_token_program_id;
+use leptoskit_cloud::solana::subscriptions_program_id;
+use leptoskit_cloud::solana::token_2022_program_id;
 
 /// The public origin, such as `https://cloud.leptoskit.com`.
 pub const ORIGIN: &str = "LEPTOSKIT_CLOUD_ORIGIN";
@@ -98,6 +106,25 @@ pub const STRIPE_AUTOMATIC_TAX: &str = "LEPTOSKIT_CLOUD_STRIPE_AUTOMATIC_TAX";
 /// staging control plane: nobody pays, and anyone with a test card gets a
 /// paid plan. Without it a test key is refused outside `--dev`.
 pub const STRIPE_TEST_MODE: &str = "LEPTOSKIT_CLOUD_STRIPE_TEST_MODE";
+/// Solana JSON-RPC endpoint for on-chain Solana Subscriptions billing.
+/// With it, [`SOLANA_MERCHANT`], [`SOLANA_MINT`], [`SOLANA_PLANS`], and
+/// [`PRICE_CATALOGUE`] are required.
+pub const SOLANA_RPC_URL: &str = "LEPTOSKIT_CLOUD_SOLANA_RPC_URL";
+/// Solana cluster label (such as `mainnet-beta`, `devnet`, or `localnet`).
+/// Defaults to `mainnet-beta`.
+pub const SOLANA_CLUSTER: &str = "LEPTOSKIT_CLOUD_SOLANA_CLUSTER";
+/// Subscriptions program address
+/// (`De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44` by default).
+pub const SOLANA_PROGRAM_ID: &str = "LEPTOSKIT_CLOUD_SOLANA_PROGRAM_ID";
+/// Base58 merchant wallet that owns the on-chain Subscription plans.
+pub const SOLANA_MERCHANT: &str = "LEPTOSKIT_CLOUD_SOLANA_MERCHANT";
+/// Base58 SPL token mint (for example USDC) used to bill Solana subscriptions.
+pub const SOLANA_MINT: &str = "LEPTOSKIT_CLOUD_SOLANA_MINT";
+/// SPL Token program ID owning [`SOLANA_MINT`] (`Tokenkeg...` by default, or
+/// Token-2022 `TokenzQd...`).
+pub const SOLANA_TOKEN_PROGRAM: &str = "LEPTOSKIT_CLOUD_SOLANA_TOKEN_PROGRAM";
+/// Solana plans mapping as `plan=plan_id:amount:period_hours:created_at,…`.
+pub const SOLANA_PLANS: &str = "LEPTOSKIT_CLOUD_SOLANA_PLANS";
 /// The S3-compatible store source archives and logs are kept in, such as
 /// `https://<account>.r2.cloudflarestorage.com`.
 pub const S3_ENDPOINT: &str = "LEPTOSKIT_CLOUD_S3_ENDPOINT";
@@ -408,6 +435,7 @@ impl ServeConfig {
 			.ok_or(ConfigError::Missing(REGISTRY))?;
 		let catalogue = catalogue(vars)?;
 		let payments = payments(vars, dev)?;
+		let solana_payments = solana_payments(vars)?;
 		let resolver = resolver(vars, dev)?;
 		let rate_limits = rate_limits(vars)?;
 		let shipping = shipping_settings(vars)?;
@@ -444,6 +472,7 @@ impl ServeConfig {
 				registry,
 				catalogue,
 				payments,
+				solana_payments,
 				rate_limits,
 				client_ip_header: client_ip_header(vars)?,
 				shipping,
@@ -934,6 +963,176 @@ fn payments(vars: Vars<'_>, dev: bool) -> Result<Option<PaymentsConfig>, ConfigE
 		meter_events,
 		automatic_tax,
 	}))
+}
+
+/// On-chain Solana Subscriptions billing: either [`SOLANA_RPC_URL`] together
+/// with [`SOLANA_MERCHANT`], [`SOLANA_MINT`], [`SOLANA_PLANS`], and
+/// [`PRICE_CATALOGUE`], or none of them.
+fn solana_payments(vars: Vars<'_>) -> Result<Option<SolanaPaymentsConfig>, ConfigError> {
+	let Some(rpc_url) = read(vars, SOLANA_RPC_URL) else {
+		for other in [
+			SOLANA_CLUSTER,
+			SOLANA_PROGRAM_ID,
+			SOLANA_MERCHANT,
+			SOLANA_MINT,
+			SOLANA_TOKEN_PROGRAM,
+			SOLANA_PLANS,
+		] {
+			if read(vars, other).is_some() {
+				return Err(invalid(other, format!("needs {SOLANA_RPC_URL}")));
+			}
+		}
+
+		return Ok(None);
+	};
+
+	if read(vars, PRICE_CATALOGUE).is_none() {
+		return Err(ConfigError::Missing(PRICE_CATALOGUE));
+	}
+
+	let rpc = HttpSolanaRpc::new(&rpc_url).map_err(|error| invalid(SOLANA_RPC_URL, error))?;
+	let rpc_url_public = rpc.public_endpoint().to_owned();
+	let cluster = read(vars, SOLANA_CLUSTER).unwrap_or_else(|| "mainnet-beta".to_owned());
+	if cluster.is_empty()
+		|| cluster.len() > 64
+		|| !cluster.bytes().all(|byte| byte.is_ascii_graphic())
+	{
+		return Err(invalid(
+			SOLANA_CLUSTER,
+			"must be a cluster name such as `mainnet-beta`, `devnet`, or `localnet`",
+		));
+	}
+
+	let program_id = match read(vars, SOLANA_PROGRAM_ID) {
+		Some(raw) => parse_solana_var(SOLANA_PROGRAM_ID, &raw)?,
+		None => subscriptions_program_id(),
+	};
+	let merchant = parse_solana_var(SOLANA_MERCHANT, &required(vars, SOLANA_MERCHANT)?)?;
+	let mint = parse_solana_var(SOLANA_MINT, &required(vars, SOLANA_MINT)?)?;
+	let token_program = match read(vars, SOLANA_TOKEN_PROGRAM) {
+		Some(raw) => {
+			let parsed = parse_solana_var(SOLANA_TOKEN_PROGRAM, &raw)?;
+			if parsed != spl_token_program_id() && parsed != token_2022_program_id() {
+				return Err(invalid(
+					SOLANA_TOKEN_PROGRAM,
+					"must be the SPL Token or Token-2022 program ID",
+				));
+			}
+			parsed
+		}
+		None => spl_token_program_id(),
+	};
+	let plans = parse_solana_plans(&required(vars, SOLANA_PLANS)?, &program_id, &merchant)?;
+
+	Ok(Some(SolanaPaymentsConfig {
+		rpc: Arc::new(rpc),
+		rpc_url_public,
+		cluster,
+		program_id,
+		merchant,
+		mint,
+		token_program,
+		plans,
+	}))
+}
+
+fn parse_solana_var(name: &'static str, raw: &str) -> Result<SolanaAddress, ConfigError> {
+	SolanaAddress::parse(raw).map_err(|_| invalid(name, "must be a valid base58 Solana address"))
+}
+
+fn parse_solana_plans(
+	raw: &str,
+	program_id: &SolanaAddress,
+	merchant: &SolanaAddress,
+) -> Result<BTreeMap<String, SolanaPlanSpec>, ConfigError> {
+	let mut plans = BTreeMap::new();
+	let mut seen_ids = std::collections::BTreeSet::new();
+
+	for entry in raw.split(',') {
+		let entry = entry.trim();
+		let Some((slug, spec)) = entry.split_once('=') else {
+			return Err(invalid(
+				SOLANA_PLANS,
+				"is a list of `plan=plan_id:amount:period_hours:created_at` entries, such as \
+				 `pro=1:29000000:720:1700000000`",
+			));
+		};
+		let slug = slug.trim();
+		if slug.is_empty() {
+			return Err(invalid(SOLANA_PLANS, "contains an empty plan slug"));
+		}
+		let parts: Vec<&str> = spec.trim().split(':').collect();
+		if parts.len() != 4 {
+			return Err(invalid(
+				SOLANA_PLANS,
+				format!("entry for `{slug}` must be `plan_id:amount:period_hours:created_at`"),
+			));
+		}
+		let plan_id = parts[0]
+			.parse::<u64>()
+			.map_err(|_| invalid(SOLANA_PLANS, format!("invalid plan_id for `{slug}`")))?;
+		let amount = parts[1]
+			.parse::<u64>()
+			.ok()
+			.filter(|&value| value > 0)
+			.ok_or_else(|| {
+				invalid(
+					SOLANA_PLANS,
+					format!("amount for `{slug}` must be a positive integer"),
+				)
+			})?;
+		let period_hours = parts[2]
+			.parse::<u64>()
+			.ok()
+			.filter(|&value| value > 0)
+			.ok_or_else(|| {
+				invalid(
+					SOLANA_PLANS,
+					format!("period_hours for `{slug}` must be a positive integer"),
+				)
+			})?;
+		let created_at = parts[3]
+			.parse::<i64>()
+			.map_err(|_| invalid(SOLANA_PLANS, format!("invalid created_at for `{slug}`")))?;
+		if !seen_ids.insert(plan_id) {
+			return Err(invalid(
+				SOLANA_PLANS,
+				format!("uses on-chain plan_id `{plan_id}` twice"),
+			));
+		}
+		let plan_pda = find_plan(program_id, merchant, plan_id)
+			.ok_or_else(|| {
+				invalid(
+					SOLANA_PLANS,
+					format!("could not derive canonical Plan PDA for `{slug}`"),
+				)
+			})?
+			.address;
+		if plans
+			.insert(
+				slug.to_owned(),
+				SolanaPlanSpec {
+					plan_id,
+					plan_pda,
+					amount,
+					period_hours,
+					created_at,
+				},
+			)
+			.is_some()
+		{
+			return Err(invalid(SOLANA_PLANS, format!("names `{slug}` twice")));
+		}
+	}
+
+	if plans.is_empty() {
+		return Err(invalid(
+			SOLANA_PLANS,
+			"must configure at least one plan".to_owned(),
+		));
+	}
+
+	Ok(plans)
 }
 
 /// An OAuth app: both its ID and secret, or neither.
@@ -1509,5 +1708,134 @@ mod tests {
 			let msg = error(&invalid, false);
 			assert!(msg.starts_with(STRIPE_METER_EVENTS), "{bad}: {msg}");
 		}
+	}
+
+	#[tokio::test]
+	async fn solana_payments_validation_and_secret_hygiene() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let path = directory.path().join("prices.json");
+		let path_text = path.to_string_lossy().into_owned();
+		std::fs::write(
+			&path,
+			r#"{"currency": "usd", "plans": [
+				{"id": "hobby", "name": "Hobby", "monthly": 0},
+				{"id": "pro", "name": "Pro", "monthly": 2900, "spend_cap": 5000},
+				{"id": "team", "name": "Team", "monthly": 9900, "spend_cap": 25000}
+			]}"#,
+		)
+		.expect("written");
+
+		let merchant = SolanaAddress::from_bytes([11; 32]).to_string();
+		let mint = leptoskit_cloud::solana::USDC_DEVNET_MINT;
+		let secret_rpc = "https://rpc.example.com/?api-key=super-secret-rpc-token-999";
+
+		let mut base: Vec<(&str, &str)> = production();
+		base.push((PRICE_CATALOGUE, &path_text));
+		fn with<'a>(
+			base: &[(&'a str, &'a str)],
+			extra: &[(&'a str, &'a str)],
+		) -> Vec<(&'a str, &'a str)> {
+			let mut pairs = base.to_vec();
+			pairs.extend_from_slice(extra);
+			pairs
+		}
+
+		// Orphaned Solana vars without SOLANA_RPC_URL are rejected.
+		let orphan = error(&with(&base, &[(SOLANA_MERCHANT, merchant.as_str())]), false);
+		assert!(orphan.starts_with(SOLANA_MERCHANT), "{orphan}");
+
+		// SOLANA_RPC_URL without PRICE_CATALOGUE is rejected.
+		let mut no_cat = production();
+		no_cat.push((SOLANA_RPC_URL, "https://api.devnet.solana.com"));
+		assert_eq!(error(&no_cat, false), format!("set {PRICE_CATALOGUE}"));
+
+		// Insecure HTTP RPC URL is refused without leaking secret query params.
+		let bad_url = error(
+			&with(
+				&base,
+				&[
+					(
+						SOLANA_RPC_URL,
+						"http://rpc.example.com/?api-key=never-leak-this-secret",
+					),
+					(SOLANA_MERCHANT, merchant.as_str()),
+					(SOLANA_MINT, mint),
+					(SOLANA_PLANS, "pro=1:29000000:720:1700000000"),
+				],
+			),
+			false,
+		);
+		assert!(bad_url.starts_with(SOLANA_RPC_URL), "{bad_url}");
+		assert!(!bad_url.contains("never-leak-this-secret"), "{bad_url}");
+
+		// Malformed plans / duplicate plan_id / bad token program are rejected.
+		for (var, val) in [
+			(SOLANA_MERCHANT, "not-base58!"),
+			(SOLANA_MINT, "not-base58!"),
+			(SOLANA_TOKEN_PROGRAM, merchant.as_str()),
+			(SOLANA_PLANS, "pro=bad"),
+			(SOLANA_PLANS, "pro=1:0:720:1700000000"),
+			(SOLANA_PLANS, "pro=1:29000000:0:1700000000"),
+			(
+				SOLANA_PLANS,
+				"pro=1:29000000:720:1700000000,team=1:99000000:720:1700000000",
+			),
+			(
+				SOLANA_PLANS,
+				"pro=1:29000000:720:1700000000,pro=2:29000000:720:1700000000",
+			),
+		] {
+			let mut extra = vec![
+				(SOLANA_RPC_URL, "https://api.devnet.solana.com"),
+				(SOLANA_MERCHANT, merchant.as_str()),
+				(SOLANA_MINT, mint),
+				(SOLANA_PLANS, "pro=1:29000000:720:1700000000"),
+			];
+			extra.retain(|(name, _)| *name != var);
+			extra.push((var, val));
+			let msg = error(&with(&base, &extra), false);
+			assert!(msg.starts_with(var), "{var}={val}: {msg}");
+		}
+
+		// Valid full config parses cleanly, derives canonical Plan PDAs, strips
+		// RPC secrets from public URL & Debug, and registers secrets for
+		// redaction.
+		let valid = with(
+			&base,
+			&[
+				(SOLANA_RPC_URL, secret_rpc),
+				(SOLANA_CLUSTER, "devnet"),
+				(SOLANA_MERCHANT, merchant.as_str()),
+				(SOLANA_MINT, mint),
+				(
+					SOLANA_TOKEN_PROGRAM,
+					leptoskit_cloud::solana::TOKEN_2022_PROGRAM_ID,
+				),
+				(
+					SOLANA_PLANS,
+					"pro=1:29000000:720:1700000000,team=2:99000000:720:1700000000",
+				),
+			],
+		);
+		let cfg = ServeConfig::from_vars(&vars(&valid), false).expect("valid Solana config");
+		let solana = cfg.control.solana_payments.expect("solana_payments set");
+		assert_eq!(solana.cluster, "devnet");
+		assert_eq!(solana.rpc_url_public, "https://rpc.example.com");
+		assert_eq!(solana.program_id, subscriptions_program_id());
+		assert_eq!(solana.token_program, token_2022_program_id());
+		assert_eq!(solana.plans.len(), 2);
+		assert_eq!(
+			solana.plans["pro"].plan_pda,
+			find_plan(&solana.program_id, &solana.merchant, 1)
+				.expect("pda")
+				.address
+		);
+		assert!(!format!("{solana:?}").contains("super-secret-rpc-token-999"));
+		assert!(
+			solana
+				.secrets()
+				.iter()
+				.any(|s| s.contains("super-secret-rpc-token-999"))
+		);
 	}
 }

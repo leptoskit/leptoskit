@@ -141,9 +141,11 @@ pub struct ControlConfig {
 	pub registry: String,
 	/// The prices `preview_release` estimates with, when there are any.
 	pub catalogue: Option<Catalogue>,
-	/// How payment is taken. Without it nobody can subscribe to a plan, and
-	/// the provider's events aren't listened for.
+	/// How payment is taken through Stripe. Without it nobody can start a
+	/// Stripe subscription, and Stripe webhooks aren't listened for.
 	pub payments: Option<super::payments::PaymentsConfig>,
+	/// How payment is taken through on-chain Solana Subscriptions.
+	pub solana_payments: Option<super::solana_payments::SolanaPaymentsConfig>,
 	/// How often each kind of caller may ask.
 	pub rate_limits: super::RateLimits,
 	/// The header a proxy in front of the control plane puts the client's
@@ -243,6 +245,7 @@ impl Control {
 		check_registry(&config.registry)?;
 		check_catalogue(config.catalogue.as_ref())?;
 		check_payments(config.payments.as_ref(), config.catalogue.as_ref())?;
+		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
 		let store = ObjectStore::new(&config.storage, &origin)
 			.map_err(|error| ControlError::Config(error.to_string()))?;
 		let services = Services::new(
@@ -260,8 +263,15 @@ impl Control {
 						secrets.push(payments.webhook_secret.clone());
 						secrets
 					}))
+					.chain(
+						config
+							.solana_payments
+							.iter()
+							.flat_map(super::solana_payments::SolanaPaymentsConfig::secrets),
+					)
 					.collect(),
 				payments: config.payments.clone(),
+				solana_payments: config.solana_payments.clone(),
 				rates: config.rate_limits,
 				throttle: Arc::default(),
 				client_ip_header: config
@@ -488,6 +498,84 @@ fn check_payments(
 			return Err(ControlError::Config(format!(
 				"the payment provider's meter event name for `{meter}` is invalid"
 			)));
+		}
+	}
+
+	Ok(())
+}
+
+/// Validates on-chain Solana Subscriptions configuration against the price
+/// catalogue before serving requests: every configured plan must be a paid
+/// plan in the catalogue with both `monthly` price and `spend_cap`, positive
+/// on-chain amount and cadence, canonical `Plan` PDA derivation, and unique
+/// on-chain `plan_id` / `plan_pda`.
+fn check_solana_payments(
+	solana: Option<&super::solana_payments::SolanaPaymentsConfig>,
+	catalogue: Option<&Catalogue>,
+) -> Result<(), ControlError> {
+	let Some(solana) = solana else {
+		return Ok(());
+	};
+	let Some(catalogue) = catalogue else {
+		return Err(ControlError::Config(
+			"Solana payment needs a price catalogue: there is nothing to sell without one"
+				.to_owned(),
+		));
+	};
+	if solana.cluster.is_empty()
+		|| solana.cluster.len() > 64
+		|| !solana.cluster.bytes().all(|byte| byte.is_ascii_graphic())
+	{
+		return Err(ControlError::Config(
+			"Solana payment needs a valid cluster name (such as `mainnet-beta` or `devnet`)"
+				.to_owned(),
+		));
+	}
+	if solana.plans.is_empty() {
+		return Err(ControlError::Config(
+			"Solana payment needs at least one configured plan".to_owned(),
+		));
+	}
+
+	let mut plan_ids = std::collections::BTreeSet::new();
+	let mut plan_pdas = std::collections::BTreeSet::new();
+
+	for (plan, spec) in &solana.plans {
+		let Some(sold) = catalogue.plan(plan).filter(|plan| !plan.is_free()) else {
+			return Err(ControlError::Config(format!(
+				"Solana payment has a plan for `{plan}`, which isn't a plan the catalogue sells \
+				 for money"
+			)));
+		};
+		if sold.monthly.is_none() || sold.spend_cap.is_none() {
+			return Err(ControlError::Config(format!(
+				"Solana payment has a plan for `{plan}`, which the catalogue gives no `monthly` \
+				 price or no `spend_cap`: a plan sold here needs both"
+			)));
+		}
+		if spec.amount == 0 || spec.period_hours == 0 {
+			return Err(ControlError::Config(format!(
+				"Solana payment plan `{plan}` must have positive amount and period_hours"
+			)));
+		}
+		let derived = crate::solana::find_plan(&solana.program_id, &solana.merchant, spec.plan_id)
+			.ok_or_else(|| {
+				ControlError::Config(format!(
+					"Solana payment plan `{plan}` could not derive a canonical Plan PDA"
+				))
+			})?;
+		if derived.address != spec.plan_pda {
+			return Err(ControlError::Config(format!(
+				"Solana payment plan `{plan}` has a Plan PDA that doesn't match its merchant and \
+				 plan_id"
+			)));
+		}
+		if !plan_ids.insert(spec.plan_id) || !plan_pdas.insert(spec.plan_pda) {
+			return Err(ControlError::Config(
+				"two Solana payment plans share one on-chain plan_id or Plan PDA: each plan needs \
+				 its own"
+					.to_owned(),
+			));
 		}
 	}
 

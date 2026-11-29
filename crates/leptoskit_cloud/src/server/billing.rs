@@ -384,14 +384,26 @@ pub(crate) async fn set_spend_cap(
 		)));
 	}
 
-	let metered_billing = services
-		.shipping()
-		.payments
+	let organization_id = access.organization.id;
+	let existing = BillingAccount::query()
+		.filter(|row| row.organization_id.eq(organization_id))
+		.first(cx.tx())
+		.await?;
+	let is_solana = existing
 		.as_ref()
-		.is_some_and(PaymentsConfig::has_metered_billing);
+		.and_then(|row| row.provider.as_deref())
+		.is_some_and(|provider| provider == "solana");
 
-	// Without metered billing configured, usage beyond what a plan includes
-	// isn't invoiced yet, so nobody raises their own cap past the plan's own.
+	let metered_billing = !is_solana
+		&& services
+			.shipping()
+			.payments
+			.as_ref()
+			.is_some_and(PaymentsConfig::has_metered_billing);
+
+	// Without metered billing configured (or on a fixed-allowance Solana
+	// subscription), usage beyond what a plan includes isn't invoiced yet, so
+	// nobody raises their own cap past the plan's own.
 	if !metered_billing
 		&& let (Some(cap), Some(most)) = (cap, plan.spend_cap)
 		&& cap > most
@@ -410,13 +422,8 @@ pub(crate) async fn set_spend_cap(
 		}
 		None => None,
 	};
-	let organization_id = access.organization.id;
 
-	if let Some(mut row) = BillingAccount::query()
-		.filter(|row| row.organization_id.eq(organization_id))
-		.first(cx.tx())
-		.await?
-	{
+	if let Some(mut row) = existing {
 		row.spend_cap = stored;
 		row.save(cx.tx()).await?;
 	} else {
@@ -428,6 +435,13 @@ pub(crate) async fn set_spend_cap(
 			status: None,
 			period_end: None,
 			cancel_at_period_end: None,
+			provider: None,
+			solana_subscriber: None,
+			solana_plan_pda: None,
+			solana_delegation_pda: None,
+			solana_authority_pda: None,
+			solana_mint: None,
+			solana_tx_signature: None,
 		}
 		.insert(cx.tx())
 		.await?;
@@ -1062,6 +1076,134 @@ pub(crate) async fn suspend_for_plan_downgrade(
 	}
 
 	Ok(suspended)
+}
+
+/// Immediately queues resume `Release` jobs inside `tx` for placed
+/// environments of `organization` that were suspended for `plan_limit_exceeded`
+/// or `spend_cap_reached` and are now back within the organisation's plan
+/// limits and spend cap (for example right after upgrading via Solana
+/// Subscriptions). Returns the number of environments queued to resume.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn resume_eligible_for_organization(
+	tx: &Tx,
+	services: &Services,
+	organization: &Organization,
+) -> rpc::Result<u32> {
+	let shipping = services.shipping();
+	if shipping.catalogue.is_none() {
+		return Ok(0);
+	}
+
+	let month = metering::period(leptoskit_db::now());
+	if is_cap_reached(tx, shipping, organization, &month).await? {
+		return Ok(0);
+	}
+
+	let org_id = organization.id;
+	let projects = Project::query()
+		.filter(|row| row.organization_id.eq(org_id))
+		.all(tx)
+		.await?;
+	if projects.is_empty() {
+		return Ok(0);
+	}
+	let project_map: HashMap<Id<Project>, Project> =
+		projects.into_iter().map(|p| (p.id, p)).collect();
+	let project_ids: Vec<Id<Project>> = project_map.keys().copied().collect();
+
+	let mut environments = Vec::new();
+	for chunk in project_ids.chunks(ENFORCE_CHUNK) {
+		environments.extend(
+			Environment::query()
+				.filter(|row| row.project_id.in_list(chunk.to_vec()))
+				.all(tx)
+				.await?,
+		);
+	}
+	if environments.is_empty() {
+		return Ok(0);
+	}
+
+	let mut resumed = 0_u32;
+	for environment in environments {
+		let env_id = environment.id;
+		let Some(mut placement) = Placement::query()
+			.filter(|row| {
+				row.environment_id.eq(env_id)
+					& row.removing.eq(false)
+					& row.suspended_reason.is_not_null()
+			})
+			.first(tx)
+			.await?
+		else {
+			continue;
+		};
+		let Some(previous_reason) = placement.suspended_reason.clone() else {
+			continue;
+		};
+		if !matches!(
+			previous_reason.as_str(),
+			"spend_cap_reached" | "plan_limit_exceeded"
+		) {
+			continue;
+		}
+		if environment_has_active_job(tx, env_id).await? {
+			continue;
+		}
+		let Some(live) = Deployment::query()
+			.filter(|row| row.live_environment.eq(Some(env_id)))
+			.first(tx)
+			.await?
+		else {
+			continue;
+		};
+		let cluster_id = placement.cluster_id;
+		let cluster = Cluster::query()
+			.filter(|row| row.id.eq(cluster_id))
+			.one(tx)
+			.await?;
+		if plan_limits_exceeded(
+			shipping,
+			organization,
+			&environment.name,
+			&live,
+			cluster.facts.0.wakes_sleeping,
+		) {
+			continue;
+		}
+		let Some(project) = project_map.get(&environment.project_id) else {
+			continue;
+		};
+		if !deployments::queue_resume_release(
+			tx,
+			organization,
+			project,
+			&environment,
+			&placement,
+			&live,
+		)
+		.await?
+		{
+			continue;
+		}
+		placement.suspended_reason = None;
+		placement.suspended_at = None;
+		placement.save(tx).await?;
+		audit::record_organization_system(
+			tx,
+			"environment.resume",
+			organization.id,
+			Some(project.id),
+			Some(format!("{} (was {previous_reason})", environment.name)),
+		)
+		.await?;
+		resumed += 1;
+	}
+
+	Ok(resumed)
 }
 
 /// Clears `suspended_reason` / `suspended_at` if a `SuspendEnvironment` job

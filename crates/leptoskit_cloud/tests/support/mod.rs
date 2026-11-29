@@ -318,6 +318,7 @@ pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App
 		registry: REGISTRY.to_owned(),
 		catalogue: None,
 		payments: None,
+		solana_payments: None,
 		// Scenarios ask as fast as they can: the ones about rates set their
 		// own.
 		rate_limits: unlimited(),

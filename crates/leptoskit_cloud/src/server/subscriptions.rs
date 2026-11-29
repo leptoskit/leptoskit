@@ -43,11 +43,25 @@ use super::payments::PaymentsConfig;
 use super::payments::Subscription;
 use super::personal::STARTING_PLAN;
 use super::services;
+use super::solana_payments;
+use super::solana_payments::SolanaBillingError;
+use super::solana_payments::SolanaPaymentsConfig;
+use super::solana_payments::SolanaRpcError;
+use super::solana_payments::SyncedSolanaSubscription;
+use super::solana_payments::VerifiedSolanaSubscription;
 use crate::access::Permission;
 use crate::billing::BillingLink;
+use crate::billing::BillingProvider;
+use crate::billing::SolanaPlanInfo;
+use crate::billing::SolanaSubscriptionInfo;
 use crate::billing::SubscriptionStatus;
 use crate::billing::SubscriptionSummary;
 use crate::pricing::Meter;
+use crate::solana::PreparedSolanaAction;
+use crate::solana::PreparedSolanaSubscription;
+use crate::solana::SUBSCRIPTIONS_PROGRAM_ID;
+use crate::solana::SolanaAddress;
+use crate::solana::find_subscription_delegation;
 use crate::tables::BillingAccount;
 use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
@@ -67,8 +81,13 @@ const FOLLOW_ROUNDS: usize = 3;
 /// the provider's own word before asking.
 const ASK_AFTER: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
-/// The most subscriptions one sweep asks the provider about.
+/// The most Stripe subscriptions one sweep asks the provider about.
 const ASK_BATCH: u64 = 20;
+
+/// The most Solana subscriptions one sweep syncs in a single batched
+/// `getMultipleAccounts` round-trip (up to 4 unique PDAs per subscription
+/// stays within the 100-account RPC chunk limit).
+const SOLANA_SYNC_BATCH: u64 = 25;
 
 fn unavailable() -> rpc::Error {
 	rpc::Error::conflict("payments_unavailable: this cloud doesn't take payment")
@@ -94,6 +113,19 @@ fn status(account: &BillingAccount) -> Option<SubscriptionStatus> {
 	account.status.as_deref().map(SubscriptionStatus::parse)
 }
 
+fn provider_of(account: &BillingAccount) -> Option<BillingProvider> {
+	account
+		.provider
+		.as_deref()
+		.and_then(BillingProvider::parse)
+		.or_else(|| {
+			account
+				.subscription
+				.is_some()
+				.then_some(BillingProvider::Stripe)
+		})
+}
+
 /// The plans `config` has a price for and the catalogue sells for money.
 fn sold(services: &Services, config: &PaymentsConfig) -> Vec<String> {
 	let Some(catalogue) = &services.shipping().catalogue else {
@@ -107,6 +139,77 @@ fn sold(services: &Services, config: &PaymentsConfig) -> Vec<String> {
 		.collect()
 }
 
+/// The paid plans configured for on-chain Solana Subscriptions.
+fn solana_sold(services: &Services, config: &SolanaPaymentsConfig) -> Vec<SolanaPlanInfo> {
+	let Some(catalogue) = &services.shipping().catalogue else {
+		return Vec::new();
+	};
+	catalogue
+		.plans()
+		.iter()
+		.filter(|plan| !plan.is_free())
+		.filter_map(|plan| {
+			let spec = config.plan_spec(plan.id.as_str())?;
+			Some(SolanaPlanInfo {
+				plan: plan.id.as_str().to_owned(),
+				plan_pda: spec.plan_pda.to_string(),
+				plan_id: spec.plan_id,
+				mint: config.mint.to_string(),
+				amount: spec.amount,
+				period_hours: spec.period_hours,
+			})
+		})
+		.collect()
+}
+
+fn solana_info(services: &Services, account: &BillingAccount) -> Option<SolanaSubscriptionInfo> {
+	if provider_of(account) != Some(BillingProvider::Solana) {
+		return None;
+	}
+	let subscriber = account.solana_subscriber.clone()?;
+	let plan_pda = account.solana_plan_pda.clone()?;
+	let delegation_pda = account.solana_delegation_pda.clone()?;
+	let authority_pda = account.solana_authority_pda.clone()?;
+	let mint = account.solana_mint.clone()?;
+	let (cluster, program_id) = match &services.shipping().solana_payments {
+		Some(config) => (config.cluster.clone(), config.program_id.to_string()),
+		None => (String::new(), SUBSCRIPTIONS_PROGRAM_ID.to_owned()),
+	};
+	Some(SolanaSubscriptionInfo {
+		cluster,
+		program_id,
+		subscriber,
+		plan_pda,
+		delegation_pda,
+		authority_pda,
+		mint,
+		tx_signature: account.solana_tx_signature.clone(),
+	})
+}
+
+fn build_subscription_summary(
+	services: &Services,
+	plan: String,
+	account: Option<&BillingAccount>,
+) -> SubscriptionSummary {
+	let stripe = services.shipping().payments.as_ref();
+	let solana_cfg = services.shipping().solana_payments.as_ref();
+	SubscriptionSummary {
+		plan,
+		payments: stripe.is_some(),
+		sold: stripe.map_or_else(Vec::new, |config| sold(services, config)),
+		status: account.and_then(status),
+		period_end: account.and_then(|account| account.period_end),
+		cancel_at_period_end: account
+			.and_then(|account| account.cancel_at_period_end)
+			.unwrap_or(false),
+		provider: account.and_then(provider_of),
+		solana_payments: solana_cfg.is_some(),
+		solana_sold: solana_cfg.map_or_else(Vec::new, |config| solana_sold(services, config)),
+		solana: account.and_then(|account| solana_info(services, account)),
+	}
+}
+
 pub(crate) async fn subscription(
 	cx: &rpc::QueryCx,
 	organization: &str,
@@ -115,19 +218,12 @@ pub(crate) async fn subscription(
 		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewBilling)
 			.await?;
 	let services = services(cx.context())?;
-	let config = services.shipping().payments.as_ref();
 	let account = account(cx.db(), access.organization.id).await?;
-	Ok(SubscriptionSummary {
-		plan: access.organization.plan.clone(),
-		payments: config.is_some(),
-		sold: config.map_or_else(Vec::new, |config| sold(services, config)),
-		status: account.as_ref().and_then(status),
-		period_end: account.as_ref().and_then(|account| account.period_end),
-		cancel_at_period_end: account
-			.as_ref()
-			.and_then(|account| account.cancel_at_period_end)
-			.unwrap_or(false),
-	})
+	Ok(build_subscription_summary(
+		services,
+		access.organization.plan.clone(),
+		account.as_ref(),
+	))
 }
 
 /// What `checkout` needs to know before it asks the provider, checked and
@@ -199,10 +295,17 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 	let organization_id = access.organization.id;
 	let existing = account(cx.tx(), organization_id).await?;
 
-	if existing
+	if let Some(active) = existing
 		.as_ref()
-		.is_some_and(|account| status(account).is_some_and(SubscriptionStatus::keeps_plan))
+		.filter(|account| status(account).is_some_and(SubscriptionStatus::keeps_plan))
 	{
+		if provider_of(active) == Some(BillingProvider::Solana) {
+			return Err(rpc::Error::conflict(format!(
+				"already_subscribed: `{}` already has an active Solana subscription; cancel it \
+				 before starting a Stripe subscription",
+				access.organization.slug
+			)));
+		}
 		return Err(rpc::Error::conflict(format!(
 			"already_subscribed: `{}` has a subscription; change or cancel it with `portal`",
 			access.organization.slug
@@ -240,6 +343,13 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 					status: None,
 					period_end: None,
 					cancel_at_period_end: None,
+					provider: None,
+					solana_subscriber: None,
+					solana_plan_pda: None,
+					solana_delegation_pda: None,
+					solana_authority_pda: None,
+					solana_mint: None,
+					solana_tx_signature: None,
 				})
 				.insert(cx.tx())
 				.await
@@ -526,12 +636,13 @@ fn plan_for(
 }
 
 /// Brings `account`'s own spend cap down to the cap of `plan`, the one its
-/// organisation moves to, whenever metered billing isn't configured or the
-/// destination plan is free. One that fits, or none at all, is left as it is.
-async fn clamp_own_cap(
+/// organisation moves to, whenever metered billing isn't enabled for this
+/// provider or the destination plan is free. One that fits, or none at all,
+/// is left as it is.
+async fn clamp_cap_to_plan(
 	tx: &leptoskit_db::Tx,
 	services: &Services,
-	config: &PaymentsConfig,
+	allow_metered_overage: bool,
 	account: &mut BillingAccount,
 	plan: &str,
 ) -> leptoskit_db::Result<()> {
@@ -541,7 +652,7 @@ async fn clamp_own_cap(
 		.as_ref()
 		.and_then(|catalogue| catalogue.plan(plan));
 
-	if config.has_metered_billing() && target.is_some_and(|plan| !plan.is_free()) {
+	if allow_metered_overage && target.is_some_and(|plan| !plan.is_free()) {
 		return Ok(());
 	}
 
@@ -620,10 +731,17 @@ async fn apply(
 		}
 	}
 
+	account.provider = Some(BillingProvider::Stripe.code().to_owned());
 	account.subscription = Some(subscription.id.clone());
 	account.status = Some(subscription.status.code().to_owned());
 	account.period_end = subscription.period_end;
 	account.cancel_at_period_end = Some(subscription.cancel_at_period_end);
+	account.solana_subscriber = None;
+	account.solana_plan_pda = None;
+	account.solana_delegation_pda = None;
+	account.solana_authority_pda = None;
+	account.solana_mint = None;
+	account.solana_tx_signature = None;
 	account.save(tx).await?;
 	let mut organization = Organization::query()
 		.filter(|row| row.id.eq(organization_id))
@@ -640,7 +758,14 @@ async fn apply(
 		let target = format!("{} to {plan}", organization.plan);
 		organization.plan = plan;
 		organization.save(tx).await?;
-		clamp_own_cap(tx, services, config, &mut account, &organization.plan).await?;
+		clamp_cap_to_plan(
+			tx,
+			services,
+			config.has_metered_billing(),
+			&mut account,
+			&organization.plan,
+		)
+		.await?;
 		audit::record_provider(tx, "billing.plan_changed", organization_id, Some(target)).await?;
 		let suspended =
 			super::billing::suspend_for_plan_downgrade(tx, services, &organization).await?;
@@ -701,22 +826,31 @@ async fn follow(
 	wrote
 }
 
-/// Asks the provider about subscriptions whose paid time ended a while ago
-/// with nothing heard since, [`ASK_BATCH`] at most and the longest unheard
-/// of first: an event that never arrived can't keep a plan paid for, or keep
-/// one from being renewed. Answers how many were asked about.
+/// Polls overdue Stripe subscriptions and batch-syncs active Solana
+/// subscriptions on chain. Answers how many subscriptions were checked.
 ///
 /// # Errors
 ///
 /// When the database fails.
 pub(crate) async fn sweep(services: &Services) -> rpc::Result<u32> {
-	let Some(config) = &services.shipping().payments else {
-		return Ok(0);
-	};
+	let mut asked = 0;
+
+	if let Some(config) = &services.shipping().payments {
+		asked += sweep_stripe(services, config).await?;
+	}
+	if let Some(config) = &services.shipping().solana_payments {
+		asked += sweep_solana(services, config).await?;
+	}
+
+	Ok(asked)
+}
+
+async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Result<u32> {
 	let due = leptoskit_db::now() - ASK_AFTER;
 	let unheard = BillingAccount::query()
 		.filter(|row| {
-			row.subscription.is_not_null()
+			(row.provider.is_null() | row.provider.eq(BillingProvider::Stripe.code()))
+				& row.subscription.is_not_null()
 				& row.period_end.lt(due)
 				& (row.status.eq(SubscriptionStatus::Trialing.code())
 					| row.status.eq(SubscriptionStatus::Active.code())
@@ -805,6 +939,9 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 			.collect();
 
 		for account in accounts {
+			if provider_of(&account) == Some(BillingProvider::Solana) {
+				continue;
+			}
 			let Some(customer) = account.customer.as_deref() else {
 				continue;
 			};
@@ -1076,6 +1213,838 @@ pub(crate) async fn stripe_webhook(
 		Ok(()) => StatusCode::OK,
 		Err(()) => StatusCode::SERVICE_UNAVAILABLE,
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Solana Subscriptions RPC actions and batched on-chain sweeper sync
+// ---------------------------------------------------------------------------
+
+fn parse_solana_address(raw: &str, label: &str) -> rpc::Result<SolanaAddress> {
+	SolanaAddress::parse(raw.trim()).map_err(|_| {
+		rpc::Error::invalid(format!(
+			"invalid_solana_address: `{label}` must be a valid base58 Solana public key"
+		))
+	})
+}
+
+fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
+	let Some(raw) = raw else {
+		return Ok(None);
+	};
+	let trimmed = raw.trim();
+	if trimmed.is_empty()
+		|| trimmed.len() > 88
+		|| leptoskit_db::base58::decode_exact::<64>(trimmed).is_none()
+	{
+		return Err(rpc::Error::invalid(
+			"invalid_tx_signature: transaction signature must be a valid base58 64-byte signature",
+		));
+	}
+	Ok(Some(trimmed.to_owned()))
+}
+
+fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
+	match error {
+		SolanaBillingError::Rpc(SolanaRpcError::Unavailable | SolanaRpcError::InvalidResponse) => {
+			rpc::Error::conflict(
+				"payments_unavailable: the Solana RPC endpoint couldn't be reached just now; try \
+				 again",
+			)
+		}
+		SolanaBillingError::Rpc(SolanaRpcError::RpcError { code, message }) => {
+			rpc::Error::conflict(format!("solana_rpc_error: Solana RPC ({code}): {message}"))
+		}
+		SolanaBillingError::PlanNotConfigured(plan) => {
+			rpc::Error::conflict(format!(
+				"plan_not_sold: the `{plan}` plan isn't available for Solana subscriptions"
+			))
+		}
+		SolanaBillingError::SubscriptionAlreadyExists(_) => {
+			rpc::Error::conflict(
+				"already_subscribed: that wallet already has an on-chain subscription to this \
+				 plan; verify it instead",
+			)
+		}
+		SolanaBillingError::SubscriptionAlreadyCancelled => {
+			rpc::Error::conflict(
+				"already_cancelled: this Solana subscription is already scheduled to end at \
+				 period end",
+			)
+		}
+		SolanaBillingError::SubscriptionNotCancelled => {
+			rpc::Error::conflict("not_cancelled: this Solana subscription is not cancelled")
+		}
+		SolanaBillingError::SubscriptionNotFoundOnChain(_)
+		| SolanaBillingError::AuthorityNotFoundOnChain(_) => {
+			rpc::Error::conflict(
+				"solana_subscription_not_found: no on-chain subscription delegation was found for \
+				 that wallet and plan",
+			)
+		}
+		SolanaBillingError::SubscriptionExpired => {
+			rpc::Error::conflict(
+				"solana_subscription_expired: that on-chain subscription has expired",
+			)
+		}
+		SolanaBillingError::SubscriptionStaleAuthority => {
+			rpc::Error::conflict(
+				"solana_authority_stale: the wallet's subscription authority was closed or \
+				 re-initialized",
+			)
+		}
+		SolanaBillingError::TokenAccountNotFound(_)
+		| SolanaBillingError::TokenAccountInvalidOwner
+		| SolanaBillingError::TokenAccountNotInitialized
+		| SolanaBillingError::TokenAccountMismatch
+		| SolanaBillingError::TokenDelegateMismatch
+		| SolanaBillingError::InsufficientDelegatedAllowance { .. } => {
+			rpc::Error::conflict(format!("solana_token_not_approved: {error}"))
+		}
+		other => rpc::Error::conflict(format!("solana_subscription_invalid: {other}")),
+	}
+}
+
+fn solana_plan_spec<'a>(
+	services: &'a Services,
+	config: &'a SolanaPaymentsConfig,
+	plan: &str,
+) -> rpc::Result<(String, &'a solana_payments::SolanaPlanSpec)> {
+	let entry = services
+		.shipping()
+		.catalogue
+		.as_ref()
+		.and_then(|catalogue| catalogue.plan(plan))
+		.ok_or_else(|| {
+			rpc::Error::not_found(format!(
+				"plan_not_found: this cloud has no `{}` plan",
+				super::shown(plan)
+			))
+		})?;
+	let spec = config
+		.plan_spec(entry.id.as_str())
+		.filter(|_| !entry.is_free())
+		.ok_or_else(|| {
+			rpc::Error::conflict(format!(
+				"plan_not_sold: the `{}` plan can't be subscribed to with Solana",
+				entry.id
+			))
+		})?;
+	Ok((entry.id.as_str().to_owned(), spec))
+}
+
+async fn delegation_claimed_by_other(
+	tx: &leptoskit_db::Tx,
+	organization_id: Id<Organization>,
+	delegation_pda: &str,
+) -> leptoskit_db::Result<bool> {
+	let rows = BillingAccount::query()
+		.filter(|row| {
+			row.solana_delegation_pda.eq(delegation_pda) & row.organization_id.ne(organization_id)
+		})
+		.all(tx)
+		.await?;
+	Ok(rows
+		.iter()
+		.any(|row| status(row).is_some_and(SubscriptionStatus::keeps_plan)))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StartSolanaPrepare {
+	organization: String,
+	plan: String,
+	subscriber: String,
+	payer: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SolanaPrepareChecked {
+	plan: String,
+	subscriber: SolanaAddress,
+	payer: Option<SolanaAddress>,
+}
+
+impl rpc::Operation for StartSolanaPrepare {
+	type Context = rpc::MutationCx;
+	type Output = SolanaPrepareChecked;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "solana_subscription_prepare";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<SolanaPrepareChecked>> + Send {
+		start_solana_prepare(cx, self)
+	}
+}
+
+async fn start_solana_prepare(
+	cx: &rpc::MutationCx,
+	args: StartSolanaPrepare,
+) -> rpc::Result<SolanaPrepareChecked> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		&args.organization,
+		Permission::ManageCryptoBilling,
+	)
+	.await?;
+	let services = services(cx.context())?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	let subscriber = parse_solana_address(&args.subscriber, "subscriber")?;
+	let payer = args
+		.payer
+		.as_deref()
+		.map(|value| parse_solana_address(value, "payer"))
+		.transpose()?;
+	let (plan, spec) = solana_plan_spec(services, config, &args.plan)?;
+	let organization_id = access.organization.id;
+
+	if let Some(existing) = account(cx.tx(), organization_id).await?
+		&& status(&existing).is_some_and(SubscriptionStatus::keeps_plan)
+	{
+		let message = match provider_of(&existing) {
+			Some(BillingProvider::Stripe) => {
+				format!(
+					"already_subscribed: `{}` already has an active Stripe subscription; cancel \
+					 it in `portal` before starting a Solana subscription",
+					access.organization.slug
+				)
+			}
+			_ => {
+				format!(
+					"already_subscribed: `{}` already has an active Solana subscription",
+					access.organization.slug
+				)
+			}
+		};
+		return Err(rpc::Error::conflict(message));
+	}
+
+	let delegation = find_subscription_delegation(&config.program_id, &spec.plan_pda, &subscriber)
+		.ok_or_else(|| rpc::Error::server("could not derive Solana subscription PDA"))?
+		.address
+		.to_string();
+	if delegation_claimed_by_other(cx.tx(), organization_id, &delegation).await? {
+		return Err(rpc::Error::conflict(
+			"solana_subscription_already_bound: that wallet's subscription to this plan is \
+			 already attached to another organisation",
+		));
+	}
+
+	pace(services, organization_id)?;
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"billing.solana_prepare",
+		Some(organization_id),
+		None,
+		Some(plan.clone()),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(SolanaPrepareChecked {
+		plan,
+		subscriber,
+		payer,
+	})
+}
+
+pub(crate) async fn solana_subscription_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+	plan: String,
+	subscriber: String,
+	payer: Option<String>,
+) -> rpc::Result<PreparedSolanaSubscription> {
+	let services = services(cx.context())?;
+	let checked = cx
+		.mutate(StartSolanaPrepare {
+			organization,
+			plan,
+			subscriber,
+			payer,
+		})
+		.await?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	solana_payments::prepare_subscription(
+		config,
+		&checked.plan,
+		&checked.subscriber,
+		checked.payer,
+		leptoskit_db::now(),
+	)
+	.await
+	.map_err(map_solana_error)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StartSolanaVerify {
+	organization: String,
+	plan: String,
+	subscriber: String,
+	tx_signature: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SolanaVerifyChecked {
+	plan: String,
+	subscriber: SolanaAddress,
+	tx_signature: Option<String>,
+}
+
+impl rpc::Operation for StartSolanaVerify {
+	type Context = rpc::MutationCx;
+	type Output = SolanaVerifyChecked;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "solana_subscription_verify";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<SolanaVerifyChecked>> + Send {
+		start_solana_verify(cx, self)
+	}
+}
+
+async fn start_solana_verify(
+	cx: &rpc::MutationCx,
+	args: StartSolanaVerify,
+) -> rpc::Result<SolanaVerifyChecked> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		&args.organization,
+		Permission::ManageCryptoBilling,
+	)
+	.await?;
+	let services = services(cx.context())?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	let subscriber = parse_solana_address(&args.subscriber, "subscriber")?;
+	let tx_signature = validate_tx_signature(args.tx_signature)?;
+	let (plan, spec) = solana_plan_spec(services, config, &args.plan)?;
+	let organization_id = access.organization.id;
+
+	if let Some(existing) = account(cx.tx(), organization_id).await?
+		&& status(&existing).is_some_and(SubscriptionStatus::keeps_plan)
+		&& provider_of(&existing) != Some(BillingProvider::Solana)
+	{
+		return Err(rpc::Error::conflict(format!(
+			"already_subscribed: `{}` has an active Stripe subscription; cancel it in `portal` \
+			 before switching to Solana",
+			access.organization.slug
+		)));
+	}
+
+	let delegation = find_subscription_delegation(&config.program_id, &spec.plan_pda, &subscriber)
+		.ok_or_else(|| rpc::Error::server("could not derive Solana subscription PDA"))?
+		.address
+		.to_string();
+	if delegation_claimed_by_other(cx.tx(), organization_id, &delegation).await? {
+		return Err(rpc::Error::conflict(
+			"solana_subscription_already_bound: that on-chain subscription is already attached to \
+			 another organisation",
+		));
+	}
+
+	pace(services, organization_id)?;
+	Ok(SolanaVerifyChecked {
+		plan,
+		subscriber,
+		tx_signature,
+	})
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CommitSolanaSubscription {
+	organization: String,
+	plan_slug: String,
+	plan_pda: String,
+	subscription_pda: String,
+	authority_pda: String,
+	subscriber: String,
+	mint: String,
+	status: SubscriptionStatus,
+	period_end: leptoskit_db::Timestamp,
+	cancel_at_period_end: bool,
+	tx_signature: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CommittedSolanaSubscription {
+	summary: SubscriptionSummary,
+	woke: bool,
+}
+
+impl rpc::Operation for CommitSolanaSubscription {
+	type Context = rpc::MutationCx;
+	type Output = CommittedSolanaSubscription;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "solana_subscription_verify";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<CommittedSolanaSubscription>> + Send {
+		commit_solana_subscription(cx, self)
+	}
+}
+
+async fn commit_solana_subscription(
+	cx: &rpc::MutationCx,
+	args: CommitSolanaSubscription,
+) -> rpc::Result<CommittedSolanaSubscription> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		&args.organization,
+		Permission::ManageCryptoBilling,
+	)
+	.await?;
+	let services = services(cx.context())?;
+	if services.shipping().solana_payments.is_none() {
+		return Err(unavailable());
+	}
+	let organization_id = access.organization.id;
+	let existing = account(cx.tx(), organization_id).await?;
+
+	if let Some(existing) = &existing
+		&& status(existing).is_some_and(SubscriptionStatus::keeps_plan)
+		&& provider_of(existing) != Some(BillingProvider::Solana)
+	{
+		return Err(rpc::Error::conflict(format!(
+			"already_subscribed: `{}` has an active Stripe subscription; cancel it in `portal` \
+			 before switching to Solana",
+			access.organization.slug
+		)));
+	}
+
+	if delegation_claimed_by_other(cx.tx(), organization_id, &args.subscription_pda).await? {
+		return Err(rpc::Error::conflict(
+			"solana_subscription_already_bound: that on-chain subscription is already attached to \
+			 another organisation",
+		));
+	}
+
+	let subscription_ref = format!("solana:{}", args.subscription_pda);
+	let mut billing_account = match existing {
+		Some(mut row) => {
+			row.provider = Some(BillingProvider::Solana.code().to_owned());
+			row.subscription = Some(subscription_ref);
+			row.status = Some(args.status.code().to_owned());
+			row.period_end = Some(args.period_end);
+			row.cancel_at_period_end = Some(args.cancel_at_period_end);
+			row.solana_subscriber = Some(args.subscriber);
+			row.solana_plan_pda = Some(args.plan_pda);
+			row.solana_delegation_pda = Some(args.subscription_pda.clone());
+			row.solana_authority_pda = Some(args.authority_pda);
+			row.solana_mint = Some(args.mint);
+			if args.tx_signature.is_some() {
+				row.solana_tx_signature = args.tx_signature;
+			}
+			row.save(cx.tx()).await?;
+			row
+		}
+		None => {
+			NewBillingAccount {
+				organization_id,
+				spend_cap: None,
+				customer: None,
+				subscription: Some(subscription_ref),
+				status: Some(args.status.code().to_owned()),
+				period_end: Some(args.period_end),
+				cancel_at_period_end: Some(args.cancel_at_period_end),
+				provider: Some(BillingProvider::Solana.code().to_owned()),
+				solana_subscriber: Some(args.subscriber),
+				solana_plan_pda: Some(args.plan_pda),
+				solana_delegation_pda: Some(args.subscription_pda.clone()),
+				solana_authority_pda: Some(args.authority_pda),
+				solana_mint: Some(args.mint),
+				solana_tx_signature: args.tx_signature,
+			}
+			.insert(cx.tx())
+			.await?
+		}
+	};
+
+	let mut organization = Organization::query()
+		.filter(|row| row.id.eq(organization_id))
+		.one(cx.tx())
+		.await?;
+	let mut woke = false;
+
+	if organization.plan != args.plan_slug {
+		let change = format!("{} to {}", organization.plan, args.plan_slug);
+		organization.plan.clone_from(&args.plan_slug);
+		organization.save(cx.tx()).await?;
+		clamp_cap_to_plan(
+			cx.tx(),
+			services,
+			false,
+			&mut billing_account,
+			&organization.plan,
+		)
+		.await?;
+		audit::record(
+			cx.tx(),
+			&Actor::from(&access.caller),
+			"billing.solana_plan_changed",
+			Some(organization_id),
+			None,
+			Some(change),
+			&client(cx.context()),
+		)
+		.await?;
+		let suspended =
+			super::billing::suspend_for_plan_downgrade(cx.tx(), services, &organization).await?;
+		let resumed =
+			super::billing::resume_eligible_for_organization(cx.tx(), services, &organization)
+				.await?;
+		woke = suspended > 0 || resumed > 0;
+	}
+
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"billing.solana_subscribe",
+		Some(organization_id),
+		None,
+		Some(format!("{} ({})", args.plan_slug, args.subscription_pda)),
+		&client(cx.context()),
+	)
+	.await?;
+
+	let summary = build_subscription_summary(services, organization.plan, Some(&billing_account));
+	Ok(CommittedSolanaSubscription { summary, woke })
+}
+
+pub(crate) async fn solana_subscription_verify(
+	cx: &rpc::ActionCx,
+	organization: String,
+	plan: String,
+	subscriber: String,
+	tx_signature: Option<String>,
+) -> rpc::Result<SubscriptionSummary> {
+	let services = services(cx.context())?;
+	let checked = cx
+		.mutate(StartSolanaVerify {
+			organization: organization.clone(),
+			plan,
+			subscriber,
+			tx_signature,
+		})
+		.await?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	let verified: VerifiedSolanaSubscription = solana_payments::verify_subscription(
+		config,
+		&checked.plan,
+		&checked.subscriber,
+		leptoskit_db::now(),
+	)
+	.await
+	.map_err(map_solana_error)?;
+	let committed = Box::pin(cx.mutate(CommitSolanaSubscription {
+		organization,
+		plan_slug: verified.plan_slug,
+		plan_pda: verified.plan_pda.to_string(),
+		subscription_pda: verified.subscription_pda.to_string(),
+		authority_pda: verified.subscription_authority_pda.to_string(),
+		subscriber: verified.subscriber.to_string(),
+		mint: config.mint.to_string(),
+		status: verified.status,
+		period_end: verified.period_end,
+		cancel_at_period_end: verified.cancel_at_period_end,
+		tx_signature: checked.tx_signature,
+	}))
+	.await?;
+	if committed.woke {
+		jobs::wake(services);
+	}
+	Ok(committed.summary)
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum SolanaLifecycleKind {
+	Cancel,
+	Resume,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StartSolanaLifecycle {
+	organization: String,
+	kind: SolanaLifecycleKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SolanaLifecycleTarget {
+	subscriber: SolanaAddress,
+	plan_pda: SolanaAddress,
+}
+
+impl rpc::Operation for StartSolanaLifecycle {
+	type Context = rpc::MutationCx;
+	type Output = SolanaLifecycleTarget;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "solana_subscription_lifecycle";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<SolanaLifecycleTarget>> + Send {
+		start_solana_lifecycle(cx, self)
+	}
+}
+
+async fn start_solana_lifecycle(
+	cx: &rpc::MutationCx,
+	args: StartSolanaLifecycle,
+) -> rpc::Result<SolanaLifecycleTarget> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		&args.organization,
+		Permission::ManageCryptoBilling,
+	)
+	.await?;
+	let services = services(cx.context())?;
+	if services.shipping().solana_payments.is_none() {
+		return Err(unavailable());
+	}
+	let organization_id = access.organization.id;
+	let billing_account = account(cx.tx(), organization_id)
+		.await?
+		.filter(|row| provider_of(row) == Some(BillingProvider::Solana))
+		.ok_or_else(|| {
+			rpc::Error::conflict(format!(
+				"no_solana_subscription: `{}` has no Solana subscription",
+				access.organization.slug
+			))
+		})?;
+	let subscriber_text = billing_account
+		.solana_subscriber
+		.as_deref()
+		.ok_or_else(|| {
+			rpc::Error::conflict(format!(
+				"no_solana_subscription: `{}` has no Solana subscriber attached",
+				access.organization.slug
+			))
+		})?;
+	let plan_pda_text = billing_account.solana_plan_pda.as_deref().ok_or_else(|| {
+		rpc::Error::conflict(format!(
+			"no_solana_subscription: `{}` has no Solana plan PDA attached",
+			access.organization.slug
+		))
+	})?;
+	let subscriber = SolanaAddress::parse(subscriber_text)
+		.map_err(|_| rpc::Error::server("stored Solana subscriber address is malformed"))?;
+	let plan_pda = SolanaAddress::parse(plan_pda_text)
+		.map_err(|_| rpc::Error::server("stored Solana plan PDA is malformed"))?;
+
+	pace(services, organization_id)?;
+	let action = match args.kind {
+		SolanaLifecycleKind::Cancel => "billing.solana_cancel_prepare",
+		SolanaLifecycleKind::Resume => "billing.solana_resume_prepare",
+	};
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		action,
+		Some(organization_id),
+		None,
+		billing_account.solana_delegation_pda.clone(),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(SolanaLifecycleTarget {
+		subscriber,
+		plan_pda,
+	})
+}
+
+pub(crate) async fn solana_subscription_cancel_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+) -> rpc::Result<PreparedSolanaAction> {
+	let services = services(cx.context())?;
+	let target = cx
+		.mutate(StartSolanaLifecycle {
+			organization,
+			kind: SolanaLifecycleKind::Cancel,
+		})
+		.await?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	solana_payments::prepare_cancel(config, &target.subscriber, &target.plan_pda)
+		.await
+		.map_err(map_solana_error)
+}
+
+pub(crate) async fn solana_subscription_resume_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+) -> rpc::Result<PreparedSolanaAction> {
+	let services = services(cx.context())?;
+	let target = cx
+		.mutate(StartSolanaLifecycle {
+			organization,
+			kind: SolanaLifecycleKind::Resume,
+		})
+		.await?;
+	let Some(config) = &services.shipping().solana_payments else {
+		return Err(unavailable());
+	};
+	solana_payments::prepare_resume(
+		config,
+		&target.subscriber,
+		&target.plan_pda,
+		leptoskit_db::now(),
+	)
+	.await
+	.map_err(map_solana_error)
+}
+
+async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc::Result<u32> {
+	let accounts = BillingAccount::query()
+		.filter(|row| {
+			row.provider.eq(BillingProvider::Solana.code())
+				& row.solana_subscriber.is_not_null()
+				& row.solana_plan_pda.is_not_null()
+				& (row.status.eq(SubscriptionStatus::Trialing.code())
+					| row.status.eq(SubscriptionStatus::Active.code())
+					| row.status.eq(SubscriptionStatus::PastDue.code()))
+		})
+		.order_by(|row| row.updated_at.asc())
+		.limit(SOLANA_SYNC_BATCH)
+		.all(services.db())
+		.await?;
+	if accounts.is_empty() {
+		return Ok(0);
+	}
+
+	let mut delegations = Vec::with_capacity(accounts.len());
+	for row in &accounts {
+		let (Some(subscriber_text), Some(plan_text)) = (
+			row.solana_subscriber.as_deref(),
+			row.solana_plan_pda.as_deref(),
+		) else {
+			continue;
+		};
+		let (Ok(subscriber), Ok(plan_pda)) = (
+			SolanaAddress::parse(subscriber_text),
+			SolanaAddress::parse(plan_text),
+		) else {
+			continue;
+		};
+		delegations.push((row.organization_id.uuid(), subscriber, plan_pda));
+	}
+	if delegations.is_empty() {
+		return Ok(0);
+	}
+
+	let synced =
+		match solana_payments::sync_subscriptions_batch(config, &delegations, leptoskit_db::now())
+			.await
+		{
+			Ok(items) => items,
+			Err(error) => {
+				eprintln!("leptoskit-cloud: Solana subscription batch sync skipped: {error}");
+				return Ok(0);
+			}
+		};
+
+	let mut checked = 0_u32;
+	let mut woke = false;
+	for item in synced {
+		if apply_synced_solana(services, config, item).await? {
+			woke = true;
+		}
+		checked += 1;
+	}
+	if woke {
+		jobs::wake(services);
+	}
+	Ok(checked)
+}
+
+async fn apply_synced_solana(
+	services: &Services,
+	config: &SolanaPaymentsConfig,
+	synced: SyncedSolanaSubscription,
+) -> rpc::Result<bool> {
+	let organization_id = Id::<Organization>::from_uuid(synced.organization_id);
+	let expected_pda = synced.subscription_pda.to_string();
+	let owned = (services.clone(), config.clone(), expected_pda);
+
+	jobs::serializable(services.db(), move |tx| {
+		let (services, config, expected_pda) = owned.clone();
+		Box::pin(async move {
+			let Some(mut billing_account) = account(tx, organization_id).await? else {
+				return Ok(false);
+			};
+			if provider_of(&billing_account) != Some(BillingProvider::Solana)
+				|| billing_account.solana_delegation_pda.as_deref() != Some(expected_pda.as_str())
+			{
+				return Ok(false);
+			}
+
+			billing_account.status = Some(synced.status.code().to_owned());
+			if synced.period_end.is_some() {
+				billing_account.period_end = synced.period_end;
+			}
+			billing_account.cancel_at_period_end = Some(synced.cancel_at_period_end);
+			billing_account.save(tx).await?;
+
+			if !synced.status.is_over() {
+				return Ok(false);
+			}
+
+			let mut organization = Organization::query()
+				.filter(|row| row.id.eq(organization_id))
+				.one(tx)
+				.await?;
+			let sold_by_solana = config.plans.contains_key(organization.plan.as_str());
+			if !sold_by_solana || organization.plan == STARTING_PLAN {
+				return Ok(false);
+			}
+
+			let change = format!("{} to {STARTING_PLAN}", organization.plan);
+			STARTING_PLAN.clone_into(&mut organization.plan);
+			organization.save(tx).await?;
+			clamp_cap_to_plan(
+				tx,
+				&services,
+				false,
+				&mut billing_account,
+				&organization.plan,
+			)
+			.await?;
+			audit::record_provider(
+				tx,
+				"billing.solana_plan_changed",
+				organization_id,
+				Some(change),
+			)
+			.await?;
+			let suspended =
+				super::billing::suspend_for_plan_downgrade(tx, &services, &organization).await?;
+			Ok(suspended > 0)
+		})
+	})
+	.await
 }
 
 #[cfg(test)]

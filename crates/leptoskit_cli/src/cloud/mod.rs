@@ -3,6 +3,7 @@
 //! and the first-class shipping workflow (`launch`, `deploy`, `status`,
 //! `logs`, `estimate`, and `open`).
 
+mod billing;
 pub mod client;
 mod credentials;
 pub(crate) mod deploy;
@@ -215,6 +216,11 @@ pub enum CloudCommand {
 		/// The month, such as 2026-11; defaults to this month.
 		#[arg(long)]
 		period: Option<String>,
+	},
+	/// Inspects billing status and manages Solana Subscriptions.
+	Billing {
+		#[command(subcommand)]
+		command: billing::BillingCommand,
 	},
 	/// Manages scoped API tokens for CI.
 	Token {
@@ -552,6 +558,13 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		}
 	} else if matches!(args.command, CloudCommand::Notifications) {
 		anstream::println!("{}", ship::notifications_text(&result));
+	} else if matches!(
+		args.command,
+		CloudCommand::Billing {
+			command: billing::BillingCommand::Status
+		}
+	) {
+		anstream::println!("{}", billing::status_text(&result));
 	} else {
 		anstream::println!("{}", human(&result));
 	}
@@ -564,6 +577,16 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Invite { .. } => Requirement::Person,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
+		CloudCommand::Billing { command } => {
+			match command {
+				billing::BillingCommand::Status => {
+					Requirement::Organization(Permission::ViewBilling)
+				}
+				billing::BillingCommand::Solana { .. } => {
+					Requirement::Organization(Permission::ManageCryptoBilling)
+				}
+			}
+		}
 		CloudCommand::Org { command } => {
 			match command {
 				OrgCommand::List => Requirement::SignedIn,
@@ -669,6 +692,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		} => stores::publish(args, context, stores, *submit, *detach),
 		CloudCommand::Publications { command } => stores::publications(command, args, context),
 		CloudCommand::Usage { period } => stores::usage(args, context, period.clone()),
+		CloudCommand::Billing { command } => billing::run(command, args, context),
 		CloudCommand::External(_) => {
 			anyhow::bail!("External cloud subcommands cannot run through JSON RPC execution.")
 		}

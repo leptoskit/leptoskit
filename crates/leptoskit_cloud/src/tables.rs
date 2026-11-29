@@ -849,6 +849,28 @@ pub struct BillingAccount {
 	pub period_end: Option<Timestamp>,
 	/// Whether the subscription ends then instead of renewing.
 	pub cancel_at_period_end: Option<bool>,
+	/// Which payment provider backs the subscription (`stripe` or `solana`).
+	#[db(max_len = 16)]
+	pub provider: Option<String>,
+	/// Base58 subscriber wallet address for a Solana subscription.
+	#[db(max_len = 44)]
+	pub solana_subscriber: Option<String>,
+	/// Base58 on-chain `Plan` PDA for a Solana subscription.
+	#[db(max_len = 44)]
+	pub solana_plan_pda: Option<String>,
+	/// Base58 on-chain `SubscriptionDelegation` PDA for a Solana subscription.
+	#[db(max_len = 44)]
+	pub solana_delegation_pda: Option<String>,
+	/// Base58 on-chain `SubscriptionAuthority` PDA for a Solana subscription.
+	#[db(max_len = 44)]
+	pub solana_authority_pda: Option<String>,
+	/// Base58 SPL token mint (for example USDC) for a Solana subscription.
+	#[db(max_len = 44)]
+	pub solana_mint: Option<String>,
+	/// Optional base58 transaction signature last verified for a Solana
+	/// subscription.
+	#[db(max_len = 88)]
+	pub solana_tx_signature: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
