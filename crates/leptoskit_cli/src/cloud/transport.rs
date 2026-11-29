@@ -118,6 +118,10 @@ fn message(code: &str) -> Option<&'static str> {
 		"invalid_scopes" => {
 			"A token needs a scope. Pass --scope read, deploy, manage, publish, billing or admin."
 		}
+		"invite_required" => {
+			"This cloud is invite-only. Redeem an invite code with `lk cloud invite redeem <code>`."
+		}
+		"invite_invalid" => "That invite code isn't valid, has expired, or has already been used.",
 		"invitation_invalid" => {
 			"That invitation is no longer valid. Ask an organization owner for a new invitation."
 		}

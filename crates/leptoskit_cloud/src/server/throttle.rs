@@ -18,14 +18,24 @@
 //! addresses never costs a person, a token or a worker their turn.
 
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher as _;
 use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
 use leptoskit_axum::axum::extract::ConnectInfo;
 use leptoskit_rpc as rpc;
+
+/// Number of hash-sharded counter buckets for known callers and anonymous
+/// addresses: power of two so shard lookup is a single bitmask, eliminating
+/// global mutex contention under high concurrency.
+const SHARDS: usize = 64;
 
 /// The most addresses counted at once. Past it, an address not yet counted
 /// shares one count with every other such address, [`OVERFLOW`] times one
@@ -40,13 +50,21 @@ const OVERFLOW: u32 = 100;
 /// What the addresses that found no room are counted under.
 const OVERFLOW_KEY: &str = "address:others";
 
-/// How many counters there are before the ones whose windows ended are
-/// forgotten.
+/// How many counters there are globally before ended windows are forgotten.
 const SWEEP_AT: usize = 10_000;
+
+/// Per-shard threshold before a bucket sweeps its own ended windows.
+const SHARD_SWEEP_AT: usize = SWEEP_AT.div_ceil(SHARDS);
 
 /// The least time between two passes that forget ended windows: a pass
 /// reads every counter, so a full map isn't swept on every request.
 const SWEEP_EVERY: Duration = Duration::from_secs(10);
+
+/// Milliseconds between global address-table expiry sweeps.
+const SWEEP_EVERY_MS: u64 = 10_000;
+
+/// Sentinel value for [`Throttle::last_address_sweep_ms`] before any sweep.
+const NEVER_SWEPT: u64 = u64::MAX;
 
 /// At most `max` requests in each `window`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +137,7 @@ impl Window {
 	}
 }
 
-/// One set of counters.
+/// One shard's set of counters.
 #[derive(Debug, Default)]
 struct Counters {
 	windows: HashMap<String, Window>,
@@ -127,14 +145,68 @@ struct Counters {
 }
 
 impl Counters {
-	/// Counts one request under `key`, or answers `None` when `key` isn't
-	/// counted yet and `room` says there is no room for it.
-	fn count(
+	/// Forgets ended windows in this bucket and returns how many were removed.
+	fn sweep_expired(&mut self, now: Instant) -> usize {
+		let before = self.windows.len();
+		self.windows.retain(|_, window| !window.over(now));
+		self.swept = Some(now);
+		before - self.windows.len()
+	}
+
+	/// Sweeps this bucket when it has grown past `threshold` and hasn't been
+	/// swept within [`SWEEP_EVERY`], returning how many entries were removed.
+	fn maybe_sweep(&mut self, now: Instant, threshold: usize) -> usize {
+		if self.windows.len() >= threshold
+			&& self
+				.swept
+				.is_none_or(|swept| now.duration_since(swept) >= SWEEP_EVERY)
+		{
+			self.sweep_expired(now)
+		} else {
+			0
+		}
+	}
+
+	/// Counts one request under `key` with no upper bound on distinct keys.
+	fn count_unbounded(&mut self, key: &str, rate: Rate, now: Instant) -> Result<(), Duration> {
+		if let Some(window) = self.windows.get_mut(key)
+			&& !window.over(now)
+		{
+			if window.count >= rate.max {
+				return Err(window
+					.length
+					.saturating_sub(now.duration_since(window.started)));
+			}
+
+			window.count += 1;
+			return Ok(());
+		}
+
+		if rate.max == 0 {
+			return Err(rate.window);
+		}
+
+		self.maybe_sweep(now, SHARD_SWEEP_AT);
+		self.windows.insert(
+			key.to_owned(),
+			Window {
+				started: now,
+				length: rate.window,
+				count: 1,
+			},
+		);
+		Ok(())
+	}
+
+	/// Counts one request for an address in this shard, respecting the shared
+	/// `address_count` bound of [`MAX_ADDRESSES`]. Returns `None` when the
+	/// address isn't tracked yet and the global bound is full.
+	fn count_bounded(
 		&mut self,
 		key: &str,
 		rate: Rate,
 		now: Instant,
-		room: Option<usize>,
+		address_count: &AtomicUsize,
 	) -> Option<Result<(), Duration>> {
 		if let Some(window) = self.windows.get_mut(key)
 			&& !window.over(now)
@@ -153,16 +225,22 @@ impl Counters {
 			return Some(Err(rate.window));
 		}
 
-		if self.windows.len() >= SWEEP_AT
-			&& self
-				.swept
-				.is_none_or(|swept| now.duration_since(swept) >= SWEEP_EVERY)
-		{
-			self.windows.retain(|_, window| !window.over(now));
-			self.swept = Some(now);
+		let removed = self.maybe_sweep(now, SHARD_SWEEP_AT);
+		if removed > 0 {
+			address_count.fetch_sub(removed, Ordering::Relaxed);
 		}
 
-		if room.is_some_and(|room| self.windows.len() >= room && !self.windows.contains_key(key)) {
+		if let Some(window) = self.windows.get_mut(key) {
+			// Overwrite an expired window for a key already accounted for.
+			*window = Window {
+				started: now,
+				length: rate.window,
+				count: 1,
+			};
+			return Some(Ok(()));
+		}
+
+		if !reserve_address_slot(address_count) {
 			return None;
 		}
 
@@ -178,11 +256,51 @@ impl Counters {
 	}
 }
 
-/// The counters: the callers who are known, and the addresses of the rest.
-#[derive(Debug, Default)]
+/// Atomically reserves one address slot below [`MAX_ADDRESSES`].
+fn reserve_address_slot(address_count: &AtomicUsize) -> bool {
+	let mut current = address_count.load(Ordering::Relaxed);
+	loop {
+		if current >= MAX_ADDRESSES {
+			return false;
+		}
+		match address_count.compare_exchange_weak(
+			current,
+			current + 1,
+			Ordering::Relaxed,
+			Ordering::Relaxed,
+		) {
+			Ok(_) => return true,
+			Err(observed) => current = observed,
+		}
+	}
+}
+
+/// The counters: 64 hash-sharded buckets for known callers and 64 for
+/// anonymous addresses, plus a shared overflow bucket when [`MAX_ADDRESSES`]
+/// is reached.
+#[derive(Debug)]
 pub(crate) struct Throttle {
-	known: Mutex<Counters>,
-	addresses: Mutex<Counters>,
+	epoch: Instant,
+	hasher: RandomState,
+	known: [Mutex<Counters>; SHARDS],
+	addresses: [Mutex<Counters>; SHARDS],
+	address_count: AtomicUsize,
+	last_address_sweep_ms: AtomicU64,
+	overflow: Mutex<Counters>,
+}
+
+impl Default for Throttle {
+	fn default() -> Self {
+		Self {
+			epoch: Instant::now(),
+			hasher: RandomState::new(),
+			known: std::array::from_fn(|_| Mutex::new(Counters::default())),
+			addresses: std::array::from_fn(|_| Mutex::new(Counters::default())),
+			address_count: AtomicUsize::new(0),
+			last_address_sweep_ms: AtomicU64::new(NEVER_SWEPT),
+			overflow: Mutex::new(Counters::default()),
+		}
+	}
 }
 
 fn refusal(wait: Duration) -> rpc::Error {
@@ -193,12 +311,58 @@ fn refusal(wait: Duration) -> rpc::Error {
 }
 
 impl Throttle {
+	fn shard_index(&self, key: &str) -> usize {
+		let mask = u64::try_from(SHARDS - 1).unwrap_or(63);
+		usize::try_from(self.hasher.hash_one(key) & mask).unwrap_or(0)
+	}
+
 	fn count(&self, key: &str, rate: Rate, now: Instant) -> Result<(), Duration> {
-		self.known
+		let shard = &self.known[self.shard_index(key)];
+		shard
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
-			.count(key, rate, now, None)
-			.unwrap_or(Ok(()))
+			.count_unbounded(key, rate, now)
+	}
+
+	/// Sweeps expired entries across all address shards (and the overflow
+	/// bucket) at most once per [`SWEEP_EVERY`], using a lock-free atomic
+	/// timestamp gate so concurrent callers never contend on a global lock.
+	/// Returns whether any address slots were freed. Never called while
+	/// holding a shard lock.
+	fn sweep_all_addresses(&self, now: Instant) -> bool {
+		let now_ms = u64::try_from(now.saturating_duration_since(self.epoch).as_millis())
+			.unwrap_or(NEVER_SWEPT - 1);
+		let prev = self.last_address_sweep_ms.load(Ordering::Relaxed);
+		if prev != NEVER_SWEPT && now_ms.saturating_sub(prev) < SWEEP_EVERY_MS {
+			return false;
+		}
+		if self
+			.last_address_sweep_ms
+			.compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Relaxed)
+			.is_err()
+		{
+			return false;
+		}
+
+		let mut freed = 0;
+
+		for shard in &self.addresses {
+			let removed = shard
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.sweep_expired(now);
+			freed += removed;
+		}
+
+		if freed > 0 {
+			self.address_count.fetch_sub(freed, Ordering::Relaxed);
+		}
+
+		self.overflow
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.sweep_expired(now);
+		freed > 0
 	}
 
 	fn count_address(
@@ -207,24 +371,40 @@ impl Throttle {
 		rate: Rate,
 		now: Instant,
 	) -> Result<(), Duration> {
-		let mut addresses = self
-			.addresses
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		if self.address_count.load(Ordering::Relaxed) >= SWEEP_AT {
+			self.sweep_all_addresses(now);
+		}
 
-		if let Some(counted) =
-			addresses.count(&address_key(address), rate, now, Some(MAX_ADDRESSES))
+		let key = address_key(address);
+		let shard = &self.addresses[self.shard_index(&key)];
+
+		if let Some(counted) = shard
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.count_bounded(&key, rate, now, &self.address_count)
 		{
 			return counted;
 		}
 
-		let shared = Rate {
+		// The address table is full. Try a throttled global expiry sweep so
+		// expired windows in other shards release room before overflowing.
+		if self.sweep_all_addresses(now)
+			&& let Some(counted) = shard
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.count_bounded(&key, rate, now, &self.address_count)
+		{
+			return counted;
+		}
+
+		let overflow_rate = Rate {
 			max: rate.max.saturating_mul(OVERFLOW),
 			window: rate.window,
 		};
-		addresses
-			.count(OVERFLOW_KEY, shared, now, None)
-			.unwrap_or(Ok(()))
+		self.overflow
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.count_unbounded(OVERFLOW_KEY, overflow_rate, now)
 	}
 
 	/// Counts one request under `key`, which names a caller who is known:
@@ -296,7 +476,27 @@ pub(crate) fn address(request: &http::request::Parts, header: Option<&str>) -> O
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
 	use super::*;
+
+	fn total_known(throttle: &Throttle) -> usize {
+		throttle
+			.known
+			.iter()
+			.map(|shard| shard.lock().expect("the counters").windows.len())
+			.sum()
+	}
+
+	fn total_addresses(throttle: &Throttle) -> usize {
+		let sharded: usize = throttle
+			.addresses
+			.iter()
+			.map(|shard| shard.lock().expect("the counters").windows.len())
+			.sum();
+		let overflow = throttle.overflow.lock().expect("overflow").windows.len();
+		sharded + overflow
+	}
 
 	#[test]
 	fn a_caller_is_counted_in_windows_of_their_own() {
@@ -363,14 +563,10 @@ mod tests {
 				.count_address(numbered(MAX_ADDRESSES + 500), rate, start)
 				.is_err()
 		);
+		assert_eq!(total_addresses(&throttle), MAX_ADDRESSES + 1);
 		assert_eq!(
-			throttle
-				.addresses
-				.lock()
-				.expect("the counters")
-				.windows
-				.len(),
-			MAX_ADDRESSES + 1
+			throttle.address_count.load(Ordering::Relaxed),
+			MAX_ADDRESSES
 		);
 		// Someone known is counted elsewhere, and has their turn.
 		assert_eq!(throttle.count("person:a", rate, start), Ok(()));
@@ -380,15 +576,8 @@ mod tests {
 			throttle.count_address(numbered(MAX_ADDRESSES + 500), rate, next),
 			Ok(())
 		);
-		assert_eq!(
-			throttle
-				.addresses
-				.lock()
-				.expect("the counters")
-				.windows
-				.len(),
-			1
-		);
+		assert_eq!(total_addresses(&throttle), 1);
+		assert_eq!(throttle.address_count.load(Ordering::Relaxed), 1);
 	}
 
 	#[test]
@@ -397,24 +586,110 @@ mod tests {
 		let rate = Rate::a_minute(1);
 		let start = Instant::now();
 
-		for caller in 0..SWEEP_AT {
-			assert_eq!(throttle.count(&caller.to_string(), rate, start), Ok(()));
+		// Put `SHARD_SWEEP_AT` callers into one shard so the sweep threshold
+		// and cooldown are exercised deterministically in that shard.
+		let target_shard = throttle.shard_index("probe:seed");
+		let mut keys = Vec::with_capacity(SHARD_SWEEP_AT + 3);
+		let mut candidate = 0usize;
+		while keys.len() < SHARD_SWEEP_AT + 3 {
+			let key = format!("person:{candidate}");
+			if throttle.shard_index(&key) == target_shard {
+				keys.push(key);
+			}
+			candidate += 1;
 		}
 
-		let size = || throttle.known.lock().expect("the counters").windows.len();
+		for key in &keys[..SHARD_SWEEP_AT] {
+			assert_eq!(throttle.count(key, rate, start), Ok(()));
+		}
+
+		let size = || total_known(&throttle);
 		// Nothing has ended, so the pass forgets nothing, and nobody known
 		// is ever refused for room.
-		assert_eq!(throttle.count("one more", rate, start), Ok(()));
-		assert_eq!(size(), SWEEP_AT + 1);
+		assert_eq!(throttle.count(&keys[SHARD_SWEEP_AT], rate, start), Ok(()));
+		assert_eq!(size(), SHARD_SWEEP_AT + 1);
 		// A pass was just made, so the next waits its turn.
 		let ended = start + Duration::from_secs(70);
 		assert_eq!(
-			throttle.count("another", rate, start + SWEEP_EVERY / 2),
+			throttle.count(&keys[SHARD_SWEEP_AT + 1], rate, start + SWEEP_EVERY / 2),
 			Ok(())
 		);
-		assert_eq!(size(), SWEEP_AT + 2);
-		assert_eq!(throttle.count("a third", rate, ended), Ok(()));
+		assert_eq!(size(), SHARD_SWEEP_AT + 2);
+		assert_eq!(
+			throttle.count(&keys[SHARD_SWEEP_AT + 2], rate, ended),
+			Ok(())
+		);
 		assert_eq!(size(), 1);
+	}
+
+	fn exercise_worker_bucket(throttle: &Throttle, worker: usize, callers: usize, rate: Rate) {
+		for idx in 0..callers {
+			let key = format!("person:{worker}:{idx}");
+			for _ in 0..5 {
+				assert!(throttle.hit(&key, rate).is_ok());
+			}
+			assert!(throttle.hit(&key, rate).is_err());
+		}
+		for idx in 0..64 {
+			let addr = numbered(worker * 1000 + idx);
+			assert!(throttle.hit_address(addr, rate).is_ok());
+		}
+	}
+
+	fn contend_hot_key(
+		throttle: &Throttle,
+		rate: Rate,
+		allowed: &AtomicUsize,
+		denied: &AtomicUsize,
+	) {
+		for _ in 0..20 {
+			let counter = if throttle.hit("person:hot", rate).is_ok() {
+				allowed
+			} else {
+				denied
+			};
+			counter.fetch_add(1, Ordering::Relaxed);
+		}
+	}
+
+	#[test]
+	fn sharded_throttle_handles_high_concurrency_accurately() {
+		let throttle = Arc::new(Throttle::default());
+		let rate = Rate::a_minute(5);
+		let threads = 16usize;
+		let callers_per_thread = 128usize;
+
+		std::thread::scope(|scope| {
+			for worker in 0..threads {
+				let throttle = Arc::clone(&throttle);
+				scope.spawn(move || {
+					exercise_worker_bucket(&throttle, worker, callers_per_thread, rate);
+				});
+			}
+		});
+
+		assert_eq!(total_known(&throttle), threads * callers_per_thread);
+		assert_eq!(throttle.address_count.load(Ordering::Relaxed), threads * 64);
+
+		// Verify exact shared-key accounting under simultaneous contention.
+		let shared_throttle = Arc::new(Throttle::default());
+		let shared_rate = Rate::a_minute(50);
+		let allowed = Arc::new(AtomicUsize::new(0));
+		let denied = Arc::new(AtomicUsize::new(0));
+
+		std::thread::scope(|scope| {
+			for _ in 0..threads {
+				let throttle = Arc::clone(&shared_throttle);
+				let allowed = Arc::clone(&allowed);
+				let denied = Arc::clone(&denied);
+				scope.spawn(move || {
+					contend_hot_key(&throttle, shared_rate, &allowed, &denied);
+				});
+			}
+		});
+
+		assert_eq!(allowed.load(Ordering::Relaxed), 50);
+		assert_eq!(denied.load(Ordering::Relaxed), threads * 20 - 50);
 	}
 
 	#[test]

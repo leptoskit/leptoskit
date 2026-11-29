@@ -1732,3 +1732,308 @@ pub async fn races_have_one_winner(app: &App) {
 	let claimed: Vec<Option<Value>> = futures::future::join_all(claims).await;
 	assert_eq!(claimed.iter().flatten().count(), 1, "{claimed:?}");
 }
+
+/// Clean heartbeats with no logs and no failure strings bypass vault
+/// decryption while still enforcing cluster placement authorization, and
+/// any report carrying logs or a non-empty failure reason still opens the
+/// vault and redacts secrets.
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end fast-path and redaction test"
+)]
+pub async fn a_clean_heartbeat_skips_the_vault_while_diagnostics_redact(app: &App) {
+	let shop = Shop::open(app).await;
+	shop.ship("production", b"fast-path app", &[]).await;
+	store_secret(&shop, "PAYMENT_KEY", PRINTED)
+		.await
+		.expect(200);
+	let (environment, id) = placed(&shop).await;
+
+	// Spoil the organisation's data key so any vault open returns 500
+	// vault_unavailable.
+	let system = app.system();
+	let key = DataKey::query()
+		.one(&system)
+		.await
+		.expect("the organisation's data key");
+	let original_wrapped = key.wrapped.clone();
+	let mut spoiled = original_wrapped.clone();
+	*spoiled.last_mut().expect("wrapped key bytes") ^= 0xff;
+	DataKey::update()
+		.filter(|row| row.id.eq(key.id))
+		.set(|row| row.wrapped, spoiled)
+		.run(&system)
+		.await
+		.expect("spoil data key");
+
+	let clean_heartbeat = || {
+		json!({
+			"environment": id,
+			"observed": {
+				"environment": environment,
+				"processes": [{
+					"name": "app",
+					"ready_replicas": 1,
+					"desired_replicas": 1,
+					"image": "registry.example.test/app@sha256:aa",
+					"state": "Ready",
+				}],
+			},
+			"logs": [],
+		})
+	};
+
+	// Clean heartbeat from the owning cluster succeeds without opening the
+	// vault.
+	let ok = shop
+		.cluster
+		.call("report_status", clean_heartbeat())
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(ok["log_lines"], 0, "{ok}");
+	let status = app
+		.call(
+			"environment_status",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert!(status["reported_at"].is_string(), "{status}");
+	assert_eq!(status["processes"][0]["state"], json!({ "state": "ready" }));
+
+	// Clean heartbeat from another cluster is still refused with 404.
+	register_cluster(app, &shop.ops, "eu-two").await;
+	let other = pair(
+		app,
+		&shop.ops,
+		json!({ "role": "cluster", "cluster": "eu-two" }),
+		"eu-two-worker",
+	)
+	.await;
+	other
+		.call("report_status", clean_heartbeat())
+		.await
+		.refused(404, "environment_not_found");
+
+	// A report carrying logs MUST open the vault (failing with
+	// vault_unavailable while spoiled).
+	let now = chrono::Utc::now().timestamp_millis();
+	shop.cluster
+		.call(
+			"report_status",
+			json!({
+				"environment": id,
+				"observed": {
+					"environment": environment,
+					"processes": [{
+						"name": "app",
+						"ready_replicas": 1,
+						"desired_replicas": 1,
+						"image": "registry.example.test/app@sha256:aa",
+						"state": "Ready",
+					}],
+				},
+				"logs": [{
+					"process": "app",
+					"pod": "app-1",
+					"at_millis": now,
+					"message": format!("leaked {PRINTED}"),
+				}],
+			}),
+		)
+		.await
+		.refused(500, "vault_unavailable");
+
+	// A report with no logs but a non-empty Failed reason MUST also open the
+	// vault.
+	shop.cluster
+		.call(
+			"report_status",
+			json!({
+				"environment": id,
+				"observed": {
+					"environment": environment,
+					"processes": [{
+						"name": "app",
+						"ready_replicas": 0,
+						"desired_replicas": 1,
+						"image": "registry.example.test/app@sha256:aa",
+						"state": { "Failed": { "reason": format!("boom {PRINTED}") } },
+					}],
+				},
+				"logs": [],
+			}),
+		)
+		.await
+		.refused(500, "vault_unavailable");
+
+	// Restoring the data key allows diagnostic reports to succeed and redact
+	// secrets.
+	DataKey::update()
+		.filter(|row| row.id.eq(key.id))
+		.set(|row| row.wrapped, original_wrapped)
+		.run(&system)
+		.await
+		.expect("restore data key");
+
+	shop.cluster
+		.call(
+			"report_status",
+			report(
+				&environment,
+				&id,
+				&format!("crashed with {PRINTED}"),
+				[format!("printed {PRINTED}"), "clean line".to_owned()],
+			),
+		)
+		.await
+		.expect(200);
+	let status = app
+		.call(
+			"environment_status",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		status["processes"][0]["state"]["reason"],
+		"crashed with [redacted]"
+	);
+	let logs = runtime_logs(&shop, shop.as_ana()).await.expect(200).json();
+	assert_eq!(logs["lines"][0]["text"], "printed [redacted]");
+}
+
+/// `cluster_environments` resolves placements in batches, skips placements
+/// marked `removing`, returns environments sorted by ID, and supports
+/// keyset pagination via `after` and `limit`.
+pub async fn cluster_environments_batches_and_paginates_without_removing(app: &App) {
+	use leptoskit_cloud::projects::EnvironmentKind;
+	use leptoskit_cloud::projects::EnvironmentScale;
+	use leptoskit_cloud::tables::Cluster;
+	use leptoskit_cloud::tables::NewEnvironment;
+	use leptoskit_cloud::tables::NewPlacement;
+	use leptoskit_cloud::tables::Project;
+	use leptoskit_db::Json;
+
+	let shop = Shop::open(app).await;
+	let system = app.system();
+	let cluster = Cluster::query()
+		.filter(|row| row.name.eq("eu-one"))
+		.one(&system)
+		.await
+		.expect("eu-one cluster");
+	let project = Project::query()
+		.filter(|row| row.slug.eq("notes"))
+		.one(&system)
+		.await
+		.expect("notes project");
+
+	// Seed 120 active placements plus 1 placement marked removing=true.
+	let total_active = 120_usize;
+	let mut expected_ids = Vec::with_capacity(total_active);
+	for idx in 0..=total_active {
+		let removing = idx == total_active;
+		let env = NewEnvironment {
+			project_id: project.id,
+			name: format!("batch-{idx:03}"),
+			kind: EnvironmentKind::Preview,
+			scale: Json(EnvironmentScale::sleeping()),
+			scale_differs: false,
+		}
+		.insert(&system)
+		.await
+		.expect("insert environment");
+		NewPlacement {
+			environment_id: env.id,
+			cluster_id: cluster.id,
+			hostname: format!("batch-{idx:03}.{APPS_DOMAIN}"),
+			removing,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+		}
+		.insert(&system)
+		.await
+		.expect("insert placement");
+		if !removing {
+			expected_ids.push(env.id.uuid().to_string());
+		}
+	}
+	expected_ids.sort();
+
+	// Unpaginated call returns all 120 active placements in ascending ID order
+	// and omits the `removing == true` placement.
+	let all = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let all_ids: Vec<String> = all
+		.as_array()
+		.expect("environment list")
+		.iter()
+		.map(|item| {
+			item["environment"]["environment"]["id"]
+				.as_str()
+				.expect("env id")
+				.to_owned()
+		})
+		.collect();
+	assert_eq!(all_ids, expected_ids);
+
+	// Keyset pagination with `limit: 50` walks 50 + 50 + 20 + 0 with no
+	// duplicates.
+	let mut paged_ids = Vec::new();
+	let mut page_sizes = Vec::new();
+	let mut after: Option<String> = None;
+	loop {
+		let args = match &after {
+			Some(cursor) => json!({ "after": cursor, "limit": 50 }),
+			None => json!({ "limit": 50 }),
+		};
+		let page = shop
+			.cluster
+			.call("cluster_environments", args)
+			.await
+			.expect(200)
+			.json();
+		let items = page.as_array().expect("page array");
+		if items.is_empty() {
+			break;
+		}
+		page_sizes.push(items.len());
+		for item in items {
+			paged_ids.push(
+				item["environment"]["environment"]["id"]
+					.as_str()
+					.expect("env id")
+					.to_owned(),
+			);
+		}
+		after = paged_ids.last().cloned();
+	}
+	assert_eq!(page_sizes, vec![50, 50, 20]);
+	assert_eq!(paged_ids, expected_ids);
+
+	// `limit: 0` clamps to 1.
+	let clamped = shop
+		.cluster
+		.call("cluster_environments", json!({ "limit": 0 }))
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(clamped.as_array().map(Vec::len), Some(1));
+}

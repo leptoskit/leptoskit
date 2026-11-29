@@ -58,6 +58,18 @@ pub struct CallerToken {
 	pub expires_at: Timestamp,
 }
 
+const fn default_true() -> bool {
+	true
+}
+
+#[allow(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde skip_serializing_if signature"
+)]
+const fn is_true(value: &bool) -> bool {
+	*value
+}
+
 /// Who is calling.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WhoAmI {
@@ -68,6 +80,13 @@ pub struct WhoAmI {
 	pub via: Via,
 	/// Whether they run the cloud itself. Always `false` for a token.
 	pub operator: bool,
+	/// Whether the caller is admitted to create and use cloud resources.
+	/// Always `true` when invite-only mode is off, for operators, for tokens,
+	/// and for invited accounts; `false` for signed-in uninvited accounts on
+	/// an invite-only cloud until they redeem an invite code or accept an
+	/// organisation invitation.
+	#[serde(default = "default_true", skip_serializing_if = "is_true")]
+	pub admitted: bool,
 	/// The organisations the caller can see, with their role in each.
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
@@ -133,7 +152,8 @@ pub async fn organizations(cx: &rpc::QueryCx) -> rpc::Result<Vec<OrganizationSum
 /// # Errors
 ///
 /// `Invalid` for a slug or name that breaks the rules or is reserved,
-/// `Conflict` (`slug_taken`) when the slug is in use, `Forbidden` for a token.
+/// `Conflict` (`slug_taken`) when the slug is in use, `Forbidden` for a token
+/// or an uninvited account on an invite-only cloud.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::mutation]
 pub async fn create_organization(
@@ -191,6 +211,25 @@ pub async fn accept_invitation(
 	token: String,
 ) -> rpc::Result<OrganizationSummary> {
 	crate::server::account::accept_invitation(cx, token).await
+}
+
+/// Redeems an invite code (`lki_…`) to admit the signed-in person to an
+/// invite-only cloud and create their personal organisation. Redeeming the
+/// same code again as the same person answers the same.
+///
+/// # Errors
+///
+/// `NotFound` (`invite_invalid`) for a code that is malformed, unknown,
+/// revoked, expired, or has no remaining uses; `Forbidden` (`wrong_email`)
+/// when the invite is restricted to a different verified primary email
+/// address; `Forbidden` (`person_required`) for an API token.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation]
+pub async fn redeem_cloud_invite(
+	cx: &rpc::MutationCx,
+	code: String,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::account::redeem_cloud_invite(cx, code).await
 }
 
 /// The invitations waiting for an answer.

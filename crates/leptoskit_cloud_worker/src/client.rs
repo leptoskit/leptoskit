@@ -407,8 +407,14 @@ impl Control {
 	pub async fn cluster_environments(
 		&self,
 	) -> Result<Vec<workers::ClusterEnvironment>, CallError> {
-		self.call(&workers::ClusterEnvironments {}, Duration::ZERO)
-			.await
+		self.call(
+			&workers::ClusterEnvironments {
+				after: None,
+				limit: None,
+			},
+			Duration::ZERO,
+		)
+		.await
 	}
 
 	/// For a notifications hub: what changed among its cluster's tenants,

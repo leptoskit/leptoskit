@@ -116,7 +116,8 @@ pub async fn run(command: Command, vars: Vars<'_>) -> Result<(), Error> {
 		Command::Serve { dev } => serve(ServeConfig::from_vars(vars, dev)?).await,
 		Command::Migrate => {
 			let database = DatabaseUrl::from_vars(vars)?;
-			let db = open(&database).await?;
+			let max_connections = config::db_max_connections(vars, &database)?;
+			let db = open(&database, max_connections).await?;
 			let applied = db.migrate(migrations(&database)).await?;
 
 			if applied.is_empty() {
@@ -138,7 +139,8 @@ pub async fn run(command: Command, vars: Vars<'_>) -> Result<(), Error> {
 		}
 		Command::Operator(command) => {
 			let database = DatabaseUrl::from_vars(vars)?;
-			let db = open(&database).await?;
+			let max_connections = config::db_max_connections(vars, &database)?;
+			let db = open(&database, max_connections).await?;
 			ready(&db, &database).await?;
 			operator(&db, command, vars).await
 		}
@@ -187,7 +189,7 @@ async fn operator(db: &Db, command: OperatorCommand, vars: Vars<'_>) -> Result<(
 }
 
 async fn serve(config: ServeConfig) -> Result<(), Error> {
-	let db = open(&config.database).await?;
+	let db = open(&config.database, config.db_max_connections).await?;
 
 	if config.control.dev.is_some() {
 		db.migrate(migrations(&config.database)).await?;
@@ -260,10 +262,13 @@ fn announce(address: SocketAddr, dev: bool) {
 }
 
 /// Opens the database without ever repeating its URL.
-async fn open(database: &DatabaseUrl) -> Result<Db, Error> {
-	Db::connect(database.as_str())
-		.await
-		.map_err(|_| Error::Connect)
+async fn open(database: &DatabaseUrl, max_connections: usize) -> Result<Db, Error> {
+	Db::connect_with(
+		database.as_str(),
+		leptoskit_db::PoolOptions { max_connections },
+	)
+	.await
+	.map_err(|_| Error::Connect)
 }
 
 /// This build's migrations for the database `database` names.

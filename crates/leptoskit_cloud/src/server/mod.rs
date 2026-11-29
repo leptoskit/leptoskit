@@ -118,6 +118,7 @@ struct ServicesInner {
 	mailer: SharedMailer,
 	origin: String,
 	default_region: String,
+	invite_only: bool,
 	shipping: Shipping,
 }
 
@@ -198,15 +199,17 @@ pub struct ShippingSettings {
 	/// replica sweep at a time. `false` is for a replica that should never
 	/// sweep.
 	pub run_sweeper: bool,
+	/// The most rows of one kind one sweep handles (clamped to `1..=10_000`).
+	pub sweep_batch: u64,
 }
 
 impl Default for ShippingSettings {
 	/// Two-minute leases, fifteen-minute addresses, an hour for a build to
-	/// be claimed, a sweep every fifteen seconds, archives kept a week,
-	/// build logs thirty days and runtime logs seven, 5 GiB of archives
-	/// per organisation, two hours for an attempt at a build, 64 MiB of log
-	/// per build, 2 GiB of build logs per organisation, 512 MiB of runtime
-	/// logs per organisation, and 20 GiB for a backup.
+	/// be claimed, a sweep every fifteen seconds (200 rows per kind),
+	/// archives kept a week, build logs thirty days and runtime logs seven,
+	/// 5 GiB of archives per organisation, two hours for an attempt at a
+	/// build, 64 MiB of log per build, 2 GiB of build logs per organisation,
+	/// 512 MiB of runtime logs per organisation, and 20 GiB for a backup.
 	fn default() -> Self {
 		Self {
 			lease: Duration::from_mins(2),
@@ -225,9 +228,13 @@ impl Default for ShippingSettings {
 			organization_runtime_log_cap: 512 * 1024 * 1024,
 			backup_cap: 20 * 1024 * 1024 * 1024,
 			run_sweeper: true,
+			sweep_batch: 200,
 		}
 	}
 }
+
+/// The most rows of one kind one sweep may handle.
+pub const MAX_SWEEP_BATCH: u64 = 10_000;
 
 impl ShippingSettings {
 	/// A lease, in whole seconds, for the wire.
@@ -235,6 +242,11 @@ impl ShippingSettings {
 		u32::try_from(self.lease.as_secs())
 			.unwrap_or(u32::MAX)
 			.max(1)
+	}
+
+	/// Rows handled per sweep pass, clamped to `1..=MAX_SWEEP_BATCH`.
+	pub(crate) fn sweep_batch(&self) -> u64 {
+		self.sweep_batch.clamp(1, MAX_SWEEP_BATCH)
 	}
 }
 
@@ -250,6 +262,7 @@ impl Services {
 		mailer: SharedMailer,
 		origin: impl Into<String>,
 		default_region: impl Into<String>,
+		invite_only: bool,
 		shipping: Shipping,
 	) -> Self {
 		Self {
@@ -258,6 +271,7 @@ impl Services {
 				mailer,
 				origin: origin.into().trim_end_matches('/').to_owned(),
 				default_region: default_region.into(),
+				invite_only,
 				shipping,
 			}),
 		}
@@ -278,6 +292,10 @@ impl Services {
 
 	pub(crate) fn default_region(&self) -> &str {
 		&self.inner.default_region
+	}
+
+	pub(crate) fn invite_only(&self) -> bool {
+		self.inner.invite_only
 	}
 
 	pub(crate) fn shipping(&self) -> &Shipping {

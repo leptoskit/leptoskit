@@ -398,6 +398,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Organization(Permission::ManageMembers),
 	),
 	("accept_invitation", Requirement::Person),
+	("redeem_cloud_invite", Requirement::Person),
 	(
 		"invitations",
 		Requirement::Organization(Permission::ManageMembers),
@@ -583,6 +584,9 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("issue_pairing", Requirement::Operator),
 	("revoke_worker", Requirement::Operator),
 	("reconcile", Requirement::Operator),
+	("issue_cloud_invite", Requirement::Operator),
+	("cloud_invites", Requirement::Operator),
+	("revoke_cloud_invite", Requirement::Operator),
 ];
 
 /// What `name` asks of its caller, from [`OPERATIONS`].

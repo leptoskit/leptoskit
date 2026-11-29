@@ -1251,15 +1251,22 @@ pub struct ClusterEnvironment {
 	pub environment: RuntimeValue<EnvironmentRef>,
 }
 
-/// Every environment currently placed on the calling cluster worker's cluster.
+/// Environments currently placed on the calling cluster worker's cluster,
+/// ordered by environment ID. Pass `after` (the last returned environment ID)
+/// and `limit` (clamped to `1..=5_000`) to paginate; omit both to return every
+/// placed, non-removing environment in batched queries.
 ///
 /// # Errors
 ///
 /// `Forbidden` (`cluster_worker_required`) for a build worker.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
 #[rpc::query]
-pub async fn cluster_environments(cx: &rpc::QueryCx) -> rpc::Result<Vec<ClusterEnvironment>> {
-	crate::server::workers::cluster_environments(cx).await
+pub async fn cluster_environments(
+	cx: &rpc::QueryCx,
+	#[serde(default)] after: Option<Uuid>,
+	#[serde(default)] limit: Option<u32>,
+) -> rpc::Result<Vec<ClusterEnvironment>> {
+	crate::server::workers::cluster_environments(cx, after, limit).await
 }
 
 #[cfg(test)]

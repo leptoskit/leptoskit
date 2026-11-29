@@ -99,11 +99,19 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		}
 	};
 
+	let admitted = match caller {
+		Caller::Person { .. } if services.invite_only() => {
+			super::personal::is_admitted(cx.db(), account).await?
+		}
+		_ => true,
+	};
+
 	Ok(WhoAmI {
 		account: account.uuid(),
 		email,
 		via: caller.via(),
 		operator,
+		admitted,
 		organizations,
 		token,
 	})
@@ -201,14 +209,14 @@ pub(crate) async fn create_organization(
 		return Err(authorize::person_required("create an organisation"));
 	};
 
+	let services = services(cx.context())?;
+	if services.invite_only() && !super::personal::is_admitted(cx.tx(), *account).await? {
+		return Err(super::personal::invite_required());
+	}
+
 	check_organization_slug(&slug)?;
 	let name = check_name(&name)?;
-	super::billing::refuse_another_organization(
-		cx.tx(),
-		services(cx.context())?.shipping(),
-		*account,
-	)
-	.await?;
+	super::billing::refuse_another_organization(cx.tx(), services.shipping(), *account).await?;
 	let organization = NewOrganization {
 		slug: slug.clone(),
 		name,
@@ -594,6 +602,22 @@ pub(crate) async fn accept_invitation(
 		.set(|row| row.accepted_by, Some(account))
 		.run(cx.tx())
 		.await?;
+
+	// Team members invited into an existing organisation are automatically
+	// admitted when the control plane runs in invite-only mode.
+	let granted = crate::tables::CloudGrant::query()
+		.filter(|row| row.account_id.eq(account))
+		.first(cx.tx())
+		.await?;
+	if granted.is_none() {
+		crate::tables::NewCloudGrant {
+			account_id: account,
+			invite_id: None,
+		}
+		.insert(cx.tx())
+		.await?;
+	}
+
 	audit::record(
 		cx.tx(),
 		&Actor::from(caller),
@@ -606,6 +630,101 @@ pub(crate) async fn accept_invitation(
 	.await?;
 
 	Ok(summary(&organization, role))
+}
+
+pub(crate) async fn redeem_cloud_invite(
+	cx: &rpc::MutationCx,
+	code: String,
+) -> rpc::Result<OrganizationSummary> {
+	let caller = caller(cx.context())?;
+
+	let Caller::Person { account, .. } = caller else {
+		return Err(authorize::person_required("redeem a cloud invite"));
+	};
+
+	let account = *account;
+	let invalid = || {
+		rpc::Error::not_found(
+			"invite_invalid: that invite code is unknown, used, revoked, or expired",
+		)
+	};
+	let parsed = crate::operator::CloudInviteCode::parse(code.trim()).ok_or_else(invalid)?;
+	let tx = cx.tx();
+	let invite = crate::tables::CloudInvite::query()
+		.filter(|row| row.prefix.eq(parsed.lookup))
+		.first(tx)
+		.await?
+		.ok_or_else(invalid)?;
+
+	if !secret::matches(parsed.secret, &invite.code_hash) {
+		return Err(invalid());
+	}
+
+	let client_desc = client(cx.context());
+	let existing_grant = crate::tables::CloudGrant::query()
+		.filter(|row| row.account_id.eq(account))
+		.first(tx)
+		.await?;
+
+	// Redeeming the exact same invite again is idempotent, even if the invite
+	// has since reached its use cap.
+	if existing_grant
+		.as_ref()
+		.is_some_and(|grant| grant.invite_id == Some(invite.id))
+	{
+		let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+		return Ok(summary(&org, Role::Owner));
+	}
+
+	let now = leptoskit_db::now();
+	if invite.revoked_at.is_some()
+		|| invite.expires_at.is_some_and(|expires| expires <= now)
+		|| invite.uses >= invite.max_uses
+	{
+		return Err(invalid());
+	}
+
+	if let Some(expected_email) = &invite.email {
+		let caller_email = super::primary_email(tx, account)
+			.await?
+			.map(|email| email.to_ascii_lowercase());
+		if caller_email.as_deref() != Some(expected_email.as_str()) {
+			return Err(rpc::Error::forbidden(
+				"wrong_email: sign in with the verified email address this invite code was issued \
+				 for",
+			));
+		}
+	}
+
+	let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+
+	// Only consume an invite use and create a grant if the caller isn't
+	// already granted access.
+	if existing_grant.is_none() {
+		crate::tables::CloudInvite::update()
+			.filter(|row| row.id.eq(invite.id))
+			.set(|row| row.uses, invite.uses + 1)
+			.run(tx)
+			.await?;
+		crate::tables::NewCloudGrant {
+			account_id: account,
+			invite_id: Some(invite.id),
+		}
+		.insert(tx)
+		.await?;
+		audit::record(
+			tx,
+			&Actor::from(caller),
+			"cloud_invite.redeem",
+			Some(org.id),
+			None,
+			Some(format!("{} (lki_{})", invite.id, invite.prefix)),
+			&client_desc,
+		)
+		.await?;
+	}
+
+	Ok(summary(&org, Role::Owner))
 }
 
 async fn membership_of(

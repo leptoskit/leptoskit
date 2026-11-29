@@ -370,6 +370,10 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "table of cloud CLI command test cases"
+)]
 fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 	let id = "00000000-0000-0000-0000-000000000001";
 	let time = "2026-11-18T00:00:00Z";
@@ -386,6 +390,16 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			"whoami",
 			json!({}),
 			json!({"account": id, "email": "person@example.com", "via": "cli", "operator": false, "organizations": [organization.clone()], "token": null}),
+		),
+		(
+			vec![
+				"invite",
+				"redeem",
+				"lki_01234567_0123456789abcdef0123456789abcdef",
+			],
+			"redeem_cloud_invite",
+			json!({"code": "lki_01234567_0123456789abcdef0123456789abcdef"}),
+			organization.clone(),
 		),
 		(
 			vec!["org", "list"],
@@ -761,6 +775,8 @@ fn cloud_error_codes_are_actionable_and_never_echo_credentials() {
 		"invalid_scale",
 		"invalid_lifetime",
 		"invalid_scopes",
+		"invite_required",
+		"invite_invalid",
 		"invitation_invalid",
 		"invitation_not_found",
 		"member_not_found",
@@ -798,6 +814,11 @@ fn cloud_person_only_commands_and_destructive_confirmations_fail_before_rpc() {
 	let directory = private_directory();
 	for command in [
 		vec!["token", "list"],
+		vec![
+			"invite",
+			"redeem",
+			"lki_01234567_0123456789abcdef0123456789abcdef",
+		],
 		vec!["org", "create", "Team"],
 		vec!["org", "invitations", "team"],
 	] {
@@ -1350,4 +1371,22 @@ fn notifications_say_what_their_state_means() {
 		"Notifications: serving\nPush providers: apns, web_push\nPushes this month (whole \
 		 project): 1234\nDatabase: ntf_00000000000000000000000000000001"
 	);
+}
+
+#[test]
+fn cloud_invite_redeem_never_echoes_code_on_refusal() {
+	let code = "lki_a1b2c3d4_00112233445566778899aabbccddeeff";
+	let server = server(move |path, _, _| {
+		assert_eq!(path, "/rpc/redeem_cloud_invite");
+		(
+			axum::http::StatusCode::NOT_FOUND,
+			format!("ServerError|invite_invalid: rejected {code}"),
+		)
+			.into_response()
+	});
+	let directory = private_directory();
+	let context = signed_in(&server, &directory, None);
+	let error = execute(&parsed(&["invite", "redeem", code]), &context).unwrap_err();
+	assert!(!format!("{error:?}").contains(code), "{error:?}");
+	assert!(!error.to_string().contains(code), "{error}");
 }

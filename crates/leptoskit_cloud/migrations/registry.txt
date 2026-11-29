@@ -13,3 +13,4 @@
 20261125T185009_hosted_notifications
 20261125T202637_notification_rotation
 20261125T222120_placement_claims
+20261129T082156_cloud_invites

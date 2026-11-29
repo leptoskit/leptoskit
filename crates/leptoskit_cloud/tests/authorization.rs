@@ -174,9 +174,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 			return Outcome::Refused(403, "person_required");
 		}
 		Requirement::Operator => return Outcome::Refused(403, "operator_required"),
-		// The matrix's invitation is nobody's: a person gets as far as
-		// finding that out.
-		Requirement::Person if operation == "accept_invitation" => return Outcome::Answered(404),
+		// The matrix's invitation and cloud invite are nobody's: a person gets
+		// as far as finding that out.
+		Requirement::Person if matches!(operation, "accept_invitation" | "redeem_cloud_invite") => {
+			return Outcome::Answered(404);
+		}
 		// A pairing code is its own credential: whoever holds the fixture's
 		// pairs a worker with it.
 		Requirement::Pairing | Requirement::SignedIn | Requirement::Person => {
@@ -565,12 +567,16 @@ impl Fixture {
 			| "workers"
 			| "jobs"
 			| "plans"
+			| "cloud_invites"
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications" => json!({}),
 			"rpc.service_token" => json!({ "service": "billing" }),
 			"create_organization" => json!({ "slug": "new-team", "name": "New team" }),
 			"accept_invitation" => json!({ "token": "0".repeat(64) }),
+			"redeem_cloud_invite" => {
+				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
+			}
 			"members" | "projects" | "invitations" | "tokens" | "in_flight" => {
 				json!({ "organization": organization })
 			}
@@ -776,6 +782,8 @@ impl Fixture {
 			"issue_pairing" => json!({ "role": "build" }),
 			"revoke_worker" => json!({ "worker": nothing }),
 			"reconcile" => json!({ "job": nothing, "found": { "found": "applied" } }),
+			"issue_cloud_invite" => json!({ "note": "matrix" }),
+			"revoke_cloud_invite" => json!({ "invite": nothing }),
 			other => panic!("`{other}` has no arguments in the matrix: add them"),
 		}
 	}
@@ -951,6 +959,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 			let expected = match *operation {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
+				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
 				_ => Outcome::Answered(200),
 			};
 			assert!(

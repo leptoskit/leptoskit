@@ -172,14 +172,27 @@ impl CloudIdentify {
 
 	/// A person's identity: `context`, which already says who they are to
 	/// policies, with the caller and services added, and their personal
-	/// organisation made if this is their first call.
+	/// organisation made if this is their first call (unless `allow_uninvited`
+	/// is set on an invite-only cloud for pre-admission calls such as
+	/// `whoami`, `redeem_cloud_invite`, and `accept_invitation`).
 	async fn person(
 		&self,
 		context: Context,
 		account: Id<Account>,
 		via: Via,
 		client: ClientDescription,
+		allow_uninvited: bool,
 	) -> rpc::Result<Context> {
+		if allow_uninvited
+			&& self.services.invite_only()
+			&& !super::personal::is_admitted(self.services.db(), account).await?
+		{
+			return Ok(context
+				.with(Caller::Person { account, via })
+				.with(client)
+				.with(self.services.clone()));
+		}
+
 		super::personal::ensure(&self.services, account, &client).await?;
 		Ok(context
 			.with(Caller::Person { account, via })
@@ -293,10 +306,26 @@ impl CloudIdentify {
 	}
 }
 
+/// Whether `path` may be reached by a signed-in person who has not yet been
+/// admitted on an invite-only cloud.
+fn allows_uninvited(path: &str) -> bool {
+	let op = path
+		.strip_prefix("/rpc/")
+		.or_else(|| path.strip_prefix("/api/"));
+	match op {
+		Some(name) => matches!(name, "whoami" | "redeem_cloud_invite" | "accept_invitation"),
+		// Non-RPC SSR page renders (e.g. `/welcome`, `/invitations/...`) read
+		// `whoami` in-process; `/live` requires admission first.
+		None => path != "/live" && !path.starts_with("/live/"),
+	}
+}
+
 impl CloudIdentify {
 	/// Who `request` is from: a session, the CLI's token, a worker's key or
 	/// an API token, in that order, or nobody.
 	async fn who(&self, request: &http::request::Parts) -> rpc::Result<Identity> {
+		let allow_uninvited = allows_uninvited(request.uri.path());
+
 		// 2. A third-party access token reached here only because
 		// `leptoskit_idp`'s layer verified it into a delegation. Only the
 		// CLI's counts; any other app's is nobody.
@@ -319,6 +348,7 @@ impl CloudIdentify {
 					account,
 					Via::Cli,
 					ClientDescription::new("cli".to_owned()),
+					allow_uninvited,
 				)
 				.await?;
 			return Ok(Identity::new(context).with_caller(format!("cli:{account}")));
@@ -340,6 +370,7 @@ impl CloudIdentify {
 					signed_in.account,
 					Via::Web,
 					ClientDescription::new(format!("web: {agent}")),
+					allow_uninvited,
 				)
 				.await?;
 			let identity = Identity::new(context);

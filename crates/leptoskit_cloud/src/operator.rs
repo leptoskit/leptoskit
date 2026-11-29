@@ -285,3 +285,167 @@ pub async fn reconcile(
 ) -> rpc::Result<JobSummary> {
 	crate::server::operator::reconcile(cx, job, found).await
 }
+
+/// What every cloud invite code starts with.
+pub const INVITE_CODE_PREFIX: &str = "lki_";
+
+/// How many lower-case hex characters a cloud invite code's lookup prefix has.
+pub const INVITE_LOOKUP_LEN: usize = 8;
+
+/// How many lower-case hex characters a cloud invite code's secret part has:
+/// 16 random bytes (128 bits).
+pub const INVITE_SECRET_LEN: usize = 32;
+
+/// The most uses one cohort invite code may allow.
+pub const MAX_INVITE_USES: u32 = 10_000;
+
+/// The longest expiry in days an operator may set on a cloud invite.
+pub const MAX_INVITE_DAYS: u32 = 3_650;
+
+/// The longest note an operator may attach to a cloud invite.
+pub const MAX_INVITE_NOTE_LEN: usize = 200;
+
+/// A cloud invite code, split into its lookup prefix and secret part.
+/// Its `Debug` never shows the secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CloudInviteCode<'a> {
+	/// The eight lower-case hex characters after `lki_`.
+	pub lookup: &'a str,
+	/// The 32 lower-case hex characters after the second underscore.
+	pub secret: &'a str,
+}
+
+impl<'a> CloudInviteCode<'a> {
+	/// Splits `value`, or returns `None` when it isn't shaped like a cloud
+	/// invite code (`lki_<8hex>_<32hex>`).
+	#[must_use]
+	pub fn parse(value: &'a str) -> Option<Self> {
+		let rest = value.strip_prefix(INVITE_CODE_PREFIX)?;
+		let (lookup, secret) = rest.split_once('_')?;
+		(is_lower_hex(lookup, INVITE_LOOKUP_LEN) && is_lower_hex(secret, INVITE_SECRET_LEN))
+			.then_some(Self { lookup, secret })
+	}
+}
+
+impl std::fmt::Debug for CloudInviteCode<'_> {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("CloudInviteCode")
+			.field("lookup", &self.lookup)
+			.field("secret", &"[redacted]")
+			.finish()
+	}
+}
+
+fn is_lower_hex(part: &str, len: usize) -> bool {
+	part.len() == len
+		&& part
+			.bytes()
+			.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// A cloud invite, as operators see it. Never its secret code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CloudInviteSummary {
+	pub id: Uuid,
+	/// The non-secret lookup prefix, `lki_<prefix>_…`.
+	pub prefix: String,
+	/// Optional lowercased email address this invite is restricted to.
+	pub email: Option<String>,
+	pub note: String,
+	pub max_uses: u32,
+	pub uses: u32,
+	pub expires_at: Option<Timestamp>,
+	pub revoked_at: Option<Timestamp>,
+	pub issued_by: Uuid,
+	pub created_at: Timestamp,
+}
+
+/// A newly issued cloud invite and its code, shown this once. Its `Debug`
+/// never shows `code`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssuedCloudInvite {
+	pub invite: CloudInviteSummary,
+	/// The full invite code, `lki_<prefix>_<secret>`. Keep it: the cloud
+	/// cannot show it again.
+	pub code: String,
+}
+
+impl std::fmt::Debug for IssuedCloudInvite {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("IssuedCloudInvite")
+			.field("invite", &self.invite)
+			.field("code", &"[redacted]")
+			.finish()
+	}
+}
+
+/// Issues a cloud invite code that admits accounts when the cloud runs in
+/// invite-only mode. Shown once; only the hash of its secret part is kept.
+///
+/// It is an action so the code is never kept, even as a receipt.
+///
+/// # Errors
+///
+/// `Invalid` for a malformed email, over-long note, `max_uses` outside
+/// `1..=10_000`, or `expires_in_days` outside `1..=3_650`.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn issue_cloud_invite(
+	cx: &rpc::ActionCx,
+	#[serde(default)] email: Option<String>,
+	#[serde(default)] note: String,
+	#[serde(default)] max_uses: Option<u32>,
+	#[serde(default)] expires_in_days: Option<u32>,
+) -> rpc::Result<IssuedCloudInvite> {
+	crate::server::operator::issue_cloud_invite(cx, email, note, max_uses, expires_in_days).await
+}
+
+/// Every cloud invite, newest first, revoked and expired ones included.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn cloud_invites(cx: &rpc::QueryCx) -> rpc::Result<Vec<CloudInviteSummary>> {
+	crate::server::operator::cloud_invites(cx).await
+}
+
+/// Revokes a cloud invite: its code stops working at once.
+///
+/// # Errors
+///
+/// `NotFound` (`invite_not_found`) for an invite that doesn't exist or is
+/// already revoked.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn revoke_cloud_invite(
+	cx: &rpc::MutationCx,
+	invite: Uuid,
+) -> rpc::Result<CloudInviteSummary> {
+	crate::server::operator::revoke_cloud_invite(cx, invite).await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn cloud_invite_code_parses_and_redacts_secret_in_debug() {
+		let lookup = "0123abcd";
+		let secret = "e".repeat(INVITE_SECRET_LEN);
+		let code = format!("{INVITE_CODE_PREFIX}{lookup}_{secret}");
+		let parsed = CloudInviteCode::parse(&code).expect("valid invite code");
+		assert_eq!(parsed.lookup, lookup);
+		assert_eq!(parsed.secret, secret);
+		assert!(!format!("{parsed:?}").contains(&secret));
+
+		for bad in [
+			format!("lkc_{lookup}_{secret}"),
+			format!("lki_{lookup}{secret}"),
+			format!("lki_0123ABCD_{secret}"),
+			format!("lki_{lookup}_{secret}0"),
+			format!("lki_0123456_{secret}"),
+		] {
+			assert!(CloudInviteCode::parse(&bad).is_none(), "{bad}");
+		}
+	}
+}
