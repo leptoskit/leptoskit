@@ -542,6 +542,12 @@ fn android_host_for(
 		manifest = super::manifest::with_meta_data(&manifest, &push_meta_data(icon))?;
 	}
 
+	if target == Target::Android
+		&& let Some(leptoskit_config::NativeOrientation::Portrait) = config.native.orientation
+	{
+		manifest = super::manifest::with_portrait_launcher(&manifest, &config.native.package_id)?;
+	}
+
 	// Quest packages the same host for the headset: its manifest says so.
 	if let Some(quest) = quest {
 		manifest = super::quest::manifest(&manifest, quest)?;

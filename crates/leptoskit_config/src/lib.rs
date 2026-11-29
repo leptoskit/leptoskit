@@ -1490,6 +1490,15 @@ impl std::str::FromStr for Optimize {
 	}
 }
 
+/// The interface orientation declared by a native mobile host at launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum NativeOrientation {
+	/// Upright portrait.
+	Portrait,
+}
+
 /// Native app settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1498,6 +1507,10 @@ pub struct NativeConfig {
 	/// Desktop launch behavior. Menu-bar mode creates no initial window.
 	#[serde(skip_serializing_if = "application::NativeMode::is_default")]
 	pub mode: application::NativeMode,
+	/// The launch orientation for iOS and Android. Unset, the generated
+	/// host keeps the app-owned orientation declarations and platform defaults.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub orientation: Option<NativeOrientation>,
 	/// The app-owned native capability contract. Change this when a store
 	/// release changes plugin grants or native behavior incompatibly.
 	pub update_contract: String,
@@ -1624,6 +1637,7 @@ impl Default for NativeConfig {
 	fn default() -> Self {
 		Self {
 			mode: application::NativeMode::default(),
+			orientation: None,
 			update_contract: "mobile-v1".into(),
 			plugins: Vec::new(),
 			required_plugins: Vec::new(),
