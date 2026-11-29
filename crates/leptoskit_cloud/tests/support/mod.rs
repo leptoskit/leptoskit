@@ -13,6 +13,7 @@ pub mod billing;
 pub mod config;
 pub mod databases;
 pub mod domains;
+pub mod invites;
 pub mod limits;
 pub mod notifications;
 pub mod publishing;
@@ -317,10 +318,12 @@ pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App
 		registry: REGISTRY.to_owned(),
 		catalogue: None,
 		payments: None,
-		// Scenarios ask as fast as they can: the ones about rates set their own.
+		// Scenarios ask as fast as they can: the ones about rates set their
+		// own.
 		rate_limits: unlimited(),
 		client_ip_header: None,
 		shipping: test_settings(),
+		invite_only: false,
 		dev: None,
 	};
 	configure(&mut config);

@@ -14,12 +14,15 @@
 
 use leptoskit_auth::Account;
 use leptoskit_db::Id;
+use leptoskit_db::Tx;
 use leptoskit_rpc as rpc;
 
 use super::Services;
 use super::audit;
 use super::identity::ClientDescription;
 use crate::access::Role;
+use crate::tables::CloudGrant;
+use crate::tables::Membership;
 use crate::tables::NewMembership;
 use crate::tables::NewOrganization;
 use crate::tables::Organization;
@@ -38,11 +41,50 @@ const RANDOM_SLUGS: u32 = 8;
 /// How many random bytes a random slug's suffix has: ten hex characters.
 const RANDOM_SUFFIX_BYTES: usize = 5;
 
+/// The `Forbidden` error returned when an uninvited account calls an
+/// invite-only control plane before redeeming an invite code.
+pub(crate) fn invite_required() -> rpc::Error {
+	rpc::Error::forbidden(
+		"invite_required: this cloud is currently invite-only; redeem an invite code with \
+		 `redeem_cloud_invite`",
+	)
+}
+
+/// Whether `account` is admitted on an invite-only cloud: operators, accounts
+/// with a [`CloudGrant`], accounts that already own a personal organisation,
+/// or accounts with any existing organisation membership.
+pub(crate) async fn is_admitted(
+	db: &impl leptoskit_db::Read,
+	account: Id<Account>,
+) -> rpc::Result<bool> {
+	if super::is_operator(db, account).await? {
+		return Ok(true);
+	}
+	if CloudGrant::query()
+		.filter(|row| row.account_id.eq(account))
+		.first(db)
+		.await?
+		.is_some()
+	{
+		return Ok(true);
+	}
+	if exists(db, account).await? {
+		return Ok(true);
+	}
+	Ok(Membership::query()
+		.filter(|row| row.account_id.eq(account))
+		.first(db)
+		.await?
+		.is_some())
+}
+
 /// Makes `account`'s personal organisation unless it exists.
 ///
 /// # Errors
 ///
-/// When the database fails, or the operating system has no randomness.
+/// `Forbidden` (`invite_required`) when `invite_only` is enabled and the
+/// account is not admitted; otherwise when the database fails or the
+/// operating system has no randomness.
 pub(crate) async fn ensure(
 	services: &Services,
 	account: Id<Account>,
@@ -54,25 +96,15 @@ pub(crate) async fn ensure(
 		return Ok(());
 	}
 
+	if services.invite_only() && !is_admitted(db, account).await? {
+		return Err(invite_required());
+	}
+
 	let email = super::primary_email(db, account).await?;
-	let base = base_slug(email.as_deref());
-	let name = email
-		.as_deref()
-		.and_then(|email| email.split('@').next())
-		.filter(|local| !local.is_empty())
-		.unwrap_or("Personal")
-		.to_owned();
+	let (base, name) = slug_and_name(email.as_deref());
 
 	for attempt in 1..=FRIENDLY_SLUGS + RANDOM_SLUGS {
-		let slug = if attempt == 1 {
-			base.clone()
-		} else if attempt <= FRIENDLY_SLUGS {
-			suffixed(&base, &attempt.to_string())
-		} else {
-			let random = super::secret::random_hex(RANDOM_SUFFIX_BYTES)
-				.map_err(|_| rpc::Error::server("the server has no randomness to name with"))?;
-			suffixed(&base, &random)
-		};
+		let slug = candidate_slug(&base, attempt)?;
 
 		if super::account::check_organization_slug(&slug).is_err() {
 			continue;
@@ -95,6 +127,99 @@ pub(crate) async fn ensure(
 		"{RANDOM_SLUGS} random slugs for a personal organisation were all taken, so the server's \
 		 randomness is broken"
 	)))
+}
+
+/// Ensures `account`'s personal organisation exists inside an already-open
+/// transaction `tx` (used by `redeem_cloud_invite` so SQLite's single test
+/// connection never deadlocks and Postgres never aborts the transaction on a
+/// taken slug).
+pub(crate) async fn ensure_in_tx(
+	tx: &Tx,
+	account: Id<Account>,
+	client: &str,
+) -> rpc::Result<Organization> {
+	if let Some(existing) = Organization::query()
+		.filter(|organization| organization.personal_owner.eq(Some(account)))
+		.first(tx)
+		.await?
+	{
+		return Ok(existing);
+	}
+
+	let email = super::primary_email(tx, account).await?;
+	let (base, name) = slug_and_name(email.as_deref());
+
+	for attempt in 1..=FRIENDLY_SLUGS + RANDOM_SLUGS {
+		let slug = candidate_slug(&base, attempt)?;
+
+		if super::account::check_organization_slug(&slug).is_err() {
+			continue;
+		}
+
+		if Organization::query()
+			.filter(|row| row.slug.eq(slug.as_str()))
+			.first(tx)
+			.await?
+			.is_some()
+		{
+			continue;
+		}
+
+		let organization = NewOrganization {
+			slug: slug.clone(),
+			name,
+			plan: STARTING_PLAN.to_owned(),
+			personal_owner: Some(account),
+			created_by: account,
+		}
+		.insert(tx)
+		.await?;
+		NewMembership {
+			organization_id: organization.id,
+			account_id: account,
+			role: Role::Owner,
+		}
+		.insert(tx)
+		.await?;
+		audit::record(
+			tx,
+			&audit::Actor::Person(account),
+			"organization.create_personal",
+			Some(organization.id),
+			None,
+			Some(slug),
+			client,
+		)
+		.await?;
+		return Ok(organization);
+	}
+
+	Err(rpc::Error::server(format!(
+		"{RANDOM_SLUGS} random slugs for a personal organisation were all taken, so the server's \
+		 randomness is broken"
+	)))
+}
+
+fn slug_and_name(email: Option<&str>) -> (String, String) {
+	let base = base_slug(email);
+	let name = email
+		.and_then(|email| email.split('@').next())
+		.filter(|local| !local.is_empty())
+		.unwrap_or("Personal")
+		.to_owned();
+	(base, name)
+}
+
+fn candidate_slug(base: &str, attempt: u32) -> rpc::Result<String> {
+	if attempt == 1 {
+		Ok(base.to_owned())
+	} else if attempt <= FRIENDLY_SLUGS {
+		Ok(suffixed(base, &attempt.to_string()))
+	} else {
+		let random = super::secret::random_hex(RANDOM_SUFFIX_BYTES)
+			.map_err(|_| rpc::Error::server("the server has no randomness to name with"))?;
+		Ok(suffixed(base, &random))
+	}
 }
 
 async fn exists(db: &impl leptoskit_db::Read, account: Id<Account>) -> rpc::Result<bool> {

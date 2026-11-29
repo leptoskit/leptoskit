@@ -1043,6 +1043,16 @@ pub(crate) async fn finish(
 	})
 }
 
+/// Whether a status report carries any untrusted text (`logs` or a non-empty
+/// failed process `reason`) that must be redacted against the environment's
+/// vault secrets before persisting.
+fn report_needs_redaction(observed: &Observed, logs: &[RuntimeValue<LogLine>]) -> bool {
+	!logs.is_empty()
+		|| observed.processes.iter().any(
+			|process| matches!(&process.state, ProcessState::Failed { reason } if !reason.is_empty()),
+		)
+}
+
 pub(crate) async fn report_status(
 	cx: &rpc::ActionCx,
 	environment: Uuid,
@@ -1070,38 +1080,52 @@ pub(crate) async fn report_status(
 	}
 
 	let services = services(cx.context())?.clone();
-	// A process may print a secret, so the environment's own values are
-	// hidden in its lines too, as the configured ones are.
-	let mut secrets = services.shipping().redactions.to_vec();
-	secrets.extend(cx.query(EnvironmentSecrets { environment }).await?);
-	let messages: Vec<String> = logs
-		.iter()
-		.map(|RuntimeValue(line)| logs::cut(&line.message))
-		.collect();
-	let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
-	let texts = logs::redact_lines(&messages, &secrets);
-	let lines: Vec<StoredLine> = logs
-		.into_iter()
-		.zip(texts)
-		.map(|(RuntimeValue(line), text)| {
-			let at = chrono::DateTime::from_timestamp_millis(line.at_millis)
-				.unwrap_or_else(leptoskit_db::now);
-			StoredLine {
-				at,
-				process: Some(logs::plain(&logs::cut(&line.process))),
-				pod: line.pod.as_deref().map(|pod| logs::plain(&logs::cut(pod))),
-				text,
-			}
-		})
-		.collect();
+	// Fast-path clean heartbeats (no logs and no failed process reasons):
+	// skip opening the org's vault data key and decrypting every secret.
+	// Authorization (`live_worker` + `placed`) is still enforced inside
+	// `ReportStatus` before anything is written.
+	let lines: Vec<StoredLine> = if report_needs_redaction(&observed.0, &logs) {
+		// A process may print a secret, so the environment's own values are
+		// hidden in its lines too, as the configured ones are.
+		let mut secrets = services.shipping().redactions.to_vec();
+		secrets.extend(cx.query(EnvironmentSecrets { environment }).await?);
 
-	// Why a process failed is the worker's text too, with the same values
-	// hidden.
-	for process in &mut observed.0.processes {
-		if let ProcessState::Failed { reason } = &mut process.state {
-			*reason = logs::redact_lines(&[reason.as_str()], &secrets).remove(0);
+		// Why a process failed is the worker's text too, with the same values
+		// hidden.
+		for process in &mut observed.0.processes {
+			if let ProcessState::Failed { reason } = &mut process.state
+				&& !reason.is_empty()
+			{
+				*reason = logs::redact_lines(&[reason.as_str()], &secrets).remove(0);
+			}
 		}
-	}
+
+		if logs.is_empty() {
+			Vec::new()
+		} else {
+			let messages: Vec<String> = logs
+				.iter()
+				.map(|RuntimeValue(line)| logs::cut(&line.message))
+				.collect();
+			let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+			let texts = logs::redact_lines(&messages, &secrets);
+			logs.into_iter()
+				.zip(texts)
+				.map(|(RuntimeValue(line), text)| {
+					let at = chrono::DateTime::from_timestamp_millis(line.at_millis)
+						.unwrap_or_else(leptoskit_db::now);
+					StoredLine {
+						at,
+						process: Some(logs::plain(&logs::cut(&line.process))),
+						pod: line.pod.as_deref().map(|pod| logs::plain(&logs::cut(pod))),
+						text,
+					}
+				})
+				.collect()
+		}
+	} else {
+		Vec::new()
+	};
 
 	let groups = status_chunks(&lines)?;
 	let received = cx
@@ -1254,6 +1278,17 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		.await?;
 	}
 
+	if args.chunks.is_empty() {
+		return Ok(Reported {
+			status: StatusReceived {
+				environment: args.environment,
+				reported_at: now,
+				log_lines: 0,
+			},
+			chunks: Vec::new(),
+		});
+	}
+
 	let mut chunks = Vec::with_capacity(args.chunks.len());
 	let mut first_line = next_line(tx, |chunk| {
 		chunk.environment_id.eq(environment_id) & chunk.kind.eq(LogKind::Runtime)
@@ -1262,14 +1297,10 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 	let runtime_cap = i64::try_from(services.shipping().settings.organization_runtime_log_cap)
 		.unwrap_or(i64::MAX);
 	let org_id = project.organization_id;
-	let mut usage = if args.chunks.is_empty() {
-		None
-	} else {
-		LogUsage::query()
-			.filter(|row| row.organization_id.eq(org_id))
-			.first(tx)
-			.await?
-	};
+	let mut usage = LogUsage::query()
+		.filter(|row| row.organization_id.eq(org_id))
+		.first(tx)
+		.await?;
 	let mut runtime_used: i64 = usage
 		.as_ref()
 		.and_then(|row| row.runtime_bytes)
@@ -1448,8 +1479,101 @@ async fn environment_secrets(
 	Ok(values)
 }
 
+/// Chunk size for batched `IN (...)` lookups in `cluster_environments`:
+/// safely below SQLite's 999 bind-parameter limit while keeping Postgres fast.
+const CLUSTER_ENV_CHUNK: usize = 500;
+
+/// Maximum page size when a caller specifies `limit` on `cluster_environments`.
+const MAX_CLUSTER_ENV_PAGE: u32 = 5_000;
+
+/// Resolves a batch of at most [`CLUSTER_ENV_CHUNK`] placements into
+/// [`ClusterEnvironment`] entries using 3 batched `in_list` queries.
+async fn resolve_placement_batch(
+	db: &impl leptoskit_db::Read,
+	placements: &[Placement],
+	out: &mut Vec<ClusterEnvironment>,
+) -> rpc::Result<()> {
+	let env_ids: Vec<Id<crate::tables::Environment>> =
+		placements.iter().map(|p| p.environment_id).collect();
+	if env_ids.is_empty() {
+		return Ok(());
+	}
+
+	let environments: std::collections::HashMap<
+		Id<crate::tables::Environment>,
+		crate::tables::Environment,
+	> = crate::tables::Environment::query()
+		.filter(|row| row.id.in_list(env_ids))
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|row| (row.id, row))
+		.collect();
+
+	let mut project_ids: Vec<Id<crate::tables::Project>> =
+		environments.values().map(|env| env.project_id).collect();
+	project_ids.sort_unstable();
+	project_ids.dedup();
+	if project_ids.is_empty() {
+		return Ok(());
+	}
+
+	let projects: std::collections::HashMap<Id<crate::tables::Project>, crate::tables::Project> =
+		crate::tables::Project::query()
+			.filter(|row| row.id.in_list(project_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|row| (row.id, row))
+			.collect();
+
+	let mut org_ids: Vec<Id<crate::tables::Organization>> = projects
+		.values()
+		.map(|project| project.organization_id)
+		.collect();
+	org_ids.sort_unstable();
+	org_ids.dedup();
+	if org_ids.is_empty() {
+		return Ok(());
+	}
+
+	let organizations: std::collections::HashMap<
+		Id<crate::tables::Organization>,
+		crate::tables::Organization,
+	> = crate::tables::Organization::query()
+		.filter(|row| row.id.in_list(org_ids))
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|row| (row.id, row))
+		.collect();
+
+	for placement in placements {
+		let Some(environment) = environments.get(&placement.environment_id) else {
+			continue;
+		};
+		let Some(project) = projects.get(&environment.project_id) else {
+			continue;
+		};
+		let Some(organization) = organizations.get(&project.organization_id) else {
+			continue;
+		};
+		out.push(ClusterEnvironment {
+			environment: RuntimeValue(super::deployments::environment_ref(
+				organization,
+				project,
+				environment,
+			)),
+		});
+	}
+
+	Ok(())
+}
+
 pub(crate) async fn cluster_environments(
 	cx: &rpc::QueryCx,
+	after: Option<Uuid>,
+	limit: Option<u32>,
 ) -> rpc::Result<Vec<ClusterEnvironment>> {
 	let caller = worker(cx.context())?;
 
@@ -1465,44 +1589,44 @@ pub(crate) async fn cluster_environments(
 		return Ok(Vec::new());
 	};
 
-	let placements = Placement::query()
-		.filter(|row| row.cluster_id.eq(cluster_id))
-		.all(db)
-		.await?;
-	let mut out = Vec::with_capacity(placements.len());
+	let max_items =
+		limit.map(|n| usize::try_from(n.clamp(1, MAX_CLUSTER_ENV_PAGE)).unwrap_or(usize::MAX));
+	let mut cursor = after.map(Id::<crate::tables::Environment>::from_uuid);
+	let mut out = Vec::new();
 
-	for placement in placements {
-		let env_id = placement.environment_id;
-		let Some(environment) = crate::tables::Environment::query()
-			.filter(|row| row.id.eq(env_id))
-			.first(db)
-			.await?
-		else {
-			continue;
+	loop {
+		let batch_size = match max_items {
+			Some(max) => {
+				let remaining = max.saturating_sub(out.len());
+				if remaining == 0 {
+					break;
+				}
+				remaining.min(CLUSTER_ENV_CHUNK)
+			}
+			None => CLUSTER_ENV_CHUNK,
 		};
-		let project_id = environment.project_id;
-		let Some(project) = crate::tables::Project::query()
-			.filter(|row| row.id.eq(project_id))
-			.first(db)
-			.await?
-		else {
-			continue;
-		};
-		let org_id = project.organization_id;
-		let Some(organization) = crate::tables::Organization::query()
-			.filter(|row| row.id.eq(org_id))
-			.first(db)
-			.await?
-		else {
-			continue;
-		};
-		out.push(ClusterEnvironment {
-			environment: RuntimeValue(super::deployments::environment_ref(
-				&organization,
-				&project,
-				&environment,
-			)),
-		});
+		let placements = Placement::query()
+			.filter(|row| {
+				let base = row.cluster_id.eq(cluster_id) & row.removing.eq(false);
+				match cursor {
+					Some(last) => base & row.environment_id.gt(last),
+					None => base,
+				}
+			})
+			.order_by(|row| row.environment_id.asc())
+			.limit(batch_size as u64)
+			.all(db)
+			.await?;
+		if placements.is_empty() {
+			break;
+		}
+		let fetched = placements.len();
+		cursor = placements.last().map(|row| row.environment_id);
+		resolve_placement_batch(db, &placements, &mut out).await?;
+
+		if fetched < batch_size {
+			break;
+		}
 	}
 
 	Ok(out)

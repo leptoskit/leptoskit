@@ -921,9 +921,13 @@ The counters are fixed windows in the process's memory. Callers who are known an
 
 - A control plane run as several processes allows each caller their rate in each process, and a restart forgets the counts. A shared counter (the database's, as sign-in uses, or Redis) is not built.
 - Joining a channel and signalling over a live connection aren't counted; `leptoskit_rpc` bounds a connection's frames itself.
-- The rates can't be set from the environment yet: the server binary uses the defaults.
 - A request with a credential that is nobody's still costs the lookups that find that out before it is refused.
 - Nobody outside a test has sent `max_bytes` to a worker: no worker takes a dump yet.
+
+### Invite-only launch mode and control-plane scaling as built
+
+- **Invite-only launch mode.** `ControlConfig.invite_only` (`LEPTOSKIT_CLOUD_INVITE_ONLY`, default `false`) gates new sign-ups behind two tables (`cloud_invites`, `cloud_grants`, migration `cloud_invites` for both SQLite and Postgres). Operators issue single-use or multi-use cohort invite codes (`lki_<8hex>_<32hex>`, hashed with SHA-256 and never stored in `rpc.receipts`, via `issue_cloud_invite`, `cloud_invites`, and `revoke_cloud_invite`), optionally scoped to a lowercased email address or expiry. Uninvited signed-in accounts can still call `whoami` (receiving `admitted: false` without creating a personal organisation), `redeem_cloud_invite` (also exposed as `lk cloud invite redeem <code>`), and `accept_invitation` (which automatically grants a `cloud_grants` row); every other RPC and `/live` refuses them with `403 invite_required`. Operators and existing org members are always admitted. Scenarios run on SQLite (`tests/control.rs`) and Postgres (`tests/postgres.rs`), and all four operations are in `access::OPERATIONS` and `tests/authorization.rs`.
+- **Control-plane scaling.** `Throttle` (`src/server/throttle.rs`) partitions `known` and `addresses` across 64 hash-sharded `Mutex` buckets while preserving `MAX_ADDRESSES` overflow protection. `leptoskit-cloud-control` configures the DB connection pool via `LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS` (default 32 on Postgres, 8 on SQLite; `1..=512`), per-bucket rate limits (`LEPTOSKIT_CLOUD_RATE_LIMIT_*`), and sweeper batch size/interval (`ShippingSettings.sweep_batch`, `LEPTOSKIT_CLOUD_SWEEP_BATCH`, `LEPTOSKIT_CLOUD_SWEEP_INTERVAL_SECONDS`). `cluster_environments` resolves placements in 500-ID batched `in_list` queries, skips `removing == true`, and accepts optional keyset pagination (`after`, `limit` clamped `1..=5000`). `report_status` checks cluster placement authorization first and bypasses vault decryption on clean heartbeats with no logs or non-empty `ProcessState::Failed.reason`, while still opening the vault and redacting whenever any diagnostic text is present.
 
 ### Security review of Control 4, part 4c
 

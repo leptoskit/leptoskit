@@ -81,9 +81,6 @@ use crate::workers::WorkerRole;
 /// gets in its way.
 const RETRIES: u32 = 5;
 
-/// The most rows of one kind one sweep handles.
-const SWEEP_BATCH: u64 = 200;
-
 /// A job's input as the database keeps it: a build names its archive by
 /// key, and `claim` turns that into a download address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -526,13 +523,15 @@ where
 pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	let db = services.db();
 	let now = leptoskit_db::now();
+	let settings = services.shipping().settings;
+	let batch = settings.sweep_batch();
 	let mut swept = Swept::default();
 	let mut woke = false;
 
 	let lapsed = Job::query()
 		.filter(|job| job.state.eq(JobState::Leased) & job.lease_expires_at.lt(now))
 		.order_by(|job| job.lease_expires_at.asc())
-		.limit(SWEEP_BATCH)
+		.limit(batch)
 		.all(db)
 		.await?;
 
@@ -568,7 +567,6 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 		}
 	}
 
-	let settings = services.shipping().settings;
 	let stale = now - delta(settings.unclaimed_build);
 	let unclaimed = Job::query()
 		.filter(|job| {
@@ -578,7 +576,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 					.in_list(vec![JobKind::BuildServer, JobKind::Publish])
 				& job.queued_at.lt(stale)
 		})
-		.limit(SWEEP_BATCH)
+		.limit(batch)
 		.all(db)
 		.await?;
 
@@ -619,23 +617,23 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 		wake(services);
 	}
 
-	swept.archives = sweep_archives(services).await?;
-	swept.log_chunks = sweep_logs(services).await?;
-	swept.abandoned += backups::sweep_unclaimed(db, SWEEP_BATCH).await?;
-	swept.backups = backups::sweep(db, SWEEP_BATCH).await?;
+	swept.archives = sweep_archives(services, batch).await?;
+	swept.log_chunks = sweep_logs(services, batch).await?;
+	swept.abandoned += backups::sweep_unclaimed(db, batch).await?;
+	swept.backups = backups::sweep(db, batch).await?;
 	swept.subscriptions = super::subscriptions::sweep(services).await?;
 	Ok(swept)
 }
 
 /// Deletes archives past their expiry that no deployment in flight uses,
 /// and keeps the rest a while longer.
-async fn sweep_archives(services: &Services) -> rpc::Result<u32> {
+async fn sweep_archives(services: &Services, batch: u64) -> rpc::Result<u32> {
 	let db = services.db();
 	let now = leptoskit_db::now();
 	let keep = delta(services.shipping().settings.archive_keep);
 	let expired = SourceArchive::query()
 		.filter(|archive| archive.expires_at.lt(now))
-		.limit(SWEEP_BATCH)
+		.limit(batch)
 		.all(db)
 		.await?;
 	let mut deleted = 0;
@@ -695,12 +693,12 @@ async fn sweep_archives(services: &Services) -> rpc::Result<u32> {
 }
 
 /// Deletes log chunks past their retention, and their objects.
-async fn sweep_logs(services: &Services) -> rpc::Result<u32> {
+async fn sweep_logs(services: &Services, batch: u64) -> rpc::Result<u32> {
 	let db = services.db();
 	let now = leptoskit_db::now();
 	let expired = LogChunk::query()
 		.filter(|chunk| chunk.expires_at.lt(now))
-		.limit(SWEEP_BATCH)
+		.limit(batch)
 		.all(db)
 		.await?;
 	let mut deleted = 0;

@@ -278,7 +278,7 @@ fn secret_spans(text: &str, secrets: &[String]) -> Vec<(usize, usize)> {
 	}
 
 	// Credentials: the lookup part stays, so a reader can tell which.
-	for prefix in ["lkc_", "lkw_"] {
+	for (prefix, min_lookup) in [("lkc_", 12), ("lkw_", 12), ("lki_", 8)] {
 		let mut from = 0;
 
 		// Each search starts past what the last one read, so the text is
@@ -289,7 +289,7 @@ fn secret_spans(text: &str, secrets: &[String]) -> Vec<(usize, usize)> {
 			let lookup = hex_run(rest);
 			from = rest_at + lookup;
 
-			if lookup >= 12 && rest[lookup..].starts_with('_') {
+			if lookup >= min_lookup && rest[lookup..].starts_with('_') {
 				let start = from + 1;
 				from = start + hex_run(&rest[lookup + 1..]);
 				spans.push((start, from));
@@ -655,6 +655,13 @@ mod tests {
 		);
 		assert_eq!(scrub("redis://:hunter2@cache"), "redis://:[redacted]@cache");
 		assert_eq!(redact("lkw_short", &[]), "lkw_short");
+		assert_eq!(
+			redact(
+				"invite lki_a1b2c3d4_0123456789abcdef0123456789abcdef ok",
+				&[]
+			),
+			"invite lki_a1b2c3d4_[redacted] ok"
+		);
 	}
 
 	#[test]

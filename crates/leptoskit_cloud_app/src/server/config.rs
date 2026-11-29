@@ -125,6 +125,41 @@ pub const BACKUP_CAP_BYTES: &str = "LEPTOSKIT_CLOUD_BACKUP_CAP_BYTES";
 /// Optional maximum unexpired runtime log bytes per organisation (defaults to
 /// 512 MiB).
 pub const RUNTIME_LOG_CAP_BYTES: &str = "LEPTOSKIT_CLOUD_RUNTIME_LOG_CAP_BYTES";
+/// Optional maximum database pool connections (`1..=512`; defaults to `32` for
+/// Postgres and `8` for SQLite).
+pub const DB_MAX_CONNECTIONS: &str = "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS";
+/// Default database pool size for Postgres.
+pub const DEFAULT_POSTGRES_MAX_CONNECTIONS: usize = 32;
+/// Default database pool size for SQLite.
+pub const DEFAULT_SQLITE_MAX_CONNECTIONS: usize = 8;
+/// Maximum allowed value for [`DB_MAX_CONNECTIONS`].
+pub const MAX_DB_CONNECTIONS: usize = 512;
+/// Optional rate limit override for a signed-in person (requests per minute).
+pub const RATE_LIMIT_PERSON: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_PERSON";
+/// Optional rate limit override for one API token (requests per minute).
+pub const RATE_LIMIT_TOKEN: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_TOKEN";
+/// Optional rate limit override for all of an organisation's API tokens
+/// together (requests per minute).
+pub const RATE_LIMIT_ORG_TOKENS: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_ORG_TOKENS";
+/// Optional rate limit override for one worker (requests per minute).
+pub const RATE_LIMIT_WORKER: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_WORKER";
+/// Optional rate limit override for anonymous requests per IP address
+/// (requests per minute).
+pub const RATE_LIMIT_ANONYMOUS: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_ANONYMOUS";
+/// Optional rate limit override for checkout and billing portal page creation
+/// per organisation (requests per 10 minutes).
+pub const RATE_LIMIT_PAYMENT_PAGES: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_PAYMENT_PAGES";
+/// Optional maximum rows of one kind handled per sweeper pass (`1..=10_000`;
+/// defaults to `200`).
+pub const SWEEP_BATCH: &str = "LEPTOSKIT_CLOUD_SWEEP_BATCH";
+/// Optional interval in seconds between sweeper passes (`1..=86_400`;
+/// defaults to `15`).
+pub const SWEEP_INTERVAL_SECONDS: &str = "LEPTOSKIT_CLOUD_SWEEP_INTERVAL_SECONDS";
+/// Maximum allowed sweeper interval in seconds (24 hours).
+pub const MAX_SWEEP_INTERVAL_SECONDS: u64 = 86_400;
+/// `true` to gate new account activation behind operator-issued invite codes
+/// or organisation invitations. Defaults to `false`.
+pub const INVITE_ONLY: &str = "LEPTOSKIT_CLOUD_INVITE_ONLY";
 /// In `--dev`, the directory the control plane keeps objects in and serves
 /// on loopback, instead of an S3 store.
 pub const STORAGE_DIR: &str = "LEPTOSKIT_CLOUD_STORAGE_DIR";
@@ -233,6 +268,8 @@ pub struct ServeConfig {
 	pub bind: SocketAddr,
 	/// The database: [`DATABASE_URL`].
 	pub database: DatabaseUrl,
+	/// Maximum connections in the database pool: [`DB_MAX_CONNECTIONS`].
+	pub db_max_connections: usize,
 	/// The control plane's configuration, before the origin follows the
 	/// bound port: use [`control_for`](Self::control_for).
 	pub control: ControlConfig,
@@ -245,6 +282,31 @@ pub struct ServeConfig {
 	/// [`ORIGIN`] isn't set: then a bind to port 0 is reached at the port it
 	/// gets.
 	origin_from_bind: bool,
+}
+
+/// Database connection pool size read and validated from
+/// [`DB_MAX_CONNECTIONS`], defaulting to `32` for Postgres and `8` for SQLite.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] when set to a value outside `1..=512`.
+pub fn db_max_connections(vars: Vars<'_>, database: &DatabaseUrl) -> Result<usize, ConfigError> {
+	let Some(raw) = read(vars, DB_MAX_CONNECTIONS) else {
+		return Ok(if database.is_postgres() {
+			DEFAULT_POSTGRES_MAX_CONNECTIONS
+		} else {
+			DEFAULT_SQLITE_MAX_CONNECTIONS
+		});
+	};
+	raw.parse::<usize>()
+		.ok()
+		.filter(|&v| (1..=MAX_DB_CONNECTIONS).contains(&v))
+		.ok_or_else(|| {
+			invalid(
+				DB_MAX_CONNECTIONS,
+				format!("must be an integer between 1 and {MAX_DB_CONNECTIONS}"),
+			)
+		})
 }
 
 /// Optional operator email read and validated from
@@ -297,6 +359,7 @@ impl ServeConfig {
 		}
 
 		let database = DatabaseUrl::from_vars(vars)?;
+		let db_max_connections = db_max_connections(vars, &database)?;
 		let bind = match read(vars, BIND) {
 			Some(bind) => {
 				bind.parse::<SocketAddr>().map_err(|_| {
@@ -333,7 +396,9 @@ impl ServeConfig {
 		let catalogue = catalogue(vars)?;
 		let payments = payments(vars, dev)?;
 		let resolver = resolver(vars, dev)?;
+		let rate_limits = rate_limits(vars)?;
 		let shipping = shipping_settings(vars)?;
+		let invite_only = bool_var(vars, INVITE_ONLY, false)?;
 		let bootstrap_operator_email = bootstrap_operator_email(vars)?;
 		let (mailer, mailbox) = if dev {
 			let mailbox = Mailbox::new();
@@ -351,6 +416,7 @@ impl ServeConfig {
 		Ok(Self {
 			bind,
 			database,
+			db_max_connections,
 			control: ControlConfig {
 				origin,
 				keys,
@@ -365,9 +431,10 @@ impl ServeConfig {
 				registry,
 				catalogue,
 				payments,
-				rate_limits: leptoskit_cloud::server::RateLimits::default(),
+				rate_limits,
 				client_ip_header: client_ip_header(vars)?,
 				shipping,
+				invite_only,
 				dev: mailbox.map(|mailbox| DevMode { mailbox }),
 			},
 			site: read(vars, SITE).map(std::path::PathBuf::from),
@@ -377,12 +444,51 @@ impl ServeConfig {
 	}
 }
 
-fn shipping_settings(vars: Vars<'_>) -> Result<ShippingSettings, ConfigError> {
-	let run_sweeper = match read(vars, SWEEPER).as_deref() {
-		None | Some("true") => true,
-		Some("false") => false,
-		Some(_) => return Err(invalid(SWEEPER, "must be `true` or `false`")),
+fn bool_var(vars: Vars<'_>, name: &'static str, default: bool) -> Result<bool, ConfigError> {
+	match read(vars, name).as_deref() {
+		None => Ok(default),
+		Some("true") => Ok(true),
+		Some("false") => Ok(false),
+		Some(_) => Err(invalid(name, "must be `true` or `false`")),
+	}
+}
+
+fn positive_u32(vars: Vars<'_>, name: &'static str) -> Result<Option<u32>, ConfigError> {
+	let Some(raw) = read(vars, name) else {
+		return Ok(None);
 	};
+	raw.parse::<u32>()
+		.ok()
+		.filter(|&v| v >= 1)
+		.map(Some)
+		.ok_or_else(|| invalid(name, "must be a positive integer"))
+}
+
+fn rate_limits(vars: Vars<'_>) -> Result<leptoskit_cloud::server::RateLimits, ConfigError> {
+	let mut limits = leptoskit_cloud::server::RateLimits::default();
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_PERSON)? {
+		limits.person.max = max;
+	}
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_TOKEN)? {
+		limits.token.max = max;
+	}
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_ORG_TOKENS)? {
+		limits.organization_tokens.max = max;
+	}
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_WORKER)? {
+		limits.worker.max = max;
+	}
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_ANONYMOUS)? {
+		limits.anonymous.max = max;
+	}
+	if let Some(max) = positive_u32(vars, RATE_LIMIT_PAYMENT_PAGES)? {
+		limits.payment_pages.max = max;
+	}
+	Ok(limits)
+}
+
+fn shipping_settings(vars: Vars<'_>) -> Result<ShippingSettings, ConfigError> {
+	let run_sweeper = bool_var(vars, SWEEPER, true)?;
 	let mut settings = ShippingSettings {
 		run_sweeper,
 		..ShippingSettings::default()
@@ -411,6 +517,32 @@ fn shipping_settings(vars: Vars<'_>) -> Result<ShippingSettings, ConfigError> {
 					"must be a positive byte count within 63-bit range",
 				)
 			})?;
+	}
+	if let Some(raw) = read(vars, SWEEP_BATCH) {
+		let max_batch = leptoskit_cloud::server::MAX_SWEEP_BATCH;
+		settings.sweep_batch = raw
+			.parse::<u64>()
+			.ok()
+			.filter(|&v| (1..=max_batch).contains(&v))
+			.ok_or_else(|| {
+				invalid(
+					SWEEP_BATCH,
+					format!("must be an integer between 1 and {max_batch}"),
+				)
+			})?;
+	}
+	if let Some(raw) = read(vars, SWEEP_INTERVAL_SECONDS) {
+		let seconds = raw
+			.parse::<u64>()
+			.ok()
+			.filter(|&v| (1..=MAX_SWEEP_INTERVAL_SECONDS).contains(&v))
+			.ok_or_else(|| {
+				invalid(
+					SWEEP_INTERVAL_SECONDS,
+					format!("must be an integer between 1 and {MAX_SWEEP_INTERVAL_SECONDS}"),
+				)
+			})?;
+		settings.sweep = std::time::Duration::from_secs(seconds);
 	}
 	Ok(settings)
 }
@@ -1118,5 +1250,87 @@ mod tests {
 		);
 		assert_eq!(ok.control.shipping.backup_cap, 1_048_576);
 		assert_eq!(ok.control.shipping.organization_runtime_log_cap, 2_097_152);
+	}
+
+	#[tokio::test]
+	async fn configures_pool_rate_limits_sweeper_and_invite_only() {
+		// Defaults on SQLite.
+		let base = ServeConfig::from_vars(&vars(&production()), false).expect("valid");
+		assert_eq!(base.db_max_connections, DEFAULT_SQLITE_MAX_CONNECTIONS);
+		assert!(!base.control.invite_only);
+		assert_eq!(
+			base.control.shipping.sweep_batch,
+			ShippingSettings::default().sweep_batch
+		);
+		assert_eq!(
+			base.control.shipping.sweep,
+			ShippingSettings::default().sweep
+		);
+		assert_eq!(
+			base.control.rate_limits.person.max,
+			leptoskit_cloud::server::RateLimits::default().person.max
+		);
+
+		// Defaults on Postgres (32 connections).
+		#[cfg(feature = "postgres")]
+		{
+			let mut pg = without(DATABASE_URL);
+			pg.push((DATABASE_URL, "postgres://user:pass@127.0.0.1:5432/cloud"));
+			let pg_cfg = ServeConfig::from_vars(&vars(&pg), false).expect("valid postgres");
+			assert_eq!(pg_cfg.db_max_connections, DEFAULT_POSTGRES_MAX_CONNECTIONS);
+		}
+
+		// Valid overrides for every scaling and launch knob.
+		let mut custom = production();
+		custom.extend_from_slice(&[
+			(DB_MAX_CONNECTIONS, "128"),
+			(RATE_LIMIT_PERSON, "600"),
+			(RATE_LIMIT_TOKEN, "1200"),
+			(RATE_LIMIT_ORG_TOKENS, "2400"),
+			(RATE_LIMIT_WORKER, "3600"),
+			(RATE_LIMIT_ANONYMOUS, "90"),
+			(RATE_LIMIT_PAYMENT_PAGES, "25"),
+			(SWEEP_BATCH, "500"),
+			(SWEEP_INTERVAL_SECONDS, "15"),
+			(INVITE_ONLY, "true"),
+		]);
+		let cfg = ServeConfig::from_vars(&vars(&custom), false).expect("valid custom");
+		assert_eq!(cfg.db_max_connections, 128);
+		assert_eq!(cfg.control.rate_limits.person.max, 600);
+		assert_eq!(cfg.control.rate_limits.token.max, 1200);
+		assert_eq!(cfg.control.rate_limits.organization_tokens.max, 2400);
+		assert_eq!(cfg.control.rate_limits.worker.max, 3600);
+		assert_eq!(cfg.control.rate_limits.anonymous.max, 90);
+		assert_eq!(cfg.control.rate_limits.payment_pages.max, 25);
+		assert_eq!(cfg.control.shipping.sweep_batch, 500);
+		assert_eq!(
+			cfg.control.shipping.sweep,
+			std::time::Duration::from_secs(15)
+		);
+		assert!(cfg.control.invite_only);
+
+		// Out-of-bounds and invalid values are rejected cleanly naming their
+		// variable.
+		for (name, bad) in [
+			(DB_MAX_CONNECTIONS, "0"),
+			(DB_MAX_CONNECTIONS, "513"),
+			(DB_MAX_CONNECTIONS, "many"),
+			(RATE_LIMIT_PERSON, "0"),
+			(RATE_LIMIT_TOKEN, "0"),
+			(RATE_LIMIT_ORG_TOKENS, "abc"),
+			(RATE_LIMIT_WORKER, "0"),
+			(RATE_LIMIT_ANONYMOUS, "-1"),
+			(RATE_LIMIT_PAYMENT_PAGES, "0"),
+			(SWEEP_BATCH, "0"),
+			(SWEEP_BATCH, "10001"),
+			(SWEEP_INTERVAL_SECONDS, "0"),
+			(SWEEP_INTERVAL_SECONDS, "86401"),
+			(INVITE_ONLY, "yes"),
+		] {
+			let mut invalid_pairs = production();
+			invalid_pairs.push((name, bad));
+			let message = error(&invalid_pairs, false);
+			assert!(message.starts_with(name), "{name}={bad}: {message}");
+		}
 	}
 }

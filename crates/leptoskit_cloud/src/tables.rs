@@ -918,3 +918,47 @@ pub struct SecretLease {
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
+
+/// An invite code that admits new accounts when the control plane runs in
+/// invite-only mode. Its code is `lki_<prefix>_<secret>`: the lookup prefix
+/// finds the row, only the SHA-256 of the secret part is kept, and the whole
+/// code is shown once when issued.
+#[table(name = "cloud_invites", index(expires_at))]
+pub struct CloudInvite {
+	pub id: Id<Self>,
+	/// The non-secret lookup prefix, `lki_<prefix>_…`.
+	#[db(unique, min_len = 8, max_len = 8)]
+	pub prefix: String,
+	/// SHA-256 of the secret part.
+	#[db(unique, secret)]
+	pub code_hash: Vec<u8>,
+	/// Optional lowercased email restriction: when set, only an account whose
+	/// verified primary address matches may redeem this invite.
+	#[db(max_len = 320)]
+	pub email: Option<String>,
+	#[db(max_len = 200)]
+	pub note: String,
+	/// How many accounts may redeem this code (1 for single-use, up to 10,000
+	/// for cohort invites).
+	pub max_uses: i64,
+	pub uses: i64,
+	pub expires_at: Option<Timestamp>,
+	pub revoked_at: Option<Timestamp>,
+	#[db(no_foreign_key)]
+	pub issued_by: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// Records that an account has been admitted to an invite-only cloud, either
+/// by redeeming a [`CloudInvite`] or by accepting an organisation invitation.
+#[table(name = "cloud_grants")]
+pub struct CloudGrant {
+	pub id: Id<Self>,
+	#[db(unique, no_foreign_key)]
+	pub account_id: Id<Account>,
+	#[db(no_foreign_key)]
+	pub invite_id: Option<Id<CloudInvite>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}

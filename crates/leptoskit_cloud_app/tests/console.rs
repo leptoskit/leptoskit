@@ -187,6 +187,7 @@ impl Console {
 				rate_limits: leptoskit_cloud::server::RateLimits::default(),
 				client_ip_header: None,
 				shipping: ShippingSettings::default(),
+				invite_only: false,
 				dev: None,
 			},
 		)

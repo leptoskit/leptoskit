@@ -126,3 +126,33 @@ async fn caps_hold_under_concurrent_creates() {
 async fn a_members_tokens_follow_their_role() {
 	scenarios::a_members_tokens_follow_their_role(&support::app().await).await;
 }
+
+async fn invite_only_app() -> support::App {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	support::app_with(db, |config| config.invite_only = true).await
+}
+
+#[tokio::test]
+async fn invite_only_gates_uninvited_accounts_and_admits_operators() {
+	support::invites::invite_only_gates_uninvited_accounts_and_admits_operators(
+		&invite_only_app().await,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn single_use_and_cohort_invites_with_secret_hygiene() {
+	support::invites::single_use_and_cohort_invites_with_secret_hygiene(&invite_only_app().await)
+		.await;
+}
+
+#[tokio::test]
+async fn email_restricted_expired_and_revoked_invites() {
+	support::invites::email_restricted_expired_and_revoked_invites(&invite_only_app().await).await;
+}
+
+#[tokio::test]
+async fn org_invitation_auto_admits_in_invite_only_mode() {
+	support::invites::org_invitation_auto_admits_in_invite_only_mode(&invite_only_app().await)
+		.await;
+}

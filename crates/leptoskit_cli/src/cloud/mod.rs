@@ -136,6 +136,11 @@ pub enum CloudCommand {
 	Logout,
 	/// Shows who is signed in and which organizations they can see.
 	Whoami,
+	/// Redeems an invite code for an invite-only cloud.
+	Invite {
+		#[command(subcommand)]
+		command: InviteCommand,
+	},
 	/// Manages organizations and membership.
 	Org {
 		#[command(subcommand)]
@@ -225,6 +230,14 @@ pub enum CloudCommand {
 	/// `lk` or on `PATH`.
 	#[command(external_subcommand)]
 	External(Vec<OsString>),
+}
+
+/// Cloud invite operations. Requires a person signed in.
+#[derive(Debug, Subcommand)]
+pub enum InviteCommand {
+	/// Redeems an invite code (`lki_...`) to admit your account and create
+	/// your personal organization.
+	Redeem { code: String },
 }
 
 /// Organization operations. Membership changes require a person signed in.
@@ -548,6 +561,7 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let client = &context.client;
 	let requirement = match &args.command {
+		CloudCommand::Invite { .. } => Requirement::Person,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
 		CloudCommand::Org { command } => {
@@ -633,6 +647,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			Ok(json!({ "local_credentials_removed": true, "revoked": client.logout()? }))
 		}
 		CloudCommand::Whoami => value(client.whoami(account::Whoami {})?),
+		CloudCommand::Invite { command } => invite(command, client),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -671,6 +686,14 @@ fn open_browser(url: &str) {
 	match std::process::Command::new(program).arg(url).status() {
 		Ok(status) if status.success() => {}
 		_ => crate::ui::warning("Could not open a browser. Open the URL above manually."),
+	}
+}
+
+fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
+	match command {
+		InviteCommand::Redeem { code } => {
+			value(client.redeem_cloud_invite(&account::RedeemCloudInvite { code: code.clone() })?)
+		}
 	}
 }
 

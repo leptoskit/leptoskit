@@ -154,6 +154,10 @@ pub struct ControlConfig {
 	pub client_ip_header: Option<String>,
 	/// Leases, addresses, retention, and the storage cap.
 	pub shipping: ShippingSettings,
+	/// When `true`, new accounts cannot create personal or team organisations
+	/// until admitted by an operator, a redeemed invite code, or an accepted
+	/// organisation invitation.
+	pub invite_only: bool,
 	/// Development mode, in debug builds only.
 	pub dev: Option<DevMode>,
 }
@@ -246,6 +250,7 @@ impl Control {
 			config.mailer.clone(),
 			origin.clone(),
 			config.default_region.clone(),
+			config.invite_only,
 			Shipping {
 				redactions: store
 					.secrets()

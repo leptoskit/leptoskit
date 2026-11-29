@@ -385,6 +385,19 @@ impl Client {
 		let value = Secret::new(args.value.expose().to_owned());
 		self.call_hiding("set_secret", args, &[&value])
 	}
+
+	/// Calls `redeem_cloud_invite`, hiding the invite code in what a refusal
+	/// says as well as the credential.
+	///
+	/// # Errors
+	/// Network, authentication, or a typed [`Rejected`] control-plane error.
+	pub fn redeem_cloud_invite(
+		&self,
+		args: &account::RedeemCloudInvite,
+	) -> Result<account::OrganizationSummary> {
+		let code = Secret::new(args.code.clone());
+		self.call_hiding("redeem_cloud_invite", args, &[&code])
+	}
 }
 
 macro_rules! operations {

@@ -16,6 +16,7 @@ Commands:
   login          Signs in through your browser with a short code
   logout         Revokes your login and removes the local credentials
   whoami         Shows who is signed in and which organizations they can see
+  invite         Redeems an invite code for an invite-only cloud
   org            Manages organizations and membership
   project        Manages projects and their production environment
   env            Manages a project's environments

@@ -65,6 +65,18 @@ async fn a_report_from_another_cluster_opens_no_secret() {
 }
 
 #[tokio::test]
+async fn a_clean_heartbeat_skips_the_vault_while_diagnostics_redact() {
+	shipping::a_clean_heartbeat_skips_the_vault_while_diagnostics_redact(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
+async fn cluster_environments_batches_and_paginates_without_removing() {
+	shipping::cluster_environments_batches_and_paginates_without_removing(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
 async fn a_lapsed_build_is_retried_then_abandoned() {
 	shipping::a_lapsed_build_is_retried_then_abandoned(&support::app().await).await;
 }

@@ -711,3 +711,186 @@ pub(crate) async fn reconcile(
 
 	jobs::summary(cx.tx(), &row).await
 }
+
+fn cloud_invite_summary(row: &crate::tables::CloudInvite) -> crate::operator::CloudInviteSummary {
+	crate::operator::CloudInviteSummary {
+		id: row.id.uuid(),
+		prefix: row.prefix.clone(),
+		email: row.email.clone(),
+		note: row.note.clone(),
+		max_uses: u32::try_from(row.max_uses).unwrap_or(u32::MAX),
+		uses: u32::try_from(row.uses).unwrap_or(u32::MAX),
+		expires_at: row.expires_at,
+		revoked_at: row.revoked_at,
+		issued_by: row.issued_by.uuid(),
+		created_at: row.created_at,
+	}
+}
+
+pub(crate) async fn issue_cloud_invite(
+	cx: &rpc::ActionCx,
+	email: Option<String>,
+	note: String,
+	max_uses: Option<u32>,
+	expires_in_days: Option<u32>,
+) -> rpc::Result<crate::operator::IssuedCloudInvite> {
+	cx.mutate(IssueCloudInvite {
+		email,
+		note,
+		max_uses,
+		expires_in_days,
+	})
+	.await
+}
+
+/// `issue_cloud_invite`'s writes. Never registered, so the invite code is
+/// never stored as an RPC receipt.
+#[derive(Clone, Serialize, Deserialize)]
+struct IssueCloudInvite {
+	email: Option<String>,
+	note: String,
+	max_uses: Option<u32>,
+	expires_in_days: Option<u32>,
+}
+
+impl rpc::Operation for IssueCloudInvite {
+	type Context = rpc::MutationCx;
+	type Output = crate::operator::IssuedCloudInvite;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "issue_cloud_invite";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<crate::operator::IssuedCloudInvite>> + Send {
+		issue_invite(cx, self)
+	}
+}
+
+async fn issue_invite(
+	cx: &rpc::MutationCx,
+	args: IssueCloudInvite,
+) -> rpc::Result<crate::operator::IssuedCloudInvite> {
+	let account = operator(cx.tx(), cx.context()).await?;
+
+	let email = match args.email {
+		Some(raw) => {
+			let normalized = raw.trim().to_ascii_lowercase();
+			leptoskit_db::Email::parse(&normalized)
+				.map_err(|_| rpc::Error::invalid("invalid_email: that isn't an email address"))?;
+			Some(normalized)
+		}
+		None => None,
+	};
+
+	let note = args.note.trim().to_owned();
+	if note.chars().count() > crate::operator::MAX_INVITE_NOTE_LEN
+		|| note.chars().any(char::is_control)
+	{
+		return Err(rpc::Error::invalid(format!(
+			"invalid_note: a note has at most {} characters and no control characters",
+			crate::operator::MAX_INVITE_NOTE_LEN
+		)));
+	}
+
+	let max_uses = args.max_uses.unwrap_or(1);
+	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_max_uses: max_uses must be between 1 and {}",
+			crate::operator::MAX_INVITE_USES
+		)));
+	}
+
+	let now = leptoskit_db::now();
+	let expires_at = match args.expires_in_days {
+		Some(days) => {
+			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
+				return Err(rpc::Error::invalid(format!(
+					"invalid_expiry: expires_in_days must be between 1 and {}",
+					crate::operator::MAX_INVITE_DAYS
+				)));
+			}
+			Some(now + chrono::TimeDelta::days(i64::from(days)))
+		}
+		None => None,
+	};
+
+	let lookup = secret::random_hex(crate::operator::INVITE_LOOKUP_LEN / 2)
+		.map_err(|_| rpc::Error::server("no randomness to make an invite code with"))?;
+	let invite_secret = secret::random_hex(crate::operator::INVITE_SECRET_LEN / 2)
+		.map_err(|_| rpc::Error::server("no randomness to make an invite code with"))?;
+	let row = crate::tables::NewCloudInvite {
+		prefix: lookup.clone(),
+		code_hash: secret::hash(&invite_secret),
+		email,
+		note,
+		max_uses: i64::from(max_uses),
+		uses: 0,
+		expires_at,
+		revoked_at: None,
+		issued_by: account,
+	}
+	.insert(cx.tx())
+	.await?;
+
+	audit::record(
+		cx.tx(),
+		&Actor::Person(account),
+		"cloud_invite.issue",
+		None,
+		None,
+		Some(format!("{} (lki_{})", row.id, row.prefix)),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(crate::operator::IssuedCloudInvite {
+		invite: cloud_invite_summary(&row),
+		code: format!(
+			"{}{lookup}_{invite_secret}",
+			crate::operator::INVITE_CODE_PREFIX
+		),
+	})
+}
+
+pub(crate) async fn cloud_invites(
+	cx: &rpc::QueryCx,
+) -> rpc::Result<Vec<crate::operator::CloudInviteSummary>> {
+	operator(cx.db(), cx.context()).await?;
+	let rows = crate::tables::CloudInvite::query()
+		.order_by(|row| row.created_at.desc())
+		.all(cx.db())
+		.await?;
+	Ok(rows.iter().map(cloud_invite_summary).collect())
+}
+
+pub(crate) async fn revoke_cloud_invite(
+	cx: &rpc::MutationCx,
+	invite: Uuid,
+) -> rpc::Result<crate::operator::CloudInviteSummary> {
+	let account = operator(cx.tx(), cx.context()).await?;
+	let id = Id::<crate::tables::CloudInvite>::from_uuid(invite);
+	let mut row = crate::tables::CloudInvite::query()
+		.filter(|row| row.id.eq(id) & row.revoked_at.is_null())
+		.first(cx.tx())
+		.await?
+		.ok_or_else(|| {
+			rpc::Error::not_found(format!(
+				"invite_not_found: there is no live cloud invite {invite}"
+			))
+		})?;
+	row.revoked_at = Some(leptoskit_db::now());
+	row.save(cx.tx()).await?;
+	audit::record(
+		cx.tx(),
+		&Actor::Person(account),
+		"cloud_invite.revoke",
+		None,
+		None,
+		Some(format!("{} (lki_{})", row.id, row.prefix)),
+		&client(cx.context()),
+	)
+	.await?;
+	Ok(cloud_invite_summary(&row))
+}

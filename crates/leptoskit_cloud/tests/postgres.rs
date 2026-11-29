@@ -185,6 +185,20 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_clean_heartbeat_skips_the_vault_while_diagnostics_redact() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_clean_heartbeat_skips_the_vault_while_diagnostics_redact(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn cluster_environments_batches_and_paginates_without_removing() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::cluster_environments_batches_and_paginates_without_removing(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_lapsed_build_is_retried_then_abandoned() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::a_lapsed_build_is_retried_then_abandoned(&app).await;
@@ -771,6 +785,54 @@ mod publishing {
 	async fn a_publish_is_never_run_twice() {
 		if let Some((_postgres, app)) = app().await {
 			publishing::a_publish_is_never_run_twice(&app).await;
+		}
+	}
+}
+
+/// Invite-only launch mode (`support/invites.rs`), on Postgres.
+mod invites {
+	use super::postgres;
+	use super::support;
+	use super::support::App;
+	use super::support::invites;
+
+	async fn app() -> Option<(postgres::Postgres, App)> {
+		let server = postgres::Postgres::start()?;
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = support::app_with(db, |config| config.invite_only = true).await;
+		Some((server, app))
+	}
+
+	#[tokio::test]
+	async fn invite_only_gates_uninvited_accounts_and_admits_operators() {
+		if let Some((_postgres, app)) = app().await {
+			invites::invite_only_gates_uninvited_accounts_and_admits_operators(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn single_use_and_cohort_invites_with_secret_hygiene() {
+		if let Some((_postgres, app)) = app().await {
+			invites::single_use_and_cohort_invites_with_secret_hygiene(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn email_restricted_expired_and_revoked_invites() {
+		if let Some((_postgres, app)) = app().await {
+			invites::email_restricted_expired_and_revoked_invites(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn org_invitation_auto_admits_in_invite_only_mode() {
+		if let Some((_postgres, app)) = app().await {
+			invites::org_invitation_auto_admits_in_invite_only_mode(&app).await;
 		}
 	}
 }
