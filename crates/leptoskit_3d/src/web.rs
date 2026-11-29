@@ -367,7 +367,9 @@ struct Canvas {
 	element: web_sys::HtmlCanvasElement,
 	scene: SceneId,
 	surface: RefCell<Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration, Gpu)>>,
-	scheduled: Cell<bool>,
+	/// The display frame this canvas has asked the browser for. A canvas that
+	/// leaves the page cancels it before releasing the closure it would call.
+	frame: Cell<Option<i32>>,
 	closed: Cell<bool>,
 	callback: RefCell<Option<FrameCallback>>,
 	observer: RefCell<Option<Resizes>>,
@@ -380,6 +382,12 @@ pub struct Attachment(Rc<Canvas>);
 impl Drop for Attachment {
 	fn drop(&mut self) {
 		self.0.closed.set(true);
+
+		if let Some(frame) = self.0.frame.take()
+			&& let Some(window) = web_sys::window()
+		{
+			let _ = window.cancel_animation_frame(frame);
+		}
 
 		if let Some((observer, _)) = self.0.observer.borrow_mut().take() {
 			observer.disconnect();
@@ -396,7 +404,7 @@ pub fn attach(element: web_sys::HtmlCanvasElement, scene: SceneId) -> Attachment
 		element,
 		scene,
 		surface: RefCell::new(None),
-		scheduled: Cell::new(false),
+		frame: Cell::new(None),
 		closed: Cell::new(false),
 		callback: RefCell::new(None),
 		observer: RefCell::new(None),
@@ -490,7 +498,7 @@ async fn connect(canvas: &Rc<Canvas>) -> Result<(), String> {
 /// asked for or the canvas has closed. Each frame asks for the next while
 /// the scene animates, so an idle scene schedules nothing.
 fn request_frame(canvas: &Rc<Canvas>) {
-	if canvas.closed.get() || canvas.scheduled.get() || canvas.surface.borrow().is_none() {
+	if canvas.closed.get() || canvas.frame.get().is_some() || canvas.surface.borrow().is_none() {
 		return;
 	}
 
@@ -500,18 +508,16 @@ fn request_frame(canvas: &Rc<Canvas>) {
 	let weak = Rc::downgrade(canvas);
 	let callback = Closure::<dyn FnMut(f64)>::new(move |time: f64| {
 		if let Some(canvas) = weak.upgrade() {
-			canvas.scheduled.set(false);
+			// The browser has run the frame it owed, so nothing is pending now.
+			canvas.frame.set(None);
 			if frame(&canvas, time / 1000.0) {
 				request_frame(&canvas);
 			}
 		}
 	});
 
-	if window
-		.request_animation_frame(callback.as_ref().unchecked_ref())
-		.is_ok()
-	{
-		canvas.scheduled.set(true);
+	if let Ok(frame) = window.request_animation_frame(callback.as_ref().unchecked_ref()) {
+		canvas.frame.set(Some(frame));
 		*canvas.callback.borrow_mut() = Some(callback);
 	}
 }
