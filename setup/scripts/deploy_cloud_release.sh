@@ -1,0 +1,855 @@
+#!/usr/bin/env bash
+# Rolls an existing LeptosKit Cloud installation onto one released image set.
+#
+# Inputs come exclusively from environment variables (never CLI arguments):
+#   LK_DEPLOY_KUBECONFIG              raw kubeconfig YAML (inline CA + cert/key or token)
+#   LK_RUNTIME_AUTH_KEYS              complete auth signing key ring, newest first
+#   LK_RUNTIME_VAULT_KEYS             complete vault master key ring, newest first
+#   LK_RUNTIME_S3_ACCESS_KEY_ID       hot object-storage access key ID
+#   LK_RUNTIME_S3_SECRET_ACCESS_KEY   hot object-storage secret access key
+#   LK_RUNTIME_SMTP_URL               production sign-in mail transport URL
+#   LK_RUNTIME_MAIL_FROM              verified sign-in mail sender
+#   RELEASE_TAG                       canonical vMAJOR.MINOR.PATCH tag (never latest)
+#   RELEASE_SHA                       40-character lowercase hex git commit SHA
+#   CONTROL_DIGEST                    sha256:<64 lowercase hex>
+#   WORKER_DIGEST                     sha256:<64 lowercase hex>
+#   BUILDER_DIGEST                    sha256:<64 lowercase hex>
+#   NOTIFICATIONS_DIGEST              sha256:<64 lowercase hex>
+#   LK_DEPLOY_PREFLIGHT               optional 0|1 (1 = server-side dry-run only)
+#
+# Usage:
+#   setup/scripts/with_cloud_release_secrets.sh setup/scripts/deploy_cloud_release.sh
+#
+# Operator contract and RBAC: docs/agents/cloud-release-rollouts.md
+set -euo pipefail
+umask 077
+
+readonly CONTROL_NAMESPACE="leptoskit-cloud-control"
+readonly WORKER_NAMESPACE="kube-system"
+readonly MIGRATION_TEMPLATE="control-migrate"
+readonly MIGRATION_TIMEOUT_SECONDS=600
+readonly MIGRATION_POLL_SECONDS=2
+readonly ROLLOUT_TIMEOUT="300s"
+
+stage="startup"
+work=""
+
+cleanup() {
+	local status=$?
+	[ -n "$work" ] && [ -d "$work" ] && rm -rf -- "$work"
+	exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+fail() {
+	printf 'FAIL [%s] %s\n' "$stage" "$*" >&2
+	exit 1
+}
+pass() { printf 'PASS %s\n' "$*"; }
+note() { printf '%s\n' "$*"; }
+
+[ "$#" -eq 0 ] || fail "inputs must be supplied via environment variables, never CLI arguments"
+
+for cmd in kubectl jq base64 tr mktemp chmod rm grep sleep; do
+	command -v "$cmd" >/dev/null 2>&1 || fail "required command not found: $cmd"
+done
+
+for name in \
+	LK_DEPLOY_KUBECONFIG LK_RUNTIME_AUTH_KEYS LK_RUNTIME_VAULT_KEYS \
+	LK_RUNTIME_S3_ACCESS_KEY_ID LK_RUNTIME_S3_SECRET_ACCESS_KEY \
+	LK_RUNTIME_SMTP_URL LK_RUNTIME_MAIL_FROM RELEASE_TAG RELEASE_SHA \
+	CONTROL_DIGEST WORKER_DIGEST BUILDER_DIGEST NOTIFICATIONS_DIGEST; do
+	[ -n "${!name:-}" ] || fail "$name is required in the environment"
+done
+
+case "$RELEASE_TAG" in
+latest | LATEST) fail "RELEASE_TAG must name an immutable release tag, not latest" ;;
+esac
+[[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+	fail "RELEASE_TAG must be a canonical vMAJOR.MINOR.PATCH release tag"
+[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+	fail "RELEASE_SHA must be a full lowercase 40-hex git commit SHA"
+for digest_name in CONTROL_DIGEST WORKER_DIGEST BUILDER_DIGEST NOTIFICATIONS_DIGEST; do
+	[[ "${!digest_name}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+		fail "$digest_name must be a lowercase sha256:<64 hex> digest"
+done
+
+preflight="${LK_DEPLOY_PREFLIGHT:-0}"
+case "$preflight" in
+0 | 1) ;;
+*) fail "LK_DEPLOY_PREFLIGHT must be 0 or 1" ;;
+esac
+
+# Capture secret values into shell variables, then scrub the environment so no
+# kubectl child inherits credentials or OP_SERVICE_ACCOUNT_TOKEN.
+auth_keys="$LK_RUNTIME_AUTH_KEYS"
+vault_keys="$LK_RUNTIME_VAULT_KEYS"
+s3_access_key="$LK_RUNTIME_S3_ACCESS_KEY_ID"
+s3_secret_key="$LK_RUNTIME_S3_SECRET_ACCESS_KEY"
+smtp_url="$LK_RUNTIME_SMTP_URL"
+mail_from="$LK_RUNTIME_MAIL_FROM"
+unset LK_RUNTIME_AUTH_KEYS LK_RUNTIME_VAULT_KEYS \
+	LK_RUNTIME_S3_ACCESS_KEY_ID LK_RUNTIME_S3_SECRET_ACCESS_KEY \
+	LK_RUNTIME_SMTP_URL LK_RUNTIME_MAIL_FROM OP_SERVICE_ACCOUNT_TOKEN
+
+for secret_var in auth_keys vault_keys s3_access_key s3_secret_key smtp_url mail_from; do
+	val="${!secret_var}"
+	[[ "$val" != *$'\n'* && "$val" != *$'\r'* ]] || fail "$secret_var must be a single line"
+done
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/leptoskit-cloud-release.XXXXXXXX")" || fail "could not create temp dir"
+chmod 700 "$work"
+
+stage="kubeconfig"
+kubeconfig="$work/kubeconfig"
+printf '%s\n' "$LK_DEPLOY_KUBECONFIG" >"$kubeconfig" || fail "could not write kubeconfig"
+chmod 600 "$kubeconfig"
+unset LK_DEPLOY_KUBECONFIG
+[ -s "$kubeconfig" ] || fail "LK_DEPLOY_KUBECONFIG is empty"
+export KUBECONFIG="$kubeconfig"
+
+decode_kubeconfig_b64() {
+	local normalized="$1" section="$2" field="$3" dest="$4" label="$5"
+	jq -r --arg s "$section" --arg f "$field" '
+		.["current-context"] as $cur
+		| (.contexts[] | select(.name == $cur) | .context[$s]) as $name
+		| (.[$s + "s"][] | select(.name == $name) | .[$s][$f])
+	' "$normalized" | tr -d ' \t\r\n' | base64 -d >"$dest" 2>/dev/null ||
+		fail "$label is not valid base64"
+	chmod 600 "$dest"
+}
+
+validate_kubeconfig() {
+	local normalized="$work/kubeconfig.json" auth_mode
+	kubectl config view --raw -o json >"$normalized" 2>"$work/kubeconfig-read.err" ||
+		fail "kubectl could not parse LK_DEPLOY_KUBECONFIG; no cluster was contacted"
+	chmod 600 "$normalized"
+
+	if ! auth_mode="$(
+		jq -er '
+			def non_empty: (type == "string") and (gsub("[[:space:]]"; "") | length > 0);
+			def named_map($arr; $field; $label):
+				if ($arr | type) != "array" or ($arr | length) == 0 then error($label + " must be a non-empty array") else . end
+				| reduce $arr[] as $i ({};
+					if ($i | type) != "object" or (($i.name | non_empty) | not) or (($i[$field] | type) != "object") then error($label + " contains an invalid entry")
+					elif has($i.name) then error($label + " contains duplicate name: " + $i.name)
+					else . + {($i.name): $i[$field]} end);
+			if .kind != "Config" then error("kubeconfig kind must be Config") else . end
+			| named_map(.clusters; "cluster"; "clusters") as $clusters
+			| named_map(.users; "user"; "users") as $users
+			| named_map(.contexts; "context"; "contexts") as $contexts
+			| (reduce ($clusters | to_entries[]) as $c (null;
+				if ($c.value["certificate-authority"] // "") != "" then error("cluster " + $c.key + " uses external certificate-authority file")
+				elif $c.value["insecure-skip-tls-verify"] == true then error("cluster " + $c.key + " sets insecure-skip-tls-verify: true")
+				elif (($c.value.server | non_empty) | not) or (($c.value.server | test("^[Hh][Tt][Tt][Pp][Ss]://[^/@[:space:]]+(/|$)")) | not) then
+					error("cluster " + $c.key + " server must use https without embedded credentials")
+				else null end)) as $_c
+			| (reduce ($users | to_entries[]) as $u (null;
+				if ($u.value | has("exec")) and $u.value.exec != null then error("user " + $u.key + " uses an exec credential plugin")
+				elif ($u.value | has("auth-provider")) and $u.value["auth-provider"] != null then error("user " + $u.key + " uses auth-provider")
+				elif ($u.value["client-certificate"] // "") != "" then error("user " + $u.key + " uses external client-certificate file")
+				elif ($u.value["client-key"] // "") != "" then error("user " + $u.key + " uses external client-key file")
+				elif ($u.value["tokenFile"] // "") != "" then error("user " + $u.key + " uses external tokenFile")
+				else null end)) as $_u
+			| (.["current-context"] | if non_empty then . else error("current-context is required") end) as $cur
+			| ($contexts[$cur] // error("current-context does not name a context")) as $ctx
+			| if (($ctx.cluster | non_empty) | not) or (($ctx.user | non_empty) | not) then error("current context must name cluster and user") else . end
+			| ($clusters[$ctx.cluster] // error("current context names a missing cluster")) as $cl
+			| ($users[$ctx.user] // error("current context names a missing user")) as $us
+			| if ($cl["certificate-authority-data"] | non_empty) | not then error("current cluster must provide inline certificate-authority-data") else . end
+			| ($us["client-certificate-data"] | non_empty) as $hc
+			| ($us["client-key-data"] | non_empty) as $hk
+			| ($us.token | non_empty) as $ht
+			| if $hc != $hk then error("current user must provide both client-certificate-data and client-key-data")
+			  elif $hc then "mtls"
+			  elif $ht then "token"
+			  else error("current user must provide inline client certificate+key or inline token") end
+		' "$normalized" 2>"$work/kubeconfig-check.err"
+	)"; then
+		cat "$work/kubeconfig-check.err" >&2
+		fail "kubeconfig failed offline validation; no cluster was contacted"
+	fi
+
+	decode_kubeconfig_b64 "$normalized" cluster certificate-authority-data "$work/ca.pem" "current cluster certificate-authority-data"
+	grep -q -- '-----BEGIN CERTIFICATE-----' "$work/ca.pem" ||
+		fail "current cluster certificate-authority-data is not a PEM certificate bundle"
+	if command -v openssl >/dev/null 2>&1; then
+		openssl x509 -noout -in "$work/ca.pem" >/dev/null 2>&1 ||
+			fail "current cluster certificate-authority-data is not a usable X.509 CA bundle"
+	fi
+
+	if [ "$auth_mode" = "mtls" ]; then
+		decode_kubeconfig_b64 "$normalized" user client-certificate-data "$work/client.crt" "current user client-certificate-data"
+		decode_kubeconfig_b64 "$normalized" user client-key-data "$work/client.key" "current user client-key-data"
+		grep -q -- '-----BEGIN CERTIFICATE-----' "$work/client.crt" ||
+			fail "current user client-certificate-data is not a PEM certificate"
+		if command -v openssl >/dev/null 2>&1; then
+			openssl x509 -noout -in "$work/client.crt" >/dev/null 2>&1 ||
+				fail "current user client-certificate-data is not a usable X.509 certificate"
+		fi
+		grep -q -- 'PRIVATE KEY' "$work/client.key" ||
+			fail "current user client-key-data is not a PEM private key"
+		grep -q -- 'ENCRYPTED' "$work/client.key" &&
+			fail "current user client-key-data must not be encrypted"
+	fi
+	rm -f -- "$work/ca.pem" "$work/client.crt" "$work/client.key" "$normalized"
+}
+
+validate_kubeconfig
+pass "kubeconfig validated offline (HTTPS, inline CA and credentials; no exec or external files)"
+
+# Shared jq helpers for OCI repository parsing, Secret refs, SMTP validation, and semver comparison.
+# shellcheck disable=SC2016
+readonly JQ_LIB='
+def strip_repo:
+	if (type != "string") or (length == 0) or test("[[:space:]]") then error("live image is empty or contains whitespace") else . end
+	| if contains("@") then
+		(split("@") | if length != 2 then error("malformed digest separator in live image") else . end) as $p
+		| if ($p[1] | test("^sha256:[0-9a-f]{64}$") | not) then error("malformed digest in live image") else $p[0] end
+	  else . end
+	| split("/") as $s
+	| if ($s | length) == 0 or any($s[]; length == 0) then error("empty path segment in live image") else . end
+	| ($s[-1]) as $last
+	| (if ($last | contains(":")) then
+		($last | split(":") | if length != 2 then error("malformed tag in live image") else . end) as $tp
+		| if ($tp[0] | length == 0) or ($tp[1] | test("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$") | not) then error("malformed tag in live image")
+		  else ($s[0:-1] + [$tp[0]]) end
+	   else $s end) as $rs
+	| ($rs | join("/")) as $repo
+	| if ($rs | length) == 1 then
+		if ($rs[0] | test("^[a-z0-9]+([._-]+[a-z0-9]+)*$") | not) then error("invalid image repository: " + $repo) else $repo end
+	  else
+		if (($rs[0] | contains(".")) or ($rs[0] | contains(":")) or ($rs[0] == "localhost")) then
+			if ($rs[0] | test("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$") | not) or ($rs[0] | contains("..")) then
+				error("invalid registry host in live image: " + $repo)
+			else . end
+		elif ($rs[0] | test("^[a-z0-9]+([._-]+[a-z0-9]+)*$") | not) then error("invalid repository namespace in live image: " + $repo)
+		else . end
+		| if any($rs[1:][]; test("^[a-z0-9]+([._-]+[a-z0-9]+)*$") | not) then error("invalid repository path in live image: " + $repo)
+		  else $repo end
+	  end;
+def valid_secret_name($w):
+	if (type != "string") or (length == 0) or (length > 253) or (test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$") | not) then error($w + " names an invalid Secret") else . end;
+def valid_key_name($w):
+	if (type != "string") or (length == 0) or (length > 253) or (test("^[-._a-zA-Z0-9]+$") | not) then error($w + " names an invalid Secret key") else . end;
+def env_map:
+	if type != "array" then error("container has no env list") else . end
+	| reduce .[] as $e ({};
+		if ($e | type) != "object" or (($e.name | type) != "string") or ($e.name == "") then error("an env entry has no name")
+		elif has($e.name) then error("duplicate env entry: " + $e.name)
+		else . + {($e.name): $e} end);
+def require_secret_ref($env; $var):
+	($env[$var] // error("missing env " + $var)) as $it
+	| if ($it | has("value")) then error($var + " uses a plain value; must use valueFrom.secretKeyRef")
+	  elif (($it.valueFrom | type) != "object") or (($it.valueFrom | keys) != ["secretKeyRef"]) then error($var + " must use only valueFrom.secretKeyRef")
+	  elif $it.valueFrom.secretKeyRef.optional == true then error($var + " must not mark its Secret optional")
+	  else {name: ($it.valueFrom.secretKeyRef.name | valid_secret_name($var)), key: ($it.valueFrom.secretKeyRef.key | valid_key_name($var))} end;
+def missing_smtp_refs($env; $secret; $require_present):
+	reduce [["LEPTOSKIT_CLOUD_SMTP_URL", "smtp-url"], ["LEPTOSKIT_CLOUD_MAIL_FROM", "mail-from"]][] as $p ([];
+		($env[$p[0]]) as $it
+		| if $it == null then
+			if $require_present then error("missing " + $p[0])
+			else . + [{name: $p[0], valueFrom: {secretKeyRef: {name: $secret, key: $p[1]}}}] end
+		  elif ($it | has("value")) then error($p[0] + " uses a plain value; production requires Secret " + $secret + "/" + $p[1])
+		  elif (($it.valueFrom | type) != "object") or (($it.valueFrom | keys) != ["secretKeyRef"]) then error($p[0] + " must use only valueFrom.secretKeyRef")
+		  elif $it.valueFrom.secretKeyRef.optional == true then error($p[0] + " must not mark its Secret optional")
+		  elif ($it.valueFrom.secretKeyRef.name != $secret) or ($it.valueFrom.secretKeyRef.key != $p[1]) then error($p[0] + " must reference " + $secret + "/" + $p[1])
+		  else . end);
+def semver_tuple($raw):
+	if ($raw | test("^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$") | not) then error("unreadable release annotation: " + $raw)
+	else ($raw | ltrimstr("v") | split(".") | map(tonumber)) end;
+def release_annotations_match($tag; $sha; $digest):
+	((.metadata.annotations["leptoskit.dev/release"] // "") == $tag)
+	and ((.metadata.annotations["leptoskit.dev/revision"] // "") == $sha)
+	and ((.metadata.annotations["leptoskit.dev/image-digest"] // "") == $digest)
+	and ((.spec.template.metadata.annotations["leptoskit.dev/release"] // "") == $tag)
+	and ((.spec.template.metadata.annotations["leptoskit.dev/revision"] // "") == $sha)
+	and ((.spec.template.metadata.annotations["leptoskit.dev/image-digest"] // "") == $digest);
+'
+
+short_sha="${RELEASE_SHA:0:12}"
+short_control_digest="${CONTROL_DIGEST#sha256:}"
+short_control_digest="${short_control_digest:0:12}"
+migration_job="control-migrate-${short_sha}-${short_control_digest}"
+migration_delete_hint="inspect and delete before retrying: kubectl -n $CONTROL_NAMESPACE get job $migration_job && kubectl -n $CONTROL_NAMESPACE delete job $migration_job"
+
+stage="preflight"
+note "release $RELEASE_TAG ($RELEASE_SHA)"
+
+read_resource() {
+	local namespace="$1" kind="$2" name="$3" dest="$4" optional="$5"
+	local args=(-n "$namespace" get "$kind" "$name" -o json)
+	[ "$optional" = "yes" ] && args+=(--ignore-not-found)
+	if ! kubectl "${args[@]}" >"$dest" 2>"$work/read.err"; then
+		if [ "$optional" = "yes" ] && grep -q '(NotFound)' "$work/read.err"; then
+			: >"$dest"
+			return 0
+		fi
+		grep -q '(Forbidden)' "$work/read.err" && fail "not authorized to read $kind/$namespace/$name (403 Forbidden)"
+		grep -q '(NotFound)' "$work/read.err" && fail "$kind/$namespace/$name was not found"
+		fail "cannot read $kind/$namespace/$name (API error)"
+	fi
+}
+
+# 1. Control Deployment: stale tag guard, Secret discovery, repository discovery, patch plan.
+stage="preflight: control"
+read_resource "$CONTROL_NAMESPACE" deployment control "$work/control.json" no
+
+if ! control_plan="$(
+	jq -er --arg tag "$RELEASE_TAG" --arg sha "$RELEASE_SHA" --arg digest "$CONTROL_DIGEST" "$JQ_LIB"'
+		if (.metadata.name // "") != "control" then error("expected Deployment/control")
+		elif .spec.paused == true then error("Deployment/control is paused")
+		elif ((.spec.replicas // 1) | type) != "number" or (.spec.replicas // 1) < 1 then error("Deployment/control has no running replicas")
+		else . end
+		| semver_tuple($tag) as $target_ver
+		| ([.metadata.annotations["leptoskit.dev/release"], .spec.template.metadata.annotations["leptoskit.dev/release"]]
+			| map(select(. != null and . != ""))) as $live_releases
+		| (reduce $live_releases[] as $live (null;
+			if semver_tuple($live) > $target_ver then error("refusing stale release " + $tag + ": cluster already runs " + $live) else null end)) as $_stale
+		| ((.spec.template.spec.containers // []) | map(select(.name == "control"))) as $m
+		| if ($m | length) != 1 then error("Deployment/control must have exactly one container named control") else . end
+		| $m[0] as $c
+		| if ($c.args // []) != ["serve"] then error("container control must run exactly [\"serve\"]") else . end
+		| ($c.image | strip_repo) as $repo
+		| ($repo + "@" + $digest) as $new_image
+		| ($c.env | env_map) as $env
+		| require_secret_ref($env; "LEPTOSKIT_CLOUD_AUTH_KEYS") as $auth
+		| require_secret_ref($env; "LEPTOSKIT_CLOUD_VAULT_KEYS") as $vault
+		| require_secret_ref($env; "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID") as $s3a
+		| require_secret_ref($env; "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY") as $s3s
+		| if $auth.name != $vault.name then error("auth and vault keys must be in the same Secret")
+		  elif $s3a.name != $s3s.name then error("S3 access and secret keys must be in the same Secret")
+		  elif $auth.name == "control-app" or $s3a.name == "control-app" then error("refusing to target CNPG Secret control-app")
+		  elif $auth.key == $vault.key then error("auth and vault keys must be distinct fields")
+		  elif $s3a.key == $s3s.key then error("S3 access and secret keys must be distinct fields")
+		  else . end
+		| ([$auth.key, $vault.key, "smtp-url", "mail-from"]) as $cf
+		| if ($cf | unique | length) != 4 then error("auth, vault, and SMTP fields must be distinct")
+		  elif $s3a.name == $auth.name and (($cf | index($s3a.key)) != null or ($cf | index($s3s.key)) != null) then
+			error("hot-storage fields collide with control Secret fields")
+		  else . end
+		| missing_smtp_refs($env; $auth.name; false) as $missing_smtp
+		| {
+			control_secret: $auth.name, hot_s3_secret: $s3a.name,
+			auth_field: $auth.key, vault_field: $vault.key,
+			s3_access_field: $s3a.key, s3_secret_field: $s3s.key,
+			control_repo: $repo, control_old_image: $c.image, control_image: $new_image,
+			up_to_date: (($c.image == $new_image) and (($missing_smtp | length) == 0) and release_annotations_match($tag; $sha; $digest)),
+			patch: {
+				metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
+				spec: {template: {
+					metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
+					spec: {containers: [({name: "control", image: $new_image} + (if ($missing_smtp | length) > 0 then {env: $missing_smtp} else {} end))]}
+				}}
+			}
+		}
+	' "$work/control.json" 2>"$work/control-plan.err"
+)"; then
+	cat "$work/control-plan.err" >&2
+	fail "Deployment/$CONTROL_NAMESPACE/control failed validation"
+fi
+
+control_secret="$(jq -r '.control_secret' <<<"$control_plan")"
+hot_s3_secret="$(jq -r '.hot_s3_secret' <<<"$control_plan")"
+auth_field="$(jq -r '.auth_field' <<<"$control_plan")"
+vault_field="$(jq -r '.vault_field' <<<"$control_plan")"
+s3_access_field="$(jq -r '.s3_access_field' <<<"$control_plan")"
+s3_secret_field="$(jq -r '.s3_secret_field' <<<"$control_plan")"
+control_repo="$(jq -r '.control_repo' <<<"$control_plan")"
+control_old_image="$(jq -r '.control_old_image' <<<"$control_plan")"
+control_image="$(jq -r '.control_image' <<<"$control_plan")"
+control_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$control_plan")"
+jq -c '.patch' <<<"$control_plan" >"$work/control-patch.json"
+chmod 600 "$work/control-patch.json"
+note "control image: $control_old_image -> $control_image"
+
+# 2. Migration Job template: validate, strip server-defaulted metadata/selector/labels, preserve securityContext & operator annotations.
+stage="preflight: migration template"
+read_resource "$CONTROL_NAMESPACE" job "$MIGRATION_TEMPLATE" "$work/migration-template.json" no
+
+if ! jq -e \
+	--arg job_name "$migration_job" --arg namespace "$CONTROL_NAMESPACE" \
+	--arg repo "$control_repo" --arg image "$control_image" \
+	--arg tag "$RELEASE_TAG" --arg sha "$RELEASE_SHA" --arg digest "$CONTROL_DIGEST" \
+	--arg release_key "${short_sha}-${short_control_digest}" \
+	--arg control_secret "$control_secret" --arg auth_field "$auth_field" --arg vault_field "$vault_field" \
+	--arg s3_secret "$hot_s3_secret" --arg s3_access_field "$s3_access_field" --arg s3_secret_field "$s3_secret_field" \
+	"$JQ_LIB"'
+	if (.metadata.name // "") != "control-migrate" then error("expected Job/control-migrate") else . end
+	| ((.spec.template.spec.containers // []) | map(select(.name == "migrate"))) as $matches
+	| if ($matches | length) != 1 then error("Job/control-migrate must have exactly one container named migrate") else . end
+	| $matches[0] as $m
+	| if ($m.args // []) != ["migrate"] then error("container migrate must run exactly [\"migrate\"]")
+	  elif ($m.image | strip_repo) != $repo then error("Job/control-migrate repository does not match Deployment/control")
+	  elif (.spec.template.spec.restartPolicy // "OnFailure") != "OnFailure" then error("Job/control-migrate must use restartPolicy OnFailure")
+	  else . end
+	| ($m.env | env_map) as $env
+	| if (require_secret_ref($env; "LEPTOSKIT_CLOUD_AUTH_KEYS") != {name: $control_secret, key: $auth_field})
+		or (require_secret_ref($env; "LEPTOSKIT_CLOUD_VAULT_KEYS") != {name: $control_secret, key: $vault_field})
+		or (require_secret_ref($env; "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID") != {name: $s3_secret, key: $s3_access_field})
+		or (require_secret_ref($env; "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY") != {name: $s3_secret, key: $s3_secret_field}) then
+		error("Job/control-migrate Secret references do not match Deployment/control")
+	  else . end
+	| missing_smtp_refs($env; $control_secret; false) as $missing_smtp
+	| {"app": "control-migrate", "leptoskit.dev/release-sha": $sha, "leptoskit.dev/release-key": $release_key} as $rl
+	| {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/control-digest": $digest, "leptoskit.dev/migration-source": "control-migrate"} as $ra
+	| ((.metadata.labels // {}) | del(.["batch.kubernetes.io/controller-uid"], .["batch.kubernetes.io/job-name"], .["controller-uid"], .["job-name"])) as $ml
+	| ((.metadata.annotations // {}) | del(.["kubectl.kubernetes.io/last-applied-configuration"])) as $ma
+	| ((.spec.template.metadata.labels // {}) | del(.["batch.kubernetes.io/controller-uid"], .["batch.kubernetes.io/job-name"], .["controller-uid"], .["job-name"])) as $tl
+	| (.spec.template.metadata.annotations // {}) as $ta
+	| del(.status)
+	| .apiVersion = "batch/v1" | .kind = "Job"
+	| .metadata = {name: $job_name, namespace: $namespace, labels: ($ml + $rl), annotations: ($ma + $ra)}
+	| .spec |= (
+		del(.selector, .manualSelector)
+		| .backoffLimit = (.backoffLimit // 5)
+		| .template.metadata = (((.template.metadata // {}) | del(.creationTimestamp)) + {labels: ($tl + $rl), annotations: ($ta + $ra)})
+		| .template.spec.restartPolicy = "OnFailure"
+		| .template.spec.containers |= map(if .name == "migrate" then .image = $image | .env = ((.env // []) + $missing_smtp) else . end))
+' "$work/migration-template.json" >"$work/migration-job.json" 2>"$work/migration-plan.err"; then
+	cat "$work/migration-plan.err" >&2
+	fail "Job/$CONTROL_NAMESPACE/$MIGRATION_TEMPLATE failed validation"
+fi
+chmod 600 "$work/migration-job.json"
+
+# 3. Workers & conditional notifications discovery.
+validate_workload() {
+	local file="$1" ns="$2" name="$3" container="$4" first_arg="$5" digest="$6"
+	jq -er --arg ns "$ns" --arg name "$name" --arg container "$container" --arg first_arg "$first_arg" \
+		--arg digest "$digest" --arg tag "$RELEASE_TAG" --arg sha "$RELEASE_SHA" "$JQ_LIB"'
+		if (.metadata.namespace // "") != $ns or (.metadata.name // "") != $name then error("expected " + $ns + "/" + $name)
+		elif .spec.paused == true then error($ns + "/" + $name + " is paused")
+		elif ((.spec.replicas // 1) | type) != "number" or (.spec.replicas // 1) < 1 then error($ns + "/" + $name + " has no running replicas")
+		else . end
+		| ((.spec.template.spec.containers // []) | map(select(.name == $container))) as $m
+		| if ($m | length) != 1 then error($ns + "/" + $name + " must have exactly one container named " + $container) else . end
+		| $m[0] as $c
+		| if (($c.args // []) | length) == 0 or $c.args[0] != $first_arg then error("container " + $container + " must start with " + $first_arg) else . end
+		| ($c.image | strip_repo) as $repo
+		| ($repo + "@" + $digest) as $new_image
+		| {repo: $repo, old_image: $c.image, image: $new_image, up_to_date: (($c.image == $new_image) and release_annotations_match($tag; $sha; $digest))}
+	' "$file"
+}
+
+stage="preflight: workers"
+read_resource "$WORKER_NAMESPACE" deployment cluster-worker "$work/cluster-worker.json" no
+worker_info="$(validate_workload "$work/cluster-worker.json" "$WORKER_NAMESPACE" cluster-worker cluster-worker run "$WORKER_DIGEST" 2>"$work/worker.err")" || {
+	cat "$work/worker.err" >&2
+	fail "Deployment/$WORKER_NAMESPACE/cluster-worker failed validation"
+}
+worker_image="$(jq -r '.image' <<<"$worker_info")"
+worker_old_image="$(jq -r '.old_image' <<<"$worker_info")"
+worker_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$worker_info")"
+note "cluster-worker image: $worker_old_image -> $worker_image"
+
+if ! notif_config="$(
+	jq -er '
+		def flag($args; $f):
+			reduce range(0; $args | length) as $i ({found: false, value: ""};
+				if $args[$i] == $f then {found: true, value: ($args[$i + 1] // "")}
+				elif ($args[$i] | startswith($f + "=")) then {found: true, value: ($args[$i] | sub("^" + $f + "="; ""))}
+				else . end);
+		(.spec.template.spec.containers[] | select(.name == "cluster-worker") | .args // []) as $args
+		| flag($args; "--notifications-namespace") as $ns
+		| flag($args; "--notifications-host") as $host
+		| flag($args; "--notifications-port") as $port
+		| if ($ns.found | not) and ($host.found | not) and ($port.found | not) then {configured: false, namespace: ""}
+		  elif $ns.found and $host.found and $port.found then
+			if ($ns.value | test("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$") | not) then error("invalid --notifications-namespace")
+			elif ($host.value | length) == 0 then error("empty --notifications-host")
+			elif ($port.value | test("^[1-9][0-9]{0,4}$") | not) then error("invalid --notifications-port")
+			else {configured: true, namespace: $ns.value} end
+		  else error("cluster-worker has partial --notifications-* arguments; expected all three or none") end
+	' "$work/cluster-worker.json" 2>"$work/notif-cfg.err"
+)"; then
+	cat "$work/notif-cfg.err" >&2
+	fail "Deployment/$WORKER_NAMESPACE/cluster-worker has invalid notifications configuration"
+fi
+notifications_configured="$(jq -r 'if .configured then "yes" else "no" end' <<<"$notif_config")"
+notifications_namespace="$(jq -r '.namespace' <<<"$notif_config")"
+
+read_resource "$WORKER_NAMESPACE" deployment build-worker "$work/build-worker.json" yes
+build_worker_present=no
+builder_repo=""
+builder_image=""
+builder_up_to_date=no
+if [ -s "$work/build-worker.json" ]; then
+	builder_info="$(validate_workload "$work/build-worker.json" "$WORKER_NAMESPACE" build-worker build-worker run "$BUILDER_DIGEST" 2>"$work/builder.err")" || {
+		cat "$work/builder.err" >&2
+		fail "Deployment/$WORKER_NAMESPACE/build-worker failed validation"
+	}
+	builder_repo="$(jq -r '.repo' <<<"$builder_info")"
+	builder_image="$(jq -r '.image' <<<"$builder_info")"
+	builder_old_image="$(jq -r '.old_image' <<<"$builder_info")"
+	builder_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$builder_info")"
+	build_worker_present=yes
+	note "build-worker image: $builder_old_image -> $builder_image"
+fi
+
+notifications_image=""
+hub_up_to_date=no
+if [ "$notifications_configured" = yes ]; then
+	stage="preflight: notifications"
+	if ! kubectl -n "$notifications_namespace" get deployment hub -o json >"$work/hub.json" 2>"$work/hub-read.err"; then
+		grep -q '(Forbidden)' "$work/hub-read.err" &&
+			fail "not authorized to read Deployment/$notifications_namespace/hub (403 Forbidden); apply setup/scripts/cloud_release_rbac_notifications.yaml"
+		grep -q '(NotFound)' "$work/hub-read.err" &&
+			fail "Deployment/$notifications_namespace/hub is missing even though cluster-worker configures notifications"
+		fail "cannot read Deployment/$notifications_namespace/hub (API error)"
+	fi
+	hub_info="$(validate_workload "$work/hub.json" "$notifications_namespace" hub hub --state "$NOTIFICATIONS_DIGEST" 2>"$work/hub.err")" || {
+		cat "$work/hub.err" >&2
+		fail "Deployment/$notifications_namespace/hub failed validation"
+	}
+	notifications_image="$(jq -r '.image' <<<"$hub_info")"
+	hub_old_image="$(jq -r '.old_image' <<<"$hub_info")"
+	hub_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$hub_info")"
+	note "notifications hub image: $hub_old_image -> $notifications_image"
+fi
+
+for workload in "$work/cluster-worker.json" "$work/build-worker.json" "$work/hub.json"; do
+	[ -s "$workload" ] || continue
+	jq -e --arg br "$builder_repo" '
+		[.spec.template.spec.containers[]?.args[]?]
+		| all((contains("leptoskit-cloud-builder@") | not) and (contains("leptoskit-cloud-builder:") | not)
+			and (if $br != "" then (contains($br + "@") | not) and (contains($br + ":") | not) else true end))
+	' "$workload" >/dev/null ||
+		fail "a worker carries the builder image in its arguments; this adapter only updates container images"
+done
+
+# 4. Authorization probes (including named Secret resourceNames) before Secret reads/mutations.
+stage="preflight: rbac"
+can_i() {
+	local verb="$1" resource="$2" ns="$3" hint="${4:-}" answer
+	if ! answer="$(kubectl auth can-i "$verb" "$resource" -n "$ns" 2>"$work/auth.err")"; then
+		[ "$answer" = "no" ] && fail "not authorized to $verb $resource in $ns${hint:+; $hint}"
+		fail "cannot check authorization for $verb $resource in $ns (API error)"
+	fi
+	[ "$answer" = "yes" ] || fail "not authorized to $verb $resource in $ns${hint:+; $hint}"
+}
+
+check_workload_watch_rbac() {
+	local ns="$1" hint="${2:-}"
+	can_i get pods "$ns" "$hint"
+	can_i list pods "$ns" "$hint"
+	can_i watch pods "$ns" "$hint"
+	can_i watch deployments "$ns" "$hint"
+	can_i watch replicasets "$ns" "$hint"
+}
+
+secret_rbac_hint="substitute the discovered Secret names ($control_secret, $hot_s3_secret) into resourceNames in setup/scripts/cloud_release_rbac.yaml and reapply"
+can_i patch deployment/control "$CONTROL_NAMESPACE"
+check_workload_watch_rbac "$CONTROL_NAMESPACE"
+for verb in create get list watch; do can_i "$verb" jobs "$CONTROL_NAMESPACE"; done
+can_i get "secret/$control_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
+can_i patch "secret/$control_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
+if [ "$hot_s3_secret" != "$control_secret" ]; then
+	can_i get "secret/$hot_s3_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
+	can_i patch "secret/$hot_s3_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
+fi
+
+can_i patch deployment/cluster-worker "$WORKER_NAMESPACE"
+check_workload_watch_rbac "$WORKER_NAMESPACE"
+[ "$build_worker_present" = yes ] && can_i patch deployment/build-worker "$WORKER_NAMESPACE"
+
+if [ "$notifications_configured" = yes ]; then
+	notif_hint="apply setup/scripts/cloud_release_rbac_notifications.yaml for $notifications_namespace"
+	can_i patch deployment/hub "$notifications_namespace" "$notif_hint"
+	check_workload_watch_rbac "$notifications_namespace" "$notif_hint"
+fi
+
+# 5. Confirm Secret keys (names only) and prepare mode-0600 merge patches.
+stage="preflight: secrets"
+secret_keys() {
+	local ns="$1" name="$2" dest="$3"
+	kubectl -n "$ns" get secret "$name" -o json 2>"$work/secret-read.err" |
+		jq -r '(.data // {}) | keys[]' >"$dest" 2>"$work/secret-parse.err" ||
+		fail "cannot read Secret/$ns/$name (authorization or API error)"
+}
+
+require_secret_key() {
+	grep -Fxq -- "$2" "$1" || fail "Secret/$3 is missing expected key $2"
+}
+
+secret_keys "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.keys"
+require_secret_key "$work/control-secret.keys" "$auth_field" "$control_secret"
+require_secret_key "$work/control-secret.keys" "$vault_field" "$control_secret"
+secret_keys "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.keys"
+require_secret_key "$work/hot-secret.keys" "$s3_access_field" "$hot_s3_secret"
+require_secret_key "$work/hot-secret.keys" "$s3_secret_field" "$hot_s3_secret"
+
+base64_value() { printf '%s' "$1" | base64 | tr -d '\n'; }
+
+control_secret_patch="$work/control-secret.patch.json"
+hot_secret_patch="$work/hot-secret.patch.json"
+auth_b64="$(base64_value "$auth_keys")"
+vault_b64="$(base64_value "$vault_keys")"
+smtp_b64="$(base64_value "$smtp_url")"
+mail_b64="$(base64_value "$mail_from")"
+s3_access_b64="$(base64_value "$s3_access_key")"
+s3_secret_b64="$(base64_value "$s3_secret_key")"
+cat >"$control_secret_patch" <<EOF
+{"data":{"$auth_field":"$auth_b64","$vault_field":"$vault_b64","smtp-url":"$smtp_b64","mail-from":"$mail_b64"}}
+EOF
+cat >"$hot_secret_patch" <<EOF
+{"data":{"$s3_access_field":"$s3_access_b64","$s3_secret_field":"$s3_secret_b64"}}
+EOF
+chmod 600 "$control_secret_patch" "$hot_secret_patch"
+unset auth_keys vault_keys s3_access_key s3_secret_key smtp_url mail_from \
+	auth_b64 vault_b64 smtp_b64 mail_b64 s3_access_b64 s3_secret_b64
+
+write_deployment_patch() {
+	local dest="$1" container="$2" image="$3" digest="$4"
+	jq -nc --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" '
+		{metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d}},
+		 spec: {template: {
+			metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d}},
+			spec: {containers: [{name: $c, image: $img}]}}}}
+	' >"$dest"
+	chmod 600 "$dest"
+}
+
+write_deployment_patch "$work/cluster-worker.patch.json" cluster-worker "$worker_image" "$WORKER_DIGEST"
+[ "$build_worker_present" = yes ] && write_deployment_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST"
+[ "$notifications_configured" = yes ] && write_deployment_patch "$work/hub.patch.json" hub "$notifications_image" "$NOTIFICATIONS_DIGEST"
+
+patch_secret() {
+	local ns="$1" name="$2" patch_file="$3" dry_run="${4:-}"
+	local args=(--type=merge --patch-file "$patch_file")
+	[ "$dry_run" = "server" ] && args+=(--dry-run=server)
+	if ! kubectl -n "$ns" patch secret "$name" "${args[@]}" >/dev/null 2>"$work/secret-patch.err"; then
+		grep -q '(Forbidden)' "$work/secret-patch.err" && fail "not authorized to patch Secret/$ns/$name"
+		grep -q '(Unauthorized)' "$work/secret-patch.err" && fail "authentication failed while patching Secret/$ns/$name"
+		grep -q '(NotFound)' "$work/secret-patch.err" && fail "Secret/$ns/$name was not found while patching"
+		grep -q '(Conflict)' "$work/secret-patch.err" && fail "Secret/$ns/$name changed during patch; retry"
+		fail "kubectl rejected the patch for Secret/$ns/$name"
+	fi
+}
+
+job_state() {
+	jq -er --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" --arg digest "$CONTROL_DIGEST" --arg image "$control_image" '
+		(.metadata.annotations // {}) as $a
+		| if $a["leptoskit.dev/revision"] != $sha or $a["leptoskit.dev/release"] != $tag or $a["leptoskit.dev/control-digest"] != $digest then
+			error("existing migration Job belongs to another release")
+		  else . end
+		| ((.spec.template.spec.containers // []) | map(select(.name == "migrate"))) as $m
+		| if ($m | length) != 1 or $m[0].image != $image then error("existing migration Job does not run the released control image") else . end
+		| (.status.conditions // []) as $c
+		| if any($c[]; .type == "Complete" and .status == "True") then "complete"
+		  elif any($c[]; .type == "Failed" and .status == "True") then "failed"
+		  else "active" end
+	' "$1"
+}
+
+dry_run_deployment() {
+	local ns="$1" name="$2" patch_file="$3"
+	if ! kubectl -n "$ns" patch deployment "$name" --type=strategic --patch-file "$patch_file" \
+		--dry-run=server >/dev/null 2>"$work/dry-run.err"; then
+		cat "$work/dry-run.err" >&2
+		fail "server dry-run failed for Deployment/$ns/$name"
+	fi
+}
+
+# 6. Preflight mode (server-side dry-run only; zero persistence).
+if [ "$preflight" = 1 ]; then
+	stage="preflight: dry run"
+	patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch" server
+	patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch" server
+	note "preflight would patch Secret/$CONTROL_NAMESPACE/$control_secret and Secret/$CONTROL_NAMESPACE/$hot_s3_secret"
+
+	read_resource "$CONTROL_NAMESPACE" job "$migration_job" "$work/preflight-migration.json" yes
+	if [ -s "$work/preflight-migration.json" ]; then
+		existing_state="$(job_state "$work/preflight-migration.json" 2>"$work/job-state.err")" || {
+			cat "$work/job-state.err" >&2
+			fail "Job/$CONTROL_NAMESPACE/$migration_job does not match this release; $migration_delete_hint"
+		}
+		[ "$existing_state" != "failed" ] || fail "migration Job/$CONTROL_NAMESPACE/$migration_job already failed; $migration_delete_hint"
+		note "preflight would reuse migration Job/$CONTROL_NAMESPACE/$migration_job (state: $existing_state)"
+	else
+		kubectl -n "$CONTROL_NAMESPACE" create --dry-run=server -f "$work/migration-job.json" >/dev/null 2>"$work/dry-run-create.err" || {
+			cat "$work/dry-run-create.err" >&2
+			fail "server dry-run failed for migration Job/$CONTROL_NAMESPACE/$migration_job"
+		}
+		note "preflight would create migration Job/$CONTROL_NAMESPACE/$migration_job"
+	fi
+
+	dry_run_deployment "$CONTROL_NAMESPACE" control "$work/control-patch.json"
+	dry_run_deployment "$WORKER_NAMESPACE" cluster-worker "$work/cluster-worker.patch.json"
+	if [ "$build_worker_present" = yes ]; then
+		dry_run_deployment "$WORKER_NAMESPACE" build-worker "$work/build-worker.patch.json"
+	else
+		note "SKIP Deployment/$WORKER_NAMESPACE/build-worker is not deployed"
+	fi
+	if [ "$notifications_configured" = yes ]; then
+		dry_run_deployment "$notifications_namespace" hub "$work/hub.patch.json"
+	else
+		note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker"
+	fi
+	pass "preflight succeeded; no Secret, Job, or Deployment was changed"
+	exit 0
+fi
+
+# 7. Patch Secrets before migration.
+stage="secrets"
+patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch"
+patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch"
+pass "updated auth, vault, SMTP, and hot-storage Secret fields"
+
+secret_keys "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.after.keys"
+for key in "$auth_field" "$vault_field" smtp-url mail-from; do
+	require_secret_key "$work/control-secret.after.keys" "$key" "$control_secret"
+done
+secret_keys "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.after.keys"
+for key in "$s3_access_field" "$s3_secret_field"; do
+	require_secret_key "$work/hot-secret.after.keys" "$key" "$hot_s3_secret"
+done
+pass "verified patched Secret key names"
+
+# 8. Resumable versioned migration Job before any Deployment patch.
+stage="migration"
+wait_for_migration() {
+	local deadline=$((SECONDS + MIGRATION_TIMEOUT_SECONDS)) state
+	while :; do
+		read_resource "$CONTROL_NAMESPACE" job "$migration_job" "$work/migration-state.json" no
+		state="$(job_state "$work/migration-state.json" 2>"$work/job-state.err")" || {
+			cat "$work/job-state.err" >&2
+			fail "migration Job/$CONTROL_NAMESPACE/$migration_job is mismatched; $migration_delete_hint"
+		}
+		case "$state" in
+		complete)
+			pass "migration Job/$CONTROL_NAMESPACE/$migration_job completed"
+			return 0
+			;;
+		failed) fail "migration Job/$CONTROL_NAMESPACE/$migration_job failed; serving workloads were not modified; $migration_delete_hint" ;;
+		active) ;;
+		*) fail "migration Job/$CONTROL_NAMESPACE/$migration_job reported unknown state: $state" ;;
+		esac
+		[ "$SECONDS" -lt "$deadline" ] || fail "migration Job/$CONTROL_NAMESPACE/$migration_job timed out after ${MIGRATION_TIMEOUT_SECONDS}s"
+		sleep "$MIGRATION_POLL_SECONDS"
+	done
+}
+
+handle_existing_migration() {
+	local existing_state
+	existing_state="$(job_state "$work/existing-migration.json" 2>"$work/job-state.err")" || {
+		cat "$work/job-state.err" >&2
+		fail "Job/$CONTROL_NAMESPACE/$migration_job exists for a different release or image; $migration_delete_hint"
+	}
+	case "$existing_state" in
+	complete) pass "reused completed migration Job/$CONTROL_NAMESPACE/$migration_job" ;;
+	failed) fail "migration Job/$CONTROL_NAMESPACE/$migration_job already failed; $migration_delete_hint" ;;
+	active)
+		note "waiting for running migration Job/$CONTROL_NAMESPACE/$migration_job"
+		wait_for_migration
+		;;
+	*) fail "migration Job/$CONTROL_NAMESPACE/$migration_job has unknown state: $existing_state" ;;
+	esac
+}
+
+read_resource "$CONTROL_NAMESPACE" job "$migration_job" "$work/existing-migration.json" yes
+if [ -s "$work/existing-migration.json" ]; then
+	handle_existing_migration
+elif ! kubectl -n "$CONTROL_NAMESPACE" create -f "$work/migration-job.json" >/dev/null 2>"$work/migration-create.err"; then
+	if grep -q 'AlreadyExists' "$work/migration-create.err"; then
+		read_resource "$CONTROL_NAMESPACE" job "$migration_job" "$work/existing-migration.json" no
+		handle_existing_migration
+	else
+		cat "$work/migration-create.err" >&2
+		fail "could not create migration Job/$CONTROL_NAMESPACE/$migration_job"
+	fi
+else
+	pass "created migration Job/$CONTROL_NAMESPACE/$migration_job"
+	wait_for_migration
+fi
+
+# 9. Roll out & verify Deployments.
+verify_deployment() {
+	local ns="$1" name="$2" container="$3" image="$4" digest="$5" smtp_secret="$6"
+	local dep_file="$work/$name.after.json" pods_file="$work/$name.pods.json" selector
+
+	read_resource "$ns" deployment "$name" "$dep_file" no
+	selector="$(jq -er '(.spec.selector.matchLabels // {}) | if length == 0 then error("no matchLabels") else . end | to_entries | sort_by(.key) | map(.key + "=" + .value) | join(",")' "$dep_file" 2>"$work/selector.err")" || {
+		cat "$work/selector.err" >&2
+		fail "Deployment/$ns/$name has no usable selector"
+	}
+	kubectl -n "$ns" get pods -l "$selector" -o json >"$pods_file" 2>"$work/pods.err" ||
+		fail "cannot read pods of Deployment/$ns/$name"
+
+	if ! jq -ers --arg c "$container" --arg img "$image" --arg d "$digest" --arg s "$smtp_secret" "$JQ_LIB"'
+		.[0] as $dep | .[1] as $pods
+		| ($dep.spec.replicas // 1) as $desired
+		| if ($dep.metadata.generation // -1) != ($dep.status.observedGeneration // -2) then error("controller has not observed latest generation")
+		  elif ($desired | type) != "number" or $desired < 1 then error("Deployment has no running replicas")
+		  elif ($dep.status.updatedReplicas // 0) != $desired then error("not all replicas are updated")
+		  elif ($dep.status.readyReplicas // 0) != $desired then error("not all replicas are ready")
+		  elif ($dep.status.unavailableReplicas // 0) != 0 then error("some replicas are unavailable")
+		  else . end
+		| (($dep.spec.template.spec.containers // []) | map(select(.name == $c))) as $tc
+		| if ($tc | length) != 1 or $tc[0].image != $img then error("template container does not run " + $img) else . end
+		| (if $s != "" then missing_smtp_refs($tc[0].env | env_map; $s; true) else [] end) as $_ts
+		| ([($pods.items // [])[] | select((.metadata.deletionTimestamp // null) == null)]) as $live
+		| (reduce $live[] as $p (0;
+			($p.metadata.name // "<unnamed>") as $pn
+			| if ($p.status.phase // "") != "Running" then error("pod " + $pn + " is not Running") else . end
+			| (($p.spec.containers // []) | map(select(.name == $c))) as $pc
+			| if ($pc | length) != 1 or $pc[0].image != $img then error("pod " + $pn + " does not run " + $img) else . end
+			| (if $s != "" then missing_smtp_refs($pc[0].env | env_map; $s; true) else [] end) as $_ps
+			| (($p.status.containerStatuses // []) | map(select(.name == $c))) as $cs
+			| if ($cs | length) != 1 then error("pod " + $pn + " missing container status")
+			  elif $cs[0].ready != true then error("pod " + $pn + " is not ready")
+			  elif ($cs[0].state | has("running") | not) then error("pod " + $pn + " is not running")
+			  elif ($cs[0].image != $img) and ((($cs[0].imageID // "") | contains($d)) | not) then
+				error("pod " + $pn + " reports wrong image")
+			  else . + 1 end)) as $verified
+		| if $verified < $desired then error("only " + ($verified | tostring) + " ready pods, expected " + ($desired | tostring)) else true end
+	' "$dep_file" "$pods_file" >/dev/null 2>"$work/verify.err"; then
+		cat "$work/verify.err" >&2
+		fail "Deployment/$ns/$name failed verification; prior completed targets remain serving (no automatic rollback)"
+	fi
+}
+
+rollout_deployment() {
+	local ns="$1" name="$2" container="$3" image="$4" digest="$5" patch_file="$6" up_to_date="$7" smtp_secret=""
+	stage="rollout: $ns/$name"
+	if [ "$up_to_date" = "yes" ]; then
+		note "Deployment/$ns/$name already matches $RELEASE_TAG ($image); skipping patch"
+	elif ! kubectl -n "$ns" patch deployment "$name" --type=strategic --patch-file "$patch_file" \
+		>/dev/null 2>"$work/deployment-patch.err"; then
+		cat "$work/deployment-patch.err" >&2
+		fail "could not patch Deployment/$ns/$name; prior completed targets remain serving (no automatic rollback)"
+	fi
+	if ! kubectl -n "$ns" rollout status "deployment/$name" --timeout "$ROLLOUT_TIMEOUT" \
+		>"$work/rollout.out" 2>"$work/rollout.err"; then
+		cat "$work/rollout.err" >&2
+		fail "Deployment/$ns/$name did not complete its rollout; prior completed targets remain serving (no automatic rollback)"
+	fi
+	[ "$ns" = "$CONTROL_NAMESPACE" ] && [ "$name" = "control" ] && smtp_secret="$control_secret"
+	verify_deployment "$ns" "$name" "$container" "$image" "$digest" "$smtp_secret"
+	pass "Deployment/$ns/$name is ready on $image"
+}
+
+rollout_deployment "$CONTROL_NAMESPACE" control control "$control_image" "$CONTROL_DIGEST" "$work/control-patch.json" "$control_up_to_date"
+rollout_deployment "$WORKER_NAMESPACE" cluster-worker cluster-worker "$worker_image" "$WORKER_DIGEST" "$work/cluster-worker.patch.json" "$worker_up_to_date"
+
+if [ "$build_worker_present" = yes ]; then
+	rollout_deployment "$WORKER_NAMESPACE" build-worker build-worker "$builder_image" "$BUILDER_DIGEST" "$work/build-worker.patch.json" "$builder_up_to_date"
+else
+	note "SKIP Deployment/$WORKER_NAMESPACE/build-worker is not deployed; BUILDER_DIGEST has no in-cluster target"
+fi
+
+if [ "$notifications_configured" = yes ]; then
+	rollout_deployment "$notifications_namespace" hub hub "$notifications_image" "$NOTIFICATIONS_DIGEST" "$work/hub.patch.json" "$hub_up_to_date"
+else
+	note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker; NOTIFICATIONS_DIGEST has no in-cluster target"
+fi
+
+stage="summary"
+note "release $RELEASE_TAG ($RELEASE_SHA) is live"
+note "  control:        $control_image"
+note "  cluster-worker: $worker_image"
+[ "$build_worker_present" = yes ] && note "  build-worker:   $builder_image"
+[ "$notifications_configured" = yes ] && note "  hub:            $notifications_image"
+note "  migration:      Job/$CONTROL_NAMESPACE/$migration_job"
