@@ -32,17 +32,190 @@ on:
         required: false
         default: "linux/amd64,linux/arm64"
         type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Version tag (vMAJOR.MINOR.PATCH) that must resolve to release_sha
+        required: true
+        type: string
+      release_sha:
+        description: Full lowercase 40-character commit SHA the release tag must resolve to
+        required: true
+        type: string
+    outputs:
+      control_digest:
+        description: "sha256 digest of the published multi-platform leptoskit-cloud-control manifest"
+        value: ${{ jobs.digests.outputs.control_digest }}
+      worker_digest:
+        description: "sha256 digest of the published multi-platform leptoskit-cloud-worker manifest"
+        value: ${{ jobs.digests.outputs.worker_digest }}
+      builder_digest:
+        description: "sha256 digest of the published multi-platform leptoskit-cloud-builder manifest"
+        value: ${{ jobs.digests.outputs.builder_digest }}
+      notifications_digest:
+        description: "sha256 digest of the published multi-platform leptoskit-cloud-notifications manifest"
+        value: ${{ jobs.digests.outputs.notifications_digest }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-images-${{ github.ref }}
+  # One publisher per release tag, even when its tag and main are separate runs.
+  group: cloud-images-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  guard:
+    name: verify publication trust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      mode: ${{ steps.plan.outputs.mode }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+      arches: ${{ steps.plan.outputs.arches }}
+      revision: ${{ steps.plan.outputs.revision }}
+      checkout_ref: ${{ steps.plan.outputs.checkout_ref }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+    steps:
+      - name: plan the build
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          TRUSTED_REPOSITORY: leptoskit/leptoskit
+          REQUESTED_PLATFORMS: ${{ inputs.platforms || '' }}
+          RELEASE_TAG: ${{ inputs.release_tag || '' }}
+          RELEASE_SHA: ${{ inputs.release_sha || '' }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$*" >&2
+            exit 1
+          }
+
+          platforms="${REQUESTED_PLATFORMS:-linux/amd64,linux/arm64}"
+          IFS=',' read -r -a requested <<< "$platforms"
+          canonical=""
+          arches=""
+          for platform in "${requested[@]}"; do
+            platform="${platform//[[:space:]]/}"
+            [ -n "$platform" ] || continue
+            case "$platform" in
+              linux/amd64) arch=amd64 ;;
+              linux/arm64) arch=arm64 ;;
+              *) fail "Unsupported OCI platform: ${platform}" ;;
+            esac
+            case ",${canonical}," in
+              *",${platform},"*) continue ;;
+            esac
+            canonical="${canonical:+${canonical},}${platform}"
+            arches="${arches:+${arches} }${arch}"
+          done
+          [ -n "$canonical" ] || fail "No OCI platforms requested"
+
+          # Publication needs a trigger this repository controls. A pull_request_target run reports
+          # the base repository and a main-like ref, so the event is checked before the ref.
+          trusted="false"
+          case "${EVENT_NAME}" in
+            push | release | workflow_dispatch) trusted="true" ;;
+          esac
+          case "${REF}" in
+            refs/pull/*) trusted="false" ;;
+          esac
+
+          mode="build-only"
+          publish="false"
+          revision="${SHA}"
+          checkout_ref=""
+          release_tag=""
+
+          if [ -n "$RELEASE_TAG" ] || [ -n "$RELEASE_SHA" ]; then
+            mode="release"
+          fi
+          if [ "$trusted" != "true" ]; then
+            mode="build-only"
+          fi
+
+          if [ "$mode" = "release" ]; then
+            [ -n "$RELEASE_TAG" ] || fail "release_tag is required when release_sha is set"
+            [ -n "$RELEASE_SHA" ] || fail "release_sha is required when release_tag is set"
+            case "$REF" in
+              "refs/tags/${RELEASE_TAG}" | refs/heads/main) ;;
+              *) fail "Refusing to publish from ${REF}: a release runs on its tag or on main" ;;
+            esac
+            [ "$REPOSITORY" = "$TRUSTED_REPOSITORY" ] \
+              || fail "Refusing to publish: ${REPOSITORY} is not ${TRUSTED_REPOSITORY}"
+            [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+              || fail "release_sha must be a lowercase 40-character commit SHA, got '${RELEASE_SHA}'"
+            [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
+              || fail "release_tag must be a v-prefixed semver tag such as v1.2.3, got '${RELEASE_TAG}'"
+            release_tag="$RELEASE_TAG"
+            revision="$RELEASE_SHA"
+            checkout_ref="$RELEASE_SHA"
+            publish="true"
+          elif [ "$trusted" = "true" ] && [ "$REF" = "refs/heads/main" ]; then
+            mode="main"
+            publish="true"
+          fi
+
+          {
+            printf 'mode=%s\n' "$mode"
+            printf 'publish=%s\n' "$publish"
+            printf 'platforms=%s\n' "$canonical"
+            printf 'arches=%s\n' "$arches"
+            printf 'revision=%s\n' "$revision"
+            printf 'checkout_ref=%s\n' "$checkout_ref"
+            printf 'release_tag=%s\n' "$release_tag"
+          } >> "$GITHUB_OUTPUT"
+
+      # The caller names a tag and a commit; both must exist, agree, and sit on main's history.
+      - name: verify release tag and commit
+        if: steps.plan.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.plan.outputs.release_tag }}
+          RELEASE_SHA: ${{ steps.plan.outputs.revision }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$*" >&2
+            exit 1
+          }
+
+          ref="repos/${REPOSITORY}/git/ref/tags/${RELEASE_TAG}"
+          if ! object="$(gh api "$ref" --jq '[.object.type, .object.sha] | @tsv')"; then
+            fail "Tag ${RELEASE_TAG} does not exist in ${REPOSITORY}."
+          fi
+          read -r object_type object_sha <<< "$object"
+
+          if [ "$object_type" = "tag" ]; then
+            if ! object_sha="$(gh api "repos/${REPOSITORY}/git/tags/${object_sha}" --jq '.object.sha')"; then
+              fail "Cannot dereference the tag object for ${RELEASE_TAG}."
+            fi
+          fi
+
+          if [ "$object_sha" != "$RELEASE_SHA" ]; then
+            fail "${RELEASE_TAG} resolves to ${object_sha}, not ${RELEASE_SHA}."
+          fi
+
+          ahead_by="$(gh api "repos/${REPOSITORY}/compare/main...${RELEASE_SHA}" --jq '.ahead_by')"
+          if [ "$ahead_by" != "0" ]; then
+            fail "${RELEASE_SHA} is not on main (ahead_by=${ahead_by}); release images come from main only."
+          fi
+
+          echo "${RELEASE_TAG} resolves to ${RELEASE_SHA} on main."
+
   images:
     name: Build ${{ matrix.image.name }} (${{ matrix.platform.arch }})
+    needs: guard
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     permissions:
@@ -80,21 +253,42 @@ jobs:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ needs.guard.outputs.checkout_ref }}
           persist-credentials: false
+
+      - name: verify checkout revision
+        if: needs.guard.outputs.publish == 'true'
+        env:
+          SOURCE_REVISION: ${{ needs.guard.outputs.revision }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$head_sha" != "$SOURCE_REVISION" ]; then
+            echo "::error::Checked out ${head_sha}, expected ${SOURCE_REVISION}."
+            exit 1
+          fi
 
       - name: build native OCI image
         id: build
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH: ${{ needs.guard.outputs.publish }}
+          SOURCE_REVISION: ${{ needs.guard.outputs.revision }}
+          VERSION_LABEL: ${{ needs.guard.outputs.release_tag || needs.guard.outputs.revision }}
+          PLATFORMS: ${{ needs.guard.outputs.platforms }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ matrix.image.name }}
           DOCKERFILE: ${{ matrix.image.dockerfile }}
           TARGET: ${{ matrix.image.target }}
           ARCH: ${{ matrix.platform.arch }}
           PLATFORM: ${{ matrix.platform.oci }}
-          PLATFORMS: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
         run: |
           set -euo pipefail
+
+          fail() {
+            echo "::error::$*" >&2
+            exit 1
+          }
+
           case ",${PLATFORMS}," in
             *",${PLATFORM},"*) ;;
             *)
@@ -105,34 +299,37 @@ jobs:
           esac
 
           image="ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE_NAME}"
+          build_args=(
+            --platform "${PLATFORM}"
+            --file "${DOCKERFILE}"
+            --target "${TARGET}"
+            --label "org.opencontainers.image.revision=${SOURCE_REVISION}"
+            --label "org.opencontainers.image.version=${VERSION_LABEL}"
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            --cache-from "type=registry,ref=${image}:buildcache-${ARCH}"
+          )
+
           docker buildx create --name leptoskit-cloud --driver docker-container --use >/dev/null
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            docker buildx build \
-              --platform "${PLATFORM}" \
-              --file "${DOCKERFILE}" \
-              --target "${TARGET}" \
-              --cache-from "type=registry,ref=${image}:buildcache-${ARCH}" \
-              .
+          # Rehearsals build exactly like a release and skip every registry write.
+          if [ "${PUBLISH}" != "true" ]; then
+            docker buildx build "${build_args[@]}" .
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io || true' EXIT
+          printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 
-          docker buildx build \
-            --platform "${PLATFORM}" \
-            --file "${DOCKERFILE}" \
-            --target "${TARGET}" \
-            --cache-from "type=registry,ref=${image}:buildcache-${ARCH}" \
+          docker buildx build "${build_args[@]}" \
             --cache-to "type=registry,ref=${image}:buildcache-${ARCH},mode=max" \
             --output "type=image,name=${image},push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file metadata.json \
             .
 
-          digest="$(jq -r '."containerimage.digest"' metadata.json)"
-          grep -Eq '^sha256:[a-f0-9]{64}$' <<< "$digest"
+          digest="$(jq -r '."containerimage.digest" // empty' metadata.json)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] \
+            || fail "Buildx returned no manifest digest for ${IMAGE_NAME} (${PLATFORM})."
           printf '%s\n' "$digest" > "${IMAGE_NAME}-${ARCH}.digest"
           echo "built=true" >> "$GITHUB_OUTPUT"
 
@@ -146,8 +343,8 @@ jobs:
 
   merge:
     name: Publish multi-arch ${{ matrix.name }}
-    needs: images
-    if: github.event_name != 'pull_request'
+    needs: [guard, images]
+    if: needs.guard.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -169,35 +366,200 @@ jobs:
           path: digests
           merge-multiple: true
 
-      - name: create and push multi-arch manifest
+      - name: publish multi-arch manifest
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ matrix.name }}
+          IMAGE_MODE: ${{ needs.guard.outputs.mode }}
+          SOURCE_REVISION: ${{ needs.guard.outputs.revision }}
+          RELEASE_TAG: ${{ needs.guard.outputs.release_tag }}
+          EXPECTED_ARCHES: ${{ needs.guard.outputs.arches }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE_NAME}"
-          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io || true' EXIT
 
-          shopt -s nullglob
-          sources=()
-          for file in digests/*.digest; do
-            digest="$(tr -d '[:space:]' < "$file")"
-            sources+=("${image}@${digest}")
-          done
-          if [ "${#sources[@]}" -eq 0 ]; then
-            echo "No architecture digests found for ${IMAGE_NAME}" >&2
+          fail() {
+            echo "::error::$*" >&2
             exit 1
+          }
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE_NAME}"
+          read -r -a requested_arches <<< "${EXPECTED_ARCHES}"
+          [ "${#requested_arches[@]}" -gt 0 ] || fail "No architectures requested for ${IMAGE_NAME}"
+
+          # Every requested architecture must be present. A manifest with a missing architecture
+          # looks complete to `docker pull` and then fails at runtime on the absent platform.
+          declare -A built_digest=()
+          for arch in "${requested_arches[@]}"; do
+            file="digests/${IMAGE_NAME}-${arch}.digest"
+            [ -f "$file" ] || fail "Missing ${arch} digest for ${IMAGE_NAME}; refusing to publish a partial manifest."
+            digest="$(tr -d '[:space:]' < "$file")"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Invalid ${arch} digest for ${IMAGE_NAME}: ${digest}"
+            built_digest["$arch"]="$digest"
+          done
+          expected_platforms="$(printf '%s\n' "${requested_arches[@]}" | sort | paste -sd' ' -)"
+
+          work="$(mktemp -d)"
+          err="${work}/stderr"
+          trap 'rm -rf "${work}"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
+          # Reads hit a private package, so authenticate before deciding whether a tag exists.
+          printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+          inspect() {
+            docker buildx imagetools inspect "$@"
+          }
+
+          # Registry reads land in files: the bytes a tag serves are what a registry names by
+          # digest, and a shell variable would strip trailing newlines and change that digest.
+          read_manifest() {
+            local ref="$1" file="$2"
+            inspect "${ref}" --raw >"${file}" 2>"${err}"
+          }
+
+          # A per-architecture build publishes an index when buildx attached provenance. Resolve
+          # the linux/<arch> manifest so its config can be read, and hand buildx the index itself so
+          # the composed release index keeps the attestations of a native multi-arch build.
+          resolved_manifest=""
+          resolve_source() {
+            local source="$1" arch="$2" file
+            file="${work}/source-${arch}.json"
+            read_manifest "${image}@${source}" "${file}" \
+              || fail "Cannot read ${image}@${source}: $(tr '\n' ' ' <"${err}")"
+            if jq -e '(.manifests | type) == "array"' >/dev/null "${file}"; then
+              resolved_manifest="$(jq -r --arg arch "${arch}" \
+                '[.manifests[] | select((.platform.os // "") == "linux" and (.platform.architecture // "") == $arch) | .digest] | first // empty' \
+                "${file}")"
+              [ -n "${resolved_manifest}" ] || fail "${image}@${source} carries no linux/${arch} manifest"
+            else
+              resolved_manifest="${source}"
+            fi
+          }
+
+          # The image config is the positive statement about what a manifest contains, so read the
+          # revision label on both architectures before reusing or publishing an index.
+          assert_revision() {
+            local digest="$1" arch="$2" where="$3" labels revision
+            labels="$(inspect "${image}@${digest}" --format '{{json .Image.Config.Labels}}' 2>"${err}")" \
+              || fail "Cannot read the ${arch} image config of ${where}: $(tr '\n' ' ' <"${err}")"
+            revision="$(jq -r '."org.opencontainers.image.revision" // empty' <<< "${labels:-null}" 2>/dev/null || true)"
+            [ "${revision}" = "${SOURCE_REVISION}" ] \
+              || fail "${where} ${arch} image config names revision '${revision}', expected ${SOURCE_REVISION}"
+          }
+
+          published_arches=""
+          verify_index() {
+            local file="$1" where="$2" arch digest
+            jq -e '
+              .schemaVersion == 2
+              and ((.mediaType // "") == "application/vnd.oci.image.index.v1+json"
+                   or (.mediaType // "") == "application/vnd.docker.distribution.manifest.list.v2+json")
+              and (.manifests | type) == "array"
+            ' >/dev/null "${file}" \
+              || fail "${where} is not a multi-platform index"
+            published_arches="$(jq -r '[.manifests[] | select((.platform.os // "") == "linux") | .platform.architecture] | sort | join(" ")' "${file}")"
+            [ "${published_arches}" = "${expected_platforms}" ] \
+              || fail "${where} publishes [${published_arches}], expected [${expected_platforms}]"
+            for arch in "${requested_arches[@]}"; do
+              digest="$(jq -r --arg arch "${arch}" \
+                '[.manifests[] | select((.platform.os // "") == "linux" and (.platform.architecture // "") == $arch) | .digest] | first // empty' \
+                "${file}")"
+              [ -n "${digest}" ] || fail "${where} has no linux/${arch} manifest"
+              assert_revision "${digest}" "${arch}" "${where}"
+            done
+          }
+
+          # The content digest is the sha256 of the exact manifest bytes the registry serves, so
+          # hash the file a read wrote instead of parsing buildx's human-readable output.
+          manifest_digest() {
+            local file="$1" digest
+            [ -s "${file}" ] || fail "Empty manifest read; refusing to hash it"
+            digest="$(sha256sum "${file}" | cut -d' ' -f1)"
+            [[ "${digest}" =~ ^[a-f0-9]{64}$ ]] || fail "Cannot hash the manifest read into ${file}"
+            printf 'sha256:%s\n' "${digest}"
+          }
+
+          # A tag that moves between the read that was verified and the read that is recorded must
+          # fail. The first file already holds the verified bytes; the second read must match them.
+          confirm_digest() {
+            local ref="$1" first="$2" second="$3" digest
+            digest="$(manifest_digest "${first}")"
+            read_manifest "${ref}" "${second}" \
+              || fail "Cannot re-read ${ref}: $(tr '\n' ' ' <"${err}")"
+            [ "$(manifest_digest "${second}")" = "${digest}" ] \
+              || fail "${ref} changed between reads; refusing to record ${digest}"
+            printf '%s\n' "${digest}"
+          }
+
+          # Hash a tag's current bytes after confirming a second read serves the same bytes.
+          stable_digest() {
+            local ref="$1" first="$2" second="$3"
+            read_manifest "${ref}" "${first}" \
+              || fail "Cannot read ${ref}: $(tr '\n' ' ' <"${err}")"
+            confirm_digest "${ref}" "${first}" "${second}"
+          }
+
+          # Only an explicit registry 404 means the tag does not exist. A denied, throttled, failed
+          # or timed-out read is an error and must stop the run instead of leading to an overwrite.
+          manifest_absent() {
+            local message="$1"
+            if grep -Eqi 'unauthori[sz]ed|forbidden|denied|rate.?limit|too many requests|timed? ?out|timeout|connection (reset|refused)|no such host|EOF|certificate|x509|(^|[^0-9])(401|403|429|5[0-9][0-9])([^0-9]|$)' <<< "${message}"; then
+              return 1
+            fi
+            grep -Eq 'MANIFEST_UNKNOWN|(^|[^0-9])404([^0-9]|$)|: not found' <<< "${message}"
+          }
+
+          published=""
+          if [ "${IMAGE_MODE}" = "release" ]; then
+            tag_ref="${image}:${RELEASE_TAG}"
+
+            # A release tag has exactly one writer: reuse the published index when it provably
+            # names this revision, and create it once when the registry reports it absent.
+            if read_manifest "${tag_ref}" "${work}/release-index.json"; then
+              verify_index "${work}/release-index.json" "${tag_ref}"
+              published="$(confirm_digest "${tag_ref}" "${work}/release-index.json" "${work}/release-confirm.json")"
+              echo "${tag_ref} already publishes ${published} for ${SOURCE_REVISION}; reusing it."
+            else
+              message="$(tr '\n' ' ' <"${err}")"
+              manifest_absent "${message}" || fail "Cannot read ${tag_ref}: ${message}"
+
+              sources=()
+              for arch in "${requested_arches[@]}"; do
+                resolve_source "${built_digest[$arch]}" "${arch}"
+                assert_revision "${resolved_manifest}" "${arch}" "${IMAGE_NAME} ${arch} build"
+                sources+=("${image}@${built_digest[$arch]}")
+              done
+
+              docker buildx imagetools create --tag "${tag_ref}" "${sources[@]}" >/dev/null
+              read_manifest "${tag_ref}" "${work}/release-index.json" \
+                || fail "Cannot read ${tag_ref} after publishing: $(tr '\n' ' ' <"${err}")"
+              verify_index "${work}/release-index.json" "${tag_ref}"
+              published="$(confirm_digest "${tag_ref}" "${work}/release-index.json" "${work}/release-confirm.json")"
+            fi
+
+            [ -n "${published}" ] || fail "No published manifest digest for ${tag_ref}"
+          elif [ "${IMAGE_MODE}" = "main" ]; then
+            tag_names=("${SOURCE_REVISION}" "main")
+            tags=()
+            for tag in "${tag_names[@]}"; do
+              tags+=(--tag "${image}:${tag}")
+            done
+            sources=()
+            for arch in "${requested_arches[@]}"; do
+              sources+=("${image}@${built_digest[$arch]}")
+            done
+
+            docker buildx imagetools create "${tags[@]}" "${sources[@]}" >/dev/null
+            published="$(stable_digest "${image}:${tag_names[0]}" "${work}/main-${tag_names[0]}.json" "${work}/main-${tag_names[0]}-confirm.json")"
+            for tag in "${tag_names[@]}"; do
+              actual="$(stable_digest "${image}:${tag}" "${work}/main-${tag}.json" "${work}/main-${tag}-confirm.json")"
+              [ "${actual}" = "${published}" ] || fail "${image}:${tag} points at ${actual}, expected ${published}"
+            done
+          else
+            fail "Refusing to publish from mode ${IMAGE_MODE}"
           fi
 
-          tags=("--tag" "${image}:${GITHUB_SHA}")
-          if [ "${GITHUB_REF_NAME:-}" = "main" ]; then
-            tags+=("--tag" "${image}:main")
-          fi
-
-          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
-          digest="$(docker buildx imagetools inspect "${image}:${GITHUB_SHA}" --format '{{json .Manifest.Digest}}' | jq -r .)"
-          printf '%s@%s\n' "${image}" "${digest}" > "${IMAGE_NAME}.digest.txt"
+          [[ "${published}" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Invalid manifest digest for ${image}: ${published}"
+          printf '%s@%s\n' "${image}" "${published}" > "${IMAGE_NAME}.digest.txt"
           grep -Eq '@sha256:[a-f0-9]{64}$' "${IMAGE_NAME}.digest.txt"
           cat "${IMAGE_NAME}.digest.txt"
 
@@ -206,3 +568,76 @@ jobs:
         with:
           name: ${{ matrix.name }}-digest
           path: ${{ matrix.name }}.digest.txt
+
+  # The four workflow outputs come from the four artifacts the publish matrix uploaded, so each
+  # name maps to exactly one image and nothing is inferred from ordering.
+  digests:
+    name: collect published digests
+    needs: [guard, merge]
+    if: needs.guard.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      control_digest: ${{ steps.collect.outputs.control_digest }}
+      worker_digest: ${{ steps.collect.outputs.worker_digest }}
+      builder_digest: ${{ steps.collect.outputs.builder_digest }}
+      notifications_digest: ${{ steps.collect.outputs.notifications_digest }}
+    steps:
+      - name: download digest pins
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: leptoskit-cloud-*-digest
+          path: digests
+          merge-multiple: true
+
+      - name: map digests to workflow outputs
+        id: collect
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$*" >&2
+            exit 1
+          }
+
+          names=(
+            leptoskit-cloud-control
+            leptoskit-cloud-worker
+            leptoskit-cloud-builder
+            leptoskit-cloud-notifications
+          )
+          keys=(
+            control_digest
+            worker_digest
+            builder_digest
+            notifications_digest
+          )
+
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          seen=""
+          for index in "${!names[@]}"; do
+            name="${names[$index]}"
+            key="${keys[$index]}"
+            file="digests/${name}.digest.txt"
+            [ -f "$file" ] || fail "Missing published digest artifact for ${name}"
+
+            pin="$(tr -d '[:space:]' < "$file")"
+            case "$pin" in
+              "${prefix}/${name}@"sha256:*) ;;
+              *) fail "${name} digest pin '${pin}' does not name ${prefix}/${name}@<digest>" ;;
+            esac
+
+            digest="${pin#"${prefix}/${name}@"}"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "${name} has an invalid digest: ${digest}"
+
+            # Four images never share a manifest. An equal digest would mean a crossed mapping.
+            case " ${seen} " in
+              *" ${digest} "*) fail "${name} reuses digest ${digest} from another image" ;;
+            esac
+            seen="${seen:+${seen} }${digest}"
+
+            printf '%s=%s\n' "$key" "$digest" >> "$GITHUB_OUTPUT"
+            printf '%s=%s\n' "$key" "$digest"
+          done
