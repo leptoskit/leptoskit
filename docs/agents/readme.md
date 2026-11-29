@@ -66,5 +66,6 @@ The Flutter widget audit behind the component catalog's Flutter table is [`.audi
 
 - [Hosted deployment service](hosted-deployment-service.md): account isolation, dedicated workers, billing, state and operator recovery.
 - [Cloud platform operations](cloud-platform.md): generated k3s infrastructure, add-ons, secret references, node growth and recovery checks.
+- [Cloud release credentials](cloud-release-secrets.md): the dedicated 1Password vault, its `Deployment` and `Runtime` items, the wrapper that resolves them once per release, and what never sees the service-account token.
 - [Hosted pilot deployment and acceptance](hosted-pilot-acceptance.md): Linux release bundles, systemd installation, Cloudflare routing and credentialed cloud/payment acceptance.
 - [Notifications handoff](notifications-handoff/readme.md): where the Firebase-parity work stands, the ordered task list, the review reports behind it, and how to work on it from a cloud session.
