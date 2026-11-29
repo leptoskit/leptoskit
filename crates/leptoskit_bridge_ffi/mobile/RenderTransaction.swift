@@ -259,6 +259,19 @@ struct VectorStroke: Decodable, Equatable {
     }
 }
 
+/// Runs `body` with implicit layer animations off, committing after it returns.
+///
+/// A commit flushes layout, which can ask the host view to paint its vector layers again. Committing once
+/// `body` has returned keeps that second paint out of the exclusive access a mutating `VectorLayers.paint`
+/// holds, which would otherwise trap.
+@MainActor
+func withLayerActionsDisabled(_ body: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    body()
+}
+
 /// Paints a drawing with one shape layer per paint: each path's fill, then its stroke, in order.
 ///
 /// Outline points are mapped onto the frame before stroking, so stroke widths are set in frame units: as given
@@ -285,15 +298,14 @@ struct VectorLayers {
     private var geometry: Geometry?
 
     /// Shows `drawing` under `host` at `host`'s size and scale, redoing only the work that changed.
+    ///
+    /// Call it within `withLayerActionsDisabled`, whose commit runs after this mutation, so the layout it
+    /// starts cannot paint these layers again while they are being changed.
     mutating func paint(_ drawing: VectorDrawing?, in host: CALayer) {
         let geometry = Geometry(size: host.bounds.size, scale: host.contentsScale)
         let rebuild = drawing != self.drawing
 
         guard rebuild || geometry != self.geometry else { return }
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
 
         if rebuild {
             for item in painted {

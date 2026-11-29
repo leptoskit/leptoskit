@@ -253,7 +253,7 @@ final class VectorView: UIView {
     }
 
     private func paint() {
-        shapes.paint(drawing, in: layer)
+        withLayerActionsDisabled { shapes.paint(drawing, in: layer) }
     }
 }
 
