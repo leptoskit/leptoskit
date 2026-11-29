@@ -12,6 +12,7 @@ use leptoskit_cloud::billing::SubscriptionStatus;
 use leptoskit_cloud::server::Call;
 use leptoskit_cloud::server::Checkout;
 use leptoskit_cloud::server::ControlConfig;
+use leptoskit_cloud::server::MeterEvent;
 use leptoskit_cloud::server::NewCustomer;
 use leptoskit_cloud::server::PaymentError;
 use leptoskit_cloud::server::Payments;
@@ -38,6 +39,15 @@ pub const PRO_PRICE: &str = "price_pro";
 /// [`taking_payment_for_two_plans`] sells.
 pub const TEAM_PRICE: &str = "price_team";
 
+/// One metered usage event recorded by [`Till`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedMeterEvent {
+	pub event_name: String,
+	pub customer: String,
+	pub value: u64,
+	pub identifier: String,
+}
+
 #[derive(Debug, Default)]
 struct Drawer {
 	customers: Vec<(Uuid, String)>,
@@ -45,6 +55,7 @@ struct Drawer {
 	charges: HashMap<String, String>,
 	checkouts: Vec<(String, String)>,
 	portals: Vec<String>,
+	meter_events: Vec<RecordedMeterEvent>,
 	stale: Option<Subscription>,
 	down: bool,
 }
@@ -82,6 +93,11 @@ impl Till {
 	/// Every customer a portal page was handed out for.
 	pub fn portals(&self) -> Vec<String> {
 		self.open().portals.clone()
+	}
+
+	/// Every metered usage event posted so far.
+	pub fn meter_events(&self) -> Vec<RecordedMeterEvent> {
+		self.open().meter_events.clone()
 	}
 
 	/// What the provider says the subscription `id` is from now on.
@@ -202,6 +218,19 @@ impl Payments for Till {
 			Ok(self.open().charges.get(id).cloned())
 		})
 	}
+
+	fn report_meter_event<'a>(&'a self, event: MeterEvent<'a>) -> Call<'a, ()> {
+		Box::pin(async move {
+			self.up()?;
+			self.open().meter_events.push(RecordedMeterEvent {
+				event_name: event.event_name.to_owned(),
+				customer: event.customer.to_owned(),
+				value: event.value,
+				identifier: event.identifier.to_owned(),
+			});
+			Ok(())
+		})
+	}
 }
 
 /// A control plane's configuration that takes payment through `till`, with
@@ -215,6 +244,7 @@ pub fn taking_payment(till: &Till) -> impl FnOnce(&mut ControlConfig) + use<> {
 			webhook_secret: WEBHOOK_SECRET.to_owned(),
 			livemode: false,
 			prices: BTreeMap::from([("pro".to_owned(), PRO_PRICE.to_owned())]),
+			meter_events: BTreeMap::new(),
 			automatic_tax: false,
 		});
 	}
@@ -958,4 +988,332 @@ pub async fn an_own_cap_is_held_to_the_plan_the_organisation_moves_to(app: &App,
 		.await
 		.refused(403, "spend_cap_reached");
 	shop.on("deployment", "production", 3).await.expect(404);
+}
+
+/// Payment config with Stripe Billing Meter Events enabled for Linux build
+/// minutes and XS compute seconds.
+pub fn taking_metered_payment(till: &Till) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let till = till.clone();
+	move |config| {
+		config.catalogue = Some(super::billing::catalogue());
+		config.payments = Some(PaymentsConfig {
+			provider: Arc::new(till),
+			webhook_secret: WEBHOOK_SECRET.to_owned(),
+			livemode: false,
+			prices: BTreeMap::from([("pro".to_owned(), PRO_PRICE.to_owned())]),
+			meter_events: BTreeMap::from([
+				(
+					"build_minutes_linux".to_owned(),
+					"lk_build_minutes_linux".to_owned(),
+				),
+				(
+					"compute_seconds_xs".to_owned(),
+					"lk_compute_seconds_xs".to_owned(),
+				),
+			]),
+			automatic_tax: false,
+		});
+	}
+}
+
+/// Payment config where `hobby` enforces scale limits (`max_size = "xs"`,
+/// `max_replicas = 1`, `require_sleep = true`) and `pro` allows larger
+/// always-on workloads.
+pub fn taking_payment_with_scale_limits(till: &Till) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let till = till.clone();
+	move |config| {
+		config.catalogue = Some(
+			leptoskit_cloud::server::catalogue_from_json(
+				r#"{
+					"currency": "usd",
+					"plans": [
+						{
+							"id": "hobby", "name": "Hobby", "monthly": 0,
+							"allowances": { "build_minutes_linux": 100 },
+							"limits": {
+								"organizations": 2,
+								"projects": 1,
+								"custom_domains": 0,
+								"max_size": "xs",
+								"max_replicas": 1,
+								"require_sleep": true
+							}
+						},
+						{
+							"id": "pro", "name": "Pro", "monthly": 2900, "included_usage": 1000,
+							"allowances": { "build_minutes_linux": 500 },
+							"limits": {
+								"custom_domains": 10,
+								"max_size": "l",
+								"max_replicas": 10,
+								"require_sleep": false
+							},
+							"spend_cap": 5000
+						}
+					],
+					"meters": {
+						"build_minutes_linux": { "minor": 10 },
+						"compute_seconds_xs": { "minor": 1, "per": 100 },
+						"compute_seconds_m": { "minor": 4, "per": 100 }
+					}
+				}"#,
+			)
+			.expect("scale-limited catalogue"),
+		);
+		config.payments = Some(PaymentsConfig {
+			provider: Arc::new(till),
+			webhook_secret: WEBHOOK_SECRET.to_owned(),
+			livemode: false,
+			prices: BTreeMap::from([("pro".to_owned(), PRO_PRICE.to_owned())]),
+			meter_events: BTreeMap::new(),
+			automatic_tax: false,
+		});
+	}
+}
+
+/// When Stripe meter events are configured, paid organisations can raise their
+/// spend cap past the plan default, billable usage deltas are exported
+/// idempotently with deterministic identifiers, failed provider calls retry
+/// cleanly, and free plans are never exported.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap(
+	app: &App,
+	till: &Till,
+) {
+	use leptoskit_cloud::tables::MeterExport;
+	use leptoskit_cloud::tables::Organization;
+
+	let shop = Shop::open(app).await;
+	let (org, ana) = (shop.org.as_str(), shop.as_ana());
+
+	// Subscribe Ana's org to `pro`.
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		ana,
+	)
+	.await
+	.expect(200);
+	runs(app, till, "evt_m1", "sub_m1", PRO_PRICE).await;
+	is_on(&shop, "pro").await;
+
+	// With metered billing configured, raising the cap past `pro`'s default
+	// (50) is allowed so customers can authorise metered overage.
+	let raised = app
+		.call(
+			"set_spend_cap",
+			json!({ "organization": org, "cap": 500 }),
+			ana,
+		)
+		.await;
+	assert_eq!(
+		raised.expect(200).json(),
+		json!({ "cap": 500, "own": true })
+	);
+
+	// Ship 3 build minutes on `pro` (0 allowance -> 3 billable).
+	super::billing::ship_after(&shop, b"meter-1", 180).await;
+	shop.sweep().await;
+
+	let org_row = Organization::query()
+		.filter(|row| row.slug.eq(org))
+		.first(&app.system())
+		.await
+		.expect("org")
+		.expect("org exists");
+	let period = chrono::Utc::now().format("%Y-%m").to_string();
+
+	let events = till.meter_events();
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(events[0].event_name, "lk_build_minutes_linux");
+	assert_eq!(events[0].customer, FIRST_CUSTOMER);
+	assert_eq!(events[0].value, 3);
+	assert_eq!(
+		events[0].identifier,
+		format!("lk:{}:{period}:build_minutes_linux:3", org_row.id.uuid())
+	);
+
+	// Sweeping again without new usage exports nothing.
+	shop.sweep().await;
+	assert_eq!(till.meter_events().len(), 1);
+
+	// While provider is down, new usage does not advance MeterExport and
+	// retries cleanly once provider recovers.
+	super::billing::ship_after(&shop, b"meter-2", 120).await;
+	till.down(true);
+	shop.sweep().await;
+	assert_eq!(till.meter_events().len(), 1);
+	let export_row = MeterExport::query()
+		.filter(|row| row.organization_id.eq(org_row.id))
+		.first(&app.system())
+		.await
+		.expect("export row")
+		.expect("export row exists");
+	assert_eq!(export_row.exported_quantity, 3);
+
+	till.down(false);
+	shop.sweep().await;
+	let events = till.meter_events();
+	assert_eq!(events.len(), 2, "{events:?}");
+	assert_eq!(events[1].value, 2);
+	assert_eq!(
+		events[1].identifier,
+		format!("lk:{}:{period}:build_minutes_linux:5", org_row.id.uuid())
+	);
+
+	// A free-plan organisation is never exported even when over allowance.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	app.project(As::Session(&bob), &bob_org, "freeapp").await;
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": bob_org, "cap": 100 }),
+		As::Session(&bob),
+	)
+	.await
+	.refused(403, "payment_required");
+	let bob_digest =
+		super::shipping::upload(app, As::Session(&bob), &bob_org, "freeapp", b"free-build").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": bob_org,
+			"project": "freeapp",
+			"environment": "production",
+			"source": { "kind": "upload", "archive": bob_digest },
+			"config": { "app": { "database": "sqlite" } },
+			"host": "bob-laptop",
+		}),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	let job = shop.build.take().await;
+	shop.build
+		.finish(&job, super::shipping::built(&job, b"free-build", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&release, super::shipping::applied())
+		.await
+		.expect(200);
+	shop.sweep().await;
+	// Still only Ana's 2 meter events — nothing for Bob's free plan.
+	assert_eq!(till.meter_events().len(), 2);
+}
+
+/// Downgrading from a paid plan to `hobby` immediately queues a
+/// `SuspendEnvironment` (`PlanLimitExceeded`, `Sleep`) job for any placed
+/// environment whose scale exceeds `hobby`'s limits; re-subscribing to `pro`
+/// automatically resumes it on the next sweep.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
+	app: &App,
+	till: &Till,
+) {
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+	let (org, ana) = (shop.org.as_str(), shop.as_ana());
+
+	// Subscribe to `pro` and configure an oversized, always-on environment.
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		ana,
+	)
+	.await
+	.expect(200);
+	runs(app, till, "evt_d1", "sub_d1", PRO_PRICE).await;
+	is_on(&shop, "pro").await;
+
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": 0,
+			"scale": {
+				"app": { "size": "m", "min": 2, "max": 4, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	super::billing::ship_after(&shop, b"oversized-pro", 30).await;
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+
+	// Subscription ends -> downgraded to `hobby`. Suspension is queued
+	// immediately inside the webhook transaction.
+	ends(app, till, "evt_d2", "sub_d1", PRO_PRICE).await;
+	is_on(&shop, "hobby").await;
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	assert!(placement.suspended_at.is_some());
+
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "plan_limit_exceeded");
+	assert_eq!(suspend_job["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// Sweeping while still on `hobby` keeps it suspended.
+	shop.sweep().await;
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Upgrading back to `pro` clears the limit violation; sweep auto-resumes.
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		ana,
+	)
+	.await
+	.expect(200);
+	runs(app, till, "evt_d3", "sub_d2", PRO_PRICE).await;
+	is_on(&shop, "pro").await;
+
+	shop.sweep().await;
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_job, super::shipping::applied())
+		.await
+		.expect(200);
 }

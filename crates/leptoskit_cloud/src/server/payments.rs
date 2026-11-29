@@ -99,6 +99,23 @@ pub struct Subscription {
 	pub cancel_at_period_end: bool,
 }
 
+/// A metered usage delta to report to the payment provider's Billing Meter
+/// Events API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterEvent<'a> {
+	/// Provider meter event name (configured per meter code).
+	pub event_name: &'a str,
+	/// Provider customer ID (`cus_…`).
+	pub customer: &'a str,
+	/// Positive incremental usage quantity to report.
+	pub value: u64,
+	/// Deterministic idempotency identifier
+	/// (`lk:{org}:{period}:{meter}:{total}`).
+	pub identifier: &'a str,
+	/// Event timestamp.
+	pub timestamp: Timestamp,
+}
+
 /// Something that takes payment.
 pub trait Payments: Send + Sync + std::fmt::Debug {
 	/// The customer for an organisation, made if there is none: its ID.
@@ -112,6 +129,11 @@ pub trait Payments: Send + Sync + std::fmt::Debug {
 	fn subscription<'a>(&'a self, id: &'a str) -> Call<'a, Subscription>;
 	/// The customer the charge `id` was made to, when it has one.
 	fn charge_customer<'a>(&'a self, id: &'a str) -> Call<'a, Option<String>>;
+	/// Reports a metered usage event for an existing customer. Providers that
+	/// don't bill metered usage keep the default no-op implementation.
+	fn report_meter_event<'a>(&'a self, _event: MeterEvent<'a>) -> Call<'a, ()> {
+		Box::pin(async { Ok(()) })
+	}
 	/// What it was configured with that must never reach a log: its key.
 	fn secrets(&self) -> Vec<String> {
 		Vec::new()
@@ -135,6 +157,13 @@ pub struct PaymentsConfig {
 	/// The provider's price for each plan that is sold, by the plan's slug.
 	/// A plan without one can't be subscribed to here.
 	pub prices: BTreeMap<String, String>,
+	/// Optional mapping from [`crate::pricing::Meter::code`] to the payment
+	/// provider's Billing Meter event name (for example
+	/// `compute_seconds_xs -> lk_compute_seconds_xs`). When non-empty,
+	/// billable usage beyond plan allowances is exported via
+	/// [`Payments::report_meter_event`] and paid plans may raise their spend
+	/// cap above the plan default.
+	pub meter_events: BTreeMap<String, String>,
 	/// Whether checkout asks the provider to work out tax. It collects none
 	/// until the provider's account is registered where tax is owed.
 	pub automatic_tax: bool,
@@ -147,6 +176,7 @@ impl std::fmt::Debug for PaymentsConfig {
 			.field("provider", &self.provider)
 			.field("livemode", &self.livemode)
 			.field("prices", &self.prices)
+			.field("meter_events", &self.meter_events)
 			.field("automatic_tax", &self.automatic_tax)
 			.finish_non_exhaustive()
 	}
@@ -160,6 +190,23 @@ impl PaymentsConfig {
 			.find(|(_, candidate)| candidate.as_str() == price)
 			.map(|(plan, _)| plan.as_str())
 	}
+
+	/// Whether Stripe metered billing is configured for at least one meter.
+	#[must_use]
+	pub(crate) fn has_metered_billing(&self) -> bool {
+		!self.meter_events.is_empty()
+	}
+}
+
+/// Whether `name` is a valid provider billing meter event name (1–100 ASCII
+/// letters, digits, `_`, `-`, or `.`).
+#[must_use]
+pub fn is_meter_event_name(name: &str) -> bool {
+	!name.is_empty()
+		&& name.len() <= 100
+		&& name
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 /// Whether `id` is one of the provider's IDs: short, and of letters,
@@ -420,6 +467,29 @@ impl Stripe {
 		let answer = self.get(&format!("/v1/charges/{id}")).await?;
 		Ok(reference(&answer["customer"]))
 	}
+
+	async fn send_meter_event(&self, event: MeterEvent<'_>) -> Result<(), PaymentError> {
+		if !is_id(event.customer)
+			|| !is_meter_event_name(event.event_name)
+			|| event.identifier.is_empty()
+			|| event.value == 0
+		{
+			return Err(PaymentError::Unavailable);
+		}
+
+		let value = event.value.to_string();
+		let timestamp = event.timestamp.timestamp().to_string();
+		let form = [
+			("event_name", event.event_name),
+			("identifier", event.identifier),
+			("payload[stripe_customer_id]", event.customer),
+			("payload[value]", value.as_str()),
+			("timestamp", timestamp.as_str()),
+		];
+		self.post("/v1/billing/meter_events", &form, Some(event.identifier))
+			.await?;
+		Ok(())
+	}
 }
 
 impl Payments for Stripe {
@@ -441,6 +511,10 @@ impl Payments for Stripe {
 
 	fn charge_customer<'a>(&'a self, id: &'a str) -> Call<'a, Option<String>> {
 		Box::pin(self.read_charge_customer(id))
+	}
+
+	fn report_meter_event<'a>(&'a self, event: MeterEvent<'a>) -> Call<'a, ()> {
+		Box::pin(self.send_meter_event(event))
 	}
 
 	fn secrets(&self) -> Vec<String> {
@@ -905,6 +979,83 @@ mod tests {
 			.await
 			.unwrap_err();
 		assert!(matches!(err, PaymentError::Unavailable));
+
+		server.abort();
+	}
+
+	#[tokio::test]
+	async fn stripe_meter_event_posts_form_and_idempotency_key() {
+		use std::sync::Arc;
+
+		use leptoskit_axum::axum::Router;
+		use leptoskit_axum::axum::extract::State;
+		use leptoskit_axum::axum::http::HeaderMap;
+		use leptoskit_axum::axum::http::StatusCode;
+		use leptoskit_axum::axum::routing::post;
+		use tokio::sync::Mutex;
+
+		type Recorded = Arc<Mutex<Vec<(String, String, String)>>>;
+
+		let captured: Recorded = Arc::new(Mutex::new(Vec::new()));
+		let app = Router::new()
+			.route(
+				"/v1/billing/meter_events",
+				post(
+					|State(log): State<Recorded>, headers: HeaderMap, body: String| {
+						async move {
+							let version = headers
+								.get("stripe-version")
+								.and_then(|v| v.to_str().ok())
+								.unwrap_or("")
+								.to_owned();
+							let idem = headers
+								.get("idempotency-key")
+								.and_then(|v| v.to_str().ok())
+								.unwrap_or("")
+								.to_owned();
+							log.lock().await.push((version, idem, body));
+							(
+								StatusCode::OK,
+								leptoskit_axum::axum::Json(json!({ "identifier": "ok" })),
+							)
+						}
+					},
+				),
+			)
+			.with_state(captured.clone());
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let server = tokio::spawn(async move {
+			leptoskit_axum::axum::serve(listener, app).await.unwrap();
+		});
+
+		let stripe = Stripe::at(&format!("http://{addr}"), "rk_test_abc").unwrap();
+		let ts = at("2026-11-19T10:00:00Z");
+		let identifier = "lk:00000000-0000-0000-0000-000000000001:2026-11:compute_seconds_xs:1500";
+		stripe
+			.report_meter_event(MeterEvent {
+				event_name: "lk_compute_seconds_xs",
+				customer: "cus_123",
+				value: 500,
+				identifier,
+				timestamp: ts,
+			})
+			.await
+			.expect("meter event posts");
+
+		let recorded = captured.lock().await;
+		assert_eq!(recorded.len(), 1);
+		assert_eq!(recorded[0].0, STRIPE_API_VERSION);
+		assert_eq!(recorded[0].1, identifier);
+		let form: BTreeMap<String, String> = url::form_urlencoded::parse(recorded[0].2.as_bytes())
+			.into_owned()
+			.collect();
+		assert_eq!(form["event_name"], "lk_compute_seconds_xs");
+		assert_eq!(form["identifier"], identifier);
+		assert_eq!(form["payload[stripe_customer_id]"], "cus_123");
+		assert_eq!(form["payload[value]"], "500");
+		assert_eq!(form["timestamp"], ts.timestamp().to_string());
 
 		server.abort();
 	}

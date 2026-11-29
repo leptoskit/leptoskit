@@ -463,6 +463,8 @@ async fn place(
 		removing: false,
 		migrations: Json(Vec::new()),
 		schema_uncertain: false,
+		suspended_reason: None,
+		suspended_at: None,
 	}
 	.insert(tx)
 	.await?;
@@ -2762,6 +2764,68 @@ async fn database_steps(
 	Ok((database, notifications))
 }
 
+/// Queues a `Release` job that re-applies `live`'s saved [`ReleaseSpec`] so a
+/// suspended environment wakes back up with its database, notifications,
+/// routes, and leased secrets intact. Returns `false` if `live` has no saved
+/// spec to replay.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn queue_resume_release(
+	tx: &Tx,
+	organization: &Organization,
+	project: &Project,
+	environment: &Environment,
+	placement: &Placement,
+	live: &Deployment,
+) -> rpc::Result<bool> {
+	let Some(spec) = live.spec.0.clone() else {
+		return Ok(false);
+	};
+	let cluster_id = placement.cluster_id;
+	let cluster = Cluster::query()
+		.filter(|row| row.id.eq(cluster_id))
+		.one(tx)
+		.await?;
+	let (database, notifications) = database_steps(
+		tx,
+		&live.plan.0,
+		environment.id,
+		cluster.facts.0.postgres.as_ref(),
+	)
+	.await?;
+	let deployment_number = number(live.number);
+	jobs::queue(
+		tx,
+		Queue {
+			organization: organization.id,
+			deployment: Some(live.id),
+			environment: Some(environment.id),
+			cluster: Some(placement.cluster_id),
+			requirements: Vec::new(),
+			max_attempts: 1,
+			input: StoredInput::Release(Box::new(ReleaseInput {
+				deployment: DeploymentRef {
+					organization: organization.slug.clone(),
+					project: project.slug.clone(),
+					environment: environment.name.clone(),
+					number: deployment_number,
+				},
+				spec: RuntimeValue(spec),
+				migration: MigrationStep::None {
+					reason: "resuming a suspended environment changes no schema".to_owned(),
+				},
+				previous: Some(deployment_number),
+				database,
+				notifications,
+			})),
+		},
+	)
+	.await?;
+	Ok(true)
+}
+
 fn plural(count: usize, noun: &str) -> String {
 	if count == 1 {
 		format!("1 {noun}")
@@ -2924,6 +2988,10 @@ pub(crate) async fn release_finished(
 				job,
 			)
 			.await?;
+
+			// A newly applied release wakes any previously suspended placement.
+			placement.suspended_reason = None;
+			placement.suspended_at = None;
 
 			if changing.row.rollback_of.is_none() {
 				if let Some(build) = changing.row.build.0.as_ref() {

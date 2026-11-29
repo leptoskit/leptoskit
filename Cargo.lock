@@ -6172,6 +6172,7 @@ dependencies = [
  "leptoskit_axum",
  "leptoskit_cli",
  "leptoskit_cloud",
+ "leptoskit_cloud_platform",
  "leptoskit_db",
  "leptoskit_plugin_clipboard",
  "leptoskit_router",

@@ -4,6 +4,7 @@ pub mod addons;
 pub mod bootstrap;
 pub mod cli;
 pub mod config;
+pub mod pricing;
 pub mod tofu;
 mod topology;
 pub mod up;

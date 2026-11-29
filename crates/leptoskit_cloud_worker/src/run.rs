@@ -159,6 +159,7 @@ fn summary(outcome: &JobOutcome) -> String {
 	use leptoskit_cloud::workers::DestroyOutcome;
 	use leptoskit_cloud::workers::ReleaseOutcome;
 	use leptoskit_cloud::workers::RestoreOutcome;
+	use leptoskit_cloud::workers::SuspendOutcome;
 
 	match outcome {
 		JobOutcome::Release(ReleaseOutcome::Applied) => "applied".to_owned(),
@@ -169,7 +170,9 @@ fn summary(outcome: &JobOutcome) -> String {
 			format!("migrations failed: {reason}")
 		}
 		JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed) => "removed".to_owned(),
+		JobOutcome::SuspendEnvironment(SuspendOutcome::Suspended) => "suspended".to_owned(),
 		JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { reason })
+		| JobOutcome::SuspendEnvironment(SuspendOutcome::Failed { reason })
 		| JobOutcome::BackupDatabase(BackupOutcome::Failed { reason })
 		| JobOutcome::RestoreDatabase(RestoreOutcome::Failed { reason })
 		| JobOutcome::BuildServer(BuildOutcome::Failed { reason, .. })
@@ -267,6 +270,7 @@ fn kind_of(input: &JobInput) -> JobKind {
 		JobInput::BuildServer(_) => JobKind::BuildServer,
 		JobInput::Release(_) => JobKind::Release,
 		JobInput::DestroyEnvironment(_) => JobKind::DestroyEnvironment,
+		JobInput::SuspendEnvironment(_) => JobKind::SuspendEnvironment,
 		JobInput::BackupDatabase(_) => JobKind::BackupDatabase,
 		JobInput::RestoreDatabase(_) => JobKind::RestoreDatabase,
 		JobInput::Publish(_) => JobKind::Publish,

@@ -397,6 +397,78 @@ impl Cluster {
 			.await;
 		}
 	}
+
+	async fn suspend_environment(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> Result<(), RuntimeError> {
+		if hibernate {
+			return self.destroy_environment(environment).await;
+		}
+
+		let namespace = environment.namespace();
+		let namespaces = Api::<Namespace>::all(self.client.clone());
+		if namespaces
+			.get_opt(&namespace)
+			.await
+			.map_err(api_error)?
+			.is_none()
+		{
+			return Ok(());
+		}
+
+		// Remove managed autoscalers first so HPA and KEDA HTTP add-on cannot
+		// scale workloads back up while suspended. PVCs, Secrets, Services,
+		// Ingresses, and CloudNativePG Clusters are preserved.
+		let autoscaler_kinds: &[&str] = if self.profile.keda_http.is_some() {
+			&[
+				"ScaledObject",
+				"InterceptorRoute",
+				"HorizontalPodAutoscaler",
+			]
+		} else {
+			&["HorizontalPodAutoscaler"]
+		};
+		for resource in RESOURCES
+			.iter()
+			.copied()
+			.filter(|resource| autoscaler_kinds.contains(&resource.kind))
+		{
+			let existing = match self
+				.api(resource, &namespace)
+				.list(&ListParams::default().labels(SELECTOR))
+				.await
+			{
+				Ok(list) => list,
+				Err(kube::Error::Api(response)) if response.code == 404 => continue,
+				Err(error) => return Err(api_error(error)),
+			};
+			for object in prune_set(&existing.items, &BTreeSet::new()) {
+				deleted(
+					self.api(resource, &namespace)
+						.delete(&object, &DeleteParams::default())
+						.await,
+				)?;
+			}
+		}
+
+		let deployments = Api::<Deployment>::namespaced(self.client.clone(), &namespace);
+		let list = deployments
+			.list(&ListParams::default().labels(SELECTOR))
+			.await
+			.map_err(api_error)?;
+		let scale_zero = serde_json::json!({ "spec": { "replicas": 0 } });
+		for deployment in list.items {
+			let name = deployment.name_any();
+			deployments
+				.patch(&name, &PatchParams::default(), &Patch::Merge(&scale_zero))
+				.await
+				.map_err(api_error)?;
+		}
+
+		Ok(())
+	}
 }
 
 impl Runtime for Cluster {
@@ -431,6 +503,22 @@ impl Runtime for Cluster {
 				.map_err(|_| {
 					RuntimeError::Other("namespace deletion deadline exceeded".to_owned())
 				})?
+		})
+	}
+
+	fn suspend(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+		let environment = environment.clone();
+		Box::pin(async move {
+			tokio::time::timeout(
+				self.deadline,
+				self.suspend_environment(&environment, hibernate),
+			)
+			.await
+			.map_err(|_| RuntimeError::Other("environment suspend deadline exceeded".to_owned()))?
 		})
 	}
 }

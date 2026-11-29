@@ -6,17 +6,26 @@
 //! is *unpriced*: usage is still counted and shown, and nothing is capped
 //! or limited, because nothing says what the cap or the limit would be.
 
+use std::collections::HashMap;
+
 use leptoskit_auth::Account;
 use leptoskit_db::Id;
+use leptoskit_db::Tx;
 use leptoskit_rpc as rpc;
 
+use super::Services;
 use super::Shipping;
 use super::audit;
 use super::audit::Actor;
 use super::authorize;
+use super::deployments;
 use super::identity::caller;
 use super::identity::client;
+use super::jobs;
+use super::jobs::Queue;
+use super::jobs::StoredInput;
 use super::metering;
+use super::payments::PaymentsConfig;
 use super::services;
 use crate::access::Permission;
 use crate::billing::MeterPrice;
@@ -30,6 +39,7 @@ use crate::billing::UsageBill;
 use crate::billing::UsageCost;
 use crate::billing::UsageReport;
 use crate::deployments::CostLine;
+use crate::operator::JobState;
 use crate::pricing::Catalogue;
 use crate::pricing::EstimateInput;
 use crate::pricing::Limits;
@@ -37,11 +47,19 @@ use crate::pricing::Meter;
 use crate::pricing::Plan;
 use crate::pricing::Usage;
 use crate::tables::BillingAccount;
+use crate::tables::Cluster;
+use crate::tables::Deployment;
 use crate::tables::Domain;
 use crate::tables::Environment;
+use crate::tables::Job;
 use crate::tables::NewBillingAccount;
 use crate::tables::Organization;
+use crate::tables::Placement;
 use crate::tables::Project;
+use crate::workers::RuntimeValue;
+use crate::workers::SuspendEnvironmentInput;
+use crate::workers::SuspendMode;
+use crate::workers::SuspendReason;
 
 /// The catalogue and `organization`'s plan in it, or why it is unpriced.
 fn priced<'s>(
@@ -339,7 +357,7 @@ pub(crate) async fn estimate(
 	let cloud = crate::release::resolve_all(config)
 		.map_err(|error| rpc::Error::invalid(error.to_string()))?;
 
-	Ok(super::deployments::estimate(catalogue, plan, &cloud))
+	Ok(deployments::estimate(catalogue, plan, &cloud))
 }
 
 pub(crate) async fn set_spend_cap(
@@ -366,9 +384,16 @@ pub(crate) async fn set_spend_cap(
 		)));
 	}
 
-	// Usage beyond what a plan includes isn't invoiced yet, so nobody
-	// raises their own cap past the one the plan came with.
-	if let (Some(cap), Some(most)) = (cap, plan.spend_cap)
+	let metered_billing = services
+		.shipping()
+		.payments
+		.as_ref()
+		.is_some_and(PaymentsConfig::has_metered_billing);
+
+	// Without metered billing configured, usage beyond what a plan includes
+	// isn't invoiced yet, so nobody raises their own cap past the plan's own.
+	if !metered_billing
+		&& let (Some(cap), Some(most)) = (cap, plan.spend_cap)
 		&& cap > most
 	{
 		return Err(rpc::Error::forbidden(format!(
@@ -541,15 +566,16 @@ pub(crate) async fn refuse_over_cap(
 	Err(rpc::Error::forbidden(if plan.is_free() {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}); nothing new is deployed until next month, or on a paid plan. What runs \
-			 keeps running",
+			 ({month}); nothing new is deployed and running environments are put to sleep until \
+			 next month or a paid plan. Data and domains are kept",
 			organization.slug, plan.id
 		)
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
 			 beyond what the `{}` plan includes; an owner or a billing member can see it with \
-			 `usage` and raise it with `set_spend_cap`. What runs keeps running",
+			 `usage` and raise it with `set_spend_cap`. Running environments are put to sleep \
+			 until the cap is raised or next month begins; data and domains are kept",
 			organization.slug, plan.id
 		)
 	}))
@@ -753,6 +779,658 @@ pub(crate) async fn refuse_another_domain(
 	}
 
 	Ok(())
+}
+
+/// Chunk size for batched `IN (...)` queries in limit enforcement.
+const ENFORCE_CHUNK: usize = 500;
+
+/// Whether `organization` has reached its monthly spend cap (or exhausted a
+/// free plan's included usage). Unpriced organisations never reach a cap.
+async fn is_cap_reached(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Organization,
+	month: &str,
+) -> leptoskit_db::Result<bool> {
+	let Ok((catalogue, plan)) = priced(shipping, organization) else {
+		return Ok(false);
+	};
+	let rows = metering::rows(db, organization.id, month).await?;
+	let summary = bill(
+		catalogue,
+		plan,
+		metering::total(&rows),
+		own_cap(db, organization.id).await?,
+	);
+	Ok(summary.cap_reached)
+}
+
+/// Whether `live`'s planned processes exceed `organization`'s current plan
+/// limits (`max_size`, `max_replicas`, or `require_sleep`).
+fn plan_limits_exceeded(
+	shipping: &Shipping,
+	organization: &Organization,
+	environment_name: &str,
+	live: &Deployment,
+	cluster_wakes_sleeping: bool,
+) -> bool {
+	let Some(plan_limits) = limits(shipping, organization) else {
+		return false;
+	};
+	let resolved = (!cluster_wakes_sleeping)
+		.then(|| crate::release::resolve(&live.config.0, environment_name).ok())
+		.flatten();
+
+	live.plan.0.processes.iter().any(|process| {
+		if let Some(max_size) = plan_limits.max_size
+			&& process.size > max_size
+		{
+			return true;
+		}
+		if let Some(max_replicas) = plan_limits.max_replicas
+			&& (process.max > max_replicas || process.min > max_replicas)
+		{
+			return true;
+		}
+		if plan_limits.require_sleep && (!process.sleep || process.min > 0) {
+			if cluster_wakes_sleeping {
+				return true;
+			}
+			// On a cluster without KEDA wake-from-zero, `release::plan`
+			// upgrades sleeping processes to `min = 1, sleep = false`.
+			// Only flag `require_sleep` when the config itself requested
+			// staying awake.
+			if let Some(resolved) = &resolved {
+				let stays_awake = if process.kind == leptoskit_cloud_runtime::ProcessKind::App {
+					resolved.app.sleep != crate::size::Sleep::WhenIdle
+						|| resolved.app.scale.min() > 0
+				} else {
+					resolved.services.get(&process.name).is_some_and(|svc| {
+						svc.process.sleep != crate::size::Sleep::WhenIdle
+							|| svc.process.scale.min() > 0
+					})
+				};
+				if stays_awake {
+					return true;
+				}
+			}
+		}
+		false
+	})
+}
+
+async fn environment_has_active_job(
+	tx: &Tx,
+	environment_id: Id<Environment>,
+) -> leptoskit_db::Result<bool> {
+	Job::query()
+		.filter(|job| {
+			job.environment_id.eq(Some(environment_id))
+				& (job.state.eq(JobState::Queued)
+					| job.state.eq(JobState::Leased)
+					| job.state.eq(JobState::Unknown))
+		})
+		.exists(tx)
+		.await
+}
+
+/// Marks `placement` suspended and queues a `SuspendEnvironment` job in `tx`,
+/// returning `true` when queued. Never touches databases, volumes, domains,
+/// or secrets.
+async fn queue_suspend_in_tx(
+	tx: &Tx,
+	organization: &Organization,
+	project: &Project,
+	environment: &Environment,
+	placement: &mut Placement,
+	reason: SuspendReason,
+	mode: SuspendMode,
+) -> rpc::Result<bool> {
+	if placement.removing
+		|| placement.suspended_reason.is_some()
+		|| environment_has_active_job(tx, environment.id).await?
+	{
+		return Ok(false);
+	}
+
+	placement.suspended_reason = Some(reason.as_str().to_owned());
+	placement.suspended_at = Some(leptoskit_db::now());
+	placement.save(tx).await?;
+
+	let env_ref = deployments::environment_ref(organization, project, environment);
+	jobs::queue(
+		tx,
+		Queue {
+			organization: organization.id,
+			deployment: None,
+			environment: Some(environment.id),
+			cluster: Some(placement.cluster_id),
+			requirements: Vec::new(),
+			max_attempts: 1,
+			input: StoredInput::SuspendEnvironment(SuspendEnvironmentInput {
+				environment: RuntimeValue(env_ref),
+				reason,
+				mode,
+			}),
+		},
+	)
+	.await?;
+	audit::record_organization_system(
+		tx,
+		"environment.suspend",
+		organization.id,
+		Some(project.id),
+		Some(format!("{} ({reason})", environment.name)),
+	)
+	.await?;
+	Ok(true)
+}
+
+/// Immediately suspends any active live environments belonging to
+/// `organization` whose scale exceeds its newly applied plan limits (for
+/// example right after a Stripe downgrade webhook). Returns the number of
+/// environments queued for suspension.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn suspend_for_plan_downgrade(
+	tx: &Tx,
+	services: &Services,
+	organization: &Organization,
+) -> rpc::Result<u32> {
+	let shipping = services.shipping();
+	if limits(shipping, organization).is_none() {
+		return Ok(0);
+	}
+
+	let org_id = organization.id;
+	let projects = Project::query()
+		.filter(|row| row.organization_id.eq(org_id))
+		.all(tx)
+		.await?;
+	if projects.is_empty() {
+		return Ok(0);
+	}
+	let project_map: HashMap<Id<Project>, Project> =
+		projects.into_iter().map(|p| (p.id, p)).collect();
+	let project_ids: Vec<Id<Project>> = project_map.keys().copied().collect();
+
+	let mut environments = Vec::new();
+	for chunk in project_ids.chunks(ENFORCE_CHUNK) {
+		environments.extend(
+			Environment::query()
+				.filter(|row| row.project_id.in_list(chunk.to_vec()))
+				.all(tx)
+				.await?,
+		);
+	}
+	if environments.is_empty() {
+		return Ok(0);
+	}
+
+	let mut suspended = 0_u32;
+	for environment in environments {
+		let env_id = environment.id;
+		let Some(mut placement) = Placement::query()
+			.filter(|row| {
+				row.environment_id.eq(env_id)
+					& row.removing.eq(false)
+					& row.suspended_reason.is_null()
+			})
+			.first(tx)
+			.await?
+		else {
+			continue;
+		};
+		let Some(live) = Deployment::query()
+			.filter(|row| row.live_environment.eq(Some(env_id)))
+			.first(tx)
+			.await?
+		else {
+			continue;
+		};
+		let cluster_id = placement.cluster_id;
+		let cluster = Cluster::query()
+			.filter(|row| row.id.eq(cluster_id))
+			.one(tx)
+			.await?;
+		if !plan_limits_exceeded(
+			shipping,
+			organization,
+			&environment.name,
+			&live,
+			cluster.facts.0.wakes_sleeping,
+		) {
+			continue;
+		}
+		let Some(project) = project_map.get(&environment.project_id) else {
+			continue;
+		};
+		if queue_suspend_in_tx(
+			tx,
+			organization,
+			project,
+			&environment,
+			&mut placement,
+			SuspendReason::PlanLimitExceeded,
+			SuspendMode::Sleep,
+		)
+		.await?
+		{
+			suspended += 1;
+		}
+	}
+
+	Ok(suspended)
+}
+
+/// Clears `suspended_reason` / `suspended_at` if a `SuspendEnvironment` job
+/// failed, so the next sweeper pass can retry enforcing the limit.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn suspend_failed(tx: &Tx, job: &Job) -> rpc::Result<()> {
+	let Some(environment_id) = job.environment_id else {
+		return Ok(());
+	};
+	if let Some(mut placement) = Placement::query()
+		.filter(|row| row.environment_id.eq(environment_id) & row.removing.eq(false))
+		.first(tx)
+		.await?
+	{
+		placement.suspended_reason = None;
+		placement.suspended_at = None;
+		placement.save(tx).await?;
+	}
+	Ok(())
+}
+
+/// Enforces spend caps and plan limits across all placed live environments,
+/// queueing `SuspendEnvironment` (`Sleep`) jobs for environments over their
+/// cap or plan limits and queueing resume `Release` jobs once an organisation
+/// is back within limits (for example after raising its cap, upgrading plans,
+/// or rolling into a new UTC billing month).
+///
+/// Returns `(suspended, resumed)` counts.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn enforce_limits(services: &Services) -> rpc::Result<(u32, u32)> {
+	let shipping = services.shipping();
+	if shipping.catalogue.is_none() {
+		return Ok((0, 0));
+	}
+
+	let db = services.db();
+	let month = metering::period(leptoskit_db::now());
+	let mut cap_cache: HashMap<Id<Organization>, bool> = HashMap::new();
+	let mut suspended = 0_u32;
+	let mut resumed = 0_u32;
+	let mut cursor: Option<Id<Placement>> = None;
+
+	loop {
+		let placements = Placement::query()
+			.filter(|row| {
+				let active = row.removing.eq(false);
+				match cursor {
+					Some(after) => active & row.id.gt(after),
+					None => active,
+				}
+			})
+			.order_by(|row| row.id.asc())
+			.limit(ENFORCE_CHUNK as u64)
+			.all(db)
+			.await?;
+		let page_len = placements.len();
+		if placements.is_empty() {
+			break;
+		}
+		cursor = placements.last().map(|row| row.id);
+
+		let ctx = load_enforcement_context(db, &placements).await?;
+		for placement in placements {
+			let outcome =
+				enforce_one_placement(services, &placement, &ctx, &month, &mut cap_cache).await?;
+			suspended += u32::from(outcome == EnforcementAction::Suspended);
+			resumed += u32::from(outcome == EnforcementAction::Resumed);
+		}
+
+		if page_len < ENFORCE_CHUNK {
+			break;
+		}
+	}
+
+	Ok((suspended, resumed))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnforcementAction {
+	None,
+	Suspended,
+	Resumed,
+}
+
+struct EnforcementContext {
+	envs: HashMap<Id<Environment>, Environment>,
+	lives: HashMap<Id<Environment>, Deployment>,
+	projects: HashMap<Id<Project>, Project>,
+	orgs: HashMap<Id<Organization>, Organization>,
+	clusters: HashMap<Id<Cluster>, Cluster>,
+}
+
+async fn load_enforcement_context(
+	db: &leptoskit_db::Db,
+	placements: &[Placement],
+) -> leptoskit_db::Result<EnforcementContext> {
+	let env_ids: Vec<Id<Environment>> = placements.iter().map(|p| p.environment_id).collect();
+	let envs: HashMap<Id<Environment>, Environment> = Environment::query()
+		.filter(|row| row.id.in_list(env_ids.clone()))
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|e| (e.id, e))
+		.collect();
+	let lives: HashMap<Id<Environment>, Deployment> = Deployment::query()
+		.filter(|row| row.live_environment.in_list(env_ids))
+		.all(db)
+		.await?
+		.into_iter()
+		.filter_map(|d| d.live_environment.map(|id| (id, d)))
+		.collect();
+	let mut project_ids: Vec<Id<Project>> = envs.values().map(|e| e.project_id).collect();
+	project_ids.sort_unstable();
+	project_ids.dedup();
+	let projects: HashMap<Id<Project>, Project> = if project_ids.is_empty() {
+		HashMap::new()
+	} else {
+		Project::query()
+			.filter(|row| row.id.in_list(project_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|p| (p.id, p))
+			.collect()
+	};
+	let mut org_ids: Vec<Id<Organization>> = projects.values().map(|p| p.organization_id).collect();
+	org_ids.sort_unstable();
+	org_ids.dedup();
+	let orgs: HashMap<Id<Organization>, Organization> = if org_ids.is_empty() {
+		HashMap::new()
+	} else {
+		Organization::query()
+			.filter(|row| row.id.in_list(org_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|o| (o.id, o))
+			.collect()
+	};
+	let mut cluster_ids: Vec<Id<Cluster>> = placements.iter().map(|p| p.cluster_id).collect();
+	cluster_ids.sort_unstable();
+	cluster_ids.dedup();
+	let clusters: HashMap<Id<Cluster>, Cluster> = Cluster::query()
+		.filter(|row| row.id.in_list(cluster_ids))
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|c| (c.id, c))
+		.collect();
+
+	Ok(EnforcementContext {
+		envs,
+		lives,
+		projects,
+		orgs,
+		clusters,
+	})
+}
+
+async fn enforce_one_placement(
+	services: &Services,
+	placement: &Placement,
+	ctx: &EnforcementContext,
+	month: &str,
+	cap_cache: &mut HashMap<Id<Organization>, bool>,
+) -> rpc::Result<EnforcementAction> {
+	let Some(environment) = ctx.envs.get(&placement.environment_id) else {
+		return Ok(EnforcementAction::None);
+	};
+	let Some(live) = ctx.lives.get(&placement.environment_id) else {
+		return Ok(EnforcementAction::None);
+	};
+	let Some(project) = ctx.projects.get(&environment.project_id) else {
+		return Ok(EnforcementAction::None);
+	};
+	let Some(organization) = ctx.orgs.get(&project.organization_id) else {
+		return Ok(EnforcementAction::None);
+	};
+	let Some(cluster) = ctx.clusters.get(&placement.cluster_id) else {
+		return Ok(EnforcementAction::None);
+	};
+
+	let shipping = services.shipping();
+	let db = services.db();
+	let over_cap = if let Some(&cached) = cap_cache.get(&organization.id) {
+		cached
+	} else {
+		let reached = is_cap_reached(db, shipping, organization, month).await?;
+		cap_cache.insert(organization.id, reached);
+		reached
+	};
+	let over_plan = plan_limits_exceeded(
+		shipping,
+		organization,
+		&environment.name,
+		live,
+		cluster.facts.0.wakes_sleeping,
+	);
+
+	let desired_reason = if over_cap {
+		Some(SuspendReason::SpendCapReached)
+	} else if over_plan {
+		Some(SuspendReason::PlanLimitExceeded)
+	} else {
+		None
+	};
+
+	match placement.suspended_reason.as_deref() {
+		None => {
+			if let Some(reason) = desired_reason
+				&& try_suspend_placement(services, placement.id, reason).await?
+			{
+				return Ok(EnforcementAction::Suspended);
+			}
+		}
+		Some(existing @ ("spend_cap_reached" | "plan_limit_exceeded")) => {
+			let Some(reason) = desired_reason else {
+				if try_resume_placement(services, placement.id).await? {
+					return Ok(EnforcementAction::Resumed);
+				}
+				return Ok(EnforcementAction::None);
+			};
+			let target = reason.as_str();
+			if existing != target {
+				update_suspended_reason(db, placement.id, target).await?;
+			}
+		}
+		Some(_) => {}
+	}
+
+	Ok(EnforcementAction::None)
+}
+
+async fn update_suspended_reason(
+	db: &leptoskit_db::Db,
+	placement_id: Id<Placement>,
+	target: &'static str,
+) -> rpc::Result<()> {
+	jobs::serializable(db, move |tx| {
+		Box::pin(async move {
+			if let Some(mut row) = Placement::query()
+				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
+				.first(tx)
+				.await?
+				&& row.suspended_reason.is_some()
+			{
+				row.suspended_reason = Some(target.to_owned());
+				row.save(tx).await?;
+			}
+			Ok(())
+		})
+	})
+	.await
+}
+
+async fn try_suspend_placement(
+	services: &Services,
+	placement_id: Id<Placement>,
+	reason: SuspendReason,
+) -> rpc::Result<bool> {
+	jobs::serializable(services.db(), move |tx| {
+		Box::pin(async move {
+			let Some(mut placement) = Placement::query()
+				.filter(|row| {
+					row.id.eq(placement_id)
+						& row.removing.eq(false)
+						& row.suspended_reason.is_null()
+				})
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let env_id = placement.environment_id;
+			let Some(environment) = Environment::query()
+				.filter(|row| row.id.eq(env_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let project_id = environment.project_id;
+			let Some(project) = Project::query()
+				.filter(|row| row.id.eq(project_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let org_id = project.organization_id;
+			let Some(organization) = Organization::query()
+				.filter(|row| row.id.eq(org_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			queue_suspend_in_tx(
+				tx,
+				&organization,
+				&project,
+				&environment,
+				&mut placement,
+				reason,
+				SuspendMode::Sleep,
+			)
+			.await
+		})
+	})
+	.await
+}
+
+async fn try_resume_placement(
+	services: &Services,
+	placement_id: Id<Placement>,
+) -> rpc::Result<bool> {
+	jobs::serializable(services.db(), move |tx| {
+		Box::pin(async move {
+			let Some(mut placement) = Placement::query()
+				.filter(|row| {
+					row.id.eq(placement_id)
+						& row.removing.eq(false)
+						& row.suspended_reason.is_not_null()
+				})
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let Some(previous_reason) = placement.suspended_reason.clone() else {
+				return Ok(false);
+			};
+			if !matches!(
+				previous_reason.as_str(),
+				"spend_cap_reached" | "plan_limit_exceeded"
+			) {
+				return Ok(false);
+			}
+			let env_id = placement.environment_id;
+			if environment_has_active_job(tx, env_id).await? {
+				return Ok(false);
+			}
+			let Some(live) = Deployment::query()
+				.filter(|row| row.live_environment.eq(Some(env_id)))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let Some(environment) = Environment::query()
+				.filter(|row| row.id.eq(env_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let project_id = environment.project_id;
+			let Some(project) = Project::query()
+				.filter(|row| row.id.eq(project_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let org_id = project.organization_id;
+			let Some(organization) = Organization::query()
+				.filter(|row| row.id.eq(org_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+
+			if !deployments::queue_resume_release(
+				tx,
+				&organization,
+				&project,
+				&environment,
+				&placement,
+				&live,
+			)
+			.await?
+			{
+				return Ok(false);
+			}
+
+			placement.suspended_reason = None;
+			placement.suspended_at = None;
+			placement.save(tx).await?;
+
+			audit::record_organization_system(
+				tx,
+				"environment.resume",
+				organization.id,
+				Some(project.id),
+				Some(format!("{} (was {previous_reason})", environment.name)),
+			)
+			.await?;
+			Ok(true)
+		})
+	})
+	.await
 }
 
 #[cfg(test)]

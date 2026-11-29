@@ -197,6 +197,10 @@ pub enum JobKind {
 	/// Build an app for its stores and upload it: for build workers.
 	#[db(rename = "publish")]
 	Publish,
+	/// Suspend an environment (sleep or hibernate) without deleting data: for
+	/// its cluster worker.
+	#[db(rename = "suspend_environment")]
+	SuspendEnvironment,
 }
 
 impl JobKind {
@@ -207,6 +211,7 @@ impl JobKind {
 			Self::BuildServer | Self::Publish => WorkerRole::Build,
 			Self::Release
 			| Self::DestroyEnvironment
+			| Self::SuspendEnvironment
 			| Self::BackupDatabase
 			| Self::RestoreDatabase => WorkerRole::Cluster,
 		}
@@ -1011,6 +1016,65 @@ pub enum RestoreOutcome {
 	Failed { reason: String },
 }
 
+/// Why an environment is suspended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SuspendReason {
+	/// The organisation reached its monthly spend cap or free plan allowance.
+	SpendCapReached,
+	/// The environment's live scale exceeds its organisation's current plan
+	/// limits after a downgrade.
+	PlanLimitExceeded,
+	/// The environment was hibernated after extended inactivity.
+	IdleHibernation,
+}
+
+impl SuspendReason {
+	/// Stable snake-case code stored on placements and in audit logs.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::SpendCapReached => "spend_cap_reached",
+			Self::PlanLimitExceeded => "plan_limit_exceeded",
+			Self::IdleHibernation => "idle_hibernation",
+		}
+	}
+}
+
+impl std::fmt::Display for SuspendReason {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str(self.as_str())
+	}
+}
+
+/// How an environment is suspended on its cluster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SuspendMode {
+	/// Scale workloads to zero and remove autoscalers while preserving PVCs,
+	/// secrets, services, and in-namespace databases.
+	Sleep,
+	/// Delete the namespace so the environment uses zero cluster compute while
+	/// keeping control-plane records, shared databases, secrets, and domains.
+	Hibernate,
+}
+
+/// `suspend_environment`'s input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuspendEnvironmentInput {
+	pub environment: RuntimeValue<EnvironmentRef>,
+	pub reason: SuspendReason,
+	pub mode: SuspendMode,
+}
+
+/// How suspending an environment ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum SuspendOutcome {
+	Suspended,
+	Failed { reason: String },
+}
+
 /// What a job asks of its worker.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1018,6 +1082,7 @@ pub enum JobInput {
 	BuildServer(BuildServerInput),
 	Release(Box<ReleaseInput>),
 	DestroyEnvironment(DestroyEnvironmentInput),
+	SuspendEnvironment(SuspendEnvironmentInput),
 	BackupDatabase(BackupDatabaseInput),
 	RestoreDatabase(RestoreDatabaseInput),
 	Publish(PublishInput),
@@ -1030,6 +1095,7 @@ pub enum JobOutcome {
 	BuildServer(BuildOutcome),
 	Release(ReleaseOutcome),
 	DestroyEnvironment(DestroyOutcome),
+	SuspendEnvironment(SuspendOutcome),
 	BackupDatabase(BackupOutcome),
 	RestoreDatabase(RestoreOutcome),
 	Publish(PublishOutcome),
@@ -1043,6 +1109,7 @@ impl JobOutcome {
 			Self::BuildServer(_) => JobKind::BuildServer,
 			Self::Release(_) => JobKind::Release,
 			Self::DestroyEnvironment(_) => JobKind::DestroyEnvironment,
+			Self::SuspendEnvironment(_) => JobKind::SuspendEnvironment,
 			Self::BackupDatabase(_) => JobKind::BackupDatabase,
 			Self::RestoreDatabase(_) => JobKind::RestoreDatabase,
 			Self::Publish(_) => JobKind::Publish,
