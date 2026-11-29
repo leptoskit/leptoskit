@@ -1,0 +1,521 @@
+{
+  "deployments": {
+    "leptoskit-cloud-control/control": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "control",
+        "namespace": "leptoskit-cloud-control",
+        "generation": 1,
+        "annotations": {
+          "operator.example.com/owner": "cloud-platform"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "leptoskit-cloud-control"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "leptoskit-cloud-control"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "control",
+                "image": "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-control@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "args": [
+                  "serve"
+                ],
+                "env": [
+                  {
+                    "name": "LEPTOSKIT_CLOUD_ORIGIN",
+                    "value": "https://console.example.com"
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "object-storage",
+                        "key": "ACCESS_KEY_ID"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "object-storage",
+                        "key": "SECRET_ACCESS_KEY"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-app",
+                        "key": "uri"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_AUTH_KEYS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-secrets",
+                        "key": "auth-keys"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_VAULT_KEYS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-secrets",
+                        "key": "vault-keys"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_SWEEPER",
+                    "value": "true"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "observedGeneration": 1,
+        "replicas": 1,
+        "updatedReplicas": 1,
+        "readyReplicas": 1
+      }
+    },
+    "kube-system/cluster-worker": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "cluster-worker",
+        "namespace": "kube-system",
+        "generation": 1
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "leptoskit-cloud-cluster-worker"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "leptoskit-cloud-cluster-worker"
+            }
+          },
+          "spec": {
+            "serviceAccountName": "leptoskit-cloud-worker",
+            "containers": [
+              {
+                "name": "cluster-worker",
+                "image": "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-worker@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "args": [
+                  "run",
+                  "--state",
+                  "/var/lib/leptoskit-worker",
+                  "--profile-json",
+                  "/etc/leptoskit/profile.json",
+                  "--reconcile-on-start",
+                  "--notifications-namespace",
+                  "leptoskit-notifications",
+                  "--notifications-host",
+                  "hub.leptoskit-notifications.svc.cluster.local",
+                  "--notifications-port",
+                  "8080"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "observedGeneration": 1,
+        "replicas": 1,
+        "updatedReplicas": 1,
+        "readyReplicas": 1
+      }
+    },
+    "kube-system/build-worker": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "build-worker",
+        "namespace": "kube-system",
+        "generation": 1
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "leptoskit-cloud-build-worker"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "leptoskit-cloud-build-worker"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "name": "build-worker",
+                "image": "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-builder@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                "args": [
+                  "run",
+                  "--state",
+                  "/var/lib/leptoskit-worker",
+                  "--build-cache-dir",
+                  "/var/cache/leptoskit-build"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "observedGeneration": 1,
+        "replicas": 1,
+        "updatedReplicas": 1,
+        "readyReplicas": 1
+      }
+    },
+    "leptoskit-notifications/hub": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "hub",
+        "namespace": "leptoskit-notifications",
+        "generation": 1
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "leptoskit-cloud-notifications"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "leptoskit-cloud-notifications"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "name": "hub",
+                "image": "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-notifications@sha256:4444444444444444444444444444444444444444444444444444444444444444",
+                "args": [
+                  "--state",
+                  "/var/lib/leptoskit-notifications"
+                ],
+                "env": [
+                  {
+                    "name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_PAIRING_CODE",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "hub-pairing",
+                        "key": "code",
+                        "optional": true
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "observedGeneration": 1,
+        "replicas": 1,
+        "updatedReplicas": 1,
+        "readyReplicas": 1
+      }
+    }
+  },
+  "jobs": {
+    "leptoskit-cloud-control/control-migrate": {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "name": "control-migrate",
+        "namespace": "leptoskit-cloud-control",
+        "uid": "11111111-2222-3333-4444-555555555555",
+        "resourceVersion": "4291",
+        "generation": 1,
+        "creationTimestamp": "2026-11-20T00:00:00Z",
+        "managedFields": [
+          {
+            "manager": "kubectl-client-side-apply",
+            "operation": "Update"
+          }
+        ],
+        "labels": {
+          "app": "control-migrate",
+          "batch.kubernetes.io/controller-uid": "11111111-2222-3333-4444-555555555555",
+          "batch.kubernetes.io/job-name": "control-migrate",
+          "controller-uid": "11111111-2222-3333-4444-555555555555",
+          "job-name": "control-migrate",
+          "operator.example.com/tier": "control"
+        },
+        "annotations": {
+          "kubectl.kubernetes.io/last-applied-configuration": "{\"kind\":\"Job\"}",
+          "operator.example.com/runbook": "cloud-migrations"
+        }
+      },
+      "spec": {
+        "backoffLimit": 5,
+        "activeDeadlineSeconds": 900,
+        "manualSelector": false,
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "11111111-2222-3333-4444-555555555555"
+          }
+        },
+        "template": {
+          "metadata": {
+            "creationTimestamp": null,
+            "labels": {
+              "app": "control-migrate",
+              "batch.kubernetes.io/controller-uid": "11111111-2222-3333-4444-555555555555",
+              "batch.kubernetes.io/job-name": "control-migrate",
+              "controller-uid": "11111111-2222-3333-4444-555555555555",
+              "job-name": "control-migrate",
+              "operator.example.com/pool": "platform"
+            },
+            "annotations": {
+              "operator.example.com/pod-note": "preserve-me"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "restartPolicy": "OnFailure",
+            "nodeSelector": {
+              "leptoskit.dev/pool": "platform"
+            },
+            "tolerations": [
+              {
+                "key": "leptoskit.dev/pool",
+                "operator": "Equal",
+                "value": "platform",
+                "effect": "PreferNoSchedule"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "tmp",
+                "emptyDir": {
+                  "sizeLimit": "64Mi"
+                }
+              }
+            ],
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "migrate",
+                "image": "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-control@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "args": [
+                  "migrate"
+                ],
+                "env": [
+                  {
+                    "name": "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "object-storage",
+                        "key": "ACCESS_KEY_ID"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "object-storage",
+                        "key": "SECRET_ACCESS_KEY"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-app",
+                        "key": "uri"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_AUTH_KEYS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-secrets",
+                        "key": "auth-keys"
+                      }
+                    }
+                  },
+                  {
+                    "name": "LEPTOSKIT_CLOUD_VAULT_KEYS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "control-secrets",
+                        "key": "vault-keys"
+                      }
+                    }
+                  }
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "100m",
+                    "memory": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "512Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "succeeded": 1,
+        "startTime": "2026-11-20T00:00:05Z",
+        "completionTime": "2026-11-20T00:00:12Z",
+        "conditions": [
+          {
+            "type": "Complete",
+            "status": "True"
+          }
+        ]
+      }
+    }
+  },
+  "secrets": {
+    "leptoskit-cloud-control/control-secrets": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "control-secrets",
+        "namespace": "leptoskit-cloud-control"
+      },
+      "data": {
+        "auth-keys": "YT0x",
+        "vault-keys": "Yj0y",
+        "unrelated-oauth": "Yz0z"
+      }
+    },
+    "leptoskit-cloud-control/object-storage": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "object-storage",
+        "namespace": "leptoskit-cloud-control"
+      },
+      "data": {
+        "ACCESS_KEY_ID": "ZD00",
+        "SECRET_ACCESS_KEY": "ZT01",
+        "unrelated-bucket-note": "Zj02"
+      }
+    },
+    "leptoskit-cloud-control/control-app": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "control-app",
+        "namespace": "leptoskit-cloud-control"
+      },
+      "data": {
+        "uri": "Zz03"
+      }
+    },
+    "leptoskit-cloud-control/cold-backup": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "cold-backup",
+        "namespace": "leptoskit-cloud-control"
+      },
+      "data": {
+        "ACCESS_KEY_ID": "aD04",
+        "SECRET_ACCESS_KEY": "aT05"
+      }
+    },
+    "leptoskit-notifications/hub-pairing": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "name": "hub-pairing",
+        "namespace": "leptoskit-notifications"
+      },
+      "data": {
+        "code": "aj0w"
+      }
+    }
+  }
+}

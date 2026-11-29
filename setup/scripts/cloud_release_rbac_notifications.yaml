@@ -1,0 +1,40 @@
+# Optional RBAC for the notifications hub.
+#
+# Apply only when `workers.notifications_image` is configured (so
+# `Deployment/kube-system/cluster-worker` carries `--notifications-namespace`,
+# `--notifications-host`, and `--notifications-port`, and the
+# `leptoskit-notifications` namespace exists):
+#   kubectl get namespace leptoskit-notifications
+#   kubectl apply -f setup/scripts/cloud_release_rbac_notifications.yaml
+#
+# This manifest grants no Secret, Job, or delete permissions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: leptoskit-release-rollout
+  namespace: leptoskit-notifications
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["hub"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: leptoskit-release-rollout
+  namespace: leptoskit-notifications
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: leptoskit-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: leptoskit-release-rollout

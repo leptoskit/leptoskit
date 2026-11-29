@@ -1,0 +1,91 @@
+# Least-privilege RBAC for setup/scripts/deploy_cloud_release.sh.
+#
+# Apply as a cluster administrator after the platform namespaces exist:
+#   kubectl apply -f setup/scripts/cloud_release_rbac.yaml
+#
+# The subject is the dedicated mTLS user `leptoskit-release` (the common name
+# of its client certificate). To use an existing operator identity instead,
+# replace the two RoleBinding subjects here (and in the optional notifications
+# manifest when used) with that User, Group, or ServiceAccount; keep the rules.
+#
+# Secret access is restricted with `resourceNames` to the two Secrets the
+# control Deployment references: the control Secret (`control-secrets` by
+# default) and the hot object-storage Secret (`object-storage` by default).
+# If your cluster uses custom Secret names (`control_plane.secret_name` or
+# `object_storage.credentials.name`), substitute those names in `resourceNames`
+# before applying. No `list` or `delete` permission on Secrets is granted, so
+# CNPG's `control-app` and unrelated Secrets remain inaccessible.
+#
+# `create` on Jobs is granted only in `leptoskit-cloud-control` so the adapter
+# can clone `Job/control-migrate` into a versioned `control-migrate-*` Job.
+# Job-create permits arbitrary pod templates, images, and commands subject to
+# Pod Security, ResourceQuota, and NetworkPolicy. Never grant it in
+# `kube-system` or any other namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: leptoskit-release-rollout
+  namespace: leptoskit-cloud-control
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["control"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["control-secrets", "object-storage"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: leptoskit-release-rollout
+  namespace: leptoskit-cloud-control
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: leptoskit-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: leptoskit-release-rollout
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: leptoskit-release-rollout
+  namespace: kube-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["cluster-worker", "build-worker"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: leptoskit-release-rollout
+  namespace: kube-system
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: leptoskit-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: leptoskit-release-rollout
