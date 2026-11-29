@@ -1195,3 +1195,339 @@ async fn runtime_log_cap_tracks_usage_and_recovers_after_expiry_sweep() {
 		.json();
 	assert_eq!(third["log_lines"], 1);
 }
+
+#[tokio::test]
+async fn draining_cluster_skips_new_environments_but_keeps_existing_deploying() {
+	let app = support::app().await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(support::As::Session(&ana)).await;
+	app.project(support::As::Session(&ana), &org, "notes").await;
+	let ops = shipping::operator(&app).await;
+	shipping::register_cluster(&app, &ops, "eu-one").await;
+	let digest = shipping::upload(&app, support::As::Session(&ana), &org, "notes", b"v1").await;
+
+	let first = app
+		.call(
+			"deploy",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+			}),
+			support::As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(first["number"], 1);
+
+	// Cancel the queued deployment so we can redeploy production after
+	// draining.
+	app.call(
+		"cancel_deployment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"number": 1,
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.expect(200);
+
+	// Mark eu-one as draining.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"draining": true
+			}
+		}),
+		support::As::Session(&ops),
+	)
+	.await
+	.expect(200);
+
+	// New environment cannot be placed while only draining clusters exist.
+	app.call(
+		"create_environment",
+		json!({ "organization": org, "project": "notes", "name": "staging", "kind": "staging" }),
+		support::As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"deploy",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "staging",
+			"source": { "kind": "upload", "archive": digest },
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.refused(503, "cluster_unavailable");
+
+	// Existing environment already placed on eu-one still deploys cleanly.
+	let redeploy = app
+		.call(
+			"deploy",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+			}),
+			support::As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(redeploy["number"], 2);
+
+	// Adding a second non-draining cluster lets staging place onto eu-two.
+	shipping::register_cluster(&app, &ops, "eu-two").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "staging",
+			"source": { "kind": "upload", "archive": digest },
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.expect(200);
+
+	let clusters = app
+		.call("clusters", json!({}), support::As::Session(&ops))
+		.await
+		.expect(200)
+		.json();
+	let counts: std::collections::BTreeMap<&str, u64> = clusters
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|cluster| {
+			(
+				cluster["name"].as_str().unwrap(),
+				cluster["environments"].as_u64().unwrap(),
+			)
+		})
+		.collect();
+	assert_eq!(counts.get("eu-one"), Some(&1));
+	assert_eq!(counts.get("eu-two"), Some(&1));
+}
+
+#[tokio::test]
+async fn full_cluster_spills_over_and_returns_unavailable_when_all_full() {
+	let app = support::app().await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(support::As::Session(&ana)).await;
+	app.project(support::As::Session(&ana), &org, "notes").await;
+	let ops = shipping::operator(&app).await;
+
+	// Invalid capacity/placement facts are refused cleanly.
+	for bad_facts in [
+		json!({ "max_environments": 0 }),
+		json!({ "cpu_capacity_millis": 0 }),
+		json!({ "memory_capacity_mib": 0 }),
+		json!({ "weight": 0 }),
+		json!({ "weight": 10_001 }),
+		json!({ "ingress_domain": "nodot" }),
+		json!({ "ingress_domain": "UPPER.example.com" }),
+	] {
+		app.call(
+			"register_cluster",
+			json!({
+				"name": "eu-bad",
+				"region": leptoskit_cloud::server::DEFAULT_REGION,
+				"facts": bad_facts,
+				"capacity_notes": "invalid",
+			}),
+			support::As::Session(&ops),
+		)
+		.await
+		.refused(400, "invalid_facts");
+	}
+
+	for name in ["eu-one", "eu-two"] {
+		app.call(
+			"register_cluster",
+			json!({
+				"name": name,
+				"region": leptoskit_cloud::server::DEFAULT_REGION,
+				"facts": {
+					"runtime_class": "gvisor",
+					"wakes_sleeping": true,
+					"max_environments": 1,
+					"cpu_capacity_millis": 64_000,
+					"memory_capacity_mib": 131_072,
+					"ingress_domain": format!("{name}.apps.example.com")
+				},
+				"capacity_notes": "capped at 1",
+			}),
+			support::As::Session(&ops),
+		)
+		.await
+		.expect(200);
+	}
+
+	let digest = shipping::upload(&app, support::As::Session(&ana), &org, "notes", b"cap").await;
+
+	// 1st env -> eu-one (now full).
+	app.call(
+		"deploy",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"source": { "kind": "upload", "archive": digest },
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.expect(200);
+
+	// 2nd env -> spills over to eu-two (now full).
+	for env_name in ["staging", "preview"] {
+		app.call(
+			"create_environment",
+			json!({ "organization": org, "project": "notes", "name": env_name, "kind": "staging" }),
+			support::As::Session(&ana),
+		)
+		.await
+		.expect(200);
+	}
+	app.call(
+		"deploy",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "staging",
+			"source": { "kind": "upload", "archive": digest },
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.expect(200);
+
+	// 3rd env -> all clusters at max_environments, returns cluster_unavailable.
+	app.call(
+		"deploy",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "preview",
+			"source": { "kind": "upload", "archive": digest },
+		}),
+		support::As::Session(&ana),
+	)
+	.await
+	.refused(503, "cluster_unavailable");
+
+	let clusters = app
+		.call("clusters", json!({}), support::As::Session(&ops))
+		.await
+		.expect(200)
+		.json();
+	for cluster in clusters.as_array().unwrap() {
+		assert_eq!(cluster["environments"], 1);
+	}
+}
+
+#[tokio::test]
+async fn weighted_placement_distributes_across_heterogeneous_clusters() {
+	let app = support::app().await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(support::As::Session(&ana)).await;
+	app.project(support::As::Session(&ana), &org, "notes").await;
+	let ops = shipping::operator(&app).await;
+
+	for (name, weight) in [("eu-small", 100_u32), ("eu-large", 300_u32)] {
+		app.call(
+			"register_cluster",
+			json!({
+				"name": name,
+				"region": leptoskit_cloud::server::DEFAULT_REGION,
+				"facts": {
+					"runtime_class": "gvisor",
+					"wakes_sleeping": true,
+					"weight": weight,
+				},
+				"capacity_notes": format!("weight {weight}"),
+			}),
+			support::As::Session(&ops),
+		)
+		.await
+		.expect(200);
+	}
+
+	let digest = shipping::upload(&app, support::As::Session(&ana), &org, "notes", b"weight").await;
+
+	for idx in 1..8 {
+		app.call(
+			"create_environment",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"name": format!("env-{idx}"),
+				"kind": "staging",
+			}),
+			support::As::Session(&ana),
+		)
+		.await
+		.expect(200);
+	}
+
+	let env_names = [
+		"production",
+		"env-1",
+		"env-2",
+		"env-3",
+		"env-4",
+		"env-5",
+		"env-6",
+		"env-7",
+	];
+	for env_name in env_names {
+		app.call(
+			"deploy",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": env_name,
+				"source": { "kind": "upload", "archive": digest },
+			}),
+			support::As::Session(&ana),
+		)
+		.await
+		.expect(200);
+	}
+
+	let clusters = app
+		.call("clusters", json!({}), support::As::Session(&ops))
+		.await
+		.expect(200)
+		.json();
+	let counts: std::collections::BTreeMap<&str, u64> = clusters
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|cluster| {
+			(
+				cluster["name"].as_str().unwrap(),
+				cluster["environments"].as_u64().unwrap(),
+			)
+		})
+		.collect();
+	assert_eq!(counts.get("eu-small"), Some(&2));
+	assert_eq!(counts.get("eu-large"), Some(&6));
+}

@@ -1,0 +1,235 @@
+# Multi-region, multi-cluster 1M-deployment LeptosKit Cloud topology with
+# /16 private subnets, multi-cluster edge, sharded pooled Postgres, and full
+# [scaling] overrides for high-density tenant workloads.
+name = "cloud-scale"
+control_origin = "https://console.example.com"
+apps_domain = "apps.example.com"
+default_region = "eu"
+admin_cidrs = ["192.0.2.0/24"]
+
+[regions.eu.clusters.eu-1]
+distribution = "k3s"
+pod_cidr = "10.42.0.0/16"
+service_cidr = "10.43.0.0/16"
+private_cidr = "10.44.0.0/16"
+network_zone = "eu-central"
+registration_address = "api-eu-1.example.com"
+
+[regions.eu.clusters.eu-1.nodes.control]
+provider = "hetzner-cloud"
+role = "server"
+pool = "platform"
+server_type = "cpx41"
+location = "fsn1"
+count = 3
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-1.nodes.ingress]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "ingress"
+server_type = "cpx31"
+location = "fsn1"
+count = 2
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-1.nodes.tenant]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "tenant"
+server_type = "cpx51"
+location = "fsn1"
+count = 10
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-1.nodes.build]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "build"
+server_type = "cpx51"
+location = "fsn1"
+count = 4
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-2]
+distribution = "k3s"
+pod_cidr = "10.42.0.0/16"
+service_cidr = "10.43.0.0/16"
+private_cidr = "10.45.0.0/16"
+network_zone = "eu-central"
+registration_address = "api-eu-2.example.com"
+
+[regions.eu.clusters.eu-2.nodes.control]
+provider = "hetzner-cloud"
+role = "server"
+pool = "platform"
+server_type = "cpx41"
+location = "nbg1"
+count = 3
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-2.nodes.ingress]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "ingress"
+server_type = "cpx31"
+location = "nbg1"
+count = 2
+ssh_key_ids = [12345]
+
+[regions.eu.clusters.eu-2.nodes.tenant]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "tenant"
+server_type = "cpx51"
+location = "nbg1"
+count = 10
+ssh_key_ids = [12345]
+
+[regions.us.clusters.us-1]
+distribution = "k3s"
+pod_cidr = "10.42.0.0/16"
+service_cidr = "10.43.0.0/16"
+private_cidr = "10.46.0.0/16"
+network_zone = "us-east"
+registration_address = "api-us-1.example.com"
+
+[regions.us.clusters.us-1.nodes.control]
+provider = "hetzner-cloud"
+role = "server"
+pool = "platform"
+server_type = "cpx41"
+location = "ash"
+count = 3
+ssh_key_ids = [12345]
+
+[regions.us.clusters.us-1.nodes.ingress]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "ingress"
+server_type = "cpx31"
+location = "ash"
+count = 2
+ssh_key_ids = [12345]
+
+[regions.us.clusters.us-1.nodes.tenant]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "tenant"
+server_type = "cpx51"
+location = "ash"
+count = 10
+ssh_key_ids = [12345]
+
+[regions.us.clusters.us-1.nodes.build]
+provider = "hetzner-cloud"
+role = "agent"
+pool = "build"
+server_type = "cpx51"
+location = "ash"
+count = 4
+ssh_key_ids = [12345]
+
+[isolation]
+platform = "systrap"
+release = "20261116.0"
+sha512 = "a34261504066142b6c1cc4d1813bb2d092761675416e350edc98c4cc66469b63b6f41acdeed09681b6c717c00e80e437f5f2f9c8d37705b8a9260632867c2b7d"
+denied_egress_cidrs = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
+
+[postgres]
+instances = 3
+storage_size = "500Gi"
+storage_class = "hcloud-volumes"
+wal_bucket = "scale-backups"
+retention_days = 30
+max_connections = 500
+shards = 4
+tenant_storage_limit_mib = 1024
+
+[postgres.pooler]
+enabled = true
+instances = 3
+pool_mode = "transaction"
+max_client_conn = 4000
+default_pool_size = 25
+max_db_connections = 50
+
+[object_storage]
+endpoint = "https://s3.example.com"
+region = "auto"
+sources = "scale-sources"
+build_logs = "scale-logs"
+web_assets = "scale-assets"
+bundles = "scale-bundles"
+backups = "scale-backups"
+registry = "scale-registry"
+
+[object_storage.credentials]
+kind = "kubernetes-secret"
+name = "object-storage"
+access_key = "ACCESS_KEY_ID"
+secret_key = "SECRET_ACCESS_KEY"
+
+[object_storage.cold]
+endpoint = "https://s3.us-west-004.backblazeb2.com"
+region = "us-west-004"
+
+[object_storage.cold.credentials]
+kind = "kubernetes-secret"
+name = "object-storage-cold"
+access_key = "ACCESS_KEY_ID"
+secret_key = "SECRET_ACCESS_KEY"
+
+[edge]
+account_id = "00000000000000000000000000000000"
+zone_id = "00000000000000000000000000000000"
+mode = "tunnel"
+cluster = "eu-1"
+custom_domains = "cloudflare-saas"
+multi_cluster = true
+
+[registry]
+kind = "external"
+host = "registry.example.com"
+pull_secret = "registry-pull"
+
+[addons]
+cloudnative_pg = "0.29.2"
+keda = "2.21.1"
+keda_http = "0.16.0"
+cert_manager = "v1.21.3"
+traefik = "42.4.1"
+zot = "0.1.134"
+acme_email = "operator@example.com"
+cloudflare_api_secret = "cloudflare-dns"
+
+[control_plane]
+image = "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-control@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+replicas = 3
+db_instances = 3
+db_storage_size = "100Gi"
+bootstrap_operator_email = "operator@example.com"
+
+[workers]
+cluster_image = "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-worker@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+build_image = "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-builder@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+build_cache_size = "100Gi"
+status_interval_seconds = 30
+notifications_image = "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-notifications@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+
+[scaling]
+invite_only = true
+control_plane_db_max_connections = 100
+traefik_daemonset = true
+cloudflared_replicas = 4
+cloudflared_memory_mib = 512
+cloudflared_cpu_millis = 1000
+keda_interceptor_replicas = 3
+keda_interceptor_max_replicas = 12
+cluster_worker_replicas = 2
+cluster_worker_concurrency = 16
+build_worker_replicas = 4
+build_sandbox_profile = "external-microvm"
+notifications_shards = 4
+hibernation_after_days = 30
+sysctl_tuning = true

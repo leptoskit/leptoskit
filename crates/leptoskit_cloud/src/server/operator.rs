@@ -148,6 +148,40 @@ fn check_facts(facts: &ClusterFacts) -> rpc::Result<()> {
 		}
 	}
 
+	if facts.max_environments == Some(0) {
+		return Err(rpc::Error::invalid(
+			"invalid_facts: `max_environments` must be at least 1",
+		));
+	}
+
+	if facts.cpu_capacity_millis == Some(0) {
+		return Err(rpc::Error::invalid(
+			"invalid_facts: `cpu_capacity_millis` must be at least 1",
+		));
+	}
+
+	if facts.memory_capacity_mib == Some(0) {
+		return Err(rpc::Error::invalid(
+			"invalid_facts: `memory_capacity_mib` must be at least 1",
+		));
+	}
+
+	if !(1..=crate::operator::MAX_CLUSTER_WEIGHT).contains(&facts.weight) {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_facts: cluster `weight` must be 1 to {}",
+			crate::operator::MAX_CLUSTER_WEIGHT
+		)));
+	}
+
+	if let Some(domain) = &facts.ingress_domain
+		&& (!is_host(domain) || !domain.contains('.'))
+	{
+		return Err(rpc::Error::invalid(
+			"invalid_facts: `ingress_domain` is a DNS name in lower case, such as \
+			 `eu-1.apps.example.com`",
+		));
+	}
+
 	let Some(postgres) = &facts.postgres else {
 		return Ok(());
 	};
@@ -259,7 +293,7 @@ fn described(facts: &ClusterFacts) -> String {
 		|| "none".to_owned(),
 		|hub| format!("{}:{} in {}", hub.host, hub.port, hub.namespace),
 	);
-	format!(
+	let mut line = format!(
 		"runtime class {}, {}, postgres {postgres}, notifications {notifications}",
 		facts.runtime_class.as_deref().unwrap_or("none"),
 		if facts.wakes_sleeping {
@@ -267,7 +301,33 @@ fn described(facts: &ClusterFacts) -> String {
 		} else {
 			"never sleeps"
 		}
-	)
+	);
+
+	if facts.draining {
+		line.push_str(", draining");
+	}
+
+	if let Some(max) = facts.max_environments {
+		let _ = write!(line, ", max_environments {max}");
+	}
+
+	if facts.weight != crate::operator::DEFAULT_CLUSTER_WEIGHT {
+		let _ = write!(line, ", weight {}", facts.weight);
+	}
+
+	if let Some(cpu) = facts.cpu_capacity_millis {
+		let _ = write!(line, ", cpu {cpu}m");
+	}
+
+	if let Some(memory) = facts.memory_capacity_mib {
+		let _ = write!(line, ", memory {memory}MiB");
+	}
+
+	if let Some(domain) = &facts.ingress_domain {
+		let _ = write!(line, ", ingress {domain}");
+	}
+
+	line
 }
 
 pub(crate) async fn set_cluster_facts(

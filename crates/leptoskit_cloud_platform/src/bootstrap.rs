@@ -78,6 +78,17 @@ fn pool_taint_effect(cluster: &Cluster, pool: Pool) -> &'static str {
 	}
 }
 
+const SCALE_SYSCTL_SNIPPET: &str = r"cat > /etc/sysctl.d/99-leptoskit-scale.conf <<'LEPTOSKIT_SYSCTL'
+net.netfilter.nf_conntrack_max=1048576
+net.core.somaxconn=65535
+net.core.netdev_max_backlog=16384
+net.ipv4.tcp_max_syn_backlog=32768
+net.ipv4.ip_local_port_range=1024 65535
+fs.inotify.max_user_instances=8192
+fs.inotify.max_user_watches=524288
+LEPTOSKIT_SYSCTL
+";
+
 fn script(
 	config: &PlatformConfig,
 	cluster: &Cluster,
@@ -192,9 +203,14 @@ WantedBy=multi-user.target
 		 ubuntu:24.04\nchmod 600 /etc/rancher/k3s/join-token\napt-get \
 		 update\nDEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl nftables \
 		 unattended-upgrades zstd\nmodprobe wireguard\nmodprobe br_netfilter\nprintf \
-		 'net.ipv4.ip_forward=1\\n' > /etc/sysctl.d/90-leptoskit.conf\nsysctl --system\nmkdir -p \
-		 /etc/rancher/k3s /var/lib/rancher/k3s/agent/etc/containerd /etc/containerd \
-		 /etc/ssh/sshd_config.d\n",
+		 'net.ipv4.ip_forward=1\\n' > /etc/sysctl.d/90-leptoskit.conf\n",
+	);
+	if config.scaling.sysctl_tuning {
+		script.push_str(SCALE_SYSCTL_SNIPPET);
+	}
+	script.push_str(
+		"sysctl --system\nmkdir -p /etc/rancher/k3s /var/lib/rancher/k3s/agent/etc/containerd \
+		 /etc/containerd /etc/ssh/sshd_config.d\n",
 	);
 	// k3s loads this operator-owned file into containerd on startup:
 	// https://docs.k3s.io/installation/private-registry. Never render auth.

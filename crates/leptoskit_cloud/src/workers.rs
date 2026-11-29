@@ -420,12 +420,32 @@ pub struct MigrationFingerprint {
 	pub checksum: String,
 }
 
+/// Content-hashed static web assets staged or uploaded outside the container
+/// image for edge/CDN delivery.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OffloadedWebAssets {
+	/// Public URL prefix served by the edge (for example `/pkg`).
+	pub prefix: String,
+	/// SHA-256 digest of the deterministic asset manifest (`sha256:…`).
+	pub manifest_digest: String,
+	/// Number of static asset files included in the manifest.
+	pub file_count: u64,
+	/// Combined size of all static asset files, in bytes.
+	pub total_bytes: u64,
+	/// Optional object-storage prefix or staging path for the manifest.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub location: Option<String>,
+}
+
 /// Where a build put the web assets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WebAssets {
 	/// Inside the image, served by the app, under `path`.
 	InImage { path: String },
+	/// Content-hashed static assets staged or uploaded outside the container
+	/// image for edge/CDN delivery.
+	Offloaded(Box<OffloadedWebAssets>),
 }
 
 /// What a successful build made.
