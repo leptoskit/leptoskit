@@ -89,16 +89,47 @@ pub enum Operation {
 		#[arg(long, default_value = "root")]
 		ssh_user: String,
 	},
+	/// Print the validated default `LeptosKit` Cloud price catalogue JSON to
+	/// stdout.
+	Catalogue,
+	/// Print the unit-economics infrastructure cost model across scale tiers.
+	CostModel {
+		/// Emit machine-readable JSON instead of an ASCII breakdown table.
+		#[arg(long, default_value_t = false)]
+		json: bool,
+	},
 }
 
 impl Cli {
 	/// Execute a local command, returning output suitable for stdout.
+	///
+	/// # Errors
+	///
+	/// Returns [`PlatformError`] if configuration parsing, serialization, or
+	/// file output fails.
 	pub fn run(&self) -> Result<String, PlatformError> {
+		match &self.command {
+			Operation::Catalogue => {
+				return Ok(format!("{}\n", crate::pricing::default_catalogue_json()));
+			}
+			Operation::CostModel { json: true } => {
+				let models = crate::pricing::all_cost_models();
+				return Ok(format!("{}\n", serde_json::to_string_pretty(&models)?));
+			}
+			Operation::CostModel { json: false } => {
+				return Ok(crate::pricing::render_cost_model_table());
+			}
+			_ => {}
+		}
+
 		let (Operation::Generate { config, .. }
 		| Operation::Bootstrap { config, .. }
 		| Operation::Check { config }
 		| Operation::PlanSummary { config }
-		| Operation::Up { config, .. }) = &self.command;
+		| Operation::Up { config, .. }) = &self.command
+		else {
+			unreachable!("config-free subcommands return above");
+		};
 		let config = PlatformConfig::parse(&std::fs::read_to_string(config)?)?;
 		match &self.command {
 			Operation::Check { .. } => Ok("configuration valid\n".into()),
@@ -158,6 +189,9 @@ impl Cli {
 					let mut runner = crate::up::SystemRunner;
 					crate::up::execute(&config, &options, &mut runner)
 				}
+			}
+			Operation::Catalogue | Operation::CostModel { .. } => {
+				unreachable!("config-free subcommands return above")
 			}
 		}
 	}
@@ -364,4 +398,34 @@ fn atomic_write(path: &Path, content: &[u8]) -> Result<(), PlatformError> {
 	drop(file);
 	std::fs::rename(temporary, path)?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn catalogue_subcommand_outputs_default_catalogue_json() {
+		let cli = Cli::try_parse_from(["leptoskit-cloud-platform", "catalogue"]).expect("parses");
+		let out = cli.run().expect("runs");
+		let parsed: crate::pricing::DefaultCatalogue =
+			serde_json::from_str(&out).expect("valid catalogue json");
+		assert_eq!(parsed, crate::pricing::default_catalogue());
+	}
+
+	#[test]
+	fn cost_model_subcommand_outputs_table_and_json() {
+		let table_cli =
+			Cli::try_parse_from(["leptoskit-cloud-platform", "cost-model"]).expect("parses");
+		let table = table_cli.run().expect("runs");
+		assert!(table.contains("TIER"));
+		assert!(table.contains("Hyperscale (1,000,000 deployments)"));
+
+		let json_cli = Cli::try_parse_from(["leptoskit-cloud-platform", "cost-model", "--json"])
+			.expect("parses");
+		let json_out = json_cli.run().expect("runs");
+		let models: Vec<crate::pricing::CostModel> =
+			serde_json::from_str(&json_out).expect("valid cost model json");
+		assert_eq!(models.len(), 4);
+	}
 }

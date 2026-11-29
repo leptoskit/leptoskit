@@ -737,6 +737,23 @@ async fn a_build_whose_lease_ran_out_is_counted() {
 }
 
 #[tokio::test]
+async fn all_resources_are_metered_across_reports_and_sweeps() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(billing::full_catalogue());
+	})
+	.await;
+	billing::all_resources_are_metered_across_reports_and_sweeps(&app).await;
+}
+
+#[tokio::test]
+async fn spend_cap_automatically_sleeps_and_resumes_environments() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
+	billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
+}
+
+#[tokio::test]
 async fn a_plan_follows_the_providers_subscription() {
 	let till = subscriptions::Till::default();
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
@@ -758,6 +775,24 @@ async fn an_own_cap_is_held_to_the_plan_the_organisation_moves_to() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, subscriptions::taking_payment_for_two_plans(&till)).await;
 	subscriptions::an_own_cap_is_held_to_the_plan_the_organisation_moves_to(&app, &till).await;
+}
+
+#[tokio::test]
+async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap() {
+	let till = subscriptions::Till::default();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, subscriptions::taking_metered_payment(&till)).await;
+	subscriptions::metered_usage_exports_to_provider_and_allows_raising_spend_cap(&app, &till)
+		.await;
+}
+
+#[tokio::test]
+async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes() {
+	let till = subscriptions::Till::default();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, subscriptions::taking_payment_with_scale_limits(&till)).await;
+	subscriptions::plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(&app, &till)
+		.await;
 }
 
 #[tokio::test]

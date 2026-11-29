@@ -543,3 +543,407 @@ pub async fn a_build_whose_lease_ran_out_is_counted(app: &App) {
 	// Ten minutes on a plan that includes two: the cap is reached.
 	assert_eq!(usage(&shop).await["cost"]["cap_reached"], true);
 }
+
+/// A catalogue pricing every resource newly metered in status reports and
+/// sweeps (database storage, egress, dedicated DB hours, object storage, and
+/// custom hostnames).
+pub fn full_catalogue() -> Catalogue {
+	leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [
+				{
+					"id": "hobby", "name": "Hobby", "monthly": 0,
+					"allowances": { "build_minutes_linux": 2 },
+					"limits": { "organizations": 2, "projects": 1, "custom_domains": 0 }
+				},
+				{
+					"id": "pro", "name": "Pro", "monthly": 2900, "included_usage": 1000,
+					"limits": { "custom_domains": 5 },
+					"spend_cap": 5000
+				}
+			],
+			"meters": {
+				"build_minutes_linux": { "minor": 10 },
+				"compute_seconds_xs": { "minor": 1, "per": 100 },
+				"database_hours_s": { "minor": 5 },
+				"database_storage_mb_months": { "minor": 1, "per": 10 },
+				"object_storage_mb_months": { "minor": 1, "per": 20 },
+				"egress_mb": { "minor": 1, "per": 50 },
+				"custom_hostname_months": { "minor": 50 }
+			}
+		}"#,
+	)
+	.expect("a full catalogue")
+}
+
+/// Database storage, egress bytes, dedicated Postgres hours, object storage,
+/// and verified custom hostnames are all metered accurately with sub-unit
+/// carries and idempotent sweeps.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn all_resources_are_metered_across_reports_and_sweeps(app: &App) {
+	use leptoskit_cloud::pricing::SECONDS_PER_MONTH;
+	use leptoskit_cloud::tables::Domain;
+	use leptoskit_cloud::tables::MeterState;
+	use leptoskit_cloud::tables::SourceArchive;
+
+	let shop = Shop::open(app).await;
+	put_on(&shop, "pro").await;
+
+	// Enable dedicated Postgres support on the test cluster.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"postgres": {
+					"namespace": "leptoskit-postgres",
+					"host": "db.internal",
+					"port": 5432,
+					"tls": true,
+					"dedicated_supported": true,
+					"dedicated_storage_class": "hcloud-volumes",
+				},
+			},
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+
+	// Ship a deployment using dedicated Postgres size "s".
+	let digest = shop.upload(b"dedicated-metered-app").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+			"source": { "kind": "upload", "archive": digest },
+			"config": {
+				"app": { "database": "postgres" },
+				"cloud": { "database": { "size": "s" } },
+			},
+			"host": "ana-laptop",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let job = shop.build.take().await;
+	shop.build
+		.finish(&job, built(&job, b"dedicated-metered-app", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	let environment = app
+		.call(
+			"environments",
+			json!({ "organization": shop.org, "project": "notes" }),
+			shop.as_ana(),
+		)
+		.await
+		.json()[0]["id"]
+		.as_str()
+		.expect("an id")
+		.to_owned();
+
+	// Attach two custom domains; mark the first verified.
+	for host in ["www.notes.example", "api.notes.example"] {
+		app.call(
+			"attach_domain",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"hostname": host,
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	}
+	Domain::update()
+		.filter(|row| row.hostname.eq("www.notes.example"))
+		.set(|row| row.verified_at, Some(leptoskit_db::now()))
+		.set(|row| row.claim, Some("www.notes.example".to_owned()))
+		.run(&app.system())
+		.await
+		.expect("verify first domain");
+
+	// First sweep establishes the object-storage baseline timestamp and records
+	// the verified custom-hostname high-water mark (1).
+	shop.sweep().await;
+	assert_eq!(quantity(&usage(&shop).await, "custom_hostname_months"), 1);
+	assert_eq!(quantity(&usage(&shop).await, "object_storage_mb_months"), 0);
+	// Repeating the sweep immediately is idempotent.
+	shop.sweep().await;
+	assert_eq!(quantity(&usage(&shop).await, "custom_hostname_months"), 1);
+
+	// Verifying the second domain raises the high-water mark to 2.
+	Domain::update()
+		.filter(|row| row.hostname.eq("api.notes.example"))
+		.set(|row| row.verified_at, Some(leptoskit_db::now()))
+		.set(|row| row.claim, Some("api.notes.example".to_owned()))
+		.run(&app.system())
+		.await
+		.expect("verify second domain");
+	shop.sweep().await;
+	assert_eq!(quantity(&usage(&shop).await, "custom_hostname_months"), 2);
+
+	// Grow the stored archive size to 10 MB and age MeterState by 1 month to
+	// verify object storage proration + minimum tick throttle.
+	SourceArchive::update()
+		.filter(|row| row.id.is_not_null())
+		.set(|row| row.size, 10_000_000_i64)
+		.run(&app.system())
+		.await
+		.expect("grow archive size");
+	MeterState::update()
+		.filter(|row| row.id.is_not_null())
+		.set(
+			|row| row.object_storage_metered_at,
+			leptoskit_db::now() - chrono::TimeDelta::seconds(SECONDS_PER_MONTH.cast_signed()),
+		)
+		.run(&app.system())
+		.await
+		.expect("age meter state");
+	shop.sweep().await;
+	let storage_mb_months = quantity(&usage(&shop).await, "object_storage_mb_months");
+	assert!(
+		storage_mb_months >= 10,
+		"expected >= 10 MB-months, got {storage_mb_months}"
+	);
+	// Immediate second sweep is throttled (< 60s) and does not double count.
+	shop.sweep().await;
+	assert_eq!(
+		quantity(&usage(&shop).await, "object_storage_mb_months"),
+		storage_mb_months
+	);
+
+	// Report 1 (baseline): egress is metered immediately with sub-MB carry,
+	// while time-based meters establish the baseline timestamp.
+	let make_observed = |db_bytes: u64, egress_bytes: u64| {
+		json!({
+			"environment": {
+				"organization": { "slug": shop.org, "id": uuid::Uuid::now_v7() },
+				"project": { "slug": "notes", "id": uuid::Uuid::now_v7() },
+				"environment": { "slug": "production", "id": environment },
+			},
+			"processes": [{
+				"name": "app",
+				"ready_replicas": 1,
+				"desired_replicas": 1,
+				"image": "registry.example.test/app@sha256:aa",
+				"state": "Ready",
+			}],
+			"database_bytes": db_bytes,
+			"egress_bytes": egress_bytes,
+		})
+	};
+	shop.cluster
+		.call(
+			"report_status",
+			json!({
+				"environment": environment,
+				"observed": make_observed(100_000_000_000, 2_500_000),
+				"logs": [],
+			}),
+		)
+		.await
+		.expect(200);
+	let after_r1 = usage(&shop).await;
+	assert_eq!(quantity(&after_r1, "egress_mb"), 2);
+	assert_eq!(quantity(&after_r1, "database_storage_mb_months"), 0);
+	assert_eq!(quantity(&after_r1, "database_hours_s"), 0);
+
+	// Age StatusReport by 300s (MAX_SAMPLE) and pre-seed db_hours_carry to
+	// 3400s so 3400 + 300 = 3700s -> 1 whole hour + 100s carry.
+	StatusReport::update()
+		.filter(|row| row.id.is_not_null())
+		.set(
+			|row| row.metered_at,
+			Some(leptoskit_db::now() - chrono::TimeDelta::seconds(300)),
+		)
+		.set(|row| row.db_hours_carry, Some(3_400))
+		.run(&app.system())
+		.await
+		.expect("age status report and seed carry");
+
+	// Report 2: 1.5 MB + 0.5 MB carry = +2 MB egress (total 4 MB),
+	// 100 GB * 300s / 2_628_000s = 11 MB-months of DB storage,
+	// and 1 hour of dedicated Postgres size S.
+	shop.cluster
+		.call(
+			"report_status",
+			json!({
+				"environment": environment,
+				"observed": make_observed(100_000_000_000, 1_500_000),
+				"logs": [],
+			}),
+		)
+		.await
+		.expect(200);
+	let after_r2 = usage(&shop).await;
+	assert_eq!(quantity(&after_r2, "egress_mb"), 4);
+	assert_eq!(quantity(&after_r2, "database_storage_mb_months"), 11);
+	assert_eq!(quantity(&after_r2, "database_hours_s"), 1);
+	let status_row = StatusReport::query()
+		.first(&app.system())
+		.await
+		.expect("status row")
+		.expect("status row present");
+	assert_eq!(status_row.egress_carry, None);
+	assert_eq!(status_row.db_hours_carry, Some(100));
+	assert!(status_row.db_storage_carry.unwrap_or(0) > 0);
+}
+
+/// Reaching the monthly spend cap automatically queues a `SuspendEnvironment`
+/// (`Sleep`) job during `sweep()` while preserving data and domains; raising
+/// the cap or upgrading automatically queues a resume `Release` job.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) {
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+
+	// Two builds stay within Hobby's 2-minute allowance -> sweep keeps running.
+	ship_after(&shop, b"one", 5).await;
+	ship_after(&shop, b"two", 5).await;
+	shop.sweep().await;
+	assert!(
+		shop.cluster.claim().await.is_none(),
+		"under cap should not queue suspend"
+	);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+
+	// Third build exceeds Hobby's allowance and spend cap (0).
+	ship_after(&shop, b"three", 5).await;
+	assert_eq!(usage(&shop).await["cost"]["cap_reached"], true);
+
+	// Sweep enforces the cap by marking the placement suspended and queuing a
+	// Sleep SuspendEnvironment job.
+	shop.sweep().await;
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("spend_cap_reached")
+	);
+	assert!(placement.suspended_at.is_some());
+
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "spend_cap_reached");
+	assert_eq!(suspend_job["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// Repeating sweep while still suspended does not queue duplicates.
+	shop.sweep().await;
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Live deployment is still preserved (only scaled to 0).
+	assert_eq!(
+		shop.state("production", 3).await,
+		json!({ "state": "live" })
+	);
+
+	// Moving to Pro brings usage back under cap -> sweep clears suspension and
+	// queues a resume Release job.
+	put_on(&shop, "pro").await;
+	assert_eq!(usage(&shop).await["cost"]["cap_reached"], false);
+	shop.sweep().await;
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+	assert_eq!(placement.suspended_at, None);
+
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_job, applied())
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", 3).await,
+		json!({ "state": "live" })
+	);
+
+	// Lowering Pro's own spend cap below current overage (10) sleeps again, and
+	// restoring the plan cap auto-resumes again.
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": shop.org, "cap": 5 }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	shop.sweep().await;
+	let suspend_again = shop.cluster.take().await;
+	assert_eq!(suspend_again["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend_again,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": shop.org, "cap": Value::Null }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	shop.sweep().await;
+	let resume_again = shop.cluster.take().await;
+	assert_eq!(resume_again["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_again, applied())
+		.await
+		.expect(200);
+
+	// Audit trail recorded both suspend and resume system events.
+	let suspends = AuditEvent::query()
+		.filter(|row| row.action.eq("environment.suspend"))
+		.all(&app.system())
+		.await
+		.expect("suspend audits");
+	let resumes = AuditEvent::query()
+		.filter(|row| row.action.eq("environment.resume"))
+		.all(&app.system())
+		.await
+		.expect("resume audits");
+	assert_eq!(suspends.len(), 2);
+	assert_eq!(resumes.len(), 2);
+}

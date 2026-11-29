@@ -692,6 +692,31 @@ mod billing {
 			billing::a_build_whose_lease_ran_out_is_counted(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn all_resources_are_metered_across_reports_and_sweeps() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = support::app_with(db, |config| {
+			config.catalogue = Some(billing::full_catalogue());
+		})
+		.await;
+		billing::all_resources_are_metered_across_reports_and_sweeps(&app).await;
+	}
+
+	#[tokio::test]
+	async fn spend_cap_automatically_sleeps_and_resumes_environments() {
+		if let Some((_postgres, app)) = app().await {
+			billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
+		}
+	}
 }
 
 /// Subscriptions and the provider's events (`support/subscriptions.rs`), on
@@ -782,6 +807,43 @@ mod subscriptions {
 		let till = subscriptions::Till::default();
 		let app = support::app_with(db, subscriptions::taking_payment_for_two_plans(&till)).await;
 		subscriptions::an_own_cap_is_held_to_the_plan_the_organisation_moves_to(&app, &till).await;
+	}
+
+	#[tokio::test]
+	async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let till = subscriptions::Till::default();
+		let app = support::app_with(db, subscriptions::taking_metered_payment(&till)).await;
+		subscriptions::metered_usage_exports_to_provider_and_allows_raising_spend_cap(&app, &till)
+			.await;
+	}
+
+	#[tokio::test]
+	async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let till = subscriptions::Till::default();
+		let app =
+			support::app_with(db, subscriptions::taking_payment_with_scale_limits(&till)).await;
+		subscriptions::plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
+			&app, &till,
+		)
+		.await;
 	}
 }
 

@@ -323,6 +323,12 @@ pub struct Placement {
 	/// Whether a release that may have applied migrations failed or was
 	/// interrupted, so the database may have more than `migrations` says.
 	pub schema_uncertain: bool,
+	/// Why this environment is currently suspended (`spend_cap_reached`,
+	/// `plan_limit_exceeded`, `idle_hibernation`), or `None` when active.
+	#[db(max_len = 64)]
+	pub suspended_reason: Option<String>,
+	/// When this environment was suspended, if suspended.
+	pub suspended_at: Option<Timestamp>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -571,6 +577,15 @@ pub struct StatusReport {
 	/// The time the environment's compute is counted up to: `reported_at`,
 	/// less the part of a second the last report left over.
 	pub metered_at: Option<Timestamp>,
+	/// Sub-megabyte-month remainder carried across status reports for database
+	/// storage metering (byte-seconds, `< 2_628_000_000_000`).
+	pub db_storage_carry: Option<i64>,
+	/// Sub-megabyte remainder carried across status reports for egress metering
+	/// (bytes, `< 1_000_000`).
+	pub egress_carry: Option<i64>,
+	/// Sub-hour remainder carried across status reports for dedicated Postgres
+	/// hours metering (seconds, `< 3_600`).
+	pub db_hours_carry: Option<i64>,
 }
 
 /// A variable an environment's processes start with: a name and a value
@@ -961,4 +976,43 @@ pub struct CloudGrant {
 	pub invite_id: Option<Id<CloudInvite>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
+}
+
+/// Periodic object-storage metering cursor per organisation, so repeated
+/// sweeper passes prorate archive and log storage without double-counting or
+/// truncating sub-megabyte-month remainders.
+#[table(name = "meter_states")]
+pub struct MeterState {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	pub object_storage_metered_at: Timestamp,
+	/// Sub-megabyte-month remainder in byte-seconds (`< 2_628_000_000_000`).
+	pub object_storage_carry: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Billable usage already exported to the payment provider's metered billing
+/// API for one organisation, calendar month (UTC), and meter, so repeated
+/// sweeps send only the positive delta.
+#[table(name = "meter_exports", unique(organization_id, period, meter))]
+pub struct MeterExport {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The month, as `2026-11`.
+	#[db(min_len = 7, max_len = 7)]
+	pub period: String,
+	/// The meter's code, such as `compute_seconds_xs`.
+	#[db(min_len = 1, max_len = 40)]
+	pub meter: String,
+	/// Cumulative billable quantity already reported for this period.
+	pub exported_quantity: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
 }

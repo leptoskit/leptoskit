@@ -477,6 +477,20 @@ fn check_payments(
 		));
 	}
 
+	for (meter, event_name) in &payments.meter_events {
+		if meter.parse::<crate::pricing::Meter>().is_err() {
+			return Err(ControlError::Config(format!(
+				"the payment provider's metered billing maps unknown meter `{meter}`"
+			)));
+		}
+
+		if !super::payments::is_meter_event_name(event_name) {
+			return Err(ControlError::Config(format!(
+				"the payment provider's meter event name for `{meter}` is invalid"
+			)));
+		}
+	}
+
 	Ok(())
 }
 

@@ -12,6 +12,7 @@
 //! ([`follow`]), and the sweeper asks again about every subscription whose
 //! paid time ran out without a word ([`sweep`]).
 
+use std::collections::HashMap;
 use std::future::Future;
 
 use leptoskit_axum::axum::body::Body;
@@ -30,10 +31,12 @@ use super::audit::Actor;
 use super::authorize;
 use super::identity::client;
 use super::jobs;
+use super::metering;
 use super::payments;
 use super::payments::Checkout;
 use super::payments::Event;
 use super::payments::EventError;
+use super::payments::MeterEvent;
 use super::payments::NewCustomer;
 use super::payments::PaymentError;
 use super::payments::PaymentsConfig;
@@ -44,8 +47,11 @@ use crate::access::Permission;
 use crate::billing::BillingLink;
 use crate::billing::SubscriptionStatus;
 use crate::billing::SubscriptionSummary;
+use crate::pricing::Meter;
 use crate::tables::BillingAccount;
+use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
+use crate::tables::NewMeterExport;
 use crate::tables::NewPaymentEvent;
 use crate::tables::Organization;
 use crate::tables::PaymentEvent;
@@ -520,20 +526,26 @@ fn plan_for(
 }
 
 /// Brings `account`'s own spend cap down to the cap of `plan`, the one its
-/// organisation moves to. The cap was checked against the plan it was set
-/// on, and `set_spend_cap` would have refused more on `plan`. One that
-/// fits, or none at all, is left as it is.
+/// organisation moves to, whenever metered billing isn't configured or the
+/// destination plan is free. One that fits, or none at all, is left as it is.
 async fn clamp_own_cap(
 	tx: &leptoskit_db::Tx,
 	services: &Services,
+	config: &PaymentsConfig,
 	account: &mut BillingAccount,
 	plan: &str,
 ) -> leptoskit_db::Result<()> {
-	let most = services
+	let target = services
 		.shipping()
 		.catalogue
 		.as_ref()
-		.and_then(|catalogue| catalogue.plan(plan))
+		.and_then(|catalogue| catalogue.plan(plan));
+
+	if config.has_metered_billing() && target.is_some_and(|plan| !plan.is_free()) {
+		return Ok(());
+	}
+
+	let most = target
 		.and_then(|plan| plan.spend_cap)
 		.and_then(|most| i64::try_from(most).ok());
 
@@ -548,7 +560,7 @@ async fn clamp_own_cap(
 }
 
 /// Makes the organisation whose customer `subscription` belongs to follow
-/// it, and answers that organisation.
+/// it, and answers `(organization, woke_cluster_workers)`.
 ///
 /// Another subscription than the one followed takes its place only when it
 /// pays for a plan sold here and the one followed no longer keeps one: an
@@ -562,14 +574,14 @@ async fn apply(
 	services: &Services,
 	config: &PaymentsConfig,
 	subscription: &Subscription,
-) -> rpc::Result<Option<Id<Organization>>> {
+) -> rpc::Result<(Option<Id<Organization>>, bool)> {
 	let customer = subscription.customer.as_str();
 	let Some(mut account) = BillingAccount::query()
 		.filter(|row| row.customer.eq(customer))
 		.first(tx)
 		.await?
 	else {
-		return Ok(None);
+		return Ok((None, false));
 	};
 	let organization_id = account.organization_id;
 	let follows_another = account
@@ -604,7 +616,7 @@ async fn apply(
 		}
 
 		if !pays || kept {
-			return Ok(Some(organization_id));
+			return Ok((Some(organization_id), false));
 		}
 	}
 
@@ -619,6 +631,7 @@ async fn apply(
 		.await?;
 
 	let sold = config.prices.contains_key(organization.plan.as_str());
+	let mut woke = false;
 
 	if let Some(plan) = plan
 		&& plan != organization.plan
@@ -627,27 +640,35 @@ async fn apply(
 		let target = format!("{} to {plan}", organization.plan);
 		organization.plan = plan;
 		organization.save(tx).await?;
-		clamp_own_cap(tx, services, &mut account, &organization.plan).await?;
+		clamp_own_cap(tx, services, config, &mut account, &organization.plan).await?;
 		audit::record_provider(tx, "billing.plan_changed", organization_id, Some(target)).await?;
+		let suspended =
+			super::billing::suspend_for_plan_downgrade(tx, services, &organization).await?;
+		woke = suspended > 0;
 	}
 
-	Ok(Some(organization_id))
+	Ok((Some(organization_id), woke))
 }
 
 /// Writes what `subscription` is, by itself: no event is dealt with.
 async fn write(services: &Services, subscription: &Subscription) -> rpc::Result<()> {
 	let owned = (services.clone(), subscription.clone());
-	jobs::serializable(services.db(), move |tx| {
+	let woke = jobs::serializable(services.db(), move |tx| {
 		let (services, subscription) = owned.clone();
 		Box::pin(async move {
 			if let Some(config) = &services.shipping().payments {
-				apply(tx, &services, config, &subscription).await?;
+				let (_, woke) = apply(tx, &services, config, &subscription).await?;
+				return Ok(woke);
 			}
 
-			Ok(())
+			Ok(false)
 		})
 	})
-	.await
+	.await?;
+	if woke {
+		jobs::wake(services);
+	}
+	Ok(())
 }
 
 /// Asks the provider what the subscription `id` is and writes it, until
@@ -723,17 +744,203 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<u32> {
 	Ok(asked)
 }
 
+/// Batch size for paginated metered-usage export queries.
+const EXPORT_CHUNK: usize = 500;
+
+/// Exports billable monthly usage beyond each paid plan's allowances to the
+/// payment provider's Billing Meter Events API, tracking exported totals in
+/// `meter_exports` so repeated sweeps post only the positive delta.
+///
+/// External HTTP calls always happen outside database transactions, with
+/// deterministic idempotency identifiers (`lk:{org}:{period}:{meter}:{total}`)
+/// so retries after a crash never double-bill.
+///
+/// # Errors
+///
+/// When the database fails. Provider outages are logged and retried on the
+/// next sweep without aborting remaining organisations.
+pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32> {
+	let Some(config) = &services.shipping().payments else {
+		return Ok(0);
+	};
+	if !config.has_metered_billing() {
+		return Ok(0);
+	}
+	let Some(catalogue) = &services.shipping().catalogue else {
+		return Ok(0);
+	};
+
+	let db = services.db();
+	let now = leptoskit_db::now();
+	let month = metering::period(now);
+	let mut exported = 0_u32;
+	let mut cursor: Option<Id<BillingAccount>> = None;
+
+	loop {
+		let accounts = BillingAccount::query()
+			.filter(|row| {
+				let with_customer = row.customer.is_not_null();
+				match cursor {
+					Some(after) => with_customer & row.id.gt(after),
+					None => with_customer,
+				}
+			})
+			.order_by(|row| row.id.asc())
+			.limit(EXPORT_CHUNK as u64)
+			.all(db)
+			.await?;
+		let page_len = accounts.len();
+		if accounts.is_empty() {
+			break;
+		}
+		cursor = accounts.last().map(|row| row.id);
+
+		let org_ids: Vec<Id<Organization>> = accounts.iter().map(|a| a.organization_id).collect();
+		let orgs: HashMap<Id<Organization>, Organization> = Organization::query()
+			.filter(|row| row.id.in_list(org_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|o| (o.id, o))
+			.collect();
+
+		for account in accounts {
+			let Some(customer) = account.customer.as_deref() else {
+				continue;
+			};
+			if status(&account).is_some_and(|st| !st.keeps_plan()) {
+				continue;
+			}
+			let Some(organization) = orgs.get(&account.organization_id) else {
+				continue;
+			};
+			let Some(plan) = catalogue
+				.plan(&organization.plan)
+				.filter(|plan| !plan.is_free())
+			else {
+				continue;
+			};
+
+			let org_id = organization.id;
+			let usage_rows = metering::rows(db, org_id, &month).await?;
+			if usage_rows.is_empty() {
+				continue;
+			}
+			let usage = metering::total(&usage_rows);
+			let previous_exports: HashMap<String, u64> = MeterExport::query()
+				.filter(|row| row.organization_id.eq(org_id) & row.period.eq(month.as_str()))
+				.all(db)
+				.await?
+				.into_iter()
+				.map(|row| {
+					(
+						row.meter,
+						u64::try_from(row.exported_quantity.max(0)).unwrap_or(0),
+					)
+				})
+				.collect();
+
+			for (meter_code, event_name) in &config.meter_events {
+				let Ok(meter) = meter_code.parse::<Meter>() else {
+					continue;
+				};
+				let allowance = plan.allowances.get(&meter).copied().unwrap_or(0);
+				let billable = usage.get(meter).saturating_sub(allowance);
+				let already = previous_exports.get(meter_code).copied().unwrap_or(0);
+				if billable <= already {
+					continue;
+				}
+				let delta = billable - already;
+				let identifier = format!("lk:{}:{month}:{meter_code}:{billable}", org_id.uuid());
+
+				match config
+					.provider
+					.report_meter_event(MeterEvent {
+						event_name,
+						customer,
+						value: delta,
+						identifier: &identifier,
+						timestamp: now,
+					})
+					.await
+				{
+					Ok(()) => {
+						record_meter_export(db, org_id, &month, meter_code, billable).await?;
+						exported += 1;
+					}
+					Err(error) => {
+						eprintln!(
+							"leptoskit-cloud: metered usage export failed for org {} meter \
+							 {meter_code}: {error}",
+							org_id.uuid()
+						);
+					}
+				}
+			}
+		}
+
+		if page_len < EXPORT_CHUNK {
+			break;
+		}
+	}
+
+	Ok(exported)
+}
+
+async fn record_meter_export(
+	db: &leptoskit_db::Db,
+	organization_id: Id<Organization>,
+	period: &str,
+	meter: &str,
+	exported_total: u64,
+) -> rpc::Result<()> {
+	let period = period.to_owned();
+	let meter = meter.to_owned();
+	let quantity = i64::try_from(exported_total).unwrap_or(i64::MAX);
+	jobs::serializable(db, move |tx| {
+		let period = period.clone();
+		let meter = meter.clone();
+		Box::pin(async move {
+			if let Some(mut row) = MeterExport::query()
+				.filter(|row| {
+					row.organization_id.eq(organization_id)
+						& row.period.eq(period.as_str())
+						& row.meter.eq(meter.as_str())
+				})
+				.first(tx)
+				.await?
+			{
+				if quantity > row.exported_quantity {
+					row.exported_quantity = quantity;
+					row.save(tx).await?;
+				}
+			} else {
+				NewMeterExport {
+					organization_id,
+					period,
+					meter,
+					exported_quantity: quantity,
+				}
+				.insert(tx)
+				.await?;
+			}
+			Ok(())
+		})
+	})
+	.await
+}
+
 /// Writes what an event came to, and that the event is dealt with, in one
 /// transaction.
 async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Result<()> {
 	let owned = (services.clone(), event.clone(), write.clone());
-	jobs::serializable(services.db(), move |tx| {
+	let woke = jobs::serializable(services.db(), move |tx| {
 		let (services, event, write) = owned.clone();
 		Box::pin(async move {
 			let Some(config) = &services.shipping().payments else {
-				return Ok(());
+				return Ok(false);
 			};
-			let organization = match &write {
+			let (organization, woke) = match &write {
 				Write::Follow(subscription) => apply(tx, &services, config, subscription).await?,
 				Write::Note { action, customer } => {
 					let customer = customer.as_str();
@@ -752,9 +959,9 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 						.await?;
 					}
 
-					account.map(|account| account.organization_id)
+					(account.map(|account| account.organization_id), false)
 				}
-				Write::Nothing => None,
+				Write::Nothing => (None, false),
 			};
 			NewPaymentEvent {
 				event: event.id.clone(),
@@ -763,10 +970,14 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 			}
 			.insert(tx)
 			.await?;
-			Ok(())
+			Ok(woke)
 		})
 	})
-	.await
+	.await?;
+	if woke {
+		jobs::wake(services);
+	}
+	Ok(())
 }
 
 async fn seen(services: &Services, event: &str) -> leptoskit_db::Result<bool> {

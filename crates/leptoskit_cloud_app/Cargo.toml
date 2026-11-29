@@ -64,6 +64,7 @@ any_spawner = { workspace = true }
 http-body-util = { workspace = true }
 insta = { workspace = true }
 leptoskit_cli = { workspace = true }
+leptoskit_cloud_platform = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_testing = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }

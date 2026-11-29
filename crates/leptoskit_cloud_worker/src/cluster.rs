@@ -45,6 +45,9 @@ use leptoskit_cloud::workers::JobOutcome;
 use leptoskit_cloud::workers::ReleaseInput;
 use leptoskit_cloud::workers::ReleaseOutcome;
 use leptoskit_cloud::workers::RestoreOutcome;
+use leptoskit_cloud::workers::SuspendEnvironmentInput;
+use leptoskit_cloud::workers::SuspendMode;
+use leptoskit_cloud::workers::SuspendOutcome;
 use leptoskit_cloud_runtime::ClusterProfile;
 use leptoskit_cloud_runtime::DatabaseAccess;
 use leptoskit_cloud_runtime::EnvironmentRef;
@@ -710,6 +713,9 @@ impl ClusterRole {
 			JobInput::DestroyEnvironment(input) => {
 				JobOutcome::DestroyEnvironment(self.destroy(input, log).await)
 			}
+			JobInput::SuspendEnvironment(input) => {
+				JobOutcome::SuspendEnvironment(self.suspend(input, log).await)
+			}
 			JobInput::BackupDatabase(_) => {
 				log.line("worker: this worker doesn't take backups yet");
 				JobOutcome::BackupDatabase(BackupOutcome::Failed {
@@ -1006,6 +1012,37 @@ impl ClusterRole {
 		log.line("worker: the environment is removed");
 		DestroyOutcome::Destroyed
 	}
+
+	async fn suspend(&self, input: &SuspendEnvironmentInput, log: &LogSink) -> SuspendOutcome {
+		let environment = &input.environment.0;
+		let hibernate = input.mode == SuspendMode::Hibernate;
+		log.line(format!(
+			"worker: suspending the environment ({}, hibernate={hibernate})",
+			input.reason
+		));
+
+		// Suspension never drops databases or backups.
+		let suspended = match self.place.runtime(SecretValues::default()).await {
+			Ok(runtime) => runtime.suspend(environment, hibernate).await,
+			Err(error) => Err(error),
+		};
+
+		match suspended {
+			Ok(()) => {
+				if hibernate {
+					self.untrack(environment.environment.id);
+				}
+				log.line("worker: the environment is suspended");
+				SuspendOutcome::Suspended
+			}
+			Err(error) => {
+				log.line(format!("worker: the cluster: {error}"));
+				SuspendOutcome::Failed {
+					reason: format!("the cluster: {error}"),
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]
@@ -1287,6 +1324,14 @@ mod tests {
 			environment: &EnvironmentRef,
 		) -> leptoskit_cloud_runtime::RuntimeFuture<'_, Result<(), RuntimeError>> {
 			self.0.destroy(environment)
+		}
+
+		fn suspend(
+			&self,
+			environment: &EnvironmentRef,
+			hibernate: bool,
+		) -> leptoskit_cloud_runtime::RuntimeFuture<'_, Result<(), RuntimeError>> {
+			self.0.suspend(environment, hibernate)
 		}
 	}
 
@@ -1727,5 +1772,73 @@ mod tests {
 		assert!(!cursor.is_unseen(&first_b));
 		assert!(cursor.is_unseen(&line(1_001, "app-0", "request")));
 		assert!((30..=3600).contains(&cursor.since_seconds()));
+	}
+
+	#[tokio::test]
+	async fn suspend_sleeps_and_hibernates_without_dropping_databases() {
+		let recording = Recording::default();
+		let (log, _lines) = LogSink::collecting();
+		let environment = environment();
+		let env_id = environment.environment.id;
+		let cluster = role(&recording, None);
+		let is_tracked = || {
+			cluster
+				.tracked
+				.lock()
+				.expect("tracked")
+				.contains_key(&env_id)
+		};
+
+		// First apply a release so the environment is tracked and running.
+		let outcome = cluster.release(&release(Vec::new()), leased(), &log).await;
+		assert!(matches!(outcome, ReleaseOutcome::Applied));
+		assert!(is_tracked());
+
+		// Sleep scales pods down, keeps environment tracked, and never touches
+		// databases.
+		let sleep_input = SuspendEnvironmentInput {
+			environment: leptoskit_cloud::workers::RuntimeValue(environment.clone()),
+			reason: leptoskit_cloud::workers::SuspendReason::SpendCapReached,
+			mode: SuspendMode::Sleep,
+		};
+		let sleep_outcome = cluster.suspend(&sleep_input, &log).await;
+		assert_eq!(sleep_outcome, SuspendOutcome::Suspended);
+		assert!(is_tracked());
+		assert!(recording.fake.calls().iter().any(|call| {
+			matches!(
+				call,
+				leptoskit_cloud_runtime::testing::Call::Suspend {
+					environment: env,
+					hibernate: false,
+				} if env == &environment
+			)
+		}));
+
+		// Hibernate deletes runtime workloads and untracks the environment,
+		// still without dropping any managed database.
+		let hibernate_input = SuspendEnvironmentInput {
+			environment: leptoskit_cloud::workers::RuntimeValue(environment.clone()),
+			reason: leptoskit_cloud::workers::SuspendReason::IdleHibernation,
+			mode: SuspendMode::Hibernate,
+		};
+		let hibernate_outcome = cluster.suspend(&hibernate_input, &log).await;
+		assert_eq!(hibernate_outcome, SuspendOutcome::Suspended);
+		assert!(!is_tracked());
+		assert!(recording.fake.calls().iter().any(|call| {
+			matches!(
+				call,
+				leptoskit_cloud_runtime::testing::Call::Suspend {
+					environment: env,
+					hibernate: true,
+				} if env == &environment
+			)
+		}));
+
+		let removed: Vec<Asked> = recording
+			.asked()
+			.into_iter()
+			.filter(|asked| matches!(asked, Asked::Remove { .. }))
+			.collect();
+		assert_eq!(removed, Vec::new());
 	}
 }

@@ -88,6 +88,14 @@ impl Runtime for Recorded {
 	fn destroy(&self, environment: &EnvironmentRef) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
 		self.fake.destroy(environment)
 	}
+
+	fn suspend(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+		self.fake.suspend(environment, hibernate)
+	}
 }
 
 impl Place for Recorded {

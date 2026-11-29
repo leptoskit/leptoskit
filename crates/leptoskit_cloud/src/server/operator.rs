@@ -40,6 +40,7 @@ use crate::workers::PAIRING_CODE_PREFIX;
 use crate::workers::PAIRING_MINUTES;
 use crate::workers::ReleaseOutcome;
 use crate::workers::RestoreOutcome;
+use crate::workers::SuspendOutcome;
 use crate::workers::WorkerRole;
 use crate::workers::WorkerSummary;
 
@@ -750,6 +751,24 @@ pub(crate) async fn reconcile(
 		}
 		(JobKind::DestroyEnvironment, Reconciliation::NotApplied { .. }) => {
 			// Removing an environment is safe to run again.
+			row.state = JobState::Queued;
+			row.worker_id = None;
+			row.claimed_at = None;
+			row.outcome = Json(None);
+			row.queued_at = leptoskit_db::now();
+			row.save(cx.tx()).await?;
+			woke = true;
+		}
+		(JobKind::SuspendEnvironment, Reconciliation::Applied) => {
+			row.state = JobState::Done;
+			row.outcome = Json(Some(JobOutcome::SuspendEnvironment(
+				SuspendOutcome::Suspended,
+			)));
+			row.save(cx.tx()).await?;
+			woke = true;
+		}
+		(JobKind::SuspendEnvironment, Reconciliation::NotApplied { .. }) => {
+			// Suspending an environment is safe to run again.
 			row.state = JobState::Queued;
 			row.worker_id = None;
 			row.claimed_at = None;

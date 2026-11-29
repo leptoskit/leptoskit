@@ -86,6 +86,11 @@ pub const STRIPE_KEY: &str = "LEPTOSKIT_CLOUD_STRIPE_KEY";
 pub const STRIPE_WEBHOOK_SECRET: &str = "LEPTOSKIT_CLOUD_STRIPE_WEBHOOK_SECRET";
 /// Stripe's price for each plan that is sold, as `pro=price_…,team=price_…`.
 pub const STRIPE_PRICES: &str = "LEPTOSKIT_CLOUD_STRIPE_PRICES";
+/// Optional mapping from `LeptosKit` Cloud meter codes to Stripe Billing Meter
+/// event names, as `compute_seconds_xs=lk_compute_seconds_xs,…`. Requires
+/// [`STRIPE_KEY`]. When set, paid plans export billable usage beyond allowances
+/// to Stripe and may raise their spend cap past the plan default.
+pub const STRIPE_METER_EVENTS: &str = "LEPTOSKIT_CLOUD_STRIPE_METER_EVENTS";
 /// `true` to have Stripe work out tax at checkout. It collects none until
 /// the Stripe account is registered where tax is owed.
 pub const STRIPE_AUTOMATIC_TAX: &str = "LEPTOSKIT_CLOUD_STRIPE_AUTOMATIC_TAX";
@@ -778,6 +783,7 @@ fn payments(vars: Vars<'_>, dev: bool) -> Result<Option<PaymentsConfig>, ConfigE
 		for name in [
 			STRIPE_WEBHOOK_SECRET,
 			STRIPE_PRICES,
+			STRIPE_METER_EVENTS,
 			STRIPE_AUTOMATIC_TAX,
 			STRIPE_TEST_MODE,
 		] {
@@ -827,6 +833,44 @@ fn payments(vars: Vars<'_>, dev: bool) -> Result<Option<PaymentsConfig>, ConfigE
 		}
 	}
 
+	let mut meter_events = BTreeMap::new();
+
+	if let Some(raw) = read(vars, STRIPE_METER_EVENTS) {
+		for pair in raw.split(',') {
+			let Some((meter, event_name)) = pair.trim().split_once('=') else {
+				return Err(invalid(
+					STRIPE_METER_EVENTS,
+					"is a list of `meter=event_name` pairs, such as \
+					 `compute_seconds_xs=lk_compute_seconds_xs`"
+						.to_owned(),
+				));
+			};
+			let meter = meter.trim();
+			let event_name = event_name.trim();
+			if meter.parse::<leptoskit_cloud::pricing::Meter>().is_err() {
+				return Err(invalid(
+					STRIPE_METER_EVENTS,
+					format!("names unknown meter `{meter}`"),
+				));
+			}
+			if !leptoskit_cloud::server::is_meter_event_name(event_name) {
+				return Err(invalid(
+					STRIPE_METER_EVENTS,
+					format!("has an invalid meter event name for `{meter}`"),
+				));
+			}
+			if meter_events
+				.insert(meter.to_owned(), event_name.to_owned())
+				.is_some()
+			{
+				return Err(invalid(
+					STRIPE_METER_EVENTS,
+					format!("names `{meter}` twice"),
+				));
+			}
+		}
+	}
+
 	let automatic_tax = match read(vars, STRIPE_AUTOMATIC_TAX).as_deref() {
 		None | Some("false") => false,
 		Some("true") => true,
@@ -853,6 +897,7 @@ fn payments(vars: Vars<'_>, dev: bool) -> Result<Option<PaymentsConfig>, ConfigE
 		webhook_secret,
 		livemode,
 		prices,
+		meter_events,
 		automatic_tax,
 	}))
 }
@@ -1331,6 +1376,83 @@ mod tests {
 			invalid_pairs.push((name, bad));
 			let message = error(&invalid_pairs, false);
 			assert!(message.starts_with(name), "{name}={bad}: {message}");
+		}
+	}
+
+	#[tokio::test]
+	async fn stripe_meter_events_and_default_catalogue_round_trip() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let path = directory.path().join("default-prices.json");
+		let path_text = path.to_string_lossy().into_owned();
+		let catalogue_json = leptoskit_cloud_platform::pricing::default_catalogue_json();
+		std::fs::write(&path, &catalogue_json).expect("written");
+
+		let mut pairs: Vec<(&str, &str)> = production();
+		pairs.push((PRICE_CATALOGUE, &path_text));
+		let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid default catalogue");
+		let catalogue = config.control.catalogue.expect("catalogue loaded");
+		assert_eq!(catalogue.currency().as_str(), "usd");
+		assert_eq!(catalogue.plans().len(), 3);
+		let hobby = catalogue.plan("hobby").expect("hobby plan");
+		assert_eq!(hobby.monthly, Some(0));
+		assert_eq!(hobby.spend_cap, Some(0));
+		assert!(hobby.limits.require_sleep);
+		assert_eq!(hobby.limits.max_replicas, Some(1));
+		let pro = catalogue.plan("pro").expect("pro plan");
+		assert_eq!(pro.monthly, Some(2900));
+		assert_eq!(pro.included_usage, 1000);
+		assert_eq!(pro.spend_cap, Some(5000));
+		let team = catalogue.plan("team").expect("team plan");
+		assert_eq!(team.monthly, Some(9900));
+		assert_eq!(team.included_usage, 3500);
+		assert_eq!(team.spend_cap, Some(25_000));
+		for meter in leptoskit_cloud::pricing::Meter::ALL {
+			assert!(
+				catalogue.price(meter).is_some(),
+				"default catalogue should price meter {}",
+				meter.code()
+			);
+		}
+
+		// Meter events without STRIPE_KEY are rejected.
+		let mut alone = pairs.clone();
+		alone.push((STRIPE_METER_EVENTS, "build_minutes_linux=lk_build_minutes"));
+		let msg = error(&alone, false);
+		assert!(msg.starts_with(STRIPE_METER_EVENTS), "{msg}");
+
+		// Valid meter events with Stripe payment config.
+		let key = (STRIPE_KEY, "rk_live_made_up"); // gitleaks:allow (fake key)
+		let secret = (STRIPE_WEBHOOK_SECRET, "whsec_made_up_for_the_tests");
+		let base_stripe = [
+			key,
+			secret,
+			(STRIPE_PRICES, "pro=price_pro,team=price_team"),
+		];
+		let mut with_meters = pairs.clone();
+		with_meters.extend_from_slice(&base_stripe);
+		with_meters.push((
+			STRIPE_METER_EVENTS,
+			"build_minutes_linux=lk_build_min,compute_seconds_xs=lk_compute_xs,\
+			 egress_mb=lk_egress_mb",
+		));
+		let config = ServeConfig::from_vars(&vars(&with_meters), false).expect("valid meters");
+		let payments = config.control.payments.expect("payments");
+		assert_eq!(payments.meter_events.len(), 3);
+		assert_eq!(payments.meter_events["build_minutes_linux"], "lk_build_min");
+		assert_eq!(payments.meter_events["egress_mb"], "lk_egress_mb");
+
+		// Invalid meter event configurations are rejected cleanly.
+		for bad in [
+			"build_minutes_linux",
+			"unknown_meter=lk_event",
+			"build_minutes_linux=bad event!",
+			"build_minutes_linux=lk_a,build_minutes_linux=lk_b",
+		] {
+			let mut invalid = pairs.clone();
+			invalid.extend_from_slice(&base_stripe);
+			invalid.push((STRIPE_METER_EVENTS, bad));
+			let msg = error(&invalid, false);
+			assert!(msg.starts_with(STRIPE_METER_EVENTS), "{bad}: {msg}");
 		}
 	}
 }

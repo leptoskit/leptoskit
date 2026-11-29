@@ -159,4 +159,16 @@ pub trait Runtime: Send + Sync {
 		query: &LogQuery,
 	) -> RuntimeFuture<'_, Result<Vec<LogLine>, RuntimeError>>;
 	fn destroy(&self, environment: &EnvironmentRef) -> RuntimeFuture<'_, Result<(), RuntimeError>>;
+	/// Suspends a running environment without deleting control-plane state,
+	/// shared databases, secrets, or domains.
+	///
+	/// When `hibernate` is `false`, workloads are scaled to zero and HTTP/pod
+	/// autoscalers are removed while keeping persistent volumes, secrets, and
+	/// in-namespace databases intact. When `hibernate` is `true`, the
+	/// environment's namespace is deleted so it uses zero cluster compute.
+	fn suspend(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>>;
 }

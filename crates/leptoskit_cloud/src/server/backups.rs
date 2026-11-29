@@ -929,6 +929,8 @@ mod tests {
 			removing: false,
 			migrations: Json(migrations.iter().map(|name| migration(name)).collect()),
 			schema_uncertain: false,
+			suspended_reason: None,
+			suspended_at: None,
 			created_at: now,
 			updated_at: now,
 		}

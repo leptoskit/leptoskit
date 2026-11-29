@@ -125,6 +125,34 @@ pub(crate) async fn record_system(
 	.map(|_| ())
 }
 
+/// Appends an entry for an automated control-plane action scoped to an
+/// organisation (such as suspending or resuming an environment).
+///
+/// # Errors
+///
+/// When the write fails.
+pub(crate) async fn record_organization_system(
+	tx: &impl leptoskit_db::Connection,
+	action: &str,
+	organization: Id<Organization>,
+	project: Option<Id<Project>>,
+	target: Option<String>,
+) -> leptoskit_db::Result<()> {
+	NewAuditEvent {
+		actor: ActorKind::System,
+		account_id: None,
+		token_id: None,
+		action: action.to_owned(),
+		organization_id: Some(organization),
+		project_id: project,
+		target,
+		client: "leptoskit-cloud-control".to_owned(),
+	}
+	.insert(tx)
+	.await
+	.map(|_| ())
+}
+
 /// Whether the log has ever recorded any of `actions`. The one question
 /// this module answers by reading: every write here is still an insert.
 ///

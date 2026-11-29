@@ -66,6 +66,7 @@ use crate::workers::Renewed;
 use crate::workers::RestoreOutcome;
 use crate::workers::RuntimeValue;
 use crate::workers::StatusReceived;
+use crate::workers::SuspendOutcome;
 use crate::workers::WORKER_KEY_PREFIX;
 use crate::workers::WORKER_LOOKUP_LEN;
 use crate::workers::WORKER_SECRET_LEN;
@@ -339,6 +340,7 @@ async fn claim_job(cx: &rpc::MutationCx) -> rpc::Result<Option<Assignment>> {
 			vec![
 				JobKind::Release,
 				JobKind::DestroyEnvironment,
+				JobKind::SuspendEnvironment,
 				JobKind::BackupDatabase,
 				JobKind::RestoreDatabase,
 			]
@@ -464,7 +466,7 @@ async fn claim_job(cx: &rpc::MutationCx) -> rpc::Result<Option<Assignment>> {
 
 	match job.kind {
 		JobKind::BuildServer => super::deployments::build_claimed(tx, &job, attempt).await?,
-		JobKind::Publish => {}
+		JobKind::Publish | JobKind::SuspendEnvironment => {}
 		_ => super::deployments::release_claimed(tx, &job, attempt).await?,
 	}
 
@@ -804,6 +806,7 @@ fn scrubbed(mut outcome: JobOutcome, secrets: &[String]) -> JobOutcome {
 			ReleaseOutcome::NotReady { reason, .. } | ReleaseOutcome::MigrationsFailed { reason },
 		)
 		| JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { reason })
+		| JobOutcome::SuspendEnvironment(SuspendOutcome::Failed { reason })
 		| JobOutcome::BackupDatabase(BackupOutcome::Failed { reason })
 		| JobOutcome::RestoreDatabase(RestoreOutcome::Failed { reason })
 		| JobOutcome::Publish(PublishOutcome::Failed { reason }) => reason,
@@ -817,6 +820,7 @@ fn scrubbed(mut outcome: JobOutcome, secrets: &[String]) -> JobOutcome {
 		| JobOutcome::BuildServer(_)
 		| JobOutcome::Release(ReleaseOutcome::Applied)
 		| JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed)
+		| JobOutcome::SuspendEnvironment(SuspendOutcome::Suspended)
 		| JobOutcome::BackupDatabase(BackupOutcome::Taken(_))
 		| JobOutcome::RestoreDatabase(RestoreOutcome::Restored { .. }) => return outcome,
 	};
@@ -1023,7 +1027,11 @@ pub(crate) async fn finish(
 				super::deployments::placement_destroyed(tx, environment).await?;
 			}
 		}
-		JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { .. }) => {}
+		JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { .. })
+		| JobOutcome::SuspendEnvironment(SuspendOutcome::Suspended) => {}
+		JobOutcome::SuspendEnvironment(SuspendOutcome::Failed { .. }) => {
+			super::billing::suspend_failed(tx, &row).await?;
+		}
 		JobOutcome::BackupDatabase(outcome) => {
 			super::backups::backup_finished(tx, &row, outcome).await?;
 		}
@@ -1252,27 +1260,43 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		.first(tx)
 		.await?
 	{
-		let counted_to = super::metering::observed(
+		let carry = super::metering::MeterCarry::from_columns(
+			existing.db_storage_carry,
+			existing.egress_carry,
+			existing.db_hours_carry,
+		);
+		let (counted_to, next_carry) = super::metering::observed(
 			tx,
 			&project,
 			&environment,
 			existing.metered_at.unwrap_or(existing.reported_at),
 			now,
 			&args.observed,
+			carry,
 		)
 		.await?;
+		let (db_storage_carry, egress_carry, db_hours_carry) = next_carry.into_columns();
 		existing.metered_at = Some(counted_to);
+		existing.db_storage_carry = db_storage_carry;
+		existing.egress_carry = egress_carry;
+		existing.db_hours_carry = db_hours_carry;
 		existing.observed = Json(args.observed);
 		existing.cluster_id = placement.cluster_id;
 		existing.reported_at = now;
 		existing.save(tx).await?;
 	} else {
+		let initial_carry =
+			super::metering::observed_initial_egress(tx, &project, &args.observed).await?;
+		let (db_storage_carry, egress_carry, db_hours_carry) = initial_carry.into_columns();
 		NewStatusReport {
 			environment_id,
 			cluster_id: placement.cluster_id,
 			observed: Json(args.observed),
 			reported_at: now,
 			metered_at: Some(now),
+			db_storage_carry,
+			egress_carry,
+			db_hours_carry,
 		}
 		.insert(tx)
 		.await?;

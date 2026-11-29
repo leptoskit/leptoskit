@@ -75,6 +75,8 @@ use crate::workers::PublishOutcome;
 use crate::workers::ReleaseInput;
 use crate::workers::RestoreDatabaseInput;
 use crate::workers::RestoreOutcome;
+use crate::workers::SuspendEnvironmentInput;
+use crate::workers::SuspendOutcome;
 use crate::workers::WorkerRole;
 
 /// How many times a transaction the sweeper runs is tried when another
@@ -102,6 +104,8 @@ pub enum StoredInput {
 	Release(Box<ReleaseInput>),
 	/// A removal, as the worker gets it.
 	DestroyEnvironment(DestroyEnvironmentInput),
+	/// A suspension (sleep or hibernate), as the worker gets it.
+	SuspendEnvironment(SuspendEnvironmentInput),
 	/// A backup, as the worker gets it.
 	BackupDatabase(BackupDatabaseInput),
 	/// A restore, as the worker gets it. Its `location` is the cluster
@@ -133,6 +137,7 @@ impl StoredInput {
 			Self::BuildServer { .. } => JobKind::BuildServer,
 			Self::Release(_) => JobKind::Release,
 			Self::DestroyEnvironment(_) => JobKind::DestroyEnvironment,
+			Self::SuspendEnvironment(_) => JobKind::SuspendEnvironment,
 			Self::BackupDatabase(_) => JobKind::BackupDatabase,
 			Self::RestoreDatabase(_) => JobKind::RestoreDatabase,
 			Self::Publish { .. } => JobKind::Publish,
@@ -272,6 +277,7 @@ pub(crate) fn assignment_input(
 		}
 		StoredInput::Release(input) => JobInput::Release(input.clone()),
 		StoredInput::DestroyEnvironment(input) => JobInput::DestroyEnvironment(input.clone()),
+		StoredInput::SuspendEnvironment(input) => JobInput::SuspendEnvironment(input.clone()),
 		StoredInput::BackupDatabase(input) => JobInput::BackupDatabase(input.clone()),
 		StoredInput::RestoreDatabase(input) => JobInput::RestoreDatabase(input.clone()),
 		StoredInput::Publish {
@@ -330,6 +336,7 @@ pub(crate) async fn summary(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Res
 		failure: match &job.outcome.0 {
 			Some(
 				JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { reason })
+				| JobOutcome::SuspendEnvironment(SuspendOutcome::Failed { reason })
 				| JobOutcome::BackupDatabase(BackupOutcome::Failed { reason })
 				| JobOutcome::RestoreDatabase(RestoreOutcome::Failed { reason })
 				| JobOutcome::Publish(PublishOutcome::Failed { reason }),
@@ -486,6 +493,12 @@ pub struct Swept {
 	/// Subscriptions the payment provider was asked about, because their
 	/// paid time ended and nothing was heard.
 	pub subscriptions: u32,
+	/// Metered usage deltas exported to the payment provider.
+	pub meter_exports: u32,
+	/// Environments queued for suspension due to spend cap or plan limits.
+	pub suspended: u32,
+	/// Suspended environments queued to resume after limits cleared.
+	pub resumed: u32,
 }
 
 /// Runs `work` in a serializable transaction, again when another
@@ -613,15 +626,21 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 		swept.abandoned += u32::from(abandoned);
 	}
 
-	if woke {
-		wake(services);
-	}
-
 	swept.archives = sweep_archives(services, batch).await?;
 	swept.log_chunks = sweep_logs(services, batch).await?;
 	swept.abandoned += backups::sweep_unclaimed(db, batch).await?;
 	swept.backups = backups::sweep(db, batch).await?;
+	metering::sweep_storage_and_domains(services).await?;
 	swept.subscriptions = super::subscriptions::sweep(services).await?;
+	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
+	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
+	swept.suspended = suspended;
+	swept.resumed = resumed;
+
+	if woke || suspended > 0 || resumed > 0 {
+		wake(services);
+	}
+
 	Ok(swept)
 }
 

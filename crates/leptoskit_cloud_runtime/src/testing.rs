@@ -54,6 +54,10 @@ pub enum Call {
 	Destroy {
 		environment: EnvironmentRef,
 	},
+	Suspend {
+		environment: EnvironmentRef,
+		hibernate: bool,
+	},
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +65,7 @@ struct Inner {
 	script: Script,
 	calls: Vec<Call>,
 	applied: Vec<ReleaseSpec>,
+	suspended: std::collections::BTreeSet<uuid::Uuid>,
 	logs: Vec<LogLine>,
 	now_millis: i64,
 }
@@ -115,14 +120,16 @@ impl Fake {
 		self.inner.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
-	fn observed_process(process: &Process, script: Script) -> ObservedProcess {
-		let desired = if process.scale.sleep {
+	fn observed_process(process: &Process, script: Script, sleeping: bool) -> ObservedProcess {
+		let desired = if sleeping || process.scale.sleep {
 			0
 		} else {
 			process.scale.min
 		};
 		// An outage answers pending; the error comes from `status_sync`.
-		let (ready, state) = if script == Script::Ready {
+		let (ready, state) = if sleeping {
+			(0, ProcessState::Sleeping)
+		} else if script == Script::Ready {
 			(desired, ProcessState::Ready)
 		} else {
 			(0, ProcessState::Pending)
@@ -163,9 +170,17 @@ impl Runtime for Fake {
 	fn destroy(&self, environment: &EnvironmentRef) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
 		Box::pin(future::ready(self.destroy_sync(environment)))
 	}
+
+	fn suspend(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+		Box::pin(future::ready(self.suspend_sync(environment, hibernate)))
+	}
 }
 
-/// The sync halves of the four calls, so the tests need no executor.
+/// The sync halves of the five calls, so the tests need no executor.
 impl Fake {
 	fn apply_sync(&self, spec: &ReleaseSpec) -> Result<Applied, RuntimeError> {
 		spec.validate()?;
@@ -174,6 +189,7 @@ impl Fake {
 			environment: spec.environment.clone(),
 			deployment: spec.deployment,
 		});
+		inner.suspended.remove(&spec.environment.environment.id);
 		inner.applied.push(spec.clone());
 		Ok(Applied {
 			environment: spec.environment.clone(),
@@ -191,6 +207,7 @@ impl Fake {
 		if script == Script::Unavailable {
 			return Err(RuntimeError::Unavailable);
 		}
+		let sleeping = inner.suspended.contains(&environment.environment.id);
 		let last = inner
 			.applied
 			.iter()
@@ -201,7 +218,7 @@ impl Fake {
 			Some(spec) => {
 				spec.processes
 					.iter()
-					.map(|process| Self::observed_process(process, script))
+					.map(|process| Self::observed_process(process, script, sleeping))
 					.collect()
 			}
 		};
@@ -253,16 +270,41 @@ impl Fake {
 	/// even though removing an environment cannot fail.
 	#[expect(
 		clippy::unnecessary_wraps,
-		reason = "the trait's every call answers a Result; the four calls stay parallel"
+		reason = "the trait's every call answers a Result; the calls stay parallel"
 	)]
 	fn destroy_sync(&self, environment: &EnvironmentRef) -> Result<(), RuntimeError> {
 		let mut inner = self.lock();
 		inner.calls.push(Call::Destroy {
 			environment: environment.clone(),
 		});
+		inner.suspended.remove(&environment.environment.id);
 		inner
 			.applied
 			.retain(|spec| &spec.environment != environment);
+		Ok(())
+	}
+
+	fn suspend_sync(
+		&self,
+		environment: &EnvironmentRef,
+		hibernate: bool,
+	) -> Result<(), RuntimeError> {
+		let mut inner = self.lock();
+		inner.calls.push(Call::Suspend {
+			environment: environment.clone(),
+			hibernate,
+		});
+		if inner.script == Script::Unavailable {
+			return Err(RuntimeError::Unavailable);
+		}
+		if hibernate {
+			inner.suspended.remove(&environment.environment.id);
+			inner
+				.applied
+				.retain(|spec| &spec.environment != environment);
+		} else {
+			inner.suspended.insert(environment.environment.id);
+		}
 		Ok(())
 	}
 }
@@ -502,5 +544,47 @@ mod tests {
 			vec!["second", "third"],
 			"only lines from the last second"
 		);
+	}
+
+	#[test]
+	fn suspend_sleeps_resumes_and_hibernates() {
+		let fake = Fake::new();
+		let spec = spec("production");
+		block_on(fake.apply(&spec)).expect("applies");
+
+		// Sleep keeps the applied spec but reports Sleeping with 0 replicas.
+		block_on(fake.suspend(&spec.environment, false)).expect("sleeps");
+		assert_eq!(fake.applied().len(), 1);
+		assert_eq!(
+			fake.calls().last(),
+			Some(&Call::Suspend {
+				environment: spec.environment.clone(),
+				hibernate: false,
+			})
+		);
+		let sleeping = block_on(fake.status(&spec.environment)).expect("status");
+		assert_eq!(sleeping.processes.len(), 1);
+		assert_eq!(sleeping.processes[0].state, ProcessState::Sleeping);
+		assert_eq!(sleeping.processes[0].desired_replicas, 0);
+		assert_eq!(sleeping.processes[0].ready_replicas, 0);
+
+		// Re-applying wakes the environment back up.
+		block_on(fake.apply(&spec)).expect("resumes");
+		let awake = block_on(fake.status(&spec.environment)).expect("status");
+		assert_eq!(awake.processes[0].state, ProcessState::Ready);
+		assert_eq!(awake.processes[0].ready_replicas, 1);
+
+		// Hibernate removes applied specs cleanly.
+		block_on(fake.suspend(&spec.environment, true)).expect("hibernates");
+		assert_eq!(fake.applied(), Vec::new());
+		assert_eq!(
+			fake.calls().last(),
+			Some(&Call::Suspend {
+				environment: spec.environment.clone(),
+				hibernate: true,
+			})
+		);
+		let empty = block_on(fake.status(&spec.environment)).expect("status");
+		assert_eq!(empty.processes, Vec::new());
 	}
 }

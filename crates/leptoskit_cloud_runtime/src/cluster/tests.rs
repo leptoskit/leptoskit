@@ -206,6 +206,7 @@ struct Script {
 	code: Option<u16>,
 	reason: Option<String>,
 	prune: bool,
+	autoscalers: bool,
 	absent: bool,
 	polls: usize,
 }
@@ -229,11 +230,13 @@ async fn handler(
 	if method == Method::PATCH {
 		return response(value);
 	}
+	let path = uri.path();
 	if method == Method::DELETE {
-		script.absent = true;
+		if path.ends_with(&fixture().environment.namespace()) {
+			script.absent = true;
+		}
 		return response(json!({"kind":"Status","apiVersion":"v1","status":"Success"}));
 	}
-	let path = uri.path();
 	if path.ends_with("/log") {
 		return "2026-01-01T00:00:01Z newest secret-value\n2026-01-01T00:00:00Z older\n"
 			.into_response();
@@ -256,6 +259,18 @@ async fn handler(
 	} else if path.ends_with("/services") && script.prune {
 		vec![
 			json!({"kind":"Service","apiVersion":"v1","metadata":{"name":"removed","labels":{MANAGED:OWNER}}}),
+		]
+	} else if path.ends_with("/scaledobjects") && script.autoscalers {
+		vec![
+			json!({"kind":"ScaledObject","apiVersion":"keda.sh/v1alpha1","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
+		]
+	} else if path.ends_with("/interceptorroutes") && script.autoscalers {
+		vec![
+			json!({"kind":"InterceptorRoute","apiVersion":"http.keda.sh/v1beta1","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
+		]
+	} else if path.ends_with("/horizontalpodautoscalers") && script.autoscalers {
+		vec![
+			json!({"kind":"HorizontalPodAutoscaler","apiVersion":"autoscaling/v2","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
 		]
 	} else {
 		vec![]
@@ -444,6 +459,77 @@ async fn api_outage_and_forbidden_are_typed() {
 		));
 		task.abort();
 	}
+}
+
+#[tokio::test]
+async fn suspend_sleep_scales_deployments_and_removes_autoscalers_while_hibernate_deletes_namespace()
+ {
+	let (cluster, script, task) = server(Script {
+		autoscalers: true,
+		..Default::default()
+	})
+	.await;
+	let environment = fixture().environment;
+
+	// Sleep mode removes KEDA/HPA autoscalers and scales Deployments to 0,
+	// without deleting the Namespace, Secrets, PVCs, or Services.
+	cluster.suspend(&environment, false).await.unwrap();
+	{
+		let requests = &script.lock().unwrap().requests;
+		let deletes: Vec<&str> = requests
+			.iter()
+			.filter(|(method, ..)| *method == Method::DELETE)
+			.map(|(_, path, ..)| path.split('?').next().unwrap_or(path.as_str()))
+			.collect();
+		assert!(
+			deletes.iter().any(|p| p.ends_with("/scaledobjects/app")),
+			"deletes: {deletes:?}"
+		);
+		assert!(
+			deletes
+				.iter()
+				.any(|p| p.ends_with("/interceptorroutes/app")),
+			"deletes: {deletes:?}"
+		);
+		assert!(
+			deletes
+				.iter()
+				.any(|p| p.ends_with("/horizontalpodautoscalers/app")),
+			"deletes: {deletes:?}"
+		);
+		assert!(
+			!deletes
+				.iter()
+				.any(|p| p.ends_with(&environment.namespace())),
+			"sleep must not delete namespace: {deletes:?}"
+		);
+		let patches: Vec<_> = requests
+			.iter()
+			.filter(|(method, ..)| *method == Method::PATCH)
+			.collect();
+		assert_eq!(patches.len(), 1);
+		assert!(patches[0].1.contains("/deployments/app"));
+		assert_eq!(patches[0].3, json!({ "spec": { "replicas": 0 } }));
+	}
+
+	// Hibernate mode deletes the namespace (and is idempotent on repeat).
+	cluster.suspend(&environment, true).await.unwrap();
+	cluster.suspend(&environment, true).await.unwrap();
+	{
+		let requests = &script.lock().unwrap().requests;
+		let ns_deletes = requests
+			.iter()
+			.filter(|(method, path, ..)| {
+				*method == Method::DELETE
+					&& path
+						.split('?')
+						.next()
+						.is_some_and(|p| p.ends_with(&environment.namespace()))
+			})
+			.count();
+		assert_eq!(ns_deletes, 1);
+	}
+	task.abort();
 }
 
 /// Opt in only with an explicitly named disposable cluster. Uses a small
