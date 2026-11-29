@@ -176,6 +176,7 @@ faces = [
 | `missing-plugins`           | `"warn"`                      | What a build does with a granted plugin in neither list that the platform can't run: `"warn"` leaves it out, `"error"` stops. |
 | `experimental-rust-plugins` | `false`                       | Opts into experimental pure-Rust plugin implementations (`objc2` on iOS/macOS, `jni` on Android) where available.             |
 | `targets`                   | `["macos", "ios", "android"]` | The native platform for the HarmonyOS starter and older projects. Six-platform projects use `app.platforms`.                  |
+| `orientation`               | —                             | Set to `"portrait"` to request upright portrait for the native iOS and Android apps.                                          |
 | `viewport_width`            | `390.0`                       | The initial viewport width for the headless layout pass.                                                                      |
 | `viewport_height`           | `844.0`                       | The initial viewport height for the headless layout pass.                                                                     |
 | `update_contract`           | `"mobile-v1"`                 | The native compatibility contract named by code-pushed bundles in `runtime.json`.                                             |
@@ -183,6 +184,17 @@ faces = [
 | `ios.export-method`         | `"app-store-connect"`         | Who a release iOS build's `.ipa` is for: `"app-store-connect"`, `"ad-hoc"`, or `"development"`.                               |
 
 `native.package_id` defaults to `com.leptoskit.<name>`, with punctuation removed from the app name. Runtime plugin names belong in `native.plugins`. Each selected plugin must be a direct Cargo dependency of the selected platform's host package. See [automatic plugin registration](../platforms/host-projects.md#automatic-plugin-registration). A plugin left out of a platform's build answers every call with `Unavailable` there; set `missing-plugins = "error"` to fail the build instead, as described in [plugins a platform can't run](../platforms/host-projects.md#plugins-a-platform-cant-run). `required-plugins` and `required-capabilities` fail before packaging regardless of that setting, while `optional-plugins` and `optional-capabilities` warn. A declaration changes the requirement, never the grant: only `native.plugins` and the host's own permissions give runtime access.
+
+Add the following setting to `leptoskit.toml` and rebuild your native app to request upright portrait.
+
+```toml
+[native]
+orientation = "portrait"
+```
+
+LeptosKit sets the orientation on the launcher activities in the generated Android manifest and sets the supported orientations for iPhone and iPad in the generated iOS `Info.plist`. The setting takes precedence over orientation declarations in the source manifest and plist. On iPad, it requests Apple’s full-screen compatibility mode so the app can declare a single supported orientation. Omit the setting to use your own declarations or the platform defaults.
+
+Meta Quest uses its headset launch orientation. The portrait setting applies to the app interface, so AR and VR still track how the device moves. Android may ignore the request on large screens, and iPadOS windowing can control how the app is presented. See [Android device compatibility](https://developer.android.com/guide/practices/device-compatibility-mode#android_16) and [iPadOS multitasking and orientation](https://developer.apple.com/documentation/technotes/tn3192-migrating-your-app-from-the-deprecated-uirequiresfullscreen-key).
 
 Every native build resolves a versioned host capability descriptor from the destination flavour, the plugin registrations it actually generated, and the non-secret plugin option tables. It writes `capabilities.json` next to the bundle and embeds the corresponding descriptor in the mobile host's `codepush.json`. The descriptor carries a stable digest of host support, plugin grants, and option values. Guest requirements are signed separately; changing a requirement does not imply that the host changed. Code push signs the guest's required capabilities in `runtime.json`, and the installed host checks them against its own descriptor before staging or activating a release.
 

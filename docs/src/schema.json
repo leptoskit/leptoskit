@@ -3728,6 +3728,17 @@
 						"type": "string"
 					}
 				},
+				"orientation": {
+					"description": "The launch orientation for iOS and Android. Unset, the generated\nhost keeps the app-owned orientation declarations and platform defaults.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/NativeOrientation"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"package_id": {
 					"description": "The reverse-domain application id used by platform shells, such as\n`com.example.counter`.\n\nIt must have at least two dot-separated segments, each an ASCII letter\nfollowed by ASCII letters or digits: the only form both iOS bundle ids\n(no `_`) and Android package names (no `-`) accept. When unset it\ndefaults to [`default_package_id`] of the app name.",
 					"type": "string",
@@ -3822,6 +3833,16 @@
 					"description": "Run in the background without opening an initial window or Dock icon.",
 					"type": "string",
 					"const": "background"
+				}
+			]
+		},
+		"NativeOrientation": {
+			"description": "The interface orientation declared by a native mobile host at launch.",
+			"oneOf": [
+				{
+					"description": "Upright portrait.",
+					"type": "string",
+					"const": "portrait"
 				}
 			]
 		},

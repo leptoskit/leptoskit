@@ -456,7 +456,13 @@ fn ios_configurations(
 	bg_task_identifiers: &[String],
 	entitlements: Option<&Path>,
 ) -> Result<()> {
-	let info = versioned_info_plist(root, background_modes, bg_task_identifiers, launch_screen)?;
+	let info = versioned_info_plist(
+		root,
+		background_modes,
+		bg_task_identifiers,
+		launch_screen,
+		config.native.orientation,
+	)?;
 	let version = marketing_version(config);
 	// Settings only some apps carry: the icon set and plugin entitlements.
 	let mut optional = if icon {
@@ -562,16 +568,20 @@ fn marketing_version(config: &leptoskit_config::LeptoskitConfig) -> String {
 /// chooses reach the app: `.leptoskit/ios/Info.plist`. Without an app-owned
 /// plist, Xcode is pointed at the missing file and says so. Selected plugins
 /// contribute `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers`,
-/// and a `launch_screen` replaces its `UILaunchScreen`.
+/// a `launch_screen` replaces its `UILaunchScreen`, and an explicit mobile
+/// orientation replaces the host's supported orientations.
 fn versioned_info_plist(
 	root: &Path,
 	background_modes: &[String],
 	bg_task_identifiers: &[String],
 	launch_screen: Option<plist::Dictionary>,
+	orientation: Option<leptoskit_config::NativeOrientation>,
 ) -> Result<std::path::PathBuf> {
 	let owned = super::super::host_dir(root, Target::Ios).join("Info.plist");
-	let Ok(mut plist) = plist::Value::from_file(&owned) else {
-		return Ok(owned);
+	let mut plist = match plist::Value::from_file(&owned) {
+		Ok(plist) => plist,
+		Err(_) if orientation.is_none() => return Ok(owned),
+		Err(error) => return Err(error).with_context(|| format!("read {}", owned.display())),
 	};
 	let dictionary = plist
 		.as_dictionary_mut()
@@ -594,12 +604,51 @@ fn versioned_info_plist(
 	if let Some(screen) = launch_screen {
 		dictionary.insert("UILaunchScreen".into(), screen.into());
 	}
+	if let Some(leptoskit_config::NativeOrientation::Portrait) = orientation {
+		set_portrait_orientation(dictionary);
+	}
+
 	let mut xml = Vec::new();
 	plist.to_writer_xml(&mut xml)?;
 
 	let generated = root.join(".leptoskit/ios/Info.plist");
 	write(&generated, &String::from_utf8(xml)?)?;
 	Ok(generated)
+}
+
+/// Sets upright portrait for both device families and requests the iPad
+/// full-screen compatibility mode required for a single supported orientation.
+fn set_portrait_orientation(dictionary: &mut plist::Dictionary) {
+	const ORIENTATIONS: &str = "UISupportedInterfaceOrientations";
+	const FULL_SCREEN: &str = "UIRequiresFullScreen";
+	let portrait = plist::Value::Array(vec!["UIInterfaceOrientationPortrait".into()]);
+
+	// Qualified keys take precedence, so apply the setting there as well.
+	for (key, value) in dictionary.iter_mut() {
+		if is_ios_plist_key(key, ORIENTATIONS) {
+			*value = portrait.clone();
+		} else if is_ios_plist_key(key, FULL_SCREEN) {
+			*value = true.into();
+		}
+	}
+
+	for suffix in ["", "~iphone", "~ipad"] {
+		dictionary.insert(format!("{ORIENTATIONS}{suffix}"), portrait.clone());
+	}
+
+	dictionary.insert(FULL_SCREEN.into(), true.into());
+}
+
+/// Whether the key is the common key or an iPhone or iPad variant.
+fn is_ios_plist_key(key: &str, base: &str) -> bool {
+	let Some(suffix) = key.strip_prefix(base) else {
+		return false;
+	};
+	let family = suffix.strip_prefix("-iphoneos").unwrap_or(suffix);
+
+	family.is_empty()
+		|| family.eq_ignore_ascii_case("~iphone")
+		|| family.eq_ignore_ascii_case("~ipad")
 }
 
 /// Unions plugin-declared string values into an existing array key, preserving
@@ -1090,7 +1139,7 @@ mod tests {
 				.replace("__NAME__", "notes"),
 		)
 		.unwrap();
-		let generated = super::versioned_info_plist(root, &[], &[], None).unwrap();
+		let generated = super::versioned_info_plist(root, &[], &[], None, None).unwrap();
 		assert_eq!(generated, root.join(".leptoskit/ios/Info.plist"));
 		let plist = plist::Value::from_file(&generated).unwrap();
 
@@ -1111,7 +1160,7 @@ mod tests {
 
 		let mut screen = plist::Dictionary::new();
 		screen.insert("UIColorName".into(), "LaunchBackground".into());
-		let generated = super::versioned_info_plist(root, &[], &[], Some(screen)).unwrap();
+		let generated = super::versioned_info_plist(root, &[], &[], Some(screen), None).unwrap();
 		let plist = plist::Value::from_file(&generated).unwrap();
 		assert_eq!(
 			plist

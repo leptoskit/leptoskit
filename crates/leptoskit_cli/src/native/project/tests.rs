@@ -4,6 +4,9 @@ mod service_tests {
 mod hybrid_tests {
 	include!("hybrid_tests.rs");
 }
+mod orientation_tests {
+	include!("orientation_tests.rs");
+}
 mod platform_tests {
 	include!("platform_tests.rs");
 }
