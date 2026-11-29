@@ -62,6 +62,59 @@ const OPEN_WITHIN: Duration = Duration::from_mins(2);
 /// What stands in a reason for a tenant's secret.
 const REDACTED: &str = "[redacted]";
 
+/// Shard assignment (`index` in `0..count`) for running multiple independent
+/// `leptoskit-cloud-notifications` replicas over one cluster's tenants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shard {
+	/// Zero-based shard index (`0..count`).
+	pub index: u32,
+	/// Total number of shards (`>= 1`).
+	pub count: u32,
+}
+
+impl Shard {
+	/// Validates and constructs a shard assignment (`count >= 1` and
+	/// `index < count`).
+	///
+	/// # Errors
+	///
+	/// Explains why the shard parameters are out of range.
+	pub fn new(index: u32, count: u32) -> Result<Self, String> {
+		if count == 0 {
+			return Err("shard count must be at least 1".to_owned());
+		}
+		if index >= count {
+			return Err(format!(
+				"shard index {index} must be less than shard count {count}"
+			));
+		}
+		Ok(Self { index, count })
+	}
+
+	/// Parses the trailing `-<N>` `StatefulSet` ordinal from `pod_name` (such
+	/// as `notifications-hub-2` -> `index = 2`) and validates it against
+	/// `count`.
+	///
+	/// # Errors
+	///
+	/// When `pod_name` has no numeric `-<N>` suffix or the ordinal is outside
+	/// `0..count`.
+	pub fn from_pod_name(pod_name: &str, count: u32) -> Result<Self, String> {
+		let ordinal = pod_name
+			.rsplit_once('-')
+			.map(|(_, suffix)| suffix)
+			.filter(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+			.and_then(|suffix| suffix.parse::<u32>().ok())
+			.ok_or_else(|| {
+				format!(
+					"pod name `{pod_name}` does not end with a numeric StatefulSet ordinal \
+					 (`-<N>`)"
+				)
+			})?;
+		Self::new(ordinal, count)
+	}
+}
+
 /// The control plane, as a hub sees it.
 pub trait Plane: Send + Sync {
 	/// What changed among the hub's tenants, given the ones it holds.
@@ -70,6 +123,22 @@ pub trait Plane: Send + Sync {
 	///
 	/// Why it couldn't be asked, in words.
 	fn tenants(&self, known: Vec<KnownTenant>) -> Pending<'_, Result<TenantChanges, String>>;
+
+	/// What changed among the hub's tenants for an optional shard assignment
+	/// `Some((shard_index, shard_count))`. Defaults to [`Self::tenants`] for
+	/// unsharded implementations.
+	///
+	/// # Errors
+	///
+	/// Why it couldn't be asked, in words.
+	fn tenants_for_shard(
+		&self,
+		known: Vec<KnownTenant>,
+		shard: Option<(u32, u32)>,
+	) -> Pending<'_, Result<TenantChanges, String>> {
+		let _ = shard;
+		self.tenants(known)
+	}
 
 	/// How each tenant is doing, and the pushes each sent.
 	///
@@ -85,8 +154,16 @@ pub trait Plane: Send + Sync {
 
 impl Plane for leptoskit_cloud_worker::Control {
 	fn tenants(&self, known: Vec<KnownTenant>) -> Pending<'_, Result<TenantChanges, String>> {
+		self.tenants_for_shard(known, None)
+	}
+
+	fn tenants_for_shard(
+		&self,
+		known: Vec<KnownTenant>,
+		shard: Option<(u32, u32)>,
+	) -> Pending<'_, Result<TenantChanges, String>> {
 		Box::pin(async move {
-			self.notification_tenants(known)
+			self.notification_tenants_sharded(known, shard)
 				.await
 				.map_err(|error| error.to_string())
 		})
@@ -241,11 +318,12 @@ pub struct Round {
 	pub paused: Vec<Uuid>,
 }
 
-/// The tenants of one cluster, and their routes.
+/// The tenants of one cluster (or one shard of a cluster), and their routes.
 #[derive(Clone)]
 pub struct Hub {
 	tenants: Arc<Mutex<Tenants>>,
 	open: Arc<dyn Open>,
+	shard: Option<Shard>,
 }
 
 impl Hub {
@@ -254,7 +332,21 @@ impl Hub {
 		Self {
 			tenants: Arc::default(),
 			open,
+			shard: None,
 		}
+	}
+
+	/// Restricts this hub to the tenants belonging to `shard`.
+	#[must_use]
+	pub const fn with_shard(mut self, shard: Shard) -> Self {
+		self.shard = Some(shard);
+		self
+	}
+
+	/// This hub's shard assignment, or `None` when serving the whole cluster.
+	#[must_use]
+	pub const fn shard(&self) -> Option<Shard> {
+		self.shard
 	}
 
 	fn tenants(&self) -> std::sync::MutexGuard<'_, Tenants> {
@@ -337,9 +429,10 @@ impl Hub {
 	/// less [`usage::LAG`].
 	pub async fn round(&self, plane: &dyn Plane, now: leptoskit_db::Timestamp) -> Round {
 		let mut round = Round::default();
+		let shard = self.shard.map(|s| (s.index, s.count));
 
 		for _ in 0..MOST_ASKS {
-			let changes = match plane.tenants(self.known()).await {
+			let changes = match plane.tenants_for_shard(self.known(), shard).await {
 				Ok(changes) => changes,
 				Err(reason) => {
 					round.unreachable = Some(reason);

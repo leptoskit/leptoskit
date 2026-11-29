@@ -286,3 +286,11 @@ Not yet:
 - Usage is counted in the month its report arrives, so up to about two minutes of a month's last pushes count against the next.
 - `DeliveryReason` has no catch-all variant, so an app built against an older `leptoskit_notifications` fails to read a send report that counts `paused` deliveries. A catch-all would keep future reasons readable.
 - `notifications` (any member) says `pushes_paused`, which tells a member who may not view billing that the organisation is on a free plan and has used its pushes.
+
+### Horizontal sharding as built
+
+- **Deterministic partitioning.** `leptoskit_cloud::notifications::shard_for_environment(environment_id, shard_count)` maps each environment ID to `0..shard_count` using the first 8 big-endian bytes of `SHA-256(environment_id)` modulo `shard_count`.
+- **Control plane.** `notification_tenants` accepts optional `shard_index` and `shard_count` (`shard_count >= 1`, `shard_index < shard_count`, otherwise `400 invalid_shard`). When given, `answer` filters the cluster's served `NotificationTenant` rows to that shard before computing `changed`, `removed`, `paused`, and `NotificationLease` records—so resharding causes each hub to cleanly drop tenants that moved to another shard and open newly owned ones.
+- **Hub CLI.** `leptoskit-cloud-notifications` accepts `--shard-count` (`LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT`, default `1`), `--shard-index` (`LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_INDEX`), and `--pod-name` (`POD_NAME`). When `--shard-count > 1` and `--shard-index` is omitted, the shard index is derived from the trailing `-<N>` StatefulSet pod ordinal (`Shard::from_pod_name`), and `Hub::with_shard` passes it on every `notification_tenants` round.
+- **Tests.** `notifications::tests::shard_for_environment_is_deterministic_and_balanced`, `tests/support/notifications.rs` `sharded_notification_tenants_partitions_cluster_without_overlap` (SQLite and Postgres), `leptoskit_cloud_notifications/src/cli.rs` `resolve_shard_supports_explicit_index_pod_name_and_rejects_invalid`, and `leptoskit_cloud_notifications/tests/hub.rs` `sharded_hubs_partition_tenants_deterministically_without_overlap`.
+

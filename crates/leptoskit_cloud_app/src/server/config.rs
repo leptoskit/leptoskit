@@ -162,6 +162,14 @@ pub const SWEEP_BATCH: &str = "LEPTOSKIT_CLOUD_SWEEP_BATCH";
 pub const SWEEP_INTERVAL_SECONDS: &str = "LEPTOSKIT_CLOUD_SWEEP_INTERVAL_SECONDS";
 /// Maximum allowed sweeper interval in seconds (24 hours).
 pub const MAX_SWEEP_INTERVAL_SECONDS: u64 = 86_400;
+/// Optional maximum concurrent jobs one cluster worker may hold at once
+/// (`1..=256`; defaults to `32`).
+pub const MAX_CLUSTER_WORKER_CONCURRENCY: &str = "LEPTOSKIT_CLOUD_MAX_CLUSTER_WORKER_CONCURRENCY";
+/// Optional idle days before sleeping, zero-replica environments are queued
+/// for zero-footprint hibernation (`0` disables; `1..=3650` enables).
+pub const HIBERNATION_AFTER_DAYS: &str = "LEPTOSKIT_CLOUD_HIBERNATION_AFTER_DAYS";
+/// Maximum allowed value for [`HIBERNATION_AFTER_DAYS`].
+pub const MAX_HIBERNATION_DAYS: u32 = 3_650;
 /// `true` to gate new account activation behind operator-issued invite codes
 /// or organisation invitations. Defaults to `false`.
 pub const INVITE_ONLY: &str = "LEPTOSKIT_CLOUD_INVITE_ONLY";
@@ -548,6 +556,32 @@ fn shipping_settings(vars: Vars<'_>) -> Result<ShippingSettings, ConfigError> {
 				)
 			})?;
 		settings.sweep = std::time::Duration::from_secs(seconds);
+	}
+	if let Some(raw) = read(vars, MAX_CLUSTER_WORKER_CONCURRENCY) {
+		let max_concurrency = leptoskit_cloud::server::MAX_CLUSTER_WORKER_CONCURRENCY;
+		settings.max_cluster_worker_concurrency = raw
+			.parse::<u32>()
+			.ok()
+			.filter(|&v| (1..=max_concurrency).contains(&v))
+			.ok_or_else(|| {
+				invalid(
+					MAX_CLUSTER_WORKER_CONCURRENCY,
+					format!("must be an integer between 1 and {max_concurrency}"),
+				)
+			})?;
+	}
+	if let Some(raw) = read(vars, HIBERNATION_AFTER_DAYS) {
+		let days = raw
+			.parse::<u32>()
+			.ok()
+			.filter(|&v| v <= MAX_HIBERNATION_DAYS)
+			.ok_or_else(|| {
+				invalid(
+					HIBERNATION_AFTER_DAYS,
+					format!("must be an integer between 0 and {MAX_HIBERNATION_DAYS}"),
+				)
+			})?;
+		settings.hibernation_after_days = (days > 0).then_some(days);
 	}
 	Ok(settings)
 }
@@ -1312,6 +1346,11 @@ mod tests {
 			ShippingSettings::default().sweep
 		);
 		assert_eq!(
+			base.control.shipping.max_cluster_worker_concurrency,
+			ShippingSettings::default().max_cluster_worker_concurrency
+		);
+		assert_eq!(base.control.shipping.hibernation_after_days, None);
+		assert_eq!(
 			base.control.rate_limits.person.max,
 			leptoskit_cloud::server::RateLimits::default().person.max
 		);
@@ -1337,6 +1376,8 @@ mod tests {
 			(RATE_LIMIT_PAYMENT_PAGES, "25"),
 			(SWEEP_BATCH, "500"),
 			(SWEEP_INTERVAL_SECONDS, "15"),
+			(MAX_CLUSTER_WORKER_CONCURRENCY, "64"),
+			(HIBERNATION_AFTER_DAYS, "14"),
 			(INVITE_ONLY, "true"),
 		]);
 		let cfg = ServeConfig::from_vars(&vars(&custom), false).expect("valid custom");
@@ -1352,7 +1393,16 @@ mod tests {
 			cfg.control.shipping.sweep,
 			std::time::Duration::from_secs(15)
 		);
+		assert_eq!(cfg.control.shipping.max_cluster_worker_concurrency, 64);
+		assert_eq!(cfg.control.shipping.hibernation_after_days, Some(14));
 		assert!(cfg.control.invite_only);
+
+		// `HIBERNATION_AFTER_DAYS=0` explicitly disables idle hibernation.
+		let mut disabled_hibernation = production();
+		disabled_hibernation.push((HIBERNATION_AFTER_DAYS, "0"));
+		let disabled_cfg =
+			ServeConfig::from_vars(&vars(&disabled_hibernation), false).expect("0 disables");
+		assert_eq!(disabled_cfg.control.shipping.hibernation_after_days, None);
 
 		// Out-of-bounds and invalid values are rejected cleanly naming their
 		// variable.
@@ -1370,6 +1420,11 @@ mod tests {
 			(SWEEP_BATCH, "10001"),
 			(SWEEP_INTERVAL_SECONDS, "0"),
 			(SWEEP_INTERVAL_SECONDS, "86401"),
+			(MAX_CLUSTER_WORKER_CONCURRENCY, "0"),
+			(MAX_CLUSTER_WORKER_CONCURRENCY, "257"),
+			(MAX_CLUSTER_WORKER_CONCURRENCY, "many"),
+			(HIBERNATION_AFTER_DAYS, "3651"),
+			(HIBERNATION_AFTER_DAYS, "-1"),
 			(INVITE_ONLY, "yes"),
 		] {
 			let mut invalid_pairs = production();

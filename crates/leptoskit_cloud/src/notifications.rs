@@ -310,11 +310,36 @@ pub struct TenantChanges {
 	pub paused: Vec<Uuid>,
 }
 
+/// Deterministic shard index in `0..shard_count` for `environment_id`, derived
+/// from the first eight big-endian bytes of `SHA-256(environment_id)`.
+///
+/// Partitioning by environment ID lets an operator run `shard_count`
+/// independent `leptoskit-cloud-notifications` replicas with zero overlap and
+/// complete coverage across all tenants on a cluster.
+#[must_use]
+pub fn shard_for_environment(environment_id: Uuid, shard_count: u32) -> u32 {
+	use sha2::Digest as _;
+
+	if shard_count <= 1 {
+		return 0;
+	}
+
+	let digest = sha2::Sha256::digest(environment_id.as_bytes());
+	let head = u64::from_be_bytes([
+		digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+	]);
+	u32::try_from(head % u64::from(shard_count)).unwrap_or(0)
+}
+
 /// What changed among the tenants of the calling hub's cluster, given what
 /// it holds now: each tenant it doesn't hold at its current version, with
 /// its values, and each it holds that it should drop. A tenant is served
 /// once a release that uses its database has been applied, and until its
 /// environment is deleted.
+///
+/// Pass `shard_index` and `shard_count` (`shard_count >= 1`,
+/// `shard_index < shard_count`) to partition tenants deterministically across
+/// multiple hub replicas using [`shard_for_environment`].
 ///
 /// Every value in the answer is recorded as leased to the hub before it is
 /// sent, so this is an action: no receipt keeps it.
@@ -322,14 +347,17 @@ pub struct TenantChanges {
 /// # Errors
 ///
 /// `Forbidden` (`notifications_worker_required`) for any other worker;
-/// `Invalid` (`too_many_tenants`) for more than [`MAX_KNOWN_TENANTS`].
+/// `Invalid` (`too_many_tenants`) for more than [`MAX_KNOWN_TENANTS`] or
+/// (`invalid_shard`) for malformed shard parameters.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
 #[rpc::action]
 pub async fn notification_tenants(
 	cx: &rpc::ActionCx,
 	#[serde(default)] known: Vec<KnownTenant>,
+	#[serde(default)] shard_index: Option<u32>,
+	#[serde(default)] shard_count: Option<u32>,
 ) -> rpc::Result<TenantChanges> {
-	crate::server::notifications::tenants(cx, known).await
+	crate::server::notifications::tenants(cx, known, shard_index, shard_count).await
 }
 
 /// How the hub is doing with one tenant, at one version.
@@ -447,5 +475,27 @@ mod tests {
 	fn a_tenants_path_is_its_id_in_hex() {
 		let tenant = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
 		assert_eq!(tenant_path(tenant), "/t/0123456789abcdef0123456789abcdef");
+	}
+
+	#[test]
+	fn shard_for_environment_is_deterministic_and_balanced() {
+		let sample = Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_7777_8888);
+		assert_eq!(shard_for_environment(sample, 0), 0);
+		assert_eq!(shard_for_environment(sample, 1), 0);
+		let shard = shard_for_environment(sample, 4);
+		assert!(shard < 4);
+		assert_eq!(shard_for_environment(sample, 4), shard);
+
+		let mut counts = [0_u32; 4];
+		for i in 0_u128..400 {
+			let env = Uuid::from_u128(0xaaaa_0000_0000_0000_0000_0000_0000_0000 + i);
+			let bucket = shard_for_environment(env, 4) as usize;
+			counts[bucket] += 1;
+		}
+		assert_eq!(counts.iter().sum::<u32>(), 400);
+		assert!(
+			counts.iter().all(|&count| count > 60),
+			"shards should be roughly balanced: {counts:?}"
+		);
 	}
 }

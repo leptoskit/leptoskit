@@ -6,6 +6,7 @@
 //! only the jobs it holds: a job it doesn't hold, or doesn't hold any more,
 //! answers `job_not_held`, the same as one that doesn't exist.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use leptoskit_cloud_runtime::LogLine;
@@ -56,6 +57,7 @@ use crate::workers::JobOutcome;
 use crate::workers::MAX_BUILD_LOG_CHUNKS;
 use crate::workers::MAX_LOG_BYTES;
 use crate::workers::MAX_LOG_LINES;
+use crate::workers::MAX_STATUS_BATCH;
 use crate::workers::MAX_STATUS_LOG_LINES;
 use crate::workers::MAX_WAIT_SECONDS;
 use crate::workers::PairedWorker;
@@ -65,8 +67,11 @@ use crate::workers::ReleaseOutcome;
 use crate::workers::Renewed;
 use crate::workers::RestoreOutcome;
 use crate::workers::RuntimeValue;
+use crate::workers::StatusBatchItem;
+use crate::workers::StatusBatchReport;
 use crate::workers::StatusReceived;
 use crate::workers::SuspendOutcome;
+use crate::workers::SuspendReason;
 use crate::workers::WORKER_KEY_PREFIX;
 use crate::workers::WORKER_LOOKUP_LEN;
 use crate::workers::WORKER_SECRET_LEN;
@@ -246,6 +251,7 @@ async fn pair_worker(cx: &rpc::MutationCx, args: PairWorker) -> rpc::Result<Pair
 pub(crate) async fn claim(
 	cx: &rpc::ActionCx,
 	wait_seconds: Option<u32>,
+	max_in_flight: Option<u32>,
 ) -> rpc::Result<Option<Assignment>> {
 	worker(cx.context())?;
 	let services = services(cx.context())?.clone();
@@ -259,7 +265,7 @@ pub(crate) async fn claim(
 		tokio::pin!(notified);
 		notified.as_mut().enable();
 
-		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob {})).await? {
+		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob { max_in_flight })).await? {
 			return Ok(Some(assignment));
 		}
 
@@ -279,7 +285,10 @@ pub(crate) async fn claim(
 
 /// One attempt to claim, in one transaction. Never registered.
 #[derive(Clone, Serialize, Deserialize)]
-struct ClaimJob {}
+struct ClaimJob {
+	#[serde(default)]
+	max_in_flight: Option<u32>,
+}
 
 impl rpc::Operation for ClaimJob {
 	type Context = rpc::MutationCx;
@@ -292,7 +301,7 @@ impl rpc::Operation for ClaimJob {
 		self,
 		cx: &rpc::MutationCx,
 	) -> impl Future<Output = rpc::Result<Option<Assignment>>> + Send {
-		claim_job(cx)
+		claim_job(cx, self.max_in_flight)
 	}
 }
 
@@ -309,23 +318,70 @@ pub(crate) async fn live_worker(
 		.ok_or_else(|| rpc::Error::unauthorized("worker_key_required: this worker was revoked"))
 }
 
-async fn claim_job(cx: &rpc::MutationCx) -> rpc::Result<Option<Assignment>> {
+async fn ensure_claim_capacity(
+	tx: &Tx,
+	row: &Worker,
+	max_in_flight: Option<u32>,
+	settings: &super::ShippingSettings,
+) -> rpc::Result<()> {
+	// Build workers always run strictly one job at a time for tenant
+	// isolation; cluster workers may claim multiple distinct environments
+	// concurrently up to the operator's ceiling.
+	let allowed = if row.role == WorkerRole::Cluster {
+		max_in_flight
+			.unwrap_or(1)
+			.clamp(1, settings.max_cluster_worker_concurrency())
+	} else {
+		1
+	};
+
+	let worker_id = row.id;
+	let held = Job::query()
+		.filter(|job| job.worker_id.eq(Some(worker_id)) & job.state.eq(JobState::Leased))
+		.order_by(|job| job.created_at.asc())
+		.all(tx)
+		.await?;
+	if held.len() >= usize::try_from(allowed).unwrap_or(usize::MAX) {
+		let first = held.first().map_or_else(Uuid::nil, |job| job.id.uuid());
+		return Err(rpc::Error::conflict(format!(
+			"job_held: this worker holds job {first} ({} of {allowed} allowed); renew and finish \
+			 it before claiming another",
+			held.len()
+		)));
+	}
+	Ok(())
+}
+
+async fn busy_environments(
+	tx: &Tx,
+	row: &Worker,
+) -> rpc::Result<Vec<Id<crate::tables::Environment>>> {
+	if row.role != WorkerRole::Cluster {
+		return Ok(Vec::new());
+	}
+	Ok(Job::query()
+		.filter(|job| {
+			job.cluster_id.eq(row.cluster_id)
+				& (job.state.eq(JobState::Leased) | job.state.eq(JobState::Unknown))
+		})
+		.all(tx)
+		.await?
+		.into_iter()
+		.filter_map(|job| job.environment_id)
+		.collect())
+}
+
+async fn claim_job(
+	cx: &rpc::MutationCx,
+	max_in_flight: Option<u32>,
+) -> rpc::Result<Option<Assignment>> {
 	let caller = worker(cx.context())?;
 	let services = services(cx.context())?;
 	let tx = cx.tx();
 	let row = live_worker(tx, caller).await?;
 	let worker_id = row.id;
-
-	if let Some(held) = Job::query()
-		.filter(|job| job.worker_id.eq(Some(worker_id)) & job.state.eq(JobState::Leased))
-		.first(tx)
-		.await?
-	{
-		return Err(rpc::Error::conflict(format!(
-			"job_held: this worker holds job {}; renew and finish it before claiming another",
-			held.id.uuid()
-		)));
-	}
+	let settings = services.shipping().settings;
+	ensure_claim_capacity(tx, &row, max_in_flight, &settings).await?;
 
 	let kinds: Vec<JobKind> = match row.role {
 		// It serves its cluster's tenants, which it asks for itself.
@@ -348,20 +404,7 @@ async fn claim_job(cx: &rpc::MutationCx) -> rpc::Result<Option<Assignment>> {
 	};
 	// A cluster worker takes one job per environment at a time, and none
 	// while one is unknown.
-	let busy: Vec<_> = if row.role == WorkerRole::Cluster {
-		Job::query()
-			.filter(|job| {
-				job.cluster_id.eq(row.cluster_id)
-					& (job.state.eq(JobState::Leased) | job.state.eq(JobState::Unknown))
-			})
-			.all(tx)
-			.await?
-			.into_iter()
-			.filter_map(|job| job.environment_id)
-			.collect()
-	} else {
-		Vec::new()
-	};
+	let busy = busy_environments(tx, &row).await?;
 	let taker = Taker {
 		role: row.role,
 		organization: row.organization_id,
@@ -1061,6 +1104,79 @@ fn report_needs_redaction(observed: &Observed, logs: &[RuntimeValue<LogLine>]) -
 		)
 }
 
+/// Minimum interval between `placement.updated_at` activity refreshes during
+/// periodic status heartbeats, preventing write amplification while keeping
+/// idle-hibernation age tracking accurate when sleeping apps wake up.
+const ACTIVE_PLACEMENT_TOUCH_INTERVAL: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+
+/// Whether `observed` reports any process with running or desired replicas.
+fn observed_is_active(observed: &Observed) -> bool {
+	observed
+		.processes
+		.iter()
+		.any(|process| process.ready_replicas > 0 || process.desired_replicas > 0)
+}
+
+/// Redacts failed process reasons in `observed` and builds redacted
+/// [`StoredLine`] entries from `logs` against `secrets`.
+fn redact_report(
+	observed: &mut Observed,
+	logs: Vec<RuntimeValue<LogLine>>,
+	secrets: &[String],
+) -> Vec<StoredLine> {
+	for process in &mut observed.processes {
+		if let ProcessState::Failed { reason } = &mut process.state
+			&& !reason.is_empty()
+		{
+			*reason = logs::redact_lines(&[reason.as_str()], secrets).remove(0);
+		}
+	}
+
+	if logs.is_empty() {
+		return Vec::new();
+	}
+
+	let messages: Vec<String> = logs
+		.iter()
+		.map(|RuntimeValue(line)| logs::cut(&line.message))
+		.collect();
+	let refs: Vec<&str> = messages.iter().map(String::as_str).collect();
+	let texts = logs::redact_lines(&refs, secrets);
+	logs.into_iter()
+		.zip(texts)
+		.map(|(RuntimeValue(line), text)| {
+			let at = chrono::DateTime::from_timestamp_millis(line.at_millis)
+				.unwrap_or_else(leptoskit_db::now);
+			StoredLine {
+				at,
+				process: Some(logs::plain(&logs::cut(&line.process))),
+				pod: line.pod.as_deref().map(|pod| logs::plain(&logs::cut(pod))),
+				text,
+			}
+		})
+		.collect()
+}
+
+fn validate_status_item(
+	environment: Uuid,
+	observed: &Observed,
+	logs: &[RuntimeValue<LogLine>],
+) -> rpc::Result<()> {
+	if logs.len() > MAX_STATUS_LOG_LINES {
+		return Err(rpc::Error::invalid(format!(
+			"log_too_large: a report carries at most {MAX_STATUS_LOG_LINES} lines"
+		)));
+	}
+
+	if observed.environment.environment.id != environment {
+		return Err(rpc::Error::invalid(
+			"environment_mismatch: the report observes another environment",
+		));
+	}
+
+	Ok(())
+}
+
 pub(crate) async fn report_status(
 	cx: &rpc::ActionCx,
 	environment: Uuid,
@@ -1075,62 +1191,17 @@ pub(crate) async fn report_status(
 		));
 	}
 
-	if logs.len() > MAX_STATUS_LOG_LINES {
-		return Err(rpc::Error::invalid(format!(
-			"log_too_large: a report carries at most {MAX_STATUS_LOG_LINES} lines"
-		)));
-	}
-
-	if observed.0.environment.environment.id != environment {
-		return Err(rpc::Error::invalid(
-			"environment_mismatch: the report observes another environment",
-		));
-	}
+	validate_status_item(environment, &observed.0, &logs)?;
 
 	let services = services(cx.context())?.clone();
 	// Fast-path clean heartbeats (no logs and no failed process reasons):
 	// skip opening the org's vault data key and decrypting every secret.
 	// Authorization (`live_worker` + `placed`) is still enforced inside
 	// `ReportStatus` before anything is written.
-	let lines: Vec<StoredLine> = if report_needs_redaction(&observed.0, &logs) {
-		// A process may print a secret, so the environment's own values are
-		// hidden in its lines too, as the configured ones are.
+	let lines = if report_needs_redaction(&observed.0, &logs) {
 		let mut secrets = services.shipping().redactions.to_vec();
 		secrets.extend(cx.query(EnvironmentSecrets { environment }).await?);
-
-		// Why a process failed is the worker's text too, with the same values
-		// hidden.
-		for process in &mut observed.0.processes {
-			if let ProcessState::Failed { reason } = &mut process.state
-				&& !reason.is_empty()
-			{
-				*reason = logs::redact_lines(&[reason.as_str()], &secrets).remove(0);
-			}
-		}
-
-		if logs.is_empty() {
-			Vec::new()
-		} else {
-			let messages: Vec<String> = logs
-				.iter()
-				.map(|RuntimeValue(line)| logs::cut(&line.message))
-				.collect();
-			let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
-			let texts = logs::redact_lines(&messages, &secrets);
-			logs.into_iter()
-				.zip(texts)
-				.map(|(RuntimeValue(line), text)| {
-					let at = chrono::DateTime::from_timestamp_millis(line.at_millis)
-						.unwrap_or_else(leptoskit_db::now);
-					StoredLine {
-						at,
-						process: Some(logs::plain(&logs::cut(&line.process))),
-						pod: line.pod.as_deref().map(|pod| logs::plain(&logs::cut(pod))),
-						text,
-					}
-				})
-				.collect()
-		}
+		redact_report(&mut observed.0, logs, &secrets)
 	} else {
 		Vec::new()
 	};
@@ -1162,6 +1233,96 @@ pub(crate) async fn report_status(
 	}
 
 	Ok(received.status)
+}
+
+pub(crate) async fn report_status_batch(
+	cx: &rpc::ActionCx,
+	items: Vec<StatusBatchItem>,
+) -> rpc::Result<StatusBatchReport> {
+	let caller = worker(cx.context())?;
+
+	if caller.role != WorkerRole::Cluster {
+		return Err(rpc::Error::forbidden(
+			"cluster_worker_required: only a cluster's worker reports what it runs",
+		));
+	}
+
+	if items.len() > MAX_STATUS_BATCH {
+		return Err(rpc::Error::invalid(format!(
+			"batch_too_large: a batch carries at most {MAX_STATUS_BATCH} environment reports"
+		)));
+	}
+
+	for item in &items {
+		validate_status_item(item.environment, &item.observed.0, &item.logs)?;
+	}
+
+	let services = services(cx.context())?.clone();
+	// Fast-path clean heartbeats: only query the vault for environments whose
+	// items carry runtime logs or a non-empty failed process reason.
+	let mut redact_ids: Vec<Uuid> = items
+		.iter()
+		.filter(|item| report_needs_redaction(&item.observed.0, &item.logs))
+		.map(|item| item.environment)
+		.collect();
+	redact_ids.sort_unstable();
+	redact_ids.dedup();
+	let env_secrets = if redact_ids.is_empty() {
+		HashMap::new()
+	} else {
+		cx.query(BatchEnvironmentSecrets {
+			environments: redact_ids,
+		})
+		.await?
+	};
+
+	let mut prepared = Vec::with_capacity(items.len());
+	let mut item_bytes: Vec<Vec<Vec<u8>>> = Vec::with_capacity(items.len());
+
+	for mut item in items {
+		let lines = if report_needs_redaction(&item.observed.0, &item.logs) {
+			let mut secrets = services.shipping().redactions.to_vec();
+			if let Some(extra) = env_secrets.get(&item.environment) {
+				secrets.extend(extra.iter().cloned());
+			}
+			redact_report(&mut item.observed.0, item.logs, &secrets)
+		} else {
+			Vec::new()
+		};
+		let groups = status_chunks(&lines)?;
+		let chunks: Vec<ReportedChunk> = groups
+			.iter()
+			.map(|(group, bytes)| {
+				ReportedChunk {
+					lines: u32::try_from(group.len()).unwrap_or(u32::MAX),
+					bytes: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+					digest: logs::chunk_digest(group.iter().map(|line| line.text.as_str())),
+				}
+			})
+			.collect();
+		item_bytes.push(groups.into_iter().map(|(_, bytes)| bytes).collect());
+		prepared.push(ReportStatus {
+			environment: item.environment,
+			observed: item.observed.0,
+			chunks,
+		});
+	}
+
+	let persisted = cx.mutate(ReportStatusBatch { items: prepared }).await?;
+
+	for (index, keys) in persisted.chunk_keys {
+		if let Some(blobs) = item_bytes.get(index) {
+			for (key, bytes) in keys.iter().zip(blobs.iter()) {
+				services
+					.shipping()
+					.store
+					.put(Bucket::Logs, key, bytes.clone())
+					.await?;
+			}
+		}
+	}
+
+	Ok(persisted.report)
 }
 
 /// `lines` in runs whose stored object stays under
@@ -1233,33 +1394,31 @@ impl rpc::Operation for ReportStatus {
 	const NAME: &'static str = "report_status";
 
 	fn run(self, cx: &rpc::MutationCx) -> impl Future<Output = rpc::Result<Reported>> + Send {
-		report(cx, self)
+		Box::pin(report(cx, self))
 	}
 }
 
-async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reported> {
-	let caller = worker(cx.context())?;
-	let services = services(cx.context())?;
-	let tx = cx.tx();
-	live_worker(tx, caller).await?;
-	let environment_id = Id::from_uuid(args.environment);
-	let placement = placed(tx, caller, args.environment).await?;
-	let environment = crate::tables::Environment::query()
-		.filter(|row| row.id.eq(environment_id))
-		.one(tx)
-		.await?;
-	let project_id = environment.project_id;
-	let project = crate::tables::Project::query()
-		.filter(|row| row.id.eq(project_id))
-		.one(tx)
-		.await?;
-	let now = leptoskit_db::now();
+/// Persists one environment's status report, metering deltas, optional
+/// placement activity timestamp, and runtime log chunks inside `tx`.
+#[allow(
+	clippy::too_many_arguments,
+	reason = "internal helper sharing one transaction between single and batch status writes"
+)]
+async fn persist_one_status_in_tx(
+	tx: &Tx,
+	services: &super::Services,
+	placement: &mut Placement,
+	environment: &crate::tables::Environment,
+	project: &crate::tables::Project,
+	existing_report: Option<StatusReport>,
+	observed: Observed,
+	reported_chunks: Vec<ReportedChunk>,
+	now: leptoskit_db::Timestamp,
+) -> rpc::Result<(StatusReport, Reported)> {
+	let environment_id = environment.id;
+	let active = observed_is_active(&observed);
 
-	if let Some(mut existing) = StatusReport::query()
-		.filter(|report| report.environment_id.eq(environment_id))
-		.first(tx)
-		.await?
-	{
+	let saved_report = if let Some(mut existing) = existing_report {
 		let carry = super::metering::MeterCarry::from_columns(
 			existing.db_storage_carry,
 			existing.egress_carry,
@@ -1267,11 +1426,11 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		);
 		let (counted_to, next_carry) = super::metering::observed(
 			tx,
-			&project,
-			&environment,
+			project,
+			environment,
 			existing.metered_at.unwrap_or(existing.reported_at),
 			now,
-			&args.observed,
+			&observed,
 			carry,
 		)
 		.await?;
@@ -1280,18 +1439,19 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		existing.db_storage_carry = db_storage_carry;
 		existing.egress_carry = egress_carry;
 		existing.db_hours_carry = db_hours_carry;
-		existing.observed = Json(args.observed);
+		existing.observed = Json(observed);
 		existing.cluster_id = placement.cluster_id;
 		existing.reported_at = now;
 		existing.save(tx).await?;
+		existing
 	} else {
 		let initial_carry =
-			super::metering::observed_initial_egress(tx, &project, &args.observed).await?;
+			super::metering::observed_initial_egress(tx, project, &observed).await?;
 		let (db_storage_carry, egress_carry, db_hours_carry) = initial_carry.into_columns();
 		NewStatusReport {
 			environment_id,
 			cluster_id: placement.cluster_id,
-			observed: Json(args.observed),
+			observed: Json(observed),
 			reported_at: now,
 			metered_at: Some(now),
 			db_storage_carry,
@@ -1299,21 +1459,53 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 			db_hours_carry,
 		}
 		.insert(tx)
-		.await?;
+		.await?
+	};
+
+	if active && (now - placement.updated_at) >= ACTIVE_PLACEMENT_TOUCH_INTERVAL {
+		placement.updated_at = now;
+		placement.save(tx).await?;
 	}
 
-	if args.chunks.is_empty() {
-		return Ok(Reported {
-			status: StatusReceived {
-				environment: args.environment,
-				reported_at: now,
-				log_lines: 0,
+	if reported_chunks.is_empty() {
+		return Ok((
+			saved_report,
+			Reported {
+				status: StatusReceived {
+					environment: environment_id.uuid(),
+					reported_at: now,
+					log_lines: 0,
+				},
+				chunks: Vec::new(),
 			},
-			chunks: Vec::new(),
-		});
+		));
 	}
 
-	let mut chunks = Vec::with_capacity(args.chunks.len());
+	let (lines, chunks) =
+		persist_runtime_chunks_in_tx(tx, services, project, environment_id, reported_chunks, now)
+			.await?;
+	Ok((
+		saved_report,
+		Reported {
+			status: StatusReceived {
+				environment: environment_id.uuid(),
+				reported_at: now,
+				log_lines: lines,
+			},
+			chunks,
+		},
+	))
+}
+
+async fn persist_runtime_chunks_in_tx(
+	tx: &Tx,
+	services: &super::Services,
+	project: &crate::tables::Project,
+	environment_id: Id<crate::tables::Environment>,
+	reported_chunks: Vec<ReportedChunk>,
+	now: leptoskit_db::Timestamp,
+) -> rpc::Result<(u32, Vec<String>)> {
+	let mut chunks = Vec::with_capacity(reported_chunks.len());
 	let mut first_line = next_line(tx, |chunk| {
 		chunk.environment_id.eq(environment_id) & chunk.kind.eq(LogKind::Runtime)
 	})
@@ -1332,7 +1524,7 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 	let mut added_bytes: i64 = 0;
 	let mut lines = 0;
 
-	for reported in args.chunks {
+	for reported in reported_chunks {
 		let chunk_bytes = i64::from(reported.bytes);
 		if runtime_used.saturating_add(chunk_bytes) > runtime_cap {
 			break;
@@ -1341,7 +1533,7 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		added_bytes = added_bytes.saturating_add(chunk_bytes);
 		let key = log_key(
 			project.organization_id.uuid(),
-			args.environment,
+			environment_id.uuid(),
 			Uuid::now_v7(),
 		);
 		NewLogChunk {
@@ -1384,13 +1576,219 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		}
 	}
 
-	Ok(Reported {
-		status: StatusReceived {
-			environment: args.environment,
-			reported_at: now,
-			log_lines: lines,
+	Ok((lines, chunks))
+}
+
+async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reported> {
+	let caller = worker(cx.context())?;
+	let services = services(cx.context())?;
+	let tx = cx.tx();
+	live_worker(tx, caller).await?;
+	let environment_id = Id::from_uuid(args.environment);
+	let mut placement = placed(tx, caller, args.environment).await?;
+	let environment = crate::tables::Environment::query()
+		.filter(|row| row.id.eq(environment_id))
+		.one(tx)
+		.await?;
+	let project_id = environment.project_id;
+	let project = crate::tables::Project::query()
+		.filter(|row| row.id.eq(project_id))
+		.one(tx)
+		.await?;
+	let existing = StatusReport::query()
+		.filter(|row| row.environment_id.eq(environment_id))
+		.first(tx)
+		.await?;
+	let now = leptoskit_db::now();
+
+	let (_, reported) = persist_one_status_in_tx(
+		tx,
+		services,
+		&mut placement,
+		&environment,
+		&project,
+		existing,
+		args.observed,
+		args.chunks,
+		now,
+	)
+	.await?;
+	Ok(reported)
+}
+
+/// `report_status_batch`'s writes, in a single transaction. Never registered.
+#[derive(Clone, Serialize, Deserialize)]
+struct ReportStatusBatch {
+	items: Vec<ReportStatus>,
+}
+
+/// What [`ReportStatusBatch`] persisted: the summary plus object-store keys
+/// indexed by the item's position in `items`.
+#[derive(Clone, Serialize, Deserialize)]
+struct BatchPersisted {
+	report: StatusBatchReport,
+	chunk_keys: Vec<(usize, Vec<String>)>,
+}
+
+impl rpc::Operation for ReportStatusBatch {
+	type Context = rpc::MutationCx;
+	type Output = BatchPersisted;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "report_status_batch";
+
+	fn run(self, cx: &rpc::MutationCx) -> impl Future<Output = rpc::Result<BatchPersisted>> + Send {
+		Box::pin(report_batch(cx, self))
+	}
+}
+
+async fn report_batch(
+	cx: &rpc::MutationCx,
+	args: ReportStatusBatch,
+) -> rpc::Result<BatchPersisted> {
+	let caller = worker(cx.context())?;
+	let services = services(cx.context())?;
+	let tx = cx.tx();
+	live_worker(tx, caller).await?;
+
+	if args.items.is_empty() {
+		return Ok(BatchPersisted {
+			report: StatusBatchReport {
+				reported: 0,
+				skipped: 0,
+				items: Vec::new(),
+				unknown: Vec::new(),
+			},
+			chunk_keys: Vec::new(),
+		});
+	}
+
+	let Some(cluster_id) = caller.cluster else {
+		let skipped = u32::try_from(args.items.len()).unwrap_or(u32::MAX);
+		let unknown = args.items.iter().map(|item| item.environment).collect();
+		return Ok(BatchPersisted {
+			report: StatusBatchReport {
+				reported: 0,
+				skipped,
+				items: Vec::new(),
+				unknown,
+			},
+			chunk_keys: Vec::new(),
+		});
+	};
+
+	let mut env_ids: Vec<Id<crate::tables::Environment>> = args
+		.items
+		.iter()
+		.map(|item| Id::from_uuid(item.environment))
+		.collect();
+	env_ids.sort_unstable();
+	env_ids.dedup();
+
+	let mut placements: HashMap<Id<crate::tables::Environment>, Placement> = Placement::query()
+		.filter(|row| {
+			row.environment_id.in_list(env_ids.clone())
+				& row.cluster_id.eq(cluster_id)
+				& row.removing.eq(false)
+		})
+		.all(tx)
+		.await?
+		.into_iter()
+		.map(|row| (row.environment_id, row))
+		.collect();
+
+	let placed_ids: Vec<Id<crate::tables::Environment>> = placements.keys().copied().collect();
+	let environments: HashMap<Id<crate::tables::Environment>, crate::tables::Environment> =
+		if placed_ids.is_empty() {
+			HashMap::new()
+		} else {
+			crate::tables::Environment::query()
+				.filter(|row| row.id.in_list(placed_ids.clone()))
+				.all(tx)
+				.await?
+				.into_iter()
+				.map(|row| (row.id, row))
+				.collect()
+		};
+	let mut project_ids: Vec<Id<crate::tables::Project>> =
+		environments.values().map(|env| env.project_id).collect();
+	project_ids.sort_unstable();
+	project_ids.dedup();
+	let projects: HashMap<Id<crate::tables::Project>, crate::tables::Project> =
+		if project_ids.is_empty() {
+			HashMap::new()
+		} else {
+			crate::tables::Project::query()
+				.filter(|row| row.id.in_list(project_ids))
+				.all(tx)
+				.await?
+				.into_iter()
+				.map(|row| (row.id, row))
+				.collect()
+		};
+	let mut existing_reports: HashMap<Id<crate::tables::Environment>, StatusReport> =
+		if placed_ids.is_empty() {
+			HashMap::new()
+		} else {
+			StatusReport::query()
+				.filter(|row| row.environment_id.in_list(placed_ids))
+				.all(tx)
+				.await?
+				.into_iter()
+				.map(|row| (row.environment_id, row))
+				.collect()
+		};
+
+	let now = leptoskit_db::now();
+	let mut reported_count = 0_u32;
+	let mut skipped_count = 0_u32;
+	let mut received_items = Vec::with_capacity(args.items.len());
+	let mut unknown = Vec::new();
+	let mut chunk_keys = Vec::new();
+
+	for (index, item) in args.items.into_iter().enumerate() {
+		let env_id = Id::from_uuid(item.environment);
+		let (Some(placement), Some(environment)) =
+			(placements.get_mut(&env_id), environments.get(&env_id))
+		else {
+			skipped_count += 1;
+			unknown.push(item.environment);
+			continue;
+		};
+		let Some(project) = projects.get(&environment.project_id) else {
+			skipped_count += 1;
+			unknown.push(item.environment);
+			continue;
+		};
+		let existing = existing_reports.remove(&env_id);
+		let (saved, reported) = persist_one_status_in_tx(
+			tx,
+			services,
+			placement,
+			environment,
+			project,
+			existing,
+			item.observed,
+			item.chunks,
+			now,
+		)
+		.await?;
+		existing_reports.insert(env_id, saved);
+		reported_count += 1;
+		received_items.push(reported.status);
+		if !reported.chunks.is_empty() {
+			chunk_keys.push((index, reported.chunks));
+		}
+	}
+
+	Ok(BatchPersisted {
+		report: StatusBatchReport {
+			reported: reported_count,
+			skipped: skipped_count,
+			items: received_items,
+			unknown,
 		},
-		chunks,
+		chunk_keys,
 	})
 }
 
@@ -1437,28 +1835,17 @@ impl rpc::Operation for EnvironmentSecrets {
 	}
 }
 
-/// The values of `environment`'s secrets, for hiding them in what its
-/// cluster's worker reports: a process may print one. Nothing is opened
-/// until the environment is known to be on the calling cluster's, and a
-/// value the vault can't open fails the lookup, so no report is kept with
-/// its secrets as printed. The values go to the caller, and nowhere else.
-async fn environment_secrets(
-	cx: &rpc::QueryCx,
-	args: EnvironmentSecrets,
+/// Opens all secret and hosted-notification values for `environment_id` for
+/// log and failure-reason redaction.
+async fn load_environment_secrets(
+	db: &impl leptoskit_db::Read,
+	services: &super::Services,
+	environment_id: Id<crate::tables::Environment>,
 ) -> rpc::Result<Vec<String>> {
-	let caller = worker(cx.context())?;
-	let services = services(cx.context())?;
-	let db = cx.db();
-	placed(db, caller, args.environment).await?;
-
-	let environment_id = Id::from_uuid(args.environment);
 	let rows = crate::tables::Secret::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.all(db)
 		.await?;
-
-	// A hosted notifications tenant's token and password are in its
-	// processes' environment too, without being its secrets.
 	let hosted = super::notifications::for_environment(db, environment_id)
 		.await?
 		.is_some();
@@ -1503,6 +1890,82 @@ async fn environment_secrets(
 	Ok(values)
 }
 
+/// The values of `environment`'s secrets, for hiding them in what its
+/// cluster's worker reports: a process may print one. Nothing is opened
+/// until the environment is known to be on the calling cluster's, and a
+/// value the vault can't open fails the lookup, so no report is kept with
+/// its secrets as printed. The values go to the caller, and nowhere else.
+async fn environment_secrets(
+	cx: &rpc::QueryCx,
+	args: EnvironmentSecrets,
+) -> rpc::Result<Vec<String>> {
+	let caller = worker(cx.context())?;
+	let services = services(cx.context())?;
+	let db = cx.db();
+	placed(db, caller, args.environment).await?;
+	load_environment_secrets(db, services, Id::from_uuid(args.environment)).await
+}
+
+/// Opens redaction secrets for the placed environments in a
+/// [`report_status_batch`] call that carry logs or failed process reasons.
+/// Environments no longer placed on this cluster are silently skipped here and
+/// reported as skipped by [`ReportStatusBatch`]. Never registered.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct BatchEnvironmentSecrets {
+	environments: Vec<Uuid>,
+}
+
+impl rpc::Operation for BatchEnvironmentSecrets {
+	type Context = rpc::QueryCx;
+	type Output = HashMap<Uuid, Vec<String>>;
+
+	const KIND: rpc::Kind = rpc::Kind::Query;
+	const NAME: &'static str = "report_status_batch";
+
+	fn run(
+		self,
+		cx: &rpc::QueryCx,
+	) -> impl Future<Output = rpc::Result<HashMap<Uuid, Vec<String>>>> + Send {
+		batch_environment_secrets(cx, self)
+	}
+}
+
+async fn batch_environment_secrets(
+	cx: &rpc::QueryCx,
+	args: BatchEnvironmentSecrets,
+) -> rpc::Result<HashMap<Uuid, Vec<String>>> {
+	let caller = worker(cx.context())?;
+	let services = services(cx.context())?;
+	let db = cx.db();
+	live_worker(db, caller).await?;
+	let Some(cluster_id) = caller.cluster else {
+		return Ok(HashMap::new());
+	};
+	if args.environments.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let env_ids: Vec<Id<crate::tables::Environment>> =
+		args.environments.into_iter().map(Id::from_uuid).collect();
+	let placements = Placement::query()
+		.filter(|row| {
+			row.environment_id.in_list(env_ids)
+				& row.cluster_id.eq(cluster_id)
+				& row.removing.eq(false)
+		})
+		.all(db)
+		.await?;
+
+	let mut out = HashMap::with_capacity(placements.len());
+	for placement in placements {
+		let values = load_environment_secrets(db, services, placement.environment_id).await?;
+		if !values.is_empty() {
+			out.insert(placement.environment_id.uuid(), values);
+		}
+	}
+	Ok(out)
+}
+
 /// Chunk size for batched `IN (...)` lookups in `cluster_environments`:
 /// safely below SQLite's 999 bind-parameter limit while keeping Postgres fast.
 const CLUSTER_ENV_CHUNK: usize = 500;
@@ -1523,16 +1986,14 @@ async fn resolve_placement_batch(
 		return Ok(());
 	}
 
-	let environments: std::collections::HashMap<
-		Id<crate::tables::Environment>,
-		crate::tables::Environment,
-	> = crate::tables::Environment::query()
-		.filter(|row| row.id.in_list(env_ids))
-		.all(db)
-		.await?
-		.into_iter()
-		.map(|row| (row.id, row))
-		.collect();
+	let environments: HashMap<Id<crate::tables::Environment>, crate::tables::Environment> =
+		crate::tables::Environment::query()
+			.filter(|row| row.id.in_list(env_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|row| (row.id, row))
+			.collect();
 
 	let mut project_ids: Vec<Id<crate::tables::Project>> =
 		environments.values().map(|env| env.project_id).collect();
@@ -1542,7 +2003,7 @@ async fn resolve_placement_batch(
 		return Ok(());
 	}
 
-	let projects: std::collections::HashMap<Id<crate::tables::Project>, crate::tables::Project> =
+	let projects: HashMap<Id<crate::tables::Project>, crate::tables::Project> =
 		crate::tables::Project::query()
 			.filter(|row| row.id.in_list(project_ids))
 			.all(db)
@@ -1561,16 +2022,14 @@ async fn resolve_placement_batch(
 		return Ok(());
 	}
 
-	let organizations: std::collections::HashMap<
-		Id<crate::tables::Organization>,
-		crate::tables::Organization,
-	> = crate::tables::Organization::query()
-		.filter(|row| row.id.in_list(org_ids))
-		.all(db)
-		.await?
-		.into_iter()
-		.map(|row| (row.id, row))
-		.collect();
+	let organizations: HashMap<Id<crate::tables::Organization>, crate::tables::Organization> =
+		crate::tables::Organization::query()
+			.filter(|row| row.id.in_list(org_ids))
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|row| (row.id, row))
+			.collect();
 
 	for placement in placements {
 		let Some(environment) = environments.get(&placement.environment_id) else {
@@ -1617,6 +2076,7 @@ pub(crate) async fn cluster_environments(
 		limit.map(|n| usize::try_from(n.clamp(1, MAX_CLUSTER_ENV_PAGE)).unwrap_or(usize::MAX));
 	let mut cursor = after.map(Id::<crate::tables::Environment>::from_uuid);
 	let mut out = Vec::new();
+	let hibernated = SuspendReason::IdleHibernation.as_str();
 
 	loop {
 		let batch_size = match max_items {
@@ -1631,7 +2091,12 @@ pub(crate) async fn cluster_environments(
 		};
 		let placements = Placement::query()
 			.filter(|row| {
-				let base = row.cluster_id.eq(cluster_id) & row.removing.eq(false);
+				// Skip idle-hibernated environments: their namespaces were
+				// deleted to reclaim cluster capacity, so restarted workers
+				// should not re-track and scrape them until woken.
+				let base = row.cluster_id.eq(cluster_id)
+					& row.removing.eq(false)
+					& (row.suspended_reason.is_null() | row.suspended_reason.ne(hibernated));
 				match cursor {
 					Some(last) => base & row.environment_id.gt(last),
 					None => base,

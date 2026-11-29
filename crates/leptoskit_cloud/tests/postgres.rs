@@ -914,3 +914,64 @@ mod invites {
 		}
 	}
 }
+
+/// Concurrent cluster claiming, batched status reporting, idle hibernation, and
+/// sharded hosted notifications on Postgres.
+mod scaling {
+	use super::app;
+	use super::postgres;
+	use super::support;
+
+	#[tokio::test]
+	async fn cluster_worker_claims_concurrent_jobs_and_serializes_same_environment() {
+		if let Some((_postgres, app)) = app().await {
+			support::shipping::cluster_worker_claims_concurrent_jobs_and_serializes_same_environment(
+				&app,
+			)
+			.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn report_status_batch_persists_multiple_environments_redacts_secrets_and_skips_unknown()
+	{
+		if let Some((_postgres, app)) = app().await {
+			support::shipping::report_status_batch_persists_multiple_environments_redacts_secrets_and_skips_unknown(
+				&app,
+			)
+			.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = support::app_with(db, |config| {
+			config.catalogue = Some(support::billing::catalogue());
+			config.shipping.hibernation_after_days = Some(14);
+		})
+		.await;
+		support::billing::idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly(
+			&app,
+		)
+		.await;
+	}
+
+	#[tokio::test]
+	async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
+		if let Some((_postgres, app)) = app().await {
+			support::notifications::sharded_notification_tenants_partitions_cluster_without_overlap(
+				&app,
+			)
+			.await;
+		}
+	}
+}

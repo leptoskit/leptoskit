@@ -859,7 +859,42 @@ fn plan_limits_exceeded(
 	})
 }
 
-async fn environment_has_active_job(
+/// Refuses waking or resuming `live` when `organization`'s current plan limits
+/// no longer permit `live`'s planned scale.
+///
+/// # Errors
+///
+/// `Conflict` (`plan_limit_exceeded`) when `live` exceeds `organization`'s
+/// current plan limits, or when the database fails.
+pub(crate) async fn refuse_plan_limits_for_live(
+	tx: &Tx,
+	shipping: &Shipping,
+	organization: &Organization,
+	environment: &Environment,
+	placement: &Placement,
+	live: &Deployment,
+) -> rpc::Result<()> {
+	let cluster_id = placement.cluster_id;
+	let cluster = Cluster::query()
+		.filter(|row| row.id.eq(cluster_id))
+		.one(tx)
+		.await?;
+	if plan_limits_exceeded(
+		shipping,
+		organization,
+		&environment.name,
+		live,
+		cluster.facts.0.wakes_sleeping,
+	) {
+		return Err(rpc::Error::conflict(
+			"plan_limit_exceeded: this environment's scale exceeds the organisation's current \
+			 plan limits; upgrade the plan or deploy with a smaller scale",
+		));
+	}
+	Ok(())
+}
+
+pub(crate) async fn environment_has_active_job(
 	tx: &Tx,
 	environment_id: Id<Environment>,
 ) -> leptoskit_db::Result<bool> {
@@ -915,9 +950,13 @@ async fn queue_suspend_in_tx(
 		},
 	)
 	.await?;
+	let action = match reason {
+		SuspendReason::IdleHibernation => "environment.hibernate",
+		SuspendReason::SpendCapReached | SuspendReason::PlanLimitExceeded => "environment.suspend",
+	};
 	audit::record_organization_system(
 		tx,
-		"environment.suspend",
+		action,
 		organization.id,
 		Some(project.id),
 		Some(format!("{} ({reason})", environment.name)),
@@ -1428,6 +1467,176 @@ async fn try_resume_placement(
 			)
 			.await?;
 			Ok(true)
+		})
+	})
+	.await
+}
+
+/// Whether `live`'s planned processes are all configured to sleep at zero
+/// replicas (never always-on with `min > 0` or `sleep == false`).
+fn live_allows_hibernation(live: &Deployment) -> bool {
+	!live.plan.0.processes.is_empty()
+		&& live
+			.plan
+			.0
+			.processes
+			.iter()
+			.all(|process| process.sleep && process.min == 0)
+}
+
+/// Whether `status` observes any process with running or desired replicas.
+fn status_has_running_replicas(status: &crate::tables::StatusReport) -> bool {
+	status
+		.observed
+		.0
+		.processes
+		.iter()
+		.any(|process| process.ready_replicas > 0 || process.desired_replicas > 0)
+}
+
+/// Queues `SuspendEnvironment` (`Hibernate`) for sleeping environments that
+/// have had zero running replicas and no deployment or activity since
+/// `hibernation_after_days` ago. Never deletes `Placement`, `Database`,
+/// `Domain`, `NotificationTenant`, secrets, or the live `Deployment`.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn hibernate_idle_environments(services: &Services) -> rpc::Result<u32> {
+	let Some(days) = services.shipping().settings.hibernation_after_days else {
+		return Ok(0);
+	};
+	if days == 0 {
+		return Ok(0);
+	}
+
+	let db = services.db();
+	let cutoff = leptoskit_db::now() - chrono::TimeDelta::days(i64::from(days));
+	let batch = services.shipping().settings.sweep_batch();
+	let candidates = Placement::query()
+		.filter(|row| {
+			row.removing.eq(false) & row.suspended_reason.is_null() & row.updated_at.lt(cutoff)
+		})
+		.order_by(|row| row.updated_at.asc())
+		.limit(batch)
+		.all(db)
+		.await?;
+	if candidates.is_empty() {
+		return Ok(0);
+	}
+
+	let mut hibernated = 0_u32;
+	for chunk in candidates.chunks(ENFORCE_CHUNK) {
+		let env_ids: Vec<Id<Environment>> = chunk.iter().map(|row| row.environment_id).collect();
+		let lives: HashMap<Id<Environment>, Deployment> = Deployment::query()
+			.filter(|row| row.live_environment.in_list(env_ids.clone()))
+			.all(db)
+			.await?
+			.into_iter()
+			.filter_map(|row| row.live_environment.map(|id| (id, row)))
+			.collect();
+		let statuses: HashMap<Id<Environment>, crate::tables::StatusReport> =
+			crate::tables::StatusReport::query()
+				.filter(|row| row.environment_id.in_list(env_ids))
+				.all(db)
+				.await?
+				.into_iter()
+				.map(|row| (row.environment_id, row))
+				.collect();
+
+		for placement in chunk {
+			let Some(live) = lives.get(&placement.environment_id) else {
+				continue;
+			};
+			if live.updated_at >= cutoff || !live_allows_hibernation(live) {
+				continue;
+			}
+			if statuses
+				.get(&placement.environment_id)
+				.is_some_and(status_has_running_replicas)
+			{
+				continue;
+			}
+			if try_hibernate_placement(services, placement.id, cutoff).await? {
+				hibernated += 1;
+			}
+		}
+	}
+
+	Ok(hibernated)
+}
+
+async fn try_hibernate_placement(
+	services: &Services,
+	placement_id: Id<Placement>,
+	cutoff: leptoskit_db::Timestamp,
+) -> rpc::Result<bool> {
+	jobs::serializable(services.db(), move |tx| {
+		Box::pin(async move {
+			let Some(mut placement) = Placement::query()
+				.filter(|row| {
+					row.id.eq(placement_id)
+						& row.removing.eq(false)
+						& row.suspended_reason.is_null()
+						& row.updated_at.lt(cutoff)
+				})
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let env_id = placement.environment_id;
+			let Some(live) = Deployment::query()
+				.filter(|row| row.live_environment.eq(Some(env_id)))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			if live.updated_at >= cutoff || !live_allows_hibernation(&live) {
+				return Ok(false);
+			}
+			if let Some(status) = crate::tables::StatusReport::query()
+				.filter(|row| row.environment_id.eq(env_id))
+				.first(tx)
+				.await?
+				&& status_has_running_replicas(&status)
+			{
+				return Ok(false);
+			}
+			let Some(environment) = Environment::query()
+				.filter(|row| row.id.eq(env_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let project_id = environment.project_id;
+			let Some(project) = Project::query()
+				.filter(|row| row.id.eq(project_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			let org_id = project.organization_id;
+			let Some(organization) = Organization::query()
+				.filter(|row| row.id.eq(org_id))
+				.first(tx)
+				.await?
+			else {
+				return Ok(false);
+			};
+			queue_suspend_in_tx(
+				tx,
+				&organization,
+				&project,
+				&environment,
+				&mut placement,
+				SuspendReason::IdleHibernation,
+				SuspendMode::Hibernate,
+			)
+			.await
 		})
 	})
 	.await

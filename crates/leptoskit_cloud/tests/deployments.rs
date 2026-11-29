@@ -1566,3 +1566,35 @@ async fn weighted_placement_distributes_across_heterogeneous_clusters() {
 	assert_eq!(counts.get("eu-small"), Some(&2));
 	assert_eq!(counts.get("eu-large"), Some(&6));
 }
+
+#[tokio::test]
+async fn cluster_worker_claims_concurrent_jobs_and_serializes_same_environment() {
+	let app = support::app().await;
+	shipping::cluster_worker_claims_concurrent_jobs_and_serializes_same_environment(&app).await;
+}
+
+#[tokio::test]
+async fn report_status_batch_persists_multiple_environments_redacts_secrets_and_skips_unknown() {
+	let app = support::app().await;
+	shipping::report_status_batch_persists_multiple_environments_redacts_secrets_and_skips_unknown(
+		&app,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(billing::catalogue());
+		config.shipping.hibernation_after_days = Some(14);
+	})
+	.await;
+	billing::idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly(&app).await;
+}
+
+#[tokio::test]
+async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
+	let app = support::app().await;
+	notifications::sharded_notification_tenants_partitions_cluster_without_overlap(&app).await;
+}

@@ -2039,3 +2039,396 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 		.json();
 	assert_eq!(clamped.as_array().map(Vec::len), Some(1));
 }
+
+/// Cluster workers may hold multiple leases concurrently across distinct
+/// environments when passing `max_in_flight`, while keeping per-environment
+/// serialization and forcing build workers strictly to one job at a time.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "end-to-end concurrency scenario covering build vs cluster workers"
+)]
+pub async fn cluster_worker_claims_concurrent_jobs_and_serializes_same_environment(app: &App) {
+	let shop = Shop::open(app).await;
+	super::databases::with_postgres(&shop, 5432).await;
+	for name in ["staging", "preview"] {
+		app.call(
+			"create_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"name": name,
+				"kind": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	}
+
+	// Bring `preview` live with a Postgres database so we can later queue a
+	// `BackupDatabase` job for `preview` while its second Release is leased.
+	let initial = shop.upload(b"preview initial").await;
+	shop.deploy("preview", &initial, json!({ "database": "postgres" }))
+		.await
+		.expect(200);
+	let init_build = shop.build.take().await;
+	shop.build
+		.finish(&init_build, built(&init_build, b"preview initial", &[]))
+		.await
+		.expect(200);
+	let init_release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&init_release, applied())
+		.await
+		.expect(200);
+
+	// Queue builds for all three environments.
+	let digest = shop.upload(b"concurrent release").await;
+	shop.deploy("production", &digest, json!({}))
+		.await
+		.expect(200);
+	shop.deploy("staging", &digest, json!({})).await.expect(200);
+	shop.deploy("preview", &digest, json!({ "database": "postgres" }))
+		.await
+		.expect(200);
+
+	// Build workers ALWAYS stay strictly at concurrency 1 even if they ask for
+	// `max_in_flight: 16`.
+	let first_build = shop
+		.build
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 16 }))
+		.await
+		.expect(200)
+		.json();
+	assert!(first_build.is_object(), "{first_build}");
+	shop.build
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 16 }))
+		.await
+		.refused(409, "job_held");
+	shop.build
+		.finish(&first_build, built(&first_build, b"v1", &[]))
+		.await
+		.expect(200);
+
+	// Finish the remaining two builds so three cluster Release jobs sit queued.
+	for _ in 0..2 {
+		let build = shop.build.take().await;
+		shop.build
+			.finish(&build, built(&build, b"v1", &[]))
+			.await
+			.expect(200);
+	}
+
+	// Default `claim` (omitting `max_in_flight`) keeps single-job behavior.
+	let r1 = shop.cluster.take().await;
+	shop.cluster
+		.call("claim", json!({ "wait_seconds": 0 }))
+		.await
+		.refused(409, "job_held");
+
+	// With `max_in_flight: 3`, the SAME cluster worker claims the other two
+	// distinct environments while holding `r1`.
+	let r2 = shop
+		.cluster
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 3 }))
+		.await
+		.expect(200)
+		.json();
+	assert!(r2.is_object(), "{r2}");
+	let r3 = shop
+		.cluster
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 3 }))
+		.await
+		.expect(200)
+		.json();
+	assert!(r3.is_object(), "{r3}");
+	assert_ne!(r1["job"], r2["job"]);
+	assert_ne!(r2["job"], r3["job"]);
+	assert_ne!(r1["job"], r3["job"]);
+
+	// At capacity 3, asking again with `max_in_flight: 3` returns `job_held`.
+	shop.cluster
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 3 }))
+		.await
+		.refused(409, "job_held");
+
+	// Per-environment serialization: queue a `BackupDatabase` job for `preview`
+	// while `preview`'s Release job is still leased; asking with a higher
+	// `max_in_flight` returns `null` rather than handing out a second job for
+	// `preview` concurrently.
+	app.call(
+		"create_backup",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "preview",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let blocked = shop
+		.cluster
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 10 }))
+		.await
+		.expect(200)
+		.json();
+	assert!(
+		blocked.is_null(),
+		"same environment must not have two jobs leased concurrently: {blocked}"
+	);
+
+	// Finishing all three releases (out of order) unlocks the queued backup
+	// job for `preview` and brings all three environments live.
+	for release in [&r3, &r1, &r2] {
+		shop.cluster.finish(release, applied()).await.expect(200);
+	}
+	let backup = shop
+		.cluster
+		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 4 }))
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(backup["input"]["kind"], "backup_database", "{backup}");
+	shop.cluster
+		.finish(
+			&backup,
+			json!({
+				"kind": "backup_database",
+				"result": "taken",
+				"location": "s3://lk-dumps-eu-one/concurrent.dump",
+				"bytes": 4096,
+			}),
+		)
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", 1).await,
+		json!({ "state": "live" })
+	);
+	assert_eq!(shop.state("staging", 1).await, json!({ "state": "live" }));
+	assert_eq!(shop.state("preview", 2).await, json!({ "state": "live" }));
+}
+
+/// `report_status_batch` persists multiple environments' statuses, metering
+/// deltas, and runtime logs in a single transaction, redacts environment
+/// secrets in both logs and failed process reasons, skips unknown environments,
+/// and validates batch bounds and caller role.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "end-to-end batch status, redaction, and validation test"
+)]
+pub async fn report_status_batch_persists_multiple_environments_redacts_secrets_and_skips_unknown(
+	app: &App,
+) {
+	let shop = Shop::open(app).await;
+	app.call(
+		"create_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"name": "staging",
+			"kind": "staging",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	shop.ship("production", b"prod v1", &[]).await;
+	shop.ship("staging", b"staging v1", &[]).await;
+
+	let secret = "batch-super-secret-value-99999";
+	store_secret(&shop, "BATCH_API_KEY", secret)
+		.await
+		.expect(200);
+
+	let listed = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let items = listed.as_array().expect("array");
+	assert_eq!(items.len(), 2);
+	let prod_ref = items
+		.iter()
+		.find(|entry| entry["environment"]["environment"]["slug"] == "production")
+		.expect("production")["environment"]
+		.clone();
+	let staging_ref = items
+		.iter()
+		.find(|entry| entry["environment"]["environment"]["slug"] == "staging")
+		.expect("staging")["environment"]
+		.clone();
+	let prod_id = prod_ref["environment"]["id"]
+		.as_str()
+		.expect("id")
+		.to_owned();
+	let staging_id = staging_ref["environment"]["id"]
+		.as_str()
+		.expect("id")
+		.to_owned();
+	let unknown_id = uuid::Uuid::now_v7().to_string();
+	let unknown_ref = json!({
+		"organization": prod_ref["organization"],
+		"project": prod_ref["project"],
+		"environment": { "slug": "ghost", "id": unknown_id },
+	});
+
+	// Build workers are refused.
+	shop.build
+		.call("report_status_batch", json!({ "items": [] }))
+		.await
+		.refused(403, "cluster_worker_required");
+
+	// Empty batch succeeds cleanly.
+	let empty = shop
+		.cluster
+		.call("report_status_batch", json!({ "items": [] }))
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(empty["reported"], 0);
+	assert_eq!(empty["skipped"], 0);
+
+	// Exceeding MAX_STATUS_BATCH (100) is rejected before writing.
+	let too_many: Vec<Value> = (0..=leptoskit_cloud::workers::MAX_STATUS_BATCH)
+		.map(|_| {
+			json!({
+				"environment": staging_id,
+				"observed": { "environment": staging_ref, "processes": [] },
+			})
+		})
+		.collect();
+	shop.cluster
+		.call("report_status_batch", json!({ "items": too_many }))
+		.await
+		.refused(400, "batch_too_large");
+
+	// Mismatched observed environment ID is rejected.
+	shop.cluster
+		.call(
+			"report_status_batch",
+			json!({
+				"items": [{
+					"environment": prod_id,
+					"observed": { "environment": staging_ref, "processes": [] },
+				}]
+			}),
+		)
+		.await
+		.refused(400, "environment_mismatch");
+
+	// Batch carrying production (logs + failure reason containing secret),
+	// staging (clean heartbeat), and an unknown environment.
+	let report = shop
+		.cluster
+		.call(
+			"report_status_batch",
+			json!({
+				"items": [
+					{
+						"environment": prod_id,
+						"observed": {
+							"environment": prod_ref,
+							"processes": [{
+								"name": "app",
+								"ready_replicas": 0,
+								"desired_replicas": 1,
+								"image": "registry.example.test/app@sha256:aa",
+								"state": { "Failed": { "reason": format!("boom {secret}") } },
+							}],
+							"database_bytes": 4_096,
+							"egress_bytes": 2_000_000,
+						},
+						"logs": [{
+							"process": "app",
+							"pod": "app-0",
+							"at_millis": 1_700_000_000_000_i64,
+							"message": format!("leaked {secret}"),
+						}],
+					},
+					{
+						"environment": staging_id,
+						"observed": {
+							"environment": staging_ref,
+							"processes": [{
+								"name": "app",
+								"ready_replicas": 1,
+								"desired_replicas": 1,
+								"image": "registry.example.test/app@sha256:bb",
+								"state": "Ready",
+							}],
+						},
+					},
+					{
+						"environment": unknown_id,
+						"observed": { "environment": unknown_ref, "processes": [] },
+					},
+				]
+			}),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(report["reported"], 2, "{report}");
+	assert_eq!(report["skipped"], 1, "{report}");
+	assert_eq!(report["items"].as_array().map(Vec::len), Some(2));
+	assert_eq!(report["items"][0]["log_lines"], 1);
+	assert_eq!(report["items"][1]["log_lines"], 0);
+	assert_eq!(report["unknown"], json!([unknown_id]));
+
+	// Production status and runtime logs exist and both redact the secret.
+	let prod_status = app
+		.call(
+			"environment_status",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	let reason = prod_status["processes"][0]["state"]["reason"]
+		.as_str()
+		.expect("reason");
+	assert!(!reason.contains(secret), "{reason}");
+	assert!(reason.contains("[redacted]"), "{reason}");
+
+	let logs = app
+		.call(
+			"runtime_logs",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	let line_text = logs["lines"][0]["text"].as_str().expect("log text");
+	assert!(!line_text.contains(secret), "{line_text}");
+	assert!(line_text.contains("[redacted]"), "{line_text}");
+
+	// Staging status was persisted in the same batch.
+	let staging_status = app
+		.call(
+			"environment_status",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(staging_status["processes"][0]["ready"], 1);
+}

@@ -884,3 +884,134 @@ fn pushes_line(cost: &Value) -> Value {
 		.cloned()
 		.unwrap_or_else(|| panic!("no line for pushes: {cost}"))
 }
+
+/// `notification_tenants` with `shard_index` / `shard_count` deterministically
+/// partitions a cluster's tenants across N shards with zero overlap and full
+/// coverage, drops tenants that move to another shard on resharding, and
+/// rejects malformed shard parameters.
+pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app: &App) {
+	use std::collections::BTreeSet;
+
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	let hub = hub(&shop, "eu-one").await;
+
+	let env_names = ["production", "env-1", "env-2", "env-3", "env-4", "env-5"];
+	for &name in &env_names[1..] {
+		app.call(
+			"create_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"name": name,
+				"kind": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	}
+	for &name in &env_names {
+		ship(
+			&shop,
+			name,
+			format!("notif-{name}").as_bytes(),
+			with_notifications(),
+		)
+		.await;
+	}
+
+	// Malformed shard parameters are rejected cleanly.
+	for bad in [
+		json!({ "known": [], "shard_index": 0 }),
+		json!({ "known": [], "shard_count": 3 }),
+		json!({ "known": [], "shard_index": 0, "shard_count": 0 }),
+		json!({ "known": [], "shard_index": 3, "shard_count": 3 }),
+	] {
+		hub.call("notification_tenants", bad)
+			.await
+			.refused(400, "invalid_shard");
+	}
+
+	// Unsharded call sees all 6 tenants.
+	let unsharded = ask(&hub, json!([])).await;
+	let all_tenants: BTreeSet<String> = unsharded["changed"]
+		.as_array()
+		.expect("changed")
+		.iter()
+		.map(|t| t["tenant"].as_str().expect("id").to_owned())
+		.collect();
+	assert_eq!(all_tenants.len(), 6);
+
+	// 3 shards partition all 6 tenants with zero overlap and 100% coverage.
+	let mut seen = BTreeSet::new();
+	let mut by_shard: Vec<Vec<(String, i64)>> = Vec::new();
+	for shard_index in 0_u32..3 {
+		let answer = hub
+			.call(
+				"notification_tenants",
+				json!({ "known": [], "shard_index": shard_index, "shard_count": 3 }),
+			)
+			.await
+			.expect(200)
+			.json();
+		let mut own = Vec::new();
+		for tenant in answer["changed"].as_array().expect("changed") {
+			let env_id = uuid::Uuid::parse_str(
+				tenant["environment"]["environment"]["id"]
+					.as_str()
+					.expect("env id"),
+			)
+			.expect("uuid");
+			assert_eq!(
+				leptoskit_cloud::notifications::shard_for_environment(env_id, 3),
+				shard_index
+			);
+			let tenant_id = tenant["tenant"].as_str().expect("tenant").to_owned();
+			assert!(
+				seen.insert(tenant_id.clone()),
+				"tenant {tenant_id} appeared in multiple shards"
+			);
+			own.push((tenant_id, tenant["version"].as_i64().expect("version")));
+		}
+		by_shard.push(own);
+	}
+	assert_eq!(seen, all_tenants);
+
+	// Resharding: if a shard reports a tenant owned by another shard as
+	// `known`, the control plane instructs it to remove that tenant.
+	if let Some((foreign_tenant, version)) = by_shard
+		.iter()
+		.enumerate()
+		.find_map(|(idx, list)| list.first().map(|(t, v)| (idx, t.clone(), *v)))
+		.map(|(owner_idx, t, v)| {
+			let _ = owner_idx;
+			(t, v)
+		}) {
+		let owner = by_shard
+			.iter()
+			.position(|list| list.iter().any(|(t, _)| t == &foreign_tenant))
+			.expect("owner");
+		let other_shard = ((owner + 1) % 3) as u32;
+		let resharded = hub
+			.call(
+				"notification_tenants",
+				json!({
+					"known": [{ "tenant": foreign_tenant, "version": version }],
+					"shard_index": other_shard,
+					"shard_count": 3,
+				}),
+			)
+			.await
+			.expect(200)
+			.json();
+		assert!(
+			resharded["removed"]
+				.as_array()
+				.expect("removed")
+				.iter()
+				.any(|id| id == &json!(foreign_tenant)),
+			"foreign tenant should be dropped on reshard: {resharded}"
+		);
+	}
+}

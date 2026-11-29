@@ -55,6 +55,7 @@ pub use hub::Open;
 pub use hub::Pending;
 pub use hub::Plane;
 pub use hub::Round;
+pub use hub::Shard;
 pub use usage::Cursor;
 pub use usage::LAG;
 pub use usage::count;

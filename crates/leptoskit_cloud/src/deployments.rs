@@ -789,6 +789,42 @@ pub async fn runtime_logs(
 	.await
 }
 
+/// What [`wake_environment`] did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WakeResult {
+	/// Whether a resume `Release` job was queued (`false` when the environment
+	/// was already awake).
+	pub queued: bool,
+	/// The environment's name.
+	pub environment: String,
+}
+
+/// Wakes an idle-hibernated environment by queueing a `Release` job that
+/// replays its live deployment's saved `ReleaseSpec` with its database,
+/// secrets, domains, and notifications intact.
+///
+/// Calling this on an environment that is already active succeeds idempotently
+/// with `queued: false`. Refuses environments suspended for billing or plan
+/// limits (`spend_cap_reached`, `plan_limit_exceeded`), organisations currently
+/// over their spend cap or plan limits, or environments with a job already in
+/// flight.
+///
+/// # Errors
+///
+/// `NotFound` when the project or environment doesn't exist; `Conflict` when
+/// the environment isn't deployed, is suspended for billing or plan limits, or
+/// already has a deployment or cluster job in flight.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "deployments")]
+#[rpc::mutation]
+pub async fn wake_environment(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	environment: String,
+) -> rpc::Result<WakeResult> {
+	crate::server::deployments::wake_environment(cx, &organization, &project, &environment).await
+}
+
 /// Checks a host name a client reported: at most [`MAX_HOST_LEN`] letters,
 /// digits, `.`, `-`, and `_`.
 ///

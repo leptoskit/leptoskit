@@ -935,6 +935,8 @@ async fn hub(
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct AskTenants {
 	known: Vec<KnownTenant>,
+	#[serde(default)]
+	shard: Option<(u32, u32)>,
 }
 
 impl rpc::Operation for AskTenants {
@@ -946,13 +948,15 @@ impl rpc::Operation for AskTenants {
 	const NAME: &'static str = "notification_tenants";
 
 	fn run(self, cx: &rpc::MutationCx) -> impl Future<Output = rpc::Result<TenantChanges>> + Send {
-		answer(cx, self.known)
+		answer(cx, self.known, self.shard)
 	}
 }
 
 pub(crate) async fn tenants(
 	cx: &rpc::ActionCx,
 	known: Vec<KnownTenant>,
+	shard_index: Option<u32>,
+	shard_count: Option<u32>,
 ) -> rpc::Result<TenantChanges> {
 	if known.len() > MAX_KNOWN_TENANTS {
 		return Err(rpc::Error::invalid(format!(
@@ -960,10 +964,25 @@ pub(crate) async fn tenants(
 		)));
 	}
 
-	cx.mutate(AskTenants { known }).await
+	let shard = match (shard_index, shard_count) {
+		(None, None) => None,
+		(Some(index), Some(count)) if count >= 1 && index < count => Some((index, count)),
+		_ => {
+			return Err(rpc::Error::invalid(
+				"invalid_shard: shard_index and shard_count must be given together with \
+				 shard_count >= 1 and shard_index < shard_count",
+			));
+		}
+	};
+
+	cx.mutate(AskTenants { known, shard }).await
 }
 
-async fn answer(cx: &rpc::MutationCx, known: Vec<KnownTenant>) -> rpc::Result<TenantChanges> {
+async fn answer(
+	cx: &rpc::MutationCx,
+	known: Vec<KnownTenant>,
+	shard: Option<(u32, u32)>,
+) -> rpc::Result<TenantChanges> {
 	let tx = cx.tx();
 	let (worker_id, cluster) = hub(tx, cx.context()).await?;
 	let held: BTreeMap<Uuid, i64> = known
@@ -978,7 +997,7 @@ async fn answer(cx: &rpc::MutationCx, known: Vec<KnownTenant>) -> rpc::Result<Te
 			paused: Vec::new(),
 		});
 	};
-	let rows = NotificationTenant::query()
+	let mut rows = NotificationTenant::query()
 		.filter(|row| {
 			row.cluster_id.eq(cluster)
 				& row.ready.eq(true)
@@ -988,6 +1007,12 @@ async fn answer(cx: &rpc::MutationCx, known: Vec<KnownTenant>) -> rpc::Result<Te
 		.order_by(|row| row.id.asc())
 		.all(tx)
 		.await?;
+	if let Some((shard_index, shard_count)) = shard {
+		rows.retain(|row| {
+			crate::notifications::shard_for_environment(row.environment_id.uuid(), shard_count)
+				== shard_index
+		});
+	}
 	let served: BTreeSet<Uuid> = rows.iter().map(|row| row.id.uuid()).collect();
 	let mut removed: Vec<Uuid> = held
 		.keys()

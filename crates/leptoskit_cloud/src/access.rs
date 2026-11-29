@@ -485,6 +485,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::Deploy),
 	),
 	("rollback", Requirement::Project(Permission::Deploy)),
+	("wake_environment", Requirement::Project(Permission::Deploy)),
 	("deployment", Requirement::Project(Permission::ViewProjects)),
 	(
 		"deployments",
@@ -573,6 +574,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("append_log", Requirement::Worker),
 	("finish", Requirement::Worker),
 	("report_status", Requirement::Worker),
+	("report_status_batch", Requirement::Worker),
 	("cluster_environments", Requirement::Worker),
 	("notification_tenants", Requirement::Worker),
 	("report_notifications", Requirement::Worker),

@@ -307,9 +307,26 @@ impl Control {
 	/// [`CallError`]; `job_held` while the control plane still counts a job
 	/// as this worker's.
 	pub async fn claim(&self, wait_seconds: u32) -> Result<Option<Assignment>, CallError> {
+		self.claim_with_concurrency(wait_seconds, None).await
+	}
+
+	/// Asks for a job, waiting up to `wait_seconds` for one, while requesting
+	/// up to `max_in_flight` concurrent leases (honoured for cluster workers
+	/// only; build workers always remain strictly single-job).
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `job_held` when the worker already holds its allowed
+	/// concurrency limit.
+	pub async fn claim_with_concurrency(
+		&self,
+		wait_seconds: u32,
+		max_in_flight: Option<u32>,
+	) -> Result<Option<Assignment>, CallError> {
 		self.call(
 			&workers::Claim {
 				wait_seconds: Some(wait_seconds),
+				max_in_flight: max_in_flight.filter(|&limit| limit > 1),
 			},
 			Duration::from_secs(u64::from(wait_seconds)),
 		)
@@ -397,9 +414,43 @@ impl Control {
 		.await
 	}
 
-	/// Lists every environment placed on this cluster worker's cluster so
-	/// periodic status reporting, runtime logs, and compute metering resume
-	/// immediately after a worker restart.
+	/// Reports observed status and runtime logs for up to
+	/// [`workers::MAX_STATUS_BATCH`] environments in a single RPC call.
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `cluster_worker_required` for a build worker, or 404
+	/// against an older control plane that doesn't serve `report_status_batch`
+	/// yet.
+	pub async fn report_status_batch(
+		&self,
+		items: Vec<workers::StatusBatchItem>,
+	) -> Result<workers::StatusBatchReport, CallError> {
+		self.call(&workers::ReportStatusBatch { items }, Duration::ZERO)
+			.await
+	}
+
+	/// Lists one page of environments placed on this cluster worker's cluster,
+	/// starting strictly after `after` and returning at most `limit` items.
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `cluster_worker_required` for a build worker.
+	pub async fn cluster_environments_page(
+		&self,
+		after: Option<Uuid>,
+		limit: Option<u32>,
+	) -> Result<Vec<workers::ClusterEnvironment>, CallError> {
+		self.call(
+			&workers::ClusterEnvironments { after, limit },
+			Duration::ZERO,
+		)
+		.await
+	}
+
+	/// Lists every environment placed on this cluster worker's cluster using
+	/// cursor pagination so large clusters stay under HTTP response limits and
+	/// rehydrate every environment cleanly after a worker restart.
 	///
 	/// # Errors
 	///
@@ -407,14 +458,24 @@ impl Control {
 	pub async fn cluster_environments(
 		&self,
 	) -> Result<Vec<workers::ClusterEnvironment>, CallError> {
-		self.call(
-			&workers::ClusterEnvironments {
-				after: None,
-				limit: None,
-			},
-			Duration::ZERO,
-		)
-		.await
+		const PAGE_SIZE: u32 = 1_000;
+		let mut all = Vec::new();
+		let mut after = None;
+
+		loop {
+			let page = self
+				.cluster_environments_page(after, Some(PAGE_SIZE))
+				.await?;
+			let fetched = page.len();
+			after = page.last().map(|entry| entry.environment.0.environment.id);
+			all.extend(page);
+
+			if fetched < PAGE_SIZE as usize {
+				break;
+			}
+		}
+
+		Ok(all)
 	}
 
 	/// For a notifications hub: what changed among its cluster's tenants,
@@ -427,8 +488,32 @@ impl Control {
 		&self,
 		known: Vec<notifications::KnownTenant>,
 	) -> Result<notifications::TenantChanges, CallError> {
+		self.notification_tenants_sharded(known, None).await
+	}
+
+	/// For a sharded notifications hub: what changed among the subset of its
+	/// cluster's tenants owned by `shard` (`Some((shard_index, shard_count))`),
+	/// or all tenants on the cluster when `shard` is `None`.
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `notifications_worker_required` for any other worker, or
+	/// `invalid_shard` for out-of-range shard parameters.
+	pub async fn notification_tenants_sharded(
+		&self,
+		known: Vec<notifications::KnownTenant>,
+		shard: Option<(u32, u32)>,
+	) -> Result<notifications::TenantChanges, CallError> {
+		let (shard_index, shard_count) = match shard {
+			Some((index, count)) => (Some(index), Some(count)),
+			None => (None, None),
+		};
 		self.call(
-			&notifications::NotificationTenants { known },
+			&notifications::NotificationTenants {
+				known,
+				shard_index,
+				shard_count,
+			},
 			Duration::ZERO,
 		)
 		.await
