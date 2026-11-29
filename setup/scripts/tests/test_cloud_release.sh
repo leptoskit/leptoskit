@@ -86,6 +86,7 @@ export NOTIFICATIONS_DIGEST="$digest_d"
 preflight="$root/setup/scripts/cloud_release_preflight.sh"
 dispatch="$root/setup/scripts/dispatch_cloud_release.sh"
 install="$root/setup/scripts/install_cloud_release_tools.sh"
+public_tag_filter="$root/setup/scripts/release_record_public_tag.jq"
 
 # --- source preflight ----------------------------------------------------
 
@@ -107,10 +108,11 @@ EOF
 	cat >"$directory/.monochange/releases/abc/release.json" <<'EOF'
 {
   "kind": "monochange.releaseRecord",
-  "version": "0.4.0",
+  "version": null,
   "provider": {"owner": "leptoskit", "repo": "leptoskit"},
   "release_targets": [
-    {"tag": true, "release": true, "tag_name": "v0.4.0"}
+    {"tag": false, "release": false, "version": "0.3.1", "tag_name": "leptoskit_canvist/v0.3.1"},
+    {"tag": true, "release": true, "version": "0.4.0", "tag_name": "v0.4.0"}
   ]
 }
 EOF
@@ -125,7 +127,7 @@ repo="$work/repo"
 make_repo "$repo"
 source_sha="$(git -C "$repo" rev-parse HEAD)"
 
-expect_success "source preflight accepts a committed release record" \
+expect_success "source preflight accepts a committed multi-target release record" \
 	env RELEASE_SHA="$source_sha" CLOUD_RELEASE_MAIN_REF=origin/main \
 	bash -c "cd '$repo' && bash '$preflight' --source-only"
 
@@ -485,22 +487,93 @@ fi
 
 deploy_workflow="$root/.github/workflows/deploy-cloud-release.yml"
 publish_workflow="$root/.github/workflows/publish.yml"
+release_workflow="$root/.github/workflows/release.yml"
+
+extract_step() {
+	awk -v name="$1" '
+		$0 == ("      - name: " name) { step = 1; next }
+		step && /^        run: \|$/ { run = 1; next }
+		run && /^      - name:/ { exit }
+		run { sub(/^          /, ""); print }
+	' "$2" >"$3"
+	[ -s "$3" ] || fail "could not extract workflow step '$1'"
+}
 
 # Run the workflow's own version step against a throwaway repository: the
 # canonical-tag decision and the dry-run notice are code, not comments.
 validate_script="$work/validate-step.sh"
-awk '
-	/^      - name: extract the version from the tag$/ { step = 1; next }
-	step && /^        run: \|$/ { run = 1; next }
-	run && /^      - name:/ { exit }
-	run { sub(/^          /, ""); print }
-' "$publish_workflow" >"$validate_script"
-[ -s "$validate_script" ] || fail "could not extract the validate version step"
+extract_step "extract the version from the tag" "$publish_workflow" "$validate_script"
 
 release_repo="$work/release-repo"
 mkdir -p "$release_repo"
 git -C "$release_repo" init -q -b main
 fixture_commit "$release_repo" -q --allow-empty -m release
+
+extract_step "confirm the commit is a release commit" "$release_workflow" "$work/resolve-release.sh"
+extract_step "create the release tag" "$release_workflow" "$work/create-tag.sh"
+extract_step "create the draft release" "$release_workflow" "$work/create-draft.sh"
+extract_step "dispatch the publish workflow" "$release_workflow" "$work/dispatch-publish.sh"
+mkdir -p "$release_repo/setup/scripts" "$work/release-bin"
+cp "$public_tag_filter" "$release_repo/setup/scripts/"
+cat >"$work/release-bin/monochange" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+sha="$(git rev-parse HEAD)"
+jq -n --arg sha "$sha" --slurpfile record "$RECORD" \
+	'{resolved_commit: $sha, record_commit: $sha, record: $record[0]}'
+EOF
+cat >"$work/release-bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+"api repos/"*"/git/ref/tags/"* | "release view "*) exit 1 ;;
+"api repos/"*"/git/refs -f ref=refs/tags/"* | "release create "* | "workflow run publish.yml "*)
+	printf '%s\n' "$*" >>"$WRITES"
+	;;
+*) exit 2 ;;
+esac
+EOF
+chmod +x "$work/release-bin/"*
+
+run_release_finalizer() (
+	export RECORD="$1" WRITES="$work/release-writes" GITHUB_OUTPUT="$work/resolve-release.out"
+	export PATH="$work/release-bin:$PATH"
+	: >"$WRITES"
+	: >"$GITHUB_OUTPUT"
+	cd "$release_repo"
+	bash "$work/resolve-release.sh" || exit "$?"
+	TAG="$(sed -n 's/^tag=//p' "$GITHUB_OUTPUT")"
+	export TAG
+	bash "$work/create-tag.sh" && bash "$work/create-draft.sh" && bash "$work/dispatch-publish.sh"
+)
+
+assert_finalized_tag() {
+	local tag="$1"
+	[ "$(wc -l <"$work/release-writes" | tr -d ' ')" = 3 ] || fail "expected three writes for $tag"
+	assert_contains "$work/release-writes" "ref=refs/tags/$tag" "creates the resolved tag"
+	assert_contains "$work/release-writes" "release create $tag --draft" "drafts the resolved tag"
+	assert_contains "$work/release-writes" "workflow run publish.yml --ref $tag -f tag=$tag" \
+		"dispatches publishing for the resolved tag"
+}
+
+multi_record="$repo/.monochange/releases/abc/release.json"
+expect_success "finalizer uses the sole public target in a multi-target record" run_release_finalizer "$multi_record"
+assert_finalized_tag "v0.4.0"
+jq '.version = "0.3.0" |
+	.release_targets = [{tag: true, release: true, version: "0.3.0", tag_name: "v0.3.0"}]' \
+	"$multi_record" >"$fixtures/prior-record.json"
+expect_success "finalizer accepts a prior single-target record" run_release_finalizer "$fixtures/prior-record.json"
+assert_finalized_tag "v0.3.0"
+
+jq '.release_targets = []' "$multi_record" >"$fixtures/absent-target.json"
+jq '.release_targets += [.release_targets[1]]' "$multi_record" >"$fixtures/ambiguous-target.json"
+jq '.release_targets[1].tag_name = "v0.3.1"' "$multi_record" >"$fixtures/mismatched-target.json"
+for failing_case in absent ambiguous mismatched; do
+	expect_failure "finalizer rejects $failing_case public targets before writes" "public release target" \
+		run_release_finalizer "$fixtures/$failing_case-target.json"
+	[ ! -s "$work/release-writes" ] || fail "$failing_case target caused a release write"
+	[ ! -s "$work/resolve-release.out" ] || fail "$failing_case target emitted a tag"
+done
 
 run_validate() {
 	local tag="$1" dry_run="$2" output="$3"
@@ -576,7 +649,7 @@ done
 tree="$work/tree"
 mkdir -p "$tree/.github/workflows" "$tree/setup/scripts"
 cp "$deploy_workflow" "$publish_workflow" "$tree/.github/workflows/"
-cp "$preflight" "$dispatch" "$install" "$tree/setup/scripts/"
+cp "$preflight" "$dispatch" "$install" "$public_tag_filter" "$tree/setup/scripts/"
 cp "$root/.github/zizmor.yml" "$tree/.github/zizmor.yml"
 cat >"$tree/.github/workflows/cloud-images.yml" <<'EOF'
 name: cloud images double

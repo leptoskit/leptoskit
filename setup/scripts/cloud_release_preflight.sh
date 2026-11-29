@@ -81,7 +81,9 @@ sha256_of() {
 # and repository, so a hand-made tag cannot pass.
 check_source() {
 	require_release_inputs
-	local tag_commit main_ref head record found manifest_version
+	local tag_commit main_ref head record record_json public_tag found manifest_version
+	local target_filter
+	target_filter="$(dirname -- "${BASH_SOURCE[0]}")/release_record_public_tag.jq"
 	tag_commit="$("$git_cmd" rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}^{commit}")" ||
 		fail "tag ${RELEASE_TAG} is not present in the checkout; fetch tags before verifying"
 	[ "$tag_commit" = "$RELEASE_SHA" ] ||
@@ -99,13 +101,13 @@ check_source() {
 	found=false
 	while IFS= read -r record; do
 		[ -n "$record" ] || continue
-		if "$git_cmd" show "${RELEASE_SHA}:${record}" |
-			jq -e --arg version "$version" --arg tag "$RELEASE_TAG" --arg repo "$repo" '
+		record_json="$("$git_cmd" show "${RELEASE_SHA}:${record}")" || continue
+		if jq -e --arg repo "$repo" '
 				.kind == "monochange.releaseRecord"
-				and .version == $version
 				and (.provider.owner + "/" + .provider.repo) == $repo
-				and any(.release_targets[]?; .tag == true and .release == true and .tag_name == $tag)
-			' >/dev/null; then
+			' <<<"$record_json" >/dev/null &&
+			public_tag="$(jq -er -f "$target_filter" <<<"$record_json" 2>/dev/null)" &&
+			[ "$public_tag" = "$RELEASE_TAG" ]; then
 			found=true
 			break
 		fi
