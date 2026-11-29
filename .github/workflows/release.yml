@@ -272,12 +272,16 @@ jobs:
           # the versions this release prepared. CI builds all of them with `--locked`.
           for manifest in \
             Cargo.toml \
-            examples/file_routes/Cargo.toml \
-            examples/commonplace/Cargo.toml \
             benchmarks/arena/apps/leptoskit/Cargo.toml \
-            crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml
+            crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml \
+            devtools/Cargo.toml \
+            examples/commonplace/Cargo.toml \
+            examples/dev_client/Cargo.toml \
+            examples/file_routes/Cargo.toml \
+            examples/huddle/linux/Cargo.toml \
+            examples/typefaces/Cargo.toml
           do
-            cargo metadata --locked --no-deps --format-version 1 --manifest-path "$manifest" >/dev/null
+            cargo metadata --locked --format-version 1 --manifest-path "$manifest" >/dev/null
           done
 
           # The release step formats what it writes; prove those files stayed clean. `--dirty`
