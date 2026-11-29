@@ -1,0 +1,33 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Manages on-chain Solana Subscriptions for wallets and autonomous agents
+
+Usage: solana [OPTIONS] <COMMAND>
+
+Commands:
+  prepare  Prepares on-chain instructions to subscribe this organization to a plan
+  verify   Verifies an on-chain Solana subscription and upgrades the organization
+  cancel   Prepares a `CancelSubscription` transaction to stop renewing at period end
+  resume   Prepares a `ResumeSubscription` transaction for a cancelled-at-period-end subscription
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

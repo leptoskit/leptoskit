@@ -1390,3 +1390,316 @@ fn cloud_invite_redeem_never_echoes_code_on_refusal() {
 	assert!(!format!("{error:?}").contains(code), "{error:?}");
 	assert!(!error.to_string().contains(code), "{error}");
 }
+
+fn mock_solana_cloud_server(
+	wallet_expected: String,
+	blockhash_reply: String,
+	rpc_url_reply: String,
+	sig_expected: String,
+) -> Server {
+	use base64::Engine as _;
+
+	let dummy_ix = |tag: u8| {
+		json!({
+			"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+			"accounts": [{
+				"pubkey": wallet_expected,
+				"is_signer": true,
+				"is_writable": true,
+			}],
+			"data_base64": base64::engine::general_purpose::STANDARD.encode([tag, 1, 2, 3]),
+			"description": format!("test instruction {tag}"),
+		})
+	};
+	let prepare_ix = dummy_ix(1);
+	let cancel_ix = dummy_ix(2);
+	let resume_ix = dummy_ix(3);
+
+	server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer lkc_agent_billing_token");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		match path {
+			"/rpc/subscription" => {
+				json_response(json!({
+					"plan": "hobby",
+					"payments": false,
+					"sold": [],
+					"status": null,
+					"period_end": null,
+					"cancel_at_period_end": false,
+					"solana_payments": true,
+					"solana_sold": [{
+						"plan": "pro",
+						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+						"plan_id": 1,
+						"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
+						"amount": 29_000_000,
+						"period_hours": 720
+					}]
+				}))
+			}
+			"/rpc/solana_subscription_prepare" => {
+				assert_eq!(parsed["subscriber"], wallet_expected);
+				assert_eq!(parsed["plan"], "pro");
+				json_response(json!({
+					"cluster": "devnet",
+					"rpc_url": rpc_url_reply,
+					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+					"plan_slug": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"subscription_authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+					"subscriber_ata": "11111111111111111111111111111111",
+					"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
+					"amount": 29_000_000,
+					"period_hours": 720,
+					"recent_blockhash": blockhash_reply,
+					"needs_ata_create": false,
+					"needs_authority_init": true,
+					"instructions": [prepare_ix],
+				}))
+			}
+			"/rpc/solana_subscription_verify" => {
+				assert_eq!(parsed["subscriber"], wallet_expected);
+				assert_eq!(parsed["plan"], "pro");
+				assert_eq!(parsed["tx_signature"], sig_expected);
+				json_response(json!({
+					"plan": "pro",
+					"payments": false,
+					"sold": [],
+					"status": "active",
+					"period_end": "2026-12-29T00:00:00Z",
+					"cancel_at_period_end": false,
+					"provider": "solana",
+					"solana_payments": true,
+					"solana_sold": [],
+					"solana": {
+						"cluster": "devnet",
+						"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+						"subscriber": wallet_expected,
+						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+						"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+						"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+						"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
+						"tx_signature": sig_expected,
+					}
+				}))
+			}
+			"/rpc/solana_subscription_cancel_prepare" => {
+				json_response(json!({
+					"cluster": "devnet",
+					"rpc_url": rpc_url_reply,
+					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"recent_blockhash": blockhash_reply,
+					"instructions": [cancel_ix],
+				}))
+			}
+			"/rpc/solana_subscription_resume_prepare" => {
+				json_response(json!({
+					"cluster": "devnet",
+					"rpc_url": rpc_url_reply,
+					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"recent_blockhash": blockhash_reply,
+					"instructions": [resume_ix],
+				}))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	})
+}
+
+#[test]
+fn cloud_billing_status_and_solana_autonomous_flow_with_api_token() {
+	use base64::Engine as _;
+	use ring::signature::Ed25519KeyPair;
+	use ring::signature::KeyPair as _;
+
+	let seed = [0x42u8; 32];
+	let keypair = Ed25519KeyPair::from_seed_unchecked(&seed).expect("valid Ed25519 seed");
+	let pubkey_bytes: [u8; 32] = keypair.public_key().as_ref().try_into().unwrap();
+	let wallet = leptoskit_cloud::solana::SolanaAddress::from_bytes(pubkey_bytes).to_string();
+
+	let dir = private_directory();
+	let keypair_path = dir.path().join("agent-wallet.json");
+	let mut raw_keypair = Vec::with_capacity(64);
+	raw_keypair.extend_from_slice(&seed);
+	raw_keypair.extend_from_slice(&pubkey_bytes);
+	std::fs::write(&keypair_path, serde_json::to_string(&raw_keypair).unwrap()).unwrap();
+
+	let blockhash = leptoskit_cloud::solana::SolanaAddress::from_bytes([9u8; 32]).to_string();
+	let fake_sig = leptoskit_db::base58::encode(&[7u8; 64]);
+	let rpc_txs = Arc::new(Mutex::new(Vec::<String>::new()));
+	let rpc_txs_seen = Arc::clone(&rpc_txs);
+	let rpc_sig = fake_sig.clone();
+
+	// Local mock Solana JSON-RPC server validating sendTransaction wire bytes.
+	let rpc_server = server(move |_path, _auth, body| {
+		let req: Value = serde_json::from_str(body).expect("JSON-RPC body");
+		assert_eq!(req["method"], "sendTransaction");
+		let tx_b64 = req["params"][0].as_str().expect("base64 tx").to_owned();
+		let tx_bytes = base64::engine::general_purpose::STANDARD
+			.decode(&tx_b64)
+			.expect("valid base64");
+		assert_eq!(tx_bytes[0], 1, "one compact-u16 signature");
+		let sig = &tx_bytes[1..65];
+		let msg = &tx_bytes[65..];
+		let verified =
+			ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pubkey_bytes)
+				.verify(msg, sig);
+		assert!(
+			verified.is_ok(),
+			"transaction Ed25519 signature must verify"
+		);
+		rpc_txs_seen.lock().unwrap().push(tx_b64);
+		json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": rpc_sig }))
+	});
+
+	let cloud_server = mock_solana_cloud_server(
+		wallet.clone(),
+		blockhash,
+		rpc_server.url.clone(),
+		fake_sig.clone(),
+	);
+
+	let context = Context {
+		client: Client::new(
+			&cloud_server.url,
+			dir.path(),
+			Some(Secret::new("lkc_agent_billing_token".into())),
+		)
+		.unwrap(),
+		url: cloud_server.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	// 1. Billing status works with a billing API token (no browser login).
+	let status = execute(&parsed(&["billing", "status", "--org", "acme"]), &context).unwrap();
+	assert_eq!(status["plan"], "hobby");
+	let rendered = billing::status_text(&status);
+	assert!(rendered.contains("Plan: hobby"), "{rendered}");
+	assert!(rendered.contains("Solana plans:"), "{rendered}");
+
+	// 2. Autonomous prepare + Ed25519 sign + RPC submit + control-plane verify.
+	let kp_str = keypair_path.to_str().unwrap();
+	let result = execute(
+		&parsed(&[
+			"billing",
+			"solana",
+			"prepare",
+			"--org",
+			"acme",
+			"--plan",
+			"pro",
+			"--keypair",
+			kp_str,
+			"--submit",
+		]),
+		&context,
+	)
+	.unwrap();
+	assert_eq!(result["submitted"], true);
+	assert_eq!(result["signature"], fake_sig);
+	assert_eq!(result["subscription"]["plan"], "pro");
+	assert_eq!(result["subscription"]["provider"], "solana");
+	let active_rendered = billing::status_text(&result["subscription"]);
+	assert!(
+		active_rendered.contains("Provider: solana"),
+		"{active_rendered}"
+	);
+	assert!(active_rendered.contains(&wallet), "{active_rendered}");
+
+	// 3. Cancel & resume --submit both sign and submit validly.
+	let canceled = execute(
+		&parsed(&[
+			"billing",
+			"solana",
+			"cancel",
+			"--org",
+			"acme",
+			"--keypair",
+			kp_str,
+			"--submit",
+		]),
+		&context,
+	)
+	.unwrap();
+	assert_eq!(canceled["submitted"], true);
+	let resumed = execute(
+		&parsed(&[
+			"billing",
+			"solana",
+			"resume",
+			"--org",
+			"acme",
+			"--keypair",
+			kp_str,
+			"--submit",
+		]),
+		&context,
+	)
+	.unwrap();
+	assert_eq!(resumed["submitted"], true);
+	assert_eq!(rpc_txs.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn cloud_billing_solana_validates_keypair_and_flags() {
+	let dir = private_directory();
+	let bad_kp = dir.path().join("bad.json");
+	std::fs::write(&bad_kp, "[1, 2, 3]").unwrap();
+
+	let server = server(|path, _, _| panic!("no RPC expected, got {path}"));
+	let context = Context {
+		client: Client::new(
+			&server.url,
+			dir.path(),
+			Some(Secret::new("lkc_token".into())),
+		)
+		.unwrap(),
+		url: server.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	let err = execute(
+		&parsed(&[
+			"billing",
+			"solana",
+			"prepare",
+			"--org",
+			"acme",
+			"--plan",
+			"pro",
+			"--wallet",
+			"11111111111111111111111111111111",
+			"--submit",
+		]),
+		&context,
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(err.contains("--keypair"), "{err}");
+
+	let err = execute(
+		&parsed(&[
+			"billing",
+			"solana",
+			"prepare",
+			"--org",
+			"acme",
+			"--plan",
+			"pro",
+			"--keypair",
+			bad_kp.to_str().unwrap(),
+		]),
+		&context,
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(err.contains("64 bytes"), "{err}");
+}

@@ -68,6 +68,7 @@ pub mod release;
 pub mod server;
 pub mod size;
 pub mod slug;
+pub mod solana;
 // Tables are server-only: `#[table]` expands by `leptoskit_db`'s unified
 // features, so a client build that shares a graph with a database backend
 // would otherwise compile rows it can't. Clients see view types instead.

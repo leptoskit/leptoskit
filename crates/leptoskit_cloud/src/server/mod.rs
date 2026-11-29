@@ -40,6 +40,7 @@ mod personal;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
+pub mod solana_payments;
 pub(crate) mod status;
 mod storage;
 pub(crate) mod subscriptions;
@@ -93,6 +94,20 @@ pub use payments::Stripe;
 pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
+pub use solana_payments::FakeSolanaRpc;
+pub use solana_payments::HttpSolanaRpc;
+pub use solana_payments::RpcAccount;
+pub use solana_payments::SharedSolanaRpc;
+pub use solana_payments::SolanaBillingError;
+pub use solana_payments::SolanaCollectabilityIssue;
+pub use solana_payments::SolanaInactiveReason;
+pub use solana_payments::SolanaPaymentsConfig;
+pub use solana_payments::SolanaPlanSpec;
+pub use solana_payments::SolanaRpc;
+pub use solana_payments::SolanaRpcError;
+pub use solana_payments::SolanaSyncState;
+pub use solana_payments::SyncedSolanaSubscription;
+pub use solana_payments::VerifiedSolanaSubscription;
 pub use storage::S3Config;
 pub use storage::SecretValue;
 pub use storage::StorageConfig;
@@ -142,8 +157,10 @@ pub(crate) struct Shipping {
 	pub(crate) vault: vault::Vault,
 	/// What reads a domain's challenge record.
 	pub(crate) resolver: SharedResolver,
-	/// How payment is taken, when it is.
+	/// How payment is taken through Stripe, when it is.
 	pub(crate) payments: Option<PaymentsConfig>,
+	/// How payment is taken through on-chain Solana Subscriptions, when it is.
+	pub(crate) solana_payments: Option<SolanaPaymentsConfig>,
 	/// How often each kind of caller may ask, and the counts so far.
 	pub(crate) rates: RateLimits,
 	pub(crate) throttle: Arc<throttle::Throttle>,
