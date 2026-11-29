@@ -53,8 +53,11 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				);
 			}
 			doc["output"]["node_addresses"] = json!({"value":addresses});
-			if region == &config.default_region && name == &config.edge.cluster {
-				edge(&mut doc, config, &machines)?;
+			let primary_edge = region == &config.default_region && name == &config.edge.cluster;
+			if primary_edge {
+				edge(&mut doc, config, &machines, None)?;
+			} else if config.edge.multi_cluster {
+				edge(&mut doc, config, &machines, Some((region, name)))?;
 			}
 			files.insert(
 				format!("{region}/{name}/main.tf.json"),
@@ -196,25 +199,49 @@ fn edge(
 	doc: &mut Value,
 	config: &PlatformConfig,
 	machines: &[Machine<'_>],
+	secondary_cluster: Option<(&str, &str)>,
 ) -> Result<(), PlatformError> {
 	doc["terraform"]["required_providers"]["cloudflare"] =
 		json!({"source":"cloudflare/cloudflare","version":CLOUDFLARE_VERSION});
 	doc["provider"]["cloudflare"] = json!({});
-	let control = url::Url::parse(&config.control_origin)
-		.map_err(|_| PlatformError::Invalid("invalid origin".into()))?;
-	let control = control
-		.host_str()
-		.ok_or_else(|| PlatformError::Invalid("origin requires a hostname".into()))?;
-	let domains = [control.to_owned(), format!("*.{}", config.apps_domain)];
+	let (tunnel_name, domains, ingress) = if let Some((region, name)) = secondary_cluster {
+		let cluster_host = format!("{region}-{name}.{}", config.apps_domain);
+		let cluster_wildcard = format!("*.{cluster_host}");
+		let apps_wildcard = format!("*.{}", config.apps_domain);
+		(
+			format!("{}-{region}-{name}", config.name),
+			vec![cluster_host, cluster_wildcard.clone()],
+			vec![
+				json!({"hostname":cluster_wildcard,"service":crate::addons::TUNNEL_ORIGIN}),
+				json!({"hostname":apps_wildcard,"service":crate::addons::TUNNEL_ORIGIN}),
+				json!({"service":crate::addons::TUNNEL_ORIGIN}),
+			],
+		)
+	} else {
+		let control = url::Url::parse(&config.control_origin)
+			.map_err(|_| PlatformError::Invalid("invalid origin".into()))?;
+		let control = control
+			.host_str()
+			.ok_or_else(|| PlatformError::Invalid("origin requires a hostname".into()))?;
+		let apps_wildcard = format!("*.{}", config.apps_domain);
+		(
+			config.name.clone(),
+			vec![control.to_owned(), apps_wildcard.clone()],
+			vec![
+				json!({"hostname":control,"service":crate::addons::TUNNEL_ORIGIN}),
+				json!({"hostname":apps_wildcard,"service":crate::addons::TUNNEL_ORIGIN}),
+				json!({"service":crate::addons::TUNNEL_ORIGIN}),
+			],
+		)
+	};
 	let tunnel = config.edge.mode == EdgeMode::Tunnel;
 	let content = if tunnel {
 		// Forward unmatched hostnames to Traefik in both Cloudflare-for-SaaS
 		// and cert-manager modes so verified customer domains and ACME HTTP-01
 		// challenges reach tenant Ingress objects; Traefik returns 404 for
 		// unconfigured hosts.
-		let fallback = crate::addons::TUNNEL_ORIGIN;
-		doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared"]["platform"] = json!({"account_id":config.edge.account_id,"name":config.name,"config_src":"cloudflare"});
-		doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["platform"] = json!({"account_id":config.edge.account_id,"tunnel_id":"${cloudflare_zero_trust_tunnel_cloudflared.platform.id}","config":{"ingress":[{"hostname":control,"service":crate::addons::TUNNEL_ORIGIN},{"hostname":domains[1],"service":crate::addons::TUNNEL_ORIGIN},{"service":fallback}]}});
+		doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared"]["platform"] = json!({"account_id":config.edge.account_id,"name":tunnel_name,"config_src":"cloudflare"});
+		doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["platform"] = json!({"account_id":config.edge.account_id,"tunnel_id":"${cloudflare_zero_trust_tunnel_cloudflared.platform.id}","config":{"ingress":ingress}});
 		doc["data"]["cloudflare_zero_trust_tunnel_cloudflared_token"]["platform"] = json!({"account_id":config.edge.account_id,"tunnel_id":"${cloudflare_zero_trust_tunnel_cloudflared.platform.id}"});
 		doc["output"]["tunnel_token"] = json!({"value":"${data.cloudflare_zero_trust_tunnel_cloudflared_token.platform.token}","sensitive":true});
 		"${cloudflare_zero_trust_tunnel_cloudflared.platform.id}.cfargotunnel.com".into()

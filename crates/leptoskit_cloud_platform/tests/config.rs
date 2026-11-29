@@ -349,3 +349,90 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 		assert!(bad.validate().is_err());
 	}
 }
+
+#[test]
+fn scale_1m_example_scaling_validation_and_dynamic_cidr_limits() {
+	use leptoskit_cloud_platform::config::BuildSandboxProfile;
+	use leptoskit_cloud_platform::config::Node;
+	use leptoskit_cloud_platform::config::Pool;
+	use leptoskit_cloud_platform::config::Role;
+	use leptoskit_cloud_platform::config::max_private_nodes;
+
+	assert_eq!(max_private_nodes(24), 240);
+	assert_eq!(max_private_nodes(20), 4_080);
+	assert_eq!(max_private_nodes(16), 65_520);
+
+	// scale-1m.toml parses, validates, and round-trips through TOML.
+	let scale = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
+	assert!(scale.edge.multi_cluster);
+	assert!(scale.scaling.invite_only);
+	assert!(scale.scaling.traefik_daemonset);
+	assert!(scale.scaling.sysctl_tuning);
+	assert_eq!(
+		scale.scaling.build_sandbox_profile,
+		BuildSandboxProfile::ExternalMicroVm
+	);
+	assert_eq!(scale.scaling.notifications_shards, Some(4));
+	let encoded = toml::to_string(&scale).unwrap();
+	assert_eq!(
+		encoded,
+		toml::to_string(&PlatformConfig::parse(&encoded).unwrap()).unwrap()
+	);
+
+	// /24 enforces <= 240 nodes while /16 allows > 240 nodes (e.g. 303 nodes).
+	let mut growth = PlatformConfig::parse(include_str!("../examples/growth.toml")).unwrap();
+	growth
+		.regions
+		.get_mut("eu")
+		.unwrap()
+		.clusters
+		.get_mut("growth")
+		.unwrap()
+		.nodes
+		.insert(
+			"extra".into(),
+			Node::HetznerCloud {
+				role: Role::Agent,
+				pool: Pool::Tenant,
+				server_type: "cpx51".into(),
+				location: "fsn1".into(),
+				count: 238,
+				ssh_key_ids: vec![12345],
+				isolation_platform: None,
+			},
+		);
+	assert!(growth.validate().is_err());
+	growth
+		.regions
+		.get_mut("eu")
+		.unwrap()
+		.clusters
+		.get_mut("growth")
+		.unwrap()
+		.private_cidr = Some("10.44.0.0/16".into());
+	growth.validate().unwrap();
+
+	// ScalingConfig validation rejects invalid bounds.
+	let invalid_scaling: [fn(&mut PlatformConfig); 12] = [
+		|c| c.scaling.control_plane_db_max_connections = Some(0),
+		|c| c.scaling.traefik_replicas = Some(0),
+		|c| c.scaling.cloudflared_replicas = Some(0),
+		|c| c.scaling.cloudflared_memory_mib = Some(32),
+		|c| c.scaling.cloudflared_cpu_millis = Some(25),
+		|c| c.scaling.keda_interceptor_replicas = Some(0),
+		|c| c.scaling.keda_interceptor_max_replicas = Some(0),
+		|c| {
+			c.scaling.keda_interceptor_replicas = Some(5);
+			c.scaling.keda_interceptor_max_replicas = Some(3);
+		},
+		|c| c.scaling.cluster_worker_replicas = Some(0),
+		|c| c.scaling.cluster_worker_concurrency = Some(0),
+		|c| c.scaling.build_worker_replicas = Some(0),
+		|c| c.scaling.notifications_shards = Some(65),
+	];
+	for mutate in invalid_scaling {
+		let mut bad = scale.clone();
+		mutate(&mut bad);
+		assert!(bad.validate().is_err());
+	}
+}

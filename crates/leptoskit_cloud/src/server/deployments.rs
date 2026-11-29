@@ -281,8 +281,65 @@ fn stored_scale(environment: &Environment) -> Option<&crate::projects::Environme
 	environment.scale_differs.then_some(&environment.scale.0)
 }
 
-/// The cluster a new environment in `region` goes to: the one with the
-/// fewest environments, ties going to the oldest.
+/// Exact unsigned 128x128 -> 256-bit product `(hi, lo)` so weighted
+/// utilization comparisons never overflow or lose precision to floats.
+fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
+	let mask = u128::from(u64::MAX);
+	let a_lo = a & mask;
+	let a_hi = a >> 64;
+	let b_lo = b & mask;
+	let b_hi = b >> 64;
+	let lo_lo = a_lo * b_lo;
+	let lo_hi = a_lo * b_hi;
+	let hi_lo = a_hi * b_lo;
+	let hi_hi = a_hi * b_hi;
+	let mid = (lo_lo >> 64) + (lo_hi & mask) + (hi_lo & mask);
+	let lo = (lo_lo & mask) | (mid << 64);
+	let hi = hi_hi + (lo_hi >> 64) + (hi_lo >> 64) + (mid >> 64);
+	(hi, lo)
+}
+
+/// Whether a cluster can accept a new environment placement.
+fn cluster_is_eligible(placed: u64, facts: &ClusterFacts) -> bool {
+	!facts.draining && facts.max_environments.is_none_or(|cap| placed < cap)
+}
+
+/// Returns `true` when `candidate` has strictly lower weighted utilization
+/// than `current`. Ties return `false` so the earlier cluster (oldest
+/// `created_at`) wins deterministically.
+///
+/// - When `use_capacity_ratio` is `true` (all eligible clusters declare
+///   `max_environments`), compares `placed / (max_environments * weight)` via
+///   exact 256-bit cross-multiplication.
+/// - Otherwise compares weighted load `placed / weight` via exact `u128`
+///   cross-multiplication: `cand_placed * cur_weight < cur_placed *
+///   cand_weight`.
+fn better_cluster_candidate(
+	cand_placed: u64,
+	cand_facts: &ClusterFacts,
+	cur_placed: u64,
+	cur_facts: &ClusterFacts,
+	use_capacity_ratio: bool,
+) -> bool {
+	let cand_weight = u128::from(cand_facts.weight.max(1));
+	let cur_weight = u128::from(cur_facts.weight.max(1));
+
+	if use_capacity_ratio
+		&& let (Some(cand_cap), Some(cur_cap)) =
+			(cand_facts.max_environments, cur_facts.max_environments)
+	{
+		let cand_denom = u128::from(cand_cap.max(1)) * cand_weight;
+		let cur_denom = u128::from(cur_cap.max(1)) * cur_weight;
+		return mul_u128_wide(u128::from(cand_placed), cur_denom)
+			< mul_u128_wide(u128::from(cur_placed), cand_denom);
+	}
+
+	u128::from(cand_placed) * cur_weight < u128::from(cur_placed) * cand_weight
+}
+
+/// The cluster a new environment in `region` goes to: among non-draining
+/// clusters below their `max_environments` cap, the one with the lowest
+/// weighted utilization, ties going to the oldest `created_at`.
 async fn choose_cluster(
 	db: &impl leptoskit_db::Read,
 	region: &str,
@@ -292,9 +349,13 @@ async fn choose_cluster(
 		.order_by(|cluster| cluster.created_at.asc())
 		.all(db)
 		.await?;
-	let mut chosen: Option<(u64, Cluster)> = None;
+	let mut eligible = Vec::new();
 
 	for cluster in clusters {
+		if cluster.facts.0.draining {
+			continue;
+		}
+
 		let id = cluster.id;
 		// One being removed doesn't load its cluster.
 		let placed = Placement::query()
@@ -302,7 +363,28 @@ async fn choose_cluster(
 			.count(db)
 			.await?;
 
-		if chosen.as_ref().is_none_or(|(least, _)| placed < *least) {
+		if cluster_is_eligible(placed, &cluster.facts.0) {
+			eligible.push((placed, cluster));
+		}
+	}
+
+	let use_capacity_ratio = eligible
+		.iter()
+		.all(|(_, cluster)| cluster.facts.0.max_environments.is_some());
+	let mut chosen: Option<(u64, Cluster)> = None;
+
+	for (placed, cluster) in eligible {
+		let take = chosen.as_ref().is_none_or(|(best_placed, best_cluster)| {
+			better_cluster_candidate(
+				placed,
+				&cluster.facts.0,
+				*best_placed,
+				&best_cluster.facts.0,
+				use_capacity_ratio,
+			)
+		});
+
+		if take {
 			chosen = Some((placed, cluster));
 		}
 	}
@@ -2472,6 +2554,18 @@ fn stamp_built(changing: &mut Changing, output: &BuildServerOutput) {
 				Some(format!("in the server's image, at `{path}`")),
 			);
 		}
+		Some(WebAssets::Offloaded(offloaded)) => {
+			changing.stamp(
+				&LineKind::WebAssets,
+				Stamp::Built,
+				Some(format!(
+					"offloaded {} files ({}) under `{}`",
+					offloaded.file_count,
+					bytes(i64::try_from(offloaded.total_bytes).unwrap_or(i64::MAX)),
+					offloaded.prefix,
+				)),
+			);
+		}
 		None => {
 			changing.stamp(
 				&LineKind::WebAssets,
@@ -2995,5 +3089,73 @@ mod tests {
 			history(&[one.clone(), two.clone()])
 		);
 		assert_ne!(history(&[one.clone(), two.clone()]), history(&[two, one]));
+	}
+
+	#[test]
+	fn cluster_eligibility_respects_draining_and_max_environments() {
+		let open = ClusterFacts::default();
+		assert!(cluster_is_eligible(0, &open));
+		assert!(cluster_is_eligible(1_000_000, &open));
+
+		let draining = ClusterFacts {
+			draining: true,
+			..ClusterFacts::default()
+		};
+		assert!(!cluster_is_eligible(0, &draining));
+
+		let capped = ClusterFacts {
+			max_environments: Some(500),
+			..ClusterFacts::default()
+		};
+		assert!(cluster_is_eligible(499, &capped));
+		assert!(!cluster_is_eligible(500, &capped));
+		assert!(!cluster_is_eligible(501, &capped));
+	}
+
+	#[test]
+	fn weighted_cluster_placement_is_exact_and_breaks_ties_for_oldest() {
+		let small = ClusterFacts {
+			weight: 100,
+			..ClusterFacts::default()
+		};
+		let large = ClusterFacts {
+			weight: 300,
+			..ClusterFacts::default()
+		};
+
+		// Ties always keep current (oldest created_at).
+		assert!(!better_cluster_candidate(0, &large, 0, &small, false));
+		assert!(!better_cluster_candidate(3, &large, 1, &small, false));
+
+		// Simulate 8 sequential placements: weight 100 vs 300 splits 2:6.
+		let (mut on_small, mut on_large) = (0_u64, 0_u64);
+
+		for _ in 0..8 {
+			if better_cluster_candidate(on_large, &large, on_small, &small, false) {
+				on_large += 1;
+			} else {
+				on_small += 1;
+			}
+		}
+
+		assert_eq!((on_small, on_large), (2, 6));
+
+		// Capped utilization ratio handles huge caps without overflow.
+		let huge_a = ClusterFacts {
+			max_environments: Some(u64::MAX),
+			weight: 100,
+			..ClusterFacts::default()
+		};
+		let huge_b = ClusterFacts {
+			max_environments: Some(u64::MAX),
+			weight: 200,
+			..ClusterFacts::default()
+		};
+		assert!(better_cluster_candidate(
+			1_000_000, &huge_b, 1_000_000, &huge_a, true
+		));
+		assert!(!better_cluster_candidate(
+			2_000_000, &huge_b, 1_000_000, &huge_a, true
+		));
 	}
 }

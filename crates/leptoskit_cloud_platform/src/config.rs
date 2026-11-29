@@ -83,6 +83,9 @@ pub struct PlatformConfig {
 	/// (`60-workers` manifests).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub workers: Option<WorkersConfig>,
+	/// Optional high-density and multi-cluster scaling overrides.
+	#[serde(default, skip_serializing_if = "ScalingConfig::is_default")]
+	pub scaling: ScalingConfig,
 }
 
 /// `[control_plane]`: in-cluster `leptoskit-cloud-control` deployment,
@@ -595,6 +598,207 @@ pub struct Edge {
 	/// Operator-supplied official Cloudflare IPv4 and IPv6 snapshot for HTTPS.
 	#[serde(default)]
 	pub cloudflare_cidrs: Vec<String>,
+	/// When `true`, emit Traefik, `cert-manager` certificates, and Cloudflare
+	/// tunnel/DNS resources on every cluster rather than only the primary
+	/// edge cluster.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub multi_cluster: bool,
+}
+
+/// Container / VM sandboxing profile for in-cluster build workers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuildSandboxProfile {
+	/// Default rootless `BuildKit` pod (`seccompProfile: Unconfined` for
+	/// unprivileged user-namespace creation).
+	#[default]
+	RootlessBuildkit,
+	/// Hardened container pod (`seccompProfile: RuntimeDefault`,
+	/// `allowPrivilegeEscalation: false`, all Linux capabilities dropped).
+	HardenedContainer,
+	/// External microVM runner (such as `Firecracker`, `Kata`, or a `bwrap`
+	/// wrapper invoked via `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER`).
+	#[serde(rename = "external-microvm")]
+	ExternalMicroVm,
+}
+
+impl BuildSandboxProfile {
+	#[expect(
+		clippy::trivially_copy_pass_by_ref,
+		reason = "serde skip_serializing_if passes field values by reference"
+	)]
+	const fn is_default(&self) -> bool {
+		matches!(self, Self::RootlessBuildkit)
+	}
+}
+
+/// Optional `[scaling]` overrides for high-density and multi-cluster
+/// deployments. Every field defaults to the baseline launch/growth behavior
+/// so omitting `[scaling]` leaves generated manifests unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScalingConfig {
+	/// Gate new signups behind operator invitations
+	/// (`LEPTOSKIT_CLOUD_INVITE_ONLY=true`).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub invite_only: bool,
+	/// Control-plane database pool connection ceiling
+	/// (`LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub control_plane_db_max_connections: Option<u32>,
+	/// Override Traefik `Deployment` replica count (ignored when
+	/// `traefik_daemonset` is `true` or `edge.mode == EdgeMode::Https`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub traefik_replicas: Option<u16>,
+	/// Deploy Traefik as a `DaemonSet` across ingress/platform nodes even in
+	/// tunnel mode.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub traefik_daemonset: bool,
+	/// Override `cloudflared` tunnel connector replicas (baseline: 2).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cloudflared_replicas: Option<u16>,
+	/// Override `cloudflared` memory limit in MiB (baseline: 256, min: 64).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cloudflared_memory_mib: Option<u32>,
+	/// Override `cloudflared` CPU limit in millicores (baseline: 500, min: 50).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cloudflared_cpu_millis: Option<u32>,
+	/// Minimum replicas for the KEDA HTTP add-on interceptor.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub keda_interceptor_replicas: Option<u16>,
+	/// Maximum replicas for the KEDA HTTP add-on interceptor.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub keda_interceptor_max_replicas: Option<u16>,
+	/// Override cluster-worker replica count (baseline: 1; values `> 1` emit a
+	/// `StatefulSet` with per-replica state volumes).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cluster_worker_replicas: Option<u16>,
+	/// Override cluster-worker concurrent reconcile jobs
+	/// (`LEPTOSKIT_CLOUD_WORKER_CONCURRENCY`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cluster_worker_concurrency: Option<u32>,
+	/// Override build-worker replica count (baseline: 1; values `> 1` emit a
+	/// `StatefulSet` with per-replica state and cache volumes).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub build_worker_replicas: Option<u16>,
+	/// Sandboxing profile for in-cluster build workers.
+	#[serde(default, skip_serializing_if = "BuildSandboxProfile::is_default")]
+	pub build_sandbox_profile: BuildSandboxProfile,
+	/// Number of notifications hub shards (`1..=64`; `None` or `Some(1)` emits
+	/// the baseline `Deployment/hub`, while `> 1` emits a sharded
+	/// `StatefulSet/hub` with a headless `Service`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_shards: Option<u16>,
+	/// Days of inactivity after which sleeping environments are eligible for
+	/// archival hibernation (`LEPTOSKIT_CLOUD_HIBERNATION_AFTER_DAYS`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub hibernation_after_days: Option<u32>,
+	/// Emit high-connection kernel `sysctl` tuning
+	/// (`/etc/sysctl.d/99-leptoskit-scale.conf`) in node bootstrap scripts.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub sysctl_tuning: bool,
+}
+
+impl ScalingConfig {
+	fn is_default(&self) -> bool {
+		*self == Self::default()
+	}
+
+	fn validate(&self) -> Result<(), PlatformError> {
+		if let Some(conns) = self.control_plane_db_max_connections {
+			require(
+				conns >= 1,
+				"scaling.control_plane_db_max_connections must be at least 1",
+			)?;
+		}
+		if let Some(replicas) = self.traefik_replicas {
+			require(replicas >= 1, "scaling.traefik_replicas must be at least 1")?;
+		}
+		if let Some(replicas) = self.cloudflared_replicas {
+			require(
+				replicas >= 1,
+				"scaling.cloudflared_replicas must be at least 1",
+			)?;
+		}
+		if let Some(mem) = self.cloudflared_memory_mib {
+			require(
+				mem >= 64,
+				"scaling.cloudflared_memory_mib must be at least 64 MiB",
+			)?;
+		}
+		if let Some(cpu) = self.cloudflared_cpu_millis {
+			require(
+				cpu >= 50,
+				"scaling.cloudflared_cpu_millis must be at least 50m",
+			)?;
+		}
+		if let Some(min) = self.keda_interceptor_replicas {
+			require(
+				min >= 1,
+				"scaling.keda_interceptor_replicas must be at least 1",
+			)?;
+		}
+		if let Some(max) = self.keda_interceptor_max_replicas {
+			require(
+				max >= 1,
+				"scaling.keda_interceptor_max_replicas must be at least 1",
+			)?;
+			if let Some(min) = self.keda_interceptor_replicas {
+				require(
+					max >= min,
+					"scaling.keda_interceptor_max_replicas must be >= keda_interceptor_replicas",
+				)?;
+			}
+		}
+		if let Some(replicas) = self.cluster_worker_replicas {
+			require(
+				replicas >= 1,
+				"scaling.cluster_worker_replicas must be at least 1",
+			)?;
+		}
+		if let Some(concurrency) = self.cluster_worker_concurrency {
+			require(
+				concurrency >= 1,
+				"scaling.cluster_worker_concurrency must be at least 1",
+			)?;
+		}
+		if let Some(replicas) = self.build_worker_replicas {
+			require(
+				replicas >= 1,
+				"scaling.build_worker_replicas must be at least 1",
+			)?;
+		}
+		if let Some(shards) = self.notifications_shards {
+			require(
+				(1..=64).contains(&shards),
+				"scaling.notifications_shards must be between 1 and 64",
+			)?;
+		}
+		if let Some(days) = self.hibernation_after_days {
+			require(
+				days >= 1,
+				"scaling.hibernation_after_days must be at least 1",
+			)?;
+		}
+		Ok(())
+	}
+}
+
+/// Hard ceiling on nodes per cluster (matching a `/16` private subnet minus
+/// 16 reserved gateway/network/broadcast addresses).
+pub const MAX_CLUSTER_NODES: u32 = 65_520;
+
+/// Maximum deterministic node addresses that fit in an IPv4 private subnet
+/// with `prefix` length (reserving the first 10 and last 6 addresses: `/24` ->
+/// 240, `/20` -> 4080, `/16` -> 65520).
+#[must_use]
+pub fn max_private_nodes(prefix: u8) -> u32 {
+	if prefix >= 32 {
+		return 0;
+	}
+	let host_bits = u32::from(32 - prefix);
+	let total = 1_u32.checked_shl(host_bits).unwrap_or(u32::MAX);
+	total.saturating_sub(16).min(MAX_CLUSTER_NODES)
 }
 
 /// Registry source.
@@ -848,6 +1052,7 @@ impl PlatformConfig {
 				cluster.validate(self.isolation.platform)?;
 			}
 		}
+		self.scaling.validate()?;
 		self.validate_workloads()
 	}
 
@@ -929,11 +1134,6 @@ impl PlatformConfig {
 
 impl Cluster {
 	fn validate(&self, platform: GvisorPlatform) -> Result<(), PlatformError> {
-		let total: u32 = self.nodes.values().map(|n| u32::from(n.count())).sum();
-		require(
-			total <= 240,
-			"clusters support at most 240 nodes to fit deterministic private addresses",
-		)?;
 		require(
 			self.distribution == "k3s" && self.version == K3S_VERSION,
 			"distribution/version must match the pinned k3s release",
@@ -975,6 +1175,7 @@ impl Cluster {
 				 servers require an operator-built private network and private_address",
 			)?;
 		}
+		let mut max_nodes = MAX_CLUSTER_NODES;
 		if servers[0].cloud() {
 			let private = cidr(self.private_cidr.as_deref().ok_or_else(|| {
 				PlatformError::Invalid("cloud servers require private_cidr".into())
@@ -994,7 +1195,14 @@ impl Cluster {
 				self.network_zone.as_deref().is_some_and(slug),
 				"cloud servers require network_zone",
 			)?;
+			max_nodes = max_private_nodes(private.1);
 		}
+		let total: u32 = self.nodes.values().map(|n| u32::from(n.count())).sum();
+		require(
+			total <= max_nodes,
+			"cluster node count exceeds private_cidr deterministic address capacity (use a larger \
+			 subnet such as /20 or /16 for more than 240 nodes)",
+		)?;
 		if let Some(address) = &self.registration_address {
 			require(
 				hostname(address),
@@ -1003,9 +1211,15 @@ impl Cluster {
 		}
 		let mut addresses = BTreeSet::new();
 		for (name, node) in &self.nodes {
+			let group_cap = if node.role() == Role::Server {
+				100_u32
+			} else {
+				max_nodes
+			};
 			require(
-				slug(name) && node.count() > 0 && node.count() <= 100,
-				"node names must be slugs; counts must be 1..100",
+				slug(name) && node.count() > 0 && u32::from(node.count()) <= group_cap,
+				"node names must be slugs; server group counts must be 1..=100 and agent group \
+				 counts must fit within cluster capacity",
 			)?;
 			match node {
 				Node::HetznerCloud {

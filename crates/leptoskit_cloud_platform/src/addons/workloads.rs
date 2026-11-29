@@ -10,6 +10,7 @@ use super::object;
 use super::placement;
 use super::runtime_profile;
 use crate::PlatformError;
+use crate::config::BuildSandboxProfile;
 use crate::config::Cluster;
 use crate::config::ControlPlaneConfig;
 use crate::config::PlatformConfig;
@@ -182,6 +183,19 @@ pub(super) fn control_plane_documents(
 	// only one sweep at a time, whatever `replicas` is.
 	let mut serve_env = env;
 	serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_SWEEPER", "value": "true"}));
+	if config.scaling.invite_only {
+		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_INVITE_ONLY", "value": "true"}));
+	}
+	if let Some(max_conns) = config.scaling.control_plane_db_max_connections {
+		serve_env.push(
+			json!({"name": "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS", "value": max_conns.to_string()}),
+		);
+	}
+	if let Some(days) = config.scaling.hibernation_after_days {
+		serve_env.push(
+			json!({"name": "LEPTOSKIT_CLOUD_HIBERNATION_AFTER_DAYS", "value": days.to_string()}),
+		);
+	}
 	let mut serve_pod = platform.clone();
 	serve_pod["automountServiceAccountToken"] = json!(false);
 	serve_pod["securityContext"] = pod_security;
@@ -345,23 +359,26 @@ pub(super) fn worker_documents(
 		),
 	));
 
-	// Persistent state PVC for cluster worker identity + job markers.
-	documents.push((
-		"60-workers",
-		object(
-			"v1",
-			"PersistentVolumeClaim",
-			"cluster-worker-state",
-			Some("kube-system"),
-			json!({
-				"spec": {
-					"accessModes": ["ReadWriteOnce"],
-					"storageClassName": config.postgres.storage_class,
-					"resources": {"requests": {"storage": "1Gi"}}
-				}
-			}),
-		),
-	));
+	let cluster_replicas = config.scaling.cluster_worker_replicas.unwrap_or(1);
+	if cluster_replicas == 1 {
+		// Persistent state PVC for cluster worker identity + job markers.
+		documents.push((
+			"60-workers",
+			object(
+				"v1",
+				"PersistentVolumeClaim",
+				"cluster-worker-state",
+				Some("kube-system"),
+				json!({
+					"spec": {
+						"accessModes": ["ReadWriteOnce"],
+						"storageClassName": config.postgres.storage_class,
+						"resources": {"requests": {"storage": "1Gi"}}
+					}
+				}),
+			),
+		));
+	}
 
 	let mut cluster_pod = platform.clone();
 	cluster_pod["serviceAccountName"] = json!("leptoskit-cloud-worker");
@@ -372,12 +389,18 @@ pub(super) fn worker_documents(
 		"fsGroup": 65532,
 		"seccompProfile": {"type": "RuntimeDefault"}
 	});
-	cluster_pod["volumes"] = json!([
-		{"name": "state", "persistentVolumeClaim": {"claimName": "cluster-worker-state"}},
-		{"name": "profile", "configMap": {"name": "cluster-profile"}},
-		{"name": "postgres-ca", "secret": {"secretName": "cluster-worker-postgres-ca"}},
-		{"name": "tmp", "emptyDir": {"sizeLimit": "128Mi"}}
-	]);
+	let mut cluster_volumes = vec![
+		json!({"name": "profile", "configMap": {"name": "cluster-profile"}}),
+		json!({"name": "postgres-ca", "secret": {"secretName": "cluster-worker-postgres-ca"}}),
+		json!({"name": "tmp", "emptyDir": {"sizeLimit": "128Mi"}}),
+	];
+	if cluster_replicas == 1 {
+		cluster_volumes.insert(
+			0,
+			json!({"name": "state", "persistentVolumeClaim": {"claimName": "cluster-worker-state"}}),
+		);
+	}
+	cluster_pod["volumes"] = Value::Array(cluster_volumes);
 	let mut cluster_args = vec![
 		"run".to_owned(),
 		"--state".to_owned(),
@@ -408,13 +431,19 @@ pub(super) fn worker_documents(
 			NOTIFICATIONS_PORT.to_string(),
 		]);
 	}
+	let mut cluster_env = vec![
+		json!({"name": "LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL", "valueFrom": {"secretKeyRef": {"name": "cluster-worker-postgres", "key": "uri"}}}),
+	];
+	if let Some(concurrency) = config.scaling.cluster_worker_concurrency {
+		cluster_env.push(
+			json!({"name": "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY", "value": concurrency.to_string()}),
+		);
+	}
 	cluster_pod["containers"] = json!([{
 		"name": "cluster-worker",
 		"image": workers.cluster_image,
 		"args": cluster_args,
-		"env": [
-			{"name": "LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL", "valueFrom": {"secretKeyRef": {"name": "cluster-worker-postgres", "key": "uri"}}}
-		],
+		"env": cluster_env,
 		"volumeMounts": [
 			{"name": "state", "mountPath": "/var/lib/leptoskit-worker"},
 			{"name": "profile", "mountPath": "/etc/leptoskit/profile.json", "subPath": "profile.json", "readOnly": true},
@@ -431,26 +460,72 @@ pub(super) fn worker_documents(
 			"capabilities": {"drop": ["ALL"]}
 		}
 	}]);
-	documents.push((
-		"60-workers",
-		object(
-			"apps/v1",
-			"Deployment",
-			"cluster-worker",
-			Some("kube-system"),
-			json!({
-				"spec": {
-					"replicas": 1,
-					"strategy": {"type": "Recreate"},
-					"selector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}},
-					"template": {
-						"metadata": {"labels": {"app": "leptoskit-cloud-cluster-worker"}},
-						"spec": cluster_pod
+	if cluster_replicas == 1 {
+		documents.push((
+			"60-workers",
+			object(
+				"apps/v1",
+				"Deployment",
+				"cluster-worker",
+				Some("kube-system"),
+				json!({
+					"spec": {
+						"replicas": 1,
+						"strategy": {"type": "Recreate"},
+						"selector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}},
+						"template": {
+							"metadata": {"labels": {"app": "leptoskit-cloud-cluster-worker"}},
+							"spec": cluster_pod
+						}
 					}
-				}
-			}),
-		),
-	));
+				}),
+			),
+		));
+	} else {
+		documents.push((
+			"60-workers",
+			object(
+				"v1",
+				"Service",
+				"cluster-worker",
+				Some("kube-system"),
+				json!({
+					"spec": {
+						"clusterIP": "None",
+						"selector": {"app": "leptoskit-cloud-cluster-worker"}
+					}
+				}),
+			),
+		));
+		documents.push((
+			"60-workers",
+			object(
+				"apps/v1",
+				"StatefulSet",
+				"cluster-worker",
+				Some("kube-system"),
+				json!({
+					"spec": {
+						"serviceName": "cluster-worker",
+						"replicas": cluster_replicas,
+						"selector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}},
+						"template": {
+							"metadata": {"labels": {"app": "leptoskit-cloud-cluster-worker"}},
+							"spec": cluster_pod
+						},
+						"volumeClaimTemplates": [{
+							"metadata": {"name": "state"},
+							"spec": {
+								"accessModes": ["ReadWriteOnce"],
+								"storageClassName": config.postgres.storage_class,
+								"resources": {"requests": {"storage": "1Gi"}}
+							}
+						}]
+					}
+				}),
+			),
+		));
+	}
 
 	required.push(json!({
 		"namespace": "kube-system",
@@ -479,39 +554,48 @@ pub(super) fn worker_documents(
 	if let Some(build_image) = &workers.build_image
 		&& (has_build_pool || workers.allow_build_on_shared_node)
 	{
-		documents.push((
-			"60-workers",
-			object(
-				"v1",
-				"PersistentVolumeClaim",
-				"build-worker-state",
-				Some("kube-system"),
-				json!({
-					"spec": {
-						"accessModes": ["ReadWriteOnce"],
-						"storageClassName": config.postgres.storage_class,
-						"resources": {"requests": {"storage": "1Gi"}}
-					}
-				}),
-			),
-		));
-		documents.push((
-			"60-workers",
-			object(
-				"v1",
-				"PersistentVolumeClaim",
-				"build-worker-cache",
-				Some("kube-system"),
-				json!({
-					"spec": {
-						"accessModes": ["ReadWriteOnce"],
-						"storageClassName": config.postgres.storage_class,
-						"resources": {"requests": {"storage": workers.build_cache_size}}
-					}
-				}),
-			),
-		));
+		let build_replicas = config.scaling.build_worker_replicas.unwrap_or(1);
+		if build_replicas == 1 {
+			documents.push((
+				"60-workers",
+				object(
+					"v1",
+					"PersistentVolumeClaim",
+					"build-worker-state",
+					Some("kube-system"),
+					json!({
+						"spec": {
+							"accessModes": ["ReadWriteOnce"],
+							"storageClassName": config.postgres.storage_class,
+							"resources": {"requests": {"storage": "1Gi"}}
+						}
+					}),
+				),
+			));
+			documents.push((
+				"60-workers",
+				object(
+					"v1",
+					"PersistentVolumeClaim",
+					"build-worker-cache",
+					Some("kube-system"),
+					json!({
+						"spec": {
+							"accessModes": ["ReadWriteOnce"],
+							"storageClassName": config.postgres.storage_class,
+							"resources": {"requests": {"storage": workers.build_cache_size}}
+						}
+					}),
+				),
+			));
+		}
 
+		let seccomp_type = match config.scaling.build_sandbox_profile {
+			BuildSandboxProfile::RootlessBuildkit => "Unconfined",
+			BuildSandboxProfile::HardenedContainer | BuildSandboxProfile::ExternalMicroVm => {
+				"RuntimeDefault"
+			}
+		};
 		let mut build_pod = placement(cluster, Pool::Build);
 		build_pod["automountServiceAccountToken"] = json!(false);
 		build_pod["securityContext"] = json!({
@@ -519,12 +603,14 @@ pub(super) fn worker_documents(
 			"runAsUser": 1000,
 			"runAsGroup": 1000,
 			"fsGroup": 1000,
-			"seccompProfile": {"type": "Unconfined"}
+			"seccompProfile": {"type": seccomp_type}
 		});
-		build_pod["volumes"] = json!([
-			{"name": "state", "persistentVolumeClaim": {"claimName": "build-worker-state"}},
-			{"name": "cache", "persistentVolumeClaim": {"claimName": "build-worker-cache"}}
-		]);
+		if build_replicas == 1 {
+			build_pod["volumes"] = json!([
+				{"name": "state", "persistentVolumeClaim": {"claimName": "build-worker-state"}},
+				{"name": "cache", "persistentVolumeClaim": {"claimName": "build-worker-cache"}}
+			]);
+		}
 		let mut build_args = vec![
 			"run".to_owned(),
 			"--state".to_owned(),
@@ -536,7 +622,7 @@ pub(super) fn worker_documents(
 			build_args.push("--build-arg".to_owned());
 			build_args.push("--insecure-registry".to_owned());
 		}
-		build_pod["containers"] = json!([{
+		let mut build_container = json!({
 			"name": "build-worker",
 			"image": build_image,
 			"args": build_args,
@@ -548,36 +634,117 @@ pub(super) fn worker_documents(
 				"requests": {"cpu": "500m", "memory": "1Gi"},
 				"limits": {"cpu": "4000m", "memory": "8Gi"}
 			}
-		}]);
-		documents.push((
-			"60-workers",
-			object(
-				"apps/v1",
-				"Deployment",
-				"build-worker",
-				Some("kube-system"),
-				json!({
-					"spec": {
-						"replicas": 1,
-						"strategy": {"type": "Recreate"},
-						"selector": {"matchLabels": {"app": "leptoskit-cloud-build-worker"}},
-						"template": {
-							"metadata": {"labels": {"app": "leptoskit-cloud-build-worker"}},
-							"spec": build_pod
+		});
+		match config.scaling.build_sandbox_profile {
+			BuildSandboxProfile::RootlessBuildkit => {}
+			BuildSandboxProfile::HardenedContainer => {
+				build_container["env"] = json!([{
+					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
+					"value": "hardened-container"
+				}]);
+				build_container["securityContext"] = json!({
+					"allowPrivilegeEscalation": false,
+					"capabilities": {"drop": ["ALL"]}
+				});
+			}
+			BuildSandboxProfile::ExternalMicroVm => {
+				build_container["env"] = json!([{
+					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
+					"value": "external-microvm"
+				}]);
+				build_container["securityContext"] = json!({
+					"allowPrivilegeEscalation": false,
+					"capabilities": {"drop": ["ALL"]}
+				});
+			}
+		}
+		build_pod["containers"] = Value::Array(vec![build_container]);
+		if build_replicas == 1 {
+			documents.push((
+				"60-workers",
+				object(
+					"apps/v1",
+					"Deployment",
+					"build-worker",
+					Some("kube-system"),
+					json!({
+						"spec": {
+							"replicas": 1,
+							"strategy": {"type": "Recreate"},
+							"selector": {"matchLabels": {"app": "leptoskit-cloud-build-worker"}},
+							"template": {
+								"metadata": {"labels": {"app": "leptoskit-cloud-build-worker"}},
+								"spec": build_pod
+							}
 						}
-					}
-				}),
-			),
-		));
+					}),
+				),
+			));
+		} else {
+			documents.push((
+				"60-workers",
+				object(
+					"v1",
+					"Service",
+					"build-worker",
+					Some("kube-system"),
+					json!({
+						"spec": {
+							"clusterIP": "None",
+							"selector": {"app": "leptoskit-cloud-build-worker"}
+						}
+					}),
+				),
+			));
+			documents.push((
+				"60-workers",
+				object(
+					"apps/v1",
+					"StatefulSet",
+					"build-worker",
+					Some("kube-system"),
+					json!({
+						"spec": {
+							"serviceName": "build-worker",
+							"replicas": build_replicas,
+							"selector": {"matchLabels": {"app": "leptoskit-cloud-build-worker"}},
+							"template": {
+								"metadata": {"labels": {"app": "leptoskit-cloud-build-worker"}},
+								"spec": build_pod
+							},
+							"volumeClaimTemplates": [
+								{
+									"metadata": {"name": "state"},
+									"spec": {
+										"accessModes": ["ReadWriteOnce"],
+										"storageClassName": config.postgres.storage_class,
+										"resources": {"requests": {"storage": "1Gi"}}
+									}
+								},
+								{
+									"metadata": {"name": "cache"},
+									"spec": {
+										"accessModes": ["ReadWriteOnce"],
+										"storageClassName": config.postgres.storage_class,
+										"resources": {"requests": {"storage": workers.build_cache_size}}
+									}
+								}
+							]
+						}
+					}),
+				),
+			));
+		}
 	}
 
 	Ok((documents, required))
 }
 
 /// The cluster's notifications hub: its namespace (`00-namespaces`), the
-/// policies around it (`10-policies`), its state, `Deployment/hub` and
-/// `Service/hub` (`60-workers`), and the one Secret it reads, the pairing
-/// code that pairs it on its first start.
+/// policies around it (`10-policies`), its state, `Deployment/hub` (or sharded
+/// `StatefulSet/hub` when `scaling.notifications_shards > 1`) and `Service/hub`
+/// (`60-workers`), and the one Secret it reads, the pairing code that pairs it
+/// on its first start.
 ///
 /// The hub's namespace isn't a platform namespace: the hub answers tenants
 /// and the internet, so the platform's namespaces don't admit it. It is
@@ -594,6 +761,7 @@ fn notifications_documents(
 	worker_name: &str,
 ) -> (Documents, Vec<Value>) {
 	let mut documents = Vec::new();
+	let shards = config.scaling.notifications_shards.unwrap_or(1);
 
 	// The hub's pod meets `restricted`; the namespace enforces it.
 	let mut namespace = object("v1", "Namespace", NOTIFICATIONS_NAMESPACE, None, json!({}));
@@ -659,22 +827,24 @@ fn notifications_documents(
 		),
 	));
 
-	documents.push((
-		"60-workers",
-		object(
-			"v1",
-			"PersistentVolumeClaim",
-			"hub-state",
-			Some(NOTIFICATIONS_NAMESPACE),
-			json!({
-				"spec": {
-					"accessModes": ["ReadWriteOnce"],
-					"storageClassName": config.postgres.storage_class,
-					"resources": {"requests": {"storage": "1Gi"}}
-				}
-			}),
-		),
-	));
+	if shards == 1 {
+		documents.push((
+			"60-workers",
+			object(
+				"v1",
+				"PersistentVolumeClaim",
+				"hub-state",
+				Some(NOTIFICATIONS_NAMESPACE),
+				json!({
+					"spec": {
+						"accessModes": ["ReadWriteOnce"],
+						"storageClassName": config.postgres.storage_class,
+						"resources": {"requests": {"storage": "1Gi"}}
+					}
+				}),
+			),
+		));
+	}
 
 	// The hub runs no tenant code and needs no Kubernetes API: it holds
 	// every tenant's values on the cluster in memory, so its pod gets no
@@ -688,21 +858,34 @@ fn notifications_documents(
 		"fsGroup": 65532,
 		"seccompProfile": {"type": "RuntimeDefault"}
 	});
-	pod["volumes"] = json!([
-		{"name": "state", "persistentVolumeClaim": {"claimName": "hub-state"}},
-		{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}
-	]);
+	pod["volumes"] = if shards == 1 {
+		json!([
+			{"name": "state", "persistentVolumeClaim": {"claimName": "hub-state"}},
+			{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}
+		])
+	} else {
+		json!([
+			{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}
+		])
+	};
+	let mut hub_env = vec![
+		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_LISTEN", "value": format!("0.0.0.0:{NOTIFICATIONS_PORT}")}),
+		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_URL", "value": config.control_origin}),
+		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_NAME", "value": worker_name}),
+		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_PAIRING_CODE", "valueFrom": {"secretKeyRef": {"name": "hub-pairing", "key": "code", "optional": true}}}),
+	];
+	if shards > 1 {
+		hub_env.push(
+			json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT", "value": shards.to_string()}),
+		);
+		hub_env.push(json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}));
+	}
 	pod["containers"] = json!([{
 		"name": "hub",
 		"image": image,
 		"args": ["--state", "/var/lib/leptoskit-notifications"],
 		"ports": [{"name": "http", "containerPort": NOTIFICATIONS_PORT}],
-		"env": [
-			{"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_LISTEN", "value": format!("0.0.0.0:{NOTIFICATIONS_PORT}")},
-			{"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_URL", "value": config.control_origin},
-			{"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_NAME", "value": worker_name},
-			{"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_PAIRING_CODE", "valueFrom": {"secretKeyRef": {"name": "hub-pairing", "key": "code", "optional": true}}}
-		],
+		"env": hub_env,
 		"readinessProbe": {"httpGet": {"path": "/readyz", "port": NOTIFICATIONS_PORT}, "initialDelaySeconds": 5, "periodSeconds": 10},
 		"livenessProbe": {"httpGet": {"path": "/healthz", "port": NOTIFICATIONS_PORT}, "initialDelaySeconds": 15, "periodSeconds": 20},
 		"volumeMounts": [
@@ -719,28 +902,75 @@ fn notifications_documents(
 			"capabilities": {"drop": ["ALL"]}
 		}
 	}]);
-	// One replica: its state volume is `ReadWriteOnce`, and the paired key
-	// is locked by the process that holds it.
-	documents.push((
-		"60-workers",
-		object(
-			"apps/v1",
-			"Deployment",
-			"hub",
-			Some(NOTIFICATIONS_NAMESPACE),
-			json!({
-				"spec": {
-					"replicas": 1,
-					"strategy": {"type": "Recreate"},
-					"selector": {"matchLabels": {"app": "leptoskit-cloud-notifications"}},
-					"template": {
-						"metadata": {"labels": {"app": "leptoskit-cloud-notifications"}},
-						"spec": pod
+	if shards == 1 {
+		// One replica: its state volume is `ReadWriteOnce`, and the paired key
+		// is locked by the process that holds it.
+		documents.push((
+			"60-workers",
+			object(
+				"apps/v1",
+				"Deployment",
+				"hub",
+				Some(NOTIFICATIONS_NAMESPACE),
+				json!({
+					"spec": {
+						"replicas": 1,
+						"strategy": {"type": "Recreate"},
+						"selector": {"matchLabels": {"app": "leptoskit-cloud-notifications"}},
+						"template": {
+							"metadata": {"labels": {"app": "leptoskit-cloud-notifications"}},
+							"spec": pod
+						}
 					}
-				}
-			}),
-		),
-	));
+				}),
+			),
+		));
+	} else {
+		documents.push((
+			"60-workers",
+			object(
+				"v1",
+				"Service",
+				"hub-headless",
+				Some(NOTIFICATIONS_NAMESPACE),
+				json!({
+					"spec": {
+						"clusterIP": "None",
+						"selector": {"app": "leptoskit-cloud-notifications"},
+						"ports": [{"name": "http", "port": NOTIFICATIONS_PORT, "targetPort": NOTIFICATIONS_PORT}]
+					}
+				}),
+			),
+		));
+		documents.push((
+			"60-workers",
+			object(
+				"apps/v1",
+				"StatefulSet",
+				"hub",
+				Some(NOTIFICATIONS_NAMESPACE),
+				json!({
+					"spec": {
+						"serviceName": "hub-headless",
+						"replicas": shards,
+						"selector": {"matchLabels": {"app": "leptoskit-cloud-notifications"}},
+						"template": {
+							"metadata": {"labels": {"app": "leptoskit-cloud-notifications"}},
+							"spec": pod
+						},
+						"volumeClaimTemplates": [{
+							"metadata": {"name": "state"},
+							"spec": {
+								"accessModes": ["ReadWriteOnce"],
+								"storageClassName": config.postgres.storage_class,
+								"resources": {"requests": {"storage": "1Gi"}}
+							}
+						}]
+					}
+				}),
+			),
+		));
+	}
 
 	documents.push((
 		"60-workers",

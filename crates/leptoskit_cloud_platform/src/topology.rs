@@ -51,13 +51,23 @@ pub(crate) fn machines<'a>(
 						let cidr = cluster.private_cidr.as_deref().ok_or_else(|| {
 							PlatformError::Invalid("missing private network".into())
 						})?;
-						let (address, _) = crate::config::cidr(cidr)?;
+						let (address, prefix) = crate::config::cidr(cidr)?;
 						let std::net::IpAddr::V4(address) = address else {
 							return Err(PlatformError::Invalid(
 								"private network must be IPv4".into(),
 							));
 						};
-						Some(std::net::Ipv4Addr::from(u32::from(address) + index).to_string())
+						let capacity = crate::config::max_private_nodes(prefix);
+						require(
+							index < 10 + capacity,
+							"cluster node count exceeds private_cidr host capacity",
+						)?;
+						let ip = u32::from(address).checked_add(index).ok_or_else(|| {
+							PlatformError::Invalid(
+								"private IPv4 allocation overflowed address space".into(),
+							)
+						})?;
+						Some(std::net::Ipv4Addr::from(ip).to_string())
 					} else {
 						None
 					};

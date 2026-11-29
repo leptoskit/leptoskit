@@ -8,10 +8,13 @@
 //!
 //! # Placement
 //!
-//! An environment is placed on a cluster the first time it is deployed:
-//! the cluster in the project's region with the fewest environments, ties
-//! going to the oldest. It stays there. With no cluster in the region,
-//! `deploy` fails with `cluster_unavailable` and makes no deployment.
+//! An environment is placed on a cluster the first time it is deployed: among
+//! non-draining clusters in the project's region that have not reached
+//! `max_environments`, the control plane picks the cluster with the lowest
+//! weighted utilization (ties going to the oldest). It stays there and keeps
+//! deploying even if the cluster later drains or fills up. With no eligible
+//! cluster in the region, `deploy` fails with `cluster_unavailable` and makes
+//! no deployment.
 
 use leptoskit_db::Timestamp;
 use leptoskit_rpc as rpc;
@@ -25,9 +28,28 @@ use crate::workers::JobKind;
 use crate::workers::WorkerRole;
 use crate::workers::WorkerSummary;
 
+/// Default placement weight for a cluster when omitted (`100`).
+pub const DEFAULT_CLUSTER_WEIGHT: u32 = 100;
+
+/// Maximum accepted placement weight for a cluster (`10_000`).
+pub const MAX_CLUSTER_WEIGHT: u32 = 10_000;
+
+const fn default_cluster_weight() -> u32 {
+	DEFAULT_CLUSTER_WEIGHT
+}
+
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde skip_serializing_if passes field values by reference"
+)]
+const fn is_default_cluster_weight(weight: &u32) -> bool {
+	*weight == DEFAULT_CLUSTER_WEIGHT
+}
+
 /// What the control plane knows about a cluster's setup, as its operator
-/// registers it: enough to write a release spec it can apply.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// registers it: enough to write a release spec it can apply and to place
+/// new environments across clusters by capacity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ClusterFacts {
 	/// The `RuntimeClass` every process runs under, such as `gvisor`.
@@ -44,6 +66,50 @@ pub struct ClusterFacts {
 	/// app declares `[services.notifications]` are served by it. Without it,
 	/// such an app can't be deployed here.
 	pub notifications: Option<ClusterNotifications>,
+	/// Hard cap on placed non-removing environments on this cluster. `None`
+	/// means unbounded.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_environments: Option<u64>,
+	/// Advertised total tenant CPU capacity, in millicores, for operator
+	/// planning and capacity reporting.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cpu_capacity_millis: Option<u64>,
+	/// Advertised total tenant memory capacity, in MiB, for operator planning
+	/// and capacity reporting.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub memory_capacity_mib: Option<u64>,
+	/// When `true`, existing environments stay placed here and continue
+	/// deploying, while new environments are never placed on this cluster.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub draining: bool,
+	/// Relative placement weight (`1..=10_000`, defaults to `100`). Larger
+	/// weights receive proportionally more new environments.
+	#[serde(
+		default = "default_cluster_weight",
+		skip_serializing_if = "is_default_cluster_weight"
+	)]
+	pub weight: u32,
+	/// Optional per-cluster ingress target / CNAME domain (for example
+	/// `eu-2.apps.example.com`) when running a multi-cluster edge.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ingress_domain: Option<String>,
+}
+
+impl Default for ClusterFacts {
+	fn default() -> Self {
+		Self {
+			runtime_class: None,
+			wakes_sleeping: false,
+			postgres: None,
+			notifications: None,
+			max_environments: None,
+			cpu_capacity_millis: None,
+			memory_capacity_mib: None,
+			draining: false,
+			weight: DEFAULT_CLUSTER_WEIGHT,
+			ingress_domain: None,
+		}
+	}
 }
 
 /// A cluster's shared notifications hub, as the edge and processes reach

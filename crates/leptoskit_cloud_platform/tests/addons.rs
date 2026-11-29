@@ -814,3 +814,221 @@ fn cluster_worker_receives_postgres_storage_limit_arg() {
 		"expected --postgres-storage-limit-mib 2048 in {args:?}"
 	);
 }
+
+fn assert_cluster_secret_inventory(cluster_key: &str, docs: &[Value]) {
+	let namespaces: BTreeSet<&str> = docs
+		.iter()
+		.filter(|d| d["kind"] == "Namespace")
+		.map(|d| d["metadata"]["name"].as_str().unwrap())
+		.collect();
+	let mut found = BTreeSet::new();
+	let mut listed = BTreeSet::new();
+
+	for doc in docs {
+		let ns = doc["metadata"]["namespace"]
+			.as_str()
+			.unwrap_or("cert-manager");
+		if doc["metadata"].get("namespace").is_some() {
+			assert!(
+				namespaces.contains(ns),
+				"{cluster_key}: missing Namespace/{ns}"
+			);
+		}
+		if doc["kind"] == "ConfigMap" && doc["metadata"]["name"] == "required-secrets" {
+			let entries: Vec<Value> =
+				serde_json::from_str(doc["data"]["requirements.json"].as_str().unwrap()).unwrap();
+			for entry in entries {
+				assert!(listed.insert((
+					entry["namespace"].as_str().unwrap().to_owned(),
+					entry["name"].as_str().unwrap().to_owned()
+				)));
+			}
+		} else {
+			refs(doc, ns, &mut found);
+		}
+		if doc["kind"] == "HelmChart" {
+			let values: Value =
+				serde_json::from_str(doc["spec"]["valuesContent"].as_str().unwrap()).unwrap();
+			refs(
+				&values,
+				doc["spec"]["targetNamespace"].as_str().unwrap(),
+				&mut found,
+			);
+		}
+	}
+	assert_eq!(found, listed, "{cluster_key} secret inventory mismatch");
+}
+
+fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
+	// Every cluster gets multi-cluster edge (Traefik DaemonSet + 4x
+	// cloudflared).
+	let traefik = docs
+		.iter()
+		.find(|d| d["kind"] == "HelmChart" && d["metadata"]["name"] == "traefik")
+		.expect("traefik chart on every cluster");
+	let traefik_vals: Value =
+		serde_json::from_str(traefik["spec"]["valuesContent"].as_str().unwrap()).unwrap();
+	assert_eq!(traefik_vals["deployment"]["kind"], "DaemonSet");
+
+	let cf = docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "cloudflared")
+		.expect("cloudflared on every cluster");
+	assert_eq!(cf["spec"]["replicas"], 4);
+	assert_eq!(
+		cf["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"],
+		"512Mi"
+	);
+	assert_eq!(
+		cf["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["cpu"],
+		"1000m"
+	);
+
+	// KEDA HTTP interceptor scales 3..12.
+	let keda_http = docs
+		.iter()
+		.find(|d| d["kind"] == "HelmChart" && d["metadata"]["name"] == "keda-add-ons-http")
+		.unwrap();
+	let http_vals: Value =
+		serde_json::from_str(keda_http["spec"]["valuesContent"].as_str().unwrap()).unwrap();
+	assert_eq!(http_vals["interceptor"]["replicas"]["min"], 3);
+	assert_eq!(http_vals["interceptor"]["replicas"]["max"], 12);
+
+	// Multi-replica cluster worker uses StatefulSet with concurrency env.
+	let cluster_worker = docs
+		.iter()
+		.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "cluster-worker")
+		.expect("cluster-worker StatefulSet");
+	assert_eq!(cluster_worker["spec"]["replicas"], 2);
+	let worker_env = cluster_worker["spec"]["template"]["spec"]["containers"][0]["env"]
+		.as_array()
+		.unwrap();
+	assert!(
+		worker_env
+			.iter()
+			.any(|e| { e["name"] == "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY" && e["value"] == "16" })
+	);
+
+	// Sharded notifications hub uses StatefulSet with 4 shards + headless
+	// Service.
+	let hub = docs
+		.iter()
+		.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "hub")
+		.expect("notifications hub StatefulSet");
+	assert_eq!(hub["spec"]["replicas"], 4);
+	assert_eq!(hub["spec"]["serviceName"], "hub-headless");
+	assert!(
+		docs.iter()
+			.any(|d| d["kind"] == "Service" && d["metadata"]["name"] == "hub-headless")
+	);
+
+	// Control plane runs only on primary edge cluster (eu/eu-1) with
+	// scaling env vars.
+	let has_control = docs
+		.iter()
+		.any(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "control");
+	assert_eq!(has_control, cluster_key == "eu/eu-1");
+	if cluster_key == "eu/eu-1" {
+		let control_plane = docs
+			.iter()
+			.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "control")
+			.unwrap();
+		let control_env = control_plane["spec"]["template"]["spec"]["containers"][0]["env"]
+			.as_array()
+			.unwrap();
+		assert!(
+			control_env
+				.iter()
+				.any(|e| e["name"] == "LEPTOSKIT_CLOUD_INVITE_ONLY" && e["value"] == "true")
+		);
+		assert!(
+			control_env.iter().any(|e| {
+				e["name"] == "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS" && e["value"] == "100"
+			})
+		);
+		assert!(control_env.iter().any(|e| {
+			e["name"] == "LEPTOSKIT_CLOUD_HIBERNATION_AFTER_DAYS" && e["value"] == "30"
+		}));
+
+		// Build worker StatefulSet on clusters with build nodes uses
+		// external-microvm.
+		let build_worker = docs
+			.iter()
+			.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "build-worker")
+			.expect("build-worker StatefulSet");
+		assert_eq!(build_worker["spec"]["replicas"], 4);
+		assert_eq!(
+			build_worker["spec"]["template"]["spec"]["securityContext"]["seccompProfile"]["type"],
+			"RuntimeDefault"
+		);
+		assert_eq!(
+			build_worker["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
+			"external-microvm"
+		);
+	}
+}
+
+#[test]
+fn scale_1m_addons_and_per_cluster_secret_inventory_agree() {
+	let config = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
+	let files = addons::generate(&config).unwrap();
+
+	let mut by_cluster: std::collections::BTreeMap<String, Vec<Value>> =
+		std::collections::BTreeMap::new();
+	for (path, content) in &files {
+		let prefix = path.split("/addons/").next().unwrap().to_owned();
+		by_cluster
+			.entry(prefix)
+			.or_default()
+			.push(serde_json::from_str(content).unwrap());
+	}
+	assert_eq!(
+		by_cluster.keys().map(String::as_str).collect::<Vec<_>>(),
+		["eu/eu-1", "eu/eu-2", "us/us-1"]
+	);
+
+	for (cluster_key, docs) in &by_cluster {
+		assert_cluster_secret_inventory(cluster_key, docs);
+		assert_scale_1m_cluster_workloads(cluster_key, docs);
+	}
+}
+
+#[test]
+fn traefik_replicas_and_hardened_build_sandbox_profile() {
+	use leptoskit_cloud_platform::config::BuildSandboxProfile;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.scaling.traefik_replicas = Some(3);
+	config.scaling.build_sandbox_profile = BuildSandboxProfile::HardenedContainer;
+
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let traefik = docs
+		.iter()
+		.find(|d| d["kind"] == "HelmChart" && d["metadata"]["name"] == "traefik")
+		.unwrap();
+	let vals: Value =
+		serde_json::from_str(traefik["spec"]["valuesContent"].as_str().unwrap()).unwrap();
+	assert_eq!(vals["deployment"]["replicas"], 3);
+
+	let bw = docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "build-worker")
+		.unwrap();
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["securityContext"]["seccompProfile"]["type"],
+		"RuntimeDefault"
+	);
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]
+			["allowPrivilegeEscalation"],
+		false
+	);
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
+		"hardened-container"
+	);
+}

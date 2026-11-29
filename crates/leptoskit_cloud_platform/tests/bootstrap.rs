@@ -106,3 +106,42 @@ fn firewall_has_exact_public_wireguard_peers() {
 	assert!(files["eu/growth/control-1.sh"].contains("https://10.44.0.11:6443"));
 	assert!(files["eu/growth/tenant-a-0.sh"].contains("https://192.0.2.10:6443"));
 }
+
+#[test]
+fn sysctl_tuning_emits_scale_conf_and_valid_shell() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
+	let baseline = bootstrap::generate(&config, None).unwrap();
+	assert!(!baseline["eu/launch/box-0.sh"].contains("99-leptoskit-scale.conf"));
+
+	config.scaling.sysctl_tuning = true;
+	let tuned = bootstrap::generate(&config, None).unwrap();
+	let script = &tuned["eu/launch/box-0.sh"];
+	for expected in [
+		"/etc/sysctl.d/99-leptoskit-scale.conf",
+		"net.netfilter.nf_conntrack_max=1048576",
+		"net.core.somaxconn=65535",
+		"net.core.netdev_max_backlog=16384",
+		"net.ipv4.tcp_max_syn_backlog=32768",
+		"net.ipv4.ip_local_port_range=1024 65535",
+		"fs.inotify.max_user_instances=8192",
+		"fs.inotify.max_user_watches=524288",
+	] {
+		assert!(script.contains(expected), "missing {expected}");
+	}
+	assert!(
+		script.find("99-leptoskit-scale.conf").unwrap() < script.find("sysctl --system").unwrap(),
+		"scale sysctl conf must be written before sysctl --system"
+	);
+
+	let dir = tempfile::tempdir().unwrap();
+	let file = dir.path().join("bootstrap.sh");
+	std::fs::write(&file, script).unwrap();
+	assert!(
+		std::process::Command::new("sh")
+			.arg("-n")
+			.arg(file)
+			.status()
+			.unwrap()
+			.success()
+	);
+}

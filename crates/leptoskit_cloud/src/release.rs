@@ -1208,6 +1208,7 @@ mod tests {
 			wakes_sleeping: true,
 			postgres: Some(server()),
 			notifications: Some(hub()),
+			..ClusterFacts::default()
 		};
 		built_on(plan, names, &cluster, &BTreeMap::new())
 	}
@@ -1248,6 +1249,12 @@ mod tests {
 		wakes_sleeping: true,
 		postgres: None,
 		notifications: None,
+		max_environments: None,
+		cpu_capacity_millis: None,
+		memory_capacity_mib: None,
+		draining: false,
+		weight: crate::operator::DEFAULT_CLUSTER_WEIGHT,
+		ingress_domain: None,
 	};
 
 	const TENANT: Uuid = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
@@ -1465,6 +1472,7 @@ mod tests {
 			wakes_sleeping: true,
 			postgres: Some(pooled_server),
 			notifications: None,
+			..ClusterFacts::default()
 		};
 		let plan = plan(production(&cloud), None, &AppFacts::default(), &cluster).unwrap();
 		let spec = built_on(&plan, &["app"], &cluster, &BTreeMap::new());
@@ -1562,6 +1570,7 @@ mod tests {
 				wakes_sleeping: true,
 				postgres: Some(dedicated_server),
 				notifications: None,
+				..ClusterFacts::default()
 			};
 			let plan = plan(production(&cloud), None, &AppFacts::default(), &cluster).unwrap();
 			assert!(

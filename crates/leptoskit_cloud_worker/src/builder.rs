@@ -16,6 +16,7 @@
 //!    metadata file and writes [`BuildOutcome`] JSON to
 //!    `LEPTOSKIT_BUILD_OUTPUT`.
 
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -26,14 +27,19 @@ use leptoskit_cloud::deployments::BuildStep;
 use leptoskit_cloud::workers::BuildOutcome;
 use leptoskit_cloud::workers::BuildServerOutput;
 use leptoskit_cloud::workers::BuiltImage;
+use leptoskit_cloud::workers::OffloadedWebAssets;
 use leptoskit_cloud::workers::ProcessFacts;
 use leptoskit_cloud::workers::WebAssets;
+use sha2::Digest as _;
 use tokio::io::AsyncReadExt as _;
 
 use crate::command::BuildRequest;
 
 /// Default HTTP port aligned with `lk generate deploy --target docker`.
 pub const DEFAULT_APP_PORT: u16 = 3000;
+
+/// Default URL prefix under which static web assets are served when offloaded.
+pub const DEFAULT_WEB_ASSETS_PREFIX: &str = "/pkg";
 
 /// The most of one project's `BuildKit` cache that is kept, in MiB, when
 /// `--build-cache-max-mib` is not given. Every layer of a Dockerfile is
@@ -113,6 +119,117 @@ pub struct BuildAppArgs {
 		default_value_t = DEFAULT_APP_PORT
 	)]
 	pub port: u16,
+	/// Optional external sandbox runner executable (for example a
+	/// `Firecracker`, `Kata`, or `bwrap` wrapper) invoked directly without
+	/// shell interpolation as `<sandbox_runner> <builder_program>
+	/// <builder_args...>`.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER")]
+	pub sandbox_runner: Option<PathBuf>,
+	/// Optional OCI registry `BuildKit` cache reference (for example
+	/// `registry.example.com/leptoskit/cache:org-app`).
+	#[arg(long, env = "LEPTOSKIT_BUILD_CACHE_REGISTRY_REF")]
+	pub cache_registry_ref: Option<String>,
+	/// Optional S3/R2 bucket for remote `BuildKit` layer caching. Must be set
+	/// alongside `--cache-s3-endpoint` and `--cache-s3-region`.
+	#[arg(long, env = "LEPTOSKIT_BUILD_CACHE_S3_BUCKET")]
+	pub cache_s3_bucket: Option<String>,
+	/// Optional HTTPS S3/R2 endpoint URL for remote `BuildKit` layer caching.
+	#[arg(long, env = "LEPTOSKIT_BUILD_CACHE_S3_ENDPOINT")]
+	pub cache_s3_endpoint: Option<String>,
+	/// Optional S3/R2 signing region for remote `BuildKit` layer caching.
+	#[arg(long, env = "LEPTOSKIT_BUILD_CACHE_S3_REGION")]
+	pub cache_s3_region: Option<String>,
+	/// Optional directory containing static web assets (such as
+	/// `target/site/pkg`) to hash into a deterministic manifest for
+	/// CDN/object-storage offload.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_DIR")]
+	pub web_assets_dir: Option<PathBuf>,
+	/// Optional staging directory where content-addressed static asset blobs
+	/// (`blobs/sha256/<hash>`) and `manifest.json` are written for offload.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_STAGING_DIR")]
+	pub web_assets_staging_dir: Option<PathBuf>,
+	/// Public URL prefix served by the edge for offloaded static web assets
+	/// (default `/pkg`).
+	#[arg(
+		long,
+		env = "LEPTOSKIT_BUILD_WEB_ASSETS_PREFIX",
+		default_value = DEFAULT_WEB_ASSETS_PREFIX
+	)]
+	pub web_assets_prefix: String,
+}
+
+/// Validated S3-compatible remote `BuildKit` cache target (e.g. Cloudflare R2
+/// or Backblaze B2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S3BuildCache {
+	pub bucket: String,
+	pub endpoint_url: String,
+	pub region: String,
+	pub name: String,
+}
+
+/// Validated remote `BuildKit` cache configuration (OCI registry and/or S3/R2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteCache {
+	pub registry_ref: Option<String>,
+	pub s3: Option<S3BuildCache>,
+}
+
+/// Final `(program, args)` invocation passed directly to `Command::new` with
+/// zero shell interpolation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandInvocation {
+	pub program: PathBuf,
+	pub args: Vec<String>,
+}
+
+/// One content-addressed static web asset file discovered for edge offload.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WebAssetEntry {
+	/// Relative POSIX path under the assets directory (e.g. `app.wasm`).
+	pub path: String,
+	/// Lowercase SHA-256 hex digest of the file contents.
+	pub sha256: String,
+	/// Content-addressed blob path (e.g. `blobs/sha256/<hex>`).
+	pub blob: String,
+	/// File size in bytes.
+	pub bytes: u64,
+}
+
+/// Deterministic manifest describing static web assets staged for edge/CDN
+/// offload.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WebAssetManifest {
+	/// Public URL prefix served by the edge (for example `/pkg`).
+	pub prefix: String,
+	/// Sorted static asset entries.
+	pub files: Vec<WebAssetEntry>,
+	/// Combined size of all static asset files, in bytes.
+	pub total_bytes: u64,
+}
+
+/// Wraps `(program, args)` under an optional external sandbox runner
+/// (`<runner> <program> <args...>`). Never invokes a shell.
+#[must_use]
+pub fn wrap_with_sandbox_runner(
+	sandbox_runner: Option<&Path>,
+	program: &Path,
+	args: Vec<String>,
+) -> CommandInvocation {
+	if let Some(runner) = sandbox_runner {
+		let mut wrapped = Vec::with_capacity(args.len() + 1);
+		wrapped.push(program.to_string_lossy().into_owned());
+		wrapped.extend(args);
+		CommandInvocation {
+			program: runner.to_path_buf(),
+			args: wrapped,
+		}
+	} else {
+		CommandInvocation {
+			program: program.to_path_buf(),
+			args,
+		}
+	}
 }
 
 /// Runs the built-in OCI app builder. Always attempts to write a structured
@@ -172,6 +289,8 @@ struct BuildContext<'a> {
 	insecure_registry: bool,
 	metadata_path: &'a Path,
 	cache: Option<&'a CachePlan>,
+	remote_cache: &'a RemoteCache,
+	sandbox_runner: Option<&'a Path>,
 }
 
 async fn build_and_push(
@@ -184,7 +303,12 @@ async fn build_and_push(
 		"{}:d-{}",
 		request.image_repository, request.deployment.number
 	);
-	validate_inputs(args, source, &push_tag)?;
+	let cache_scope = format!(
+		"{}-{}",
+		sanitize_cache_id(&request.deployment.organization),
+		sanitize_cache_id(&request.deployment.project),
+	);
+	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
 	let dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let resolved = resolve_backend(args.backend)?;
 
@@ -216,6 +340,8 @@ async fn build_and_push(
 		insecure_registry: args.insecure_registry,
 		metadata_path: metadata_file.path(),
 		cache: cache.as_ref(),
+		remote_cache: &remote_cache,
+		sandbox_runner: args.sandbox_runner.as_deref(),
 	};
 
 	let build_started = Instant::now();
@@ -235,15 +361,43 @@ async fn build_and_push(
 	rotate_cache_export(cache.as_ref()).await;
 	let digest = read_metadata_digest(metadata_file.path()).await?;
 
-	Ok(build_server_output(
+	let web_assets = if let Some(raw_assets_dir) = &args.web_assets_dir {
+		let assets_dir = resolve_assets_dir(source, raw_assets_dir)?;
+		let staging_dir = args.web_assets_staging_dir.clone();
+		let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
+		let assets_started = Instant::now();
+		let offloaded = tokio::task::spawn_blocking(move || {
+			collect_and_stage_web_assets(&assets_dir, staging_dir.as_deref(), &prefix)
+		})
+		.await
+		.map_err(|error| format!("static web assets staging task failed: {error}"))??;
+		steps.push(BuildStep {
+			name: "stage static web assets".to_owned(),
+			millis: elapsed_millis(assets_started),
+			cached_percent: None,
+		});
+		Some(offloaded)
+	} else {
+		Some(WebAssets::InImage {
+			path: "/app/dist".to_owned(),
+		})
+	};
+
+	Ok(build_server_output_with_assets(
 		request,
 		digest,
 		args.port,
 		steps.clone(),
+		web_assets,
 	))
 }
 
-fn validate_inputs(args: &BuildAppArgs, source: &Path, push_tag: &str) -> Result<(), String> {
+fn validate_inputs(
+	args: &BuildAppArgs,
+	source: &Path,
+	push_tag: &str,
+	cache_scope: &str,
+) -> Result<RemoteCache, String> {
 	if args.port == 0 {
 		return Err("builder port must be non-zero".to_owned());
 	}
@@ -259,7 +413,310 @@ fn validate_inputs(args: &BuildAppArgs, source: &Path, push_tag: &str) -> Result
 		validate_csv_safe("cache path", &cache_dir.to_string_lossy())?;
 	}
 
+	if let Some(runner) = &args.sandbox_runner {
+		validate_sandbox_runner(runner)?;
+	}
+
+	if args.web_assets_dir.is_some() {
+		validate_web_assets_prefix(&args.web_assets_prefix)?;
+	}
+
+	resolve_remote_cache(args, cache_scope)
+}
+
+fn validate_sandbox_runner(runner: &Path) -> Result<(), String> {
+	let raw = runner.to_string_lossy();
+	if raw.trim().is_empty()
+		|| raw
+			.chars()
+			.any(|character| character.is_control() || character == '\0')
+	{
+		return Err("sandbox runner path must be non-empty without control characters".to_owned());
+	}
+
 	Ok(())
+}
+
+fn validate_registry_cache_ref(value: &str) -> Result<String, String> {
+	validate_csv_safe("cache registry reference", value)?;
+	let valid = !value.is_empty()
+		&& value.len() <= 255
+		&& value.bytes().all(|byte| {
+			byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':' | b'@')
+		});
+	if !valid {
+		return Err(format!(
+			"invalid cache registry reference `{value}` (expected OCI reference without \
+			 whitespace)"
+		));
+	}
+
+	Ok(value.to_owned())
+}
+
+fn validate_s3_bucket(bucket: &str) -> Result<String, String> {
+	validate_csv_safe("S3 cache bucket", bucket)?;
+	let valid = (3..=63).contains(&bucket.len())
+		&& !bucket.starts_with(['-', '.'])
+		&& !bucket.ends_with(['-', '.'])
+		&& bucket.bytes().all(|byte| {
+			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+		});
+	if !valid {
+		return Err(format!(
+			"invalid S3 cache bucket `{bucket}` (expected 3..=63 lowercase \
+			 alphanumeric/hyphen/dot characters)"
+		));
+	}
+
+	Ok(bucket.to_owned())
+}
+
+fn validate_s3_endpoint(endpoint: &str) -> Result<String, String> {
+	validate_csv_safe("S3 cache endpoint", endpoint)?;
+	let parsed = url::Url::parse(endpoint)
+		.map_err(|_| format!("invalid S3 cache endpoint URL `{endpoint}`"))?;
+	let is_loopback = parsed
+		.host_str()
+		.is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
+	let scheme_ok = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback);
+	if !scheme_ok
+		|| parsed.host_str().is_none()
+		|| !parsed.username().is_empty()
+		|| parsed.password().is_some()
+		|| parsed.query().is_some()
+		|| parsed.fragment().is_some()
+	{
+		return Err(format!(
+			"S3 cache endpoint `{endpoint}` must be an HTTPS URL without embedded credentials, \
+			 query, or fragment"
+		));
+	}
+
+	Ok(endpoint.trim_end_matches('/').to_owned())
+}
+
+fn validate_s3_region(region: &str) -> Result<String, String> {
+	validate_csv_safe("S3 cache region", region)?;
+	let valid = !region.is_empty()
+		&& region.len() <= 64
+		&& region
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+	if !valid {
+		return Err(format!(
+			"invalid S3 cache region `{region}` (expected alphanumeric/hyphen identifier)"
+		));
+	}
+
+	Ok(region.to_owned())
+}
+
+fn resolve_remote_cache(args: &BuildAppArgs, cache_scope: &str) -> Result<RemoteCache, String> {
+	let registry_ref = args
+		.cache_registry_ref
+		.as_deref()
+		.map(validate_registry_cache_ref)
+		.transpose()?;
+	let any_s3 = args.cache_s3_bucket.is_some()
+		|| args.cache_s3_endpoint.is_some()
+		|| args.cache_s3_region.is_some();
+	let s3 = if any_s3 {
+		let bucket = args.cache_s3_bucket.as_deref().ok_or_else(|| {
+			"S3 remote build cache requires --cache-s3-bucket, --cache-s3-endpoint, and \
+			 --cache-s3-region"
+				.to_owned()
+		})?;
+		let endpoint = args.cache_s3_endpoint.as_deref().ok_or_else(|| {
+			"S3 remote build cache requires --cache-s3-bucket, --cache-s3-endpoint, and \
+			 --cache-s3-region"
+				.to_owned()
+		})?;
+		let region = args.cache_s3_region.as_deref().ok_or_else(|| {
+			"S3 remote build cache requires --cache-s3-bucket, --cache-s3-endpoint, and \
+			 --cache-s3-region"
+				.to_owned()
+		})?;
+		let name = sanitize_cache_id(cache_scope);
+		validate_csv_safe("S3 cache scope", &name)?;
+		Some(S3BuildCache {
+			bucket: validate_s3_bucket(bucket)?,
+			endpoint_url: validate_s3_endpoint(endpoint)?,
+			region: validate_s3_region(region)?,
+			name,
+		})
+	} else {
+		None
+	};
+
+	Ok(RemoteCache { registry_ref, s3 })
+}
+
+fn validate_web_assets_prefix(prefix: &str) -> Result<String, String> {
+	if prefix.is_empty()
+		|| !prefix.starts_with('/')
+		|| prefix.contains("..")
+		|| prefix
+			.chars()
+			.any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#'))
+	{
+		return Err(format!(
+			"invalid web assets URL prefix `{prefix}` (expected a path starting with `/`)"
+		));
+	}
+
+	let normalized = if prefix == "/" {
+		"/".to_owned()
+	} else {
+		prefix.trim_end_matches('/').to_owned()
+	};
+	Ok(normalized)
+}
+
+fn resolve_assets_dir(source: &Path, raw: &Path) -> Result<PathBuf, String> {
+	if raw.is_absolute() {
+		return Ok(raw.to_path_buf());
+	}
+
+	for component in raw.components() {
+		if matches!(component, Component::ParentDir) {
+			return Err(format!(
+				"relative web assets directory `{}` must not traverse outside the source tree",
+				raw.display()
+			));
+		}
+	}
+
+	Ok(source.join(raw))
+}
+
+/// Discovers static web assets under `assets_dir`, hashes every regular file
+/// with SHA-256 into a deterministic [`WebAssetManifest`], optionally writes
+/// content-addressed blobs and `manifest.json` into `staging_dir`, and returns
+/// [`WebAssets::Offloaded`].
+///
+/// Rejects symlinks to prevent an untrusted repository from exfiltrating files
+/// outside its build tree.
+///
+/// # Errors
+///
+/// Returns an error string if `assets_dir` is missing or a symlink, contains a
+/// symlink, or cannot be read/staged.
+pub fn collect_and_stage_web_assets(
+	assets_dir: &Path,
+	staging_dir: Option<&Path>,
+	prefix: &str,
+) -> Result<WebAssets, String> {
+	let prefix = validate_web_assets_prefix(prefix)?;
+	let root_meta = std::fs::symlink_metadata(assets_dir).map_err(|error| {
+		format!(
+			"couldn't inspect web assets directory `{}`: {error}",
+			assets_dir.display()
+		)
+	})?;
+	if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
+		return Err(format!(
+			"web assets directory `{}` must be a regular directory, not a symlink or file",
+			assets_dir.display()
+		));
+	}
+
+	let mut files = Vec::new();
+	let mut stack = vec![assets_dir.to_path_buf()];
+	let mut staged_blobs: Vec<(PathBuf, String)> = Vec::new();
+
+	while let Some(dir) = stack.pop() {
+		let entries = std::fs::read_dir(&dir)
+			.map_err(|error| format!("couldn't read `{}`: {error}", dir.display()))?;
+		for entry in entries {
+			let entry = entry
+				.map_err(|error| format!("couldn't read entry in `{}`: {error}", dir.display()))?;
+			let path = entry.path();
+			let meta = std::fs::symlink_metadata(&path)
+				.map_err(|error| format!("couldn't stat `{}`: {error}", path.display()))?;
+			let file_type = meta.file_type();
+			if file_type.is_symlink() {
+				return Err(format!(
+					"web assets directory must not contain symlinks: `{}`",
+					path.display()
+				));
+			}
+			if file_type.is_dir() {
+				stack.push(path);
+			} else if file_type.is_file() {
+				let bytes = std::fs::read(&path)
+					.map_err(|error| format!("couldn't read `{}`: {error}", path.display()))?;
+				let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
+				let rel = path
+					.strip_prefix(assets_dir)
+					.map_err(|_| "web asset escaped root directory".to_owned())?;
+				let rel_posix = rel
+					.components()
+					.map(|component| component.as_os_str().to_string_lossy().into_owned())
+					.collect::<Vec<_>>()
+					.join("/");
+				let blob = format!("blobs/sha256/{sha256}");
+				staged_blobs.push((path, sha256.clone()));
+				files.push(WebAssetEntry {
+					path: rel_posix,
+					sha256,
+					blob,
+					bytes: bytes.len() as u64,
+				});
+			}
+		}
+	}
+
+	files.sort_by(|left, right| left.path.cmp(&right.path));
+	let total_bytes: u64 = files.iter().map(|entry| entry.bytes).sum();
+	let file_count = files.len() as u64;
+	let manifest = WebAssetManifest {
+		prefix: prefix.clone(),
+		files,
+		total_bytes,
+	};
+	let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+		.map_err(|error| format!("couldn't serialize web asset manifest: {error}"))?;
+	let manifest_digest = format!(
+		"sha256:{}",
+		hex::encode(sha2::Sha256::digest(&manifest_bytes))
+	);
+
+	if let Some(stage) = staging_dir {
+		let blobs_dir = stage.join("blobs/sha256");
+		std::fs::create_dir_all(&blobs_dir).map_err(|error| {
+			format!(
+				"couldn't create web asset staging directory `{}`: {error}",
+				blobs_dir.display()
+			)
+		})?;
+		for (source_path, sha256) in staged_blobs {
+			let dest = blobs_dir.join(sha256);
+			if !dest.exists() {
+				std::fs::copy(&source_path, &dest).map_err(|error| {
+					format!(
+						"couldn't stage `{}` to `{}`: {error}",
+						source_path.display(),
+						dest.display()
+					)
+				})?;
+			}
+		}
+		std::fs::write(stage.join("manifest.json"), &manifest_bytes).map_err(|error| {
+			format!(
+				"couldn't write web asset manifest to `{}`: {error}",
+				stage.display()
+			)
+		})?;
+	}
+
+	Ok(WebAssets::Offloaded(Box::new(OffloadedWebAssets {
+		prefix,
+		manifest_digest,
+		file_count,
+		total_bytes,
+		location: staging_dir.map(|path| path.display().to_string()),
+	})))
 }
 
 fn validate_csv_safe(label: &str, value: &str) -> Result<(), String> {
@@ -400,103 +857,156 @@ async fn rotate_cache_export(cache: Option<&CachePlan>) {
 	}
 }
 
-async fn invoke_backend(
-	backend: &ResolvedBackend,
-	ctx: &BuildContext<'_>,
-) -> Result<ExitStatus, String> {
-	match backend {
-		ResolvedBackend::Buildctl(program) => invoke_buildctl(program, ctx).await,
-		ResolvedBackend::Docker => invoke_docker_buildx(ctx).await,
+fn push_remote_cache_args(
+	args: &mut Vec<String>,
+	remote: &RemoteCache,
+	import_flag: &str,
+	export_flag: &str,
+	insecure_registry: bool,
+) {
+	if let Some(registry_ref) = &remote.registry_ref {
+		let mut import_spec = format!("type=registry,ref={registry_ref}");
+		let mut export_spec = format!("type=registry,ref={registry_ref},mode=max");
+		if insecure_registry {
+			import_spec.push_str(",registry.insecure=true");
+			export_spec.push_str(",registry.insecure=true");
+		}
+		args.push(import_flag.to_owned());
+		args.push(import_spec);
+		args.push(export_flag.to_owned());
+		args.push(export_spec);
+	}
+
+	if let Some(s3) = &remote.s3 {
+		let base = format!(
+			"type=s3,region={},bucket={},endpoint_url={},name={},use_path_style=true",
+			s3.region, s3.bucket, s3.endpoint_url, s3.name
+		);
+		args.push(import_flag.to_owned());
+		args.push(base.clone());
+		args.push(export_flag.to_owned());
+		args.push(format!("{base},mode=max"));
 	}
 }
 
-async fn invoke_buildctl(program: &Path, ctx: &BuildContext<'_>) -> Result<ExitStatus, String> {
-	let mut cmd = tokio::process::Command::new(program);
+fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocation {
 	let filename = ctx
 		.dockerfile
 		.file_name()
 		.and_then(|name| name.to_str())
 		.unwrap_or("Dockerfile");
-	cmd.kill_on_drop(true)
-		.arg("build")
-		.arg("--frontend")
-		.arg("dockerfile.v0")
-		.arg("--local")
-		.arg(format!("context={}", ctx.source.display()))
-		.arg("--local")
-		.arg(format!(
+	let mut args = vec![
+		"build".to_owned(),
+		"--frontend".to_owned(),
+		"dockerfile.v0".to_owned(),
+		"--local".to_owned(),
+		format!("context={}", ctx.source.display()),
+		"--local".to_owned(),
+		format!(
 			"dockerfile={}",
 			ctx.dockerfile.parent().unwrap_or(ctx.source).display()
-		))
-		.arg("--opt")
-		.arg(format!("filename={filename}"))
-		.arg("--metadata-file")
-		.arg(ctx.metadata_path);
+		),
+		"--opt".to_owned(),
+		format!("filename={filename}"),
+		"--metadata-file".to_owned(),
+		ctx.metadata_path.display().to_string(),
+	];
 
 	if let Some(platform) = ctx.platform {
-		cmd.arg("--opt").arg(format!("platform={platform}"));
+		args.push("--opt".to_owned());
+		args.push(format!("platform={platform}"));
 	}
 
 	let mut output_spec = format!("type=image,name={},push=true", ctx.push_tag);
-
 	if ctx.insecure_registry {
 		output_spec.push_str(",registry.insecure=true");
 	}
-
-	cmd.arg("--output").arg(output_spec);
+	args.push("--output".to_owned());
+	args.push(output_spec);
 
 	if let Some(cache) = ctx.cache {
 		if cache.import_existing {
-			cmd.arg("--import-cache")
-				.arg(format!("type=local,src={}", cache.live_dir.display()));
+			args.push("--import-cache".to_owned());
+			args.push(format!("type=local,src={}", cache.live_dir.display()));
 		}
 
-		cmd.arg("--export-cache").arg(format!(
+		args.push("--export-cache".to_owned());
+		args.push(format!(
 			"type=local,dest={},mode=max",
 			cache.export_temp.display()
 		));
 	}
 
-	cmd.current_dir(ctx.source)
-		.status()
-		.await
-		.map_err(|error| format!("couldn't run {}: {error}", program.display()))
+	push_remote_cache_args(
+		&mut args,
+		ctx.remote_cache,
+		"--import-cache",
+		"--export-cache",
+		ctx.insecure_registry,
+	);
+
+	wrap_with_sandbox_runner(ctx.sandbox_runner, program, args)
 }
 
-async fn invoke_docker_buildx(ctx: &BuildContext<'_>) -> Result<ExitStatus, String> {
-	let mut cmd = tokio::process::Command::new("docker");
-	cmd.kill_on_drop(true)
-		.arg("buildx")
-		.arg("build")
-		.arg("--push")
-		.arg("--file")
-		.arg(&ctx.dockerfile)
-		.arg("--tag")
-		.arg(&ctx.push_tag)
-		.arg("--metadata-file")
-		.arg(ctx.metadata_path);
+fn docker_buildx_invocation(ctx: &BuildContext<'_>) -> CommandInvocation {
+	let mut args = vec![
+		"buildx".to_owned(),
+		"build".to_owned(),
+		"--push".to_owned(),
+		"--file".to_owned(),
+		ctx.dockerfile.display().to_string(),
+		"--tag".to_owned(),
+		ctx.push_tag.clone(),
+		"--metadata-file".to_owned(),
+		ctx.metadata_path.display().to_string(),
+	];
 
 	if let Some(platform) = ctx.platform {
-		cmd.arg("--platform").arg(platform);
+		args.push("--platform".to_owned());
+		args.push(platform.to_owned());
 	}
 
 	if let Some(cache) = ctx.cache {
 		if cache.import_existing {
-			cmd.arg("--cache-from")
-				.arg(format!("type=local,src={}", cache.live_dir.display()));
+			args.push("--cache-from".to_owned());
+			args.push(format!("type=local,src={}", cache.live_dir.display()));
 		}
 
-		cmd.arg("--cache-to").arg(format!(
+		args.push("--cache-to".to_owned());
+		args.push(format!(
 			"type=local,dest={},mode=max",
 			cache.export_temp.display()
 		));
 	}
 
-	cmd.arg(ctx.source)
+	push_remote_cache_args(
+		&mut args,
+		ctx.remote_cache,
+		"--cache-from",
+		"--cache-to",
+		false,
+	);
+
+	args.push(ctx.source.display().to_string());
+
+	wrap_with_sandbox_runner(ctx.sandbox_runner, Path::new("docker"), args)
+}
+
+async fn invoke_backend(
+	backend: &ResolvedBackend,
+	ctx: &BuildContext<'_>,
+) -> Result<ExitStatus, String> {
+	let invocation = match backend {
+		ResolvedBackend::Buildctl(program) => buildctl_invocation(program, ctx),
+		ResolvedBackend::Docker => docker_buildx_invocation(ctx),
+	};
+	tokio::process::Command::new(&invocation.program)
+		.kill_on_drop(true)
+		.args(&invocation.args)
 		.current_dir(ctx.source)
 		.status()
 		.await
-		.map_err(|error| format!("couldn't run docker buildx: {error}"))
+		.map_err(|error| format!("couldn't run {}: {error}", invocation.program.display()))
 }
 
 async fn read_metadata_digest(path: &Path) -> Result<Digest, String> {
@@ -663,13 +1173,35 @@ pub fn extract_digest_from_metadata(bytes: &[u8]) -> Result<Digest, String> {
 		.map_err(|error| format!("invalid image digest `{raw}` in build metadata: {error}"))
 }
 
-/// Constructs the [`BuildServerOutput`] for a built image from `request`.
+/// Constructs the [`BuildServerOutput`] for a built image from `request`,
+/// defaulting web assets to `InImage { path: "/app/dist" }`.
 #[must_use]
 pub fn build_server_output(
 	request: &BuildRequest,
 	digest: Digest,
 	port: u16,
 	steps: Vec<BuildStep>,
+) -> BuildServerOutput {
+	build_server_output_with_assets(
+		request,
+		digest,
+		port,
+		steps,
+		Some(WebAssets::InImage {
+			path: "/app/dist".to_owned(),
+		}),
+	)
+}
+
+/// Constructs the [`BuildServerOutput`] for a built image with an explicit
+/// `web_assets` payload (in-image or offloaded static assets).
+#[must_use]
+pub fn build_server_output_with_assets(
+	request: &BuildRequest,
+	digest: Digest,
+	port: u16,
+	steps: Vec<BuildStep>,
+	web_assets: Option<WebAssets>,
 ) -> BuildServerOutput {
 	let mut processes = vec![ProcessFacts {
 		name: "app".to_owned(),
@@ -705,9 +1237,7 @@ pub fn build_server_output(
 			digest,
 		},
 		processes,
-		web_assets: Some(WebAssets::InImage {
-			path: "/app/dist".to_owned(),
-		}),
+		web_assets,
 		migrations: Vec::new(),
 		steps,
 	}
@@ -772,6 +1302,29 @@ mod tests {
 
 	/// The most of the cache a plan of the tests keeps: a kibibyte.
 	const MAX: u64 = 1024;
+
+	fn sample_args(dir: &Path) -> BuildAppArgs {
+		BuildAppArgs {
+			input: dir.join("in.json"),
+			output: dir.join("out.json"),
+			source: Some(dir.to_path_buf()),
+			cache_dir: None,
+			cache_max_mib: DEFAULT_CACHE_MAX_MIB,
+			backend: BuilderBackend::Auto,
+			lk_bin: PathBuf::from("lk"),
+			platform: None,
+			insecure_registry: false,
+			port: DEFAULT_APP_PORT,
+			sandbox_runner: None,
+			cache_registry_ref: None,
+			cache_s3_bucket: None,
+			cache_s3_endpoint: None,
+			cache_s3_region: None,
+			web_assets_dir: None,
+			web_assets_staging_dir: None,
+			web_assets_prefix: DEFAULT_WEB_ASSETS_PREFIX.to_owned(),
+		}
+	}
 
 	/// A cache of `bytes` in all, as `BuildKit` writes one: an index and
 	/// a layer.
@@ -912,6 +1465,202 @@ mod tests {
 		assert!(validate_csv_safe("tag", "repo:tag,push=false").is_err());
 	}
 
+	#[test]
+	fn sandbox_runner_and_remote_cache_build_command_args_safely() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let mut args = sample_args(dir.path());
+		args.sandbox_runner = Some(PathBuf::from("/usr/local/bin/lk-microvm-run"));
+		args.cache_registry_ref = Some("registry.example.com/cache:ana-notes".to_owned());
+		args.cache_s3_bucket = Some("lk-build-cache".to_owned());
+		args.cache_s3_endpoint = Some("https://r2.example.com/".to_owned());
+		args.cache_s3_region = Some("auto".to_owned());
+
+		let remote = validate_inputs(
+			&args,
+			dir.path(),
+			"registry.example.com/ana/notes:d-7",
+			"ana-notes",
+		)
+		.expect("valid remote cache");
+		assert_eq!(
+			remote.registry_ref.as_deref(),
+			Some("registry.example.com/cache:ana-notes")
+		);
+		let s3 = remote.s3.as_ref().expect("s3 cache");
+		assert_eq!(s3.endpoint_url, "https://r2.example.com");
+
+		let ctx = BuildContext {
+			source: dir.path(),
+			dockerfile: dir.path().join("Dockerfile"),
+			push_tag: "registry.example.com/ana/notes:d-7".to_owned(),
+			platform: Some("linux/amd64"),
+			insecure_registry: false,
+			metadata_path: Path::new("/tmp/meta.json"),
+			cache: None,
+			remote_cache: &remote,
+			sandbox_runner: args.sandbox_runner.as_deref(),
+		};
+
+		let buildctl = buildctl_invocation(Path::new("/usr/bin/buildctl"), &ctx);
+		assert_eq!(
+			buildctl.program,
+			PathBuf::from("/usr/local/bin/lk-microvm-run")
+		);
+		assert_eq!(buildctl.args[0], "/usr/bin/buildctl");
+		assert!(buildctl.args.windows(2).any(|w| {
+			w == [
+				"--import-cache",
+				"type=registry,ref=registry.example.com/cache:ana-notes",
+			]
+		}));
+		assert!(buildctl.args.windows(2).any(|w| {
+			w == [
+				"--export-cache",
+				"type=registry,ref=registry.example.com/cache:ana-notes,mode=max",
+			]
+		}));
+		assert!(buildctl.args.windows(2).any(|w| {
+			w == [
+				"--import-cache",
+				"type=s3,region=auto,bucket=lk-build-cache,endpoint_url=https://r2.example.com,name=ana-notes,use_path_style=true",
+			]
+		}));
+		assert!(buildctl.args.windows(2).any(|w| {
+			w == [
+				"--export-cache",
+				"type=s3,region=auto,bucket=lk-build-cache,endpoint_url=https://r2.example.com,name=ana-notes,use_path_style=true,mode=max",
+			]
+		}));
+
+		let docker = docker_buildx_invocation(&ctx);
+		assert_eq!(
+			docker.program,
+			PathBuf::from("/usr/local/bin/lk-microvm-run")
+		);
+		assert_eq!(docker.args[0], "docker");
+		assert!(docker.args.windows(2).any(|w| {
+			w == [
+				"--cache-from",
+				"type=s3,region=auto,bucket=lk-build-cache,endpoint_url=https://r2.example.com,name=ana-notes,use_path_style=true",
+			]
+		}));
+		assert!(docker.args.windows(2).any(|w| {
+			w == [
+				"--cache-to",
+				"type=registry,ref=registry.example.com/cache:ana-notes,mode=max",
+			]
+		}));
+	}
+
+	#[test]
+	fn remote_cache_and_sandbox_validation_rejects_malformed_inputs() {
+		let dir = tempfile::tempdir().expect("tempdir");
+
+		// Incomplete S3 triple fails.
+		let mut partial_s3 = sample_args(dir.path());
+		partial_s3.cache_s3_bucket = Some("lk-cache".to_owned());
+		assert!(validate_inputs(&partial_s3, dir.path(), "repo:d-1", "a-b").is_err());
+
+		// Non-HTTPS remote S3 endpoint fails.
+		let mut http_s3 = sample_args(dir.path());
+		http_s3.cache_s3_bucket = Some("lk-cache".to_owned());
+		http_s3.cache_s3_endpoint = Some("http://r2.example.com".to_owned());
+		http_s3.cache_s3_region = Some("auto".to_owned());
+		assert!(validate_inputs(&http_s3, dir.path(), "repo:d-1", "a-b").is_err());
+
+		// CSV injection in registry ref fails.
+		let mut bad_reg = sample_args(dir.path());
+		bad_reg.cache_registry_ref = Some("registry.example.com/cache,mode=min".to_owned());
+		assert!(validate_inputs(&bad_reg, dir.path(), "repo:d-1", "a-b").is_err());
+
+		// Control character in sandbox runner fails.
+		let mut bad_runner = sample_args(dir.path());
+		bad_runner.sandbox_runner = Some(PathBuf::from("/bin/run\nrm"));
+		assert!(validate_inputs(&bad_runner, dir.path(), "repo:d-1", "a-b").is_err());
+
+		// Bad web assets prefix fails.
+		assert!(validate_web_assets_prefix("pkg").is_err());
+		assert!(validate_web_assets_prefix("/pkg/../etc").is_err());
+		assert!(validate_web_assets_prefix("/pkg?x=1").is_err());
+	}
+
+	#[test]
+	fn static_web_assets_are_hashed_deterministically_staged_and_symlink_safe() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let assets = dir.path().join("pkg");
+		let sub = assets.join("chunks");
+		std::fs::create_dir_all(&sub).expect("mkdir");
+		std::fs::write(assets.join("app.wasm"), b"wasm-bytes").expect("write wasm");
+		std::fs::write(assets.join("app.js"), b"export const ok = true;").expect("write js");
+		std::fs::write(sub.join("chunk.css"), b"body{margin:0}").expect("write css");
+
+		let stage_a = dir.path().join("stage-a");
+		let stage_b = dir.path().join("stage-b");
+		let first =
+			collect_and_stage_web_assets(&assets, Some(&stage_a), "/pkg/").expect("stage first");
+		let second =
+			collect_and_stage_web_assets(&assets, Some(&stage_b), "/pkg").expect("stage second");
+
+		let WebAssets::Offloaded(first_offloaded) = first else {
+			panic!("expected Offloaded");
+		};
+		let WebAssets::Offloaded(second_offloaded) = second else {
+			panic!("expected Offloaded");
+		};
+
+		assert_eq!(first_offloaded.prefix, "/pkg");
+		assert_eq!(
+			first_offloaded.manifest_digest,
+			second_offloaded.manifest_digest
+		);
+		assert!(first_offloaded.manifest_digest.starts_with("sha256:"));
+		assert_eq!(first_offloaded.file_count, 3);
+		assert_eq!(
+			first_offloaded.total_bytes,
+			(b"wasm-bytes".len() + b"export const ok = true;".len() + b"body{margin:0}".len())
+				as u64
+		);
+		assert_eq!(
+			first_offloaded.location.as_deref(),
+			Some(stage_a.to_str().unwrap())
+		);
+
+		let manifest: WebAssetManifest = serde_json::from_slice(
+			&std::fs::read(stage_a.join("manifest.json")).expect("manifest.json"),
+		)
+		.expect("parse manifest");
+		assert_eq!(
+			manifest
+				.files
+				.iter()
+				.map(|f| f.path.as_str())
+				.collect::<Vec<_>>(),
+			vec!["app.js", "app.wasm", "chunks/chunk.css"]
+		);
+		for entry in &manifest.files {
+			assert!(
+				stage_a.join(&entry.blob).is_file(),
+				"missing {}",
+				entry.blob
+			);
+		}
+
+		// Symlinks inside the assets directory are rejected to prevent
+		// exfiltration.
+		#[cfg(unix)]
+		{
+			let secret = dir.path().join("secret.txt");
+			std::fs::write(&secret, b"top-secret").expect("secret");
+			std::os::unix::fs::symlink(&secret, assets.join("leak.txt")).expect("symlink");
+			let err = collect_and_stage_web_assets(&assets, None, "/pkg")
+				.expect_err("must reject symlink");
+			assert!(err.contains("symlink"), "{err}");
+		}
+
+		// Relative path traversal outside source is rejected.
+		assert!(resolve_assets_dir(dir.path(), Path::new("../outside")).is_err());
+	}
+
 	#[tokio::test]
 	async fn cache_plan_imports_only_when_index_json_exists_and_rotates_atomically() {
 		let dir = tempfile::tempdir().expect("tempdir");
@@ -1025,18 +1774,7 @@ mod tests {
 		#[cfg(unix)]
 		std::os::unix::fs::symlink(&outside, dir.path().join("Dockerfile")).expect("symlink");
 
-		let args = BuildAppArgs {
-			input: dir.path().join("in.json"),
-			output: dir.path().join("out.json"),
-			source: Some(dir.path().to_path_buf()),
-			cache_dir: None,
-			cache_max_mib: DEFAULT_CACHE_MAX_MIB,
-			backend: BuilderBackend::Auto,
-			lk_bin: PathBuf::from("lk"),
-			platform: None,
-			insecure_registry: false,
-			port: DEFAULT_APP_PORT,
-		};
+		let args = sample_args(dir.path());
 		let mut steps = Vec::new();
 		let err = ensure_dockerfile(&args, &sample_request(), dir.path(), &mut steps)
 			.await

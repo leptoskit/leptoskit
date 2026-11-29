@@ -98,3 +98,103 @@ fn tofu_validate() {
 		}
 	}
 }
+
+#[test]
+fn multi_cluster_edge_emits_unique_tunnels_and_dns_per_cluster() {
+	let config = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
+	let files = tofu::generate(&config).unwrap();
+	assert_eq!(files.len(), 3);
+	let mut tunnel_names = std::collections::BTreeSet::new();
+	let mut dns_names = std::collections::BTreeSet::new();
+
+	for path in [
+		"eu/eu-1/main.tf.json",
+		"eu/eu-2/main.tf.json",
+		"us/us-1/main.tf.json",
+	] {
+		let doc: serde_json::Value = serde_json::from_str(&files[path]).unwrap();
+		let tunnel = doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared"]["platform"]
+			["name"]
+			.as_str()
+			.unwrap()
+			.to_owned();
+		assert!(
+			tunnel_names.insert(tunnel.clone()),
+			"duplicate tunnel name {tunnel}"
+		);
+		for record in doc["resource"]["cloudflare_dns_record"]
+			.as_object()
+			.unwrap()
+			.values()
+		{
+			let name = record["name"].as_str().unwrap().to_owned();
+			assert!(dns_names.insert(name.clone()), "duplicate DNS name {name}");
+		}
+	}
+
+	assert!(dns_names.contains("console.example.com"));
+	assert!(dns_names.contains("*.apps.example.com"));
+	assert!(dns_names.contains("eu-eu-2.apps.example.com"));
+	assert!(dns_names.contains("*.eu-eu-2.apps.example.com"));
+	assert!(dns_names.contains("us-us-1.apps.example.com"));
+	assert!(dns_names.contains("*.us-us-1.apps.example.com"));
+}
+
+#[test]
+fn slash_16_cluster_allocates_unique_multi_octet_private_ips_above_240_nodes() {
+	use leptoskit_cloud_platform::config::Node;
+	use leptoskit_cloud_platform::config::Pool;
+	use leptoskit_cloud_platform::config::Role;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/growth.toml")).unwrap();
+	let cluster = config
+		.regions
+		.get_mut("eu")
+		.unwrap()
+		.clusters
+		.get_mut("growth")
+		.unwrap();
+	cluster.private_cidr = Some("10.44.0.0/16".into());
+	cluster.nodes.clear();
+	cluster.nodes.insert(
+		"control".into(),
+		Node::HetznerCloud {
+			role: Role::Server,
+			pool: Pool::Platform,
+			server_type: "cpx31".into(),
+			location: "fsn1".into(),
+			count: 3,
+			ssh_key_ids: vec![12345],
+			isolation_platform: None,
+		},
+	);
+	cluster.nodes.insert(
+		"tenant".into(),
+		Node::HetznerCloud {
+			role: Role::Agent,
+			pool: Pool::Tenant,
+			server_type: "cpx51".into(),
+			location: "fsn1".into(),
+			count: 257,
+			ssh_key_ids: vec![12345],
+			isolation_platform: None,
+		},
+	);
+
+	let files = tofu::generate(&config).unwrap();
+	let doc: serde_json::Value = serde_json::from_str(&files["eu/growth/main.tf.json"]).unwrap();
+	let servers = doc["resource"]["hcloud_server"].as_object().unwrap();
+	assert_eq!(servers.len(), 260);
+
+	let mut ips = std::collections::BTreeSet::new();
+	for server in servers.values() {
+		let ip_str = server["network"][0]["ip"].as_str().unwrap();
+		let ip: std::net::Ipv4Addr = ip_str.parse().unwrap();
+		assert_eq!(&ip.octets()[..2], &[10, 44], "IP {ip} outside 10.44.0.0/16");
+		assert!(ips.insert(ip), "duplicate private IP {ip}");
+	}
+	assert_eq!(ips.len(), 260);
+	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 0, 10)));
+	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 1, 0)));
+	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 1, 13)));
+}
