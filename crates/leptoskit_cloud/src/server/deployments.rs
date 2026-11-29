@@ -2826,6 +2826,134 @@ pub(crate) async fn queue_resume_release(
 	Ok(true)
 }
 
+/// Wakes an idle-hibernated environment by queueing a resume `Release` job
+/// that replays its live deployment's saved `ReleaseSpec`.
+///
+/// # Errors
+///
+/// `NotFound` when the project or environment doesn't exist; `Conflict` when
+/// the environment isn't deployed, is suspended for billing or plan limits,
+/// exceeds current billing/plan limits, or has a deployment or cluster job
+/// already in flight.
+pub(crate) async fn wake_environment(
+	cx: &rpc::MutationCx,
+	organization: &str,
+	project: &str,
+	environment_name: &str,
+) -> rpc::Result<crate::deployments::WakeResult> {
+	let (access, project) = authorize::project(
+		cx.tx(),
+		cx.context(),
+		organization,
+		project,
+		Permission::Deploy,
+	)
+	.await?;
+	let environment = environment(cx.tx(), &project, environment_name).await?;
+	let services = services(cx.context())?;
+	let environment_id = environment.id;
+	let Some(mut placement) = Placement::query()
+		.filter(|row| row.environment_id.eq(environment_id) & row.removing.eq(false))
+		.first(cx.tx())
+		.await?
+	else {
+		return Err(rpc::Error::conflict(
+			"not_deployed: this environment has not been deployed yet",
+		));
+	};
+
+	match placement.suspended_reason.as_deref() {
+		None => {
+			return Ok(crate::deployments::WakeResult {
+				queued: false,
+				environment: environment.name,
+			});
+		}
+		Some("spend_cap_reached") => {
+			return Err(rpc::Error::conflict(
+				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
+				 billing month to resume this environment",
+			));
+		}
+		Some("plan_limit_exceeded") => {
+			return Err(rpc::Error::conflict(
+				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
+				 scale to resume this environment",
+			));
+		}
+		Some("idle_hibernation") => {}
+		Some(other) => {
+			return Err(rpc::Error::conflict(format!(
+				"environment_suspended: cannot wake environment suspended for `{other}`"
+			)));
+		}
+	}
+
+	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(environment_id)))
+		.first(cx.tx())
+		.await?
+	else {
+		return Err(rpc::Error::conflict(
+			"wake_unavailable: this environment has no live deployment to wake",
+		));
+	};
+	super::billing::refuse_plan_limits_for_live(
+		cx.tx(),
+		services.shipping(),
+		&access.organization,
+		&environment,
+		&placement,
+		&live,
+	)
+	.await?;
+	refuse_in_flight(cx.tx(), &environment).await?;
+	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
+		return Err(rpc::Error::conflict(
+			"deployment_in_flight: another operation is already running for this environment",
+		));
+	}
+
+	if !queue_resume_release(
+		cx.tx(),
+		&access.organization,
+		&project,
+		&environment,
+		&placement,
+		&live,
+	)
+	.await?
+	{
+		return Err(rpc::Error::conflict(
+			"wake_unavailable: the live deployment has no saved release spec; deploy again",
+		));
+	}
+
+	placement.suspended_reason = None;
+	placement.suspended_at = None;
+	placement.save(cx.tx()).await?;
+
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"environment.wake",
+		Some(access.organization.id),
+		Some(project.id),
+		Some(environment.name.clone()),
+		&client(cx.context()),
+	)
+	.await?;
+
+	let waker = services.clone();
+	cx.after_commit(async move { jobs::wake(&waker) });
+
+	Ok(crate::deployments::WakeResult {
+		queued: true,
+		environment: environment.name,
+	})
+}
+
 fn plural(count: usize, noun: &str) -> String {
 	if count == 1 {
 		format!("1 {noun}")

@@ -101,6 +101,12 @@ pub const MAX_LOG_LINE_BYTES: usize = 4 * 1024;
 /// The most runtime log lines one `report_status` may carry.
 pub const MAX_STATUS_LOG_LINES: usize = 500;
 
+/// The most environment reports one `report_status_batch` call may carry.
+pub const MAX_STATUS_BATCH: usize = 100;
+
+/// Hard ceiling on jobs one cluster worker may hold concurrently.
+pub const MAX_CLUSTER_WORKER_CONCURRENCY: u32 = 256;
+
 /// The most chunks one job's log may have, over all its attempts: each is
 /// an index row and an object in the store, whatever its bytes.
 pub const MAX_BUILD_LOG_CHUNKS: u64 = 4_096;
@@ -1241,19 +1247,29 @@ pub async fn pair(
 ///
 /// A job matches the worker's role, its pool (the shared pool's, or its
 /// organisation's), its cluster for a cluster worker, and its
-/// capabilities. A worker holds one job at a time, and a cluster worker
-/// takes one job per environment at a time.
+/// capabilities. Build workers always hold at most one job at a time for
+/// tenant isolation; cluster workers may pass `max_in_flight` to hold multiple
+/// jobs concurrently across distinct environments (bounded by the server's
+/// `max_cluster_worker_concurrency`, while keeping per-environment
+/// serialization).
 ///
 /// # Errors
 ///
-/// `Conflict` (`job_held`) while the worker holds a job.
+/// `Conflict` (`job_held`) while the worker already holds its allowed limit of
+/// jobs.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
 #[rpc::action]
 pub async fn claim(
 	cx: &rpc::ActionCx,
 	#[serde(default)] wait_seconds: Option<u32>,
+	#[serde(default)] max_in_flight: Option<u32>,
 ) -> rpc::Result<Option<Assignment>> {
-	Box::pin(crate::server::workers::claim(cx, wait_seconds)).await
+	Box::pin(crate::server::workers::claim(
+		cx,
+		wait_seconds,
+		max_in_flight,
+	))
+	.await
 }
 
 /// Extends the lease on a job this worker holds, and says whether to stop.
@@ -1335,6 +1351,52 @@ pub async fn report_status(
 	#[serde(default)] logs: Vec<RuntimeValue<LogLine>>,
 ) -> rpc::Result<StatusReceived> {
 	crate::server::workers::report_status(cx, environment, observed, logs).await
+}
+
+/// One environment's observed status and recent log lines inside a
+/// [`report_status_batch`] call.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StatusBatchItem {
+	pub environment: Uuid,
+	pub observed: RuntimeValue<Observed>,
+	#[serde(default)]
+	pub logs: Vec<RuntimeValue<LogLine>>,
+}
+
+/// What [`report_status_batch`] kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StatusBatchReport {
+	/// Environments accepted and persisted.
+	pub reported: u32,
+	/// Environments skipped because they are no longer placed on this cluster
+	/// (or are being removed).
+	pub skipped: u32,
+	/// Per-environment acceptance receipts in order, so the worker can advance
+	/// its log cursors accurately when an organisation hits its log cap.
+	#[serde(default)]
+	pub items: Vec<StatusReceived>,
+	/// Environments skipped because they are no longer placed on this cluster,
+	/// so the worker can untrack them immediately.
+	#[serde(default)]
+	pub unknown: Vec<Uuid>,
+}
+
+/// A cluster worker's batched report of what its cluster runs for up to
+/// [`MAX_STATUS_BATCH`] environments at once, persisting status updates,
+/// metering deltas, and runtime log chunks in a single transaction.
+///
+/// # Errors
+///
+/// `Forbidden` (`cluster_worker_required`) for a build worker; `Invalid`
+/// (`batch_too_large`, `log_too_large`, `environment_mismatch`) for malformed
+/// items.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
+#[rpc::action]
+pub async fn report_status_batch(
+	cx: &rpc::ActionCx,
+	items: Vec<StatusBatchItem>,
+) -> rpc::Result<StatusBatchReport> {
+	crate::server::workers::report_status_batch(cx, items).await
 }
 
 /// An environment placed on a cluster, returned to that cluster's worker on

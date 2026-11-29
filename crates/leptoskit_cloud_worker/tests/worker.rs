@@ -534,3 +534,296 @@ async fn the_loop_stops_when_asked_and_the_key_stays_put() {
 	assert!(!format!("{:?}", bench.identity).contains(&secret));
 	assert!(!format!("{worker:?}").contains(&secret));
 }
+
+/// A cluster worker with `concurrency > 1` runs releases for distinct
+/// environments genuinely in parallel (proven with a synchronization barrier),
+/// leaves no per-job marker files behind, and reports all environments in one
+/// `report_status_batch` call while untracking unknown ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status() {
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+
+	use leptoskit_cloud_runtime::Applied;
+	use leptoskit_cloud_runtime::EnvironmentRef;
+	use leptoskit_cloud_runtime::LogLine;
+	use leptoskit_cloud_runtime::LogQuery;
+	use leptoskit_cloud_runtime::NamedRef;
+	use leptoskit_cloud_runtime::Observed;
+	use leptoskit_cloud_runtime::ObservedProcess;
+	use leptoskit_cloud_runtime::ProcessState;
+	use leptoskit_cloud_runtime::ReleaseSpec;
+	use leptoskit_cloud_runtime::Runtime;
+	use leptoskit_cloud_runtime::RuntimeError;
+	use leptoskit_cloud_runtime::RuntimeFuture;
+	use leptoskit_cloud_runtime::SecretValues;
+	use leptoskit_cloud_worker::cluster::ClusterRole;
+	use leptoskit_cloud_worker::cluster::Pending;
+	use leptoskit_cloud_worker::cluster::Place;
+
+	struct ParallelRuntime {
+		barrier: Arc<tokio::sync::Barrier>,
+		active: Arc<AtomicUsize>,
+		peak: Arc<AtomicUsize>,
+	}
+
+	impl Runtime for ParallelRuntime {
+		fn apply(&self, spec: &ReleaseSpec) -> RuntimeFuture<'_, Result<Applied, RuntimeError>> {
+			let environment = spec.environment.clone();
+			let deployment = spec.deployment;
+			let processes = spec
+				.processes
+				.iter()
+				.map(|process| process.name.clone())
+				.collect();
+			Box::pin(async move {
+				let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+				self.peak.fetch_max(now, Ordering::SeqCst);
+				// Every release waits until all 3 environments are executing
+				// concurrently — a sequential worker would deadlock and time
+				// out!
+				self.barrier.wait().await;
+				self.active.fetch_sub(1, Ordering::SeqCst);
+				Ok(Applied {
+					environment,
+					deployment,
+					processes,
+				})
+			})
+		}
+
+		fn destroy(
+			&self,
+			_environment: &EnvironmentRef,
+		) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+			Box::pin(async { Ok(()) })
+		}
+
+		fn suspend(
+			&self,
+			_environment: &EnvironmentRef,
+			_hibernate: bool,
+		) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+			Box::pin(async { Ok(()) })
+		}
+
+		fn status(
+			&self,
+			environment: &EnvironmentRef,
+		) -> RuntimeFuture<'_, Result<Observed, RuntimeError>> {
+			let env = environment.clone();
+			Box::pin(async move {
+				Ok(Observed {
+					environment: env,
+					processes: vec![ObservedProcess {
+						name: "app".to_owned(),
+						ready_replicas: 1,
+						desired_replicas: 1,
+						image: "registry.example.test/app@sha256:aa".to_owned(),
+						state: ProcessState::Ready,
+						observed_restarts: 0,
+						last_oom_kill: None,
+					}],
+					database_bytes: None,
+					egress_bytes: None,
+				})
+			})
+		}
+
+		fn logs(
+			&self,
+			_environment: &EnvironmentRef,
+			_query: &LogQuery,
+		) -> RuntimeFuture<'_, Result<Vec<LogLine>, RuntimeError>> {
+			Box::pin(async { Ok(Vec::new()) })
+		}
+	}
+
+	struct ParallelPlace {
+		barrier: Arc<tokio::sync::Barrier>,
+		active: Arc<AtomicUsize>,
+		peak: Arc<AtomicUsize>,
+	}
+
+	impl Place for ParallelPlace {
+		fn runtime(
+			&self,
+			_secrets: SecretValues,
+		) -> Pending<'_, Result<Box<dyn Runtime>, RuntimeError>> {
+			let barrier = Arc::clone(&self.barrier);
+			let active = Arc::clone(&self.active);
+			let peak = Arc::clone(&self.peak);
+			Box::pin(async move {
+				Ok(Box::new(ParallelRuntime {
+					barrier,
+					active,
+					peak,
+				}) as Box<dyn Runtime>)
+			})
+		}
+	}
+
+	let app = support::app().await;
+	let shop = Shop::open(&app).await;
+	for name in ["staging", "preview"] {
+		app.call(
+			"create_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"name": name,
+				"kind": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	}
+
+	// Build all three environments first so 3 cluster Release jobs sit queued.
+	let digest = shop.upload(b"parallel cluster worker").await;
+	for env_name in ["production", "staging", "preview"] {
+		shop.deploy(env_name, &digest, json!({})).await.expect(200);
+		let build = shop.build.take().await;
+		shop.build
+			.finish(&build, shipping::built(&build, b"v1", &[]))
+			.await
+			.expect(200);
+	}
+
+	// Pair a real cluster worker for `eu-one` with concurrency = 4.
+	let issued = app
+		.call(
+			"issue_pairing",
+			json!({ "role": "cluster", "cluster": "eu-one" }),
+			shop.as_ops(),
+		)
+		.await
+		.expect(200)
+		.json();
+	let control = Control::new(&app.origin, "/rpc", None).expect("client");
+	let paired = control
+		.pair(
+			issued["code"].as_str().expect("code"),
+			"cluster-concurrent",
+			Vec::new(),
+		)
+		.await
+		.expect("pairs");
+	let dir = tempfile::tempdir().expect("tempdir");
+	let state_dir = dir.path().join("state");
+	let state = State::open(&state_dir).expect("state");
+	state
+		.pair(&Identity {
+			origin: app.origin.clone(),
+			rpc: "/rpc".to_owned(),
+			key: paired.key.clone(),
+			worker: paired.worker.id,
+			name: paired.worker.name.clone(),
+			role: paired.worker.role,
+			capabilities: Vec::new(),
+		})
+		.expect("stores identity");
+	let authed = Control::new(&app.origin, "/rpc", Some(Key::new(paired.key))).expect("authed");
+	let active = Arc::new(AtomicUsize::new(0));
+	let peak = Arc::new(AtomicUsize::new(0));
+	let place = Arc::new(ParallelPlace {
+		barrier: Arc::new(tokio::sync::Barrier::new(3)),
+		active: Arc::clone(&active),
+		peak: Arc::clone(&peak),
+	});
+	let cluster_role = ClusterRole::new(place);
+	let mut settings = Settings::new(dir.path().join("workspace"));
+	settings.wait_seconds = 0;
+	settings.concurrency = 4;
+	settings.status_every = None;
+	let worker = Worker::new(
+		authed,
+		state,
+		CommandBuilder::new("false", Vec::new()),
+		settings,
+	)
+	.expect("worker")
+	.with_cluster(cluster_role.clone());
+
+	let (halt, shutdown) = tokio::sync::watch::channel(false);
+	let waiter = async {
+		for _ in 0..400 {
+			let live_count = futures::future::join_all(
+				["production", "staging", "preview"]
+					.into_iter()
+					.map(|env| shop.state(env, 1)),
+			)
+			.await
+			.into_iter()
+			.filter(|state| *state == json!({ "state": "live" }))
+			.count();
+			if live_count == 3 {
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(25)).await;
+		}
+		halt.send(true).expect("shutdown");
+	};
+	let (ran, ()) = tokio::join!(
+		tokio::time::timeout(Duration::from_secs(30), worker.run(shutdown)),
+		waiter
+	);
+	ran.expect("worker completed within timeout")
+		.expect("worker exited cleanly");
+	assert_eq!(
+		peak.load(Ordering::SeqCst),
+		3,
+		"all three cluster releases should execute concurrently"
+	);
+
+	// No stale per-job markers or empty `jobs/` directory remain.
+	let leftover: Vec<String> = entries(&state_dir)
+		.into_iter()
+		.filter(|name| name != "worker.json" && name != "lock")
+		.collect();
+	assert_eq!(leftover, Vec::<String>::new());
+
+	// Track an extra ghost environment and run `report_status_once()` to verify
+	// concurrent scraping + `report_status_batch` + untracking unknown envs.
+	let ghost_id = uuid::Uuid::now_v7();
+	cluster_role.track(EnvironmentRef {
+		organization: NamedRef {
+			slug: "ghost".to_owned(),
+			id: uuid::Uuid::now_v7(),
+		},
+		project: NamedRef {
+			slug: "ghost".to_owned(),
+			id: uuid::Uuid::now_v7(),
+		},
+		environment: NamedRef {
+			slug: "ghost".to_owned(),
+			id: ghost_id,
+		},
+	});
+	assert_eq!(worker.report_status_once().await, 3);
+	assert!(
+		!cluster_role
+			.tracked_environments()
+			.iter()
+			.any(|env| env.environment.id == ghost_id),
+		"unknown environment should be untracked after report_status_batch"
+	);
+	for env_name in ["production", "staging", "preview"] {
+		let status = app
+			.call(
+				"environment_status",
+				json!({
+					"organization": shop.org,
+					"project": "notes",
+					"environment": env_name,
+				}),
+				shop.as_ana(),
+			)
+			.await
+			.expect(200)
+			.json();
+		assert_eq!(status["processes"][0]["ready"], 1, "{env_name}: {status}");
+	}
+}

@@ -57,6 +57,9 @@ const LOST: u8 = 2;
 /// Default interval between cluster status and runtime-log reports.
 pub const DEFAULT_STATUS_EVERY: Duration = Duration::from_secs(30);
 
+/// Default number of cluster jobs one cluster worker runs concurrently.
+pub const DEFAULT_CLUSTER_CONCURRENCY: u32 = 16;
+
 /// How a worker runs.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -66,15 +69,18 @@ pub struct Settings {
 	pub workspace: PathBuf,
 	/// How often a lease is renewed. A third of the lease when unset.
 	pub renew_every: Option<Duration>,
-	/// When true, clears a stale unfinished cluster-job marker (`job.json`
-	/// with no `result.json`) on startup with a warning instead of exiting
-	/// with [`RunError::Unreconciled`]. Useful for Kubernetes deployments
-	/// where crashing on restart would enter `CrashLoopBackOff`.
+	/// When true, clears stale unfinished cluster-job markers (with no saved
+	/// outcome) on startup with a warning instead of exiting with
+	/// [`RunError::Unreconciled`]. Useful for Kubernetes deployments where
+	/// crashing on restart would enter `CrashLoopBackOff`.
 	pub reconcile_on_start: bool,
 	/// How often a cluster worker scrapes `Runtime::status` and
-	/// `Runtime::logs` for tracked environments and sends `report_status`.
+	/// `Runtime::logs` for tracked environments and sends status reports.
 	/// `None` disables periodic reporting.
 	pub status_every: Option<Duration>,
+	/// Maximum jobs a cluster worker runs concurrently (`1..=256`). Ignored
+	/// for build workers, which always run one job at a time.
+	pub concurrency: u32,
 }
 
 impl Settings {
@@ -87,6 +93,7 @@ impl Settings {
 			renew_every: None,
 			reconcile_on_start: false,
 			status_every: Some(DEFAULT_STATUS_EVERY),
+			concurrency: 1,
 		}
 	}
 }
@@ -134,7 +141,7 @@ pub enum Step {
 #[derive(Debug)]
 pub struct Worker<B> {
 	control: Control,
-	state: State,
+	state: Arc<State>,
 	builder: B,
 	/// What a cluster's worker does with its jobs, when this is one.
 	cluster: Option<crate::cluster::ClusterRole>,
@@ -348,7 +355,7 @@ impl<B: Builder> Worker<B> {
 			})?;
 		Ok(Self {
 			control,
-			state,
+			state: Arc::new(state),
 			builder,
 			cluster: None,
 			publisher: None,
@@ -376,17 +383,12 @@ impl<B: Builder> Worker<B> {
 		&self.state
 	}
 
-	/// Settles what a worker that stopped mid-job left behind: sends an
-	/// outcome that was saved, and drops the marker of a build that never
-	/// got as far as one.
-	///
-	/// # Errors
-	///
-	/// [`RunError::Unreconciled`] for a job other than a build that was
-	/// started and has no outcome; [`RunError::Call`] when a saved outcome
-	/// couldn't be sent yet; [`RunError::Revoked`].
-	pub async fn recover(&self) -> Result<(), RunError> {
-		if let Some(saved) = self.state.saved()? {
+	/// Sends every saved outcome still on disk and clears its job files once
+	/// acknowledged (or permanently rejected). Safe to call while other
+	/// concurrent jobs are still running because only finished jobs write
+	/// outcome files.
+	async fn recover_saved_outcomes(&self) -> Result<(), RunError> {
+		for saved in self.state.saved_outcomes()? {
 			match self
 				.control
 				.finish(saved.job, saved.attempt, saved.outcome.clone())
@@ -411,47 +413,64 @@ impl<B: Builder> Worker<B> {
 				}
 			}
 
-			return Ok(self.state.clear()?);
+			self.state.clear_job(saved.job)?;
 		}
+		Ok(())
+	}
 
-		let Some(marker) = self.state.marker()? else {
-			return Ok(());
-		};
+	/// Settles what a worker that stopped mid-job left behind: sends every
+	/// outcome that was saved (across both legacy single-file and per-job
+	/// markers), and drops the markers of builds/publishes that never got as
+	/// far as an outcome.
+	///
+	/// # Errors
+	///
+	/// [`RunError::Unreconciled`] for a job other than a build that was
+	/// started and has no outcome; [`RunError::Call`] when a saved outcome
+	/// couldn't be sent yet; [`RunError::Revoked`].
+	pub async fn recover(&self) -> Result<(), RunError> {
+		self.recover_saved_outcomes().await?;
 
-		if marker.kind == JobKind::Publish {
-			// A publish whose lease runs out fails, and is never run again:
-			// it may have reached a store.
-			note(&format!(
-				"job {}: the publish was interrupted; it fails when its lease runs out, and isn't \
-				 run again",
-				marker.job
-			));
-			return Ok(self.state.clear()?);
-		}
-
-		if marker.kind != JobKind::BuildServer {
-			if self.settings.reconcile_on_start {
+		for marker in self.state.pending_markers()? {
+			if marker.kind == JobKind::Publish {
+				// A publish whose lease runs out fails, and is never run
+				// again: it may have reached a store.
 				note(&format!(
-					"job {} ({:?}) was interrupted before reporting; clearing stale marker \
-					 because reconcile_on_start is enabled",
-					marker.job, marker.kind
+					"job {}: the publish was interrupted; it fails when its lease runs out, and \
+					 isn't run again",
+					marker.job
 				));
-				return Ok(self.state.clear()?);
+				self.state.clear_job(marker.job)?;
+				continue;
 			}
 
-			return Err(RunError::Unreconciled {
-				job: marker.job,
-				kind: marker.kind,
-			});
+			if marker.kind != JobKind::BuildServer {
+				if self.settings.reconcile_on_start {
+					note(&format!(
+						"job {} ({:?}) was interrupted before reporting; clearing stale marker \
+						 because reconcile_on_start is enabled",
+						marker.job, marker.kind
+					));
+					self.state.clear_job(marker.job)?;
+					continue;
+				}
+
+				return Err(RunError::Unreconciled {
+					job: marker.job,
+					kind: marker.kind,
+				});
+			}
+
+			// A build's only effect is an image named by its digest, so one
+			// that was interrupted is simply built again.
+			note(&format!(
+				"job {}: the build was interrupted; it is built again when its lease runs out",
+				marker.job
+			));
+			self.state.clear_job(marker.job)?;
 		}
 
-		// A build's only effect is an image named by its digest, so one
-		// that was interrupted is simply built again.
-		note(&format!(
-			"job {}: the build was interrupted; it is built again when its lease runs out",
-			marker.job
-		));
-		Ok(self.state.clear()?)
+		Ok(())
 	}
 
 	/// Takes one turn: settles anything left behind, asks for a job, and
@@ -821,7 +840,7 @@ impl<B: Builder> Worker<B> {
 		}
 	}
 
-	/// Runs until `shutdown` says so, finishing the job in hand first.
+	/// Runs until `shutdown` says so, finishing any in-flight job(s) first.
 	///
 	/// # Errors
 	///
@@ -871,44 +890,53 @@ impl<B: Builder> Worker<B> {
 			_ => None,
 		};
 
-		let mut triggers = 0_u64;
-		let result = loop {
-			if *revoked_rx.borrow() {
-				break Err(RunError::Revoked);
-			}
-			if *shutdown.borrow() {
-				break Ok(());
-			}
-
-			let pause = match self.step().await {
-				// A `claim` that doesn't wait would otherwise ask without rest.
-				Ok(Step::Idle) if self.settings.wait_seconds == 0 => Duration::from_secs(1),
-				Ok(Step::Idle) => {
-					wait = Duration::from_secs(1);
-					continue;
+		let result = if let Some(cluster) = self
+			.cluster
+			.as_ref()
+			.filter(|_| self.settings.concurrency > 1)
+		{
+			self.run_concurrent_cluster(cluster, shutdown, &status_trigger, revoked_rx)
+				.await
+		} else {
+			let mut triggers = 0_u64;
+			loop {
+				if *revoked_rx.borrow() {
+					break Err(RunError::Revoked);
 				}
-				Ok(Step::Ran { .. }) => {
-					wait = Duration::from_secs(1);
-					if self.cluster.is_some() {
-						triggers = triggers.wrapping_add(1);
-						let _ = status_trigger.send(triggers);
+				if *shutdown.borrow() {
+					break Ok(());
+				}
+
+				let pause = match self.step().await {
+					// A `claim` that doesn't wait would otherwise ask without rest.
+					Ok(Step::Idle) if self.settings.wait_seconds == 0 => Duration::from_secs(1),
+					Ok(Step::Idle) => {
+						wait = Duration::from_secs(1);
+						continue;
 					}
-					continue;
-				}
-				Ok(Step::Held) => HELD_WAIT,
-				Err(RunError::Call(error)) => {
-					note(&format!("waiting for the control plane: {error}"));
-					let pause = wait;
-					wait = (wait * 2).min(MAX_BACKOFF);
-					pause
-				}
-				Err(error) => break Err(error),
-			};
+					Ok(Step::Ran { .. }) => {
+						wait = Duration::from_secs(1);
+						if self.cluster.is_some() {
+							triggers = triggers.wrapping_add(1);
+							let _ = status_trigger.send(triggers);
+						}
+						continue;
+					}
+					Ok(Step::Held) => HELD_WAIT,
+					Err(RunError::Call(error)) => {
+						note(&format!("waiting for the control plane: {error}"));
+						let pause = wait;
+						wait = (wait * 2).min(MAX_BACKOFF);
+						pause
+					}
+					Err(error) => break Err(error),
+				};
 
-			tokio::select! {
-				() = tokio::time::sleep(pause) => {}
-				() = asked(&mut shutdown) => {}
-				() = asked(&mut revoked_rx) => {}
+				tokio::select! {
+					() = tokio::time::sleep(pause) => {}
+					() = asked(&mut shutdown) => {}
+					() = asked(&mut revoked_rx) => {}
+				}
 			}
 		};
 
@@ -923,6 +951,390 @@ impl<B: Builder> Worker<B> {
 
 		result
 	}
+
+	async fn recover_until_ready(
+		&self,
+		shutdown: &mut watch::Receiver<bool>,
+		revoked_rx: &mut watch::Receiver<bool>,
+	) -> Result<bool, RunError> {
+		let mut wait = Duration::from_secs(1);
+		loop {
+			if *revoked_rx.borrow() {
+				return Err(RunError::Revoked);
+			}
+			if *shutdown.borrow() {
+				return Ok(false);
+			}
+			match self.recover().await {
+				Ok(()) => return Ok(true),
+				Err(RunError::Call(error)) => {
+					note(&format!("waiting for the control plane: {error}"));
+					let pause = wait;
+					wait = (wait * 2).min(MAX_BACKOFF);
+					tokio::select! {
+						() = tokio::time::sleep(pause) => {}
+						() = asked(shutdown) => return Ok(false),
+						() = asked(revoked_rx) => return Err(RunError::Revoked),
+					}
+				}
+				Err(error) => return Err(error),
+			}
+		}
+	}
+
+	async fn run_concurrent_cluster(
+		&self,
+		cluster: &crate::cluster::ClusterRole,
+		mut shutdown: watch::Receiver<bool>,
+		status_trigger: &watch::Sender<u64>,
+		mut revoked_rx: watch::Receiver<bool>,
+	) -> Result<(), RunError> {
+		let concurrency = self
+			.settings
+			.concurrency
+			.clamp(1, leptoskit_cloud::workers::MAX_CLUSTER_WORKER_CONCURRENCY);
+
+		// Settle any leftover markers/outcomes from an earlier process before
+		// spawning concurrent tasks.
+		if !self
+			.recover_until_ready(&mut shutdown, &mut revoked_rx)
+			.await?
+		{
+			return Ok(());
+		}
+
+		let permits = Arc::new(tokio::sync::Semaphore::new(concurrency as usize));
+		let mut in_flight: tokio::task::JoinSet<Result<Ended, RunError>> =
+			tokio::task::JoinSet::new();
+		let status_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
+		let mut needs_saved_recover = false;
+		let mut wait = Duration::from_secs(1);
+
+		let mut result = loop {
+			if let Some(fatal) = reap_completed(&mut in_flight, &mut needs_saved_recover) {
+				break Err(fatal);
+			}
+			if *revoked_rx.borrow() {
+				break Err(RunError::Revoked);
+			}
+			if *shutdown.borrow() {
+				break Ok(());
+			}
+
+			if needs_saved_recover {
+				match self
+					.retry_saved_outcomes(
+						&mut wait,
+						&mut in_flight,
+						&mut needs_saved_recover,
+						&mut shutdown,
+						&mut revoked_rx,
+					)
+					.await
+				{
+					Ok(true) => continue,
+					Ok(false) => break Ok(()),
+					Err(fatal) => break Err(fatal),
+				}
+			}
+
+			let Some(permit) = acquire_permit_or_reap(
+				&permits,
+				&mut in_flight,
+				&mut needs_saved_recover,
+				&mut shutdown,
+				&mut revoked_rx,
+			)
+			.await?
+			else {
+				if *shutdown.borrow() {
+					break Ok(());
+				}
+				continue;
+			};
+
+			let pause = match self
+				.control
+				.claim_with_concurrency(self.settings.wait_seconds, Some(concurrency))
+				.await
+			{
+				Ok(Some(assignment)) => {
+					wait = Duration::from_secs(1);
+					self.spawn_cluster_assignment(
+						cluster,
+						assignment,
+						permit,
+						&mut in_flight,
+						status_trigger,
+						&status_seq,
+					);
+					continue;
+				}
+				Ok(None) if self.settings.wait_seconds == 0 => Duration::from_secs(1),
+				Ok(None) => {
+					wait = Duration::from_secs(1);
+					continue;
+				}
+				Err(error) if error.is_unauthorized() => break Err(RunError::Revoked),
+				Err(error) if error.is("job_held") => HELD_WAIT,
+				Err(error) => {
+					note(&format!("waiting for the control plane: {error}"));
+					let pause = wait;
+					wait = (wait * 2).min(MAX_BACKOFF);
+					pause
+				}
+			};
+			drop(permit);
+
+			if !pause_while_draining(
+				pause,
+				&mut in_flight,
+				&mut needs_saved_recover,
+				&mut shutdown,
+				&mut revoked_rx,
+			)
+			.await?
+			{
+				break Ok(());
+			}
+		};
+
+		// Drain every in-flight cluster job before returning so graceful
+		// shutdown never leaves a release/destroy/suspend half-applied.
+		while let Some(joined) = in_flight.join_next().await {
+			if let Some(fatal) = handle_joined(joined, &mut needs_saved_recover)
+				&& result.is_ok()
+			{
+				result = Err(fatal);
+			}
+		}
+
+		result
+	}
+
+	async fn retry_saved_outcomes(
+		&self,
+		wait: &mut Duration,
+		in_flight: &mut tokio::task::JoinSet<Result<Ended, RunError>>,
+		needs_saved_recover: &mut bool,
+		shutdown: &mut watch::Receiver<bool>,
+		revoked_rx: &mut watch::Receiver<bool>,
+	) -> Result<bool, RunError> {
+		match self.recover_saved_outcomes().await {
+			Ok(()) => {
+				*needs_saved_recover = false;
+				*wait = Duration::from_secs(1);
+				Ok(true)
+			}
+			Err(RunError::Call(error)) => {
+				note(&format!("waiting for the control plane: {error}"));
+				let pause = *wait;
+				*wait = (*wait * 2).min(MAX_BACKOFF);
+				pause_while_draining(pause, in_flight, needs_saved_recover, shutdown, revoked_rx)
+					.await
+			}
+			Err(error) => Err(error),
+		}
+	}
+
+	fn spawn_cluster_assignment(
+		&self,
+		cluster: &crate::cluster::ClusterRole,
+		assignment: Assignment,
+		permit: tokio::sync::OwnedSemaphorePermit,
+		in_flight: &mut tokio::task::JoinSet<Result<Ended, RunError>>,
+		status_trigger: &watch::Sender<u64>,
+		status_seq: &Arc<std::sync::atomic::AtomicU64>,
+	) {
+		let job = assignment.job;
+		if matches!(
+			assignment.input,
+			JobInput::BuildServer(_) | JobInput::Publish(_)
+		) {
+			let kind = kind_of(&assignment.input);
+			note(&format!("job {job}: this worker doesn't run {kind:?} jobs"));
+			drop(permit);
+			return;
+		}
+		note(&format!(
+			"job {job}: {:?} (attempt {})",
+			kind_of(&assignment.input),
+			assignment.attempt
+		));
+		let control = self.control.clone();
+		let state = Arc::clone(&self.state);
+		let cluster = cluster.clone();
+		let renew_every = self.settings.renew_every;
+		let trigger = status_trigger.clone();
+		let seq = Arc::clone(status_seq);
+		in_flight.spawn(async move {
+			let _permit = permit;
+			let outcome = run_cluster_job(control, state, cluster, assignment, renew_every).await;
+			if outcome.is_ok() {
+				let next = seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+				let _ = trigger.send(next);
+			}
+			outcome
+		});
+	}
+}
+
+async fn acquire_permit_or_reap(
+	permits: &Arc<tokio::sync::Semaphore>,
+	in_flight: &mut tokio::task::JoinSet<Result<Ended, RunError>>,
+	needs_saved_recover: &mut bool,
+	shutdown: &mut watch::Receiver<bool>,
+	revoked_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, RunError> {
+	tokio::select! {
+		acquired = Arc::clone(permits).acquire_owned() => Ok(acquired.ok()),
+		Some(joined) = in_flight.join_next(), if !in_flight.is_empty() => {
+			if let Some(fatal) = handle_joined(joined, needs_saved_recover) {
+				return Err(fatal);
+			}
+			Ok(None)
+		}
+		() = asked(shutdown) => Ok(None),
+		() = asked(revoked_rx) => Err(RunError::Revoked),
+	}
+}
+
+async fn pause_while_draining(
+	pause: Duration,
+	in_flight: &mut tokio::task::JoinSet<Result<Ended, RunError>>,
+	needs_saved_recover: &mut bool,
+	shutdown: &mut watch::Receiver<bool>,
+	revoked_rx: &mut watch::Receiver<bool>,
+) -> Result<bool, RunError> {
+	tokio::select! {
+		() = tokio::time::sleep(pause) => Ok(true),
+		Some(joined) = in_flight.join_next(), if !in_flight.is_empty() => {
+			if let Some(fatal) = handle_joined(joined, needs_saved_recover) {
+				return Err(fatal);
+			}
+			Ok(true)
+		}
+		() = asked(shutdown) => Ok(false),
+		() = asked(revoked_rx) => Err(RunError::Revoked),
+	}
+}
+
+fn handle_joined(
+	joined: Result<Result<Ended, RunError>, tokio::task::JoinError>,
+	needs_saved_recover: &mut bool,
+) -> Option<RunError> {
+	match joined {
+		Ok(Ok(_)) => None,
+		Ok(Err(RunError::Call(error))) => {
+			note(&format!(
+				"a cluster job's outcome wasn't sent yet (will retry): {error}"
+			));
+			*needs_saved_recover = true;
+			None
+		}
+		Ok(Err(fatal)) => Some(fatal),
+		Err(join_error) => {
+			note(&format!(
+				"cluster job task ended unexpectedly: {join_error}"
+			));
+			None
+		}
+	}
+}
+
+fn reap_completed(
+	in_flight: &mut tokio::task::JoinSet<Result<Ended, RunError>>,
+	needs_saved_recover: &mut bool,
+) -> Option<RunError> {
+	while let Some(joined) = in_flight.try_join_next() {
+		if let Some(fatal) = handle_joined(joined, needs_saved_recover) {
+			return Some(fatal);
+		}
+	}
+	None
+}
+
+/// Runs one claimed cluster job concurrently with its own per-job disk marker,
+/// lease renewal task, log shipper, and `finish` retry loop.
+async fn run_cluster_job(
+	control: Control,
+	state: Arc<State>,
+	cluster: crate::cluster::ClusterRole,
+	assignment: Assignment,
+	renew_every: Option<Duration>,
+) -> Result<Ended, RunError> {
+	let job = assignment.job;
+	let attempt = assignment.attempt;
+	state.start_job(&Marker {
+		job,
+		attempt,
+		kind: kind_of(&assignment.input),
+	})?;
+	let lease = Duration::from_secs(u64::from(assignment.lease_seconds.max(3)));
+	let every = renew_every.unwrap_or(lease / 3);
+	let fate = Arc::new(AtomicU8::new(RUNNING));
+	let (stopper, _stop) = Stop::new();
+	let lease_task = tokio::spawn(keep_lease(
+		control.clone(),
+		job,
+		every,
+		lease,
+		Arc::clone(&fate),
+		stopper,
+	));
+	let (log, mut shipping) = logs::ship(control.clone(), job, attempt);
+	let outcome = cluster.run(&assignment, &log).await;
+
+	if fate.load(Ordering::SeqCst) == LOST {
+		note(&format!(
+			"job {job}: lease lapsed before completion; still reporting cluster outcome"
+		));
+	}
+
+	drop(log);
+	if tokio::time::timeout(LOG_FLUSH, &mut shipping)
+		.await
+		.is_err()
+	{
+		shipping.abort();
+		note(&format!("job {job}: reporting without the end of its log"));
+	}
+
+	state.save_job(&Saved {
+		job,
+		attempt,
+		outcome: outcome.clone(),
+	})?;
+	let mut wait = Duration::from_secs(1);
+	let mut tries = 0;
+	let ended = loop {
+		tries += 1;
+		match control.finish(job, attempt, outcome.clone()).await {
+			Ok(_) => break Ended::Reported(outcome),
+			Err(error) if error.is_unauthorized() => {
+				lease_task.abort();
+				return Err(RunError::Revoked);
+			}
+			Err(error) if error.is_transient() && tries < FINISH_TRIES => {
+				tokio::time::sleep(wait).await;
+				wait = (wait * 2).min(MAX_BACKOFF);
+			}
+			Err(error) if error.is_transient() => {
+				lease_task.abort();
+				return Err(RunError::Call(error));
+			}
+			Err(error) => break Ended::Abandoned(format!("its outcome wasn't taken: {error}")),
+		}
+	};
+	lease_task.abort();
+	state.clear_job(job)?;
+
+	match &ended {
+		Ended::Reported(outcome) => note(&format!("job {job}: {}", summary(outcome))),
+		Ended::Abandoned(reason) => note(&format!("job {job}: {reason}")),
+	}
+
+	Ok(ended)
 }
 
 /// Periodically scrapes observed runtime status and recent logs for tracked

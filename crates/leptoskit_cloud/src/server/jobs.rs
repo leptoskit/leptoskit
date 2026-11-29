@@ -499,6 +499,8 @@ pub struct Swept {
 	pub suspended: u32,
 	/// Suspended environments queued to resume after limits cleared.
 	pub resumed: u32,
+	/// Idle sleeping environments queued for zero-footprint hibernation.
+	pub hibernated: u32,
 }
 
 /// Runs `work` in a serializable transaction, again when another
@@ -636,8 +638,10 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
 	swept.suspended = suspended;
 	swept.resumed = resumed;
+	let hibernated = super::billing::hibernate_idle_environments(services).await?;
+	swept.hibernated = hibernated;
 
-	if woke || suspended > 0 || resumed > 0 {
+	if woke || suspended > 0 || resumed > 0 || hibernated > 0 {
 		wake(services);
 	}
 

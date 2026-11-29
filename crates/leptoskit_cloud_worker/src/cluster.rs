@@ -589,15 +589,19 @@ impl ClusterRole {
 	}
 
 	/// Scrapes `Runtime::status` and recent `Runtime::logs` for every tracked
-	/// environment and reports them to `control` via `report_status`.
+	/// environment concurrently (bounded to 16 in-flight scrapes) and reports
+	/// them to `control` in batches of
+	/// [`leptoskit_cloud::workers::MAX_STATUS_BATCH`]
+	/// via `report_status_batch` (falling back to per-environment
+	/// `report_status` against older control planes that return 404).
 	///
 	/// Also runs a single batch Postgres size scrape across shared databases
 	/// to populate `Observed::database_bytes` and enforce shared DB storage
 	/// quotas.
 	///
-	/// Environments that the control plane reports as `environment_not_found`
-	/// are automatically untracked. Returns `(environment_id, result)` for
-	/// every report attempted.
+	/// Environments that the control plane reports as unknown or
+	/// `environment_not_found` are automatically untracked. Returns
+	/// `(environment_id, result)` for every report attempted.
 	pub async fn report_all(
 		&self,
 		control: &crate::client::Control,
@@ -605,79 +609,253 @@ impl ClusterRole {
 		uuid::Uuid,
 		Result<leptoskit_cloud::workers::StatusReceived, crate::client::CallError>,
 	)> {
+		const SCRAPE_CONCURRENCY: usize = 16;
+
 		let environments = self.tracked_environments();
 		if environments.is_empty() {
 			return Vec::new();
 		}
 
-		let runtime = match self.place.runtime(SecretValues::default()).await {
-			Ok(runtime) => runtime,
+		let runtime: Arc<dyn Runtime> = match self.place.runtime(SecretValues::default()).await {
+			Ok(runtime) => Arc::from(runtime),
 			Err(error) => {
 				eprintln!("leptoskit-cloud-worker: status scrape couldn't reach cluster: {error}");
 				return Vec::new();
 			}
 		};
 
-		let db_sizes = self.meter_and_enforce_shared_databases().await;
-		let mut results = Vec::with_capacity(environments.len());
+		let db_sizes = Arc::new(self.meter_and_enforce_shared_databases().await);
+		let scraped = self
+			.scrape_environments_concurrently(environments, runtime, db_sizes, SCRAPE_CONCURRENCY)
+			.await;
+		if scraped.is_empty() {
+			return Vec::new();
+		}
+
+		self.submit_scraped_reports(control, scraped).await
+	}
+
+	async fn scrape_environments_concurrently(
+		&self,
+		environments: Vec<EnvironmentRef>,
+		runtime: Arc<dyn Runtime>,
+		db_sizes: Arc<BTreeMap<String, u64>>,
+		concurrency: usize,
+	) -> Vec<(
+		uuid::Uuid,
+		leptoskit_cloud_runtime::Observed,
+		Vec<leptoskit_cloud_runtime::LogLine>,
+	)> {
 		let limit = u32::try_from(leptoskit_cloud::workers::MAX_STATUS_LOG_LINES).unwrap_or(500);
+		let permits = Arc::new(tokio::sync::Semaphore::new(concurrency.max(1)));
+		let mut tasks = tokio::task::JoinSet::new();
 
-		for environment in environments {
-			let env_id = environment.environment.id;
-			let mut observed = match runtime.status(&environment).await {
-				Ok(observed) => observed,
-				Err(error) => {
-					eprintln!(
-						"leptoskit-cloud-worker: status scrape for environment {env_id} failed: \
-						 {error}"
-					);
-					continue;
+		for (order, environment) in environments.into_iter().enumerate() {
+			let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
+				break;
+			};
+			let runtime = Arc::clone(&runtime);
+			let db_sizes = Arc::clone(&db_sizes);
+			let log_cursors = Arc::clone(&self.log_cursors);
+
+			tasks.spawn(async move {
+				let _permit = permit;
+				let env_id = environment.environment.id;
+				let mut observed = match runtime.status(&environment).await {
+					Ok(observed) => observed,
+					Err(error) => {
+						eprintln!(
+							"leptoskit-cloud-worker: status scrape for environment {env_id} \
+							 failed: {error}"
+						);
+						return None;
+					}
+				};
+				let db_name = database_name(&environment);
+				if let Some(&bytes) = db_sizes.get(&db_name) {
+					observed.database_bytes = Some(bytes);
 				}
-			};
-			let db_name = database_name(&environment);
-			if let Some(&bytes) = db_sizes.get(&db_name) {
-				observed.database_bytes = Some(bytes);
-			}
 
-			let cursor = self
-				.log_cursors
-				.lock()
-				.ok()
-				.and_then(|guard| guard.get(&env_id).cloned())
-				.unwrap_or_default();
-			let query = leptoskit_cloud_runtime::LogQuery {
-				process: None,
-				since_seconds: Some(cursor.since_seconds()),
-				limit: Some(limit),
-			};
-			let mut log_lines = match runtime.logs(&environment, &query).await {
-				Ok(lines) => lines,
-				Err(error) => {
-					eprintln!(
-						"leptoskit-cloud-worker: runtime log scrape for environment {env_id} \
-						 failed: {error}"
-					);
-					Vec::new()
+				let cursor = log_cursors
+					.lock()
+					.ok()
+					.and_then(|guard| guard.get(&env_id).cloned())
+					.unwrap_or_default();
+				let query = leptoskit_cloud_runtime::LogQuery {
+					process: None,
+					since_seconds: Some(cursor.since_seconds()),
+					limit: Some(limit),
+				};
+				let mut log_lines = match runtime.logs(&environment, &query).await {
+					Ok(lines) => lines,
+					Err(error) => {
+						eprintln!(
+							"leptoskit-cloud-worker: runtime log scrape for environment {env_id} \
+							 failed: {error}"
+						);
+						Vec::new()
+					}
+				};
+
+				// Sort chronologically across pods before deduplicating and
+				// capping so oldest lines are dropped first and newer lines
+				// stay in order.
+				log_lines.sort_by(|left, right| {
+					left.at_millis
+						.cmp(&right.at_millis)
+						.then_with(|| pod_cursor_key(left).cmp(pod_cursor_key(right)))
+						.then_with(|| left.process.cmp(&right.process))
+				});
+				log_lines.retain(|line| cursor.is_unseen(line));
+				if log_lines.len() > leptoskit_cloud::workers::MAX_STATUS_LOG_LINES {
+					let drop_count =
+						log_lines.len() - leptoskit_cloud::workers::MAX_STATUS_LOG_LINES;
+					log_lines.drain(..drop_count);
 				}
-			};
 
-			// Sort chronologically across pods before deduplicating and
-			// capping so oldest lines are dropped first and newer lines stay
-			// in order.
-			log_lines.sort_by(|left, right| {
-				left.at_millis
-					.cmp(&right.at_millis)
-					.then_with(|| pod_cursor_key(left).cmp(pod_cursor_key(right)))
-					.then_with(|| left.process.cmp(&right.process))
+				Some((order, env_id, observed, log_lines))
 			});
-			log_lines.retain(|line| cursor.is_unseen(line));
-			if log_lines.len() > leptoskit_cloud::workers::MAX_STATUS_LOG_LINES {
-				let drop_count = log_lines.len() - leptoskit_cloud::workers::MAX_STATUS_LOG_LINES;
-				log_lines.drain(..drop_count);
+		}
+
+		let mut ordered = Vec::new();
+		while let Some(joined) = tasks.join_next().await {
+			if let Ok(Some(item)) = joined {
+				ordered.push(item);
+			}
+		}
+		ordered.sort_by_key(|(order, ..)| *order);
+		ordered
+			.into_iter()
+			.map(|(_, env_id, observed, log_lines)| (env_id, observed, log_lines))
+			.collect()
+	}
+
+	async fn submit_scraped_reports(
+		&self,
+		control: &crate::client::Control,
+		scraped: Vec<(
+			uuid::Uuid,
+			leptoskit_cloud_runtime::Observed,
+			Vec<leptoskit_cloud_runtime::LogLine>,
+		)>,
+	) -> Vec<(
+		uuid::Uuid,
+		Result<leptoskit_cloud::workers::StatusReceived, crate::client::CallError>,
+	)> {
+		let mut results = Vec::with_capacity(scraped.len());
+		let mut use_single_fallback = false;
+		let mut iter = scraped.into_iter().peekable();
+
+		while iter.peek().is_some() {
+			let chunk: Vec<_> = iter
+				.by_ref()
+				.take(leptoskit_cloud::workers::MAX_STATUS_BATCH)
+				.collect();
+			if use_single_fallback {
+				let revoked = self
+					.submit_chunk_individually(control, chunk, &mut results)
+					.await;
+				if revoked {
+					break;
+				}
+				continue;
 			}
 
+			let batch_items: Vec<leptoskit_cloud::workers::StatusBatchItem> = chunk
+				.iter()
+				.map(|(env_id, observed, log_lines)| {
+					leptoskit_cloud::workers::StatusBatchItem {
+						environment: *env_id,
+						observed: leptoskit_cloud::workers::RuntimeValue(observed.clone()),
+						logs: log_lines
+							.iter()
+							.cloned()
+							.map(leptoskit_cloud::workers::RuntimeValue)
+							.collect(),
+					}
+				})
+				.collect();
+
+			match control.report_status_batch(batch_items).await {
+				Ok(report) => self.record_batch_report(chunk, report, &mut results),
+				Err(crate::client::CallError::Rejected { status: 404, .. }) => {
+					use_single_fallback = true;
+					let revoked = self
+						.submit_chunk_individually(control, chunk, &mut results)
+						.await;
+					if revoked {
+						break;
+					}
+				}
+				Err(error) => {
+					let unauthorized = error.is_unauthorized();
+					eprintln!("leptoskit-cloud-worker: report_status_batch failed: {error}");
+					for (env_id, ..) in chunk {
+						results.push((env_id, Err(error.clone())));
+					}
+					if unauthorized {
+						break;
+					}
+				}
+			}
+		}
+
+		results
+	}
+
+	fn record_batch_report(
+		&self,
+		chunk: Vec<(
+			uuid::Uuid,
+			leptoskit_cloud_runtime::Observed,
+			Vec<leptoskit_cloud_runtime::LogLine>,
+		)>,
+		report: leptoskit_cloud::workers::StatusBatchReport,
+		results: &mut Vec<(
+			uuid::Uuid,
+			Result<leptoskit_cloud::workers::StatusReceived, crate::client::CallError>,
+		)>,
+	) {
+		let sent_by_env: BTreeMap<uuid::Uuid, Vec<leptoskit_cloud_runtime::LogLine>> = chunk
+			.into_iter()
+			.map(|(env_id, _, log_lines)| (env_id, log_lines))
+			.collect();
+		for env_id in report.unknown {
+			self.untrack(env_id);
+		}
+		for received in report.items {
+			let env_id = received.environment;
+			if let Some(sent) = sent_by_env.get(&env_id) {
+				let accepted = usize::try_from(received.log_lines)
+					.unwrap_or(sent.len())
+					.min(sent.len());
+				if let Ok(mut guard) = self.log_cursors.lock() {
+					guard.entry(env_id).or_default().advance(&sent[..accepted]);
+				}
+			}
+			results.push((env_id, Ok(received)));
+		}
+	}
+
+	async fn submit_chunk_individually(
+		&self,
+		control: &crate::client::Control,
+		chunk: Vec<(
+			uuid::Uuid,
+			leptoskit_cloud_runtime::Observed,
+			Vec<leptoskit_cloud_runtime::LogLine>,
+		)>,
+		results: &mut Vec<(
+			uuid::Uuid,
+			Result<leptoskit_cloud::workers::StatusReceived, crate::client::CallError>,
+		)>,
+	) -> bool {
+		for (env_id, observed, log_lines) in chunk {
 			let sent = log_lines.clone();
 			let outcome = control.report_status(env_id, observed, log_lines).await;
+			let unauthorized = outcome
+				.as_ref()
+				.is_err_and(crate::client::CallError::is_unauthorized);
 			match &outcome {
 				Ok(received) => {
 					let accepted = usize::try_from(received.log_lines)
@@ -698,9 +876,11 @@ impl ClusterRole {
 				}
 			}
 			results.push((env_id, outcome));
+			if unauthorized {
+				return true;
+			}
 		}
-
-		results
+		false
 	}
 
 	/// Runs `assignment`, which isn't a build, to its outcome.
