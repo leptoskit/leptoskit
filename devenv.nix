@@ -9,6 +9,7 @@
 let
   currentDir = builtins.dirOf __curPos.file;
   xpkgs = inputs.xpkgs.packages.${pkgs.stdenv.hostPlatform.system};
+  monostyle = inputs.monostyle.packages.${pkgs.stdenv.hostPlatform.system}.monostyle;
   # macOS 27 cannot load stripped proc-macro dylibs (rust-lang/rust#157750),
   # and cargo strips release build dependencies by default. .cargo/config.toml
   # keeps them unstripped for builds in this checkout, but `cargo install` of a
@@ -80,7 +81,7 @@ in
       xpkgs.mbx
       xpkgs.mdt
       xpkgs.monochange
-      xpkgs.monostyle
+      monostyle
       xpkgs.swift-format
       zip
       zizmor
@@ -1072,8 +1073,8 @@ in
         set -euo pipefail
         root="$(git rev-parse --show-toplevel)"
         cd "$root"
-        ${xpkgs.monostyle}/bin/monostyle check . --config monostyle.toml --fail-under 80
-        ${xpkgs.monostyle}/bin/monostyle check devenv.nix --config monostyle.toml --fail-under 100
+        ${monostyle}/bin/monostyle check . --config monostyle.toml --fail-under 80
+        ${monostyle}/bin/monostyle check devenv.nix --config monostyle.toml --fail-under 100
       '';
       description = "Hold the tree to monostyle's 80 floor and devenv.nix to 100.";
       binary = "bash";
