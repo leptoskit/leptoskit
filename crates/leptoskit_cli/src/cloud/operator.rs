@@ -184,6 +184,13 @@ fn collect_solana(
 	let keypair = billing::load_solana_keypair(keypair_path)?;
 	let rpc_override_url = rpc_override.map(billing::validate_rpc_url).transpose()?;
 
+	if !dry_run {
+		context
+			.client
+			.reconcile_solana_collections(operator::ReconcileSolanaCollections {
+				organization: organization.map(str::to_owned),
+			})?;
+	}
 	let collectibles = context.client.solana_collectible_subscriptions(
 		operator::SolanaCollectibleSubscriptions {
 			organization: organization.map(str::to_owned),
@@ -555,6 +562,19 @@ fn process_collectible(
 		.map_err(|error| anyhow::anyhow!("Could not encode Solana transaction: {error}."))?;
 
 	let tx_signature = leptoskit_db::base58::encode(&sig_bytes);
+	context
+		.client
+		.reserve_solana_collection(operator::ReserveSolanaCollection {
+			organization: item.organization_slug.clone(),
+			previous_receipt: item.previous_receipt,
+			attempt: operator::SolanaCollectionAttempt {
+				billing_period: item.billing_period.clone(),
+				tx_signature: tx_signature.clone(),
+				blockhash: recent_blockhash,
+				amount_atomic: pull.pull_amount,
+				overage_minor: pull.collected_overage,
+			},
+		})?;
 	let returned = billing::send_transaction(rpc_url, &tx_base64).with_context(|| {
 		format!("Broadcast status unknown for signed transaction {tx_signature}")
 	})?;
@@ -717,7 +737,7 @@ fn get_latest_blockhash(rpc_url: &url::Url) -> Result<String> {
 	let result = call_solana_rpc(
 		rpc_url,
 		"getLatestBlockhash",
-		&json!([{ "commitment": "confirmed" }]),
+		&json!([{ "commitment": "finalized" }]),
 	)?;
 	let blockhash = result
 		.pointer("/value/blockhash")

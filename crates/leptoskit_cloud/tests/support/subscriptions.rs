@@ -2044,6 +2044,50 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert!(item["next_pull_at"].is_string());
 	assert!(item["last_pulled_at"].is_null());
 
+	// Separate operators cannot reserve different signatures for the same
+	// quote. A restart keeps the reservation until the finalized bank
+	// proves expiry.
+	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
+	let make_attempt = |byte| json!({"organization":org,"previous_receipt":null,"attempt":{"tx_signature":leptoskit_db::base58::encode(&[byte;64]),"blockhash":blockhash,"billing_period":period,"amount_atomic":1,"overage_minor":0}});
+	let (left, right) = tokio::join!(
+		app.call("reserve_solana_collection", make_attempt(40), as_ops),
+		app.call("reserve_solana_collection", make_attempt(41), as_ops)
+	);
+	assert_eq!(
+		[&left, &right]
+			.into_iter()
+			.filter(|answer| answer.status == 200)
+			.count(),
+		1
+	);
+	app.call(
+		"reconcile_solana_collections",
+		json!({"organization":org}),
+		as_ops,
+	)
+	.await
+	.expect(200);
+	app.call("reserve_solana_collection", make_attempt(42), as_ops)
+		.await
+		.refused(409, "collection_in_flight");
+	solana
+		.rpc
+		.set_blockhash(SolanaAddress::from_bytes([8; 32]).to_string());
+	app.call(
+		"reconcile_solana_collections",
+		json!({"organization":org}),
+		as_ops,
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		leptoskit_cloud::tables::CollectionAttempt::query()
+			.count(&app.system())
+			.await
+			.unwrap(),
+		0
+	);
+
 	// Simulate on-chain pull completion, then record the collection.
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, solana.amount);
 	let request = json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_minor":solana.amount,"overage_amount_minor":30});
@@ -2077,7 +2121,10 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
 
 	// Replaying the same `(organization, billing_period, tx_signature)` is
-	// strictly idempotent and never double-increments `meter_exports` or audit.
+	// strictly idempotent even while the RPC is unavailable.
+	solana
+		.rpc
+		.fail_all(leptoskit_cloud::server::SolanaRpcError::Unavailable);
 	let replay = app
 		.call(
 			"record_solana_collection",
@@ -2095,6 +2142,9 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(replay["recorded"], false);
 	assert_eq!(replay["collected_at"], receipt["collected_at"]);
+	app.call("record_solana_collection", json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_minor":solana.amount,"overage_amount_minor":0}), as_ops)
+		.await.refused(409, "collection_already_recorded");
+	solana.rpc.clear_failures();
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
 
 	let org_row = Organization::query()
@@ -2225,4 +2275,31 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.expect(200)
 		.json();
 	assert_eq!(uncapped_collectibles[0]["overage_amount_minor"], 90);
+	let signature = leptoskit_db::base58::encode(&[59; 64]);
+	let mut pending = json!({"organization":org,"previous_receipt":uncapped_collectibles[0]["previous_receipt"],"attempt":{"billing_period":period,"tx_signature":signature,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":5,"overage_minor":5}});
+	app.call("reserve_solana_collection", pending.clone(), as_ops)
+		.await
+		.expect(200);
+	// A second collector recovers the already-landed signature without sending
+	// another transfer.
+	solana.seed_collection(subscriber, &signature, 5);
+	app.call(
+		"reconcile_solana_collections",
+		json!({"organization":org}),
+		as_ops,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"reconcile_solana_collections",
+		json!({"organization":org}),
+		as_ops,
+	)
+	.await
+	.expect(200);
+	assert_eq!(audited(app, "billing.solana_collect").await, 2);
+	pending["attempt"]["tx_signature"] = json!(leptoskit_db::base58::encode(&[60; 64]));
+	app.call("reserve_solana_collection", pending, as_ops)
+		.await
+		.refused(409, "stale_collection_quote");
 }

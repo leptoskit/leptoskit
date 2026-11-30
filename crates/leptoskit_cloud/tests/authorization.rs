@@ -580,6 +580,7 @@ impl Fixture {
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"
+			| "reconcile_solana_collections"
 			| "solana_collectible_subscriptions" => json!({}),
 			"rpc.service_token" => json!({ "service": "billing" }),
 			"create_organization" => json!({ "slug": "new-team", "name": "New team" }),
@@ -809,6 +810,9 @@ impl Fixture {
 			"reconcile" => json!({ "job": nothing, "found": { "found": "applied" } }),
 			"issue_cloud_invite" => json!({ "note": "matrix" }),
 			"revoke_cloud_invite" => json!({ "invite": nothing }),
+			"reserve_solana_collection" => {
+				json!({"organization":organization,"previous_receipt":null,"attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
+			}
 			"record_solana_collection" => {
 				json!({
 					"organization": organization,
@@ -993,6 +997,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
+				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),
 				"record_solana_collection" => Outcome::Refused(409, "payments_unavailable"),
 				_ => Outcome::Answered(200),
 			};

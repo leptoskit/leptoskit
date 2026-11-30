@@ -475,5 +475,7 @@ operations! {
 	cloud_invites: operator::CloudInvites => Vec<operator::CloudInviteSummary>,
 	revoke_cloud_invite: operator::RevokeCloudInvite => operator::CloudInviteSummary,
 	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
+	reserve_solana_collection: operator::ReserveSolanaCollection => (),
+	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
 }

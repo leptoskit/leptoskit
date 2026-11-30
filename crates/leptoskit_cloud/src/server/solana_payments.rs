@@ -160,6 +160,15 @@ pub struct RawTokenAmount {
 
 /// Minimal Solana JSON-RPC transport needed by Subscriptions billing.
 pub trait SolanaRpc: Send + Sync + fmt::Debug {
+	/// Validity at a finalized bank at least as recent as the reservation.
+	fn finalized_blockhash<'a>(&'a self, hash: &'a str, min_slot: u64) -> Call<'a, (bool, u64)>;
+	/// Checks historical coverage and signature absence at or after expiry.
+	fn signature_absent_since<'a>(
+		&'a self,
+		signature: &'a str,
+		first_slot: u64,
+		expired_slot: u64,
+	) -> Call<'a, bool>;
 	/// Looks up a successful or failed finalized transaction by its signature.
 	fn get_finalized_transaction<'a>(
 		&'a self,
@@ -461,6 +470,53 @@ impl HttpSolanaRpc {
 }
 
 impl SolanaRpc for HttpSolanaRpc {
+	fn finalized_blockhash<'a>(&'a self, hash: &'a str, min_slot: u64) -> Call<'a, (bool, u64)> {
+		Box::pin(async move {
+			let result = self
+				.call_json_rpc(
+					"isBlockhashValid",
+					json!([hash, {"commitment": "finalized", "minContextSlot": min_slot}]),
+				)
+				.await?;
+			Ok((
+				result["value"]
+					.as_bool()
+					.ok_or(SolanaRpcError::InvalidResponse)?,
+				result["context"]["slot"]
+					.as_u64()
+					.ok_or(SolanaRpcError::InvalidResponse)?,
+			))
+		})
+	}
+
+	fn signature_absent_since<'a>(
+		&'a self,
+		signature: &'a str,
+		first_slot: u64,
+		expired_slot: u64,
+	) -> Call<'a, bool> {
+		Box::pin(async move {
+			let status = self
+				.call_json_rpc(
+					"getSignatureStatuses",
+					json!([[signature], {"searchTransactionHistory":true}]),
+				)
+				.await?;
+			let at = status["context"]["slot"]
+				.as_u64()
+				.ok_or(SolanaRpcError::InvalidResponse)?;
+			if at < expired_slot || status["value"] != json!([null]) {
+				return Ok(false);
+			}
+			let first = self
+				.call_json_rpc("getFirstAvailableBlock", json!([]))
+				.await?
+				.as_u64()
+				.ok_or(SolanaRpcError::InvalidResponse)?;
+			Ok(first <= first_slot)
+		})
+	}
+
 	fn get_finalized_transaction<'a>(
 		&'a self,
 		signature: &'a str,
@@ -757,6 +813,26 @@ impl FakeSolanaRpc {
 }
 
 impl SolanaRpc for FakeSolanaRpc {
+	fn finalized_blockhash<'a>(&'a self, hash: &'a str, min_slot: u64) -> Call<'a, (bool, u64)> {
+		let valid = self.state.read().expect("fake Solana RPC lock").blockhash == hash;
+		Box::pin(async move { Ok((valid, min_slot.max(1))) })
+	}
+
+	fn signature_absent_since<'a>(
+		&'a self,
+		signature: &'a str,
+		_first_slot: u64,
+		_expired_slot: u64,
+	) -> Call<'a, bool> {
+		let absent = !self
+			.state
+			.read()
+			.expect("fake Solana RPC lock")
+			.finalized
+			.contains_key(signature);
+		Box::pin(async move { Ok(absent) })
+	}
+
 	fn get_finalized_transaction<'a>(
 		&'a self,
 		signature: &'a str,
@@ -2009,6 +2085,7 @@ pub(super) async fn verify_collection(
 /// evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SolanaCollectibleCandidate {
+	pub previous_receipt: Option<Uuid>,
 	pub organization_id: Uuid,
 	pub organization_slug: String,
 	pub plan_slug: String,
@@ -2220,6 +2297,7 @@ fn evaluate_collectible_candidate(
 		.to_owned();
 
 	Ok(Some(CollectibleSolanaSubscription {
+		previous_receipt: item.candidate.previous_receipt,
 		organization_id: item.candidate.organization_id,
 		organization_slug: item.candidate.organization_slug.clone(),
 		plan_slug,
@@ -3178,6 +3256,7 @@ mod tests {
 
 		let org_id = Uuid::now_v7();
 		let candidate = SolanaCollectibleCandidate {
+			previous_receipt: None,
 			organization_id: org_id,
 			organization_slug: "acme".to_owned(),
 			plan_slug: "pro".to_owned(),

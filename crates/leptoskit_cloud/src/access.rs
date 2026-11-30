@@ -621,6 +621,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("cloud_invites", Requirement::Operator),
 	("revoke_cloud_invite", Requirement::Operator),
 	("solana_collectible_subscriptions", Requirement::Operator),
+	("reserve_solana_collection", Requirement::Operator),
+	("reconcile_solana_collections", Requirement::Operator),
 	("record_solana_collection", Requirement::Operator),
 ];
 

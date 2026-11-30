@@ -550,6 +550,9 @@ pub async fn revoke_cloud_invite(
 /// for a recurring pull or has pending metered overage minor units.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CollectibleSolanaSubscription {
+	/// Last ledger receipt observed when quoting this transfer.
+	#[serde(default)]
+	pub previous_receipt: Option<Uuid>,
 	pub organization_id: Uuid,
 	pub organization_slug: String,
 	pub plan_slug: String,
@@ -597,6 +600,46 @@ pub struct CollectibleSolanaSubscription {
 	/// Timestamp of the last recorded collection for this organisation, if any.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub last_pulled_at: Option<Timestamp>,
+}
+
+/// A transfer signed locally by the operator and reserved before broadcast.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SolanaCollectionAttempt {
+	pub billing_period: String,
+	pub tx_signature: String,
+	pub blockhash: String,
+	pub amount_atomic: u64,
+	pub overage_minor: u64,
+}
+
+/// Reserves the sole in-flight transfer for this organization.
+///
+/// # Errors
+///
+/// Returns a conflict for an outstanding attempt or superseded quote.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn reserve_solana_collection(
+	cx: &rpc::ActionCx,
+	organization: String,
+	attempt: SolanaCollectionAttempt,
+	previous_receipt: Option<Uuid>,
+) -> rpc::Result<()> {
+	crate::server::operator::reserve_collection(cx, organization, attempt, previous_receipt).await
+}
+
+/// Reconciles previous attempts before an operator signs another transfer.
+///
+/// # Errors
+///
+/// Returns an error if the configured RPC cannot establish finality.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn reconcile_solana_collections(
+	cx: &rpc::ActionCx,
+	organization: Option<String>,
+) -> rpc::Result<()> {
+	crate::server::operator::reconcile_collections(cx, organization).await
 }
 
 /// Receipt returned by [`record_solana_collection`].

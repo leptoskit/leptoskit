@@ -2144,6 +2144,9 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 					"last_pulled_at": null,
 				}]))
 			}
+			"/rpc/reserve_solana_collection" | "/rpc/reconcile_solana_collections" => {
+				json_response(json!(null))
+			}
 			"/rpc/record_solana_collection" => {
 				assert_eq!(parsed["organization"], "acme");
 				assert_eq!(parsed["billing_period"], "2026-11");
