@@ -1,15 +1,24 @@
 //! `LeptosKit` Cloud and database MCP tools: gives AI agents end-to-end
-//! visibility and safe deployment controls (`cloud_estimate`, `cloud_deploy`,
-//! `cloud_status`, `cloud_logs`, `cloud_secrets_list`, `db_check`).
+//! visibility and safe deployment, invite, wake, and billing controls.
 //!
-//! `cloud_secrets_list` returns secret names and version metadata only —
-//! secret values are never exposed over MCP.
+//! Security invariants enforced by schema and dispatch:
+//! - No cloud tool accepts a `url` or `rpc_url` argument (cloud origin comes
+//!   only from `LEPTOSKIT_CLOUD_URL` or `[cloud].url`).
+//! - `cloud_secrets_list` returns secret names and version metadata only —
+//!   secret values are never exposed over MCP.
+//! - Solana billing tools never accept private keys, keypair file paths, or
+//!   direct `submit` flags; agents prepare unsigned instructions, sign
+//!   externally, and confirm via `cloud_billing_solana_verify`.
 
 use serde_json::Value;
 use serde_json::json;
 
 use crate::cloud::CloudArgs;
 use crate::cloud::CloudCommand;
+use crate::cloud::EnvCommand;
+use crate::cloud::InviteCommand;
+use crate::cloud::billing::BillingCommand;
+use crate::cloud::billing::SolanaBillingCommand;
 use crate::cloud::ship::SecretCommand;
 
 /// Tool names routed to this module by the MCP dispatcher.
@@ -19,11 +28,25 @@ pub(super) const NAMES: &[&str] = &[
 	"cloud_status",
 	"cloud_logs",
 	"cloud_secrets_list",
+	"cloud_invite_redeem",
+	"cloud_env_wake",
+	"cloud_billing_status",
+	"cloud_billing_solana_prepare",
+	"cloud_billing_solana_verify",
+	"cloud_billing_solana_cancel_prepare",
+	"cloud_billing_solana_resume_prepare",
 	"db_check",
 ];
 
 /// Tool schemas advertised in `tools/list`.
 pub(super) fn tools() -> Vec<Value> {
+	let mut all = deploy_tools();
+	all.extend(lifecycle_and_billing_tools());
+	all.push(db_check_tool());
+	all
+}
+
+fn deploy_tools() -> Vec<Value> {
 	vec![
 		json!({
 			"name": "cloud_estimate",
@@ -101,19 +124,130 @@ pub(super) fn tools() -> Vec<Value> {
 				"additionalProperties": false,
 			},
 		}),
+	]
+}
+
+fn lifecycle_and_billing_tools() -> Vec<Value> {
+	vec![
 		json!({
-			"name": "db_check",
-			"description": "Checks that `#[db::table]` schema definitions match committed \
-				migrations and database invariants (equivalent to `lk db check`). Read-only.",
+			"name": "cloud_invite_redeem",
+			"description": "Redeems an invite code on an invite-only LeptosKit Cloud instance to \
+				admit the signed-in account and create its personal organization. Requires a \
+				person signed in via `lk cloud login`.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
-					"service": {"type": "string", "description": "Optional `[services.<name>]` database to check."},
+					"code": {"type": "string", "description": "Invite code (for example `lki_...`) issued by a cloud operator."},
+					"org": {"type": "string"},
+				},
+				"required": ["code"],
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_env_wake",
+			"description": "Wakes an idle-hibernated LeptosKit Cloud environment by queueing a \
+				resume release while preserving its database, secrets, and domains. Succeeds \
+				idempotently if already awake.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"environment": {"type": "string", "description": "Environment name (defaults to production)."},
+					"org": {"type": "string"},
+					"project": {"type": "string"},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_billing_status",
+			"description": "Inspects the organization's current plan, billing provider (Stripe \
+				or Solana), renewal status, and active Solana subscription details.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"org": {"type": "string", "description": "Organization slug (defaults to [cloud].organization or your personal organization)."},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_billing_solana_prepare",
+			"description": "Prepares unsigned on-chain Solana Subscriptions (`pina-rs/solana_kit`) \
+				instructions for a plan and subscriber wallet public key. Never accepts keypair \
+				file paths or private keys; sign externally and confirm with \
+				`cloud_billing_solana_verify`.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"plan": {"type": "string", "description": "Paid cloud plan slug (for example `pro`)."},
+					"wallet": {"type": "string", "description": "Base58 subscriber Solana wallet public key."},
+					"payer": {"type": "string", "description": "Optional base58 fee-payer Solana wallet public key (defaults to `wallet`)."},
+					"org": {"type": "string", "description": "Organization slug (defaults to [cloud].organization or your personal organization)."},
+				},
+				"required": ["plan", "wallet"],
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_billing_solana_verify",
+			"description": "Verifies a signed and submitted on-chain Solana Subscriptions \
+				delegation for a plan and subscriber wallet public key, activating or syncing \
+				the organization's plan.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"plan": {"type": "string", "description": "Paid cloud plan slug (for example `pro`)."},
+					"wallet": {"type": "string", "description": "Base58 subscriber Solana wallet public key."},
+					"tx_signature": {"type": "string", "description": "Optional base58 transaction signature for audit records."},
+					"org": {"type": "string", "description": "Organization slug (defaults to [cloud].organization or your personal organization)."},
+				},
+				"required": ["plan", "wallet"],
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_billing_solana_cancel_prepare",
+			"description": "Prepares an unsigned on-chain Solana `CancelSubscription` transaction \
+				so the organization's subscription stops renewing at period end. Sign externally; \
+				never accepts keypairs.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"org": {"type": "string", "description": "Organization slug (defaults to [cloud].organization or your personal organization)."},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_billing_solana_resume_prepare",
+			"description": "Prepares an unsigned on-chain Solana `ResumeSubscription` transaction \
+				for a cancelled-at-period-end subscription. Sign externally; never accepts \
+				keypairs.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"org": {"type": "string", "description": "Organization slug (defaults to [cloud].organization or your personal organization)."},
 				},
 				"additionalProperties": false,
 			},
 		}),
 	]
+}
+
+fn db_check_tool() -> Value {
+	json!({
+		"name": "db_check",
+		"description": "Checks that `#[db::table]` schema definitions match committed \
+			migrations and database invariants (equivalent to `lk db check`). Read-only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"service": {"type": "string", "description": "Optional `[services.<name>]` database to check."},
+			},
+			"additionalProperties": false,
+		},
+	})
 }
 
 fn str_arg(arguments: &Value, key: &str) -> Option<String> {
@@ -173,36 +307,92 @@ fn tool_error(error: &anyhow::Error) -> String {
 	)
 }
 
+fn run_cloud(arguments: &Value, command: CloudCommand) -> Value {
+	let args = cloud_args(arguments, command);
+	match crate::cloud::execute_json(&args) {
+		Ok(value) => ok_json(&value),
+		Err(error) => err_text(&tool_error(&error)),
+	}
+}
+
+fn call_solana_billing(name: &str, arguments: &Value) -> Value {
+	let command = match name {
+		"cloud_billing_solana_prepare" => {
+			let Some(plan) = str_arg(arguments, "plan") else {
+				return err_text(
+					"cloud_billing_solana_prepare requires a non-empty `plan` argument.",
+				);
+			};
+			let Some(wallet) = str_arg(arguments, "wallet") else {
+				return err_text(
+					"cloud_billing_solana_prepare requires a non-empty `wallet` argument.",
+				);
+			};
+			SolanaBillingCommand::Prepare {
+				plan,
+				wallet: Some(wallet),
+				payer: str_arg(arguments, "payer"),
+				keypair: None,
+				submit: false,
+				rpc_url: None,
+			}
+		}
+		"cloud_billing_solana_verify" => {
+			let Some(plan) = str_arg(arguments, "plan") else {
+				return err_text(
+					"cloud_billing_solana_verify requires a non-empty `plan` argument.",
+				);
+			};
+			let Some(wallet) = str_arg(arguments, "wallet") else {
+				return err_text(
+					"cloud_billing_solana_verify requires a non-empty `wallet` argument.",
+				);
+			};
+			SolanaBillingCommand::Verify {
+				plan,
+				wallet: Some(wallet),
+				keypair: None,
+				tx: str_arg(arguments, "tx_signature"),
+			}
+		}
+		"cloud_billing_solana_cancel_prepare" => {
+			SolanaBillingCommand::Cancel {
+				keypair: None,
+				submit: false,
+				rpc_url: None,
+			}
+		}
+		"cloud_billing_solana_resume_prepare" => {
+			SolanaBillingCommand::Resume {
+				keypair: None,
+				submit: false,
+				rpc_url: None,
+			}
+		}
+		other => return err_text(&format!("unknown cloud MCP tool: {other}")),
+	};
+	run_cloud(
+		arguments,
+		CloudCommand::Billing {
+			command: BillingCommand::Solana { command },
+		},
+	)
+}
+
 /// Executes one cloud or database MCP tool call.
 pub(super) fn call(name: &str, arguments: &Value) -> Value {
 	match name {
-		"cloud_estimate" => {
-			let args = cloud_args(arguments, CloudCommand::Estimate);
-			match crate::cloud::execute_json(&args) {
-				Ok(value) => ok_json(&value),
-				Err(error) => err_text(&tool_error(&error)),
-			}
-		}
+		"cloud_estimate" => run_cloud(arguments, CloudCommand::Estimate),
 		"cloud_deploy" => {
 			let detach = arguments
 				.get("detach")
 				.and_then(Value::as_bool)
 				.unwrap_or(false);
-			let args = cloud_args(arguments, CloudCommand::Deploy { detach });
-			match crate::cloud::execute_json(&args) {
-				Ok(value) => ok_json(&value),
-				Err(error) => err_text(&tool_error(&error)),
-			}
+			run_cloud(arguments, CloudCommand::Deploy { detach })
 		}
-		"cloud_status" => {
-			let args = cloud_args(arguments, CloudCommand::Status);
-			match crate::cloud::execute_json(&args) {
-				Ok(value) => ok_json(&value),
-				Err(error) => err_text(&tool_error(&error)),
-			}
-		}
+		"cloud_status" => run_cloud(arguments, CloudCommand::Status),
 		"cloud_logs" => {
-			let args = cloud_args(
+			run_cloud(
 				arguments,
 				CloudCommand::Logs {
 					follow: false,
@@ -211,24 +401,48 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 					contains: str_arg(arguments, "contains"),
 					limit: u32_arg(arguments, "limit"),
 				},
-			);
-			match crate::cloud::execute_json(&args) {
-				Ok(value) => ok_json(&value),
-				Err(error) => err_text(&tool_error(&error)),
-			}
+			)
 		}
 		"cloud_secrets_list" => {
-			let args = cloud_args(
+			run_cloud(
 				arguments,
 				CloudCommand::Secret {
 					command: SecretCommand::List,
 				},
-			);
-			match crate::cloud::execute_json(&args) {
-				Ok(value) => ok_json(&value),
-				Err(error) => err_text(&tool_error(&error)),
-			}
+			)
 		}
+		"cloud_invite_redeem" => {
+			let Some(code) = str_arg(arguments, "code") else {
+				return err_text("cloud_invite_redeem requires a non-empty `code` argument.");
+			};
+			run_cloud(
+				arguments,
+				CloudCommand::Invite {
+					command: InviteCommand::Redeem { code },
+				},
+			)
+		}
+		"cloud_env_wake" => {
+			let name = str_arg(arguments, "environment");
+			run_cloud(
+				arguments,
+				CloudCommand::Env {
+					command: EnvCommand::Wake { name },
+				},
+			)
+		}
+		"cloud_billing_status" => {
+			run_cloud(
+				arguments,
+				CloudCommand::Billing {
+					command: BillingCommand::Status,
+				},
+			)
+		}
+		"cloud_billing_solana_prepare"
+		| "cloud_billing_solana_verify"
+		| "cloud_billing_solana_cancel_prepare"
+		| "cloud_billing_solana_resume_prepare" => call_solana_billing(name, arguments),
 		"db_check" => {
 			let service = str_arg(arguments, "service");
 			match crate::db::run(
@@ -258,6 +472,7 @@ mod tests {
 			.map(|tool| tool["name"].as_str().unwrap())
 			.collect();
 		assert_eq!(names, NAMES);
+		assert_eq!(NAMES.len(), 13);
 
 		let secrets_tool = schemas
 			.iter()
@@ -269,18 +484,89 @@ mod tests {
 				.unwrap()
 				.contains("Never returns secret values")
 		);
+
+		for (tool_name, required) in [
+			("cloud_invite_redeem", vec!["code"]),
+			("cloud_billing_solana_prepare", vec!["plan", "wallet"]),
+			("cloud_billing_solana_verify", vec!["plan", "wallet"]),
+		] {
+			let schema = schemas
+				.iter()
+				.find(|tool| tool["name"] == tool_name)
+				.unwrap_or_else(|| panic!("missing schema for {tool_name}"));
+			let actual: Vec<&str> = schema["inputSchema"]["required"]
+				.as_array()
+				.expect("required array")
+				.iter()
+				.map(|v| v.as_str().unwrap())
+				.collect();
+			assert_eq!(actual, required, "{tool_name}");
+		}
 	}
 
 	#[test]
 	fn cloud_tools_offer_no_url_argument() {
 		for tool in tools() {
 			let name = tool["name"].as_str().unwrap();
+			assert_eq!(
+				tool["inputSchema"]["additionalProperties"], false,
+				"{name} must disallow additionalProperties"
+			);
 			if name != "db_check" {
+				let props = &tool["inputSchema"]["properties"];
+				assert!(props.get("url").is_none(), "{name} must not offer `url`");
 				assert!(
-					tool["inputSchema"]["properties"].get("url").is_none(),
-					"{name}"
+					props.get("rpc_url").is_none(),
+					"{name} must not offer `rpc_url`"
 				);
 			}
+		}
+	}
+
+	#[test]
+	fn cloud_tools_never_accept_keypair_or_private_key_arguments() {
+		let forbidden = [
+			"keypair",
+			"private_key",
+			"secret_key",
+			"seed",
+			"mnemonic",
+			"submit",
+		];
+		for tool in tools() {
+			let name = tool["name"].as_str().unwrap();
+			let props = &tool["inputSchema"]["properties"];
+			for key in forbidden {
+				assert!(
+					props.get(key).is_none(),
+					"{name} must never expose `{key}` over MCP"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn required_arguments_are_validated_before_contacting_cloud() {
+		for (tool, args, expected) in [
+			("cloud_invite_redeem", json!({}), "`code`"),
+			("cloud_invite_redeem", json!({ "code": "   " }), "`code`"),
+			("cloud_billing_solana_prepare", json!({}), "`plan`"),
+			(
+				"cloud_billing_solana_prepare",
+				json!({ "plan": "pro" }),
+				"`wallet`",
+			),
+			("cloud_billing_solana_verify", json!({}), "`plan`"),
+			(
+				"cloud_billing_solana_verify",
+				json!({ "plan": "pro", "wallet": "" }),
+				"`wallet`",
+			),
+		] {
+			let answer = call(tool, &args);
+			assert_eq!(answer["isError"], true, "{tool}: {answer}");
+			let text = answer["content"][0]["text"].as_str().unwrap();
+			assert!(text.contains(expected), "{tool}: {text}");
 		}
 	}
 

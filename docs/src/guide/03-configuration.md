@@ -303,7 +303,7 @@ project = "notes"
 region = "eu-central"
 
 [cloud.database]
-size = "xs"
+size = "shared"
 backups = "daily"
 
 [cloud.storage.buckets.uploads]
@@ -323,7 +323,7 @@ sleep = "never"
 | `organization`                   | personal org                                           | Organization slug; omit to target your personal organization.                                                                                                                         |
 | `url`                            | hosted cloud                                           | Custom control-plane origin (`https://…`), for self-hosted control planes.                                                                                                            |
 | `region`                         | cloud default                                          | Deployment region slug (for example `"eu-central"`).                                                                                                                                  |
-| `[cloud.database]`               | `size = "xs"`, `backups = "daily"`                     | Managed Postgres size (`"xs"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"off"`, `"daily"`).                                                                                         |
+| `[cloud.database]`               | `size = "shared"`, `backups = "daily"`                 | Managed Postgres size (`"shared"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"off"`, `"daily"`).                                                                                     |
 | `[cloud.storage.buckets.<name>]` | none                                                   | Declares an application object-storage bucket (`public = true \| false`, optional positive `max_size_gb`).                                                                            |
 | `[cloud.environments.<name>]`    | `size = "xs"`, `min = 1`, `max = 1`, `sleep = "never"` | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`"when-idle"` requires `min = 0`), custom domains, and per-service overrides under `services.<name>`. |
 

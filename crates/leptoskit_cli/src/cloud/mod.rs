@@ -3,7 +3,7 @@
 //! and the first-class shipping workflow (`launch`, `deploy`, `status`,
 //! `logs`, `estimate`, and `open`).
 
-mod billing;
+pub(crate) mod billing;
 pub mod client;
 mod credentials;
 pub(crate) mod deploy;
@@ -341,6 +341,11 @@ pub enum EnvCommand {
 		#[arg(long, value_parser = sleep)]
 		sleep: Option<leptoskit_cloud::size::Sleep>,
 	},
+	/// Wakes an idle-hibernated environment by queueing a resume release.
+	Wake {
+		/// Environment name; defaults to `--environment` or `production`.
+		name: Option<String>,
+	},
 	/// Deletes an environment other than production.
 	Delete {
 		name: String,
@@ -555,28 +560,33 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	let result = execute(args, &context)?;
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
-	} else if matches!(args.command, CloudCommand::Logout) {
+		return Ok(());
+	}
+	if matches!(args.command, CloudCommand::Logout) {
 		crate::ui::success("Local cloud credentials removed.");
 		if result["revoked"] == false {
 			crate::ui::warning(
 				"The cloud could not revoke this session. It may still be live on the server.",
 			);
 		}
-	} else if matches!(args.command, CloudCommand::Notifications) {
-		anstream::println!("{}", ship::notifications_text(&result));
-	} else if matches!(
-		args.command,
-		CloudCommand::Billing {
-			command: billing::BillingCommand::Status
-		}
-	) {
-		anstream::println!("{}", billing::status_text(&result));
-	} else if let CloudCommand::Operator { command } = &args.command {
-		anstream::println!("{}", operator::format_output(command, &result));
-	} else {
-		anstream::println!("{}", human(&result));
+		return Ok(());
 	}
+	anstream::println!("{}", format_human(&args.command, &result));
 	Ok(())
+}
+
+fn format_human(command: &CloudCommand, result: &Value) -> String {
+	match command {
+		CloudCommand::Env {
+			command: EnvCommand::Wake { .. },
+		} => ship::wake_text(result),
+		CloudCommand::Notifications => ship::notifications_text(result),
+		CloudCommand::Billing {
+			command: billing::BillingCommand::Status,
+		} => billing::status_text(result),
+		CloudCommand::Operator { command } => operator::format_output(command, result),
+		_ => human(result),
+	}
 }
 
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -893,6 +903,23 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				revision: current.revision,
 				scale,
 			})?)
+		}
+		EnvCommand::Wake { name } => {
+			let environment = name.clone().unwrap_or_else(|| ship::environment(args));
+			ship::announce(
+				args,
+				&organization,
+				&project,
+				&environment,
+				"Waking environment",
+			);
+			value(
+				client.wake_environment(leptoskit_cloud::deployments::WakeEnvironment {
+					organization,
+					project,
+					environment,
+				})?,
+			)
 		}
 		EnvCommand::Delete {
 			name,

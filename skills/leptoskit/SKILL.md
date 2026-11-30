@@ -61,11 +61,14 @@ lk cloud logs --follow
 <!-- {/cloudQuickstart} -->
 
 - When `[cloud].project` is set, plain `lk deploy` ships directly to LeptosKit Cloud (pack → upload → build → rollout).
+- On invite-only clouds, sign in with `lk cloud login` and redeem an operator invite code via `lk cloud invite redeem <code>` (or the web console `/invitations`) before creating projects.
 - Use `lk cloud estimate` before deploying to preview the resolved plan and monthly cost.
-- Manage configuration with `lk cloud var set|list|unset`, `lk cloud secret set <NAME> --from-env <VAR>` (never pass secret values as positional CLI arguments), `lk cloud domain add|verify|list|remove`, `lk cloud env create|update|list|delete`, `lk cloud db show|backups|backup|restore`, `lk cloud rollback <n>`, and `lk cloud usage`.
+- Manage configuration with `lk cloud var set|list|unset`, `lk cloud secret set <NAME> --from-env <VAR>` (never pass secret values as positional CLI arguments), `lk cloud domain add|verify|list|remove`, `lk cloud env create|update|wake|list|delete`, `lk cloud db show|backups|backup|restore` (`[cloud.database]` supports `shared` and dedicated `s`/`m`/`l` tiers with automated `pg_dump`/`pg_restore`), `lk cloud rollback <n>`, and `lk cloud usage`.
+- Inspect billing or self-fund paid plans with `lk cloud billing status` and `lk cloud billing solana prepare|verify|cancel|resume` (autonomous agents holding an organization `billing`-scoped token can pass `--keypair <path> --submit` on the CLI, or prepare unsigned instructions over MCP and sign externally).
+- Wake idle-hibernated environments without touching their databases, secrets, or custom domains using `lk cloud env wake [name]`.
 - Declare application object-storage buckets under `[cloud.storage.buckets.<name>]` (`public`, `max_size_gb`) in `leptoskit.toml`.
 - Every `lk cloud` command supports `--json`, `--org`, `--project`, and `-e / --environment`.
-- Operator binaries installed beside `lk` or on `PATH` dispatch Cargo-style via `lk cloud <name>` (`lk cloud platform`, `lk cloud worker`, `lk cloud control`).
+- Operator binaries installed beside `lk` or on `PATH` dispatch Cargo-style via `lk cloud <name>` (`lk cloud platform`, `lk cloud worker`, `lk cloud control`, plus built-in `lk cloud operator invite|solana`).
 
 ## Self-hosted infrastructure and analytics (`lk infra`)
 
@@ -178,6 +181,15 @@ When something looks wrong in an app running under `leptoskit dev`, read the app
 9. `cloud_status` reads an environment's live HTTPS hostname and process readiness.
 10. `cloud_logs` reads recent runtime logs (`process`, `since_minutes`, `contains`, `limit`).
 11. `cloud_secrets_list` returns configured secret names and version metadata only — never secret values.
+12. `cloud_invite_redeem` redeems an invite code (`code`, optional `org`) on an invite-only cloud (requires a signed-in person via `lk cloud login`).
+13. `cloud_env_wake` wakes an idle-hibernated environment (`environment`, `org`, `project`) while preserving its database, secrets, and domains.
+14. `cloud_billing_status` inspects the organization's plan, billing provider (Stripe or Solana), renewal status, and Solana subscription details (`org`).
+15. `cloud_billing_solana_prepare` prepares unsigned on-chain Solana Subscriptions instructions (`plan`, `wallet`, optional `payer`, `org`); never accepts keypair paths or private keys — sign externally and confirm with `cloud_billing_solana_verify`.
+16. `cloud_billing_solana_verify` verifies a signed and submitted Solana subscription delegation on-chain (`plan`, `wallet`, optional `tx_signature`, `org`) and activates/syncs the plan.
+17. `cloud_billing_solana_cancel_prepare` prepares an unsigned Solana `CancelSubscription` transaction (`org`) to stop renewing at period end.
+18. `cloud_billing_solana_resume_prepare` prepares an unsigned Solana `ResumeSubscription` transaction (`org`) to resume renewal before period end.
+
+Cloud MCP tools never accept `url` or `rpc_url` (cloud origin comes only from `LEPTOSKIT_CLOUD_URL` or `[cloud].url`), never return secret values, and never accept private keys or keypair files.
 
 `leptoskit device sanity` installs and opens a native app, then injects tap, long press, pan, and pinch where that target can. `leptoskit device install` and `leptoskit device open` do the two steps on their own.
 

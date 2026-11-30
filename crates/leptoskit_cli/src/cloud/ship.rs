@@ -527,3 +527,13 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 	}
 	lines.join("\n")
 }
+
+/// Human-readable formatting for `lk cloud env wake`.
+pub(super) fn wake_text(result: &Value) -> String {
+	let environment = super::printable(result["environment"].as_str().unwrap_or("environment"));
+	if result["queued"].as_bool() == Some(true) {
+		format!("Waking {environment} (release job queued).")
+	} else {
+		format!("{environment} is already awake.")
+	}
+}

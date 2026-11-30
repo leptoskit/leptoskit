@@ -628,6 +628,13 @@ mod tests {
 				"cloud_status",
 				"cloud_logs",
 				"cloud_secrets_list",
+				"cloud_invite_redeem",
+				"cloud_env_wake",
+				"cloud_billing_status",
+				"cloud_billing_solana_prepare",
+				"cloud_billing_solana_verify",
+				"cloud_billing_solana_cancel_prepare",
+				"cloud_billing_solana_resume_prepare",
 				"db_check",
 			]
 		);
