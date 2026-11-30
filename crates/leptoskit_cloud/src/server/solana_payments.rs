@@ -26,6 +26,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::billing::SubscriptionStatus;
+use crate::operator::CollectibleSolanaSubscription;
 use crate::solana::PlanAccount;
 use crate::solana::PlanStatus;
 use crate::solana::PlanTerms;
@@ -52,6 +53,7 @@ use crate::solana::is_expired;
 use crate::solana::period_seconds;
 use crate::solana::resume_subscription_ix;
 use crate::solana::subscribe_ix;
+use crate::solana::system_program_id;
 
 /// Maximum time a single Solana JSON-RPC HTTP call may take.
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -754,9 +756,23 @@ pub struct SolanaPaymentsConfig {
 	pub token_program: SolanaAddress,
 	/// Configured paid plans keyed by cloud plan slug (for example `"pro"`).
 	pub plans: BTreeMap<String, SolanaPlanSpec>,
+	/// Whether paid Solana organisations may raise their monthly spend cap
+	/// above the base plan cap and accrue metered overages for operator pull
+	/// collection (`LEPTOSKIT_CLOUD_SOLANA_OVERAGES=true`, default `false`).
+	pub allow_overages: bool,
 }
 
 impl SolanaPaymentsConfig {
+	/// Environment variable enabling metered overages for Solana-billed
+	/// organisations.
+	pub const OVERAGES_ENV: &str = "LEPTOSKIT_CLOUD_SOLANA_OVERAGES";
+
+	/// Whether metered overages are enabled for paid Solana organisations.
+	#[must_use]
+	pub const fn allows_overages(&self) -> bool {
+		self.allow_overages
+	}
+
 	/// Looks up a configured plan by slug.
 	pub fn plan_spec(&self, slug: &str) -> Option<&SolanaPlanSpec> {
 		self.plans.get(slug)
@@ -1741,6 +1757,247 @@ pub async fn sync_subscriptions_batch(
 	Ok(out)
 }
 
+/// Candidate Solana-billed organisation handed to
+/// [`inspect_collectible_subscriptions`] for batched on-chain due-pull
+/// evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SolanaCollectibleCandidate {
+	pub organization_id: Uuid,
+	pub organization_slug: String,
+	pub plan_slug: String,
+	pub subscriber: SolanaAddress,
+	pub plan_pda: SolanaAddress,
+	pub billing_period: String,
+	pub overage_amount_minor: u64,
+	pub spend_cap_minor: Option<u64>,
+	pub last_pulled_at: Option<Timestamp>,
+}
+
+struct DerivedCollectible<'a> {
+	candidate: &'a SolanaCollectibleCandidate,
+	authority_pda: SolanaAddress,
+	subscription_pda: SolanaAddress,
+	subscriber_ata: SolanaAddress,
+}
+
+/// Inspects live on-chain `Plan`, `SubscriptionAuthority`, and
+/// `SubscriptionDelegation` accounts for `candidates` in a single batched
+/// `getMultipleAccounts` round-trip and returns every organisation currently
+/// due for a recurring pull or carrying pending metered overage minor units.
+pub async fn inspect_collectible_subscriptions(
+	config: &SolanaPaymentsConfig,
+	candidates: &[SolanaCollectibleCandidate],
+	now: Timestamp,
+) -> Result<Vec<CollectibleSolanaSubscription>, SolanaBillingError> {
+	if candidates.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut derived = Vec::with_capacity(candidates.len());
+	let mut unique = BTreeSet::new();
+
+	for candidate in candidates {
+		let authority_pda =
+			find_subscription_authority(&config.program_id, &candidate.subscriber, &config.mint)
+				.ok_or(SolanaError::NoViableBump)?
+				.address;
+		let subscription_pda = find_subscription_delegation(
+			&config.program_id,
+			&candidate.plan_pda,
+			&candidate.subscriber,
+		)
+		.ok_or(SolanaError::NoViableBump)?
+		.address;
+		let subscriber_ata = find_associated_token_address(
+			&candidate.subscriber,
+			&config.mint,
+			&config.token_program,
+		)
+		.ok_or(SolanaError::NoViableBump)?
+		.address;
+
+		unique.insert(candidate.plan_pda);
+		unique.insert(authority_pda);
+		unique.insert(subscription_pda);
+
+		derived.push(DerivedCollectible {
+			candidate,
+			authority_pda,
+			subscription_pda,
+			subscriber_ata,
+		});
+	}
+
+	let addresses: Vec<SolanaAddress> = unique.into_iter().collect();
+	let fetched = config.rpc.get_multiple_accounts(&addresses).await?;
+	if fetched.len() != addresses.len() {
+		return Err(SolanaRpcError::InvalidResponse.into());
+	}
+
+	let accounts: BTreeMap<SolanaAddress, RpcAccount> = addresses
+		.into_iter()
+		.zip(fetched)
+		.filter_map(|(addr, maybe)| maybe.map(|account| (addr, account)))
+		.collect();
+
+	let now_ts = now.timestamp();
+	let mut out = Vec::new();
+	for item in &derived {
+		if let Some(collectible) = evaluate_collectible_candidate(config, &accounts, item, now_ts)?
+		{
+			out.push(collectible);
+		}
+	}
+
+	Ok(out)
+}
+
+fn evaluate_collectible_candidate(
+	config: &SolanaPaymentsConfig,
+	accounts: &BTreeMap<SolanaAddress, RpcAccount>,
+	item: &DerivedCollectible<'_>,
+	now_ts: i64,
+) -> Result<Option<CollectibleSolanaSubscription>, SolanaBillingError> {
+	let Some(raw_plan) = accounts.get(&item.candidate.plan_pda) else {
+		return Ok(None);
+	};
+	if raw_plan.owner != config.program_id {
+		return Ok(None);
+	}
+	let Ok(plan) = PlanAccount::decode(&raw_plan.data) else {
+		return Ok(None);
+	};
+	if plan.owner != config.merchant
+		|| plan.data.mint != config.mint
+		|| is_expired(plan.data.end_ts, now_ts)
+	{
+		return Ok(None);
+	}
+
+	let Some(raw_auth) = accounts.get(&item.authority_pda) else {
+		return Ok(None);
+	};
+	if raw_auth.owner != config.program_id {
+		return Ok(None);
+	}
+	let Ok(authority) = SubscriptionAuthorityAccount::decode(&raw_auth.data) else {
+		return Ok(None);
+	};
+	if authority.user != item.candidate.subscriber || authority.token_mint != config.mint {
+		return Ok(None);
+	}
+
+	let Some(raw_sub) = accounts.get(&item.subscription_pda) else {
+		return Ok(None);
+	};
+	if raw_sub.owner != config.program_id {
+		return Ok(None);
+	}
+	let Ok(delegation) = SubscriptionDelegationAccount::decode(&raw_sub.data) else {
+		return Ok(None);
+	};
+	if delegation.header.delegator != item.candidate.subscriber
+		|| delegation.header.delegatee != item.candidate.plan_pda
+		|| delegation.header.init_id != authority.init_id
+		|| check_plan_terms(&delegation.terms, &plan.data.terms).is_err()
+		|| is_expired(delegation.expires_at_ts, now_ts)
+	{
+		return Ok(None);
+	}
+
+	let Ok(period_len) = period_seconds(delegation.terms.period_hours) else {
+		return Ok(None);
+	};
+	let allowance = RecurringAllowance {
+		period_start: delegation.current_period_start_ts,
+		pulled: delegation.amount_pulled_in_period,
+		amount_per_period: delegation.terms.amount,
+		period_seconds: period_len as u64,
+		expiry: delegation.expires_at_ts,
+	};
+	let Ok(advanced) = allowance.advance(now_ts) else {
+		return Ok(None);
+	};
+	let Ok(period_end_ts) = compute_period_end(&delegation, plan.data.end_ts, now_ts) else {
+		return Ok(None);
+	};
+
+	let remaining_period_allowance = advanced.amount_per_period.saturating_sub(advanced.pulled);
+	let already_pulled_in_current_period = advanced.pulled > 0
+		&& item
+			.candidate
+			.last_pulled_at
+			.is_some_and(|pulled_at| pulled_at.timestamp() >= advanced.period_start);
+
+	let base_amount_minor = if now_ts < advanced.period_start
+		|| (config.allow_overages && already_pulled_in_current_period)
+	{
+		0
+	} else {
+		remaining_period_allowance
+	};
+	let overage_amount_minor = if config.allow_overages {
+		item.candidate.overage_amount_minor
+	} else {
+		0
+	};
+	let total_due_minor = base_amount_minor.saturating_add(overage_amount_minor);
+	if total_due_minor == 0 {
+		return Ok(None);
+	}
+
+	let next_pull_ts = if base_amount_minor > 0 {
+		advanced.period_start
+	} else {
+		period_end_ts
+	};
+	let Ok(next_pull_at) = timestamp_from_unix(next_pull_ts) else {
+		return Ok(None);
+	};
+
+	let treasury = plan
+		.data
+		.destinations
+		.iter()
+		.copied()
+		.find(|addr| *addr != system_program_id())
+		.unwrap_or(plan.owner);
+	let treasury_ata =
+		find_associated_token_address(&treasury, &config.mint, &config.token_program)
+			.ok_or(SolanaError::NoViableBump)?
+			.address;
+
+	let plan_slug = config
+		.plan_slug_for_pda(&item.candidate.plan_pda)
+		.unwrap_or(item.candidate.plan_slug.as_str())
+		.to_owned();
+
+	Ok(Some(CollectibleSolanaSubscription {
+		organization_id: item.candidate.organization_id,
+		organization_slug: item.candidate.organization_slug.clone(),
+		plan_slug,
+		subscriber: item.candidate.subscriber.to_string(),
+		plan_pda: item.candidate.plan_pda.to_string(),
+		delegation_pda: item.subscription_pda.to_string(),
+		authority_pda: item.authority_pda.to_string(),
+		subscriber_ata: item.subscriber_ata.to_string(),
+		mint: config.mint.to_string(),
+		treasury: treasury.to_string(),
+		treasury_ata: treasury_ata.to_string(),
+		program_id: config.program_id.to_string(),
+		token_program: config.token_program.to_string(),
+		rpc_url: config.rpc_url_public.clone(),
+		cluster: config.cluster.clone(),
+		base_amount_minor,
+		overage_amount_minor,
+		total_due_minor,
+		spend_cap_minor: item.candidate.spend_cap_minor,
+		next_pull_at,
+		billing_period: item.candidate.billing_period.clone(),
+		last_pulled_at: item.candidate.last_pulled_at,
+	}))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1809,6 +2066,7 @@ mod tests {
 				mint,
 				token_program,
 				plans,
+				allow_overages: false,
 			};
 
 			Self {
@@ -2661,5 +2919,71 @@ mod tests {
 				reason: SolanaInactiveReason::AuthorityMissing
 			}
 		);
+	}
+
+	#[tokio::test]
+	async fn inspect_collectible_subscriptions_handles_rollover_and_overages() {
+		let mut env = TestEnv::new();
+		env.config.allow_overages = true;
+		let start = 1_750_000_000_i64;
+		let period_secs = 720_i64 * 3600;
+		env.seed_active_subscription(55, start, 0);
+
+		let org_id = Uuid::now_v7();
+		let candidate = SolanaCollectibleCandidate {
+			organization_id: org_id,
+			organization_slug: "acme".to_owned(),
+			plan_slug: "pro".to_owned(),
+			subscriber: env.subscriber,
+			plan_pda: env.plan_pda,
+			billing_period: "2026-11".to_owned(),
+			overage_amount_minor: 0,
+			spend_cap_minor: Some(5_000),
+			last_pulled_at: None,
+		};
+
+		// Already pulled full amount in current period with 0 overage -> not
+		// collectible.
+		let none_due = inspect_collectible_subscriptions(
+			&env.config,
+			std::slice::from_ref(&candidate),
+			at(start + 100),
+		)
+		.await
+		.unwrap();
+		assert_eq!(none_due, Vec::new());
+
+		// Pending overage surfaces even when base is already pulled in current
+		// period.
+		let mut with_overage = candidate.clone();
+		with_overage.overage_amount_minor = 450;
+		let overage_only = inspect_collectible_subscriptions(
+			&env.config,
+			std::slice::from_ref(&with_overage),
+			at(start + 100),
+		)
+		.await
+		.unwrap();
+		assert_eq!(overage_only.len(), 1);
+		assert_eq!(overage_only[0].base_amount_minor, 0);
+		assert_eq!(overage_only[0].overage_amount_minor, 450);
+		assert_eq!(overage_only[0].total_due_minor, 450);
+		assert_eq!(overage_only[0].next_pull_at, at(start + period_secs));
+
+		// After period rollover, RecurringAllowance::advance resets pulled to 0
+		// so full base + overage is due.
+		let rollover = inspect_collectible_subscriptions(
+			&env.config,
+			std::slice::from_ref(&with_overage),
+			at(start + period_secs + 10),
+		)
+		.await
+		.unwrap();
+		assert_eq!(rollover.len(), 1);
+		assert_eq!(rollover[0].base_amount_minor, 20_000_000);
+		assert_eq!(rollover[0].overage_amount_minor, 450);
+		assert_eq!(rollover[0].total_due_minor, 20_000_450);
+		assert_eq!(rollover[0].next_pull_at, at(start + period_secs));
+		assert_eq!(rollover[0].treasury, env.config.merchant.to_string());
 	}
 }

@@ -1021,3 +1021,469 @@ pub(crate) async fn revoke_cloud_invite(
 	.await?;
 	Ok(cloud_invite_summary(&row))
 }
+
+/// `payment_events.kind` recorded for confirmed Solana `TransferSubscription`
+/// pulls.
+const SOLANA_COLLECTION_EVENT_KIND: &str = "solana.collection";
+
+/// Maximum Solana billing accounts inspected per
+/// `solana_collectible_subscriptions` call (3 unique PDAs per org fits within a
+/// single 100-account RPC batch when <= 33 orgs, and `HttpSolanaRpc` chunks
+/// automatically beyond 100).
+const MAX_SOLANA_COLLECTIBLES: u64 = 500;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LoadCollectibleCandidates {
+	organization: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LoadedCollectibleCandidate {
+	organization_id: Uuid,
+	organization_slug: String,
+	plan_slug: String,
+	subscriber: String,
+	plan_pda: String,
+	billing_period: String,
+	overage_amount_minor: u64,
+	spend_cap_minor: Option<u64>,
+	last_pulled_at: Option<leptoskit_db::Timestamp>,
+}
+
+impl rpc::Operation for LoadCollectibleCandidates {
+	type Context = rpc::QueryCx;
+	type Output = Vec<LoadedCollectibleCandidate>;
+
+	const KIND: rpc::Kind = rpc::Kind::Query;
+	const NAME: &'static str = "solana_collectible_subscriptions";
+
+	fn run(
+		self,
+		cx: &rpc::QueryCx,
+	) -> impl Future<Output = rpc::Result<Vec<LoadedCollectibleCandidate>>> + Send {
+		load_collectible_candidates(cx, self)
+	}
+}
+
+async fn load_collectible_candidates(
+	cx: &rpc::QueryCx,
+	args: LoadCollectibleCandidates,
+) -> rpc::Result<Vec<LoadedCollectibleCandidate>> {
+	operator(cx.db(), cx.context()).await?;
+	let services = services(cx.context())?;
+
+	let filter_org = match args.organization.as_deref() {
+		Some(slug) => {
+			let org = Organization::query()
+				.filter(|row| row.slug.eq(slug))
+				.first(cx.db())
+				.await?
+				.ok_or_else(|| {
+					rpc::Error::not_found(format!(
+						"organization_not_found: there is no organisation `{}`",
+						super::shown(slug)
+					))
+				})?;
+			Some(org)
+		}
+		None => None,
+	};
+
+	if services.shipping().solana_payments.is_none() {
+		return Ok(Vec::new());
+	}
+
+	let billing_accounts = if let Some(org) = &filter_org {
+		let org_id = org.id;
+		crate::tables::BillingAccount::query()
+			.filter(|row| {
+				row.organization_id.eq(org_id)
+					& row
+						.provider
+						.eq(crate::billing::BillingProvider::Solana.code())
+					& row.solana_subscriber.is_not_null()
+					& row.solana_plan_pda.is_not_null()
+					& (row
+						.status
+						.eq(crate::billing::SubscriptionStatus::Trialing.code())
+						| row
+							.status
+							.eq(crate::billing::SubscriptionStatus::Active.code())
+						| row
+							.status
+							.eq(crate::billing::SubscriptionStatus::PastDue.code()))
+			})
+			.all(cx.db())
+			.await?
+	} else {
+		crate::tables::BillingAccount::query()
+			.filter(|row| {
+				row.provider
+					.eq(crate::billing::BillingProvider::Solana.code())
+					& row.solana_subscriber.is_not_null()
+					& row.solana_plan_pda.is_not_null()
+					& (row
+						.status
+						.eq(crate::billing::SubscriptionStatus::Trialing.code())
+						| row
+							.status
+							.eq(crate::billing::SubscriptionStatus::Active.code())
+						| row
+							.status
+							.eq(crate::billing::SubscriptionStatus::PastDue.code()))
+			})
+			.order_by(|row| row.created_at.asc())
+			.limit(MAX_SOLANA_COLLECTIBLES)
+			.all(cx.db())
+			.await?
+	};
+
+	if billing_accounts.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let orgs: std::collections::HashMap<Id<Organization>, Organization> =
+		if let Some(org) = filter_org {
+			std::collections::HashMap::from([(org.id, org)])
+		} else {
+			let ids: Vec<Id<Organization>> = billing_accounts
+				.iter()
+				.map(|row| row.organization_id)
+				.collect();
+			Organization::query()
+				.filter(|row| row.id.in_list(ids))
+				.all(cx.db())
+				.await?
+				.into_iter()
+				.map(|org| (org.id, org))
+				.collect()
+		};
+
+	let billing_period = super::metering::period(leptoskit_db::now());
+	let mut out = Vec::with_capacity(billing_accounts.len());
+
+	for account in billing_accounts {
+		let (Some(subscriber), Some(plan_pda)) = (
+			account.solana_subscriber.clone(),
+			account.solana_plan_pda.clone(),
+		) else {
+			continue;
+		};
+		let Some(org) = orgs.get(&account.organization_id) else {
+			continue;
+		};
+		let (overage_amount_minor, spend_cap_minor) = super::billing::pending_solana_overage(
+			cx.db(),
+			services.shipping(),
+			org,
+			&billing_period,
+		)
+		.await?;
+		let org_id = org.id;
+		let last_pulled_at = crate::tables::PaymentEvent::query()
+			.filter(|row| {
+				row.organization_id.eq(Some(org_id)) & row.kind.eq(SOLANA_COLLECTION_EVENT_KIND)
+			})
+			.order_by(|row| row.created_at.desc())
+			.first(cx.db())
+			.await?
+			.map(|row| row.created_at);
+
+		out.push(LoadedCollectibleCandidate {
+			organization_id: org.id.uuid(),
+			organization_slug: org.slug.clone(),
+			plan_slug: org.plan.clone(),
+			subscriber,
+			plan_pda,
+			billing_period: billing_period.clone(),
+			overage_amount_minor,
+			spend_cap_minor,
+			last_pulled_at,
+		});
+	}
+
+	Ok(out)
+}
+
+pub(crate) async fn solana_collectible_subscriptions(
+	cx: &rpc::ActionCx,
+	organization: Option<String>,
+) -> rpc::Result<Vec<crate::operator::CollectibleSolanaSubscription>> {
+	let services = services(cx.context())?;
+	let loaded = cx.query(LoadCollectibleCandidates { organization }).await?;
+	if loaded.is_empty() {
+		return Ok(Vec::new());
+	}
+	let Some(config) = &services.shipping().solana_payments else {
+		return Ok(Vec::new());
+	};
+
+	let mut candidates = Vec::with_capacity(loaded.len());
+	for row in loaded {
+		let (Ok(subscriber), Ok(plan_pda)) = (
+			crate::solana::SolanaAddress::parse(&row.subscriber),
+			crate::solana::SolanaAddress::parse(&row.plan_pda),
+		) else {
+			continue;
+		};
+		candidates.push(super::solana_payments::SolanaCollectibleCandidate {
+			organization_id: row.organization_id,
+			organization_slug: row.organization_slug,
+			plan_slug: row.plan_slug,
+			subscriber,
+			plan_pda,
+			billing_period: row.billing_period,
+			overage_amount_minor: row.overage_amount_minor,
+			spend_cap_minor: row.spend_cap_minor,
+			last_pulled_at: row.last_pulled_at,
+		});
+	}
+
+	super::solana_payments::inspect_collectible_subscriptions(
+		config,
+		&candidates,
+		leptoskit_db::now(),
+	)
+	.await
+	.map_err(super::subscriptions::map_solana_error)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RecordSolanaCollectionTx {
+	organization: String,
+	billing_period: String,
+	tx_signature: String,
+	amount_minor: u64,
+	overage_amount_minor: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RecordSolanaCollectionOutcome {
+	receipt: crate::operator::RecordedSolanaCollection,
+	subscriber: Option<String>,
+	plan_pda: Option<String>,
+}
+
+impl rpc::Operation for RecordSolanaCollectionTx {
+	type Context = rpc::MutationCx;
+	type Output = RecordSolanaCollectionOutcome;
+
+	const KIND: rpc::Kind = rpc::Kind::Mutation;
+	const NAME: &'static str = "record_solana_collection";
+
+	fn run(
+		self,
+		cx: &rpc::MutationCx,
+	) -> impl Future<Output = rpc::Result<RecordSolanaCollectionOutcome>> + Send {
+		record_solana_collection_tx(cx, self)
+	}
+}
+
+async fn record_solana_collection_tx(
+	cx: &rpc::MutationCx,
+	args: RecordSolanaCollectionTx,
+) -> rpc::Result<RecordSolanaCollectionOutcome> {
+	let account = operator(cx.tx(), cx.context()).await?;
+	let services = services(cx.context())?;
+	if services.shipping().solana_payments.is_none() {
+		return Err(rpc::Error::conflict(
+			"payments_unavailable: this cloud doesn't take Solana payment",
+		));
+	}
+	if !super::metering::is_period(&args.billing_period) {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_period: `{}` isn't a month; write one as `2026-11`",
+			super::shown(&args.billing_period)
+		)));
+	}
+	let tx_signature = super::subscriptions::validate_tx_signature(Some(args.tx_signature))?
+		.ok_or_else(|| {
+			rpc::Error::invalid(
+				"invalid_tx_signature: transaction signature must be a valid base58 64-byte \
+				 signature",
+			)
+		})?;
+	if args.amount_minor == 0 || args.overage_amount_minor > args.amount_minor {
+		return Err(rpc::Error::invalid(
+			"invalid_amount: `amount_minor` must be positive and >= `overage_amount_minor`",
+		));
+	}
+
+	let org = Organization::query()
+		.filter(|row| row.slug.eq(args.organization.as_str()))
+		.first(cx.tx())
+		.await?
+		.ok_or_else(|| {
+			rpc::Error::not_found(format!(
+				"organization_not_found: there is no organisation `{}`",
+				super::shown(&args.organization)
+			))
+		})?;
+	let org_id = org.id;
+	let mut billing_account = crate::tables::BillingAccount::query()
+		.filter(|row| row.organization_id.eq(org_id))
+		.first(cx.tx())
+		.await?
+		.filter(|row| {
+			row.provider.as_deref() == Some(crate::billing::BillingProvider::Solana.code())
+		})
+		.ok_or_else(|| {
+			rpc::Error::conflict(format!(
+				"no_solana_subscription: `{}` has no Solana subscription",
+				org.slug
+			))
+		})?;
+
+	let event_key = format!(
+		"solana_collect:{}:{}:{tx_signature}",
+		org_id.uuid(),
+		args.billing_period
+	);
+	let existing = crate::tables::PaymentEvent::query()
+		.filter(|row| row.event.eq(event_key.as_str()))
+		.first(cx.tx())
+		.await?;
+
+	let (recorded, collected_at) = if let Some(existing) = existing {
+		(false, existing.created_at)
+	} else {
+		match (crate::tables::NewPaymentEvent {
+			event: event_key.clone(),
+			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
+			organization_id: Some(org_id),
+		})
+		.insert(cx.tx())
+		.await
+		{
+			Ok(inserted) => {
+				billing_account.solana_tx_signature = Some(tx_signature.clone());
+				billing_account.save(cx.tx()).await?;
+
+				if args.overage_amount_minor > 0 {
+					let delta = i64::try_from(args.overage_amount_minor).unwrap_or(i64::MAX);
+					let meter = super::billing::SOLANA_OVERAGE_METER;
+					if let Some(mut export_row) = crate::tables::MeterExport::query()
+						.filter(|row| {
+							row.organization_id.eq(org_id)
+								& row.period.eq(args.billing_period.as_str())
+								& row.meter.eq(meter)
+						})
+						.first(cx.tx())
+						.await?
+					{
+						export_row.exported_quantity =
+							export_row.exported_quantity.saturating_add(delta);
+						export_row.save(cx.tx()).await?;
+					} else {
+						crate::tables::NewMeterExport {
+							organization_id: org_id,
+							period: args.billing_period.clone(),
+							meter: meter.to_owned(),
+							exported_quantity: delta,
+						}
+						.insert(cx.tx())
+						.await?;
+					}
+				}
+
+				audit::record(
+					cx.tx(),
+					&Actor::Person(account),
+					"billing.solana_collect",
+					Some(org_id),
+					None,
+					Some(format!(
+						"{} {} minor (overage {}) {tx_signature}",
+						args.billing_period, args.amount_minor, args.overage_amount_minor
+					)),
+					&client(cx.context()),
+				)
+				.await?;
+
+				(true, inserted.created_at)
+			}
+			Err(leptoskit_db::DbError::Conflict { .. }) => {
+				let raced = crate::tables::PaymentEvent::query()
+					.filter(|row| row.event.eq(event_key.as_str()))
+					.first(cx.tx())
+					.await?
+					.ok_or_else(|| rpc::Error::conflict("solana collection raced"))?;
+				(false, raced.created_at)
+			}
+			Err(error) => return Err(error.into()),
+		}
+	};
+
+	Ok(RecordSolanaCollectionOutcome {
+		receipt: crate::operator::RecordedSolanaCollection {
+			organization_id: org_id.uuid(),
+			organization_slug: org.slug,
+			billing_period: args.billing_period,
+			tx_signature,
+			amount_minor: args.amount_minor,
+			overage_amount_minor: args.overage_amount_minor,
+			recorded,
+			collected_at,
+			synced: false,
+		},
+		subscriber: billing_account.solana_subscriber,
+		plan_pda: billing_account.solana_plan_pda,
+	})
+}
+
+pub(crate) async fn record_solana_collection(
+	cx: &rpc::ActionCx,
+	organization: String,
+	billing_period: String,
+	tx_signature: String,
+	amount_minor: u64,
+	overage_amount_minor: u64,
+) -> rpc::Result<crate::operator::RecordedSolanaCollection> {
+	let services = services(cx.context())?;
+	let mut outcome = cx
+		.mutate(RecordSolanaCollectionTx {
+			organization,
+			billing_period,
+			tx_signature,
+			amount_minor,
+			overage_amount_minor,
+		})
+		.await?;
+
+	if let Some(config) = &services.shipping().solana_payments
+		&& let (Some(sub_text), Some(plan_text)) =
+			(outcome.subscriber.as_deref(), outcome.plan_pda.as_deref())
+		&& let (Ok(subscriber), Ok(plan_pda)) = (
+			crate::solana::SolanaAddress::parse(sub_text),
+			crate::solana::SolanaAddress::parse(plan_text),
+		) {
+		match super::solana_payments::sync_subscriptions_batch(
+			config,
+			&[(outcome.receipt.organization_id, subscriber, plan_pda)],
+			leptoskit_db::now(),
+		)
+		.await
+		{
+			Ok(items) => {
+				let mut woke = false;
+				for item in items {
+					if super::subscriptions::apply_synced_solana(services, config, item).await? {
+						woke = true;
+					}
+				}
+				if woke {
+					jobs::wake(services);
+				}
+				outcome.receipt.synced = true;
+			}
+			Err(error) => {
+				eprintln!(
+					"leptoskit-cloud: post-collection Solana sync skipped for {}: {error}",
+					outcome.receipt.organization_slug
+				);
+			}
+		}
+	}
+
+	Ok(outcome.receipt)
+}

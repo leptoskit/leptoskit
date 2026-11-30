@@ -579,7 +579,8 @@ impl Fixture {
 			| "cloud_invites"
 			| "cluster_environments"
 			| "notification_tenants"
-			| "report_notifications" => json!({}),
+			| "report_notifications"
+			| "solana_collectible_subscriptions" => json!({}),
 			"rpc.service_token" => json!({ "service": "billing" }),
 			"create_organization" => json!({ "slug": "new-team", "name": "New team" }),
 			"accept_invitation" => json!({ "token": "0".repeat(64) }),
@@ -808,6 +809,14 @@ impl Fixture {
 			"reconcile" => json!({ "job": nothing, "found": { "found": "applied" } }),
 			"issue_cloud_invite" => json!({ "note": "matrix" }),
 			"revoke_cloud_invite" => json!({ "invite": nothing }),
+			"record_solana_collection" => {
+				json!({
+					"organization": organization,
+					"billing_period": "2026-11",
+					"tx_signature": leptoskit_db::base58::encode(&[1u8; 64]),
+					"amount_minor": 1000,
+				})
+			}
 			other => panic!("`{other}` has no arguments in the matrix: add them"),
 		}
 	}
@@ -984,6 +993,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
+				"record_solana_collection" => Outcome::Refused(409, "payments_unavailable"),
 				_ => Outcome::Answered(200),
 			};
 			assert!(

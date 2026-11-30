@@ -869,6 +869,29 @@ mod subscriptions {
 		)
 		.await;
 	}
+
+	#[tokio::test]
+	async fn solana_collector_and_metered_overages_with_spend_cap_enforcement() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let solana = subscriptions::SolanaTestCluster::new();
+		let app = support::app_with(
+			db,
+			subscriptions::taking_solana_payments_with_overages(&solana),
+		)
+		.await;
+		subscriptions::solana_collector_and_metered_overages_with_spend_cap_enforcement(
+			&app, &solana,
+		)
+		.await;
+	}
 }
 
 /// Publishing on Postgres.

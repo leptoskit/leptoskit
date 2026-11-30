@@ -8,6 +8,7 @@ pub mod client;
 mod credentials;
 pub(crate) mod deploy;
 mod external;
+mod operator;
 pub(crate) mod ship;
 mod stores;
 #[cfg(test)]
@@ -231,6 +232,11 @@ pub enum CloudCommand {
 	Link {
 		#[arg(long)]
 		force: bool,
+	},
+	/// Operator-only cloud administration (invites and Solana collection).
+	Operator {
+		#[command(subcommand)]
+		command: operator::OperatorCommand,
 	},
 	/// Cargo-style external subcommand: invokes `leptoskit-cloud-<name>` beside
 	/// `lk` or on `PATH`.
@@ -565,6 +571,8 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		}
 	) {
 		anstream::println!("{}", billing::status_text(&result));
+	} else if let CloudCommand::Operator { command } = &args.command {
+		anstream::println!("{}", operator::format_output(command, &result));
 	} else {
 		anstream::println!("{}", human(&result));
 	}
@@ -575,6 +583,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let client = &context.client;
 	let requirement = match &args.command {
 		CloudCommand::Invite { .. } => Requirement::Person,
+		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
 		CloudCommand::Billing { command } => {
@@ -600,7 +609,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		_ => Requirement::SignedIn,
 	};
 	let person_only = match requirement {
-		Requirement::Person => true,
+		Requirement::Person | Requirement::Operator => true,
 		Requirement::Organization(permission) | Requirement::Project(permission) => {
 			permission.requires_person()
 		}
@@ -693,6 +702,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Publications { command } => stores::publications(command, args, context),
 		CloudCommand::Usage { period } => stores::usage(args, context, period.clone()),
 		CloudCommand::Billing { command } => billing::run(command, args, context),
+		CloudCommand::Operator { command } => operator::run(command, args, context),
 		CloudCommand::External(_) => {
 			anyhow::bail!("External cloud subcommands cannot run through JSON RPC execution.")
 		}

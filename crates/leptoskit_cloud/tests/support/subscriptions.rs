@@ -1392,6 +1392,13 @@ impl SolanaTestCluster {
 	}
 
 	pub fn config(&self) -> leptoskit_cloud::server::SolanaPaymentsConfig {
+		self.config_with_overages(false)
+	}
+
+	pub fn config_with_overages(
+		&self,
+		allow_overages: bool,
+	) -> leptoskit_cloud::server::SolanaPaymentsConfig {
 		leptoskit_cloud::server::SolanaPaymentsConfig {
 			rpc: Arc::clone(&self.rpc) as leptoskit_cloud::server::SharedSolanaRpc,
 			rpc_url_public: "https://api.devnet.solana.com".to_owned(),
@@ -1410,6 +1417,7 @@ impl SolanaTestCluster {
 					created_at: self.created_at,
 				},
 			)]),
+			allow_overages,
 		}
 	}
 
@@ -1421,6 +1429,21 @@ impl SolanaTestCluster {
 		subscriber: leptoskit_cloud::solana::SolanaAddress,
 		delegated_amount: u64,
 		expires_at_ts: i64,
+	) -> (
+		leptoskit_cloud::solana::SolanaAddress,
+		leptoskit_cloud::solana::SolanaAddress,
+	) {
+		self.seed_subscription_with_pulled(subscriber, delegated_amount, expires_at_ts, 0)
+	}
+
+	/// Populates on-chain subscription accounts with an explicit
+	/// `amount_pulled_in_period` value for testing recurring collector pulls.
+	pub fn seed_subscription_with_pulled(
+		&self,
+		subscriber: leptoskit_cloud::solana::SolanaAddress,
+		delegated_amount: u64,
+		expires_at_ts: i64,
+		amount_pulled_in_period: u64,
 	) -> (
 		leptoskit_cloud::solana::SolanaAddress,
 		leptoskit_cloud::solana::SolanaAddress,
@@ -1470,7 +1493,7 @@ impl SolanaTestCluster {
 					period_hours: self.period_hours,
 					created_at: self.created_at,
 				},
-				amount_pulled_in_period: 0,
+				amount_pulled_in_period,
 				current_period_start_ts: now_ts - 60,
 				expires_at_ts,
 			},
@@ -1504,6 +1527,19 @@ pub fn taking_dual_stripe_and_solana_payments(
 	let solana_cfg = solana.config();
 	move |config| {
 		stripe_cfg(config);
+		config.solana_payments = Some(solana_cfg);
+	}
+}
+
+/// Control-plane config enabling Solana Subscriptions with metered overages
+/// (`allow_overages = true`) over the standard metering test catalogue (`pro`
+/// default spend cap = 50, build minutes = 10 minor units each, 0 allowance).
+pub fn taking_solana_payments_with_overages(
+	solana: &SolanaTestCluster,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let solana_cfg = solana.config_with_overages(true);
+	move |config| {
+		config.catalogue = Some(super::billing::catalogue());
 		config.solana_payments = Some(solana_cfg);
 	}
 }
@@ -1664,6 +1700,16 @@ pub async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules(
 	.await
 	.refused(409, "already_subscribed");
 
+	// With `allow_overages = false` (default), raising the spend cap above
+	// `pro`'s default (5000) is refused.
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": org, "cap": 6000 }),
+		ana,
+	)
+	.await
+	.refused(403, "cap_above_plan");
+
 	// Agent scales `production` to Pro size (always-on, M, 2-4 replicas) &
 	// deploys.
 	app.call(
@@ -1818,4 +1864,286 @@ pub async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules(
 	)
 	.await
 	.refused(409, "already_subscribed");
+}
+
+/// End-to-end verification of operator Solana collection RPCs
+/// (`solana_collectible_subscriptions`, `record_solana_collection`) and
+/// metered overages (`allow_overages = true`), including spend-cap raising,
+/// idempotent recording, `meter_exports` delta tracking, on-chain sync, and
+/// strict auto-sleep enforcement when overage hits the org's spend cap.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "end-to-end Solana collector and metered overages lifecycle scenario"
+)]
+pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
+	app: &App,
+	solana: &SolanaTestCluster,
+) {
+	use leptoskit_cloud::solana::SolanaAddress;
+	use leptoskit_cloud::tables::MeterExport;
+	use leptoskit_cloud::tables::Organization;
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+	let (org, ana) = (shop.org.as_str(), shop.as_ana());
+	let ops = super::shipping::operator(app).await;
+	let as_ops = As::Session(&ops);
+
+	let subscriber = SolanaAddress::from_bytes([71; 32]);
+	let subscriber_str = subscriber.to_string();
+	let (_, delegation_pda) =
+		solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, 0);
+
+	// Subscribe Ana's org to `pro` on Solana.
+	app.call(
+		"solana_subscription_verify",
+		json!({
+			"organization": org,
+			"plan": "pro",
+			"subscriber": subscriber_str,
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	is_on(&shop, "pro").await;
+
+	// With `allow_overages = true`, raising the spend cap above `pro`'s
+	// catalogue default (50) is permitted.
+	let raised = app
+		.call(
+			"set_spend_cap",
+			json!({ "organization": org, "cap": 100 }),
+			ana,
+		)
+		.await;
+	assert_eq!(
+		raised.expect(200).json(),
+		json!({ "cap": 100, "own": true })
+	);
+
+	// Non-operators cannot list collectibles or record collections.
+	app.call("solana_collectible_subscriptions", json!({}), ana)
+		.await
+		.refused(403, "operator_required");
+	let pull_sig_1 = leptoskit_db::base58::encode(&[11u8; 64]);
+	let period = chrono::Utc::now().format("%Y-%m").to_string();
+	app.call(
+		"record_solana_collection",
+		json!({
+			"organization": org,
+			"billing_period": period,
+			"tx_signature": pull_sig_1,
+			"amount_minor": solana.amount,
+		}),
+		ana,
+	)
+	.await
+	.refused(403, "operator_required");
+
+	// Incur metered usage: 5 build minutes * 10 minor units = 50 total usage;
+	// `pro` includes 20 (`included_usage`), so `over = 30` minor units (< cap
+	// 100).
+	super::billing::ship_after(&shop, b"solana-overage-1", 5 * 60).await;
+
+	let collectibles = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": org }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	let items = collectibles.as_array().expect("collectibles array");
+	assert_eq!(items.len(), 1, "{collectibles}");
+	let item = &items[0];
+	assert_eq!(item["organization_slug"], org);
+	assert_eq!(item["plan_slug"], "pro");
+	assert_eq!(item["subscriber"], subscriber_str);
+	assert_eq!(item["plan_pda"], solana.plan_pda.to_string());
+	assert_eq!(item["delegation_pda"], delegation_pda.to_string());
+	assert_eq!(item["mint"], solana.mint.to_string());
+	assert_eq!(item["treasury"], solana.merchant.to_string());
+	assert_eq!(item["base_amount_minor"], solana.amount);
+	assert_eq!(item["overage_amount_minor"], 30);
+	assert_eq!(item["total_due_minor"], solana.amount + 30);
+	assert_eq!(item["spend_cap_minor"], 100);
+	assert_eq!(item["billing_period"], period);
+	assert!(item["next_pull_at"].is_string());
+	assert!(item["last_pulled_at"].is_null());
+
+	// Simulate on-chain pull completion, then record the collection.
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, solana.amount);
+	let receipt = app
+		.call(
+			"record_solana_collection",
+			json!({
+				"organization": org,
+				"billing_period": period,
+				"tx_signature": pull_sig_1,
+				"amount_minor": solana.amount + 30,
+				"overage_amount_minor": 30,
+			}),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(receipt["recorded"], true);
+	assert_eq!(receipt["synced"], true);
+	assert_eq!(receipt["amount_minor"], solana.amount + 30);
+	assert_eq!(receipt["overage_amount_minor"], 30);
+	assert_eq!(audited(app, "billing.solana_collect").await, 1);
+
+	// Replaying the same `(organization, billing_period, tx_signature)` is
+	// strictly idempotent and never double-increments `meter_exports` or audit.
+	let replay = app
+		.call(
+			"record_solana_collection",
+			json!({
+				"organization": org,
+				"billing_period": period,
+				"tx_signature": pull_sig_1,
+				"amount_minor": solana.amount + 30,
+				"overage_amount_minor": 30,
+			}),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(replay["recorded"], false);
+	assert_eq!(replay["collected_at"], receipt["collected_at"]);
+	assert_eq!(audited(app, "billing.solana_collect").await, 1);
+
+	let org_row = Organization::query()
+		.filter(|row| row.slug.eq(org))
+		.one(&app.system())
+		.await
+		.expect("org row");
+	let export_row = MeterExport::query()
+		.filter(|row| {
+			row.organization_id.eq(org_row.id)
+				& row.period.eq(period.as_str())
+				& row.meter.eq("solana_overage_minor")
+		})
+		.one(&app.system())
+		.await
+		.expect("solana meter_export row");
+	assert_eq!(export_row.exported_quantity, 30);
+
+	// With base pulled on chain and overage recorded, nothing is due right now.
+	let after_collect = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": org }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		after_collect.as_array().unwrap().len(),
+		0,
+		"{after_collect}"
+	);
+
+	// Additional usage (4 build minutes = +40 minor units -> over = 70, delta =
+	// 40) surfaces ONLY the uncollected 40 minor units with
+	// `last_pulled_at` populated.
+	super::billing::ship_after(&shop, b"solana-overage-2", 4 * 60).await;
+	let delta_collectibles = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": org }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	let delta_items = delta_collectibles.as_array().unwrap();
+	assert_eq!(delta_items.len(), 1, "{delta_collectibles}");
+	assert_eq!(delta_items[0]["base_amount_minor"], 0);
+	assert_eq!(delta_items[0]["overage_amount_minor"], 40);
+	assert_eq!(delta_items[0]["total_due_minor"], 40);
+	assert!(delta_items[0]["last_pulled_at"].is_string());
+
+	// Push usage past the 100 minor-unit spend cap (+5 build minutes -> +50,
+	// total over = 120 >= cap 100): pending overage stays safely clamped to
+	// `cap - collected = 100 - 30 = 70`, `deploy` is refused, and sweep queues
+	// `SuspendEnvironment` (`spend_cap_reached`).
+	super::billing::ship_after(&shop, b"solana-overage-3", 5 * 60).await;
+	let capped_collectibles = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": org }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(capped_collectibles[0]["overage_amount_minor"], 70);
+
+	let blocked_digest = shop.upload(b"blocked-by-cap").await;
+	shop.deploy("production", &blocked_digest, json!({}))
+		.await
+		.refused(403, "spend_cap_reached");
+
+	shop.sweep().await;
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("spend_cap_reached")
+	);
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "spend_cap_reached");
+	assert_eq!(suspend_job["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// Raising the spend cap above current overage (200 > 120) allows sweep to
+	// auto-resume the environment and exposes the full remaining overage (90).
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": org, "cap": 200 }),
+		ana,
+	)
+	.await
+	.expect(200);
+	shop.sweep().await;
+	let resumed_placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(resumed_placement.suspended_reason, None);
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_job, super::shipping::applied())
+		.await
+		.expect(200);
+
+	let uncapped_collectibles = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": org }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(uncapped_collectibles[0]["overage_amount_minor"], 90);
 }

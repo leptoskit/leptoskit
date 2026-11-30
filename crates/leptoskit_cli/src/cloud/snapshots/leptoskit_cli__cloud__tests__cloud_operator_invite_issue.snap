@@ -1,0 +1,40 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Issues a new cloud invite code (shown once)
+
+Usage: issue [OPTIONS]
+
+Options:
+      --email <EMAIL>
+          Optional email address this invite is restricted to
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --note <NOTE>
+          Operator note describing who or what this invite is for
+          
+          [default: ""]
+
+      --max-uses <MAX_USES>
+          Maximum number of accounts that may redeem this invite (default 1)
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --expires-in-days <EXPIRES_IN_DAYS>
+          Days until this invite expires
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

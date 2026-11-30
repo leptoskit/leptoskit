@@ -100,6 +100,7 @@ pub use solana_payments::RpcAccount;
 pub use solana_payments::SharedSolanaRpc;
 pub use solana_payments::SolanaBillingError;
 pub use solana_payments::SolanaCollectabilityIssue;
+pub use solana_payments::SolanaCollectibleCandidate;
 pub use solana_payments::SolanaInactiveReason;
 pub use solana_payments::SolanaPaymentsConfig;
 pub use solana_payments::SolanaPlanSpec;

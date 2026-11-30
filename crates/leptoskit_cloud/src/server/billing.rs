@@ -394,16 +394,24 @@ pub(crate) async fn set_spend_cap(
 		.and_then(|row| row.provider.as_deref())
 		.is_some_and(|provider| provider == "solana");
 
-	let metered_billing = !is_solana
-		&& services
+	let metered_billing = if is_solana {
+		services
+			.shipping()
+			.solana_payments
+			.as_ref()
+			.is_some_and(|config| config.allow_overages)
+	} else {
+		services
 			.shipping()
 			.payments
 			.as_ref()
-			.is_some_and(PaymentsConfig::has_metered_billing);
+			.is_some_and(PaymentsConfig::has_metered_billing)
+	};
 
 	// Without metered billing configured (or on a fixed-allowance Solana
-	// subscription), usage beyond what a plan includes isn't invoiced yet, so
-	// nobody raises their own cap past the plan's own.
+	// subscription when overages are disabled), usage beyond what a plan
+	// includes isn't invoiced yet, so nobody raises their own cap past the
+	// plan's own.
 	if !metered_billing
 		&& let (Some(cap), Some(most)) = (cap, plan.spend_cap)
 		&& cap > most
@@ -817,6 +825,60 @@ async fn is_cap_reached(
 		own_cap(db, organization.id).await?,
 	);
 	Ok(summary.cap_reached)
+}
+
+/// Synthetic `meter_exports.meter` code tracking cumulative Solana metered
+/// overage minor units already collected for an organisation in a UTC month.
+pub(crate) const SOLANA_OVERAGE_METER: &str = "solana_overage_minor";
+
+/// Computes `(pending_overage_minor, spend_cap_minor)` for a paid Solana
+/// organisation in `period` (`YYYY-MM`).
+///
+/// Returns `(0, spend_cap)` when Solana overages are disabled, when the
+/// organisation is unpriced or on a free plan, or when all metered overage
+/// within the spend cap has already been collected.
+pub(crate) async fn pending_solana_overage(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Organization,
+	period: &str,
+) -> leptoskit_db::Result<(u64, Option<u64>)> {
+	let Ok((catalogue, plan)) = priced(shipping, organization) else {
+		return Ok((0, None));
+	};
+	let own = own_cap(db, organization.id).await?;
+	let (spend_cap, _) = effective_cap(plan, own);
+	if plan.is_free()
+		|| !shipping
+			.solana_payments
+			.as_ref()
+			.is_some_and(|config| config.allow_overages)
+	{
+		return Ok((0, spend_cap));
+	}
+
+	let rows = metering::rows(db, organization.id, period).await?;
+	let summary = bill(catalogue, plan, metering::total(&rows), own);
+	let capped_over = match summary.spend_cap {
+		Some(cap) => summary.over.min(cap),
+		None => summary.over,
+	};
+	let org_id = organization.id;
+	let already_collected = crate::tables::MeterExport::query()
+		.filter(|row| {
+			row.organization_id.eq(org_id)
+				& row.period.eq(period)
+				& row.meter.eq(SOLANA_OVERAGE_METER)
+		})
+		.first(db)
+		.await?
+		.map_or(0_u64, |row| {
+			u64::try_from(row.exported_quantity.max(0)).unwrap_or(0)
+		});
+	Ok((
+		capped_over.saturating_sub(already_collected),
+		summary.spend_cap,
+	))
 }
 
 /// Whether `live`'s planned processes exceed `organization`'s current plan

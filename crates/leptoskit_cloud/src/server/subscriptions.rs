@@ -1227,7 +1227,7 @@ fn parse_solana_address(raw: &str, label: &str) -> rpc::Result<SolanaAddress> {
 	})
 }
 
-fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
+pub(crate) fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
 	let Some(raw) = raw else {
 		return Ok(None);
 	};
@@ -1243,7 +1243,7 @@ fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
 	Ok(Some(trimmed.to_owned()))
 }
 
-fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
+pub(crate) fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
 	match error {
 		SolanaBillingError::Rpc(SolanaRpcError::Unavailable | SolanaRpcError::InvalidResponse) => {
 			rpc::Error::conflict(
@@ -1686,10 +1686,15 @@ async fn commit_solana_subscription(
 		let change = format!("{} to {}", organization.plan, args.plan_slug);
 		organization.plan.clone_from(&args.plan_slug);
 		organization.save(cx.tx()).await?;
+		let allow_overages = services
+			.shipping()
+			.solana_payments
+			.as_ref()
+			.is_some_and(|config| config.allow_overages);
 		clamp_cap_to_plan(
 			cx.tx(),
 			services,
-			false,
+			allow_overages,
 			&mut billing_account,
 			&organization.plan,
 		)
@@ -1980,7 +1985,7 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 	Ok(checked)
 }
 
-async fn apply_synced_solana(
+pub(crate) async fn apply_synced_solana(
 	services: &Services,
 	config: &SolanaPaymentsConfig,
 	synced: SyncedSolanaSubscription,
