@@ -200,11 +200,11 @@ signal-hook = "0.3.18"
 skribble_core = "0.1.1"
 skribble_rough = "0.1.1"
 # Keep the SDK crates on one source until the native crate ships its Android Kotlin.
-solana_kit_browser = { git = "https://github.com/pina-rs/solana_kit", rev = "48ae1c8bb72e81f658144be3e0fedc950d7f387e" }
-solana_kit_client = { git = "https://github.com/pina-rs/solana_kit", rev = "48ae1c8bb72e81f658144be3e0fedc950d7f387e" }
-solana_kit_core = { git = "https://github.com/pina-rs/solana_kit", rev = "48ae1c8bb72e81f658144be3e0fedc950d7f387e", default-features = false }
-solana_kit_native = { git = "https://github.com/pina-rs/solana_kit", rev = "48ae1c8bb72e81f658144be3e0fedc950d7f387e" }
-solana_kit_wallet = { git = "https://github.com/pina-rs/solana_kit", rev = "48ae1c8bb72e81f658144be3e0fedc950d7f387e", default-features = false }
+solana_kit_browser = { git = "https://github.com/pina-rs/solana_kit", rev = "626d05c0a39dd23e2daf806ebbc1c14dbc05d7db" }
+solana_kit_client = { git = "https://github.com/pina-rs/solana_kit", rev = "626d05c0a39dd23e2daf806ebbc1c14dbc05d7db" }
+solana_kit_core = { git = "https://github.com/pina-rs/solana_kit", rev = "626d05c0a39dd23e2daf806ebbc1c14dbc05d7db", default-features = false }
+solana_kit_native = { git = "https://github.com/pina-rs/solana_kit", rev = "626d05c0a39dd23e2daf806ebbc1c14dbc05d7db" }
+solana_kit_wallet = { git = "https://github.com/pina-rs/solana_kit", rev = "626d05c0a39dd23e2daf806ebbc1c14dbc05d7db", default-features = false }
 sqlite-vec = "0.1.9"
 subtle = "2"
 syn = "3"
