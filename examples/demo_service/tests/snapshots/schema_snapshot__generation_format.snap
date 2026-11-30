@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "6f4405d531a0ea3b497843a4cd20896f1b739722c49a1f62c6b642303efda6b1",
+  "admin_schema_json": "461546eee0500014be270e388cd70a7bc51209d10c3b0f4647bc72af59ff372d",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -155,6 +155,7 @@ expression: snapshot
       "sessions_distinct_id_last_timestamp_idx",
       "sessions_first_timestamp_idx",
       "sessions_person_id_idx",
+      "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
       "topic_subscriptions_person_topic_key",
@@ -255,6 +256,7 @@ expression: snapshot
       "secrets",
       "sends",
       "sessions",
+      "solana_collection_attempts",
       "source_archives",
       "topic_subscriptions",
       "usage_totals",
@@ -303,8 +305,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 296,
-    "sql_sha256": "fa94c09c74590c1319c24a6305f78eb1fdba3eca1dd1b811922b9439d6ea46c4"
+    "objects": 298,
+    "sql_sha256": "d870357472964824ea57e8224b853f6f8fa8a59784af6fd468e422d21be8c37b"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -385,8 +387,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "3f6cabd7f7c229af8db3fe4d34d7b7241c723db01f08b30711aa85ec9a7d1aa5",
-  "format": 4,
+  "fingerprint": "2d681e75e4a9514bb95502db31584cf3b4aded05b0c20ef4cea0a6dd104f3e5d",
+  "format": 5,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -538,6 +540,7 @@ expression: snapshot
       "sessions_distinct_id_last_timestamp_idx",
       "sessions_first_timestamp_idx",
       "sessions_person_id_idx",
+      "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
       "topic_subscriptions_person_topic_key",
@@ -638,6 +641,7 @@ expression: snapshot
       "secrets",
       "sends",
       "sessions",
+      "solana_collection_attempts",
       "source_archives",
       "topic_subscriptions",
       "usage_totals",
@@ -686,7 +690,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 296,
-    "sql_sha256": "fa94c09c74590c1319c24a6305f78eb1fdba3eca1dd1b811922b9439d6ea46c4"
+    "objects": 298,
+    "sql_sha256": "d870357472964824ea57e8224b853f6f8fa8a59784af6fd468e422d21be8c37b"
   }
 }
