@@ -1,0 +1,79 @@
+[package]
+name = "solana_kit_leptoskit"
+version = "0.3.0"
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+include = ["src/**", "android/**", "tests/**", "README.md", "LICENSE"]
+license.workspace = true
+# Publish after solana_kit_native ships its Android sources on crates.io.
+publish = false
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Explicit LeptosKit transports and optional wallet controls for off-chain clients"
+
+[features]
+default = []
+guest = ["dep:leptoskit_bridge", "leptoskit_bridge/guest", "dep:solana_kit_client"]
+wallet-platform = ["guest", "dep:solana_kit_core", "dep:solana_kit_wallet", "solana_kit_wallet/mwa"]
+wallet-ui = ["dep:leptoskit_native", "dep:solana_kit_wallet"]
+wallet-browser-ui = ["wallet-ui", "dep:solana_kit_browser"]
+wallet-session = ["wallet-platform", "dep:serde_json"]
+wallet-verification = ["wallet-host"]
+wallet-host = [
+	"host",
+	"dep:solana_kit_core",
+	"dep:solana_kit_wallet",
+	"solana_kit_wallet/mwa",
+	"dep:serde_json",
+	"dep:serde",
+	"dep:leptoskit_bridge_ffi",
+	"solana_kit_native/mwa",
+	"dep:zeroize",
+	"dep:libc",
+]
+host = [
+	"dep:leptoskit_bridge",
+	"dep:leptoskit_native",
+	"dep:leptoskit_wasm",
+	"dep:solana_kit_client",
+	"dep:solana_kit_native",
+	"dep:tokio",
+]
+
+[dependencies]
+leptoskit_bridge = { workspace = true, optional = true }
+leptoskit_bridge_ffi = { workspace = true, features = ["app"], optional = true }
+leptoskit_native = { workspace = true, optional = true }
+leptoskit_wasm = { workspace = true, optional = true }
+libc = { version = "0.2.191", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+solana_kit_client = { workspace = true, optional = true }
+solana_kit_core = { workspace = true, features = ["crypto"], optional = true }
+solana_kit_native = { workspace = true, optional = true }
+solana_kit_wallet = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "sync", "macros"], optional = true }
+zeroize = { version = "1.9.1", optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+solana_kit_browser = { workspace = true, features = ["wallet"], optional = true }
+
+[dev-dependencies]
+futures-util = { version = "0.3.34", features = ["sink"] }
+leptoskit_bridge_ffi = { workspace = true, features = ["app"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "io-util"] }
+tokio-tungstenite = "0.29.0"
+wat = "1.262.0"
+
+[lints]
+workspace = true
+
+[package.metadata.leptoskit.runtime]
+name = "solana-wallet"
+rust-service-factory = "wallet_service::from_app_dirs"
+android-type = "dev.solanakit.wallet.MwaPlatform"
+android-context = true
+android-source-dependencies = ["solana_kit_native"]
+android-query-intents = [{ action = "android.intent.action.VIEW", scheme = "solana-wallet" }]

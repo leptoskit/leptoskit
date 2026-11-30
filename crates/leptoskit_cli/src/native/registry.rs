@@ -156,6 +156,9 @@ pub struct Plugin {
 	pub android_type: Option<String>,
 	#[serde(default)]
 	pub android_context: bool,
+	/// Direct Cargo dependency aliases whose `android/` ships shared Kotlin.
+	#[serde(default)]
+	pub android_source_dependencies: Vec<String>,
 	#[serde(default)]
 	pub android_permissions: Vec<String>,
 	/// Browser extension permissions the plugin's browser side uses, such as
@@ -300,7 +303,7 @@ pub struct ApplePod {
 }
 
 /// Native code needed by a selected plugin, without a registered capability.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct NativeSupport {
 	pub apple_module: Option<String>,
@@ -543,7 +546,7 @@ fn resolve_for_target(
 	};
 
 	let bridge = bridge.context("native apps need a direct leptoskit_bridge_ffi dependency")?;
-	let support = resolve_support(&metadata, &plugins, &bridge)?;
+	let support = resolve_support(&metadata, &plugins, &bridge, target)?;
 	let mut host_features = host_features(app, node, &packages, &plugins, target)?;
 	let scene3d = uses_scene3d(&metadata.resolve, &packages);
 
@@ -663,6 +666,7 @@ fn resolve_support(
 	metadata: &Metadata,
 	plugins: &[Plugin],
 	bridge: &Path,
+	target: Option<Target>,
 ) -> Result<Vec<NativeSupport>> {
 	let packages: BTreeMap<_, _> = metadata
 		.packages
@@ -675,6 +679,7 @@ fn resolve_support(
 		.iter()
 		.map(|node| (&node.id, node))
 		.collect();
+	let android_sources = android_source_packages(plugins, &nodes, target)?;
 	let mut pending: Vec<_> = plugins.iter().map(|plugin| &plugin.package_id).collect();
 	let mut seen = BTreeSet::new();
 	let mut support = Vec::new();
@@ -695,8 +700,18 @@ fn resolve_support(
 			.get(id)
 			.context("native support dependency package missing")?;
 
-		if let Some(value) = package.metadata.pointer("/leptoskit/native-support") {
-			let helper = parse_support(package, value, &mut names, &mut paths, &mut modules)?;
+		let declared = package.metadata.pointer("/leptoskit/native-support");
+		let requested = android_sources.contains(id);
+
+		if declared.is_some() || requested {
+			let helper = parse_support(
+				package,
+				declared,
+				requested,
+				&mut names,
+				&mut paths,
+				&mut modules,
+			)?;
 			support.push(helper);
 		}
 
@@ -712,6 +727,52 @@ fn resolve_support(
 
 	support.sort_by(|left, right| left.package_name.cmp(&right.package_name));
 	Ok(support)
+}
+
+fn android_source_packages<'a>(
+	plugins: &[Plugin],
+	nodes: &BTreeMap<&String, &'a Node>,
+	target: Option<Target>,
+) -> Result<BTreeSet<&'a String>> {
+	let mut sources = BTreeSet::new();
+
+	for plugin in plugins
+		.iter()
+		.filter(|plugin| !plugin.android_source_dependencies.is_empty())
+	{
+		if let Some(target) = target
+			&& !plugin
+				.implementation(target, HostCapabilities::of(target))
+				.is_ok_and(|implementation| {
+					matches!(
+						implementation.native(),
+						Some(Implementation::Android { .. })
+					)
+				}) {
+			continue;
+		}
+
+		let node = nodes
+			.get(&plugin.package_id)
+			.context("plugin dependency graph missing")?;
+
+		for alias in &plugin.android_source_dependencies {
+			let dependency = node
+				.deps
+				.iter()
+				.find(|dependency| dependency.name == *alias && normal_dependency(dependency))
+				.with_context(|| {
+					format!(
+						"Android source dependency `{alias}` of plugin {} must be an active \
+						 direct normal Cargo dependency",
+						plugin.name
+					)
+				})?;
+			sources.insert(&dependency.pkg);
+		}
+	}
+
+	Ok(sources)
 }
 
 fn identifier(value: &str, extra: &str) -> bool {
@@ -899,6 +960,17 @@ fn pod_requirement(version: &str) -> bool {
 fn validate_android_paths(plugin: &Plugin) -> Result<()> {
 	if let Some(path) = &plugin.android_type {
 		anyhow::ensure!(type_path(path, "."), "invalid Kotlin plugin type");
+	}
+
+	anyhow::ensure!(
+		plugin.android_source_dependencies.is_empty() || plugin.android_type.is_some(),
+		"android-source-dependencies requires android-type"
+	);
+	for alias in &plugin.android_source_dependencies {
+		anyhow::ensure!(
+			identifier(alias, "_"),
+			"invalid Android source dependency alias"
+		);
 	}
 
 	for permission in &plugin.android_permissions {
@@ -1214,7 +1286,8 @@ fn available_plugins(
 
 fn parse_support(
 	package: &Package,
-	value: &serde_json::Value,
+	declared: Option<&serde_json::Value>,
+	android_requested: bool,
 	names: &mut BTreeSet<String>,
 	paths: &mut BTreeSet<PathBuf>,
 	modules: &mut BTreeSet<String>,
@@ -1223,8 +1296,13 @@ fn parse_support(
 		package.metadata.pointer("/leptoskit/runtime").is_none(),
 		"native support cannot also declare runtime registration"
 	);
-	let mut helper: NativeSupport = serde_json::from_value(value.clone())
-		.with_context(|| format!("{} native-support metadata", package.name))?;
+	let mut helper: NativeSupport = declared
+		.cloned()
+		.map(serde_json::from_value)
+		.transpose()
+		.with_context(|| format!("{} native-support metadata", package.name))?
+		.unwrap_or_default();
+	helper.android |= android_requested;
 	anyhow::ensure!(
 		helper.apple_module.is_some() || helper.android,
 		"native support must declare a platform"

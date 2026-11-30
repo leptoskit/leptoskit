@@ -54,6 +54,22 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures 0.2.17",
+ "zeroize",
+]
+
+[[package]]
+name = "aes-gcm"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
+dependencies = [
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
+ "ghash",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1214,6 +1230,15 @@ checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
+]
+
+[[package]]
+name = "bs58"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
+dependencies = [
+ "tinyvec",
 ]
 
 [[package]]
@@ -2605,6 +2630,7 @@ dependencies = [
  "digest 0.11.3",
  "ff",
  "group",
+ "hkdf 0.13.0",
  "hybrid-array",
  "rand_core 0.10.1",
  "sec1",
@@ -3401,6 +3427,17 @@ dependencies = [
  "r-efi 6.0.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "ghash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
+dependencies = [
+ "opaque-debug",
+ "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -4813,6 +4850,12 @@ name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+
+[[package]]
+name = "iri-string"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c7e416dac88ecbabfd77afe2078006bd868aef4b90ef85aedbcb52fa1c7ba13"
 
 [[package]]
 name = "is-docker"
@@ -9945,6 +9988,7 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -11974,6 +12018,122 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "solana_kit_browser"
+version = "0.2.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "js-sys",
+ "solana_kit_client",
+ "solana_kit_core",
+ "solana_kit_signers",
+ "solana_kit_wallet",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "solana_kit_client"
+version = "0.2.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "base64 0.22.1",
+ "bs58",
+ "futures-core",
+ "serde",
+ "serde_json",
+ "solana_kit_core",
+]
+
+[[package]]
+name = "solana_kit_core"
+version = "0.2.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "bs58",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "sha2 0.10.9",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "solana_kit_leptoskit"
+version = "0.3.0"
+dependencies = [
+ "futures-util",
+ "leptoskit_bridge",
+ "leptoskit_bridge_ffi",
+ "leptoskit_native",
+ "leptoskit_wasm",
+ "libc",
+ "serde",
+ "serde_json",
+ "solana_kit_browser",
+ "solana_kit_client",
+ "solana_kit_core",
+ "solana_kit_native",
+ "solana_kit_wallet",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+ "wat",
+ "zeroize",
+]
+
+[[package]]
+name = "solana_kit_native"
+version = "0.2.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "serde_json",
+ "solana_kit_client",
+ "solana_kit_core",
+ "solana_kit_wallet",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.29.0",
+ "webpki-roots 1.0.12",
+ "zeroize",
+]
+
+[[package]]
+name = "solana_kit_signers"
+version = "0.2.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "solana_kit_core",
+]
+
+[[package]]
+name = "solana_kit_wallet"
+version = "0.3.1"
+source = "git+https://github.com/pina-rs/solana_kit?rev=b07cdc0a9f7c58be29bb3607ff1c460fcfa72784#b07cdc0a9f7c58be29bb3607ff1c460fcfa72784"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "base64 0.22.1",
+ "crypto-bigint",
+ "ghash",
+ "hkdf 0.12.4",
+ "iri-string",
+ "p256",
+ "polyval",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "solana_kit_core",
+ "zeroize",
 ]
 
 [[package]]

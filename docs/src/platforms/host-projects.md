@@ -163,6 +163,8 @@ android-permissions = ["android.permission.VIBRATE"]
 
 Apple plugins ship a `Package.swift` exporting the module, and declare `apple-module` and `apple-type` together; Android sources live in the crate's `android/` directory. HarmonyOS sources live in `harmonyos/`: `harmonyos-type = "ExamplePlugin"` names the class that `harmonyos/ExamplePlugin.ts` exports, which implements the host's `NativePlugin` interface from `../plugins`. With `harmonyos-context = true` its constructor receives the ability's `common.Context`. Every `.ts` file there except `*_test.ts` is copied into the app, so keep test fakes in a subdirectory. A crate of shared native code that several plugins use declares `[package.metadata.leptoskit.native-support]` with `apple-module`, `android = true`, or both. `android-query-actions` declares the intent actions a plugin needs to see other apps; the generated manifest keeps your own queries and permissions.
 
+A plugin with an `android-type` can add `android-source-dependencies = ["shared_android"]` to copy Kotlin from an active direct Cargo dependency. Use the dependency's Rust crate alias, including any rename. The dependency ships its Kotlin in `android/`; the runtime plugin owns the registration and the dependency can be a standalone library with no LeptosKit metadata.
+
 On Android, a plugin that opens a URI needs a query for its scheme as well as its action. Pair them in the plugin's runtime metadata so installed apps with matching intent filters are visible:
 
 ```toml
