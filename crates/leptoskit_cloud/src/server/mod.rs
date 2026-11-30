@@ -153,6 +153,9 @@ pub(crate) struct Shipping {
 	pub(crate) catalogue: Option<Catalogue>,
 	pub(crate) settings: ShippingSettings,
 	pub(crate) jobs: Arc<tokio::sync::Notify>,
+	/// Keeps the Postgres `LISTEN` connection alive for the lifetime of the
+	/// control plane so cross-replica job wakeups reach local waiting workers.
+	pub(crate) _jobs_listener: Option<Arc<leptoskit_db::ChannelListener>>,
 	/// Values no log may show: the store's secret key.
 	pub(crate) redactions: Arc<[String]>,
 	/// Where secrets are kept.
@@ -166,6 +169,9 @@ pub(crate) struct Shipping {
 	/// How often each kind of caller may ask, and the counts so far.
 	pub(crate) rates: RateLimits,
 	pub(crate) throttle: Arc<throttle::Throttle>,
+	/// Whether rate limits are enforced across replicas via
+	/// `rate_limit_windows`.
+	pub(crate) distributed_throttle: bool,
 	/// The header a proxy in front of the control plane puts the client's
 	/// address in, when there is one.
 	pub(crate) client_ip_header: Option<String>,
@@ -346,6 +352,22 @@ impl Services {
 
 	pub(crate) fn shipping(&self) -> &Shipping {
 		&self.inner.shipping
+	}
+
+	/// Wakes every worker waiting in `claim` on this replica and, when running
+	/// on Postgres, fires a best-effort non-blocking `pg_notify` on
+	/// [`jobs::JOBS_NOTIFY_CHANNEL`] so other control-plane replicas wake their
+	/// waiting workers immediately too.
+	pub(crate) fn wake_workers(&self) {
+		self.inner.shipping.jobs.notify_waiters();
+		if self.inner.db.dialect() == leptoskit_db::Dialect::Postgres {
+			let db = self.inner.db.clone();
+			tokio::spawn(async move {
+				if let Err(error) = db.notify_channel(jobs::JOBS_NOTIFY_CHANNEL, "job").await {
+					eprintln!("leptoskit-cloud: couldn't notify worker channel: {error}");
+				}
+			});
+		}
 	}
 }
 

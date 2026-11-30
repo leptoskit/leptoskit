@@ -322,6 +322,7 @@ pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App
 		// Scenarios ask as fast as they can: the ones about rates set their
 		// own.
 		rate_limits: unlimited(),
+		distributed_throttle: false,
 		client_ip_header: None,
 		shipping: test_settings(),
 		invite_only: false,

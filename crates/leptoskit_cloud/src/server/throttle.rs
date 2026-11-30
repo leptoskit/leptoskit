@@ -28,9 +28,16 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use leptoskit_axum::axum::extract::ConnectInfo;
+use leptoskit_db::Connection;
+use leptoskit_db::Dialect;
+use leptoskit_db::Statement;
+use leptoskit_db::Value;
 use leptoskit_rpc as rpc;
+use uuid::Uuid;
 
 /// Number of hash-sharded counter buckets for known callers and anonymous
 /// addresses: power of two so shard lookup is a single bitmask, eliminating
@@ -129,12 +136,50 @@ struct Window {
 	started: Instant,
 	length: Duration,
 	count: u32,
+	/// Fixed Unix-epoch window start (seconds) when counted in distributed
+	/// mode, so local short-circuiting aligns identically with the database
+	/// fixed window. `None` for the in-memory sliding-start mode.
+	fixed_window_start: Option<i64>,
 }
 
 impl Window {
 	fn over(&self, now: Instant) -> bool {
 		now.duration_since(self.started) >= self.length
 	}
+}
+
+/// Fixed Unix-epoch window bounds for distributed database-backed rate limits.
+#[derive(Debug, Clone, Copy)]
+struct FixedWindow {
+	window_start_secs: i64,
+	expires_at_secs: i64,
+	remaining: Duration,
+}
+
+fn fixed_window(rate: Rate, now: SystemTime) -> FixedWindow {
+	let elapsed = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+	let now_secs = elapsed.as_secs();
+	let window_secs = rate.window.as_secs().max(1);
+	let window_start = (now_secs / window_secs) * window_secs;
+	let expires_at = window_start.saturating_add(window_secs);
+	let remaining = Duration::from_secs(expires_at)
+		.saturating_sub(elapsed)
+		.max(Duration::from_millis(1));
+	FixedWindow {
+		window_start_secs: i64::try_from(window_start).unwrap_or(i64::MAX),
+		expires_at_secs: i64::try_from(expires_at).unwrap_or(i64::MAX),
+		remaining,
+	}
+}
+
+fn now_unix_secs() -> i64 {
+	i64::try_from(
+		SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_secs(),
+	)
+	.unwrap_or(i64::MAX)
 }
 
 /// One shard's set of counters.
@@ -193,9 +238,62 @@ impl Counters {
 				started: now,
 				length: rate.window,
 				count: 1,
+				fixed_window_start: None,
 			},
 		);
 		Ok(())
+	}
+
+	/// Local short-circuit pre-check for distributed fixed-window counting:
+	/// if this replica has already observed `rate.max` hits in `fixed`,
+	/// rejects immediately in memory without touching the database.
+	fn count_fixed_unbounded(
+		&mut self,
+		key: &str,
+		rate: Rate,
+		now: Instant,
+		fixed: FixedWindow,
+	) -> Result<(), Duration> {
+		if let Some(window) = self.windows.get_mut(key)
+			&& window.fixed_window_start == Some(fixed.window_start_secs)
+			&& !window.over(now)
+		{
+			if window.count >= rate.max {
+				return Err(fixed.remaining);
+			}
+
+			window.count += 1;
+			return Ok(());
+		}
+
+		if rate.max == 0 {
+			return Err(fixed.remaining);
+		}
+
+		self.maybe_sweep(now, SHARD_SWEEP_AT);
+		self.windows.insert(
+			key.to_owned(),
+			Window {
+				started: now,
+				length: fixed.remaining,
+				count: 1,
+				fixed_window_start: Some(fixed.window_start_secs),
+			},
+		);
+		Ok(())
+	}
+
+	/// Marks `key` saturated locally for `fixed` once the database reports
+	/// `hits > rate.max`, so subsequent flood traffic on this replica is
+	/// dropped purely in memory.
+	fn mark_fixed_exhausted(&mut self, key: &str, max: u32, now: Instant, fixed: FixedWindow) {
+		if let Some(window) = self.windows.get_mut(key)
+			&& window.fixed_window_start == Some(fixed.window_start_secs)
+		{
+			window.count = max;
+			window.started = now;
+			window.length = fixed.remaining;
+		}
 	}
 
 	/// Counts one request for an address in this shard, respecting the shared
@@ -236,6 +334,7 @@ impl Counters {
 				started: now,
 				length: rate.window,
 				count: 1,
+				fixed_window_start: None,
 			};
 			return Some(Ok(()));
 		}
@@ -250,6 +349,63 @@ impl Counters {
 				started: now,
 				length: rate.window,
 				count: 1,
+				fixed_window_start: None,
+			},
+		);
+		Some(Ok(()))
+	}
+
+	/// Bounded local fixed-window pre-check for anonymous addresses.
+	fn count_fixed_bounded(
+		&mut self,
+		key: &str,
+		rate: Rate,
+		now: Instant,
+		fixed: FixedWindow,
+		address_count: &AtomicUsize,
+	) -> Option<Result<(), Duration>> {
+		if let Some(window) = self.windows.get_mut(key)
+			&& window.fixed_window_start == Some(fixed.window_start_secs)
+			&& !window.over(now)
+		{
+			if window.count >= rate.max {
+				return Some(Err(fixed.remaining));
+			}
+
+			window.count += 1;
+			return Some(Ok(()));
+		}
+
+		if rate.max == 0 {
+			return Some(Err(fixed.remaining));
+		}
+
+		let removed = self.maybe_sweep(now, SHARD_SWEEP_AT);
+		if removed > 0 {
+			address_count.fetch_sub(removed, Ordering::Relaxed);
+		}
+
+		if let Some(window) = self.windows.get_mut(key) {
+			*window = Window {
+				started: now,
+				length: fixed.remaining,
+				count: 1,
+				fixed_window_start: Some(fixed.window_start_secs),
+			};
+			return Some(Ok(()));
+		}
+
+		if !reserve_address_slot(address_count) {
+			return None;
+		}
+
+		self.windows.insert(
+			key.to_owned(),
+			Window {
+				started: now,
+				length: fixed.remaining,
+				count: 1,
+				fixed_window_start: Some(fixed.window_start_secs),
 			},
 		);
 		Some(Ok(()))
@@ -427,6 +583,237 @@ impl Throttle {
 		self.count_address(address, rate, Instant::now())
 			.map_err(refusal)
 	}
+
+	/// Counts one request under `key`, using the lock-free in-memory shard
+	/// when `distributed` is `false` or checking the local shard first and
+	/// then performing an atomic fixed-window upsert in `rate_limit_windows`
+	/// when `distributed` is `true`.
+	///
+	/// # Errors
+	///
+	/// `TooMany` (`rate_limited`) when `rate` is already used up, or a
+	/// database error when the distributed counter query fails.
+	pub(crate) async fn check(
+		&self,
+		conn: &impl Connection,
+		distributed: bool,
+		key: &str,
+		rate: Rate,
+	) -> rpc::Result<()> {
+		if !distributed {
+			return self.hit(key, rate);
+		}
+		self.hit_distributed(conn, key, rate).await
+	}
+
+	/// Counts one anonymous request from `address`, using local-only counting
+	/// when `distributed` is `false` or local pre-check + atomic database
+	/// fixed-window upsert when `distributed` is `true`.
+	///
+	/// # Errors
+	///
+	/// `TooMany` (`rate_limited`) when `rate` is already used up, or a
+	/// database error when the distributed counter query fails.
+	pub(crate) async fn check_address(
+		&self,
+		conn: &impl Connection,
+		distributed: bool,
+		address: Option<IpAddr>,
+		rate: Rate,
+	) -> rpc::Result<()> {
+		if !distributed {
+			return self.hit_address(address, rate);
+		}
+		self.hit_address_distributed(conn, address, rate).await
+	}
+
+	/// Distributed fixed-window check for a known caller `key`: rejects
+	/// immediately from the local shard if this replica already observed
+	/// `rate.max` hits in the current fixed window, otherwise atomically
+	/// increments the shared `rate_limit_windows` row.
+	pub(crate) async fn hit_distributed(
+		&self,
+		conn: &impl Connection,
+		key: &str,
+		rate: Rate,
+	) -> rpc::Result<()> {
+		let fixed = fixed_window(rate, SystemTime::now());
+		let now = Instant::now();
+		let shard_idx = self.shard_index(key);
+		self.known[shard_idx]
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.count_fixed_unbounded(key, rate, now, fixed)
+			.map_err(refusal)?;
+
+		let hits = increment_window(conn, key, fixed).await?;
+		if hits > i64::from(rate.max) {
+			self.known[shard_idx]
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.mark_fixed_exhausted(key, rate.max, now, fixed);
+			return Err(refusal(fixed.remaining));
+		}
+		Ok(())
+	}
+
+	/// Distributed fixed-window check for an anonymous `address`.
+	pub(crate) async fn hit_address_distributed(
+		&self,
+		conn: &impl Connection,
+		address: Option<IpAddr>,
+		rate: Rate,
+	) -> rpc::Result<()> {
+		let fixed = fixed_window(rate, SystemTime::now());
+		let now = Instant::now();
+		let (effective_key, effective_rate, overflowed) = self
+			.precheck_address_fixed(address, rate, now, fixed)
+			.map_err(refusal)?;
+
+		let hits = increment_window(conn, &effective_key, fixed).await?;
+		if hits > i64::from(effective_rate.max) {
+			if overflowed {
+				self.overflow
+					.lock()
+					.unwrap_or_else(std::sync::PoisonError::into_inner)
+					.mark_fixed_exhausted(&effective_key, effective_rate.max, now, fixed);
+			} else {
+				let shard_idx = self.shard_index(&effective_key);
+				self.addresses[shard_idx]
+					.lock()
+					.unwrap_or_else(std::sync::PoisonError::into_inner)
+					.mark_fixed_exhausted(&effective_key, effective_rate.max, now, fixed);
+			}
+			return Err(refusal(fixed.remaining));
+		}
+		Ok(())
+	}
+
+	/// Local fixed-window pre-check for an anonymous address, returning the
+	/// database bucket key, effective rate, and whether the bounded address
+	/// table overflowed into [`OVERFLOW_KEY`].
+	fn precheck_address_fixed(
+		&self,
+		address: Option<IpAddr>,
+		rate: Rate,
+		now: Instant,
+		fixed: FixedWindow,
+	) -> Result<(String, Rate, bool), Duration> {
+		if self.address_count.load(Ordering::Relaxed) >= SWEEP_AT {
+			self.sweep_all_addresses(now);
+		}
+
+		let key = address_key(address);
+		let shard = &self.addresses[self.shard_index(&key)];
+
+		if let Some(counted) = shard
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.count_fixed_bounded(&key, rate, now, fixed, &self.address_count)
+		{
+			counted?;
+			return Ok((key, rate, false));
+		}
+
+		if self.sweep_all_addresses(now)
+			&& let Some(counted) = shard
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.count_fixed_bounded(&key, rate, now, fixed, &self.address_count)
+		{
+			counted?;
+			return Ok((key, rate, false));
+		}
+
+		let overflow_rate = Rate {
+			max: rate.max.saturating_mul(OVERFLOW),
+			window: rate.window,
+		};
+		self.overflow
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.count_fixed_unbounded(OVERFLOW_KEY, overflow_rate, now, fixed)?;
+		Ok((OVERFLOW_KEY.to_owned(), overflow_rate, true))
+	}
+}
+
+/// Atomically increments (or creates) the shared fixed-window counter row in
+/// `rate_limit_windows` and returns the new hit count.
+async fn increment_window(
+	conn: &impl Connection,
+	bucket_key: &str,
+	fixed: FixedWindow,
+) -> rpc::Result<i64> {
+	let sql = match conn.dialect() {
+		Dialect::Postgres => {
+			"INSERT INTO \"rate_limit_windows\" (\"id\", \"bucket_key\", \"window_start_secs\", \
+			 \"expires_at_secs\", \"hits\") VALUES ($1, $2, $3, $4, 1) ON CONFLICT \
+			 (\"bucket_key\", \"window_start_secs\") DO UPDATE SET \"hits\" = \
+			 \"rate_limit_windows\".\"hits\" + 1 RETURNING \"hits\""
+		}
+		Dialect::Sqlite => {
+			"INSERT INTO \"rate_limit_windows\" (\"id\", \"bucket_key\", \"window_start_secs\", \
+			 \"expires_at_secs\", \"hits\") VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT \
+			 (\"bucket_key\", \"window_start_secs\") DO UPDATE SET \"hits\" = \
+			 \"rate_limit_windows\".\"hits\" + 1 RETURNING \"hits\""
+		}
+	};
+	let rows = conn
+		.fetch(Statement {
+			sql: sql.to_owned(),
+			args: vec![
+				Value::Uuid(Uuid::now_v7()),
+				Value::Text(bucket_key.to_owned()),
+				Value::Int(fixed.window_start_secs),
+				Value::Int(fixed.expires_at_secs),
+			],
+		})
+		.await?;
+	match rows.first().and_then(|row| row.first()) {
+		Some(Value::Int(hits)) => Ok(*hits),
+		_ => {
+			Err(rpc::Error::server(
+				"rate_limit_windows upsert returned no hit count",
+			))
+		}
+	}
+}
+
+/// Prunes up to `batch` expired `rate_limit_windows` rows whose
+/// `expires_at_secs <= now`.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn prune_expired(conn: &impl Connection, batch: u64) -> rpc::Result<u32> {
+	prune_expired_before(conn, now_unix_secs(), batch).await
+}
+
+async fn prune_expired_before(
+	conn: &impl Connection,
+	cutoff_secs: i64,
+	batch: u64,
+) -> rpc::Result<u32> {
+	let sql = match conn.dialect() {
+		Dialect::Postgres => {
+			"DELETE FROM \"rate_limit_windows\" WHERE \"id\" IN (SELECT \"id\" FROM \
+			 \"rate_limit_windows\" WHERE \"expires_at_secs\" <= $1 ORDER BY \"expires_at_secs\" \
+			 ASC LIMIT $2)"
+		}
+		Dialect::Sqlite => {
+			"DELETE FROM \"rate_limit_windows\" WHERE \"id\" IN (SELECT \"id\" FROM \
+			 \"rate_limit_windows\" WHERE \"expires_at_secs\" <= ?1 ORDER BY \"expires_at_secs\" \
+			 ASC LIMIT ?2)"
+		}
+	};
+	let limit = i64::try_from(batch.max(1)).unwrap_or(i64::MAX);
+	let deleted = conn
+		.execute(Statement {
+			sql: sql.to_owned(),
+			args: vec![Value::Int(cutoff_secs), Value::Int(limit)],
+		})
+		.await?;
+	Ok(u32::try_from(deleted).unwrap_or(u32::MAX))
 }
 
 /// The key requests from `address` are counted under: the address, or for
@@ -759,5 +1146,126 @@ mod tests {
 				.expect("an address"),
 		));
 		assert_eq!(address(&twice, Some("x-real-ip")), "192.0.2.9".parse().ok());
+	}
+
+	#[test]
+	fn fixed_window_aligns_to_unix_boundaries() {
+		let rate = Rate::a_minute(4);
+		let at = UNIX_EPOCH + Duration::from_secs(125);
+		let window = fixed_window(rate, at);
+		assert_eq!(window.window_start_secs, 120);
+		assert_eq!(window.expires_at_secs, 180);
+		assert_eq!(window.remaining, Duration::from_secs(55));
+	}
+
+	#[tokio::test]
+	async fn distributed_throttle_shares_counts_short_circuits_locally_and_prunes_expired() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS)
+			.await
+			.system("throttle unit test");
+		let rate = Rate {
+			max: 4,
+			window: Duration::from_hours(1),
+		};
+		let replica_a = Throttle::default();
+		let replica_b = Throttle::default();
+
+		// 2 hits on A + 2 hits on B reach the shared limit of 4.
+		replica_a
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect("hit 1");
+		replica_a
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect("hit 2");
+		replica_b
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect("hit 3");
+		replica_b
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect("hit 4");
+
+		// 5th hit on A hits DB (hits = 5 > 4), rejects, and saturates A's local
+		// shard.
+		let err = replica_a
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect_err("5th hit refused");
+		assert!(matches!(err, rpc::Error::TooMany(_)), "{err:?}");
+
+		let read_hits = || {
+			async {
+				let rows = crate::tables::RateLimitWindow::query()
+					.filter(|row| row.bucket_key.eq("person:shared"))
+					.all(&db)
+					.await
+					.expect("query");
+				assert_eq!(rows.len(), 1);
+				rows[0].hits
+			}
+		};
+		assert_eq!(read_hits().await, 5);
+
+		// A subsequent flood hit on A is short-circuited in memory without
+		// touching the DB.
+		let err = replica_a
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect_err("local short-circuit");
+		assert!(matches!(err, rpc::Error::TooMany(_)), "{err:?}");
+		assert_eq!(
+			read_hits().await,
+			5,
+			"local short-circuit must not hit the DB again"
+		);
+
+		// B also rejects when checking the shared DB.
+		let err = replica_b
+			.check(&db, true, "person:shared", rate)
+			.await
+			.expect_err("B refused");
+		assert!(matches!(err, rpc::Error::TooMany(_)), "{err:?}");
+
+		// Insert 3 expired windows and verify bounded pruning deletes only
+		// expired rows.
+		let now_secs = now_unix_secs();
+		for idx in 0..3_i64 {
+			crate::tables::NewRateLimitWindow {
+				bucket_key: format!("person:expired-{idx}"),
+				window_start_secs: now_secs - 120 - idx,
+				expires_at_secs: now_secs - 10 - idx,
+				hits: 2,
+			}
+			.insert(&db)
+			.await
+			.expect("insert expired");
+		}
+		assert_eq!(
+			prune_expired_before(&db, now_secs, 2)
+				.await
+				.expect("prune 2"),
+			2
+		);
+		assert_eq!(
+			prune_expired_before(&db, now_secs, 10)
+				.await
+				.expect("prune rest"),
+			1
+		);
+		assert_eq!(
+			prune_expired_before(&db, now_secs, 10)
+				.await
+				.expect("prune none"),
+			0
+		);
+		let remaining = crate::tables::RateLimitWindow::query()
+			.all(&db)
+			.await
+			.expect("remaining");
+		assert_eq!(remaining.len(), 1);
+		assert_eq!(remaining[0].bucket_key, "person:shared");
 	}
 }

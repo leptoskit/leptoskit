@@ -74,6 +74,19 @@ impl Pool {
 		self.client().await?.batch_execute(sql).await.map_err(error)
 	}
 
+	pub(crate) async fn notify_channel(&self, channel: &str, payload: &str) -> Result<()> {
+		let client = self.client().await?;
+		let prepared = client
+			.prepare_cached("SELECT pg_notify($1, $2)")
+			.await
+			.map_err(error)?;
+		client
+			.execute(&prepared, &[&channel, &payload])
+			.await
+			.map_err(error)?;
+		Ok(())
+	}
+
 	/// Runs a statement in a transaction that first makes `settings`, so
 	/// row-level security policies read them.
 	pub(crate) async fn fetch_secured(
@@ -1148,7 +1161,8 @@ impl Listener {
 	/// Connects and listens, and returns once `LISTEN` has taken effect, so
 	/// that a subscriber made after it hears every change committed after it.
 	pub(crate) async fn start(url: &str, hub: std::sync::Weak<crate::live::Hub>) -> Result<Self> {
-		let parsed = parse_url(url)?;
+		let mut parsed = parse_url(url)?;
+		configure_keepalives(&mut parsed.config);
 		let (ready, listening) = tokio::sync::oneshot::channel();
 		let (stop, stopped) = tokio::sync::oneshot::channel();
 		tokio::spawn(listen(parsed, hub, ready, stopped));
@@ -1161,6 +1175,43 @@ impl Listener {
 	}
 }
 
+/// A dedicated Postgres `LISTEN` connection on an arbitrary validated channel.
+/// Reconnects with exponential backoff when the connection drops and stops
+/// cleanly when dropped.
+pub(crate) struct ChannelListener {
+	_stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl ChannelListener {
+	/// Connects with TLS and TCP keepalives, executes `LISTEN "<channel>"`,
+	/// and returns once `LISTEN` has taken effect so callers never miss
+	/// notifications immediately after startup.
+	pub(crate) async fn start(
+		url: &str,
+		channel: String,
+		on_notify: Arc<dyn Fn(String) + Send + Sync>,
+	) -> Result<Self> {
+		let mut parsed = parse_url(url)?;
+		configure_keepalives(&mut parsed.config);
+		let (ready, listening) = tokio::sync::oneshot::channel();
+		let (stop, stopped) = tokio::sync::oneshot::channel();
+		tokio::spawn(listen_channel(parsed, channel, on_notify, ready, stopped));
+
+		match listening.await {
+			Ok(Ok(())) => Ok(Self { _stop: stop }),
+			Ok(Err(error)) => Err(error),
+			Err(_) => Err(DbError::connection(ListenerEnded)),
+		}
+	}
+}
+
+fn configure_keepalives(config: &mut tokio_postgres::Config) {
+	config
+		.keepalives_idle(std::time::Duration::from_secs(30))
+		.keepalives_interval(std::time::Duration::from_secs(10))
+		.keepalives_retries(3);
+}
+
 /// The listening connection ended.
 #[derive(Debug, thiserror::Error)]
 #[error("the connection listening for live changes ended")]
@@ -1170,13 +1221,13 @@ struct ListenerEnded;
 enum Heard {
 	/// `LISTEN` took effect.
 	Listening,
-	/// A commit's notification.
-	Commit,
+	/// A notification arrived on the listened channel, with its payload.
+	Notification(String),
 }
 
 /// Why a listening connection stopped.
 enum Outcome {
-	/// The hub is gone, so nobody needs changes any more.
+	/// The caller dropped the listener (or the hub is gone).
 	Stopped,
 	/// The connection failed or ended.
 	Failed(DbError),
@@ -1211,13 +1262,13 @@ async fn listen(
 						None => hub.wake(),
 					}
 				}
-				Heard::Commit => hub.wake(),
+				Heard::Notification(_) => hub.wake(),
 			}
 
 			true
 		};
 
-		let error = match session(&parsed, &mut stop, &mut heard).await {
+		let error = match session(&parsed, crate::live::CHANNEL, &mut stop, &mut heard).await {
 			Outcome::Stopped => return,
 			Outcome::Failed(error) => error,
 		};
@@ -1234,17 +1285,7 @@ async fn listen(
 			return;
 		}
 
-		let mut sleep = std::pin::pin!(tokio::time::sleep(delay));
-		let stopped = std::future::poll_fn(|cx| {
-			if std::pin::Pin::new(&mut stop).poll(cx).is_ready() {
-				return std::task::Poll::Ready(true);
-			}
-
-			sleep.as_mut().poll(cx).map(|()| false)
-		})
-		.await;
-
-		if stopped {
+		if wait_for_backoff(&mut stop, delay).await {
 			return;
 		}
 
@@ -1252,15 +1293,81 @@ async fn listen(
 	}
 }
 
+/// Listens on `channel` until `stop` fires, reconnecting with exponential
+/// backoff if the connection drops.
+async fn listen_channel(
+	parsed: ParsedUrl,
+	channel: String,
+	on_notify: Arc<dyn Fn(String) + Send + Sync>,
+	ready: tokio::sync::oneshot::Sender<Result<()>>,
+	mut stop: tokio::sync::oneshot::Receiver<()>,
+) {
+	let mut ready = Some(ready);
+	let mut delay = std::time::Duration::from_millis(100);
+
+	loop {
+		let mut heard = |heard: Heard| -> bool {
+			match heard {
+				Heard::Listening => {
+					delay = std::time::Duration::from_millis(100);
+
+					if let Some(ready) = ready.take() {
+						let _ = ready.send(Ok(()));
+					}
+				}
+				Heard::Notification(payload) => on_notify(payload),
+			}
+
+			true
+		};
+
+		let error = match session(&parsed, &channel, &mut stop, &mut heard).await {
+			Outcome::Stopped => return,
+			Outcome::Failed(error) => error,
+		};
+
+		// The first connection's failure is the caller's to see; a later
+		// one is retried.
+		if let Some(ready) = ready.take() {
+			let _ = ready.send(Err(error));
+
+			return;
+		}
+
+		if wait_for_backoff(&mut stop, delay).await {
+			return;
+		}
+
+		delay = (delay * 2).min(std::time::Duration::from_secs(30));
+	}
+}
+
+/// Sleeps for `delay`, returning `true` immediately if `stop` fires first.
+async fn wait_for_backoff(
+	stop: &mut tokio::sync::oneshot::Receiver<()>,
+	delay: std::time::Duration,
+) -> bool {
+	let mut sleep = std::pin::pin!(tokio::time::sleep(delay));
+	std::future::poll_fn(|cx| {
+		if std::pin::Pin::new(&mut *stop).poll(cx).is_ready() {
+			return std::task::Poll::Ready(true);
+		}
+
+		sleep.as_mut().poll(cx).map(|()| false)
+	})
+	.await
+}
+
 /// One listening connection, until it fails or `stop` fires.
 async fn session(
 	parsed: &ParsedUrl,
+	channel: &str,
 	stop: &mut tokio::sync::oneshot::Receiver<()>,
 	heard: &mut (dyn FnMut(Heard) -> bool + Send),
 ) -> Outcome {
 	if parsed.config.get_ssl_mode() == SslMode::Disable {
 		match parsed.config.connect(tokio_postgres::NoTls).await {
-			Ok((client, connection)) => drive(client, connection, stop, heard).await,
+			Ok((client, connection)) => drive(client, connection, channel, stop, heard).await,
 			Err(failure) => Outcome::Failed(error(failure)),
 		}
 	} else {
@@ -1270,7 +1377,7 @@ async fn session(
 		};
 
 		match parsed.config.connect(tls).await {
-			Ok((client, connection)) => drive(client, connection, stop, heard).await,
+			Ok((client, connection)) => drive(client, connection, channel, stop, heard).await,
 			Err(failure) => Outcome::Failed(error(failure)),
 		}
 	}
@@ -1281,6 +1388,7 @@ async fn session(
 async fn drive<S, T>(
 	client: tokio_postgres::Client,
 	mut connection: tokio_postgres::Connection<S, T>,
+	channel: &str,
 	stop: &mut tokio::sync::oneshot::Receiver<()>,
 	heard: &mut (dyn FnMut(Heard) -> bool + Send),
 ) -> Outcome
@@ -1290,7 +1398,7 @@ where
 {
 	use std::task::Poll;
 
-	let command = format!("LISTEN {}", crate::live::CHANNEL);
+	let command = format!("LISTEN \"{channel}\"");
 	let mut listen = std::pin::pin!(client.batch_execute(&command));
 	let mut listening = false;
 
@@ -1301,8 +1409,10 @@ where
 
 		loop {
 			match connection.poll_message(cx) {
-				Poll::Ready(Some(Ok(tokio_postgres::AsyncMessage::Notification(_)))) => {
-					if !heard(Heard::Commit) {
+				Poll::Ready(Some(Ok(tokio_postgres::AsyncMessage::Notification(notification)))) => {
+					if notification.channel() == channel
+						&& !heard(Heard::Notification(notification.payload().to_owned()))
+					{
 						return Poll::Ready(Outcome::Stopped);
 					}
 				}
