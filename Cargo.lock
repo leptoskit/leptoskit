@@ -12023,7 +12023,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_browser"
 version = "0.2.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "js-sys",
  "solana_kit_client",
@@ -12038,7 +12038,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_client"
 version = "0.2.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "base64 0.22.1",
  "bs58",
@@ -12051,7 +12051,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_core"
 version = "0.2.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "bs58",
  "curve25519-dalek",
@@ -12087,7 +12087,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_native"
 version = "0.2.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -12110,7 +12110,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_signers"
 version = "0.2.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "solana_kit_core",
 ]
@@ -12118,7 +12118,7 @@ dependencies = [
 [[package]]
 name = "solana_kit_wallet"
 version = "0.3.1"
-source = "git+https://github.com/pina-rs/solana_kit?rev=626d05c0a39dd23e2daf806ebbc1c14dbc05d7db#626d05c0a39dd23e2daf806ebbc1c14dbc05d7db"
+source = "git+https://github.com/pina-rs/solana_kit?rev=06bccbece6ee9194ef44e9d946ddf5a425c2b775#06bccbece6ee9194ef44e9d946ddf5a425c2b775"
 dependencies = [
  "aes",
  "aes-gcm",

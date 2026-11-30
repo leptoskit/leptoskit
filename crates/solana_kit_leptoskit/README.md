@@ -4,6 +4,10 @@ Use Solana Kit RPC transports and wallet controls in a `LeptosKit` app. The inte
 
 This adapter is developed in the `LeptosKit` workspace. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and use `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use the SDK revision declared in the `LeptosKit` workspace manifest so that shared Rust types have the same Cargo source.
 
+Set `default-features = false` on direct dependencies on `solana_kit_client`, `solana_kit_native`, and `solana_kit_browser`. This keeps the SDK's `arbitrary-precision` feature off the app's shared `serde_json` dependency.
+
+With these settings, transaction metadata exposes the exact `ui_amount` number token through `UiAmountNumber::as_str()`. Serializing that number to JSON writes the original token.
+
 ## HTTP, REST and WebSocket
 
 Enable `guest` only for interpreted `LeptosKit` Wasm, never browser Wasm. Construct `GuestHttp::new("balance-service")`, then use the ordinary public Kit `Client`. The application owns its local executor, exports `leptoskit_poll`, and routes its single upstream `Events` receiver. The adapter never takes that receiver.
