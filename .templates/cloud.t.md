@@ -44,6 +44,6 @@ lk cloud logs --follow
 
 <!-- {@cloudLimits} -->
 - **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
-- **Databases & backups:** shared managed Postgres (`size = "shared"`) and dedicated Postgres tiers (`s`, `m`, `l` on clusters advertising dedicated support) with automated `pg_dump` / `pg_restore` backups and idle hibernation (`lk cloud env wake`) are implemented; live CloudNativePG operator failover runs remain part of cluster acceptance.
+- Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
 <!-- {/cloudLimits} -->

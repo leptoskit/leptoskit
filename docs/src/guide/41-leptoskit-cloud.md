@@ -238,12 +238,11 @@ Spend caps protect your budget on both rails: once metered usage beyond your pla
 
 Early projects want near-zero idle cost, while production apps need isolated Postgres resources, reliable snapshots, and predictable recovery when an idle environment is paused.
 
-Choose a shared or dedicated Postgres tier and daily backups in `leptoskit.toml`:
+Choose the Postgres tier in `leptoskit.toml`. This example uses the shared server for on-demand backups.
 
 ```toml
 [cloud.database]
-size = "s" # "shared" or dedicated "s", "m", "l"
-backups = "daily" # "off" or "daily"
+size = "shared" # Dedicated tiers are "s", "m", and "l".
 ```
 
 Take on-demand snapshots, restore an earlier backup, or wake an idle-hibernated environment from the CLI:
@@ -254,12 +253,12 @@ lk cloud db backups
 lk cloud db restore <backup-id> --confirm notes/production
 
 lk cloud env wake
-lk cloud env wake -e staging
+lk cloud env wake staging
 ```
 
 - **Shared (`shared`) vs. dedicated (`s`, `m`, `l`) Postgres:** `size = "shared"` creates an isolated database and credentials on the cluster's shared Postgres server with connection pooling and disk quota guardrails. Larger sizes (`s`, `m`, `l`) provision a dedicated CloudNativePG cluster and PgBouncer pooler inside the environment's namespace on clusters that advertise dedicated database support.
-- **Automated `pg_dump` / `pg_restore` backups:** When `backups = "daily"` is enabled—or whenever you run `lk cloud db backup`—the cluster worker streams compressed `pg_dump` archives to object storage and restores them with `pg_restore` via `lk cloud db restore`.
-- **Scale-to-zero sleep vs. idle hibernation:** An environment with `sleep = "when-idle"` and `min = 0` scales its compute replicas to zero when idle and wakes automatically on incoming HTTP requests. After an extended idle window configured by the cloud operator, sleeping environments hibernate to free cluster capacity while keeping their Postgres database, secrets, and custom domains intact. Run `lk cloud env wake [name]` (or ship a new deploy) to queue a resume release and bring it back online.
+- For shared Postgres, `lk cloud db backup` streams a custom-format dump to the worker’s configured local directory or S3-compatible bucket. Restore checks its ownership and checksum, saves the current database, then swaps in the restored copy. Request backups explicitly. The `daily` setting does not schedule a job.
+- With `sleep = "when-idle"` and `min = 0`, application replicas can scale to zero. If the operator enables idle hibernation, the cluster removes an idle environment’s namespace. An external shared Postgres database survives. Keep idle hibernation disabled for applications with in-namespace CloudNativePG databases or SQLite volumes. Run `lk cloud env wake [name]` to queue a resume release.
 
 Database hosting and hibernation live on the server side and apply equally to web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental) clients talking to that environment.
 
@@ -308,7 +307,7 @@ LeptosKit Cloud hosts your Rust server, web bundle, database, and backend APIs; 
 <!-- {=cloudLimits} -->
 
 - **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
-- **Databases & backups:** shared managed Postgres (`size = "shared"`) and dedicated Postgres tiers (`s`, `m`, `l` on clusters advertising dedicated support) with automated `pg_dump` / `pg_restore` backups and idle hibernation (`lk cloud env wake`) are implemented; live CloudNativePG operator failover runs remain part of cluster acceptance.
+- Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
 
 <!-- {/cloudLimits} -->

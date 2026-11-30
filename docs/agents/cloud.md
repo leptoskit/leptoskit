@@ -4,6 +4,49 @@ Engineering note, 18 November 2026. LeptosKit Cloud is a hosted platform that ru
 
 This note is the contract every cloud pull request builds against. When a slice finds it wrong, the slice stops and the note changes first. The foundation and Control 1 are built; §12 says what exists and what each part's evidence is.
 
+## Current deployment tracks and operating limits
+
+<!-- {=deploymentTracks} -->
+
+| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, and usage metering from `[cloud]` in `leptoskit.toml` |
+| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                      |
+
+`lk console` is the legacy operator-enrolled deployment dashboard and agent API; new projects should pick either **LeptosKit Cloud** (`lk cloud`) or **Self-hosted** (`lk infra`).
+
+<!-- {/deploymentTracks} -->
+
+<!-- {=cloudQuickstart} -->
+
+```sh
+# 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)
+lk new notes --cloud --auth --web-only
+cd notes
+
+# 2. Set your operator's control-plane URL and approve the device code
+export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
+lk cloud login
+
+# 3. Create and link the project, then ship the first release
+lk cloud launch
+
+# 4. Ship subsequent changes, check readiness, and stream logs
+lk deploy
+lk cloud status
+lk cloud logs --follow
+```
+
+<!-- {/cloudQuickstart} -->
+
+<!-- {=cloudLimits} -->
+
+- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
+- Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
+- **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+
+<!-- {/cloudLimits} -->
+
 ## CLI accounts and projects
 
 Tables are server-only; every client-visible type is a plain serde type, and an operation never returns a table row.

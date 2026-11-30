@@ -381,6 +381,20 @@ fn call_solana_billing(name: &str, arguments: &Value) -> Value {
 
 /// Executes one cloud or database MCP tool call.
 pub(super) fn call(name: &str, arguments: &Value) -> Value {
+	if let Some(schema) = lifecycle_and_billing_tools()
+		.into_iter()
+		.find(|tool| tool["name"] == name)
+	{
+		let Some(arguments) = arguments.as_object() else {
+			return err_text("Expected a JSON object for the tool arguments.");
+		};
+		if arguments
+			.keys()
+			.any(|key| schema["inputSchema"]["properties"].get(key).is_none())
+		{
+			return err_text("Unsupported tool argument.");
+		}
+	}
 	match name {
 		"cloud_estimate" => run_cloud(arguments, CloudCommand::Estimate),
 		"cloud_deploy" => {

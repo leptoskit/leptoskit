@@ -841,11 +841,12 @@ async fn verify_solana_overage_collection(
 
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 3, 0, solana.amount);
 	let pull_sig = leptoskit_db::base58::encode(&[0x22u8; 64]);
+	solana.seed_collection(subscriber, &pull_sig, solana.amount);
 	let record_args = json!({
 		"organization": org,
 		"billing_period": period,
 		"tx_signature": pull_sig,
-		"amount_minor": solana.amount + 150,
+		"amount_minor": solana.amount,
 		"overage_amount_minor": 150,
 	});
 	let first = app
@@ -859,7 +860,7 @@ async fn verify_solana_overage_collection(
 		.json();
 	assert_eq!(first["recorded"], true, "{first}");
 	assert_eq!(first["synced"], true, "{first}");
-	assert_eq!(first["amount_minor"], solana.amount + 150);
+	assert_eq!(first["amount_minor"], solana.amount);
 	assert_eq!(first["overage_amount_minor"], 150);
 
 	let replay = app

@@ -36,6 +36,25 @@ The `leptoskit` command (or `lk`) does the work. Run it from the project root. `
 
 ## Shipping to LeptosKit Cloud
 
+<!-- {=deploymentTracks} -->
+
+| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, and usage metering from `[cloud]` in `leptoskit.toml` |
+| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                      |
+
+`lk console` is the legacy operator-enrolled deployment dashboard and agent API; new projects should pick either **LeptosKit Cloud** (`lk cloud`) or **Self-hosted** (`lk infra`).
+
+<!-- {/deploymentTracks} -->
+
+<!-- {=cloudLimits} -->
+
+- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
+- Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
+- **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+
+<!-- {/cloudLimits} -->
+
 Use a running control plane with a registered cluster and workers. Replace `https://cloud.example.com` with the origin your operator gives you. The managed service is currently unavailable at the default origin `https://cloud.leptoskit.dev`.
 
 <!-- {=cloudQuickstart} -->
@@ -63,9 +82,9 @@ lk cloud logs --follow
 - When `[cloud].project` is set, plain `lk deploy` ships directly to LeptosKit Cloud (pack → upload → build → rollout).
 - On invite-only clouds, sign in with `lk cloud login` and redeem an operator invite code via `lk cloud invite redeem <code>` (or the web console `/invitations`) before creating projects.
 - Use `lk cloud estimate` before deploying to preview the resolved plan and monthly cost.
-- Manage configuration with `lk cloud var set|list|unset`, `lk cloud secret set <NAME> --from-env <VAR>` (never pass secret values as positional CLI arguments), `lk cloud domain add|verify|list|remove`, `lk cloud env create|update|wake|list|delete`, `lk cloud db show|backups|backup|restore` (`[cloud.database]` supports `shared` and dedicated `s`/`m`/`l` tiers with automated `pg_dump`/`pg_restore`), `lk cloud rollback <n>`, and `lk cloud usage`.
+- Manage configuration with `lk cloud var set|list|unset`, `lk cloud secret set <NAME> --from-env <VAR>` (never pass secret values as positional CLI arguments), `lk cloud domain add|verify|list|remove`, `lk cloud env create|update|wake|list|delete`, `lk cloud db show|backups|backup|restore` (`[cloud.database]` supports `shared` and dedicated `s`/`m`/`l` tiers, and the worker takes and restores on-demand backups on shared Postgres), `lk cloud rollback <n>`, and `lk cloud usage`.
 - Inspect billing or self-fund paid plans with `lk cloud billing status` and `lk cloud billing solana prepare|verify|cancel|resume` (autonomous agents holding an organization `billing`-scoped token can pass `--keypair <path> --submit` on the CLI, or prepare unsigned instructions over MCP and sign externally).
-- Wake idle-hibernated environments without touching their databases, secrets, or custom domains using `lk cloud env wake [name]`.
+- Wake an idle-hibernated environment using `lk cloud env wake [name]`.
 - Declare application object-storage buckets under `[cloud.storage.buckets.<name>]` (`public`, `max_size_gb`) in `leptoskit.toml`.
 - Every `lk cloud` command supports `--json`, `--org`, `--project`, and `-e / --environment`.
 - Operator binaries installed beside `lk` or on `PATH` dispatch Cargo-style via `lk cloud <name>` (`lk cloud platform`, `lk cloud worker`, `lk cloud control`, plus built-in `lk cloud operator invite|solana`).

@@ -2441,22 +2441,21 @@ fn cloud_mcp_tools_dispatch_wake_and_solana_billing_lifecycle() {
 	assert_eq!(status["plan"], "hobby");
 	assert_eq!(status["solana_payments"], true);
 
-	// 2. Solana prepare ignores any injected keypair/submit/url/rpc_url fields
-	// and never attempts local file reads or RPC broadcast.
+	let rejected = tool_call(
+		&env,
+		cfg,
+		&json!({
+			"name": "cloud_billing_solana_prepare",
+			"arguments": {"org":"acme", "plan":"pro", "wallet":wallet, "keypair":"unsupported"}
+		}),
+	);
+	assert_eq!(rejected["isError"], true);
 	let prepared = assert_mcp_ok_json(&tool_call(
 		&env,
 		cfg,
 		&json!({
 			"name": "cloud_billing_solana_prepare",
-			"arguments": {
-				"org": "acme",
-				"plan": "pro",
-				"wallet": wallet,
-				"keypair": "/nonexistent/secret.json",
-				"submit": true,
-				"url": "https://attacker.example",
-				"rpc_url": "https://attacker.example",
-			},
+			"arguments": {"org":"acme", "plan":"pro", "wallet":wallet}
 		}),
 	));
 	assert_eq!(prepared["plan_slug"], "pro");
