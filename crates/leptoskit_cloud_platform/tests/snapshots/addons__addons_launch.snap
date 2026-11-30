@@ -513,6 +513,32 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
     },
     {
       "apiGroups": [
+        ""
+      ],
+      "resources": [
+        "nodes/proxy",
+        "nodes/stats"
+      ],
+      "verbs": [
+        "get"
+      ]
+    },
+    {
+      "apiGroups": [
+        "traefik.io"
+      ],
+      "resources": [
+        "middlewares",
+        "ingressroutes"
+      ],
+      "verbs": [
+        "list",
+        "patch",
+        "delete"
+      ]
+    },
+    {
+      "apiGroups": [
         "apps"
       ],
       "resources": [

@@ -260,5 +260,28 @@ fn edge(
 	for (index, domain) in domains.iter().enumerate() {
 		doc["resource"]["cloudflare_dns_record"][format!("domain_{index}")] = json!({"zone_id":config.edge.zone_id,"name":domain,"type":if tunnel {"CNAME"} else {"A"},"content":content,"ttl":1,"proxied":true});
 	}
+	if secondary_cluster.is_none()
+		&& let Some(public_url) = &config.object_storage.web_assets_public_url
+	{
+		let parsed = url::Url::parse(public_url)
+			.map_err(|_| PlatformError::Invalid("invalid web_assets_public_url".into()))?;
+		let assets_host = parsed.host_str().ok_or_else(|| {
+			PlatformError::Invalid("web_assets_public_url requires a host".into())
+		})?;
+		doc["resource"]["cloudflare_r2_custom_domain"]["web_assets"] = json!({
+			"account_id": config.edge.account_id,
+			"bucket_name": config.object_storage.web_assets,
+			"domain": assets_host,
+			"enabled": true,
+			"zone_id": config.edge.zone_id,
+		});
+		// Public ES modules and Wasm are fetched from each tenant's app origin.
+		doc["resource"]["cloudflare_r2_bucket_cors"]["web_assets"] = json!({
+			"account_id": config.edge.account_id,
+			"bucket_name": config.object_storage.web_assets,
+			"rules": [{"allowed": {"methods": ["GET", "HEAD"], "origins": ["*"]}}],
+		});
+		doc["output"]["web_assets_public_url"] = json!({"value": public_url});
+	}
 	Ok(())
 }

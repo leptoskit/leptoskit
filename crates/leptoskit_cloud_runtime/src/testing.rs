@@ -340,6 +340,7 @@ mod tests {
 			},
 		};
 		ReleaseSpec {
+			web_assets: None,
 			platform: Vec::new(),
 			database: None,
 			environment,

@@ -209,6 +209,8 @@ struct Script {
 	autoscalers: bool,
 	absent: bool,
 	polls: usize,
+	custom_pods: Option<Vec<Value>>,
+	node_stats: std::collections::BTreeMap<String, (StatusCode, Value)>,
 }
 
 async fn handler(
@@ -231,6 +233,18 @@ async fn handler(
 		return response(value);
 	}
 	let path = uri.path();
+	if let Some(rest) = path.strip_prefix("/api/v1/nodes/")
+		&& let Some(node) = rest.strip_suffix("/proxy/stats/summary")
+	{
+		if let Some((status, payload)) = script.node_stats.get(node) {
+			return (*status, axum::Json(payload.clone())).into_response();
+		}
+		return (
+			StatusCode::NOT_FOUND,
+			axum::Json(json!({"kind":"Status","apiVersion":"v1","code":404,"status":"Failure"})),
+		)
+			.into_response();
+	}
 	if method == Method::DELETE {
 		if path.ends_with(&fixture().environment.namespace()) {
 			script.absent = true;
@@ -255,7 +269,11 @@ async fn handler(
 	} else if path.ends_with("/replicasets") {
 		vec![serde_json::to_value(set(script.reason.is_none() && script.polls >= 3)).unwrap()]
 	} else if path.ends_with("/pods") {
-		vec![serde_json::to_value(pod(script.reason.as_deref())).unwrap()]
+		if let Some(custom) = &script.custom_pods {
+			custom.clone()
+		} else {
+			vec![serde_json::to_value(pod(script.reason.as_deref())).unwrap()]
+		}
 	} else if path.ends_with("/services") && script.prune {
 		vec![
 			json!({"kind":"Service","apiVersion":"v1","metadata":{"name":"removed","labels":{MANAGED:OWNER}}}),
@@ -530,6 +548,234 @@ async fn suspend_sleep_scales_deployments_and_removes_autoscalers_while_hibernat
 		assert_eq!(ns_deletes, 1);
 	}
 	task.abort();
+}
+
+fn scheduled_pod(name: &str, node: Option<&str>) -> Value {
+	let mut value = serde_json::to_value(pod(None)).unwrap();
+	value["metadata"]["name"] = json!(name);
+	if let Some(node) = node {
+		value["spec"] = json!({"nodeName": node, "containers": []});
+	}
+	value
+}
+
+#[tokio::test]
+async fn egress_bytes_sums_kubelet_summary_across_nodes_deduplicates_and_isolates_namespaces() {
+	let environment = fixture().environment;
+	let ns = environment.namespace();
+	let mut node_stats = std::collections::BTreeMap::new();
+	node_stats.insert(
+		"node-a".to_owned(),
+		(
+			StatusCode::OK,
+			json!({
+				"pods": [
+					{
+						"podRef": {"name": "app-0", "namespace": ns},
+						"network": {"txBytes": 1_500_000}
+					},
+					{
+						"podRef": {"name": "app-1", "namespace": ns},
+						// Interface-level fallback when top-level txBytes is absent.
+						"network": {
+							"interfaces": [
+								{"name": "eth0", "txBytes": 250_000},
+								{"name": "eth1", "txBytes": 50_000}
+							]
+						}
+					},
+					{
+						"podRef": {"name": "other-app", "namespace": "lk-other-tenant"},
+						"network": {"txBytes": 99_999_999}
+					}
+				]
+			}),
+		),
+	);
+	node_stats.insert(
+		"node-b".to_owned(),
+		(
+			StatusCode::OK,
+			json!({
+				"pods": [
+					{
+						"podRef": {"name": "worker-0", "namespace": ns},
+						"network": {"txBytes": 200_000}
+					},
+					{
+						"podRef": {"name": "kube-proxy", "namespace": "kube-system"},
+						"network": {"txBytes": 88_888_888}
+					}
+				]
+			}),
+		),
+	);
+
+	let (cluster, script, task) = server(Script {
+		custom_pods: Some(vec![
+			scheduled_pod("app-0", Some("node-a")),
+			scheduled_pod("app-1", Some("node-a")),
+			scheduled_pod("worker-0", Some("node-b")),
+		]),
+		node_stats,
+		..Default::default()
+	})
+	.await;
+
+	let observed = cluster.status(&environment).await.unwrap();
+	assert_eq!(observed.egress_bytes, Some(2_000_000));
+
+	// Two pods share node-a, so node-a must only be queried once.
+	let proxy_paths: Vec<String> = script
+		.lock()
+		.unwrap()
+		.requests
+		.iter()
+		.filter(|(_, path, ..)| path.contains("/proxy/stats/summary"))
+		.map(|(_, path, ..)| path.clone())
+		.collect();
+	assert_eq!(
+		proxy_paths,
+		vec![
+			"/api/v1/nodes/node-a/proxy/stats/summary".to_owned(),
+			"/api/v1/nodes/node-b/proxy/stats/summary".to_owned(),
+		]
+	);
+	task.abort();
+}
+
+#[tokio::test]
+async fn egress_bytes_degrades_gracefully_to_none_on_proxy_errors_and_unscheduled_pods() {
+	let environment = fixture().environment;
+
+	// Pods without nodeName return None without calling node proxy.
+	let (cluster, script, task) = server(Script {
+		custom_pods: Some(vec![scheduled_pod("pending-0", None)]),
+		..Default::default()
+	})
+	.await;
+	let observed = cluster.status(&environment).await.unwrap();
+	assert_eq!(observed.egress_bytes, None);
+	assert!(
+		!script
+			.lock()
+			.unwrap()
+			.requests
+			.iter()
+			.any(|(_, path, ..)| path.contains("/proxy/stats/summary"))
+	);
+	task.abort();
+
+	// 403 Forbidden and 500 Internal Server Error on node proxy never fail
+	// status().
+	for status in [StatusCode::FORBIDDEN, StatusCode::INTERNAL_SERVER_ERROR] {
+		let mut node_stats = std::collections::BTreeMap::new();
+		node_stats.insert(
+			"node-a".to_owned(),
+			(
+				status,
+				json!({"kind": "Status", "status": "Failure", "code": status.as_u16()}),
+			),
+		);
+		let (cluster, _, task) = server(Script {
+			custom_pods: Some(vec![scheduled_pod("app-0", Some("node-a"))]),
+			node_stats,
+			..Default::default()
+		})
+		.await;
+		let observed = cluster.status(&environment).await.unwrap();
+		assert_eq!(observed.egress_bytes, None, "status {status}");
+		task.abort();
+	}
+}
+
+#[tokio::test]
+async fn egress_bytes_scrapes_prometheus_metrics_and_falls_back_to_kubelet_on_error() {
+	let environment = fixture().environment;
+	let ns = environment.namespace();
+
+	// Start a loopback Prometheus /metrics server whose response can be
+	// toggled.
+	let prom_state = Arc::new(Mutex::new((
+		StatusCode::OK,
+		format!(
+			"# HELP container_network_transmit_bytes_total Cumulative count of bytes \
+			 transmitted\n# TYPE container_network_transmit_bytes_total \
+			 counter\ncontainer_network_transmit_bytes_total{{namespace=\"{ns}\",pod=\"app-0\",\
+			 interface=\"eth0\"}} 1.25e6 \
+			 1700000000\ncontainer_network_transmit_bytes_total{{namespace=\"{ns}\",pod=\"app-0\",\
+			 interface=\"lo\"}} \
+			 999999\ncontainer_network_transmit_bytes_total{{namespace=\"{ns}\",pod=\"app-1\",\
+			 interface=\"eth0\"}} \
+			 250000\ncontainer_network_transmit_bytes_total{{namespace=\"lk-other\",pod=\"x\",\
+			 interface=\"eth0\"}} 7777777\n"
+		),
+	)));
+	let prom_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let prom_addr = prom_listener.local_addr().unwrap();
+	let prom_app = Router::new()
+		.fallback(any(
+			|State(state): State<Arc<Mutex<(StatusCode, String)>>>| {
+				async move {
+					let (status, body) = state.lock().unwrap().clone();
+					(status, body).into_response()
+				}
+			},
+		))
+		.with_state(prom_state.clone());
+	let prom_task = tokio::spawn(async move {
+		axum::serve(prom_listener, prom_app).await.unwrap();
+	});
+
+	let mut node_stats = std::collections::BTreeMap::new();
+	node_stats.insert(
+		"node-a".to_owned(),
+		(
+			StatusCode::OK,
+			json!({
+				"pods": [{
+					"podRef": {"name": "app-0", "namespace": ns},
+					"network": {"txBytes": 42_000}
+				}]
+			}),
+		),
+	);
+	let (cluster, _, api_task) = server(Script {
+		custom_pods: Some(vec![scheduled_pod("app-0", Some("node-a"))]),
+		node_stats,
+		..Default::default()
+	})
+	.await;
+	let cluster = cluster.with_egress_metrics_url(format!("http://{prom_addr}/metrics"));
+
+	// Primary Prometheus scrape sums eth0 across matching namespace, ignores lo
+	// and other namespaces.
+	let observed = cluster.status(&environment).await.unwrap();
+	assert_eq!(observed.egress_bytes, Some(1_500_000));
+
+	// Traefik service metric is also supported when container/leptoskit metrics
+	// are absent.
+	*prom_state.lock().unwrap() = (
+		StatusCode::OK,
+		format!(
+			"traefik_service_bytes_total{{service=\"{ns}-app-8080@kubernetes\",direction=\"out\"\
+			 }} 300000\ntraefik_service_bytes_total{{service=\"{ns}-app-8080@kubernetes\",\
+			 direction=\"in\"}} \
+			 900000\ntraefik_service_bytes_total{{service=\"other-app-8080@kubernetes\",\
+			 direction=\"out\"}} 500000\n"
+		),
+	);
+	let observed = cluster.status(&environment).await.unwrap();
+	assert_eq!(observed.egress_bytes, Some(300_000));
+
+	// When Prometheus returns 500, Cluster gracefully falls back to kubelet
+	// summary proxy.
+	*prom_state.lock().unwrap() = (StatusCode::INTERNAL_SERVER_ERROR, "oops".to_owned());
+	let observed = cluster.status(&environment).await.unwrap();
+	assert_eq!(observed.egress_bytes, Some(42_000));
+
+	prom_task.abort();
+	api_task.abort();
 }
 
 /// Opt in only with an explicitly named disposable cluster. Uses a small

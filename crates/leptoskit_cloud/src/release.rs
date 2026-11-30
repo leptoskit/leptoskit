@@ -765,6 +765,37 @@ pub struct SpecTarget<'a> {
 	pub notifications: Option<Uuid>,
 }
 
+fn web_asset_route(
+	output: &BuildServerOutput,
+) -> Result<Option<leptoskit_cloud_runtime::spec::WebAssetRoute>, SpecError> {
+	let Some(crate::workers::WebAssets::Offloaded(assets)) = &output.web_assets else {
+		return Ok(None);
+	};
+	let Some(location) = assets
+		.location
+		.as_deref()
+		.and_then(|location| location.strip_prefix("s3://"))
+	else {
+		return Ok(None);
+	};
+	let (_, key) = location.split_once('/').ok_or(SpecError::WebAssetPath)?;
+	let manifest = crate::archive::Digest::parse(&assets.manifest_digest)
+		.map_err(|_| SpecError::WebAssetPath)?;
+	let digest = manifest
+		.as_str()
+		.strip_prefix("sha256:")
+		.ok_or(SpecError::WebAssetPath)?;
+	let manifest_name = format!("manifests/{digest}.json");
+	let stem = key
+		.strip_suffix(&manifest_name)
+		.filter(|stem| stem.is_empty() || stem.ends_with('/'))
+		.ok_or(SpecError::WebAssetPath)?;
+	Ok(Some(leptoskit_cloud_runtime::spec::WebAssetRoute {
+		prefix: assets.prefix.clone(),
+		directory: format!("{stem}assets/{digest}"),
+	}))
+}
+
 /// The spec for `plan`, built as `output` says, checked with
 /// [`ReleaseSpec::validate`]. Its quota is exactly what its processes need
 /// at full scale, with a surge replica each for rolling updates.
@@ -920,6 +951,7 @@ pub fn spec(
 	let (database_access, dedicated_database) = spec_database(plan, target)?;
 	let quota = Quota::for_release(&processes, dedicated_database.as_ref());
 	let spec = ReleaseSpec {
+		web_assets: web_asset_route(output)?,
 		platform,
 		environment: target.environment.clone(),
 		deployment: target.deployment,

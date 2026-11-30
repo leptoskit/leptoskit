@@ -30,6 +30,9 @@ pub fn runtime_profile(
 ) -> leptoskit_cloud_runtime::ClusterProfile {
 	let mut profile = leptoskit_cloud_runtime::ClusterProfile::platform_defaults();
 	profile
+		.web_assets_public_url
+		.clone_from(&config.object_storage.web_assets_public_url);
+	profile
 		.blocked_egress_cidrs
 		.extend(config.isolation.denied_egress_cidrs.clone());
 	profile

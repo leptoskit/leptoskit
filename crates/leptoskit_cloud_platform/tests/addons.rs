@@ -1032,3 +1032,85 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		"hardened-container"
 	);
 }
+
+#[test]
+fn web_assets_public_url_wires_traefik_cdn_build_worker_and_tofu_r2_domain() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+
+	// Reject insecure, path-bearing, or credential-bearing URLs.
+	for bad in [
+		"http://assets.example.com",
+		"https://assets.example.com/pkg",
+		"https://user:pass@assets.example.com",
+	] {
+		config.object_storage.web_assets_public_url = Some(bad.to_owned());
+		assert!(config.validate().is_err(), "must reject {bad}");
+	}
+
+	config.object_storage.web_assets_public_url = Some("https://assets.example.com".to_owned());
+	config.validate().unwrap();
+
+	let files = addons::generate(&config).unwrap();
+	let docs: Vec<Value> = files
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+
+	// Secret inventory must stay completely consistent with the new
+	// build-worker S3 credential secretKeyRef.
+	assert_cluster_secret_inventory("eu/launch", &docs);
+
+	let profile = docs
+		.iter()
+		.find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == "cluster-profile")
+		.unwrap();
+	let runtime: Value =
+		serde_json::from_str(profile["data"]["profile.json"].as_str().unwrap()).unwrap();
+	assert_eq!(
+		runtime["web_assets_public_url"],
+		"https://assets.example.com"
+	);
+
+	// Build worker receives bucket, public URL, S3 endpoint/region, and
+	// credentials.
+	let bw = docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "build-worker")
+		.expect("build-worker");
+	let bw_env = bw["spec"]["template"]["spec"]["containers"][0]["env"]
+		.as_array()
+		.unwrap();
+	assert!(bw_env.iter().any(|e| {
+		e["name"] == "LEPTOSKIT_CLOUD_WEB_ASSETS_BUCKET" && e["value"] == "example-assets"
+	}));
+	assert!(bw_env.iter().any(|e| {
+		e["name"] == "LEPTOSKIT_CLOUD_WEB_ASSETS_PUBLIC_URL"
+			&& e["value"] == "https://assets.example.com"
+	}));
+	assert!(bw_env.iter().any(|e| {
+		e["name"] == "LEPTOSKIT_BUILD_WEB_ASSETS_S3_ENDPOINT"
+			&& e["value"] == "https://s3.example.com"
+	}));
+	assert!(
+		bw_env
+			.iter()
+			.any(|e| e["name"] == "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID")
+	);
+
+	// OpenTofu emits cloudflare_r2_custom_domain and web_assets_public_url
+	// output.
+	let tf_files = leptoskit_cloud_platform::tofu::generate(&config).unwrap();
+	let tf: Value = serde_json::from_str(&tf_files["eu/launch/main.tf.json"]).unwrap();
+	assert_eq!(
+		tf["resource"]["cloudflare_r2_custom_domain"]["web_assets"]["bucket_name"],
+		"example-assets"
+	);
+	assert_eq!(
+		tf["resource"]["cloudflare_r2_custom_domain"]["web_assets"]["domain"],
+		"assets.example.com"
+	);
+	assert_eq!(
+		tf["output"]["web_assets_public_url"]["value"],
+		"https://assets.example.com"
+	);
+}

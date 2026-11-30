@@ -13,6 +13,9 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +24,9 @@ use postgres_protocol::escape::escape_identifier;
 use postgres_protocol::escape::escape_literal;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
+use sha2::Digest as _;
+use tokio::io::AsyncReadExt as _;
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::Mutex;
 
 use crate::cluster::Databases;
@@ -34,6 +40,45 @@ pub const DEFAULT_STORAGE_LIMIT_MIB: u64 = 1024;
 
 /// How long one statement, or connecting, may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum stderr bytes retained from `pg_dump` / `pg_restore` for diagnostics.
+const MAX_TOOL_STDERR: usize = 4096;
+
+/// An archive can contain SQL supplied by a tenant. Authenticate the tool
+/// with a short-lived login limited to that tenant, including after RESET ROLE.
+struct ArchiveLogin {
+	name: String,
+	password: String,
+}
+
+impl ArchiveLogin {
+	async fn create(client: &tokio_postgres::Client, owner: &str) -> Result<Self, String> {
+		ours(owner)?;
+		let name = format!("lk_archive_{}", uuid::Uuid::new_v4().simple());
+		let password = uuid::Uuid::new_v4().simple().to_string();
+		let verifier = escape_literal(&postgres_protocol::password::scram_sha_256(
+			password.as_bytes(),
+		));
+		let expires =
+			escape_literal(&(chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339());
+		let owner = escape_identifier(owner);
+		client
+			.batch_execute(&format!(
+				"CREATE ROLE {name} LOGIN INHERIT CONNECTION LIMIT 1 PASSWORD {verifier} VALID \
+				 UNTIL {expires} IN ROLE {owner}"
+			))
+			.await
+			.map_err(|error| said(&error))?;
+		Ok(Self { name, password })
+	}
+
+	async fn remove(self, client: &tokio_postgres::Client) -> Result<(), String> {
+		client
+			.batch_execute(&format!("DROP ROLE {}", escape_identifier(&self.name)))
+			.await
+			.map_err(|error| format!("couldn't remove archive login: {}", said(&error)))
+	}
+}
 
 /// The databases, other than the environments' own and hosted
 /// notifications ones, that are still open to
@@ -52,6 +97,13 @@ pub struct Postgres {
 	/// Certificates trusted besides the webpki roots, for a server with a
 	/// private authority.
 	authorities: Vec<CertificateDer<'static>>,
+	/// Optional path to the private CA PEM file, forwarded via `PGSSLROOTCERT`
+	/// to `pg_dump` / `pg_restore` when TLS is enabled.
+	ca_path: Option<PathBuf>,
+	/// Executable used to dump databases (`pg_dump` by default).
+	pg_dump_bin: PathBuf,
+	/// Executable used to restore databases (`pg_restore` by default).
+	pg_restore_bin: PathBuf,
 	/// How many connections each environment's role may hold at once.
 	connection_limit: u32,
 	/// Whether to tolerate system databases (`postgres`, `template1`, etc.)
@@ -120,6 +172,9 @@ impl Postgres {
 			config,
 			tls,
 			authorities: Vec::new(),
+			ca_path: None,
+			pg_dump_bin: PathBuf::from("pg_dump"),
+			pg_restore_bin: PathBuf::from("pg_restore"),
 			connection_limit: CONNECTION_LIMIT,
 			allow_unowned_system_databases: false,
 			prepared: Arc::default(),
@@ -141,6 +196,28 @@ impl Postgres {
 	#[must_use]
 	pub fn allow_unowned_system_databases(mut self, allow: bool) -> Self {
 		self.allow_unowned_system_databases = allow;
+		self
+	}
+
+	/// Records the path to the private CA PEM file for `pg_dump` /
+	/// `pg_restore` (`PGSSLROOTCERT`).
+	#[must_use]
+	pub fn ca_path(mut self, path: PathBuf) -> Self {
+		self.ca_path = Some(path);
+		self
+	}
+
+	/// Overrides the `pg_dump` binary path used for database backups.
+	#[must_use]
+	pub fn pg_dump_bin(mut self, path: PathBuf) -> Self {
+		self.pg_dump_bin = path;
+		self
+	}
+
+	/// Overrides the `pg_restore` binary path used for database restores.
+	#[must_use]
+	pub fn pg_restore_bin(mut self, path: PathBuf) -> Self {
+		self.pg_restore_bin = path;
 		self
 	}
 
@@ -501,6 +578,493 @@ impl Postgres {
 		set_read_only_on(&client, name, read_only).await?;
 		Ok((bytes, read_only))
 	}
+
+	/// Configures connection flags and environment on a `pg_dump` /
+	/// `pg_restore` child process. The administrator password is passed
+	/// exclusively via `PGPASSWORD` in the child environment, never in
+	/// argv.
+	fn configure_pg_command(
+		&self,
+		program: &Path,
+		database: &str,
+		login: &ArchiveLogin,
+		owner: &str,
+	) -> Result<tokio::process::Command, String> {
+		let host = match self.config.get_hosts().first() {
+			Some(tokio_postgres::config::Host::Tcp(h)) => h.clone(),
+			#[cfg(unix)]
+			Some(tokio_postgres::config::Host::Unix(path)) => path.to_string_lossy().into_owned(),
+			None => return Err("Postgres configuration has no host".to_owned()),
+		};
+		let port = self.config.get_ports().first().copied().unwrap_or(5432);
+		let mut cmd = tokio::process::Command::new(program);
+		cmd.kill_on_drop(true)
+			.arg("--host")
+			.arg(host)
+			.arg("--port")
+			.arg(port.to_string())
+			.arg("--username")
+			.arg(&login.name)
+			.arg("--role")
+			.arg(owner)
+			.env("PGPASSWORD", &login.password)
+			.arg("--dbname")
+			.arg(database)
+			.env("PGCONNECT_TIMEOUT", TIMEOUT.as_secs().to_string())
+			.stdin(Stdio::null());
+
+		if self.tls {
+			cmd.env("PGSSLMODE", "verify-full");
+			if let Some(ca_path) = &self.ca_path {
+				cmd.env("PGSSLROOTCERT", ca_path);
+			} else {
+				cmd.env("PGSSLROOTCERT", "system");
+			}
+		} else {
+			cmd.env("PGSSLMODE", "disable");
+		}
+		Ok(cmd)
+	}
+
+	/// Runs `pg_dump --format=custom --no-owner --no-privileges` against
+	/// `database`, streaming stdout to `dest` while hashing SHA-256 and
+	/// enforcing `max_bytes`. Aborts and deletes `dest` immediately if
+	/// `max_bytes` is exceeded or `pg_dump` exits non-zero.
+	///
+	/// # Errors
+	///
+	/// Returns a sanitized error message (never including credentials).
+	pub async fn dump_database(
+		&self,
+		database: &str,
+		max_bytes: Option<u64>,
+		dest: &Path,
+	) -> Result<(u64, String), String> {
+		ours(database)?;
+
+		let client = self.connect().await?;
+		let login = ArchiveLogin::create(&client, database).await?;
+		let result = self.dump_as(database, max_bytes, dest, &login).await;
+		login.remove(&client).await?;
+		result
+	}
+
+	async fn dump_as(
+		&self,
+		database: &str,
+		max_bytes: Option<u64>,
+		dest: &Path,
+		login: &ArchiveLogin,
+	) -> Result<(u64, String), String> {
+		let mut cmd = self.configure_pg_command(&self.pg_dump_bin, database, login, database)?;
+		cmd.arg("--format=custom")
+			.arg("--no-owner")
+			.arg("--no-privileges")
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped());
+
+		let mut child = cmd
+			.spawn()
+			.map_err(|error| format!("couldn't start pg_dump: {error}"))?;
+		let mut stdout = child
+			.stdout
+			.take()
+			.ok_or_else(|| "pg_dump did not expose stdout".to_owned())?;
+		let mut stderr = child
+			.stderr
+			.take()
+			.ok_or_else(|| "pg_dump did not expose stderr".to_owned())?;
+
+		let stderr_task = tokio::spawn(async move {
+			let mut captured = Vec::new();
+			let mut buf = [0_u8; 1024];
+			while let Ok(read) = stderr.read(&mut buf).await {
+				if read == 0 {
+					break;
+				}
+				let remaining = MAX_TOOL_STDERR.saturating_sub(captured.len());
+				if remaining > 0 {
+					captured.extend_from_slice(&buf[..read.min(remaining)]);
+				}
+			}
+			captured
+		});
+
+		let mut file = match tokio::fs::File::create(dest).await {
+			Ok(file) => file,
+			Err(error) => {
+				let _ = child.kill().await;
+				let _ = child.wait().await;
+				return Err(format!("couldn't create temporary dump file: {error}"));
+			}
+		};
+
+		let mut hasher = sha2::Sha256::new();
+		let mut total_bytes = 0_u64;
+		let mut buf = vec![0_u8; 64 * 1024];
+
+		loop {
+			let read = match stdout.read(&mut buf).await {
+				Ok(read) => read,
+				Err(error) => {
+					drop(file);
+					let _ = child.kill().await;
+					let _ = child.wait().await;
+					let _ = tokio::fs::remove_file(dest).await;
+					return Err(format!("couldn't read pg_dump output: {error}"));
+				}
+			};
+			if read == 0 {
+				break;
+			}
+			total_bytes = total_bytes.saturating_add(read as u64);
+			if let Some(limit) = max_bytes
+				&& total_bytes > limit
+			{
+				drop(file);
+				let _ = child.kill().await;
+				let _ = child.wait().await;
+				let _ = tokio::fs::remove_file(dest).await;
+				return Err(format!(
+					"database backup exceeded maximum allowed size of {limit} bytes"
+				));
+			}
+			hasher.update(&buf[..read]);
+			if let Err(error) = file.write_all(&buf[..read]).await {
+				drop(file);
+				let _ = child.kill().await;
+				let _ = child.wait().await;
+				let _ = tokio::fs::remove_file(dest).await;
+				return Err(format!("couldn't write dump output: {error}"));
+			}
+		}
+
+		if let Err(error) = file.sync_all().await {
+			drop(file);
+			let _ = tokio::fs::remove_file(dest).await;
+			return Err(format!("couldn't sync dump file: {error}"));
+		}
+		drop(file);
+
+		let status = child
+			.wait()
+			.await
+			.map_err(|error| format!("couldn't wait for pg_dump: {error}"))?;
+		let stderr_bytes = stderr_task.await.unwrap_or_default();
+
+		if !status.success() {
+			let _ = tokio::fs::remove_file(dest).await;
+			let detail = sanitize_tool_stderr(&stderr_bytes, Some(login.password.as_bytes()));
+			return Err(if detail.is_empty() {
+				format!("pg_dump exited with {status}")
+			} else {
+				format!("pg_dump failed: {detail}")
+			});
+		}
+
+		let sha256 = hex::encode(hasher.finalize());
+		Ok((total_bytes, sha256))
+	}
+
+	/// Restores a verified custom-format dump at `dump_path` into `database`
+	/// by restoring into a fresh staging database (`<db>_restore_<short_id>`)
+	/// owned by the same role with `PUBLIC` revoked, then terminating active
+	/// connections and atomically swapping names. Any failure rolls back so
+	/// the original database remains intact.
+	///
+	/// # Errors
+	///
+	/// Returns a sanitized error message if staging, `pg_restore`, or swap
+	/// fails.
+	pub async fn restore_database(&self, database: &str, dump_path: &Path) -> Result<(), String> {
+		ours(database)?;
+		let mut client = self.connect().await?;
+		let cleanup = self.connect().await?;
+
+		let owner: String = client
+			.query_opt(
+				"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
+				&[&database],
+			)
+			.await
+			.map_err(|error| said(&error))?
+			.map(|row| row.get(0))
+			.ok_or_else(|| "the target database does not exist".to_owned())?;
+		if owner != database {
+			return Err("the target database belongs to another role".to_owned());
+		}
+
+		let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
+		let staging_name = format!("{database}_restore_{short_id}");
+		let old_name = format!("{database}_old_{short_id}");
+
+		self.restore_into_staging(&client, &staging_name, &owner, dump_path)
+			.await?;
+		swap_restored_database(
+			&mut client,
+			&cleanup,
+			database,
+			&staging_name,
+			&old_name,
+			&owner,
+		)
+		.await
+	}
+
+	async fn restore_into_staging(
+		&self,
+		client: &tokio_postgres::Client,
+		staging_name: &str,
+		owner: &str,
+		dump_path: &Path,
+	) -> Result<(), String> {
+		let staging_ident = escape_identifier(staging_name);
+		let owner_ident = escape_identifier(owner);
+
+		client
+			.batch_execute(&format!(
+				"CREATE DATABASE {staging_ident} OWNER {owner_ident} TEMPLATE template0 \
+				 ALLOW_CONNECTIONS false"
+			))
+			.await
+			.map_err(|error| format!("couldn't create staging database: {}", said(&error)))?;
+
+		let result = async {
+			client
+				.batch_execute(&format!(
+					"REVOKE ALL ON DATABASE {staging_ident} FROM PUBLIC"
+				))
+				.await
+				.map_err(|error| said(&error))?;
+			if database_open_to_public(client, staging_name).await? {
+				return Err("staging database remained open to PUBLIC".to_owned());
+			}
+			client
+				.batch_execute(&format!(
+					"ALTER DATABASE {staging_ident} WITH ALLOW_CONNECTIONS true"
+				))
+				.await
+				.map_err(|error| said(&error))?;
+
+			let login = ArchiveLogin::create(client, owner).await?;
+			let result = self
+				.restore_as(staging_name, owner, dump_path, &login)
+				.await;
+			login.remove(client).await?;
+			result
+		}
+		.await;
+
+		if result.is_err() {
+			client
+				.batch_execute(&format!(
+					"DROP DATABASE IF EXISTS {staging_ident} WITH (FORCE)"
+				))
+				.await
+				.map_err(|error| format!("couldn't remove staging database: {}", said(&error)))?;
+		}
+		result
+	}
+
+	async fn restore_as(
+		&self,
+		staging_name: &str,
+		owner: &str,
+		dump_path: &Path,
+		login: &ArchiveLogin,
+	) -> Result<(), String> {
+		let mut cmd =
+			self.configure_pg_command(&self.pg_restore_bin, staging_name, login, owner)?;
+		cmd.arg("--no-owner")
+			.arg("--no-privileges")
+			.arg("--exit-on-error")
+			.arg(dump_path)
+			.stdout(Stdio::null())
+			.stderr(Stdio::piped());
+
+		let output = cmd
+			.output()
+			.await
+			.map_err(|error| format!("couldn't run pg_restore: {error}"))?;
+		if !output.status.success() {
+			let detail = sanitize_tool_stderr(&output.stderr, Some(login.password.as_bytes()));
+			return Err(if detail.is_empty() {
+				format!("pg_restore exited with {}", output.status)
+			} else {
+				format!("pg_restore failed: {detail}")
+			});
+		}
+		Ok(())
+	}
+}
+
+async fn swap_restored_database(
+	client: &mut tokio_postgres::Client,
+	cleanup: &tokio_postgres::Client,
+	database: &str,
+	staging_name: &str,
+	old_name: &str,
+	owner: &str,
+) -> Result<(), String> {
+	let live = escape_identifier(database);
+	let staging = escape_identifier(staging_name);
+	let old = escape_identifier(old_name);
+
+	let swap = async {
+		// Commit the connection fence before terminating sessions so neither
+		// database can acquire a new one between termination and rename.
+		client
+			.batch_execute(&format!(
+				"ALTER DATABASE {live} ALLOW_CONNECTIONS false; ALTER DATABASE {staging} \
+				 ALLOW_CONNECTIONS false"
+			))
+			.await
+			.map_err(|error| said(&error))?;
+		terminate_db_sessions(client, &[database, staging_name]).await?;
+		if database_open_to_public(client, staging_name).await? {
+			return Err("staging database is open to PUBLIC".to_owned());
+		}
+		let row = client
+			.query_one(
+				"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
+				&[&staging_name],
+			)
+			.await
+			.map_err(|error| said(&error))?;
+		if row.get::<_, String>(0) != owner {
+			return Err("staging database owner changed".to_owned());
+		}
+
+		let read_only: bool = client
+			.query_one(
+				"SELECT EXISTS (SELECT FROM pg_db_role_setting s JOIN pg_database d ON d.oid = \
+				 s.setdatabase WHERE d.datname = $1 AND s.setrole = 0 AND \
+				 'default_transaction_read_only=on' = ANY(s.setconfig))",
+				&[&database],
+			)
+			.await
+			.map_err(|error| said(&error))?
+			.get(0);
+		if read_only {
+			set_read_only_on(client, staging_name, true).await?;
+		}
+
+		// One simple-query message is a single implicit transaction. A failure
+		// of either rename leaves both names at their original locations.
+		client
+			.batch_execute(&format!(
+				"ALTER DATABASE {live} RENAME TO {old}; ALTER DATABASE {staging} RENAME TO {live}"
+			))
+			.await
+			.map_err(|error| said(&error))
+	}
+	.await;
+
+	if let Err(error) = swap {
+		client
+			.batch_execute(&format!("ALTER DATABASE {live} ALLOW_CONNECTIONS true"))
+			.await
+			.map_err(|recovery| {
+				format!("{error}; reopening original database: {}", said(&recovery))
+			})?;
+		client
+			.batch_execute(&format!("DROP DATABASE {staging} WITH (FORCE)"))
+			.await
+			.map_err(|cleanup| format!("{error}; removing staging database: {}", said(&cleanup)))?;
+		return Err(error);
+	}
+	// Keep the replacement closed until the old database has been removed.
+	// No application write can be lost if deletion fails and we undo the swap.
+	let finish = async {
+		let reopen = client.transaction().await?;
+		reopen
+			.batch_execute(&format!("ALTER DATABASE {live} ALLOW_CONNECTIONS true"))
+			.await?;
+		cleanup
+			.batch_execute(&format!("DROP DATABASE {old}"))
+			.await?;
+		// If the acknowledgement is lost after old was dropped, reapplying the
+		// already-validated connection setting through the other session is
+		// safe.
+		if reopen.commit().await.is_err() {
+			cleanup
+				.batch_execute(&format!("ALTER DATABASE {live} ALLOW_CONNECTIONS true"))
+				.await?;
+		}
+		Ok::<(), tokio_postgres::Error>(())
+	}
+	.await;
+	if let Err(error) = finish {
+		client
+			.batch_execute(&format!(
+				"ALTER DATABASE {live} RENAME TO {staging}; ALTER DATABASE {old} RENAME TO \
+				 {live}; ALTER DATABASE {live} ALLOW_CONNECTIONS true"
+			))
+			.await
+			.map_err(|recovery| {
+				format!(
+					"old database cleanup: {}; reversing swap: {}",
+					said(&error),
+					said(&recovery)
+				)
+			})?;
+		client
+			.batch_execute(&format!("DROP DATABASE {staging} WITH (FORCE)"))
+			.await
+			.map_err(|cleanup| said(&cleanup))?;
+		return Err(format!("couldn't drop replaced database: {}", said(&error)));
+	}
+	Ok(())
+}
+
+async fn database_open_to_public(
+	client: &tokio_postgres::Client,
+	database: &str,
+) -> Result<bool, String> {
+	let open = client
+		.query_one(
+			"SELECT EXISTS (SELECT 1 FROM pg_database AS d, aclexplode(d.datacl) AS acl WHERE \
+			 d.datname = $1 AND acl.grantee = 0) OR (SELECT datacl IS NULL FROM pg_database WHERE \
+			 datname = $1)",
+			&[&database],
+		)
+		.await
+		.map_err(|error| said(&error))?
+		.get::<_, bool>(0);
+	Ok(open)
+}
+
+async fn terminate_db_sessions(
+	client: &tokio_postgres::Client,
+	databases: &[&str],
+) -> Result<(), String> {
+	for &db in databases {
+		client
+			.execute(
+				"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1 \
+				 AND pid <> pg_backend_pid()",
+				&[&db],
+			)
+			.await
+			.map_err(|error| {
+				format!(
+					"couldn't terminate active sessions on database: {}",
+					said(&error)
+				)
+			})?;
+	}
+	Ok(())
+}
+
+fn sanitize_tool_stderr(raw: &[u8], password: Option<&[u8]>) -> String {
+	let mut text = String::from_utf8_lossy(&raw[..raw.len().min(MAX_TOOL_STDERR)]).into_owned();
+	if let Some(pw_bytes) = password
+		&& let Ok(pw) = std::str::from_utf8(pw_bytes)
+		&& !pw.is_empty()
+	{
+		text = text.replace(pw, "[redacted]");
+	}
+	text.trim().replace('\n', "; ")
 }
 
 async fn measure_bytes_on(client: &tokio_postgres::Client, name: &str) -> Result<u64, String> {
@@ -625,6 +1189,23 @@ impl Databases for Postgres {
 		read_only: bool,
 	) -> Pending<'a, Result<(), String>> {
 		Box::pin(self.set_read_only(name, read_only))
+	}
+
+	fn dump_database<'a>(
+		&'a self,
+		database: &'a str,
+		max_bytes: Option<u64>,
+		dest: &'a Path,
+	) -> Pending<'a, Result<(u64, String), String>> {
+		Box::pin(self.dump_database(database, max_bytes, dest))
+	}
+
+	fn restore_database<'a>(
+		&'a self,
+		database: &'a str,
+		dump_path: &'a Path,
+	) -> Pending<'a, Result<(), String>> {
+		Box::pin(self.restore_database(database, dump_path))
 	}
 }
 

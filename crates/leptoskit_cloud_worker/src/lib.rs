@@ -8,8 +8,8 @@
 //!
 //! This crate holds the loop every role shares, the `build` role with
 //! store publishing ([`CommandPublisher`]), and the `cluster` role
-//! ([`cluster`]): releases and removals, with each environment's managed
-//! Postgres database. Backups and restores aren't built.
+//! ([`cluster`]): releases, removals, and managed Postgres database backups
+//! and restores.
 //!
 //! # What a build is here
 //!
@@ -44,6 +44,7 @@
 
 #![cfg(unix)]
 
+pub mod backups;
 mod build;
 pub mod builder;
 mod client;
@@ -53,6 +54,7 @@ mod logs;
 pub mod postgres;
 mod publish;
 mod run;
+pub mod s3;
 mod state;
 
 pub mod cli;

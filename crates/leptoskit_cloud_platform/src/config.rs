@@ -542,6 +542,11 @@ pub struct ObjectStorage {
 	pub registry: String,
 	/// Environment or Kubernetes secret reference.
 	pub credentials: CredentialRef,
+	/// Optional public HTTPS CDN origin serving offloaded static web assets
+	/// from `web_assets` (for example a Cloudflare R2 custom domain such as
+	/// `https://assets.example.com`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web_assets_public_url: Option<String>,
 	/// Optional separate cold storage target (endpoint, region, credentials)
 	/// for `backups` and Postgres WAL archives.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -964,6 +969,13 @@ impl PlatformConfig {
 			require(slug(bucket), "object storage bucket names must be slugs")?;
 		}
 		validate_credentials(&self.object_storage.credentials)?;
+		if let Some(public_url) = &self.object_storage.web_assets_public_url {
+			require(
+				https(public_url),
+				"object_storage.web_assets_public_url must be an HTTPS origin without credentials \
+				 or path",
+			)?;
+		}
 		if let Some(cold) = &self.object_storage.cold {
 			require(
 				https(&cold.endpoint),

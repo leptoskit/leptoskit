@@ -97,6 +97,7 @@ fn resources_m() -> Resources {
 /// own clusters look like.
 fn cluster() -> ClusterProfile {
 	ClusterProfile {
+		web_assets_public_url: None,
 		ingress_class: "traefik".to_owned(),
 		ingress_namespace: "kube-system".to_owned(),
 		wildcard_tls_secret: Some("apps-wildcard-tls".to_owned()),
@@ -136,6 +137,7 @@ fn cluster() -> ClusterProfile {
 /// certificate, KEDA's HTTP add-on on the cluster.
 fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 	let spec = ReleaseSpec {
+		web_assets: None,
 		platform: Vec::new(),
 		database: None,
 		environment: environment(),
@@ -188,6 +190,7 @@ fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 /// volume. The app autoscales from two to five.
 fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 	let spec = ReleaseSpec {
+		web_assets: None,
 		platform: Vec::new(),
 		database: None,
 		environment: environment(),
@@ -1315,4 +1318,43 @@ fn shared_database_policy_opens_distinct_pooler_port() {
 	assert_eq!(ports.len(), 2);
 	assert_eq!(ports[0]["port"], 5432);
 	assert_eq!(ports[1]["port"], 6432);
+}
+
+#[test]
+fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory() {
+	let (mut release, mut cluster, secrets) = minimal_sleeping_app();
+	cluster.web_assets_public_url = Some("https://assets.example.com".into());
+	let render = |spec: &ReleaseSpec| {
+		manifests(spec, &cluster, &secrets)
+			.unwrap()
+			.into_iter()
+			.filter_map(|object| {
+				match object {
+					Object::Traefik(resource) => Some(resource),
+					_ => None,
+				}
+			})
+			.collect::<Vec<_>>()
+	};
+	assert!(render(&release).is_empty());
+	let directory = format!("shared/assets/{}", &DIGEST[7..]);
+	release.web_assets = Some(leptoskit_cloud_runtime::spec::WebAssetRoute {
+		prefix: "/pkg".into(),
+		directory: directory.clone(),
+	});
+	let resources = render(&release);
+	assert_eq!(resources.len(), 3);
+	assert_eq!(
+		resources[0].spec["redirectRegex"]["replacement"],
+		format!("https://assets.example.com/{directory}/${{1}}")
+	);
+	for route in &resources[1..] {
+		assert_eq!(
+			route.spec["routes"][0]["match"],
+			format!(
+				"Host(`{}`) && PathPrefix(`/pkg/`)",
+				release.routes[0].hostname
+			)
+		);
+	}
 }

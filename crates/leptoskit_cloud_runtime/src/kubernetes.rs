@@ -119,6 +119,12 @@ pub fn worker_rbac(
 			rule("", &["persistentvolumeclaims"], &["patch"]),
 			rule("", &["pods"], &["list"]),
 			rule("", &["pods/log"], &["get"]),
+			rule("", &["nodes/proxy", "nodes/stats"], &["get"]),
+			rule(
+				"traefik.io",
+				&["middlewares", "ingressroutes"],
+				&["list", "patch", "delete"],
+			),
 			rule("apps", &["deployments"], &["list", "patch", "delete"]),
 			rule("apps", &["replicasets"], &["list"]),
 			rule(
@@ -323,6 +329,9 @@ pub struct TolerationSpec {
 /// Operator configuration, not customer data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClusterProfile {
+	/// HTTPS origin serving this cluster's public web asset bucket.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web_assets_public_url: Option<String>,
 	/// The Ingress class the edge serves, such as `nginx`.
 	pub ingress_class: String,
 	/// The namespace the edge's controllers run in, the one tenant pods
@@ -382,6 +391,7 @@ impl Default for ClusterProfile {
 	fn default() -> Self {
 		Self {
 			ingress_class: String::new(),
+			web_assets_public_url: None,
 			ingress_namespace: String::new(),
 			wildcard_tls_secret: None,
 			cluster_issuer: None,
@@ -406,6 +416,7 @@ impl ClusterProfile {
 	pub fn platform_defaults() -> Self {
 		Self {
 			ingress_class: "traefik".to_owned(),
+			web_assets_public_url: None,
 			ingress_namespace: "kube-system".to_owned(),
 			wildcard_tls_secret: Some("apps-wildcard-tls".to_owned()),
 			cluster_issuer: Some("apps-http01".to_owned()),
@@ -451,6 +462,20 @@ impl ClusterProfile {
 	/// # Errors
 	/// Returns `ManifestError::Profile` for an unusable cluster profile.
 	pub fn validate(&self) -> Result<(), ManifestError> {
+		if let Some(origin) = &self.web_assets_public_url
+			&& !url::Url::parse(origin).is_ok_and(|url| {
+				url.scheme() == "https"
+					&& url.host().is_some()
+					&& url.username().is_empty()
+					&& url.password().is_none()
+					&& url.path() == "/"
+					&& url.query().is_none()
+					&& url.fragment().is_none()
+			}) {
+			return Err(ManifestError::Profile(
+				"web assets require an HTTPS origin".into(),
+			));
+		}
 		if [
 			&self.ingress_class,
 			&self.ingress_namespace,
@@ -732,6 +757,7 @@ pub enum Object {
 	HorizontalPodAutoscaler(autoscaling::HorizontalPodAutoscaler),
 	PodDisruptionBudget(policy::PodDisruptionBudget),
 	Ingress(networking::Ingress),
+	Traefik(TraefikResource),
 	InterceptorRoute(InterceptorRoute),
 	ScaledObject(ScaledObject),
 	CnpgCluster(CnpgCluster),
@@ -755,6 +781,7 @@ impl Object {
 			Self::HorizontalPodAutoscaler(_) => "HorizontalPodAutoscaler",
 			Self::PodDisruptionBudget(_) => "PodDisruptionBudget",
 			Self::Ingress(_) => "Ingress",
+			Self::Traefik(resource) => resource.kind,
 			Self::InterceptorRoute(_) => "InterceptorRoute",
 			Self::ScaledObject(_) => "ScaledObject",
 			Self::CnpgCluster(_) => "Cluster",
@@ -798,6 +825,7 @@ impl Object {
 			Self::HorizontalPodAutoscaler(o) => &o.metadata,
 			Self::PodDisruptionBudget(o) => &o.metadata,
 			Self::Ingress(o) => &o.metadata,
+			Self::Traefik(o) => &o.metadata,
 			Self::InterceptorRoute(o) => &o.metadata,
 			Self::ScaledObject(o) => &o.metadata,
 			Self::CnpgCluster(o) => &o.metadata,
@@ -854,6 +882,16 @@ pub struct InterceptorRoute {
 	pub kind: &'static str,
 	pub metadata: meta::ObjectMeta,
 	pub spec: InterceptorRouteSpec,
+}
+
+/// Namespaced asset router or redirect middleware for an active release.
+#[derive(Debug, Clone, Serialize)]
+pub struct TraefikResource {
+	#[serde(rename = "apiVersion")]
+	pub api_version: &'static str,
+	pub kind: &'static str,
+	pub metadata: meta::ObjectMeta,
+	pub spec: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1094,6 +1132,49 @@ pub fn manifests(
 	objects.extend(scaling_objects(spec, cluster, &namespace, &labels)?);
 	objects.extend(budget_objects(spec, &namespace, &labels));
 	objects.extend(ingress_objects(spec, cluster, &namespace, &labels)?);
+	if let Some(assets) = &spec.web_assets {
+		let origin = cluster.web_assets_public_url.as_deref().ok_or_else(|| {
+			ManifestError::Profile("no CDN origin configured for the uploaded assets".into())
+		})?;
+		let resource = |kind, name, body| {
+			Object::Traefik(TraefikResource {
+				api_version: "traefik.io/v1alpha1",
+				kind,
+				metadata: object_meta(Some(&namespace), name, &labels),
+				spec: body,
+			})
+		};
+		let middleware = "web-assets-cdn";
+		objects.push(resource("Middleware", middleware, serde_json::json!({
+			"redirectRegex": {
+				"regex": format!("^https?://[^/]+/{}/(.*)$", assets.prefix.trim_start_matches('/').replace('.', "\\.")),
+				"replacement": format!("{}/{}/${{1}}", origin.trim_end_matches('/'), assets.directory),
+				"permanent": false,
+			}
+		})));
+		let routes: Vec<_> = spec
+			.routes
+			.iter()
+			.filter(|route| route.path_prefix == "/")
+			.map(|route| {
+				serde_json::json!({
+					"match": format!("Host(`{}`) && PathPrefix(`{}/`)", route.hostname, assets.prefix),
+					"kind": "Rule", "priority": 1000, "middlewares": [{"name": middleware}],
+					"services": [{"name":"noop@internal","kind":"TraefikService"}]
+				})
+			})
+			.collect();
+		objects.push(resource(
+			"IngressRoute",
+			"web-assets-http",
+			serde_json::json!({"entryPoints":["web"],"routes":routes}),
+		));
+		objects.push(resource(
+			"IngressRoute",
+			"web-assets-https",
+			serde_json::json!({"entryPoints":["websecure"],"routes":routes,"tls":{}}),
+		));
+	}
 	for object in &mut objects {
 		let Object::Deployment(deployment) = object else {
 			continue;

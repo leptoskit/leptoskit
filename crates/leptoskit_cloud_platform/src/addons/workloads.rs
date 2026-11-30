@@ -635,29 +635,55 @@ pub(super) fn worker_documents(
 				"limits": {"cpu": "4000m", "memory": "8Gi"}
 			}
 		});
+		let mut build_env: Vec<Value> = Vec::new();
 		match config.scaling.build_sandbox_profile {
 			BuildSandboxProfile::RootlessBuildkit => {}
 			BuildSandboxProfile::HardenedContainer => {
-				build_container["env"] = json!([{
+				build_env.push(json!({
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "hardened-container"
-				}]);
+				}));
 				build_container["securityContext"] = json!({
 					"allowPrivilegeEscalation": false,
 					"capabilities": {"drop": ["ALL"]}
 				});
 			}
 			BuildSandboxProfile::ExternalMicroVm => {
-				build_container["env"] = json!([{
+				build_env.push(json!({
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "external-microvm"
-				}]);
+				}));
 				build_container["securityContext"] = json!({
 					"allowPrivilegeEscalation": false,
 					"capabilities": {"drop": ["ALL"]}
 				});
 			}
 		}
+		build_env.push(json!({
+			"name": "LEPTOSKIT_CLOUD_WEB_ASSETS_BUCKET",
+			"value": config.object_storage.web_assets
+		}));
+		if let Some(public_url) = &config.object_storage.web_assets_public_url {
+			let (hot_secret, hot_access, hot_key) =
+				credential_keys(&config.object_storage.credentials, false);
+			build_env.extend([
+				json!({"name": "LEPTOSKIT_CLOUD_WEB_ASSETS_PUBLIC_URL", "value": public_url}),
+				json!({"name": "LEPTOSKIT_BUILD_WEB_ASSETS_S3_BUCKET", "value": config.object_storage.web_assets}),
+				json!({"name": "LEPTOSKIT_BUILD_WEB_ASSETS_S3_ENDPOINT", "value": config.object_storage.endpoint}),
+				json!({"name": "LEPTOSKIT_BUILD_WEB_ASSETS_S3_REGION", "value": config.object_storage.region}),
+				json!({"name": "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_access}}}),
+				json!({"name": "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_key}}}),
+			]);
+			required.push(json!({
+				"namespace": "kube-system",
+				"name": hot_secret,
+				"keys": [hot_access, hot_key],
+				"purpose": "Build worker static web asset S3/R2 uploads",
+				"source": config.object_storage.credentials,
+				"createdBy": "operator"
+			}));
+		}
+		build_container["env"] = Value::Array(build_env);
 		build_pod["containers"] = Value::Array(vec![build_container]);
 		if build_replicas == 1 {
 			documents.push((

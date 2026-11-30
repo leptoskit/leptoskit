@@ -37,7 +37,7 @@ pub enum Command {
 	Forget(Forget),
 	/// Built-in OCI image builder used as the default `--build-command` when
 	/// no custom build program is specified.
-	BuildApp(crate::builder::BuildAppArgs),
+	BuildApp(Box<crate::builder::BuildAppArgs>),
 }
 
 #[derive(Debug, clap::Args)]
@@ -283,6 +283,38 @@ pub struct Run {
 	/// for tenant isolation.
 	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY")]
 	pub concurrency: Option<u32>,
+	/// For a cluster's worker: local directory where managed Postgres database
+	/// backups and `.meta.json` ownership sidecars are stored. Defaults to
+	/// `<state>/backups` when Postgres is configured and no S3 backup bucket is
+	/// set.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BACKUP_DIR")]
+	pub backup_dir: Option<PathBuf>,
+	/// For a cluster's worker: S3/R2 bucket where managed Postgres database
+	/// backups and `.meta.json` sidecars are stored. Requires
+	/// `--backup-s3-endpoint` and `--backup-s3-region`.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BACKUP_S3_BUCKET")]
+	pub backup_s3_bucket: Option<String>,
+	/// For a cluster's worker: HTTPS S3/R2 endpoint URL for database backups.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BACKUP_S3_ENDPOINT")]
+	pub backup_s3_endpoint: Option<String>,
+	/// For a cluster's worker: S3/R2 signing region for database backups.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BACKUP_S3_REGION")]
+	pub backup_s3_region: Option<String>,
+	/// For a cluster's worker: optional object-key prefix under the S3 backup
+	/// bucket.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BACKUP_S3_PREFIX")]
+	pub backup_s3_prefix: Option<String>,
+	/// Optional path to the `pg_dump` executable used for Postgres backups.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_PG_DUMP_BIN")]
+	pub pg_dump_bin: Option<PathBuf>,
+	/// Optional path to the `pg_restore` executable used for Postgres restores.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_PG_RESTORE_BIN")]
+	pub pg_restore_bin: Option<PathBuf>,
+	/// Optional Prometheus or Traefik text-exposition metrics URL scraped for
+	/// per-namespace network egress bytes (falls back to kubelet summary
+	/// proxy).
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_EGRESS_METRICS_URL")]
+	pub egress_metrics_url: Option<String>,
 }
 
 /// A value that is never printed, such as an address with a password in
@@ -448,6 +480,16 @@ const BUILTIN_BUILDER_ENV_VARS: &[&str] = &[
 	"LEPTOSKIT_BUILD_WEB_ASSETS_DIR",
 	"LEPTOSKIT_BUILD_WEB_ASSETS_STAGING_DIR",
 	"LEPTOSKIT_BUILD_WEB_ASSETS_PREFIX",
+	"LEPTOSKIT_BUILD_WEB_ASSETS_S3_BUCKET",
+	"LEPTOSKIT_BUILD_WEB_ASSETS_S3_ENDPOINT",
+	"LEPTOSKIT_BUILD_WEB_ASSETS_S3_REGION",
+	"LEPTOSKIT_BUILD_WEB_ASSETS_S3_PREFIX",
+	"LEPTOSKIT_CLOUD_WEB_ASSETS_BUCKET",
+	"LEPTOSKIT_CLOUD_WEB_ASSETS_PUBLIC_URL",
+	"LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID",
+	"LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY",
+	"AWS_ACCESS_KEY_ID",
+	"AWS_SECRET_ACCESS_KEY",
 	"DOCKER_CONFIG",
 	"BUILDKIT_HOST",
 	"XDG_RUNTIME_DIR",
@@ -656,71 +698,7 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 				None => worker,
 			}
 		}
-		WorkerRole::Cluster => {
-			settings.concurrency = arguments
-				.concurrency
-				.unwrap_or(crate::run::DEFAULT_CLUSTER_CONCURRENCY);
-			let deadline =
-				Duration::from_secs(arguments.rollout_timeout_minutes.saturating_mul(60));
-			let profile = load_cluster_profile(&arguments)?;
-			let place = match arguments.kubeconfig {
-				Some(path) => Kubernetes::from_kubeconfig(path, profile, deadline),
-				None => Kubernetes::in_cluster(profile, deadline),
-			};
-			let mut bounds = Bounds {
-				runtime_class: arguments.runtime_class,
-				database: None,
-				notifications: notifications_hub(
-					arguments.notifications_namespace,
-					arguments.notifications_host,
-					arguments.notifications_port,
-				)?,
-			};
-			let mut databases = None;
-
-			if let Some(address) = arguments.postgres_url {
-				let Some(namespace) = arguments.postgres_namespace else {
-					return Err(CommandError::Usage(
-						"a database server needs --postgres-namespace".to_owned(),
-					));
-				};
-				let mut postgres = Postgres::new(address.expose())
-					.map_err(|error| CommandError::Usage(error.to_string()))?
-					.connection_limit(arguments.postgres_connection_limit)
-					.allow_unowned_system_databases(arguments.postgres_allow_unowned_system_dbs);
-
-				if let Some(path) = arguments.postgres_ca {
-					let pem = std::fs::read(&path).map_err(|error| {
-						CommandError::Usage(format!("{}: {error}", path.display()))
-					})?;
-					postgres = postgres
-						.trust(&pem)
-						.map_err(|error| CommandError::Usage(error.to_string()))?;
-				}
-
-				bounds.database = Some(DatabaseAccess {
-					namespace,
-					port: arguments.postgres_port,
-					pooler_port: arguments
-						.postgres_pooler_port
-						.filter(|port| *port != arguments.postgres_port),
-				});
-				databases = Some(Arc::new(postgres));
-			}
-
-			let mut cluster = ClusterRole::new(Arc::new(place))
-				.bounds(bounds)
-				.storage_limit_mib(arguments.postgres_storage_limit_mib);
-
-			if let Some(postgres) = databases {
-				cluster = cluster.databases(postgres);
-			}
-
-			// A cluster's worker is never given a build: this builder is
-			// never run.
-			let builder = CommandBuilder::new("false", Vec::new());
-			Worker::new(control, state, builder, settings)?.with_cluster(cluster)
-		}
+		WorkerRole::Cluster => build_cluster_worker(arguments, control, state, settings)?,
 	};
 	eprintln!(
 		"leptoskit-cloud-worker: {} is asking {} for {} jobs",
@@ -733,6 +711,161 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 		}
 	);
 	Ok(worker.run(shutdown).await?)
+}
+
+fn build_cluster_worker(
+	arguments: Run,
+	control: Control,
+	state: State,
+	mut settings: Settings,
+) -> Result<Worker<CommandBuilder>, CommandError> {
+	settings.concurrency = arguments
+		.concurrency
+		.unwrap_or(crate::run::DEFAULT_CLUSTER_CONCURRENCY);
+	let deadline = Duration::from_secs(arguments.rollout_timeout_minutes.saturating_mul(60));
+	let profile = load_cluster_profile(&arguments)?;
+	let mut place = match arguments.kubeconfig {
+		Some(path) => Kubernetes::from_kubeconfig(path, profile, deadline),
+		None => Kubernetes::in_cluster(profile, deadline),
+	};
+	if let Some(url) = arguments.egress_metrics_url {
+		place = place.with_egress_metrics_url(url);
+	}
+	let mut bounds = Bounds {
+		runtime_class: arguments.runtime_class,
+		database: None,
+		notifications: notifications_hub(
+			arguments.notifications_namespace,
+			arguments.notifications_host,
+			arguments.notifications_port,
+		)?,
+	};
+	let mut databases = None;
+
+	if let Some(address) = arguments.postgres_url {
+		let Some(namespace) = arguments.postgres_namespace else {
+			return Err(CommandError::Usage(
+				"a database server needs --postgres-namespace".to_owned(),
+			));
+		};
+		let mut postgres = Postgres::new(address.expose())
+			.map_err(|error| CommandError::Usage(error.to_string()))?
+			.connection_limit(arguments.postgres_connection_limit)
+			.allow_unowned_system_databases(arguments.postgres_allow_unowned_system_dbs);
+
+		if let Some(path) = arguments.postgres_ca {
+			let pem = std::fs::read(&path)
+				.map_err(|error| CommandError::Usage(format!("{}: {error}", path.display())))?;
+			postgres = postgres
+				.trust(&pem)
+				.map_err(|error| CommandError::Usage(error.to_string()))?
+				.ca_path(path);
+		}
+		if let Some(bin) = arguments.pg_dump_bin {
+			postgres = postgres.pg_dump_bin(bin);
+		}
+		if let Some(bin) = arguments.pg_restore_bin {
+			postgres = postgres.pg_restore_bin(bin);
+		}
+
+		bounds.database = Some(DatabaseAccess {
+			namespace,
+			port: arguments.postgres_port,
+			pooler_port: arguments
+				.postgres_pooler_port
+				.filter(|port| *port != arguments.postgres_port),
+		});
+		databases = Some(Arc::new(postgres));
+	}
+
+	let backup_store = resolve_backup_store(
+		arguments.backup_dir,
+		arguments.backup_s3_bucket,
+		arguments.backup_s3_endpoint,
+		arguments.backup_s3_region,
+		arguments.backup_s3_prefix,
+		&arguments.state,
+		databases.is_some(),
+	)?;
+
+	let mut cluster = ClusterRole::new(Arc::new(place))
+		.bounds(bounds)
+		.storage_limit_mib(arguments.postgres_storage_limit_mib);
+
+	if let Some(postgres) = databases {
+		cluster = cluster.databases(postgres);
+	}
+	if let Some(backups) = backup_store {
+		cluster = cluster.backups(backups);
+	}
+
+	// A cluster's worker is never given a build: this builder is
+	// never run.
+	let builder = CommandBuilder::new("false", Vec::new());
+	Ok(Worker::new(control, state, builder, settings)?.with_cluster(cluster))
+}
+
+fn resolve_backup_store(
+	backup_dir: Option<PathBuf>,
+	s3_bucket: Option<String>,
+	s3_endpoint: Option<String>,
+	s3_region: Option<String>,
+	s3_prefix: Option<String>,
+	state_dir: &std::path::Path,
+	has_postgres: bool,
+) -> Result<Option<crate::backups::BackupStore>, CommandError> {
+	let any_s3 =
+		s3_bucket.is_some() || s3_endpoint.is_some() || s3_region.is_some() || s3_prefix.is_some();
+	if backup_dir.is_some() && any_s3 {
+		return Err(CommandError::Usage(
+			"configure either --backup-dir or --backup-s3-* for database backups, not both"
+				.to_owned(),
+		));
+	}
+	if any_s3 {
+		let bucket = s3_bucket.ok_or_else(|| {
+			CommandError::Usage(
+				"S3 database backups require --backup-s3-bucket, --backup-s3-endpoint, and \
+				 --backup-s3-region"
+					.to_owned(),
+			)
+		})?;
+		let endpoint = s3_endpoint.ok_or_else(|| {
+			CommandError::Usage(
+				"S3 database backups require --backup-s3-bucket, --backup-s3-endpoint, and \
+				 --backup-s3-region"
+					.to_owned(),
+			)
+		})?;
+		let region = s3_region.ok_or_else(|| {
+			CommandError::Usage(
+				"S3 database backups require --backup-s3-bucket, --backup-s3-endpoint, and \
+				 --backup-s3-region"
+					.to_owned(),
+			)
+		})?;
+		let credentials = crate::s3::S3Credentials::from_env().map_err(CommandError::Usage)?;
+		let client = crate::s3::S3Client::new(
+			crate::s3::S3Target {
+				bucket,
+				endpoint,
+				region,
+				prefix: s3_prefix,
+			},
+			credentials,
+		)
+		.map_err(CommandError::Usage)?;
+		return Ok(Some(crate::backups::BackupStore::s3(client)));
+	}
+	if let Some(dir) = backup_dir {
+		return Ok(Some(crate::backups::BackupStore::local(dir)));
+	}
+	if has_postgres {
+		return Ok(Some(crate::backups::BackupStore::local(
+			state_dir.join("backups"),
+		)));
+	}
+	Ok(None)
 }
 
 fn forget(arguments: &Forget) -> Result<(), CommandError> {
@@ -765,7 +898,7 @@ pub async fn execute(
 		Command::Run(arguments) => run(*arguments, shutdown).await,
 		Command::Forget(arguments) => forget(&arguments),
 		Command::BuildApp(arguments) => {
-			crate::builder::run(arguments)
+			crate::builder::run(*arguments)
 				.await
 				.map_err(CommandError::Usage)
 		}

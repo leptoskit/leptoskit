@@ -385,6 +385,9 @@ pub struct Policy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseSpec {
+	/// Immutable asset directory published by this release's build.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web_assets: Option<WebAssetRoute>,
 	pub environment: EnvironmentRef,
 	/// The deployment this release is, one number per environment.
 	pub deployment: u64,
@@ -401,6 +404,30 @@ pub struct ReleaseSpec {
 	pub database: Option<DedicatedDatabase>,
 }
 
+/// Redirects a release's public package path into its immutable CDN directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebAssetRoute {
+	pub prefix: String,
+	pub directory: String,
+}
+
+impl WebAssetRoute {
+	fn valid(&self) -> bool {
+		let safe = |path: &str| {
+			path.len() <= 512
+				&& path.split('/').all(|part| {
+					!part.is_empty()
+						&& part != "."
+						&& part != ".."
+						&& part
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+				})
+		};
+		self.prefix.strip_prefix('/').is_some_and(safe) && safe(&self.directory)
+	}
+}
+
 impl ReleaseSpec {
 	/// Refuses a spec no runtime could honor, naming the first reason in a
 	/// fixed order: processes, dedicated database, quota, platform services,
@@ -409,6 +436,13 @@ impl ReleaseSpec {
 	/// # Errors
 	/// A [`SpecError`] naming the rule the spec breaks.
 	pub fn validate(&self) -> Result<(), SpecError> {
+		if self
+			.web_assets
+			.as_ref()
+			.is_some_and(|assets| !assets.valid())
+		{
+			return Err(SpecError::WebAssetPath);
+		}
 		self.validate_processes()?;
 		self.validate_database()?;
 		self.validate_quota()?;
@@ -691,6 +725,8 @@ impl ReleaseSpec {
 /// Why a [`ReleaseSpec`] cannot be applied.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SpecError {
+	#[error("invalid public web asset prefix or storage directory")]
+	WebAssetPath,
 	#[error(
 		"process names must be lower-case DNS labels: a letter first, then letters, digits and \
 		 hyphens, ending in a letter or digit, at most 63 characters — not {name:?}"
@@ -903,6 +939,7 @@ mod tests {
 
 	fn base_spec() -> ReleaseSpec {
 		ReleaseSpec {
+			web_assets: None,
 			platform: Vec::new(),
 			database: None,
 			environment: environment(),

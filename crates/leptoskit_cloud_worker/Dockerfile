@@ -36,7 +36,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Minimal image for the Kubernetes cluster worker role (no build tooling).
 FROM debian:trixie-slim AS cluster
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends ca-certificates \
+	&& apt-get install -y --no-install-recommends ca-certificates postgresql-client \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& useradd --uid 65532 --user-group --create-home --shell /usr/sbin/nologin leptoskit
 
