@@ -292,6 +292,42 @@ fn verify_plan_and_delegation(
 	if plan.data.mint != accounts.mint || is_expired(plan.data.end_ts, now_ts) {
 		return Err("plan_expired_or_mint_mismatch");
 	}
+	use leptoskit_cloud::solana::find_associated_token_address;
+	use leptoskit_cloud::solana::find_plan;
+	use leptoskit_cloud::solana::find_subscription_authority;
+	use leptoskit_cloud::solana::find_subscription_delegation;
+	use leptoskit_cloud::solana::spl_token_program_id;
+	use leptoskit_cloud::solana::token_2022_program_id;
+	if ![spl_token_program_id(), token_2022_program_id()].contains(&accounts.token_program)
+		|| find_plan(&accounts.program_id, &plan.owner, plan.data.plan_id).map(|p| p.address)
+			!= Some(accounts.plan_pda)
+		|| find_subscription_authority(&accounts.program_id, &accounts.subscriber, &accounts.mint)
+			.map(|p| p.address)
+			!= Some(accounts.authority_pda)
+		|| find_subscription_delegation(
+			&accounts.program_id,
+			&accounts.plan_pda,
+			&accounts.subscriber,
+		)
+		.map(|p| p.address)
+			!= Some(accounts.delegation_pda)
+		|| find_associated_token_address(
+			&accounts.subscriber,
+			&accounts.mint,
+			&accounts.token_program,
+		)
+		.map(|p| p.address)
+			!= Some(accounts.subscriber_ata)
+		|| find_associated_token_address(
+			&accounts.treasury,
+			&accounts.mint,
+			&accounts.token_program,
+		)
+		.map(|p| p.address)
+			!= Some(accounts.treasury_ata)
+	{
+		return Err("noncanonical_collection_accounts");
+	}
 	if !plan.data.pullers.contains(puller) {
 		return Err("signer_not_authorized_puller");
 	}
@@ -342,15 +378,14 @@ fn verify_token_accounts(
 		return Err("subscriber_ata_not_delegated");
 	}
 
-	let has_explicit_destinations = plan
+	let destination = plan
 		.data
 		.destinations
 		.iter()
-		.any(|addr| *addr != system_program_id());
-	if has_explicit_destinations
-		&& !plan.data.destinations.contains(&accounts.treasury)
-		&& accounts.treasury != plan.owner
-	{
+		.copied()
+		.find(|address| *address != system_program_id())
+		.unwrap_or(plan.owner);
+	if accounts.treasury != destination {
 		return Err("treasury_not_in_plan_destinations");
 	}
 	let raw_treasury_ata = fetched[3].as_ref().ok_or("treasury_ata_not_found")?;
@@ -519,7 +554,15 @@ fn process_collectible(
 	let tx_base64 = assemble_legacy_transaction_base64(&[sig_bytes], &compiled.message_bytes)
 		.map_err(|error| anyhow::anyhow!("Could not encode Solana transaction: {error}."))?;
 
-	let tx_signature = billing::send_transaction(rpc_url, &tx_base64)?;
+	let tx_signature = leptoskit_db::base58::encode(&sig_bytes);
+	let returned = billing::send_transaction(rpc_url, &tx_base64).with_context(|| {
+		format!("Broadcast status unknown for signed transaction {tx_signature}")
+	})?;
+	ensure!(
+		returned == tx_signature,
+		"RPC returned a different transaction signature than {tx_signature}."
+	);
+	wait_for_finality(rpc_url, &tx_signature)?;
 	let receipt = context
 		.client
 		.record_solana_collection(operator::RecordSolanaCollection {
@@ -640,6 +683,34 @@ fn get_multiple_accounts(
 		out.push(Some(RpcAccount { owner, data }));
 	}
 	Ok(out)
+}
+
+fn wait_for_finality(rpc_url: &url::Url, signature: &str) -> Result<()> {
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+	loop {
+		let response = call_solana_rpc(
+			rpc_url,
+			"getSignatureStatuses",
+			&json!([[signature], {"searchTransactionHistory": true}]),
+		)?;
+		let status = response
+			.pointer("/value/0")
+			.context("RPC omitted signature status")?;
+		if !status.is_null() {
+			ensure!(
+				status.get("err").is_some_and(Value::is_null),
+				"Transaction {signature} failed on chain."
+			);
+			if status["confirmationStatus"] == "finalized" {
+				return Ok(());
+			}
+		}
+		ensure!(
+			std::time::Instant::now() < deadline,
+			"Transaction {signature} has not finalized."
+		);
+		std::thread::sleep(std::time::Duration::from_millis(800));
+	}
 }
 
 fn get_latest_blockhash(rpc_url: &url::Url) -> Result<String> {

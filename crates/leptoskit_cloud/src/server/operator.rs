@@ -1250,6 +1250,8 @@ pub(crate) async fn solana_collectible_subscriptions(
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct RecordSolanaCollectionTx {
+	verified_subscriber: String,
+	verified_plan: String,
 	organization: String,
 	billing_period: String,
 	tx_signature: String,
@@ -1279,6 +1281,101 @@ impl rpc::Operation for RecordSolanaCollectionTx {
 	}
 }
 
+async fn insert_collection_event(
+	tx: &leptoskit_db::Tx,
+	org_id: Id<Organization>,
+	args: &RecordSolanaCollectionTx,
+) -> rpc::Result<(bool, leptoskit_db::Timestamp)> {
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Read as _;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+	let event_key = format!("solana_collect:{}", args.tx_signature);
+	let atomic = i64::try_from(args.amount_minor).map_err(|_| {
+		rpc::Error::invalid("invalid_amount: transfer quantity exceeds ledger range")
+	})?;
+	let delta = i64::try_from(args.overage_amount_minor)
+		.map_err(|_| rpc::Error::invalid("invalid_amount: metered amount exceeds ledger range"))?;
+	let placeholders = match tx.dialect() {
+		Dialect::Postgres => "$1,$2,$3,$4,$5,$6,$7,$8",
+		Dialect::Sqlite => "?1,?2,?3,?4,?5,?6,?7,?8",
+	};
+	let inserted = tx
+		.fetch(Statement {
+			sql: format!(
+				"INSERT INTO payment_events \
+				 (id,event,kind,organization_id,created_at,collection_period,\
+				 collection_amount_atomic,collection_overage_minor) VALUES ({placeholders}) ON \
+				 CONFLICT (event) DO NOTHING RETURNING id"
+			),
+			args: vec![
+				Value::Uuid(Uuid::now_v7()),
+				Value::Text(event_key.clone()),
+				Value::Text(SOLANA_COLLECTION_EVENT_KIND.into()),
+				Value::Uuid(org_id.uuid()),
+				Value::Timestamp(leptoskit_db::now()),
+				Value::Text(args.billing_period.clone()),
+				Value::Int(atomic),
+				Value::Int(delta),
+			],
+		})
+		.await?;
+	let recorded = !inserted.is_empty();
+	let event = crate::tables::PaymentEvent::query()
+		.filter(|row| row.event.eq(event_key.as_str()))
+		.first(tx)
+		.await?
+		.ok_or_else(|| rpc::Error::server("collection event is missing"))?;
+	if event.organization_id != Some(org_id)
+		|| event.collection_period.as_deref() != Some(&args.billing_period)
+		|| event.collection_amount_atomic != Some(atomic)
+		|| event.collection_overage_minor != Some(delta)
+	{
+		return Err(rpc::Error::conflict(
+			"collection_already_recorded: signature has a different allocation",
+		));
+	}
+	Ok((recorded, event.created_at))
+}
+
+async fn increment_collected_overage(
+	tx: &leptoskit_db::Tx,
+	org_id: Id<Organization>,
+	period: &str,
+	delta: u64,
+) -> rpc::Result<()> {
+	use leptoskit_db::Connection as _;
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+	let placeholders = match tx.dialect() {
+		Dialect::Postgres => "$1,$2,$3,$4,$5,$6,$6",
+		Dialect::Sqlite => "?1,?2,?3,?4,?5,?6,?6",
+	};
+	tx.execute(Statement {
+		sql: format!(
+			"INSERT INTO meter_exports \
+			 (id,organization_id,period,meter,exported_quantity,created_at,updated_at) VALUES \
+			 ({placeholders}) ON CONFLICT (organization_id,period,meter) DO UPDATE SET \
+			 exported_quantity = meter_exports.exported_quantity + excluded.exported_quantity, \
+			 updated_at = excluded.updated_at"
+		),
+		args: vec![
+			Value::Uuid(Uuid::now_v7()),
+			Value::Uuid(org_id.uuid()),
+			Value::Text(period.to_owned()),
+			Value::Text(super::billing::SOLANA_OVERAGE_METER.into()),
+			Value::Int(
+				i64::try_from(delta)
+					.map_err(|_| rpc::Error::invalid("metered amount exceeds ledger range"))?,
+			),
+			Value::Timestamp(leptoskit_db::now()),
+		],
+	})
+	.await?;
+	Ok(())
+}
+
 async fn record_solana_collection_tx(
 	cx: &rpc::MutationCx,
 	args: RecordSolanaCollectionTx,
@@ -1296,13 +1393,14 @@ async fn record_solana_collection_tx(
 			super::shown(&args.billing_period)
 		)));
 	}
-	let tx_signature = super::subscriptions::validate_tx_signature(Some(args.tx_signature))?
-		.ok_or_else(|| {
-			rpc::Error::invalid(
-				"invalid_tx_signature: transaction signature must be a valid base58 64-byte \
-				 signature",
-			)
-		})?;
+	let tx_signature = super::subscriptions::validate_tx_signature(Some(
+		args.tx_signature.clone(),
+	))?
+	.ok_or_else(|| {
+		rpc::Error::invalid(
+			"invalid_tx_signature: transaction signature must be a valid base58 64-byte signature",
+		)
+	})?;
 	if args.amount_minor == 0 || args.overage_amount_minor > args.amount_minor {
 		return Err(rpc::Error::invalid(
 			"invalid_amount: `amount_minor` must be positive and >= `overage_amount_minor`",
@@ -1320,6 +1418,21 @@ async fn record_solana_collection_tx(
 			))
 		})?;
 	let org_id = org.id;
+	// Serialize allocations against this billing account before comparing
+	// outstanding usage. On SQLite the mutation already owns the write
+	// transaction.
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Read as _;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+	let tx = cx.tx();
+	if tx.dialect() == Dialect::Postgres {
+		tx.fetch(Statement {
+			sql: "SELECT id FROM billing_accounts WHERE organization_id = $1 FOR UPDATE".into(),
+			args: vec![Value::Uuid(org_id.uuid())],
+		})
+		.await?;
+	}
 	let mut billing_account = crate::tables::BillingAccount::query()
 		.filter(|row| row.organization_id.eq(org_id))
 		.first(cx.tx())
@@ -1334,85 +1447,53 @@ async fn record_solana_collection_tx(
 			))
 		})?;
 
-	let event_key = format!(
-		"solana_collect:{}:{}:{tx_signature}",
-		org_id.uuid(),
-		args.billing_period
-	);
-	let existing = crate::tables::PaymentEvent::query()
-		.filter(|row| row.event.eq(event_key.as_str()))
-		.first(cx.tx())
-		.await?;
-
-	let (recorded, collected_at) = if let Some(existing) = existing {
-		(false, existing.created_at)
-	} else {
-		match (crate::tables::NewPaymentEvent {
-			event: event_key.clone(),
-			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
-			organization_id: Some(org_id),
-		})
-		.insert(cx.tx())
-		.await
-		{
-			Ok(inserted) => {
-				billing_account.solana_tx_signature = Some(tx_signature.clone());
-				billing_account.save(cx.tx()).await?;
-
-				if args.overage_amount_minor > 0 {
-					let delta = i64::try_from(args.overage_amount_minor).unwrap_or(i64::MAX);
-					let meter = super::billing::SOLANA_OVERAGE_METER;
-					if let Some(mut export_row) = crate::tables::MeterExport::query()
-						.filter(|row| {
-							row.organization_id.eq(org_id)
-								& row.period.eq(args.billing_period.as_str())
-								& row.meter.eq(meter)
-						})
-						.first(cx.tx())
-						.await?
-					{
-						export_row.exported_quantity =
-							export_row.exported_quantity.saturating_add(delta);
-						export_row.save(cx.tx()).await?;
-					} else {
-						crate::tables::NewMeterExport {
-							organization_id: org_id,
-							period: args.billing_period.clone(),
-							meter: meter.to_owned(),
-							exported_quantity: delta,
-						}
-						.insert(cx.tx())
-						.await?;
-					}
-				}
-
-				audit::record(
-					cx.tx(),
-					&Actor::Person(account),
-					"billing.solana_collect",
-					Some(org_id),
-					None,
-					Some(format!(
-						"{} {} minor (overage {}) {tx_signature}",
-						args.billing_period, args.amount_minor, args.overage_amount_minor
-					)),
-					&client(cx.context()),
-				)
-				.await?;
-
-				(true, inserted.created_at)
+	if billing_account.solana_subscriber.as_ref() != Some(&args.verified_subscriber)
+		|| billing_account.solana_plan_pda.as_ref() != Some(&args.verified_plan)
+	{
+		return Err(rpc::Error::conflict(
+			"subscription_changed: the organization changed subscriptions while verifying the \
+			 transfer",
+		));
+	}
+	let (recorded, collected_at) = insert_collection_event(tx, org_id, &args).await?;
+	if recorded {
+		if args.overage_amount_minor > 0 {
+			let (pending, _) = super::billing::pending_solana_overage(
+				tx,
+				services.shipping(),
+				&org,
+				&args.billing_period,
+			)
+			.await?;
+			if args.overage_amount_minor > pending {
+				return Err(rpc::Error::invalid(
+					"invalid_collection: claimed overage exceeds outstanding usage",
+				));
 			}
-			Err(leptoskit_db::DbError::Conflict { .. }) => {
-				let raced = crate::tables::PaymentEvent::query()
-					.filter(|row| row.event.eq(event_key.as_str()))
-					.first(cx.tx())
-					.await?
-					.ok_or_else(|| rpc::Error::conflict("solana collection raced"))?;
-				(false, raced.created_at)
-			}
-			Err(error) => return Err(error.into()),
+			increment_collected_overage(
+				tx,
+				org_id,
+				&args.billing_period,
+				args.overage_amount_minor,
+			)
+			.await?;
 		}
-	};
+		billing_account.solana_tx_signature = Some(tx_signature.clone());
+		billing_account.save(tx).await?;
+		audit::record(
+			tx,
+			&Actor::Person(account),
+			"billing.solana_collect",
+			Some(org_id),
+			None,
+			Some(format!(
+				"{} {} atomic (metered {} minor) {tx_signature}",
+				args.billing_period, args.amount_minor, args.overage_amount_minor
+			)),
+			&client(cx.context()),
+		)
+		.await?;
+	}
 
 	Ok(RecordSolanaCollectionOutcome {
 		receipt: crate::operator::RecordedSolanaCollection {
@@ -1440,8 +1521,38 @@ pub(crate) async fn record_solana_collection(
 	overage_amount_minor: u64,
 ) -> rpc::Result<crate::operator::RecordedSolanaCollection> {
 	let services = services(cx.context())?;
+	let rows = cx
+		.query(LoadCollectibleCandidates {
+			organization: Some(organization.clone()),
+		})
+		.await?;
+	let config = services
+		.shipping()
+		.solana_payments
+		.as_ref()
+		.ok_or_else(|| {
+			rpc::Error::conflict("payments_unavailable: this cloud doesn't take Solana payment")
+		})?;
+	let row = rows.first().ok_or_else(|| {
+		rpc::Error::conflict("no_solana_subscription: no subscription for this organization")
+	})?;
+	let invalid = || rpc::Error::invalid("invalid_collection: invalid subscription address");
+	let signature =
+		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
+	super::solana_payments::verify_collection(
+		config,
+		row.subscriber.parse().map_err(|_| invalid())?,
+		row.plan_pda.parse().map_err(|_| invalid())?,
+		&billing_period,
+		&signature,
+		amount_minor,
+	)
+	.await?;
+	let tx_signature = signature;
 	let mut outcome = cx
 		.mutate(RecordSolanaCollectionTx {
+			verified_subscriber: row.subscriber.clone(),
+			verified_plan: row.plan_pda.clone(),
 			organization,
 			billing_period,
 			tx_signature,

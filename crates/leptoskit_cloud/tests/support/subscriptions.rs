@@ -1355,6 +1355,8 @@ impl SolanaTestCluster {
 		let created_at = 1_700_000_000_i64;
 		let plan_derived = find_plan(&program_id, &merchant, plan_id).expect("plan PDA");
 
+		let mut pullers = [system_program_id(); PLAN_ADDRESS_SLOTS];
+		pullers[0] = merchant;
 		let plan_account = PlanAccount {
 			discriminator: AccountDiscriminator::Plan.as_u8(),
 			owner: merchant,
@@ -1370,7 +1372,7 @@ impl SolanaTestCluster {
 				},
 				end_ts: 0,
 				destinations: [SolanaAddress::from_bytes([0; 32]); PLAN_ADDRESS_SLOTS],
-				pullers: [SolanaAddress::from_bytes([0; 32]); PLAN_ADDRESS_SLOTS],
+				pullers,
 				metadata_uri: "https://cloud.leptoskit.dev/plans/pro.json".to_owned(),
 			},
 		};
@@ -1419,6 +1421,74 @@ impl SolanaTestCluster {
 			)]),
 			allow_overages,
 		}
+	}
+
+	/// Records the getTransaction shape of a finalized transfer on the fixture
+	/// cluster.
+	pub fn seed_collection(
+		&self,
+		subscriber: leptoskit_cloud::solana::SolanaAddress,
+		signature: &str,
+		amount: u64,
+	) {
+		use base64::Engine as _;
+		use leptoskit_cloud::solana::*;
+		let source = find_associated_token_address(&subscriber, &self.mint, &self.token_program)
+			.unwrap()
+			.address;
+		let destination =
+			find_associated_token_address(&self.merchant, &self.mint, &self.token_program)
+				.unwrap()
+				.address;
+		let delegation =
+			find_subscription_delegation(&self.program_id, &self.plan_pda, &subscriber)
+				.unwrap()
+				.address;
+		let authority = find_subscription_authority(&self.program_id, &subscriber, &self.mint)
+			.unwrap()
+			.address;
+		let ix = transfer_subscription_ix(
+			&self.program_id,
+			&delegation,
+			&self.plan_pda,
+			&authority,
+			&source,
+			&destination,
+			&self.merchant,
+			&self.mint,
+			&self.token_program,
+			&TransferData {
+				amount,
+				delegator: subscriber,
+				mint: self.mint,
+			},
+		)
+		.unwrap();
+		let mut keys = vec![self.merchant.to_string()];
+		let mut indices = Vec::new();
+		for account in ix.accounts {
+			let index = keys
+				.iter()
+				.position(|key| *key == account.pubkey)
+				.unwrap_or_else(|| {
+					keys.push(account.pubkey);
+					keys.len() - 1
+				});
+			indices.push(index);
+		}
+		let balance = |index: usize, owner: SolanaAddress, balance: u64| json!({"accountIndex":index, "mint":self.mint, "owner":owner,"programId":self.token_program,"uiTokenAmount":{"amount":balance.to_string()}});
+		let data = base64::engine::general_purpose::STANDARD
+			.decode(ix.data_base64)
+			.unwrap();
+		let program = keys
+			.iter()
+			.position(|key| *key == self.program_id.to_string())
+			.unwrap();
+		self.rpc.set_finalized_transaction(signature.to_owned(), json!({
+			"blockTime": chrono::Utc::now().timestamp(),
+			"transaction":{"signatures":[signature],"message":{"header":{"numRequiredSignatures":1},"accountKeys":keys,"instructions":[{"programIdIndex":program,"accounts":indices,"data":leptoskit_db::base58::encode(&data)}]}},
+			"meta":{"err":null,"preTokenBalances":[balance(indices[3],subscriber,amount), balance(indices[4],self.merchant,0)],"postTokenBalances":[balance(indices[3],subscriber,0),balance(indices[4],self.merchant,amount)]}
+		})).unwrap();
 	}
 
 	/// Populates `SubscriptionAuthority`, `SubscriptionDelegation`, and
@@ -1976,6 +2046,15 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 
 	// Simulate on-chain pull completion, then record the collection.
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, solana.amount);
+	let request = json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_minor":solana.amount,"overage_amount_minor":30});
+	app.call("record_solana_collection", request.clone(), as_ops)
+		.await
+		.refused(409, "collection_not_finalized");
+	solana.seed_collection(subscriber, &pull_sig_1, solana.amount - 1);
+	app.call("record_solana_collection", request, as_ops)
+		.await
+		.refused(400, "invalid_collection");
+	solana.seed_collection(subscriber, &pull_sig_1, solana.amount);
 	let receipt = app
 		.call(
 			"record_solana_collection",
@@ -1983,7 +2062,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 				"organization": org,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
-				"amount_minor": solana.amount + 30,
+				"amount_minor": solana.amount,
 				"overage_amount_minor": 30,
 			}),
 			as_ops,
@@ -1993,7 +2072,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(receipt["recorded"], true);
 	assert_eq!(receipt["synced"], true);
-	assert_eq!(receipt["amount_minor"], solana.amount + 30);
+	assert_eq!(receipt["amount_minor"], solana.amount);
 	assert_eq!(receipt["overage_amount_minor"], 30);
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
 
@@ -2006,7 +2085,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 				"organization": org,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
-				"amount_minor": solana.amount + 30,
+				"amount_minor": solana.amount,
 				"overage_amount_minor": 30,
 			}),
 			as_ops,

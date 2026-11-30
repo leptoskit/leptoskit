@@ -608,8 +608,7 @@ pub struct RecordedSolanaCollection {
 	pub tx_signature: String,
 	pub amount_minor: u64,
 	pub overage_amount_minor: u64,
-	/// `true` when this `(organization, billing_period, tx_signature)` was
-	/// newly recorded; `false` on an idempotent replay.
+	/// True when this globally unique transaction signature was first recorded.
 	pub recorded: bool,
 	/// Timestamp when this collection was recorded.
 	pub collected_at: Timestamp,
@@ -638,9 +637,10 @@ pub async fn solana_collectible_subscriptions(
 	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
 }
 
-/// Records a confirmed on-chain Solana `TransferSubscription` collection
-/// idempotently by `(organization, billing_period, tx_signature)`, updates
-/// `meter_exports` and the audit log, and triggers a fresh on-chain sync.
+/// Verifies the finalized transfer and token balance changes. Each signature
+/// settles one organization, month and allocation. An exact replay returns
+/// its original receipt. A new collection updates usage exports and the audit
+/// log before synchronizing the subscription with the chain.
 ///
 /// # Errors
 ///

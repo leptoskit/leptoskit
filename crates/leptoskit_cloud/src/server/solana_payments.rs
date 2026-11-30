@@ -98,8 +98,74 @@ pub struct RpcAccount {
 /// Boxed async return type for [`SolanaRpc`] methods.
 pub type Call<'a, T> = Pin<Box<dyn Future<Output = Result<T, SolanaRpcError>> + Send + 'a>>;
 
+/// A finalized legacy transaction returned by the configured cluster.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinalizedTransaction {
+	pub block_time: i64,
+	pub transaction: TransactionData,
+	pub meta: TransactionMeta,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct TransactionData {
+	pub signatures: Vec<String>,
+	pub message: TransactionMessage,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionMessage {
+	pub header: TransactionHeader,
+	pub account_keys: Vec<SolanaAddress>,
+	pub instructions: Vec<TransactionInstruction>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionHeader {
+	pub num_required_signatures: usize,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionInstruction {
+	pub program_id_index: usize,
+	pub accounts: Vec<usize>,
+	pub data: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionMeta {
+	pub err: Value,
+	pub pre_token_balances: Vec<TransactionTokenBalance>,
+	pub post_token_balances: Vec<TransactionTokenBalance>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionTokenBalance {
+	pub account_index: usize,
+	pub mint: SolanaAddress,
+	pub owner: SolanaAddress,
+	pub program_id: SolanaAddress,
+	pub ui_token_amount: RawTokenAmount,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct RawTokenAmount {
+	pub amount: String,
+}
+
 /// Minimal Solana JSON-RPC transport needed by Subscriptions billing.
 pub trait SolanaRpc: Send + Sync + fmt::Debug {
+	/// Looks up a successful or failed finalized transaction by its signature.
+	fn get_finalized_transaction<'a>(
+		&'a self,
+		signature: &'a str,
+	) -> Call<'a, Option<FinalizedTransaction>>;
+
 	/// Reads a single account via `getAccountInfo` (`base64`, `confirmed`).
 	fn get_account<'a>(&'a self, address: &'a SolanaAddress) -> Call<'a, Option<RpcAccount>>;
 
@@ -395,6 +461,21 @@ impl HttpSolanaRpc {
 }
 
 impl SolanaRpc for HttpSolanaRpc {
+	fn get_finalized_transaction<'a>(
+		&'a self,
+		signature: &'a str,
+	) -> Call<'a, Option<FinalizedTransaction>> {
+		Box::pin(async move {
+			let tx = self
+				.call_json_rpc(
+					"getTransaction",
+					json!([signature, {"commitment":"finalized","encoding":"json"}]),
+				)
+				.await?;
+			serde_json::from_value(tx).map_err(|_| SolanaRpcError::InvalidResponse)
+		})
+	}
+
 	fn get_account<'a>(&'a self, address: &'a SolanaAddress) -> Call<'a, Option<RpcAccount>> {
 		Box::pin(self.fetch_account(address))
 	}
@@ -471,6 +552,7 @@ fn parse_rpc_account(value: &Value) -> Result<Option<RpcAccount>, SolanaRpcError
 
 #[derive(Debug)]
 struct FakeSolanaState {
+	finalized: BTreeMap<String, FinalizedTransaction>,
 	accounts: BTreeMap<SolanaAddress, RpcAccount>,
 	blockhash: String,
 	fail_next: Option<SolanaRpcError>,
@@ -498,6 +580,7 @@ impl FakeSolanaRpc {
 	pub fn new() -> Self {
 		Self {
 			state: RwLock::new(FakeSolanaState {
+				finalized: BTreeMap::new(),
 				accounts: BTreeMap::new(),
 				blockhash: SolanaAddress::from_bytes([7; 32]).to_string(),
 				fail_next: None,
@@ -507,6 +590,22 @@ impl FakeSolanaRpc {
 				get_multiple_accounts_calls: 0,
 			}),
 		}
+	}
+
+	/// Registers a finalized `getTransaction` response for a deterministic
+	/// fixture.
+	pub fn set_finalized_transaction(
+		&self,
+		signature: String,
+		response: Value,
+	) -> Result<(), serde_json::Error> {
+		let transaction = serde_json::from_value(response)?;
+		self.state
+			.write()
+			.expect("fake Solana RPC lock")
+			.finalized
+			.insert(signature, transaction);
+		Ok(())
 	}
 
 	/// Inserts or replaces an account at `address`.
@@ -658,6 +757,16 @@ impl FakeSolanaRpc {
 }
 
 impl SolanaRpc for FakeSolanaRpc {
+	fn get_finalized_transaction<'a>(
+		&'a self,
+		signature: &'a str,
+	) -> Call<'a, Option<FinalizedTransaction>> {
+		let mut state = self.state.write().expect("fake Solana RPC lock");
+		let result =
+			Self::take_failure(&mut state).map(|()| state.finalized.get(signature).cloned());
+		Box::pin(async move { result })
+	}
+
 	fn get_account<'a>(&'a self, address: &'a SolanaAddress) -> Call<'a, Option<RpcAccount>> {
 		let result = {
 			let mut guard = self.state.write().expect("fake Solana RPC lock");
@@ -1755,6 +1864,144 @@ pub async fn sync_subscriptions_batch(
 	}
 
 	Ok(out)
+}
+
+/// Checks the single transfer produced by the collection CLI against the
+/// configured merchant's plan and the finalized token balance changes.
+pub(super) async fn verify_collection(
+	config: &SolanaPaymentsConfig,
+	subscriber: SolanaAddress,
+	plan_pda: SolanaAddress,
+	billing_period: &str,
+	signature: &str,
+	amount: u64,
+) -> leptoskit_rpc::Result<()> {
+	use leptoskit_rpc::Error;
+	let invalid = || {
+		Error::invalid("invalid_collection: finalized transfer does not match this subscription")
+	};
+	let rpc_error = |error| super::subscriptions::map_solana_error(SolanaBillingError::Rpc(error));
+	let tx = config
+		.rpc
+		.get_finalized_transaction(signature)
+		.await
+		.map_err(rpc_error)?
+		.ok_or_else(|| Error::conflict("collection_not_finalized: transaction is not finalized"))?;
+	let time = Timestamp::from_timestamp(tx.block_time, 0).ok_or_else(invalid)?;
+	let data = &tx.transaction;
+	let message = &data.message;
+	if amount == 0
+		|| !tx.meta.err.is_null()
+		|| super::metering::period(time) != billing_period
+		|| data.signatures.len() != 1
+		|| data.signatures[0] != signature
+		|| message.header.num_required_signatures != 1
+	{
+		return Err(invalid());
+	}
+	let [instruction] = message.instructions.as_slice() else {
+		return Err(invalid());
+	};
+	let puller = *message.account_keys.first().ok_or_else(invalid)?;
+	let raw_plan = config
+		.rpc
+		.get_account(&plan_pda)
+		.await
+		.map_err(rpc_error)?
+		.ok_or_else(invalid)?;
+	let plan = PlanAccount::decode(&raw_plan.data).map_err(|_| invalid())?;
+	let spec = config
+		.plans
+		.values()
+		.find(|spec| spec.plan_pda == plan_pda)
+		.ok_or_else(invalid)?;
+	if raw_plan.owner != config.program_id
+		|| plan.owner != config.merchant
+		|| plan.data.mint != config.mint
+		|| plan.data.plan_id != spec.plan_id
+		|| plan.data.terms != spec.terms()
+		|| amount > spec.amount
+		|| !plan.data.pullers.contains(&puller)
+		|| puller == system_program_id()
+	{
+		return Err(invalid());
+	}
+	let treasury = plan
+		.data
+		.destinations
+		.iter()
+		.copied()
+		.find(|address| *address != system_program_id())
+		.unwrap_or(plan.owner);
+	let ata = |owner| {
+		find_associated_token_address(owner, &config.mint, &config.token_program)
+			.map(|pda| pda.address)
+			.ok_or_else(invalid)
+	};
+	let source = ata(&subscriber)?;
+	let destination = ata(&treasury)?;
+	let delegation = find_subscription_delegation(&config.program_id, &plan_pda, &subscriber)
+		.ok_or_else(invalid)?;
+	let authority = find_subscription_authority(&config.program_id, &subscriber, &config.mint)
+		.ok_or_else(invalid)?;
+	let expected = crate::solana::transfer_subscription_ix(
+		&config.program_id,
+		&delegation.address,
+		&plan_pda,
+		&authority.address,
+		&source,
+		&destination,
+		&puller,
+		&config.mint,
+		&config.token_program,
+		&crate::solana::TransferData {
+			amount,
+			delegator: subscriber,
+			mint: config.mint,
+		},
+	)
+	.map_err(|_| invalid())?;
+	let data_bytes = BASE64.decode(expected.data_base64).map_err(|_| invalid())?;
+	if message.account_keys.get(instruction.program_id_index) != Some(&config.program_id)
+		|| instruction.data != base58::encode(&data_bytes)
+		|| expected.accounts.len() != instruction.accounts.len()
+		|| !instruction
+			.accounts
+			.iter()
+			.zip(&expected.accounts)
+			.all(|(index, expected)| {
+				message
+					.account_keys
+					.get(*index)
+					.is_some_and(|address| address.to_string() == expected.pubkey)
+			}) {
+		return Err(invalid());
+	}
+	let balance = |entries: &[TransactionTokenBalance], index, owner| -> Option<u64> {
+		let mut matches = entries.iter().filter(|entry| {
+			entry.account_index == index
+				&& entry.mint == config.mint
+				&& entry.owner == owner
+				&& entry.program_id == config.token_program
+		});
+		let amount = matches.next()?.ui_token_amount.amount.parse().ok()?;
+		matches.next().is_none().then_some(amount)
+	};
+	let before = &tx.meta.pre_token_balances;
+	let after = &tx.meta.post_token_balances;
+	let src = instruction.accounts[3];
+	let dst = instruction.accounts[4];
+	if src == dst
+		|| balance(before, src, subscriber)
+			.and_then(|v| v.checked_sub(balance(after, src, subscriber)?))
+			!= Some(amount)
+		|| balance(after, dst, treasury)
+			.and_then(|v| v.checked_sub(balance(before, dst, treasury)?))
+			!= Some(amount)
+	{
+		return Err(invalid());
+	}
+	Ok(())
 }
 
 /// Candidate Solana-billed organisation handed to

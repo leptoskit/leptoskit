@@ -1843,7 +1843,6 @@ struct SolanaCollectFixture {
 	rpc_url: String,
 	puller_path: PathBuf,
 	rogue_path: PathBuf,
-	tx_sig: String,
 	sent_txs: Arc<Mutex<Vec<Vec<u8>>>>,
 	recorded_calls: Arc<Mutex<Vec<Value>>>,
 	ctx: Context,
@@ -2020,7 +2019,6 @@ fn start_mock_solana_rpc(
 	puller_pub: [u8; 32],
 	subscriber: leptoskit_cloud::solana::SolanaAddress,
 	mint: leptoskit_cloud::solana::SolanaAddress,
-	tx_sig: String,
 	sent_txs: Arc<Mutex<Vec<Vec<u8>>>>,
 ) -> Server {
 	use base64::Engine as _;
@@ -2058,6 +2056,11 @@ fn start_mock_solana_rpc(
 					"result": { "value": { "blockhash": blockhash } },
 				}))
 			}
+			"getSignatureStatuses" => {
+				json_response(
+					json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
+				)
+			}
 			"sendTransaction" => {
 				let raw_tx = BASE64.decode(req["params"][0].as_str().unwrap()).unwrap();
 				assert_eq!(raw_tx[0], 1);
@@ -2079,6 +2082,7 @@ fn start_mock_solana_rpc(
 					msg.ends_with(&expected_tail),
 					"TransferSubscription instruction bytes must match exact clamped amount 12_500"
 				);
+				let tx_sig = leptoskit_db::base58::encode(sig);
 				sent_txs.lock().unwrap().push(raw_tx);
 				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": tx_sig }))
 			}
@@ -2094,14 +2098,13 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 	let puller_addr = leptoskit_cloud::solana::SolanaAddress::from_bytes(puller_pub);
 
 	let accounts = build_mock_solana_accounts(puller_addr);
-	let tx_sig = leptoskit_db::base58::encode(&[6u8; 64]);
+
 	let sent_txs = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
 	let rpc_server = start_mock_solana_rpc(
 		accounts.account_map,
 		puller_pub,
 		accounts.subscriber,
 		accounts.mint,
-		tx_sig.clone(),
 		Arc::clone(&sent_txs),
 	);
 
@@ -2109,7 +2112,7 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 	let recorded_clone = Arc::clone(&recorded_calls);
 	let org_id = uuid::Uuid::now_v7();
 	let rpc_url_reply = rpc_server.url.clone();
-	let expected_sig = tx_sig.clone();
+	let signed = Arc::clone(&sent_txs);
 
 	let cloud = server(move |path, auth, body| {
 		assert_eq!(auth, "Bearer known-access");
@@ -2144,6 +2147,7 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 			"/rpc/record_solana_collection" => {
 				assert_eq!(parsed["organization"], "acme");
 				assert_eq!(parsed["billing_period"], "2026-11");
+				let expected_sig = leptoskit_db::base58::encode(&signed.lock().unwrap()[0][1..65]);
 				assert_eq!(parsed["tx_signature"], expected_sig);
 				assert_eq!(parsed["amount_minor"], 12_500);
 				assert_eq!(parsed["overage_amount_minor"], 2_500);
@@ -2181,7 +2185,6 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 		rpc_url,
 		puller_path,
 		rogue_path,
-		tx_sig,
 		sent_txs,
 		recorded_calls,
 		ctx,
@@ -2255,7 +2258,8 @@ fn assert_live_collect_signs_and_records(f: &SolanaCollectFixture) {
 	let live_res = execute(&live_args, &f.ctx).unwrap();
 	assert_eq!(live_res["collected"], 1);
 	assert_eq!(live_res["skipped"], 0);
-	assert_eq!(live_res["results"][0]["tx_signature"], f.tx_sig);
+	let expected = leptoskit_db::base58::encode(&f.sent_txs.lock().unwrap()[0][1..65]);
+	assert_eq!(live_res["results"][0]["tx_signature"], expected);
 	assert_eq!(live_res["results"][0]["pull_amount_minor"], 12_500);
 	assert_eq!(live_res["results"][0]["overage_amount_minor"], 2_500);
 	assert_eq!(live_res["results"][0]["recorded"], true);
@@ -2267,7 +2271,7 @@ fn assert_live_collect_signs_and_records(f: &SolanaCollectFixture) {
 	if let CloudCommand::Operator { command } = &live_args.command {
 		let text = operator::format_output(command, &live_res);
 		assert!(text.contains("[collected] acme"), "{text}");
-		assert!(text.contains(&f.tx_sig), "{text}");
+		assert!(text.contains(&expected), "{text}");
 	}
 }
 

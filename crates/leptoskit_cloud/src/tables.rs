@@ -891,6 +891,13 @@ pub struct PaymentEvent {
 	/// The organisation it was about, when it was about one here.
 	#[db(no_foreign_key)]
 	pub organization_id: Option<Id<Organization>>,
+	/// UTC catalogue month settled by a Solana collection.
+	pub collection_period: Option<String>,
+	/// Signed transfer quantity in raw SPL units.
+	pub collection_amount_atomic: Option<i64>,
+	/// Part of the collection applied to metered usage in catalogue minor
+	/// units.
+	pub collection_overage_minor: Option<i64>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
