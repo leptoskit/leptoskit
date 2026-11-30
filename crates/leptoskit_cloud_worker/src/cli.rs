@@ -278,6 +278,11 @@ pub struct Run {
 		default_value_t = 30
 	)]
 	pub status_interval_seconds: u64,
+	/// Maximum jobs a cluster worker runs concurrently (`1..=256`; defaults to
+	/// `16` for cluster workers). Build workers always run one job at a time
+	/// for tenant isolation.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY")]
+	pub concurrency: Option<u32>,
 }
 
 /// A value that is never printed, such as an address with a password in
@@ -552,6 +557,15 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 		));
 	}
 
+	if let Some(concurrency) = arguments.concurrency {
+		let max = leptoskit_cloud::workers::MAX_CLUSTER_WORKER_CONCURRENCY;
+		if !(1..=max).contains(&concurrency) {
+			return Err(CommandError::Usage(format!(
+				"--concurrency must be between 1 and {max}"
+			)));
+		}
+	}
+
 	Ok(())
 }
 
@@ -583,6 +597,9 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 			));
 		}
 		WorkerRole::Build => {
+			// Build workers always run strictly one job at a time for tenant
+			// isolation, regardless of --concurrency.
+			settings.concurrency = 1;
 			let using_builtin = arguments.build_command.is_none();
 			let (program, args) = if let Some(program) = arguments.build_command {
 				(program, arguments.build_arguments)
@@ -640,6 +657,9 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 			}
 		}
 		WorkerRole::Cluster => {
+			settings.concurrency = arguments
+				.concurrency
+				.unwrap_or(crate::run::DEFAULT_CLUSTER_CONCURRENCY);
 			let deadline =
 				Duration::from_secs(arguments.rollout_timeout_minutes.saturating_mul(60));
 			let profile = load_cluster_profile(&arguments)?;
@@ -717,13 +737,14 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 
 fn forget(arguments: &Forget) -> Result<(), CommandError> {
 	let state = State::open(&arguments.state)?;
+	let markers = state.clear_all()?;
 
-	match state.marker()? {
-		Some(marker) => {
-			state.clear()?;
+	if markers.is_empty() {
+		println!("There is no job to forget.");
+	} else {
+		for marker in markers {
 			println!("Forgot job {} ({:?}).", marker.job, marker.kind);
 		}
-		None => println!("There is no job to forget."),
 	}
 
 	Ok(())
@@ -896,5 +917,36 @@ mod tests {
 				.contains("--build-cache-max-used-percent"),
 			"{refused}"
 		);
+	}
+
+	#[test]
+	fn concurrency_flag_is_validated_within_bounds() {
+		let Command::Run(valid) = Command::parse_from([
+			"leptoskit-cloud-worker",
+			"run",
+			"--state",
+			"/tmp/state",
+			"--concurrency",
+			"16",
+		]) else {
+			panic!("expected Run");
+		};
+		assert_eq!(valid.concurrency, Some(16));
+		assert!(validate_run_args(&valid).is_ok());
+
+		for bad in ["0", "257"] {
+			let Command::Run(invalid) = Command::parse_from([
+				"leptoskit-cloud-worker",
+				"run",
+				"--state",
+				"/tmp/state",
+				"--concurrency",
+				bad,
+			]) else {
+				panic!("expected Run");
+			};
+			let error = validate_run_args(&invalid).expect_err("out of bounds");
+			assert!(error.to_string().contains("--concurrency"), "{error}");
+		}
 	}
 }

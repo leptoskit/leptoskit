@@ -232,14 +232,85 @@ impl SubscriptionStatus {
 	}
 }
 
+/// Which payment rail backs an organisation's subscription.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BillingProvider {
+	/// Stripe recurring billing.
+	Stripe,
+	/// On-chain Solana Subscriptions (`pina-rs/solana_kit` SPL token
+	/// delegation).
+	Solana,
+}
+
+impl BillingProvider {
+	/// Parses the wire or database spelling of a billing provider.
+	#[must_use]
+	pub fn parse(value: &str) -> Option<Self> {
+		match value {
+			"stripe" => Some(Self::Stripe),
+			"solana" => Some(Self::Solana),
+			_ => None,
+		}
+	}
+
+	/// The canonical database and wire spelling.
+	#[must_use]
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Stripe => "stripe",
+			Self::Solana => "solana",
+		}
+	}
+}
+
+/// A paid cloud plan available through on-chain Solana Subscriptions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SolanaPlanInfo {
+	/// Cloud plan slug (for example `"pro"`).
+	pub plan: String,
+	/// Base58 on-chain `Plan` PDA.
+	pub plan_pda: String,
+	/// Numeric on-chain `plan_id`.
+	pub plan_id: u64,
+	/// Base58 SPL token mint (for example USDC).
+	pub mint: String,
+	/// Recurring charge in mint base units.
+	pub amount: u64,
+	/// Billing cadence in hours.
+	pub period_hours: u64,
+}
+
+/// On-chain Solana Subscriptions metadata attached to an organisation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SolanaSubscriptionInfo {
+	/// Cluster label such as `"mainnet-beta"`, `"devnet"`, or `"localnet"`.
+	pub cluster: String,
+	/// Base58 Subscriptions program ID.
+	pub program_id: String,
+	/// Base58 subscriber wallet address.
+	pub subscriber: String,
+	/// Base58 on-chain `Plan` PDA.
+	pub plan_pda: String,
+	/// Base58 on-chain `SubscriptionDelegation` PDA.
+	pub delegation_pda: String,
+	/// Base58 on-chain `SubscriptionAuthority` PDA.
+	pub authority_pda: String,
+	/// Base58 SPL token mint.
+	pub mint: String,
+	/// Optional last verified transaction signature.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tx_signature: Option<String>,
+}
+
 /// An organisation's plan and the subscription that pays for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubscriptionSummary {
 	/// The plan the organisation is on now.
 	pub plan: String,
-	/// Whether this cloud takes payment at all.
+	/// Whether this cloud takes payment at all (through Stripe).
 	pub payments: bool,
-	/// The plans `checkout` can start a subscription to.
+	/// The plans `checkout` can start a Stripe subscription to.
 	pub sold: Vec<String>,
 	/// The subscription's status, or `None` when there has never been one.
 	pub status: Option<SubscriptionStatus>,
@@ -247,6 +318,18 @@ pub struct SubscriptionSummary {
 	pub period_end: Option<Timestamp>,
 	/// Whether the subscription ends then instead of renewing.
 	pub cancel_at_period_end: bool,
+	/// Which payment provider backs the subscription, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub provider: Option<BillingProvider>,
+	/// Whether this cloud accepts on-chain Solana Subscriptions.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub solana_payments: bool,
+	/// The paid plans configured for on-chain Solana Subscriptions.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub solana_sold: Vec<SolanaPlanInfo>,
+	/// Attached Solana Subscriptions metadata, when backed by Solana.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub solana: Option<SolanaSubscriptionInfo>,
 }
 
 /// A page at the payment provider, to send the person to. It works once,
@@ -373,4 +456,100 @@ pub async fn checkout(
 #[rpc::action]
 pub async fn portal(cx: &rpc::ActionCx, organization: String) -> rpc::Result<BillingLink> {
 	crate::server::subscriptions::portal(cx, organization).await
+}
+
+/// Prepares the ordered Solana transaction instructions for `subscriber` to
+/// subscribe `organization` to `plan` on chain (idempotent ATA creation and
+/// `InitSubscriptionAuthority` when needed, followed by `Subscribe`).
+///
+/// Owners, billing members, and API tokens with the `billing` scope minted by
+/// an owner or billing member may call this, enabling autonomous agent
+/// self-funding.
+///
+/// # Errors
+///
+/// `Conflict` (`payments_unavailable`, `plan_not_sold`, `already_subscribed`,
+/// `solana_subscription_already_bound`), `Invalid` (`invalid_solana_address`),
+/// or `NotFound` (`plan_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "billing")]
+#[rpc::action]
+pub async fn solana_subscription_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+	plan: String,
+	subscriber: String,
+	#[serde(default)] payer: Option<String>,
+) -> rpc::Result<crate::solana::PreparedSolanaSubscription> {
+	crate::server::subscriptions::solana_subscription_prepare(
+		cx,
+		organization,
+		plan,
+		subscriber,
+		payer,
+	)
+	.await
+}
+
+/// Verifies an on-chain Solana Subscriptions delegation for `subscriber` on
+/// `plan` directly over Solana JSON-RPC and upgrades `organization` to `plan`.
+///
+/// # Errors
+///
+/// `Conflict` (`payments_unavailable`, `plan_not_sold`, `already_subscribed`,
+/// `solana_subscription_already_bound`, `solana_subscription_not_found`,
+/// `solana_subscription_expired`, `solana_token_not_approved`,
+/// `solana_subscription_invalid`), `Invalid` (`invalid_solana_address`,
+/// `invalid_tx_signature`), or `NotFound` (`plan_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "billing")]
+#[rpc::action]
+pub async fn solana_subscription_verify(
+	cx: &rpc::ActionCx,
+	organization: String,
+	plan: String,
+	subscriber: String,
+	#[serde(default)] tx_signature: Option<String>,
+) -> rpc::Result<SubscriptionSummary> {
+	Box::pin(crate::server::subscriptions::solana_subscription_verify(
+		cx,
+		organization,
+		plan,
+		subscriber,
+		tx_signature,
+	))
+	.await
+}
+
+/// Prepares a Solana `CancelSubscription` instruction for `organization`'s
+/// attached Solana subscription so it stops renewing at the end of the
+/// current period.
+///
+/// # Errors
+///
+/// `Conflict` (`payments_unavailable`, `no_solana_subscription`,
+/// `already_cancelled`, `solana_subscription_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "billing")]
+#[rpc::action]
+pub async fn solana_subscription_cancel_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+) -> rpc::Result<crate::solana::PreparedSolanaAction> {
+	crate::server::subscriptions::solana_subscription_cancel_prepare(cx, organization).await
+}
+
+/// Prepares a Solana `ResumeSubscription` instruction for `organization`'s
+/// cancelled-at-period-end Solana subscription using its live on-chain
+/// `expires_at_ts`.
+///
+/// # Errors
+///
+/// `Conflict` (`payments_unavailable`, `no_solana_subscription`,
+/// `not_cancelled`, `solana_subscription_expired`,
+/// `solana_subscription_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "billing")]
+#[rpc::action]
+pub async fn solana_subscription_resume_prepare(
+	cx: &rpc::ActionCx,
+	organization: String,
+) -> rpc::Result<crate::solana::PreparedSolanaAction> {
+	crate::server::subscriptions::solana_subscription_resume_prepare(cx, organization).await
 }

@@ -206,6 +206,38 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"publication_not_found" => "Publish not found. Check `lk cloud publications list`.",
 		"invalid_period" => "Use a month such as 2026-11.",
+		_ => return billing_message(code),
+	})
+}
+
+fn billing_message(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"payments_unavailable" => "Payments are not enabled or could not be reached just now.",
+		"plan_not_found" => "Plan not found on this cloud.",
+		"plan_not_sold" => "That plan cannot be subscribed to here.",
+		"already_subscribed" => "This organization already has an active subscription.",
+		"no_solana_subscription" => "This organization does not have a Solana subscription.",
+		"solana_subscription_already_bound" => {
+			"That on-chain Solana subscription is already attached to another organization."
+		}
+		"solana_subscription_not_found" => {
+			"No on-chain Solana subscription delegation was found for that wallet and plan."
+		}
+		"solana_subscription_expired" => "That on-chain Solana subscription has expired.",
+		"solana_token_not_approved" => {
+			"The subscriber's SPL token account does not delegate enough allowance to the \
+			 subscription."
+		}
+		"solana_subscription_invalid" => {
+			"The on-chain Solana subscription does not match the expected plan or token mint."
+		}
+		"solana_authority_stale" => {
+			"The wallet's Solana subscription authority was closed or re-initialized."
+		}
+		"invalid_solana_address" => "That Solana public key isn't valid base58.",
+		"invalid_tx_signature" => "That Solana transaction signature isn't valid base58.",
+		"already_cancelled" => "This Solana subscription is already scheduled to end.",
+		"not_cancelled" => "This Solana subscription is not cancelled.",
 		_ => return None,
 	})
 }

@@ -1036,7 +1036,7 @@ inputs = [
 ]
 steps = [
 	{ type = "PrepareRelease", name = "plan release", allow_empty_changesets = true, inputs = { format = "{{ inputs.format }}", write_empty_release_record = "{{ inputs.write_empty_release_record }}" } },
-	{ type = "Command", name = "generate cargo lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo generate-lockfile" },
+	{ type = "Command", name = "refresh the workspace lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace" },
 	# The scaffold-shaped examples, the arena app, and the CLI's app-service fixture are
 	# workspaces of their own whose lockfiles record the SDK crates they depend on by path.
 	# CI builds them `--locked`, so each lockfile has to name the versions just released.

@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "4e92e1f2cbb467d1d0c05c3bafcf3cfd8007b3a7fe3593bc2a34e41af307ceea",
+  "admin_schema_json": "6f4405d531a0ea3b497843a4cd20896f1b739722c49a1f62c6b642303efda6b1",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -39,6 +39,10 @@ expression: snapshot
       "campaigns_state_id_idx",
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
+      "cloud_grants_account_id_key",
+      "cloud_invites_code_hash_key",
+      "cloud_invites_expires_at_idx",
+      "cloud_invites_prefix_key",
       "clusters_name_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
@@ -105,6 +109,8 @@ expression: snapshot
       "log_usage_organization_id_key",
       "memberships_account_id_idx",
       "memberships_organization_id_account_id_key",
+      "meter_exports_organization_id_period_meter_key",
+      "meter_states_organization_id_key",
       "notification_leases_environment_id_idx",
       "notification_leases_tenant_id_idx",
       "notification_tenants_cluster_id_idx",
@@ -184,6 +190,8 @@ expression: snapshot
       "campaign_events",
       "campaigns",
       "category_preferences",
+      "cloud_grants",
+      "cloud_invites",
       "clusters",
       "contexts",
       "dashboards",
@@ -223,6 +231,8 @@ expression: snapshot
       "log_chunks",
       "log_usage",
       "memberships",
+      "meter_exports",
+      "meter_states",
       "notification_leases",
       "notification_tenants",
       "notifications",
@@ -293,8 +303,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 286,
-    "sql_sha256": "25227e9b62bc6f77daeb0bb2c8167b4a19c76f2b0fd4f8913c0ae35b9a05f32a"
+    "objects": 296,
+    "sql_sha256": "fa94c09c74590c1319c24a6305f78eb1fdba3eca1dd1b811922b9439d6ea46c4"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -375,8 +385,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "e9f871922dd84071bdf072bd1a1e58060f69d0ca0bc34de4569b7dbaaff3ff36",
-  "format": 3,
+  "fingerprint": "3f6cabd7f7c229af8db3fe4d34d7b7241c723db01f08b30711aa85ec9a7d1aa5",
+  "format": 4,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -412,6 +422,10 @@ expression: snapshot
       "campaigns_state_id_idx",
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
+      "cloud_grants_account_id_key",
+      "cloud_invites_code_hash_key",
+      "cloud_invites_expires_at_idx",
+      "cloud_invites_prefix_key",
       "clusters_name_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
@@ -478,6 +492,8 @@ expression: snapshot
       "log_usage_organization_id_key",
       "memberships_account_id_idx",
       "memberships_organization_id_account_id_key",
+      "meter_exports_organization_id_period_meter_key",
+      "meter_states_organization_id_key",
       "notification_leases_environment_id_idx",
       "notification_leases_tenant_id_idx",
       "notification_tenants_cluster_id_idx",
@@ -557,6 +573,8 @@ expression: snapshot
       "campaign_events",
       "campaigns",
       "category_preferences",
+      "cloud_grants",
+      "cloud_invites",
       "clusters",
       "contexts",
       "dashboards",
@@ -596,6 +614,8 @@ expression: snapshot
       "log_chunks",
       "log_usage",
       "memberships",
+      "meter_exports",
+      "meter_states",
       "notification_leases",
       "notification_tenants",
       "notifications",
@@ -666,7 +686,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 286,
-    "sql_sha256": "25227e9b62bc6f77daeb0bb2c8167b4a19c76f2b0fd4f8913c0ae35b9a05f32a"
+    "objects": 296,
+    "sql_sha256": "fa94c09c74590c1319c24a6305f78eb1fdba3eca1dd1b811922b9439d6ea46c4"
   }
 }

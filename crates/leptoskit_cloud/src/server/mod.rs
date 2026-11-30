@@ -40,6 +40,7 @@ mod personal;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
+pub mod solana_payments;
 pub(crate) mod status;
 mod storage;
 pub(crate) mod subscriptions;
@@ -93,6 +94,20 @@ pub use payments::Stripe;
 pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
+pub use solana_payments::FakeSolanaRpc;
+pub use solana_payments::HttpSolanaRpc;
+pub use solana_payments::RpcAccount;
+pub use solana_payments::SharedSolanaRpc;
+pub use solana_payments::SolanaBillingError;
+pub use solana_payments::SolanaCollectabilityIssue;
+pub use solana_payments::SolanaInactiveReason;
+pub use solana_payments::SolanaPaymentsConfig;
+pub use solana_payments::SolanaPlanSpec;
+pub use solana_payments::SolanaRpc;
+pub use solana_payments::SolanaRpcError;
+pub use solana_payments::SolanaSyncState;
+pub use solana_payments::SyncedSolanaSubscription;
+pub use solana_payments::VerifiedSolanaSubscription;
 pub use storage::S3Config;
 pub use storage::SecretValue;
 pub use storage::StorageConfig;
@@ -142,8 +157,10 @@ pub(crate) struct Shipping {
 	pub(crate) vault: vault::Vault,
 	/// What reads a domain's challenge record.
 	pub(crate) resolver: SharedResolver,
-	/// How payment is taken, when it is.
+	/// How payment is taken through Stripe, when it is.
 	pub(crate) payments: Option<PaymentsConfig>,
+	/// How payment is taken through on-chain Solana Subscriptions, when it is.
+	pub(crate) solana_payments: Option<SolanaPaymentsConfig>,
 	/// How often each kind of caller may ask, and the counts so far.
 	pub(crate) rates: RateLimits,
 	pub(crate) throttle: Arc<throttle::Throttle>,
@@ -203,6 +220,15 @@ pub struct ShippingSettings {
 	pub run_sweeper: bool,
 	/// The most rows of one kind one sweep handles (clamped to `1..=10_000`).
 	pub sweep_batch: u64,
+	/// Maximum concurrent jobs one cluster worker may hold at once (clamped to
+	/// `1..=MAX_CLUSTER_WORKER_CONCURRENCY`). Build workers always hold at
+	/// most one job regardless of this setting.
+	pub max_cluster_worker_concurrency: u32,
+	/// Days a sleeping, zero-replica environment may sit idle before the
+	/// sweeper queues `SuspendEnvironment` (`Hibernate`) to reclaim its
+	/// Kubernetes namespace while keeping its data and live release intact.
+	/// `None` disables idle hibernation.
+	pub hibernation_after_days: Option<u32>,
 }
 
 impl Default for ShippingSettings {
@@ -211,7 +237,8 @@ impl Default for ShippingSettings {
 	/// archives kept a week, build logs thirty days and runtime logs seven,
 	/// 5 GiB of archives per organisation, two hours for an attempt at a
 	/// build, 64 MiB of log per build, 2 GiB of build logs per organisation,
-	/// 512 MiB of runtime logs per organisation, and 20 GiB for a backup.
+	/// 512 MiB of runtime logs per organisation, 20 GiB for a backup, up to 32
+	/// concurrent jobs per cluster worker, and idle hibernation disabled.
 	fn default() -> Self {
 		Self {
 			lease: Duration::from_mins(2),
@@ -231,12 +258,20 @@ impl Default for ShippingSettings {
 			backup_cap: 20 * 1024 * 1024 * 1024,
 			run_sweeper: true,
 			sweep_batch: 200,
+			max_cluster_worker_concurrency: DEFAULT_CLUSTER_WORKER_CONCURRENCY,
+			hibernation_after_days: None,
 		}
 	}
 }
 
 /// The most rows of one kind one sweep may handle.
 pub const MAX_SWEEP_BATCH: u64 = 10_000;
+
+/// Default maximum concurrent jobs a cluster worker may hold at once.
+pub const DEFAULT_CLUSTER_WORKER_CONCURRENCY: u32 = 32;
+
+/// Hard ceiling on concurrent jobs a cluster worker may hold at once.
+pub use crate::workers::MAX_CLUSTER_WORKER_CONCURRENCY;
 
 impl ShippingSettings {
 	/// A lease, in whole seconds, for the wire.
@@ -249,6 +284,13 @@ impl ShippingSettings {
 	/// Rows handled per sweep pass, clamped to `1..=MAX_SWEEP_BATCH`.
 	pub(crate) fn sweep_batch(&self) -> u64 {
 		self.sweep_batch.clamp(1, MAX_SWEEP_BATCH)
+	}
+
+	/// Maximum concurrent leases for one cluster worker, clamped to
+	/// `1..=MAX_CLUSTER_WORKER_CONCURRENCY`.
+	pub(crate) fn max_cluster_worker_concurrency(&self) -> u32 {
+		self.max_cluster_worker_concurrency
+			.clamp(1, MAX_CLUSTER_WORKER_CONCURRENCY)
 	}
 }
 

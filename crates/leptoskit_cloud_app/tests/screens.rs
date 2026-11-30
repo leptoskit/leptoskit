@@ -1104,3 +1104,127 @@ fn billing_is_for_owners_and_billing_members() {
 		.get_by_text("Spend cap")
 		.expect_err("or reads it");
 }
+
+#[test]
+fn billing_shows_solana_subscription_without_stripe_portal() {
+	let mut acme = organization("acme", "Acme", false, "owner");
+	"pro".clone_into(&mut acme.plan);
+	let plans = json!({
+		"currency": "usd",
+		"plans": [
+			{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 0, "allowances": [], "limits": {"organizations": 1, "projects": 3, "custom_domains": 0}, "spend_cap": 0},
+			{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": 10}, "spend_cap": 5000},
+		],
+		"prices": [],
+	});
+	let usage = json!({
+		"period": "2026-11",
+		"plan": "pro",
+		"quantities": [],
+		"cost": {"kind": "unpriced", "reason": "no prices"},
+		"projects": [],
+	});
+	let active_world = World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me(&[organization("ana", "ana", true, "owner"), acme])),
+		projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+		billing: Some((
+			"acme".to_owned(),
+			json!({
+				"plan": "pro",
+				"payments": true,
+				"sold": ["pro"],
+				"status": "active",
+				"period_end": "2026-12-01T00:00:00Z",
+				"cancel_at_period_end": false,
+				"provider": "solana",
+				"solana_payments": true,
+				"solana_sold": [{
+					"plan": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					"amount": 29_000_000,
+					"period_hours": 720
+				}],
+				"solana": {
+					"cluster": "devnet",
+					"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
+					"subscriber": "11111111111111111111111111111111",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+				},
+			}),
+			plans.clone(),
+			usage.clone(),
+		)),
+		..World::default()
+	};
+	let screen = Screen::open(billing_route(), &active_world, DESKTOP);
+	screen
+		.tester
+		.get_by_text("Paid with Solana Subscriptions (devnet)")
+		.expect("shows Solana provider and cluster");
+	screen
+		.tester
+		.get_by_text("Subscriber: 11111111111111111111111111111111")
+		.expect("shows subscriber pubkey");
+	screen
+		.tester
+		.get_by_text("Delegation: 7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV")
+		.expect("shows delegation PDA");
+	screen
+		.tester
+		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
+		.expect("shows Solana CLI cancel command");
+	screen
+		.tester
+		.get_by_text("Payment and invoices")
+		.expect_err("never shows Stripe portal for a Solana subscription");
+
+	// A Hobby org on a Solana-enabled cloud sees the CLI onboarding hint.
+	let hobby_world = World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me(&[
+			organization("ana", "ana", true, "owner"),
+			organization("acme", "Acme", false, "owner"),
+		])),
+		projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+		billing: Some((
+			"acme".to_owned(),
+			json!({
+				"plan": "hobby",
+				"payments": false,
+				"sold": [],
+				"status": null,
+				"period_end": null,
+				"cancel_at_period_end": false,
+				"solana_payments": true,
+				"solana_sold": [{
+					"plan": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					"amount": 29_000_000,
+					"period_hours": 720
+				}],
+			}),
+			plans,
+			usage,
+		)),
+		..World::default()
+	};
+	let hobby = Screen::open(billing_route(), &hobby_world, DESKTOP);
+	hobby
+		.tester
+		.get_by_text("Or pay on chain with Solana Subscriptions: Pro (720h)")
+		.expect("lists available Solana plan");
+	hobby
+		.tester
+		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
+		.expect("shows prepare command");
+}

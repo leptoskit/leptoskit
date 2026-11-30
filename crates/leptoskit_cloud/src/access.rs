@@ -19,8 +19,9 @@
 //! | `deploy`              | project      |   ✓   |   ✓   |     ✓     |         |        | `deploy`         |
 //! | `publish`             | project      |   ✓   |   ✓   |     ✓     |         |        | `publish`        |
 //! | `manage_config`       | project      |   ✓   |   ✓   |     ✓     |         |        | `manage`         |
-//! | `view_billing`        | organisation |   ✓   |   ✓   |           |    ✓    |        | `billing`        |
-//! | `manage_billing`      | organisation |   ✓   |       |           |    ✓    |        | never: a person  |
+//! | `view_billing`          | organisation |   ✓   |   ✓   |           |    ✓    |        | `billing`        |
+//! | `manage_billing`        | organisation |   ✓   |       |           |    ✓    |        | never: a person  |
+//! | `manage_crypto_billing` | organisation |   ✓   |       |           |    ✓    |        | `billing`        |
 //!
 //! A person, signed in themselves or through the CLI, has their role's
 //! permissions. A token has a permission when one of its scopes grants it
@@ -50,8 +51,12 @@
 //! Reading a publish, its report and its log is `view_projects`.
 //!
 //! Billing: `view_billing` reads what an organisation has used and what it
-//! costs. `manage_billing` changes what it may spend, which is its owners'
-//! and its billing members' to decide, and never a token's.
+//! costs. `manage_billing` changes what it may spend (spend cap and Stripe
+//! checkout/portal), which is its owners' and its billing members' to decide,
+//! and never a token's. `manage_crypto_billing` sets up, verifies, cancels,
+//! and resumes on-chain Solana Subscriptions: owners, billing members, and
+//! API tokens carrying the `billing` scope minted by an owner or billing
+//! member, so autonomous agents can self-fund on chain.
 //!
 //! Configuration (`manage_config`) is setting and removing an environment's
 //! variables and secrets. Reading variables, and the names of secrets, is
@@ -106,7 +111,9 @@ impl Role {
 			Permission::ViewOrganization | Permission::ViewProjects => true,
 			Permission::ManageOwners => matches!(self, Self::Owner),
 			Permission::ViewBilling => matches!(self, Self::Owner | Self::Admin | Self::Billing),
-			Permission::ManageBilling => matches!(self, Self::Owner | Self::Billing),
+			Permission::ManageBilling | Permission::ManageCryptoBilling => {
+				matches!(self, Self::Owner | Self::Billing)
+			}
 			Permission::ManageMembers
 			| Permission::ManageTokens
 			| Permission::DeleteProject
@@ -168,7 +175,8 @@ pub enum TokenScope {
 	Manage,
 	/// Store publishing.
 	Publish,
-	/// Usage and the bill. The spend cap is a person's to set.
+	/// Usage, the bill, and on-chain Solana Subscriptions. Stripe checkout,
+	/// portal, and the spend cap are a person's to manage.
 	Billing,
 	/// Deleting projects and environments. Members and tokens are a
 	/// person's to manage, whatever a token's scopes.
@@ -201,7 +209,8 @@ impl TokenScope {
 
 	/// Whether this scope grants `permission`: every scope reads, `manage`
 	/// creates and changes projects and environments, `admin` deletes them,
-	/// and none grants what only a person may do
+	/// `billing` reads billing and manages Solana crypto subscriptions, and
+	/// none grants what only a person may do
 	/// ([`Permission::requires_person`]).
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
@@ -217,7 +226,9 @@ impl TokenScope {
 			}
 			Permission::Deploy => matches!(self, Self::Deploy),
 			Permission::Publish => matches!(self, Self::Publish),
-			Permission::ViewBilling => matches!(self, Self::Billing),
+			Permission::ViewBilling | Permission::ManageCryptoBilling => {
+				matches!(self, Self::Billing)
+			}
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
@@ -264,13 +275,15 @@ pub enum Permission {
 	/// See what the organisation has used, what it costs, and its spend
 	/// cap.
 	ViewBilling,
-	/// Change the organisation's spend cap.
+	/// Change the organisation's spend cap and open Stripe checkout/portal.
 	ManageBilling,
+	/// Prepare, verify, cancel, and resume on-chain Solana Subscriptions.
+	ManageCryptoBilling,
 }
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 14] = [
+	pub const ALL: [Self; 15] = [
 		Self::ViewOrganization,
 		Self::ViewProjects,
 		Self::ManageMembers,
@@ -285,6 +298,7 @@ impl Permission {
 		Self::ManageConfig,
 		Self::ViewBilling,
 		Self::ManageBilling,
+		Self::ManageCryptoBilling,
 	];
 
 	/// The permission's name, as errors and the docs spell it.
@@ -305,6 +319,7 @@ impl Permission {
 			Self::ManageConfig => "manage_config",
 			Self::ViewBilling => "view_billing",
 			Self::ManageBilling => "manage_billing",
+			Self::ManageCryptoBilling => "manage_crypto_billing",
 		}
 	}
 
@@ -485,6 +500,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::Deploy),
 	),
 	("rollback", Requirement::Project(Permission::Deploy)),
+	("wake_environment", Requirement::Project(Permission::Deploy)),
 	("deployment", Requirement::Project(Permission::ViewProjects)),
 	(
 		"deployments",
@@ -567,12 +583,29 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"portal",
 		Requirement::Organization(Permission::ManageBilling),
 	),
+	(
+		"solana_subscription_prepare",
+		Requirement::Organization(Permission::ManageCryptoBilling),
+	),
+	(
+		"solana_subscription_verify",
+		Requirement::Organization(Permission::ManageCryptoBilling),
+	),
+	(
+		"solana_subscription_cancel_prepare",
+		Requirement::Organization(Permission::ManageCryptoBilling),
+	),
+	(
+		"solana_subscription_resume_prepare",
+		Requirement::Organization(Permission::ManageCryptoBilling),
+	),
 	("pair", Requirement::Pairing),
 	("claim", Requirement::Worker),
 	("renew", Requirement::Worker),
 	("append_log", Requirement::Worker),
 	("finish", Requirement::Worker),
 	("report_status", Requirement::Worker),
+	("report_status_batch", Requirement::Worker),
 	("cluster_environments", Requirement::Worker),
 	("notification_tenants", Requirement::Worker),
 	("report_notifications", Requirement::Worker),
@@ -625,7 +658,7 @@ mod tests {
 
 	#[test]
 	fn the_table_is_the_module_docs() {
-		let expected: [(Permission, [bool; 5]); 12] = [
+		let expected: [(Permission, [bool; 5]); 15] = [
 			(Permission::ViewOrganization, [true, true, true, true, true]),
 			(Permission::ViewProjects, [true, true, true, true, true]),
 			(Permission::ManageMembers, [true, true, false, false, false]),
@@ -644,6 +677,12 @@ mod tests {
 			(Permission::Deploy, [true, true, true, false, false]),
 			(Permission::Publish, [true, true, true, false, false]),
 			(Permission::ManageConfig, [true, true, true, false, false]),
+			(Permission::ViewBilling, [true, true, false, true, false]),
+			(Permission::ManageBilling, [true, false, false, true, false]),
+			(
+				Permission::ManageCryptoBilling,
+				[true, false, false, true, false],
+			),
 		];
 
 		for (permission, roles) in expected {
@@ -651,6 +690,22 @@ mod tests {
 				assert_eq!(role.allows(permission), allowed, "{role} {permission:?}");
 			}
 		}
+	}
+
+	#[test]
+	fn crypto_billing_needs_the_billing_scope_and_owner_or_billing_role() {
+		let granting: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::ManageCryptoBilling))
+			.collect();
+		assert_eq!(granting, [TokenScope::Billing]);
+		assert!(!Permission::ManageCryptoBilling.requires_person());
+		assert!(!Permission::ManageCryptoBilling.is_project_level());
+		assert!(!Permission::ManageCryptoBilling.reaches_project_tokens());
+		assert_eq!(
+			Permission::ManageCryptoBilling.name(),
+			"manage_crypto_billing"
+		);
 	}
 
 	#[test]

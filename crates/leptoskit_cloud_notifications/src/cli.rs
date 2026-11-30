@@ -68,6 +68,65 @@ pub struct Run {
 		hide_env_values = true
 	)]
 	pub pairing_code: Option<String>,
+	/// Total number of notifications hub shards running for this cluster
+	/// (`1` disables sharding).
+	#[arg(
+		long,
+		env = "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT",
+		default_value_t = 1
+	)]
+	pub shard_count: u32,
+	/// Zero-based shard index (`0..shard_count`). When omitted and
+	/// `--shard-count > 1`, derived from the trailing `-<N>` ordinal of
+	/// `--pod-name` / `POD_NAME` (Kubernetes `StatefulSet` pod name).
+	#[arg(long, env = "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_INDEX")]
+	pub shard_index: Option<u32>,
+	/// Optional pod name used to derive the shard index from its `-<N>`
+	/// `StatefulSet` ordinal suffix when `--shard-index` is omitted.
+	#[arg(long, env = "POD_NAME")]
+	pub pod_name: Option<String>,
+}
+
+/// Resolves and validates the hub's optional [`crate::Shard`] from CLI flags
+/// and environment variables (`--shard-count`, `--shard-index`, and
+/// `--pod-name` / `POD_NAME`).
+///
+/// # Errors
+///
+/// [`CommandError::Usage`] when `--shard-count` is `0`, `--shard-index` is out
+/// of range, or `--shard-count > 1` without a valid `--shard-index` or
+/// `POD_NAME` ordinal.
+pub fn resolve_shard(arguments: &Run) -> Result<Option<crate::Shard>, CommandError> {
+	if arguments.shard_count == 0 {
+		return Err(CommandError::Usage(
+			"--shard-count must be at least 1".to_owned(),
+		));
+	}
+
+	if arguments.shard_count == 1 {
+		if let Some(index) = arguments.shard_index
+			&& index != 0
+		{
+			return Err(CommandError::Usage(format!(
+				"--shard-index {index} must be less than --shard-count 1"
+			)));
+		}
+		return Ok(None);
+	}
+
+	let shard = match (arguments.shard_index, arguments.pod_name.as_deref()) {
+		(Some(index), _) => crate::Shard::new(index, arguments.shard_count),
+		(None, Some(pod_name)) => crate::Shard::from_pod_name(pod_name, arguments.shard_count),
+		(None, None) => {
+			Err(
+				"--shard-count > 1 requires --shard-index or a StatefulSet POD_NAME ending in \
+				 `-<ordinal>`"
+					.to_owned(),
+			)
+		}
+	}
+	.map_err(CommandError::Usage)?;
+	Ok(Some(shard))
 }
 
 /// Why the hub stopped.
@@ -144,6 +203,8 @@ pub async fn run(arguments: Run, mut shutdown: watch::Receiver<bool>) -> Result<
 		));
 	}
 
+	let shard = resolve_shard(&arguments)?;
+
 	pair_unless_paired(&arguments).await?;
 	let state = State::open(&arguments.state)?;
 	let identity = state.identity()?;
@@ -160,14 +221,29 @@ pub async fn run(arguments: Run, mut shutdown: watch::Receiver<bool>) -> Result<
 		&identity.rpc,
 		Some(Key::new(identity.key)),
 	)?;
-	let hub = Hub::new(Arc::new(Connect {
+	let mut hub = Hub::new(Arc::new(Connect {
 		connections: arguments.connections,
 	}));
+	if let Some(shard) = shard {
+		hub = hub.with_shard(shard);
+	}
 	let listener = tokio::net::TcpListener::bind(arguments.listen).await?;
-	eprintln!(
-		"leptoskit-cloud-notifications: {} serves on {} and asks {} every {}s",
-		identity.name, arguments.listen, identity.origin, arguments.every_seconds
-	);
+	if let Some(shard) = shard {
+		eprintln!(
+			"leptoskit-cloud-notifications: {} (shard {}/{}) serves on {} and asks {} every {}s",
+			identity.name,
+			shard.index,
+			shard.count,
+			arguments.listen,
+			identity.origin,
+			arguments.every_seconds
+		);
+	} else {
+		eprintln!(
+			"leptoskit-cloud-notifications: {} serves on {} and asks {} every {}s",
+			identity.name, arguments.listen, identity.origin, arguments.every_seconds
+		);
+	}
 
 	let router = hub.router();
 	let mut serving = shutdown.clone();
@@ -282,5 +358,58 @@ mod tests {
 		))
 		.await
 		.unwrap();
+	}
+
+	#[test]
+	fn resolve_shard_supports_explicit_index_pod_name_and_rejects_invalid() {
+		let directory = tempfile::tempdir().unwrap();
+
+		// Default shard_count = 1 disables sharding.
+		assert_eq!(
+			resolve_shard(&arguments(directory.path(), &[])).unwrap(),
+			None
+		);
+		assert_eq!(
+			resolve_shard(&arguments(
+				directory.path(),
+				&["--shard-count", "1", "--shard-index", "0"],
+			))
+			.unwrap(),
+			None
+		);
+
+		// Explicit shard index.
+		assert_eq!(
+			resolve_shard(&arguments(
+				directory.path(),
+				&["--shard-count", "4", "--shard-index", "2"],
+			))
+			.unwrap(),
+			Some(crate::Shard { index: 2, count: 4 })
+		);
+
+		// StatefulSet pod name ordinal derivation.
+		assert_eq!(
+			resolve_shard(&arguments(
+				directory.path(),
+				&["--shard-count", "4", "--pod-name", "notifications-hub-3"],
+			))
+			.unwrap(),
+			Some(crate::Shard { index: 3, count: 4 })
+		);
+
+		// Invalid combinations are rejected.
+		for bad in [
+			&["--shard-count", "0"][..],
+			&["--shard-count", "1", "--shard-index", "1"][..],
+			&["--shard-count", "3", "--shard-index", "3"][..],
+			&["--shard-count", "3"][..],
+			&["--shard-count", "3", "--pod-name", "notifications-hub-abc"][..],
+			&["--shard-count", "3", "--pod-name", "notifications-hub-3"][..],
+			&["--shard-count", "3", "--pod-name", "notifications"][..],
+		] {
+			let error = resolve_shard(&arguments(directory.path(), bad)).unwrap_err();
+			assert!(matches!(error, CommandError::Usage(_)), "{bad:?}: {error}");
+		}
 	}
 }

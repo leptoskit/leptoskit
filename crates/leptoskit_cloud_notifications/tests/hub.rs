@@ -788,3 +788,118 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 	assert_eq!(round.opened, vec![A]);
 	assert_eq!(status(&path, None, "next-token").await.0, 404);
 }
+
+#[tokio::test]
+async fn sharded_hubs_partition_tenants_deterministically_without_overlap() {
+	use std::collections::BTreeSet;
+
+	use leptoskit_cloud::notifications::shard_for_environment;
+	use leptoskit_cloud_notifications::Shard;
+
+	struct ShardedPlane {
+		tenants: Vec<TenantConfig>,
+	}
+
+	impl Plane for ShardedPlane {
+		fn tenants(&self, known: Vec<KnownTenant>) -> Pending<'_, Result<TenantChanges, String>> {
+			self.tenants_for_shard(known, None)
+		}
+
+		fn tenants_for_shard(
+			&self,
+			known: Vec<KnownTenant>,
+			shard: Option<(u32, u32)>,
+		) -> Pending<'_, Result<TenantChanges, String>> {
+			let held: BTreeMap<Uuid, i64> =
+				known.into_iter().map(|k| (k.tenant, k.version)).collect();
+			let owned: Vec<TenantConfig> = self
+				.tenants
+				.iter()
+				.filter(|config| {
+					match shard {
+						Some((index, count)) => {
+							shard_for_environment(config.environment.0.environment.id, count)
+								== index
+						}
+						None => true,
+					}
+				})
+				.cloned()
+				.collect();
+			let owned_ids: BTreeSet<Uuid> = owned.iter().map(|c| c.tenant).collect();
+			let removed: Vec<Uuid> = held
+				.keys()
+				.filter(|id| !owned_ids.contains(id))
+				.copied()
+				.collect();
+			let changed: Vec<TenantConfig> = owned
+				.into_iter()
+				.filter(|c| held.get(&c.tenant) != Some(&c.version))
+				.collect();
+			Box::pin(async move {
+				Ok(TenantChanges {
+					changed,
+					removed,
+					more: false,
+					paused: Vec::new(),
+				})
+			})
+		}
+
+		fn report(
+			&self,
+			tenants: Vec<TenantReport>,
+			usage: Vec<UsageReport>,
+		) -> Pending<'_, Result<NotificationsReported, String>> {
+			let cursors = usage
+				.into_iter()
+				.map(|u| (u.tenant, Some(u.until)))
+				.collect();
+			Box::pin(async move {
+				Ok(NotificationsReported {
+					tenants: u32::try_from(tenants.len()).unwrap_or(u32::MAX),
+					cursors,
+				})
+			})
+		}
+	}
+
+	let all_configs: Vec<TenantConfig> = (1_u128..=9)
+		.map(|n| {
+			let id = Uuid::from_u128(0xdddd_0000_0000_0000_0000_0000_0000_0000 + n);
+			tenant(id, 1, &format!("t{n}.apps.example.test"), &[])
+		})
+		.collect();
+	let all_ids: BTreeSet<Uuid> = all_configs.iter().map(|c| c.tenant).collect();
+	let plane = ShardedPlane {
+		tenants: all_configs,
+	};
+	let now = leptoskit_db::now();
+
+	let mut union = BTreeSet::new();
+	let mut hubs = Vec::new();
+	for index in 0_u32..3 {
+		let shard = Shard::new(index, 3).expect("valid shard");
+		let hub = Hub::new(Arc::new(Memory::default())).with_shard(shard);
+		assert_eq!(hub.shard(), Some(shard));
+		let round = hub.round(&plane, now).await;
+		assert_eq!(round.failed, Vec::new());
+		for tenant_id in hub.serving().keys() {
+			assert!(
+				union.insert(*tenant_id),
+				"tenant {tenant_id} served by multiple shards"
+			);
+		}
+		hubs.push(hub);
+	}
+	assert_eq!(union, all_ids, "all 9 tenants covered across 3 shards");
+
+	// Reassigning a hub to a different shard cleanly drops foreign tenants and
+	// picks up the new shard's tenants.
+	let moved = hubs[0]
+		.clone()
+		.with_shard(Shard::new(1, 3).expect("shard 1"));
+	let round = moved.round(&plane, now).await;
+	assert_eq!(round.failed, Vec::new());
+	assert_eq!(moved.serving(), hubs[1].serving());
+}

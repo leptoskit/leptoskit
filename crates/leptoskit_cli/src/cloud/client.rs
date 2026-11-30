@@ -465,4 +465,9 @@ operations! {
 	publications: publishing::Publications => Vec<publishing::PublicationSummary>,
 	publication_log: publishing::PublicationLog => deployments::LogPage,
 	usage: billing::Usage => billing::UsageReport,
+	subscription: billing::Subscription => billing::SubscriptionSummary,
+	solana_subscription_prepare: billing::SolanaSubscriptionPrepare => leptoskit_cloud::solana::PreparedSolanaSubscription,
+	solana_subscription_verify: billing::SolanaSubscriptionVerify => billing::SubscriptionSummary,
+	solana_subscription_cancel_prepare: billing::SolanaSubscriptionCancelPrepare => leptoskit_cloud::solana::PreparedSolanaAction,
+	solana_subscription_resume_prepare: billing::SolanaSubscriptionResumePrepare => leptoskit_cloud::solana::PreparedSolanaAction,
 }

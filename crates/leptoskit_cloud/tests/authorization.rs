@@ -217,7 +217,16 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		}
 		// It takes no payment either: a caller who may manage the bill gets
 		// as far as finding that out.
-		_ if operation == "checkout" || operation == "portal" => {
+		_ if matches!(
+			operation,
+			"checkout"
+				| "portal"
+				| "solana_subscription_prepare"
+				| "solana_subscription_verify"
+				| "solana_subscription_cancel_prepare"
+				| "solana_subscription_resume_prepare"
+		) =>
+		{
 			Outcome::Refused(409, "payments_unavailable")
 		}
 		_ if operation == "create_backup" => Outcome::Refused(409, "no_database"),
@@ -577,7 +586,13 @@ impl Fixture {
 			"redeem_cloud_invite" => {
 				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
 			}
-			"members" | "projects" | "invitations" | "tokens" | "in_flight" => {
+			"members"
+			| "projects"
+			| "invitations"
+			| "tokens"
+			| "in_flight"
+			| "solana_subscription_cancel_prepare"
+			| "solana_subscription_resume_prepare" => {
 				json!({ "organization": organization })
 			}
 			"invite_member" => {
@@ -650,7 +665,8 @@ impl Fixture {
 					"confirm": "doomed-env",
 				})
 			}
-			"environment_status" | "runtime_logs" | "preview_release" | "publications" => {
+			"environment_status" | "runtime_logs" | "preview_release" | "publications"
+			| "wake_environment" => {
 				json!({ "organization": organization, "project": "web", "environment": "production" })
 			}
 			"begin_upload" => {
@@ -764,6 +780,7 @@ impl Fixture {
 					},
 				})
 			}
+			"report_status_batch" => json!({ "items": [] }),
 			"restore_backup" => {
 				json!({
 					"organization": organization,
@@ -775,6 +792,13 @@ impl Fixture {
 			}
 			"usage" | "subscription" | "portal" => json!({ "organization": organization }),
 			"checkout" => json!({ "organization": organization, "plan": "pro" }),
+			"solana_subscription_prepare" | "solana_subscription_verify" => {
+				json!({
+					"organization": organization,
+					"plan": "pro",
+					"subscriber": "11111111111111111111111111111111",
+				})
+			}
 			"estimate" => json!({ "organization": organization, "config": {} }),
 			"set_spend_cap" => json!({ "organization": organization, "cap": 100 }),
 			"register_cluster" => json!({ "name": "eu-two", "region": "eu-central" }),
@@ -1001,7 +1025,7 @@ async fn a_worker_runs_only_the_protocol() {
 			Requirement::Worker => {
 				match *operation {
 					"claim" => answer.status == 200,
-					"report_status" | "cluster_environments" => {
+					"report_status" | "report_status_batch" | "cluster_environments" => {
 						answer.message().starts_with("cluster_worker_required")
 					}
 					"notification_tenants" | "report_notifications" => {
@@ -1043,7 +1067,9 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 		let fine = match requirement {
 			Requirement::Worker => {
 				match *operation {
-					"claim" | "cluster_environments" => answer.status == 200,
+					"claim" | "cluster_environments" | "report_status_batch" => {
+						answer.status == 200
+					}
 					"notification_tenants" | "report_notifications" => {
 						answer.status == 403
 							&& answer
@@ -1103,6 +1129,21 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 					"environment": { "organization": named, "project": named, "environment": named },
 					"processes": [],
 				},
+			}),
+		)
+		.await
+		.refused(403, "cluster_worker_required");
+	build
+		.call(
+			"report_status_batch",
+			json!({
+				"items": [{
+					"environment": environment,
+					"observed": {
+						"environment": { "organization": named, "project": named, "environment": named },
+						"processes": [],
+					},
+				}],
 			}),
 		)
 		.await

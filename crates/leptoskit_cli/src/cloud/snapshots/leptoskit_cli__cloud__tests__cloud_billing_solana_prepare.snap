@@ -1,0 +1,46 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Prepares on-chain instructions to subscribe this organization to a plan.
+
+With `--keypair` and `--submit`, signs, broadcasts via Solana JSON-RPC, and verifies the subscription with the control plane in one step.
+
+Usage: prepare [OPTIONS] --plan <PLAN>
+
+Options:
+      --plan <PLAN>
+          Paid cloud plan slug (for example `pro`)
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --wallet <WALLET>
+          Base58 subscriber wallet address (optional when `--keypair` is given)
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --payer <PAYER>
+          Optional base58 fee-payer address (defaults to the subscriber wallet)
+
+      --keypair <KEYPAIR>
+          Path to a 64-byte Solana JSON keypair file (for deriving `--wallet` or `--submit`)
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+      --submit
+          Sign the prepared instructions with `--keypair`, send to Solana RPC, and verify with the control plane
+
+      --rpc-url <RPC_URL>
+          Override the Solana JSON-RPC endpoint for `--submit`
+
+  -h, --help
+          Print help (see a summary with '-h')

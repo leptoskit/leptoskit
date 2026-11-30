@@ -947,3 +947,340 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 	assert_eq!(suspends.len(), 2);
 	assert_eq!(resumes.len(), 2);
 }
+
+/// Sleeping environments idle for `hibernation_after_days` are queued for
+/// `SuspendEnvironment` (`Hibernate`), skipped by `cluster_environments`, left
+/// untouched by `enforce_limits`, and woken cleanly via `wake_environment`
+/// (which refuses billing-suspended or over-cap orgs).
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "end-to-end hibernation, safety checks, and wake scenario"
+)]
+pub async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly(app: &App) {
+	use leptoskit_cloud::tables::Deployment;
+	use leptoskit_cloud::tables::Environment;
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+	// Enable wake-from-zero so sleeping environments plan `sleep: true, min:
+	// 0`.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": { "runtime_class": "gvisor", "wakes_sleeping": true },
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+
+	// Upgrade to Pro so we can test both sleeping and always-on environments.
+	put_on(&shop, "pro").await;
+
+	for name in ["staging", "always-on"] {
+		app.call(
+			"create_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"name": name,
+				"kind": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	}
+
+	// Ship all three environments: `production` & `staging` sleep at 0
+	// replicas, `always-on` runs with `min = 1, sleep = never`.
+	let sleep_env = json!({ "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" });
+	let awake_env = json!({ "size": "xs", "min": 1, "max": 1, "sleep": "never" });
+	for (env_name, env_cfg) in [
+		("production", &sleep_env),
+		("staging", &sleep_env),
+		("always-on", &awake_env),
+	] {
+		let digest = shop.upload(format!("app-{env_name}").as_bytes()).await;
+		app.call(
+			"deploy",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": env_name,
+				"source": { "kind": "upload", "archive": digest },
+				"config": {
+					"cloud": { "environments": { env_name: env_cfg } },
+					"app": {},
+				},
+				"host": "ana-laptop",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+		let build = shop.build.take().await;
+		shop.build
+			.finish(&build, built(&build, b"img", &[]))
+			.await
+			.expect(200);
+		let release = shop.cluster.take().await;
+		shop.cluster.finish(&release, applied()).await.expect(200);
+	}
+
+	// Backdate all placements and deployments by 20 days (past the 14-day
+	// hibernation threshold).
+	let old = (leptoskit_db::now() - chrono::TimeDelta::days(20)).to_rfc3339();
+	app.system()
+		.run_script(&format!(
+			"UPDATE \"environment_placements\" SET \"updated_at\" = '{old}';UPDATE \
+			 \"deployments\" SET \"updated_at\" = '{old}';"
+		))
+		.await
+		.expect("backdate placements and deployments");
+
+	// Send fresh heartbeats: `production` has 0 replicas (sleeping — should
+	// STILL hibernate despite fresh heartbeat!), while `staging` has 1 ready
+	// replica (active — MUST NOT hibernate!).
+	let listed = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let by_slug = |slug: &str| {
+		listed
+			.as_array()
+			.expect("array")
+			.iter()
+			.find(|entry| entry["environment"]["environment"]["slug"] == slug)
+			.expect("env listed")["environment"]
+			.clone()
+	};
+	let prod_ref = by_slug("production");
+	let staging_ref = by_slug("staging");
+	shop.cluster
+		.call(
+			"report_status_batch",
+			json!({
+				"items": [
+					{
+						"environment": prod_ref["environment"]["id"],
+						"observed": {
+							"environment": prod_ref,
+							"processes": [{
+								"name": "app",
+								"ready_replicas": 0,
+								"desired_replicas": 0,
+								"image": "registry.example.test/app@sha256:aa",
+								"state": "Sleeping",
+							}],
+						},
+					},
+					{
+						"environment": staging_ref["environment"]["id"],
+						"observed": {
+							"environment": staging_ref,
+							"processes": [{
+								"name": "app",
+								"ready_replicas": 1,
+								"desired_replicas": 1,
+								"image": "registry.example.test/app@sha256:bb",
+								"state": "Ready",
+							}],
+						},
+					},
+				]
+			}),
+		)
+		.await
+		.expect(200);
+
+	// Sweep hibernates ONLY `production` (not `staging` which is active, and
+	// not `always-on` which has `min = 1, sleep = never`).
+	let swept = shop.sweep().await;
+	assert_eq!(swept.hibernated, 1, "{swept:?}");
+
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "idle_hibernation");
+	assert_eq!(suspend_job["input"]["mode"], "hibernate");
+	assert_eq!(
+		suspend_job["input"]["environment"]["environment"]["slug"],
+		"production"
+	);
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+	assert!(
+		shop.cluster.claim().await.is_none(),
+		"only production should have been hibernated"
+	);
+
+	// Verify Placement, live Deployment, and audit event are preserved, while
+	// `cluster_environments` skips the hibernated environment.
+	let envs = Environment::query()
+		.all(&app.system())
+		.await
+		.expect("environments");
+	let prod_env_id = envs
+		.iter()
+		.find(|row| row.name == "production")
+		.expect("production")
+		.id;
+	let prod_placement = Placement::query()
+		.filter(|row| row.environment_id.eq(prod_env_id))
+		.one(&app.system())
+		.await
+		.expect("placement preserved");
+	assert_eq!(
+		prod_placement.suspended_reason.as_deref(),
+		Some("idle_hibernation")
+	);
+	assert!(prod_placement.suspended_at.is_some());
+	assert!(
+		Deployment::query()
+			.filter(|row| row.live_environment.eq(Some(prod_env_id)))
+			.first(&app.system())
+			.await
+			.expect("live query")
+			.is_some(),
+		"live deployment stays intact during hibernation"
+	);
+
+	let listed_after = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let slugs_after: Vec<&str> = listed_after
+		.as_array()
+		.expect("array")
+		.iter()
+		.map(|entry| {
+			entry["environment"]["environment"]["slug"]
+				.as_str()
+				.expect("slug")
+		})
+		.collect();
+	assert!(!slugs_after.contains(&"production"), "{slugs_after:?}");
+	assert!(slugs_after.contains(&"staging"), "{slugs_after:?}");
+	assert!(slugs_after.contains(&"always-on"), "{slugs_after:?}");
+
+	// Repeating sweep neither re-hibernates nor auto-resumes `production`.
+	let swept_again = shop.sweep().await;
+	assert_eq!(swept_again.hibernated, 0);
+	assert_eq!(swept_again.resumed, 0);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// If the organisation reaches its spend cap (over=30 >= cap=0 on Pro),
+	// `wake_environment` refuses while keeping the environment hibernated.
+	let mut usage_rows = UsageTotal::query()
+		.filter(|row| row.meter.eq("build_minutes_linux"))
+		.all(&app.system())
+		.await
+		.expect("usage rows");
+	assert!(
+		!usage_rows.is_empty(),
+		"builds recorded build_minutes_linux"
+	);
+	usage_rows[0].quantity = 5;
+	usage_rows[0]
+		.save(&app.system())
+		.await
+		.expect("set 5 build minutes");
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": shop.org, "cap": 0 }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"wake_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.refused(403, "spend_cap_reached");
+
+	// Restoring the spend cap lets `wake_environment` queue a resume Release.
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": shop.org, "cap": Value::Null }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let woken = app
+		.call(
+			"wake_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		woken,
+		json!({ "queued": true, "environment": "production" })
+	);
+
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	assert_eq!(resume_job["input"]["migration"]["kind"], "none");
+	shop.cluster
+		.finish(&resume_job, applied())
+		.await
+		.expect(200);
+
+	// Calling `wake_environment` on an already-awake environment succeeds
+	// idempotently with `queued: false` and queues no job.
+	let already_awake = app
+		.call(
+			"wake_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		already_awake,
+		json!({ "queued": false, "environment": "production" })
+	);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Audit log recorded both `environment.hibernate` and `environment.wake`.
+	let hibernates = AuditEvent::query()
+		.filter(|row| row.action.eq("environment.hibernate"))
+		.all(&app.system())
+		.await
+		.expect("hibernate audits");
+	let wakes = AuditEvent::query()
+		.filter(|row| row.action.eq("environment.wake"))
+		.all(&app.system())
+		.await
+		.expect("wake audits");
+	assert_eq!(hibernates.len(), 1);
+	assert_eq!(wakes.len(), 1);
+}

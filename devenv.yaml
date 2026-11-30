@@ -7,6 +7,11 @@ inputs:
         follows: nixpkgs
   xpkgs:
     url: github:ifiokjr/nixpkgs
+  monostyle:
+    url: github:ifiokjr/nixpkgs/430ca5a7e469502b93a9b4a5bd70a987c2b7782a
+    inputs:
+      nixpkgs:
+        follows: xpkgs/nixpkgs
 
   nixpkgs:
     url: github:NixOS/nixpkgs/nixpkgs-unstable

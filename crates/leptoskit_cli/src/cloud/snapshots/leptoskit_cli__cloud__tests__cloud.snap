@@ -30,6 +30,7 @@ Commands:
   publish        Builds the project on a build worker and uploads it to stores, as `lk publish` does, with the environment's secrets as credentials
   publications   Shows an environment's publishes and what they printed
   usage          Shows what the organization used in a month, and its cost
+  billing        Inspects billing status and manages Solana Subscriptions
   token          Manages scoped API tokens for CI
   link           Links leptoskit.toml to an existing cloud project
   help           Print this message or the help of the given subcommand(s)

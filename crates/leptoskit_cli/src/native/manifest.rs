@@ -1,10 +1,11 @@
-//! Add selected plugin declarations while preserving app-owned XML verbatim.
+//! Apply native build settings and plugin declarations to app-owned XML.
 pub mod components;
 mod queries;
 #[cfg(test)]
 mod scheme_tests;
 pub mod services;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -243,6 +244,104 @@ pub fn with_launch_theme(source: &str, theme: &str) -> Result<(String, bool)> {
 	output.insert_str(at, &format!(" {prefix}:theme=\"@style/{theme}\""));
 	roxmltree::Document::parse(&output).context("generated Android manifest is invalid")?;
 	Ok((output, true))
+}
+
+/// Requests upright portrait for each launcher activity, including the
+/// target activity behind a launcher alias.
+///
+/// # Errors
+///
+/// When the manifest is invalid, has no launcher, or has an unresolved alias.
+pub(super) fn with_portrait_launcher(source: &str, package_id: &str) -> Result<String> {
+	let document = roxmltree::Document::parse(source).context("invalid AndroidManifest.xml")?;
+	let root = document.root_element();
+	let package = root.attribute("package").unwrap_or(package_id);
+	let application = root
+		.children()
+		.find(|node| node.has_tag_name("application"))
+		.context("Android manifest has no application element")?;
+	let activities: Vec<_> = application
+		.children()
+		.filter(|node| node.has_tag_name("activity"))
+		.collect();
+	let mut launchers: BTreeSet<_> = activities
+		.iter()
+		.copied()
+		.filter(|activity| is_launcher(*activity))
+		.map(|activity| activity.range().start)
+		.collect();
+
+	for alias in application
+		.children()
+		.filter(|node| node.has_tag_name("activity-alias") && is_launcher(*node))
+	{
+		let target = alias
+			.attribute((ANDROID, "targetActivity"))
+			.context("Android launcher alias has no android:targetActivity")?;
+		let class = activity_class(package, target);
+		let activity = activities
+			.iter()
+			.find(|activity| {
+				activity
+					.attribute((ANDROID, "name"))
+					.is_some_and(|name| activity_class(package, name) == class)
+			})
+			.with_context(|| {
+				format!("Android launcher alias targets undeclared activity {target}")
+			})?;
+		launchers.insert(activity.range().start);
+	}
+
+	anyhow::ensure!(
+		!launchers.is_empty(),
+		"Android manifest has no launcher activity"
+	);
+	let mut output = source.to_owned();
+
+	for activity in activities
+		.into_iter()
+		.rev()
+		.filter(|activity| launchers.contains(&activity.range().start))
+	{
+		if let Some(attribute) = activity.attribute_node((ANDROID, "screenOrientation")) {
+			output.replace_range(attribute.range_value(), "portrait");
+		} else {
+			let prefix = activity
+				.lookup_prefix(ANDROID)
+				.context("Android launcher must declare the Android attribute namespace")?;
+			let at = activity.range().start + "<activity".len();
+			output.insert_str(at, &format!(" {prefix}:screenOrientation=\"portrait\""));
+		}
+	}
+
+	Ok(output)
+}
+
+/// Finds the home-screen launch intent on an activity or alias.
+fn is_launcher(activity: roxmltree::Node<'_, '_>) -> bool {
+	activity
+		.children()
+		.filter(|node| node.has_tag_name("intent-filter"))
+		.any(|filter| {
+			filter.children().any(|node| {
+				node.has_tag_name("action")
+					&& node.attribute((ANDROID, "name")) == Some("android.intent.action.MAIN")
+			}) && filter.children().any(|node| {
+				node.has_tag_name("category")
+					&& node.attribute((ANDROID, "name")) == Some("android.intent.category.LAUNCHER")
+			})
+		})
+}
+
+/// Resolves the class from both relative and fully qualified manifest names.
+fn activity_class<'a>(package: &str, name: &'a str) -> Cow<'a, str> {
+	if name.starts_with('.') {
+		Cow::Owned(format!("{package}{name}"))
+	} else if name.contains('.') {
+		Cow::Borrowed(name)
+	} else {
+		Cow::Owned(format!("{package}.{name}"))
+	}
 }
 
 pub fn merge(
