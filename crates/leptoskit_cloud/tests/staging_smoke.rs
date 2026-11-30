@@ -833,20 +833,23 @@ async fn verify_solana_overage_collection(
 	let due = &items[0];
 	assert_eq!(due["organization_slug"], org);
 	assert_eq!(due["plan_slug"], "pro");
-	assert_eq!(due["base_amount_minor"], solana.amount);
+	assert_eq!(due["base_amount_atomic"], 29_000);
 	assert_eq!(due["overage_amount_minor"], 150);
-	assert_eq!(due["total_due_minor"], solana.amount + 150);
+	assert_eq!(due["total_due_atomic"], 30_500);
 	assert_eq!(due["spend_cap_minor"], 20_000);
 	assert_eq!(due["billing_period"], period);
 
-	solana.seed_subscription_with_pulled(subscriber, solana.amount * 3, 0, solana.amount);
 	let pull_sig = leptoskit_db::base58::encode(&[0x22u8; 64]);
-	solana.seed_collection(subscriber, &pull_sig, solana.amount);
+	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
+	let amount_atomic = 30_500;
+	app.call("reserve_solana_collection", json!({"organization":org,"quote_fingerprint":serde_json::from_value::<leptoskit_cloud::operator::CollectibleSolanaSubscription>(due.clone()).unwrap().fingerprint().unwrap(),"attempt":{"billing_period":period,"tx_signature":pull_sig,"blockhash":blockhash,"amount_atomic":amount_atomic,"overage_minor":150}}),As::Session(ops)).await.expect(200);
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 3, 0, amount_atomic);
+	solana.seed_collection(&blockhash, subscriber, &pull_sig, amount_atomic);
 	let record_args = json!({
 		"organization": org,
 		"billing_period": period,
 		"tx_signature": pull_sig,
-		"amount_minor": solana.amount,
+		"amount_atomic": amount_atomic,
 		"overage_amount_minor": 150,
 	});
 	let first = app
@@ -860,7 +863,7 @@ async fn verify_solana_overage_collection(
 		.json();
 	assert_eq!(first["recorded"], true, "{first}");
 	assert_eq!(first["synced"], true, "{first}");
-	assert_eq!(first["amount_minor"], solana.amount);
+	assert_eq!(first["amount_atomic"], amount_atomic);
 	assert_eq!(first["overage_amount_minor"], 150);
 
 	let replay = app
@@ -994,6 +997,7 @@ async fn staging_smoke_live_postgres_and_solana_devnet() {
 			},
 		)]),
 		allow_overages: true,
+		collection_rate: None,
 	};
 
 	let Some((_postgres, app)) = start_postgres_control(move |config| {
