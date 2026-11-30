@@ -637,7 +637,7 @@ fi
 pass "the deploy workflow references only the production token"
 
 for pin in \
-	'55fa4dfed95e31f4885d3024b1c4ddefba53bd9ba1c1debae468fa7c802f2312' \
+	'875819ffbba40607612c54a3a8bdff45119ffc2c4d85a6b88b769ebd753c8b54' \
 	'c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327' \
 	'261fe3844a43e7e83a3d85e8a9f36411729436a1d3add1dc7dd46cbbceebe9e5'; do
 	assert_contains "$install" "$pin" "the installer pins every official archive"

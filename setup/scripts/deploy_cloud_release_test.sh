@@ -6,8 +6,9 @@
 # Runs offline with a compact checked-in cluster fixture (including a
 # server-defaulted Job/control-migrate template) and a narrow fake `kubectl`.
 # No real cluster, registry, 1Password account, or production credential is used.
-# When `setup/scripts/with_cloud_release_secrets.sh` and `monosecret` 0.5.0 are
-# present, also exercises the public wrapper -> rollout handoff with a stub `op`.
+# When `setup/scripts/with_cloud_release_secrets.sh` and `monosecret` 0.5.0 or
+# newer are present, also exercises the public wrapper -> rollout handoff with a
+# stub `op`.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"

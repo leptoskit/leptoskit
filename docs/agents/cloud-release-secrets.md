@@ -176,7 +176,7 @@ The fixture runs the committed wrapper against the real MonoSecret CLI and a stu
 setup/scripts/with_cloud_release_secrets_test.sh
 ```
 
-It requires MonoSecret 0.5.0 exactly and `jq` on `PATH`; the job that runs it must provide both. A different MonoSecret version fails the pin instead of silently changing the provider request sequence.
+It requires MonoSecret 0.5.3 exactly and `jq` on `PATH`; the job that runs it must provide both. A different MonoSecret version fails the pin instead of silently changing the provider request sequence.
 
 ## 6. Accept the first release
 

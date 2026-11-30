@@ -154,7 +154,7 @@ libtest-mimic = "0.8"
 log = "0.4"
 lyon_tessellation = "1"
 markdown = "1"
-monosecret = { version = "0.5.0", default-features = false, features = ["client"] }
+monosecret = { version = "0.5.3", default-features = false, features = ["client"] }
 notify = "8"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false }

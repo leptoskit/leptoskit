@@ -5,7 +5,7 @@
 #   setup/scripts/with_cloud_release_secrets_test.sh
 #
 # No 1Password account, service-account token, network call or cluster is
-# involved. MonoSecret 0.5.0 and jq must be on PATH.
+# involved. MonoSecret 0.5.3 and jq must be on PATH.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -19,8 +19,8 @@ for tool in monosecret jq; do
 	}
 done
 version="$(monosecret --version 2>/dev/null | awk '{print $NF}')"
-if [ "$version" != "0.5.0" ]; then
-	printf 'error: this fixture is pinned to MonoSecret 0.5.0; found %s\n' "${version:-nothing}" >&2
+if [ "$version" != "0.5.3" ]; then
+	printf 'error: this fixture is pinned to MonoSecret 0.5.3; found %s\n' "${version:-nothing}" >&2
 	exit 1
 fi
 
@@ -312,4 +312,4 @@ assert_contains "$work/stderr" "older than 0.5.0" "old MonoSecret"
 	printf '%d check(s) failed\n' "$failures" >&2
 	exit 1
 }
-printf 'with_cloud_release_secrets_test: all checks passed (MonoSecret 0.5.0, stub provider)\n'
+printf 'with_cloud_release_secrets_test: all checks passed (MonoSecret 0.5.3, stub provider)\n'
