@@ -242,8 +242,9 @@ impl State {
 		self.remove_path(&self.directory.join(name))
 	}
 
-	fn cleanup_empty_jobs_dir(&self) {
-		// Best-effort cleanup so empty `jobs/` doesn't linger once idle.
+	// Only the idle worker or exclusive recovery may remove this parent.
+	// An assignment can still be syncing it after unlinking its last file.
+	pub(crate) fn cleanup_empty_jobs_dir(&self) {
 		let _ = fs::remove_dir(self.jobs_dir());
 	}
 
@@ -366,7 +367,6 @@ impl State {
 		let jobs = self.jobs_dir();
 		self.remove_path(&jobs.join(format!("{job}{RESULT_SUFFIX}")))?;
 		self.remove_path(&jobs.join(format!("{job}{MARKER_SUFFIX}")))?;
-		self.cleanup_empty_jobs_dir();
 
 		if self.saved()?.is_some_and(|saved| saved.job == job) {
 			self.remove(RESULT)?;
@@ -627,6 +627,38 @@ mod tests {
 				.expect("written")
 				.is_symlink()
 		);
+	}
+
+	#[test]
+	fn sibling_job_can_sync_its_unlink_until_idle_cleanup() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let state = State::open(directory.path()).expect("opens");
+		let first = Marker {
+			job: Uuid::from_u128(1),
+			attempt: 1,
+			kind: JobKind::Release,
+		};
+		let second = Marker {
+			job: Uuid::from_u128(2),
+			..first
+		};
+		state.start_job(&first).expect("first marker");
+		state.start_job(&second).expect("second marker");
+
+		// Pause the first clear between unlinking its marker and syncing the
+		// parent. The second clear makes the directory empty in that window.
+		let jobs = directory.path().join(JOBS_DIR);
+		fs::remove_file(jobs.join(format!("{}{MARKER_SUFFIX}", first.job)))
+			.expect("unlink the first marker");
+		state
+			.clear_job(second.job)
+			.expect("clear the second marker");
+		fs::File::open(&jobs)
+			.and_then(|parent| parent.sync_all())
+			.expect("the first clear can still make its unlink durable");
+
+		state.cleanup_empty_jobs_dir();
+		assert!(!jobs.exists());
 	}
 
 	#[test]

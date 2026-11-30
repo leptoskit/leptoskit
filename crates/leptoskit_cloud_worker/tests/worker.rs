@@ -764,14 +764,15 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 			}
 			tokio::time::sleep(Duration::from_millis(25)).await;
 		}
-		halt.send(true).expect("shutdown");
+		halt.send(true)
 	};
-	let (ran, ()) = tokio::join!(
+	let (ran, halted) = tokio::join!(
 		tokio::time::timeout(Duration::from_secs(30), worker.run(shutdown)),
 		waiter
 	);
 	ran.expect("worker completed within timeout")
 		.expect("worker exited cleanly");
+	halted.expect("shutdown");
 	assert_eq!(
 		peak.load(Ordering::SeqCst),
 		3,
