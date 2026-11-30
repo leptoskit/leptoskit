@@ -2335,6 +2335,16 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	.await;
 	assert_eq!(
 		rotated
+			.control
+			.sweep()
+			.await
+			.expect("rotated mint sweep")
+			.subscriptions,
+		0
+	);
+	is_on(&shop, "pro").await;
+	assert_eq!(
+		rotated
 			.call(
 				"solana_collectible_subscriptions",
 				json!({"organization":org}),
@@ -2362,6 +2372,17 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	.expect(200);
 	assert_eq!(audited(app, "billing.solana_collect").await, 2);
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, collected + 50);
+	let outstanding = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({"organization":org}),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(outstanding[0]["overage_amount_minor"], 85, "{outstanding}");
+	assert_eq!(outstanding[0]["total_due_atomic"], 850);
 	pending["attempt"]["tx_signature"] = json!(leptoskit_db::base58::encode(&[60; 64]));
 	app.call("reserve_solana_collection", pending, as_ops)
 		.await

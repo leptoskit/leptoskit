@@ -1927,9 +1927,13 @@ pub(crate) async fn solana_subscription_resume_prepare(
 }
 
 async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc::Result<u32> {
+	// A different mint derives a different authority account for the same
+	// subscriber.
+	let mint = config.mint.to_string();
 	let accounts = BillingAccount::query()
 		.filter(|row| {
 			row.provider.eq(BillingProvider::Solana.code())
+				& row.solana_mint.eq(mint.as_str())
 				& row.solana_subscriber.is_not_null()
 				& row.solana_plan_pda.is_not_null()
 				& (row.status.eq(SubscriptionStatus::Trialing.code())
@@ -2005,6 +2009,7 @@ pub(crate) async fn apply_synced_solana(
 				return Ok(false);
 			};
 			if provider_of(&billing_account) != Some(BillingProvider::Solana)
+				|| billing_account.solana_mint.as_deref() != Some(config.mint.to_string().as_str())
 				|| billing_account.solana_delegation_pda.as_deref() != Some(expected_pda.as_str())
 			{
 				return Ok(false);
