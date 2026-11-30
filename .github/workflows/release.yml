@@ -275,6 +275,7 @@ jobs:
             benchmarks/arena/apps/leptoskit/Cargo.toml \
             crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml \
             devtools/Cargo.toml \
+            docs/agents/migration-window-fixture/Cargo.toml \
             examples/commonplace/Cargo.toml \
             examples/dev_client/Cargo.toml \
             examples/file_routes/Cargo.toml \
@@ -339,13 +340,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          is_release_commit="$(monochange step release-record --from HEAD --format json \
-            --jq '.resolved_commit == .record_commit')"
-
-          if [ "$is_release_commit" != "true" ]; then
+          sha="$(git rev-parse HEAD)"
+          resolved="$(monochange step release-record --from HEAD --format json)"
+          if ! record="$(jq -ce --arg sha "$sha" \
+            'select(.resolved_commit == $sha and .record_commit == $sha) | .record' <<< "$resolved")"; then
             echo "::error::HEAD looks like a release commit but carries no release record."
             exit 1
           fi
+          tag="$(jq -er -f setup/scripts/release_record_public_tag.jq <<< "$record")"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
       - name: create the release tag
         # The checkout persists no credentials, so the tag is created through the API with the job
@@ -353,46 +356,43 @@ jobs:
         # a draft's tag when the release is published, and publish.yml is dispatched on the tag.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.record.outputs.tag }}
 
         run: |
           set -euo pipefail
 
-          version="$(monochange step release-record --from HEAD --format json --jq '.record.version')"
-          tag="v${version}"
           sha="$(git rev-parse HEAD)"
 
           # A retry after a partial release finds the tag already created, which is the expected
           # state rather than a conflict, as long as it names this commit.
-          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null)"; then
+          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null)"; then
             if [ "$existing" != "$sha" ]; then
-              echo "::error::Tag ${tag} already exists at ${existing}, not ${sha}."
+              echo "::error::Tag ${TAG} already exists at ${existing}, not ${sha}."
               exit 1
             fi
-            echo "Tag ${tag} already exists; continuing."
+            echo "Tag ${TAG} already exists; continuing."
           else
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/tags/${tag}" \
+              -f ref="refs/tags/${TAG}" \
               -f sha="$sha" >/dev/null
-            echo "Created tag ${tag} at ${sha}."
+            echo "Created tag ${TAG} at ${sha}."
           fi
 
       - name: create the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.record.outputs.tag }}
         run: |
           set -euo pipefail
 
-          version="$(monochange step release-record --from HEAD --format json --jq '.record.version')"
-          tag="v${version}"
-
           # The draft exists so publish.yml can attach artifacts to it and flip it public only
           # after every registry accepted every package.
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Draft release ${tag} already exists; continuing."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Draft release ${TAG} already exists; continuing."
           else
-            gh release create "$tag" \
+            gh release create "$TAG" \
               --draft \
-              --title "v${version}" \
+              --title "$TAG" \
               --generate-notes \
               --repo "$GITHUB_REPOSITORY"
           fi
@@ -400,10 +400,10 @@ jobs:
       - name: dispatch the publish workflow
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.record.outputs.tag }}
         run: |
           set -euo pipefail
 
-          version="$(monochange step release-record --from HEAD --format json --jq '.record.version')"
           gh workflow run publish.yml \
-            --ref "v${version}" \
-            -f tag="v${version}"
+            --ref "$TAG" \
+            -f tag="$TAG"

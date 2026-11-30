@@ -73,6 +73,32 @@ jobs:
       - name: audit GitHub Actions workflows
         run: zizmor --no-online-audits --no-progress .github
 
+  # Monochange combines the configured branch prefix and lockstep group name.
+  # Check the candidate commit itself, which remains fixed if the branch moves.
+  release-sdk-acceptance:
+    name: verify generated SDKs before merge
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.base_ref == 'main' &&
+      github.head_ref == 'monochange/release/release' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'monochange[bot]'
+    uses: ./.github/workflows/sdk-acceptance.yml
+    with:
+      revision: ${{ github.event.pull_request.head.sha }}
+
+  release-project-acceptance:
+    name: verify generated projects before merge
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.base_ref == 'main' &&
+      github.head_ref == 'monochange/release/release' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'monochange[bot]'
+    uses: ./.github/workflows/project-acceptance.yml
+    with:
+      revision: ${{ github.event.pull_request.head.sha }}
+
   build:
     name: clippy, build, and unit tests
     runs-on: ubuntu-latest
@@ -149,6 +175,7 @@ jobs:
             benchmarks/arena/apps/leptoskit/Cargo.toml \
             crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml \
             devtools/Cargo.toml \
+            docs/agents/migration-window-fixture/Cargo.toml \
             examples/commonplace/Cargo.toml \
             examples/dev_client/Cargo.toml \
             examples/file_routes/Cargo.toml \

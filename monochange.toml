@@ -1036,7 +1036,7 @@ inputs = [
 ]
 steps = [
 	{ type = "PrepareRelease", name = "plan release", allow_empty_changesets = true, inputs = { format = "{{ inputs.format }}", write_empty_release_record = "{{ inputs.write_empty_release_record }}" } },
-	{ type = "Command", name = "generate cargo lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo generate-lockfile" },
+	{ type = "Command", name = "refresh the workspace lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace" },
 	# The scaffold-shaped examples, the arena app, and the CLI's app-service fixture are
 	# workspaces of their own whose lockfiles record the SDK crates they depend on by path.
 	# CI builds them `--locked`, so each lockfile has to name the versions just released.
@@ -1048,6 +1048,7 @@ steps = [
 	{ type = "Command", name = "refresh the devtools interface lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path devtools/Cargo.toml" },
 	{ type = "Command", name = "refresh the arena lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path benchmarks/arena/apps/leptoskit/Cargo.toml" },
 	{ type = "Command", name = "refresh the app-service fixture lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml" },
+	{ type = "Command", name = "refresh the migration-window fixture lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path docs/agents/migration-window-fixture/Cargo.toml" },
 	# Formatting the version bumps keeps the release commit clean, but a missing formatter must never
 	# block a release: the manifests monochange writes are already well-formed, so the fallback is to
 	# commit them unformatted rather than to fail the release.

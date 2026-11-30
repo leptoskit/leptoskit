@@ -1557,7 +1557,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "leptoskit"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_codepush",
  "leptoskit_config",
@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_3d"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_log",
  "log",
@@ -1582,14 +1582,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_animation"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "leptoskit_appkit"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "leptoskit_log",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge_ffi"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_appkit",
  "leptoskit_bridge",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_codepush"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_config"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "semver",
  "serde",
@@ -1662,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_gtk"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "gtk4",
  "leptoskit_native",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_log"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "cc",
  "log",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_macros"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "proc-macro2-diagnostics",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_native"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_animation",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_config",
  "serde",
@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_crypto"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "leptoskit_bridge",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_http"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_bridge",
  "reqwest",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_passkeys"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_bridge",
  "serde",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_secure_store"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "fs4",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_web_auth"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_bridge",
  "open",
@@ -1766,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_websocket"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "futures",
  "leptoskit_bridge",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive_runtime"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "cc",
  "flate2",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_uikit"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wasm"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_yoga"
-version = "0.3.1"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
