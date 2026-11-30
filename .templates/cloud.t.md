@@ -28,10 +28,11 @@ leptoskit is a full-stack Rust toolkit for taking an app from a single codebase 
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Sign in to LeptosKit Cloud in your browser
+# 2. Set your operator's control-plane URL and approve the device code
+export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
 lk cloud login
 
-# 3. Create & link the project, preview monthly cost, and ship the first release
+# 3. Create and link the project, then ship the first release
 lk cloud launch
 
 # 4. Ship subsequent changes, check readiness, and stream logs
