@@ -1297,7 +1297,7 @@ fn parse_support(
 		"native support cannot also declare runtime registration"
 	);
 	let mut helper: NativeSupport = declared
-		.map(serde_json::Value::clone)
+		.cloned()
 		.map(serde_json::from_value)
 		.transpose()
 		.with_context(|| format!("{} native-support metadata", package.name))?
