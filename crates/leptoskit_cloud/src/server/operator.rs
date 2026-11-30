@@ -1026,11 +1026,8 @@ pub(crate) async fn revoke_cloud_invite(
 /// pulls.
 const SOLANA_COLLECTION_EVENT_KIND: &str = "solana.collection";
 
-/// Maximum Solana billing accounts inspected per
-/// `solana_collectible_subscriptions` call (3 unique PDAs per org fits within a
-/// single 100-account RPC batch when <= 33 orgs, and `HttpSolanaRpc` chunks
-/// automatically beyond 100).
-const MAX_SOLANA_COLLECTIBLES: u64 = 500;
+/// Keep organization lookups below SQLite's bind-parameter limit.
+const SOLANA_ORG_BATCH: usize = 500;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadCollectibleCandidates {
@@ -1039,6 +1036,7 @@ struct LoadCollectibleCandidates {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadedCollectibleCandidate {
+	settled: Option<crate::operator::ReservedSolanaCollection>,
 	previous_receipt: Option<Uuid>,
 	organization_id: Uuid,
 	organization_slug: String,
@@ -1094,76 +1092,62 @@ async fn load_collectible_candidates(
 		return Ok(Vec::new());
 	}
 
-	let billing_accounts = if let Some(org) = &filter_org {
-		let org_id = org.id;
-		crate::tables::BillingAccount::query()
-			.filter(|row| {
-				row.organization_id.eq(org_id)
-					& row
-						.provider
-						.eq(crate::billing::BillingProvider::Solana.code())
-					& row.solana_subscriber.is_not_null()
-					& row.solana_plan_pda.is_not_null()
-					& (row
+	let org_id = filter_org.as_ref().map(|org| org.id);
+	let billing_accounts = crate::tables::BillingAccount::query()
+		.filter(|row| {
+			let eligible = row
+				.provider
+				.eq(crate::billing::BillingProvider::Solana.code())
+				& row.solana_subscriber.is_not_null()
+				& row.solana_plan_pda.is_not_null()
+				& (row
+					.status
+					.eq(crate::billing::SubscriptionStatus::Trialing.code())
+					| row
 						.status
-						.eq(crate::billing::SubscriptionStatus::Trialing.code())
-						| row
-							.status
-							.eq(crate::billing::SubscriptionStatus::Active.code())
-						| row
-							.status
-							.eq(crate::billing::SubscriptionStatus::PastDue.code()))
-			})
-			.all(cx.db())
-			.await?
-	} else {
-		crate::tables::BillingAccount::query()
-			.filter(|row| {
-				row.provider
-					.eq(crate::billing::BillingProvider::Solana.code())
-					& row.solana_subscriber.is_not_null()
-					& row.solana_plan_pda.is_not_null()
-					& (row
+						.eq(crate::billing::SubscriptionStatus::Active.code())
+					| row
 						.status
-						.eq(crate::billing::SubscriptionStatus::Trialing.code())
-						| row
-							.status
-							.eq(crate::billing::SubscriptionStatus::Active.code())
-						| row
-							.status
-							.eq(crate::billing::SubscriptionStatus::PastDue.code()))
-			})
-			.order_by(|row| row.created_at.asc())
-			.limit(MAX_SOLANA_COLLECTIBLES)
-			.all(cx.db())
-			.await?
-	};
+						.eq(crate::billing::SubscriptionStatus::PastDue.code()));
+			match org_id {
+				Some(id) => eligible & row.organization_id.eq(id),
+				None => eligible,
+			}
+		})
+		.order_by(|row| row.id.asc())
+		.all(cx.db())
+		.await?;
 
 	if billing_accounts.is_empty() {
 		return Ok(Vec::new());
 	}
 
-	let orgs: std::collections::HashMap<Id<Organization>, Organization> =
-		if let Some(org) = filter_org {
-			std::collections::HashMap::from([(org.id, org)])
-		} else {
-			let ids: Vec<Id<Organization>> = billing_accounts
-				.iter()
-				.map(|row| row.organization_id)
-				.collect();
-			Organization::query()
+	let orgs: std::collections::HashMap<Id<Organization>, Organization> = if let Some(org) =
+		filter_org
+	{
+		std::collections::HashMap::from([(org.id, org)])
+	} else {
+		let mut organizations = std::collections::HashMap::with_capacity(billing_accounts.len());
+		for batch in billing_accounts.chunks(SOLANA_ORG_BATCH) {
+			let ids: Vec<_> = batch.iter().map(|row| row.organization_id).collect();
+			let rows = Organization::query()
 				.filter(|row| row.id.in_list(ids))
 				.all(cx.db())
-				.await?
-				.into_iter()
-				.map(|org| (org.id, org))
-				.collect()
-		};
+				.await?;
+			organizations.extend(rows.into_iter().map(|org| (org.id, org)));
+		}
+		organizations
+	};
 
 	let billing_period = super::metering::period(leptoskit_db::now());
 	let mut out = Vec::with_capacity(billing_accounts.len());
 
 	for account in billing_accounts {
+		if let Some(config) = &services.shipping().solana_payments
+			&& account.solana_mint.as_deref() != Some(config.mint.to_string().as_str())
+		{
+			continue;
+		}
 		let (Some(subscriber), Some(plan_pda)) = (
 			account.solana_subscriber.clone(),
 			account.solana_plan_pda.clone(),
@@ -1190,6 +1174,10 @@ async fn load_collectible_candidates(
 			.await?;
 
 		out.push(LoadedCollectibleCandidate {
+			settled: last_receipt
+				.as_ref()
+				.and_then(|r| r.collection_terms.as_ref())
+				.map(|j| j.0.clone()),
 			previous_receipt: last_receipt.as_ref().map(|row| row.id.uuid()),
 			organization_id: org.id.uuid(),
 			organization_slug: org.slug.clone(),
@@ -1219,8 +1207,24 @@ pub(crate) async fn solana_collectible_subscriptions(
 		return Ok(Vec::new());
 	};
 
+	let Some(catalogue) = &services.shipping().catalogue else {
+		return Ok(Vec::new());
+	};
+	let Some(rate) = &config.collection_rate else {
+		return Ok(Vec::new());
+	};
+	if &rate.currency != catalogue.currency() || rate.mint != config.mint {
+		return Ok(Vec::new());
+	}
 	let mut candidates = Vec::with_capacity(loaded.len());
 	for row in loaded {
+		let Some(monthly_minor) = catalogue
+			.plan(&row.plan_slug)
+			.and_then(|plan| plan.monthly)
+			.filter(|amount| *amount > 0)
+		else {
+			continue;
+		};
 		let (Ok(subscriber), Ok(plan_pda)) = (
 			crate::solana::SolanaAddress::parse(&row.subscriber),
 			crate::solana::SolanaAddress::parse(&row.plan_pda),
@@ -1228,6 +1232,9 @@ pub(crate) async fn solana_collectible_subscriptions(
 			continue;
 		};
 		candidates.push(super::solana_payments::SolanaCollectibleCandidate {
+			settled: row.settled,
+			currency: rate.currency.as_str().to_owned(),
+			monthly_minor,
 			previous_receipt: row.previous_receipt,
 			organization_id: row.organization_id,
 			organization_slug: row.organization_slug,
@@ -1254,7 +1261,7 @@ pub(crate) async fn reserve_collection(
 	cx: &rpc::ActionCx,
 	organization: String,
 	attempt: crate::operator::SolanaCollectionAttempt,
-	previous_receipt: Option<Uuid>,
+	quote_fingerprint: String,
 ) -> rpc::Result<()> {
 	let services = services(cx.context())?;
 	operator(services.db(), cx.context()).await?;
@@ -1262,14 +1269,14 @@ pub(crate) async fn reserve_collection(
 	let quote = rows
 		.first()
 		.ok_or_else(|| rpc::Error::conflict("nothing_collectible"))?;
-	if quote.previous_receipt != previous_receipt
+	let previous_receipt = quote.previous_receipt;
+	if quote
+		.fingerprint()
+		.map_err(|_| rpc::Error::server("cannot serialize quote"))?
+		!= quote_fingerprint
 		|| quote.billing_period != attempt.billing_period
 		|| attempt.amount_atomic == 0
-		|| attempt.amount_atomic > quote.total_due_minor
-		|| attempt.overage_minor
-			!= attempt
-				.amount_atomic
-				.saturating_sub(quote.base_amount_minor)
+		|| quote.allocate(attempt.amount_atomic) != (attempt.amount_atomic, attempt.overage_minor)
 		|| leptoskit_db::base58::decode_exact::<32>(&attempt.blockhash).is_none()
 	{
 		return Err(rpc::Error::conflict("stale_collection_quote"));
@@ -1291,11 +1298,24 @@ pub(crate) async fn reserve_collection(
 	if !valid {
 		return Err(rpc::Error::conflict("collection_blockhash_expired"));
 	}
+	if config
+		.rpc
+		.get_finalized_transaction(&attempt.tx_signature)
+		.await
+		.map_err(rpc_error)?
+		.is_some()
+	{
+		return Err(rpc::Error::conflict("collection_already_finalized"));
+	}
 	let observed_slot =
 		i64::try_from(slot).map_err(|_| rpc::Error::invalid("invalid Solana slot"))?;
 	let org_id = Id::<Organization>::from_uuid(quote.organization_id);
+	let reserved = crate::operator::ReservedSolanaCollection {
+		intent: attempt,
+		quote: Box::new(quote.clone()),
+	};
 	jobs::serializable(services.db(), move |tx| {
-		let attempt = attempt.clone();
+		let reserved = reserved.clone();
 		Box::pin(async move {
 			let last = crate::tables::PaymentEvent::query()
 				.filter(|row| {
@@ -1312,18 +1332,18 @@ pub(crate) async fn reserve_collection(
 				.first(tx)
 				.await?
 			{
-				return if existing.attempt.0 == attempt {
+				return if existing.attempt.0.intent == reserved.intent {
 					Ok(())
 				} else {
 					Err(rpc::Error::conflict(format!(
 						"collection_in_flight: {}",
-						existing.attempt.0.tx_signature
+						existing.attempt.0.intent.tx_signature
 					)))
 				};
 			}
 			crate::tables::NewCollectionAttempt {
 				organization_id: org_id,
-				attempt: Json(attempt),
+				attempt: Json(reserved),
 				observed_slot,
 			}
 			.insert(tx)
@@ -1332,6 +1352,21 @@ pub(crate) async fn reserve_collection(
 		})
 	})
 	.await
+}
+
+fn reservation_rpc(
+	config: Option<&super::SolanaPaymentsConfig>,
+	quote: &crate::operator::CollectibleSolanaSubscription,
+) -> rpc::Result<super::SharedSolanaRpc> {
+	if let Some(config) =
+		config.filter(|c| c.cluster == quote.cluster && c.rpc_url_public == quote.rpc_url)
+	{
+		return Ok(config.rpc.clone());
+	}
+	// Only the server-configured, sanitized endpoint is persisted in the quote.
+	let transport = super::HttpSolanaRpc::new(&quote.rpc_url)
+		.map_err(|_| rpc::Error::conflict("reserved_cluster_unavailable"))?;
+	Ok(std::sync::Arc::new(transport))
 }
 
 /// Check pending signatures even when the chain already shows no remaining
@@ -1343,9 +1378,7 @@ pub(crate) async fn reconcile_collections(
 	let services = services(cx.context())?;
 	let db = services.db();
 	operator(db, cx.context()).await?;
-	let Some(config) = &services.shipping().solana_payments else {
-		return Ok(());
-	};
+	let config = services.shipping().solana_payments.as_ref();
 	let mut query = crate::tables::CollectionAttempt::query();
 	if let Some(slug) = organization {
 		let org = Organization::query()
@@ -1355,13 +1388,10 @@ pub(crate) async fn reconcile_collections(
 			.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 		query = query.filter(|r| r.organization_id.eq(org.id));
 	}
-	let attempts = query
-		.order_by(|r| r.created_at.asc())
-		.limit(MAX_SOLANA_COLLECTIBLES)
-		.all(db)
-		.await?;
+	let attempts = query.order_by(|r| r.created_at.asc()).all(db).await?;
 	for row in attempts {
-		let attempt = &row.attempt.0;
+		let attempt = &row.attempt.0.intent;
+		let rpc = reservation_rpc(config, &row.attempt.0.quote)?;
 		let slot = u64::try_from(row.observed_slot)
 			.map_err(|_| rpc::Error::server("invalid stored Solana slot"))?;
 		let rpc_error = |e| {
@@ -1372,13 +1402,11 @@ pub(crate) async fn reconcile_collections(
 		// Check expiry first. Only a later finalized bank can prove the signed
 		// transfer can no longer land. Keep the reservation on RPC errors or
 		// if historical coverage no longer includes its creation.
-		let (valid, checked_slot) = config
-			.rpc
+		let (valid, checked_slot) = rpc
 			.finalized_blockhash(&attempt.blockhash, slot)
 			.await
 			.map_err(rpc_error)?;
-		match config
-			.rpc
+		match rpc
 			.get_finalized_transaction(&attempt.tx_signature)
 			.await
 			.map_err(rpc_error)?
@@ -1400,8 +1428,7 @@ pub(crate) async fn reconcile_collections(
 				.await?;
 			}
 			None if valid
-				|| !config
-					.rpc
+				|| !rpc
 					.signature_absent_since(&attempt.tx_signature, slot, checked_slot)
 					.await
 					.map_err(rpc_error)? => {}
@@ -1415,12 +1442,14 @@ pub(crate) async fn reconcile_collections(
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct RecordSolanaCollectionTx {
+	verified_mint: String,
+	verified_delegation: String,
 	verified_subscriber: String,
 	verified_plan: String,
 	organization: String,
 	billing_period: String,
 	tx_signature: String,
-	amount_minor: u64,
+	amount_atomic: u64,
 	overage_amount_minor: u64,
 }
 
@@ -1456,7 +1485,7 @@ async fn insert_collection_event(
 	use leptoskit_db::Statement;
 	use leptoskit_db::Value;
 	let event_key = format!("solana_collect:{}", args.tx_signature);
-	let atomic = i64::try_from(args.amount_minor).map_err(|_| {
+	let atomic = i64::try_from(args.amount_atomic).map_err(|_| {
 		rpc::Error::invalid("invalid_amount: transfer quantity exceeds ledger range")
 	})?;
 	let delta = i64::try_from(args.overage_amount_minor)
@@ -1546,12 +1575,6 @@ async fn record_solana_collection_tx(
 	args: RecordSolanaCollectionTx,
 ) -> rpc::Result<RecordSolanaCollectionOutcome> {
 	let account = operator(cx.tx(), cx.context()).await?;
-	let services = services(cx.context())?;
-	if services.shipping().solana_payments.is_none() {
-		return Err(rpc::Error::conflict(
-			"payments_unavailable: this cloud doesn't take Solana payment",
-		));
-	}
 	if !super::metering::is_period(&args.billing_period) {
 		return Err(rpc::Error::invalid(format!(
 			"invalid_period: `{}` isn't a month; write one as `2026-11`",
@@ -1566,9 +1589,9 @@ async fn record_solana_collection_tx(
 			"invalid_tx_signature: transaction signature must be a valid base58 64-byte signature",
 		)
 	})?;
-	if args.amount_minor == 0 || args.overage_amount_minor > args.amount_minor {
+	if args.amount_atomic == 0 {
 		return Err(rpc::Error::invalid(
-			"invalid_amount: `amount_minor` must be positive and >= `overage_amount_minor`",
+			"invalid_amount: expected a positive transfer",
 		));
 	}
 
@@ -1600,56 +1623,39 @@ async fn record_solana_collection_tx(
 	}
 	let mut billing_account = crate::tables::BillingAccount::query()
 		.filter(|row| row.organization_id.eq(org_id))
-		.first(cx.tx())
+		.first(tx)
 		.await?
 		.filter(|row| {
 			row.provider.as_deref() == Some(crate::billing::BillingProvider::Solana.code())
-		})
-		.ok_or_else(|| {
-			rpc::Error::conflict(format!(
-				"no_solana_subscription: `{}` has no Solana subscription",
-				org.slug
-			))
-		})?;
-
-	if billing_account.solana_subscriber.as_ref() != Some(&args.verified_subscriber)
-		|| billing_account.solana_plan_pda.as_ref() != Some(&args.verified_plan)
-	{
-		return Err(rpc::Error::conflict(
-			"subscription_changed: the organization changed subscriptions while verifying the \
-			 transfer",
-		));
-	}
+				&& row.solana_subscriber.as_ref() == Some(&args.verified_subscriber)
+				&& row.solana_plan_pda.as_ref() == Some(&args.verified_plan)
+				&& row.solana_mint.as_ref() == Some(&args.verified_mint)
+				&& row.solana_delegation_pda.as_ref() == Some(&args.verified_delegation)
+		});
 	let (recorded, collected_at) = insert_collection_event(tx, org_id, &args).await?;
-	if let Some(pending) = crate::tables::CollectionAttempt::query()
-		.filter(|r| r.organization_id.eq(org_id))
-		.first(tx)
-		.await?
-		&& pending.attempt.0.tx_signature == args.tx_signature
-	{
-		let attempt = &pending.attempt.0;
-		if attempt.amount_atomic != args.amount_minor
-			|| attempt.overage_minor != args.overage_amount_minor
-			|| attempt.billing_period != args.billing_period
+	if recorded {
+		let pending = crate::tables::CollectionAttempt::query()
+			.filter(|r| r.organization_id.eq(org_id))
+			.first(tx)
+			.await?
+			.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
+		let intent = &pending.attempt.0.intent;
+		if intent.tx_signature != args.tx_signature
+			|| intent.amount_atomic != args.amount_atomic
+			|| intent.overage_minor != args.overage_amount_minor
+			|| intent.billing_period != args.billing_period
 		{
 			return Err(rpc::Error::conflict("collection_allocation_changed"));
 		}
-		pending.destroy(tx).await?;
-	}
-	if recorded {
-		if args.overage_amount_minor > 0 {
-			let (pending, _) = super::billing::pending_solana_overage(
-				tx,
-				services.shipping(),
-				&org,
-				&args.billing_period,
-			)
+		let event_key = format!("solana_collect:{}", args.tx_signature);
+		let mut event = crate::tables::PaymentEvent::query()
+			.filter(|r| r.event.eq(event_key.as_str()))
+			.one(tx)
 			.await?;
-			if args.overage_amount_minor > pending {
-				return Err(rpc::Error::invalid(
-					"invalid_collection: claimed overage exceeds outstanding usage",
-				));
-			}
+		event.collection_terms = Some(pending.attempt.clone());
+		event.save(tx).await?;
+		pending.destroy(tx).await?;
+		if args.overage_amount_minor > 0 {
 			increment_collected_overage(
 				tx,
 				org_id,
@@ -1658,8 +1664,10 @@ async fn record_solana_collection_tx(
 			)
 			.await?;
 		}
-		billing_account.solana_tx_signature = Some(tx_signature.clone());
-		billing_account.save(tx).await?;
+		if let Some(account) = billing_account.as_mut() {
+			account.solana_tx_signature = Some(tx_signature.clone());
+			account.save(tx).await?;
+		}
 		audit::record(
 			tx,
 			&Actor::Person(account),
@@ -1668,7 +1676,7 @@ async fn record_solana_collection_tx(
 			None,
 			Some(format!(
 				"{} {} atomic (metered {} minor) {tx_signature}",
-				args.billing_period, args.amount_minor, args.overage_amount_minor
+				args.billing_period, args.amount_atomic, args.overage_amount_minor
 			)),
 			&client(cx.context()),
 		)
@@ -1681,14 +1689,16 @@ async fn record_solana_collection_tx(
 			organization_slug: org.slug,
 			billing_period: args.billing_period,
 			tx_signature,
-			amount_minor: args.amount_minor,
+			amount_atomic: args.amount_atomic,
 			overage_amount_minor: args.overage_amount_minor,
 			recorded,
 			collected_at,
 			synced: false,
 		},
-		subscriber: billing_account.solana_subscriber,
-		plan_pda: billing_account.solana_plan_pda,
+		subscriber: billing_account
+			.as_ref()
+			.and_then(|a| a.solana_subscriber.clone()),
+		plan_pda: billing_account.and_then(|a| a.solana_plan_pda),
 	})
 }
 
@@ -1697,7 +1707,7 @@ pub(crate) async fn record_solana_collection(
 	organization: String,
 	billing_period: String,
 	tx_signature: String,
-	amount_minor: u64,
+	amount_atomic: u64,
 	overage_amount_minor: u64,
 ) -> rpc::Result<crate::operator::RecordedSolanaCollection> {
 	let services = services(cx.context())?;
@@ -1705,24 +1715,29 @@ pub(crate) async fn record_solana_collection(
 	let invalid = || rpc::Error::invalid("invalid_collection: invalid subscription address");
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
+	let org = Organization::query()
+		.filter(|r| r.slug.eq(organization.as_str()))
+		.first(services.db())
+		.await?
+		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+	let pending = crate::tables::CollectionAttempt::query()
+		.filter(|r| r.organization_id.eq(org.id))
+		.first(services.db())
+		.await?;
 	let event_key = format!("solana_collect:{signature}");
 	if let Some(event) = crate::tables::PaymentEvent::query()
 		.filter(|r| r.event.eq(event_key.as_str()))
 		.first(services.db())
 		.await?
 	{
-		let org = Organization::query()
-			.filter(|r| r.slug.eq(organization.as_str()))
-			.first(services.db())
-			.await?;
-		let Some(org) = org.filter(|org| event.organization_id == Some(org.id)) else {
+		if event.organization_id != Some(org.id) {
 			return Err(rpc::Error::conflict("collection_already_recorded"));
-		};
+		}
 		if event.collection_period.as_ref() != Some(&billing_period)
 			|| event
 				.collection_amount_atomic
 				.and_then(|v| u64::try_from(v).ok())
-				!= Some(amount_minor)
+				!= Some(amount_atomic)
 			|| event
 				.collection_overage_minor
 				.and_then(|v| u64::try_from(v).ok())
@@ -1737,51 +1752,50 @@ pub(crate) async fn record_solana_collection(
 			organization_slug: org.slug,
 			billing_period,
 			tx_signature: signature,
-			amount_minor,
+			amount_atomic,
 			overage_amount_minor,
 			recorded: false,
 			collected_at: event.created_at,
 			synced: false,
 		});
 	}
-	let rows = cx
-		.query(LoadCollectibleCandidates {
-			organization: Some(organization.clone()),
-		})
-		.await?;
-	let config = services
-		.shipping()
-		.solana_payments
-		.as_ref()
-		.ok_or_else(|| {
-			rpc::Error::conflict("payments_unavailable: this cloud doesn't take Solana payment")
-		})?;
-	let row = rows.first().ok_or_else(|| {
-		rpc::Error::conflict("no_solana_subscription: no subscription for this organization")
-	})?;
-	super::solana_payments::verify_collection(
-		config,
-		row.subscriber.parse().map_err(|_| invalid())?,
-		row.plan_pda.parse().map_err(|_| invalid())?,
-		&billing_period,
-		&signature,
-		amount_minor,
-	)
-	.await?;
+	let pending = pending.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
+	let reserved = &pending.attempt.0;
+	if reserved.intent.tx_signature != signature
+		|| reserved.intent.billing_period != billing_period
+		|| reserved.intent.amount_atomic != amount_atomic
+		|| reserved.intent.overage_minor != overage_amount_minor
+	{
+		return Err(rpc::Error::conflict("collection_allocation_changed"));
+	}
+	let transport = reservation_rpc(
+		services.shipping().solana_payments.as_ref(),
+		&reserved.quote,
+	)?;
+	let observed_slot = u64::try_from(pending.observed_slot)
+		.map_err(|_| rpc::Error::server("invalid stored Solana slot"))?;
+	super::solana_payments::verify_collection(&transport, reserved, observed_slot).await?;
 	let tx_signature = signature;
-	let mut outcome = cx
-		.mutate(RecordSolanaCollectionTx {
-			verified_subscriber: row.subscriber.clone(),
-			verified_plan: row.plan_pda.clone(),
-			organization,
-			billing_period,
-			tx_signature,
-			amount_minor,
-			overage_amount_minor,
-		})
-		.await?;
+	let mut outcome = Box::pin(cx.mutate(RecordSolanaCollectionTx {
+		verified_mint: reserved.quote.mint.clone(),
+		verified_delegation: reserved.quote.delegation_pda.clone(),
+		verified_subscriber: reserved.quote.subscriber.clone(),
+		verified_plan: reserved.quote.plan_pda.clone(),
+		organization,
+		billing_period,
+		tx_signature,
+		amount_atomic,
+		overage_amount_minor,
+	}))
+	.await?;
 
 	if let Some(config) = &services.shipping().solana_payments
+		&& config.cluster == reserved.quote.cluster
+		&& config.mint.to_string() == reserved.quote.mint
+		&& config.program_id.to_string() == reserved.quote.program_id
+		&& config
+			.plan_spec(&reserved.quote.plan_slug)
+			.is_some_and(|spec| spec.plan_pda.to_string() == reserved.quote.plan_pda)
 		&& let (Some(sub_text), Some(plan_text)) =
 			(outcome.subscriber.as_deref(), outcome.plan_pda.as_deref())
 		&& let (Ok(subscriber), Ok(plan_pda)) = (

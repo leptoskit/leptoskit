@@ -18,3 +18,4 @@
 20261129T121749_solana_subscriptions
 20261130T154618_solana_collection_receipts
 20261130T160941_solana_collection_attempts
+20261130T191014_solana_settlement_terms

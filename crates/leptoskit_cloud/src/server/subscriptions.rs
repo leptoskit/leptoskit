@@ -1104,6 +1104,7 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 				collection_period: None,
 				collection_amount_atomic: None,
 				collection_overage_minor: None,
+				collection_terms: None,
 				event: event.id.clone(),
 				kind: event.kind.clone(),
 				organization_id: organization,

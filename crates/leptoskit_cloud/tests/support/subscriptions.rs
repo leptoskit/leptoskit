@@ -1321,6 +1321,7 @@ pub async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
 /// Deterministic on-chain Solana Subscriptions test cluster backed by
 /// [`leptoskit_cloud::server::FakeSolanaRpc`].
 pub struct SolanaTestCluster {
+	window_start: i64,
 	pub rpc: Arc<leptoskit_cloud::server::FakeSolanaRpc>,
 	pub program_id: leptoskit_cloud::solana::SolanaAddress,
 	pub merchant: leptoskit_cloud::solana::SolanaAddress,
@@ -1379,6 +1380,7 @@ impl SolanaTestCluster {
 		rpc.set_plan(plan_derived.address, program_id, &plan_account);
 
 		Self {
+			window_start: leptoskit_db::now().timestamp() - 60,
 			rpc,
 			program_id,
 			merchant,
@@ -1420,6 +1422,11 @@ impl SolanaTestCluster {
 				},
 			)]),
 			allow_overages,
+			collection_rate: Some(leptoskit_cloud::server::CollectionRate {
+				currency: leptoskit_cloud::pricing::Currency::parse("usd").unwrap(),
+				mint: self.mint,
+				atomic_per_minor: 10.try_into().unwrap(),
+			}),
 		}
 	}
 
@@ -1427,6 +1434,7 @@ impl SolanaTestCluster {
 	/// cluster.
 	pub fn seed_collection(
 		&self,
+		blockhash: &str,
 		subscriber: leptoskit_cloud::solana::SolanaAddress,
 		signature: &str,
 		amount: u64,
@@ -1485,8 +1493,9 @@ impl SolanaTestCluster {
 			.position(|key| *key == self.program_id.to_string())
 			.unwrap();
 		self.rpc.set_finalized_transaction(signature.to_owned(), json!({
-			"blockTime": chrono::Utc::now().timestamp(),
-			"transaction":{"signatures":[signature],"message":{"header":{"numRequiredSignatures":1},"accountKeys":keys,"instructions":[{"programIdIndex":program,"accounts":indices,"data":leptoskit_db::base58::encode(&data)}]}},
+			"slot": 2,
+			"blockTime": null,
+			"transaction":{"signatures":[signature],"message":{"recentBlockhash": blockhash, "header":{"numRequiredSignatures":1},"accountKeys":keys,"instructions":[{"programIdIndex":program,"accounts":indices,"data":leptoskit_db::base58::encode(&data)}]}},
 			"meta":{"err":null,"preTokenBalances":[balance(indices[3],subscriber,amount), balance(indices[4],self.merchant,0)],"postTokenBalances":[balance(indices[3],subscriber,0),balance(indices[4],self.merchant,amount)]}
 		})).unwrap();
 	}
@@ -1531,7 +1540,6 @@ impl SolanaTestCluster {
 				.expect("ATA PDA");
 
 		let init_id = 42_i64;
-		let now_ts = leptoskit_db::now().timestamp();
 
 		self.rpc.set_authority(
 			authority_derived.address,
@@ -1564,7 +1572,7 @@ impl SolanaTestCluster {
 					created_at: self.created_at,
 				},
 				amount_pulled_in_period,
-				current_period_start_ts: now_ts - 60,
+				current_period_start_ts: self.window_start,
 				expires_at_ts,
 			},
 		);
@@ -2005,7 +2013,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 			"organization": org,
 			"billing_period": period,
 			"tx_signature": pull_sig_1,
-			"amount_minor": solana.amount,
+			"amount_atomic": solana.amount,
 		}),
 		ana,
 	)
@@ -2036,9 +2044,9 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert_eq!(item["delegation_pda"], delegation_pda.to_string());
 	assert_eq!(item["mint"], solana.mint.to_string());
 	assert_eq!(item["treasury"], solana.merchant.to_string());
-	assert_eq!(item["base_amount_minor"], solana.amount);
+	assert_eq!(item["base_amount_atomic"], 20_000);
 	assert_eq!(item["overage_amount_minor"], 30);
-	assert_eq!(item["total_due_minor"], solana.amount + 30);
+	assert_eq!(item["total_due_atomic"], 20_300);
 	assert_eq!(item["spend_cap_minor"], 100);
 	assert_eq!(item["billing_period"], period);
 	assert!(item["next_pull_at"].is_string());
@@ -2048,7 +2056,15 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	// quote. A restart keeps the reservation until the finalized bank
 	// proves expiry.
 	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
-	let make_attempt = |byte| json!({"organization":org,"previous_receipt":null,"attempt":{"tx_signature":leptoskit_db::base58::encode(&[byte;64]),"blockhash":blockhash,"billing_period":period,"amount_atomic":1,"overage_minor":0}});
+	let fingerprint = |value: &Value| {
+		serde_json::from_value::<leptoskit_cloud::operator::CollectibleSolanaSubscription>(
+			value.clone(),
+		)
+		.unwrap()
+		.fingerprint()
+		.unwrap()
+	};
+	let make_attempt = |byte| json!({"organization":org,"quote_fingerprint":fingerprint(item),"attempt":{"tx_signature":leptoskit_db::base58::encode(&[byte;64]),"blockhash":blockhash,"billing_period":period,"amount_atomic":10,"overage_minor":0}});
 	let (left, right) = tokio::join!(
 		app.call("reserve_solana_collection", make_attempt(40), as_ops),
 		app.call("reserve_solana_collection", make_attempt(41), as_ops)
@@ -2089,16 +2105,37 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	);
 
 	// Simulate on-chain pull completion, then record the collection.
-	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, solana.amount);
-	let request = json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_minor":solana.amount,"overage_amount_minor":30});
+	let collected = 20_300_u64;
+	app.call("reserve_solana_collection", json!({"organization":org,"quote_fingerprint":fingerprint(item),"attempt":{"billing_period":period,"tx_signature":pull_sig_1,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":collected,"overage_minor":30}}),as_ops).await.expect(200);
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, collected);
+	let request = json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":30});
 	app.call("record_solana_collection", request.clone(), as_ops)
 		.await
 		.refused(409, "collection_not_finalized");
-	solana.seed_collection(subscriber, &pull_sig_1, solana.amount - 1);
+	solana.seed_collection(
+		&SolanaAddress::from_bytes([8; 32]).to_string(),
+		subscriber,
+		&pull_sig_1,
+		collected - 1,
+	);
+	app.call("record_solana_collection", request.clone(), as_ops)
+		.await
+		.refused(400, "invalid_collection");
+	solana.seed_collection(
+		&SolanaAddress::from_bytes([9; 32]).to_string(),
+		subscriber,
+		&pull_sig_1,
+		collected,
+	);
 	app.call("record_solana_collection", request, as_ops)
 		.await
 		.refused(400, "invalid_collection");
-	solana.seed_collection(subscriber, &pull_sig_1, solana.amount);
+	solana.seed_collection(
+		&SolanaAddress::from_bytes([8; 32]).to_string(),
+		subscriber,
+		&pull_sig_1,
+		collected,
+	);
 	let receipt = app
 		.call(
 			"record_solana_collection",
@@ -2106,7 +2143,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 				"organization": org,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
-				"amount_minor": solana.amount,
+				"amount_atomic": collected,
 				"overage_amount_minor": 30,
 			}),
 			as_ops,
@@ -2116,7 +2153,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(receipt["recorded"], true);
 	assert_eq!(receipt["synced"], true);
-	assert_eq!(receipt["amount_minor"], solana.amount);
+	assert_eq!(receipt["amount_atomic"], collected);
 	assert_eq!(receipt["overage_amount_minor"], 30);
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
 
@@ -2132,7 +2169,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 				"organization": org,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
-				"amount_minor": solana.amount,
+				"amount_atomic": collected,
 				"overage_amount_minor": 30,
 			}),
 			as_ops,
@@ -2142,7 +2179,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(replay["recorded"], false);
 	assert_eq!(replay["collected_at"], receipt["collected_at"]);
-	app.call("record_solana_collection", json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_minor":solana.amount,"overage_amount_minor":0}), as_ops)
+	app.call("record_solana_collection", json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":0}), as_ops)
 		.await.refused(409, "collection_already_recorded");
 	solana.rpc.clear_failures();
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
@@ -2194,9 +2231,9 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	let delta_items = delta_collectibles.as_array().unwrap();
 	assert_eq!(delta_items.len(), 1, "{delta_collectibles}");
-	assert_eq!(delta_items[0]["base_amount_minor"], 0);
+	assert_eq!(delta_items[0]["base_amount_atomic"], 0);
 	assert_eq!(delta_items[0]["overage_amount_minor"], 40);
-	assert_eq!(delta_items[0]["total_due_minor"], 40);
+	assert_eq!(delta_items[0]["total_due_atomic"], 400);
 	assert!(delta_items[0]["last_pulled_at"].is_string());
 
 	// Push usage past the 100 minor-unit spend cap (+5 build minutes -> +50,
@@ -2276,20 +2313,46 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(uncapped_collectibles[0]["overage_amount_minor"], 90);
 	let signature = leptoskit_db::base58::encode(&[59; 64]);
-	let mut pending = json!({"organization":org,"previous_receipt":uncapped_collectibles[0]["previous_receipt"],"attempt":{"billing_period":period,"tx_signature":signature,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":5,"overage_minor":5}});
+	let mut pending = json!({"organization":org,"quote_fingerprint":fingerprint(&uncapped_collectibles[0]),"attempt":{"billing_period":period,"tx_signature":signature,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":50,"overage_minor":5}});
 	app.call("reserve_solana_collection", pending.clone(), as_ops)
 		.await
 		.expect(200);
 	// A second collector recovers the already-landed signature without sending
 	// another transfer.
-	solana.seed_collection(subscriber, &signature, 5);
-	app.call(
-		"reconcile_solana_collections",
-		json!({"organization":org}),
-		as_ops,
-	)
-	.await
-	.expect(200);
+	solana.seed_collection(
+		&SolanaAddress::from_bytes([8; 32]).to_string(),
+		subscriber,
+		&signature,
+		50,
+	);
+	let rotated = super::app_with(app.db.clone(), |config| {
+		let mut payments = solana.config();
+		payments.collection_rate = None;
+		payments.mint = SolanaAddress::from_bytes([93; 32]);
+		config.catalogue = Some(super::billing::catalogue());
+		config.solana_payments = Some(payments);
+	})
+	.await;
+	assert_eq!(
+		rotated
+			.call(
+				"solana_collectible_subscriptions",
+				json!({"organization":org}),
+				as_ops
+			)
+			.await
+			.expect(200)
+			.json(),
+		json!([])
+	);
+	rotated
+		.call(
+			"reconcile_solana_collections",
+			json!({"organization":org}),
+			as_ops,
+		)
+		.await
+		.expect(200);
 	app.call(
 		"reconcile_solana_collections",
 		json!({"organization":org}),
@@ -2298,6 +2361,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	.await
 	.expect(200);
 	assert_eq!(audited(app, "billing.solana_collect").await, 2);
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, collected + 50);
 	pending["attempt"]["tx_signature"] = json!(leptoskit_db::base58::encode(&[60; 64]));
 	app.call("reserve_solana_collection", pending, as_ops)
 		.await

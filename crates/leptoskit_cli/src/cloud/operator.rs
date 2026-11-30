@@ -26,7 +26,6 @@ use leptoskit_cloud::solana::check_plan_terms;
 use leptoskit_cloud::solana::compile_legacy_message;
 use leptoskit_cloud::solana::is_expired;
 use leptoskit_cloud::solana::period_seconds;
-use leptoskit_cloud::solana::system_program_id;
 use leptoskit_cloud::solana::transfer_subscription_ix;
 use serde_json::Value;
 use serde_json::json;
@@ -236,9 +235,12 @@ fn skip_result(item: &operator::CollectibleSolanaSubscription, reason: &str) -> 
 		"billing_period": item.billing_period,
 		"status": "skipped",
 		"reason": reason,
-		"base_amount_minor": item.base_amount_minor,
+		"currency": item.currency,
+		"mint": item.mint,
+		"atomic_per_minor": item.atomic_per_minor,
+		"base_amount_atomic": item.base_amount_atomic,
 		"overage_amount_minor": item.overage_amount_minor,
-		"total_due_minor": item.total_due_minor,
+		"total_due_atomic": item.total_due_atomic,
 	})
 }
 
@@ -385,13 +387,7 @@ fn verify_token_accounts(
 		return Err("subscriber_ata_not_delegated");
 	}
 
-	let destination = plan
-		.data
-		.destinations
-		.iter()
-		.copied()
-		.find(|address| *address != system_program_id())
-		.unwrap_or(plan.owner);
+	let destination = plan.collection_destination();
 	if accounts.treasury != destination {
 		return Err("treasury_not_in_plan_destinations");
 	}
@@ -442,22 +438,23 @@ fn compute_verified_pull(
 		return Ok(Err("insufficient_token_balance"));
 	}
 
-	let capped_overage = match item.spend_cap_minor {
-		Some(cap) => item.overage_amount_minor.min(cap),
-		None => item.overage_amount_minor,
-	};
-	let desired = item.base_amount_minor.saturating_add(capped_overage);
-	let pull_amount = desired
-		.min(remaining_period_allowance)
-		.min(sub_token.delegated_amount)
-		.min(sub_token.amount);
+	if item.init_id != delegation.header.init_id
+		|| item.period_start != advanced.period_start
+		|| item.pulled_atomic != advanced.pulled
+		|| item.period_allowance_atomic != advanced.amount_per_period
+	{
+		return Ok(Err("stale_collection_quote"));
+	}
+	let desired = item.total_due_atomic;
+	let (pull_amount, collected_overage) = item.allocate(
+		remaining_period_allowance
+			.min(sub_token.delegated_amount)
+			.min(sub_token.amount),
+	);
 	if pull_amount == 0 {
 		return Ok(Err("nothing_pullable"));
 	}
 
-	let collected_overage = pull_amount
-		.saturating_sub(item.base_amount_minor)
-		.min(capped_overage);
 	Ok(Ok(VerifiedPull {
 		pull_amount,
 		desired,
@@ -535,9 +532,12 @@ fn process_collectible(
 			"subscriber": item.subscriber,
 			"treasury": item.treasury,
 			"treasury_ata": item.treasury_ata,
-			"base_amount_minor": item.base_amount_minor,
+			"currency": item.currency,
+		"mint": item.mint,
+		"atomic_per_minor": item.atomic_per_minor,
+		"base_amount_atomic": item.base_amount_atomic,
 			"overage_amount_minor": pull.collected_overage,
-			"pull_amount_minor": pull.pull_amount,
+			"pull_amount_atomic": pull.pull_amount,
 			"clamped": pull.pull_amount < pull.desired,
 			"remaining_period_allowance": pull.remaining_period_allowance,
 			"delegated_allowance": pull.delegated_allowance,
@@ -566,7 +566,7 @@ fn process_collectible(
 		.client
 		.reserve_solana_collection(operator::ReserveSolanaCollection {
 			organization: item.organization_slug.clone(),
-			previous_receipt: item.previous_receipt,
+			quote_fingerprint: item.fingerprint()?,
 			attempt: operator::SolanaCollectionAttempt {
 				billing_period: item.billing_period.clone(),
 				tx_signature: tx_signature.clone(),
@@ -589,7 +589,7 @@ fn process_collectible(
 			organization: item.organization_slug.clone(),
 			billing_period: item.billing_period.clone(),
 			tx_signature,
-			amount_minor: pull.pull_amount,
+			amount_atomic: pull.pull_amount,
 			overage_amount_minor: pull.collected_overage,
 		})?;
 
@@ -600,9 +600,12 @@ fn process_collectible(
 		"billing_period": receipt.billing_period,
 		"status": "collected",
 		"tx_signature": receipt.tx_signature,
-		"base_amount_minor": item.base_amount_minor,
+		"currency": item.currency,
+		"mint": item.mint,
+		"atomic_per_minor": item.atomic_per_minor,
+		"base_amount_atomic": item.base_amount_atomic,
 		"overage_amount_minor": receipt.overage_amount_minor,
-		"pull_amount_minor": receipt.amount_minor,
+		"pull_amount_atomic": receipt.amount_atomic,
 		"clamped": pull.pull_amount < pull.desired,
 		"recorded": receipt.recorded,
 		"synced": receipt.synced,
@@ -847,25 +850,28 @@ fn format_collect(value: &Value) -> String {
 			let org = entry["organization_slug"].as_str().unwrap_or("?");
 			let status = entry["status"].as_str().unwrap_or("?");
 			let period = entry["billing_period"].as_str().unwrap_or("?");
+			let currency = printable(entry["currency"].as_str().unwrap_or("?"));
 			match status {
 				"collected" => {
-					let amount = entry["pull_amount_minor"].as_u64().unwrap_or(0);
+					let amount = entry["pull_amount_atomic"].as_u64().unwrap_or(0);
 					let overage = entry["overage_amount_minor"].as_u64().unwrap_or(0);
 					let sig = entry["tx_signature"].as_str().unwrap_or("?");
 					let _ = write!(
 						out,
-						"\n  [collected] {} ({period}) amount={amount} overage={overage} tx={}",
+						"\n  [collected] {} ({period}) amount={amount} atomic units, \
+						 overage={overage} {currency} minor units tx={}",
 						printable(org),
 						printable(sig)
 					);
 				}
 				"dry_run" => {
-					let amount = entry["pull_amount_minor"].as_u64().unwrap_or(0);
+					let amount = entry["pull_amount_atomic"].as_u64().unwrap_or(0);
 					let overage = entry["overage_amount_minor"].as_u64().unwrap_or(0);
 					let clamped = entry["clamped"].as_bool().unwrap_or(false);
 					let _ = write!(
 						out,
-						"\n  [dry-run]   {} ({period}) amount={amount} overage={overage}{}",
+						"\n  [dry-run]   {} ({period}) amount={amount} atomic units, \
+						 overage={overage} {currency} minor units{}",
 						printable(org),
 						if clamped { " (clamped)" } else { "" }
 					);

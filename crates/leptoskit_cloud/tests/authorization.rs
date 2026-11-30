@@ -811,14 +811,14 @@ impl Fixture {
 			"issue_cloud_invite" => json!({ "note": "matrix" }),
 			"revoke_cloud_invite" => json!({ "invite": nothing }),
 			"reserve_solana_collection" => {
-				json!({"organization":organization,"previous_receipt":null,"attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
+				json!({"organization":organization,"quote_fingerprint":"matrix","attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
 			}
 			"record_solana_collection" => {
 				json!({
 					"organization": organization,
 					"billing_period": "2026-11",
 					"tx_signature": leptoskit_db::base58::encode(&[1u8; 64]),
-					"amount_minor": 1000,
+					"amount_atomic": 1000,
 				})
 			}
 			other => panic!("`{other}` has no arguments in the matrix: add them"),
@@ -998,7 +998,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
 				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),
-				"record_solana_collection" => Outcome::Refused(409, "payments_unavailable"),
+				"record_solana_collection" => Outcome::Refused(409, "collection_not_reserved"),
 				_ => Outcome::Answered(200),
 			};
 			assert!(

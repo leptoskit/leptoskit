@@ -102,7 +102,7 @@ pub type Call<'a, T> = Pin<Box<dyn Future<Output = Result<T, SolanaRpcError>> + 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinalizedTransaction {
-	pub block_time: i64,
+	pub slot: u64,
 	pub transaction: TransactionData,
 	pub meta: TransactionMeta,
 }
@@ -117,6 +117,7 @@ pub struct TransactionData {
 #[serde(rename_all = "camelCase")]
 pub struct TransactionMessage {
 	pub header: TransactionHeader,
+	pub recent_blockhash: String,
 	pub account_keys: Vec<SolanaAddress>,
 	pub instructions: Vec<TransactionInstruction>,
 }
@@ -919,6 +920,23 @@ impl SolanaPlanSpec {
 	}
 }
 
+/// An operator-supplied exact price for a specific catalogue currency and mint.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionRate {
+	pub currency: crate::pricing::Currency,
+	pub mint: SolanaAddress,
+	pub atomic_per_minor: std::num::NonZeroU64,
+}
+
+impl std::str::FromStr for CollectionRate {
+	type Err = serde_json::Error;
+
+	fn from_str(raw: &str) -> Result<Self, Self::Err> {
+		serde_json::from_str(raw)
+	}
+}
+
 /// Control-plane configuration for Solana Subscriptions billing.
 #[derive(Clone, Debug)]
 pub struct SolanaPaymentsConfig {
@@ -945,6 +963,9 @@ pub struct SolanaPaymentsConfig {
 	/// above the base plan cap and accrue metered overages for operator pull
 	/// collection (`LEPTOSKIT_CLOUD_SOLANA_OVERAGES=true`, default `false`).
 	pub allow_overages: bool,
+	/// Collection requires a matching configured rate, including for base
+	/// payments.
+	pub collection_rate: Option<CollectionRate>,
 }
 
 impl SolanaPaymentsConfig {
@@ -1945,32 +1966,39 @@ pub async fn sync_subscriptions_batch(
 /// Checks the single transfer produced by the collection CLI against the
 /// configured merchant's plan and the finalized token balance changes.
 pub(super) async fn verify_collection(
-	config: &SolanaPaymentsConfig,
-	subscriber: SolanaAddress,
-	plan_pda: SolanaAddress,
-	billing_period: &str,
-	signature: &str,
-	amount: u64,
+	rpc: &SharedSolanaRpc,
+	reserved: &crate::operator::ReservedSolanaCollection,
+	observed_slot: u64,
 ) -> leptoskit_rpc::Result<()> {
 	use leptoskit_rpc::Error;
 	let invalid = || {
 		Error::invalid("invalid_collection: finalized transfer does not match this subscription")
 	};
 	let rpc_error = |error| super::subscriptions::map_solana_error(SolanaBillingError::Rpc(error));
-	let tx = config
-		.rpc
+	let intent = &reserved.intent;
+	let quote = &reserved.quote;
+	let signature = &intent.tx_signature;
+	let amount = intent.amount_atomic;
+	let parse = |address: &str| SolanaAddress::parse(address).map_err(|_| invalid());
+	let program_id = parse(&quote.program_id)?;
+	let token_program = parse(&quote.token_program)?;
+	let mint = parse(&quote.mint)?;
+	let plan_pda = parse(&quote.plan_pda)?;
+	let subscriber = parse(&quote.subscriber)?;
+	let treasury = parse(&quote.treasury)?;
+	let tx = rpc
 		.get_finalized_transaction(signature)
 		.await
 		.map_err(rpc_error)?
 		.ok_or_else(|| Error::conflict("collection_not_finalized: transaction is not finalized"))?;
-	let time = Timestamp::from_timestamp(tx.block_time, 0).ok_or_else(invalid)?;
 	let data = &tx.transaction;
 	let message = &data.message;
 	if amount == 0
+		|| tx.slot < observed_slot
 		|| !tx.meta.err.is_null()
-		|| super::metering::period(time) != billing_period
+		|| message.recent_blockhash != intent.blockhash
 		|| data.signatures.len() != 1
-		|| data.signatures[0] != signature
+		|| &data.signatures[0] != signature
 		|| message.header.num_required_signatures != 1
 	{
 		return Err(invalid());
@@ -1979,66 +2007,32 @@ pub(super) async fn verify_collection(
 		return Err(invalid());
 	};
 	let puller = *message.account_keys.first().ok_or_else(invalid)?;
-	let raw_plan = config
-		.rpc
-		.get_account(&plan_pda)
-		.await
-		.map_err(rpc_error)?
-		.ok_or_else(invalid)?;
-	let plan = PlanAccount::decode(&raw_plan.data).map_err(|_| invalid())?;
-	let spec = config
-		.plans
-		.values()
-		.find(|spec| spec.plan_pda == plan_pda)
-		.ok_or_else(invalid)?;
-	if raw_plan.owner != config.program_id
-		|| plan.owner != config.merchant
-		|| plan.data.mint != config.mint
-		|| plan.data.plan_id != spec.plan_id
-		|| plan.data.terms != spec.terms()
-		|| amount > spec.amount
-		|| !plan.data.pullers.contains(&puller)
-		|| puller == system_program_id()
-	{
+	if !quote.authorized_pullers.contains(&puller.to_string()) {
 		return Err(invalid());
 	}
-	let treasury = plan
-		.data
-		.destinations
-		.iter()
-		.copied()
-		.find(|address| *address != system_program_id())
-		.unwrap_or(plan.owner);
-	let ata = |owner| {
-		find_associated_token_address(owner, &config.mint, &config.token_program)
-			.map(|pda| pda.address)
-			.ok_or_else(invalid)
-	};
-	let source = ata(&subscriber)?;
-	let destination = ata(&treasury)?;
-	let delegation = find_subscription_delegation(&config.program_id, &plan_pda, &subscriber)
-		.ok_or_else(invalid)?;
-	let authority = find_subscription_authority(&config.program_id, &subscriber, &config.mint)
-		.ok_or_else(invalid)?;
+	let source = parse(&quote.subscriber_ata)?;
+	let destination = parse(&quote.treasury_ata)?;
+	let delegation = parse(&quote.delegation_pda)?;
+	let authority = parse(&quote.authority_pda)?;
 	let expected = crate::solana::transfer_subscription_ix(
-		&config.program_id,
-		&delegation.address,
+		&program_id,
+		&delegation,
 		&plan_pda,
-		&authority.address,
+		&authority,
 		&source,
 		&destination,
 		&puller,
-		&config.mint,
-		&config.token_program,
+		&mint,
+		&token_program,
 		&crate::solana::TransferData {
 			amount,
 			delegator: subscriber,
-			mint: config.mint,
+			mint,
 		},
 	)
 	.map_err(|_| invalid())?;
 	let data_bytes = BASE64.decode(expected.data_base64).map_err(|_| invalid())?;
-	if message.account_keys.get(instruction.program_id_index) != Some(&config.program_id)
+	if message.account_keys.get(instruction.program_id_index) != Some(&program_id)
 		|| instruction.data != base58::encode(&data_bytes)
 		|| expected.accounts.len() != instruction.accounts.len()
 		|| !instruction
@@ -2056,9 +2050,9 @@ pub(super) async fn verify_collection(
 	let balance = |entries: &[TransactionTokenBalance], index, owner| -> Option<u64> {
 		let mut matches = entries.iter().filter(|entry| {
 			entry.account_index == index
-				&& entry.mint == config.mint
+				&& entry.mint == mint
 				&& entry.owner == owner
-				&& entry.program_id == config.token_program
+				&& entry.program_id == token_program
 		});
 		let amount = matches.next()?.ui_token_amount.amount.parse().ok()?;
 		matches.next().is_none().then_some(amount)
@@ -2085,6 +2079,9 @@ pub(super) async fn verify_collection(
 /// evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SolanaCollectibleCandidate {
+	pub settled: Option<crate::operator::ReservedSolanaCollection>,
+	pub currency: String,
+	pub monthly_minor: u64,
 	pub previous_receipt: Option<Uuid>,
 	pub organization_id: Uuid,
 	pub organization_slug: String,
@@ -2143,6 +2140,7 @@ pub async fn inspect_collectible_subscriptions(
 		unique.insert(candidate.plan_pda);
 		unique.insert(authority_pda);
 		unique.insert(subscription_pda);
+		unique.insert(subscriber_ata);
 
 		derived.push(DerivedCollectible {
 			candidate,
@@ -2176,28 +2174,70 @@ pub async fn inspect_collectible_subscriptions(
 	Ok(out)
 }
 
+impl SolanaCollectibleCandidate {
+	/// Credit our prior base payments at their reserved rate. Remaining pulls
+	/// observed on chain are external and count toward the base first.
+	fn remaining_base(
+		&self,
+		config: &SolanaPaymentsConfig,
+		rate: &CollectionRate,
+		advanced: &RecurringAllowance,
+		init_id: i64,
+	) -> Option<(u64, u64, u64)> {
+		if self.settled.as_ref().is_some_and(|r| {
+			r.intent.billing_period == self.billing_period && r.quote.currency != self.currency
+		}) {
+			return None;
+		}
+		let settled = self.settled.as_ref().filter(|r| {
+			r.quote.period_start == advanced.period_start
+				&& r.quote.init_id == init_id
+				&& r.quote.subscriber == self.subscriber.to_string()
+				&& r.quote.plan_pda == self.plan_pda.to_string()
+				&& r.quote.mint == config.mint.to_string()
+				&& r.quote.cluster == config.cluster
+		});
+		let (settled_atomic, settled_base_minor) = if let Some(r) = settled {
+			// A different currency cannot value an earlier partial payment.
+			if r.quote.currency != self.currency {
+				return None;
+			}
+			(
+				r.quote.settled_atomic + r.intent.amount_atomic,
+				r.quote.settled_base_minor
+					+ (r.intent.amount_atomic / r.quote.atomic_per_minor - r.intent.overage_minor),
+			)
+		} else {
+			(0, 0)
+		};
+		let external_atomic = advanced.pulled.checked_sub(settled_atomic)?;
+		let factor = rate.atomic_per_minor.get();
+		let remaining_base_minor = self
+			.monthly_minor
+			.saturating_sub(settled_base_minor)
+			.saturating_sub(external_atomic.div_ceil(factor));
+		let base_amount_atomic = remaining_base_minor.checked_mul(factor)?;
+		Some((base_amount_atomic, settled_atomic, settled_base_minor))
+	}
+}
+
 fn evaluate_collectible_candidate(
 	config: &SolanaPaymentsConfig,
 	accounts: &BTreeMap<SolanaAddress, RpcAccount>,
 	item: &DerivedCollectible<'_>,
 	now_ts: i64,
 ) -> Result<Option<CollectibleSolanaSubscription>, SolanaBillingError> {
-	let Some(raw_plan) = accounts.get(&item.candidate.plan_pda) else {
+	let Some(spec) = config
+		.plan_spec(&item.candidate.plan_slug)
+		.filter(|s| s.plan_pda == item.candidate.plan_pda)
+	else {
 		return Ok(None);
 	};
-	if raw_plan.owner != config.program_id {
-		return Ok(None);
-	}
-	let Ok(plan) = PlanAccount::decode(&raw_plan.data) else {
+	let Ok(plan) =
+		validate_plan_for_config(config, spec, accounts.get(&spec.plan_pda), now_ts, false)
+	else {
 		return Ok(None);
 	};
-	if plan.owner != config.merchant
-		|| plan.data.mint != config.mint
-		|| is_expired(plan.data.end_ts, now_ts)
-	{
-		return Ok(None);
-	}
-
 	let Some(raw_auth) = accounts.get(&item.authority_pda) else {
 		return Ok(None);
 	};
@@ -2247,30 +2287,41 @@ fn evaluate_collectible_candidate(
 	};
 
 	let remaining_period_allowance = advanced.amount_per_period.saturating_sub(advanced.pulled);
-	let already_pulled_in_current_period = advanced.pulled > 0
-		&& item
-			.candidate
-			.last_pulled_at
-			.is_some_and(|pulled_at| pulled_at.timestamp() >= advanced.period_start);
-
-	let base_amount_minor = if now_ts < advanced.period_start
-		|| (config.allow_overages && already_pulled_in_current_period)
+	let Some(rate) = &config.collection_rate else {
+		return Ok(None);
+	};
+	if rate.currency.as_str() != item.candidate.currency
+		|| rate.mint != config.mint
+		|| now_ts < advanced.period_start
 	{
-		0
-	} else {
-		remaining_period_allowance
+		return Ok(None);
+	}
+	let Ok(token) = validate_token_account(
+		config,
+		&item.candidate.subscriber,
+		item.subscriber_ata,
+		&item.authority_pda,
+		1,
+		accounts.get(&item.subscriber_ata),
+	) else {
+		return Ok(None);
+	};
+	let Some((base_amount_atomic, settled_atomic, settled_base_minor)) = item
+		.candidate
+		.remaining_base(config, rate, &advanced, authority.init_id)
+	else {
+		return Ok(None);
 	};
 	let overage_amount_minor = if config.allow_overages {
 		item.candidate.overage_amount_minor
 	} else {
 		0
 	};
-	let total_due_minor = base_amount_minor.saturating_add(overage_amount_minor);
-	if total_due_minor == 0 {
-		return Ok(None);
-	}
-
-	let next_pull_ts = if base_amount_minor > 0 {
+	let limit = remaining_period_allowance
+		.min(token.delegated_amount)
+		.min(token.amount)
+		.min(i64::MAX as u64);
+	let next_pull_ts = if base_amount_atomic > 0 {
 		advanced.period_start
 	} else {
 		period_end_ts
@@ -2279,28 +2330,17 @@ fn evaluate_collectible_candidate(
 		return Ok(None);
 	};
 
-	let treasury = plan
-		.data
-		.destinations
-		.iter()
-		.copied()
-		.find(|addr| *addr != system_program_id())
-		.unwrap_or(plan.owner);
+	let treasury = plan.collection_destination();
 	let treasury_ata =
 		find_associated_token_address(&treasury, &config.mint, &config.token_program)
 			.ok_or(SolanaError::NoViableBump)?
 			.address;
 
-	let plan_slug = config
-		.plan_slug_for_pda(&item.candidate.plan_pda)
-		.unwrap_or(item.candidate.plan_slug.as_str())
-		.to_owned();
-
-	Ok(Some(CollectibleSolanaSubscription {
+	let mut quote = CollectibleSolanaSubscription {
 		previous_receipt: item.candidate.previous_receipt,
 		organization_id: item.candidate.organization_id,
 		organization_slug: item.candidate.organization_slug.clone(),
-		plan_slug,
+		plan_slug: item.candidate.plan_slug.clone(),
 		subscriber: item.candidate.subscriber.to_string(),
 		plan_pda: item.candidate.plan_pda.to_string(),
 		delegation_pda: item.subscription_pda.to_string(),
@@ -2313,14 +2353,32 @@ fn evaluate_collectible_candidate(
 		token_program: config.token_program.to_string(),
 		rpc_url: config.rpc_url_public.clone(),
 		cluster: config.cluster.clone(),
-		base_amount_minor,
+		currency: item.candidate.currency.clone(),
+		monthly_minor: item.candidate.monthly_minor,
+		atomic_per_minor: rate.atomic_per_minor,
+		period_start: advanced.period_start,
+		pulled_atomic: advanced.pulled,
+		init_id: authority.init_id,
+		settled_atomic,
+		settled_base_minor,
+		period_allowance_atomic: advanced.amount_per_period,
+		authorized_pullers: plan
+			.data
+			.pullers
+			.iter()
+			.filter(|addr| **addr != system_program_id())
+			.map(ToString::to_string)
+			.collect(),
+		base_amount_atomic,
 		overage_amount_minor,
-		total_due_minor,
+		total_due_atomic: limit,
 		spend_cap_minor: item.candidate.spend_cap_minor,
 		next_pull_at,
 		billing_period: item.candidate.billing_period.clone(),
 		last_pulled_at: item.candidate.last_pulled_at,
-	}))
+	};
+	quote.total_due_atomic = quote.allocate(limit).0;
+	Ok((quote.total_due_atomic > 0).then_some(quote))
 }
 
 #[cfg(test)]
@@ -2392,6 +2450,11 @@ mod tests {
 				token_program,
 				plans,
 				allow_overages: false,
+				collection_rate: Some(CollectionRate {
+					currency: crate::pricing::Currency::parse("usd").unwrap(),
+					mint,
+					atomic_per_minor: 10.try_into().unwrap(),
+				}),
 			};
 
 			Self {
@@ -3256,6 +3319,9 @@ mod tests {
 
 		let org_id = Uuid::now_v7();
 		let candidate = SolanaCollectibleCandidate {
+			settled: None,
+			currency: "usd".to_owned(),
+			monthly_minor: 2000,
 			previous_receipt: None,
 			organization_id: org_id,
 			organization_slug: "acme".to_owned(),
@@ -3290,11 +3356,10 @@ mod tests {
 		)
 		.await
 		.unwrap();
-		assert_eq!(overage_only.len(), 1);
-		assert_eq!(overage_only[0].base_amount_minor, 0);
-		assert_eq!(overage_only[0].overage_amount_minor, 450);
-		assert_eq!(overage_only[0].total_due_minor, 450);
-		assert_eq!(overage_only[0].next_pull_at, at(start + period_secs));
+		assert!(
+			overage_only.is_empty(),
+			"usage cannot exceed period consent"
+		);
 
 		// After period rollover, RecurringAllowance::advance resets pulled to 0
 		// so full base + overage is due.
@@ -3306,10 +3371,68 @@ mod tests {
 		.await
 		.unwrap();
 		assert_eq!(rollover.len(), 1);
-		assert_eq!(rollover[0].base_amount_minor, 20_000_000);
+		assert_eq!(rollover[0].base_amount_atomic, 20_000);
 		assert_eq!(rollover[0].overage_amount_minor, 450);
-		assert_eq!(rollover[0].total_due_minor, 20_000_450);
+		assert_eq!(rollover[0].total_due_atomic, 24_500);
 		assert_eq!(rollover[0].next_pull_at, at(start + period_secs));
 		assert_eq!(rollover[0].treasury, env.config.merchant.to_string());
+		assert_eq!(rollover[0].allocate(20_017), (20_010, 1));
+		// The same authorization previously paid 500 catalogue minor at rate
+		// 10. Rotating to rate 20 prices only the remaining 1,500
+		// minor.
+		let now = at(start + period_secs + 20);
+		let mut partially_paid = with_overage.clone();
+		let prior = crate::operator::ReservedSolanaCollection {
+			intent: crate::operator::SolanaCollectionAttempt {
+				billing_period: candidate.billing_period.clone(),
+				tx_signature: "fixture".into(),
+				blockhash: "fixture".into(),
+				amount_atomic: 5000,
+				overage_minor: 0,
+			},
+			quote: Box::new(rollover[0].clone()),
+		};
+		partially_paid.settled = Some(prior);
+		let mut delegation = env.subscription_account(55, start + period_secs, 0);
+		delegation.amount_pulled_in_period = 5000;
+		env.rpc
+			.set_subscription(env.subscription_pda, env.config.program_id, &delegation);
+		env.config
+			.collection_rate
+			.as_mut()
+			.unwrap()
+			.atomic_per_minor = 20.try_into().unwrap();
+		env.config.allow_overages = false;
+		let repriced = inspect_collectible_subscriptions(&env.config, &[partially_paid], now)
+			.await
+			.unwrap();
+		assert_eq!(repriced[0].base_amount_atomic, 30_000);
+		assert_eq!(repriced[0].total_due_atomic, 30_000);
+		assert_eq!(repriced[0].allocate(113), (100, 0));
+		for rate in [
+			None,
+			Some(CollectionRate {
+				currency: crate::pricing::Currency::parse("eur").unwrap(),
+				mint: env.config.mint,
+				atomic_per_minor: 3.try_into().unwrap(),
+			}),
+			Some(CollectionRate {
+				currency: crate::pricing::Currency::parse("usd").unwrap(),
+				mint: env.subscriber,
+				atomic_per_minor: 2.try_into().unwrap(),
+			}),
+		] {
+			env.config.collection_rate = rate;
+			assert_eq!(
+				inspect_collectible_subscriptions(
+					&env.config,
+					std::slice::from_ref(&with_overage),
+					at(start + period_secs + 10)
+				)
+				.await
+				.unwrap(),
+				Vec::new()
+			);
+		}
 	}
 }

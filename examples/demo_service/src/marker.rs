@@ -42,9 +42,8 @@ use sha2::Sha256;
 /// Format 2 adds the visitors' tables (`demo_passes`, `demo_people`) to
 /// the site database and the `roles` scope to the admin's registered
 /// client. Format 3 adds private notes. Format 4 accounts for the linked
-/// Cloud invite and metering tables. A recent format-3 generation remains
-/// available for rollback while this binary starts a fresh generation.
-pub const GENERATION_FORMAT: u32 = 4;
+/// Cloud invite and metering tables. Format 5 adds Solana settlement records.
+pub const GENERATION_FORMAT: u32 = 5;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

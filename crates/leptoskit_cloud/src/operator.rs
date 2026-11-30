@@ -582,14 +582,26 @@ pub struct CollectibleSolanaSubscription {
 	pub rpc_url: String,
 	/// Cluster label such as `mainnet-beta`, `devnet`, or `localnet`.
 	pub cluster: String,
-	/// Unpulled recurring base amount due in the current period, in token minor
-	/// units.
-	pub base_amount_minor: u64,
-	/// Pending uncollected metered overage minor units for `billing_period`
-	/// (clamped to the organisation's spend cap).
+	/// Exact conversion and catalogue terms used for this quote.
+	pub currency: String,
+	pub atomic_per_minor: std::num::NonZeroU64,
+	pub monthly_minor: u64,
+	pub period_start: i64,
+	/// Identifies this subscriber authorization on chain.
+	pub init_id: i64,
+	/// On-chain amount already pulled when the quote was prepared.
+	pub pulled_atomic: u64,
+	/// Amounts settled through this ledger in the same delegation window.
+	pub settled_atomic: u64,
+	pub settled_base_minor: u64,
+	pub period_allowance_atomic: u64,
+	pub authorized_pullers: Vec<String>,
+	/// Unpaid catalogue base, in token atomic units.
+	pub base_amount_atomic: u64,
+	/// Uncollected metered usage in catalogue minor units.
 	pub overage_amount_minor: u64,
-	/// Total amount currently due (`base_amount_minor + overage_amount_minor`).
-	pub total_due_minor: u64,
+	/// Largest transferable amount after applying all on-chain limits.
+	pub total_due_atomic: u64,
 	/// Effective monthly spend cap in minor units, when priced.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub spend_cap_minor: Option<u64>,
@@ -600,6 +612,37 @@ pub struct CollectibleSolanaSubscription {
 	/// Timestamp of the last recorded collection for this organisation, if any.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub last_pulled_at: Option<Timestamp>,
+}
+
+impl CollectibleSolanaSubscription {
+	/// Binds the operator's signed intent to the price and destination it
+	/// inspected.
+	pub fn fingerprint(&self) -> Result<String, serde_json::Error> {
+		use sha2::Digest as _;
+		let serialized = serde_json::to_vec(self)?;
+		Ok(leptoskit_db::base58::encode(&sha2::Sha256::digest(
+			serialized,
+		)))
+	}
+
+	/// Allocate base first. Metered usage is collected only in whole
+	/// catalogue minor units so the ledger can represent the payment exactly.
+	pub fn allocate(&self, atomic_limit: u64) -> (u64, u64) {
+		let limit = atomic_limit.min(self.total_due_atomic);
+		let available = limit - limit % self.atomic_per_minor;
+		let base = available.min(self.base_amount_atomic);
+		let overage = ((available - base) / self.atomic_per_minor)
+			.min(self.overage_amount_minor)
+			.min(self.spend_cap_minor.unwrap_or(u64::MAX));
+		(base + overage * self.atomic_per_minor.get(), overage)
+	}
+}
+
+/// Immutable server-verified quote and signed intent for one broadcast.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReservedSolanaCollection {
+	pub intent: SolanaCollectionAttempt,
+	pub quote: Box<CollectibleSolanaSubscription>,
 }
 
 /// A transfer signed locally by the operator and reserved before broadcast.
@@ -623,9 +666,9 @@ pub async fn reserve_solana_collection(
 	cx: &rpc::ActionCx,
 	organization: String,
 	attempt: SolanaCollectionAttempt,
-	previous_receipt: Option<Uuid>,
+	quote_fingerprint: String,
 ) -> rpc::Result<()> {
-	crate::server::operator::reserve_collection(cx, organization, attempt, previous_receipt).await
+	crate::server::operator::reserve_collection(cx, organization, attempt, quote_fingerprint).await
 }
 
 /// Reconciles previous attempts before an operator signs another transfer.
@@ -649,7 +692,7 @@ pub struct RecordedSolanaCollection {
 	pub organization_slug: String,
 	pub billing_period: String,
 	pub tx_signature: String,
-	pub amount_minor: u64,
+	pub amount_atomic: u64,
 	pub overage_amount_minor: u64,
 	/// True when this globally unique transaction signature was first recorded.
 	pub recorded: bool,
@@ -697,7 +740,7 @@ pub async fn record_solana_collection(
 	organization: String,
 	billing_period: String,
 	tx_signature: String,
-	amount_minor: u64,
+	amount_atomic: u64,
 	#[serde(default)] overage_amount_minor: u64,
 ) -> rpc::Result<RecordedSolanaCollection> {
 	crate::server::operator::record_solana_collection(
@@ -705,7 +748,7 @@ pub async fn record_solana_collection(
 		organization,
 		billing_period,
 		tx_signature,
-		amount_minor,
+		amount_atomic,
 		overage_amount_minor,
 	)
 	.await

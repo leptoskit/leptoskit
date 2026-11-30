@@ -94,6 +94,7 @@ pub use payments::Stripe;
 pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
+pub use solana_payments::CollectionRate;
 pub use solana_payments::FakeSolanaRpc;
 pub use solana_payments::HttpSolanaRpc;
 pub use solana_payments::RpcAccount;

@@ -884,7 +884,7 @@ pub struct CollectionAttempt {
 	pub id: Id<Self>,
 	#[db(unique, on_delete = cascade)]
 	pub organization_id: Id<Organization>,
-	pub attempt: Json<crate::operator::SolanaCollectionAttempt>,
+	pub attempt: Json<crate::operator::ReservedSolanaCollection>,
 	/// Finalized slot at which the cluster recognized the blockhash.
 	pub observed_slot: i64,
 	#[db(created_at)]
@@ -912,6 +912,9 @@ pub struct PaymentEvent {
 	/// Part of the collection applied to metered usage in catalogue minor
 	/// units.
 	pub collection_overage_minor: Option<i64>,
+	/// Reserved pricing, allocation, and subscription window for a settled
+	/// transfer.
+	pub collection_terms: Option<Json<crate::operator::ReservedSolanaCollection>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

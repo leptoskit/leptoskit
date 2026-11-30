@@ -1863,6 +1863,7 @@ fn write_test_keypair(dir: &Path, name: &str, seed: [u8; 32]) -> (PathBuf, [u8; 
 }
 
 struct MockSolanaAccounts {
+	period_start: i64,
 	program_id: leptoskit_cloud::solana::SolanaAddress,
 	token_program: leptoskit_cloud::solana::SolanaAddress,
 	mint: leptoskit_cloud::solana::SolanaAddress,
@@ -2000,6 +2001,7 @@ fn build_mock_solana_accounts(
 	]);
 
 	MockSolanaAccounts {
+		period_start: now_ts - 60,
 		program_id,
 		token_program,
 		mint,
@@ -2135,9 +2137,11 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 					"token_program": accounts.token_program.to_string(),
 					"rpc_url": rpc_url_reply,
 					"cluster": "devnet",
-					"base_amount_minor": 10_000,
-					"overage_amount_minor": 3_000,
-					"total_due_minor": 13_000,
+					"base_amount_atomic": 10_000,
+					"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
+					"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
+					"overage_amount_minor": 300,
+					"total_due_atomic": 13_000,
 					"spend_cap_minor": 5_000,
 					"next_pull_at": "2026-11-30T00:00:00Z",
 					"billing_period": "2026-11",
@@ -2152,16 +2156,16 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 				assert_eq!(parsed["billing_period"], "2026-11");
 				let expected_sig = leptoskit_db::base58::encode(&signed.lock().unwrap()[0][1..65]);
 				assert_eq!(parsed["tx_signature"], expected_sig);
-				assert_eq!(parsed["amount_minor"], 12_500);
-				assert_eq!(parsed["overage_amount_minor"], 2_500);
+				assert_eq!(parsed["amount_atomic"], 12_500);
+				assert_eq!(parsed["overage_amount_minor"], 250);
 				recorded_clone.lock().unwrap().push(parsed);
 				json_response(json!({
 					"organization_id": org_id,
 					"organization_slug": "acme",
 					"billing_period": "2026-11",
 					"tx_signature": expected_sig,
-					"amount_minor": 12_500,
-					"overage_amount_minor": 2_500,
+					"amount_atomic": 12_500,
+					"overage_amount_minor": 250,
 					"recorded": true,
 					"collected_at": "2026-11-30T05:00:00Z",
 					"synced": true,
@@ -2235,8 +2239,8 @@ fn assert_dry_run_previews_clamped_pull(f: &SolanaCollectFixture) {
 	assert_eq!(dry_res["dry_run"], true);
 	assert_eq!(dry_res["planned"], 1);
 	assert_eq!(dry_res["collected"], 0);
-	assert_eq!(dry_res["results"][0]["pull_amount_minor"], 12_500);
-	assert_eq!(dry_res["results"][0]["overage_amount_minor"], 2_500);
+	assert_eq!(dry_res["results"][0]["pull_amount_atomic"], 12_500);
+	assert_eq!(dry_res["results"][0]["overage_amount_minor"], 250);
 	assert_eq!(dry_res["results"][0]["clamped"], true);
 	assert!(f.sent_txs.lock().unwrap().is_empty());
 	assert!(f.recorded_calls.lock().unwrap().is_empty());
@@ -2263,8 +2267,8 @@ fn assert_live_collect_signs_and_records(f: &SolanaCollectFixture) {
 	assert_eq!(live_res["skipped"], 0);
 	let expected = leptoskit_db::base58::encode(&f.sent_txs.lock().unwrap()[0][1..65]);
 	assert_eq!(live_res["results"][0]["tx_signature"], expected);
-	assert_eq!(live_res["results"][0]["pull_amount_minor"], 12_500);
-	assert_eq!(live_res["results"][0]["overage_amount_minor"], 2_500);
+	assert_eq!(live_res["results"][0]["pull_amount_atomic"], 12_500);
+	assert_eq!(live_res["results"][0]["overage_amount_minor"], 250);
 	assert_eq!(live_res["results"][0]["recorded"], true);
 	assert_eq!(live_res["results"][0]["synced"], true);
 	assert_eq!(f.sent_txs.lock().unwrap().len(), 1);
