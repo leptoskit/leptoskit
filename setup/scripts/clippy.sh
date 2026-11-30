@@ -124,6 +124,9 @@ wasm() {
 	# The notifications browser client: its service feature needs the host,
 	# so lint exactly the client build an app compiles.
 	wasm_group "the notifications browser client" --package=leptoskit_notifications --no-default-features --features browser --lib
+	# The Solana adapter uses separate browser and interpreted wallet clients.
+	wasm_group "the Solana wallet in a guest" --package=solana_kit_leptoskit --features wallet-session,wallet-ui --lib
+	wasm_group "the Solana wallet in a browser" --package=solana_kit_leptoskit --features wallet-browser-ui --lib
 }
 
 wasm_group() {

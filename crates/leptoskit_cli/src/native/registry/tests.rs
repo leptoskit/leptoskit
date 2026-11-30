@@ -203,6 +203,50 @@ fn support_packages_follow_only_selected_normal_dependency_closures() {
 }
 
 #[test]
+fn android_source_dependencies_use_resolved_normal_cargo_aliases() {
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.native.plugins = vec!["echo".into()];
+
+	for (alias, works) in [("shared_sources", true), ("shared", false), ("dev", false)] {
+		let mut metadata = support_metadata();
+		metadata.packages[2].metadata = json!({
+			"leptoskit": {"runtime": {
+				"name": "echo", "rust-service-factory": "from_app_dirs",
+				"android-type": "dev.example.Echo", "android-source-dependencies": [alias]
+			}}
+		});
+		for package in &mut metadata.packages[4..] {
+			package.metadata = json!({});
+		}
+		metadata.resolve.nodes[1].deps[0].name = "shared_sources".into();
+
+		let result = resolve_for_target(metadata, &config, Some(Target::Android));
+
+		if works {
+			let registry = result.unwrap();
+			assert_eq!(registry.support.len(), 1);
+			assert_eq!(registry.support[0].package_name, "shared");
+			assert!(registry.support[0].android);
+			assert!(registry.support[0].apple_module.is_none());
+		} else {
+			let message = result.err().unwrap().to_string();
+			assert!(message.contains(&format!("Android source dependency `{alias}`")));
+		}
+	}
+
+	let mut metadata = metadata("Plugin");
+	metadata.packages[2].metadata = json!({
+		"leptoskit": {"runtime": {
+			"name": "echo", "rust-service-factory": "from_app_dirs",
+			"android-type": "dev.example.Echo", "android-source-dependencies": ["android_only"]
+		}}
+	});
+	let registry = resolve_for_target(metadata, &config, Some(Target::Ios)).unwrap();
+	assert!(registry.support.is_empty());
+}
+
+#[test]
 fn support_rejects_duplicate_paths_modules_and_invalid_metadata() {
 	let mut config = LeptoskitConfig::default();
 	config.app.name = "app".into();
