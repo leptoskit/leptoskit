@@ -54,6 +54,28 @@
         "type": "github"
       }
     },
+    "monostyle": {
+      "inputs": {
+        "nixpkgs": [
+          "xpkgs",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795990732,
+        "narHash": "sha256-mDRc6uQ9xSfY3mQ1YaF5tXJtlmHLYuU9/Rf8DAp3KLw=",
+        "owner": "ifiokjr",
+        "repo": "nixpkgs",
+        "rev": "430ca5a7e469502b93a9b4a5bd70a987c2b7782a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ifiokjr",
+        "repo": "nixpkgs",
+        "rev": "430ca5a7e469502b93a9b4a5bd70a987c2b7782a",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793977579,
@@ -106,6 +128,7 @@
       "inputs": {
         "devenv": "devenv",
         "git-hooks": "git-hooks",
+        "monostyle": "monostyle",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay",
         "xpkgs": "xpkgs"

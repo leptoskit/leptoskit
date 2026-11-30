@@ -470,6 +470,7 @@ impl<B: Builder> Worker<B> {
 			self.state.clear_job(marker.job)?;
 		}
 
+		self.state.cleanup_empty_jobs_dir();
 		Ok(())
 	}
 
@@ -1038,6 +1039,10 @@ impl<B: Builder> Worker<B> {
 				}
 			}
 
+			if in_flight.is_empty() {
+				self.state.cleanup_empty_jobs_dir();
+			}
+
 			let Some(permit) = acquire_permit_or_reap(
 				&permits,
 				&mut in_flight,
@@ -1109,6 +1114,7 @@ impl<B: Builder> Worker<B> {
 			}
 		}
 
+		self.state.cleanup_empty_jobs_dir();
 		result
 	}
 

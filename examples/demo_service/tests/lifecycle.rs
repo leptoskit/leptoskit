@@ -1312,6 +1312,51 @@ fn a_corrupt_published_marker_fails_closed_without_touching_the_generation() -> 
 	Ok(())
 }
 
+#[test]
+fn format_four_starts_beside_same_day_format_three() -> Result<()> {
+	use demo_service::marker::Published;
+
+	let root = volume();
+	let clock = root.join("clock");
+	let now = noon(0);
+	let day = date_of(now);
+	set_clock(&clock, now);
+
+	let previous_name = format!("{day}.f3");
+	let previous = plant_generation(&root, &previous_name, false);
+	Published {
+		format: 3,
+		fingerprint: "e9f871922dd84071bdf072bd1a1e58060f69d0ca0bc34de4569b7dbaaff3ff36".to_owned(),
+		day: day.clone(),
+		seed_events: 900,
+	}
+	.commit(&previous)?;
+
+	let previous_db = previous.join("site.sqlite3");
+	rusqlite::Connection::open(&previous_db)?.execute_batch(
+		"CREATE TABLE demo_notes (body TEXT); INSERT INTO demo_notes VALUES ('previous note');",
+	)?;
+	let previous_marker = previous.join("published");
+	let original_marker = file_hash(&previous_marker);
+	let original_db = file_hash(&previous_db);
+
+	let mut server = spawn_fresh(&root, &clock_hooks(&clock));
+	assert_eq!(wait_ready(&mut server, READY), 200);
+	server.terminate_within(SIGTERM_BUDGET);
+
+	let current_name = format!("{day}.f4");
+	assert_eq!(
+		generation_names(&root),
+		[previous_name, current_name.clone()]
+	);
+	let current = Published::read(&root.join("gen").join(&current_name))?;
+	assert_eq!(current.format, 4);
+	assert!(current.is_valid_for(&current_name, &Published::current_fingerprint()?));
+	assert_eq!(file_hash(&previous_marker), original_marker);
+	assert_eq!(file_hash(&previous_db), original_db);
+	Ok(())
+}
+
 // ─── (11) cleanup and budget ─────────────────────────────────────────
 
 /// Retention recognizes a published generation structurally — a marker
