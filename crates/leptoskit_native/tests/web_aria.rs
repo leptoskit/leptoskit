@@ -281,7 +281,102 @@ fn every_heading_level_renders_its_own_element() {
 			page.contains(&format!("<h{level}")),
 			"missing h{level}: {page}"
 		);
+		assert!(
+			page.contains(&format!("</h{level}>")),
+			"missing closing h{level}: {page}"
+		);
 	}
 
 	assert!(!page.contains("role=\"heading\""));
+}
+
+#[test]
+fn every_semantic_container_and_label_renders_its_typed_element() {
+	let page = html(
+		View()
+			.role(Role::Main)
+			.child(View().role(Role::Banner).child(Heading(1, "Title")))
+			.child(
+				View().role(Role::Navigation).child(
+					View()
+						.role(Role::List)
+						.child(View().role(Role::ListItem).child(Text("Link"))),
+				),
+			)
+			.child(View().role(Role::Search).child(Text("Find")))
+			.child(
+				View()
+					.role(Role::Region)
+					.aria_label("Details")
+					.child(
+						View()
+							.role(Role::Article)
+							.child(View().role(Role::Paragraph).child(Text("Copy"))),
+					)
+					.child(Text("Email").id("email-lbl"))
+					.child(TextInput().id("email-in").aria_labelled_by(["email-lbl"]))
+					.child(Divider()),
+			)
+			.child(View().role(Role::Complementary).child(Text("Side")))
+			.child(View().role(Role::ContentInfo).child(Text("End")))
+			.child(View().child(Text("Plain"))),
+	);
+
+	for token in [
+		"<main",
+		"</main>",
+		"<header",
+		"</header>",
+		"<h1",
+		"</h1>",
+		"<nav",
+		"</nav>",
+		"<ul",
+		"</ul>",
+		"<li",
+		"</li>",
+		"<search",
+		"</search>",
+		"<section",
+		"</section>",
+		"<article",
+		"</article>",
+		"<p ",
+		"</p>",
+		"<label",
+		"for=\"email-in\"",
+		"</label>",
+		"<hr",
+		"<aside",
+		"</aside>",
+		"<footer",
+		"</footer>",
+		"<div",
+		"</div>",
+		"<span",
+		"</span>",
+	] {
+		assert!(page.contains(token), "missing {token} in {page}");
+	}
+	assert!(
+		!page.contains("</hr>"),
+		"hr must be a typed void element: {page}"
+	);
+}
+
+#[test]
+fn web_renderer_never_uses_tachys_custom_elements() {
+	let sources = [
+		("web/mod.rs", include_str!("../src/web/mod.rs")),
+		("web/controls.rs", include_str!("../src/web/controls.rs")),
+		("web/overlay.rs", include_str!("../src/web/overlay.rs")),
+		("web/semantics.rs", include_str!("../src/web/semantics.rs")),
+		("web/vector.rs", include_str!("../src/web/vector.rs")),
+	];
+	for (name, source) in sources {
+		assert!(
+			!source.contains("element::custom") && !source.contains("html::custom("),
+			"{name} must use typed tachys html::* elements, never tachys custom()"
+		);
+	}
 }

@@ -75,6 +75,11 @@ pub enum Frame {
 	},
 	/// The session couldn't be read.
 	SessionFailed(String),
+	/// Signed in on an invite-only cloud without admission yet.
+	InviteRequired {
+		/// The signed-in person's email address, when known.
+		email: Option<String>,
+	},
 	/// Signed in.
 	SignedIn(Box<Chrome>),
 }
@@ -108,6 +113,14 @@ impl Frame {
 			Who::Unknown(error) => Self::SessionFailed(error),
 			Who::SignedIn(_) => {
 				let me = console.me();
+				if let Load::Ready(ref who) = me
+					&& !who.admitted
+				{
+					return Self::InviteRequired {
+						email: who.email.clone(),
+					};
+				}
+
 				let organization = match &me {
 					Load::Ready(me) => current_organization(route, me).cloned(),
 					_ => None,
@@ -129,15 +142,26 @@ pub fn console(children: Children, route: &Route, navigation: &Navigation) -> El
 	let console = Console::get();
 	let frame = Frame::of(&console, route);
 
-	if let Frame::SignedOut { here } = &frame {
-		screens::redirect(navigation, &screens::sign_in_href(here));
+	match &frame {
+		Frame::SignedOut { here } => {
+			screens::redirect(navigation, &screens::sign_in_href(here));
+		}
+		Frame::InviteRequired { .. } => {
+			screens::redirect(navigation, "/invitations");
+		}
+		Frame::Checking | Frame::SessionFailed(_) | Frame::SignedIn(_) => {}
 	}
 
-	build(&console, frame, children)
+	build(&console, navigation, frame, children)
 }
 
 /// The shell for `frame`, holding `children` when someone is signed in.
-pub fn build(console: &Console, frame: Frame, children: Children) -> Element {
+pub fn build(
+	console: &Console,
+	navigation: &Navigation,
+	frame: Frame,
+	children: Children,
+) -> Element {
 	match frame {
 		Frame::Checking => {
 			desk(Fragment::new().with(screens::loading(
@@ -148,6 +172,10 @@ pub fn build(console: &Console, frame: Frame, children: Children) -> Element {
 		Frame::SignedOut { here } => desk(Fragment::new().with(screens::signed_out(&here))),
 		Frame::SessionFailed(error) => {
 			desk(Fragment::new().with(screens::session_failed(*console, &error)))
+		}
+		Frame::InviteRequired { email } => {
+			let sheet = screens::invite::InviteSheet::read(console, None, email);
+			desk(Fragment::new().with(screens::invite::view(console, navigation, &sheet)))
 		}
 		Frame::SignedIn(chrome) => signed_in(console, &chrome, children),
 	}

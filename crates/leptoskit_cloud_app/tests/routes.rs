@@ -6,6 +6,7 @@ use std::path::Path;
 
 use leptoskit_cloud::access::RESERVED_ORGANIZATION_SLUGS;
 use leptoskit_cloud_app::routes::Device;
+use leptoskit_cloud_app::routes::Invitations;
 use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::OrgBilling;
 use leptoskit_cloud_app::routes::Route;
@@ -66,6 +67,16 @@ fn every_page_has_its_address() {
 			}),
 		),
 		("/device", Route::Device(Device { user_code: None })),
+		(
+			"/invitations?code=lki_12345678_abcdef",
+			Route::Invitations(Invitations {
+				code: Some("lki_12345678_abcdef".to_owned()),
+			}),
+		),
+		(
+			"/invitations",
+			Route::Invitations(Invitations { code: None }),
+		),
 		("/organizations", Route::Organizations),
 		("/account", Route::Account),
 		(
@@ -105,7 +116,14 @@ fn no_organisation_can_take_a_path_the_console_uses() {
 		.collect();
 
 	// The list is read from the routes, so check it found the pages.
-	for page in ["sign-in", "welcome", "device", "organizations", "account"] {
+	for page in [
+		"sign-in",
+		"welcome",
+		"device",
+		"invitations",
+		"organizations",
+		"account",
+	] {
 		assert!(words.iter().any(|word| word == page), "{page} in {words:?}");
 	}
 

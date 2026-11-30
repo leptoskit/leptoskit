@@ -8,6 +8,7 @@
 pub mod account;
 pub mod billing;
 pub mod device;
+pub mod invite;
 pub mod organizations;
 pub mod projects;
 pub mod sign_in;
@@ -94,11 +95,15 @@ pub fn home(navigation: &Navigation) -> Element {
 		Who::SignedOut => redirect(navigation, &sign_in_href("/")),
 		Who::SignedIn(_) => {
 			if let Load::Ready(me) = console.me() {
-				let href = first_organization(&me).map_or_else(
-					|| "/organizations".to_owned(),
-					|org| format!("/{}", org.slug),
-				);
-				redirect(navigation, &href);
+				if me.admitted {
+					let href = first_organization(&me).map_or_else(
+						|| "/organizations".to_owned(),
+						|org| format!("/{}", org.slug),
+					);
+					redirect(navigation, &href);
+				} else {
+					redirect(navigation, "/invitations");
+				}
 			}
 		}
 		Who::Checking | Who::Unknown(_) => {}

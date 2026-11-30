@@ -27,14 +27,18 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
 
+use super::SignedTransaction;
 use super::WalletApp;
 use super::protocol::error;
+use super::solana_chain_id;
 use crate::ErrorResponse;
 use crate::SiwsInput;
 use crate::WalletProof;
 
 const SIGN_IN: &str = "solana:signIn";
 const SIGN_MESSAGE: &str = "solana:signMessage";
+const SIGN_AND_SEND_TRANSACTION: &str = "solana:signAndSendTransaction";
+const SIGN_TRANSACTION: &str = "solana:signTransaction";
 const CONNECT: &str = "standard:connect";
 
 thread_local! {
@@ -47,11 +51,25 @@ thread_local! {
 /// The Solana wallets the page has, best first: those that sign SIWS
 /// messages themselves before those that only sign text.
 pub(crate) fn apps() -> Result<Vec<WalletApp>, ErrorResponse> {
+	list_apps(usable)
+}
+
+pub(super) fn transaction_apps() -> Result<Vec<WalletApp>, ErrorResponse> {
+	list_apps(transaction_capable)
+}
+
+fn transaction_capable(wallet: &JsValue) -> bool {
+	feature(wallet, CONNECT).is_some()
+		&& (feature(wallet, SIGN_TRANSACTION).is_some()
+			|| feature(wallet, SIGN_AND_SEND_TRANSACTION).is_some())
+}
+
+fn list_apps(accept: fn(&JsValue) -> bool) -> Result<Vec<WalletApp>, ErrorResponse> {
 	listen()?;
 	let mut apps: Vec<WalletApp> = WALLETS.with_borrow(|wallets| {
 		wallets
 			.iter()
-			.filter(|wallet| usable(wallet))
+			.filter(|wallet| accept(wallet))
 			.map(|wallet| {
 				WalletApp {
 					name: text(wallet, "name").unwrap_or_default(),
@@ -66,17 +84,119 @@ pub(crate) fn apps() -> Result<Vec<WalletApp>, ErrorResponse> {
 	Ok(apps)
 }
 
-/// Asks the wallet named `name` to sign the message `input` describes.
-pub(crate) async fn sign(name: &str, input: &SiwsInput) -> Result<WalletProof, ErrorResponse> {
+/// Finds a registered usable Solana wallet by display name.
+fn find_wallet(name: &str) -> Result<JsValue, ErrorResponse> {
 	listen()?;
-	let wallet = WALLETS
+	WALLETS
 		.with_borrow(|wallets| {
 			wallets
 				.iter()
-				.find(|wallet| usable(wallet) && text(wallet, "name").as_deref() == Some(name))
+				.find(|wallet| text(wallet, "name").as_deref() == Some(name))
 				.cloned()
 		})
-		.ok_or_else(|| error("no_wallet", "there's no Solana wallet by that name here"))?;
+		.ok_or_else(|| error("no_wallet", "there's no Solana wallet by that name here"))
+}
+
+/// Connects to `wallet` via `standard:connect` and returns a Solana account
+/// and its parsed public key (matching `wanted` when specified).
+async fn connect_account(
+	wallet: &JsValue,
+	wanted: Option<&str>,
+) -> Result<(JsValue, Pubkey), ErrorResponse> {
+	let connect = feature(wallet, CONNECT).ok_or_else(unsupported)?;
+	let connected = call(&connect, "connect", &[]).await?;
+	let accounts = Array::from(&get(&connected, "accounts")?);
+	let account = accounts
+		.iter()
+		.find(|account| {
+			let address = text(account, "address");
+			match wanted {
+				Some(wanted) => address.as_deref() == Some(wanted),
+				None => solana(account),
+			}
+		})
+		.ok_or_else(|| {
+			error(
+				"wallet_failed",
+				"the wallet has no Solana account to sign with",
+			)
+		})?;
+	let address =
+		Pubkey::parse(text(&account, "address").ok_or_else(failed)?).map_err(|_| failed())?;
+	Ok((account, address))
+}
+
+/// Connects to the wallet named `name` via `standard:connect` and returns its
+/// Solana account public key.
+pub(crate) async fn connect(name: &str) -> Result<Pubkey, ErrorResponse> {
+	let wallet = find_wallet(name)?;
+	let (_, address) = connect_account(&wallet, None).await?;
+	Ok(address)
+}
+
+/// Asks the wallet named `name` to sign and send `tx_bytes` on `chain` using
+/// Wallet Standard's `solana:signAndSendTransaction` feature, falling back to
+/// `solana:signTransaction` if the wallet only exposes signing.
+pub(crate) async fn sign_and_send_transaction(
+	name: &str,
+	signer: &Pubkey,
+	tx_bytes: &[u8],
+	chain: &str,
+) -> Result<SignedTransaction, ErrorResponse> {
+	let wallet = find_wallet(name)?;
+	let (account, _) = connect_account(&wallet, Some(signer.as_str())).await?;
+	let chain = solana_chain_id(chain);
+	if !Array::from(&get(&account, "chains")?).includes(&JsValue::from_str(&chain), 0) {
+		return Err(error(
+			"unsupported",
+			"the connected account does not support this chain",
+		));
+	}
+	let features = Array::from(&get(&account, "features")?);
+	let request = Object::new();
+	set(&request, "account", &account)?;
+	set(&request, "transaction", &Uint8Array::from(tx_bytes).into())?;
+	set(&request, "chain", &JsValue::from_str(&chain))?;
+
+	if features.includes(&JsValue::from_str(SIGN_AND_SEND_TRANSACTION), 0)
+		&& let Some(sign_and_send) = feature(&wallet, SIGN_AND_SEND_TRANSACTION)
+	{
+		let outputs = call(&sign_and_send, "signAndSendTransaction", &[request.into()]).await?;
+		let output = Array::from(&outputs).get(0);
+		let sig = signature(&output)?;
+		return Ok(SignedTransaction::Sent {
+			signature: sig.to_string(),
+		});
+	}
+
+	if features.includes(&JsValue::from_str(SIGN_TRANSACTION), 0)
+		&& let Some(sign_tx) = feature(&wallet, SIGN_TRANSACTION)
+	{
+		let outputs = call(&sign_tx, "signTransaction", &[request.into()]).await?;
+		let output = Array::from(&outputs).get(0);
+		let transaction = bytes(&output, "signedTransaction")?;
+		if tx_bytes.first() != Some(&1)
+			|| transaction.first() != Some(&1)
+			|| transaction.len() <= 65
+			|| transaction.get(65..) != tx_bytes.get(65..)
+		{
+			return Err(error(
+				"wallet_failed",
+				"the wallet returned a different transaction",
+			));
+		}
+		return Ok(SignedTransaction::Signed { transaction });
+	}
+
+	Err(error(
+		"unsupported",
+		"this wallet doesn't support signing Solana transactions",
+	))
+}
+
+/// Asks the wallet named `name` to sign the message `input` describes.
+pub(crate) async fn sign(name: &str, input: &SiwsInput) -> Result<WalletProof, ErrorResponse> {
+	let wallet = find_wallet(name)?;
 
 	if let Some(sign_in) = feature(&wallet, SIGN_IN) {
 		return sign_in_with(&sign_in, input).await;
@@ -106,27 +226,8 @@ async fn sign_message_with(
 	wallet: &JsValue,
 	input: &SiwsInput,
 ) -> Result<WalletProof, ErrorResponse> {
-	let connect = feature(wallet, CONNECT).ok_or_else(unsupported)?;
 	let sign_message = feature(wallet, SIGN_MESSAGE).ok_or_else(unsupported)?;
-	let connected = call(&connect, "connect", &[]).await?;
-	let accounts = Array::from(&get(&connected, "accounts")?);
-	let account = accounts
-		.iter()
-		.find(|account| {
-			let address = text(account, "address");
-			match &input.address {
-				Some(wanted) => address.as_deref() == Some(wanted.as_str()),
-				None => solana(account),
-			}
-		})
-		.ok_or_else(|| {
-			error(
-				"wallet_failed",
-				"the wallet has no Solana account to sign with",
-			)
-		})?;
-	let address =
-		Pubkey::parse(text(&account, "address").ok_or_else(failed)?).map_err(|_| failed())?;
+	let (account, address) = connect_account(wallet, input.address.as_deref()).await?;
 	let message = input.message(&address);
 	let request = Object::new();
 	set(&request, "account", &account)?;
@@ -148,6 +249,73 @@ async fn sign_message_with(
 		message,
 		signature: signature(&output)?,
 	})
+}
+
+/// Broadcasts a signed wire-format Solana transaction to `rpc_url` via
+/// JSON-RPC `sendTransaction` (used when a wallet only exposes
+/// `solana:signTransaction` instead of `solana:signAndSendTransaction`).
+pub(super) async fn broadcast_signed_transaction(
+	rpc_url: &str,
+	signed_tx: &[u8],
+) -> Result<String, ErrorResponse> {
+	use base64::Engine as _;
+
+	let encoded = base64::engine::general_purpose::STANDARD.encode(signed_tx);
+	let payload = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "sendTransaction",
+		"params": [encoded, { "encoding": "base64" }],
+	})
+	.to_string();
+
+	let init = web_sys::RequestInit::new();
+	init.set_method("POST");
+	let headers = web_sys::Headers::new().map_err(|_| failed())?;
+	headers
+		.set("content-type", "application/json")
+		.map_err(|_| failed())?;
+	init.set_headers(&headers);
+	init.set_body(&JsValue::from_str(&payload));
+
+	let window = web_sys::window().ok_or_else(unsupported)?;
+	let response: web_sys::Response =
+		JsFuture::from(window.fetch_with_str_and_init(rpc_url, &init))
+			.await
+			.map_err(|_| error("rpc_failed", "couldn't reach the Solana RPC endpoint"))?
+			.dyn_into()
+			.map_err(|_| error("rpc_failed", "couldn't read the Solana RPC response"))?;
+	let text = JsFuture::from(
+		response
+			.text()
+			.map_err(|_| error("rpc_failed", "couldn't read the Solana RPC response"))?,
+	)
+	.await
+	.map_err(|_| error("rpc_failed", "couldn't read the Solana RPC response"))?
+	.as_string()
+	.unwrap_or_default();
+
+	let body: serde_json::Value = serde_json::from_str(&text)
+		.map_err(|_| error("rpc_failed", "Solana RPC returned an unexpected response"))?;
+	if let Some(sig) = body.get("result").and_then(serde_json::Value::as_str) {
+		let transaction_id = signed_tx
+			.get(1..65)
+			.and_then(|bytes| <[u8; 64]>::try_from(bytes).ok())
+			.map(Signature::from_bytes)
+			.ok_or_else(failed)?;
+		if transaction_id.as_str() != sig {
+			return Err(error(
+				"rpc_failed",
+				"the RPC response named a different transaction",
+			));
+		}
+		return Ok(transaction_id.to_string());
+	}
+	let message = body
+		.pointer("/error/message")
+		.and_then(serde_json::Value::as_str)
+		.unwrap_or("Solana RPC rejected the signed transaction");
+	Err(error("rpc_failed", message))
 }
 
 /// Announces the page to wallets, once, and listens for wallets that load

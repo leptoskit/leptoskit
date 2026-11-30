@@ -32,6 +32,7 @@ fn keys() -> Keys {
 /// The control plane and the console on one port, as `serve` runs them.
 struct Console {
 	origin: String,
+	db: leptoskit_db::Db,
 	mailbox: Mailbox,
 	client: reqwest::Client,
 	/// Where the control plane keeps objects; removed when the test ends.
@@ -149,6 +150,10 @@ impl Page {
 
 impl Console {
 	async fn start(github: bool) -> Self {
+		Self::start_with_options(github, false).await
+	}
+
+	async fn start_with_options(github: bool, invite_only: bool) -> Self {
 		let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
 			.await
@@ -189,7 +194,7 @@ impl Console {
 				distributed_throttle: false,
 				client_ip_header: None,
 				shipping: ShippingSettings::default(),
-				invite_only: false,
+				invite_only,
 				dev: None,
 			},
 		)
@@ -204,6 +209,7 @@ impl Console {
 
 		Self {
 			origin,
+			db,
 			mailbox,
 			_storage: storage,
 			client: reqwest::Client::builder()
@@ -856,4 +862,74 @@ async fn no_page_the_console_answers_with_can_be_framed() {
 		"{policy}"
 	);
 	assert_eq!(repost.referrer_policy.as_deref(), Some("same-origin"));
+}
+
+#[tokio::test]
+async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeemed() {
+	let _one = one_server().await;
+	let app = Console::start_with_options(false, true).await;
+
+	// Signed out, /invitations redirects to /sign-in and comes back.
+	signs_in_and_returns(&app.get("/invitations", None).await, "/invitations");
+
+	// Promote an operator who can issue an invite code.
+	let ops = app.sign_in("ops@example.com").await;
+	leptoskit_cloud::server::grant_operator(&app.db, "ops@example.com")
+		.await
+		.expect("grant operator");
+	let issued = app
+		.post_json(
+			"/rpc/issue_cloud_invite",
+			&json!({ "note": "console test" }),
+			Some(&ops),
+		)
+		.await
+		.expect(200)
+		.json();
+	let code = issued["code"].as_str().expect("invite code").to_owned();
+
+	// A new person signs in: not admitted yet.
+	let guest = app.sign_in("guest@example.com").await;
+	let cookie = Some(guest.as_str());
+
+	// Every console / home / welcome route redirects them to /invitations.
+	for path in ["/", "/welcome", "/organizations", "/account"] {
+		app.get(path, cookie).await.redirects_to("/invitations");
+	}
+
+	// /invitations renders the redemption sheet with real HTML <label>,
+	// CLI hint, sign-out escape hatch, no extra scripts, and private headers.
+	let invite_page = app.get("/invitations", cookie).await;
+	invite_page
+		.expect(200)
+		.shows("Enter your invite code.")
+		.shows("guest@example.com")
+		.shows("lk cloud invite redeem &lt;code&gt;")
+		.shows("Sign out")
+		.shows("<label")
+		.shows("for=\"invite-code\"")
+		.carries_the_page_headers("/invitations");
+	only_the_framework_loader("/invitations", &invite_page.text);
+	assert_eq!(
+		invite_page.cache_control.as_deref(),
+		Some("private, no-store")
+	);
+
+	// Redeeming the code admits them and creates their personal organisation.
+	let redeemed = app
+		.post_json("/rpc/redeem_cloud_invite", &json!({ "code": code }), cookie)
+		.await
+		.expect(200)
+		.json();
+	let slug = redeemed["slug"].as_str().expect("personal org slug");
+
+	// Now /invitations redirects them into the console and /organizations
+	// loads.
+	app.get("/invitations", cookie)
+		.await
+		.redirects_to(&format!("/{slug}"));
+	app.get("/organizations", cookie)
+		.await
+		.expect(200)
+		.shows("Organisations");
 }

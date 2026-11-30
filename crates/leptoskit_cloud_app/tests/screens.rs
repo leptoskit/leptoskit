@@ -15,6 +15,7 @@ use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
 use leptoskit::auth::WalletSettings;
+use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::leptos::prelude::Owner;
 use leptoskit::leptos::prelude::untrack;
@@ -43,6 +44,7 @@ use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
 use leptoskit_cloud_app::routes::Device;
+use leptoskit_cloud_app::routes::Invitations;
 use leptoskit_cloud_app::routes::Navigation;
 use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::Route;
@@ -121,6 +123,19 @@ fn me(organizations: &[OrganizationSummary]) -> WhoAmI {
 	.expect("a person")
 }
 
+fn me_unadmitted() -> WhoAmI {
+	serde_json::from_value(json!({
+		"account": "00000000-0000-4000-8000-000000000002",
+		"email": "ana@example.com",
+		"via": "web",
+		"operator": false,
+		"admitted": false,
+		"organizations": [],
+		"token": null,
+	}))
+	.expect("an unadmitted person")
+}
+
 fn project(slug: &str, name: &str) -> ProjectSummary {
 	serde_json::from_value(json!({
 		"id": "00000000-0000-4000-8000-0000000000bb",
@@ -150,6 +165,7 @@ fn providers() -> Vec<ProviderInfo> {
 struct World {
 	signed_in: bool,
 	providers: Vec<ProviderInfo>,
+	wallet_apps: Option<Vec<WalletApp>>,
 	me: Option<WhoAmI>,
 	projects: Option<(String, Vec<ProjectSummary>)>,
 	organizations: Option<Vec<OrganizationSummary>>,
@@ -197,6 +213,10 @@ impl World {
 				chain_id: "mainnet".to_owned(),
 			},
 		);
+
+		if let Some(apps) = &self.wallet_apps {
+			client.set_query_data(&client::transaction_wallet_apps(), (), apps.clone());
+		}
 
 		if let Some(me) = &self.me {
 			client.set_query_data(&query_scope::<Whoami>(), Args::new(Whoami {}), me.clone());
@@ -1227,4 +1247,245 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		.tester
 		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
 		.expect("shows prepare command");
+	hobby
+		.tester
+		.get_by_text("Pay with Phantom (Solana)")
+		.expect_err("no 1-click wallet button when no browser wallets are detected");
+}
+
+#[test]
+fn invite_redemption_screen_renders_at_phone_and_desktop_in_both_appearances() {
+	let world = World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me_unadmitted()),
+		..World::default()
+	};
+	snapshot_screen("invite", |width| {
+		Screen::open(Invitations { code: None }, &world, width)
+	});
+
+	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text("Enter your invite code.")
+		.expect("invite heading");
+	screen
+		.tester
+		.get_by_text("lk cloud invite redeem <code>")
+		.expect("CLI hint");
+	screen
+		.tester
+		.get_by_text("Sign out")
+		.expect("sign out escape hatch");
+
+	// Submitting without a code shows an accessible inline error.
+	screen
+		.tester
+		.tap(&Finder::label("Redeem invite"))
+		.expect("tap redeem");
+	screen
+		.tester
+		.get_by_text("✕ Enter your invite code.")
+		.expect("inline validation error");
+}
+
+#[test]
+fn unadmitted_account_is_gated_to_invite_screen_on_console_and_welcome_routes() {
+	let world = World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me_unadmitted()),
+		..World::default()
+	};
+
+	for route in [Route::Organizations, Route::Welcome, Route::Account] {
+		let screen = Screen::open(route, &world, DESKTOP);
+		screen
+			.tester
+			.get_by_text("Enter your invite code.")
+			.expect("gated to invite redemption screen");
+		screen
+			.tester
+			.get_by_text("Sign out")
+			.expect("can still sign out");
+	}
+}
+
+#[test]
+fn billing_offers_one_click_solana_wallet_subscribe_when_wallets_detected() {
+	let plans = json!({
+		"currency": "usd",
+		"plans": [
+			{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 0, "allowances": [], "limits": {"organizations": 1, "projects": 3, "custom_domains": 0}, "spend_cap": 0},
+			{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": 10}, "spend_cap": 5000},
+		],
+		"prices": [],
+	});
+	let usage = json!({
+		"period": "2026-11",
+		"plan": "hobby",
+		"quantities": [],
+		"cost": {"kind": "unpriced", "reason": "no prices"},
+		"projects": [],
+	});
+	let wallets = vec![
+		WalletApp {
+			name: "Phantom".to_owned(),
+			icon: String::new(),
+			sign_in: true,
+		},
+		WalletApp {
+			name: "Solflare".to_owned(),
+			icon: String::new(),
+			sign_in: true,
+		},
+	];
+	let world = World {
+		signed_in: true,
+		providers: providers(),
+		wallet_apps: Some(wallets),
+		me: Some(me(&[
+			organization("ana", "ana", true, "owner"),
+			organization("acme", "Acme", false, "owner"),
+		])),
+		projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+		billing: Some((
+			"acme".to_owned(),
+			json!({
+				"plan": "hobby",
+				"payments": false,
+				"sold": [],
+				"status": null,
+				"period_end": null,
+				"cancel_at_period_end": false,
+				"solana_payments": true,
+				"solana_sold": [{
+					"plan": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					"amount": 29_000_000,
+					"period_hours": 720
+				}],
+			}),
+			plans,
+			usage,
+		)),
+		..World::default()
+	};
+
+	snapshot_screen("billing_solana_wallets", |width| {
+		Screen::open(billing_route(), &world, width)
+	});
+
+	let mut screen = Screen::open(billing_route(), &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text("Pay with Phantom (Solana)")
+		.expect("shows 1-click button for selected wallet");
+	screen
+		.tester
+		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
+		.expect("keeps CLI fallback visible");
+
+	// Selecting another detected wallet switches the 1-click button label.
+	screen
+		.tester
+		.tap(&Finder::label("Solflare"))
+		.expect("select Solflare");
+	screen
+		.tester
+		.get_by_text("Pay with Solflare (Solana)")
+		.expect("updates 1-click button to Solflare");
+}
+
+#[test]
+fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
+	let mut acme = organization("acme", "Acme", false, "owner");
+	"pro".clone_into(&mut acme.plan);
+	let plans = json!({
+		"currency": "usd",
+		"plans": [
+			{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 0, "allowances": [], "limits": {"organizations": 1, "projects": 3, "custom_domains": 0}, "spend_cap": 0},
+			{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": 10}, "spend_cap": 5000},
+		],
+		"prices": [],
+	});
+	let usage = json!({
+		"period": "2026-11",
+		"plan": "pro",
+		"quantities": [],
+		"cost": {"kind": "unpriced", "reason": "no prices"},
+		"projects": [],
+	});
+	let make_world = |cancel_at_period_end: bool| {
+		World {
+			signed_in: true,
+			providers: providers(),
+			wallet_apps: Some(vec![WalletApp {
+				name: "Phantom".to_owned(),
+				icon: String::new(),
+				sign_in: true,
+			}]),
+			me: Some(me(&[
+				organization("ana", "ana", true, "owner"),
+				acme.clone(),
+			])),
+			projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+			billing: Some((
+				"acme".to_owned(),
+				json!({
+					"plan": "pro",
+					"payments": true,
+					"sold": ["pro"],
+					"status": "active",
+					"period_end": "2026-12-01T00:00:00Z",
+					"cancel_at_period_end": cancel_at_period_end,
+					"provider": "solana",
+					"solana_payments": true,
+					"solana_sold": [{
+						"plan": "pro",
+						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+						"plan_id": 1,
+						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+						"amount": 29_000_000,
+						"period_hours": 720
+					}],
+					"solana": {
+						"cluster": "devnet",
+						"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
+						"subscriber": "11111111111111111111111111111111",
+						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+						"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+						"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					},
+				}),
+				plans.clone(),
+				usage.clone(),
+			)),
+			..World::default()
+		}
+	};
+
+	let active = Screen::open(billing_route(), &make_world(false), DESKTOP);
+	active
+		.tester
+		.get_by_text("Cancel on Solana")
+		.expect("shows 1-click Cancel on Solana button");
+	active
+		.tester
+		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
+		.expect("keeps CLI cancel fallback");
+
+	let cancelling = Screen::open(billing_route(), &make_world(true), DESKTOP);
+	cancelling
+		.tester
+		.get_by_text("Resume on Solana")
+		.expect("shows 1-click Resume on Solana button");
+	cancelling
+		.tester
+		.get_by_text("Manage on chain with the CLI: lk cloud billing solana resume --org acme")
+		.expect("keeps CLI resume fallback");
 }

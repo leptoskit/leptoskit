@@ -145,7 +145,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &AccountPage) -> E
 
 /// After signing out: a fresh page in the browser, so nothing one account
 /// loaded is still in memory for the next, or the sign-in sheet elsewhere.
-fn leave(navigation: &Navigation) {
+pub(crate) fn leave(navigation: &Navigation) {
 	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 	{
 		let _ = navigation;

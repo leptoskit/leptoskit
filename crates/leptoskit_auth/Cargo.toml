@@ -160,6 +160,7 @@ client = ["dep:futures", "dep:leptos", "dep:leptoskit_query", "dep:qrcode", "dep
 web = [
 	"client",
 	"leptoskit_query/browser",
+	"dep:base64",
 	"dep:js-sys",
 	"leptoskit_rpc?/web",
 	"dep:send_wrapper",

@@ -1,0 +1,30 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"Acme"                                       #f4efe8 on #1d1726 15.26
+"Hobby"                                      #c9c0d0 on #1d1726  9.92
+"A"                                          #f4efe8 on #251e30 14.05
+"Acme"                                       #f4efe8 on #1d1726 15.26
+"Switch"                                     #c9c0d0 on #1d1726  9.92
+"Filter projects"                            #9d93a8 on #1d1726  5.96
+"/"                                          #9d93a8 on #1d1726  5.96
+"Projects"                                   #c9c0d0 on #1d1726  9.92
+"PROJECTS"                                   #9d93a8 on #1d1726  5.96
+"N"                                          #c9c0d0 on #251e30  9.13
+"notes"                                      #c9c0d0 on #1d1726  9.92
+"New project"                                #c9c0d0 on #1d1726  9.92
+"Billing"                                    #f4efe8 on #251e30 14.05
+"Billing"                                    #f4efe8 on #16111f 16.19
+"Plan"                                       #f4efe8 on #1d1726 15.26
+"Hobby · free"                               #f4efe8 on #1d1726 15.26
+"✓"                                          #f4efe8 on #1d1726 15.26
+"Phantom"                                    #f4efe8 on #1d1726 15.26
+"Solflare"                                   #c9c0d0 on #1d1726  9.92
+"Pay with Phantom (Solana)"                  #16111f on #f4efe8 16.19
+"Or pay on chain with Solana Subscription"   #c9c0d0 on #1d1726  9.92
+"lk cloud billing solana prepare --plan p"   #f4efe8 on #1d1726 15.26
+"Spend cap"                                  #f4efe8 on #1d1726 15.26
+"This cloud has no prices for the plan, s"   #c9c0d0 on #1d1726  9.92
+"November 2026 so far"                       #f4efe8 on #1d1726 15.26
+"Usage isn't priced here: no prices"         #c9c0d0 on #1d1726  9.92

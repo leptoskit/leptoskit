@@ -45,6 +45,7 @@ use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::CreateOrganization;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
+use leptoskit_cloud::account::RedeemCloudInvite;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::billing::BillingLink;
@@ -171,6 +172,17 @@ pub struct DeviceFlow {
 	pub decide: MutationHandle<DeviceDecision, (), ErrorResponse>,
 }
 
+/// The invite redemption sheet's state.
+#[derive(Clone, Copy)]
+pub struct InviteFlow {
+	/// The invite code, as typed.
+	pub code: RwSignal<String>,
+	/// What's wrong with what was typed, found before anything is sent.
+	pub problem: RwSignal<Option<String>>,
+	/// Redeeming the invite code.
+	pub redeem: MutationHandle<RedeemCloudInvite, OrganizationSummary, FnError>,
+}
+
 /// The organisations page's form.
 #[derive(Clone, Copy)]
 pub struct NewOrganization {
@@ -226,6 +238,16 @@ pub struct BillingState {
 	pub checkout: MutationHandle<Checkout, BillingLink, FnError>,
 	/// Asking the payment provider for its portal.
 	pub portal: MutationHandle<Portal, BillingLink, FnError>,
+	/// The chosen browser wallet name when multiple Solana wallets exist.
+	pub solana_wallet: RwSignal<Option<String>>,
+	/// Whether a 1-click browser-wallet Solana billing action is running.
+	pub solana_busy: RwSignal<bool>,
+	/// Live step status while a Solana wallet transaction runs.
+	pub solana_status: RwSignal<Option<String>>,
+	/// Polite completion notice after a Solana wallet transaction finishes.
+	pub solana_done: RwSignal<Option<String>>,
+	/// Error from the last Solana wallet transaction attempt.
+	pub solana_problem: RwSignal<Option<String>>,
 }
 
 impl BillingState {
@@ -284,6 +306,11 @@ impl BillingState {
 			),
 			checkout: use_mutation(action_scope::<Checkout>()),
 			portal: use_mutation(action_scope::<Portal>()),
+			solana_wallet: RwSignal::new(None),
+			solana_busy: RwSignal::new(false),
+			solana_status: RwSignal::new(None),
+			solana_done: RwSignal::new(None),
+			solana_problem: RwSignal::new(None),
 		}
 	}
 }
@@ -339,6 +366,25 @@ impl DeviceFlow {
 				QueryObserverOptions::default(),
 			),
 			decide: use_mutation(leptoskit::idp::client::decide_device()),
+		}
+	}
+}
+
+impl InviteFlow {
+	fn new() -> Self {
+		Self {
+			code: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+			redeem: use_mutation(mutation_scope::<RedeemCloudInvite>().with_on_success_async(
+				|args| {
+					async move {
+						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+						args.client
+							.invalidate_scope(&query_scope::<Organizations>())
+							.await;
+					}
+				},
+			)),
 		}
 	}
 }
@@ -432,6 +478,7 @@ pub struct Console {
 	pub wallet_settings: QueryHandle<WalletSettings, ErrorResponse>,
 	/// The Solana wallets this browser offers, read once the page is live.
 	pub wallet_apps: QueryHandle<Vec<WalletApp>, ErrorResponse>,
+	pub transaction_wallet_apps: QueryHandle<Vec<WalletApp>, ErrorResponse>,
 	/// The person, and their organisations.
 	pub whoami: QueryHandle<WhoAmI, FnError>,
 	/// The organisations, for `/organizations`.
@@ -442,6 +489,8 @@ pub struct Console {
 	pub sign_in: SignInFlow,
 	/// The device sheet.
 	pub device: DeviceFlow,
+	/// The invite redemption sheet.
+	pub invite: InviteFlow,
 	/// The organisations page's form.
 	pub new_organization: NewOrganization,
 	/// The account page.
@@ -519,6 +568,11 @@ impl Console {
 			move || mounted.get().then_some(()),
 			QueryObserverOptions::default(),
 		);
+		let transaction_wallet_apps = use_query_with(
+			leptoskit::auth::client::transaction_wallet_apps(),
+			move || mounted.get().then_some(()),
+			QueryObserverOptions::default(),
+		);
 		let whoami = use_query_with(
 			query_scope::<Whoami>(),
 			{
@@ -542,6 +596,7 @@ impl Console {
 		let account = AccountState::new(navigation);
 		let billing = BillingState::new(navigation);
 		let sign_in = SignInFlow::new();
+		let invite = InviteFlow::new();
 		let new_organization = NewOrganization::new();
 		// The organisation on screen: the one in the address, or the
 		// person's own everywhere else, for the rail and the first-run pages.
@@ -558,6 +613,7 @@ impl Console {
 						Route::Home
 						| Route::SignIn(_)
 						| Route::SignInEmail(_)
+						| Route::Invitations(_)
 						| Route::NotFound(_) => {
 							return None;
 						}
@@ -586,11 +642,13 @@ impl Console {
 			providers,
 			wallet_settings,
 			wallet_apps,
+			transaction_wallet_apps,
 			whoami,
 			organizations,
 			projects,
 			sign_in,
 			device,
+			invite,
 			new_organization,
 			account,
 			billing,

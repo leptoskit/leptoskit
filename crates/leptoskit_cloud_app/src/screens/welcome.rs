@@ -63,6 +63,16 @@ pub fn page(navigation: &Navigation) -> Element {
 		}
 		Load::Ready(me) => me,
 	};
+
+	if !me.admitted {
+		redirect(navigation, "/invitations");
+		return super::invite::view(
+			&console,
+			navigation,
+			&super::invite::InviteSheet::read(&console, None, me.email),
+		);
+	}
+
 	let Some(organization) = first_organization(&me).cloned() else {
 		redirect(navigation, "/organizations");
 		return super::loading("Loading your account", &["h-80 w-full max-w-md"]);
