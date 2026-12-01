@@ -318,12 +318,12 @@ if CLOUD_RELEASE_KUBECTL="$work/bin/kubectl" \
 	LK_RUNTIME_SMTP_URL="$CANARY_SMTP" \
 	LK_RUNTIME_MAIL_FROM="$CANARY_MAIL" \
 	"$script" \
-		--api-server https://203.0.113.10:6443 \
-		--kubeconfig-out "$case_dir/out.kubeconfig" \
-		--push-1password \
-		--import-cluster-keyrings \
-		--deploy-runner cloud-prod-runner \
-		>"$case_dir/stdout.log" 2>"$case_dir/stderr.log"; then
+	--api-server https://203.0.113.10:6443 \
+	--kubeconfig-out "$case_dir/out.kubeconfig" \
+	--push-1password \
+	--import-cluster-keyrings \
+	--deploy-runner cloud-prod-runner \
+	>"$case_dir/stdout.log" 2>"$case_dir/stderr.log"; then
 	leaked=no
 	for canary in "$CANARY_S3_ID" "$CANARY_S3_SECRET" "$CANARY_SMTP" "$CANARY_MAIL" "EXISTING-AUTH-CANARY" "EXISTING-VAULT-CANARY"; do
 		if grep -Fq -- "$canary" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/kubectl.log" "$case_dir/op.log" "$case_dir/gh.log"; then

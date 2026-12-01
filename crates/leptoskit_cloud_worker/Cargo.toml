@@ -53,6 +53,7 @@ uuid = { workspace = true, features = ["serde", "v4"] }
 webpki-roots = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
+base64 = { workspace = true }
 futures = { workspace = true }
 leptoskit_auth = { workspace = true }
 leptoskit_axum = { workspace = true }
