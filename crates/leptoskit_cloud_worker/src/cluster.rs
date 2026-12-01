@@ -23,12 +23,13 @@
 //! it is taken out of what the release's runtime is given, so no process
 //! and no Kubernetes object ever holds it.
 //!
-//! Backups and restores aren't taken yet: a worker given one answers that
-//! it failed, which leaves the database as it was.
+//! Backups and restores dump and restore environments' managed databases
+//! through the configured [`BackupStore`](crate::backups::BackupStore).
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +37,9 @@ use std::time::Duration;
 use leptoskit_cloud::notifications::DATABASE_URL_LEASE;
 use leptoskit_cloud::release::DATABASE_URL;
 use leptoskit_cloud::workers::Assignment;
+use leptoskit_cloud::workers::BackupDatabaseInput;
 use leptoskit_cloud::workers::BackupOutcome;
+use leptoskit_cloud::workers::BackupTaken;
 use leptoskit_cloud::workers::DatabaseStep;
 use leptoskit_cloud::workers::DestroyEnvironmentInput;
 use leptoskit_cloud::workers::DestroyOutcome;
@@ -44,6 +47,7 @@ use leptoskit_cloud::workers::JobInput;
 use leptoskit_cloud::workers::JobOutcome;
 use leptoskit_cloud::workers::ReleaseInput;
 use leptoskit_cloud::workers::ReleaseOutcome;
+use leptoskit_cloud::workers::RestoreDatabaseInput;
 use leptoskit_cloud::workers::RestoreOutcome;
 use leptoskit_cloud::workers::SuspendEnvironmentInput;
 use leptoskit_cloud::workers::SuspendMode;
@@ -57,6 +61,8 @@ use leptoskit_cloud_runtime::Runtime;
 use leptoskit_cloud_runtime::RuntimeError;
 use leptoskit_cloud_runtime::SecretValues;
 
+use crate::backups::BackupMetadata;
+use crate::backups::BackupStore;
 use crate::logs::LogSink;
 
 /// A boxed future, so the traits here work as trait objects.
@@ -113,6 +119,29 @@ pub trait Databases: Send + Sync {
 	) -> Pending<'a, Result<(), String>> {
 		Box::pin(async { Ok(()) })
 	}
+
+	/// Dumps `database` in custom format to `dest`, returning `(bytes, sha256)`
+	/// and aborting if `max_bytes` is exceeded.
+	fn dump_database<'a>(
+		&'a self,
+		_database: &'a str,
+		_max_bytes: Option<u64>,
+		_dest: &'a Path,
+	) -> Pending<'a, Result<(u64, String), String>> {
+		Box::pin(async { Err("this database backend doesn't support database backups".to_owned()) })
+	}
+
+	/// Restores a verified custom-format dump at `dump_path` into `database`
+	/// via a staging database and atomic rename swap.
+	fn restore_database<'a>(
+		&'a self,
+		_database: &'a str,
+		_dump_path: &'a Path,
+	) -> Pending<'a, Result<(), String>> {
+		Box::pin(async {
+			Err("this database backend doesn't support database restores".to_owned())
+		})
+	}
 }
 
 /// A [`Place`] that is a Kubernetes cluster, reached with the worker's own
@@ -122,6 +151,7 @@ pub struct Kubernetes {
 	profile: ClusterProfile,
 	kubeconfig: Option<std::path::PathBuf>,
 	deadline: Duration,
+	egress_metrics_url: Option<String>,
 }
 
 impl Kubernetes {
@@ -132,6 +162,7 @@ impl Kubernetes {
 			profile,
 			kubeconfig: None,
 			deadline,
+			egress_metrics_url: None,
 		}
 	}
 
@@ -146,7 +177,16 @@ impl Kubernetes {
 			profile,
 			kubeconfig: Some(kubeconfig),
 			deadline,
+			egress_metrics_url: None,
 		}
+	}
+
+	/// Configures an optional Prometheus/Traefik metrics URL for per-namespace
+	/// egress collection.
+	#[must_use]
+	pub fn with_egress_metrics_url(mut self, url: impl Into<String>) -> Self {
+		self.egress_metrics_url = Some(url.into());
+		self
 	}
 }
 
@@ -156,7 +196,7 @@ impl Place for Kubernetes {
 		secrets: SecretValues,
 	) -> Pending<'_, Result<Box<dyn Runtime>, RuntimeError>> {
 		Box::pin(async move {
-			let cluster = match &self.kubeconfig {
+			let mut cluster = match &self.kubeconfig {
 				Some(path) => {
 					leptoskit_cloud_runtime::Cluster::from_kubeconfig(
 						path,
@@ -174,6 +214,9 @@ impl Place for Kubernetes {
 					)?
 				}
 			};
+			if let Some(url) = &self.egress_metrics_url {
+				cluster = cluster.with_egress_metrics_url(url.clone());
+			}
 			Ok(Box::new(cluster) as Box<dyn Runtime>)
 		})
 	}
@@ -296,6 +339,10 @@ fn private_lease(
 pub struct ClusterRole {
 	place: Arc<dyn Place>,
 	databases: Option<Arc<dyn Databases>>,
+	backups: Option<BackupStore>,
+	/// Timestamp of the last periodic expired-backup cleanup pass so status
+	/// ticks prune expired dumps without scanning object storage on every tick.
+	last_backup_prune: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 	bounds: Bounds,
 	/// Default per-database disk storage quota in bytes enforced on shared
 	/// Postgres databases (`None` disables quota enforcement).
@@ -398,6 +445,7 @@ impl std::fmt::Debug for ClusterRole {
 		formatter
 			.debug_struct("ClusterRole")
 			.field("databases", &self.databases.is_some())
+			.field("backups", &self.backups.is_some())
 			.field("bounds", &self.bounds)
 			.field("storage_limit_bytes", &self.storage_limit_bytes)
 			.field("tracked_environments", &tracked)
@@ -413,6 +461,8 @@ impl ClusterRole {
 		Self {
 			place,
 			databases: None,
+			backups: None,
+			last_backup_prune: Arc::default(),
 			bounds: Bounds::default(),
 			storage_limit_bytes: Some(
 				crate::postgres::DEFAULT_STORAGE_LIMIT_MIB.saturating_mul(1024 * 1024),
@@ -438,12 +488,49 @@ impl ClusterRole {
 		self
 	}
 
+	/// Stores and retrieves database backups in `backups`.
+	#[must_use]
+	pub fn backups(mut self, backups: BackupStore) -> Self {
+		self.backups = Some(backups);
+		self
+	}
+
 	/// Sets the default per-database disk quota in MiB enforced on shared
 	/// Postgres databases (`0` disables quota enforcement).
 	#[must_use]
 	pub fn storage_limit_mib(mut self, limit_mib: u64) -> Self {
 		self.storage_limit_bytes = (limit_mib > 0).then(|| limit_mib.saturating_mul(1024 * 1024));
 		self
+	}
+
+	/// Deletes expired backups from the configured [`BackupStore`], returning
+	/// the number of dumps removed (`0` when no backup store is configured).
+	///
+	/// # Errors
+	///
+	/// Returns an error if the store cannot be scanned.
+	pub async fn prune_expired_backups(&self) -> Result<usize, String> {
+		let Some(backups) = &self.backups else {
+			return Ok(0);
+		};
+		backups.prune_expired(chrono::Utc::now()).await
+	}
+
+	async fn maybe_prune_expired_backups(&self) {
+		const PRUNE_EVERY: Duration = Duration::from_secs(600);
+		if self.backups.is_none() {
+			return;
+		}
+		let due = self.last_backup_prune.lock().is_ok_and(|mut guard| {
+			let should = guard.is_none_or(|last| last.elapsed() >= PRUNE_EVERY);
+			if should {
+				*guard = Some(std::time::Instant::now());
+			}
+			should
+		});
+		if due && let Err(error) = self.prune_expired_backups().await {
+			eprintln!("leptoskit-cloud-worker: expired backup cleanup failed: {error}");
+		}
 	}
 
 	/// Records `environment` as active on this cluster for periodic status and
@@ -610,6 +697,8 @@ impl ClusterRole {
 		Result<leptoskit_cloud::workers::StatusReceived, crate::client::CallError>,
 	)> {
 		const SCRAPE_CONCURRENCY: usize = 16;
+
+		self.maybe_prune_expired_backups().await;
 
 		let environments = self.tracked_environments();
 		if environments.is_empty() {
@@ -896,17 +985,11 @@ impl ClusterRole {
 			JobInput::SuspendEnvironment(input) => {
 				JobOutcome::SuspendEnvironment(self.suspend(input, log).await)
 			}
-			JobInput::BackupDatabase(_) => {
-				log.line("worker: this worker doesn't take backups yet");
-				JobOutcome::BackupDatabase(BackupOutcome::Failed {
-					reason: "this cluster's worker doesn't take backups yet".to_owned(),
-				})
+			JobInput::BackupDatabase(input) => {
+				JobOutcome::BackupDatabase(self.backup_database(input, log).await)
 			}
-			JobInput::RestoreDatabase(_) => {
-				log.line("worker: this worker doesn't restore backups yet");
-				JobOutcome::RestoreDatabase(RestoreOutcome::Failed {
-					reason: "this cluster's worker doesn't restore backups yet".to_owned(),
-				})
+			JobInput::RestoreDatabase(input) => {
+				JobOutcome::RestoreDatabase(self.restore_database(input, log).await)
 			}
 			// The control plane gives builds to build workers only.
 			JobInput::BuildServer(_) => {
@@ -1179,6 +1262,13 @@ impl ClusterRole {
 			if let Err(reason) = databases.remove(name).await {
 				log.line(format!("worker: the {what}: {reason}"));
 				failed.push(format!("its {what}: {reason}"));
+			} else if let Some(backups) = &self.backups
+				&& let Err(reason) = backups.delete_for_database(name).await
+			{
+				log.line(format!(
+					"worker: couldn't remove backups for {name}: {reason}"
+				));
+				failed.push(format!("its {what} backups: {reason}"));
 			}
 		}
 
@@ -1223,6 +1313,197 @@ impl ClusterRole {
 			}
 		}
 	}
+
+	/// Takes a custom-format Postgres backup of `input.database`, enforcing
+	/// ownership and `max_bytes`, and persists dump + sidecar ownership
+	/// metadata to the configured [`BackupStore`].
+	pub async fn backup_database(
+		&self,
+		input: &BackupDatabaseInput,
+		log: &LogSink,
+	) -> BackupOutcome {
+		let environment = &input.environment.0;
+		if !is_environment_database(environment, &input.database) {
+			let reason = "the database named isn't this environment's".to_owned();
+			log.line(format!("worker: backup refused: {reason}"));
+			return BackupOutcome::Failed { reason };
+		}
+
+		log.line(format!("worker: backing up database `{}`", input.database));
+		match self
+			.take_backup_inner(
+				environment,
+				&input.database,
+				input.backup,
+				input.expires_at,
+				input.max_bytes,
+			)
+			.await
+		{
+			Ok(taken) => {
+				log.line(format!("worker: backup complete ({} bytes)", taken.bytes));
+				BackupOutcome::Taken(taken)
+			}
+			Err(reason) => {
+				log.line(format!("worker: backup failed: {reason}"));
+				BackupOutcome::Failed { reason }
+			}
+		}
+	}
+
+	/// Restores a verified backup dump into `input.database`:
+	///
+	/// 1. Validates `input.location`, sidecar ownership metadata, and dump
+	///    SHA-256 integrity before touching the live database.
+	/// 2. Takes a safety backup of the current live database respecting
+	///    `input.max_bytes` and `input.safety_expires_at`.
+	/// 3. Restores into a fresh staging database (`<db>_restore_<short_id>`)
+	///    owned by the same role with `PUBLIC` revoked, then terminates active
+	///    connections and atomically swaps database names (rolling back on any
+	///    failure so `Failed` always leaves the original database intact).
+	/// 4. Drops the replaced old database and returns `before_restore`.
+	pub async fn restore_database(
+		&self,
+		input: &RestoreDatabaseInput,
+		log: &LogSink,
+	) -> RestoreOutcome {
+		let environment = &input.environment.0;
+		if !is_environment_database(environment, &input.database) {
+			let reason = "the database named isn't this environment's".to_owned();
+			log.line(format!("worker: restore refused: {reason}"));
+			return RestoreOutcome::Failed { reason };
+		}
+
+		let Some(databases) = &self.databases else {
+			let reason = "this cluster's worker has no database server".to_owned();
+			log.line(format!("worker: {reason}"));
+			return RestoreOutcome::Failed { reason };
+		};
+		let Some(backups) = &self.backups else {
+			let reason = "this cluster's worker has no backup storage configured".to_owned();
+			log.line(format!("worker: {reason}"));
+			return RestoreOutcome::Failed { reason };
+		};
+
+		let staged = match tempfile::Builder::new()
+			.prefix("lk-pg-restore-")
+			.suffix(".dump")
+			.tempfile()
+		{
+			Ok(file) => file,
+			Err(error) => {
+				let reason = format!("couldn't create restore staging file: {error}");
+				log.line(format!("worker: {reason}"));
+				return RestoreOutcome::Failed { reason };
+			}
+		};
+
+		log.line(format!(
+			"worker: verifying backup ownership and integrity for `{}`",
+			input.database
+		));
+		if let Err(reason) = backups
+			.load_verified(
+				&input.location,
+				&input.database,
+				environment.environment.id,
+				staged.path(),
+			)
+			.await
+		{
+			log.line(format!("worker: restore refused: {reason}"));
+			return RestoreOutcome::Failed { reason };
+		}
+
+		log.line(format!(
+			"worker: taking safety backup of `{}` before restore",
+			input.database
+		));
+		let safety_backup = match self
+			.take_backup_inner(
+				environment,
+				&input.database,
+				uuid::Uuid::new_v4(),
+				input.safety_expires_at,
+				input.max_bytes,
+			)
+			.await
+		{
+			Ok(taken) => taken,
+			Err(reason) => {
+				let reason = format!("safety backup failed: {reason}");
+				log.line(format!("worker: restore aborted: {reason}"));
+				return RestoreOutcome::Failed { reason };
+			}
+		};
+
+		log.line(format!(
+			"worker: restoring `{}` into staging database and swapping",
+			input.database
+		));
+		if let Err(reason) = databases
+			.restore_database(&input.database, staged.path())
+			.await
+		{
+			log.line(format!("worker: restore failed: {reason}"));
+			return RestoreOutcome::Failed { reason };
+		}
+
+		log.line(format!(
+			"worker: restored `{}` (safety backup {} bytes)",
+			input.database, safety_backup.bytes
+		));
+		RestoreOutcome::Restored {
+			before_restore: Some(safety_backup),
+		}
+	}
+
+	async fn take_backup_inner(
+		&self,
+		environment: &EnvironmentRef,
+		database: &str,
+		backup_id: uuid::Uuid,
+		expires_at: chrono::DateTime<chrono::Utc>,
+		max_bytes: Option<u64>,
+	) -> Result<BackupTaken, String> {
+		let Some(databases) = &self.databases else {
+			return Err("this cluster's worker has no database server".to_owned());
+		};
+		let Some(backups) = &self.backups else {
+			return Err("this cluster's worker has no backup storage configured".to_owned());
+		};
+
+		let temp = tempfile::Builder::new()
+			.prefix("lk-pg-dump-")
+			.suffix(".dump")
+			.tempfile()
+			.map_err(|error| format!("couldn't create temporary backup file: {error}"))?;
+		let (bytes, sha256) = databases
+			.dump_database(database, max_bytes, temp.path())
+			.await?;
+		if let Some(limit) = max_bytes
+			&& bytes > limit
+		{
+			return Err(format!(
+				"database backup exceeded maximum allowed size of {limit} bytes"
+			));
+		}
+
+		let metadata = BackupMetadata {
+			backup_id,
+			environment_id: environment.environment.id,
+			database: database.to_owned(),
+			expires_at,
+			sha256,
+			bytes,
+		};
+		let location = backups.store_from_file(temp.path(), &metadata).await?;
+		Ok(BackupTaken { location, bytes })
+	}
+}
+
+fn is_environment_database(environment: &EnvironmentRef, database: &str) -> bool {
+	database == database_name(environment) || database == notifications_database_name(environment)
 }
 
 #[cfg(test)]
@@ -1545,6 +1826,7 @@ mod tests {
 	fn release(platform: Vec<PlatformService>) -> ReleaseInput {
 		let environment = environment();
 		let spec = leptoskit_cloud_runtime::ReleaseSpec {
+			web_assets: None,
 			platform,
 			deployment: 7,
 			processes: vec![leptoskit_cloud_runtime::Process {

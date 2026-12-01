@@ -473,3 +473,560 @@ async fn shared_database_disk_metering_and_read_only_quota_enforcement() {
 		.get(0);
 	assert_eq!(count, 2);
 }
+
+#[derive(Clone)]
+struct NoopPlace;
+
+impl leptoskit_cloud_worker::cluster::Place for NoopPlace {
+	fn runtime(
+		&self,
+		_secrets: leptoskit_cloud_runtime::SecretValues,
+	) -> leptoskit_cloud_worker::cluster::Pending<
+		'_,
+		Result<Box<dyn leptoskit_cloud_runtime::Runtime>, leptoskit_cloud_runtime::RuntimeError>,
+	> {
+		Box::pin(async {
+			Ok(Box::new(leptoskit_cloud_runtime::testing::Fake::new())
+				as Box<dyn leptoskit_cloud_runtime::Runtime>)
+		})
+	}
+}
+
+fn env_ref(id_num: u128) -> leptoskit_cloud_runtime::EnvironmentRef {
+	let id = uuid::Uuid::from_u128(id_num);
+	leptoskit_cloud_runtime::EnvironmentRef {
+		organization: leptoskit_cloud_runtime::NamedRef {
+			slug: "acme".to_owned(),
+			id: uuid::Uuid::from_u128(10),
+		},
+		project: leptoskit_cloud_runtime::NamedRef {
+			slug: "notes".to_owned(),
+			id: uuid::Uuid::from_u128(20),
+		},
+		environment: leptoskit_cloud_runtime::NamedRef {
+			slug: format!("env-{id_num}"),
+			id,
+		},
+	}
+}
+
+async fn connect_as_tenant(
+	admin_address: &str,
+	db_name: &str,
+	password: &str,
+) -> tokio_postgres::Client {
+	let mut url = url::Url::parse(admin_address).expect("url");
+	url.set_username(db_name).expect("user");
+	url.set_password(Some(password)).expect("pass");
+	url.set_path(&format!("/{db_name}"));
+	let (client, connection) = tokio_postgres::connect(url.as_str(), tokio_postgres::NoTls)
+		.await
+		.expect("tenant connects");
+	tokio::spawn(connection);
+	client
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end PostgreSQL 16 backup, max_bytes, spoofing, restore, safety-backup, and \
+	          rollback integration scenario"
+)]
+#[tokio::test]
+async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_and_rolls_back() {
+	use std::sync::Arc;
+
+	use chrono::Duration as ChronoDuration;
+	use chrono::Utc;
+	use leptoskit_cloud::workers::BackupDatabaseInput;
+	use leptoskit_cloud::workers::BackupOutcome;
+	use leptoskit_cloud::workers::MAX_BACKUP_LOCATION;
+	use leptoskit_cloud::workers::RestoreDatabaseInput;
+	use leptoskit_cloud::workers::RestoreOutcome;
+	use leptoskit_cloud::workers::RuntimeValue;
+	use leptoskit_cloud_worker::LogSink;
+	use leptoskit_cloud_worker::backups::BackupMetadata;
+	use leptoskit_cloud_worker::backups::BackupStore;
+	use leptoskit_cloud_worker::cluster::ClusterRole;
+	use leptoskit_cloud_worker::cluster::database_name;
+	use sha2::Digest as _;
+
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	let postgres = Arc::new(Postgres::new(&address).expect("an address"));
+
+	let env_a = env_ref(0x1111_2222_3333_4444);
+	let env_b = env_ref(0x5555_6666_7777_8888);
+	let db_a = database_name(&env_a);
+	let db_b = database_name(&env_b);
+
+	postgres.ensure(&step(&db_a), "pw-a").await.expect("env_a");
+	postgres.ensure(&step(&db_b), "pw-b").await.expect("env_b");
+
+	let tenant_a = connect_as_tenant(&address, &db_a, "pw-a").await;
+	tenant_a
+		.batch_execute(
+			"CREATE TABLE notes (id INT PRIMARY KEY, body TEXT NOT NULL); INSERT INTO notes \
+			 VALUES (1, 'v1-alpha'), (2, 'v1-beta');",
+		)
+		.await
+		.expect("seed env_a");
+	drop(tenant_a);
+
+	let tenant_b = connect_as_tenant(&address, &db_b, "pw-b").await;
+	tenant_b
+		.batch_execute(
+			"CREATE TABLE secrets (val TEXT NOT NULL); INSERT INTO secrets VALUES ('b-only');",
+		)
+		.await
+		.expect("seed env_b");
+	drop(tenant_b);
+
+	let backup_dir = tempfile::tempdir().expect("backup dir");
+	let role = ClusterRole::new(Arc::new(NoopPlace))
+		.databases(Arc::clone(&postgres) as Arc<dyn leptoskit_cloud_worker::cluster::Databases>)
+		.backups(BackupStore::local(backup_dir.path().to_path_buf()));
+	let (log, _lines) = LogSink::collecting();
+
+	// 1. Take a real custom-format pg_dump backup of env_a.
+	let backup_id = uuid::Uuid::new_v4();
+	let outcome = role
+		.backup_database(
+			&BackupDatabaseInput {
+				environment: RuntimeValue(env_a.clone()),
+				database: db_a.clone(),
+				backup: backup_id,
+				expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	let BackupOutcome::Taken(taken) = outcome else {
+		panic!("expected Taken, got {outcome:?}");
+	};
+	assert!(taken.bytes > 0);
+	assert!(taken.location.len() <= MAX_BACKUP_LOCATION);
+	assert!(!taken.location.chars().any(char::is_control));
+
+	// Sidecar metadata exists and records exact ownership + sha256 + byte
+	// count.
+	let meta_path = backup_dir
+		.path()
+		.join(&db_a)
+		.join(format!("{backup_id}.meta.json"));
+	let meta: BackupMetadata =
+		serde_json::from_slice(&std::fs::read(&meta_path).expect("read meta")).expect("meta json");
+	assert_eq!(meta.database, db_a);
+	assert_eq!(meta.environment_id, env_a.environment.id);
+	assert_eq!(meta.bytes, taken.bytes);
+
+	// 2. max_bytes rejection aborts pg_dump and leaves zero artifact behind.
+	let too_small_id = uuid::Uuid::new_v4();
+	let rejected = role
+		.backup_database(
+			&BackupDatabaseInput {
+				environment: RuntimeValue(env_a.clone()),
+				database: db_a.clone(),
+				backup: too_small_id,
+				expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(16),
+			},
+			&log,
+		)
+		.await;
+	assert!(
+		matches!(rejected, BackupOutcome::Failed { .. }),
+		"{rejected:?}"
+	);
+	assert!(
+		!backup_dir
+			.path()
+			.join(&db_a)
+			.join(format!("{too_small_id}.dump"))
+			.exists()
+	);
+	assert!(
+		!backup_dir
+			.path()
+			.join(&db_a)
+			.join(format!("{too_small_id}.meta.json"))
+			.exists()
+	);
+
+	// 3. Cross-database location spoofing is rejected without touching env_b.
+	let spoofed = role
+		.restore_database(
+			&RestoreDatabaseInput {
+				environment: RuntimeValue(env_b.clone()),
+				database: db_b.clone(),
+				backup: backup_id,
+				location: taken.location.clone(),
+				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	assert!(
+		matches!(&spoofed, RestoreOutcome::Failed { reason } if reason.contains(&db_a)),
+		"{spoofed:?}"
+	);
+	let check_b = connect_as_tenant(&address, &db_b, "pw-b").await;
+	let val: String = check_b
+		.query_one("SELECT val FROM secrets", &[])
+		.await
+		.expect("env_b untouched")
+		.get(0);
+	assert_eq!(val, "b-only");
+	drop(check_b);
+
+	// 4. Mutate/drop data in env_a AND hold an active client session open
+	//    during restore to prove pg_terminate_backend + atomic swap works.
+	let mutator = connect_as_tenant(&address, &db_a, "pw-a").await;
+	mutator
+		.batch_execute(
+			"DROP TABLE notes; CREATE TABLE mutated (x INT PRIMARY KEY); INSERT INTO mutated \
+			 VALUES (999);",
+		)
+		.await
+		.expect("mutate env_a");
+
+	let restored = role
+		.restore_database(
+			&RestoreDatabaseInput {
+				environment: RuntimeValue(env_a.clone()),
+				database: db_a.clone(),
+				backup: backup_id,
+				location: taken.location.clone(),
+				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	drop(mutator);
+	let RestoreOutcome::Restored {
+		before_restore: Some(safety),
+	} = restored
+	else {
+		panic!("expected Restored with safety backup, got {restored:?}");
+	};
+	assert!(safety.bytes > 0);
+
+	// Verify restored data + ownership + PUBLIC lockdown on env_a.
+	let after_a = connect_as_tenant(&address, &db_a, "pw-a").await;
+	let rows: Vec<(i32, String)> = after_a
+		.query("SELECT id, body FROM notes ORDER BY id", &[])
+		.await
+		.expect("notes restored")
+		.into_iter()
+		.map(|r| (r.get(0), r.get(1)))
+		.collect();
+	assert_eq!(
+		rows,
+		vec![(1, "v1-alpha".to_owned()), (2, "v1-beta".to_owned())]
+	);
+	assert!(
+		after_a.query("SELECT x FROM mutated", &[]).await.is_err(),
+		"mutated table should be gone after restore"
+	);
+	drop(after_a);
+
+	let public_can_connect: bool = admin
+		.query_one(
+			"SELECT bool_or(acl::text LIKE '=%') FROM pg_database, unnest(datacl) AS acl WHERE \
+			 datname = $1",
+			&[&db_a],
+		)
+		.await
+		.expect("check acl")
+		.get::<_, Option<bool>>(0)
+		.unwrap_or(false);
+	assert!(
+		!public_can_connect,
+		"PUBLIC must remain revoked after restore"
+	);
+
+	// 5. Restore the `before_restore` safety backup to prove it holds the exact
+	//    pre-restore mutated state!
+	let undo = role
+		.restore_database(
+			&RestoreDatabaseInput {
+				environment: RuntimeValue(env_a.clone()),
+				database: db_a.clone(),
+				backup: uuid::Uuid::new_v4(),
+				location: safety.location.clone(),
+				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	assert!(matches!(undo, RestoreOutcome::Restored { .. }), "{undo:?}");
+	let undone_a = connect_as_tenant(&address, &db_a, "pw-a").await;
+	let x: i32 = undone_a
+		.query_one("SELECT x FROM mutated", &[])
+		.await
+		.expect("safety backup restored mutated state")
+		.get(0);
+	assert_eq!(x, 999);
+	drop(undone_a);
+
+	// 6. Corrupt dump (with matching sidecar SHA-256 so it reaches pg_restore)
+	//    fails cleanly, removes staging DB, and leaves live env_a intact.
+	let corrupt_id = uuid::Uuid::new_v4();
+	let corrupt_bytes = b"not-a-valid-pg-custom-dump-archive";
+	let corrupt_meta = BackupMetadata {
+		backup_id: corrupt_id,
+		environment_id: env_a.environment.id,
+		database: db_a.clone(),
+		expires_at: Utc::now() + ChronoDuration::hours(24),
+		sha256: hex::encode(sha2::Sha256::digest(corrupt_bytes)),
+		bytes: corrupt_bytes.len() as u64,
+	};
+	let corrupt_tmp = backup_dir.path().join("corrupt.tmp");
+	std::fs::write(&corrupt_tmp, corrupt_bytes).expect("write corrupt");
+	let corrupt_loc = BackupStore::local(backup_dir.path().to_path_buf())
+		.store_from_file(&corrupt_tmp, &corrupt_meta)
+		.await
+		.expect("store corrupt");
+
+	let failed_restore = role
+		.restore_database(
+			&RestoreDatabaseInput {
+				environment: RuntimeValue(env_a.clone()),
+				database: db_a.clone(),
+				backup: corrupt_id,
+				location: corrupt_loc,
+				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	assert!(
+		matches!(&failed_restore, RestoreOutcome::Failed { reason } if reason.contains("pg_restore")),
+		"{failed_restore:?}"
+	);
+
+	// Live env_a still has mutated(999) and no leftover _restore_ staging DBs.
+	let intact_a = connect_as_tenant(&address, &db_a, "pw-a").await;
+	let x_after: i32 = intact_a
+		.query_one("SELECT x FROM mutated", &[])
+		.await
+		.expect("live DB intact after failed restore")
+		.get(0);
+	assert_eq!(x_after, 999);
+	drop(intact_a);
+
+	let staging_left: i64 = admin
+		.query_one(
+			"SELECT count(*) FROM pg_database WHERE datname LIKE $1",
+			&[&format!("{db_a}_restore_%")],
+		)
+		.await
+		.expect("check staging")
+		.get(0);
+	assert_eq!(staging_left, 0, "staging database must be cleaned up");
+}
+
+type FakeS3Store = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+async fn fake_backup_s3_handler(
+	leptoskit_axum::axum::extract::State(store): leptoskit_axum::axum::extract::State<FakeS3Store>,
+	method: leptoskit_axum::axum::http::Method,
+	uri: leptoskit_axum::axum::http::Uri,
+	headers: leptoskit_axum::axum::http::HeaderMap,
+	body: leptoskit_axum::axum::body::Bytes,
+) -> leptoskit_axum::axum::response::Response {
+	use leptoskit_axum::axum::http::Method;
+	use leptoskit_axum::axum::http::StatusCode;
+	use leptoskit_axum::axum::response::IntoResponse as _;
+
+	let auth_ok = headers
+		.get("authorization")
+		.and_then(|v| v.to_str().ok())
+		.is_some_and(|a| a.starts_with("AWS4-HMAC-SHA256 Credential=AKIA-BK/"));
+	if !auth_ok {
+		return StatusCode::FORBIDDEN.into_response();
+	}
+	let path = uri.path().trim_start_matches('/');
+	let mut guard = store.lock().expect("lock");
+	if method == Method::GET && uri.query().is_some_and(|q| q.contains("list-type=2")) {
+		let bucket_prefix = format!("{path}/");
+		let mut xml = String::from("<ListBucketResult>");
+		for full_key in guard.keys() {
+			if let Some(rel) = full_key.strip_prefix(&bucket_prefix) {
+				xml.push_str("<Contents><Key>");
+				xml.push_str(rel);
+				xml.push_str("</Key></Contents>");
+			}
+		}
+		xml.push_str("</ListBucketResult>");
+		return (StatusCode::OK, xml).into_response();
+	}
+	match method {
+		Method::PUT => {
+			guard.insert(path.to_owned(), body.to_vec());
+			StatusCode::OK.into_response()
+		}
+		Method::GET => {
+			match guard.get(path) {
+				Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
+				None => StatusCode::NOT_FOUND.into_response(),
+			}
+		}
+		Method::DELETE => {
+			guard.remove(path);
+			StatusCode::NO_CONTENT.into_response()
+		}
+		_ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+	}
+}
+
+async fn spawn_fake_backup_s3() -> (
+	std::net::SocketAddr,
+	FakeS3Store,
+	tokio::task::JoinHandle<()>,
+) {
+	let objects: FakeS3Store = std::sync::Arc::default();
+	let app = leptoskit_axum::axum::Router::new()
+		.fallback(leptoskit_axum::axum::routing::any(fake_backup_s3_handler))
+		.with_state(std::sync::Arc::clone(&objects));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+		.await
+		.expect("bind");
+	let addr = listener.local_addr().expect("addr");
+	let s3_task = tokio::spawn(async move {
+		leptoskit_axum::axum::serve(listener, app)
+			.await
+			.expect("serve");
+	});
+	(addr, objects, s3_task)
+}
+
+#[tokio::test]
+async fn backup_and_restore_over_loopback_s3_http_server() {
+	use std::sync::Arc;
+
+	use chrono::Duration as ChronoDuration;
+	use chrono::Utc;
+	use leptoskit_cloud::workers::BackupDatabaseInput;
+	use leptoskit_cloud::workers::BackupOutcome;
+	use leptoskit_cloud::workers::RestoreDatabaseInput;
+	use leptoskit_cloud::workers::RestoreOutcome;
+	use leptoskit_cloud::workers::RuntimeValue;
+	use leptoskit_cloud_worker::LogSink;
+	use leptoskit_cloud_worker::backups::BackupStore;
+	use leptoskit_cloud_worker::cluster::ClusterRole;
+	use leptoskit_cloud_worker::cluster::database_name;
+	use leptoskit_cloud_worker::s3::S3Client;
+	use leptoskit_cloud_worker::s3::S3Credentials;
+	use leptoskit_cloud_worker::s3::S3Target;
+
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, _admin) = administrator(&server).await;
+	let postgres = Arc::new(Postgres::new(&address).expect("an address"));
+	let (addr, objects, s3_task) = spawn_fake_backup_s3().await;
+
+	let client = S3Client::new(
+		S3Target {
+			bucket: "lk-backups".to_owned(),
+			endpoint: format!("http://{addr}"),
+			region: "auto".to_owned(),
+			prefix: Some("eu-1".to_owned()),
+		},
+		S3Credentials::new("AKIA-BK", "SECRET-BK").expect("creds"),
+	)
+	.expect("s3 client");
+
+	let env = env_ref(0x9999_aaaa_bbbb_cccc);
+	let db_name = database_name(&env);
+	postgres.ensure(&step(&db_name), "pw-s3").await.expect("db");
+
+	let tenant = connect_as_tenant(&address, &db_name, "pw-s3").await;
+	tenant
+		.batch_execute(
+			"CREATE TABLE ledger (id INT PRIMARY KEY, amount INT); INSERT INTO ledger VALUES (1, \
+			 420);",
+		)
+		.await
+		.expect("seed");
+	drop(tenant);
+
+	let role = ClusterRole::new(Arc::new(NoopPlace))
+		.databases(Arc::clone(&postgres) as Arc<dyn leptoskit_cloud_worker::cluster::Databases>)
+		.backups(BackupStore::s3(client));
+	let (log, _lines) = LogSink::collecting();
+
+	// Backup into S3 (already expired timestamp so we can also test prune!).
+	let backup_id = uuid::Uuid::new_v4();
+	let outcome = role
+		.backup_database(
+			&BackupDatabaseInput {
+				environment: RuntimeValue(env.clone()),
+				database: db_name.clone(),
+				backup: backup_id,
+				expires_at: Utc::now() - ChronoDuration::minutes(5),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	let BackupOutcome::Taken(taken) = outcome else {
+		panic!("expected S3 Taken, got {outcome:?}");
+	};
+	assert!(taken.location.starts_with("s3://lk-backups/eu-1/backups/"));
+	assert!(taken.bytes > 0);
+	assert_eq!(objects.lock().expect("lock").len(), 2); // .dump + .meta.json
+
+	// Wipe data, then restore from S3.
+	let tenant = connect_as_tenant(&address, &db_name, "pw-s3").await;
+	tenant
+		.batch_execute("DELETE FROM ledger;")
+		.await
+		.expect("wipe");
+	drop(tenant);
+
+	let restored = role
+		.restore_database(
+			&RestoreDatabaseInput {
+				environment: RuntimeValue(env.clone()),
+				database: db_name.clone(),
+				backup: backup_id,
+				location: taken.location.clone(),
+				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
+				max_bytes: Some(10 * 1024 * 1024),
+			},
+			&log,
+		)
+		.await;
+	let RestoreOutcome::Restored {
+		before_restore: Some(safety),
+	} = restored
+	else {
+		panic!("expected S3 Restored, got {restored:?}");
+	};
+	assert!(safety.location.starts_with("s3://lk-backups/eu-1/backups/"));
+
+	let tenant = connect_as_tenant(&address, &db_name, "pw-s3").await;
+	let amount: i32 = tenant
+		.query_one("SELECT amount FROM ledger WHERE id = 1", &[])
+		.await
+		.expect("restored row")
+		.get(0);
+	assert_eq!(amount, 420);
+	drop(tenant);
+
+	// Prune removes the expired backup while keeping the non-expired safety
+	// backup.
+	let pruned = role.prune_expired_backups().await.expect("prune s3");
+	assert_eq!(pruned, 1);
+	assert_eq!(objects.lock().expect("lock").len(), 2);
+
+	s3_task.abort();
+}

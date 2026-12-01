@@ -156,6 +156,20 @@ pub struct BuildAppArgs {
 		default_value = DEFAULT_WEB_ASSETS_PREFIX
 	)]
 	pub web_assets_prefix: String,
+	/// Optional S3/R2 bucket to upload staged content-addressed static web
+	/// assets to via AWS `SigV4` (`HEAD` dedup + immutable `PUT`). Must be set
+	/// alongside `--web-assets-s3-endpoint` and `--web-assets-s3-region`.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_BUCKET")]
+	pub web_assets_s3_bucket: Option<String>,
+	/// Optional HTTPS S3/R2 endpoint URL for static web asset uploads.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_ENDPOINT")]
+	pub web_assets_s3_endpoint: Option<String>,
+	/// Optional S3/R2 signing region for static web asset uploads.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_REGION")]
+	pub web_assets_s3_region: Option<String>,
+	/// Optional object-key prefix under the S3/R2 web assets bucket.
+	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_PREFIX")]
+	pub web_assets_s3_prefix: Option<String>,
 }
 
 /// Validated S3-compatible remote `BuildKit` cache target (e.g. Cloudflare R2
@@ -361,13 +375,39 @@ async fn build_and_push(
 	rotate_cache_export(cache.as_ref()).await;
 	let digest = read_metadata_digest(metadata_file.path()).await?;
 
-	let web_assets = if let Some(raw_assets_dir) = &args.web_assets_dir {
-		let assets_dir = resolve_assets_dir(source, raw_assets_dir)?;
-		let staging_dir = args.web_assets_staging_dir.clone();
+	let web_assets_s3 = resolve_web_assets_s3(args)?;
+	let extracted;
+	let assets_dir = if let Some(dir) = &args.web_assets_dir {
+		Some(resolve_assets_dir(source, dir)?)
+	} else if web_assets_s3.is_some() && request.targets.iter().any(|target| target == "web") {
+		extracted =
+			extract_image_assets(&resolved, &ctx, &request.image_repository, &digest).await?;
+		Some(extracted.path().join("pkg"))
+	} else {
+		None
+	};
+	let web_assets = if let Some(assets_dir) = assets_dir {
+		let temp_stage = if web_assets_s3.is_some() && args.web_assets_staging_dir.is_none() {
+			Some(
+				tempfile::Builder::new()
+					.prefix("lk-web-assets-")
+					.tempdir()
+					.map_err(|error| {
+						format!("couldn't create temporary web assets staging dir: {error}")
+					})?,
+			)
+		} else {
+			None
+		};
+		let staging_dir = args
+			.web_assets_staging_dir
+			.clone()
+			.or_else(|| temp_stage.as_ref().map(|dir| dir.path().to_path_buf()));
 		let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
 		let assets_started = Instant::now();
-		let offloaded = tokio::task::spawn_blocking(move || {
-			collect_and_stage_web_assets(&assets_dir, staging_dir.as_deref(), &prefix)
+		let stage_for_task = staging_dir.clone();
+		let mut offloaded = tokio::task::spawn_blocking(move || {
+			collect_and_stage_web_assets(&assets_dir, stage_for_task.as_deref(), &prefix)
 		})
 		.await
 		.map_err(|error| format!("static web assets staging task failed: {error}"))??;
@@ -376,6 +416,23 @@ async fn build_and_push(
 			millis: elapsed_millis(assets_started),
 			cached_percent: None,
 		});
+
+		if let (Some(target), Some(stage)) = (web_assets_s3, staging_dir.as_deref()) {
+			let upload_started = Instant::now();
+			let credentials = crate::s3::S3Credentials::from_env()?;
+			let client = crate::s3::S3Client::new(target, credentials)?;
+			let summary =
+				upload_staged_web_assets(&client, stage, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY)
+					.await?;
+			steps.push(BuildStep {
+				name: "upload static web assets".to_owned(),
+				millis: elapsed_millis(upload_started),
+				cached_percent: None,
+			});
+			if let WebAssets::Offloaded(info) = &mut offloaded {
+				info.location = Some(summary.location);
+			}
+		}
 		Some(offloaded)
 	} else {
 		Some(WebAssets::InImage {
@@ -420,6 +477,8 @@ fn validate_inputs(
 	if args.web_assets_dir.is_some() {
 		validate_web_assets_prefix(&args.web_assets_prefix)?;
 	}
+
+	let _ = resolve_web_assets_s3(args)?;
 
 	resolve_remote_cache(args, cache_scope)
 }
@@ -587,7 +646,17 @@ fn resolve_assets_dir(source: &Path, raw: &Path) -> Result<PathBuf, String> {
 		}
 	}
 
-	Ok(source.join(raw))
+	let path = source.join(raw);
+	let root = source
+		.canonicalize()
+		.map_err(|error| format!("couldn't resolve source: {error}"))?;
+	if !path
+		.canonicalize()
+		.is_ok_and(|target| target.starts_with(root))
+	{
+		return Err("web assets directory is missing or outside the source tree".into());
+	}
+	Ok(path)
 }
 
 /// Discovers static web assets under `assets_dir`, hashes every regular file
@@ -717,6 +786,247 @@ pub fn collect_and_stage_web_assets(
 		total_bytes,
 		location: staging_dir.map(|path| path.display().to_string()),
 	})))
+}
+
+/// Default concurrent S3/R2 `HEAD`/`PUT` operations during static web-asset
+/// offload.
+pub const DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY: usize = 8;
+
+/// Immutable caching header attached to every content-addressed web asset
+/// uploaded to object storage / CDN.
+pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+
+/// Summary returned by [`upload_staged_web_assets`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebAssetsUploadSummary {
+	/// Number of objects uploaded via `PUT` (including `manifest.json`).
+	pub uploaded: usize,
+	/// Number of objects skipped because `HEAD` already reported a matching
+	/// object with identical byte length.
+	pub skipped: usize,
+	/// S3 object key of the uploaded immutable manifest.
+	pub manifest_key: String,
+	/// Credential-free `s3://<bucket>/<manifest_key>` location.
+	pub location: String,
+}
+
+fn resolve_web_assets_s3(args: &BuildAppArgs) -> Result<Option<crate::s3::S3Target>, String> {
+	let any_s3 = args.web_assets_s3_bucket.is_some()
+		|| args.web_assets_s3_endpoint.is_some()
+		|| args.web_assets_s3_region.is_some()
+		|| args.web_assets_s3_prefix.is_some();
+	if !any_s3 {
+		return Ok(None);
+	}
+	let bucket = args.web_assets_s3_bucket.as_deref().ok_or_else(|| {
+		"S3 web assets upload requires --web-assets-s3-bucket, --web-assets-s3-endpoint, and \
+		 --web-assets-s3-region"
+			.to_owned()
+	})?;
+	let endpoint = args.web_assets_s3_endpoint.as_deref().ok_or_else(|| {
+		"S3 web assets upload requires --web-assets-s3-bucket, --web-assets-s3-endpoint, and \
+		 --web-assets-s3-region"
+			.to_owned()
+	})?;
+	let region = args.web_assets_s3_region.as_deref().ok_or_else(|| {
+		"S3 web assets upload requires --web-assets-s3-bucket, --web-assets-s3-endpoint, and \
+		 --web-assets-s3-region"
+			.to_owned()
+	})?;
+	let prefix = match args.web_assets_s3_prefix.as_deref() {
+		Some(raw) => crate::s3::validate_prefix("web assets S3 prefix", raw)?,
+		None => None,
+	};
+	Ok(Some(crate::s3::S3Target {
+		bucket: crate::s3::validate_bucket("web assets S3 bucket", bucket)?,
+		endpoint: crate::s3::validate_endpoint("web assets S3 endpoint", endpoint)?,
+		region: crate::s3::validate_region("web assets S3 region", region)?,
+		prefix,
+	}))
+}
+
+/// Determines the HTTP `Content-Type` and optional `Content-Encoding` (`br` or
+/// `gzip` for pre-compressed `.br` / `.gz` companions) for a static web asset
+/// path.
+#[must_use]
+pub fn content_type_and_encoding(path: &str) -> (&'static str, Option<&'static str>) {
+	let lower = path.to_ascii_lowercase();
+	let (inner, encoding) = if let Some(stripped) = lower.strip_suffix(".br") {
+		(stripped, Some("br"))
+	} else if let Some(stripped) = lower.strip_suffix(".gz") {
+		(stripped, Some("gzip"))
+	} else {
+		(lower.as_str(), None)
+	};
+
+	let extension = inner.rsplit_once('.').map_or("", |(_, ext)| ext);
+	let content_type = match extension {
+		"wasm" => "application/wasm",
+		"js" | "mjs" => "text/javascript; charset=utf-8",
+		"css" => "text/css; charset=utf-8",
+		"html" | "htm" => "text/html; charset=utf-8",
+		"svg" => "image/svg+xml",
+		"png" => "image/png",
+		"jpg" | "jpeg" => "image/jpeg",
+		"webp" => "image/webp",
+		"avif" => "image/avif",
+		"woff2" => "font/woff2",
+		"json" | "map" => "application/json",
+		"txt" => "text/plain; charset=utf-8",
+		_ => "application/octet-stream",
+	};
+	(content_type, encoding)
+}
+
+/// Uploads content-addressed web assets staged in `staging_dir`
+/// (`manifest.json` and `blobs/sha256/<hash>`) to an S3/R2 bucket using AWS
+/// `SigV4`.
+///
+/// For each unique content-addressed blob and the manifest, issues a `HEAD`
+/// check first and skips `PUT` when the object is already present with the
+/// exact expected byte length. Uploads run concurrently up to
+/// `max_concurrency` (clamped to `>= 1`) with
+/// `Cache-Control: public, max-age=31536000, immutable` and accurate
+/// `Content-Type` / `Content-Encoding`.
+///
+/// # Errors
+///
+/// Returns an error if `manifest.json` or any staged blob cannot be read, or
+/// if any S3 `HEAD` or `PUT` fails.
+pub async fn upload_staged_web_assets(
+	client: &crate::s3::S3Client,
+	staging_dir: &Path,
+	max_concurrency: usize,
+) -> Result<WebAssetsUploadSummary, String> {
+	let manifest_path = staging_dir.join("manifest.json");
+	let manifest_bytes = tokio::fs::read(&manifest_path).await.map_err(|error| {
+		format!(
+			"couldn't read staged web asset manifest `{}`: {error}",
+			manifest_path.display()
+		)
+	})?;
+	let manifest: WebAssetManifest = serde_json::from_slice(&manifest_bytes)
+		.map_err(|error| format!("invalid staged web asset manifest JSON: {error}"))?;
+	let manifest_hex = hex::encode(sha2::Sha256::digest(&manifest_bytes));
+
+	struct StagedBlobUpload {
+		digest: String,
+		key: String,
+		local_path: PathBuf,
+		expected_bytes: u64,
+		content_type: &'static str,
+		content_encoding: Option<&'static str>,
+	}
+
+	// Deduplicate by content-addressed blob key while preserving deterministic
+	// order and accurate MIME metadata from the asset path.
+	let mut upload_items: Vec<StagedBlobUpload> = Vec::new();
+	for entry in &manifest.files {
+		if entry.sha256.len() != 64
+			|| !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
+			|| entry.path.split('/').any(|part| {
+				part.is_empty()
+					|| part == "."
+					|| part == ".."
+					|| part.contains(['\\', '?', '#'])
+					|| part.chars().any(char::is_control)
+			}) {
+			return Err("invalid staged asset path or digest".into());
+		}
+		let local_path = staging_dir.join(&entry.blob);
+		let key = client.prefixed_key(&format!("assets/{manifest_hex}/{}", entry.path));
+		let (content_type, content_encoding) = content_type_and_encoding(&entry.path);
+		upload_items.push(StagedBlobUpload {
+			digest: entry.sha256.clone(),
+			key,
+			local_path,
+			expected_bytes: entry.bytes,
+			content_type,
+			content_encoding,
+		});
+	}
+
+	let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(
+		max_concurrency.clamp(1, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY),
+	));
+	let mut tasks = tokio::task::JoinSet::new();
+
+	for item in upload_items {
+		let permit = std::sync::Arc::clone(&permits)
+			.acquire_owned()
+			.await
+			.map_err(|_| "web assets upload semaphore closed".to_owned())?;
+		let client = client.clone();
+		tasks.spawn(async move {
+			let _permit = permit;
+			if let Some(existing) = client.head_object(&item.key).await?
+				&& existing == item.expected_bytes
+			{
+				return Ok::<bool, String>(false);
+			}
+			let body = tokio::fs::read(&item.local_path).await.map_err(|error| {
+				format!(
+					"couldn't read staged blob `{}`: {error}",
+					item.local_path.display()
+				)
+			})?;
+			if hex::encode(sha2::Sha256::digest(&body)) != item.digest {
+				return Err("staged asset changed before upload".to_owned());
+			}
+			client
+				.put_object(
+					&item.key,
+					body,
+					Some(item.content_type),
+					Some(IMMUTABLE_CACHE_CONTROL),
+					item.content_encoding,
+				)
+				.await?;
+			Ok(true)
+		});
+	}
+
+	let mut uploaded = 0_usize;
+	let mut skipped = 0_usize;
+	while let Some(joined) = tasks.join_next().await {
+		let did_upload =
+			joined.map_err(|error| format!("web asset upload task panicked: {error}"))??;
+		if did_upload {
+			uploaded += 1;
+		} else {
+			skipped += 1;
+		}
+	}
+
+	// Upload the immutable manifest last so it only becomes visible once every
+	// referenced blob is present in object storage.
+	let manifest_key = client.prefixed_key(&format!("manifests/{manifest_hex}.json"));
+	let manifest_len = manifest_bytes.len() as u64;
+	if let Some(existing) = client.head_object(&manifest_key).await?
+		&& existing == manifest_len
+	{
+		skipped += 1;
+	} else {
+		client
+			.put_object(
+				&manifest_key,
+				manifest_bytes,
+				Some("application/json"),
+				Some(IMMUTABLE_CACHE_CONTROL),
+				None,
+			)
+			.await?;
+		uploaded += 1;
+	}
+
+	let location = client.s3_uri(&manifest_key);
+	Ok(WebAssetsUploadSummary {
+		uploaded,
+		skipped,
+		manifest_key,
+		location,
+	})
 }
 
 fn validate_csv_safe(label: &str, value: &str) -> Result<(), String> {
@@ -1007,6 +1317,81 @@ async fn invoke_backend(
 		.status()
 		.await
 		.map_err(|error| format!("couldn't run {}: {error}", invocation.program.display()))
+}
+
+/// Exports only the built web package from the immutable image selected by
+/// `BuildKit`.
+async fn extract_image_assets(
+	backend: &ResolvedBackend,
+	ctx: &BuildContext<'_>,
+	repository: &str,
+	digest: &Digest,
+) -> Result<tempfile::TempDir, String> {
+	if repository.is_empty()
+		|| !repository.bytes().all(|byte| {
+			byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
+		}) {
+		return Err("invalid build image repository".into());
+	}
+	let workspace = tempfile::tempdir().map_err(|error| error.to_string())?;
+	let context = workspace.path().join("context");
+	let output = workspace.path().join("pkg");
+	tokio::fs::create_dir(&context)
+		.await
+		.map_err(|error| error.to_string())?;
+	tokio::fs::write(
+		context.join("Dockerfile"),
+		format!(
+			"FROM {repository}@{digest} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ \
+			 /\n"
+		),
+	)
+	.await
+	.map_err(|error| error.to_string())?;
+	let (program, mut args) = match backend {
+		ResolvedBackend::Buildctl(path) => {
+			(
+				path.as_path(),
+				vec![
+					"build".into(),
+					"--frontend".into(),
+					"dockerfile.v0".into(),
+					"--local".into(),
+					format!("context={}", context.display()),
+					"--local".into(),
+					format!("dockerfile={}", context.display()),
+				],
+			)
+		}
+		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
+	};
+	if let Some(platform) = ctx.platform {
+		match backend {
+			ResolvedBackend::Buildctl(_) => {
+				args.extend(["--opt".into(), format!("platform={platform}")]);
+			}
+			ResolvedBackend::Docker => args.extend(["--platform".into(), platform.into()]),
+		}
+	}
+	args.extend([
+		"--output".into(),
+		format!("type=local,dest={}", output.display()),
+	]);
+	if matches!(backend, ResolvedBackend::Docker) {
+		args.push(context.display().to_string());
+	}
+	let command = wrap_with_sandbox_runner(ctx.sandbox_runner, program, args);
+	let status = tokio::process::Command::new(command.program)
+		.kill_on_drop(true)
+		.args(command.args)
+		.current_dir(&context)
+		.status()
+		.await
+		.map_err(|error| format!("couldn't export web assets: {error}"))?;
+	if !status.success() {
+		return Err(format!("web asset export failed: {status}"));
+	}
+	Ok(workspace)
 }
 
 async fn read_metadata_digest(path: &Path) -> Result<Digest, String> {
@@ -1323,6 +1708,10 @@ mod tests {
 			web_assets_dir: None,
 			web_assets_staging_dir: None,
 			web_assets_prefix: DEFAULT_WEB_ASSETS_PREFIX.to_owned(),
+			web_assets_s3_bucket: None,
+			web_assets_s3_endpoint: None,
+			web_assets_s3_region: None,
+			web_assets_s3_prefix: None,
 		}
 	}
 
@@ -1780,5 +2169,294 @@ mod tests {
 			.await
 			.expect_err("must reject symlink Dockerfile");
 		assert!(err.contains("symlink"), "{err}");
+	}
+
+	#[test]
+	fn content_type_and_encoding_covers_web_assets_and_compressed_companions() {
+		assert_eq!(
+			content_type_and_encoding("app.wasm"),
+			("application/wasm", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("app.wasm.br"),
+			("application/wasm", Some("br"))
+		);
+		assert_eq!(
+			content_type_and_encoding("app.js.gz"),
+			("text/javascript; charset=utf-8", Some("gzip"))
+		);
+		assert_eq!(
+			content_type_and_encoding("chunk.mjs"),
+			("text/javascript; charset=utf-8", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("styles.css"),
+			("text/css; charset=utf-8", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("index.html"),
+			("text/html; charset=utf-8", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("logo.svg"),
+			("image/svg+xml", None)
+		);
+		assert_eq!(content_type_and_encoding("hero.png"), ("image/png", None));
+		assert_eq!(content_type_and_encoding("photo.jpg"), ("image/jpeg", None));
+		assert_eq!(content_type_and_encoding("img.webp"), ("image/webp", None));
+		assert_eq!(content_type_and_encoding("img.avif"), ("image/avif", None));
+		assert_eq!(
+			content_type_and_encoding("font.woff2"),
+			("font/woff2", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("manifest.json"),
+			("application/json", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("robots.txt"),
+			("text/plain; charset=utf-8", None)
+		);
+		assert_eq!(
+			content_type_and_encoding("app.js.map"),
+			("application/json", None)
+		);
+	}
+
+	#[test]
+	fn web_assets_s3_validation_rejects_partial_or_invalid_inputs() {
+		let dir = tempfile::tempdir().expect("tempdir");
+
+		let mut partial = sample_args(dir.path());
+		partial.web_assets_s3_bucket = Some("lk-assets".to_owned());
+		assert!(validate_inputs(&partial, dir.path(), "repo:d-1", "a-b").is_err());
+
+		let mut bad_prefix = sample_args(dir.path());
+		bad_prefix.web_assets_s3_bucket = Some("lk-assets".to_owned());
+		bad_prefix.web_assets_s3_endpoint = Some("https://r2.example.com".to_owned());
+		bad_prefix.web_assets_s3_region = Some("auto".to_owned());
+		bad_prefix.web_assets_s3_prefix = Some("good/../escape".to_owned());
+		assert!(validate_inputs(&bad_prefix, dir.path(), "repo:d-1", "a-b").is_err());
+	}
+
+	#[derive(Clone, Debug)]
+	struct StoredObject {
+		body: Vec<u8>,
+		content_type: Option<String>,
+		cache_control: Option<String>,
+		content_encoding: Option<String>,
+		authorization: Option<String>,
+	}
+
+	#[derive(Default)]
+	struct FakeS3 {
+		objects: BTreeMap<String, StoredObject>,
+		head_count: usize,
+		put_count: usize,
+	}
+
+	async fn fake_s3_handler(
+		leptoskit_axum::axum::extract::State(store): leptoskit_axum::axum::extract::State<
+			std::sync::Arc<std::sync::Mutex<FakeS3>>,
+		>,
+		method: leptoskit_axum::axum::http::Method,
+		uri: leptoskit_axum::axum::http::Uri,
+		headers: leptoskit_axum::axum::http::HeaderMap,
+		body: leptoskit_axum::axum::body::Bytes,
+	) -> leptoskit_axum::axum::response::Response {
+		use leptoskit_axum::axum::http::Method;
+		use leptoskit_axum::axum::http::StatusCode;
+		use leptoskit_axum::axum::response::IntoResponse as _;
+
+		let auth = headers
+			.get("authorization")
+			.and_then(|v| v.to_str().ok())
+			.map(str::to_owned);
+		if auth
+			.as_deref()
+			.is_none_or(|a| !a.starts_with("AWS4-HMAC-SHA256 Credential=AKIA-TEST/"))
+			|| headers.get("x-amz-date").is_none()
+			|| headers.get("x-amz-content-sha256").is_none()
+		{
+			return StatusCode::FORBIDDEN.into_response();
+		}
+		let key = uri.path().trim_start_matches('/').to_owned();
+		let mut guard = store.lock().expect("lock");
+		match method {
+			Method::HEAD => {
+				guard.head_count += 1;
+				match guard.objects.get(&key) {
+					Some(obj) => {
+						(
+							StatusCode::OK,
+							[("content-length", obj.body.len().to_string())],
+						)
+							.into_response()
+					}
+					None => StatusCode::NOT_FOUND.into_response(),
+				}
+			}
+			Method::PUT => {
+				guard.put_count += 1;
+				guard.objects.insert(
+					key,
+					StoredObject {
+						body: body.to_vec(),
+						content_type: headers
+							.get("content-type")
+							.and_then(|v| v.to_str().ok())
+							.map(str::to_owned),
+						cache_control: headers
+							.get("cache-control")
+							.and_then(|v| v.to_str().ok())
+							.map(str::to_owned),
+						content_encoding: headers
+							.get("content-encoding")
+							.and_then(|v| v.to_str().ok())
+							.map(str::to_owned),
+						authorization: auth,
+					},
+				);
+				StatusCode::OK.into_response()
+			}
+			_ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+		}
+	}
+
+	async fn spawn_fake_s3() -> (
+		std::net::SocketAddr,
+		std::sync::Arc<std::sync::Mutex<FakeS3>>,
+		tokio::task::JoinHandle<()>,
+	) {
+		let store = std::sync::Arc::new(std::sync::Mutex::new(FakeS3::default()));
+		let app = leptoskit_axum::axum::Router::new()
+			.fallback(leptoskit_axum::axum::routing::any(fake_s3_handler))
+			.with_state(std::sync::Arc::clone(&store));
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+			.await
+			.expect("bind");
+		let addr = listener.local_addr().expect("addr");
+		let server = tokio::spawn(async move {
+			leptoskit_axum::axum::serve(listener, app)
+				.await
+				.expect("serve");
+		});
+		(addr, store, server)
+	}
+
+	#[tokio::test]
+	async fn web_assets_s3_upload_verifies_sigv4_headers_content_types_and_head_dedup() {
+		let (addr, store, server) = spawn_fake_s3().await;
+
+		let dir = tempfile::tempdir().expect("tempdir");
+		let assets = dir.path().join("pkg");
+		let staging_dir = dir.path().join("stage");
+		std::fs::create_dir_all(&assets).expect("mkdir");
+		std::fs::write(assets.join("app.wasm"), b"wasm-binary-bytes").expect("wasm");
+		std::fs::write(assets.join("app.wasm.br"), b"brotli-wasm").expect("wasm.br");
+		std::fs::write(assets.join("app.js.gz"), b"gzip-js").expect("js.gz");
+		std::fs::write(assets.join("style.css"), b"body{color:red}").expect("css");
+		for i in 0..6 {
+			std::fs::write(
+				assets.join(format!("chunk_{i}.mjs")),
+				format!("export const n={i};"),
+			)
+			.expect("chunk");
+		}
+
+		collect_and_stage_web_assets(&assets, Some(&staging_dir), "/pkg").expect("stage");
+
+		let client = crate::s3::S3Client::new(
+			crate::s3::S3Target {
+				bucket: "lk-assets".to_owned(),
+				endpoint: format!("http://{addr}"),
+				region: "auto".to_owned(),
+				prefix: Some("site".to_owned()),
+			},
+			crate::s3::S3Credentials::new("AKIA-TEST", "SECRET-TEST").expect("creds"),
+		)
+		.expect("client");
+
+		// First upload: 10 blobs + 1 manifest = 11 HEADs + 11 PUTs.
+		let first = upload_staged_web_assets(&client, &staging_dir, 4)
+			.await
+			.expect("first upload");
+		assert_eq!(first.uploaded, 11);
+		assert_eq!(first.skipped, 0);
+		assert!(first.location.starts_with("s3://lk-assets/site/manifests/"));
+
+		{
+			let guard = store.lock().expect("lock");
+			assert_eq!(guard.head_count, 11);
+			assert_eq!(guard.put_count, 11);
+
+			let manifest: WebAssetManifest = serde_json::from_slice(
+				&std::fs::read(staging_dir.join("manifest.json")).expect("manifest"),
+			)
+			.expect("parse");
+
+			let wasm_entry = manifest
+				.files
+				.iter()
+				.find(|f| f.path == "app.wasm")
+				.unwrap();
+			let manifest_hash = first
+				.manifest_key
+				.rsplit_once('/')
+				.unwrap()
+				.1
+				.strip_suffix(".json")
+				.unwrap();
+			let object_key = |path: &str| format!("lk-assets/site/assets/{manifest_hash}/{path}");
+			let wasm_obj = &guard.objects[&object_key(&wasm_entry.path)];
+			assert_eq!(wasm_obj.content_type.as_deref(), Some("application/wasm"));
+			assert_eq!(
+				wasm_obj.cache_control.as_deref(),
+				Some(IMMUTABLE_CACHE_CONTROL)
+			);
+			assert_eq!(wasm_obj.content_encoding, None);
+			assert!(
+				wasm_obj
+					.authorization
+					.as_deref()
+					.is_some_and(|a| a.contains("SignedHeaders="))
+			);
+
+			let br_entry = manifest
+				.files
+				.iter()
+				.find(|f| f.path == "app.wasm.br")
+				.unwrap();
+			let br_obj = &guard.objects[&object_key(&br_entry.path)];
+			assert_eq!(br_obj.content_type.as_deref(), Some("application/wasm"));
+			assert_eq!(br_obj.content_encoding.as_deref(), Some("br"));
+
+			let gz_entry = manifest
+				.files
+				.iter()
+				.find(|f| f.path == "app.js.gz")
+				.unwrap();
+			let gz_obj = &guard.objects[&object_key(&gz_entry.path)];
+			assert_eq!(
+				gz_obj.content_type.as_deref(),
+				Some("text/javascript; charset=utf-8")
+			);
+			assert_eq!(gz_obj.content_encoding.as_deref(), Some("gzip"));
+		}
+
+		// Second upload: HEAD finds every object with matching size -> 0 PUTs!
+		let second = upload_staged_web_assets(&client, &staging_dir, 4)
+			.await
+			.expect("second upload");
+		assert_eq!(second.uploaded, 0);
+		assert_eq!(second.skipped, 11);
+		assert_eq!(second.location, first.location);
+		{
+			let guard = store.lock().expect("lock");
+			assert_eq!(guard.head_count, 22);
+			assert_eq!(guard.put_count, 11);
+		}
+
+		server.abort();
 	}
 }
