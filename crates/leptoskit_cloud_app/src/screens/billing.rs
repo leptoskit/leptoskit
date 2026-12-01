@@ -7,7 +7,11 @@
 //! The design's chart and forecast need a usage forecast, and its invoices
 //! need `invoices`; neither exists (§20), so neither is drawn.
 
+use leptoskit::auth::client::SignedTransaction;
+use leptoskit::auth::client::WalletApp;
+use leptoskit::leptos::task::spawn_local;
 use leptoskit::native::Role;
+use leptoskit::native::Tristate;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::Permission;
@@ -16,14 +20,23 @@ use leptoskit_cloud::billing::Checkout;
 use leptoskit_cloud::billing::PlanList;
 use leptoskit_cloud::billing::Portal;
 use leptoskit_cloud::billing::SetSpendCap;
+use leptoskit_cloud::billing::SolanaSubscriptionCancelPrepare;
+use leptoskit_cloud::billing::SolanaSubscriptionPrepare;
+use leptoskit_cloud::billing::SolanaSubscriptionResumePrepare;
+use leptoskit_cloud::billing::SolanaSubscriptionVerify;
 use leptoskit_cloud::billing::SubscriptionStatus;
 use leptoskit_cloud::billing::SubscriptionSummary;
 use leptoskit_cloud::billing::UsageBill;
 use leptoskit_cloud::billing::UsageCost;
 use leptoskit_cloud::billing::UsageReport;
+use leptoskit_cloud::solana::PreparedSolanaInstruction;
+use leptoskit_cloud::solana::SolanaAddress;
+use leptoskit_cloud::solana::assemble_legacy_transaction;
+use leptoskit_cloud::solana::compile_legacy_message;
 
 use crate::components::Kind;
 use crate::components::Tone;
+use crate::components::button;
 use crate::components::field;
 use crate::components::focus_ring;
 use crate::components::link_button;
@@ -33,6 +46,7 @@ use crate::components::problem;
 use crate::components::status_word;
 use crate::console::Console;
 use crate::console::Load;
+use crate::console::auth_problem;
 use crate::console::rpc_problem;
 use crate::data::plan_name;
 use crate::routes::Navigation;
@@ -40,6 +54,8 @@ use crate::routes::OrgBilling;
 use crate::screens::account::date;
 use crate::shell::current_organization;
 use crate::style;
+
+mod wallet;
 
 /// Everything the billing page shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +76,23 @@ pub enum BillingPage {
 	},
 	/// The organisation's billing.
 	Billing(Box<Billing>),
+}
+
+/// Browser Solana wallet UI state for the billing page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SolanaWalletUi {
+	/// Browser Solana wallets detected via the Wallet Standard.
+	pub wallets: Vec<WalletApp>,
+	/// The currently selected browser Solana wallet name, if any.
+	pub selected: Option<String>,
+	/// Whether a 1-click browser-wallet Solana billing action is running.
+	pub busy: bool,
+	/// Live step status while a Solana wallet transaction runs.
+	pub status: Option<String>,
+	/// Polite completion notice after a Solana wallet transaction finishes.
+	pub done: Option<String>,
+	/// Why the last Solana wallet transaction failed.
+	pub problem: Option<String>,
 }
 
 /// An organisation's billing, as an owner or billing member sees it.
@@ -87,6 +120,8 @@ pub struct Billing {
 	pub opening: bool,
 	/// Why asking failed.
 	pub provider_problem: Option<String>,
+	/// Browser Solana wallet selection and live transaction status.
+	pub solana_wallet: SolanaWalletUi,
 }
 
 impl BillingPage {
@@ -120,6 +155,13 @@ impl BillingPage {
 					.or_else(|| billing.portal.data())
 					.map(|link| link.url)
 					.filter(|url| ours && url.starts_with("https://"));
+				let wallets = console.transaction_wallet_apps.data().unwrap_or_default();
+				let selected = billing
+					.solana_wallet
+					.get()
+					.filter(|name| wallets.iter().any(|app| &app.name == name))
+					.or_else(|| wallets.first().map(|app| app.name.clone()));
+
 				Self::Billing(Box::new(Billing {
 					organization: organization.clone(),
 					manage: organization.role.allows(Permission::ManageBilling),
@@ -145,6 +187,14 @@ impl BillingPage {
 						.or_else(|| billing.portal.error())
 						.filter(|_| ours)
 						.map(|error| rpc_problem(&error)),
+					solana_wallet: SolanaWalletUi {
+						wallets,
+						selected,
+						busy: ours && billing.solana_busy.get(),
+						status: billing.solana_status.get().filter(|_| ours),
+						done: billing.solana_done.get().filter(|_| ours),
+						problem: billing.solana_problem.get().filter(|_| ours),
+					},
 				}))
 			}
 		}
@@ -296,15 +346,28 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 
 	let organization = billing.organization.slug.clone();
 	let busy = billing.opening.then_some("Opening…");
-	let mut actions = Vec::new();
 	let is_solana =
 		subscription.provider == Some(leptoskit_cloud::billing::BillingProvider::Solana);
 
+	let mut actions = Vec::new();
 	if subscription
 		.status
 		.is_some_and(SubscriptionStatus::keeps_plan)
 	{
 		if is_solana {
+			if let Some(info) = &subscription.solana
+				&& let Some(wallet) = billing.solana_wallet.selected.as_deref()
+			{
+				card = card.child(solana_manage_controls(
+					&console,
+					&billing.solana_wallet,
+					&organization,
+					wallet,
+					info,
+					subscription.cancel_at_period_end,
+				));
+			}
+
 			let verb = if subscription.cancel_at_period_end {
 				"resume"
 			} else {
@@ -318,53 +381,26 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				.class(style::MUTED),
 			);
 		} else if subscription.payments {
-			let portal = console.billing.portal;
-			actions.push(focus_ring(
-				console.focus,
-				"billing-portal",
-				plain_button(Kind::Secondary, "Payment and invoices", busy, move || {
-					console.billing.checkout.reset();
-					console.billing.owner.set(Some(organization.clone()));
-					portal.mutate(Portal {
-						organization: organization.clone(),
-					});
-				}),
-			));
+			actions.push(stripe_portal_button(&console, &organization, busy));
 		}
 	} else {
 		if subscription.payments {
-			for sold in subscription
-				.sold
-				.iter()
-				.filter(|plan| **plan != subscription.plan)
-			{
-				let checkout = console.billing.checkout;
-				let organization = organization.clone();
-				let plan = sold.clone();
-				actions.push(focus_ring(
-					console.focus,
-					&format!("billing-checkout-{sold}"),
-					plain_button(
-						Kind::Secondary,
-						format!("Move to {}", plan_name(sold)),
-						busy,
-						move || {
-							console.billing.portal.reset();
-							console.billing.owner.set(Some(organization.clone()));
-							checkout.mutate(Checkout {
-								organization: organization.clone(),
-								plan: plan.clone(),
-							});
-						},
-					),
-				));
-			}
+			actions.extend(stripe_checkout_buttons(
+				&console,
+				&organization,
+				&subscription.plan,
+				&subscription.sold,
+				busy,
+			));
 		}
 
 		if subscription.solana_payments && !subscription.solana_sold.is_empty() {
 			card = card.child(solana_offer(
+				&console,
+				&billing.solana_wallet,
 				&organization,
 				&subscription.plan,
+				subscription.payments,
 				&subscription.solana_sold,
 			));
 		}
@@ -393,6 +429,61 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	card.children(billing.provider_problem.clone().map(problem))
 }
 
+/// Secondary button that opens the payment provider's customer portal.
+fn stripe_portal_button(console: &Console, organization: &str, busy: Option<&str>) -> Element {
+	let console = *console;
+	let portal = console.billing.portal;
+	let organization = organization.to_owned();
+	focus_ring(
+		console.focus,
+		"billing-portal",
+		plain_button(Kind::Secondary, "Payment and invoices", busy, move || {
+			console.billing.checkout.reset();
+			console.billing.owner.set(Some(organization.clone()));
+			portal.mutate(Portal {
+				organization: organization.clone(),
+			});
+		}),
+	)
+}
+
+/// Secondary buttons that start checkout for each paid plan different from the
+/// current one.
+fn stripe_checkout_buttons(
+	console: &Console,
+	organization: &str,
+	current_plan: &str,
+	sold: &[String],
+	busy: Option<&str>,
+) -> Vec<Element> {
+	let console = *console;
+	sold.iter()
+		.filter(|plan| plan.as_str() != current_plan)
+		.map(|plan| {
+			let checkout = console.billing.checkout;
+			let organization = organization.to_owned();
+			let plan_slug = plan.clone();
+			focus_ring(
+				console.focus,
+				&format!("billing-checkout-{plan}"),
+				plain_button(
+					Kind::Secondary,
+					format!("Move to {}", plan_name(plan)),
+					busy,
+					move || {
+						console.billing.portal.reset();
+						console.billing.owner.set(Some(organization.clone()));
+						checkout.mutate(Checkout {
+							organization: organization.clone(),
+							plan: plan_slug.clone(),
+						});
+					},
+				),
+			)
+		})
+		.collect()
+}
+
 /// On-chain Solana subscription metadata displayed on the plan card.
 fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> Element {
 	let rail = if solana.cluster.is_empty() {
@@ -407,13 +498,111 @@ fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> 
 		.child(Text(format!("Delegation: {}", solana.delegation_pda)).class(style::CODE))
 }
 
-/// Available Solana Subscriptions plans and CLI onboarding command for wallets
-/// and autonomous agents.
+/// Radio selector when more than one browser Solana wallet is available.
+fn solana_wallet_selector(
+	console: &Console,
+	wallets: &[WalletApp],
+	selected: &str,
+	busy: bool,
+) -> Element {
+	let console = *console;
+	View()
+		.class("flex-row flex-wrap gap-2")
+		.role(Role::RadioGroup)
+		.accessibility_label("Solana wallet")
+		.children(wallets.iter().enumerate().map(|(idx, app)| {
+			let is_selected = app.name == selected;
+			let name = app.name.clone();
+			let id = format!("billing-solana-wallet-{idx}");
+			let choice = Pressable(name.clone())
+				.role(Role::Radio)
+				.enabled(!busy)
+				.aria_checked(if is_selected {
+					Tristate::True
+				} else {
+					Tristate::False
+				})
+				.class(if is_selected {
+					"min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
+					 border-[var(--cloud-ink)] bg-[var(--cloud-surface)] px-4 text-sm font-semibold"
+				} else {
+					"min-h-11 flex-row items-center gap-2 rounded-lg border \
+					 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 text-sm \
+					 text-[var(--cloud-ink-2)]"
+				})
+				.on_press({
+					let name = name.clone();
+					move || console.billing.solana_wallet.set(Some(name.clone()))
+				})
+				.children(is_selected.then(|| Text("✓").aria_hidden(true)))
+				.child(Text(name));
+
+			focus_ring(console.focus, &id, choice)
+		}))
+}
+
+/// 1-click Cancel / Resume controls for an active Solana subscription when a
+/// browser wallet is detected.
+fn solana_manage_controls(
+	console: &Console,
+	wallet_ui: &SolanaWalletUi,
+	organization: &str,
+	wallet: &str,
+	info: &leptoskit_cloud::billing::SolanaSubscriptionInfo,
+	cancel_at_period_end: bool,
+) -> Element {
+	let console = *console;
+	let (label, kind) = if cancel_at_period_end {
+		("Resume on Solana", Kind::Secondary)
+	} else {
+		("Cancel on Solana", Kind::Danger)
+	};
+	let busy_label = wallet_ui
+		.busy
+		.then(|| wallet_ui.status.as_deref().unwrap_or("Working…"));
+	let action = {
+		let organization = organization.to_owned();
+		let wallet = wallet.to_owned();
+		let info = info.clone();
+		move || {
+			run_solana_manage(
+				&console,
+				organization.clone(),
+				cancel_at_period_end,
+				wallet.clone(),
+				info.clone(),
+			);
+		}
+	};
+
+	View()
+		.class("flex-col gap-2 pt-2")
+		.children(
+			(wallet_ui.wallets.len() > 1).then(|| {
+				solana_wallet_selector(&console, &wallet_ui.wallets, wallet, wallet_ui.busy)
+			}),
+		)
+		.child(focus_ring(
+			console.focus,
+			"billing-solana-manage",
+			plain_button(kind, label, busy_label, action),
+		))
+		.children(wallet_ui.status.clone().map(notice))
+		.children(wallet_ui.done.clone().map(notice))
+		.children(wallet_ui.problem.clone().map(problem))
+}
+
+/// Available Solana Subscriptions plans, 1-click browser-wallet subscribe
+/// buttons when wallets are detected, and CLI onboarding command fallback.
 fn solana_offer(
+	console: &Console,
+	wallet_ui: &SolanaWalletUi,
 	organization: &str,
 	current_plan: &str,
+	stripe_enabled: bool,
 	plans: &[leptoskit_cloud::billing::SolanaPlanInfo],
 ) -> Element {
+	let console = *console;
 	let offered: Vec<&leptoskit_cloud::billing::SolanaPlanInfo> = plans
 		.iter()
 		.filter(|entry| entry.plan != current_plan)
@@ -424,8 +613,64 @@ fn solana_offer(
 		.map(|entry| format!("{} ({}h)", plan_name(&entry.plan), entry.period_hours))
 		.collect::<Vec<_>>()
 		.join(", ");
-	View()
-		.class("flex-col gap-1 pt-2")
+
+	let mut container = View().class("flex-col gap-2 pt-2");
+
+	if !offered.is_empty()
+		&& let Some(wallet) = wallet_ui.selected.as_deref()
+	{
+		if wallet_ui.wallets.len() > 1 {
+			container = container.child(solana_wallet_selector(
+				&console,
+				&wallet_ui.wallets,
+				wallet,
+				wallet_ui.busy,
+			));
+		}
+
+		let busy_label = wallet_ui
+			.busy
+			.then(|| wallet_ui.status.as_deref().unwrap_or("Working…"));
+		let kind = if stripe_enabled {
+			Kind::Secondary
+		} else {
+			Kind::Primary
+		};
+		let multiple_plans = offered.len() > 1;
+		let wallet_buttons: Vec<Element> = offered
+			.iter()
+			.map(|entry| {
+				let label = if multiple_plans {
+					format!("Pay for {} with {wallet} (Solana)", plan_name(&entry.plan))
+				} else {
+					format!("Pay with {wallet} (Solana)")
+				};
+				let org = organization.to_owned();
+				let offer = (*entry).clone();
+				let wallet_name = wallet.to_owned();
+				let control = button(kind, label, busy_label, move || {
+					run_solana_subscribe(&console, org.clone(), offer.clone(), wallet_name.clone());
+				});
+				focus_ring(
+					console.focus,
+					&format!("billing-solana-pay-{}", entry.plan),
+					control,
+				)
+			})
+			.collect();
+
+		container = container
+			.child(
+				View()
+					.class("flex-row flex-wrap items-center gap-3")
+					.children(wallet_buttons),
+			)
+			.children(wallet_ui.status.clone().map(notice))
+			.children(wallet_ui.done.clone().map(notice))
+			.children(wallet_ui.problem.clone().map(problem));
+	}
+
+	container
 		.child(
 			Text(format!(
 				"Or pay on chain with Solana Subscriptions: {labels}"
@@ -439,6 +684,258 @@ fn solana_offer(
 			))
 			.class(style::CODE),
 		)
+}
+
+/// Compiles prepared Solana instructions into raw unsigned wire-format legacy
+/// transaction bytes suitable for Wallet Standard
+/// `solana:signAndSendTransaction` or `solana:signTransaction`.
+fn compile_unsigned_legacy_tx(
+	payer: &leptoskit::db::Pubkey,
+	recent_blockhash: &str,
+	instructions: &[PreparedSolanaInstruction],
+) -> Result<Vec<u8>, String> {
+	let payer = SolanaAddress::from(payer);
+	let compiled = compile_legacy_message(&payer, recent_blockhash, instructions)
+		.map_err(|error| format!("Couldn't build the Solana transaction: {error}."))?;
+	if compiled.signer_pubkeys.as_slice() != [payer] {
+		return Err("This transaction requires a different wallet signer.".to_owned());
+	}
+	assemble_legacy_transaction(&[[0u8; 64]], &compiled.message_bytes)
+		.map_err(|error| format!("Couldn't encode the Solana transaction: {error}."))
+}
+
+/// Signs and broadcasts a Solana transaction through the chosen browser wallet,
+/// falling back to JSON-RPC `sendTransaction` when the wallet only exposes
+/// `solana:signTransaction`.
+async fn sign_and_broadcast_solana_tx(
+	console: &Console,
+	wallet: &str,
+	account: &leptoskit::db::Pubkey,
+	cluster: &str,
+	rpc_url: &str,
+	tx_bytes: &[u8],
+) -> Result<String, String> {
+	let chain = leptoskit::auth::client::solana_chain_id(cluster);
+	console
+		.billing
+		.solana_status
+		.set(Some(format!("Approve in {wallet}…")));
+
+	match leptoskit::auth::client::sign_and_send_solana_transaction(
+		wallet, account, tx_bytes, &chain,
+	)
+	.await
+	{
+		Ok(SignedTransaction::Sent { signature }) => Ok(signature),
+		Ok(SignedTransaction::Signed { transaction }) => {
+			console
+				.billing
+				.solana_status
+				.set(Some("Sending transaction…".to_owned()));
+			leptoskit::auth::client::broadcast_signed_solana_transaction(rpc_url, &transaction)
+				.await
+				.map_err(|error| auth_problem(&error))
+		}
+		Err(error) => Err(auth_problem(&error)),
+	}
+}
+
+/// Runs the 1-click browser-wallet Solana subscribe flow:
+/// connect -> prepare -> compile -> sign & send -> verify -> refresh queries.
+fn run_solana_subscribe(
+	console: &Console,
+	organization: String,
+	offer: leptoskit_cloud::billing::SolanaPlanInfo,
+	wallet: String,
+) {
+	let plan = offer.plan.clone();
+	let console = *console;
+	let billing = console.billing;
+	if billing.solana_busy.get_untracked() {
+		return;
+	}
+
+	billing.owner.set(Some(organization.clone()));
+	billing.solana_busy.set(true);
+	billing.solana_problem.set(None);
+	billing.solana_done.set(None);
+	billing
+		.solana_status
+		.set(Some("Connecting wallet…".to_owned()));
+
+	spawn_local(async move {
+		let outcome: Result<(), String> = async {
+			let pubkey = leptoskit::auth::client::connect_wallet(&wallet)
+				.await
+				.map_err(|error| auth_problem(&error))?;
+			let subscriber = pubkey.to_string();
+
+			billing
+				.solana_status
+				.set(Some("Preparing transaction…".to_owned()));
+			let prepared = leptoskit::rpc::client::call(SolanaSubscriptionPrepare {
+				organization: organization.clone(),
+				plan: plan.clone(),
+				subscriber: subscriber.clone(),
+				payer: None,
+			})
+			.await
+			.map_err(|error| rpc_problem(&error))?;
+
+			if !wallet::matches_offer(&SolanaAddress::from(&pubkey), &offer, &prepared) {
+				return Err("The prepared payment differs from the selected plan.".to_owned());
+			}
+			let tx_bytes = compile_unsigned_legacy_tx(
+				&pubkey,
+				&prepared.recent_blockhash,
+				&prepared.instructions,
+			)?;
+			let signature = sign_and_broadcast_solana_tx(
+				&console,
+				&wallet,
+				&pubkey,
+				&prepared.cluster,
+				&prepared.rpc_url,
+				&tx_bytes,
+			)
+			.await?;
+
+			billing
+				.solana_status
+				.set(Some("Verifying on Solana…".to_owned()));
+			leptoskit::rpc::client::call(SolanaSubscriptionVerify {
+				organization: organization.clone(),
+				plan: plan.clone(),
+				subscriber,
+				tx_signature: Some(signature),
+			})
+			.await
+			.map_err(|error| rpc_problem(&error))?;
+
+			Ok(())
+		}
+		.await;
+
+		match outcome {
+			Ok(()) => {
+				billing.solana_done.set(Some(format!(
+					"Subscribed to {} on Solana.",
+					plan_name(&plan)
+				)));
+				drop(billing.subscription.refetch());
+				drop(billing.usage.refetch());
+				drop(console.whoami.refetch());
+				drop(console.organizations.refetch());
+			}
+			Err(message) => {
+				billing.solana_problem.set(Some(message));
+			}
+		}
+
+		billing.solana_status.set(None);
+		billing.solana_busy.set(false);
+	});
+}
+
+/// Runs the 1-click browser-wallet Solana cancel or resume flow:
+/// connect -> prepare cancel/resume -> compile -> sign & send -> refresh
+/// queries.
+fn run_solana_manage(
+	console: &Console,
+	organization: String,
+	resume: bool,
+	wallet: String,
+	info: leptoskit_cloud::billing::SolanaSubscriptionInfo,
+) {
+	let console = *console;
+	let billing = console.billing;
+	if billing.solana_busy.get_untracked() {
+		return;
+	}
+
+	billing.owner.set(Some(organization.clone()));
+	billing.solana_busy.set(true);
+	billing.solana_problem.set(None);
+	billing.solana_done.set(None);
+	billing
+		.solana_status
+		.set(Some("Connecting wallet…".to_owned()));
+
+	spawn_local(async move {
+		let outcome: Result<(), String> = async {
+			let pubkey = leptoskit::auth::client::connect_wallet(&wallet)
+				.await
+				.map_err(|error| auth_problem(&error))?;
+
+			billing
+				.solana_status
+				.set(Some("Preparing transaction…".to_owned()));
+			let prepared = if resume {
+				leptoskit::rpc::client::call(SolanaSubscriptionResumePrepare {
+					organization: organization.clone(),
+				})
+				.await
+				.map_err(|error| rpc_problem(&error))?
+			} else {
+				leptoskit::rpc::client::call(SolanaSubscriptionCancelPrepare {
+					organization: organization.clone(),
+				})
+				.await
+				.map_err(|error| rpc_problem(&error))?
+			};
+
+			let tx_bytes = compile_unsigned_legacy_tx(
+				&pubkey,
+				&prepared.recent_blockhash,
+				&prepared.instructions,
+			)?;
+			if !wallet::matches_subscription(
+				&SolanaAddress::from(&pubkey),
+				&info,
+				&prepared,
+				resume,
+			) {
+				return Err(
+					"The prepared action differs from the selected subscription or wallet."
+						.to_owned(),
+				);
+			}
+			let _signature = sign_and_broadcast_solana_tx(
+				&console,
+				&wallet,
+				&pubkey,
+				&prepared.cluster,
+				&prepared.rpc_url,
+				&tx_bytes,
+			)
+			.await?;
+
+			Ok(())
+		}
+		.await;
+
+		match outcome {
+			Ok(()) => {
+				billing.solana_done.set(Some(
+					if resume {
+						"Resumption submitted on Solana."
+					} else {
+						"Cancellation submitted on Solana."
+					}
+					.to_owned(),
+				));
+				drop(billing.subscription.refetch());
+				drop(billing.usage.refetch());
+				drop(console.whoami.refetch());
+			}
+			Err(message) => {
+				billing.solana_problem.set(Some(message));
+			}
+		}
+
+		billing.solana_status.set(None);
+		billing.solana_busy.set(false);
+	});
 }
 
 /// "Pro · $20.00 a month", or the name alone when nothing says its price.
@@ -974,5 +1471,30 @@ mod tests {
 		assert_eq!(count(1_140), "1,140");
 		assert_eq!(count(12), "12");
 		assert_eq!(count(1_000_000), "1,000,000");
+	}
+
+	#[test]
+	fn unsigned_solana_tx_has_zero_signature_slot_and_message() {
+		let payer = leptoskit::db::Pubkey::from_bytes([7; 32]);
+		let blockhash = SolanaAddress::from_bytes([9; 32]).to_string();
+		let ix = PreparedSolanaInstruction {
+			program_id: leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID.to_owned(),
+			accounts: vec![leptoskit_cloud::solana::SolanaAccountMeta {
+				pubkey: payer.to_string(),
+				is_signer: true,
+				is_writable: true,
+			}],
+			data_base64: "AA==".to_owned(),
+			description: "test".to_owned(),
+		};
+
+		let tx = compile_unsigned_legacy_tx(&payer, &blockhash, &[ix]).expect("valid tx");
+		// Compact-u16 `1` signature followed by 64 zero bytes and the legacy
+		// message.
+		assert_eq!(tx[0], 1);
+		assert_eq!(&tx[1..65], &[0u8; 64]);
+		assert!(tx.len() > 65);
+
+		assert!(compile_unsigned_legacy_tx(&payer, "not-base58!", &[]).is_err());
 	}
 }

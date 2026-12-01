@@ -1732,6 +1732,144 @@ mod screen_tests {
 	}
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod semantic_element_tests {
+	use super::*;
+	use crate::Role;
+	use crate::components::Heading;
+	use crate::components::Text;
+	use crate::components::TextInput;
+	use crate::components::View;
+
+	#[test]
+	fn every_tag_variant_renders_its_typed_html_element() {
+		let cases = [
+			(Tag::Div, "div", false),
+			(Tag::Span, "span", false),
+			(Tag::Heading(1), "h1", false),
+			(Tag::Heading(2), "h2", false),
+			(Tag::Heading(3), "h3", false),
+			(Tag::Heading(4), "h4", false),
+			(Tag::Heading(5), "h5", false),
+			(Tag::Heading(6), "h6", false),
+			(Tag::List, "ul", false),
+			(Tag::ListItem, "li", false),
+			(Tag::Nav, "nav", false),
+			(Tag::Main, "main", false),
+			(Tag::Header, "header", false),
+			(Tag::Footer, "footer", false),
+			(Tag::Aside, "aside", false),
+			(Tag::Article, "article", false),
+			(Tag::Section, "section", false),
+			(Tag::Search, "search", false),
+			(Tag::Paragraph, "p", false),
+			(Tag::Label, "label", false),
+			(Tag::Rule, "hr", true),
+		];
+
+		for (tag, name, is_void) in cases {
+			let html =
+				semantic_element(tag, "body", custom_attribute("data-probe", "ok")).to_html();
+			assert!(
+				html.starts_with(&format!("<{name} ")),
+				"{tag:?} should start with <{name}: {html}"
+			);
+			assert!(
+				html.contains("data-probe=\"ok\""),
+				"{tag:?} should carry attributes: {html}"
+			);
+			if is_void {
+				assert!(
+					!html.contains(&format!("</{name}>")),
+					"{tag:?} should render as a typed void <{name}>, never custom(): {html}"
+				);
+			} else {
+				assert!(
+					html.contains(">body<") || html.contains(">body</"),
+					"{tag:?} should contain inner content: {html}"
+				);
+				assert!(
+					html.ends_with(&format!("</{name}>")),
+					"{tag:?} should end with </{name}>: {html}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn semantic_containers_preserve_typed_tags_and_labelled_inputs_across_rebuilds() {
+		use reactive_graph::signal::RwSignal;
+
+		Owner::new().with(|| {
+			let typed = RwSignal::new("first".to_owned());
+			let build = rebuilds(move || {
+				let value = typed.get();
+				View()
+					.role(Role::Main)
+					.child(View().role(Role::Banner).child(Heading(1, "Console")))
+					.child(
+						View().role(Role::Navigation).child(
+							View()
+								.role(Role::List)
+								.child(View().role(Role::ListItem).child(Text("Home"))),
+						),
+					)
+					.child(
+						View()
+							.role(Role::Region)
+							.aria_label("Form")
+							.child(Text("Invite code").id("code-label"))
+							.child(
+								TextInput()
+									.id("code-field")
+									.value(value)
+									.aria_labelled_by(["code-label"]),
+							),
+					)
+					.child(View().role(Role::ContentInfo).child(Text("Footer")))
+			});
+
+			let before = build().to_html();
+			typed.set("second".to_owned());
+			let after = build().to_html();
+
+			for (html, expected_value) in [(&before, "first"), (&after, "second")] {
+				for tag in [
+					"<main",
+					"</main>",
+					"<header",
+					"</header>",
+					"<h1",
+					"</h1>",
+					"<nav",
+					"</nav>",
+					"<ul",
+					"</ul>",
+					"<li",
+					"</li>",
+					"<section",
+					"</section>",
+					"<label",
+					"for=\"code-field\"",
+					"</label>",
+					"<input",
+					"<footer",
+					"</footer>",
+				] {
+					assert!(html.contains(tag), "missing {tag} in {html}");
+				}
+				assert!(
+					html.contains(&format!("value=\"{expected_value}\"")),
+					"missing updated value {expected_value} in {html}"
+				);
+				assert!(!html.contains("role=\"main\""), "{html}");
+				assert!(!html.contains("role=\"navigation\""), "{html}");
+				assert!(!html.contains("role=\"region\""), "{html}");
+			}
+		});
+	}
+}
+
 #[cfg(test)]
 mod devtools_tests {
 	use super::*;

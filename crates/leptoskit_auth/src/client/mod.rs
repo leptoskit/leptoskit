@@ -300,6 +300,24 @@ pub struct WalletApp {
 	pub sign_in: bool,
 }
 
+/// The outcome of asking a browser Solana wallet to sign (and, when
+/// supported, broadcast) a serialized Solana transaction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SignedTransaction {
+	/// The wallet signed and broadcast the transaction via
+	/// `solana:signAndSendTransaction`.
+	Sent {
+		/// Base58-encoded transaction signature.
+		signature: String,
+	},
+	/// The wallet only exposed `solana:signTransaction` and returned the
+	/// signed wire-format transaction bytes for the caller to broadcast.
+	Signed {
+		/// Raw signed Solana wire transaction bytes.
+		transaction: Vec<u8>,
+	},
+}
+
 /// What [`link_wallet`] needs: which wallet app, and what to call the
 /// wallet.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1035,6 +1053,18 @@ pub fn wallet_apps() -> QueryScope<(), Vec<WalletApp>, ErrorResponse> {
 	QueryScope::new(|()| async { api().wallet_apps().await })
 }
 
+/// Browser wallets which can connect and sign Solana transactions.
+pub fn transaction_wallet_apps() -> QueryScope<(), Vec<WalletApp>, ErrorResponse> {
+	QueryScope::new(|()| {
+		async {
+			#[cfg(all(feature = "web", target_arch = "wasm32"))]
+			return wallet_standard::transaction_apps();
+			#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+			Ok(Vec::new())
+		}
+	})
+}
+
 /// The wallet apps this device offers, as a query handle, for a row of
 /// "Phantom", "Solflare", … buttons.
 #[track_caller]
@@ -1160,4 +1190,182 @@ pub fn send(
 	let path = path.into();
 	let api = api();
 	Box::pin(async move { api.send(method, path, body).await })
+}
+
+/// Normalizes a Solana cluster name (such as `"mainnet-beta"`, `"devnet"`,
+/// `"testnet"`, `"localnet"`, or `"solana:mainnet"`) into the Wallet Standard
+/// chain identifier (`"solana:mainnet"`, `"solana:devnet"`, `"solana:testnet"`,
+/// `"solana:localnet"`).
+#[must_use]
+pub fn solana_chain_id(cluster: &str) -> String {
+	let trimmed = cluster.trim();
+	match trimmed {
+		"" | "mainnet" | "mainnet-beta" | "solana:mainnet" | "solana:mainnet-beta" => {
+			"solana:mainnet".to_owned()
+		}
+		"devnet" | "solana:devnet" => "solana:devnet".to_owned(),
+		"testnet" | "solana:testnet" => "solana:testnet".to_owned(),
+		"localnet" | "solana:localnet" => "solana:localnet".to_owned(),
+		other if other.starts_with("solana:") => other.to_owned(),
+		other => format!("solana:{other}"),
+	}
+}
+
+/// Connects to the browser Solana wallet named `name` through Wallet
+/// Standard's `standard:connect` feature and returns the connected Solana
+/// account public key.
+///
+/// Outside a browser (`web` on `wasm32`), answers `unsupported`.
+#[cfg_attr(
+	not(all(feature = "web", target_arch = "wasm32")),
+	allow(clippy::unused_async, reason = "awaits wallet promise on wasm32 web")
+)]
+pub async fn connect_wallet(name: &str) -> Result<leptoskit_db::Pubkey, ErrorResponse> {
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	{
+		send_wrapper::SendWrapper::new(wallet_standard::connect(name)).await
+	}
+
+	#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+	{
+		let _ = name;
+		Err(protocol::error(
+			"unsupported",
+			"this browser can't reach Solana wallets",
+		))
+	}
+}
+
+/// Asks the browser Solana wallet named `name` to sign and send the serialized
+/// unsigned Solana wire transaction `tx_bytes` on `chain` (such as
+/// `"solana:mainnet"`, `"solana:devnet"`, or `"solana:testnet"`).
+///
+/// Uses Wallet Standard's `solana:signAndSendTransaction` feature when
+/// available (returning [`SignedTransaction::Sent`]), falling back to
+/// `solana:signTransaction` (returning [`SignedTransaction::Signed`]) when a
+/// wallet only exposes transaction signing.
+///
+/// Outside a browser (`web` on `wasm32`), answers `unsupported`.
+#[cfg_attr(
+	not(all(feature = "web", target_arch = "wasm32")),
+	allow(clippy::unused_async, reason = "awaits wallet promise on wasm32 web")
+)]
+pub async fn sign_and_send_solana_transaction(
+	name: &str,
+	account: &leptoskit_db::Pubkey,
+	tx_bytes: &[u8],
+	chain: &str,
+) -> Result<SignedTransaction, ErrorResponse> {
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	{
+		send_wrapper::SendWrapper::new(wallet_standard::sign_and_send_transaction(
+			name, account, tx_bytes, chain,
+		))
+		.await
+	}
+
+	#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+	{
+		let _ = (name, account, tx_bytes, chain);
+		Err(protocol::error(
+			"unsupported",
+			"this browser can't reach Solana wallets",
+		))
+	}
+}
+
+/// Broadcasts a signed wire-format Solana transaction to `rpc_url` via
+/// JSON-RPC `sendTransaction`. Used as the fallback path when
+/// [`sign_and_send_solana_transaction`] returns [`SignedTransaction::Signed`].
+///
+/// Outside a browser (`web` on `wasm32`), answers `unsupported`.
+#[cfg_attr(
+	not(all(feature = "web", target_arch = "wasm32")),
+	allow(clippy::unused_async, reason = "awaits fetch promise on wasm32 web")
+)]
+pub async fn broadcast_signed_solana_transaction(
+	rpc_url: &str,
+	signed_tx: &[u8],
+) -> Result<String, ErrorResponse> {
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	{
+		send_wrapper::SendWrapper::new(wallet_standard::broadcast_signed_transaction(
+			rpc_url, signed_tx,
+		))
+		.await
+	}
+
+	#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+	{
+		let _ = (rpc_url, signed_tx);
+		Err(protocol::error(
+			"unsupported",
+			"this browser can't reach Solana wallets",
+		))
+	}
+}
+
+#[cfg(test)]
+mod wallet_tx_tests {
+	use super::*;
+
+	#[test]
+	fn solana_chain_id_normalizes_cluster_names() {
+		assert_eq!(solana_chain_id(""), "solana:mainnet");
+		assert_eq!(solana_chain_id("mainnet"), "solana:mainnet");
+		assert_eq!(solana_chain_id("mainnet-beta"), "solana:mainnet");
+		assert_eq!(solana_chain_id("solana:mainnet"), "solana:mainnet");
+		assert_eq!(solana_chain_id("solana:mainnet-beta"), "solana:mainnet");
+		assert_eq!(solana_chain_id("devnet"), "solana:devnet");
+		assert_eq!(solana_chain_id("solana:devnet"), "solana:devnet");
+		assert_eq!(solana_chain_id("testnet"), "solana:testnet");
+		assert_eq!(solana_chain_id("solana:testnet"), "solana:testnet");
+		assert_eq!(solana_chain_id("localnet"), "solana:localnet");
+		assert_eq!(solana_chain_id(" devnet "), "solana:devnet");
+	}
+
+	#[test]
+	fn signed_transaction_round_trips_through_serde() {
+		let sent = SignedTransaction::Sent {
+			signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d".to_owned(),
+		};
+		let json = serde_json::to_string(&sent).expect("serialize sent");
+		assert_eq!(
+			serde_json::from_str::<SignedTransaction>(&json).expect("deserialize sent"),
+			sent
+		);
+
+		let signed = SignedTransaction::Signed {
+			transaction: vec![1, 2, 3, 4],
+		};
+		let json = serde_json::to_string(&signed).expect("serialize signed");
+		assert_eq!(
+			serde_json::from_str::<SignedTransaction>(&json).expect("deserialize signed"),
+			signed
+		);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn non_wasm_wallet_tx_helpers_return_unsupported() {
+		let connected = futures::executor::block_on(connect_wallet("Phantom"))
+			.expect_err("non-wasm connect_wallet is unsupported");
+		assert_eq!(connected.error, "unsupported");
+
+		let signed = futures::executor::block_on(sign_and_send_solana_transaction(
+			"Phantom",
+			&leptoskit_db::Pubkey::from_bytes([1; 32]),
+			&[0, 1, 2],
+			"solana:devnet",
+		))
+		.expect_err("non-wasm sign_and_send_solana_transaction is unsupported");
+		assert_eq!(signed.error, "unsupported");
+
+		let broadcast = futures::executor::block_on(broadcast_signed_solana_transaction(
+			"https://api.devnet.solana.com",
+			&[0, 1, 2],
+		))
+		.expect_err("non-wasm broadcast_signed_solana_transaction is unsupported");
+		assert_eq!(broadcast.error, "unsupported");
+	}
 }

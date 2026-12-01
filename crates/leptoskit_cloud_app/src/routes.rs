@@ -29,6 +29,8 @@ pub mod not_found;
 pub mod sheet {
 	#[path = "device.rs"]
 	pub mod device;
+	#[path = "invitations.rs"]
+	pub mod invitations;
 	#[path = "_layout.rs"]
 	pub mod layout;
 	#[path = "sign-in"]
@@ -45,6 +47,7 @@ pub use console::org::index::Org;
 pub use console::org::settings::billing::OrgBilling;
 pub use index::Home;
 pub use sheet::device::Device;
+pub use sheet::invitations::Invitations;
 pub use sheet::sign_in::email::SignInEmail;
 pub use sheet::sign_in::index::SignIn;
 /// Every route in the app, one variant per route file. Parse a URL with
@@ -58,6 +61,8 @@ pub enum Route {
 	Account,
 	/// `/device`
 	Device(Device),
+	/// `/invitations`
+	Invitations(Invitations),
 	/// `/organizations`
 	Organizations,
 	/// `/sign-in`
@@ -81,6 +86,11 @@ impl ::core::convert::From<Home> for Route {
 impl ::core::convert::From<Device> for Route {
 	fn from(route: Device) -> Self {
 		Self::Device(route)
+	}
+}
+impl ::core::convert::From<Invitations> for Route {
+	fn from(route: Invitations) -> Self {
+		Self::Invitations(route)
 	}
 }
 impl ::core::convert::From<SignIn> for Route {
@@ -115,10 +125,11 @@ const _: () = ::leptoskit_router::__private::require_field(
 );
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 10] = [
+const PATTERNS: [::leptoskit_router::Pattern; 11] = [
 	::leptoskit_router::Pattern::new(&[]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("account")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")]),
+	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("invitations")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("welcome")]),
@@ -140,7 +151,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 10] = [
 const ROUTES: [(
 	::leptoskit_router::__private::Shape,
 	::leptoskit_router::__private::ReadRoute<Route>,
-); 10] = [
+); 11] = [
 	(
 		::leptoskit_router::__private::Shape::new(&[], &[]),
 		|_, _| ::core::option::Option::Some(Route::Home),
@@ -161,6 +172,17 @@ const ROUTES: [(
 			::leptoskit_router::__private::decode(captures, url)
 				.ok()
 				.map(Route::Device)
+		},
+	),
+	(
+		::leptoskit_router::__private::Shape::new(
+			&[::leptoskit_router::Segment::Static("invitations")],
+			&[],
+		),
+		|captures, url| {
+			::leptoskit_router::__private::decode(captures, url)
+				.ok()
+				.map(Route::Invitations)
 		},
 	),
 	(
@@ -255,13 +277,14 @@ impl ::leptoskit_router::Routable for Route {
 			Self::Home => PATTERNS[0].static_href(),
 			Self::Account => PATTERNS[1].static_href(),
 			Self::Device(route) => PATTERNS[2].href(route),
-			Self::Organizations => PATTERNS[3].static_href(),
-			Self::SignIn(route) => PATTERNS[4].href(route),
-			Self::Welcome => PATTERNS[5].static_href(),
-			Self::SignInEmail(route) => PATTERNS[6].href(route),
-			Self::Org(route) => PATTERNS[7].href(route),
-			Self::OrgBilling(route) => PATTERNS[8].href(route),
-			Self::NotFound(route) => PATTERNS[9].href(route),
+			Self::Invitations(route) => PATTERNS[3].href(route),
+			Self::Organizations => PATTERNS[4].static_href(),
+			Self::SignIn(route) => PATTERNS[5].href(route),
+			Self::Welcome => PATTERNS[6].static_href(),
+			Self::SignInEmail(route) => PATTERNS[7].href(route),
+			Self::Org(route) => PATTERNS[8].href(route),
+			Self::OrgBilling(route) => PATTERNS[9].href(route),
+			Self::NotFound(route) => PATTERNS[10].href(route),
 		}
 	}
 }
@@ -276,6 +299,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("account")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")])
+			.axum_path(),
+		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("invitations")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")])
 			.axum_path(),
@@ -322,6 +347,14 @@ impl ::leptoskit_router::Render for Route {
 				let view = ::leptoskit_router::__private::IntoView::into_view(sheet::device::Page(
 					route, navigation,
 				));
+				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
+					::leptoskit_router::__private::Fragment::new().with(view),
+				))
+			}
+			Self::Invitations(route) => {
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					sheet::invitations::Page(route, navigation),
+				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
 				))

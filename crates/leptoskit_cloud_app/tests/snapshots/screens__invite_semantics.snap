@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+main
+  text "LeptosKit Cloud"
+  heading(1) "Enter your invite code."
+  text "This cloud is invite-only. Signed in as ana@example.com — enter your invite code to create your workspace."
+  text "Invite code"
+  textbox "Invite code"
+  button "Redeem invite"
+  text "Or redeem from your terminal:"
+  text "lk cloud invite redeem <code>"
+  button "Copy lk cloud invite redeem <code>"
+  button "Sign out"

@@ -1,0 +1,40 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "Acme: projects"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Your account"
+navigation "Console"
+  text "Acme"
+  button "Switch organisation"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes"
+  button "New project"
+  button "Billing" [current=page]
+main
+  heading(1) "Billing"
+  region "Plan"
+    heading(2) "Plan"
+    text "Hobby · free"
+    radiogroup "Solana wallet"
+      radio "Phantom" [checked=true]
+      radio "Solflare" [checked=false]
+    button "Pay with Phantom (Solana)"
+    text "Or pay on chain with Solana Subscriptions: Pro (720h)"
+    text "lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme"
+  region "Spend cap"
+    heading(2) "Spend cap"
+    text "This cloud has no prices for the plan, so a cap would limit nothing."
+  region "Usage"
+    heading(2) "November 2026 so far"
+    text "Usage isn't priced here: no prices"
+    list "Usage by meter"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"
