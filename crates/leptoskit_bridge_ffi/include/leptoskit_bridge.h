@@ -153,6 +153,11 @@ int32_t lk_app_wake(lk_app *app);
 int32_t lk_app_enable_frames(lk_app *app); /* before lk_app_start */
 int32_t lk_app_frame_requested(lk_app *app);
 int32_t lk_app_frame(lk_app *app, uint64_t timestamp_ns, uint64_t period_ns);
+/* Offers the guest the app's lifecycle, before lk_app_start or lk_guest_spawn:
+ * 0 on screen and receiving input, 1 on screen but not receiving input, 2 not on
+ * screen. Report each later change with lk_guest_set_lifecycle, at once: plugins
+ * use the camera only while the app is on screen. */
+int32_t lk_app_enable_lifecycle(lk_app *app, int32_t state);
 /* Real cancellable sleeps, before lk_app_start; poll completions from the pump. */
 int32_t lk_app_enable_timers(lk_app *app);
 int32_t lk_app_poll_timers(lk_app *app);
@@ -378,6 +383,8 @@ int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns);
 /* 1 while the guest waits for a frame; a notification follows each change. */
 int32_t lk_guest_frame_requested(const lk_guest *guest);
+/* lk_app_enable_lifecycle's states. Plugins see it before this returns. */
+int32_t lk_guest_set_lifecycle(const lk_guest *guest, int32_t state);
 
 /* For a service or async plugin wake. */
 int32_t lk_guest_wake(const lk_guest *guest);

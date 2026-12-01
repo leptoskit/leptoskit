@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use leptoskit_bridge::Error;
+use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_bridge_ffi::Buffer;
 #[cfg(target_vendor = "apple")]
 use leptoskit_bridge_ffi::app::AppleOwnerKind;
@@ -59,6 +60,42 @@ fn validates_host_directories_before_installing_plugins() {
 
 	// SAFETY: The create call returned the unique app handle.
 	unsafe { leptoskit_bridge_ffi::app::lk_app_destroy(app) };
+}
+
+/// A plugin reads the lifecycle the host writes through its app, not a copy.
+#[test]
+fn plugins_are_given_the_lifecycle_of_their_app() {
+	let directory = std::env::temp_dir();
+	let path = directory.to_str().unwrap().as_bytes();
+	let context = NativeAppContext::from_dirs(path.as_ptr(), path.len(), path.as_ptr(), path.len());
+	let mut error = empty_buffer();
+	let mut plugin = None;
+	// SAFETY: Paths/module/output remain alive and exclusively borrowed.
+	let app = unsafe {
+		create_with_context(
+			WASM.as_ptr(),
+			WASM.len(),
+			&raw const context,
+			&raw mut error,
+			|_, context| {
+				plugin = Some(context.lifecycle.clone());
+				Ok(())
+			},
+		)
+	};
+	assert!(!app.is_null());
+	let plugin = plugin.unwrap();
+	assert_eq!(plugin.state(), AppState::Active, "until the host says");
+
+	// SAFETY: The create call returned the unique app handle.
+	unsafe {
+		assert_eq!(
+			leptoskit_bridge_ffi::app::lk_app_enable_lifecycle(app, 2),
+			0
+		);
+		assert_eq!(plugin.state(), AppState::Background);
+		leptoskit_bridge_ffi::app::lk_app_destroy(app);
+	}
 }
 
 #[test]

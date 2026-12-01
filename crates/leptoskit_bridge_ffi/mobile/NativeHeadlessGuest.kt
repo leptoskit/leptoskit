@@ -101,6 +101,8 @@ class NativeHeadlessGuest(
             checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(context.resources.displayMetrics)))
             checkStatus(NativeApp.activateService(app, services))
             register(NativeApp.plugins(app), dispatcher)
+            // Nothing here is ever on screen, so plugins keep the camera off.
+            checkStatus(NativeApp.enableLifecycle(app, NativeAppState.BACKGROUND))
             // No display frame clock: a guest waiting for frames gets Unavailable.
             NativeApp.enableTimers(app)
             guest = NativeApp.guestSpawn(app, GuestNotifier(handler) { drain() })

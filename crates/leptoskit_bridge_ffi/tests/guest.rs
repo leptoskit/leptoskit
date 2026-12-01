@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
+use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_bridge_ffi::Buffer;
 use leptoskit_bridge_ffi::NativeRequest;
 use leptoskit_bridge_ffi::app::*;
@@ -473,5 +474,189 @@ fn system_back_leaves_when_the_guest_has_no_export() {
 
 		assert_eq!(lk_guest_system_back(ptr::null()), -1);
 		assert_eq!(lk_guest_take_system_back(ptr::null()), -1);
+	}
+}
+
+/// Reads the app's lifecycle, then waits for each change, reporting every state
+/// it is told to the platform's `native` plugin. A failed call reports 255.
+const LIFECYCLE_GUEST: &str = r#"(module
+ (import "leptoskit" "node_create" (func $create (param i64 i32)))
+ (import "leptoskit" "commit" (func $commit))
+ (import "leptoskit_plugins_v1" "resolve" (func $resolve (param i32 i32) (result i64)))
+ (import "leptoskit_plugins_v1" "submit" (func $submit (param i32 i32 i32 i32) (result i64)))
+ (import "leptoskit_plugins_v1" "take_result" (func $take (param i64 i32 i32) (result i64)))
+ (memory (export "memory") 1)
+ (data (i32.const 16) "leptoskit.lifecycle")
+ (data (i32.const 48) "native")
+ (global $call (mut i64) (i64.const 0))
+ (func $ask (param $method i32) (param $len i32)
+   (local $plugin i64)
+   (local.set $plugin (call $resolve (i32.const 16) (i32.const 19)))
+   (if (i64.lt_s (local.get $plugin) (i64.const 0))
+     (then (i32.store8 (i32.const 0) (i32.const 255)) (call $report))
+     (else
+       (global.set $call
+         (call $submit (i32.wrap_i64 (local.get $plugin)) (local.get $method) (i32.const 0) (local.get $len))))))
+ (func $report
+   (drop (call $submit (i32.wrap_i64 (call $resolve (i32.const 48) (i32.const 6))) (i32.const 1) (i32.const 0) (i32.const 1))))
+ (func (export "leptoskit_main")
+   (call $create (i64.const 1) (i32.const 0)) (call $commit)
+   (call $ask (i32.const 0) (i32.const 0)))
+ (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) i32.const 0)
+ (func (export "leptoskit_plugins_ready"))
+ (func (export "leptoskit_poll")
+   (if (i64.ne (global.get $call) (i64.const 0))
+     (then
+       (if (i64.eq (call $take (global.get $call) (i32.const 0) (i32.const 1)) (i64.const 1))
+         (then (call $report) (call $ask (i32.const 1) (i32.const 1)))))))
+)"#;
+
+fn lifecycle_app() -> *mut App {
+	let mut diagnostic = MaybeUninit::uninit();
+	// SAFETY: The input outlives the call and the output is writable.
+	let app = unsafe {
+		create(
+			LIFECYCLE_GUEST.as_ptr(),
+			LIFECYCLE_GUEST.len(),
+			diagnostic.as_mut_ptr(),
+			|app| {
+				app.with_host(|host| {
+					let bridge = host.plugins();
+					let id = bridge.register("native", [MethodId(1)])?;
+					bridge.grant(id, MethodId(1), true)
+				})
+			},
+		)
+	};
+	assert!(!app.is_null());
+	app
+}
+
+/// The next state the guest reported.
+fn reported(guest: *const Guest) -> u8 {
+	wait("the guest to report its lifecycle", || {
+		let mut request = MaybeUninit::<NativeRequest>::uninit();
+		let (mut worker, mut job) = (ptr::null_mut(), ptr::null_mut());
+		// SAFETY: The test lends its guest and writable outputs; a taken
+		// request's payload and id are used once.
+		unsafe {
+			if lk_guest_next_request(guest, request.as_mut_ptr(), &raw mut worker, &raw mut job)
+				== 0
+			{
+				return None;
+			}
+
+			let request = request.assume_init();
+			assert_eq!(lk_guest_complete(guest, request.id, 0, ptr::null(), 0), 0);
+			Some(take(request.payload)[0])
+		}
+	})
+}
+
+#[test]
+fn the_guest_is_told_every_lifecycle_change_in_order() {
+	let app = lifecycle_app();
+
+	// SAFETY: The app and guest are live until stopped and destroyed.
+	unsafe {
+		assert_eq!(lk_app_enable_lifecycle(app, 1), 0);
+		let (guest, _) = spawn(app);
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		assert_eq!(reported(guest), 1, "the state the host started with");
+
+		assert_eq!(lk_guest_set_lifecycle(guest, 0), 0);
+		assert_eq!(reported(guest), 0);
+
+		// Faster than the guest asks: it still hears of both, in order.
+		assert_eq!(lk_guest_set_lifecycle(guest, 2), 0);
+		assert_eq!(lk_guest_set_lifecycle(guest, 0), 0);
+		assert_eq!(reported(guest), 2);
+		assert_eq!(reported(guest), 0);
+
+		// The same state again is no change: only the next one is reported.
+		assert_eq!(lk_guest_set_lifecycle(guest, 0), 0);
+		assert_eq!(lk_guest_set_lifecycle(guest, 1), 0);
+		assert_eq!(reported(guest), 1);
+
+		assert_eq!(lk_guest_failed(guest), 0);
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn plugins_see_the_app_leave_the_screen_before_the_guest_thread_runs() {
+	let app = lifecycle_app();
+
+	// SAFETY: The app and guest are live until stopped and destroyed.
+	unsafe {
+		// What a Rust plugin is given: nothing on the guest thread writes it.
+		let plugin = (*app).lifecycle().clone();
+		assert_eq!(lk_app_enable_lifecycle(app, 2), 0);
+		assert_eq!(plugin.state(), AppState::Background);
+
+		// The guest never starts, so no step could have delivered this.
+		let (guest, _) = spawn(app);
+		assert_eq!(lk_guest_set_lifecycle(guest, 0), 0);
+		assert_eq!(plugin.state(), AppState::Active);
+		assert_eq!(lk_guest_set_lifecycle(guest, 2), 0);
+		assert_eq!(plugin.state(), AppState::Background);
+
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn a_guest_on_a_host_without_a_lifecycle_is_told_it_is_unavailable() {
+	let app = lifecycle_app();
+
+	// SAFETY: The app and guest are live until stopped and destroyed.
+	unsafe {
+		// No `lk_app_enable_lifecycle`, as no host called before it existed.
+		let (guest, _) = spawn(app);
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		assert_eq!(
+			reported(guest),
+			255,
+			"the plugin does not resolve, and the call does not wait"
+		);
+		// A host that reports changes anyway delivers nothing and fails
+		// nothing.
+		assert_eq!(lk_guest_set_lifecycle(guest, 2), 0);
+		assert_eq!(lk_guest_set_lifecycle(guest, 0), 0);
+		assert_eq!(lk_guest_failed(guest), 0);
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn an_unknown_lifecycle_state_is_refused_and_changes_nothing() {
+	let app = lifecycle_app();
+
+	// SAFETY: The app and guest are live until stopped and destroyed; null is
+	// checked.
+	unsafe {
+		assert_eq!(lk_app_enable_lifecycle(app, 3), -1);
+		assert_eq!(lk_app_enable_lifecycle(app, -1), -1);
+		assert_eq!(lk_app_enable_lifecycle(ptr::null_mut(), 0), -1);
+		assert_eq!(lk_app_enable_lifecycle(app, 2), 0);
+		assert_eq!(
+			lk_app_enable_lifecycle(app, 0),
+			-1,
+			"it is enabled once, before the guest starts"
+		);
+		let plugin = (*app).lifecycle().clone();
+		let (guest, _) = spawn(app);
+
+		for state in [-1, 3, 258] {
+			assert_eq!(lk_guest_set_lifecycle(guest, state), -1);
+		}
+
+		assert_eq!(lk_guest_set_lifecycle(ptr::null(), 0), -1);
+		assert_eq!(plugin.state(), AppState::Background);
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
 	}
 }

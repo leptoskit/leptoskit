@@ -26,6 +26,8 @@ use leptoskit_bridge::Bytes;
 use leptoskit_bridge::CallId;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::frame::Frame;
+use leptoskit_bridge::lifecycle::AppLifecycle;
+use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::RiveEnvironment;
 use leptoskit_native::RiveError;
@@ -72,6 +74,9 @@ pub struct GuestCallbacks {
 pub struct Guest {
 	shared: Arc<Shared>,
 	thread: JoinHandle<()>,
+	/// Written on the UI thread at the moment of each change, so a plugin
+	/// never waits for a busy guest to learn the app left the screen.
+	lifecycle: AppLifecycle,
 }
 
 /// What the UI thread and the guest thread share.
@@ -145,6 +150,9 @@ enum Command {
 	/// iOS background task): run a step so the service can poll, and mark the
 	/// reason so the service can tell it from an app call.
 	BackgroundWake,
+	/// The app's lifecycle changed: answer the guest's calls waiting for it.
+	/// Every change is its own command, in order.
+	Lifecycle(AppState),
 	/// The platform's Back: offer it to the guest and post its answer.
 	SystemBack,
 	RiveTick {
@@ -367,6 +375,8 @@ pub unsafe extern "C" fn lk_guest_spawn(app: *mut App, callbacks: GuestCallbacks
 	unsafe { app.as_mut() }
 		.expect("the caller lends a live app")
 		.with_host(|host| host.set_timer_wake(move || wake.post(Command::Wake)));
+	// SAFETY: As above.
+	let lifecycle = unsafe { &*app }.lifecycle().clone();
 	let lent = LentApp(app);
 	let thread = std::thread::Builder::new()
 		.name("leptoskit-guest".into())
@@ -376,7 +386,13 @@ pub unsafe extern "C" fn lk_guest_spawn(app: *mut App, callbacks: GuestCallbacks
 		});
 
 	match thread {
-		Ok(thread) => Box::into_raw(Box::new(Guest { shared, thread })),
+		Ok(thread) => {
+			Box::into_raw(Box::new(Guest {
+				shared,
+				thread,
+				lifecycle,
+			}))
+		}
 		Err(_) => ptr::null_mut(),
 	}
 }
@@ -521,6 +537,27 @@ pub unsafe extern "C" fn lk_guest_frame(
 pub unsafe extern "C" fn lk_guest_frame_requested(guest: *const Guest) -> i32 {
 	// SAFETY: The caller lends a live guest.
 	unsafe { flag(guest, |shared| &shared.frame_wanted) }
+}
+
+/// Reports the app's lifecycle, as [`super::lk_app_enable_lifecycle`]
+/// describes it. Rust plugins see it before this returns; the guest's calls
+/// waiting for a change are answered on its own thread.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_set_lifecycle(guest: *const Guest, state: i32) -> i32 {
+	// SAFETY: The caller lends a live guest.
+	let (Some(guest), Some(state)) = (unsafe { guest.as_ref() }, super::decode_app_state(state))
+	else {
+		return -1;
+	};
+
+	if guest.lifecycle.set(state) {
+		guest.shared.post(Command::Lifecycle(state));
+	}
+
+	0
 }
 
 /// Runs a guest step for a service or async plugin that has work.
@@ -960,6 +997,7 @@ fn step(
 				app.set_service_wake_reason(super::ServiceWakeReason::Background);
 				0
 			}
+			Command::Lifecycle(state) => app.deliver_lifecycle(state),
 			Command::SystemBack => {
 				let status = app.system_back();
 

@@ -531,6 +531,25 @@ impl Backend for ArCoreBackend {
 		}
 	}
 
+	fn pause(&mut self) {
+		if let Some(session) = &self.session {
+			// SAFETY: Releases the camera; the session keeps its map.
+			unsafe { (session.api.ArSession_pause)(session.handle) };
+		}
+	}
+
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		if java::camera_granted(self.platform.as_ref().ok_or(Error::Unavailable)?) != Some(true) {
+			return Err(Error::PermissionDenied);
+		}
+
+		let started = self.configure(config, features)?;
+		let session = self.session.as_ref().ok_or(Error::Unavailable)?;
+		// SAFETY: Resumes the paused session `configure` just set up.
+		status_to_error(unsafe { (session.api.ArSession_resume)(session.handle) })?;
+		Ok(started)
+	}
+
 	fn stop(&mut self) {
 		self.release_anchors();
 

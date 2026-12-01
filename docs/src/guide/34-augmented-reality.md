@@ -144,6 +144,18 @@ On Android phones without Google Play Services for AR, an `Orientation` session 
 
 In the browser, the WebXR session draws the camera itself; a `Scene3d` doesn't draw over it yet.
 
+### The camera is off while the app is out of sight
+
+A person who switches away from your app, or opens Settings to allow the camera, must not have the camera running behind their back. On iOS and Android a `PhoneAr` or `Orientation` session uses the camera and the sensors only while the app is on screen. You don't have to stop the session:
+
+- **When the app leaves the screen**, the session is suspended and the camera closes. Waits for the next frame keep waiting.
+- **When it comes back**, the session runs again with the configuration you last gave it. An `Orientation` session faces forward again, as when it started; ARKit and ARCore find the room again themselves.
+- **A start or a change asked for out of sight**, such as from a permission answered in Settings, opens nothing. The call answers once the app is back, with the features the session got. Drop it, or stop the session, to take it back.
+
+A system permission dialog, the app switcher, and another app in split screen leave your app on screen, so they don't suspend anything. Android tells an app it has left the screen a moment after it has, usually within a second. Headset sessions belong to the headset's own runtime, which suspends them.
+
+When another app takes the camera from an `Orientation` session on Android, the session goes on without the picture and opens the camera again when it can. To pause your own game too, [follow the app leaving the screen](07-shared-components.md#follow-the-app-leaving-the-screen).
+
 ## Put things where the user taps
 
 A hit test casts a ray through a point on the screen and returns where it meets the real world, nearest first, with a pose whose +Y is the surface's normal: a ready-made place for something to stand. Pin it with an anchor so it stays put while the phone refines its map:

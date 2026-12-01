@@ -2,6 +2,7 @@ import CLeptosKitBridge
 import Foundation
 import LeptosKitBridge
 import QuartzCore
+import UIKit
 
 /// Runs the guest on a thread of its own, so slow app logic never stops UIKit's scrolling, animation, or
 /// touch handling (see `docs/agents/guest-thread.md` in the leptoskit repository).
@@ -12,6 +13,7 @@ import QuartzCore
 @MainActor
 final class NativeGuestRuntime {
     private var app: NativeAppLifecycle?
+    private var lifecycle: NativeSceneLifecycle?
     private var guest: OpaquePointer?
     private var closeStarted = false
     private var closing: NativeAppClosing?
@@ -46,6 +48,9 @@ final class NativeGuestRuntime {
         NativeScene3dView.configure()
         // This runtime drives the guest's frame clock from the display link.
         guard lk_app_enable_frames(app.raw) == 0 else { throw PluginError.native }
+        let lifecycle = NativeSceneLifecycle(owner: owner) { [weak self] state in self?.lifecycleChanged(state) }
+        self.lifecycle = lifecycle
+        guard lk_app_enable_lifecycle(app.raw, lifecycle.state.rawValue) == 0 else { throw PluginError.native }
         // Timers are optional: an unavailable timer leaves the guest with
         // `Unavailable` rather than failing the whole app.
         if lk_app_enable_timers(app.raw) != 0 { NativeLog.warn(NativeLog.bridge, "timers are unavailable") }
@@ -100,6 +105,7 @@ final class NativeGuestRuntime {
     func close() {
         guard !closeStarted else { return }
         closeStarted = true
+        lifecycle?.close()
         frames.invalidate()
         requests.close()
         pluginContext.invalidate()
@@ -147,6 +153,10 @@ final class NativeGuestRuntime {
 
     private func wake() {
         if let guest { _ = lk_guest_wake(guest) }
+    }
+
+    private func lifecycleChanged(_ state: NativeAppState) {
+        if let guest { _ = lk_guest_set_lifecycle(guest, state.rawValue) }
     }
 
     private func frame(timestamp: UInt64, period: UInt64) {
@@ -241,6 +251,65 @@ final class NativeGuestRuntime {
         guard let guest else { return }
         let message = (try? NativeBuffer(taking: lk_guest_error(guest)).utf8()) ?? "The guest failed"
         onFailure?(NativeAppError(message: message))
+    }
+}
+
+/// The app's lifecycle, as `lk_app_enable_lifecycle` defines it.
+enum NativeAppState: Int32 {
+    /// On screen and receiving input.
+    case active = 0
+    /// On screen but not receiving input, such as behind a permission alert or in the app switcher.
+    case inactive = 1
+    /// Not on screen.
+    case background = 2
+}
+
+/// Follows the scene that shows a view controller. Until the controller is in a window, it follows whichever
+/// scene reports: an app's only scene connects before its window exists.
+@MainActor
+final class NativeSceneLifecycle {
+    private(set) var state: NativeAppState
+    private weak var owner: UIViewController?
+    private let onChange: (NativeAppState) -> Void
+    private var observers: [NSObjectProtocol] = []
+
+    init(owner: UIViewController, onChange: @escaping (NativeAppState) -> Void) {
+        self.owner = owner
+        self.onChange = onChange
+        state =
+            switch UIApplication.shared.applicationState {
+            case .active: .active
+            case .inactive: .inactive
+            case .background: .background
+            @unknown default: .background
+            }
+        observe(UIScene.willEnterForegroundNotification, .inactive)
+        observe(UIScene.didActivateNotification, .active)
+        observe(UIScene.willDeactivateNotification, .inactive)
+        observe(UIScene.didEnterBackgroundNotification, .background)
+        observe(UIScene.didDisconnectNotification, .background)
+    }
+
+    func close() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+    }
+
+    private func observe(_ name: Notification.Name, _ next: NativeAppState) {
+        observers.append(
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                // The scene is only compared, never used, so its identity is all that crosses.
+                let scene = (note.object as? UIScene).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated { self?.change(scene, next) }
+            })
+    }
+
+    private func change(_ scene: ObjectIdentifier?, _ next: NativeAppState) {
+        if let own = owner?.viewIfLoaded?.window?.windowScene, ObjectIdentifier(own) != scene { return }
+
+        guard next != state else { return }
+        state = next
+        onChange(next)
     }
 }
 

@@ -10,6 +10,7 @@ extern "C" void lk_app_destroy(lk_app*) {}
 
 extern "C" lk_bridge* lk_app_plugins(lk_app*) { return nullptr; }
 extern "C" int32_t lk_app_enable_frames(lk_app*) { return 0; }
+extern "C" int32_t lk_app_enable_lifecycle(lk_app*, int32_t) { return 0; }
 extern "C" lk_buffer lk_app_error(lk_app*) { return {}; }
 
 // These callback ownership tests never run a guest thread.
@@ -21,6 +22,7 @@ extern "C" int32_t lk_guest_resize(const lk_guest*, float, float, bool) { std::a
 extern "C" int32_t lk_guest_event(const lk_guest*, size_t, uint32_t, const uint8_t*, size_t) { std::abort(); }
 extern "C" int32_t lk_guest_frame(const lk_guest*, uint64_t, uint64_t) { std::abort(); }
 extern "C" int32_t lk_guest_frame_requested(const lk_guest*) { std::abort(); }
+extern "C" int32_t lk_guest_set_lifecycle(const lk_guest*, int32_t) { std::abort(); }
 extern "C" int32_t lk_guest_wake(const lk_guest*) { std::abort(); }
 extern "C" int32_t lk_guest_wake_background(const lk_guest*) { std::abort(); }
 extern "C" int32_t lk_guest_system_back(const lk_guest*) { std::abort(); }

@@ -117,6 +117,16 @@ impl Backend for Composite {
 		}
 	}
 
+	fn pause(&mut self) {
+		if let Ok(backend) = self.active() {
+			backend.pause();
+		}
+	}
+
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		self.active()?.resume(config, features)
+	}
+
 	fn stop(&mut self) {
 		if let Some(index) = self.active.take() {
 			self.backends[index].stop();

@@ -382,6 +382,14 @@ impl Backend for ReplayBackend {
 		Ok(Some(self.frame(position.0, position.1)))
 	}
 
+	/// A recording uses no camera: it plays on against the clock, and what it
+	/// plays out of sight is not shown.
+	fn pause(&mut self) {}
+
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		self.configure(config, features)
+	}
+
 	fn stop(&mut self) {
 		self.running = false;
 	}

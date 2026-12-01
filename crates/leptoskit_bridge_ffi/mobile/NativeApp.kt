@@ -57,6 +57,16 @@ object NativeApp {
     /** Offers the guest the display frame clock; call before [guestSpawn]. */
     @JvmStatic external fun enableFrames(app: Long): Int
 
+    /**
+     * Offers the guest the app's lifecycle, starting from [state], one of
+     * [NativeAppState]'s; call before [guestSpawn] and report each later
+     * change with [guestSetLifecycle].
+     */
+    @JvmStatic external fun enableLifecycle(
+        app: Long,
+        state: Int,
+    ): Int
+
     /** Offers the guest real sleeps; call before [guestSpawn]. */
     @JvmStatic external fun enableTimers(app: Long): Int
 
@@ -115,6 +125,12 @@ object NativeApp {
 
     /** 1 while the guest waits for a display frame, 0 otherwise. */
     @JvmStatic external fun guestFrameRequested(guest: Long): Int
+
+    /** Reports the app's lifecycle; Rust plugins see it before this returns. */
+    @JvmStatic external fun guestSetLifecycle(
+        guest: Long,
+        state: Int,
+    ): Int
 
     @JvmStatic external fun guestWake(guest: Long): Int
 

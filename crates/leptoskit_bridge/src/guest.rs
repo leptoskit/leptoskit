@@ -369,3 +369,44 @@ pub async fn sleep(duration: std::time::Duration) -> Result<(), Error> {
 	client.call(crate::timer::SLEEP, &payload)?.await?;
 	Ok(())
 }
+
+async fn lifecycle_call(
+	method: MethodId,
+	payload: &[u8],
+) -> Result<crate::lifecycle::AppState, Error> {
+	thread_local! {
+		static LIFECYCLE: std::cell::OnceCell<Result<Client, Error>> = const { std::cell::OnceCell::new() };
+	}
+	let client = LIFECYCLE.with(|lifecycle| {
+		*lifecycle.get_or_init(|| Client::new(crate::lifecycle::LIFECYCLE_PLUGIN))
+	})?;
+	let reply = client.call(method, payload)?.await?;
+	crate::lifecycle::AppState::decode(&reply).ok_or(Error::Native)
+}
+
+/// Whether the person can see and use the app now.
+///
+/// # Errors
+///
+/// [`Error::Unavailable`] when the host doesn't report its lifecycle, as no
+/// host did before this existed; treat that as
+/// [`AppState::Active`](crate::lifecycle::AppState::Active). Otherwise the
+/// error the bridge reports for the call.
+pub async fn app_state() -> Result<crate::lifecycle::AppState, Error> {
+	lifecycle_call(crate::lifecycle::STATE, &[]).await
+}
+
+/// Waits for the app to be in a state other than `from`, and returns it: at
+/// once when it already is.
+///
+/// Pass the state you last saw, so a change between two calls is never missed.
+/// Dropping the future stops waiting.
+///
+/// # Errors
+///
+/// As [`app_state`].
+pub async fn app_state_change(
+	from: crate::lifecycle::AppState,
+) -> Result<crate::lifecycle::AppState, Error> {
+	lifecycle_call(crate::lifecycle::CHANGED, &[from.code()]).await
+}

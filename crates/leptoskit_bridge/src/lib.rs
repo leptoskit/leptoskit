@@ -34,6 +34,7 @@ pub use context::ReleasePlatformContext;
 pub mod codec;
 pub mod context;
 pub mod frame;
+pub mod lifecycle;
 mod reply;
 pub use reply::Reply;
 pub use reply::ReplyGuard;
@@ -48,6 +49,9 @@ pub mod devtools;
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
 #[allow(unsafe_code)]
 pub mod guest;
+
+#[cfg(all(feature = "web", target_arch = "wasm32", target_os = "unknown"))]
+pub mod web;
 
 /// Stable protocol version, negotiated independently of the rendering ABI.
 pub const VERSION: u32 = 1;

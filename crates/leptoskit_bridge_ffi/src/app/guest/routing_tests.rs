@@ -121,6 +121,7 @@ fn app() -> App {
 	let mut app = App::new(GUEST).unwrap();
 	app.enable_timers().unwrap();
 	app.enable_frames().unwrap();
+	app.enable_lifecycle(AppState::Active).unwrap();
 	app.install(Box::new(Echo("inline"))).unwrap();
 	app.install_worker(Box::new(Echo("worker"))).unwrap();
 	app.install_main(Box::new(Echo("main"))).unwrap();
@@ -228,6 +229,7 @@ fn every_plugin_but_the_platforms_is_a_rust_plugin() {
 	let names = [
 		leptoskit_bridge::timer::TIMER_PLUGIN,
 		leptoskit_bridge::frame::FRAME_PLUGIN,
+		leptoskit_bridge::lifecycle::LIFECYCLE_PLUGIN,
 		"inline",
 		"worker",
 		"main",

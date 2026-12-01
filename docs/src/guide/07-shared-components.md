@@ -297,6 +297,42 @@ Run it on your app's executor, as you would any other async plugin call. The `Fr
 
 On Windows, Linux, and HarmonyOS, `next_frame` returns `leptoskit::guest::Error::Unavailable`, and so do apps built before leptoskit had a frame clock, which a code push update can still reach. Fall back to a timer there rather than treating it as a failure. `leptoskit::guest::sleep(Duration)` waits on the host's real timer across generated macOS, iOS, Android, Windows, Linux, and terminal apps; experimental HarmonyOS and hosts older than the timer plugin answer `Unavailable`, so drive those from input or a host event instead of a frame wait.
 
+While the app is not on screen no frames come: a wait lasts until the person is back, as it does in a browser's hidden tab. Motion that follows elapsed time then sees one long gap, so cap the step you take from it.
+
+## Follow the app leaving the screen
+
+A game should pause when the person switches to another app, and a screen that polls a server has no one to show the answer to. Ask for the app's state, then wait for it to change:
+
+```rust
+use leptoskit::lifecycle::AppState;
+use leptoskit::lifecycle::app_state;
+use leptoskit::lifecycle::app_state_change;
+
+use crate::Game;
+
+/// Pauses the game whenever the app is not on screen.
+async fn follow_the_app(game: Game) -> Result<(), leptoskit::lifecycle::Error> {
+	let mut state = app_state().await?;
+
+	loop {
+		game.set_paused(!state.is_visible());
+		state = app_state_change(state).await?;
+	}
+}
+```
+
+`app_state_change` takes the state you last saw and answers at once when the app is already in another, so a change between two calls is never missed. Dropping the future stops waiting. Like `next_frame`, it answers once; run the loop on your app's executor.
+
+| State        | iOS                                           | Android                                                                                 | Browser             |
+| ------------ | --------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------- |
+| `Active`     | The scene is active                           | The activity is resumed                                                                 | The page is visible |
+| `Inactive`   | Behind a system alert, or in the app switcher | Paused but on screen: behind a permission dialog, or beside another app in split screen | Never               |
+| `Background` | The scene is in the background                | The activity is stopped, or the app runs without one, such as for an alarm              | The page is hidden  |
+
+`is_visible()` is true for the first two. Pause on `Background` rather than `Inactive` when the person should keep seeing the app move, such as behind a permission dialog your own screen asked for.
+
+On macOS, Windows, Linux, the terminal, and HarmonyOS both calls return `leptoskit::lifecycle::Error::Unavailable`, and so do apps built before leptoskit had a lifecycle, which a code push update can still reach. Treat that as `Active`: the example above simply ends, with the game running.
+
 ## Combine typed styles and classes
 
 Use typed styles for values that come from application data. Classes override the typed base for properties they set, regardless of builder call order:

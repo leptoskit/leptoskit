@@ -337,6 +337,11 @@ Java_dev_leptoskit_mobile_NativeApp_enableFrames(JNIEnv*, jclass, jlong handle) 
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_dev_leptoskit_mobile_NativeApp_enableLifecycle(JNIEnv*, jclass, jlong handle, jint state) {
+    return lk_app_enable_lifecycle(app(handle), state);
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_dev_leptoskit_mobile_NativeApp_enableTimers(JNIEnv*, jclass, jlong handle) {
     return lk_app_enable_timers(app(handle));
 }
@@ -937,6 +942,11 @@ Java_dev_leptoskit_mobile_NativeApp_guestFrame(JNIEnv*, jclass, jlong handle,
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_leptoskit_mobile_NativeApp_guestFrameRequested(JNIEnv*, jclass, jlong handle) {
     return lk_guest_frame_requested(guest(handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_leptoskit_mobile_NativeApp_guestSetLifecycle(JNIEnv*, jclass, jlong handle, jint state) {
+    return lk_guest_set_lifecycle(guest(handle), state);
 }
 
 extern "C" JNIEXPORT jint JNICALL

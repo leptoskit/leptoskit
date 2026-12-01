@@ -87,6 +87,13 @@ pub trait CameraSource: Send {
 	fn start(&mut self) -> Result<(), Error>;
 	/// The newest picture, or `None` before the first.
 	fn latest(&mut self) -> Option<Arc<CapturedImage>>;
+	/// Whether the camera [`start`](CameraSource::start) opened is still
+	/// this source's: false once the platform took it, such as for another
+	/// app. The session then [stops](CameraSource::stop) it and tries to start
+	/// it again.
+	fn running(&self) -> bool {
+		true
+	}
 	/// Closes the camera.
 	fn stop(&mut self);
 }

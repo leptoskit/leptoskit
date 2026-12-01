@@ -94,6 +94,7 @@ pub use replay::Recording;
 pub use replay::ReplayBackend;
 pub use runtime::Driver;
 pub use runtime::NextGuestFrame;
+pub use runtime::Settled;
 pub use runtime::XrRuntime;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub use sensors::DeviceRotation;
@@ -314,6 +315,20 @@ pub trait Backend: Send {
 	/// for. Headsets ignore it.
 	fn set_viewport(&mut self, _viewport: Viewport) {}
 
-	/// Ends the session and releases the camera and sensors.
+	/// Releases the camera and sensors while the app is out of sight, keeping
+	/// what it can of the session for [`Backend::resume`]. The default stops.
+	fn pause(&mut self) {
+		self.stop();
+	}
+
+	/// Runs a paused session again, with a configuration that may have changed
+	/// since. An error leaves it paused; the runtime tries again, or stops it.
+	/// The default starts anew.
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		self.start(config, features)
+	}
+
+	/// Ends the session, running or paused, and releases the camera and
+	/// sensors.
 	fn stop(&mut self);
 }
