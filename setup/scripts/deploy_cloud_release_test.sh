@@ -94,6 +94,7 @@ rbac_allows() {
 	jq -er --arg ns "$ns" --arg v "$verb" --arg r "$resource" --arg n "$name" '
 		def norm:
 			if . == "deployment" or . == "deployments" then "deployments"
+			elif . == "statefulset" or . == "statefulsets" then "statefulsets"
 			elif . == "replicaset" or . == "replicasets" then "replicasets"
 			elif . == "pod" or . == "pods" then "pods"
 			elif . == "job" or . == "jobs" then "jobs"
@@ -162,11 +163,13 @@ get)
 		sel_val="${selector#*=}"
 		jq --arg ns "$ns" --arg k "$sel_key" --arg v "$sel_val" '
 			{apiVersion:"v1",kind:"PodList",items:[
-				.deployments | to_entries[]
+				((.deployments // {}) | to_entries[]),
+				((.statefulsets // {}) | to_entries[])
 				| select(.value.metadata.namespace == $ns and (.value.spec.selector.matchLabels[$k] // "") == $v)
 				| .value as $d
+				| range(0; ($d.spec.replicas // 1)) as $idx
 				| {
-					metadata:{name:($d.metadata.name + "-pod-1"),namespace:$ns,labels:$d.spec.template.metadata.labels},
+					metadata:{name:($d.metadata.name + "-pod-" + ($idx | tostring)),namespace:$ns,labels:$d.spec.template.metadata.labels},
 					spec:$d.spec.template.spec,
 					status:{
 						phase:"Running",
@@ -182,11 +185,11 @@ get)
 			]}
 		' "$FAKE_STATE"
 		;;
-	deployment | job | secret)
+	deployment | statefulset | job | secret)
 		rbac_allows "$ns" get "$kind" "$name" || { printf 'Error from server (Forbidden): %s "%s" is forbidden\n' "$kind" "$name" >&2; exit 1; }
 		bucket="${kind}s"
 		key="$ns/$name"
-		if jq -e --arg b "$bucket" --arg k "$key" '.[$b][$k] != null' "$FAKE_STATE" >/dev/null; then
+		if jq -e --arg b "$bucket" --arg k "$key" '(.[$b] // {})[$k] != null' "$FAKE_STATE" >/dev/null; then
 			# Advance an active versioned migration job to complete on poll if configured.
 			if [ "$kind" = "job" ] && [ "$name" != "control-migrate" ] && [ "${FAKE_ACTIVE_JOB_TICKS:-0}" -gt 0 ]; then
 				ticks_file="$FAKE_STATE.ticks"
@@ -227,7 +230,7 @@ patch)
 	rbac_allows "$ns" patch "$kind" "$name" || { printf 'Error from server (Forbidden): %s "%s" is forbidden\n' "$kind" "$name" >&2; exit 1; }
 	bucket="${kind}s"
 	key="$ns/$name"
-	jq -e --arg b "$bucket" --arg k "$key" '.[$b][$k] != null' "$FAKE_STATE" >/dev/null || {
+	jq -e --arg b "$bucket" --arg k "$key" '(.[$b] // {})[$k] != null' "$FAKE_STATE" >/dev/null || {
 		printf 'Error from server (NotFound): %s "%s" not found\n' "$kind" "$name" >&2
 		exit 1
 	}
@@ -237,14 +240,21 @@ patch)
 	if [ "$kind" = "secret" ]; then
 		jq --arg k "$key" --slurpfile p "$patch_file" '.secrets[$k].data = ((.secrets[$k].data // {}) + ($p[0].data // {}))' "$FAKE_STATE" >"$tmp"
 	else
-		jq --arg k "$key" --slurpfile p "$patch_file" '
+		jq --arg b "$bucket" --arg k "$key" --slurpfile p "$patch_file" '
 			def merge_env($base; $add):
 				reduce ($add // [])[] as $e ($base // [];
 					if any(.[]; .name == $e.name) then map(if .name == $e.name then $e else . end)
 					else . + [$e] end);
-			.deployments[$k] |= (
+			.[$b][$k] |= (
 				.metadata.generation = ((.metadata.generation // 1) + 1)
 				| .status.observedGeneration = .metadata.generation
+				| (if $b == "statefulsets" then
+					.status.currentRevision = ("rev-" + (.metadata.generation | tostring))
+					| .status.updateRevision = ("rev-" + (.metadata.generation | tostring))
+					| .status.currentReplicas = (.spec.replicas // 1)
+					| .status.updatedReplicas = (.spec.replicas // 1)
+					| .status.readyReplicas = (.spec.replicas // 1)
+				   else . end)
 				| .metadata.annotations = ((.metadata.annotations // {}) + ($p[0].metadata.annotations // {}))
 				| .spec.template.metadata.annotations = ((.spec.template.metadata.annotations // {}) + ($p[0].spec.template.metadata.annotations // {}))
 				| .spec.template.spec.containers |= (
@@ -312,12 +322,13 @@ create)
 rollout)
 	sub="$1" target="$2"
 	[ "$sub" = "status" ] || exit 1
-	dname="${target#deployment/}"
+	rkind="${target%%/*}"
+	dname="${target#*/}"
 	if [ "${FAKE_FAIL_ROLLOUT:-}" = "$ns/$dname" ]; then
-		printf 'error: deployment "%s" exceeded its progress deadline\n' "$dname" >&2
+		printf 'error: %s "%s" exceeded its progress deadline\n' "$rkind" "$dname" >&2
 		exit 1
 	fi
-	printf 'deployment "%s" successfully rolled out\n' "$dname"
+	printf '%s "%s" successfully rolled out\n' "$rkind" "$dname"
 	;;
 *)
 	printf 'FAKE_KUBECTL unsupported action: %s\n' "$action" >&2
@@ -392,6 +403,7 @@ run_adapter() {
 	local kc="${TEST_KUBECONFIG:-$valid_mtls_kubeconfig}"
 	local tag="${TEST_RELEASE_TAG:-v0.4.0}"
 	local preflight="${TEST_PREFLIGHT:-0}"
+	local verify_readyz="${TEST_VERIFY_READYZ:-0}"
 	set +e
 	PATH="$work/bin:$PATH" \
 		FAKE_STATE="$case_dir/state.json" \
@@ -402,9 +414,13 @@ run_adapter() {
 		FAKE_FAIL_MIGRATION="${TEST_FAIL_MIGRATION:-0}" \
 		FAKE_FAIL_ROLLOUT="${TEST_FAIL_ROLLOUT:-}" \
 		FAKE_ACTIVE_JOB_TICKS="${TEST_ACTIVE_JOB_TICKS:-0}" \
+		CLOUD_RELEASE_CURL="${TEST_CURL:-curl}" \
+		CLOUD_RELEASE_READYZ_ATTEMPTS="${TEST_READYZ_ATTEMPTS:-3}" \
+		CLOUD_RELEASE_READYZ_SLEEP_SECONDS="${TEST_READYZ_SLEEP:-0}" \
 		OP_SERVICE_ACCOUNT_TOKEN="CANARY-OP-SERVICE-ACCOUNT-TOKEN" \
 		LK_DEPLOY_KUBECONFIG="$kc" \
 		LK_DEPLOY_PREFLIGHT="$preflight" \
+		LK_DEPLOY_VERIFY_READYZ="$verify_readyz" \
 		LK_RUNTIME_AUTH_KEYS="$CANARY_AUTH" \
 		LK_RUNTIME_VAULT_KEYS="$CANARY_VAULT" \
 		LK_RUNTIME_S3_ACCESS_KEY_ID="$CANARY_S3_ID" \
@@ -776,7 +792,111 @@ run_adapter
 
 [ "$input_ok" = yes ] && pass_case "Input validation rejects latest, CLI args, invalid preflight, unreadable image repo, plain SMTP, and builder arg"
 
-# --- Test 12: Optional wrapper handoff by public interface ---
+# --- Test 12: Scaled StatefulSet workloads (cluster-worker, build-worker, hub) preflight, rollout, and replay ---
+setup_case "statefulset-rollout"
+jq '
+	.statefulsets = {
+		"kube-system/cluster-worker": (.deployments["kube-system/cluster-worker"] | .kind = "StatefulSet" | .spec.replicas = 2 | .status = {observedGeneration: 1, currentReplicas: 2, updatedReplicas: 2, readyReplicas: 2, currentRevision: "rev-1", updateRevision: "rev-1"}),
+		"kube-system/build-worker": (.deployments["kube-system/build-worker"] | .kind = "StatefulSet" | .spec.replicas = 2 | .status = {observedGeneration: 1, currentReplicas: 2, updatedReplicas: 2, readyReplicas: 2, currentRevision: "rev-1", updateRevision: "rev-1"}),
+		"leptoskit-notifications/hub": (.deployments["leptoskit-notifications/hub"] | .kind = "StatefulSet" | .spec.replicas = 2 | .status = {observedGeneration: 1, currentReplicas: 2, updatedReplicas: 2, readyReplicas: 2, currentRevision: "rev-1", updateRevision: "rev-1"})
+	}
+	| del(.deployments["kube-system/cluster-worker"], .deployments["kube-system/build-worker"], .deployments["leptoskit-notifications/hub"])
+' "$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+
+TEST_PREFLIGHT=1 run_adapter
+if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ]; then
+	run_adapter
+	expected_sts_order="$(printf '%s\n' \
+		"patch secret leptoskit-cloud-control/control-secrets" \
+		"patch secret leptoskit-cloud-control/object-storage" \
+		"create job leptoskit-cloud-control/$MIGRATION_JOB" \
+		"patch deployment leptoskit-cloud-control/control" \
+		"patch statefulset kube-system/cluster-worker" \
+		"patch statefulset kube-system/build-worker" \
+		"patch statefulset leptoskit-notifications/hub")"
+	if [ "$rc" -eq 0 ] &&
+		[ "$(cat "$case_dir/mutations.log")" = "$expected_sts_order" ] &&
+		jq -e --arg wd "$DEFAULT_WORKER_DIGEST" --arg bd "$DEFAULT_BUILDER_DIGEST" --arg nd "$DEFAULT_NOTIFICATIONS_DIGEST" '
+			(.statefulsets["kube-system/cluster-worker"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-worker@" + $wd)
+			and (.statefulsets["kube-system/build-worker"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-builder@" + $bd)
+			and (.statefulsets["leptoskit-notifications/hub"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-notifications@" + $nd)
+		' "$case_dir/state.json" >/dev/null; then
+		: >"$case_dir/mutations.log"
+		run_adapter
+		if [ "$rc" -eq 0 ] && ! grep -Fq "patch statefulset" "$case_dir/mutations.log"; then
+			pass_case "Scaled StatefulSet cluster-worker, build-worker, and hub pass preflight, rollout, and idempotent replay"
+		else
+			fail_case "StatefulSet idempotent replay failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "StatefulSet rollout failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "StatefulSet preflight failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 13: Duplicate Deployment + StatefulSet refuses before mutation ---
+setup_case "duplicate-workload-kind"
+jq '.statefulsets = {"kube-system/cluster-worker": (.deployments["kube-system/cluster-worker"] | .kind = "StatefulSet")}' \
+	"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+run_adapter
+if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+	grep -Fq "both Deployment/kube-system/cluster-worker and StatefulSet/kube-system/cluster-worker exist" "$case_dir/stderr.log"; then
+	pass_case "Ambiguous duplicate Deployment + StatefulSet fails clearly before mutation"
+else
+	fail_case "Duplicate Deployment+StatefulSet check failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 14: Post-rollout /readyz verification (retry success, failure, non-HTTPS origin) ---
+setup_case "readyz-retry-success"
+cat >"$case_dir/fake-curl" <<'FAKE_CURL'
+#!/usr/bin/env bash
+set -euo pipefail
+count_file="${FAKE_CURL_STATE}"
+url="${!#}"
+printf '%s\n' "$url" >>"${FAKE_CURL_LOG}"
+count="$(cat "$count_file" 2>/dev/null || printf '0')"
+count=$((count + 1))
+printf '%s\n' "$count" >"$count_file"
+if [ "$count" -lt "${FAKE_CURL_SUCCEED_ON:-2}" ]; then
+	printf 'curl: (22) The requested URL returned error: 503\n' >&2
+	exit 22
+fi
+exit 0
+FAKE_CURL
+chmod +x "$case_dir/fake-curl"
+
+FAKE_CURL_STATE="$case_dir/curl.count" FAKE_CURL_LOG="$case_dir/curl.log" FAKE_CURL_SUCCEED_ON=2 \
+	TEST_VERIFY_READYZ=1 TEST_CURL="$case_dir/fake-curl" TEST_READYZ_ATTEMPTS=3 TEST_READYZ_SLEEP=0 \
+	run_adapter
+if [ "$rc" -eq 0 ] &&
+	grep -Fq "PASS public readiness check succeeded: https://console.example.com/readyz" "$case_dir/stdout.log" &&
+	[ "$(wc -l <"$case_dir/curl.log" | tr -d ' ')" = "2" ]; then
+	setup_case "readyz-failure"
+	cp "$work/cases/readyz-retry-success/fake-curl" "$case_dir/fake-curl"
+	FAKE_CURL_STATE="$case_dir/curl.count" FAKE_CURL_LOG="$case_dir/curl.log" FAKE_CURL_SUCCEED_ON=99 \
+		TEST_VERIFY_READYZ=1 TEST_CURL="$case_dir/fake-curl" TEST_READYZ_ATTEMPTS=2 TEST_READYZ_SLEEP=0 \
+		run_adapter
+	if [ "$rc" -ne 0 ] &&
+		grep -Fq "FAIL [verify: readyz] public readiness check failed after 2 attempts: https://console.example.com/readyz" "$case_dir/stderr.log"; then
+		setup_case "readyz-http-origin"
+		jq '.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].env |= map(if .name == "LEPTOSKIT_CLOUD_ORIGIN" then .value = "http://console.example.com" else . end)' \
+			"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+		TEST_VERIFY_READYZ=1 TEST_CURL="$work/cases/readyz-retry-success/fake-curl" run_adapter
+		if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+			grep -Fq "must declare an https:// LEPTOSKIT_CLOUD_ORIGIN" "$case_dir/stderr.log"; then
+			pass_case "Post-rollout /readyz check retries to 200, fails on persistent error, and refuses non-HTTPS origin before mutation"
+		else
+			fail_case "Non-HTTPS origin refusal failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "Persistent /readyz failure check failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Transient /readyz retry check failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 15: Optional wrapper handoff by public interface ---
 wrapper="$root/setup/scripts/with_cloud_release_secrets.sh"
 manifest="$root/deploy/cloud/monosecret.toml"
 if [ -x "$wrapper" ] && [ -f "$manifest" ]; then

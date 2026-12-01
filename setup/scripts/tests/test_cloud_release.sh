@@ -601,6 +601,12 @@ assert_contains "$deploy_workflow" "environment: cloud-production" "deploy uses 
 assert_contains "$deploy_workflow" "if: github.ref == 'refs/heads/main'" "deploy stays main-only"
 assert_contains "$deploy_workflow" "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh" \
 	"the workflow passes the rollout through the agreed wrapper"
+assert_contains "$deploy_workflow" "preflight_only:" \
+	"the workflow exposes a server-side preflight dispatch mode"
+assert_contains "$deploy_workflow" "LK_DEPLOY_PREFLIGHT:" \
+	"the workflow passes LK_DEPLOY_PREFLIGHT to the rollout step"
+assert_contains "$deploy_workflow" "LK_DEPLOY_VERIFY_READYZ:" \
+	"the workflow enables post-rollout /readyz verification on live deploys"
 assert_contains "$deploy_workflow" "timeout-minutes: 90" "the protected rollout has its own budget"
 assert_contains "$publish_workflow" "timeout-minutes: 240" "publish waits long enough for the rollout"
 

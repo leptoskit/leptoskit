@@ -66,10 +66,10 @@ metadata:
   namespace: kube-system
 rules:
   - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets"]
+    resources: ["deployments", "replicasets", "statefulsets"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
-    resources: ["deployments"]
+    resources: ["deployments", "statefulsets"]
     resourceNames: ["cluster-worker", "build-worker"]
     verbs: ["patch"]
   - apiGroups: [""]
