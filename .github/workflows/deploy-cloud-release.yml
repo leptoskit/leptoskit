@@ -50,8 +50,13 @@ on:
         description: "sha256 digest of the notifications hub image"
         required: true
         type: string
+      preflight_only:
+        description: "Run server-side dry-run preflight only (LK_DEPLOY_PREFLIGHT=1, zero cluster mutations)"
+        required: false
+        default: false
+        type: boolean
 
-run-name: "cloud production ${{ inputs.release_tag }}"
+run-name: "cloud production ${{ inputs.release_tag }}${{ inputs.preflight_only && ' (preflight)' || '' }}"
 
 permissions:
   contents: read
@@ -148,6 +153,8 @@ jobs:
       - name: roll out
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LK_DEPLOY_PREFLIGHT: ${{ inputs.preflight_only && '1' || '0' }}
+          LK_DEPLOY_VERIFY_READYZ: ${{ inputs.preflight_only && '0' || '1' }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           CONTROL_DIGEST: ${{ inputs.control_digest }}

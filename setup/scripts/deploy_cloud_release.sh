@@ -16,6 +16,7 @@
 #   BUILDER_DIGEST                    sha256:<64 lowercase hex>
 #   NOTIFICATIONS_DIGEST              sha256:<64 lowercase hex>
 #   LK_DEPLOY_PREFLIGHT               optional 0|1 (1 = server-side dry-run only)
+#   LK_DEPLOY_VERIFY_READYZ           optional 0|1 (1 = probe https://<origin>/readyz after rollout)
 #
 # Usage:
 #   setup/scripts/with_cloud_release_secrets.sh setup/scripts/deploy_cloud_release.sh
@@ -30,6 +31,9 @@ readonly MIGRATION_TEMPLATE="control-migrate"
 readonly MIGRATION_TIMEOUT_SECONDS=600
 readonly MIGRATION_POLL_SECONDS=2
 readonly ROLLOUT_TIMEOUT="300s"
+readonly CURL_CMD="${CLOUD_RELEASE_CURL:-curl}"
+readonly READYZ_ATTEMPTS="${CLOUD_RELEASE_READYZ_ATTEMPTS:-12}"
+readonly READYZ_SLEEP_SECONDS="${CLOUD_RELEASE_READYZ_SLEEP_SECONDS:-5}"
 
 stage="startup"
 work=""
@@ -82,6 +86,17 @@ case "$preflight" in
 0 | 1) ;;
 *) fail "LK_DEPLOY_PREFLIGHT must be 0 or 1" ;;
 esac
+
+verify_readyz="${LK_DEPLOY_VERIFY_READYZ:-0}"
+case "$verify_readyz" in
+0 | 1) ;;
+*) fail "LK_DEPLOY_VERIFY_READYZ must be 0 or 1" ;;
+esac
+if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
+	command -v "$CURL_CMD" >/dev/null 2>&1 || fail "required command not found for /readyz check: $CURL_CMD"
+	[[ "$READYZ_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "CLOUD_RELEASE_READYZ_ATTEMPTS must be positive"
+	[[ "$READYZ_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_READYZ_SLEEP_SECONDS must not be negative"
+fi
 
 # Capture secret values into shell variables, then scrub the environment so no
 # kubectl child inherits credentials or OP_SERVICE_ACCOUNT_TOKEN.
@@ -336,6 +351,7 @@ if ! control_plan="$(
 			control_secret: $auth.name, hot_s3_secret: $s3a.name,
 			auth_field: $auth.key, vault_field: $vault.key,
 			s3_access_field: $s3a.key, s3_secret_field: $s3s.key,
+			control_origin: ($env["LEPTOSKIT_CLOUD_ORIGIN"].value // ""),
 			control_repo: $repo, control_old_image: $c.image, control_image: $new_image,
 			up_to_date: (($c.image == $new_image) and (($missing_smtp | length) == 0) and release_annotations_match($tag; $sha; $digest)),
 			patch: {
@@ -358,6 +374,7 @@ auth_field="$(jq -r '.auth_field' <<<"$control_plan")"
 vault_field="$(jq -r '.vault_field' <<<"$control_plan")"
 s3_access_field="$(jq -r '.s3_access_field' <<<"$control_plan")"
 s3_secret_field="$(jq -r '.s3_secret_field' <<<"$control_plan")"
+control_origin="$(jq -r '.control_origin' <<<"$control_plan")"
 control_repo="$(jq -r '.control_repo' <<<"$control_plan")"
 control_old_image="$(jq -r '.control_old_image' <<<"$control_plan")"
 control_image="$(jq -r '.control_image' <<<"$control_plan")"
@@ -365,6 +382,10 @@ control_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$contr
 jq -c '.patch' <<<"$control_plan" >"$work/control-patch.json"
 chmod 600 "$work/control-patch.json"
 note "control image: $control_old_image -> $control_image"
+if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
+	[[ "$control_origin" =~ ^https://[^/@[:space:]]+(/.*)?$ ]] ||
+		fail "Deployment/$CONTROL_NAMESPACE/control must declare an https:// LEPTOSKIT_CLOUD_ORIGIN for /readyz verification"
+fi
 
 # 2. Migration Job template: validate, strip server-defaulted metadata/selector/labels, preserve securityContext & operator annotations.
 stage="preflight: migration template"
@@ -415,7 +436,61 @@ if ! jq -e \
 fi
 chmod 600 "$work/migration-job.json"
 
-# 3. Workers & conditional notifications discovery.
+# 3. Workers & conditional notifications discovery (Deployment or StatefulSet).
+kind_label() {
+	case "$1" in
+	deployment) printf 'Deployment' ;;
+	statefulset) printf 'StatefulSet' ;;
+	*) printf '%s' "$1" ;;
+	esac
+}
+
+discover_workload() {
+	local ns="$1" name="$2" dest="$3" required="$4" hint="${5:-}"
+	local dep_file="$work/discover-${ns}-${name}-deployment.json"
+	local sts_file="$work/discover-${ns}-${name}-statefulset.json"
+	local has_dep=no has_sts=no
+
+	if ! kubectl -n "$ns" get deployment "$name" --ignore-not-found -o json >"$dep_file" 2>"$work/discover.err"; then
+		if grep -q '(Forbidden)' "$work/discover.err"; then
+			fail "not authorized to read Deployment/$ns/$name (403 Forbidden)${hint:+; $hint}"
+		elif ! grep -q '(NotFound)' "$work/discover.err"; then
+			fail "cannot read Deployment/$ns/$name (API error)"
+		fi
+		: >"$dep_file"
+	fi
+	[ -s "$dep_file" ] && has_dep=yes
+
+	if ! kubectl -n "$ns" get statefulset "$name" --ignore-not-found -o json >"$sts_file" 2>"$work/discover.err"; then
+		if grep -q '(Forbidden)' "$work/discover.err"; then
+			fail "not authorized to read StatefulSet/$ns/$name (403 Forbidden)${hint:+; $hint}"
+		elif ! grep -q '(NotFound)' "$work/discover.err"; then
+			fail "cannot read StatefulSet/$ns/$name (API error)"
+		fi
+		: >"$sts_file"
+	fi
+	[ -s "$sts_file" ] && has_sts=yes
+
+	if [ "$has_dep" = yes ] && [ "$has_sts" = yes ]; then
+		fail "both Deployment/$ns/$name and StatefulSet/$ns/$name exist; remove the obsolete workload before releasing"
+	elif [ "$has_dep" = yes ]; then
+		mv "$dep_file" "$dest"
+		rm -f "$sts_file"
+		printf 'deployment\n'
+	elif [ "$has_sts" = yes ]; then
+		mv "$sts_file" "$dest"
+		rm -f "$dep_file"
+		printf 'statefulset\n'
+	else
+		rm -f "$dep_file" "$sts_file"
+		: >"$dest"
+		if [ "$required" = yes ]; then
+			fail "Deployment or StatefulSet/$ns/$name was not found"
+		fi
+		printf 'none\n'
+	fi
+}
+
 validate_workload() {
 	local file="$1" ns="$2" name="$3" container="$4" first_arg="$5" digest="$6"
 	jq -er --arg ns "$ns" --arg name "$name" --arg container "$container" --arg first_arg "$first_arg" \
@@ -435,15 +510,16 @@ validate_workload() {
 }
 
 stage="preflight: workers"
-read_resource "$WORKER_NAMESPACE" deployment cluster-worker "$work/cluster-worker.json" no
+worker_kind="$(discover_workload "$WORKER_NAMESPACE" cluster-worker "$work/cluster-worker.json" yes)"
+worker_label="$(kind_label "$worker_kind")"
 worker_info="$(validate_workload "$work/cluster-worker.json" "$WORKER_NAMESPACE" cluster-worker cluster-worker run "$WORKER_DIGEST" 2>"$work/worker.err")" || {
 	cat "$work/worker.err" >&2
-	fail "Deployment/$WORKER_NAMESPACE/cluster-worker failed validation"
+	fail "$worker_label/$WORKER_NAMESPACE/cluster-worker failed validation"
 }
 worker_image="$(jq -r '.image' <<<"$worker_info")"
 worker_old_image="$(jq -r '.old_image' <<<"$worker_info")"
 worker_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$worker_info")"
-note "cluster-worker image: $worker_old_image -> $worker_image"
+note "cluster-worker ($worker_label) image: $worker_old_image -> $worker_image"
 
 if ! notif_config="$(
 	jq -er '
@@ -466,48 +542,49 @@ if ! notif_config="$(
 	' "$work/cluster-worker.json" 2>"$work/notif-cfg.err"
 )"; then
 	cat "$work/notif-cfg.err" >&2
-	fail "Deployment/$WORKER_NAMESPACE/cluster-worker has invalid notifications configuration"
+	fail "$worker_label/$WORKER_NAMESPACE/cluster-worker has invalid notifications configuration"
 fi
 notifications_configured="$(jq -r 'if .configured then "yes" else "no" end' <<<"$notif_config")"
 notifications_namespace="$(jq -r '.namespace' <<<"$notif_config")"
 
-read_resource "$WORKER_NAMESPACE" deployment build-worker "$work/build-worker.json" yes
+builder_kind="$(discover_workload "$WORKER_NAMESPACE" build-worker "$work/build-worker.json" no)"
+builder_label="$(kind_label "$builder_kind")"
 build_worker_present=no
 builder_repo=""
 builder_image=""
 builder_up_to_date=no
-if [ -s "$work/build-worker.json" ]; then
+if [ "$builder_kind" != "none" ]; then
 	builder_info="$(validate_workload "$work/build-worker.json" "$WORKER_NAMESPACE" build-worker build-worker run "$BUILDER_DIGEST" 2>"$work/builder.err")" || {
 		cat "$work/builder.err" >&2
-		fail "Deployment/$WORKER_NAMESPACE/build-worker failed validation"
+		fail "$builder_label/$WORKER_NAMESPACE/build-worker failed validation"
 	}
 	builder_repo="$(jq -r '.repo' <<<"$builder_info")"
 	builder_image="$(jq -r '.image' <<<"$builder_info")"
 	builder_old_image="$(jq -r '.old_image' <<<"$builder_info")"
 	builder_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$builder_info")"
 	build_worker_present=yes
-	note "build-worker image: $builder_old_image -> $builder_image"
+	note "build-worker ($builder_label) image: $builder_old_image -> $builder_image"
 fi
 
+hub_kind="none"
+hub_label=""
 notifications_image=""
 hub_up_to_date=no
 if [ "$notifications_configured" = yes ]; then
 	stage="preflight: notifications"
-	if ! kubectl -n "$notifications_namespace" get deployment hub -o json >"$work/hub.json" 2>"$work/hub-read.err"; then
-		grep -q '(Forbidden)' "$work/hub-read.err" &&
-			fail "not authorized to read Deployment/$notifications_namespace/hub (403 Forbidden); apply setup/scripts/cloud_release_rbac_notifications.yaml"
-		grep -q '(NotFound)' "$work/hub-read.err" &&
-			fail "Deployment/$notifications_namespace/hub is missing even though cluster-worker configures notifications"
-		fail "cannot read Deployment/$notifications_namespace/hub (API error)"
+	hub_kind="$(discover_workload "$notifications_namespace" hub "$work/hub.json" no "apply setup/scripts/cloud_release_rbac_notifications.yaml")"
+	if [ "$hub_kind" = "none" ]; then
+		fail "Deployment/$notifications_namespace/hub is missing even though cluster-worker configures notifications (neither Deployment nor StatefulSet found)"
 	fi
+	hub_label="$(kind_label "$hub_kind")"
 	hub_info="$(validate_workload "$work/hub.json" "$notifications_namespace" hub hub --state "$NOTIFICATIONS_DIGEST" 2>"$work/hub.err")" || {
 		cat "$work/hub.err" >&2
-		fail "Deployment/$notifications_namespace/hub failed validation"
+		fail "$hub_label/$notifications_namespace/hub failed validation"
 	}
 	notifications_image="$(jq -r '.image' <<<"$hub_info")"
 	hub_old_image="$(jq -r '.old_image' <<<"$hub_info")"
 	hub_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$hub_info")"
-	note "notifications hub image: $hub_old_image -> $notifications_image"
+	note "notifications hub ($hub_label) image: $hub_old_image -> $notifications_image"
 fi
 
 for workload in "$work/cluster-worker.json" "$work/build-worker.json" "$work/hub.json"; do
@@ -532,17 +609,21 @@ can_i() {
 }
 
 check_workload_watch_rbac() {
-	local ns="$1" hint="${2:-}"
+	local ns="$1" kind="$2" hint="${3:-}"
 	can_i get pods "$ns" "$hint"
 	can_i list pods "$ns" "$hint"
 	can_i watch pods "$ns" "$hint"
-	can_i watch deployments "$ns" "$hint"
-	can_i watch replicasets "$ns" "$hint"
+	if [ "$kind" = "statefulset" ]; then
+		can_i watch statefulsets "$ns" "$hint"
+	else
+		can_i watch deployments "$ns" "$hint"
+		can_i watch replicasets "$ns" "$hint"
+	fi
 }
 
 secret_rbac_hint="substitute the discovered Secret names ($control_secret, $hot_s3_secret) into resourceNames in setup/scripts/cloud_release_rbac.yaml and reapply"
 can_i patch deployment/control "$CONTROL_NAMESPACE"
-check_workload_watch_rbac "$CONTROL_NAMESPACE"
+check_workload_watch_rbac "$CONTROL_NAMESPACE" deployment
 for verb in create get list watch; do can_i "$verb" jobs "$CONTROL_NAMESPACE"; done
 can_i get "secret/$control_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
 can_i patch "secret/$control_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
@@ -551,14 +632,17 @@ if [ "$hot_s3_secret" != "$control_secret" ]; then
 	can_i patch "secret/$hot_s3_secret" "$CONTROL_NAMESPACE" "$secret_rbac_hint"
 fi
 
-can_i patch deployment/cluster-worker "$WORKER_NAMESPACE"
-check_workload_watch_rbac "$WORKER_NAMESPACE"
-[ "$build_worker_present" = yes ] && can_i patch deployment/build-worker "$WORKER_NAMESPACE"
+can_i patch "${worker_kind}/cluster-worker" "$WORKER_NAMESPACE"
+check_workload_watch_rbac "$WORKER_NAMESPACE" "$worker_kind"
+if [ "$build_worker_present" = yes ]; then
+	can_i patch "${builder_kind}/build-worker" "$WORKER_NAMESPACE"
+	[ "$builder_kind" = "$worker_kind" ] || check_workload_watch_rbac "$WORKER_NAMESPACE" "$builder_kind"
+fi
 
 if [ "$notifications_configured" = yes ]; then
 	notif_hint="apply setup/scripts/cloud_release_rbac_notifications.yaml for $notifications_namespace"
-	can_i patch deployment/hub "$notifications_namespace" "$notif_hint"
-	check_workload_watch_rbac "$notifications_namespace" "$notif_hint"
+	can_i patch "${hub_kind}/hub" "$notifications_namespace" "$notif_hint"
+	check_workload_watch_rbac "$notifications_namespace" "$hub_kind" "$notif_hint"
 fi
 
 # 5. Confirm Secret keys (names only) and prepare mode-0600 merge patches.
@@ -601,7 +685,7 @@ chmod 600 "$control_secret_patch" "$hot_secret_patch"
 unset auth_keys vault_keys s3_access_key s3_secret_key smtp_url mail_from \
 	auth_b64 vault_b64 smtp_b64 mail_b64 s3_access_b64 s3_secret_b64
 
-write_deployment_patch() {
+write_workload_patch() {
 	local dest="$1" container="$2" image="$3" digest="$4"
 	jq -nc --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" '
 		{metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d}},
@@ -612,9 +696,9 @@ write_deployment_patch() {
 	chmod 600 "$dest"
 }
 
-write_deployment_patch "$work/cluster-worker.patch.json" cluster-worker "$worker_image" "$WORKER_DIGEST"
-[ "$build_worker_present" = yes ] && write_deployment_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST"
-[ "$notifications_configured" = yes ] && write_deployment_patch "$work/hub.patch.json" hub "$notifications_image" "$NOTIFICATIONS_DIGEST"
+write_workload_patch "$work/cluster-worker.patch.json" cluster-worker "$worker_image" "$WORKER_DIGEST"
+[ "$build_worker_present" = yes ] && write_workload_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST"
+[ "$notifications_configured" = yes ] && write_workload_patch "$work/hub.patch.json" hub "$notifications_image" "$NOTIFICATIONS_DIGEST"
 
 patch_secret() {
 	local ns="$1" name="$2" patch_file="$3" dry_run="${4:-}"
@@ -644,12 +728,13 @@ job_state() {
 	' "$1"
 }
 
-dry_run_deployment() {
-	local ns="$1" name="$2" patch_file="$3"
-	if ! kubectl -n "$ns" patch deployment "$name" --type=strategic --patch-file "$patch_file" \
+dry_run_workload() {
+	local kind="$1" ns="$2" name="$3" patch_file="$4" label
+	label="$(kind_label "$kind")"
+	if ! kubectl -n "$ns" patch "$kind" "$name" --type=strategic --patch-file "$patch_file" \
 		--dry-run=server >/dev/null 2>"$work/dry-run.err"; then
 		cat "$work/dry-run.err" >&2
-		fail "server dry-run failed for Deployment/$ns/$name"
+		fail "server dry-run failed for $label/$ns/$name"
 	fi
 }
 
@@ -676,15 +761,15 @@ if [ "$preflight" = 1 ]; then
 		note "preflight would create migration Job/$CONTROL_NAMESPACE/$migration_job"
 	fi
 
-	dry_run_deployment "$CONTROL_NAMESPACE" control "$work/control-patch.json"
-	dry_run_deployment "$WORKER_NAMESPACE" cluster-worker "$work/cluster-worker.patch.json"
+	dry_run_workload deployment "$CONTROL_NAMESPACE" control "$work/control-patch.json"
+	dry_run_workload "$worker_kind" "$WORKER_NAMESPACE" cluster-worker "$work/cluster-worker.patch.json"
 	if [ "$build_worker_present" = yes ]; then
-		dry_run_deployment "$WORKER_NAMESPACE" build-worker "$work/build-worker.patch.json"
+		dry_run_workload "$builder_kind" "$WORKER_NAMESPACE" build-worker "$work/build-worker.patch.json"
 	else
 		note "SKIP Deployment/$WORKER_NAMESPACE/build-worker is not deployed"
 	fi
 	if [ "$notifications_configured" = yes ]; then
-		dry_run_deployment "$notifications_namespace" hub "$work/hub.patch.json"
+		dry_run_workload "$hub_kind" "$notifications_namespace" hub "$work/hub.patch.json"
 	else
 		note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker"
 	fi
@@ -765,29 +850,32 @@ else
 	wait_for_migration
 fi
 
-# 9. Roll out & verify Deployments.
-verify_deployment() {
-	local ns="$1" name="$2" container="$3" image="$4" digest="$5" smtp_secret="$6"
-	local dep_file="$work/$name.after.json" pods_file="$work/$name.pods.json" selector
+# 9. Roll out & verify workloads (Deployment or StatefulSet).
+verify_workload() {
+	local kind="$1" ns="$2" name="$3" container="$4" image="$5" digest="$6" smtp_secret="$7"
+	local label dep_file="$work/$name.after.json" pods_file="$work/$name.pods.json" selector
+	label="$(kind_label "$kind")"
 
-	read_resource "$ns" deployment "$name" "$dep_file" no
+	read_resource "$ns" "$kind" "$name" "$dep_file" no
 	selector="$(jq -er '(.spec.selector.matchLabels // {}) | if length == 0 then error("no matchLabels") else . end | to_entries | sort_by(.key) | map(.key + "=" + .value) | join(",")' "$dep_file" 2>"$work/selector.err")" || {
 		cat "$work/selector.err" >&2
-		fail "Deployment/$ns/$name has no usable selector"
+		fail "$label/$ns/$name has no usable selector"
 	}
 	kubectl -n "$ns" get pods -l "$selector" -o json >"$pods_file" 2>"$work/pods.err" ||
-		fail "cannot read pods of Deployment/$ns/$name"
+		fail "cannot read pods of $label/$ns/$name"
 
-	if ! jq -ers --arg c "$container" --arg img "$image" --arg d "$digest" --arg s "$smtp_secret" "$JQ_LIB"'
-		.[0] as $dep | .[1] as $pods
-		| ($dep.spec.replicas // 1) as $desired
-		| if ($dep.metadata.generation // -1) != ($dep.status.observedGeneration // -2) then error("controller has not observed latest generation")
-		  elif ($desired | type) != "number" or $desired < 1 then error("Deployment has no running replicas")
-		  elif ($dep.status.updatedReplicas // 0) != $desired then error("not all replicas are updated")
-		  elif ($dep.status.readyReplicas // 0) != $desired then error("not all replicas are ready")
-		  elif ($dep.status.unavailableReplicas // 0) != 0 then error("some replicas are unavailable")
+	if ! jq -ers --arg k "$kind" --arg c "$container" --arg img "$image" --arg d "$digest" --arg s "$smtp_secret" "$JQ_LIB"'
+		.[0] as $w | .[1] as $pods
+		| ($w.spec.replicas // 1) as $desired
+		| if ($w.metadata.generation // -1) != ($w.status.observedGeneration // -2) then error("controller has not observed latest generation")
+		  elif ($desired | type) != "number" or $desired < 1 then error("workload has no running replicas")
+		  elif ($w.status.updatedReplicas // 0) != $desired then error("not all replicas are updated")
+		  elif ($w.status.readyReplicas // 0) != $desired then error("not all replicas are ready")
+		  elif $k == "deployment" and (($w.status.unavailableReplicas // 0) != 0) then error("some replicas are unavailable")
+		  elif $k == "statefulset" and (($w.status.currentReplicas // 0) != $desired) then error("not all StatefulSet replicas are current")
+		  elif $k == "statefulset" and (($w.status.updateRevision // "") != "") and (($w.status.currentRevision // "") != "") and ($w.status.updateRevision != $w.status.currentRevision) then error("StatefulSet revision did not converge")
 		  else . end
-		| (($dep.spec.template.spec.containers // []) | map(select(.name == $c))) as $tc
+		| (($w.spec.template.spec.containers // []) | map(select(.name == $c))) as $tc
 		| if ($tc | length) != 1 or $tc[0].image != $img then error("template container does not run " + $img) else . end
 		| (if $s != "" then missing_smtp_refs($tc[0].env | env_map; $s; true) else [] end) as $_ts
 		| ([($pods.items // [])[] | select((.metadata.deletionTimestamp // null) == null)]) as $live
@@ -807,49 +895,71 @@ verify_deployment() {
 		| if $verified < $desired then error("only " + ($verified | tostring) + " ready pods, expected " + ($desired | tostring)) else true end
 	' "$dep_file" "$pods_file" >/dev/null 2>"$work/verify.err"; then
 		cat "$work/verify.err" >&2
-		fail "Deployment/$ns/$name failed verification; prior completed targets remain serving (no automatic rollback)"
+		fail "$label/$ns/$name failed verification; prior completed targets remain serving (no automatic rollback)"
 	fi
 }
 
-rollout_deployment() {
-	local ns="$1" name="$2" container="$3" image="$4" digest="$5" patch_file="$6" up_to_date="$7" smtp_secret=""
+rollout_workload() {
+	local kind="$1" ns="$2" name="$3" container="$4" image="$5" digest="$6" patch_file="$7" up_to_date="$8" smtp_secret="" label
+	label="$(kind_label "$kind")"
 	stage="rollout: $ns/$name"
 	if [ "$up_to_date" = "yes" ]; then
-		note "Deployment/$ns/$name already matches $RELEASE_TAG ($image); skipping patch"
-	elif ! kubectl -n "$ns" patch deployment "$name" --type=strategic --patch-file "$patch_file" \
+		note "$label/$ns/$name already matches $RELEASE_TAG ($image); skipping patch"
+	elif ! kubectl -n "$ns" patch "$kind" "$name" --type=strategic --patch-file "$patch_file" \
 		>/dev/null 2>"$work/deployment-patch.err"; then
 		cat "$work/deployment-patch.err" >&2
-		fail "could not patch Deployment/$ns/$name; prior completed targets remain serving (no automatic rollback)"
+		fail "could not patch $label/$ns/$name; prior completed targets remain serving (no automatic rollback)"
 	fi
-	if ! kubectl -n "$ns" rollout status "deployment/$name" --timeout "$ROLLOUT_TIMEOUT" \
+	if ! kubectl -n "$ns" rollout status "${kind}/${name}" --timeout "$ROLLOUT_TIMEOUT" \
 		>"$work/rollout.out" 2>"$work/rollout.err"; then
 		cat "$work/rollout.err" >&2
-		fail "Deployment/$ns/$name did not complete its rollout; prior completed targets remain serving (no automatic rollback)"
+		fail "$label/$ns/$name did not complete its rollout; prior completed targets remain serving (no automatic rollback)"
 	fi
 	[ "$ns" = "$CONTROL_NAMESPACE" ] && [ "$name" = "control" ] && smtp_secret="$control_secret"
-	verify_deployment "$ns" "$name" "$container" "$image" "$digest" "$smtp_secret"
-	pass "Deployment/$ns/$name is ready on $image"
+	verify_workload "$kind" "$ns" "$name" "$container" "$image" "$digest" "$smtp_secret"
+	pass "$label/$ns/$name is ready on $image"
 }
 
-rollout_deployment "$CONTROL_NAMESPACE" control control "$control_image" "$CONTROL_DIGEST" "$work/control-patch.json" "$control_up_to_date"
-rollout_deployment "$WORKER_NAMESPACE" cluster-worker cluster-worker "$worker_image" "$WORKER_DIGEST" "$work/cluster-worker.patch.json" "$worker_up_to_date"
+rollout_workload deployment "$CONTROL_NAMESPACE" control control "$control_image" "$CONTROL_DIGEST" "$work/control-patch.json" "$control_up_to_date"
+rollout_workload "$worker_kind" "$WORKER_NAMESPACE" cluster-worker cluster-worker "$worker_image" "$WORKER_DIGEST" "$work/cluster-worker.patch.json" "$worker_up_to_date"
 
 if [ "$build_worker_present" = yes ]; then
-	rollout_deployment "$WORKER_NAMESPACE" build-worker build-worker "$builder_image" "$BUILDER_DIGEST" "$work/build-worker.patch.json" "$builder_up_to_date"
+	rollout_workload "$builder_kind" "$WORKER_NAMESPACE" build-worker build-worker "$builder_image" "$BUILDER_DIGEST" "$work/build-worker.patch.json" "$builder_up_to_date"
 else
 	note "SKIP Deployment/$WORKER_NAMESPACE/build-worker is not deployed; BUILDER_DIGEST has no in-cluster target"
 fi
 
 if [ "$notifications_configured" = yes ]; then
-	rollout_deployment "$notifications_namespace" hub hub "$notifications_image" "$NOTIFICATIONS_DIGEST" "$work/hub.patch.json" "$hub_up_to_date"
+	rollout_workload "$hub_kind" "$notifications_namespace" hub hub "$notifications_image" "$NOTIFICATIONS_DIGEST" "$work/hub.patch.json" "$hub_up_to_date"
 else
 	note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker; NOTIFICATIONS_DIGEST has no in-cluster target"
+fi
+
+if [ "$verify_readyz" = 1 ]; then
+	stage="verify: readyz"
+	readyz_url="${control_origin%/}/readyz"
+	readyz_ok=no
+	for attempt in $(seq 1 "$READYZ_ATTEMPTS"); do
+		if "$CURL_CMD" --fail --silent --show-error --max-time 10 --proto '=https' --output /dev/null "$readyz_url" 2>"$work/readyz.err"; then
+			readyz_ok=yes
+			break
+		fi
+		if [ "$attempt" -lt "$READYZ_ATTEMPTS" ]; then
+			note "readyz attempt ${attempt}/${READYZ_ATTEMPTS} failed for ${readyz_url}; retrying in ${READYZ_SLEEP_SECONDS}s"
+			sleep "$READYZ_SLEEP_SECONDS"
+		fi
+	done
+	if [ "$readyz_ok" != yes ]; then
+		cat "$work/readyz.err" >&2 || true
+		fail "public readiness check failed after ${READYZ_ATTEMPTS} attempts: ${readyz_url}"
+	fi
+	pass "public readiness check succeeded: ${readyz_url}"
 fi
 
 stage="summary"
 note "release $RELEASE_TAG ($RELEASE_SHA) is live"
 note "  control:        $control_image"
-note "  cluster-worker: $worker_image"
-[ "$build_worker_present" = yes ] && note "  build-worker:   $builder_image"
-[ "$notifications_configured" = yes ] && note "  hub:            $notifications_image"
+note "  cluster-worker: $worker_image ($worker_label)"
+[ "$build_worker_present" = yes ] && note "  build-worker:   $builder_image ($builder_label)"
+[ "$notifications_configured" = yes ] && note "  hub:            $notifications_image ($hub_label)"
 note "  migration:      Job/$CONTROL_NAMESPACE/$migration_job"
