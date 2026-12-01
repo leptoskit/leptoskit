@@ -453,6 +453,7 @@ operations! {
 	build_logs: deployments::BuildLogs => deployments::LogPage,
 	runtime_logs: deployments::RuntimeLogs => deployments::LogPage,
 	environment_status: projects::EnvironmentStatus => deployments::EnvironmentStatus,
+	wake_environment: deployments::WakeEnvironment => deployments::WakeResult,
 	rollback: deployments::Rollback => deployments::DeploymentSummary,
 	begin_upload: deployments::BeginUpload => deployments::BeganUpload,
 	complete_upload: deployments::CompleteUpload => deployments::ArchiveSummary,

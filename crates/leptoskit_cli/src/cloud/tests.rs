@@ -499,6 +499,12 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			environment.clone(),
 		),
 		(
+			vec!["env", "wake"],
+			"wake_environment",
+			json!({"organization": "team", "project": "notes", "environment": "production"}),
+			json!({"queued": true, "environment": "production"}),
+		),
+		(
 			vec!["env", "delete", "staging", "--confirm", "staging"],
 			"delete_environment",
 			json!({"organization": "team", "project": "notes", "environment": "staging", "confirm": "staging"}),
@@ -2288,4 +2294,293 @@ fn cloud_operator_solana_collect_verifies_clamps_signs_and_records() {
 	assert_rogue_puller_skipped(&f);
 	assert_dry_run_previews_clamped_pull(&f);
 	assert_live_collect_signs_and_records(&f);
+}
+
+#[test]
+fn cloud_env_wake_defaults_to_environment_and_formats_output() {
+	let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+	let seen_clone = Arc::clone(&seen);
+	let server = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer lkc_deploy_token");
+		assert_eq!(path, "/rpc/wake_environment");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone.lock().unwrap().push(parsed.clone());
+		let env = parsed["environment"].as_str().unwrap();
+		let queued = env != "staging";
+		json_response(json!({ "queued": queued, "environment": env }))
+	});
+	let dir = private_directory();
+	let ctx = Context {
+		client: Client::new(
+			&server.url,
+			dir.path(),
+			Some(Secret::new("lkc_deploy_token".into())),
+		)
+		.unwrap(),
+		url: server.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	// Defaults to production when neither positional name nor `-e` is given.
+	let prod = execute(&parsed(&["env", "wake"]), &ctx).unwrap();
+	assert_eq!(prod, json!({ "queued": true, "environment": "production" }));
+	assert_eq!(
+		ship::wake_text(&prod),
+		"Waking production (release job queued)."
+	);
+
+	// Respects `-e / --environment` when positional name is omitted.
+	let staging = execute(&parsed(&["env", "wake", "-e", "staging"]), &ctx).unwrap();
+	assert_eq!(
+		staging,
+		json!({ "queued": false, "environment": "staging" })
+	);
+	assert_eq!(ship::wake_text(&staging), "staging is already awake.");
+
+	// Positional environment overrides `-e`.
+	let preview = execute(&parsed(&["env", "wake", "preview", "-e", "staging"]), &ctx).unwrap();
+	assert_eq!(preview, json!({ "queued": true, "environment": "preview" }));
+	assert_eq!(
+		ship::wake_text(&preview),
+		"Waking preview (release job queued)."
+	);
+
+	// Terminal escapes in server output are neutralized.
+	let dirty = ship::wake_text(&json!({ "queued": true, "environment": "prod\u{1b}[2J" }));
+	assert!(!dirty.contains('\u{1b}'), "{dirty}");
+
+	let calls = seen.lock().unwrap();
+	assert_eq!(calls.len(), 3);
+	assert_eq!(calls[0]["environment"], "production");
+	assert_eq!(calls[1]["environment"], "staging");
+	assert_eq!(calls[2]["environment"], "preview");
+}
+
+fn tool_call_with_session(
+	origin: Option<&str>,
+	environment: &[(&str, &str)],
+	config: &str,
+	params: &Value,
+) -> Value {
+	let scratch = private_directory();
+	if let Some(origin) = origin {
+		let cloud_root = scratch.path().join("leptoskit/cloud");
+		Store::new(&cloud_root, origin)
+			.save(&session(u64::MAX))
+			.unwrap();
+	}
+	let project = scratch.path().join("project");
+	std::fs::create_dir(&project).unwrap();
+	std::fs::write(project.join("leptoskit.toml"), config).unwrap();
+	let written = scratch.path().join("answer.json");
+	let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+	command
+		.args([
+			"--exact",
+			CLOUD_TOOL_CALL,
+			"--nocapture",
+			"--test-threads=1",
+		])
+		.env_clear()
+		.env("LEPTOSKIT_TEST_TOOL_CALL", params.to_string())
+		.env("LEPTOSKIT_TEST_TOOL_ANSWER", &written)
+		.env("XDG_CONFIG_HOME", scratch.path())
+		.env("PATH", std::env::var_os("PATH").unwrap_or_default())
+		.current_dir(&project);
+
+	if let Some(system_root) = std::env::var_os("SystemRoot") {
+		command.env("SystemRoot", system_root);
+	}
+	if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+		command.env("LLVM_PROFILE_FILE", profile);
+	}
+	for (name, value) in environment {
+		command.env(name, value);
+	}
+
+	let output = command.output().unwrap();
+	assert!(
+		output.status.success(),
+		"the tool call's process failed\nstdout:\n{}\nstderr:\n{}",
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr)
+	);
+	serde_json::from_str(&std::fs::read_to_string(written).unwrap()).unwrap()
+}
+
+fn assert_mcp_ok_json(answer: &Value) -> Value {
+	assert_eq!(answer["isError"], false, "{answer}");
+	serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn cloud_mcp_tools_dispatch_wake_and_solana_billing_lifecycle() {
+	let wallet = leptoskit_cloud::solana::SolanaAddress::from_bytes([0x42u8; 32]).to_string();
+	let blockhash = leptoskit_cloud::solana::SolanaAddress::from_bytes([9u8; 32]).to_string();
+	let fake_sig = leptoskit_db::base58::encode(&[7u8; 64]);
+
+	let cloud = mock_solana_cloud_server(
+		wallet.clone(),
+		blockhash,
+		"https://api.devnet.solana.com".into(),
+		fake_sig.clone(),
+	);
+	let env = [
+		("LEPTOSKIT_CLOUD_TOKEN", "lkc_agent_billing_token"),
+		("LEPTOSKIT_CLOUD_URL", cloud.url.as_str()),
+	];
+	let cfg = "[app]\nname = \"notes\"\n";
+
+	// 1. Billing status.
+	let status = assert_mcp_ok_json(&tool_call(
+		&env,
+		cfg,
+		&json!({ "name": "cloud_billing_status", "arguments": { "org": "acme" } }),
+	));
+	assert_eq!(status["plan"], "hobby");
+	assert_eq!(status["solana_payments"], true);
+
+	let rejected = tool_call(
+		&env,
+		cfg,
+		&json!({
+			"name": "cloud_billing_solana_prepare",
+			"arguments": {"org":"acme", "plan":"pro", "wallet":wallet, "keypair":"unsupported"}
+		}),
+	);
+	assert_eq!(rejected["isError"], true);
+	let prepared = assert_mcp_ok_json(&tool_call(
+		&env,
+		cfg,
+		&json!({
+			"name": "cloud_billing_solana_prepare",
+			"arguments": {"org":"acme", "plan":"pro", "wallet":wallet}
+		}),
+	));
+	assert_eq!(prepared["plan_slug"], "pro");
+	assert_eq!(prepared["instructions"].as_array().unwrap().len(), 1);
+	assert!(prepared.get("submitted").is_none());
+
+	// 3. Solana verify activates the org plan.
+	let verified = assert_mcp_ok_json(&tool_call(
+		&env,
+		cfg,
+		&json!({
+			"name": "cloud_billing_solana_verify",
+			"arguments": {
+				"org": "acme",
+				"plan": "pro",
+				"wallet": wallet,
+				"tx_signature": fake_sig,
+			},
+		}),
+	));
+	assert_eq!(verified["plan"], "pro");
+	assert_eq!(verified["provider"], "solana");
+
+	// 4. Solana cancel prepare and resume prepare return unsigned actions.
+	let cancel = assert_mcp_ok_json(&tool_call(
+		&env,
+		cfg,
+		&json!({ "name": "cloud_billing_solana_cancel_prepare", "arguments": { "org": "acme" } }),
+	));
+	assert_eq!(cancel["instructions"].as_array().unwrap().len(), 1);
+
+	let resume = assert_mcp_ok_json(&tool_call(
+		&env,
+		cfg,
+		&json!({ "name": "cloud_billing_solana_resume_prepare", "arguments": { "org": "acme" } }),
+	));
+	assert_eq!(resume["instructions"].as_array().unwrap().len(), 1);
+
+	// 5. Environment wake dispatches `wake_environment`.
+	let wake_server = server(|path, auth, body| {
+		assert_eq!(auth, "Bearer lkc_deploy_token");
+		assert_eq!(path, "/rpc/wake_environment");
+		let body: Value = serde_json::from_str(body).unwrap();
+		assert_eq!(
+			body,
+			json!({ "organization": "acme", "project": "notes", "environment": "staging" })
+		);
+		json_response(json!({ "queued": true, "environment": "staging" }))
+	});
+	let woken = assert_mcp_ok_json(&tool_call(
+		&[
+			("LEPTOSKIT_CLOUD_TOKEN", "lkc_deploy_token"),
+			("LEPTOSKIT_CLOUD_URL", wake_server.url.as_str()),
+		],
+		cfg,
+		&json!({
+			"name": "cloud_env_wake",
+			"arguments": { "org": "acme", "project": "notes", "environment": "staging" },
+		}),
+	));
+	assert_eq!(woken, json!({ "queued": true, "environment": "staging" }));
+}
+
+#[test]
+fn cloud_mcp_invite_redeem_requires_person_session_and_hides_code_on_error() {
+	let valid_code = "lki_a1b2c3d4_00112233445566778899aabbccddeeff";
+	let bad_code = "lki_deadbeef_ffeeddccbbaa99887766554433221100";
+	let valid_expected = valid_code.to_owned();
+	let bad_expected = bad_code.to_owned();
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(path, "/rpc/redeem_cloud_invite");
+		assert_eq!(auth, "Bearer known-access");
+		let body: Value = serde_json::from_str(body).unwrap();
+		if body["code"] == valid_expected {
+			json_response(json!({
+				"id": "00000000-0000-0000-0000-000000000001",
+				"slug": "ada",
+				"name": "Ada",
+				"plan": "hobby",
+				"personal": true,
+				"role": "owner",
+			}))
+		} else {
+			(
+				axum::http::StatusCode::NOT_FOUND,
+				format!("ServerError|invite_invalid: rejected {bad_expected}"),
+			)
+				.into_response()
+		}
+	});
+	let cfg = "[app]\nname = \"notes\"\n";
+
+	// API token is rejected client-side before calling the cloud.
+	let refused = tool_call(
+		&[
+			("LEPTOSKIT_CLOUD_TOKEN", "lkc_ci_token"),
+			("LEPTOSKIT_CLOUD_URL", cloud.url.as_str()),
+		],
+		cfg,
+		&json!({ "name": "cloud_invite_redeem", "arguments": { "code": valid_code } }),
+	);
+	assert_eq!(refused["isError"], true);
+	let text = refused["content"][0]["text"].as_str().unwrap();
+	assert!(text.contains("lk cloud login"), "{text}");
+	assert!(!text.contains(valid_code), "{text}");
+
+	// Signed-in person session redeems the invite cleanly.
+	let admitted = assert_mcp_ok_json(&tool_call_with_session(
+		Some(&cloud.url),
+		&[("LEPTOSKIT_CLOUD_URL", cloud.url.as_str())],
+		cfg,
+		&json!({ "name": "cloud_invite_redeem", "arguments": { "code": valid_code } }),
+	));
+	assert_eq!(admitted["personal"], true);
+	assert_eq!(admitted["slug"], "ada");
+
+	// Rejected invite never echoes the invite code back into the tool error.
+	let rejected = tool_call_with_session(
+		Some(&cloud.url),
+		&[("LEPTOSKIT_CLOUD_URL", cloud.url.as_str())],
+		cfg,
+		&json!({ "name": "cloud_invite_redeem", "arguments": { "code": bad_code } }),
+	);
+	assert_eq!(rejected["isError"], true);
+	let err_msg = rejected["content"][0]["text"].as_str().unwrap();
+	assert!(!err_msg.contains(bad_code), "{err_msg}");
 }
