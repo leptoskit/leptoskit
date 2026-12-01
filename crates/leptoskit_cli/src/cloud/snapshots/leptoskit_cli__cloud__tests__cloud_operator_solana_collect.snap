@@ -1,0 +1,37 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Collects due recurring payments and metered overages via `TransferSubscription`.
+
+Signs locally with `--keypair` (which must be an authorized puller in `Plan.data.pullers`); secret key material never leaves this machine.
+
+Usage: collect [OPTIONS] --keypair <KEYPAIR>
+
+Options:
+      --keypair <KEYPAIR>
+          Path to the authorized puller's 64-byte Solana JSON keypair file
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --rpc <RPC>
+          Override the Solana JSON-RPC endpoint URL
+
+      --dry-run
+          Inspect live on-chain state and print planned transfers without broadcasting or recording
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help (see a summary with '-h')

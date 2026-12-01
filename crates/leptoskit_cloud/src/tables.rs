@@ -877,6 +877,20 @@ pub struct BillingAccount {
 	pub updated_at: Timestamp,
 }
 
+/// A signed transfer reserved before broadcast. One unresolved signature per
+/// organization survives concurrent collectors and CLI restarts.
+#[table(name = "solana_collection_attempts")]
+pub struct CollectionAttempt {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	pub attempt: Json<crate::operator::ReservedSolanaCollection>,
+	/// Finalized slot at which the cluster recognized the blockhash.
+	pub observed_slot: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 /// An event the payment provider sent that was dealt with, so that the
 /// same event sent again is dealt with once.
 #[table(name = "payment_events")]
@@ -891,6 +905,16 @@ pub struct PaymentEvent {
 	/// The organisation it was about, when it was about one here.
 	#[db(no_foreign_key)]
 	pub organization_id: Option<Id<Organization>>,
+	/// UTC catalogue month settled by a Solana collection.
+	pub collection_period: Option<String>,
+	/// Signed transfer quantity in raw SPL units.
+	pub collection_amount_atomic: Option<i64>,
+	/// Part of the collection applied to metered usage in catalogue minor
+	/// units.
+	pub collection_overage_minor: Option<i64>,
+	/// Reserved pricing, allocation, and subscription window for a settled
+	/// transfer.
+	pub collection_terms: Option<Json<crate::operator::ReservedSolanaCollection>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

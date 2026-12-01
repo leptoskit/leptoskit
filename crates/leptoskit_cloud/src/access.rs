@@ -620,6 +620,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("issue_cloud_invite", Requirement::Operator),
 	("cloud_invites", Requirement::Operator),
 	("revoke_cloud_invite", Requirement::Operator),
+	("solana_collectible_subscriptions", Requirement::Operator),
+	("reserve_solana_collection", Requirement::Operator),
+	("reconcile_solana_collections", Requirement::Operator),
+	("record_solana_collection", Requirement::Operator),
 ];
 
 /// What `name` asks of its caller, from [`OPERATIONS`].

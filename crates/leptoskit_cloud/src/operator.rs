@@ -546,6 +546,214 @@ pub async fn revoke_cloud_invite(
 	crate::server::operator::revoke_cloud_invite(cx, invite).await
 }
 
+/// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due
+/// for a recurring pull or has pending metered overage minor units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CollectibleSolanaSubscription {
+	/// Last ledger receipt observed when quoting this transfer.
+	#[serde(default)]
+	pub previous_receipt: Option<Uuid>,
+	pub organization_id: Uuid,
+	pub organization_slug: String,
+	pub plan_slug: String,
+	/// Base58 subscriber wallet address.
+	pub subscriber: String,
+	/// Base58 on-chain `Plan` PDA.
+	pub plan_pda: String,
+	/// Base58 on-chain `SubscriptionDelegation` PDA.
+	pub delegation_pda: String,
+	/// Base58 on-chain `SubscriptionAuthority` PDA.
+	pub authority_pda: String,
+	/// Base58 subscriber associated token account.
+	pub subscriber_ata: String,
+	/// Base58 SPL token mint (for example USDC).
+	pub mint: String,
+	/// Base58 treasury owner address (first configured plan destination or
+	/// merchant owner).
+	pub treasury: String,
+	/// Base58 treasury associated token account receiving
+	/// `TransferSubscription` transfers.
+	pub treasury_ata: String,
+	/// Base58 Subscriptions program ID.
+	pub program_id: String,
+	/// Base58 SPL Token or Token-2022 program ID.
+	pub token_program: String,
+	/// Sanitized public Solana JSON-RPC endpoint URL.
+	pub rpc_url: String,
+	/// Cluster label such as `mainnet-beta`, `devnet`, or `localnet`.
+	pub cluster: String,
+	/// Exact conversion and catalogue terms used for this quote.
+	pub currency: String,
+	pub atomic_per_minor: std::num::NonZeroU64,
+	pub monthly_minor: u64,
+	pub period_start: i64,
+	/// Identifies this subscriber authorization on chain.
+	pub init_id: i64,
+	/// On-chain amount already pulled when the quote was prepared.
+	pub pulled_atomic: u64,
+	/// Amounts settled through this ledger in the same delegation window.
+	pub settled_atomic: u64,
+	pub settled_base_minor: u64,
+	pub period_allowance_atomic: u64,
+	pub authorized_pullers: Vec<String>,
+	/// Unpaid catalogue base, in token atomic units.
+	pub base_amount_atomic: u64,
+	/// Uncollected metered usage in catalogue minor units.
+	pub overage_amount_minor: u64,
+	/// Largest transferable amount after applying all on-chain limits.
+	pub total_due_atomic: u64,
+	/// Effective monthly spend cap in minor units, when priced.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub spend_cap_minor: Option<u64>,
+	/// Timestamp when the next (or currently due) recurring pull is eligible.
+	pub next_pull_at: Timestamp,
+	/// Current UTC billing period (`YYYY-MM`).
+	pub billing_period: String,
+	/// Timestamp of the last recorded collection for this organisation, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub last_pulled_at: Option<Timestamp>,
+}
+
+impl CollectibleSolanaSubscription {
+	/// Binds the operator's signed intent to the price and destination it
+	/// inspected.
+	pub fn fingerprint(&self) -> Result<String, serde_json::Error> {
+		use sha2::Digest as _;
+		let serialized = serde_json::to_vec(self)?;
+		Ok(leptoskit_db::base58::encode(&sha2::Sha256::digest(
+			serialized,
+		)))
+	}
+
+	/// Allocate base first. Metered usage is collected only in whole
+	/// catalogue minor units so the ledger can represent the payment exactly.
+	pub fn allocate(&self, atomic_limit: u64) -> (u64, u64) {
+		let limit = atomic_limit.min(self.total_due_atomic);
+		let available = limit - limit % self.atomic_per_minor;
+		let base = available.min(self.base_amount_atomic);
+		let overage = ((available - base) / self.atomic_per_minor)
+			.min(self.overage_amount_minor)
+			.min(self.spend_cap_minor.unwrap_or(u64::MAX));
+		(base + overage * self.atomic_per_minor.get(), overage)
+	}
+}
+
+/// Immutable server-verified quote and signed intent for one broadcast.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReservedSolanaCollection {
+	pub intent: SolanaCollectionAttempt,
+	pub quote: Box<CollectibleSolanaSubscription>,
+}
+
+/// A transfer signed locally by the operator and reserved before broadcast.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SolanaCollectionAttempt {
+	pub billing_period: String,
+	pub tx_signature: String,
+	pub blockhash: String,
+	pub amount_atomic: u64,
+	pub overage_minor: u64,
+}
+
+/// Reserves the sole in-flight transfer for this organization.
+///
+/// # Errors
+///
+/// Returns a conflict for an outstanding attempt or superseded quote.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn reserve_solana_collection(
+	cx: &rpc::ActionCx,
+	organization: String,
+	attempt: SolanaCollectionAttempt,
+	quote_fingerprint: String,
+) -> rpc::Result<()> {
+	crate::server::operator::reserve_collection(cx, organization, attempt, quote_fingerprint).await
+}
+
+/// Reconciles previous attempts before an operator signs another transfer.
+///
+/// # Errors
+///
+/// Returns an error if the configured RPC cannot establish finality.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn reconcile_solana_collections(
+	cx: &rpc::ActionCx,
+	organization: Option<String>,
+) -> rpc::Result<()> {
+	crate::server::operator::reconcile_collections(cx, organization).await
+}
+
+/// Receipt returned by [`record_solana_collection`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RecordedSolanaCollection {
+	pub organization_id: Uuid,
+	pub organization_slug: String,
+	pub billing_period: String,
+	pub tx_signature: String,
+	pub amount_atomic: u64,
+	pub overage_amount_minor: u64,
+	/// True when this globally unique transaction signature was first recorded.
+	pub recorded: bool,
+	/// Timestamp when this collection was recorded.
+	pub collected_at: Timestamp,
+	/// Whether the follow-up on-chain subscription sync succeeded.
+	pub synced: bool,
+}
+
+/// Lists active and past-due Solana-billed organisations whose on-chain
+/// `SubscriptionDelegation` is due for a recurring pull or has pending metered
+/// overage minor units.
+///
+/// Operators only; never holds or uses a puller private key on the control
+/// plane.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`) when `organization` is given and does
+/// not exist; `Conflict` (`payments_unavailable` / `solana_rpc_error`) when
+/// live Solana RPC inspection fails.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn solana_collectible_subscriptions(
+	cx: &rpc::ActionCx,
+	#[serde(default)] organization: Option<String>,
+) -> rpc::Result<Vec<CollectibleSolanaSubscription>> {
+	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
+}
+
+/// Verifies the finalized transfer and token balance changes. Each signature
+/// settles one organization, month and allocation. An exact replay returns
+/// its original receipt. A new collection updates usage exports and the audit
+/// log before synchronizing the subscription with the chain.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`); `Invalid` (`invalid_period`,
+/// `invalid_tx_signature`, `invalid_amount`); `Conflict`
+/// (`payments_unavailable`, `no_solana_subscription`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::action]
+pub async fn record_solana_collection(
+	cx: &rpc::ActionCx,
+	organization: String,
+	billing_period: String,
+	tx_signature: String,
+	amount_atomic: u64,
+	#[serde(default)] overage_amount_minor: u64,
+) -> rpc::Result<RecordedSolanaCollection> {
+	crate::server::operator::record_solana_collection(
+		cx,
+		organization,
+		billing_period,
+		tx_signature,
+		amount_atomic,
+		overage_amount_minor,
+	)
+	.await
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

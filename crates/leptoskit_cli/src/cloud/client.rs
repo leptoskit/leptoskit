@@ -17,6 +17,7 @@ use leptoskit_cloud::databases;
 use leptoskit_cloud::deployments;
 use leptoskit_cloud::domains;
 use leptoskit_cloud::notifications;
+use leptoskit_cloud::operator;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::publishing;
 use leptoskit_cloud::tokens;
@@ -470,4 +471,11 @@ operations! {
 	solana_subscription_verify: billing::SolanaSubscriptionVerify => billing::SubscriptionSummary,
 	solana_subscription_cancel_prepare: billing::SolanaSubscriptionCancelPrepare => leptoskit_cloud::solana::PreparedSolanaAction,
 	solana_subscription_resume_prepare: billing::SolanaSubscriptionResumePrepare => leptoskit_cloud::solana::PreparedSolanaAction,
+	issue_cloud_invite: operator::IssueCloudInvite => operator::IssuedCloudInvite,
+	cloud_invites: operator::CloudInvites => Vec<operator::CloudInviteSummary>,
+	revoke_cloud_invite: operator::RevokeCloudInvite => operator::CloudInviteSummary,
+	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
+	reserve_solana_collection: operator::ReserveSolanaCollection => (),
+	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
+	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
 }

@@ -1101,6 +1101,10 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 				Write::Nothing => (None, false),
 			};
 			NewPaymentEvent {
+				collection_period: None,
+				collection_amount_atomic: None,
+				collection_overage_minor: None,
+				collection_terms: None,
 				event: event.id.clone(),
 				kind: event.kind.clone(),
 				organization_id: organization,
@@ -1227,7 +1231,7 @@ fn parse_solana_address(raw: &str, label: &str) -> rpc::Result<SolanaAddress> {
 	})
 }
 
-fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
+pub(crate) fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
 	let Some(raw) = raw else {
 		return Ok(None);
 	};
@@ -1243,7 +1247,7 @@ fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<String>> {
 	Ok(Some(trimmed.to_owned()))
 }
 
-fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
+pub(crate) fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
 	match error {
 		SolanaBillingError::Rpc(SolanaRpcError::Unavailable | SolanaRpcError::InvalidResponse) => {
 			rpc::Error::conflict(
@@ -1686,10 +1690,15 @@ async fn commit_solana_subscription(
 		let change = format!("{} to {}", organization.plan, args.plan_slug);
 		organization.plan.clone_from(&args.plan_slug);
 		organization.save(cx.tx()).await?;
+		let allow_overages = services
+			.shipping()
+			.solana_payments
+			.as_ref()
+			.is_some_and(|config| config.allow_overages);
 		clamp_cap_to_plan(
 			cx.tx(),
 			services,
-			false,
+			allow_overages,
 			&mut billing_account,
 			&organization.plan,
 		)
@@ -1918,9 +1927,13 @@ pub(crate) async fn solana_subscription_resume_prepare(
 }
 
 async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc::Result<u32> {
+	// A different mint derives a different authority account for the same
+	// subscriber.
+	let mint = config.mint.to_string();
 	let accounts = BillingAccount::query()
 		.filter(|row| {
 			row.provider.eq(BillingProvider::Solana.code())
+				& row.solana_mint.eq(mint.as_str())
 				& row.solana_subscriber.is_not_null()
 				& row.solana_plan_pda.is_not_null()
 				& (row.status.eq(SubscriptionStatus::Trialing.code())
@@ -1980,7 +1993,7 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 	Ok(checked)
 }
 
-async fn apply_synced_solana(
+pub(crate) async fn apply_synced_solana(
 	services: &Services,
 	config: &SolanaPaymentsConfig,
 	synced: SyncedSolanaSubscription,
@@ -1996,6 +2009,7 @@ async fn apply_synced_solana(
 				return Ok(false);
 			};
 			if provider_of(&billing_account) != Some(BillingProvider::Solana)
+				|| billing_account.solana_mint.as_deref() != Some(config.mint.to_string().as_str())
 				|| billing_account.solana_delegation_pda.as_deref() != Some(expected_pda.as_str())
 			{
 				return Ok(false);

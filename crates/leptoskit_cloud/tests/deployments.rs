@@ -810,6 +810,19 @@ async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules() {
 }
 
 #[tokio::test]
+async fn solana_collector_and_metered_overages_with_spend_cap_enforcement() {
+	let solana = subscriptions::SolanaTestCluster::new();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(
+		db,
+		subscriptions::taking_solana_payments_with_overages(&solana),
+	)
+	.await;
+	subscriptions::solana_collector_and_metered_overages_with_spend_cap_enforcement(&app, &solana)
+		.await;
+}
+
+#[tokio::test]
 async fn an_estimate_prices_a_table() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;

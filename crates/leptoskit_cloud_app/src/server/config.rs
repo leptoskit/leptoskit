@@ -125,6 +125,12 @@ pub const SOLANA_MINT: &str = "LEPTOSKIT_CLOUD_SOLANA_MINT";
 pub const SOLANA_TOKEN_PROGRAM: &str = "LEPTOSKIT_CLOUD_SOLANA_TOKEN_PROGRAM";
 /// Solana plans mapping as `plan=plan_id:amount:period_hours:created_at,…`.
 pub const SOLANA_PLANS: &str = "LEPTOSKIT_CLOUD_SOLANA_PLANS";
+/// `true` to allow paid Solana organisations to raise monthly spend caps above
+/// their base plan allowance and settle metered overages via
+/// `TransferSubscription`. Defaults to `false`.
+pub const SOLANA_OVERAGES: &str = SolanaPaymentsConfig::OVERAGES_ENV;
+/// JSON with currency, mint, and a positive integer `atomic_per_minor`.
+pub const SOLANA_COLLECTION_RATE: &str = "LEPTOSKIT_CLOUD_SOLANA_COLLECTION_RATE";
 /// The S3-compatible store source archives and logs are kept in, such as
 /// `https://<account>.r2.cloudflarestorage.com`.
 pub const S3_ENDPOINT: &str = "LEPTOSKIT_CLOUD_S3_ENDPOINT";
@@ -977,6 +983,8 @@ fn solana_payments(vars: Vars<'_>) -> Result<Option<SolanaPaymentsConfig>, Confi
 			SOLANA_MINT,
 			SOLANA_TOKEN_PROGRAM,
 			SOLANA_PLANS,
+			SOLANA_OVERAGES,
+			SOLANA_COLLECTION_RATE,
 		] {
 			if read(vars, other).is_some() {
 				return Err(invalid(other, format!("needs {SOLANA_RPC_URL}")));
@@ -1023,6 +1031,7 @@ fn solana_payments(vars: Vars<'_>) -> Result<Option<SolanaPaymentsConfig>, Confi
 		None => spl_token_program_id(),
 	};
 	let plans = parse_solana_plans(&required(vars, SOLANA_PLANS)?, &program_id, &merchant)?;
+	let allow_overages = bool_var(vars, SOLANA_OVERAGES, false)?;
 
 	Ok(Some(SolanaPaymentsConfig {
 		rpc: Arc::new(rpc),
@@ -1033,6 +1042,14 @@ fn solana_payments(vars: Vars<'_>) -> Result<Option<SolanaPaymentsConfig>, Confi
 		mint,
 		token_program,
 		plans,
+		allow_overages,
+		collection_rate: read(vars, SOLANA_COLLECTION_RATE).and_then(|raw| {
+			raw.parse()
+				.inspect_err(|_| {
+					eprintln!("invalid {SOLANA_COLLECTION_RATE}: new Solana collections disabled");
+				})
+				.ok()
+		}),
 	}))
 }
 
@@ -1823,6 +1840,8 @@ mod tests {
 		assert_eq!(solana.rpc_url_public, "https://rpc.example.com");
 		assert_eq!(solana.program_id, subscriptions_program_id());
 		assert_eq!(solana.token_program, token_2022_program_id());
+		assert!(!solana.allow_overages);
+		assert!(solana.collection_rate.is_none());
 		assert_eq!(solana.plans.len(), 2);
 		assert_eq!(
 			solana.plans["pro"].plan_pda,
@@ -1836,6 +1855,33 @@ mod tests {
 				.secrets()
 				.iter()
 				.any(|s| s.contains("super-secret-rpc-token-999"))
+		);
+
+		for (factor, accepted) in [("7", true), ("0", false), ("0.5", false)] {
+			let value =
+				format!(r#"{{"currency":"usd","mint":"{mint}","atomic_per_minor":{factor}}}"#);
+			let mut priced = valid.clone();
+			priced.push((SOLANA_COLLECTION_RATE, value.as_str()));
+			let cfg = ServeConfig::from_vars(&vars(&priced), false).unwrap();
+			assert_eq!(
+				cfg.control
+					.solana_payments
+					.unwrap()
+					.collection_rate
+					.is_some(),
+				accepted
+			);
+		}
+		let mut with_overages = valid.clone();
+		with_overages.push((SOLANA_OVERAGES, "true"));
+		let cfg = ServeConfig::from_vars(&vars(&with_overages), false)
+			.expect("valid Solana config with overages");
+		assert!(cfg.control.solana_payments.unwrap().allow_overages);
+
+		let orphan_overages = error(&with(&base, &[(SOLANA_OVERAGES, "true")]), false);
+		assert!(
+			orphan_overages.starts_with(SOLANA_OVERAGES),
+			"{orphan_overages}"
 		);
 	}
 }

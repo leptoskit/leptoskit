@@ -150,5 +150,9 @@ required-features = ["server"]
 name = "postgres"
 required-features = ["postgres"]
 
+[[test]]
+name = "solana_devnet"
+required-features = ["server"]
+
 [lints]
 workspace = true

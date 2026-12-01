@@ -1150,6 +1150,17 @@ pub struct PlanAccount {
 }
 
 impl PlanAccount {
+	/// First configured payment destination, or the merchant when all slots are
+	/// empty.
+	pub fn collection_destination(&self) -> SolanaAddress {
+		self.data
+			.destinations
+			.iter()
+			.copied()
+			.find(|address| *address != system_program_id())
+			.unwrap_or(self.owner)
+	}
+
 	/// Strictly decodes a 491-byte `Plan` account and verifies discriminator
 	/// `1` and a valid [`PlanStatus`] byte.
 	pub fn decode(bytes: &[u8]) -> Result<Self, SolanaError> {

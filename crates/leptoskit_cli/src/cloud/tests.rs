@@ -1703,3 +1703,589 @@ fn cloud_billing_solana_validates_keypair_and_flags() {
 	.to_string();
 	assert!(err.contains("64 bytes"), "{err}");
 }
+
+#[test]
+fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
+	let invite_id = uuid::Uuid::now_v7();
+	let issued_code = format!("lki_0123abcd_{}", "f".repeat(32));
+	let seen = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+	let seen_clone = Arc::clone(&seen);
+	let code_reply = issued_code.clone();
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone
+			.lock()
+			.unwrap()
+			.push((path.to_owned(), parsed.clone()));
+		match path {
+			"/rpc/issue_cloud_invite" => {
+				assert_eq!(parsed["note"], "beta cohort");
+				assert_eq!(parsed["max_uses"], 25);
+				assert_eq!(parsed["expires_in_days"], 14);
+				json_response(json!({
+					"invite": {
+						"id": invite_id,
+						"prefix": "0123abcd",
+						"email": null,
+						"note": "beta cohort",
+						"max_uses": 25,
+						"uses": 0,
+						"expires_at": "2026-12-14T00:00:00Z",
+						"revoked_at": null,
+						"issued_by": uuid::Uuid::nil(),
+						"created_at": "2026-11-30T00:00:00Z",
+					},
+					"code": code_reply,
+				}))
+			}
+			"/rpc/cloud_invites" => {
+				json_response(json!([{
+					"id": invite_id,
+					"prefix": "0123abcd",
+					"email": null,
+					"note": "beta cohort",
+					"max_uses": 25,
+					"uses": 3,
+					"expires_at": "2026-12-14T00:00:00Z",
+					"revoked_at": null,
+					"issued_by": uuid::Uuid::nil(),
+					"created_at": "2026-11-30T00:00:00Z",
+				}]))
+			}
+			"/rpc/revoke_cloud_invite" => {
+				assert_eq!(parsed["invite"], invite_id.to_string());
+				json_response(json!({
+					"id": invite_id,
+					"prefix": "0123abcd",
+					"email": null,
+					"note": "beta cohort",
+					"max_uses": 25,
+					"uses": 3,
+					"expires_at": "2026-12-14T00:00:00Z",
+					"revoked_at": "2026-11-30T01:00:00Z",
+					"issued_by": uuid::Uuid::nil(),
+					"created_at": "2026-11-30T00:00:00Z",
+				}))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+
+	// API token is rejected client-side for all operator commands.
+	let token_ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), Some(Secret::new("lkc_ci".into()))).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let err = execute(&parsed(&["operator", "invite", "list"]), &token_ctx)
+		.unwrap_err()
+		.to_string();
+	assert!(err.contains("lk cloud login"), "{err}");
+
+	// Signed-in operator session runs issue, list, and revoke cleanly.
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	let issue_args = parsed(&[
+		"operator",
+		"invite",
+		"issue",
+		"--note",
+		"beta cohort",
+		"--max-uses",
+		"25",
+		"--expires-in-days",
+		"14",
+	]);
+	let issued = execute(&issue_args, &ctx).unwrap();
+	assert_eq!(issued["code"], issued_code);
+	if let CloudCommand::Operator { command } = &issue_args.command {
+		let text = operator::format_output(command, &issued);
+		assert!(text.contains(&issued_code), "{text}");
+		assert!(text.contains("beta cohort"), "{text}");
+	}
+
+	let list_args = parsed(&["operator", "invite", "list"]);
+	let listed = execute(&list_args, &ctx).unwrap();
+	assert_eq!(listed.as_array().unwrap().len(), 1);
+	if let CloudCommand::Operator { command } = &list_args.command {
+		let text = operator::format_output(command, &listed);
+		assert!(text.contains("lki_0123abcd"), "{text}");
+		assert!(text.contains("3/25"), "{text}");
+		assert!(text.contains("active"), "{text}");
+	}
+
+	let revoke_args = parsed(&["operator", "invite", "revoke", &invite_id.to_string()]);
+	let revoked = execute(&revoke_args, &ctx).unwrap();
+	assert!(revoked["revoked_at"].is_string());
+	if let CloudCommand::Operator { command } = &revoke_args.command {
+		let text = operator::format_output(command, &revoked);
+		assert!(text.contains("Revoked"), "{text}");
+	}
+	assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+struct SolanaCollectFixture {
+	_dir: tempfile::TempDir,
+	_rpc_server: Server,
+	_cloud: Server,
+	rpc_url: String,
+	puller_path: PathBuf,
+	rogue_path: PathBuf,
+	sent_txs: Arc<Mutex<Vec<Vec<u8>>>>,
+	recorded_calls: Arc<Mutex<Vec<Value>>>,
+	ctx: Context,
+}
+
+fn write_test_keypair(dir: &Path, name: &str, seed: [u8; 32]) -> (PathBuf, [u8; 32]) {
+	use ring::signature::Ed25519KeyPair;
+	use ring::signature::KeyPair as _;
+
+	let kp = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+	let pub_bytes: [u8; 32] = kp.public_key().as_ref().try_into().unwrap();
+	let path = dir.join(name);
+	let mut raw = Vec::with_capacity(64);
+	raw.extend_from_slice(&seed);
+	raw.extend_from_slice(&pub_bytes);
+	std::fs::write(&path, serde_json::to_string(&raw).unwrap()).unwrap();
+	(path, pub_bytes)
+}
+
+struct MockSolanaAccounts {
+	period_start: i64,
+	program_id: leptoskit_cloud::solana::SolanaAddress,
+	token_program: leptoskit_cloud::solana::SolanaAddress,
+	mint: leptoskit_cloud::solana::SolanaAddress,
+	merchant: leptoskit_cloud::solana::SolanaAddress,
+	subscriber: leptoskit_cloud::solana::SolanaAddress,
+	plan_pda: leptoskit_cloud::solana::SolanaAddress,
+	authority_pda: leptoskit_cloud::solana::SolanaAddress,
+	delegation_pda: leptoskit_cloud::solana::SolanaAddress,
+	subscriber_ata: leptoskit_cloud::solana::SolanaAddress,
+	treasury_ata: leptoskit_cloud::solana::SolanaAddress,
+	account_map: std::collections::BTreeMap<String, (String, Vec<u8>)>,
+}
+
+fn build_mock_solana_accounts(
+	puller_addr: leptoskit_cloud::solana::SolanaAddress,
+) -> MockSolanaAccounts {
+	use leptoskit_cloud::solana::*;
+
+	let program_id = subscriptions_program_id();
+	let token_program = spl_token_program_id();
+	let mint = usdc_devnet_mint();
+	let merchant = SolanaAddress::from_bytes([12u8; 32]);
+	let subscriber = SolanaAddress::from_bytes([22u8; 32]);
+	let plan = find_plan(&program_id, &merchant, 1).unwrap();
+	let authority = find_subscription_authority(&program_id, &subscriber, &mint).unwrap();
+	let delegation = find_subscription_delegation(&program_id, &plan.address, &subscriber).unwrap();
+	let subscriber_ata = find_associated_token_address(&subscriber, &mint, &token_program).unwrap();
+	let treasury_ata = find_associated_token_address(&merchant, &mint, &token_program).unwrap();
+
+	let now_ts = chrono::Utc::now().timestamp();
+	let plan_terms = PlanTerms {
+		amount: 20_000,
+		period_hours: 720,
+		created_at: 1_700_000_000,
+	};
+	let plan_bytes = PlanAccount {
+		discriminator: AccountDiscriminator::Plan.as_u8(),
+		owner: merchant,
+		bump: plan.bump,
+		status: PlanStatus::Active,
+		data: PlanData {
+			plan_id: 1,
+			mint,
+			terms: plan_terms,
+			end_ts: 0,
+			destinations: [
+				merchant,
+				system_program_id(),
+				system_program_id(),
+				system_program_id(),
+			],
+			pullers: [
+				puller_addr,
+				system_program_id(),
+				system_program_id(),
+				system_program_id(),
+			],
+			metadata_uri: "https://cloud.leptoskit.dev/plans/pro.json".to_owned(),
+		},
+	}
+	.encode()
+	.unwrap();
+	let auth_bytes = SubscriptionAuthorityAccount {
+		discriminator: AccountDiscriminator::SubscriptionAuthority.as_u8(),
+		user: subscriber,
+		token_mint: mint,
+		payer: subscriber,
+		bump: authority.bump,
+		init_id: 99,
+	}
+	.encode()
+	.to_vec();
+	let delegation_bytes = SubscriptionDelegationAccount {
+		header: DelegationHeader {
+			discriminator: AccountDiscriminator::SubscriptionDelegation.as_u8(),
+			version: 1,
+			bump: delegation.bump,
+			delegator: subscriber,
+			delegatee: plan.address,
+			payer: subscriber,
+			init_id: 99,
+		},
+		terms: plan_terms,
+		amount_pulled_in_period: 0,
+		current_period_start_ts: now_ts - 60,
+		expires_at_ts: 0,
+	}
+	.encode()
+	.to_vec();
+	// Delegated allowance is 12_500 (< desired 10_000 base + 3_000 overage =
+	// 13_000) so collector MUST safely clamp pull_amount to 12_500 (overage
+	// 2_500).
+	let sub_ata_bytes = SplTokenAccountSummary {
+		mint,
+		owner: subscriber,
+		amount: 50_000,
+		delegate: Some(authority.address),
+		state: SplTokenAccountState::Initialized,
+		delegated_amount: 12_500,
+	}
+	.encode()
+	.to_vec();
+	let treasury_ata_bytes = SplTokenAccountSummary {
+		mint,
+		owner: merchant,
+		amount: 0,
+		delegate: None,
+		state: SplTokenAccountState::Initialized,
+		delegated_amount: 0,
+	}
+	.encode()
+	.to_vec();
+
+	let account_map = std::collections::BTreeMap::from([
+		(
+			plan.address.to_string(),
+			(program_id.to_string(), plan_bytes),
+		),
+		(
+			delegation.address.to_string(),
+			(program_id.to_string(), delegation_bytes),
+		),
+		(
+			authority.address.to_string(),
+			(program_id.to_string(), auth_bytes),
+		),
+		(
+			subscriber_ata.address.to_string(),
+			(token_program.to_string(), sub_ata_bytes),
+		),
+		(
+			treasury_ata.address.to_string(),
+			(token_program.to_string(), treasury_ata_bytes),
+		),
+	]);
+
+	MockSolanaAccounts {
+		period_start: now_ts - 60,
+		program_id,
+		token_program,
+		mint,
+		merchant,
+		subscriber,
+		plan_pda: plan.address,
+		authority_pda: authority.address,
+		delegation_pda: delegation.address,
+		subscriber_ata: subscriber_ata.address,
+		treasury_ata: treasury_ata.address,
+		account_map,
+	}
+}
+
+fn start_mock_solana_rpc(
+	account_map: std::collections::BTreeMap<String, (String, Vec<u8>)>,
+	puller_pub: [u8; 32],
+	subscriber: leptoskit_cloud::solana::SolanaAddress,
+	mint: leptoskit_cloud::solana::SolanaAddress,
+	sent_txs: Arc<Mutex<Vec<Vec<u8>>>>,
+) -> Server {
+	use base64::Engine as _;
+	use base64::engine::general_purpose::STANDARD as BASE64;
+	use leptoskit_cloud::solana::*;
+
+	let blockhash = SolanaAddress::from_bytes([8u8; 32]).to_string();
+	server(move |_path, _auth, body| {
+		let req: Value = serde_json::from_str(body).unwrap();
+		match req["method"].as_str().unwrap() {
+			"getMultipleAccounts" => {
+				let keys = req["params"][0].as_array().unwrap();
+				let values: Vec<Value> = keys
+					.iter()
+					.map(|key| {
+						match account_map.get(key.as_str().unwrap()) {
+							Some((owner, data)) => {
+								json!({
+									"owner": owner,
+									"lamports": 2_000_000,
+									"executable": false,
+									"data": [BASE64.encode(data), "base64"],
+								})
+							}
+							None => Value::Null,
+						}
+					})
+					.collect();
+				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": { "value": values } }))
+			}
+			"getLatestBlockhash" => {
+				json_response(json!({
+					"jsonrpc": "2.0",
+					"id": 1,
+					"result": { "value": { "blockhash": blockhash } },
+				}))
+			}
+			"getSignatureStatuses" => {
+				json_response(
+					json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
+				)
+			}
+			"sendTransaction" => {
+				let raw_tx = BASE64.decode(req["params"][0].as_str().unwrap()).unwrap();
+				assert_eq!(raw_tx[0], 1);
+				let (sig, msg) = (&raw_tx[1..65], &raw_tx[65..]);
+				ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &puller_pub)
+					.verify(msg, sig)
+					.expect("puller Ed25519 signature verifies");
+				let mut expected_tail = Vec::with_capacity(73);
+				expected_tail.push(IX_TRANSFER_SUBSCRIPTION);
+				expected_tail.extend_from_slice(
+					&TransferData {
+						amount: 12_500,
+						delegator: subscriber,
+						mint,
+					}
+					.encode(),
+				);
+				assert!(
+					msg.ends_with(&expected_tail),
+					"TransferSubscription instruction bytes must match exact clamped amount 12_500"
+				);
+				let tx_sig = leptoskit_db::base58::encode(sig);
+				sent_txs.lock().unwrap().push(raw_tx);
+				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": tx_sig }))
+			}
+			other => panic!("unexpected Solana RPC method: {other}"),
+		}
+	})
+}
+
+fn build_solana_collect_fixture() -> SolanaCollectFixture {
+	let dir = private_directory();
+	let (puller_path, puller_pub) = write_test_keypair(dir.path(), "puller.json", [0x33u8; 32]);
+	let (rogue_path, _) = write_test_keypair(dir.path(), "rogue.json", [0x77u8; 32]);
+	let puller_addr = leptoskit_cloud::solana::SolanaAddress::from_bytes(puller_pub);
+
+	let accounts = build_mock_solana_accounts(puller_addr);
+
+	let sent_txs = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+	let rpc_server = start_mock_solana_rpc(
+		accounts.account_map,
+		puller_pub,
+		accounts.subscriber,
+		accounts.mint,
+		Arc::clone(&sent_txs),
+	);
+
+	let recorded_calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+	let recorded_clone = Arc::clone(&recorded_calls);
+	let org_id = uuid::Uuid::now_v7();
+	let rpc_url_reply = rpc_server.url.clone();
+	let signed = Arc::clone(&sent_txs);
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		match path {
+			"/rpc/solana_collectible_subscriptions" => {
+				json_response(json!([{
+					"organization_id": org_id,
+					"organization_slug": "acme",
+					"plan_slug": "pro",
+					"subscriber": accounts.subscriber.to_string(),
+					"plan_pda": accounts.plan_pda.to_string(),
+					"delegation_pda": accounts.delegation_pda.to_string(),
+					"authority_pda": accounts.authority_pda.to_string(),
+					"subscriber_ata": accounts.subscriber_ata.to_string(),
+					"mint": accounts.mint.to_string(),
+					"treasury": accounts.merchant.to_string(),
+					"treasury_ata": accounts.treasury_ata.to_string(),
+					"program_id": accounts.program_id.to_string(),
+					"token_program": accounts.token_program.to_string(),
+					"rpc_url": rpc_url_reply,
+					"cluster": "devnet",
+					"base_amount_atomic": 10_000,
+					"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
+					"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
+					"overage_amount_minor": 300,
+					"total_due_atomic": 13_000,
+					"spend_cap_minor": 5_000,
+					"next_pull_at": "2026-11-30T00:00:00Z",
+					"billing_period": "2026-11",
+					"last_pulled_at": null,
+				}]))
+			}
+			"/rpc/reserve_solana_collection" | "/rpc/reconcile_solana_collections" => {
+				json_response(json!(null))
+			}
+			"/rpc/record_solana_collection" => {
+				assert_eq!(parsed["organization"], "acme");
+				assert_eq!(parsed["billing_period"], "2026-11");
+				let expected_sig = leptoskit_db::base58::encode(&signed.lock().unwrap()[0][1..65]);
+				assert_eq!(parsed["tx_signature"], expected_sig);
+				assert_eq!(parsed["amount_atomic"], 12_500);
+				assert_eq!(parsed["overage_amount_minor"], 250);
+				recorded_clone.lock().unwrap().push(parsed);
+				json_response(json!({
+					"organization_id": org_id,
+					"organization_slug": "acme",
+					"billing_period": "2026-11",
+					"tx_signature": expected_sig,
+					"amount_atomic": 12_500,
+					"overage_amount_minor": 250,
+					"recorded": true,
+					"collected_at": "2026-11-30T05:00:00Z",
+					"synced": true,
+				}))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let rpc_url = rpc_server.url.clone();
+
+	SolanaCollectFixture {
+		_dir: dir,
+		_rpc_server: rpc_server,
+		_cloud: cloud,
+		rpc_url,
+		puller_path,
+		rogue_path,
+		sent_txs,
+		recorded_calls,
+		ctx,
+	}
+}
+
+fn assert_rogue_puller_skipped(f: &SolanaCollectFixture) {
+	let rogue_res = execute(
+		&parsed(&[
+			"operator",
+			"solana",
+			"collect",
+			"--keypair",
+			f.rogue_path.to_str().unwrap(),
+			"--org",
+			"acme",
+		]),
+		&f.ctx,
+	)
+	.unwrap();
+	assert_eq!(rogue_res["skipped"], 1);
+	assert_eq!(rogue_res["collected"], 0);
+	assert_eq!(
+		rogue_res["results"][0]["reason"],
+		"signer_not_authorized_puller"
+	);
+	assert!(f.sent_txs.lock().unwrap().is_empty());
+	assert!(f.recorded_calls.lock().unwrap().is_empty());
+}
+
+fn assert_dry_run_previews_clamped_pull(f: &SolanaCollectFixture) {
+	let dry_args = parsed(&[
+		"operator",
+		"solana",
+		"collect",
+		"--keypair",
+		f.puller_path.to_str().unwrap(),
+		"--rpc",
+		&f.rpc_url,
+		"--org",
+		"acme",
+		"--dry-run",
+	]);
+	let dry_res = execute(&dry_args, &f.ctx).unwrap();
+	assert_eq!(dry_res["dry_run"], true);
+	assert_eq!(dry_res["planned"], 1);
+	assert_eq!(dry_res["collected"], 0);
+	assert_eq!(dry_res["results"][0]["pull_amount_atomic"], 12_500);
+	assert_eq!(dry_res["results"][0]["overage_amount_minor"], 250);
+	assert_eq!(dry_res["results"][0]["clamped"], true);
+	assert!(f.sent_txs.lock().unwrap().is_empty());
+	assert!(f.recorded_calls.lock().unwrap().is_empty());
+	if let CloudCommand::Operator { command } = &dry_args.command {
+		let text = operator::format_output(command, &dry_res);
+		assert!(text.contains("dry-run"), "{text}");
+		assert!(text.contains("amount=12500"), "{text}");
+		assert!(text.contains("(clamped)"), "{text}");
+	}
+}
+
+fn assert_live_collect_signs_and_records(f: &SolanaCollectFixture) {
+	let live_args = parsed(&[
+		"operator",
+		"solana",
+		"collect",
+		"--keypair",
+		f.puller_path.to_str().unwrap(),
+		"--org",
+		"acme",
+	]);
+	let live_res = execute(&live_args, &f.ctx).unwrap();
+	assert_eq!(live_res["collected"], 1);
+	assert_eq!(live_res["skipped"], 0);
+	let expected = leptoskit_db::base58::encode(&f.sent_txs.lock().unwrap()[0][1..65]);
+	assert_eq!(live_res["results"][0]["tx_signature"], expected);
+	assert_eq!(live_res["results"][0]["pull_amount_atomic"], 12_500);
+	assert_eq!(live_res["results"][0]["overage_amount_minor"], 250);
+	assert_eq!(live_res["results"][0]["recorded"], true);
+	assert_eq!(live_res["results"][0]["synced"], true);
+	assert_eq!(f.sent_txs.lock().unwrap().len(), 1);
+	assert_eq!(f.recorded_calls.lock().unwrap().len(), 1);
+	let json_text = serde_json::to_string(&live_res).unwrap();
+	assert!(!json_text.contains("[51,51,51"));
+	if let CloudCommand::Operator { command } = &live_args.command {
+		let text = operator::format_output(command, &live_res);
+		assert!(text.contains("[collected] acme"), "{text}");
+		assert!(text.contains(&expected), "{text}");
+	}
+}
+
+#[test]
+fn cloud_operator_solana_collect_verifies_clamps_signs_and_records() {
+	let f = build_solana_collect_fixture();
+	assert_rogue_puller_skipped(&f);
+	assert_dry_run_previews_clamped_pull(&f);
+	assert_live_collect_signs_and_records(&f);
+}

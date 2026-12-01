@@ -121,9 +121,9 @@ pub enum SolanaBillingCommand {
 	},
 }
 
-struct LoadedKeypair {
-	signer: Ed25519KeyPair,
-	address: SolanaAddress,
+pub(super) struct LoadedKeypair {
+	pub(super) signer: Ed25519KeyPair,
+	pub(super) address: SolanaAddress,
 }
 
 /// Dispatches `lk cloud billing <command>`.
@@ -380,7 +380,7 @@ fn resolve_wallet(wallet: Option<&str>, loaded: Option<&LoadedKeypair>) -> Resul
 
 /// Reads a standard 64-byte Solana CLI JSON keypair file without leaking any
 /// private key material into diagnostics.
-fn load_solana_keypair(path: &Path) -> Result<LoadedKeypair> {
+pub(super) fn load_solana_keypair(path: &Path) -> Result<LoadedKeypair> {
 	let metadata = std::fs::metadata(path)
 		.with_context(|| format!("Could not read keypair file `{}`.", path.display()))?;
 	ensure!(
@@ -414,7 +414,7 @@ fn load_solana_keypair(path: &Path) -> Result<LoadedKeypair> {
 	})
 }
 
-fn validate_rpc_url(raw: &str) -> Result<url::Url> {
+pub(super) fn validate_rpc_url(raw: &str) -> Result<url::Url> {
 	let url = url::Url::parse(raw).map_err(|_| anyhow::anyhow!("Invalid Solana RPC URL."))?;
 	let loopback = match url.host() {
 		Some(url::Host::Domain("localhost")) => true,
@@ -458,7 +458,7 @@ fn sign_and_submit(
 	send_transaction(&parsed_url, &tx_base64)
 }
 
-fn send_transaction(rpc_url: &url::Url, tx_base64: &str) -> Result<String> {
+pub(super) fn send_transaction(rpc_url: &url::Url, tx_base64: &str) -> Result<String> {
 	let origin = rpc_url.origin().ascii_serialization();
 	let agent = transport::agent(&origin);
 	let payload = json!({
