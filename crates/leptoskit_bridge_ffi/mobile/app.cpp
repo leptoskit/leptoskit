@@ -103,7 +103,7 @@ struct TextContext {
 };
 
 bool text_measure(void* opaque, const uint8_t* text, size_t len, float font_size,
-    uint32_t font_weight, int32_t face, float width, bool rtl, float* out) {
+    uint32_t font_weight, int32_t face, float width, bool rtl, float line_height, float* out) {
     auto* context = static_cast<TextContext*>(opaque);
     CallbackEnv scope(context->java_vm);
     JNIEnv* env = scope.get();
@@ -115,7 +115,7 @@ bool text_measure(void* opaque, const uint8_t* text, size_t len, float font_size
         env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte*>(text));
         auto size = static_cast<jfloatArray>(env->CallObjectMethod(context->measurer, context->measure,
             bytes, font_size, static_cast<jint>(font_weight), static_cast<jint>(face), width,
-            static_cast<jboolean>(rtl)));
+            static_cast<jboolean>(rtl), line_height));
 
         if (size && !env->ExceptionCheck() && env->GetArrayLength(size) == 2) {
             env->GetFloatArrayRegion(size, 0, 2, out);
@@ -299,7 +299,7 @@ Java_dev_leptoskit_mobile_NativeApp_setTextMeasurer(JNIEnv* env, jclass, jlong h
     jclass type = env->GetObjectClass(measurer);
 
     if (!type) return -1;
-    const auto measure = env->GetMethodID(type, "measure", "([BFIIFZ)[F");
+    const auto measure = env->GetMethodID(type, "measure", "([BFIIFZF)[F");
     env->DeleteLocalRef(type);
 
     if (!measure) return -1;

@@ -18,7 +18,7 @@
     void completed(long);
 }
 -keepclassmembers class dev.leptoskit.mobile.NativeTextMeasurer {
-    float[] measure(byte[], float, int, int, float, boolean);
+    float[] measure(byte[], float, int, int, float, boolean, float);
 }
 -keepclassmembers class dev.leptoskit.mobile.GuestNotifier {
     void notified();

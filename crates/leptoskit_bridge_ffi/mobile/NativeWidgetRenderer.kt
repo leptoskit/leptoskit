@@ -70,7 +70,7 @@ internal class NativeWidgetRenderer(
      * restyling one, and [NativeWidgetProps] sets every property it owns.
      */
     private val recycledViews = ArrayList<FrameLayout>()
-    private val recycledTexts = ArrayList<TextView>()
+    private val recycledTexts = ArrayList<NativeLabel>()
     private val riveBitmaps = mutableMapOf<Long, Bitmap>()
 
     /** Scroll views that moved since they last reported their offset. */
@@ -376,8 +376,8 @@ internal class NativeWidgetRenderer(
 
     /** Keeps a plain container or label, by exact class, for a later create. */
     private fun recycle(view: View) {
-        if (view.javaClass == TextView::class.java && recycledTexts.size < RECYCLE_LIMIT) {
-            recycledTexts.add(view as TextView)
+        if (view.javaClass == NativeLabel::class.java && recycledTexts.size < RECYCLE_LIMIT) {
+            recycledTexts.add(view as NativeLabel)
         } else if (view.javaClass == FrameLayout::class.java &&
             (view as FrameLayout).childCount == 0 &&
             recycledViews.size < RECYCLE_LIMIT
@@ -388,16 +388,24 @@ internal class NativeWidgetRenderer(
 
     private fun widget(id: Long): View = checkNotNull(widgets[id])
 
+    /**
+     * A view that shows what its children draw past their frames, as CSS's
+     * `overflow: visible` does: text ink outside its line box, or a stroke
+     * that overhangs its drawing. Only the `clip` prop cuts it, through the
+     * view's outline.
+     */
+    private fun container(): FrameLayout = FrameLayout(context).apply { clipChildren = false }
+
     private fun create(item: RenderMutation.Create) {
         val id = item.id
         val widget =
             when (val kind = item.kind) {
                 "view", "View" -> {
-                    recycledViews.removeLastOrNull() ?: FrameLayout(context)
+                    recycledViews.removeLastOrNull() ?: container()
                 }
 
                 "text", "text_run", "Text", "TextRun" -> {
-                    recycledTexts.removeLastOrNull() ?: TextView(context)
+                    recycledTexts.removeLastOrNull() ?: NativeLabel(context)
                 }
 
                 "button", "Button" -> {
@@ -413,6 +421,7 @@ internal class NativeWidgetRenderer(
                 "pressable", "Pressable" -> {
                     PressFrame(context) { pressed -> event(id, if (pressed) PRESS_IN else PRESS_OUT, "") }.apply {
                         isClickable = true
+                        clipChildren = false
                         setOnClickListener { event(id, 0, "") }
                     }
                 }
@@ -475,7 +484,7 @@ internal class NativeWidgetRenderer(
 
                 "scroll_view", "ScrollView" -> {
                     NativeScrollView(context).apply {
-                        addView(FrameLayout(context))
+                        addView(container())
                         setOnScrollChangeListener { _: View, _: Int, _: Int, _: Int, _: Int ->
                             onRiveViewportChange?.invoke()
                             scrolled(id)
@@ -531,7 +540,7 @@ internal class NativeWidgetRenderer(
                 else -> {
                     // GTK draws an unknown or custom kind as an empty container.
                     // Stopping the tree here took the whole activity down.
-                    FrameLayout(context)
+                    container()
                 }
             }
         widget.tag = id
@@ -744,8 +753,6 @@ internal class NativeWidgetRenderer(
         val child = widget(item.child)
         motion.cancelExit(child)
         detach(child)
-        // Strokes may overhang a drawing's frame; only the drawing's own clip prop clips them.
-        if (child is NativeVectorView) container.clipChildren = false
         container.addView(child, item.index.coerceAtMost(container.childCount))
     }
 
@@ -789,6 +796,21 @@ internal class NativeScrollView(
     var target: ScrollOffset? = null
     private var pending: ScrollOffset? = null
 
+    init {
+        clipChildren = false
+    }
+
+    /** Nothing around or inside the viewport clips, so it clips its own content. */
+    override fun onSizeChanged(
+        width: Int,
+        height: Int,
+        previousWidth: Int,
+        previousHeight: Int,
+    ) {
+        super.onSizeChanged(width, height, previousWidth, previousHeight)
+        clipBounds = Rect(0, 0, width, height)
+    }
+
     fun scrollToTarget() {
         pending = target
 
@@ -817,6 +839,15 @@ internal class NativeScrollView(
     }
 }
 
+/** The shared tree's text. Its ink is not clipped to its frame; see [NativeTextLayout.draw]. */
+internal class NativeLabel(
+    context: Context,
+) : TextView(context) {
+    override fun onDraw(canvas: Canvas) {
+        if (!NativeTextLayout.draw(this, canvas)) super.onDraw(canvas)
+    }
+}
+
 /** Reports the pressed state Android draws a button's ripple from. */
 internal class PressButton(
     context: Context,
@@ -838,6 +869,10 @@ internal class PressButton(
         super.setPressed(pressed)
 
         if (changed) pressedChanged(pressed)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!NativeTextLayout.draw(this, canvas)) super.onDraw(canvas)
     }
 }
 

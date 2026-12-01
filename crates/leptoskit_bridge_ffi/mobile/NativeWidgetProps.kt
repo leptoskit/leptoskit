@@ -63,7 +63,9 @@ internal class NativeWidgetProps(
         // An animated widget's opacity is the renderer's motion to set.
         if (props.animation == null && widget.alpha != alpha) widget.alpha = alpha
 
-        val clip = props.clip == true || (props.cornerRadius ?: 0.0) > 0
+        // A label draws its own rounded background, so only its `clip` cuts its ink.
+        val rounded = (props.cornerRadius ?: 0.0) > 0 && widget !is NativeLabel && widget !is PressButton
+        val clip = props.clip == true || rounded
         backdrop(widget, props, clip)
 
         if (widget.clipToOutline != clip) widget.clipToOutline = clip
@@ -226,22 +228,18 @@ internal class NativeWidgetProps(
         props: WidgetProps,
     ) {
         val value = textValue(widget, props)
+        val fontSize = (props.fontSize ?: DEFAULT_FONT_SIZE).toFloat()
         // Text fields keep their own single-line height.
         val lineHeight =
-            if (widget is EditText) null else props.lineHeight?.let { (it * widget.resources.displayMetrics.density).toFloat() }
+            if (widget is EditText) {
+                null
+            } else {
+                props.lineHeight?.let { NativeTextLayout.lineHeight(it.toFloat(), fontSize, widget.resources.displayMetrics) }
+            }
         val retext = widget.text.toString() != value || textStyles[widget]?.lineHeight != lineHeight
 
         if (retext) widget.text = ExactLineHeightSpan.lined(value, lineHeight)
-        // NativeTextMeasurer sizes text without font padding, as layout expects,
-        // and breaks its lines with its own strategy: a view that broke them
-        // differently could need a line more than its frame holds.
-        if (widget.includeFontPadding) widget.includeFontPadding = false
-        if (widget.breakStrategy != NativeTextMeasurer.BREAK_STRATEGY) {
-            widget.breakStrategy = NativeTextMeasurer.BREAK_STRATEGY
-        }
-        if (widget.hyphenationFrequency != NativeTextMeasurer.HYPHENATION) {
-            widget.hyphenationFrequency = NativeTextMeasurer.HYPHENATION
-        }
+        NativeTextLayout.apply(widget)
         val hint = props.placeholder
 
         if (widget.hint?.toString() != hint) widget.hint = hint
@@ -326,7 +324,7 @@ internal class NativeWidgetProps(
         val unaligned = if (widget is Button) Gravity.CENTER else Gravity.START or vertical
         val style =
             TextStyle(
-                size = (props.fontSize ?: DEFAULT_FONT_SIZE).toFloat(),
+                size = fontSize,
                 color = props.color?.let(NativeWidgetColor::argb) ?: android.graphics.Color.BLACK,
                 weight = weight,
                 family = props.fontFamily,
