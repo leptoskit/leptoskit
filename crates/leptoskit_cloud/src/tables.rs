@@ -1062,3 +1062,20 @@ pub struct MeterExport {
 	#[db(updated_at)]
 	pub updated_at: Timestamp,
 }
+
+/// A shared fixed-window rate-limit counter used when distributed throttling
+/// is enabled across multiple control-plane replicas. Pruned by the sweeper
+/// once `expires_at_secs` passes.
+#[table(
+	name = "rate_limit_windows",
+	unique(bucket_key, window_start_secs),
+	index(expires_at_secs)
+)]
+pub struct RateLimitWindow {
+	pub id: Id<Self>,
+	#[db(min_len = 1, max_len = 160)]
+	pub bucket_key: String,
+	pub window_start_secs: i64,
+	pub expires_at_secs: i64,
+	pub hits: i64,
+}

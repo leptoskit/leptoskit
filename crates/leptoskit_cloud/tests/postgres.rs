@@ -1022,3 +1022,232 @@ mod scaling {
 		}
 	}
 }
+
+/// Cross-replica control-plane coordination on real PostgreSQL 16:
+/// `LISTEN/NOTIFY` worker `claim` wakeups and distributed database-backed rate
+/// limiting with sweeper cleanup.
+mod coordination {
+	use std::time::Duration;
+	use std::time::Instant;
+	use std::time::SystemTime;
+	use std::time::UNIX_EPOCH;
+
+	use leptoskit_cloud::server::ControlConfig;
+	use leptoskit_cloud::server::Rate;
+	use leptoskit_cloud::tables::NewRateLimitWindow;
+	use leptoskit_cloud::tables::RateLimitWindow;
+	use serde_json::json;
+
+	use super::postgres;
+	use super::support;
+	use super::support::As;
+	use super::support::shipping::Shop;
+
+	#[tokio::test]
+	async fn postgres_listen_notify_wakes_worker_claim_across_replicas() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let url = server.database();
+		let db_a = leptoskit_db::Db::connect(&url).await.expect("connect a");
+		db_a.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let db_b = leptoskit_db::Db::connect(&url).await.expect("connect b");
+
+		let replica_a = support::app_on(db_a).await;
+		let replica_b = support::app_on(db_b).await;
+
+		let shop = Shop::open(&replica_b).await;
+		let digest = shop.upload(b"cross-replica build archive").await;
+		let worker_key = shop.build.key.clone();
+
+		// Park a worker long-polling `claim(wait_seconds = 10)` on replica A.
+		let origin_a = replica_a.origin.clone();
+		let claim_task = tokio::spawn(async move {
+			let response = reqwest::Client::new()
+				.post(format!("{origin_a}/rpc/claim"))
+				.header("authorization", format!("Bearer {worker_key}"))
+				.json(&json!({ "wait_seconds": 10 }))
+				.send()
+				.await
+				.expect("claim request");
+			let status = response.status().as_u16();
+			let text = response.text().await.expect("claim body");
+			let finished_at = Instant::now();
+			(status, text, finished_at)
+		});
+
+		// Wait 100ms so replica A's claim is parked inside `tokio::select!`.
+		tokio::time::sleep(Duration::from_millis(100)).await;
+
+		// Enqueue a deployment job through replica B.
+		let enqueued_at = Instant::now();
+		shop.deploy("production", &digest, json!({}))
+			.await
+			.expect(200);
+
+		let (status, text, finished_at) = tokio::time::timeout(Duration::from_secs(5), claim_task)
+			.await
+			.expect("claim completed within timeout")
+			.expect("claim task succeeded");
+		let latency = finished_at.saturating_duration_since(enqueued_at);
+		assert_eq!(status, 200, "{text}");
+		let assignment: serde_json::Value = serde_json::from_str(&text).expect("json assignment");
+		assert!(
+			!assignment.is_null(),
+			"replica A claim should return Some(assignment), got null"
+		);
+		assert_eq!(assignment["input"]["kind"], "build_server", "{assignment}");
+		eprintln!("cross-replica LISTEN/NOTIFY claim wakeup latency: {latency:?}");
+		assert!(
+			latency < Duration::from_millis(600),
+			"expected LISTEN/NOTIFY wakeup well under 600ms (1s POLL fallback), took {latency:?}"
+		);
+	}
+
+	#[tokio::test]
+	async fn distributed_throttle_enforces_shared_limits_and_sweeps_expired_windows() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let url = server.database();
+		let db_a = leptoskit_db::Db::connect(&url).await.expect("connect a");
+		db_a.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let db_b = leptoskit_db::Db::connect(&url).await.expect("connect b");
+
+		// Avoid straddling a wall-clock minute boundary mid-test so all 6
+		// calls land deterministically inside the same `Rate::a_minute(4)`
+		// fixed window.
+		let sec_in_minute = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_secs()
+			% 60;
+		if sec_in_minute >= 56 {
+			tokio::time::sleep(Duration::from_secs(61 - sec_in_minute)).await;
+		}
+
+		let configure = |config: &mut ControlConfig| {
+			config.distributed_throttle = true;
+			config.rate_limits.person = Rate::a_minute(4);
+			config.rate_limits.anonymous = Rate::a_minute(4);
+		};
+		let replica_a = support::app_with(db_a, configure).await;
+		let replica_b = support::app_with(db_b, configure).await;
+
+		let ana = replica_a.sign_in("ana@example.com").await;
+
+		// 2 person requests on replica A + 2 on replica B => all 4 succeed.
+		for _ in 0..2 {
+			replica_a
+				.call("whoami", json!({}), As::Session(&ana))
+				.await
+				.expect(200);
+		}
+		for _ in 0..2 {
+			replica_b
+				.call("whoami", json!({}), As::Session(&ana))
+				.await
+				.expect(200);
+		}
+
+		// 5th request on replica A and 6th on replica B both return 429
+		// rate_limited.
+		replica_a
+			.call("whoami", json!({}), As::Session(&ana))
+			.await
+			.refused(429, "rate_limited");
+		replica_b
+			.call("whoami", json!({}), As::Session(&ana))
+			.await
+			.refused(429, "rate_limited");
+
+		// Confirm replica A short-circuits locally after observing exhaustion.
+		let system = replica_a.system();
+		let hits_before = RateLimitWindow::query()
+			.all(&system)
+			.await
+			.expect("rows")
+			.into_iter()
+			.find(|row| row.bucket_key.starts_with("person:"))
+			.expect("person window row")
+			.hits;
+		replica_a
+			.call("whoami", json!({}), As::Session(&ana))
+			.await
+			.refused(429, "rate_limited");
+		let hits_after = RateLimitWindow::query()
+			.all(&system)
+			.await
+			.expect("rows")
+			.into_iter()
+			.find(|row| row.bucket_key.starts_with("person:"))
+			.expect("person window row")
+			.hits;
+		assert_eq!(
+			hits_before, hits_after,
+			"replica A should reject locally without extra DB load once exhausted"
+		);
+
+		// Anonymous requests share the 4/min budget across both replicas too.
+		for _ in 0..2 {
+			replica_a
+				.call("whoami", json!({}), As::Nobody)
+				.await
+				.expect(401);
+		}
+		for _ in 0..2 {
+			replica_b
+				.call("whoami", json!({}), As::Nobody)
+				.await
+				.expect(401);
+		}
+		replica_a
+			.call("whoami", json!({}), As::Nobody)
+			.await
+			.refused(429, "rate_limited");
+		replica_b
+			.call("whoami", json!({}), As::Nobody)
+			.await
+			.refused(429, "rate_limited");
+
+		// Seed 3 expired windows and verify `sweep` prunes them while keeping
+		// the active windows intact.
+		let now_secs = i64::try_from(
+			SystemTime::now()
+				.duration_since(UNIX_EPOCH)
+				.unwrap_or_default()
+				.as_secs(),
+		)
+		.expect("unix secs");
+		for idx in 0..3_i64 {
+			NewRateLimitWindow {
+				bucket_key: format!("person:expired-{idx}"),
+				window_start_secs: now_secs - 120 - idx,
+				expires_at_secs: now_secs - 10 - idx,
+				hits: 4,
+			}
+			.insert(&system)
+			.await
+			.expect("insert expired row");
+		}
+		let swept = replica_a.control.sweep().await.expect("sweep");
+		assert_eq!(swept.rate_limit_windows, 3, "{swept:?}");
+
+		let remaining = RateLimitWindow::query().all(&system).await.expect("rows");
+		assert!(
+			remaining.len() >= 2,
+			"active person and anonymous windows should remain"
+		);
+		assert!(
+			remaining.iter().all(|row| row.expires_at_secs > now_secs),
+			"no expired windows should remain: {remaining:?}"
+		);
+
+		let second_sweep = replica_a.control.sweep().await.expect("second sweep");
+		assert_eq!(second_sweep.rate_limit_windows, 0, "{second_sweep:?}");
+	}
+}

@@ -186,6 +186,7 @@ impl Console {
 				payments: None,
 				solana_payments: None,
 				rate_limits: leptoskit_cloud::server::RateLimits::default(),
+				distributed_throttle: false,
 				client_ip_header: None,
 				shipping: ShippingSettings::default(),
 				invite_only: false,

@@ -187,9 +187,14 @@ pub(crate) async fn queue(tx: &Tx, job: Queue) -> rpc::Result<Job> {
 	.await?)
 }
 
-/// Wakes every worker waiting in `claim`.
+/// Postgres `LISTEN`/`NOTIFY` channel carrying cross-replica worker wakeup
+/// signals whenever a job is queued or requeued.
+pub(crate) const JOBS_NOTIFY_CHANNEL: &str = "leptoskit_cloud_jobs";
+
+/// Wakes every worker waiting in `claim`, both locally and across other
+/// control-plane replicas sharing Postgres.
 pub(crate) fn wake(services: &Services) {
-	services.shipping().jobs.notify_waiters();
+	services.wake_workers();
 }
 
 /// What a worker can take, as far as its row says.
@@ -501,6 +506,8 @@ pub struct Swept {
 	pub resumed: u32,
 	/// Idle sleeping environments queued for zero-footprint hibernation.
 	pub hibernated: u32,
+	/// Expired distributed rate-limit window rows pruned.
+	pub rate_limit_windows: u32,
 }
 
 /// Runs `work` in a serializable transaction, again when another
@@ -640,6 +647,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.resumed = resumed;
 	let hibernated = super::billing::hibernate_idle_environments(services).await?;
 	swept.hibernated = hibernated;
+	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
 
 	if woke || suspended > 0 || resumed > 0 || hibernated > 0 {
 		wake(services);

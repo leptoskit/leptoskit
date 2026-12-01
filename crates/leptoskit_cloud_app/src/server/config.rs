@@ -187,6 +187,10 @@ pub const RATE_LIMIT_ANONYMOUS: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_ANONYMOUS";
 /// Optional rate limit override for checkout and billing portal page creation
 /// per organisation (requests per 10 minutes).
 pub const RATE_LIMIT_PAYMENT_PAGES: &str = "LEPTOSKIT_CLOUD_RATE_LIMIT_PAYMENT_PAGES";
+/// `true` to enforce rate limits across control-plane replicas through the
+/// shared `rate_limit_windows` table (with local in-memory short-circuiting).
+/// Defaults to `false`.
+pub const DISTRIBUTED_THROTTLE: &str = "LEPTOSKIT_CLOUD_DISTRIBUTED_THROTTLE";
 /// Optional maximum rows of one kind handled per sweeper pass (`1..=10_000`;
 /// defaults to `200`).
 pub const SWEEP_BATCH: &str = "LEPTOSKIT_CLOUD_SWEEP_BATCH";
@@ -444,6 +448,7 @@ impl ServeConfig {
 		let solana_payments = solana_payments(vars)?;
 		let resolver = resolver(vars, dev)?;
 		let rate_limits = rate_limits(vars)?;
+		let distributed_throttle = bool_var(vars, DISTRIBUTED_THROTTLE, false)?;
 		let shipping = shipping_settings(vars)?;
 		let invite_only = bool_var(vars, INVITE_ONLY, false)?;
 		let bootstrap_operator_email = bootstrap_operator_email(vars)?;
@@ -480,6 +485,7 @@ impl ServeConfig {
 				payments,
 				solana_payments,
 				rate_limits,
+				distributed_throttle,
 				client_ip_header: client_ip_header(vars)?,
 				shipping,
 				invite_only,
@@ -1553,6 +1559,7 @@ mod tests {
 		let base = ServeConfig::from_vars(&vars(&production()), false).expect("valid");
 		assert_eq!(base.db_max_connections, DEFAULT_SQLITE_MAX_CONNECTIONS);
 		assert!(!base.control.invite_only);
+		assert!(!base.control.distributed_throttle);
 		assert_eq!(
 			base.control.shipping.sweep_batch,
 			ShippingSettings::default().sweep_batch
@@ -1590,6 +1597,7 @@ mod tests {
 			(RATE_LIMIT_WORKER, "3600"),
 			(RATE_LIMIT_ANONYMOUS, "90"),
 			(RATE_LIMIT_PAYMENT_PAGES, "25"),
+			(DISTRIBUTED_THROTTLE, "true"),
 			(SWEEP_BATCH, "500"),
 			(SWEEP_INTERVAL_SECONDS, "15"),
 			(MAX_CLUSTER_WORKER_CONCURRENCY, "64"),
@@ -1604,6 +1612,7 @@ mod tests {
 		assert_eq!(cfg.control.rate_limits.worker.max, 3600);
 		assert_eq!(cfg.control.rate_limits.anonymous.max, 90);
 		assert_eq!(cfg.control.rate_limits.payment_pages.max, 25);
+		assert!(cfg.control.distributed_throttle);
 		assert_eq!(cfg.control.shipping.sweep_batch, 500);
 		assert_eq!(
 			cfg.control.shipping.sweep,
@@ -1632,6 +1641,7 @@ mod tests {
 			(RATE_LIMIT_WORKER, "0"),
 			(RATE_LIMIT_ANONYMOUS, "-1"),
 			(RATE_LIMIT_PAYMENT_PAGES, "0"),
+			(DISTRIBUTED_THROTTLE, "yes"),
 			(SWEEP_BATCH, "0"),
 			(SWEEP_BATCH, "10001"),
 			(SWEEP_INTERVAL_SECONDS, "0"),

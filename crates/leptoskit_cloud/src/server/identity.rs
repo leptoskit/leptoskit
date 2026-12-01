@@ -427,7 +427,7 @@ impl CloudIdentify {
 	/// # Errors
 	///
 	/// `TooMany` (`rate_limited`) once the caller has used up their rate.
-	fn count(&self, identity: &Identity) -> rpc::Result<()> {
+	fn count_local(&self, identity: &Identity) -> rpc::Result<()> {
 		let shipping = self.services.shipping();
 		let rates = shipping.rates;
 		let throttle = &shipping.throttle;
@@ -453,6 +453,84 @@ impl CloudIdentify {
 			}
 		}
 	}
+
+	async fn count_async(&self, identity: &Identity) -> rpc::Result<()> {
+		count_identity(&self.services, identity).await
+	}
+}
+
+/// Counts one operation against `identity`, using the local in-memory shard
+/// when `distributed_throttle` is `false` or local pre-check plus atomic
+/// database fixed-window counters when `distributed_throttle` is `true`.
+async fn count_identity(services: &Services, identity: &Identity) -> rpc::Result<()> {
+	let shipping = services.shipping();
+	let rates = shipping.rates;
+	let throttle = &shipping.throttle;
+	let distributed = shipping.distributed_throttle;
+	let db = services.db();
+
+	if let Some(worker) = identity.context.get::<WorkerCaller>() {
+		return throttle
+			.check(
+				db,
+				distributed,
+				&format!("worker:{}", worker.id),
+				rates.worker,
+			)
+			.await;
+	}
+
+	match identity.context.get::<Caller>() {
+		Some(Caller::Person { account, .. }) => {
+			throttle
+				.check(db, distributed, &format!("person:{account}"), rates.person)
+				.await
+		}
+		Some(Caller::Token(token)) => {
+			throttle
+				.check(db, distributed, &format!("token:{}", token.id), rates.token)
+				.await?;
+			throttle
+				.check(
+					db,
+					distributed,
+					&format!("tokens:{}", token.organization),
+					rates.organization_tokens,
+				)
+				.await
+		}
+		None => {
+			let origin = identity.context.get::<Origin>().and_then(|origin| origin.0);
+			throttle
+				.check_address(db, distributed, origin, rates.anonymous)
+				.await
+		}
+	}
+}
+
+/// Async guard enforcing distributed rate limits for operations sent over an
+/// already-open live WebSocket connection (`Via::Live`). HTTP requests are
+/// already counted asynchronously in [`CloudIdentify::identify`].
+pub(crate) struct DistributedThrottleGuard {
+	services: Services,
+}
+
+impl DistributedThrottleGuard {
+	pub(crate) const fn new(services: Services) -> Self {
+		Self { services }
+	}
+}
+
+impl rpc::server::Guard for DistributedThrottleGuard {
+	fn check<'a>(
+		&'a self,
+		call: &'a rpc::server::Call<'a>,
+	) -> Pin<Box<dyn Future<Output = rpc::Result<()>> + Send + 'a>> {
+		if call.via != rpc::server::Via::Live || !self.services.shipping().distributed_throttle {
+			return Box::pin(std::future::ready(Ok(())));
+		}
+		Box::pin(count_identity(&self.services, call.identity))
+	}
 }
 
 impl Identify for CloudIdentify {
@@ -466,15 +544,19 @@ impl Identify for CloudIdentify {
 			identity.context = identity
 				.context
 				.with(Origin(super::throttle::address(request, header)));
-			self.count(&identity)?;
+			self.count_async(&identity).await?;
 			Ok(identity)
 		})
 	}
 
 	/// An operation sent over a live connection is counted as one sent
-	/// alone is.
+	/// alone is. When distributed throttling is enabled, counting runs
+	/// asynchronously in [`DistributedThrottleGuard`] right after `admit`.
 	fn admit(&self, identity: &Identity) -> rpc::Result<()> {
-		self.count(identity)
+		if self.services.shipping().distributed_throttle {
+			return Ok(());
+		}
+		self.count_local(identity)
 	}
 
 	fn lease<'a>(

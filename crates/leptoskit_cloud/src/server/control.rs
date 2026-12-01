@@ -148,6 +148,11 @@ pub struct ControlConfig {
 	pub solana_payments: Option<super::solana_payments::SolanaPaymentsConfig>,
 	/// How often each kind of caller may ask.
 	pub rate_limits: super::RateLimits,
+	/// When `true`, rate limits are enforced across control-plane replicas
+	/// using atomic fixed-window upserts in `rate_limit_windows` (with local
+	/// in-memory short-circuiting once a replica exceeds the limit). Defaults
+	/// to `false`, using the in-memory sharded throttle only.
+	pub distributed_throttle: bool,
 	/// The header a proxy in front of the control plane puts the client's
 	/// address in, such as `x-real-ip`: one the proxy sets itself, whatever
 	/// the client sent. Rate limits, sign-in's own included, count by it.
@@ -248,6 +253,16 @@ impl Control {
 		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
 		let store = ObjectStore::new(&config.storage, &origin)
 			.map_err(|error| ControlError::Config(error.to_string()))?;
+		let jobs_notify = Arc::new(tokio::sync::Notify::new());
+		let jobs_listener = {
+			let notify = Arc::clone(&jobs_notify);
+			db.listen_channel(jobs::JOBS_NOTIFY_CHANNEL, move |_payload| {
+				notify.notify_waiters();
+			})
+			.await
+			.map_err(|error| ControlError::Live(format!("jobs listener: {error}")))?
+			.map(Arc::new)
+		};
 		let services = Services::new(
 			db,
 			config.mailer.clone(),
@@ -274,6 +289,7 @@ impl Control {
 				solana_payments: config.solana_payments.clone(),
 				rates: config.rate_limits,
 				throttle: Arc::default(),
+				distributed_throttle: config.distributed_throttle,
 				client_ip_header: config
 					.client_ip_header
 					.as_deref()
@@ -285,11 +301,14 @@ impl Control {
 				registry: config.registry.trim_end_matches('/').to_owned(),
 				catalogue: config.catalogue.clone(),
 				settings: config.shipping,
-				jobs: Arc::new(tokio::sync::Notify::new()),
+				jobs: jobs_notify,
+				_jobs_listener: jobs_listener,
 			},
 		);
 		let identify = CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone());
-		let server = Server::new(db.clone()).identify(identify);
+		let server = Server::new(db.clone()).identify(identify).guard(
+			super::identity::DistributedThrottleGuard::new(services.clone()),
+		);
 		let live = server.live().origin(origin.clone());
 		live.start()
 			.await

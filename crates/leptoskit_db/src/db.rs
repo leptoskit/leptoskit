@@ -561,6 +561,109 @@ impl Db {
 			}
 		}
 	}
+
+	/// Sends a notification `payload` on Postgres channel `channel` via
+	/// `SELECT pg_notify($1, $2)`. On SQLite this validates `channel` and
+	/// returns `Ok(())` as a no-op.
+	///
+	/// # Errors
+	///
+	/// [`DbError::Query`] when `channel` is not 1..=63 ASCII alphanumeric or
+	/// `_` characters, or when Postgres fails.
+	#[cfg_attr(
+		not(feature = "postgres"),
+		allow(clippy::unused_async, reason = "only Postgres executes pg_notify")
+	)]
+	pub async fn notify_channel(&self, channel: &str, payload: &str) -> Result<()> {
+		validate_channel(channel)?;
+		match &*self.pool {
+			#[cfg(feature = "postgres")]
+			Pool::Postgres(pool) => pool.notify_channel(channel, payload).await,
+			#[cfg(feature = "sqlite")]
+			Pool::Sqlite(_) => {
+				let _ = payload;
+				Ok(())
+			}
+		}
+	}
+
+	/// Opens a dedicated Postgres connection listening on `channel` and invokes
+	/// `on_notify` with each notification's payload. Reconnects with
+	/// exponential backoff if the connection drops, and waits until the initial
+	/// `LISTEN` has taken effect before returning `Ok(Some(ChannelListener))`
+	/// so callers never miss notifications immediately after startup.
+	///
+	/// Dropping the returned [`ChannelListener`] stops the listener task and
+	/// closes the dedicated connection. On SQLite this validates `channel` and
+	/// returns `Ok(None)`.
+	///
+	/// # Errors
+	///
+	/// [`DbError::Query`] when `channel` is not 1..=63 ASCII alphanumeric or
+	/// `_` characters, or [`DbError::Connection`] when the initial Postgres
+	/// connection or `LISTEN` fails.
+	#[cfg_attr(
+		not(feature = "postgres"),
+		allow(
+			clippy::unused_async,
+			reason = "only Postgres opens a listening connection"
+		)
+	)]
+	pub async fn listen_channel(
+		&self,
+		channel: &str,
+		on_notify: impl Fn(String) + Send + Sync + 'static,
+	) -> Result<Option<ChannelListener>> {
+		validate_channel(channel)?;
+		match &*self.pool {
+			#[cfg(feature = "postgres")]
+			Pool::Postgres(pool) => {
+				let inner = crate::postgres::ChannelListener::start(
+					pool.url(),
+					channel.to_owned(),
+					Arc::new(on_notify),
+				)
+				.await?;
+				Ok(Some(ChannelListener { _inner: inner }))
+			}
+			#[cfg(feature = "sqlite")]
+			Pool::Sqlite(_) => {
+				let _ = on_notify;
+				Ok(None)
+			}
+		}
+	}
+}
+
+/// Validates a Postgres `LISTEN`/`NOTIFY` channel name: 1..=63 ASCII
+/// alphanumeric or `_` characters.
+fn validate_channel(channel: &str) -> Result<()> {
+	let valid = (1..=63).contains(&channel.len())
+		&& channel
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+	if valid {
+		Ok(())
+	} else {
+		Err(DbError::query(InvalidChannel(channel.to_owned())))
+	}
+}
+
+/// A dedicated Postgres `LISTEN` connection returned by [`Db::listen_channel`].
+/// Dropping this value closes the listening connection and stops the
+/// background listener task.
+#[must_use = "dropping a ChannelListener stops listening immediately"]
+pub struct ChannelListener {
+	#[cfg(feature = "postgres")]
+	_inner: crate::postgres::ChannelListener,
+	#[cfg(not(feature = "postgres"))]
+	_private: (),
+}
+
+impl std::fmt::Debug for ChannelListener {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("ChannelListener(..)")
+	}
 }
 
 /// A held session-scoped advisory lock returned by [`Db::try_advisory_lock`].
@@ -631,6 +734,11 @@ struct NoRowSecurity;
 	 feature, and use a `postgres://`, `sqlite://`, or `sqlite::memory:` URL"
 )]
 struct UnsupportedUrl(String);
+
+/// A Postgres `LISTEN`/`NOTIFY` channel name wasn't a valid identifier.
+#[derive(Debug, thiserror::Error)]
+#[error("`{0}` isn't a valid channel name: expected 1..=63 ASCII alphanumeric or `_` characters")]
+struct InvalidChannel(String);
 
 impl Read for Db {
 	fn access(&self) -> &Access {

@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "461546eee0500014be270e388cd70a7bc51209d10c3b0f4647bc72af59ff372d",
+  "admin_schema_json": "fe289d6103383d0388c93dbaa629bf5b07799a7974262b8982b34ddcd9ede1de",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -136,6 +136,8 @@ expression: snapshot
       "push_endpoints_fingerprint_key",
       "push_endpoints_person_idx",
       "push_endpoints_platform_invalidated_at_person_idx",
+      "rate_limit_windows_bucket_key_window_start_secs_key",
+      "rate_limit_windows_expires_at_secs_idx",
       "recurrences_state_due_at_idx",
       "recurrences_state_id_idx",
       "rpc_inbox_account_created_at_idx",
@@ -248,6 +250,7 @@ expression: snapshot
       "push_acceptances",
       "push_deliveries",
       "push_endpoints",
+      "rate_limit_windows",
       "recurrences",
       "rpc_inbox",
       "rpc_jobs",
@@ -305,8 +308,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 298,
-    "sql_sha256": "d870357472964824ea57e8224b853f6f8fa8a59784af6fd468e422d21be8c37b"
+    "objects": 301,
+    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -387,8 +390,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "2d681e75e4a9514bb95502db31584cf3b4aded05b0c20ef4cea0a6dd104f3e5d",
-  "format": 5,
+  "fingerprint": "19316301dbeb99ea2ecc9f309c829f105bba1f8751bd12074ec4e0bf5db64d27",
+  "format": 6,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -521,6 +524,8 @@ expression: snapshot
       "push_endpoints_fingerprint_key",
       "push_endpoints_person_idx",
       "push_endpoints_platform_invalidated_at_person_idx",
+      "rate_limit_windows_bucket_key_window_start_secs_key",
+      "rate_limit_windows_expires_at_secs_idx",
       "recurrences_state_due_at_idx",
       "recurrences_state_id_idx",
       "rpc_inbox_account_created_at_idx",
@@ -633,6 +638,7 @@ expression: snapshot
       "push_acceptances",
       "push_deliveries",
       "push_endpoints",
+      "rate_limit_windows",
       "recurrences",
       "rpc_inbox",
       "rpc_jobs",
@@ -690,7 +696,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 298,
-    "sql_sha256": "d870357472964824ea57e8224b853f6f8fa8a59784af6fd468e422d21be8c37b"
+    "objects": 301,
+    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
   }
 }

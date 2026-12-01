@@ -317,7 +317,7 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 	// pass of one checkout, which brings the customer just made, is the
 	// same page.
 	if args.made.is_none() {
-		pace(services, organization_id)?;
+		pace(cx.tx(), services, organization_id).await?;
 	}
 
 	let made = args.made.filter(|customer| payments::is_id(customer));
@@ -396,11 +396,21 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 
 /// Counts one page asked of the provider for `organization`: each is a
 /// call out, made with the control plane's own key.
-fn pace(services: &Services, organization: Id<Organization>) -> rpc::Result<()> {
+async fn pace(
+	conn: &impl leptoskit_db::Connection,
+	services: &Services,
+	organization: Id<Organization>,
+) -> rpc::Result<()> {
 	let shipping = services.shipping();
 	shipping
 		.throttle
-		.hit(&format!("pay:{organization}"), shipping.rates.payment_pages)
+		.check(
+			conn,
+			shipping.distributed_throttle,
+			&format!("pay:{organization}"),
+			shipping.rates.payment_pages,
+		)
+		.await
 }
 
 fn return_url(services: &Services, slug: &str, outcome: Option<&str>) -> String {
@@ -510,7 +520,7 @@ async fn open_portal(cx: &rpc::MutationCx, args: OpenPortal) -> rpc::Result<(Str
 				access.organization.slug
 			))
 		})?;
-	pace(services(cx.context())?, organization_id)?;
+	pace(cx.tx(), services(cx.context())?, organization_id).await?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -1438,7 +1448,7 @@ async fn start_solana_prepare(
 		));
 	}
 
-	pace(services, organization_id)?;
+	pace(cx.tx(), services, organization_id).await?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -1559,7 +1569,7 @@ async fn start_solana_verify(
 		));
 	}
 
-	pace(services, organization_id)?;
+	pace(cx.tx(), services, organization_id).await?;
 	Ok(SolanaVerifyChecked {
 		plan,
 		subscriber,
@@ -1861,7 +1871,7 @@ async fn start_solana_lifecycle(
 	let plan_pda = SolanaAddress::parse(plan_pda_text)
 		.map_err(|_| rpc::Error::server("stored Solana plan PDA is malformed"))?;
 
-	pace(services, organization_id)?;
+	pace(cx.tx(), services, organization_id).await?;
 	let action = match args.kind {
 		SolanaLifecycleKind::Cancel => "billing.solana_cancel_prepare",
 		SolanaLifecycleKind::Resume => "billing.solana_resume_prepare",

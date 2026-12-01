@@ -43,7 +43,8 @@ use sha2::Sha256;
 /// the site database and the `roles` scope to the admin's registered
 /// client. Format 3 adds private notes. Format 4 accounts for the linked
 /// Cloud invite and metering tables. Format 5 adds Solana settlement records.
-pub const GENERATION_FORMAT: u32 = 5;
+/// Format 6 includes the shared rate-limit windows.
+pub const GENERATION_FORMAT: u32 = 6;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";
