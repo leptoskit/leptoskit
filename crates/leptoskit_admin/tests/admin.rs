@@ -754,7 +754,7 @@ async fn a_dangerous_action_can_ask_for_a_fresh_sign_in_at_the_main_site() {
 		"{path}"
 	);
 	assert_eq!(query_param(&path, "return_to"), Some(back_to.clone()));
-	let url = location(&ada.get(&world.admin, ADMIN, &path).await);
+	let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
 	assert!(
 		url.starts_with(&format!("{NOTES}/oauth/authorize?")),
 		"{url}"
@@ -796,7 +796,7 @@ async fn a_fresh_sign_in_can_not_be_loosened_on_the_way() {
 		.handle
 		.fresh_sign_in_path(&format!("{BASE}/"))
 		.unwrap();
-	let url = location(&ada.get(&world.admin, ADMIN, &path).await);
+	let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
 	let mut tampered = url::Url::parse(&url).unwrap();
 	let kept: Vec<(String, String)> = tampered
 		.query_pairs()
@@ -860,18 +860,135 @@ async fn a_fresh_sign_in_only_returns_to_the_admin() {
 		);
 	}
 
+	// From one of the admin's own pages, an admin's fresh sign-in starts.
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+
 	for page in [
 		format!("{BASE}/"),
 		BASE.to_owned(),
 		format!("{BASE}/notifications?audience=everyone#send"),
 	] {
 		let path = world.handle.fresh_sign_in_path(&page).unwrap();
-		let mut browser = Browser::default();
-		let url = location(&browser.get(&world.admin, ADMIN, &path).await);
+		let before = ada.cookie(ADMIN, "__Host-provider");
+		let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
 		assert!(
 			url.starts_with(&format!("{NOTES}/oauth/authorize?")),
 			"{url}"
 		);
-		assert!(browser.cookie(ADMIN, "__Host-provider").is_some(), "{page}");
+		let binding = ada.cookie(ADMIN, "__Host-provider");
+		assert!(binding.is_some() && binding != before, "{page}");
+	}
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_starts_only_from_the_admins_own_pages() {
+	let world = world().await;
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+	let path = world
+		.handle
+		.fresh_sign_in_path(&format!("{BASE}/notifications"))
+		.unwrap();
+	let page = format!("{ADMIN}{BASE}/notifications");
+
+	// Another site can't start one, by a link, a form, or an image: that
+	// would spend her sign-in attempts, or replace the sign-in she's in the
+	// middle of. Nor can a page that doesn't say where it came from.
+	for headers in [
+		vec![("sec-fetch-site", "cross-site")],
+		vec![("sec-fetch-site", "same-site")],
+		vec![("sec-fetch-site", "cross-site"), ("referer", page.as_str())],
+		vec![("sec-fetch-site", "nonsense")],
+		vec![],
+		vec![("origin", "https://evil.example")],
+		vec![("referer", "https://evil.example/admin")],
+		vec![("referer", "https://admin.example.evil.example/")],
+		vec![("origin", "null")],
+	] {
+		let before = ada.cookie(ADMIN, "__Host-provider");
+		let response = ada.get_with(&world.admin, ADMIN, &path, &headers).await;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN, "{headers:?}");
+		assert_eq!(
+			ada.cookie(ADMIN, "__Host-provider"),
+			before,
+			"{headers:?}: no sign-in starts"
+		);
+	}
+
+	// From the admin itself, or typed in the address bar, it starts.
+	for headers in [
+		vec![("sec-fetch-site", "same-origin")],
+		vec![("sec-fetch-site", "none")],
+		vec![("origin", ADMIN)],
+		vec![("referer", page.as_str())],
+	] {
+		let response = ada.get_with(&world.admin, ADMIN, &path, &headers).await;
+		let url = location(&response);
+		assert!(
+			url.starts_with(&format!("{NOTES}/oauth/authorize?")),
+			"{headers:?}: {url}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_is_only_for_someone_signed_in_to_the_admin() {
+	let world = world().await;
+	let path = world
+		.handle
+		.fresh_sign_in_path(&format!("{BASE}/"))
+		.unwrap();
+
+	// Signed out, it's sent to sign in first, and nothing starts.
+	let mut stranger = Browser::default();
+	let response = stranger.follow(&world.admin, ADMIN, &path).await;
+	assert!(
+		!location(&response).starts_with(NOTES),
+		"{}",
+		location(&response)
+	);
+	assert!(stranger.cookie(ADMIN, "__Host-provider").is_none());
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_returns_only_to_the_admin_whatever_the_encoding() {
+	let world = world().await;
+	let admin = url::Url::parse(ADMIN).unwrap();
+
+	// Encoded slashes, backslashes, and dots stay in the path, under the
+	// admin's own pages: no browser reads them as another site or folder.
+	for page in [
+		format!("{BASE}/%2f%2fevil.example"),
+		format!("{BASE}/%2F%2Fevil.example/x"),
+		format!("{BASE}/%5cevil.example"),
+		format!("{BASE}/%5C%5Cevil.example"),
+		format!("{BASE}/%252e%252e/auth/session"),
+		format!("{BASE}/x?to=%2f%2fevil.example"),
+	] {
+		let path = world
+			.handle
+			.fresh_sign_in_path(&page)
+			.unwrap_or_else(|| panic!("{page}"));
+		let return_to = query_param(&path, "return_to").unwrap();
+		assert_eq!(return_to, page);
+		let landed = admin.join(&return_to).unwrap();
+		assert_eq!(landed.origin(), admin.origin(), "{page}");
+		assert!(landed.path().starts_with(&format!("{BASE}/")), "{page}");
+	}
+
+	// Anything but plain ASCII is refused: a header can't carry it as it is,
+	// and some of it looks like a slash or a dot.
+	for page in [
+		format!("{BASE}/café"),
+		format!("{BASE}/\u{ff0f}evil.example"),
+		format!("{BASE}/\u{2215}evil.example"),
+		format!("{BASE}/\u{ff0e}\u{ff0e}/auth"),
+		format!("{BASE}/\u{3000}"),
+	] {
+		assert_eq!(world.handle.fresh_sign_in_path(&page), None, "{page:?}");
+		let mut browser = Browser::default();
+		let response = browser
+			.follow(&world.admin, ADMIN, &fresh_route(&page))
+			.await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{page:?}");
 	}
 }

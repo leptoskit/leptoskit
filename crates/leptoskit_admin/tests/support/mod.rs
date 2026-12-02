@@ -224,6 +224,31 @@ impl Browser {
 			.await
 	}
 
+	/// A `GET` with `headers`, such as the `Sec-Fetch-Site` a browser sends
+	/// with a navigation.
+	pub async fn get_with(
+		&mut self,
+		router: &Router,
+		origin: &str,
+		path: &str,
+		headers: &[(&str, &str)],
+	) -> Response {
+		let mut request = Request::get(path);
+
+		for (name, value) in headers {
+			request = request.header(*name, *value);
+		}
+
+		self.send(router, origin, request, Body::empty()).await
+	}
+
+	/// A `GET` the way a browser sends a link followed on `origin`'s own
+	/// pages: `Sec-Fetch-Site: same-origin`.
+	pub async fn follow(&mut self, router: &Router, origin: &str, path: &str) -> Response {
+		self.get_with(router, origin, path, &[("sec-fetch-site", "same-origin")])
+			.await
+	}
+
 	pub async fn post_json(
 		&mut self,
 		router: &Router,

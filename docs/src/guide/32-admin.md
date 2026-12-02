@@ -213,9 +213,13 @@ if !admin.signed_in_within(&me, FRESH_SIGN_IN) {
 }
 ```
 
-`here` must be a page of the admin: a path under `/_leptoskit/admin`, with no `..`, `//`, or `\`. Anything else, such as another site's address, gets `None` from `fresh_sign_in_path` and a 400 from the route, which starts no sign-in, so a crafted link can't use the admin to send anyone elsewhere.
+`here` must be a page of the admin: a path under `/_leptoskit/admin`, in plain ASCII (percent-encode anything else), with no `..`, `//`, or `\`. Anything else, such as another site's address, gets `None` from `fresh_sign_in_path` and a 400 from the route, which starts no sign-in, so a crafted link can't use the admin to send anyone elsewhere. An encoded `%2f`, `%5c`, or `%252e` stays in the path, under the admin's own pages.
+
+The route only starts a sign-in for someone signed in to the admin as an admin, and only from the admin's own pages: a request whose `Sec-Fetch-Site` is anything but `same-origin`, or `none` for an address typed in, gets 403, and so does one without that header whose `Origin` or `Referer` isn't the admin's. Another site can't use it to spend someone's sign-in attempts or to replace a sign-in they're in the middle of.
 
 The admin keeps the five minutes it asked for on its own server, with the rest of the sign-in, and checks your site's answer against them: an ID token without `auth_time`, or with one older than five minutes (and a minute's leeway for clocks), signs no one in, and they stay signed in as before. Changing the address on the way, to drop `max_age`, doesn't loosen that. Your site's sign-in page must sign people in again when it's sent there for a fresh sign-in, even when they're already signed in.
+
+A fresh sign-in is only as strong as the way someone signs in at your site. `signed_in_within` says their session there started recently, or, through a provider that says when, that they authenticated there recently. A session your site started with an email code, or with a provider that doesn't send `auth_time`, is dated by when it started, so someone at a laptop left open could start one without any password: with a code from an inbox open in the next tab, or a provider the browser is still signed in to. Sign-ins with a passkey, a password, or a provider your site trusts for `auth_time` prove more; see [what `authenticated_within` proves](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action).
 
 Nothing in the admin asks for one yet. Sending to everyone will, as the composer gains a send button.
 

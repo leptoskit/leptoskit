@@ -773,10 +773,12 @@ impl Admin {
 	/// The admin's own path that asks the main site for a fresh sign-in, at
 	/// most [`FRESH_SIGN_IN`] old (with `prompt=login`), then comes back to
 	/// `return_to`: `{BASE}/sign-in/fresh?return_to=…`. Send the browser
-	/// there with a link or a redirect. `None` when `return_to` isn't a page
-	/// of this admin: a path under [`BASE`], without `..`, `//`, or `\`.
-	/// The route checks it again, so a hand-made link can't send anyone
-	/// elsewhere either.
+	/// there with a link or a redirect from one of the admin's pages: the
+	/// route starts a sign-in only for a signed-in admin, and refuses a
+	/// request from another site with 403. `None` when `return_to` isn't a
+	/// page of this admin: a path under [`BASE`], in plain ASCII, without
+	/// `..`, `//`, or `\`. The route checks it again, so a hand-made link
+	/// can't send anyone elsewhere either.
 	#[must_use]
 	pub fn fresh_sign_in_path(&self, return_to: &str) -> Option<String> {
 		fresh::path(return_to)

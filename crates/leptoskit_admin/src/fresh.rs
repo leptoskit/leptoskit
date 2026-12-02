@@ -7,11 +7,14 @@ use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::Query;
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use axum::http::header;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use leptoskit_auth::ProviderOptions;
 use leptoskit_auth::RequestInfo;
+use leptoskit_auth::SignedIn;
 use serde::Deserialize;
 
 use crate::Admin;
@@ -36,8 +39,17 @@ pub(crate) struct FreshQuery {
 /// a page of the admin's own (its home when there's none). Anything else is
 /// refused with 400 before a sign-in starts, so the route can't be used to
 /// send anyone to another site.
+///
+/// Starting a sign-in spends one of the browser's sign-in attempts and
+/// replaces the cookie that binds the one it's in the middle of, so only
+/// the admin's own pages may: a request from another site, or one that
+/// doesn't say where it came from, gets 403. And only for someone signed
+/// in to the admin as an admin; anyone else is turned away as every page
+/// turns them away.
 pub(crate) async fn start(
 	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	headers: HeaderMap,
 	request: RequestInfo,
 	Query(query): Query<FreshQuery>,
 ) -> Response {
@@ -51,6 +63,20 @@ pub(crate) async fn start(
 				.into_response(),
 		);
 	};
+
+	if !from_the_admin(&headers, &admin.inner().origin) {
+		return server::no_store(
+			(
+				StatusCode::FORBIDDEN,
+				"A fresh sign-in can only start from the admin's own pages.",
+			)
+				.into_response(),
+		);
+	}
+
+	if let Err(response) = server::gate(&admin, me, &headers).await {
+		return server::no_store(response);
+	}
 
 	match admin
 		.auth()
@@ -67,6 +93,34 @@ pub(crate) async fn start(
 	}
 }
 
+/// Whether a request came from one of the admin's own pages, at `origin`,
+/// or from the address bar. A browser says so in `Sec-Fetch-Site`, which
+/// must then be `same-origin` or `none`; without it, the `Origin`, or else
+/// the `Referer`, must be the admin's. A request that says nothing is
+/// refused: a page of the admin's own always sends one of them.
+fn from_the_admin(headers: &HeaderMap, origin: &str) -> bool {
+	let text = |name| {
+		headers
+			.get(name)
+			.map(|value| value.to_str().unwrap_or_default())
+	};
+
+	if let Some(site) = text(header::HeaderName::from_static("sec-fetch-site")) {
+		return matches!(site, "same-origin" | "none");
+	}
+
+	if let Some(sent) = text(header::ORIGIN) {
+		return sent == origin;
+	}
+
+	// A page's address, which names its origin in full before its path.
+	text(header::REFERER).is_some_and(|referer| {
+		referer
+			.strip_prefix(origin)
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+	})
+}
+
 /// The path that starts a fresh sign-in and comes back to `return_to`, a
 /// page of the admin's own.
 pub(crate) fn path(return_to: &str) -> Option<String> {
@@ -75,15 +129,18 @@ pub(crate) fn path(return_to: &str) -> Option<String> {
 }
 
 /// `path` when it's a page of this admin, on its own site: a path under
-/// [`BASE`], with an optional query and fragment, short, and with nothing
-/// a browser might read as another site or another place: no `//`, no `\`,
-/// no `.` or `..` segment (written plainly or percent-encoded), and no
-/// control characters or spaces.
+/// [`BASE`], with an optional query and fragment, short, in plain ASCII
+/// (anything else percent-encoded, as no header could carry it otherwise,
+/// and some of it looks like a slash or a dot), and with nothing a browser
+/// might read as another site or another place: no `//`, no `\`, no `.`
+/// or `..` segment (written plainly or percent-encoded), and no control
+/// characters or spaces.
 pub(crate) fn admin_page(path: &str) -> Option<&str> {
 	let rest = path.strip_prefix(BASE)?;
 	let under_base = rest.is_empty() || rest.starts_with(['/', '?', '#']);
 	let (location, _) = path.split_once(['?', '#']).unwrap_or((path, ""));
 	let clean = path.len() <= 1024
+		&& path.is_ascii()
 		&& !path.contains('\\')
 		&& !path
 			.chars()
@@ -142,6 +199,8 @@ mod tests {
 			format!("{BASE}/\\evil.example"),
 			format!("{BASE}/x y"),
 			format!("{BASE}/x\ty"),
+			format!("{BASE}/café"),
+			format!("{BASE}/\u{ff0f}evil.example"),
 			format!("{BASE}/{}", "x".repeat(1024)),
 		] {
 			assert_eq!(admin_page(&elsewhere), None, "{elsewhere:?}");
