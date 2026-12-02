@@ -414,16 +414,21 @@ run_adapter() {
 		FAKE_CALL_LOG="$case_dir/calls.log" \
 		FAKE_API_LOG="$case_dir/api.log" \
 		FAKE_MUTATION_LOG="$case_dir/mutations.log" \
+		FAKE_NOTIFY_LOG="$case_dir/notify.log" \
 		FAKE_FAIL_MIGRATION="${TEST_FAIL_MIGRATION:-0}" \
 		FAKE_FAIL_ROLLOUT="${TEST_FAIL_ROLLOUT:-}" \
 		FAKE_ACTIVE_JOB_TICKS="${TEST_ACTIVE_JOB_TICKS:-0}" \
 		CLOUD_RELEASE_CURL="${TEST_CURL:-curl}" \
+		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$root/setup/scripts/notify_cloud_secret_change.py}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS="${TEST_READYZ_ATTEMPTS:-3}" \
 		CLOUD_RELEASE_READYZ_SLEEP_SECONDS="${TEST_READYZ_SLEEP:-0}" \
+		GITHUB_STEP_SUMMARY="${TEST_STEP_SUMMARY:-}" \
 		OP_SERVICE_ACCOUNT_TOKEN="CANARY-OP-SERVICE-ACCOUNT-TOKEN" \
 		LK_DEPLOY_KUBECONFIG="$kc" \
 		LK_DEPLOY_PREFLIGHT="$preflight" \
 		LK_DEPLOY_VERIFY_READYZ="$verify_readyz" \
+		LK_DEPLOY_NOTIFY_ON_CHANGE="${TEST_NOTIFY_ON_CHANGE:-0}" \
+		LK_DEPLOY_ALERT_EMAIL="${TEST_ALERT_EMAIL:-}" \
 		LK_RUNTIME_AUTH_KEYS="$CANARY_AUTH" \
 		LK_RUNTIME_VAULT_KEYS="$CANARY_VAULT" \
 		LK_RUNTIME_S3_ACCESS_KEY_ID="$CANARY_S3_ID" \
@@ -441,7 +446,7 @@ run_adapter() {
 	set -e
 	# Assert no secret canary leaked into stdout, stderr, or kubectl args.
 	for canary in "$CANARY_AUTH" "$CANARY_VAULT" "$CANARY_S3_ID" "$CANARY_S3_SECRET" "$CANARY_SMTP" "$CANARY_MAIL" "CANARY-OP-SERVICE-ACCOUNT-TOKEN" "CANARY-BEARER-TOKEN"; do
-		if grep -Fq -- "$canary" "$out" "$err" "$case_dir/calls.log" 2>/dev/null; then
+		if grep -Fq -- "$canary" "$out" "$err" "$case_dir/calls.log" "$case_dir/notify.log" 2>/dev/null; then
 			fail_case "canary secret leaked in $case_dir"
 		fi
 	done
@@ -538,27 +543,47 @@ else
 	fail_case "Full stock GHCR rollout failed (rc=$rc): $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 3: Idempotent replay reuses completed Job and does not re-patch up-to-date Deployments ---
+# --- Test 3: Idempotent replay reuses completed Job, skips unchanged workloads, and sends zero alerts ---
+cat >"$work/bin/fake-notifier" <<'FAKE_NOTIFIER'
+#!/usr/bin/env bash
+set -euo pipefail
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+[ "$(mode_of "$1")" = "600" ] || { printf 'auth file mode not 600\n' >&2; exit 97; }
+[ "$(mode_of "$2")" = "600" ] || { printf 'event file mode not 600\n' >&2; exit 97; }
+cat "$2" >>"$FAKE_NOTIFY_LOG"
+printf '\n' >>"$FAKE_NOTIFY_LOG"
+printf 'PASS delivered runtime secret change alert via TLS SMTP\n'
+FAKE_NOTIFIER
+chmod +x "$work/bin/fake-notifier"
+
 : >"$case_dir/mutations.log"
-run_adapter
+: >"$case_dir/notify.log"
+TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" run_adapter
 if [ "$rc" -eq 0 ] &&
 	grep -Fq "reused completed migration Job/leptoskit-cloud-control/$MIGRATION_JOB" "$case_dir/stdout.log" &&
 	! grep -Fq "patch secret" "$case_dir/mutations.log" &&
 	! grep -Fq "create job" "$case_dir/mutations.log" &&
-	! grep -Fq "patch deployment" "$case_dir/mutations.log"; then
-	pass_case "Idempotent replay reuses completed migration Job and skips patching unchanged Secrets and Deployments"
+	! grep -Fq "patch deployment" "$case_dir/mutations.log" &&
+	[ ! -s "$case_dir/notify.log" ]; then
+	pass_case "Idempotent replay reuses completed migration Job, skips patching unchanged Secrets/Deployments, and sends zero alerts"
 else
 	fail_case "Idempotent replay failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 3b: Updating mail-from on same-release replay patches control-secrets and rolls Deployment/control ---
+# --- Test 3b: Updating mail-from on same-release replay patches control-secrets, rolls control, stamps audit annotation, and alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM ---
 : >"$case_dir/mutations.log"
-TEST_MAIL_FROM="LeptosKit Cloud <updated@example.com>" run_adapter
+: >"$case_dir/notify.log"
+TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" TEST_STEP_SUMMARY="$case_dir/summary.md" TEST_MAIL_FROM="LeptosKit Cloud <updated@example.com>" run_adapter
 if [ "$rc" -eq 0 ] &&
 	[ "$(cat "$case_dir/mutations.log")" = "$(printf '%s\n' "patch secret leptoskit-cloud-control/control-secrets" "patch deployment leptoskit-cloud-control/control")" ] &&
-	jq -e '.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "3"' "$case_dir/state.json" >/dev/null &&
-	! grep -Fq "updated@example.com" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log"; then
-	pass_case "Same-release replay with updated mail-from patches control-secrets and rolls Deployment/control via resourceVersion"
+	jq -e '
+		(.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "3")
+		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
+	' "$case_dir/state.json" >/dev/null &&
+	jq -e '(.source == "deploy-cloud-release") and (.release_tag == "v0.4.0") and (.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"])' "$case_dir/notify.log" >/dev/null &&
+	grep -Fq '`LEPTOSKIT_CLOUD_MAIL_FROM`' "$case_dir/summary.md" &&
+	! grep -Fq "updated@example.com" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log" "$case_dir/notify.log" "$case_dir/summary.md"; then
+	pass_case "Same-release replay with updated mail-from patches control-secrets, rolls Deployment/control, records audit annotation, and alerts LEPTOSKIT_CLOUD_MAIL_FROM"
 else
 	fail_case "Same-release mail-from update failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi

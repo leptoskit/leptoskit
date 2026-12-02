@@ -19,6 +19,8 @@
 #   LK_RUNTIME_MAIL_FROM              verified sign-in mail sender
 #   LK_DEPLOY_PREFLIGHT               optional 0|1 (1 = server-side dry-run only)
 #   LK_DEPLOY_VERIFY_READYZ           optional 0|1 (1 = probe https://<origin>/readyz after rollout)
+#   LK_DEPLOY_NOTIFY_ON_CHANGE        optional 0|1 (1 = send private TLS email alert when env vars change)
+#   LK_DEPLOY_ALERT_EMAIL             optional recipient email (falls back to LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL)
 #
 # Usage:
 #   setup/scripts/with_cloud_release_secrets.sh setup/scripts/sync_cloud_secrets.sh
@@ -32,6 +34,10 @@ readonly ROLLOUT_TIMEOUT="300s"
 readonly CURL_CMD="${CLOUD_RELEASE_CURL:-curl}"
 readonly READYZ_ATTEMPTS="${CLOUD_RELEASE_READYZ_ATTEMPTS:-12}"
 readonly READYZ_SLEEP_SECONDS="${CLOUD_RELEASE_READYZ_SLEEP_SECONDS:-5}"
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+readonly script_dir
+readonly NOTIFIER_CMD="${CLOUD_RELEASE_NOTIFIER:-$script_dir/notify_cloud_secret_change.py}"
 
 stage="startup"
 work=""
@@ -52,10 +58,15 @@ fail() {
 }
 pass() { printf 'PASS %s\n' "$*"; }
 note() { printf '%s\n' "$*"; }
+summary() {
+	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+		printf '%s\n' "$*" >>"$GITHUB_STEP_SUMMARY"
+	fi
+}
 
 [ "$#" -eq 0 ] || fail "inputs must be supplied via environment variables, never CLI arguments"
 
-for cmd in kubectl jq base64 tr mktemp chmod rm grep sleep; do
+for cmd in kubectl jq base64 tr mktemp chmod rm grep sleep date; do
 	command -v "$cmd" >/dev/null 2>&1 || fail "required command not found: $cmd"
 done
 
@@ -81,6 +92,20 @@ if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
 	command -v "$CURL_CMD" >/dev/null 2>&1 || fail "required command not found for /readyz check: $CURL_CMD"
 	[[ "$READYZ_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "CLOUD_RELEASE_READYZ_ATTEMPTS must be positive"
 	[[ "$READYZ_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_READYZ_SLEEP_SECONDS must not be negative"
+fi
+
+notify_on_change="${LK_DEPLOY_NOTIFY_ON_CHANGE:-0}"
+case "$notify_on_change" in
+0 | 1) ;;
+*) fail "LK_DEPLOY_NOTIFY_ON_CHANGE must be 0 or 1" ;;
+esac
+alert_email="${LK_DEPLOY_ALERT_EMAIL:-}"
+if [ -n "$alert_email" ]; then
+	alert_email_re='^[^[:space:]<>@]+@[^[:space:]<>@]+\.[^[:space:]<>@]+$'
+	[[ "$alert_email" =~ $alert_email_re ]] || fail "LK_DEPLOY_ALERT_EMAIL must be a bare email address"
+fi
+if [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; then
+	[ -x "$NOTIFIER_CMD" ] || fail "secret change notifier is not executable: $NOTIFIER_CMD"
 fi
 
 # Capture secret values into shell variables, then scrub the environment so no
@@ -325,6 +350,7 @@ if ! control_meta="$(
 			auth_field: $auth.key, vault_field: $vault.key,
 			s3_access_field: $s3a.key, s3_secret_field: $s3s.key,
 			control_origin: ($env["LEPTOSKIT_CLOUD_ORIGIN"].value // ""),
+			bootstrap_operator_email: ($env["LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL"].value // ""),
 			control_image: $c.image,
 			live_control_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] // ""),
 			live_hot_s3_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] // ""),
@@ -343,6 +369,7 @@ vault_field="$(jq -r '.vault_field' <<<"$control_meta")"
 s3_access_field="$(jq -r '.s3_access_field' <<<"$control_meta")"
 s3_secret_field="$(jq -r '.s3_secret_field' <<<"$control_meta")"
 control_origin="$(jq -r '.control_origin' <<<"$control_meta")"
+bootstrap_operator_email="$(jq -r '.bootstrap_operator_email' <<<"$control_meta")"
 control_image="$(jq -r '.control_image' <<<"$control_meta")"
 live_control_secret_rv="$(jq -r '.live_control_secret_rv' <<<"$control_meta")"
 live_hot_s3_secret_rv="$(jq -r '.live_hot_s3_secret_rv' <<<"$control_meta")"
@@ -409,6 +436,13 @@ base64_value() { printf '%s' "$1" | base64 | tr -d '\n'; }
 
 control_secret_patch="$work/control-secret.patch.json"
 hot_secret_patch="$work/hot-secret.patch.json"
+notify_auth_file="$work/notify-auth.json"
+if [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; then
+	# Builtin printf pipes credentials over stdin so they never enter subprocess argv.
+	printf '%s\n%s\n' "$smtp_url" "$mail_from" |
+		jq -Rn '[inputs] | {smtp_url: .[0], mail_from: .[1]}' >"$notify_auth_file"
+	chmod 600 "$notify_auth_file"
+fi
 auth_b64="$(base64_value "$auth_keys")"
 vault_b64="$(base64_value "$vault_keys")"
 smtp_b64="$(base64_value "$smtp_url")"
@@ -435,26 +469,62 @@ unset auth_keys vault_keys s3_access_key s3_secret_key smtp_url mail_from \
 	auth_b64 vault_b64 smtp_b64 mail_b64 s3_access_b64 s3_secret_b64
 
 # Compare live Secret .data against desired patch file without printing values.
-secret_differs() {
-	local live_file="$1" patch_file="$2"
-	! jq -e --slurpfile p "$patch_file" '
-		(.data // {}) as $live
-		| ($p[0].data // {}) | to_entries
-		| all(($live[.key] // null) == .value)
+secret_key_differs() {
+	local live_file="$1" patch_file="$2" key="$3"
+	jq -e --slurpfile p "$patch_file" --arg k "$key" '
+		((.data // {})[$k] // null) != (($p[0].data // {})[$k] // null)
 	' "$live_file" >/dev/null
 }
 
+changed_env_vars=()
 control_secret_changed=no
 hot_s3_secret_changed=no
-secret_differs "$work/control-secret.live.json" "$control_secret_patch" && control_secret_changed=yes
-if [ "$hot_s3_secret" != "$control_secret" ]; then
-	secret_differs "$work/hot-secret.live.json" "$hot_secret_patch" && hot_s3_secret_changed=yes
+
+if secret_key_differs "$work/control-secret.live.json" "$control_secret_patch" "$auth_field"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_AUTH_KEYS")
+	control_secret_changed=yes
+fi
+if secret_key_differs "$work/control-secret.live.json" "$control_secret_patch" "$vault_field"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_VAULT_KEYS")
+	control_secret_changed=yes
+fi
+if secret_key_differs "$work/control-secret.live.json" "$control_secret_patch" "smtp-url"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_SMTP_URL")
+	control_secret_changed=yes
+fi
+if secret_key_differs "$work/control-secret.live.json" "$control_secret_patch" "mail-from"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_MAIL_FROM")
+	control_secret_changed=yes
+fi
+
+hot_live_file="$work/hot-secret.live.json"
+hot_patch_file="$hot_secret_patch"
+if [ "$hot_s3_secret" = "$control_secret" ]; then
+	hot_live_file="$work/control-secret.live.json"
+	hot_patch_file="$control_secret_patch"
+fi
+if secret_key_differs "$hot_live_file" "$hot_patch_file" "$s3_access_field"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID")
+	if [ "$hot_s3_secret" = "$control_secret" ]; then control_secret_changed=yes; else hot_s3_secret_changed=yes; fi
+fi
+if secret_key_differs "$hot_live_file" "$hot_patch_file" "$s3_secret_field"; then
+	changed_env_vars+=("LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY")
+	if [ "$hot_s3_secret" = "$control_secret" ]; then control_secret_changed=yes; else hot_s3_secret_changed=yes; fi
+fi
+
+changed_env_csv=""
+if [ "${#changed_env_vars[@]}" -gt 0 ]; then
+	changed_env_csv="$(IFS=','; printf '%s' "${changed_env_vars[*]}")"
+	note "detected changed runtime env vars: $changed_env_csv"
+else
+	note "no runtime env vars changed"
 fi
 
 control_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/control-secret.live.json")"
 hot_s3_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/hot-secret.live.json")"
 [ -n "$control_secret_rv" ] || fail "Secret/$CONTROL_NAMESPACE/$control_secret has no metadata.resourceVersion"
 [ -n "$hot_s3_secret_rv" ] || fail "Secret/$CONTROL_NAMESPACE/$hot_s3_secret has no metadata.resourceVersion"
+sync_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 rm -f -- "$work/control-secret.live.json" "$work/hot-secret.live.json"
 
@@ -473,8 +543,19 @@ patch_secret() {
 
 build_control_patch() {
 	local c_rv="$1" s_rv="$2" dest="$3"
-	jq -nc --arg c_rv "$c_rv" --arg s_rv "$s_rv" --argjson missing_smtp "$(jq -c '.missing_smtp' <<<"$control_meta")" '
-		{
+	jq -nc \
+		--arg c_rv "$c_rv" \
+		--arg s_rv "$s_rv" \
+		--arg changed "$changed_env_csv" \
+		--arg ts "$sync_timestamp" \
+		--argjson missing_smtp "$(jq -c '.missing_smtp' <<<"$control_meta")" '
+		(if $changed != "" then
+			{metadata: {annotations: {
+				"leptoskit.dev/last-secret-changed-env": $changed,
+				"leptoskit.dev/last-secret-sync-at": $ts
+			}}}
+		else {} end)
+		+ {
 			spec: {
 				template: ({
 					metadata: {
@@ -490,6 +571,19 @@ build_control_patch() {
 		}
 	' >"$dest"
 	chmod 600 "$dest"
+}
+
+write_audit_summary() {
+	local mode_label="$1" status_label="$2"
+	summary "### Cloud runtime secret sync (${mode_label})"
+	summary ""
+	summary "| Field | Value |"
+	summary "| --- | --- |"
+	summary "| Status | \`${status_label}\` |"
+	summary "| Changed env vars | ${changed_env_csv:+\`${changed_env_csv}\`}${changed_env_csv:-none} |"
+	summary "| Control Secret RV | \`${control_secret_rv}\` |"
+	summary "| Hot S3 Secret RV | \`${hot_s3_secret_rv}\` |"
+	summary "| Timestamp (UTC) | \`${sync_timestamp}\` |"
 }
 
 # 4. Preflight mode (server-side dry-run only; zero persisted mutations).
@@ -520,8 +614,10 @@ if [ "$preflight" = 1 ]; then
 			fail "server dry-run failed for Deployment/$CONTROL_NAMESPACE/control"
 		}
 		note "preflight: Deployment/$CONTROL_NAMESPACE/control would roll to pick up updated runtime Secrets"
+		write_audit_summary "dry-run" "drift detected"
 	else
 		note "preflight: Deployment/$CONTROL_NAMESPACE/control already matches current Secret resourceVersions (no rollout needed)"
+		write_audit_summary "dry-run" "in sync"
 	fi
 	pass "preflight succeeded; no Secret or Deployment was changed"
 	exit 0
@@ -579,6 +675,8 @@ if [ "$control_secret_changed" = yes ] || [ "$hot_s3_secret_changed" = yes ] ||
 fi
 
 if [ "$needs_rollout" = no ]; then
+	rm -f -- "$notify_auth_file"
+	write_audit_summary "live" "in sync (no changes)"
 	pass "runtime Secrets and Deployment/$CONTROL_NAMESPACE/control are already in sync (no rollout needed)"
 	exit 0
 fi
@@ -659,3 +757,65 @@ if [ "$verify_readyz" = 1 ]; then
 	fi
 	pass "public readiness check succeeded: ${readyz_url}"
 fi
+
+# 7. Audit notice, job summary, and private TLS email notification on change.
+if [ -n "$changed_env_csv" ]; then
+	if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+		printf '::notice::Cloud production runtime env vars changed: %s\n' "$changed_env_csv"
+	fi
+	write_audit_summary "live" "updated"
+
+	if [ "$notify_on_change" = 1 ]; then
+		stage="notify"
+		recipient="$alert_email"
+		if [ -z "$recipient" ] && [ -n "$bootstrap_operator_email" ]; then
+			recipient="$bootstrap_operator_email"
+		fi
+		if [ -z "$recipient" ]; then
+			if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+				printf '::warning::Runtime env vars changed (%s), but no alert recipient is set (configure repository variable LEPTOSKIT_CLOUD_ALERT_EMAIL).\n' "$changed_env_csv"
+			else
+				note "WARN: runtime env vars changed ($changed_env_csv), but no alert recipient is set"
+			fi
+		else
+			run_url=""
+			if [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+				run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+			fi
+			changed_json="$(printf '%s\n' "${changed_env_vars[@]}" | jq -R . | jq -s .)"
+			notify_event_file="$work/notify-event.json"
+			jq -nc \
+				--arg recipient "$recipient" \
+				--arg source "sync-cloud-secrets" \
+				--arg origin "$control_origin" \
+				--arg trigger "${GITHUB_EVENT_NAME:-manual}" \
+				--arg actor "${GITHUB_ACTOR:-}" \
+				--arg run_url "$run_url" \
+				--arg timestamp "$sync_timestamp" \
+				--arg c_rv "$control_secret_rv" \
+				--arg s_rv "$hot_s3_secret_rv" \
+				--argjson changed "$changed_json" \
+				'{
+					recipient: $recipient,
+					source: $source,
+					control_origin: $origin,
+					trigger: $trigger,
+					actor: $actor,
+					run_url: $run_url,
+					timestamp: $timestamp,
+					control_secret_rv: $c_rv,
+					hot_s3_secret_rv: $s_rv,
+					changed_env_vars: $changed
+				}' >"$notify_event_file"
+			chmod 600 "$notify_event_file"
+			if ! "$NOTIFIER_CMD" "$notify_auth_file" "$notify_event_file"; then
+				rm -f -- "$notify_auth_file" "$notify_event_file"
+				fail "could not deliver private runtime secret change alert"
+			fi
+			rm -f -- "$notify_event_file"
+		fi
+	fi
+else
+	write_audit_summary "live" "rolled (annotations/SMTP refs aligned)"
+fi
+rm -f -- "$notify_auth_file"

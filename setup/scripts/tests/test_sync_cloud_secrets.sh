@@ -209,6 +209,7 @@ patch)
 			.deployments[$k] |= (
 				.metadata.generation = ((.metadata.generation // 1) + 1)
 				| .status.observedGeneration = .metadata.generation
+				| .metadata.annotations = ((.metadata.annotations // {}) + ($p[0].metadata.annotations // {}))
 				| .spec.template.metadata.annotations = ((.spec.template.metadata.annotations // {}) + ($p[0].spec.template.metadata.annotations // {}))
 				| .spec.template.spec.containers |= (
 					. as $cs
@@ -241,6 +242,21 @@ printf '%s\n' "${!#}" >>"$FAKE_CURL_LOG"
 exit 0
 FAKE_CURL
 chmod +x "$work/bin/fake-curl"
+
+cat >"$work/bin/fake-notifier" <<'FAKE_NOTIFIER'
+#!/usr/bin/env bash
+set -euo pipefail
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+auth_file="$1"
+event_file="$2"
+[ "$(mode_of "$auth_file")" = "600" ] || { printf 'auth file mode not 600\n' >&2; exit 97; }
+[ "$(mode_of "$event_file")" = "600" ] || { printf 'event file mode not 600\n' >&2; exit 97; }
+jq -e '(.smtp_url | type == "string" and length > 0) and (.mail_from | type == "string" and length > 0)' "$auth_file" >/dev/null
+cat "$event_file" >>"$FAKE_NOTIFY_LOG"
+printf '\n' >>"$FAKE_NOTIFY_LOG"
+printf 'PASS delivered runtime secret change alert via TLS SMTP\n'
+FAKE_NOTIFIER
+chmod +x "$work/bin/fake-notifier"
 
 parse_rbac_yaml() {
 	awk '
@@ -296,6 +312,8 @@ setup_case() {
 	: >"$case_dir/api.log"
 	: >"$case_dir/mutations.log"
 	: >"$case_dir/curl.log"
+	: >"$case_dir/notify.log"
+	: >"$case_dir/summary.md"
 }
 
 run_sync() {
@@ -308,13 +326,18 @@ run_sync() {
 		FAKE_API_LOG="$case_dir/api.log" \
 		FAKE_MUTATION_LOG="$case_dir/mutations.log" \
 		FAKE_CURL_LOG="$case_dir/curl.log" \
+		FAKE_NOTIFY_LOG="$case_dir/notify.log" \
 		CLOUD_RELEASE_CURL="$work/bin/fake-curl" \
+		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$work/bin/fake-notifier}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS=2 \
 		CLOUD_RELEASE_READYZ_SLEEP_SECONDS=0 \
+		GITHUB_STEP_SUMMARY="$case_dir/summary.md" \
 		OP_SERVICE_ACCOUNT_TOKEN="CANARY-OP-TOKEN" \
 		LK_DEPLOY_KUBECONFIG="${TEST_KUBECONFIG:-$valid_mtls_kubeconfig}" \
 		LK_DEPLOY_PREFLIGHT="${TEST_PREFLIGHT:-0}" \
 		LK_DEPLOY_VERIFY_READYZ="${TEST_VERIFY_READYZ:-1}" \
+		LK_DEPLOY_NOTIFY_ON_CHANGE="${TEST_NOTIFY_ON_CHANGE:-1}" \
+		LK_DEPLOY_ALERT_EMAIL="${TEST_ALERT_EMAIL:-ops@example.com}" \
 		LK_RUNTIME_AUTH_KEYS="${TEST_AUTH:-$CANARY_AUTH}" \
 		LK_RUNTIME_VAULT_KEYS="${TEST_VAULT:-$CANARY_VAULT}" \
 		LK_RUNTIME_S3_ACCESS_KEY_ID="${TEST_S3_ID:-$CANARY_S3_ID}" \
@@ -325,13 +348,13 @@ run_sync() {
 	rc=$?
 	set -e
 	for canary in "$CANARY_AUTH" "$CANARY_VAULT" "$CANARY_S3_ID" "$CANARY_S3_SECRET" "$CANARY_SMTP" "$CANARY_MAIL" "$CANARY_MAIL_V2" "CANARY-OP-TOKEN"; do
-		if grep -Fq -- "$canary" "$out" "$err" "$case_dir/calls.log" 2>/dev/null; then
+		if grep -Fq -- "$canary" "$out" "$err" "$case_dir/calls.log" "$case_dir/notify.log" "$case_dir/summary.md" 2>/dev/null; then
 			fail_case "canary secret leaked in $case_dir"
 		fi
 	done
 }
 
-# --- Test 1: Initial sync patches both Secrets, injects SMTP refs, stamps resourceVersions, rolls control, checks /readyz ---
+# --- Test 1: Initial sync patches both Secrets, injects SMTP refs, stamps resourceVersions & audit annotations, notifies, checks /readyz ---
 setup_case "initial-and-incremental"
 initial_image="$(jq -r '.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image' "$case_dir/state.json")"
 run_sync
@@ -345,11 +368,26 @@ if [ "$rc" -eq 0 ] &&
 		(.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image == $img)
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "11")
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] == "21")
+		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_AUTH_KEYS,LEPTOSKIT_CLOUD_VAULT_KEYS,LEPTOSKIT_CLOUD_SMTP_URL,LEPTOSKIT_CLOUD_MAIL_FROM,LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID,LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY")
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-sync-at"] // "") | length > 0)
 		and (.secrets["leptoskit-cloud-control/control-secrets"].data["unrelated-oauth"] == "Yz0z")
 		and (.secrets["leptoskit-cloud-control/control-app"].data.uri == "Zz03")
 	' "$case_dir/state.json" >/dev/null &&
+	jq -e '
+		(.recipient == "ops@example.com")
+		and (.source == "sync-cloud-secrets")
+		and (.changed_env_vars == [
+			"LEPTOSKIT_CLOUD_AUTH_KEYS",
+			"LEPTOSKIT_CLOUD_VAULT_KEYS",
+			"LEPTOSKIT_CLOUD_SMTP_URL",
+			"LEPTOSKIT_CLOUD_MAIL_FROM",
+			"LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID",
+			"LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY"
+		])
+	' "$case_dir/notify.log" >/dev/null &&
+	grep -Fq "LEPTOSKIT_CLOUD_MAIL_FROM" "$case_dir/summary.md" &&
 	grep -Fxq "https://console.example.com/readyz" "$case_dir/curl.log"; then
-	pass_case "Initial sync patches Secrets, stamps opaque resourceVersions, leaves image untouched, and verifies /readyz"
+	pass_case "Initial sync patches Secrets, stamps opaque resourceVersions + audit annotations, sends change alert, leaves image untouched, and verifies /readyz"
 else
 	fail_case "Initial sync failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
@@ -357,17 +395,20 @@ fi
 # --- Test 2: Idempotent no-op sync when nothing changed in 1Password ---
 : >"$case_dir/mutations.log"
 : >"$case_dir/curl.log"
+: >"$case_dir/notify.log"
 run_sync
-if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] && [ ! -s "$case_dir/notify.log" ] &&
 	grep -Fq "already in sync (no rollout needed)" "$case_dir/stdout.log"; then
-	pass_case "Unchanged 1Password values produce zero Secret patches and zero pod restarts"
+	pass_case "Unchanged 1Password values produce zero Secret patches, zero pod restarts, and zero alert emails"
 else
 	fail_case "Idempotent no-op failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 3: Updating ONLY mail-from patches ONLY control-secrets and rolls Deployment/control ---
+# --- Test 3: Updating ONLY mail-from patches ONLY control-secrets, rolls control, and alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM ---
 : >"$case_dir/mutations.log"
 : >"$case_dir/curl.log"
+: >"$case_dir/notify.log"
+: >"$case_dir/summary.md"
 TEST_MAIL="$CANARY_MAIL_V2" run_sync
 expected_mail_update="$(printf '%s\n' \
 	"patch secret leptoskit-cloud-control/control-secrets" \
@@ -379,29 +420,32 @@ if [ "$rc" -eq 0 ] &&
 		(.secrets["leptoskit-cloud-control/control-secrets"].data["mail-from"] == $b64)
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "12")
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] == "21")
+		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image == $img)
 	' "$case_dir/state.json" >/dev/null &&
-	! grep -Fq "noreply@leptoskit.dev" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log"; then
-	pass_case "Updating mail-from patches only control-secrets, bumps control-secret-rv, rolls control, and leaks nothing"
+	jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"]' "$case_dir/notify.log" >/dev/null &&
+	grep -Fq '`LEPTOSKIT_CLOUD_MAIL_FROM`' "$case_dir/summary.md" &&
+	! grep -Fq "noreply@leptoskit.dev" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log" "$case_dir/notify.log" "$case_dir/summary.md"; then
+	pass_case "Updating mail-from patches only control-secrets, bumps control-secret-rv, alerts only LEPTOSKIT_CLOUD_MAIL_FROM, and leaks nothing"
 else
 	fail_case "mail-from update failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 4: Dry-run performs server dry-runs with zero persisted mutations ---
+# --- Test 4: Dry-run performs server dry-runs with zero persisted mutations and zero alert emails ---
 setup_case "dry-run"
 cp "$case_dir/state.json" "$case_dir/before.json"
 TEST_PREFLIGHT=1 run_sync
-if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] && [ ! -s "$case_dir/notify.log" ] &&
 	cmp -s "$case_dir/before.json" "$case_dir/state.json" &&
 	grep -Fq -- "--dry-run=server" "$case_dir/calls.log"; then
-	pass_case "LK_DEPLOY_PREFLIGHT=1 runs server dry-runs with zero persisted mutations"
+	pass_case "LK_DEPLOY_PREFLIGHT=1 runs server dry-runs with zero persisted mutations and zero alert emails"
 else
 	fail_case "Dry-run failed (rc=$rc): $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 5: Offline security & format guards reject bad inputs before any cluster API call ---
 guards_ok=yes
-for bad_case in cli-arg shared-keys short-key dup-key-id plain-smtp bad-mail-from bad-kubeconfig; do
+for bad_case in cli-arg shared-keys short-key dup-key-id plain-smtp bad-mail-from bad-alert-email bad-kubeconfig; do
 	setup_case "guard-$bad_case"
 	case "$bad_case" in
 	cli-arg) run_sync "--unexpected" ;;
@@ -410,6 +454,7 @@ for bad_case in cli-arg shared-keys short-key dup-key-id plain-smtp bad-mail-fro
 	dup-key-id) TEST_AUTH="k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,k1:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC" run_sync ;;
 	plain-smtp) TEST_SMTP="smtp://user:pass@smtp.example.com:587" run_sync ;;
 	bad-mail-from) TEST_MAIL="not-an-email" run_sync ;;
+	bad-alert-email) TEST_ALERT_EMAIL="not-an-email" run_sync ;;
 	bad-kubeconfig)
 		bad_kc="$(jq -c '.clusters[0].cluster["insecure-skip-tls-verify"] = true' <<<"$valid_mtls_kubeconfig")"
 		TEST_KUBECONFIG="$bad_kc" run_sync
@@ -420,7 +465,48 @@ for bad_case in cli-arg shared-keys short-key dup-key-id plain-smtp bad-mail-fro
 		guards_ok=no
 	fi
 done
-[ "$guards_ok" = yes ] && pass_case "Offline guards reject CLI args, shared auth/vault keys, short/duplicate keys, non-TLS SMTP, bad mail-from, and bad kubeconfig"
+[ "$guards_ok" = yes ] && pass_case "Offline guards reject CLI args, shared auth/vault keys, short/duplicate keys, non-TLS SMTP, bad mail-from, bad alert email, and bad kubeconfig"
+
+# --- Test 5b: Direct offline tests for setup/scripts/notify_cloud_secret_change.py ---
+notifier_script="$root/setup/scripts/notify_cloud_secret_change.py"
+notify_case="$work/cases/notifier-unit"
+mkdir -p "$notify_case"
+jq -nc --arg u "$CANARY_SMTP" --arg f "$CANARY_MAIL" '{smtp_url:$u,mail_from:$f}' >"$notify_case/auth.json"
+chmod 600 "$notify_case/auth.json"
+jq -nc '{recipient:"ops@example.com",source:"sync-cloud-secrets",control_origin:"https://console.example.com",trigger:"schedule",actor:"bot",run_url:"https://github.com/leptoskit/leptoskit/actions/runs/1",timestamp:"2026-12-02T00:00:00Z",control_secret_rv:"12",hot_s3_secret_rv:"21",changed_env_vars:["LEPTOSKIT_CLOUD_MAIL_FROM"]}' >"$notify_case/event.json"
+chmod 600 "$notify_case/event.json"
+
+notifier_ok=yes
+if rendered="$("$notifier_script" "$notify_case/auth.json" "$notify_case/event.json" --render-only 2>"$notify_case/render.err")"; then
+	grep -Fq "LEPTOSKIT_CLOUD_MAIL_FROM" <<<"$rendered" || notifier_ok=no
+	! grep -Fq "$CANARY_SMTP" <<<"$rendered" || notifier_ok=no
+	! grep -Fq "CANARY-SYNC-SMTP-PASS" <<<"$rendered" || notifier_ok=no
+else
+	notifier_ok=no
+fi
+# STARTTLS with tls=required is also accepted.
+jq -nc --arg f "$CANARY_MAIL" '{smtp_url:"smtp://user:pass@smtp.example.com:587?tls=required",mail_from:$f}' >"$notify_case/auth-starttls.json"
+chmod 600 "$notify_case/auth-starttls.json"
+"$notifier_script" "$notify_case/auth-starttls.json" "$notify_case/event.json" --render-only >/dev/null 2>&1 || notifier_ok=no
+# Must reject non-0600 auth file.
+cp "$notify_case/auth.json" "$notify_case/auth-wide.json"
+chmod 644 "$notify_case/auth-wide.json"
+! "$notifier_script" "$notify_case/auth-wide.json" "$notify_case/event.json" --render-only >/dev/null 2>&1 || notifier_ok=no
+# Must reject plaintext smtp:// without tls=required.
+jq -nc --arg f "$CANARY_MAIL" '{smtp_url:"smtp://user:pass@smtp.example.com:587",mail_from:$f}' >"$notify_case/auth-plain.json"
+chmod 600 "$notify_case/auth-plain.json"
+! "$notifier_script" "$notify_case/auth-plain.json" "$notify_case/event.json" --render-only >/dev/null 2>&1 || notifier_ok=no
+# Must reject unknown env var names outside the fixed allowlist.
+jq -nc '{recipient:"ops@example.com",source:"sync-cloud-secrets",changed_env_vars:["LEPTOSKIT_CLOUD_NOT_ALLOWED"]}' >"$notify_case/event-bad-var.json"
+! "$notifier_script" "$notify_case/auth.json" "$notify_case/event-bad-var.json" --render-only >/dev/null 2>&1 || notifier_ok=no
+# Must reject multiline / header-injection recipient.
+jq -nc '{recipient:"ops@example.com\nBcc:evil@example.com",source:"sync-cloud-secrets",changed_env_vars:["LEPTOSKIT_CLOUD_MAIL_FROM"]}' >"$notify_case/event-bad-rcpt.json"
+! "$notifier_script" "$notify_case/auth.json" "$notify_case/event-bad-rcpt.json" --render-only >/dev/null 2>&1 || notifier_ok=no
+if [ "$notifier_ok" = yes ]; then
+	pass_case "notify_cloud_secret_change.py renders strict-TLS alerts without leaking credentials and rejects bad modes, plaintext SMTP, unknown vars, and header injection"
+else
+	fail_case "notify_cloud_secret_change.py unit check failed: $(cat "$notify_case/render.err" 2>/dev/null || true)"
+fi
 
 # --- Test 6: Workflow static security invariants on sync-cloud-secrets.yml ---
 wf_ok=yes
@@ -429,6 +515,10 @@ grep -Fq "cancel-in-progress: false" "$sync_workflow" || { fail_case "sync workf
 grep -Fq "environment: cloud-production" "$sync_workflow" || { fail_case "sync workflow must use cloud-production environment"; wf_ok=no; }
 grep -Fq "if: github.ref == 'refs/heads/main'" "$sync_workflow" || { fail_case "sync workflow must stay main-only"; wf_ok=no; }
 grep -Fq "vars.LEPTOSKIT_DEPLOY_RUNNER" "$sync_workflow" || { fail_case "sync workflow must respect LEPTOSKIT_DEPLOY_RUNNER"; wf_ok=no; }
+grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$sync_workflow" || { fail_case "sync workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"; wf_ok=no; }
+grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$sync_workflow" || { fail_case "sync workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"; wf_ok=no; }
+grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$deploy_workflow" || { fail_case "deploy workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"; wf_ok=no; }
+grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$deploy_workflow" || { fail_case "deploy workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"; wf_ok=no; }
 grep -Fq "persist-credentials: false" "$sync_workflow" || { fail_case "sync workflow must disable checkout credential persistence"; wf_ok=no; }
 grep -Fq "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/sync_cloud_secrets.sh" "$sync_workflow" || { fail_case "sync workflow must use with_cloud_release_secrets.sh"; wf_ok=no; }
 [ "$(grep -c '^          OP_SERVICE_ACCOUNT_TOKEN:' "$sync_workflow")" = 1 ] || { fail_case "OP_SERVICE_ACCOUNT_TOKEN must be step-only and appear once"; wf_ok=no; }
@@ -440,7 +530,7 @@ secret_refs="$(grep -oE '\$\{\{ *secrets\.[A-Za-z0-9_]+ *\}\}' "$sync_workflow" 
 deploy_group="$(awk '/^concurrency:/{c=1;next} c && /group:/{print $2; exit}' "$deploy_workflow")"
 sync_group="$(awk '/^concurrency:/{c=1;next} c && /group:/{print $2; exit}' "$sync_workflow")"
 [ "$deploy_group" = "$sync_group" ] || { fail_case "sync concurrency group ($sync_group) does not match deploy ($deploy_group)"; wf_ok=no; }
-[ "$wf_ok" = yes ] && pass_case "sync-cloud-secrets.yml passes all security invariants (shared cloud-production lock, main-only, step-only token, zero secret inheritance)"
+[ "$wf_ok" = yes ] && pass_case "sync-cloud-secrets.yml passes all security invariants (shared cloud-production lock, main-only, step-only token, change alerts, zero secret inheritance)"
 
 if [ "$failures" -ne 0 ]; then
 	printf '\nFAILED: %d failure(s), %d passed\n' "$failures" "$passed" >&2
