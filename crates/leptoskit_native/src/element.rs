@@ -113,6 +113,44 @@ pub struct Element {
 	/// and whether rows that left hand their widgets to rows that arrived
 	/// (see [`Element::recycle_children`]).
 	pub(crate) keying: crate::keyed::Keying,
+	/// The dependencies [`Element::memo`] built the element from.
+	pub(crate) memo: Option<Memo>,
+}
+
+/// What [`Element::memo`] knows of an element: the hash of its call site and
+/// dependencies, and whether it skipped the build because the screen already
+/// shows the element built from them.
+///
+/// Both share one word, since every element carries the field: the flag
+/// takes the hash's lowest bit, and a bit always set leaves `Option<Memo>`
+/// no larger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Memo(std::num::NonZeroU64);
+
+impl Memo {
+	/// The bit every memo sets, so none is zero.
+	const SET: std::num::NonZeroU64 = std::num::NonZeroU64::new(2).expect("2 is not zero");
+	/// The bit that says the build was skipped.
+	const SKIPPED: u64 = 1;
+
+	pub(crate) fn new(hash: u64, skipped: bool) -> Self {
+		Self(Self::SET | (hash & !Self::SKIPPED) | u64::from(skipped))
+	}
+
+	/// The hash of the call site and dependencies, the same for the element
+	/// that was built and the stand-in that skipped it.
+	pub(crate) fn hash(self) -> u64 {
+		self.0.get() & !Self::SKIPPED
+	}
+
+	/// Whether the element stands in for the one the screen already shows.
+	#[cfg_attr(
+		not(all(feature = "guest", any(target_arch = "wasm32", test))),
+		allow(dead_code, reason = "only the wasm guest runtime skips elements")
+	)]
+	pub(crate) fn skipped(self) -> bool {
+		self.0.get() & Self::SKIPPED != 0
+	}
 }
 
 /// Describes what the element renders, leaving out where it was created: the
@@ -156,6 +194,10 @@ impl std::fmt::Debug for Element {
 
 		if self.keying.recycles() {
 			debug.field("recycles", &true);
+		}
+
+		if let Some(memo) = self.memo {
+			debug.field("memo", &memo.hash());
 		}
 
 		debug.finish()
@@ -216,6 +258,27 @@ impl NativeEventSlot {
 /// keeps. Strong enough to read through a quick tap, light enough not to
 /// flash; the web adapter emits the same factor as an `opacity()` filter.
 pub(crate) const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
+
+/// Fails [`Element::class`], out of line so the panic's formatting stays
+/// out of every call.
+#[cold]
+#[inline(never)]
+fn invalid_class(error: &ClassError) -> ! {
+	panic!("invalid leptoskit class: {error}")
+}
+
+/// Drops an element a builder rejected, out of line.
+///
+/// Builders take `self` by value, so their error paths drop the whole
+/// element. Inlined, that drop glue (every `Vec`, `String` and callback an
+/// element owns) lands in each builder's body, which the native guest's
+/// interpreter charges on every call even though the error never happens.
+#[cold]
+#[inline(never)]
+fn discard<E>(element: Element, error: E) -> E {
+	drop(element);
+	error
+}
 
 /// Whether a kind has a pressed state for `active:` utilities to style.
 pub(crate) fn is_pressable(kind: NativeKind) -> bool {
@@ -636,6 +699,7 @@ impl Element {
 			bindings: None,
 			region: None,
 			keying: crate::keyed::Keying::default(),
+			memo: None,
 		}
 	}
 
@@ -935,24 +999,42 @@ impl Element {
 	/// Panics with a diagnostic for an invalid or unsupported class. Use
 	/// [`Self::try_class`] when classes come from dynamic input.
 	#[must_use]
-	pub fn class(self, classes: impl AsRef<str>) -> Self {
-		self.try_class(classes)
-			.unwrap_or_else(|error| panic!("invalid leptoskit class: {error}"))
+	pub fn class(mut self, classes: impl AsRef<str>) -> Self {
+		// Parsing borrows the element, so it moves once, to the caller,
+		// rather than through a `Result` as well.
+		match self.parse_classes(classes.as_ref()) {
+			Ok(parsed) => {
+				self.classes = parsed;
+				self
+			}
+			Err(error) => invalid_class(&error),
+		}
 	}
 
 	/// Appends utilities, returning a diagnostic before any rendering occurs.
 	pub fn try_class(mut self, classes: impl AsRef<str>) -> Result<Self, ClassError> {
+		match self.parse_classes(classes.as_ref()) {
+			Ok(parsed) => {
+				self.classes = parsed;
+				Ok(self)
+			}
+			Err(error) => Err(discard(self, error)),
+		}
+	}
+
+	/// The element's classes with `classes` appended, or why they are invalid.
+	fn parse_classes(&self, classes: &str) -> Result<Tailwind, ClassError> {
 		// Most elements get one class string; joining strings without
 		// `format!` matters inside the native guest's interpreter, where
 		// formatting cost more than the cached parse itself.
 		let existing = self.classes.classes();
 		let parsed = if existing.is_empty() {
-			Tailwind::parse(classes.as_ref())?
+			Tailwind::parse(classes)?
 		} else {
-			let mut combined = String::with_capacity(existing.len() + 1 + classes.as_ref().len());
+			let mut combined = String::with_capacity(existing.len() + 1 + classes.len());
 			combined.push_str(existing);
 			combined.push(' ');
-			combined.push_str(classes.as_ref());
+			combined.push_str(classes);
 			Tailwind::parse(&combined)?
 		};
 
@@ -971,8 +1053,7 @@ impl Element {
 			});
 		}
 
-		self.classes = parsed;
-		Ok(self)
+		Ok(parsed)
 	}
 
 	/// The parsed utility program shared by native and web rendering.
@@ -1206,6 +1287,7 @@ impl Element {
 			bindings: self.bindings.clone(),
 			region: self.region.clone(),
 			keying: self.keying,
+			memo: self.memo,
 		}
 	}
 
@@ -1534,6 +1616,55 @@ impl Element {
 	pub fn recycle_children(mut self) -> Self {
 		self.keying = self.keying.with_recycling();
 		self
+	}
+
+	/// The element `build` returns, built only when `deps` changed since the
+	/// screen last showed it.
+	///
+	/// A native app's screen is built again after every event, so a list
+	/// that scrolls by a few points rebuilds every row it shows only to find
+	/// most of them unchanged. Wrapped in `memo`, a row whose dependencies
+	/// match the ones the screen already shows from this call site is
+	/// neither built nor compared: the native guest keeps the widgets it has.
+	/// A row that scrolled in, or whose dependencies changed, is built as
+	/// usual.
+	///
+	/// `deps` must name everything the element shows, and everything its
+	/// handlers read at the moment they are built: a stale dependency shows
+	/// stale content, like a stale dependency list in React's `useMemo`.
+	/// Values bound with [`Element::text_from`] keep following their signals
+	/// in a kept element. Elements that rebuild their own children, such as
+	/// [`For`](crate::reactive::For), are always built.
+	///
+	/// Renderers other than the native guest build the element every time,
+	/// so `memo` changes how much work a frame does, never what it shows.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	///
+	/// let row = |index: usize, title: &str| {
+	/// 	Element::memo((index, title), || Text(format!("{index}. {title}")))
+	/// };
+	/// assert_eq!(row(3, "Mars").props.text.as_deref(), Some("3. Mars"));
+	/// ```
+	#[track_caller]
+	pub fn memo(deps: impl std::hash::Hash, build: impl FnOnce() -> Self) -> Self {
+		let location = std::panic::Location::caller();
+		let hash =
+			crate::reactive::hash_key(&(location.file(), location.line(), location.column(), deps));
+		let memo = Memo::new(hash, false);
+
+		if let Some(node) = crate::memo::skip(memo.hash()) {
+			let mut kept = Self::new(node.kind);
+			kept.keying = node.keying;
+			kept.memo = Some(Memo::new(hash, true));
+			return kept;
+		}
+
+		let mut element = build();
+		element.memo = Some(memo);
+		element
 	}
 
 	/// Sets the ARIA role, overriding the widget kind's implicit role.

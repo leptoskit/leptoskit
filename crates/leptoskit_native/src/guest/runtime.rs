@@ -154,7 +154,16 @@ pub fn render() {
 	// The tree evaluates new lists while it updates, so they are part of the
 	// build too.
 	state.build(|| {
+		// A `memo` element the committed tree already shows from the same
+		// dependencies is kept rather than built again. Lists the tree
+		// evaluates while it updates are built in full.
+		APPLICATION.with_borrow_mut(|application| {
+			if let Some(application) = application.as_mut() {
+				crate::memo::begin(application.tree.take_memos());
+			}
+		});
 		let (mut element, tracked) = super::track::render_tracking(move || view());
+		let memos = crate::memo::close();
 
 		// The host resolves `dark:` against the appearance the root carries.
 		let appearance = crate::appearance::chosen();
@@ -166,8 +175,10 @@ pub fn render() {
 				.as_mut()
 				.expect("the application remains mounted while rendering");
 			application.root_tracked = tracked;
+			application.tree.restore_memos(memos);
 			application.tree.update(element, &mut Imports);
 		});
+		crate::memo::end();
 	});
 }
 

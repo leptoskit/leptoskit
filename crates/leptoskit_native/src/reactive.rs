@@ -147,17 +147,25 @@ impl Bindings {
 	}
 }
 
+/// What a [`Region`] runs to build its children, each with the key it is
+/// reused by.
+pub(crate) type RegionRender = Arc<Box<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>>;
+
 /// A container whose children are rebuilt when the signals `render` reads
 /// change. The guest patches that container; the rest of the screen stays.
+///
+/// The closure sits behind one more box so that the region is a thin
+/// pointer: every element has room for one, and a wide pointer would make
+/// each element 8 bytes larger.
 #[derive(Clone)]
 pub(crate) struct Region {
-	render: Arc<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>,
+	render: RegionRender,
 }
 
 impl Region {
 	fn new(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'static) -> Self {
 		Self {
-			render: Arc::new(render),
+			render: Arc::new(Box::new(render)),
 		}
 	}
 
@@ -174,7 +182,7 @@ impl Region {
 		not(all(feature = "guest", any(target_arch = "wasm32", test))),
 		allow(dead_code, reason = "only the wasm guest runtime calls this")
 	)]
-	pub(crate) fn into_render(self) -> Arc<dyn Fn() -> Vec<(u64, Element)> + Send + Sync> {
+	pub(crate) fn into_render(self) -> RegionRender {
 		self.render
 	}
 }

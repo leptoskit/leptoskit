@@ -70,6 +70,13 @@ pub(super) struct Tree {
 	next_id: i64,
 	/// Regions subscribed on this tree, keyed by the node that owns them.
 	regions: HashMap<i64, std::sync::Arc<RegionSlot>, FastHash>,
+	/// The [`memo`](Element::memo) elements a render may skip, by hash: each
+	/// one's node, holding no region beneath it. A render borrows the map
+	/// whole, for [`memo::skip`](crate::memo::skip).
+	memos: crate::memo::Memos,
+	/// Skipped elements whose node was evicted before the stand-in reached
+	/// it, rebuilt from the committed copy, for the stand-in to build.
+	rescued: HashMap<u64, Element, FastHash>,
 }
 
 /// Whether a node kept in place is now built somewhere else in the source,
@@ -154,6 +161,20 @@ impl Tree {
 		!self.bound.is_empty() || !self.regions.is_empty()
 	}
 
+	/// The memoized elements a render may skip, lent to
+	/// [`memo::begin`](crate::memo::begin) until
+	/// [`Self::restore_memos`] takes them back.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn take_memos(&mut self) -> crate::memo::Memos {
+		std::mem::take(&mut self.memos)
+	}
+
+	/// Takes back the memoized elements [`Self::take_memos`] lent a render.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn restore_memos(&mut self, memos: crate::memo::Memos) {
+		self.memos = memos;
+	}
+
 	/// Validates and prepares the complete tree before mutating the host.
 	pub(super) fn update(&mut self, element: Element, host: &mut impl Host) {
 		element
@@ -167,6 +188,7 @@ impl Tree {
 		self.regions.clear();
 		let prev_root = self.root;
 		self.root = Some(self.build_in_place(element, None, prev_root, 1));
+		self.rescued.clear();
 		self.publish_in_place(host);
 		self.wire_arena.clear();
 		self.build_ops.clear();
@@ -223,6 +245,10 @@ impl Tree {
 
 		for &id in &replaced {
 			if let Some(node) = self.nodes.remove(&id) {
+				if let Some(memo) = node.element.memo {
+					forget_memo(&mut self.memos, id, memo.hash());
+				}
+
 				old.nodes.insert(id, node);
 			}
 
@@ -332,10 +358,170 @@ impl Tree {
 	fn drain_evict_stack(&mut self) {
 		while let Some(id) = self.evict_stack.pop() {
 			if let Some(node) = self.nodes.remove(&id) {
+				if node.element.memo.is_some() {
+					self.release_evicted_memo(id, &node);
+				}
+
 				self.removed.push(id);
 				self.evict_stack.extend(node.children.iter().rev().copied());
 			}
 		}
+	}
+
+	/// Drops the memo entry of an evicted node `id`, first copying what it
+	/// showed for a stand-in later in this render that still needs it.
+	///
+	/// Out of line: inlined, the copy weighs on every evicted node, memo or
+	/// not, in the native guest's interpreter.
+	#[inline(never)]
+	fn release_evicted_memo(&mut self, id: i64, node: &Node) {
+		let Some(memo) = node.element.memo else {
+			return;
+		};
+
+		if forget_memo(&mut self.memos, id, memo.hash()) && crate::memo::claimed(memo.hash()) {
+			let mut element = node.element.clone();
+			element.children = node
+				.children
+				.iter()
+				.map(|&child| self.committed_element(child))
+				.collect();
+			self.rescued.insert(memo.hash(), element);
+		}
+	}
+
+	/// Drops the memo entry `hash` of a reused node `id` that is about to
+	/// show something other than its memo element, first copying what it
+	/// showed, with its `children`, for a stand-in still on its way to it.
+	///
+	/// A recycled row lands here each time it shows another item, so the
+	/// usual path probes the memo map alone.
+	#[inline(never)]
+	fn release_memo(&mut self, id: i64, hash: u64, children: &[i64]) {
+		if forget_memo(&mut self.memos, id, hash) && crate::memo::claimed(hash) {
+			let mut element = self.nodes[&id].element.clone();
+			element.children = children
+				.iter()
+				.map(|&child| self.committed_element(child))
+				.collect();
+			self.rescued.insert(hash, element);
+		}
+	}
+
+	/// The committed subtree under `id` as an element, the way it was built.
+	fn committed_element(&self, id: i64) -> Element {
+		let node = &self.nodes[&id];
+		let mut element = node.element.clone();
+		element.children = node
+			.children
+			.iter()
+			.map(|&child| self.committed_element(child))
+			.collect();
+		element
+	}
+
+	/// Puts back in `self.bound` the nodes under a kept `id` that bind a
+	/// value, since an update starts that list afresh.
+	fn enlist_bound(&mut self, id: i64) {
+		let mut pending = vec![id];
+
+		while let Some(id) = pending.pop() {
+			let node = &self.nodes[&id];
+
+			if !node.element.bindings().is_empty() {
+				self.bound.push(id);
+			}
+
+			pending.extend(node.children.iter().copied());
+		}
+	}
+
+	/// Reconciles `element` into the tree; an element that
+	/// [`memo`](Element::memo) skipped keeps the committed node it stands
+	/// for.
+	///
+	/// Inlined so the element moves straight from its parent's list into
+	/// the build: a separate call would copy every element once more.
+	#[expect(
+		clippy::inline_always,
+		reason = "a call that is not inlined copies every element it builds once more"
+	)]
+	#[inline(always)]
+	fn build_in_place(
+		&mut self,
+		element: Element,
+		parent: Option<i64>,
+		previous: Option<i64>,
+		depth: usize,
+	) -> i64 {
+		match element.memo {
+			None => self.build_node(element, parent, previous, depth),
+			Some(memo) => self.build_memo(memo, element, parent, previous, depth),
+		}
+	}
+
+	/// Builds a [`memo`](Element::memo) element, or keeps the node a skipped
+	/// one stands for, and records it for the next render to skip.
+	#[cold]
+	#[inline(never)]
+	fn build_memo(
+		&mut self,
+		memo: crate::element::Memo,
+		element: Element,
+		parent: Option<i64>,
+		previous: Option<i64>,
+		depth: usize,
+	) -> i64 {
+		let element = if memo.skipped() {
+			if let Some(id) = previous
+				&& let Some(&kept) = self.memos.get(&memo.hash())
+				&& kept.id == id
+				&& let Some(node) = self.nodes.get_mut(&id)
+			{
+				node.parent = parent;
+				self.order.push(id);
+
+				if kept.bound {
+					self.enlist_bound(id);
+				}
+
+				return id;
+			}
+
+			// The stand-in landed somewhere other than its node: build what
+			// it stood for there.
+			self.rescued.remove(&memo.hash()).unwrap_or_else(|| {
+				let kept = self
+					.memos
+					.get(&memo.hash())
+					.expect("a skipped element names a committed one");
+				self.committed_element(kept.id)
+			})
+		} else {
+			element
+		};
+
+		let regions = self.regions.len();
+		let bound = self.bound.len();
+		let kind = element.kind;
+		let keying = element.keying;
+		let id = self.build_node(element, parent, previous, depth);
+
+		// Only a subtree without regions can be kept: a region subscribes
+		// as it builds.
+		if self.regions.len() == regions {
+			self.memos.insert(
+				memo.hash(),
+				crate::memo::Kept {
+					id,
+					kind,
+					keying,
+					bound: self.bound.len() > bound,
+				},
+			);
+		}
+
+		id
 	}
 
 	/// Sends evicted deletes (leaves and trailing siblings first so the host
@@ -439,7 +625,7 @@ impl Tree {
 	/// Reconciles `element` into `self.nodes` in place, reusing existing
 	/// same-kind node slots and child `Vec`s without allocating a replacement
 	/// map.
-	fn build_in_place(
+	fn build_node(
 		&mut self,
 		mut element: Element,
 		parent: Option<i64>,
@@ -482,6 +668,10 @@ impl Tree {
 					children_changed: false,
 					wire: Some(wire),
 				});
+			}
+
+			if node.element.memo != element.memo {
+				release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
 			}
 
 			node.element = element;
@@ -532,27 +722,24 @@ impl Tree {
 			Vec::new()
 		} else {
 			let node = self.nodes.get_mut(&id).expect("reused node exists");
-			std::mem::take(&mut node.children)
+			let children = std::mem::take(&mut node.children);
+
+			if let Some(memo) = node.element.memo
+				&& node.element.memo != element.memo
+			{
+				self.release_memo(id, memo.hash(), &children);
+			}
+
+			children
 		};
 		let raw_children = std::mem::take(&mut element.children);
 		let old_len = children.len();
 		let new_len = raw_children.len();
 		let mut children_changed = is_new || old_len != new_len;
 
-		if raw_children
-			.iter()
-			.any(|child| child.keying.key().is_some())
-			|| children
-				.iter()
-				.any(|child| self.nodes.get(child).is_some_and(|node| node.key.is_some()))
-		{
-			let next = self.build_keyed_children(
-				id,
-				&children,
-				raw_children,
-				element.keying.recycles(),
-				depth,
-			);
+		if self.any_keyed(&children, &raw_children) {
+			let recycle = element.keying.recycles();
+			let next = self.build_keyed_children(id, &children, raw_children, recycle, depth);
 			children_changed |= next != children;
 			children = next;
 		} else {
@@ -616,6 +803,15 @@ impl Tree {
 		}
 
 		id
+	}
+
+	/// Whether any of the `previous` children or the `next` ones has a key,
+	/// so the children match by key rather than by position.
+	fn any_keyed(&self, previous: &[i64], next: &[Element]) -> bool {
+		next.iter().any(|child| child.keying.key().is_some())
+			|| previous
+				.iter()
+				.any(|child| self.nodes.get(child).is_some_and(|node| node.key.is_some()))
 	}
 
 	/// Builds the children of `parent`, reusing a previous child that has
@@ -913,6 +1109,40 @@ fn normalize_event(element: &Element, event: NativeEvent) -> Option<NativeEvent>
 				.map(|value| NativeEvent::ValueChange { value })
 		}
 		_ => Some(event),
+	}
+}
+
+/// Drops the memo entry of a leaf `id` about to show something other than
+/// its memo element `committed`, first copying it for a stand-in still on its
+/// way to it.
+#[cold]
+#[inline(never)]
+fn release_leaf_memo(
+	memos: &mut crate::memo::Memos,
+	rescued: &mut HashMap<u64, Element, FastHash>,
+	id: i64,
+	committed: &Element,
+) {
+	if let Some(memo) = committed.memo
+		&& forget_memo(memos, id, memo.hash())
+		&& crate::memo::claimed(memo.hash())
+	{
+		rescued.insert(memo.hash(), committed.clone());
+	}
+}
+
+/// Drops the memo entry `hash` when it names the node `id`, which committed
+/// that memo element. Returns whether it did.
+fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> bool {
+	// One probe for the usual case, the entry naming `id`; `entry` would
+	// also reserve room for an insert this never makes.
+	match memos.remove(&hash) {
+		Some(kept) if kept.id == id => true,
+		Some(other) => {
+			memos.insert(hash, other);
+			false
+		}
+		None => false,
 	}
 }
 

@@ -49,6 +49,7 @@ pub mod splash;
 mod hash;
 mod keyed;
 mod links;
+mod memo;
 pub mod motion;
 pub mod overlay;
 pub mod props;

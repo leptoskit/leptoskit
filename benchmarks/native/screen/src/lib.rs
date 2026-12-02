@@ -260,9 +260,15 @@ pub fn apply(step: Step) -> bool {
 	})
 }
 
-/// Item `i`: a 40 pt swatch, its title, and its body twice.
+/// Item `i`, built once while it stays in the window: it shows nothing but
+/// its index, so the index is all its `memo` depends on.
 fn feed_item(item: &VirtualItem) -> Element {
 	let index = item.index;
+	Element::memo(index, || feed_row(index))
+}
+
+/// Item `i`: a 40 pt swatch, its title, and its body twice.
+fn feed_row(index: usize) -> Element {
 	let body = format!("This is the body of item {index}.");
 
 	View()
