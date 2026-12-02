@@ -11,14 +11,62 @@
 //! list does, so scrolling creates and deletes nothing.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 
 use crate::hash::FastHash;
 use crate::props::NativeKind;
 
+/// A sibling key: the hash of what [`Element::key`](crate::Element::key) was
+/// given. It is never zero, so an absent key takes no space.
+pub(crate) type Key = NonZeroU64;
+
+/// An element's key and whether its children recycle, in one word.
+///
+/// Elements are built, moved, and allocated by the thousand, and this keeps
+/// them the size they were before keys. A key and a flag of their own added
+/// 24 bytes, enough to move every list of one child into a slower size class
+/// of the system allocator. The lowest bit says the children recycle and the
+/// rest is the key, whose second bit is always set so that no key is zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Keying(u64);
+
+impl Keying {
+	/// The bit every key has.
+	const KEYED: u64 = 0b10;
+	/// The bit that says the children recycle.
+	const RECYCLES: u64 = 0b01;
+
+	/// The same, keyed by `hash`. Hashes that differ only in their two
+	/// lowest bits make the same key, which for hashes is as rare as any
+	/// other collision.
+	#[must_use]
+	pub(crate) const fn with_key(self, hash: u64) -> Self {
+		Self((hash & !Self::RECYCLES) | Self::KEYED | (self.0 & Self::RECYCLES))
+	}
+
+	/// The same, with children that recycle.
+	#[must_use]
+	pub(crate) const fn with_recycling(self) -> Self {
+		Self(self.0 | Self::RECYCLES)
+	}
+
+	/// The key, if the element has one.
+	#[inline]
+	pub(crate) const fn key(self) -> Option<Key> {
+		Key::new(self.0 & !Self::RECYCLES)
+	}
+
+	/// Whether the element's children recycle.
+	#[inline]
+	pub(crate) const fn recycles(self) -> bool {
+		self.0 & Self::RECYCLES != 0
+	}
+}
+
 /// One child as matching sees it: its key and its widget kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Slot {
-	pub key: Option<u64>,
+	pub key: Option<Key>,
 	pub kind: NativeKind,
 }
 
@@ -31,7 +79,7 @@ pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Optio
 		return (0..next.len()).map(Some).collect();
 	}
 
-	let mut by_key: HashMap<u64, usize, FastHash> =
+	let mut by_key: HashMap<Key, usize, FastHash> =
 		HashMap::with_capacity_and_hasher(previous.len(), FastHash::default());
 
 	for (index, slot) in previous.iter().enumerate() {
@@ -124,20 +172,49 @@ pub(crate) fn stable(order: &[usize]) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
+	use super::Key;
+	use super::Keying;
 	use super::Slot;
 	use super::plan;
 	use super::stable;
 	use crate::props::NativeKind;
 
+	fn key(key: u64) -> Option<Key> {
+		Key::new(key)
+	}
+
 	fn keyed(keys: &[u64]) -> Vec<Slot> {
 		keys.iter()
 			.map(|&key| {
 				Slot {
-					key: Some(key),
+					key: Key::new(key),
 					kind: NativeKind::View,
 				}
 			})
 			.collect()
+	}
+
+	#[test]
+	fn a_keying_holds_a_key_and_the_recycling_flag_apart() {
+		let none = Keying::default();
+		assert_eq!(none.key(), None);
+		assert!(!none.recycles());
+
+		// A zero hash still makes a key, and the flag survives either order.
+		let zero = none.with_key(0);
+		assert!(zero.key().is_some());
+		assert!(!zero.recycles());
+		assert_eq!(zero.with_recycling().key(), zero.key());
+		assert!(zero.with_recycling().recycles());
+		assert!(none.with_recycling().with_key(7).recycles());
+		assert_eq!(
+			none.with_recycling().with_key(7).key(),
+			none.with_key(7).key()
+		);
+		assert_eq!(none.with_recycling().key(), None);
+
+		// Hashes far apart stay apart.
+		assert_ne!(none.with_key(4).key(), none.with_key(8).key());
 	}
 
 	fn unkeyed(kinds: &[NativeKind]) -> Vec<Slot> {
@@ -185,21 +262,21 @@ mod tests {
 	fn reuse_needs_the_same_kind() {
 		let previous = vec![
 			Slot {
-				key: Some(1),
+				key: key(1),
 				kind: NativeKind::View,
 			},
 			Slot {
-				key: Some(2),
+				key: key(2),
 				kind: NativeKind::Text,
 			},
 		];
 		let next = vec![
 			Slot {
-				key: Some(1),
+				key: key(1),
 				kind: NativeKind::Text,
 			},
 			Slot {
-				key: Some(3),
+				key: key(3),
 				kind: NativeKind::View,
 			},
 		];

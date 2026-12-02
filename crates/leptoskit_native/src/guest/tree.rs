@@ -32,7 +32,7 @@ struct Node {
 	/// [`key`](crate::Element::key), or the one a
 	/// [`For`](crate::reactive::For) or [`Show`](crate::reactive::Show)
 	/// gave it. `None` for a node matched by position.
-	key: Option<u64>,
+	key: Option<crate::keyed::Key>,
 }
 
 /// Staged host mutation metadata recorded in build order so `publish`/`splice`
@@ -237,7 +237,7 @@ impl Tree {
 			self.bound.retain(|id| !gone.contains(id));
 		}
 
-		let old_keys: HashMap<u64, i64, FastHash> = previous_children
+		let old_keys: HashMap<crate::keyed::Key, i64, FastHash> = previous_children
 			.iter()
 			.filter_map(|id| {
 				old.nodes
@@ -252,7 +252,8 @@ impl Tree {
 
 		for child in keyed_children(children) {
 			let previous = child
-				.key
+				.keying
+				.key()
 				.and_then(|key| old_keys.get(&key).copied())
 				.filter(|id| {
 					old.nodes
@@ -459,7 +460,7 @@ impl Tree {
 			&& node.children.is_empty()
 		{
 			node.parent = parent;
-			node.key = element.key;
+			node.key = element.keying.key();
 			self.order.push(prev_id);
 
 			if !element.bindings().is_empty() {
@@ -538,13 +539,20 @@ impl Tree {
 		let new_len = raw_children.len();
 		let mut children_changed = is_new || old_len != new_len;
 
-		if raw_children.iter().any(|child| child.key.is_some())
+		if raw_children
+			.iter()
+			.any(|child| child.keying.key().is_some())
 			|| children
 				.iter()
 				.any(|child| self.nodes.get(child).is_some_and(|node| node.key.is_some()))
 		{
-			let next =
-				self.build_keyed_children(id, &children, raw_children, element.recycles, depth);
+			let next = self.build_keyed_children(
+				id,
+				&children,
+				raw_children,
+				element.keying.recycles(),
+				depth,
+			);
 			children_changed |= next != children;
 			children = next;
 		} else {
@@ -579,7 +587,7 @@ impl Tree {
 			let wire = Some(encode_node_wire(&mut self.wire_arena, &element, None));
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
-			let key = element.key;
+			let key = element.keying.key();
 			self.nodes.insert(
 				id,
 				Node {
@@ -601,7 +609,7 @@ impl Tree {
 			});
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
-			node.key = element.key;
+			node.key = element.keying.key();
 			node.element = element;
 			node.parent = parent;
 			node.children = children;
@@ -637,7 +645,7 @@ impl Tree {
 			.iter()
 			.map(|child| {
 				crate::keyed::Slot {
-					key: child.key,
+					key: child.keying.key(),
 					kind: child.kind,
 				}
 			})
@@ -742,7 +750,7 @@ impl Tree {
 		});
 		self.build_ops[op_index].children_changed = children_changed;
 		self.build_ops[op_index].wire = wire;
-		let key = element.key;
+		let key = element.keying.key();
 		self.nodes.insert(
 			id,
 			Node {
@@ -914,7 +922,7 @@ fn keyed_children(produced: Vec<(u64, Element)>) -> Vec<Element> {
 	produced
 		.into_iter()
 		.map(|(key, mut child)| {
-			child.key = Some(key);
+			child.keying = child.keying.with_key(key);
 			child
 		})
 		.collect()

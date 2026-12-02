@@ -263,7 +263,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let child_inherited = InheritedProps::from_props(&resolved.props);
 		self.update_own_resolved(id, resolved, source, out);
 
-		if let Some(plan) = self.keyed_plan(id, &source.children, source.recycles) {
+		if let Some(plan) = self.keyed_plan(id, &source.children, source.keying.recycles()) {
 			let reused = self.arrange_children(id, &plan, out);
 
 			for (index, child) in source.children.iter().enumerate() {
@@ -362,7 +362,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let send_props = self.props_to_send(id, &resolved.props);
 		let shadow = &mut self.shadows[id.index()];
 		shadow.props = resolved.props;
-		shadow.key = meta.key;
+		shadow.key = meta.keying.key();
 
 		if !meta.handlers().is_empty() {
 			shadow.handlers = meta.handlers().to_vec();
@@ -484,7 +484,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		};
 		self.update_own_resolved(id, resolved, &element, out);
 
-		if let Some(plan) = self.keyed_plan(id, &children, element.recycles) {
+		if let Some(plan) = self.keyed_plan(id, &children, element.keying.recycles()) {
 			let reused = self.arrange_children(id, &plan, out);
 
 			for (index, (child_el, reuse)) in children.into_iter().zip(reused).enumerate() {
@@ -570,7 +570,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		out: &mut MutationList,
 	) {
 		let idx = id.index();
-		self.shadows[idx].key = meta.key;
+		self.shadows[idx].key = meta.keying.key();
 
 		if self.shadows[idx].props != resolved.props {
 			let prev_inert = self.shadows[idx].is_inert();
@@ -649,11 +649,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let in_place = committed.len() == children.len()
 			&& committed.iter().zip(children).all(|(old, child)| {
 				let shadow = &self.shadows[old.index()];
-				shadow.key == child.key && shadow.kind == child.kind
+				shadow.key == child.keying.key() && shadow.kind == child.kind
 			});
 
 		if in_place
-			|| (!children.iter().any(|child| child.key.is_some())
+			|| (!children.iter().any(|child| child.keying.key().is_some())
 				&& !committed
 					.iter()
 					.any(|child| self.shadows[child.index()].key.is_some()))
@@ -675,7 +675,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.iter()
 			.map(|child| {
 				crate::keyed::Slot {
-					key: child.key,
+					key: child.keying.key(),
 					kind: child.kind,
 				}
 			})

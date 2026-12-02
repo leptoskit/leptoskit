@@ -109,11 +109,10 @@ pub struct Element {
 	/// [`For`](crate::reactive::For) and [`Show`](crate::reactive::Show) set
 	/// it.
 	pub(crate) region: Option<crate::reactive::Region>,
-	/// The identity [`Element::key`] gave the element among its siblings.
-	pub(crate) key: Option<u64>,
-	/// Whether rows that left hand their widgets to rows that arrived; see
-	/// [`Element::recycle_children`].
-	pub(crate) recycles: bool,
+	/// The identity [`Element::key`] gave the element among its siblings,
+	/// and whether rows that left hand their widgets to rows that arrived
+	/// (see [`Element::recycle_children`]).
+	pub(crate) keying: crate::keyed::Keying,
 }
 
 /// Describes what the element renders, leaving out where it was created: the
@@ -151,11 +150,11 @@ impl std::fmt::Debug for Element {
 			debug.field("region", &true);
 		}
 
-		if let Some(key) = self.key {
+		if let Some(key) = self.keying.key() {
 			debug.field("key", &key);
 		}
 
-		if self.recycles {
+		if self.keying.recycles() {
 			debug.field("recycles", &true);
 		}
 
@@ -636,8 +635,7 @@ impl Element {
 			gesture: None,
 			bindings: None,
 			region: None,
-			key: None,
-			recycles: false,
+			keying: crate::keyed::Keying::default(),
 		}
 	}
 
@@ -1207,8 +1205,7 @@ impl Element {
 			gesture: self.gesture.clone(),
 			bindings: self.bindings.clone(),
 			region: self.region.clone(),
-			key: self.key,
-			recycles: self.recycles,
+			keying: self.keying,
 		}
 	}
 
@@ -1518,7 +1515,7 @@ impl Element {
 	/// ```
 	#[must_use]
 	pub fn key(mut self, key: impl std::hash::Hash) -> Self {
-		self.key = Some(crate::reactive::hash_key(&key));
+		self.keying = self.keying.with_key(crate::reactive::hash_key(&key));
 		self
 	}
 
@@ -1535,7 +1532,7 @@ impl Element {
 	/// [`VirtualList`]: https://docs.rs/leptoskit_virtual
 	#[must_use]
 	pub fn recycle_children(mut self) -> Self {
-		self.recycles = true;
+		self.keying = self.keying.with_recycling();
 		self
 	}
 
