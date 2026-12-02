@@ -33,6 +33,7 @@ use crate::retry::RetryDelay;
 use crate::retry::Settled;
 use crate::scope::QueryData;
 use crate::scope::QueryError;
+use crate::signal::ReactiveCell;
 use crate::time::BoxFuture;
 use crate::time::now_ms;
 use crate::time::try_sleep;
@@ -580,7 +581,7 @@ impl<V, T, E, C> MutateCallbacks<V, T, E, C> {
 	}
 }
 
-type CurrentMutation<V, T, E, C> = ArcRwSignal<Option<Arc<Mutation<V, T, E, C>>>>;
+type CurrentMutation<V, T, E, C> = ReactiveCell<Option<Arc<Mutation<V, T, E, C>>>>;
 
 struct MutationHandleInner<V, T, E, C> {
 	client: QueryClient,
@@ -636,7 +637,7 @@ where
 			inner: StoredValue::new(Arc::new(MutationHandleInner {
 				client,
 				scope,
-				current: ArcRwSignal::new(None),
+				current: ReactiveCell::new(None),
 			})),
 		}
 	}
@@ -706,16 +707,16 @@ where
 			scope_id: scope.id,
 			scope_name: Arc::clone(&scope.name),
 			signals: MutationSignals {
-				status: ArcRwSignal::new(MutationStatus::Pending),
-				data: ArcRwSignal::new(None),
-				error: ArcRwSignal::new(None),
-				variables: ArcRwSignal::new(Some(variables.clone())),
-				failure_count: ArcRwSignal::new(0),
-				failure_reason: ArcRwSignal::new(None),
-				is_paused: ArcRwSignal::new(false),
-				submitted_at: ArcRwSignal::new(Some(now_ms())),
+				status: ReactiveCell::new(MutationStatus::Pending),
+				data: ReactiveCell::new(None),
+				error: ReactiveCell::new(None),
+				variables: ReactiveCell::new(Some(variables.clone())),
+				failure_count: ReactiveCell::new(0),
+				failure_reason: ReactiveCell::new(None),
+				is_paused: ReactiveCell::new(false),
+				submitted_at: ReactiveCell::new(Some(now_ms())),
 			},
-			context: ArcRwSignal::new(None),
+			context: ReactiveCell::new(None),
 			run: Mutex::new(None),
 		});
 		let boxed: BoxFuture<'static, ()> = Box::pin(run_mutation(
@@ -730,7 +731,7 @@ where
 		*mutation.run.lock() = Some(run.clone());
 		// Counted before the task runs, so `is_mutating` is right the moment
 		// `mutate` returns.
-		cache.pending.update(|count| *count += 1);
+		cache.increment_pending();
 		cache.add(&(Arc::clone(&mutation) as Arc<dyn AnyMutation>));
 		inner.current.set(Some(Arc::clone(&mutation)));
 		spawn(run.clone());
@@ -749,10 +750,8 @@ where
 
 	// ---- reading -----------------------------------------------------------
 	fn with_current<R>(&self, read: impl FnOnce(Option<&Arc<Mutation<V, T, E, C>>>) -> R) -> R {
-		match self.inner() {
-			Some(inner) => inner.current.with(|current| read(current.as_ref())),
-			None => read(None),
-		}
+		let current = self.inner().and_then(|inner| inner.current.get());
+		read(current.as_ref())
 	}
 
 	/// See [`MutationStatus`].
@@ -1064,9 +1063,7 @@ fn record_outcome<V, T, E, C>(
 		}
 	}
 
-	cache
-		.pending
-		.update(|count| *count = count.saturating_sub(1));
+	cache.decrement_pending();
 	cache.emit(MutationEvent::Updated, mutation);
 }
 

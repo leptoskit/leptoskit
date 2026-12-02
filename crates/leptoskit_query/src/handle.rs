@@ -679,6 +679,6 @@ where
 #[must_use]
 #[track_caller]
 pub fn use_is_fetching() -> Signal<usize> {
-	let count = use_query_client().fetching_count_signal();
-	Signal::derive(move || count.get())
+	let cache = Arc::clone(use_query_client().cache());
+	Signal::derive(move || cache.fetching_count.get())
 }

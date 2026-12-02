@@ -14,6 +14,9 @@ use crate::scope::QueryData;
 use crate::scope::QueryError;
 use crate::scope::QueryKey;
 use crate::scope::QueryScope;
+use crate::signal::ReactiveCell;
+
+type HandleList<T, E> = Arc<ReactiveCell<Vec<QueryHandle<T, E>>>>;
 
 /// A live view of a list of queries, returned by [`use_queries`].
 ///
@@ -21,7 +24,7 @@ use crate::scope::QueryScope;
 /// the n-th handle follows the n-th key, so a stable list of keys keeps
 /// stable handles.
 pub struct QueriesHandle<T, E> {
-	handles: RwSignal<Vec<QueryHandle<T, E>>>,
+	handles: StoredValue<HandleList<T, E>>,
 }
 
 impl<T, E> Clone for QueriesHandle<T, E> {
@@ -34,9 +37,11 @@ impl<T, E> Copy for QueriesHandle<T, E> {}
 
 impl<T: 'static, E: 'static> fmt::Debug for QueriesHandle<T, E> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_struct("QueriesHandle")
-			.field("len", &self.handles.try_with_untracked(Vec::len))
-			.finish()
+		let len = self
+			.handles
+			.try_get_value()
+			.map(|handles| handles.with_untracked(Vec::len));
+		f.debug_struct("QueriesHandle").field("len", &len).finish()
 	}
 }
 
@@ -47,12 +52,17 @@ where
 {
 	/// The handle for each key, in key order.
 	pub fn handles(&self) -> Vec<QueryHandle<T, E>> {
-		self.handles.try_get().unwrap_or_default()
+		self.handles
+			.try_get_value()
+			.map(|handles| handles.get())
+			.unwrap_or_default()
 	}
 
 	/// How many queries are observed.
 	pub fn len(&self) -> usize {
-		self.handles.try_with(Vec::len).unwrap_or(0)
+		self.handles
+			.try_get_value()
+			.map_or(0, |handles| handles.with(Vec::len))
 	}
 
 	/// Whether no queries are observed.
@@ -63,7 +73,7 @@ where
 	fn with_handles<R>(&self, read: impl FnOnce(&[QueryHandle<T, E>]) -> R) -> R {
 		// Handles are `Copy`, so cloning the list out is a cheap way to read
 		// it even after the owner is gone.
-		let handles = self.handles.try_get().unwrap_or_default();
+		let handles = self.handles();
 		read(&handles)
 	}
 
@@ -151,14 +161,17 @@ where
 {
 	let client = use_query_client();
 	let keys = ArcMemo::new(move |_| keys());
-	let handles = RwSignal::new(Vec::<QueryHandle<T, E>>::new());
+	let handles = StoredValue::new(Arc::new(ReactiveCell::new(Vec::<QueryHandle<T, E>>::new())));
 
 	// Handles belong to the component, not to the effect that adds them: an
 	// effect disposes whatever its previous run owned each time it re-runs.
 	let owner = Owner::current();
 
 	let sync: Arc<dyn Fn(Vec<K>) + Send + Sync> = Arc::new(move |keys: Vec<K>| {
-		let mut current = handles.try_get_untracked().unwrap_or_default();
+		let Some(cell) = handles.try_get_value() else {
+			return;
+		};
+		let mut current = cell.get_untracked();
 		if current.len() > keys.len() {
 			// Disposing drops the observer, which unregisters it.
 			for removed in current.drain(keys.len()..) {
@@ -184,31 +197,33 @@ where
 			}
 		}
 
-		handles.try_set(current);
+		cell.set(current);
 	});
 	sync(keys.get_untracked());
 
 	let effect_sync = Arc::clone(&sync);
 	Effect::new_isomorphic(move |_| {
 		effect_sync(keys.get());
-		for observer in handles
-			.try_get_untracked()
-			.unwrap_or_default()
-			.iter()
-			.filter_map(QueryHandle::observer)
-		{
-			observer.track_rebind_sources();
+		if let Some(cell) = handles.try_get_value() {
+			for observer in cell
+				.get_untracked()
+				.iter()
+				.filter_map(QueryHandle::observer)
+			{
+				observer.track_rebind_sources();
+			}
 		}
 	});
 
 	on_cleanup(move || {
-		for observer in handles
-			.try_get_untracked()
-			.unwrap_or_default()
-			.iter()
-			.filter_map(QueryHandle::observer)
-		{
-			observer.unbind();
+		if let Some(cell) = handles.try_get_value() {
+			for observer in cell
+				.get_untracked()
+				.iter()
+				.filter_map(QueryHandle::observer)
+			{
+				observer.unbind();
+			}
 		}
 	});
 
