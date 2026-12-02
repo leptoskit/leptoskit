@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "54844ca7c159ae9cecdb2a3b7fe0699dfc6f5cf1b7ff7a3c3adaccb74d4b6704",
+  "admin_schema_json": "0a9015d939f46d6d8ab856f5072e39b35a68745541e42f831b31b764b4e9498d",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -40,6 +40,7 @@ expression: snapshot
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
       "cloud_grants_account_id_key",
+      "cloud_invite_redemptions_invite_id_account_id_key",
       "cloud_invites_code_hash_key",
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
@@ -196,6 +197,7 @@ expression: snapshot
       "campaigns",
       "category_preferences",
       "cloud_grants",
+      "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
       "contexts",
@@ -311,8 +313,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 304,
-    "sql_sha256": "14f9ed49a209ea44342b1ca66d3672baa9f786618c4736677d2fd0eba82c4a99"
+    "objects": 306,
+    "sql_sha256": "72a97863a906872ff1a226d79e40a3b7068bf532905fcf5354114e7e12a91c9a"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -393,7 +395,7 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "b6d6a5b47611c4cf674278c01bd35c9a0704d622393be2cdc7ba0e956bd306b6",
+  "fingerprint": "a97b38784900bbc0c284debb75596cc7ffa5a5a4f8e91875047d19e6b94a287b",
   "format": 7,
   "site_sqlite_master": {
     "names": [
@@ -431,6 +433,7 @@ expression: snapshot
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
       "cloud_grants_account_id_key",
+      "cloud_invite_redemptions_invite_id_account_id_key",
       "cloud_invites_code_hash_key",
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
@@ -587,6 +590,7 @@ expression: snapshot
       "campaigns",
       "category_preferences",
       "cloud_grants",
+      "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
       "contexts",
@@ -702,7 +706,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 304,
-    "sql_sha256": "14f9ed49a209ea44342b1ca66d3672baa9f786618c4736677d2fd0eba82c4a99"
+    "objects": 306,
+    "sql_sha256": "72a97863a906872ff1a226d79e40a3b7068bf532905fcf5354114e7e12a91c9a"
   }
 }
