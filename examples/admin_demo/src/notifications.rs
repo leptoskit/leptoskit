@@ -7,7 +7,8 @@
 //! out. The caller passes the token its callers present to count as the
 //! app; nothing outside the process serving the routes should accept it.
 //! [`seed`] fills it through the service's own app-only operations: eight
-//! people with a plan and a language, three topics, and Ada's phone.
+//! people with a plan, a language, and a country, seats on the pro plan and
+//! a beta flag for some, three topics, and Ada's phone with its details.
 //! [`seed_sends`] adds a week of sends, some of whose rows were read, and
 //! [`seed_campaigns`] the admin's own campaigns: a draft, one scheduled for
 //! later, one sent, and an opt-out, so every tab of the send list and the
@@ -66,6 +67,16 @@ const fn person(n: u128) -> Uuid {
 #[must_use]
 pub fn ada() -> Uuid {
 	PEOPLE[0].1
+}
+
+/// What Ada's phone reports about itself, for device clauses to match.
+fn ada_phone() -> DeviceDetails {
+	DeviceDetails {
+		locale: Some("en-GB".to_owned()),
+		time_zone: Some("Europe/London".to_owned()),
+		app_version: Some("2.4.1".to_owned()),
+		..DeviceDetails::default()
+	}
 }
 
 /// The push boundary: every push the service makes ends here, accepted,
@@ -149,9 +160,11 @@ pub async fn start(data: &Path, origin: &str, token: &str) -> Result<(Router, Jo
 }
 
 /// Who the service knows, through its own app-only operations at `url`,
-/// signed with `token`: eight people with a plan and a language, three
-/// topics, and Ada's phone, an APNs device token imported as the app's
-/// server would import one it already held.
+/// signed with `token`: eight people with a plan, a language, and a
+/// country, seats on the pro plan and a beta flag for some, three topics,
+/// and Ada's phone, an APNs device token imported as the app's server
+/// would import one it already held, with its language, time zone, and
+/// app version.
 pub async fn seed(url: &str, token: &str) -> Result<()> {
 	let app = AppCaller::new(leptoskit_notifications::SERVICE, url, token);
 	let everyone: Vec<Uuid> = PEOPLE.iter().map(|(_, id)| *id).collect();
@@ -171,6 +184,38 @@ pub async fn seed(url: &str, token: &str) -> Result<()> {
 				("locale".to_owned(), locale.to_owned()),
 			]
 			.into(),
+			remove: Vec::new(),
+		})
+		.await
+		.map_err(fail("setting attributes"))?;
+	}
+
+	// What the composer's sentence builder walks through: a country with a
+	// space in it, the seats a pro team pays for, and who tries betas.
+	for (index, country, seats, beta) in [
+		(0, "United Kingdom", Some("40"), true),
+		(1, "United States", Some("12"), false),
+		(2, "United Kingdom", Some("3"), false),
+		(3, "United States", None, true),
+		(4, "United States", None, false),
+		(5, "United States", None, false),
+		(6, "France", None, false),
+		(7, "France", None, false),
+	] {
+		let mut set =
+			std::collections::BTreeMap::from([("country".to_owned(), country.to_owned())]);
+
+		if let Some(seats) = seats {
+			set.insert("seats".to_owned(), seats.to_owned());
+		}
+
+		if beta {
+			set.insert("beta".to_owned(), "yes".to_owned());
+		}
+
+		app.call(leptoskit_notifications::SetPersonAttributes {
+			persons: vec![everyone[index]],
+			set: set.into_iter().collect(),
 			remove: Vec::new(),
 		})
 		.await
@@ -198,7 +243,7 @@ pub async fn seed(url: &str, token: &str) -> Result<()> {
 				// phone has it.
 				device_token: format!("{:0<64}", "ada0dead0beef"),
 			},
-			device: DeviceDetails::default(),
+			device: ada_phone(),
 		}],
 	})
 	.await
@@ -542,5 +587,70 @@ mod tests {
 			.find(|category| category.category == "news")
 			.unwrap();
 		assert_eq!(news.opted_out.count, 1);
+	}
+
+	/// The seed gives the composer's sentence builder something to walk
+	/// through: attributes with numbers, a value with a space, a flag, and
+	/// Ada's phone with its details, each narrowing the audience.
+	#[tokio::test]
+	async fn the_seed_makes_a_sentence_worth_building() {
+		let data = tempfile::tempdir().unwrap();
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let url = format!("http://{}", listener.local_addr().unwrap());
+		let (router, _workers) = start(data.path(), &url, TOKEN).await.unwrap();
+		tokio::spawn(leptoskit_axum::serve_listener(listener, router));
+		seed(&url, TOKEN).await.unwrap();
+		let app = AppCaller::new(leptoskit_notifications::SERVICE, &url, TOKEN);
+
+		let keys: Vec<String> = app
+			.call(leptoskit_notifications::catalogue::AttributeKeys {
+				page: PageArgs::first(20),
+			})
+			.await
+			.unwrap()
+			.items
+			.into_iter()
+			.map(|key| key.key)
+			.collect();
+		assert_eq!(keys, ["beta", "country", "locale", "plan", "seats"]);
+
+		let countries: Vec<String> = app
+			.call(leptoskit_notifications::catalogue::AttributeValues {
+				key: "country".into(),
+				page: PageArgs::first(20),
+				prefix: None,
+			})
+			.await
+			.unwrap()
+			.items
+			.into_iter()
+			.map(|value| value.value)
+			.collect();
+		assert_eq!(countries, ["France", "United Kingdom", "United States"]);
+
+		// Each clause of the walk-through narrows who it reaches.
+		let mut walk = Vec::new();
+
+		for condition in [
+			"'news.product' in topics",
+			"'news.product' in topics && user.plan == 'pro'",
+			"'news.product' in topics && user.plan == 'pro' && user.seats > '10'",
+			"'news.product' in topics && user.plan == 'pro' && user.seats > '10' && \
+			 !(user.country == 'United Kingdom')",
+			"user.country == 'United Kingdom' && has(user.beta)",
+			"device.platform == 'apns' && device.app_version >= '2.4' && device.language == 'en'",
+		] {
+			let estimate = app
+				.call(leptoskit_notifications::catalogue::EstimateAudience {
+					target: SendTarget::Condition(condition.into()),
+					category: None,
+				})
+				.await
+				.unwrap();
+			assert!(estimate.exact, "{condition}");
+			walk.push(estimate.targeted);
+		}
+
+		assert_eq!(walk, [8, 3, 2, 1, 1, 1]);
 	}
 }

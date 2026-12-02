@@ -1,0 +1,32 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.to_string(), \"<draft>\")"
+---
+div [composer-audience]
+  "2 · Audience"
+  div [field:audience]
+    "Who it goes to"
+    div role=radiogroup label="Who it goes to"
+      button role=radio label="Everyone"
+        "Everyone"
+      button role=radio label="A topic"
+        "A topic"
+      button role=radio label="People who match…"
+        "People who match…"
+  button [audience-more]
+    "Advanced"
+  section [audience-more-panel]
+    button [audience:people]
+      "Specific people"
+    "Up to 1,000 people, named by the ids your app gives them in the service."
+  div [field:people]
+    "People's ids"
+    "0a0a0000-0000-7000-8000-000000000001\n0a0a0000-0000-7000-8000-000000000002"
+    "One per line, or separated by commas: the ids your app names people by in the service. Up to 1,000."
+    span [people-count]
+      "2 people named."
+  div [audience-meter]
+    div [reach] role=status label="About 2 people · 2 after opt-outs from news · 1 with a device, on iOS and macOS"
+      "About 2 people"
+      "· 2 after opt-outs from news"
+      "· 1 with a device, on iOS and macOS"

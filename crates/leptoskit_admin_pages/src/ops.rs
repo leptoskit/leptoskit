@@ -18,8 +18,11 @@ use serde::Serialize;
 use crate::components::Tone;
 use crate::model::Pulse;
 use crate::model::live::Arrival;
+use crate::model::notifications::Choice;
+use crate::model::notifications::ChoicesOf;
 use crate::model::notifications::MessageFields;
 use crate::model::notifications::Proofs;
+use crate::model::notifications::Reach;
 use crate::model::notifications::Saved;
 use crate::model::notifications::Source;
 
@@ -101,14 +104,44 @@ pub async fn compose_new(cx: &rpc::ActionCx) -> rpc::Result<String> {
 /// Saves what the composer's fields hold over draft `id`, made from
 /// `revision`. A draft someone changed since is not overwritten: the answer
 /// says who.
+///
+/// `audience` is who it goes to, once the page holds a whole audience: the
+/// last one it could make, which a half-built condition doesn't replace.
+/// Without one, the draft keeps the audience it has.
 #[rpc::action(crate = "leptoskit::rpc")]
 pub async fn compose_save(
 	cx: &rpc::ActionCx,
 	id: String,
 	revision: u32,
 	message: MessageFields,
+	#[serde(default, skip_serializing_if = "Option::is_none")] audience: Option<
+		leptoskit_notifications::SendTarget,
+	>,
 ) -> rpc::Result<Saved> {
-	composer(cx)?.0.save(id, revision, message).await
+	composer(cx)?.0.save(id, revision, message, audience).await
+}
+
+/// About how many people `target` reaches now, and how many of them opted
+/// out of `category`, counted by the service and said as the audience
+/// meter says it.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_estimate(
+	cx: &rpc::ActionCx,
+	target: leptoskit_notifications::SendTarget,
+	#[serde(default)] category: String,
+) -> rpc::Result<Reach> {
+	composer(cx)?.0.estimate(target, category).await
+}
+
+/// What an audience picker offers for `prefix`: the topics, or one
+/// attribute key's values, each with how many people it stands for.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_choices(
+	cx: &rpc::ActionCx,
+	of: ChoicesOf,
+	#[serde(default)] prefix: String,
+) -> rpc::Result<Vec<Choice>> {
+	composer(cx)?.0.choices(of, prefix).await
 }
 
 /// What each provider would be sent for draft `id` with the composer's
@@ -151,13 +184,29 @@ pub trait Compose: Send + Sync + 'static {
 	/// A new draft, and its composer's address.
 	fn create(&self) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
 
-	/// Saves `message` over draft `id`, made from `revision`.
+	/// Saves `message` over draft `id`, made from `revision`, and
+	/// `audience` as who it goes to, when the page holds one.
 	fn save(
 		&self,
 		id: String,
 		revision: u32,
 		message: MessageFields,
+		audience: Option<leptoskit_notifications::SendTarget>,
 	) -> futures::future::BoxFuture<'static, rpc::Result<Saved>>;
+
+	/// About how many people `target` reaches, with `category`'s opt-outs.
+	fn estimate(
+		&self,
+		target: leptoskit_notifications::SendTarget,
+		category: String,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Reach>>;
+
+	/// The topics, or one key's values, that start with `prefix`.
+	fn choices(
+		&self,
+		of: ChoicesOf,
+		prefix: String,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Vec<Choice>>>;
 
 	/// Measures draft `id` with `message` in place.
 	fn preview(

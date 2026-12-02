@@ -113,8 +113,32 @@ main [main]
           "The id your app gave the channel when it configured it. A channel the device doesn't have falls back to your app's default."
     div [composer-audience]
       "2 · Audience"
-      "comes next"
-      "Who it goes to comes next: everyone, a topic, people who match a sentence you build, or named people, with how many that is as you build it."
+      div [field:audience]
+        "Who it goes to"
+        div role=radiogroup label="Who it goes to"
+          button role=radio label="Everyone"
+            "Everyone"
+          button role=radio label="A topic"
+            "A topic"
+          button role=radio label="People who match…"
+            "People who match…"
+      button [audience-more]
+        "Advanced"
+      section [audience-more-panel]
+        button [audience:people]
+          "Specific people"
+        "Up to 1,000 people, named by the ids your app gives them in the service."
+      div [field:topic]
+        "Topic"
+        input role=combobox label="Topic" placeholder="topic"
+        div role=listbox
+          div role=option label="news.product"
+            "news.product"
+            "4 subscribers"
+        "Only topics someone is subscribed to are listed: a topic nobody holds doesn't exist yet."
+      div [audience-meter]
+        div [reach] role=status label="Nobody yet"
+          "Nobody yet"
     div [composer-delivery]
       "3 · Delivery"
       "comes next"

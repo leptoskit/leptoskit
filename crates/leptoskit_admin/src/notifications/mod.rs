@@ -5,6 +5,7 @@
 //! service they say which variables to set; when the service doesn't
 //! answer they say so, and show nothing they would have to guess.
 
+pub(crate) mod addressing;
 pub(crate) mod audiences;
 pub(crate) mod client;
 pub(crate) mod compose;

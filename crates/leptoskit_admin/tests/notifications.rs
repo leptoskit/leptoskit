@@ -1089,6 +1089,14 @@ async fn who_may_only_read_is_refused_every_change_before_the_service_is_asked()
 			"compose_archive",
 			serde_json::json!({ "id": draft, "revision": 1 }),
 		),
+		(
+			"compose_estimate",
+			serde_json::json!({ "target": { "topic": "news.product" }, "category": "news" }),
+		),
+		(
+			"compose_choices",
+			serde_json::json!({ "of": "Topics", "prefix": "news" }),
+		),
 	] {
 		let (status, body) = op(&world, &mut ada, name, arguments.clone()).await;
 		assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
@@ -1122,4 +1130,536 @@ async fn who_may_only_read_is_refused_every_change_before_the_service_is_asked()
 	let outline = outline(&html);
 	assert!(!outline.contains("row:archive"), "{outline}");
 	assert!(!outline.contains("write-notification"), "{outline}");
+}
+
+// ── The audience card ──────────────────────────────────────────────────
+//
+// Card 2 of the composer: who a draft goes to, saved with the rest of it,
+// and how many people that is, counted by the service as the app.
+
+/// The service's own estimate of `target`, with `category`'s opt-outs.
+async fn estimated(
+	notifications: &NotificationsFixture,
+	target: leptoskit_notifications::SendTarget,
+	category: Option<&str>,
+) -> leptoskit_notifications::catalogue::AudienceEstimate {
+	notifications
+		.app()
+		.call(leptoskit_notifications::catalogue::EstimateAudience {
+			target,
+			category: category.map(str::to_owned),
+		})
+		.await
+		.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_estimate_answers_the_services_own_counts() {
+	let (notifications, world, _) = seeded().await;
+	let mut ada = world.ada().await;
+
+	// Four people hold `news.product`; Alan opted out of `news`; Ada has
+	// a phone.
+	let service = estimated(
+		&notifications,
+		leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		Some("news"),
+	)
+	.await;
+	assert_eq!(
+		(service.targeted, service.delivered, service.exact),
+		(4, 3, true)
+	);
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "topic": "news.product" }, "category": "news" }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert!(!body.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+		serde_json::json!({
+			"people": format!("About {} people", service.targeted),
+			"after_opt_outs": format!("{} after opt-outs from news", service.delivered),
+			"devices": "1 with a device",
+			"platforms": [["iOS and macOS", "1"]],
+			"exact": true,
+		})
+	);
+
+	// Without a category nobody is left out, and the meter doesn't say
+	// so.
+	let (_, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "condition": "user.plan == 'pro'" } }),
+	)
+	.await;
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["people"], "About 3 people", "{reach}");
+	assert_eq!(reach.get("after_opt_outs"), None, "{reach}");
+
+	// Everyone always needs the broadcast role to send.
+	let (_, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": "everyone", "category": "news" }),
+	)
+	.await;
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["people"], "About 4 people", "{reach}");
+	assert!(
+		reach["broadcast"]
+			.as_str()
+			.unwrap()
+			.starts_with("Sending to everyone needs the notifications.broadcast role"),
+		"{reach}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_audience_is_counted_at_least_and_needs_the_broadcast_role() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let app = notifications.app();
+
+	// Six thousand more people: past what an estimate walks.
+	for batch in 0..6_u128 {
+		app.call(leptoskit_notifications::SetPersonAttributes {
+			persons: (0..1_000)
+				.map(|n| uuid::Uuid::from_u128(0xB000_0000 + batch * 1_000 + n))
+				.collect(),
+			set: [("cohort".to_owned(), "bulk".to_owned())].into(),
+			remove: Vec::new(),
+		})
+		.await
+		.unwrap();
+	}
+
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(NotificationRoles::default().broadcast_over(5)),
+	)
+	.await;
+	let mut ada = world.ada().await;
+
+	// The service stops counting at five thousand, and says so.
+	let service = estimated(
+		&notifications,
+		leptoskit_notifications::SendTarget::Condition("user.cohort == 'bulk'".into()),
+		None,
+	)
+	.await;
+	assert!(!service.exact, "{service:?}");
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "condition": "user.cohort == 'bulk'" } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["exact"], false, "{reach}");
+	assert_eq!(
+		reach["people"],
+		format!(
+			"At least {} people",
+			leptoskit_admin_test_thousands(service.targeted)
+		),
+		"{reach}"
+	);
+	assert!(
+		reach["broadcast"]
+			.as_str()
+			.unwrap()
+			.starts_with("Over 5 people: sending it will need the notifications.broadcast role"),
+		"{reach}"
+	);
+
+	// A topic is walked through its subscribers: four, counted whole, and
+	// not over five.
+	let (_, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "topic": "news.product" } }),
+	)
+	.await;
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["exact"], true, "{reach}");
+	assert_eq!(reach["people"], "About 4 people", "{reach}");
+	assert_eq!(reach.get("broadcast"), None, "{reach}");
+
+	// A condition is judged person by person, so a narrow one among many
+	// people is counted only as far as the walk went: it may be over five,
+	// and says so rather than staying quiet.
+	let (_, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "condition": "user.plan == 'pro'" } }),
+	)
+	.await;
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["exact"], false, "{reach}");
+	assert!(
+		reach["broadcast"].as_str().unwrap().starts_with(
+			"The service counted only part of this audience, so it may be over 5 people"
+		),
+		"{reach}"
+	);
+
+	// Past the threshold by default, a count that stopped short may be
+	// over it, and says that.
+	let world =
+		world_with_notifications(Some(notifications.connection(NOTIFICATIONS_TOKEN)), None).await;
+	let mut ada = world.ada().await;
+	let (_, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": { "condition": "user.cohort == 'bulk'" } }),
+	)
+	.await;
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert!(
+		reach["broadcast"]
+			.as_str()
+			.unwrap()
+			.contains("may be over 10,000"),
+		"{reach}"
+	);
+}
+
+/// The part of an outline under the element with test id `id`, wherever
+/// it sits, moved to the left edge.
+fn subtree(outline: &str, id: &str) -> String {
+	let mut out = String::new();
+	let mut under: Option<usize> = None;
+
+	for line in outline.lines() {
+		let depth = line.len() - line.trim_start().len();
+
+		match under {
+			Some(top) if depth > top => {}
+			Some(_) => under = None,
+			None => {}
+		}
+
+		if under.is_none() && line.contains(&format!("[{id}]")) {
+			under = Some(depth);
+		}
+
+		if let Some(top) = under {
+			out.push_str(&line[top..]);
+			out.push('\n');
+		}
+	}
+
+	out
+}
+
+/// `1204` as `1,204`.
+fn leptoskit_admin_test_thousands(value: u32) -> String {
+	let digits = value.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index) % 3 == 0 {
+			out.push(',');
+		}
+
+		out.push(digit);
+	}
+
+	out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pickers_offer_the_services_topics_and_values() {
+	let (_notifications, world, mut ada) = composing().await;
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_choices",
+		serde_json::json!({ "of": "Topics", "prefix": "news" }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+		serde_json::json!([
+			{ "label": "news.product", "detail": "4 subscribers", "targetable": true },
+		])
+	);
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_choices",
+		serde_json::json!({ "of": { "Values": { "key": "plan" } } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+		serde_json::json!([{ "label": "pro", "detail": "3 people", "targetable": true }])
+	);
+	assert!(!body.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_audience_saves_into_the_drafts_target() {
+	use leptoskit_notifications::SendTarget;
+
+	let (notifications, world, mut ada) = composing().await;
+	let (_, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	let id = edited(&serde_json::from_str::<String>(&body).unwrap());
+	let mut revision = 1;
+
+	for (audience, target) in [
+		(serde_json::json!("everyone"), SendTarget::Everyone),
+		(
+			serde_json::json!({ "topic": "news.product" }),
+			SendTarget::Topic("news.product".into()),
+		),
+		(
+			serde_json::json!({ "condition": "'news.product' in topics && user.plan == 'pro'" }),
+			SendTarget::Condition("'news.product' in topics && user.plan == 'pro'".into()),
+		),
+		(
+			serde_json::json!({ "recipients": [person("ada"), person("grace")] }),
+			SendTarget::Recipients(vec![person("ada"), person("grace")]),
+		),
+	] {
+		let (status, body) = op(
+			&world,
+			&mut ada,
+			"compose_save",
+			serde_json::json!({
+				"id": id,
+				"revision": revision,
+				"message": fields("Half price"),
+				"audience": audience,
+			}),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		revision += 1;
+		assert_eq!(
+			serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+			serde_json::json!({ "Saved": { "revision": revision } })
+		);
+		let saved = campaign(&notifications, id).await;
+		assert_eq!(saved.draft.target.as_ref(), Some(&target));
+	}
+
+	// A save without an audience keeps the one the draft has: a page whose
+	// condition is half built sends none.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({ "id": id, "revision": revision, "message": fields("Later") }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	revision += 1;
+	let saved = campaign(&notifications, id).await;
+	assert_eq!(saved.draft.spec.title, "Later");
+	assert_eq!(
+		saved.draft.target,
+		Some(SendTarget::Recipients(vec![person("ada"), person("grace")]))
+	);
+
+	// Saving is still not an event, whatever the audience.
+	let events = notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CampaignEvents {
+			id,
+			page: leptoskit_rpc::PageArgs::first(10),
+		})
+		.await
+		.unwrap();
+	assert_eq!(events.items.len(), 1, "{:?}", events.items);
+
+	// An audience that isn't one is refused with why, and nothing is saved.
+	for (audience, why) in [
+		(
+			serde_json::json!({ "condition": "!('news.product' in topics)" }),
+			"must not match a person who holds no topics",
+		),
+		(
+			serde_json::json!({ "topic": "news product" }),
+			"a topic name uses the characters FCM accepts",
+		),
+		(
+			serde_json::json!({ "recipients": [] }),
+			"1 to 1000 recipients",
+		),
+	] {
+		let (status, body) = op(
+			&world,
+			&mut ada,
+			"compose_save",
+			serde_json::json!({
+				"id": id,
+				"revision": revision,
+				"message": fields("Never"),
+				"audience": audience,
+			}),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+		let refused = answer["Refused"]
+			.as_str()
+			.unwrap_or_else(|| panic!("{answer}"));
+		assert!(refused.starts_with("The audience isn't one: "), "{refused}");
+		assert!(refused.contains(why), "{refused}");
+		assert_eq!(campaign(&notifications, id).await.revision, revision);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_estimate_that_isnt_one_is_refused_with_why() {
+	let (notifications, world, mut ada) = composing().await;
+
+	for (target, why) in [
+		(
+			serde_json::json!({ "condition": "'news.product' in topics &&" }),
+			"(at byte 27)",
+		),
+		(
+			serde_json::json!({ "topic": "news product" }),
+			"a topic name uses the characters FCM accepts",
+		),
+		(
+			serde_json::json!({ "recipients": [] }),
+			"1 to 1000 recipients",
+		),
+	] {
+		let (status, body) = op(
+			&world,
+			&mut ada,
+			"compose_estimate",
+			serde_json::json!({ "target": target }),
+		)
+		.await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+		assert!(body.contains("can't be counted"), "{body}");
+		assert!(body.contains(why), "{body}");
+	}
+
+	assert!(
+		notifications.rpc_calls().is_empty(),
+		"the service wasn't asked to count what isn't an audience"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_composer_shows_each_audience() {
+	use leptoskit_notifications::SendTarget;
+	use leptoskit_notifications::campaign::CampaignDraft;
+
+	let (notifications, world, _) = seeded().await;
+	let mut ada = world.ada().await;
+
+	for (name, target) in [
+		("audience_none", None),
+		("audience_everyone", Some(SendTarget::Everyone)),
+		(
+			"audience_topic",
+			Some(SendTarget::Topic("news.product".into())),
+		),
+		(
+			"audience_sentence",
+			Some(SendTarget::Condition(
+				"'news.product' in topics && (user.plan == 'pro' || user.plan == 'team') && \
+				 !(device.platform == 'web_push')"
+					.into(),
+			)),
+		),
+		(
+			"audience_by_hand",
+			Some(SendTarget::Condition(
+				"'news.product' in topics && !(user.plan == 'pro' && has(user.beta))".into(),
+			)),
+		),
+		(
+			"audience_people",
+			Some(SendTarget::Recipients(vec![person("ada"), person("grace")])),
+		),
+	] {
+		let saved = notifications
+			.app()
+			.call(leptoskit_notifications::campaign::CreateCampaign {
+				draft: CampaignDraft {
+					name: "Spring sale".into(),
+					spec: leptoskit_notifications::SendSpec {
+						category: "news".into(),
+						title: "Half price today".into(),
+						..leptoskit_notifications::SendSpec::default()
+					},
+					target,
+					note: None,
+				},
+				by: "grace@example.com".into(),
+			})
+			.await
+			.unwrap();
+		let path = format!("{BASE}/notifications/campaigns/{}/edit", saved.id);
+		let (status, html) = page(&world, &mut ada, &path).await;
+		assert_eq!(status, StatusCode::OK, "{name}: {html}");
+		assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+		insta::assert_snapshot!(
+			name,
+			subtree(&outline(&html), "composer-audience").replace(&saved.id.to_string(), "<draft>")
+		);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_may_only_read_sees_the_audience_and_isnt_counted_for() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let [draft, _, _] = notifications.seed_campaigns().await;
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(NotificationRoles::default().compose(["writer"])),
+	)
+	.await;
+	let mut ada = world.ada().await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	let (status, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/notifications/campaigns/{draft}/edit"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let card = subtree(&outline(&html), "composer-audience");
+	assert!(card.contains("news.product"), "{card}");
+	assert!(
+		card.contains("Counting an audience needs the role that writes notifications"),
+		"{card}"
+	);
+	let asked: Vec<String> = notifications
+		.rpc_calls()
+		.into_iter()
+		.map(|(name, _)| name)
+		.collect();
+	assert!(
+		!asked.iter().any(|name| name == "estimate_audience"),
+		"{asked:?}"
+	);
 }
