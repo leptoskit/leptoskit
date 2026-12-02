@@ -1372,6 +1372,21 @@ in
       description = "Validate the release configuration and changesets.";
       binary = "bash";
     };
+    # Not wired into lint:all or lint:push yet: the devenv-pinned monochange
+    # predates the `[ci]` schema fields used by `monochange/actions/ci`.
+    "lint:ci" = {
+      exec = ''
+        set -euo pipefail
+        monochange ci check \
+          --workflow .github/workflows/ci.yml \
+          --workflow .github/workflows/main-verification.yml \
+          --workflow .github/workflows/native-ui.yml \
+          --workflow .github/workflows/harmonyos.yml \
+          --workflow .github/workflows/notifications-native.yml
+      '';
+      description = "Check the [ci] gate configuration against the five gated GitHub workflows.";
+      binary = "bash";
+    };
     "release:preview" = {
       exec = ''
         set -euo pipefail

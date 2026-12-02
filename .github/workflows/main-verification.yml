@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -27,8 +28,50 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  gate:
+    name: ci gatekeeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reserved for a future OIDC-authenticated model call.
+      id-token: write
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: restore the gate decision memory
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-gate
+          restore-keys: monochange-ci-memory-
+
+      - name: decide which jobs must run
+        id: gate
+        uses: monochange/actions/ci@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
+        with:
+          on-error: run-all
+
+      # `ci verify` reads the changed files and the verdict the gate would have
+      # given (`would_run`) from the decide record written on this runner.
+      - name: save the gate decide record for main verification
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-gate
+
   linux-shards:
     name: Linux tests (${{ matrix.shard }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-shards'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -106,6 +149,8 @@ jobs:
 
   linux-guests-and-jni:
     name: Linux code push, Wasm guests, GTK4 parity, and Kotlin/JNI
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-guests-and-jni'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -245,6 +290,8 @@ jobs:
 
   linux-wasm-and-browser:
     name: Wasm Clippy, Rive, and browser suites
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-wasm-and-browser'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -367,6 +414,8 @@ jobs:
 
   macos:
     name: macOS Clippy, AppKit/plugins, platform probe, and Swift bridge
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos'] }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -426,6 +475,8 @@ jobs:
 
   macos-cli:
     name: macOS CLI tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-cli'] }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -449,6 +500,8 @@ jobs:
 
   windows:
     name: Windows Clippy, Win32/plugins, and platform probe
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows'] }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -482,6 +535,8 @@ jobs:
 
   windows-cli:
     name: Windows CLI and app broker tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-cli'] }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -510,6 +565,8 @@ jobs:
 
   ios:
     name: iOS Clippy, simulator probe, and mobile code push
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios'] }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -594,6 +651,8 @@ jobs:
 
   android:
     name: Android Clippy, emulator probe, and mobile code push
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['android'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -673,3 +732,50 @@ jobs:
             ${{ runner.temp }}/mobile-codepush-android/*.log
             ${{ runner.temp }}/mobile-codepush-android/screenshots
           if-no-files-found: ignore
+
+  ci-verify:
+    name: ci gatekeeper outcome
+    needs:
+      - gate
+      - linux-shards
+      - linux-guests-and-jni
+      - linux-wasm-and-browser
+      - macos
+      - macos-cli
+      - windows
+      - windows-cli
+      - ios
+      - android
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: restore the gate decision memory
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-verified
+          restore-keys: |
+            monochange-ci-memory-${{ github.run_id }}-
+            monochange-ci-memory-
+
+      - name: verify gate decisions against the actual outcomes
+        uses: monochange/actions/ci@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
+        with:
+          mode: verify
+          needs: ${{ toJSON(needs) }}
+          decisions: ${{ needs.gate.outputs.decisions || '{}' }}
+
+      - name: save the updated gate decision memory
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-verified

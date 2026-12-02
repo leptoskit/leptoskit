@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,8 +22,41 @@ concurrency:
   group: native-ui-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  gate:
+    name: ci gatekeeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reserved for a future OIDC-authenticated model call.
+      id-token: write
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: restore the gate decision memory
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-gate
+          restore-keys: monochange-ci-memory-
+
+      - name: decide which jobs must run
+        id: gate
+        uses: monochange/actions/ci@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
+        with:
+          on-error: run-all
+
   mobile:
     name: native ${{ matrix.platform }} dialogs and pixels
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['native-ui-mobile'] }}
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +188,8 @@ jobs:
             target/native-ui/*.log
   macos:
     name: native macOS dialogs and pixels
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['native-ui-macos'] }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -187,6 +223,8 @@ jobs:
             target/native-ui/*.log
   windows:
     name: native Windows dialogs and pixels
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['native-ui-windows'] }}
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -210,6 +248,8 @@ jobs:
             target/native-ui/*.log
   linux:
     name: native Linux dialogs and pixels
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['native-ui-linux'] }}
     # Its 6.8 Azure kernel supplies vgem; newer Azure kernels omit it.
     # The desktop itself runs Ubuntu 26.04 in the container.
     runs-on: ubuntu-22.04
