@@ -794,6 +794,41 @@ pub(crate) async fn offer_invite_plan(
 	Ok(OfferOutcome::Applied { woke })
 }
 
+/// Grants `plan` to `organization`, the personal organisation of someone
+/// `operator` just let in from the waitlist, for `days` or until revoked.
+/// Answers whether workers should be woken.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn grant_on_admission(
+	tx: &Tx,
+	services: &Services,
+	organization: &mut Organization,
+	plan: &str,
+	days: Option<u32>,
+	operator: Id<Account>,
+) -> rpc::Result<bool> {
+	let Put { from, .. } = put(
+		tx,
+		organization,
+		Terms {
+			plan: plan.to_owned(),
+			days,
+			trial: false,
+			note: "let in from the waitlist".to_owned(),
+			granted_by: Some(operator),
+			invite: None,
+		},
+	)
+	.await?;
+
+	match from {
+		Some(_) => moved(tx, services, organization).await,
+		None => Ok(false),
+	}
+}
+
 /// The live grant `organization` has, for the billing page: its plan, when it
 /// ends, whether it is the trial, and whether nothing pays for usage beyond
 /// what the plan includes. An expired grant that has not been swept is not

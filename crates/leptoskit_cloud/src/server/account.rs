@@ -106,6 +106,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		}
 		_ => true,
 	};
+	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -113,6 +114,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		via: caller.via(),
 		operator,
 		admitted,
+		waitlisted,
 		organizations,
 		token,
 	})
@@ -698,6 +700,7 @@ pub(crate) async fn accept_invitation(
 		.insert(cx.tx())
 		.await
 		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(cx.tx(), account).await?;
 	}
 
 	audit::record(
@@ -843,6 +846,7 @@ pub(crate) async fn redeem_cloud_invite(
 		.insert(tx)
 		.await
 		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(tx, account).await?;
 	}
 
 	// An invite is used and permanently recorded as redeemed only when it

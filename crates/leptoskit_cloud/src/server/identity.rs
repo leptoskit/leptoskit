@@ -313,7 +313,12 @@ fn allows_uninvited(path: &str) -> bool {
 		.strip_prefix("/rpc/")
 		.or_else(|| path.strip_prefix("/api/"));
 	match op {
-		Some(name) => matches!(name, "whoami" | "redeem_cloud_invite" | "accept_invitation"),
+		Some(name) => {
+			matches!(
+				name,
+				"whoami" | "redeem_cloud_invite" | "accept_invitation" | "join_waitlist"
+			)
+		}
 		// Non-RPC SSR page renders (e.g. `/welcome`, `/invitations/...`) read
 		// `whoami` in-process; `/live` requires admission first.
 		None => path != "/live" && !path.starts_with("/live/"),

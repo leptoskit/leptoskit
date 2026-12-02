@@ -12,6 +12,7 @@ mod support;
 use leptoskit_cloud::server::Control;
 use support::grants;
 use support::scenarios;
+use support::waitlist;
 
 #[tokio::test]
 async fn a_personal_organization_is_made_once() {
@@ -395,4 +396,24 @@ async fn the_plan_grants_migration_keeps_every_plan() {
 		.await
 		.expect("an in-memory database");
 	grants::the_migration_keeps_every_plan(&db, leptoskit_cloud::MIGRATIONS).await;
+}
+
+#[tokio::test]
+async fn the_waitlist_is_closed_unless_invite_only() {
+	let app = support::app_on(sqlite().await).await;
+	waitlist::the_waitlist_is_closed_unless_invite_only(&app).await;
+}
+
+#[tokio::test]
+async fn people_wait_until_an_operator_lets_them_in() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::people_wait_until_an_operator_lets_them_in(&app).await;
+}
+
+#[tokio::test]
+async fn an_invite_lets_a_waiting_person_in_too() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::an_invite_lets_a_waiting_person_in_too(&app).await;
 }

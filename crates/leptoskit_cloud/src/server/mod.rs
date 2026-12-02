@@ -50,6 +50,7 @@ mod throttle;
 pub mod tokens;
 pub(crate) mod uploads;
 mod vault;
+pub(crate) mod waitlist;
 pub(crate) mod workers;
 
 use std::sync::Arc;

@@ -179,6 +179,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Person if matches!(operation, "accept_invitation" | "redeem_cloud_invite") => {
 			return Outcome::Answered(404);
 		}
+		// The matrix's control plane isn't invite-only, so it has no
+		// waitlist.
+		Requirement::Person if operation == "join_waitlist" => {
+			return Outcome::Refused(409, "waitlist_closed");
+		}
 		// A pairing code is its own credential: whoever holds the fixture's
 		// pairs a worker with it.
 		Requirement::Pairing | Requirement::SignedIn | Requirement::Person => {
@@ -580,6 +585,7 @@ impl Fixture {
 		match operation {
 			"rpc.inbox" => json!({ "limit": 10 }),
 			"rpc.mark_read" | "rpc.job_status" | "rpc.cancel_job" => json!({ "id": nothing }),
+			"admit_from_waitlist" => json!({ "entry": nothing }),
 			"rpc.mark_all_read"
 			| "whoami"
 			| "organizations"
@@ -590,6 +596,8 @@ impl Fixture {
 			| "plans"
 			| "cloud_invites"
 			| "plan_grants"
+			| "waitlist"
+			| "join_waitlist"
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"
@@ -1016,6 +1024,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 				// The matrix's control plane has no catalogue to grant from.
 				"grant_plan" => Outcome::Refused(409, "unpriced"),
 				"revoke_plan_grant" => Outcome::Refused(404, "grant_not_found"),
+				"admit_from_waitlist" => Outcome::Refused(404, "entry_not_found"),
 				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),
 				"record_solana_collection" => Outcome::Refused(409, "collection_not_reserved"),
 				_ => Outcome::Answered(200),

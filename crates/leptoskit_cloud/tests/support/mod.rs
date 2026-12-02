@@ -22,6 +22,7 @@ pub mod review;
 pub mod scenarios;
 pub mod shipping;
 pub mod subscriptions;
+pub mod waitlist;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

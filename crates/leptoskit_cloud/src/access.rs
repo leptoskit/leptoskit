@@ -419,6 +419,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	),
 	("accept_invitation", Requirement::Person),
 	("redeem_cloud_invite", Requirement::Person),
+	("join_waitlist", Requirement::Person),
 	(
 		"invitations",
 		Requirement::Organization(Permission::ManageMembers),
@@ -628,6 +629,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("grant_plan", Requirement::Operator),
 	("revoke_plan_grant", Requirement::Operator),
 	("plan_grants", Requirement::Operator),
+	("waitlist", Requirement::Operator),
+	("admit_from_waitlist", Requirement::Operator),
 	("solana_collectible_subscriptions", Requirement::Operator),
 	("reserve_solana_collection", Requirement::Operator),
 	("reconcile_solana_collections", Requirement::Operator),
