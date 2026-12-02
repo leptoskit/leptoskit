@@ -171,9 +171,19 @@ pub enum Command {
 	Cloud(crate::cloud::CloudArgs),
 	/// Runs the admin: analytics, infrastructure and lessons, signed in
 	/// through the main site.
+	///
+	/// The admin is its own binary, installed with `cargo install
+	/// leptoskit_admin`, so `lk` doesn't carry it. `lk admin` runs it with
+	/// these arguments; `lk admin serve --help` lists them.
 	Admin {
-		#[command(subcommand)]
-		command: crate::admin::AdminCommand,
+		/// The admin's command and its arguments, such as `serve --project
+		/// …`.
+		#[arg(
+			trailing_var_arg = true,
+			allow_hyphen_values = true,
+			value_name = "ARGS"
+		)]
+		args: Vec<std::ffi::OsString>,
 	},
 	/// Primary self-hosted track.
 	#[command(
@@ -890,7 +900,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		}
 		Command::Console { command } => crate::console::run(command),
 		Command::Cloud(args) => crate::cloud::run(&args),
-		Command::Admin { command } => crate::admin::run(command),
+		Command::Admin { args } => crate::admin::run(&args),
 		Command::Infra { command } => crate::console::infra(command),
 		Command::Deploy(args) => crate::console::deploy(&args),
 		Command::Verify { command } => crate::verify::run(command),
