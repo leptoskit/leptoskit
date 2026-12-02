@@ -77,11 +77,14 @@ def inspect_graph(metadata, packages, preset):
         expected = packages.get(name)
         if expected is None:
             raise ValueError(f"{preset}: {name} has no checked package archive")
+        # Resolve both sides: on Windows, resolving a rooted path adds the
+        # current drive, so an unresolved expected path never compares equal.
         manifest = Path(package["manifest_path"]).resolve()
+        expected_manifest = (expected["path"] / "Cargo.toml").resolve()
         if (
             package.get("source") is not None
             or package["version"] != expected["version"]
-            or manifest != expected["path"] / "Cargo.toml"
+            or manifest != expected_manifest
         ):
             raise ValueError(f"{preset}: {name} did not resolve from its package archive")
         resolved[name] = sorted(nodes[package["id"]]["features"])
