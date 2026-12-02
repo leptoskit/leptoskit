@@ -1330,7 +1330,16 @@ async fn a_code_redeemed_twice_at_once_ends_what_it_started() {
 /// Moves every session's sign-in `minutes` into the past, as time passing
 /// would: the auth pack's own table, in SQL, since only it writes there.
 async fn signed_in_ago(app: &App, minutes: i64) -> leptoskit_db::Timestamp {
-	let then = leptoskit_db::now() - chrono::TimeDelta::minutes(minutes);
+	signed_in_at(
+		app,
+		leptoskit_db::now() - chrono::TimeDelta::minutes(minutes),
+	)
+	.await
+}
+
+/// Dates every session's sign-in at `then`, as a sign-in that took a while
+/// to come back would be.
+async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit_db::Timestamp {
 	let (table, value) = match app.db.dialect() {
 		leptoskit_db::Dialect::Postgres => {
 			(
@@ -1501,5 +1510,179 @@ async fn prompt_login_never_loosens_the_apps_own_max_age() {
 			back.starts_with(CALLBACK) || back.starts_with("/consent?"),
 			"{back}"
 		);
+	}
+}
+
+/// `url` with `name` set to `value`, or taken out with `None`.
+fn with_param(url: &str, name: &str, value: Option<&str>) -> String {
+	let (path, query) = url.split_once('?').unwrap_or((url, ""));
+	let mut pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+		.into_owned()
+		.filter(|(key, _)| key != name)
+		.collect();
+
+	if let Some(value) = value {
+		pairs.push((name.to_owned(), value.to_owned()));
+	}
+
+	let query = url::form_urlencoded::Serializer::new(String::new())
+		.extend_pairs(pairs)
+		.finish();
+	format!("{path}?{query}")
+}
+
+#[tokio::test]
+async fn asking_again_counts_any_sign_in_after_it_was_asked() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(db).await;
+		let (client_id, _) = app.register(ClientAuth::SecretBasic, &["openid"]).await;
+		let cookie = app.sign_in("ada@example.com").await;
+
+		for max_age in ["0", "1"] {
+			signed_in_ago(&app, 2).await;
+
+			// The app asks Ada to sign in again, right now: `max_age=0`, or a
+			// second.
+			let asked = leptoskit_db::now();
+			let url = App::authorize_url(
+				&client_id,
+				"openid",
+				&[("prompt", "login"), ("max_age", max_age)],
+			);
+			let to = location(&app.get(&url, Some(&cookie)).await);
+			assert!(to.starts_with("/sign-in?"), "{to}");
+			let return_to = param(&to, "return_to").unwrap();
+
+			// Coming back with her old sign-in doesn't do.
+			let again = location(&app.get(&return_to, Some(&cookie)).await);
+			assert!(again.starts_with("/sign-in?"), "{max_age}: {again}");
+
+			// She signs in again, and her second step takes a couple of
+			// seconds, longer than the app's `max_age`. It still counts: she
+			// signed in after she was asked, so she isn't sent round again.
+			let fresh = app.sign_in("ada@example.com").await;
+			signed_in_at(&app, asked - chrono::TimeDelta::seconds(2)).await;
+			let back = location(&app.get(&return_to, Some(&fresh)).await);
+			assert!(
+				back.starts_with(CALLBACK) || back.starts_with("/consent?"),
+				"{max_age}: {back}"
+			);
+
+			// What says when she was asked holds only for that very request,
+			// and only as this server wrote it.
+			for changed in [
+				with_param(&return_to, "state", Some("another")),
+				with_param(&return_to, "login_after", Some("forged")),
+				with_param(&return_to, "login_after", None),
+			] {
+				let back = location(&app.get(&changed, Some(&fresh)).await);
+				assert!(
+					back.starts_with("/sign-in?"),
+					"{max_age}: {changed}: {back}"
+				);
+			}
+		}
+	}
+}
+
+#[tokio::test]
+async fn asking_again_refuses_a_sign_in_from_before_whatever_the_max_age() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(db).await;
+		let (client_id, secret) = app.register(ClientAuth::SecretBasic, &["openid"]).await;
+		let secret = secret.unwrap();
+		let cookie = app.sign_in("ada@example.com").await;
+		signed_in_ago(&app, 2).await;
+
+		// The app asks Ada to sign in again, and allows an hour: her
+		// two-minute-old sign-in is from before it asked, so it doesn't do.
+		let url = App::authorize_url(
+			&client_id,
+			"openid",
+			&[("prompt", "login"), ("max_age", "3600")],
+		);
+		let to = location(&app.get(&url, Some(&cookie)).await);
+		let return_to = param(&to, "return_to").unwrap();
+		let again = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(again.starts_with("/sign-in?"), "{again}");
+
+		// Pushed, the same, and the way back says so for the sign-in page to
+		// pass on to the provider it signs in with.
+		let challenge = challenge(VERIFIER);
+		let pushed: leptoskit_idp::PushedAuthorization = body(
+			app.post_form(
+				"/oauth/par",
+				&[
+					("response_type", "code"),
+					("redirect_uri", CALLBACK),
+					("scope", "openid"),
+					("state", "pushed-state"),
+					("code_challenge", challenge.as_str()),
+					("code_challenge_method", "S256"),
+					("prompt", "login"),
+					("max_age", "3600"),
+				],
+				Some(&basic(&client_id, &secret)),
+			)
+			.await,
+		)
+		.await;
+		let query = url::form_urlencoded::Serializer::new(String::new())
+			.extend_pairs([
+				("client_id", client_id.as_str()),
+				("request_uri", pushed.request_uri.as_str()),
+			])
+			.finish();
+		let to = location(
+			&app.get(&format!("/oauth/authorize?{query}"), Some(&cookie))
+				.await,
+		);
+		assert!(to.starts_with("/sign-in?"), "{to}");
+		let return_to = param(&to, "return_to").unwrap();
+		assert_eq!(param(&return_to, "max_age").as_deref(), Some("300"));
+		assert!(param(&return_to, "login_after").is_some(), "{return_to}");
+		let again = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(again.starts_with("/sign-in?"), "{again}");
+
+		// The pushed request keeps when she was asked itself: the way back
+		// without it, or with another, is held to it just the same.
+		for changed in [
+			with_param(&return_to, "login_after", None),
+			with_param(&return_to, "login_after", Some("forged")),
+			with_param(&return_to, "max_age", Some("86400")),
+		] {
+			let back = location(&app.get(&changed, Some(&cookie)).await);
+			assert!(back.starts_with("/sign-in?"), "{changed}: {back}");
+		}
+
+		// Signed in again, it comes back with a code whose ID token says so.
+		let before = leptoskit_db::now().timestamp();
+		let fresh = app.sign_in("ada@example.com").await;
+		let mut back = location(&app.get(&return_to, Some(&fresh)).await);
+
+		if back.starts_with("/consent?") {
+			let decided = app
+				.post_json(
+					"/oauth/consent",
+					json!({ "request": param(&back, "request").unwrap(), "approve": true }),
+					Some(&fresh),
+				)
+				.await;
+			back = body::<ConsentRedirect>(decided).await.redirect_to;
+		}
+
+		assert!(back.starts_with(CALLBACK), "{back}");
+		let code = param(&back, "code").unwrap();
+		let tokens: TokenResponse = body(
+			app.exchange(&client_id, Some(&secret), &code, VERIFIER)
+				.await,
+		)
+		.await;
+		let id = claims(tokens.id_token.as_deref().unwrap());
+		assert!(id["auth_time"].as_i64().unwrap() >= before - 1, "{id}");
 	}
 }

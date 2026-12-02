@@ -87,7 +87,27 @@ pub struct AuthorizeRequest {
 	/// other parameter but `client_id`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub request_uri: Option<String>,
+	/// Set by this server, never by an app, when it sends someone to sign
+	/// in again for `prompt=login` or a `max_age`: the moment it asked,
+	/// less a few seconds, sealed with its keys and bound to every other
+	/// parameter of the request. A sign-in at or after that moment
+	/// satisfies the request, however long it took, and one from before
+	/// never does. Anything else here is ignored.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub login_after: Option<String>,
 }
+
+/// What a sealed `login_after` is bound to, besides the request itself.
+const LOGIN_AFTER_PURPOSE: &[u8] = b"leptoskit idp login_after";
+
+/// How long before someone is asked to sign in again a sign-in may have
+/// happened and still count: clocks and timestamps that round.
+const LOGIN_AFTER_LEEWAY: i64 = 5;
+
+/// How long asking someone to sign in again waits for them: past it, a
+/// sign-in is held to the request's `max_age` alone, and a stale one asks
+/// again.
+pub(crate) const LOGIN_AFTER_LIFETIME: i64 = 15 * 60;
 
 /// What to do with the browser after `GET /oauth/authorize`.
 #[derive(Debug)]
@@ -221,19 +241,27 @@ impl Idp {
 				return error("login_required", "the person isn't signed in");
 			}
 
-			return self.sign_in_redirect(original, &checked).await;
+			let again = checked.prompt == Prompt::Login;
+			return self.sign_in_redirect(original, &checked, again).await;
 		};
 
-		let elapsed = (leptoskit_db::now() - me.authenticated_at).num_seconds();
-		let stale = checked.prompt == Prompt::Login
-			|| checked.max_age.is_some_and(|max_age| elapsed > max_age);
+		// When they were asked to sign in again, any sign-in since counts,
+		// however long its second step took, and none from before does,
+		// whatever the `max_age`.
+		let stale = if let Some(after) = self.login_after(request) {
+			me.authenticated_at < after
+		} else {
+			let elapsed = (leptoskit_db::now() - me.authenticated_at).num_seconds();
+			checked.prompt == Prompt::Login
+				|| checked.max_age.is_some_and(|max_age| elapsed > max_age)
+		};
 
 		if stale {
 			if checked.prompt == Prompt::None {
 				return error("login_required", "the person must sign in again");
 			}
 
-			return self.sign_in_redirect(original, &checked).await;
+			return self.sign_in_redirect(original, &checked, true).await;
 		}
 
 		if checked
@@ -584,35 +612,92 @@ impl Idp {
 	}
 
 	/// Your sign-in page, returning to this same request once signed in.
-	/// `prompt=login` becomes a five-minute `max_age`, or the app's own when
-	/// it asked for less, so the request comes back satisfied rather than
-	/// asking again forever, and never accepts an older sign-in than the
-	/// app asked for. A pushed request keeps travelling by its
-	/// `request_uri`, changed the same way.
+	///
+	/// With `again`, for `prompt=login` or a sign-in older than the
+	/// request's `max_age`, the person must sign in again: the way back
+	/// carries `login_after`, the moment they were asked, and any sign-in
+	/// since satisfies the request, so it comes back satisfied rather than
+	/// asking forever, even with `max_age=0` or a slow second step.
+	/// `prompt=login` also becomes a five-minute `max_age`, or the app's
+	/// own when it asked for less, for the provider your sign-in page signs
+	/// in with to be held to (see `leptoskit_auth`'s `ProviderOptions`).
+	///
+	/// A pushed request keeps travelling by its `request_uri`, changed the
+	/// same way in its row, which is what counts; the way back repeats its
+	/// `max_age` and `login_after` only for your sign-in page to read.
 	async fn sign_in_redirect(
 		&self,
 		request: &AuthorizeRequest,
 		checked: &Checked,
+		again: bool,
 	) -> Result<AuthorizeOutcome> {
 		let login = checked.prompt == Prompt::Login;
 		let mut retry = request.clone();
 
 		if let Some(pushed) = checked.pushed {
-			if login {
-				self.settle_pushed_prompt(pushed).await?;
-			}
+			let settled = if again {
+				self.settle_pushed_prompt(pushed, login).await?
+			} else {
+				None
+			};
 
 			retry = AuthorizeRequest {
 				client_id: request.client_id.clone(),
 				request_uri: request.request_uri.clone(),
 				..AuthorizeRequest::default()
 			};
-		} else if login {
-			retry.prompt = None;
-			retry.max_age = Some(settled_max_age(checked.max_age));
+
+			if let Some((max_age, login_after)) = settled {
+				retry.max_age = max_age;
+				retry.login_after = Some(login_after);
+			}
+		} else if again {
+			if login {
+				retry.prompt = None;
+				retry.max_age = Some(settled_max_age(checked.max_age));
+			}
+
+			retry.login_after = Some(self.seal_login_after(&retry)?);
 		}
 
 		Ok(AuthorizeOutcome::Redirect(self.sign_in_url(&retry)))
+	}
+
+	/// A `login_after` for `request`, sealed now: a sign-in from a few
+	/// seconds ago on counts, for the next while.
+	pub(crate) fn seal_login_after(&self, request: &AuthorizeRequest) -> Result<String> {
+		let now = leptoskit_db::now().timestamp();
+		let anchor = format!(
+			"{}:{}",
+			now - LOGIN_AFTER_LEEWAY,
+			now + LOGIN_AFTER_LIFETIME
+		);
+		let sealed = self.inner.auth.keys().seal(
+			&[LOGIN_AFTER_PURPOSE, &bound_to(request)?],
+			anchor.as_bytes(),
+		)?;
+		Ok(secrets::base64url(&sealed))
+	}
+
+	/// The moment a sign-in must be at or after for `request`, from its
+	/// `login_after`: only one this server sealed for this very request,
+	/// which hasn't run out.
+	fn login_after(&self, request: &AuthorizeRequest) -> Option<leptoskit_db::Timestamp> {
+		let sealed = secrets::from_base64url(request.login_after.as_deref()?)?;
+		let opened = self
+			.inner
+			.auth
+			.keys()
+			.open(&[LOGIN_AFTER_PURPOSE, &bound_to(request).ok()?], &sealed)
+			.ok()?;
+		let (after, until) = std::str::from_utf8(&opened).ok()?.split_once(':')?;
+		let (after, until) = (after.parse::<i64>().ok()?, until.parse::<i64>().ok()?);
+
+		if leptoskit_db::now().timestamp() > until {
+			return None;
+		}
+
+		leptoskit_db::Timestamp::from_timestamp(after, 0)
 	}
 
 	fn sign_in_url(&self, retry: &AuthorizeRequest) -> String {
@@ -845,6 +930,16 @@ fn checked_prompt(request: &AuthorizeRequest) -> Result<Prompt> {
 		prompts if prompts.contains(&"consent") => Ok(Prompt::Consent),
 		_ => Ok(Prompt::Default),
 	}
+}
+
+/// What a `login_after` is bound to: every other parameter of `request`,
+/// so it holds for that request alone.
+fn bound_to(request: &AuthorizeRequest) -> Result<Vec<u8>> {
+	serde_json::to_vec(&AuthorizeRequest {
+		login_after: None,
+		..request.clone()
+	})
+	.map_err(|_| IdpError::invalid_request("the request can't be kept"))
 }
 
 /// How long `prompt=login` accepts a sign-in for once the person has
