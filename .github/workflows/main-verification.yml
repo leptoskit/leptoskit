@@ -649,18 +649,11 @@ jobs:
           api-level: 35
           arch: x86_64
           disable-animations: true
-          script: |
-            set -euo pipefail
-            export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
-            bash setup/scripts/android_settle.sh emulator-5554
-            ANDROID_TARGET=x86_64-linux-android bash setup/scripts/android_probe_run.sh
-            cargo run --locked -p leptoskit_cli --example mobile_codepush -- \
-              --platform android \
-              --android-target android-x86_64 \
-              --device emulator-5554 \
-              --sdk-path . \
-              --cli target/debug/leptoskit \
-              --output "$RUNNER_TEMP/mobile-codepush-android"
+          # The action runs each line of `script` in its own `sh -c`, so the
+          # journey is one file invoked once. A block here would run each line
+          # without `set -e` or the NDK export, and its continuations would
+          # arrive as arguments.
+          script: bash setup/scripts/android_emulator_journey.sh
 
       - name: retain Android code push evidence
         if: always()
