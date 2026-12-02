@@ -10,7 +10,7 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Headless accessible components for the leptoskit element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, and menus wired for the web and every native backend."
+description = "Headless accessible components for the leptoskit element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, menus, and comboboxes wired for the web and every native backend."
 
 [dependencies]
 leptoskit_native = { workspace = true }

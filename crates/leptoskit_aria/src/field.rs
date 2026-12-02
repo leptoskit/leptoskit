@@ -61,6 +61,11 @@ impl Field {
 		}
 	}
 
+	/// The id the wired input carries.
+	pub(crate) fn id(&self) -> &str {
+		&self.id
+	}
+
 	/// Attaches help text, shown beside or below the input.
 	#[must_use]
 	pub fn help(mut self, text: impl Into<String>) -> Self {
