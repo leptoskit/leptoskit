@@ -455,3 +455,102 @@ fn a_measurement_equal_to_its_estimate_resolves_nothing_again() {
 	assert_eq!(virtualizer.total_size().unwrap(), 100_000.0 * 50.0 + 10.0);
 	assert_eq!(calls.load(Ordering::Relaxed), 100_009);
 }
+
+#[test]
+fn a_uniform_list_resolves_without_a_table() {
+	// A trillion fixed rows: arithmetic places the window, where a table of
+	// every item would not fit in memory.
+	let virtualizer = mounted(1_000_000_000_000, 50.0, 400.0, 25_000_000_000_000.0);
+	assert_eq!(
+		indexes(&virtualizer),
+		(500_000_000_000..500_000_000_008).collect::<Vec<_>>()
+	);
+	assert_eq!(virtualizer.total_size(), Ok(50_000_000_000_000.0));
+	assert_eq!(
+		virtualizer.offset_for_index(999_999_999_999, Align::End),
+		Ok(49_999_999_999_600.0)
+	);
+}
+
+#[test]
+fn a_uniform_list_matches_the_table_it_skips() {
+	// The same sizes through a per-item estimate always build the table, so
+	// the two must agree at every offset, edges and item boundaries included.
+	for (size, overscan, padding_start, padding_end) in [
+		(72.0, 4, 0.0, 0.0),
+		(37.5, 0, 12.0, 30.0),
+		(0.25, 2, 0.0, 1.0),
+		(1_000.0, 1, 500.0, 0.0),
+	] {
+		let options = |estimate| {
+			VirtualOptions {
+				count: 200,
+				estimate,
+				overscan,
+				padding_start,
+				padding_end,
+			}
+		};
+		let mut uniform = Virtualizer::new(options(Estimate::Fixed(size)));
+		let mut table = Virtualizer::new(options(Estimate::PerItem(Arc::new(move |_| size))));
+
+		for viewport in [0.0, size / 2.0, size, size * 7.5, size * 400.0] {
+			uniform.set_viewport(viewport);
+			table.set_viewport(viewport);
+
+			for step in -4..(4 * 210) {
+				let offset = f64::from(step) * size / 4.0 + padding_start;
+				uniform.scroll_to(offset);
+				table.scroll_to(offset);
+				assert_eq!(
+					uniform.items(),
+					table.items(),
+					"size {size}, viewport {viewport}, offset {offset}"
+				);
+			}
+
+			assert_eq!(uniform.total_size(), table.total_size());
+
+			for index in [0, 1, 99, 199] {
+				for align in [Align::Start, Align::Center, Align::End, Align::Auto] {
+					assert_eq!(
+						uniform.offset_for_index(index, align),
+						table.offset_for_index(index, align)
+					);
+				}
+			}
+		}
+	}
+}
+
+#[test]
+fn a_fixed_list_stays_uniform_until_a_size_differs() {
+	let mut virtualizer = mounted(100, 50.0, 200.0, 0.0);
+	// The size the estimate already gives changes nothing.
+	virtualizer.measure(3, 50.0).expect("index 3 is in range");
+	assert_eq!(virtualizer.total_size(), Ok(5_000.0));
+
+	// A different one moves every later item, as in a measured list.
+	virtualizer.measure(3, 80.0).expect("index 3 is in range");
+	assert_eq!(virtualizer.total_size(), Ok(5_030.0));
+	let items = virtualizer.items().expect("a fixed estimate is valid");
+	assert_eq!(items[3].size, 80.0);
+	assert_eq!(virtualizer.offset_for_index(4, Align::Start), Ok(230.0));
+}
+
+#[test]
+fn an_invalid_fixed_size_names_the_first_item() {
+	let virtualizer = mounted(10, 0.0, 400.0, 0.0);
+	assert_eq!(
+		virtualizer.items(),
+		Err(InvalidEstimate {
+			index: 0,
+			value: 0.0
+		})
+	);
+
+	// With no items there is nothing to size.
+	let virtualizer = mounted(0, 0.0, 400.0, 0.0);
+	assert_eq!(virtualizer.items(), Ok(Vec::new()));
+	assert_eq!(virtualizer.total_size(), Ok(0.0));
+}
