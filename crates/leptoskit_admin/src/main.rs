@@ -94,8 +94,9 @@ struct Serve {
 	notifications_url: Option<String>,
 	/// The admin pages' browser half: the directory `leptoskit build
 	/// --release --platform web` wrote in `crates/leptoskit_admin_pages`.
-	/// Defaults to `LEPTOSKIT_ADMIN_CLIENT_DIR`. Without either, the pages
-	/// that moved to Wasm render but don't respond to presses.
+	/// Defaults to `LEPTOSKIT_ADMIN_CLIENT_DIR`, then to the client built
+	/// into a `leptoskit-admin` installed from crates.io. Without any, the
+	/// pages render but don't respond to presses.
 	#[arg(long)]
 	client_dir: Option<PathBuf>,
 	/// The `lk` the deployment worker runs for each operation. Defaults to
@@ -186,7 +187,13 @@ fn run(serve: Serve) -> Result<()> {
 			.control(service.clone());
 		let admin = match client_dir {
 			Some(directory) => admin.client_dir(directory),
-			None => admin,
+			None if leptoskit_admin::has_embedded_client() => admin.embedded_client(),
+			None => {
+				eprintln!(
+					"This leptoskit-admin has no pages' client built in, so the pages render but 					 don't respond to presses. Pass --client-dir, or install it from crates.io."
+				);
+				admin
+			}
 		};
 		let admin = match analytics {
 			Some(analytics) => admin.analytics(analytics),

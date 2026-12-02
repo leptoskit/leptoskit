@@ -41,6 +41,8 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The most files the client directory may hold.
 const MAX_FILES: usize = 64;
 
+include!(concat!(env!("OUT_DIR"), "/embedded_client.rs"));
+
 /// One file of the client, with the copies a release build compressed
 /// ahead of time.
 struct File {
@@ -125,9 +127,41 @@ impl Client {
 			raw.insert(name.to_owned(), bytes.into());
 		}
 
+		Self::from_files(&raw, &dir.display().to_string())
+	}
+
+	/// The client built into this binary, when it was built with one (see
+	/// `build.rs`).
+	///
+	/// # Errors
+	///
+	/// When the embedded files aren't the client, which `build.rs` already
+	/// checks.
+	pub(crate) fn embedded() -> Result<Option<Self>, AdminError> {
+		if EMBEDDED.is_empty() {
+			return Ok(None);
+		}
+
+		let raw = EMBEDDED
+			.iter()
+			.map(|(name, bytes)| ((*name).to_owned(), axum::body::Bytes::from_static(bytes)))
+			.collect();
+		Self::from_files(&raw, "the client built into leptoskit-admin").map(Some)
+	}
+
+	/// Whether this binary was built with the client in it.
+	pub(crate) fn is_embedded() -> bool {
+		!EMBEDDED.is_empty()
+	}
+
+	/// The client from its files, by name, as they were read from `origin`.
+	fn from_files(
+		raw: &BTreeMap<String, axum::body::Bytes>,
+		origin: &str,
+	) -> Result<Self, AdminError> {
 		let mut files = BTreeMap::new();
 
-		for (name, plain) in &raw {
+		for (name, plain) in raw {
 			let Some(content_type) = content_type(name) else {
 				continue;
 			};
@@ -150,12 +184,7 @@ impl Client {
 				files
 					.get(&required)
 					.is_some_and(|file| !file.plain.is_empty()),
-				|| {
-					format!(
-						"{} has no {required}; it is not the pages' built client",
-						dir.display()
-					)
-				},
+				|| format!("{origin} has no {required}; it is not the pages' built client"),
 			)?;
 		}
 
@@ -279,6 +308,23 @@ mod tests {
 		std::fs::create_dir_all(dir.join(PKG_DIR)).expect("a directory");
 		for (name, bytes) in files {
 			std::fs::write(dir.join(PKG_DIR).join(name), bytes).expect("a file");
+		}
+	}
+
+	/// A build with the client in it serves it, and a build without one
+	/// says so. Which one this is depends on whether `client/` was there.
+	#[test]
+	fn the_built_in_client_is_served_when_there_is_one() {
+		let embedded = Client::embedded().expect("build.rs only embeds a client");
+
+		assert_eq!(embedded.is_some(), Client::is_embedded());
+		if let Some(client) = embedded {
+			for name in [
+				format!("{OUTPUT_NAME}.js"),
+				format!("{OUTPUT_NAME}_bg.wasm"),
+			] {
+				assert!(client.files.contains_key(&name), "{name}");
+			}
 		}
 	}
 
