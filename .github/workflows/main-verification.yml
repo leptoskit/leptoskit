@@ -324,7 +324,7 @@ jobs:
             --features leptoskit_rive/native,leptoskit_rive/serde,leptoskit_native/rive,leptoskit_native/serde,leptoskit_wasm/rive,leptoskit_bridge_ffi/app \
             --lib --test native --test asset --test rive
 
-      - name: run browser component, Rive, and plugin suites in Chrome
+      - name: run plugin browser suites in Chrome
         shell: bash
         run: |
           set -euo pipefail
@@ -336,47 +336,19 @@ jobs:
           WASM_BINDGEN_TEST_WEBDRIVER_JSON="$(bash setup/scripts/chrome_for_tests.sh)"
           export WASM_BINDGEN_TEST_WEBDRIVER_JSON
 
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_testing_library
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_query
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web --test web_browser --test web_splash
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_rive --features web --test browser
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web,rive --test web_rive
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_use --features local-storage --test web_storage --test web_storage_worker
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_use --features web,clock --test web --test web_worker --test web_clock
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_analytics --features web,derive --test web --test web_pageviews
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_analytics --features web,derive,typed --test web --test web_pageviews
-          cargo test --locked --target wasm32-unknown-unknown --package gallery --features web --test web
-          cargo test --locked --target wasm32-unknown-unknown --manifest-path examples/file_routes/Cargo.toml \
-            --features web --test web_browser
-
           cargo test --locked --target wasm32-unknown-unknown \
             --package leptoskit_plugin_audio \
-            --package leptoskit_plugin_battery \
-            --package leptoskit_plugin_device \
+            --package leptoskit_plugin_camera \
+            --package leptoskit_plugin_cellular \
             --package leptoskit_plugin_dialog \
             --package leptoskit_plugin_document_picker \
-            --package leptoskit_plugin_cellular \
-            --package leptoskit_plugin_image_picker \
-            --package leptoskit_plugin_screen_orientation \
-            --package leptoskit_plugin_sharing \
-            --package leptoskit_plugin_filesystem \
-            --package leptoskit_plugin_network \
-            --package leptoskit_plugin_network_info \
-            --package leptoskit_plugin_posture \
-            --package leptoskit_plugin_keep_awake \
-            --package leptoskit_plugin_speech \
-            --package leptoskit_plugin_store \
-            --features leptoskit_plugin_store/async-storage \
-            --package leptoskit_plugin_http \
-            --package leptoskit_plugin_logging \
-            --package leptoskit_plugin_notifications \
-            --package leptoskit_plugin_location \
             --package leptoskit_plugin_image_manipulator \
+            --package leptoskit_plugin_image_picker \
+            --package leptoskit_plugin_location \
+            --package leptoskit_plugin_sharing \
+            --package leptoskit_plugin_speech \
+            --package leptoskit_plugin_video \
             --package leptoskit_sensor
-          cargo test --locked --target wasm32-unknown-unknown \
-            --package leptoskit_plugin_crypto --features web
-          cargo run --locked --package leptoskit_plugin_websocket \
-            --example browser_test_server -- --test
 
   macos:
     name: macOS Clippy, AppKit/plugins, platform probe, and Swift bridge

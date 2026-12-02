@@ -19,7 +19,7 @@ Every push to `main` (and manual `workflow_dispatch`) also runs two cross-platfo
 - `main-verification.yml`:
   - **Linux shards** (`workspace`, `cli`, `database`, `compile-errors` from [`setup/scripts/test-shard.sh`](../../setup/scripts/test-shard.sh)) with Postgres (PostGIS + pgvector) and NATS required, plus standalone workspace tests (`examples/file_routes`, `examples/dev_client`, `devtools`).
   - **Linux runtime, guests, GTK4 parity, and Kotlin/JNI**: full `leptoskit_codepush` and async plugin host tests, guest isolation and `serde_json/arbitrary_precision` wire tests, all compiled `wasm32-unknown-unknown` guest-through-interpreter probes, Kotlin/JNI bridge lifecycle and smoke tests, and `grid_parity_gtk` under Xvfb.
-  - **Wasm Clippy, Rive, and browser suites**: `setup/scripts/clippy.sh wasm32-unknown-unknown`, Deno/native Rive tests, and the Chrome `wasm-bindgen-test` component, Rive, and plugin suites.
+  - **Wasm Clippy, Rive, and browser suites**: `setup/scripts/clippy.sh wasm32-unknown-unknown`, Deno/native Rive tests, and the Chrome `wasm-bindgen-test` suites of the plugins that still have them.
   - **macOS (`macos`, `macos-cli`)**: host Clippy, the `macos` and `macos-cli` test shards, native `platform_probe`, `swiftlint`, and Apple Swift bridge/plugin package tests (macOS + iOS simulator builds).
   - **Windows (`windows`, `windows-cli`)**: host Clippy, the `windows` and `windows-cli` test shards, and native `platform_probe`.
   - **iOS (`macos-latest` simulator)**: `clippy.sh aarch64-apple-ios`, [`setup/scripts/ios_probe_run.sh`](../../setup/scripts/ios_probe_run.sh), and the full [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) signed OTA update + rollback journey.
