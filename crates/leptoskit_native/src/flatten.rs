@@ -291,7 +291,7 @@ impl Flattener {
 
 				self.nodes[idx] = Some(Node {
 					kind,
-					props,
+					props: *props,
 					parent: None,
 					children: Vec::new(),
 					frame: None,
@@ -324,7 +324,7 @@ impl Flattener {
 				if node.native {
 					out.push(Mutation::UpdateProps { id, props });
 				} else {
-					node.props = props;
+					node.props = *props;
 
 					if !node.undecided && !is_layout_only(node.kind, &node.props) {
 						self.promote(id, out);
@@ -367,7 +367,7 @@ impl Flattener {
 			out.push(Mutation::Create {
 				id,
 				kind: node.kind,
-				props: std::mem::take(&mut node.props),
+				props: Box::new(std::mem::take(&mut node.props)),
 			});
 		}
 	}
@@ -463,7 +463,7 @@ impl Flattener {
 		out.push(Mutation::Create {
 			id,
 			kind: node.kind,
-			props: std::mem::take(&mut node.props),
+			props: Box::new(std::mem::take(&mut node.props)),
 		});
 		out.push(Mutation::InsertChild {
 			parent: host,

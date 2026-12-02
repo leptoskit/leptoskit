@@ -25,15 +25,16 @@ pub enum Mutation {
 		id: NodeId,
 		/// The widget kind.
 		kind: NativeKind,
-		/// The initial properties.
-		props: NativeProps,
+		/// The initial properties, boxed so that the small mutations (layout,
+		/// insert, remove, delete) do not take a whole set of props' space.
+		props: Box<NativeProps>,
 	},
 	/// Updates a widget's properties.
 	UpdateProps {
 		/// The id of the widget.
 		id: NodeId,
-		/// The full replacement properties.
-		props: NativeProps,
+		/// The full replacement properties, boxed as in `Create`.
+		props: Box<NativeProps>,
 	},
 	/// Updates a widget's frame after layout.
 	UpdateLayout {
@@ -407,14 +408,14 @@ impl NativeBackend for HeadlessBackend {
 		self.log.push(Mutation::Create {
 			id,
 			kind,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		});
 	}
 
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
 		self.log.push(Mutation::UpdateProps {
 			id,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		});
 	}
 

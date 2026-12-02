@@ -340,34 +340,34 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 		Mutation::Create {
 			id: ids[0],
 			kind: NativeKind::ScrollView,
-			props: NativeProps::default(),
+			props: Box::new(NativeProps::default()),
 		},
 		Mutation::Create {
 			id: ids[1],
 			kind: NativeKind::Text,
-			props: full,
+			props: Box::new(full),
 		},
 		Mutation::Create {
 			id: ids[2],
 			kind: NativeKind::Custom("map_view"),
-			props: NativeProps::text("only text"),
+			props: Box::new(NativeProps::text("only text")),
 		},
 		Mutation::Create {
 			id: ids[4],
 			kind: NativeKind::PasswordInput,
-			props: NativeProps {
+			props: Box::new(NativeProps {
 				placeholder: Some("Password".into()),
 				autocomplete: Some("new-password".into()),
 				..NativeProps::default()
-			},
+			}),
 		},
 		Mutation::UpdateProps {
 			id: ids[2],
-			props: NativeProps {
+			props: Box::new(NativeProps {
 				font_weight: Some(FontWeight::Bold),
 				text_align: Some(TextAlign::Center),
 				..NativeProps::default()
-			},
+			}),
 		},
 		Mutation::UpdateLayout {
 			id: ids[1],
@@ -432,10 +432,10 @@ fn partial_animations_carry_only_their_parts() {
 	let mutations = vec![Mutation::Create {
 		id,
 		kind: NativeKind::View,
-		props: NativeProps {
+		props: Box::new(NativeProps {
 			animation: Some(Box::new(animation)),
 			..NativeProps::default()
-		},
+		}),
 	}];
 	let bytes = encode(Some(id.index()), &mutations, usize::MAX).unwrap();
 
@@ -454,12 +454,12 @@ fn every_weight_and_a_line_height_cross_in_the_binary_transaction() {
 			Mutation::Create {
 				id: yoga.create_node(),
 				kind: NativeKind::Text,
-				props: NativeProps {
+				props: Box::new(NativeProps {
 					font_weight: Some(weight),
 					// Not a typed field: it travels with the other properties.
 					line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
 					..NativeProps::text("Weighed")
-				},
+				}),
 			}
 		})
 		.collect::<Vec<_>>();

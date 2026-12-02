@@ -157,10 +157,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 			props.scroll_offset = None;
 			out.push(Mutation::UpdateProps {
 				id: view,
-				props: props.clone(),
+				props: Box::new(props.clone()),
 			});
 			props.scroll_offset = Some(crate::ScrollOffset::new(x, y).animated());
-			out.push(Mutation::UpdateProps { id: view, props });
+			out.push(Mutation::UpdateProps {
+				id: view,
+				props: Box::new(props),
+			});
 			self.scrolled.borrow_mut().insert(view, (x, y));
 		}
 	}

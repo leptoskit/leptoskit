@@ -208,9 +208,11 @@ fn a_batch_names_the_last_widget_asked_to_take_focus() {
 	let asks = |id, request| {
 		Mutation::UpdateProps {
 			id,
-			props: TextInput()
-				.with_props(|props| props.focus_request = request)
-				.props,
+			props: Box::new(
+				TextInput()
+					.with_props(|props| props.focus_request = request)
+					.props,
+			),
 		}
 	};
 

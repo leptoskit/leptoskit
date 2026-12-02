@@ -468,7 +468,7 @@ fn kind_change_replaces_the_node_once_in_its_slot() {
 			Mutation::Create {
 				id: image,
 				kind: NativeKind::Image,
-				props: surface.props(image).clone(),
+				props: Box::new(surface.props(image).clone()),
 			},
 			Mutation::InsertChild {
 				parent: root,
