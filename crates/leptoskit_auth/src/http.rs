@@ -1367,11 +1367,21 @@ async fn mailbox(State(auth): State<Auth>) -> Html<String> {
 	for mail in messages.iter().rev() {
 		let _ = write!(
 			page,
-			"<article><p><strong>To:</strong> {}</p><h2>{}</h2><pre>{}</pre></article>",
+			"<article><p><strong>To:</strong> {}</p><h2>{}</h2><pre>{}</pre>",
 			escape(&mail.to),
 			escape(&mail.subject),
 			escape(&mail.text)
 		);
+		if let Some(html) = &mail.html {
+			let _ = write!(
+				page,
+				"<details><summary>HTML preview</summary><iframe sandbox=\"\" \
+				 style=\"width:100%;min-height:520px;border:1px solid #ddd;border-radius:8px\" \
+				 srcdoc=\"{}\"></iframe></details>",
+				escape(html)
+			);
+		}
+		page.push_str("</article>");
 	}
 
 	Html(page)

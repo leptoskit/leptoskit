@@ -48,6 +48,7 @@ leptoskit_cloud_runtime = { workspace = true }
 leptoskit_config = { workspace = true, features = ["schema"] }
 # `solana`: pure-Rust base58 and `Pubkey` scalars, zero extra crates.
 leptoskit_db = { workspace = true, features = ["solana"] }
+leptoskit_email = { workspace = true, optional = true }
 leptoskit_idp = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # `server`: the S3-compatible object store.
@@ -95,6 +96,7 @@ server = [
 	"dep:hmac",
 	"dep:http",
 	"dep:leptoskit_axum",
+	"dep:leptoskit_email",
 	"dep:leptoskit_idp",
 	"dep:reqwest",
 	"dep:rusty-s3",

@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use leptoskit_auth::Account;
-use leptoskit_auth::Mail;
 use leptoskit_auth::Mailer as _;
 use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
@@ -454,17 +453,16 @@ pub(crate) async fn invite_member(
 	// may read (only a person invites). Nobody else's address is read here:
 	// that would take a second connection while this transaction holds one.
 	let inviter = super::primary_email(cx.tx(), access.caller.account()).await?;
-	let mail = Mail {
-		to: email,
-		subject: format!("Join {} on LeptosKit Cloud", access.organization.name),
-		text: invitation_text(
-			inviter.as_deref(),
-			&access.organization.name,
-			role,
-			&format!("{}/invitations/{token}", services.origin()),
-			invitation.expires_at,
-		),
-	};
+	let link = format!("{}/invitations/{token}", services.origin());
+	let mail = super::emails::organization_invitation_mail(
+		email,
+		inviter.as_deref(),
+		&access.organization.name,
+		role,
+		services.origin(),
+		&link,
+		invitation.expires_at,
+	);
 	let mailer = services.mailer().clone();
 	// The mail goes once the invitation exists, and never for a retried
 	// run. A failure to send is the mailer's to log; the invitation can be
@@ -474,28 +472,6 @@ pub(crate) async fn invite_member(
 	});
 
 	Ok(pending_of(&invitation))
-}
-
-/// The plain-text body of an invitation.
-fn invitation_text(
-	inviter: Option<&str>,
-	organization: &str,
-	role: Role,
-	link: &str,
-	expires_at: leptoskit_db::Timestamp,
-) -> String {
-	let who = inviter.unwrap_or("Someone");
-	format!(
-		"{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.\n\nTo \
-		 accept, open this link and sign in with this address:\n\n{link}\n\nThe link works once, \
-		 until {expires}. If you weren't expecting this, you can ignore it.\n",
-		article = if role == Role::Owner || role == Role::Admin {
-			"an"
-		} else {
-			"a"
-		},
-		expires = expires_at.format("%-d %B %Y, %H:%M UTC"),
-	)
 }
 
 fn pending_of(invitation: &Invitation) -> PendingInvitation {

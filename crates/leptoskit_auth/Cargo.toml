@@ -31,6 +31,7 @@ hmac = { workspace = true, optional = true }
 leptos = { workspace = true, optional = true }
 leptoskit_config = { workspace = true, optional = true }
 leptoskit_db = { workspace = true, features = ["solana"] }
+leptoskit_email = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 lettre = { version = "0.11", optional = true, default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1-rustls-tls"] }
@@ -118,6 +119,7 @@ server = [
 	"dep:getrandom",
 	"dep:hmac",
 	"dep:leptoskit_config",
+	"dep:leptoskit_email",
 	"dep:serde_json",
 	"dep:sha1",
 	"dep:sha2",

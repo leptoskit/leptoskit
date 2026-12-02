@@ -1224,11 +1224,21 @@ impl Auth {
 		let Ok(Some(to)) = primary_email(&self.inner.db, account).await else {
 			return;
 		};
-		let app = &self.inner.app_name;
+		let rendered = self
+			.inner
+			.email_renderer
+			.security_notice(&crate::SecurityNoticeEmail {
+				app_name: &self.inner.app_name,
+				origin: self.inner.origin.as_deref(),
+				recipient: &to,
+				title: subject,
+				message: text,
+			});
 		let mail = Mail {
 			to,
-			subject: format!("{app}: {subject}"),
-			text: text.to_owned(),
+			subject: rendered.subject,
+			text: rendered.text,
+			html: rendered.html,
 		};
 		// Nothing more can be done: the audit trail already holds the event.
 		let _ = self.inner.mailer.send(mail).await;

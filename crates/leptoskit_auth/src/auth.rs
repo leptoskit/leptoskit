@@ -16,6 +16,8 @@ use leptoskit_db::Url;
 use crate::Account;
 use crate::AuthError;
 use crate::DbRateLimiter;
+use crate::DefaultEmailRenderer;
+use crate::EmailRenderer;
 use crate::Keys;
 use crate::Limits;
 use crate::Mailer;
@@ -47,6 +49,7 @@ pub(crate) struct Inner {
 	pub db: Db,
 	pub keys: Keys,
 	pub mailer: Arc<dyn Mailer>,
+	pub email_renderer: Arc<dyn EmailRenderer>,
 	pub limiter: Arc<dyn RateLimiter>,
 	pub sign_up: SignUpHook,
 	pub app_name: String,
@@ -107,6 +110,7 @@ impl Auth {
 			db: db.system("auth: sign-in"),
 			keys,
 			mailer: None,
+			email_renderer: None,
 			limiter: None,
 			sign_up: |_, _, _| Box::pin(async { Ok(()) }),
 			app_name: "this app".into(),
@@ -166,6 +170,7 @@ pub struct AuthBuilder {
 	db: Db,
 	keys: Keys,
 	mailer: Option<Arc<dyn Mailer>>,
+	email_renderer: Option<Arc<dyn EmailRenderer>>,
 	limiter: Option<Arc<dyn RateLimiter>>,
 	sign_up: SignUpHook,
 	app_name: String,
@@ -212,6 +217,13 @@ impl AuthBuilder {
 	/// development and tests.
 	pub fn mailer(mut self, mailer: impl Mailer) -> Self {
 		self.mailer = Some(Arc::new(mailer));
+		self
+	}
+
+	/// Customizes the HTML and plain-text templates used for sign-in codes and
+	/// account security notices. Defaults to [`DefaultEmailRenderer`].
+	pub fn email_renderer(mut self, renderer: impl EmailRenderer) -> Self {
+		self.email_renderer = Some(Arc::new(renderer));
 		self
 	}
 
@@ -484,6 +496,9 @@ impl AuthBuilder {
 			.passwords
 			.as_ref()
 			.and_then(|options| crate::passwords::breaches(options, self.breaches));
+		let email_renderer = self
+			.email_renderer
+			.unwrap_or_else(|| Arc::new(DefaultEmailRenderer));
 		let limiter = self
 			.limiter
 			.unwrap_or_else(|| Arc::new(DbRateLimiter::new(&self.db)));
@@ -493,6 +508,7 @@ impl AuthBuilder {
 				db: self.db,
 				keys: self.keys,
 				mailer,
+				email_renderer,
 				limiter,
 				sign_up: self.sign_up,
 				app_name: self.app_name,

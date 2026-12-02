@@ -28,6 +28,7 @@ pub(crate) mod databases;
 pub(crate) mod deployments;
 mod dns;
 pub(crate) mod domains;
+pub mod emails;
 mod identity;
 mod jobs;
 mod lifecycle;
