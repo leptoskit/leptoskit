@@ -584,9 +584,11 @@ impl Idp {
 	}
 
 	/// Your sign-in page, returning to this same request once signed in.
-	/// `prompt=login` becomes a five-minute `max_age`, so the request comes
-	/// back satisfied rather than asking again forever. A pushed request
-	/// keeps travelling by its `request_uri`, changed the same way.
+	/// `prompt=login` becomes a five-minute `max_age`, or the app's own when
+	/// it asked for less, so the request comes back satisfied rather than
+	/// asking again forever, and never accepts an older sign-in than the
+	/// app asked for. A pushed request keeps travelling by its
+	/// `request_uri`, changed the same way.
 	async fn sign_in_redirect(
 		&self,
 		request: &AuthorizeRequest,
@@ -607,7 +609,7 @@ impl Idp {
 			};
 		} else if login {
 			retry.prompt = None;
-			retry.max_age = Some("300".into());
+			retry.max_age = Some(settled_max_age(checked.max_age));
 		}
 
 		Ok(AuthorizeOutcome::Redirect(self.sign_in_url(&retry)))
@@ -843,6 +845,21 @@ fn checked_prompt(request: &AuthorizeRequest) -> Result<Prompt> {
 		prompts if prompts.contains(&"consent") => Ok(Prompt::Consent),
 		_ => Ok(Prompt::Default),
 	}
+}
+
+/// How long `prompt=login` accepts a sign-in for once the person has
+/// signed in again: five minutes.
+const PROMPT_LOGIN_MAX_AGE: i64 = 300;
+
+/// The `max_age` a request that asked for `prompt=login` comes back from
+/// signing in with: five minutes, or the app's own `max_age` when it's
+/// shorter, so settling the prompt never loosens what the app asked for.
+pub(crate) fn settled_max_age(asked: Option<i64>) -> String {
+	asked
+		.map_or(PROMPT_LOGIN_MAX_AGE, |asked| {
+			asked.min(PROMPT_LOGIN_MAX_AGE)
+		})
+		.to_string()
 }
 
 /// `max_age`, in seconds, when the request asks for one.

@@ -134,7 +134,8 @@ impl Idp {
 	}
 
 	/// A pushed `prompt=login` comes back from signing in as a five-minute
-	/// `max_age`, so it doesn't ask again forever.
+	/// `max_age`, or the app's own when it's shorter, so it doesn't ask
+	/// again forever, nor accept an older sign-in than the app asked for.
 	pub(crate) async fn settle_pushed_prompt(&self, pushed: Id<PushedRequest>) -> Result<()> {
 		let Some(row) = PushedRequest::find(&self.inner.db, pushed).await? else {
 			return Ok(());
@@ -142,8 +143,13 @@ impl Idp {
 		let Ok(mut request) = serde_json::from_value::<AuthorizeRequest>(row.request.0) else {
 			return Ok(());
 		};
+		let asked = request
+			.max_age
+			.as_deref()
+			.and_then(|max_age| max_age.parse::<i64>().ok())
+			.filter(|max_age| *max_age >= 0);
 		request.prompt = None;
-		request.max_age = Some("300".into());
+		request.max_age = Some(crate::authorize::settled_max_age(asked));
 
 		if let Ok(request) = serde_json::to_value(&request) {
 			PushedRequest::update()

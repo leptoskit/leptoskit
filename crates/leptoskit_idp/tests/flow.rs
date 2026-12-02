@@ -1326,3 +1326,180 @@ async fn a_code_redeemed_twice_at_once_ends_what_it_started() {
 		);
 	}
 }
+
+/// Moves every session's sign-in `minutes` into the past, as time passing
+/// would: the auth pack's own table, in SQL, since only it writes there.
+async fn signed_in_ago(app: &App, minutes: i64) -> leptoskit_db::Timestamp {
+	let then = leptoskit_db::now() - chrono::TimeDelta::minutes(minutes);
+	let (table, value) = match app.db.dialect() {
+		leptoskit_db::Dialect::Postgres => {
+			(
+				"auth.sessions",
+				format!("'{}'::timestamptz", then.to_rfc3339()),
+			)
+		}
+		leptoskit_db::Dialect::Sqlite => {
+			(
+				"auth_sessions",
+				format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+			)
+		}
+	};
+	app.db
+		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))
+		.await
+		.unwrap();
+	then
+}
+
+/// The browser half for an authorization page that should come straight
+/// back with a code, through consent when it's asked for.
+async fn code_from(app: &App, url: &str, cookie: &str) -> String {
+	let mut to = location(&app.get(url, Some(cookie)).await);
+
+	if to.starts_with("/consent?") {
+		let decided = app
+			.post_json(
+				"/oauth/consent",
+				json!({ "request": param(&to, "request").unwrap(), "approve": true }),
+				Some(cookie),
+			)
+			.await;
+		to = body::<ConsentRedirect>(decided).await.redirect_to;
+	}
+
+	assert!(to.starts_with(CALLBACK), "{to}");
+	param(&to, "code").unwrap()
+}
+
+#[tokio::test]
+async fn max_age_asks_to_sign_in_again_once_the_sign_in_is_older() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(db).await;
+		let (client_id, secret) = app.register(ClientAuth::SecretBasic, &["openid"]).await;
+		let secret = secret.unwrap();
+		let cookie = app.sign_in("ada@example.com").await;
+		let then = signed_in_ago(&app, 10).await;
+
+		// Ada signed in ten minutes ago, and the app wants five: she signs in
+		// again, and the way back asks the same.
+		let five = App::authorize_url(&client_id, "openid", &[("max_age", "300")]);
+		let to = location(&app.get(&five, Some(&cookie)).await);
+		assert!(to.starts_with("/sign-in?"), "{to}");
+		let return_to = param(&to, "return_to").unwrap();
+		assert_eq!(param(&return_to, "max_age").as_deref(), Some("300"));
+
+		// Coming back without signing in again doesn't get past it.
+		let again = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(again.starts_with("/sign-in?"), "{again}");
+
+		// An hour will do, and the ID token says when she signed in.
+		let hour = App::authorize_url(&client_id, "openid", &[("max_age", "3600")]);
+		let code = code_from(&app, &hour, &cookie).await;
+		let tokens: TokenResponse = body(
+			app.exchange(&client_id, Some(&secret), &code, VERIFIER)
+				.await,
+		)
+		.await;
+		let id = claims(tokens.id_token.as_deref().unwrap());
+		assert_eq!(id["auth_time"].as_i64(), Some(then.timestamp()));
+
+		// Signed in again, five minutes will do, and the token says so.
+		let cookie = app.sign_in("ada@example.com").await;
+		let before = leptoskit_db::now().timestamp();
+		let code = code_from(&app, &five, &cookie).await;
+		let tokens: TokenResponse = body(
+			app.exchange(&client_id, Some(&secret), &code, VERIFIER)
+				.await,
+		)
+		.await;
+		let id = claims(tokens.id_token.as_deref().unwrap());
+		let auth_time = id["auth_time"].as_i64().unwrap();
+		assert!(
+			auth_time >= before - 5 && auth_time <= leptoskit_db::now().timestamp(),
+			"{auth_time}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn prompt_login_never_loosens_the_apps_own_max_age() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(db).await;
+		let (client_id, secret) = app.register(ClientAuth::SecretBasic, &["openid"]).await;
+		let secret = secret.unwrap();
+		let cookie = app.sign_in("ada@example.com").await;
+		signed_in_ago(&app, 2).await;
+
+		// The app asks to sign in again, within a minute. The way back keeps
+		// that minute rather than the five `prompt=login` alone becomes, so
+		// a two-minute-old sign-in doesn't come back satisfied.
+		let url = App::authorize_url(
+			&client_id,
+			"openid",
+			&[("prompt", "login"), ("max_age", "60")],
+		);
+		let to = location(&app.get(&url, Some(&cookie)).await);
+		let return_to = param(&to, "return_to").unwrap();
+		assert_eq!(param(&return_to, "prompt"), None);
+		assert_eq!(param(&return_to, "max_age").as_deref(), Some("60"));
+		let again = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(again.starts_with("/sign-in?"), "{again}");
+
+		// A longer one than five minutes becomes five.
+		let url = App::authorize_url(
+			&client_id,
+			"openid",
+			&[("prompt", "login"), ("max_age", "3600")],
+		);
+		let to = location(&app.get(&url, Some(&cookie)).await);
+		let return_to = param(&to, "return_to").unwrap();
+		assert_eq!(param(&return_to, "max_age").as_deref(), Some("300"));
+
+		// Pushed, the same.
+		let challenge = challenge(VERIFIER);
+		let pushed: leptoskit_idp::PushedAuthorization = body(
+			app.post_form(
+				"/oauth/par",
+				&[
+					("response_type", "code"),
+					("redirect_uri", CALLBACK),
+					("scope", "openid"),
+					("state", "pushed-state"),
+					("code_challenge", challenge.as_str()),
+					("code_challenge_method", "S256"),
+					("prompt", "login"),
+					("max_age", "60"),
+				],
+				Some(&basic(&client_id, &secret)),
+			)
+			.await,
+		)
+		.await;
+		let query = url::form_urlencoded::Serializer::new(String::new())
+			.extend_pairs([
+				("client_id", client_id.as_str()),
+				("request_uri", pushed.request_uri.as_str()),
+			])
+			.finish();
+		let to = location(
+			&app.get(&format!("/oauth/authorize?{query}"), Some(&cookie))
+				.await,
+		);
+		let return_to = param(&to, "return_to").unwrap();
+		let again = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(again.starts_with("/sign-in?"), "{again}");
+
+		// Signed in again, it comes back with a code.
+		let cookie = app.sign_in("ada@example.com").await;
+		let back = location(&app.get(&return_to, Some(&cookie)).await);
+		assert!(
+			back.starts_with(CALLBACK) || back.starts_with("/consent?"),
+			"{back}"
+		);
+	}
+}
