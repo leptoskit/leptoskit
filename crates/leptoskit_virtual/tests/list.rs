@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::RwLock;
 
 use leptoskit_native::Element;
+use leptoskit_native::Mutation;
 use leptoskit_native::Role;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
@@ -114,6 +115,92 @@ fn a_scroll_container_renders_only_the_window() -> Result<(), TestError> {
 	let list = tester.find(&Finder::label("Contact"))?;
 	assert_eq!(list.frame.height, 644.0);
 	assert_eq!(list.frame.width, 390.0);
+	Ok(())
+}
+
+/// The list's rows in committed order: each row's widget, by its debug name,
+/// and the index of the item it shows.
+fn rows(tester: &WidgetTester, label: &str) -> Vec<(String, usize)> {
+	let surface = tester.surface();
+	let prefix = format!("{label} ");
+	let mut rows = Vec::new();
+	let mut pending: Vec<_> = surface.root().into_iter().collect();
+
+	while let Some(id) = pending.pop() {
+		if surface.props(id).aria().role == Some(Role::ListItem) {
+			let mut inside: Vec<_> = surface.children(id).to_vec();
+
+			while let Some(child) = inside.pop() {
+				let index = surface
+					.props(child)
+					.text
+					.as_deref()
+					.and_then(|text| text.strip_prefix(&prefix))
+					.and_then(|index| index.parse::<usize>().ok());
+
+				if let Some(index) = index {
+					rows.push((format!("{id:?}"), index));
+				}
+
+				inside.extend(surface.children(child).iter().copied());
+			}
+		} else {
+			pending.extend(surface.children(id).iter().rev().copied());
+		}
+	}
+
+	rows
+}
+
+#[test]
+fn scrolling_recycles_rows_instead_of_creating_them() -> Result<(), TestError> {
+	let (_, render) = screen(
+		VirtualOptions::fixed(10_000, 56.0),
+		644.0,
+		Axis::Vertical,
+		"Contact",
+		"w-[390px] h-[644px]",
+	);
+	let mut tester = WidgetTester::new(render, 390.0, 844.0)?;
+	let before = rows(&tester, "Contact");
+	let mut widgets: Vec<_> = before.iter().map(|(widget, _)| widget.clone()).collect();
+	widgets.sort();
+	let created = |tester: &WidgetTester| {
+		tester
+			.surface()
+			.backend()
+			.log()
+			.iter()
+			.filter(|mutation| matches!(mutation, Mutation::Create { .. }))
+			.count()
+	};
+	let mounted = created(&tester);
+
+	// Two rows scroll out of the top and two in at the bottom: the rows that
+	// stayed keep their widgets, and the arrivals take over the leavers'.
+	tester.scroll(&Finder::label("Contact"), 0.0, 112.0)?;
+	let after = rows(&tester, "Contact");
+	assert_eq!(
+		after.iter().map(|&(_, index)| index).collect::<Vec<_>>(),
+		(2..14).collect::<Vec<_>>()
+	);
+
+	for (widget, index) in &before[2..] {
+		assert!(
+			after.contains(&(widget.clone(), *index)),
+			"row {index} kept its widget"
+		);
+	}
+
+	// A jump replaces every row, still on the same widgets.
+	tester.scroll(&Finder::label("Contact"), 0.0, 280_000.0)?;
+	let mut jumped: Vec<_> = rows(&tester, "Contact")
+		.into_iter()
+		.map(|(widget, _)| widget)
+		.collect();
+	jumped.sort();
+	assert_eq!(jumped, widgets);
+	assert_eq!(created(&tester), mounted, "scrolling created no widget");
 	Ok(())
 }
 

@@ -47,6 +47,7 @@ pub mod gesture;
 pub mod splash;
 
 mod hash;
+mod keyed;
 mod links;
 pub mod motion;
 pub mod overlay;

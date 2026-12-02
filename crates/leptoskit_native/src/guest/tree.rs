@@ -28,10 +28,11 @@ struct Node {
 	element: Element,
 	parent: Option<i64>,
 	children: Vec<i64>,
-	/// The key a [`For`](crate::reactive::For) or
-	/// [`Show`](crate::reactive::Show) reuses this node by. `None` for a
-	/// node that was not built as one of their children.
-	key: Option<u64>,
+	/// The key a rebuild reuses this node by: the element's own
+	/// [`key`](crate::Element::key), or the one a
+	/// [`For`](crate::reactive::For) or [`Show`](crate::reactive::Show)
+	/// gave it. `None` for a node matched by position.
+	key: Option<crate::keyed::Key>,
 }
 
 /// Staged host mutation metadata recorded in build order so `publish`/`splice`
@@ -236,7 +237,7 @@ impl Tree {
 			self.bound.retain(|id| !gone.contains(id));
 		}
 
-		let old_keys: HashMap<u64, i64, FastHash> = previous_children
+		let old_keys: HashMap<crate::keyed::Key, i64, FastHash> = previous_children
 			.iter()
 			.filter_map(|id| {
 				old.nodes
@@ -249,18 +250,17 @@ impl Tree {
 		self.wire_arena.clear();
 		let mut child_ids = Vec::with_capacity(children.len());
 
-		for (key, child) in children {
-			let previous = old_keys.get(&key).copied().filter(|id| {
-				old.nodes
-					.get(id)
-					.is_some_and(|node| node.element.kind == child.kind)
-			});
+		for child in keyed_children(children) {
+			let previous = child
+				.keying
+				.key()
+				.and_then(|key| old_keys.get(&key).copied())
+				.filter(|id| {
+					old.nodes
+						.get(id)
+						.is_some_and(|node| node.element.kind == child.kind)
+				});
 			let id = self.build(child, Some(parent), previous, &old, child_depth);
-
-			if let Some(node) = self.nodes.get_mut(&id) {
-				node.key = Some(key);
-			}
-
 			child_ids.push(id);
 		}
 
@@ -460,7 +460,7 @@ impl Tree {
 			&& node.children.is_empty()
 		{
 			node.parent = parent;
-			node.key = None;
+			node.key = element.keying.key();
 			self.order.push(prev_id);
 
 			if !element.bindings().is_empty() {
@@ -522,13 +522,9 @@ impl Tree {
 			self.bound.push(id);
 		}
 
-		let mut child_keys = Vec::new();
-
 		if let Some(region) = element.region.clone() {
 			let slot = RegionSlot::new(id, region);
-			let produced = slot.evaluate();
-			child_keys = produced.iter().map(|(key, _)| *key).collect();
-			element.children = produced.into_iter().map(|(_, child)| child).collect();
+			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);
 		}
 
@@ -542,49 +538,63 @@ impl Tree {
 		let old_len = children.len();
 		let new_len = raw_children.len();
 		let mut children_changed = is_new || old_len != new_len;
-		children.reserve(new_len.saturating_sub(old_len));
 
-		for (index, child) in raw_children.into_iter().enumerate() {
-			let previous_child = (index < old_len).then(|| children[index]);
-			let child_id = self.build_in_place(child, Some(id), previous_child, depth + 1);
+		if raw_children
+			.iter()
+			.any(|child| child.keying.key().is_some())
+			|| children
+				.iter()
+				.any(|child| self.nodes.get(child).is_some_and(|node| node.key.is_some()))
+		{
+			let next = self.build_keyed_children(
+				id,
+				&children,
+				raw_children,
+				element.keying.recycles(),
+				depth,
+			);
+			children_changed |= next != children;
+			children = next;
+		} else {
+			children.reserve(new_len.saturating_sub(old_len));
 
-			if index < old_len {
-				if children[index] != child_id {
-					children_changed = true;
-					children[index] = child_id;
+			for (index, child) in raw_children.into_iter().enumerate() {
+				let previous_child = (index < old_len).then(|| children[index]);
+				let child_id = self.build_in_place(child, Some(id), previous_child, depth + 1);
+
+				if index < old_len {
+					if children[index] != child_id {
+						children_changed = true;
+						children[index] = child_id;
+					}
+				} else {
+					children.push(child_id);
 				}
-			} else {
-				children.push(child_id);
 			}
-		}
 
-		if old_len > new_len {
-			self.evict_slice(&children[new_len..old_len]);
-		}
+			if old_len > new_len {
+				self.evict_slice(&children[new_len..old_len]);
+			}
 
-		children.truncate(new_len);
+			children.truncate(new_len);
+		}
 
 		if children.is_empty() {
 			children_changed = false;
-		}
-
-		for (child, key) in children.iter().zip(child_keys) {
-			if let Some(node) = self.nodes.get_mut(child) {
-				node.key = Some(key);
-			}
 		}
 
 		if is_new {
 			let wire = Some(encode_node_wire(&mut self.wire_arena, &element, None));
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
+			let key = element.keying.key();
 			self.nodes.insert(
 				id,
 				Node {
 					element,
 					parent,
 					children,
-					key: None,
+					key,
 				},
 			);
 		} else {
@@ -599,13 +609,70 @@ impl Tree {
 			});
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
+			node.key = element.keying.key();
 			node.element = element;
 			node.parent = parent;
 			node.children = children;
-			node.key = None;
 		}
 
 		id
+	}
+
+	/// Builds the children of `parent`, reusing a previous child that has
+	/// the same key, and an unkeyed one that kept its position; with
+	/// `recycle`, a previous child nothing claimed goes to a new child of its
+	/// kind. A keyed row that moved keeps its node, so the host moves it
+	/// rather than rewriting every row between its old and new place.
+	fn build_keyed_children(
+		&mut self,
+		parent: i64,
+		previous: &[i64],
+		children: Vec<Element>,
+		recycle: bool,
+		depth: usize,
+	) -> Vec<i64> {
+		let slots: Vec<crate::keyed::Slot> = previous
+			.iter()
+			.map(|id| {
+				let node = &self.nodes[id];
+				crate::keyed::Slot {
+					key: node.key,
+					kind: node.element.kind,
+				}
+			})
+			.collect();
+		let wanted: Vec<crate::keyed::Slot> = children
+			.iter()
+			.map(|child| {
+				crate::keyed::Slot {
+					key: child.keying.key(),
+					kind: child.kind,
+				}
+			})
+			.collect();
+		let plan = crate::keyed::plan(&slots, &wanted, recycle);
+		let mut claimed = vec![false; previous.len()];
+		let mut next = Vec::with_capacity(children.len());
+
+		for (child, reuse) in children.into_iter().zip(plan) {
+			let reused = reuse.map(|index| {
+				claimed[index] = true;
+				previous[index]
+			});
+			next.push(self.build_in_place(child, Some(parent), reused, depth + 1));
+		}
+
+		let dropped: Vec<i64> = previous
+			.iter()
+			.zip(claimed)
+			.filter_map(|(&id, claimed)| (!claimed).then_some(id))
+			.collect();
+
+		if !dropped.is_empty() {
+			self.evict_slice(&dropped);
+		}
+
+		next
 	}
 
 	/// Reuses the host renderer's positional, same-kind identity convention
@@ -652,13 +719,9 @@ impl Tree {
 		// A region subscribes here, so a later write queues this node. The
 		// read is its own observer: it must not subscribe the screen that is
 		// being built around it.
-		let mut child_keys = Vec::new();
-
 		if let Some(region) = element.region.clone() {
 			let slot = RegionSlot::new(id, region);
-			let produced = slot.evaluate();
-			child_keys = produced.iter().map(|(key, _)| *key).collect();
-			element.children = produced.into_iter().map(|(_, child)| child).collect();
+			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);
 		}
 
@@ -670,12 +733,6 @@ impl Tree {
 				self.build(child, Some(id), previous_child.copied(), old, depth + 1)
 			})
 			.collect();
-
-		for (child, key) in children.iter().zip(child_keys) {
-			if let Some(node) = self.nodes.get_mut(child) {
-				node.key = Some(key);
-			}
-		}
 
 		let children_changed =
 			previous.is_none_or(|(_, node)| node.children != children) && !children.is_empty();
@@ -693,13 +750,14 @@ impl Tree {
 		});
 		self.build_ops[op_index].children_changed = children_changed;
 		self.build_ops[op_index].wire = wire;
+		let key = element.keying.key();
 		self.nodes.insert(
 			id,
 			Node {
 				element,
 				parent,
 				children,
-				key: None,
+				key,
 			},
 		);
 		id
@@ -856,6 +914,18 @@ fn normalize_event(element: &Element, event: NativeEvent) -> Option<NativeEvent>
 		}
 		_ => Some(event),
 	}
+}
+
+/// A region's children, each carrying the key the region gave it in place of
+/// any it had: the region's key is the one its updates reuse a child by.
+fn keyed_children(produced: Vec<(u64, Element)>) -> Vec<Element> {
+	produced
+		.into_iter()
+		.map(|(key, mut child)| {
+			child.keying = child.keying.with_key(key);
+			child
+		})
+		.collect()
 }
 
 /// Every node under `parent`, not including it, in the order a build visits

@@ -25,8 +25,9 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let Some(source) = self.source.take() else {
 			return;
 		};
-		// Reconciliation is positional, so the held node's path in the
-		// committed tree names its element in the new source.
+		// The held node's path in the committed tree names its element in
+		// the new source: children match by position, and a keyed child that
+		// moved is followed by its previous position as its parent reconciles.
 		let held = self
 			.pressed
 			.filter(|&id| self.is_committed(id))
@@ -171,6 +172,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			gesture: None,
 			children: Vec::new(),
 			parent: None,
+			key: None,
 			text_cache: None,
 			#[cfg(feature = "devtools")]
 			source: None,
@@ -261,6 +263,41 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let child_inherited = InheritedProps::from_props(&resolved.props);
 		self.update_own_resolved(id, resolved, source, out);
 
+		if let Some(plan) = self.keyed_plan(id, &source.children, source.keying.recycles()) {
+			let reused = self.arrange_children(id, &plan, out);
+
+			for (index, child) in source.children.iter().enumerate() {
+				match reused[index] {
+					Some((child_id, previous)) => {
+						let child_held = match held {
+							Some([first, rest @ ..]) if *first == previous => Some(rest),
+							_ => None,
+						};
+						self.update_source_node(
+							child_id,
+							child,
+							context,
+							child_inherited,
+							child_held,
+							out,
+						);
+					}
+					None => {
+						self.build_source_subtree(
+							Some((id, index)),
+							child,
+							context,
+							child_inherited,
+							None,
+							out,
+						);
+					}
+				}
+			}
+
+			return id;
+		}
+
 		let old_len = self.shadows[id.index()].children.len();
 		let new_len = source.children.len();
 		let common = old_len.min(new_len);
@@ -325,6 +362,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let send_props = self.props_to_send(id, &resolved.props);
 		let shadow = &mut self.shadows[id.index()];
 		shadow.props = resolved.props;
+		shadow.key = meta.keying.key();
 
 		if !meta.handlers().is_empty() {
 			shadow.handlers = meta.handlers().to_vec();
@@ -446,6 +484,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 		};
 		self.update_own_resolved(id, resolved, &element, out);
 
+		if let Some(plan) = self.keyed_plan(id, &children, element.keying.recycles()) {
+			let reused = self.arrange_children(id, &plan, out);
+
+			for (index, (child_el, reuse)) in children.into_iter().zip(reused).enumerate() {
+				match reuse {
+					Some((child_id, _)) => {
+						self.update_node_owned(child_id, child_el, out);
+					}
+					None => {
+						self.build_subtree_owned(Some((id, index)), child_el, out);
+					}
+				}
+			}
+
+			return id;
+		}
+
 		let old_len = self.shadows[id.index()].children.len();
 		let new_len = children.len();
 		let common = old_len.min(new_len);
@@ -515,6 +570,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		out: &mut MutationList,
 	) {
 		let idx = id.index();
+		self.shadows[idx].key = meta.keying.key();
 
 		if self.shadows[idx].props != resolved.props {
 			let prev_inert = self.shadows[idx].is_inert();
@@ -575,6 +631,121 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.shadows[idx].classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
 		self.yoga.set_style(id, resolved.style);
+	}
+
+	/// How `id`'s children map onto `children` when any of them is keyed:
+	/// for each new child, the index of the committed child it reuses.
+	/// `None` when nothing is keyed, so children match by position.
+	fn keyed_plan(
+		&self,
+		id: NodeId,
+		children: &[Element],
+		recycle: bool,
+	) -> Option<Vec<Option<usize>>> {
+		let committed = &self.shadows[id.index()].children;
+
+		// Children that kept their keys and kinds in place match the same
+		// way by position, which needs no plan.
+		let in_place = committed.len() == children.len()
+			&& committed.iter().zip(children).all(|(old, child)| {
+				let shadow = &self.shadows[old.index()];
+				shadow.key == child.keying.key() && shadow.kind == child.kind
+			});
+
+		if in_place
+			|| (!children.iter().any(|child| child.keying.key().is_some())
+				&& !committed
+					.iter()
+					.any(|child| self.shadows[child.index()].key.is_some()))
+		{
+			return None;
+		}
+
+		let previous: Vec<crate::keyed::Slot> = committed
+			.iter()
+			.map(|child| {
+				let shadow = &self.shadows[child.index()];
+				crate::keyed::Slot {
+					key: shadow.key,
+					kind: shadow.kind,
+				}
+			})
+			.collect();
+		let next: Vec<crate::keyed::Slot> = children
+			.iter()
+			.map(|child| {
+				crate::keyed::Slot {
+					key: child.keying.key(),
+					kind: child.kind,
+				}
+			})
+			.collect();
+		Some(crate::keyed::plan(&previous, &next, recycle))
+	}
+
+	/// Tears down the committed children of `parent` that `plan` does not
+	/// reuse, and moves the ones it does into their new order, leaving gaps
+	/// for the children to build. Returns, for each new child, the reused
+	/// node and its previous index.
+	///
+	/// The longest run of reused children already in order stays put, so a
+	/// window that scrolled by one row moves at most the one row recycled
+	/// from one edge to the other.
+	fn arrange_children(
+		&mut self,
+		parent: NodeId,
+		plan: &[Option<usize>],
+		out: &mut MutationList,
+	) -> Vec<Option<(NodeId, usize)>> {
+		let previous = self.shadows[parent.index()].children.clone();
+		let mut kept = vec![false; previous.len()];
+
+		for &index in plan.iter().flatten() {
+			kept[index] = true;
+		}
+
+		for (index, &child) in previous.iter().enumerate().rev() {
+			if !kept[index] {
+				self.teardown(child, out);
+			}
+		}
+
+		let reused: Vec<Option<(NodeId, usize)>> = plan
+			.iter()
+			.map(|reuse| reuse.map(|index| (previous[index], index)))
+			.collect();
+		let order: Vec<usize> = reused.iter().flatten().map(|&(_, index)| index).collect();
+		let stays = crate::keyed::stable(&order);
+
+		// The children that stay are already in their new order; the rest
+		// come out, then go back in at their new places.
+		for (&(child, _), &stays) in reused.iter().flatten().zip(&stays) {
+			if !stays {
+				self.detach_child(parent, child, out);
+			}
+		}
+
+		for (position, (&(child, _), &stays)) in reused.iter().flatten().zip(&stays).enumerate() {
+			if !stays {
+				self.attach_child(parent, child, position, out);
+			}
+		}
+
+		reused
+	}
+
+	/// Takes a committed child out of `parent` without tearing it down, so
+	/// it can go back in elsewhere.
+	fn detach_child(&mut self, parent: NodeId, child: NodeId, out: &mut MutationList) {
+		let siblings = &mut self.shadows[parent.index()].children;
+		let Some(from) = siblings.iter().position(|&sibling| sibling == child) else {
+			return;
+		};
+		siblings.remove(from);
+		self.shadows[child.index()].parent = None;
+		self.yoga.detach(child);
+		self.mark_meta_dirty(parent);
+		out.push(Mutation::RemoveChild { parent, child });
 	}
 
 	/// Removes a subtree, post-order: every node is detached from its parent

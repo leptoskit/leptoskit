@@ -536,6 +536,96 @@ fn a_rerender_sends_properties_only_for_the_nodes_that_changed() {
 	assert!(host.updated.is_empty(), "an identical render sends nothing");
 }
 
+/// The id of the node showing `text`.
+fn showing(host: &RecordedHost, text: &str) -> i64 {
+	host.nodes
+		.iter()
+		.find(|(_, node)| node.wire.props.text.as_deref() == Some(text))
+		.map_or_else(|| panic!("no node shows {text:?}"), |(id, _)| *id)
+}
+
+#[test]
+fn keyed_rows_keep_their_nodes_when_they_move() {
+	let list = |rows: &[u32]| {
+		Element::view().children(
+			rows.iter()
+				.map(|&row| Element::text(format!("Row {row}")).key(row)),
+		)
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	tree.update(list(&[1, 2, 3]), &mut host);
+	let ids: Vec<i64> = (1..=3)
+		.map(|row| showing(&host, &format!("Row {row}")))
+		.collect();
+	host.created.clear();
+	host.updated.clear();
+
+	// A row arrives at the top: the others keep their nodes and send nothing.
+	tree.update(list(&[0, 1, 2, 3]), &mut host);
+	assert_eq!(host.created.len(), 1, "only the new row is created");
+	assert_eq!(
+		host.updated,
+		vec![host.created[0]],
+		"only the new row is sent"
+	);
+	assert_eq!(host.deleted, Vec::<i64>::new());
+	let root = tree.root.unwrap();
+	assert_eq!(host.nodes[&root].children[1..], ids[..]);
+
+	// Reversed rows are each the same node, in the new order.
+	host.created.clear();
+	host.updated.clear();
+	tree.update(list(&[3, 2, 1, 0]), &mut host);
+	assert_eq!(host.created, Vec::<i64>::new());
+	assert_eq!(host.updated, Vec::<i64>::new());
+	assert_eq!(
+		host.nodes[&root].children[..3],
+		[ids[2], ids[1], ids[0]],
+		"each row moved with its node"
+	);
+}
+
+#[test]
+fn a_recycling_parent_hands_the_rows_that_left_to_the_rows_that_arrived() {
+	let window = |first: u32| {
+		Element::view()
+			.recycle_children()
+			.children((first..first + 3).map(|row| {
+				Element::view()
+					.key(row)
+					.child(Element::text(format!("Row {row}")))
+			}))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	tree.update(window(0), &mut host);
+	let root = tree.root.unwrap();
+	let mut before = host.nodes[&root].children.clone();
+	let kept = showing(&host, "Row 1");
+	host.created.clear();
+
+	// Scrolled by one: rows 1 and 2 stay, row 3 takes over row 0's nodes.
+	tree.update(window(1), &mut host);
+	assert_eq!(host.created, Vec::<i64>::new(), "no node is created");
+	assert_eq!(host.deleted, Vec::<i64>::new(), "no node is deleted");
+	assert_eq!(
+		showing(&host, "Row 1"),
+		kept,
+		"a row that stayed is untouched"
+	);
+	assert_eq!(texts(&host).len(), 3);
+
+	// A jump replaces every row on the same nodes.
+	tree.update(window(500), &mut host);
+	let mut after = host.nodes[&root].children.clone();
+	before.sort_unstable();
+	after.sort_unstable();
+	assert_eq!(after, before);
+	assert_eq!(host.created, Vec::<i64>::new());
+	assert_eq!(host.deleted, Vec::<i64>::new());
+}
+
 /// Where a render's time goes, natively; the interpreter runs the same code
 /// many times slower but in the same proportions. Run with
 /// `cargo test -p leptoskit_native --features guest --release -- --ignored

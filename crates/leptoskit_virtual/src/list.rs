@@ -42,9 +42,13 @@ pub enum Axis {
 /// the window. Name the list with `aria_label` on the returned element, as
 /// with any list.
 ///
-/// Items arrive positionally: give each one its own stable identity in the
-/// item builder, because a window can start anywhere. Style the list with
-/// Tailwind classes like any component.
+/// Each item is keyed by its index, and the list recycles its rows the way
+/// `RecyclerView` and `FlashList` do: when the window moves, a row that
+/// scrolled in takes over the widgets of one that scrolled out, and the rows
+/// that stayed keep theirs. A scroll by one row rewrites one row and creates
+/// nothing, however long the list. Since a widget moves from item to item,
+/// keep per-item state in the screen's data rather than in the row. Style
+/// the list with Tailwind classes like any component.
 ///
 /// Like [`ListView`](leptoskit_native::components::ListView), the list grows
 /// to fill a bounded parent, and as in React Native that growth also opens up
@@ -83,11 +87,12 @@ pub fn VirtualList(
 ) -> Result<Element, InvalidEstimate> {
 	let items = virtualizer.items()?;
 	let set_size = aria_count(virtualizer.count());
-	let mut content = content_sized(virtualizer.total_size()?, axis);
+	let mut content = content_sized(virtualizer.total_size()?, axis).recycle_children();
 
 	for virtual_item in &items {
 		content = content.child(
 			placed(virtual_item, axis)
+				.key(virtual_item.index)
 				.aria_pos_in_set(aria_count(virtual_item.index + 1))
 				.aria_set_size(set_size)
 				.child(item(virtual_item)),
