@@ -1,0 +1,140 @@
+# Pin manifest for the headless-runtime example.
+# The runner checks sha256 and size before use and refuses on mismatch.
+# It never runs a project's install.sh and never pipes curl into a shell.
+# Hashes, URLs, and sizes are the Phase 1 measurements (2 Dec 2026).
+# Do not edit them to make a download succeed.
+schema = 1
+
+[[runtime]]
+name = "isim"
+version = "0.36.0"
+platform = "ios"
+tier = "reimplemented-platform"
+enabled = true
+url = "https://github.com/kolabs-dev/isim/releases/download/v0.36.0/isim-0.36.0-linux-x86_64.tar.gz"
+sha256 = "d8c53a24daa9eddbad0bc8e51efe93d3854c9f2d868f3d7f452102aa34746520"
+size = 136823910
+license = "Apache-2.0"
+source_commit = "a9d8a1b82ef570e925c3d950706c8e8447f59a91"
+audited = "2026-12-02"
+audit_notes = "CI-built release; no telemetry found; runs offline. Do not use install.sh (fail-open checksum, latest). Swift toolchain download is a separate pin."
+requires = ["linux-x86_64", "glibc>=2.35", "python3", "fontconfig"]
+entry = "isim-0.36.0-linux-x86_64/bin/isim"
+env = { ISIM_DATA = "<project>/.lk/isim-data", ISIM_ANIMATIONS = "0", ISIM_SKIP_LAUNCH_SCREEN = "1" }
+
+[[runtime]]
+name = "x86sim"
+version = "0.9.0"
+platform = "ios"
+tier = "emulated-real-apple-runtime"
+enabled = false
+reason = "Needs a self-hosted Linux machine with at least 16 GiB RAM, an Apple ID and Xcode.xip once, and setuid or unprivileged-userns Darling. The release ships 97 prebuilt Mach-O shims that release CI does not rebuild. Not a drop-in headless CI step, and this example does not install it."
+url = "https://github.com/x86sim/x86sim/releases/download/v0.9.0/x86sim-0.9.0-x86_64.AppImage"
+sha256 = "47cd2a812325a01ef12f9a0a2f4d1cd647be60a083b1e5e19f1d8c08f5b1aba0"
+size = 271165944
+license = "GPL-3.0"
+source_commit = "fbcf2e690e50da538c3b9b91f040323312a39983"
+audited = "2026-12-02"
+audit_notes = "setuid-root Darling or userns; 97 committed prebuilt Mach-O shims (96 arm64) not rebuilt by release CI; update check to api.github.com; needs Apple runtime (~8 GB, gdmf.apple.com) and Xcode.xip via Apple ID. Run only on a self-hosted box. Not booted by me."
+requires = ["linux-x86_64", "glibc>=2.39", "ram>=16GB", "disk>=45GB", "apple-id-once"]
+runtime_build = "TBD in Phase 2: pick from `x86sim runtime list` and record its build id (iOS 27.2 = 24B8117 per agent-sim BENCHMARKS) + size"
+
+[[runtime]]
+name = "agent-sim"
+version = "0.1.0"
+platform = "ios"
+tier = "wrapper-for-x86sim"
+enabled = false
+reason = "Do not use agent-sim's install.sh or setup-vm.sh: the checksum is fail-open, the AppImage download is not verified, and the setup script uses sudo. Pin the release tarball only if a wrapper is wanted later. XCUITest is not end to end."
+url = "https://github.com/Developing-Gamer/agent-sim/releases/download/v0.1.0/agent-sim-x86_64-linux.tar.gz"
+sha256 = "7417da971cc120250caca7ca611fe7540e923bb0a3a0ce595b99d01e5a7f7359"
+size = 1898367
+license = "Apache-2.0"
+source_commit = "fd185b3edf8e4f690ea05bbe414fe93fe1250983"
+audited = "2026-12-02"
+audit_notes = "optional. Skip install.sh and setup-vm.sh (fail-open checksum; unverified AppImage download; sudo). XCUITest path not end-to-end per README."
+
+[[runtime]]
+name = "wine"
+version = "10.0~repack-6"
+platform = "windows"
+tier = "reimplemented-platform"
+enabled = true
+license = "LGPL-2.1+"
+audited = "2026-12-02"
+audit_notes = "Debian trixie 13.8; InRelease verified with debian-archive-trixie-automatic.gpg; Packages.xz sha256 be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412. Provenance only, no Wine source audit. Needs wineserver wrapper fix, /usr overlay or container, and zlib1.dll in the prefix."
+requires = ["linux-x86_64", "dpkg-deb", "gpg", "debian-archive-key", "xvfb-run", "xdotool", "ffmpeg"]
+
+[[runtime.file]]
+url = "http://deb.debian.org/debian/pool/main/w/wine/libwine_10.0~repack-6_amd64.deb"
+sha256 = "702c99d2fbaef2a4966667e0cdabd477ed1754c1b3b5d4476606eaf5fd6e1444"
+size = 111365028
+
+[[runtime.file]]
+url = "http://deb.debian.org/debian/pool/main/w/wine/wine64_10.0~repack-6_amd64.deb"
+sha256 = "4cdf8319d873c13210815c1aac18859a56ea21b0b2d35a3388dab881464ed488"
+size = 272800
+
+[[runtime.file]]
+url = "http://deb.debian.org/debian/pool/main/w/wine/fonts-wine_10.0~repack-6_all.deb"
+sha256 = "23ea26a992ed7b4577334441c14b2e4b0d95966fbcf87167adfb57f73b29d8d4"
+size = 194520
+
+[[runtime.file]]
+url = "http://deb.debian.org/debian/pool/main/libz/libz-mingw-w64/libz-mingw-w64_1.3.1+dfsg-2_all.deb"
+sha256 = "c4e6d6bfabe8b6d12c797736a3d762d83513b49f488d1aaf61d4526387a2dd3e"
+size = 158548
+
+[[runtime]]
+name = "dockur-windows"
+version = "6.06"
+platform = "windows"
+tier = "real-os-vm"
+enabled = false
+reason = "Needs Docker and /dev/kvm. The Windows ISO is fetched by a scripted Microsoft download, and the default password is admin unless PASSWORD is set. This example does not pull the image."
+image = "ghcr.io/dockur/windows:6.06@sha256:16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea"
+license = "MIT"
+source_commit = "013ea27498e0e820a46b3861a0fa047d5b19d846"
+audited = "2026-12-02"
+audit_notes = "needs KVM + docker; ISO via scripted Microsoft download; set PASSWORD (default admin); bind ports to 127.0.0.1. Not run by me. Image digest not matched to a source build."
+requires = ["docker", "kvm"]
+
+[[runtime]]
+name = "macbox"
+version = "commit-5fbe5f5"
+platform = "macos"
+tier = "real-os-vm"
+enabled = false
+reason = "No release artifact, only a commit pin. The guest container runs unconfined and needs KVM, a Vulkan GPU, and about 150 GB. The build path uses curl piped into sh. Self-hosted only; this example does not build it."
+source_commit = "5fbe5f5086810e642d778e64fc5bd5eccafa130a"
+license = "PolyForm-Noncommercial-1.0.0"
+audited = "2026-12-02"
+audit_notes = "no releases; unconfined container; curl|sh rustup in build; needs KVM + Vulkan GPU + 150 GB. Self-hosted only. Not run by me."
+requires = ["kvm", "vulkan", "disk>=150GB"]
+
+[[runtime]]
+name = "temurin-jdk"
+version = "21.0.13.1+2"
+platform = "android-tier0"
+tier = "jvm-only"
+enabled = true
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+size = 207869899
+license = "GPL-2.0-with-classpath-exception"
+audited = "2026-12-02"
+audit_notes = "checksum from the Adoptium API matched the download"
+requires = ["linux-x86_64"]
+
+[[runtime]]
+name = "gradle"
+version = "9.9.3"
+platform = "android-tier0"
+tier = "jvm-only"
+enabled = true
+url = "https://services.gradle.org/distributions/gradle-9.9.3-bin.zip"
+sha256 = "4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+size = 134970743
+license = "Apache-2.0"
+audited = "2026-12-02"
+audit_notes = "sidecar .sha256 from services.gradle.org matched"

@@ -1,0 +1,2250 @@
+#!/usr/bin/env python3
+"""Pinned headless runtimes: download, verify, sandbox, report.
+
+This is a draft example, not a vendored runtime and not an `lk` subcommand.
+A `leptoskit_cli` cargo example would link `src/lib.rs` and compile the
+whole CLI, so the runner is this script. A later `lk test e2e runtime` can
+call the same manifest.
+
+reimplemented-platform is not the Apple runtime and not the Microsoft runtime.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    sys.stderr.write("Python 3.11 or newer is required (tomllib).\n")
+    raise SystemExit(1)
+
+ROOT = Path(__file__).resolve().parent
+MANIFEST_PATH = ROOT / "runtimes.toml"
+REPO = ROOT.parents[1]
+
+REIMPLEMENTED_NOTE = (
+    "reimplemented-platform is not the Apple runtime and not the Microsoft runtime."
+)
+REPORT_TIERS = {
+    "tree",
+    "reimplemented-platform",
+    "emulated-real-apple-runtime",
+    "real-os-vm",
+    "jvm-only",
+    "real-emulator",
+}
+
+# Debian's published archive-key-13.asc. The ftp-master announcement gives
+# this sha256, and a download on 2 Dec 2026 matched it. The key is then
+# checked for a signature from the bookworm automatic key that Ubuntu's
+# debian-archive-keyring package already carries.
+TRIXIE_ASC_URL = "https://ftp-master.debian.org/keys/archive-key-13.asc"
+TRIXIE_ASC_SHA256 = "6f1d277429dd7ffedcc6f8688a7ad9a458859b1139ffa026d1eeaadcbffb0da7"
+TRIXIE_FPR = "04B54C3CDCA79751B16BC6B5225629DF75B188BD"
+TRIXIE_SIGNER = "B8E5F13176D2A7A75220028078DBA3BC47EF2265"
+BOOKWORM_FPR = "B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8"
+BOOKWORM_SIG_ID = "B7C5D7D6350947F8"
+BOOKWORM_KEYRING = Path("/usr/share/keyrings/debian-archive-bookworm-automatic.gpg")
+TRIXIE_KEYRING = Path("/usr/share/keyrings/debian-archive-trixie-automatic.gpg")
+INRELEASE_URL = "http://deb.debian.org/debian/dists/trixie/InRelease"
+PACKAGES_XZ_URL = "http://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.xz"
+PACKAGES_XZ_PATH = "main/binary-amd64/Packages.xz"
+PACKAGES_XZ_SHA256 = "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412"
+
+USER_AGENT = "leptoskit-headless-runtimes/0"
+
+
+class Refuse(Exception):
+    """A pin, signature, or prerequisite check failed. The bytes are not used."""
+
+
+def cache_root(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    env = os.environ.get("LK_RUNTIME_CACHE")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".cache" / "leptoskit" / "runtimes"
+
+
+def load_manifest(path: Path = MANIFEST_PATH) -> list[dict]:
+    data = tomllib.loads(path.read_text())
+    if data.get("schema") != 1:
+        raise Refuse(f"{path} schema must be 1")
+    runtimes = data.get("runtime") or []
+    if not runtimes:
+        raise Refuse(f"{path} has no [[runtime]] entries")
+    return runtimes
+
+
+def find_runtime(runtimes: list[dict], name: str) -> dict:
+    for runtime in runtimes:
+        if runtime.get("name") == name:
+            return runtime
+    known = ", ".join(runtime.get("name", "?") for runtime in runtimes)
+    raise Refuse(f"unknown runtime {name!r}. Manifest has: {known}")
+
+
+def runtime_dir(root: Path, runtime: dict) -> Path:
+    return root / f"{runtime['name']}-{runtime['version']}"
+
+
+def artifacts(runtime: dict) -> list[dict]:
+    if runtime.get("file"):
+        return list(runtime["file"])
+    if runtime.get("url"):
+        return [
+            {
+                "url": runtime["url"],
+                "sha256": runtime["sha256"],
+                "size": runtime["size"],
+            }
+        ]
+    return []
+
+
+def artifact_name(artifact: dict) -> str:
+    name = artifact["url"].rstrip("/").rsplit("/", 1)[-1]
+    return urllib.request.unquote(name)
+
+
+def report_tier(runtime: dict) -> str:
+    tier = runtime.get("tier") or ""
+    if tier == "wrapper-for-x86sim":
+        return "emulated-real-apple-runtime"
+    if tier in REPORT_TIERS:
+        return tier
+    if str(runtime.get("platform", "")).startswith("android"):
+        return "jvm-only"
+    return tier or "tree"
+
+
+def note_for(runtime: dict) -> str:
+    tier = report_tier(runtime)
+    if tier == "reimplemented-platform":
+        return REIMPLEMENTED_NOTE
+    return REIMPLEMENTED_NOTE + f" This run's tier is {tier}."
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def same_hash(left: str, right: str) -> bool:
+    return hmac.compare_digest(left.lower(), right.lower())
+
+
+def download(url: str, dest: Path, sha256: str, size: int, scratch: Path) -> None:
+    if url.split(":", 1)[0] not in {"https", "http"}:
+        raise Refuse(f"refusing URL scheme for {url}")
+    scratch.mkdir(parents=True, exist_ok=True)
+    part = scratch / f"{sha256}.part"
+    if part.exists():
+        part.unlink()
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    count = 0
+    announced = -1
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, part.open("wb") as out:
+            while True:
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                count += len(chunk)
+                if size and count > size:
+                    raise Refuse(
+                        f"refusing {url}: download grew past pinned size {size} (got {count})"
+                    )
+                digest.update(chunk)
+                out.write(chunk)
+                mark = count // (16 * 1024 * 1024)
+                if mark != announced:
+                    announced = mark
+                    print(f"  {dest.name}: {count} bytes", file=sys.stderr)
+    except Refuse:
+        part.unlink(missing_ok=True)
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        part.unlink(missing_ok=True)
+        raise Refuse(f"download failed for {url}: {exc}") from exc
+    got = digest.hexdigest()
+    if not same_hash(got, sha256) or count != size:
+        part.unlink(missing_ok=True)
+        raise Refuse(
+            f"refusing {url}: sha256 {got} size {count}, pinned sha256 {sha256} size {size}"
+        )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(part, dest)
+
+
+def download_retry(url: str, dest: Path, sha256: str, size: int, scratch: Path) -> None:
+    last: Refuse | None = None
+    for attempt in range(3):
+        try:
+            download(url, dest, sha256, size, scratch)
+            return
+        except Refuse as first:
+            if "sha256" in str(first) or "grew past" in str(first):
+                raise
+            last = first
+            print(f"  retrying {url} after: {first} (attempt {attempt + 1}/3)", file=sys.stderr)
+            time.sleep(2)
+    if last:
+        raise last
+
+
+def write_verified(directory: Path, payload: dict) -> None:
+    payload = dict(payload)
+    payload["date"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    target = directory / ".verified"
+    temporary = directory / ".verified.tmp"
+    temporary.write_text(json.dumps(payload, indent=2) + "\n")
+    os.replace(temporary, target)
+
+
+def read_verified(directory: Path) -> dict:
+    path = directory / ".verified"
+    if not path.is_file():
+        raise Refuse(f"no .verified in {directory}")
+    return json.loads(path.read_text())
+
+
+def cached_files(runtime: dict, directory: Path) -> list[tuple[Path, dict]]:
+    found = []
+    for artifact in artifacts(runtime):
+        path = directory / "archives" / artifact_name(artifact)
+        found.append((path, artifact))
+    return found
+
+
+def verify_runtime(runtime: dict, directory: Path) -> dict:
+    record = read_verified(directory)
+    problems = []
+    checked = []
+    for path, artifact in cached_files(runtime, directory):
+        if not path.is_file():
+            problems.append(f"missing {path.name}")
+            continue
+        got = sha256_file(path)
+        size = path.stat().st_size
+        if not same_hash(got, artifact["sha256"]) or size != artifact["size"]:
+            problems.append(
+                f"refusing {path.name}: sha256 {got} size {size}, "
+                f"pinned sha256 {artifact['sha256']} size {artifact['size']}"
+            )
+        else:
+            checked.append({"path": path.name, "sha256": got, "size": size})
+        recorded = None
+        for item in record.get("files") or []:
+            if item.get("sha256", "").lower() == artifact["sha256"].lower():
+                recorded = item
+        if recorded and (
+            not same_hash(recorded.get("sha256", ""), artifact["sha256"])
+            or recorded.get("size") != artifact["size"]
+        ):
+            problems.append(f".verified does not match the manifest for {path.name}")
+    if problems:
+        raise Refuse("; ".join(problems))
+    return {"files": checked, "record": record}
+
+
+def extract_archive(archive: Path, dest: Path) -> None:
+    name = archive.name.lower()
+    dest.mkdir(parents=True, exist_ok=True)
+    if name.endswith(".tar.gz") or name.endswith(".tgz"):
+        with tarfile.open(archive) as handle:
+            handle.extractall(dest, filter="data")
+        return
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as handle:
+            for info in handle.infolist():
+                parts = Path(info.filename).parts
+                if info.filename.startswith("/") or ".." in parts:
+                    raise Refuse(f"refusing zip entry that escapes the cache: {info.filename}")
+            handle.extractall(dest)
+        return
+    raise Refuse(f"no extractor for {archive.name}")
+
+
+def parse_release_hashes(text: str) -> dict[str, tuple[str, int]]:
+    found: dict[str, tuple[str, int]] = {}
+    section = None
+    for line in text.splitlines():
+        if line.startswith("SHA256:"):
+            section = "sha256"
+            continue
+        if section and line and not line.startswith(" "):
+            section = None
+        if section != "sha256":
+            continue
+        parts = line.split()
+        if len(parts) == 3 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+            found[parts[2]] = (parts[0], int(parts[1]))
+    return found
+
+
+def parse_deb822(text: str) -> list[dict[str, str]]:
+    blocks = []
+    for chunk in re.split(r"\n\n+", text.strip()):
+        fields: dict[str, str] = {}
+        key = None
+        for line in chunk.splitlines():
+            if line.startswith((" ", "\t")) and key:
+                fields[key] += " " + line.strip()
+                continue
+            if ": " in line:
+                key, value = line.split(": ", 1)
+                fields[key] = value
+        if fields:
+            blocks.append(fields)
+    return blocks
+
+
+def gpg_env(home: Path) -> dict[str, str]:
+    home.mkdir(mode=0o700, exist_ok=True)
+    env = os.environ.copy()
+    env["GNUPGHOME"] = str(home)
+    return env
+
+
+def gpg_fingerprints(keyring: Path) -> set[str]:
+    with tempfile.TemporaryDirectory(prefix="lk-gpg-show-") as tmp:
+        os.chmod(tmp, 0o700)
+        env = os.environ.copy()
+        env["GNUPGHOME"] = tmp
+        process = subprocess.run(
+            ["gpg", "--batch", "--show-keys", "--with-colons", str(keyring)],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    prints = set()
+    for line in process.stdout.splitlines():
+        if line.startswith("fpr:") or line.startswith("fp2:"):
+            parts = line.split(":")
+            if len(parts) > 9 and parts[9]:
+                prints.add(parts[9].upper())
+    return prints
+
+
+def download_pinned_size(url: str, dest: Path, sha256: str, scratch: Path) -> None:
+    """Download archive-key-13.asc when its size is not part of the runtime pin.
+
+    The sha256 is pinned. The size is whatever the hashed body is, checked
+    only against itself: a mismatch still refuses. We stream into the hasher
+    and compare to the pinned digest, then require the file we stored to
+    re-hash the same way.
+    """
+    scratch.mkdir(parents=True, exist_ok=True)
+    part = scratch / f"{sha256}.part"
+    part.unlink(missing_ok=True)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    count = 0
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, part.open("wb") as out:
+            for chunk in iter(lambda: response.read(64 * 1024), b""):
+                count += len(chunk)
+                if count > 1024 * 1024:
+                    raise Refuse(f"refusing {url}: larger than 1 MiB")
+                digest.update(chunk)
+                out.write(chunk)
+    except Refuse:
+        part.unlink(missing_ok=True)
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        part.unlink(missing_ok=True)
+        raise Refuse(f"download failed for {url}: {exc}") from exc
+    got = digest.hexdigest()
+    if not same_hash(got, sha256):
+        part.unlink(missing_ok=True)
+        raise Refuse(f"refusing {url}: sha256 {got}, pinned {sha256}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(part, dest)
+    if not same_hash(sha256_file(dest), sha256):
+        dest.unlink(missing_ok=True)
+        raise Refuse(f"refusing {dest}: re-hash after store did not match {sha256}")
+
+
+def verify_debian_chain(directory: Path, scratch: Path) -> dict:
+    """Trust path for the Wine debs.
+
+    The distro's bookworm automatic key (apt-signed debian-archive-keyring)
+    must sign archive-key-13.asc, which is also pinned by sha256. trixie
+    InRelease must then carry a good signature from that trixie automatic
+    subkey. Packages.xz's hash comes from the signed InRelease and must equal
+    the audit digest. Each deb must match its Packages entry. A hash mismatch
+    refuses the file. Maintainer scripts are not run.
+    """
+    debian = directory / "debian"
+    debian.mkdir(parents=True, exist_ok=True)
+    if not shutil.which("gpg"):
+        raise Refuse("refusing Wine: gpg is not installed")
+    if not BOOKWORM_KEYRING.is_file() and not TRIXIE_KEYRING.is_file():
+        raise Refuse(
+            "refusing Wine: no Debian archive keyring on this machine "
+            f"({TRIXIE_KEYRING} or {BOOKWORM_KEYRING}). "
+            "Install debian-archive-keyring from the distro. "
+            "This runner does not trust a key just because a URL returned it."
+        )
+    chain: dict = {
+        "inrelease_url": INRELEASE_URL,
+        "packages_xz_url": PACKAGES_XZ_URL,
+        "packages_xz_sha256": PACKAGES_XZ_SHA256,
+        "steps": [],
+    }
+    with tempfile.TemporaryDirectory(prefix="lk-gpg-") as tmp:
+        home = Path(tmp)
+        env = gpg_env(home)
+        if BOOKWORM_KEYRING.is_file():
+            prints = gpg_fingerprints(BOOKWORM_KEYRING)
+            if BOOKWORM_FPR not in prints:
+                raise Refuse(
+                    f"refusing {BOOKWORM_KEYRING}: expected fingerprint {BOOKWORM_FPR}, "
+                    f"found {sorted(prints)}"
+                )
+            subprocess.run(
+                ["gpg", "--batch", "--import", str(BOOKWORM_KEYRING)],
+                check=True,
+                env=env,
+                capture_output=True,
+            )
+            chain["steps"].append(
+                f"distro keyring {BOOKWORM_KEYRING} contains bookworm automatic {BOOKWORM_FPR}"
+            )
+        asc = debian / "archive-key-13.asc"
+        download_pinned_size(TRIXIE_ASC_URL, asc, TRIXIE_ASC_SHA256, scratch)
+        chain["steps"].append(f"archive-key-13.asc sha256 {TRIXIE_ASC_SHA256}")
+        subprocess.run(
+            ["gpg", "--batch", "--import", str(asc)],
+            check=False,
+            env=env,
+            capture_output=True,
+        )
+        checked = subprocess.run(
+            ["gpg", "--batch", "--check-sigs", TRIXIE_FPR],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        signed = False
+        for line in (checked.stdout + checked.stderr).splitlines():
+            compact = line.replace(" ", "")
+            if BOOKWORM_SIG_ID in compact and "sig!" in line:
+                signed = True
+        if not signed:
+            detail = (checked.stdout + checked.stderr)[-2000:]
+            raise Refuse(
+                "refusing archive-key-13.asc: no good signature from the bookworm "
+                f"automatic key {BOOKWORM_SIG_ID}. gpg said:\n{detail}"
+            )
+        chain["steps"].append(
+            f"archive-key-13 ({TRIXIE_FPR}) has a good signature from bookworm {BOOKWORM_SIG_ID}"
+        )
+        exported = debian / "trusted.gpg"
+        exported.unlink(missing_ok=True)
+        exported_run = subprocess.run(
+            ["gpg", "--batch", "--export", "--output", str(exported)],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if exported_run.returncode != 0 or not exported.is_file():
+            raise Refuse(
+                "refusing to export the Debian keyring: "
+                + (exported_run.stderr or exported_run.stdout or "gpg --export failed").strip()
+            )
+        inrelease = debian / "InRelease"
+        download_unpinned(INRELEASE_URL, inrelease, scratch)
+        status = subprocess.run(
+            [
+                "gpg",
+                "--batch",
+                "--status-fd",
+                "1",
+                "--no-default-keyring",
+                "--keyring",
+                str(exported),
+                "--verify",
+                str(inrelease),
+            ],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        signers = set()
+        bad = False
+        for line in status.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] in {"GOODSIG", "VALIDSIG"}:
+                signers.add(parts[2].upper())
+            if len(parts) >= 2 and parts[1] == "BADSIG":
+                bad = True
+        if bad or TRIXIE_SIGNER not in signers:
+            tail = (status.stdout + status.stderr)[-2000:]
+            raise Refuse(
+                "refusing trixie InRelease: wanted a good signature from "
+                f"{TRIXIE_SIGNER}, signers={sorted(signers)}, bad={bad}.\n{tail}"
+            )
+        chain["steps"].append(
+            f"InRelease GOODSIG from Debian archive automatic signing key (13/trixie) {TRIXIE_SIGNER}"
+        )
+        chain["inrelease_signers"] = sorted(signers)
+    hashes = parse_release_hashes(inrelease.read_text(errors="replace"))
+    pinned = hashes.get(PACKAGES_XZ_PATH)
+    if pinned is None:
+        raise Refuse(f"signed InRelease has no SHA256 entry for {PACKAGES_XZ_PATH}")
+    if not same_hash(pinned[0], PACKAGES_XZ_SHA256):
+        raise Refuse(
+            f"refusing Packages.xz pin: signed InRelease says {pinned[0]}, "
+            f"audit recorded {PACKAGES_XZ_SHA256}. The archive moved; the pin was not updated."
+        )
+    packages = debian / "Packages.xz"
+    download(PACKAGES_XZ_URL, packages, PACKAGES_XZ_SHA256, pinned[1], scratch)
+    chain["steps"].append(
+        f"Packages.xz sha256 {PACKAGES_XZ_SHA256} size {pinned[1]} matches signed InRelease"
+    )
+    chain["packages_entries_checked"] = True
+    return chain
+
+
+def download_unpinned(url: str, dest: Path, scratch: Path) -> None:
+    """Save a signed file whose hash we check after the signature, not before."""
+    last = "download failed"
+    for attempt in range(3):
+        scratch.mkdir(parents=True, exist_ok=True)
+        part = scratch / (dest.name + ".part")
+        part.unlink(missing_ok=True)
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        count = 0
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response, part.open("wb") as out:
+                for chunk in iter(lambda: response.read(256 * 1024), b""):
+                    count += len(chunk)
+                    if count > 32 * 1024 * 1024:
+                        raise Refuse(f"refusing {url}: larger than 32 MiB before signature check")
+                    out.write(chunk)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(part, dest)
+            return
+        except Refuse:
+            part.unlink(missing_ok=True)
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            part.unlink(missing_ok=True)
+            last = f"download failed for {url}: {exc}"
+            print(f"  {last} (attempt {attempt + 1}/3)", file=sys.stderr)
+            time.sleep(2)
+    raise Refuse(last)
+
+
+def packages_match_pins(packages_xz: Path, runtime: dict) -> None:
+    raw = subprocess.check_output(["xz", "-dc", str(packages_xz)])
+    blocks = parse_deb822(raw.decode("utf-8", errors="replace"))
+    by_file = {block.get("Filename", ""): block for block in blocks}
+    for artifact in artifacts(runtime):
+        name = artifact_name(artifact)
+        match = None
+        for filename, block in by_file.items():
+            if filename.endswith(name) or artifact["url"].endswith(filename):
+                match = block
+                break
+        if match is None:
+            raise Refuse(f"signed Packages.xz has no entry for {name}")
+        got_hash = match.get("SHA256", "")
+        got_size = int(match.get("Size", "0"))
+        if not same_hash(got_hash, artifact["sha256"]) or got_size != artifact["size"]:
+            raise Refuse(
+                f"refusing {name}: Packages.xz says sha256 {got_hash} size {got_size}, "
+                f"manifest says sha256 {artifact['sha256']} size {artifact['size']}"
+            )
+
+
+def ensure_wine_preloader(directory: Path, scratch: Path) -> str:
+    """wine64 execs wine64-preloader and aborts when it is missing.
+
+    Debian marks that package Suggests, so it is not in the Phase 1 pin.
+    The hash is taken from the signed Packages.xz this install already
+    checked, not typed in by hand. The manifest hashes are unchanged.
+    """
+    root = directory / "root"
+    if (root / "usr/lib/wine/wine64-preloader").is_file():
+        return "wine64-preloader already extracted"
+    packages = directory / "debian" / "Packages.xz"
+    if not packages.is_file() or not same_hash(sha256_file(packages), PACKAGES_XZ_SHA256):
+        raise Refuse(
+            "wine64-preloader is not in the pin and signed Packages.xz is not available to verify it"
+        )
+    raw = subprocess.check_output(["xz", "-dc", str(packages)])
+    chosen = None
+    for block in parse_deb822(raw.decode("utf-8", errors="replace")):
+        if block.get("Package") == "wine64-preloader" and block.get("Version") == "10.0~repack-6":
+            chosen = block
+            break
+    if chosen is None:
+        raise Refuse("signed Packages.xz has no wine64-preloader 10.0~repack-6")
+    filename = chosen["Filename"]
+    sha = chosen["SHA256"]
+    size = int(chosen["Size"])
+    url = "http://deb.debian.org/debian/" + filename
+    dest = directory / "archives" / Path(filename).name
+    print(f"downloading chain-verified {url}")
+    download_retry(url, dest, sha, size, scratch)
+    print(f"verified sha256 {sha} size {size} (from signed Packages.xz, not the manifest)")
+    subprocess.run(["dpkg-deb", "-x", str(dest), str(root)], check=True)
+    if not (root / "usr/lib/wine/wine64-preloader").is_file():
+        raise Refuse("wine64-preloader deb did not contain usr/lib/wine/wine64-preloader")
+    info = {
+        "url": url,
+        "sha256": sha,
+        "size": size,
+        "path": str(dest.relative_to(directory)),
+        "why": "wine64 Suggests wine64-preloader; without it wine64 aborts after ENOENT",
+    }
+    verified = directory / ".verified"
+    if verified.is_file():
+        record = read_verified(directory)
+        files = record.setdefault("chain_files", [])
+        if not any(item.get("sha256") == sha for item in files):
+            files.append(info)
+            write_verified(directory, record)
+    return f"extracted wine64-preloader sha256 {sha}"
+
+
+def prepare_wine(root: Path) -> dict:
+    """Adapt the extracted Debian tree. Does not run maintainer scripts."""
+    lib = root / "usr/lib/wine"
+    note = "no wineserver change"
+    server = lib / "wineserver"
+    server64 = lib / "wineserver64"
+    if not server64.is_file():
+        found = list(lib.rglob("wineserver64")) if lib.is_dir() else []
+        server64 = found[0] if found else server64
+    if server.exists() and not server.is_symlink() and server64.is_file():
+        text = server.read_text(errors="replace")
+        wrapper = lib / "wineserver.debian-wrapper"
+        if text.startswith("#!") and "wineserver.debian-wrapper" not in text:
+            if not wrapper.exists():
+                wrapper.write_text(text)
+                wrapper.chmod(0o755)
+            server.write_text(
+                "#!/bin/sh -e\n"
+                "here=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
+                "if test -x \"$here/wineserver64\"; then\n"
+                "  exec \"$here/wineserver64\" -p0 \"$@\"\n"
+                "fi\n"
+                "echo \"error: unable to find wineserver64 next to $0\" >&2\n"
+                "exit 1\n"
+            )
+            server.chmod(0o755)
+            note = (
+                "Debian wineserver is a shell wrapper hard-coded to /usr/lib/wine. "
+                "Rewrote it to exec wineserver64 next to itself and kept the original as "
+                "wineserver.debian-wrapper. dpkg maintainer scripts were not run."
+            )
+    elif server.is_symlink() and server.exists():
+        note = f"wineserver already links to {os.readlink(server)}"
+    dlls = [path for path in (root / "usr").rglob("zlib1.dll")] if (root / "usr").is_dir() else []
+    preferred = [path for path in dlls if "x86_64-w64-mingw32/" in str(path)]
+    chosen = (preferred or dlls)
+    zlib = str(chosen[0].relative_to(root)) if chosen else ""
+    if (root / "usr/bin/wine64").is_file():
+        wine_rel = "usr/bin/wine64"
+    elif (root / "usr/lib/wine/wine64").is_file():
+        wine_rel = "usr/lib/wine/wine64"
+    else:
+        wine_rel = ""
+    launch = {"wineserver": note, "zlib1": zlib, "wine64": wine_rel}
+    (root.parent / "launch.json").write_text(json.dumps(launch, indent=2) + "\n")
+    return launch
+
+
+def install_runtime(runtime: dict, root: Path, offline: bool) -> dict:
+    if not runtime.get("enabled", True):
+        raise Refuse(
+            f"{runtime['name']} is disabled: {runtime.get('reason', 'enabled=false')}. "
+            "The manifest keeps the pin so doctor can name it. install does not fetch it."
+        )
+    files = artifacts(runtime)
+    if not files:
+        raise Refuse(f"{runtime['name']} has no pinned file to install")
+    directory = runtime_dir(root, runtime)
+    directory.mkdir(parents=True, exist_ok=True)
+    scratch = root / "downloads"
+    try:
+        verify_runtime(runtime, directory)
+        print(f"{runtime['name']} {runtime['version']} already verified in {directory}")
+        return read_verified(directory)
+    except Refuse as existing:
+        if offline:
+            raise Refuse(f"--offline: {existing}") from existing
+        if "no .verified" not in str(existing):
+            print(f"cached bytes refused, downloading again: {existing}", file=sys.stderr)
+    if runtime["name"] == "wine":
+        return install_wine(runtime, directory, scratch)
+    recorded = []
+    for artifact in files:
+        dest = directory / "archives" / artifact_name(artifact)
+        if dest.is_file() and same_hash(sha256_file(dest), artifact["sha256"]) and dest.stat().st_size == artifact["size"]:
+            print(f"reusing verified {dest.name}")
+        else:
+            if dest.exists():
+                dest.unlink()
+            print(f"downloading {artifact['url']}")
+            download_retry(artifact["url"], dest, artifact["sha256"], int(artifact["size"]), scratch)
+            print(f"verified sha256 {artifact['sha256']} size {artifact['size']}")
+        extract_archive(dest, directory)
+        recorded.append(
+            {
+                "url": artifact["url"],
+                "sha256": artifact["sha256"],
+                "size": artifact["size"],
+                "path": str(dest.relative_to(directory)),
+            }
+        )
+    payload = {"name": runtime["name"], "version": runtime["version"], "files": recorded}
+    if runtime["name"] == "temurin-jdk":
+        java = next(directory.rglob("bin/java"), None)
+        if java is None:
+            raise Refuse("Temurin archive has no bin/java")
+        payload["java_home"] = str(java.parent.parent.relative_to(directory))
+    write_verified(directory, payload)
+    verify_runtime(runtime, directory)
+    return read_verified(directory)
+
+
+def install_wine(runtime: dict, directory: Path, scratch: Path) -> dict:
+    if not shutil.which("dpkg-deb"):
+        raise Refuse("dpkg-deb is required to extract the Wine debs. Maintainer scripts are not run.")
+    if not shutil.which("xz"):
+        raise Refuse("xz is required to read Debian Packages.xz")
+    print("verifying Debian InRelease and Packages.xz")
+    chain = verify_debian_chain(directory, scratch)
+    packages_match_pins(directory / "debian" / "Packages.xz", runtime)
+    chain["steps"].append("each pinned deb matches its Packages.xz SHA256 and Size")
+    root = directory / "root"
+    recorded = []
+    for artifact in artifacts(runtime):
+        dest = directory / "archives" / artifact_name(artifact)
+        print(f"downloading {artifact['url']}")
+        download_retry(artifact["url"], dest, artifact["sha256"], int(artifact["size"]), scratch)
+        print(f"verified sha256 {artifact['sha256']} size {artifact['size']}")
+        subprocess.run(["dpkg-deb", "-x", str(dest), str(root)], check=True)
+        recorded.append(
+            {
+                "url": artifact["url"],
+                "sha256": artifact["sha256"],
+                "size": artifact["size"],
+                "path": str(dest.relative_to(directory)),
+            }
+        )
+    launch = prepare_wine(root)
+    preloader = ensure_wine_preloader(directory, scratch)
+    chain["steps"].append(preloader)
+    payload = {
+        "name": runtime["name"],
+        "version": runtime["version"],
+        "files": recorded,
+        "chain": chain,
+        "launch": launch,
+    }
+    write_verified(directory, payload)
+    (directory / "CHAIN.txt").write_text(chain_text(chain, launch))
+    verify_runtime(runtime, directory)
+    print(f"wine extracted under {root}")
+    return read_verified(directory)
+
+
+def chain_text(chain: dict, launch: dict) -> str:
+    lines = [
+        "Debian signature chain for Wine 10.0~repack-6 (trixie).",
+        REIMPLEMENTED_NOTE,
+        "Wine is a reimplementation. It is not the Microsoft Windows runtime.",
+        "",
+        "Steps:",
+    ]
+    for step in chain.get("steps") or []:
+        lines.append(f"- {step}")
+    lines.extend(
+        [
+            "",
+            "InRelease is also signed by the bookworm automatic key and by the",
+            "trixie stable release key. Verification requires the trixie automatic",
+            f"signing subkey {TRIXIE_SIGNER}. A BADSIG from any key refuses",
+            "the file. Packages.xz must equal the audit digest",
+            PACKAGES_XZ_SHA256,
+            "",
+            "Layout fixes applied by this runner, not by Debian maintainer scripts:",
+            launch.get("wineserver", ""),
+            f"zlib1.dll: {launch.get('zlib1') or 'not found'}",
+            "At run time the extracted usr/lib/wine and usr/share/wine are mounted",
+            "read-only over the matching /usr paths inside the sandbox so the",
+            "hard-coded /usr/lib/wine paths resolve. zlib1.dll is copied into the",
+            "writable prefix's system32. The user's home directory is not mounted.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def host_probe(root: Path) -> dict:
+    ram_kib = 0
+    avail_kib = 0
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                ram_kib = int(line.split()[1])
+            elif line.startswith("MemAvailable:"):
+                avail_kib = int(line.split()[1])
+    glibc = None
+    try:
+        text = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (ValueError, OSError):
+        text = ""
+    match = re.search(r"(\d+)\.(\d+)", text)
+    if match:
+        glibc = (int(match.group(1)), int(match.group(2)))
+    root.mkdir(parents=True, exist_ok=True)
+    disk_free = shutil.disk_usage(root).free
+    kvm = Path("/dev/kvm")
+    kvm_open = False
+    if kvm.exists():
+        try:
+            fd = os.open(str(kvm), os.O_RDWR)
+            os.close(fd)
+            kvm_open = True
+        except OSError:
+            kvm_open = False
+    userns = subprocess.run(
+        ["unshare", "--user", "--map-root-user", "true"],
+        check=False,
+        capture_output=True,
+    ).returncode == 0
+    docker = False
+    if shutil.which("docker"):
+        docker = subprocess.run(
+            ["docker", "info"],
+            check=False,
+            capture_output=True,
+        ).returncode == 0
+    dri = list(Path("/dev/dri").glob("renderD*")) if Path("/dev/dri").is_dir() else []
+    return {
+        "arch": platform.machine(),
+        "system": platform.system(),
+        "glibc": glibc,
+        "ram_kib": ram_kib,
+        "avail_kib": avail_kib,
+        "disk_free": disk_free,
+        "kvm_exists": kvm.exists(),
+        "kvm_open": kvm_open,
+        "userns": userns,
+        "bwrap": shutil.which("bwrap") is not None,
+        "docker": docker,
+        "vulkan": bool(dri) or shutil.which("vulkaninfo") is not None,
+        "python3": shutil.which("python3") is not None,
+        "fontconfig": shutil.which("fc-list") is not None
+        or Path("/lib/x86_64-linux-gnu/libfontconfig.so.1").exists()
+        or Path("/usr/lib/x86_64-linux-gnu/libfontconfig.so.1").exists(),
+    }
+
+
+def check_require(token: str, host: dict) -> str | None:
+    if token == "linux-x86_64":
+        if host["system"] == "Linux" and host["arch"] == "x86_64":
+            return None
+        return f"need linux-x86_64, this host is {host['system']} {host['arch']}"
+    if token == "python3":
+        return None if host["python3"] else "python3 is not on PATH"
+    if token == "fontconfig":
+        return None if host["fontconfig"] else "fontconfig is not installed"
+    if token == "dpkg-deb":
+        return None if shutil.which("dpkg-deb") else "dpkg-deb is not installed"
+    if token == "gpg":
+        return None if shutil.which("gpg") else "gpg is not installed"
+    if token == "debian-archive-key":
+        if BOOKWORM_KEYRING.is_file() or TRIXIE_KEYRING.is_file():
+            return None
+        return "no Debian archive keyring (bookworm or trixie) is installed"
+    if token in {"xvfb-run", "xdotool", "ffmpeg"}:
+        return None if shutil.which(token) or (token == "xvfb-run" and shutil.which("Xvfb")) else f"{token} is not installed"
+    if token == "docker":
+        return None if host["docker"] else "no docker"
+    if token == "kvm":
+        if not host["kvm_exists"]:
+            return "no /dev/kvm"
+        if not host["kvm_open"]:
+            return "no /dev/kvm access"
+        return None
+    if token == "vulkan":
+        return None if host["vulkan"] else "no Vulkan render node"
+    match = re.fullmatch(r"glibc>=(\d+)\.(\d+)", token)
+    if match:
+        need = (int(match.group(1)), int(match.group(2)))
+        have = host["glibc"]
+        if have is None:
+            return f"glibc version is unknown; need {token}"
+        if have < need:
+            return f"glibc {have[0]}.{have[1]} is below {token}"
+        return None
+    match = re.fullmatch(r"ram>=(\d+)GB", token)
+    if match:
+        need_gib = int(match.group(1))
+        need_kib = need_gib * 1024 * 1024
+        total = host["ram_kib"] / 1024 / 1024
+        avail = host["avail_kib"] / 1024 / 1024
+        problems = []
+        if host["ram_kib"] < need_kib:
+            problems.append(f"RAM {total:.1f} GiB is below {token}")
+        if need_gib >= 16 and avail < 8:
+            problems.append(
+                f"RAM available {avail:.1f} GiB is below 8 GiB, which a phone boot needs"
+            )
+        return "; ".join(problems) if problems else None
+    match = re.fullmatch(r"disk>=(\d+)GB", token)
+    if match:
+        need = int(match.group(1)) * 1024**3
+        if host["disk_free"] < need:
+            free_gib = host["disk_free"] / 1024**3
+            return f"free disk {free_gib:.1f} GiB is below {token}"
+        return None
+    if token == "apple-id-once":
+        return (
+            "Apple simulator parts are not set up (SimulatorHID and CoreSimulatorBridge "
+            "come from Xcode.xip; this example does not sign in to Apple)"
+        )
+    return f"unknown requirement {token}; not reporting a pass"
+
+
+def coverage(runtime: dict, host: dict) -> tuple[bool, str]:
+    problems = []
+    for token in runtime.get("requires") or []:
+        reason = check_require(token, host)
+        if reason:
+            problems.append(reason)
+    if not runtime.get("enabled", True):
+        problems.append(runtime.get("reason") or "enabled=false")
+    if problems:
+        return False, "; ".join(problems)
+    return True, ""
+
+
+def format_coverage(runtime: dict, ok: bool, reason: str) -> str:
+    name = runtime["name"]
+    if ok:
+        return f"{name}: covered"
+    if name == "x86sim":
+        labels = []
+        if "RAM" in reason:
+            labels.append("RAM")
+        if "Apple" in reason:
+            labels.append("Apple prerequisites")
+        head = ", ".join(labels) if labels else "prerequisites"
+        return f"x86sim: not covered: {head} ({reason})"
+    if name == "dockur-windows":
+        bits = []
+        if "no docker" in reason:
+            bits.append("no docker")
+        if "no /dev/kvm" in reason:
+            bits.append("no /dev/kvm access")
+        head = ", ".join(bits) if bits else "prerequisites"
+        return f"dockur-windows: not covered: {head} ({reason})"
+    return f"{name}: not covered: {reason}"
+
+
+def platform_group(runtime: dict) -> str:
+    platform_name = str(runtime.get("platform") or "")
+    if platform_name.startswith("android"):
+        return "android"
+    return platform_name
+
+
+def gib(kib: int) -> str:
+    return f"{kib / 1024 / 1024:.1f} GiB"
+
+
+def cmd_list(runtimes: list[dict]) -> int:
+    print(
+        f"{'name':<16} {'version':<16} {'platform':<16} {'tier':<28} enabled"
+    )
+    for runtime in runtimes:
+        enabled = "yes" if runtime.get("enabled", True) else "no"
+        print(
+            f"{runtime['name']:<16} {runtime['version']:<16} "
+            f"{runtime.get('platform', ''):<16} {runtime.get('tier', ''):<28} {enabled}"
+        )
+        files = artifacts(runtime)
+        if files:
+            for artifact in files:
+                print(f"  {artifact['sha256']}  {artifact['size']:>12}  {artifact_name(artifact)}")
+        elif runtime.get("image"):
+            print(f"  image {runtime['image']}")
+        elif runtime.get("source_commit"):
+            print(f"  commit {runtime['source_commit']}")
+        if not runtime.get("enabled", True):
+            print(f"  reason: {runtime.get('reason', '')}")
+    print()
+    print(REIMPLEMENTED_NOTE)
+    return 0
+
+
+def cmd_doctor(runtimes: list[dict], root: Path, platform_filter: str | None, strict: bool, report_dir: Path) -> int:
+    host = host_probe(root)
+    glibc = host["glibc"]
+    glibc_text = f"{glibc[0]}.{glibc[1]}" if glibc else "unknown"
+    kvm = "openable" if host["kvm_open"] else ("present, no access" if host["kvm_exists"] else "absent")
+    print(
+        "host:"
+        f" arch={host['arch']}"
+        f" glibc={glibc_text}"
+        f" ram={gib(host['ram_kib'])}"
+        f" avail={gib(host['avail_kib'])}"
+        f" disk_free={host['disk_free'] / 1024**3:.1f}GiB"
+        f" kvm={kvm}"
+        f" userns={'yes' if host['userns'] else 'no'}"
+        f" bwrap={'yes' if host['bwrap'] else 'no'}"
+        f" docker={'yes' if host['docker'] else 'no'}"
+    )
+    selected = [
+        runtime
+        for runtime in runtimes
+        if platform_filter is None or platform_group(runtime) == platform_filter
+    ]
+    rows = []
+    failed = False
+    for runtime in selected:
+        ok, reason = coverage(runtime, host)
+        line = format_coverage(runtime, ok, reason)
+        print(line)
+        if not ok:
+            failed = True
+        rows.append(
+            {
+                "runtime": runtime["name"],
+                "version": runtime["version"],
+                "tier": report_tier(runtime),
+                "manifest_tier": runtime.get("tier"),
+                "covered": ok,
+                "reason": "" if ok else reason,
+                "line": line,
+                "note": note_for(runtime),
+            }
+        )
+    if platform_filter in {None, "android"}:
+        emulator = (
+            "android real-emulator: not covered: this draft does not start an emulator "
+            "and does not edit the workflows. "
+            + ("no /dev/kvm access. " if not host["kvm_open"] else "/dev/kvm is openable. ")
+            + "Tier 1 is documentation only (readme.md)."
+        )
+        print(emulator)
+        rows.append(
+            {
+                "runtime": "android-emulator",
+                "version": "",
+                "tier": "real-emulator",
+                "covered": False,
+                "reason": emulator,
+                "note": note_for({"tier": "real-emulator", "platform": "android"}),
+            }
+        )
+        failed = True
+    print()
+    print(REIMPLEMENTED_NOTE)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    payload = {"host": host_json(host), "runtimes": rows, "note": REIMPLEMENTED_NOTE}
+    (report_dir / "doctor.json").write_text(json.dumps(payload, indent=2) + "\n")
+    print(f"wrote {report_dir / 'doctor.json'}")
+    if strict and failed:
+        return 1
+    return 0
+
+
+def host_json(host: dict) -> dict:
+    glibc = host["glibc"]
+    body = dict(host)
+    body["glibc"] = f"{glibc[0]}.{glibc[1]}" if glibc else None
+    return body
+
+
+def rss_tree(pid: int) -> int:
+    total = 0
+    stack = [pid]
+    seen = set()
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        status = Path(f"/proc/{current}/status")
+        try:
+            text = status.read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("VmRSS:"):
+                total += int(line.split()[1])
+                break
+        children = Path(f"/proc/{current}/task/{current}/children")
+        try:
+            raw = children.read_text().split()
+        except OSError:
+            raw = []
+        stack.extend(int(item) for item in raw)
+    return total
+
+
+def measure(argv: list[str], stdout_path: Path, stderr_path: Path, timeout: int) -> tuple[int, int, float]:
+    stdout_path.parent.mkdir(parents=True, exist_ok=True)
+    peak = {"kib": 0}
+    stop = threading.Event()
+
+    def sample(pid: int) -> None:
+        while not stop.is_set():
+            peak["kib"] = max(peak["kib"], rss_tree(pid))
+            stop.wait(0.1)
+        peak["kib"] = max(peak["kib"], rss_tree(pid))
+
+    with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+        process = subprocess.Popen(
+            argv,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+        thread = threading.Thread(target=sample, args=(process.pid,), daemon=True)
+        thread.start()
+        started = time.perf_counter()
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            code = 124
+            stderr.write(f"\ntimeout after {timeout}s\n".encode())
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+        elapsed = int((time.perf_counter() - started) * 1000)
+    return code, elapsed, round(peak["kib"] / 1024, 1)
+
+
+def build_usr_view(dest: Path, overrides: dict[str, str]) -> None:
+    """A /usr stand-in: host files via /opt/host-usr, Wine files via overrides."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+
+    def nested(rel: str) -> bool:
+        prefix = rel + "/"
+        return any(key.startswith(prefix) for key in overrides)
+
+    def place(parent_rel: str, host_parent: Path, dest_dir: Path, name: str) -> None:
+        rel = f"{parent_rel}/{name}" if parent_rel else name
+        target = dest_dir / name
+        host_child = host_parent / name
+        if nested(rel):
+            target.mkdir()
+            fill(rel, host_child, target)
+            return
+        if rel in overrides:
+            os.symlink(overrides[rel], target)
+            return
+        if host_child.exists() or host_child.is_symlink():
+            os.symlink(f"/opt/host-usr/{rel}", target)
+
+    def fill(rel: str, host: Path, dest_dir: Path) -> None:
+        names: set[str] = set()
+        if host.exists() and host.is_dir() and not host.is_symlink():
+            names.update(child.name for child in host.iterdir())
+        prefix = rel + "/"
+        for key in overrides:
+            if key.startswith(prefix):
+                names.add(key[len(prefix) :].split("/", 1)[0])
+        for name in sorted(names):
+            place(rel, host, dest_dir, name)
+
+    names = {child.name for child in Path("/usr").iterdir()}
+    for key in overrides:
+        names.add(key.split("/", 1)[0])
+    for name in sorted(names):
+        place("", Path("/usr"), dest, name)
+
+
+def wine_overrides(runtime_directory: Path) -> dict[str, str]:
+    usr = runtime_directory / "root" / "usr"
+    if not usr.is_dir():
+        return {}
+    overrides: dict[str, str] = {}
+    force_dirs = []
+    for rel in ("lib/wine", "share/wine"):
+        if (usr / rel).is_dir():
+            force_dirs.append(rel)
+    for dirpath, dirnames, filenames in os.walk(usr):
+        relative = Path(dirpath).relative_to(usr).as_posix()
+        if relative == ".":
+            relative = ""
+        if relative == "bin" or relative.startswith("bin/"):
+            dirnames.clear()
+            continue
+        if any(relative == forced or relative.startswith(forced + "/") for forced in force_dirs):
+            continue
+        for name in filenames:
+            rel = f"{relative}/{name}" if relative else name
+            host = Path("/usr") / rel
+            if not host.exists():
+                overrides[rel] = f"/opt/runtime/root/usr/{rel}"
+    for rel in force_dirs:
+        drop = [key for key in overrides if key == rel or key.startswith(rel + "/")]
+        for key in drop:
+            del overrides[key]
+        overrides[rel] = f"/opt/runtime/root/usr/{rel}"
+    return overrides
+
+
+def sandbox_argv(
+    runtime_directory: Path,
+    workdir: Path,
+    command: list[str],
+    env: dict[str, str],
+    network: bool,
+    usr_view: Path | None,
+) -> list[str]:
+    (workdir / "tmp").mkdir(parents=True, exist_ok=True)
+    argv = [
+        "bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/home",
+        "--tmpfs",
+        "/root",
+        "--tmpfs",
+        "/dev/shm",
+        "--tmpfs",
+        "/opt",
+        "--dir",
+        "/opt/runtime",
+        "--ro-bind",
+        str(runtime_directory),
+        "/opt/runtime",
+        "--dir",
+        "/opt/work",
+        "--bind",
+        str(workdir),
+        "/opt/work",
+        "--bind",
+        str(workdir / "tmp"),
+        "/tmp",
+    ]
+    if network:
+        argv.append("--share-net")
+    if usr_view is not None:
+        argv.extend(
+            [
+                "--dir",
+                "/opt/host-usr",
+                "--ro-bind",
+                "/usr",
+                "/opt/host-usr",
+                "--ro-bind",
+                str(usr_view),
+                "/usr",
+            ]
+        )
+    argv.extend(["--chdir", "/opt/work", "--clearenv"])
+    for key, value in env.items():
+        argv.extend(["--setenv", key, value])
+    argv.append("--")
+    argv.extend(command)
+    return argv
+
+
+def translate(path: Path, runtime_directory: Path, workdir: Path) -> str:
+    resolved = path.resolve()
+    for host, guest in ((runtime_directory, "/opt/runtime"), (workdir, "/opt/work")):
+        try:
+            relative = resolved.relative_to(host.resolve())
+        except ValueError:
+            continue
+        return str(Path(guest) / relative)
+    raise Refuse(f"{path} is outside the runtime cache and the work dir, so the sandbox will not see it")
+
+
+def base_env(sandbox: bool) -> dict[str, str]:
+    path = "/usr/bin:/bin" if sandbox else os.environ.get("PATH", "/usr/bin:/bin")
+    env = {
+        "PATH": path,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": "/tmp" if sandbox else os.environ.get("TMPDIR", "/tmp"),
+    }
+    if sandbox:
+        # /home is an empty tmpfs. HOME is the work dir, which is the only
+        # writable directory, because the isim launcher reads $HOME under
+        # `set -u`. The user's home directory is not mounted.
+        env["HOME"] = "/opt/work"
+        env["XDG_RUNTIME_DIR"] = "/tmp"
+        env["XDG_CACHE_HOME"] = "/opt/work/cache"
+    return env
+
+
+def run_command(
+    runtime: dict,
+    runtime_directory: Path,
+    workdir: Path,
+    command: list[str],
+    env: dict[str, str],
+    network: bool,
+    timeout: int,
+    use_sandbox: bool,
+) -> dict:
+    workdir.mkdir(parents=True, exist_ok=True)
+    usr_view = None
+    overrides = wine_overrides(runtime_directory) if runtime["name"] == "wine" else {}
+    sandboxed = "none"
+    argv = command
+    cleanup = None
+    if use_sandbox and shutil.which("bwrap"):
+        if overrides:
+            cleanup = Path(tempfile.mkdtemp(prefix="lk-usr-"))
+            usr_view = cleanup / "usr"
+            build_usr_view(usr_view, overrides)
+        guest_env = base_env(True)
+        guest_env.update(env)
+        guest_command = []
+        for item in command:
+            guest_command.append(item)
+        argv = sandbox_argv(
+            runtime_directory,
+            workdir,
+            guest_command,
+            guest_env,
+            network,
+            usr_view,
+        )
+        sandboxed = "bwrap"
+    else:
+        if use_sandbox:
+            print("bwrap is not available; running directly, without a sandbox", file=sys.stderr)
+        guest_env = os.environ.copy()
+        guest_env.update(base_env(False))
+        guest_env.update(env)
+        argv = command
+        sandboxed = "none"
+    try:
+        if sandboxed == "bwrap":
+            code, elapsed, peak = measure(
+                argv,
+                workdir / "stdout.txt",
+                workdir / "stderr.txt",
+                timeout,
+            )
+        else:
+            code, elapsed, peak = measure_with_env(
+                argv,
+                guest_env,
+                workdir / "stdout.txt",
+                workdir / "stderr.txt",
+                timeout,
+            )
+    finally:
+        if cleanup is not None:
+            shutil.rmtree(cleanup, ignore_errors=True)
+    return {
+        "code": code,
+        "elapsed_ms": elapsed,
+        "peak_rss_mib": peak,
+        "sandboxed": sandboxed,
+        "network": "on" if network else "off",
+        "stdout": (workdir / "stdout.txt").read_text(errors="replace"),
+        "stderr": (workdir / "stderr.txt").read_text(errors="replace"),
+    }
+
+
+def measure_with_env(argv, env, stdout_path, stderr_path, timeout):
+    stdout_path.parent.mkdir(parents=True, exist_ok=True)
+    peak = {"kib": 0}
+    stop = threading.Event()
+
+    def sample(pid: int) -> None:
+        while not stop.is_set():
+            peak["kib"] = max(peak["kib"], rss_tree(pid))
+            stop.wait(0.1)
+        peak["kib"] = max(peak["kib"], rss_tree(pid))
+
+    with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+        process = subprocess.Popen(
+            argv,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            start_new_session=True,
+        )
+        thread = threading.Thread(target=sample, args=(process.pid,), daemon=True)
+        thread.start()
+        started = time.perf_counter()
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            code = 124
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+        elapsed = int((time.perf_counter() - started) * 1000)
+    return code, elapsed, round(peak["kib"] / 1024, 1)
+
+
+def isim_entry(runtime: dict, directory: Path) -> Path:
+    entry = directory / runtime["entry"]
+    if not entry.is_file():
+        raise Refuse(f"isim entry missing: {entry}")
+    return entry
+
+
+def isim_app(directory: Path) -> Path:
+    matches = list(directory.glob("*/apps/HelloCounter.app"))
+    if not matches:
+        matches = list(directory.rglob("HelloCounter.app"))
+    if not matches:
+        raise Refuse("HelloCounter.app is not in the isim archive")
+    return matches[0]
+
+
+def isim_script(path: Path) -> str:
+    lines = []
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            lines.append(stripped)
+    if not lines:
+        raise Refuse(f"{path} has no isim commands")
+    return "; ".join(lines)
+
+
+def hello_env(runtime: dict, data: Path, sandbox: bool, runtime_directory: Path, workdir: Path) -> dict[str, str]:
+    env = {}
+    for key, value in (runtime.get("env") or {}).items():
+        if key == "ISIM_DATA" or value.startswith("<project>"):
+            continue
+        env[key] = str(value)
+    data_path = data
+    if sandbox:
+        data_path = Path(translate(data, runtime_directory, workdir))
+    env["ISIM_DATA"] = str(data_path)
+    env.setdefault("ISIM_ANIMATIONS", "0")
+    env.setdefault("ISIM_SKIP_LAUNCH_SCREEN", "1")
+    env["XDG_CACHE_HOME"] = "/opt/work/cache" if sandbox else str(workdir / "cache")
+    env["FONTCONFIG_CACHEDIR"] = env["XDG_CACHE_HOME"] + "/fontconfig"
+    return env
+
+
+def png_info(path: Path) -> tuple[int, int] | None:
+    try:
+        data = path.read_bytes()[:24]
+    except OSError:
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 24:
+        return None
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    return width, height
+
+
+def png_mean_luma(path: Path) -> float | None:
+    process = subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            "scale=32:20",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-",
+        ],
+        check=False,
+        capture_output=True,
+        timeout=20,
+    )
+    if process.returncode != 0 or not process.stdout:
+        return None
+    return sum(process.stdout) / len(process.stdout)
+
+
+def label_three(dump: str) -> tuple[bool, str]:
+    for line in dump.splitlines():
+        if "UILabel" in line and re.search(r"text=\"?3\"?(?:\s|$)", line):
+            return True, line.strip()
+    return False, "dump has no UILabel with text=3"
+
+
+def hello_isim(runtime: dict, root: Path, report_dir: Path, repeat: int, timeout: int) -> dict:
+    directory = runtime_dir(root, runtime)
+    verify_runtime(runtime, directory)
+    entry = isim_entry(runtime, directory)
+    app = isim_app(directory)
+    script_path = ROOT / "scripts" / "isim-hello.script"
+    script = isim_script(script_path)
+    sandbox = shutil.which("bwrap") is not None
+    runs = []
+    for index in range(repeat):
+        work = report_dir / f"isim-run-{index + 1}"
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True)
+        data = work / "data"
+        data.mkdir()
+        app_arg = translate(app, directory, work) if sandbox else str(app)
+        entry_arg = translate(entry, directory, work) if sandbox else str(entry)
+        env = hello_env(runtime, data, sandbox, directory, work)
+        result = run_command(
+            runtime,
+            directory,
+            work,
+            [entry_arg, "run", app_arg, "--headless", "--script", script],
+            env,
+            network=False,
+            timeout=timeout,
+            use_sandbox=sandbox,
+        )
+        dump_path = work / "out.txt"
+        shot_path = work / "out.png"
+        dump = dump_path.read_text(errors="replace") if dump_path.is_file() else ""
+        ok, detail = label_three(dump)
+        image = png_info(shot_path) if shot_path.is_file() else None
+        shot_hash = sha256_file(shot_path) if shot_path.is_file() and shot_path.stat().st_size > 0 else ""
+        result.update(
+            {
+                "assertion": ok and bool(shot_hash),
+                "detail": detail,
+                "screenshot_sha256": shot_hash,
+                "screenshot_size": list(image) if image else None,
+                "dump_bytes": dump_path.stat().st_size if dump_path.is_file() else 0,
+            }
+        )
+        runs.append(result)
+        print(
+            f"isim run {index + 1}/{repeat}: exit {result['code']} "
+            f"{result['elapsed_ms']} ms rss {result['peak_rss_mib']} MiB "
+            f"label={ok} shot={shot_hash[:12]}"
+        )
+        if not ok:
+            tail = (result["stderr"] or result["stdout"])[-1500:]
+            print(tail, file=sys.stderr)
+    hashes = [run["screenshot_sha256"] for run in runs if run["screenshot_sha256"]]
+    identical = len(hashes) == repeat and len(set(hashes)) == 1
+    passed = all(run["assertion"] and run["code"] == 0 for run in runs) and identical
+    reason = ""
+    if not passed:
+        bits = []
+        if not all(run["assertion"] for run in runs):
+            bits.append("HelloCounter label was not UILabel text=3 on every run")
+        if not identical:
+            bits.append(f"screenshots differ: {hashes}")
+        reason = "; ".join(bits)
+    cold = runs[0]["elapsed_ms"] if runs else None
+    warm = runs[1]["elapsed_ms"] if len(runs) > 1 else None
+    peak = max((run["peak_rss_mib"] for run in runs), default=0)
+    report = {
+        "runtime": runtime["name"],
+        "version": runtime["version"],
+        "sha256_verified": True,
+        "sandboxed": runs[0]["sandboxed"] if runs else "none",
+        "home": "workdir" if sandbox else "process",
+        "network": "off",
+        "tier": report_tier(runtime),
+        "tier_note": note_for(runtime),
+        "note": REIMPLEMENTED_NOTE,
+        "cold_ms": cold,
+        "warm_ms": warm,
+        "peak_rss_mib": peak,
+        "assertions": [
+            {
+                "name": "UILabel text=3",
+                "passed": all(run["assertion"] for run in runs),
+                "detail": "; ".join(run["detail"] for run in runs),
+            },
+            {
+                "name": "screenshots identical",
+                "passed": identical,
+                "detail": hashes,
+            },
+        ],
+        "covered": passed,
+        "reason": reason,
+        "runs": [
+            {
+                "elapsed_ms": run["elapsed_ms"],
+                "peak_rss_mib": run["peak_rss_mib"],
+                "code": run["code"],
+                "screenshot_sha256": run["screenshot_sha256"],
+                "screenshot_size": run["screenshot_size"],
+            }
+            for run in runs
+        ],
+    }
+    return report
+
+
+def require_installed(runtime: dict, root: Path) -> Path:
+    directory = runtime_dir(root, runtime)
+    try:
+        verify_runtime(runtime, directory)
+    except Refuse as exc:
+        raise Refuse(
+            f"{runtime['name']} is not installed in {directory}. "
+            f"Run: runtimes install {runtime['name']}. {exc}"
+        ) from exc
+    return directory
+
+
+def run_wine_isolated(command: list[str], cache: Path, work: Path, prefix: Path, timeout: int) -> dict:
+    """Run Wine where bwrap aborts wine64-preloader.
+
+    A bwrap sandbox that bind-mounts the NLS data makes the static preloader
+    abort with `free(): invalid pointer` on this host. `unshare --user
+    --mount --net` can bind the pinned `/usr/share/wine` over the host one,
+    empty `/home` and `/root`, and drop the network. That is not bubblewrap,
+    so the report says `sandboxed: none` and explains why.
+    """
+    share_copy = work / "host-share"
+    share_copy.mkdir(parents=True, exist_ok=True)
+    script = work / "wine-unshare.sh"
+    quoted = " ".join("'" + part.replace("'", "'\\''") + "'" for part in command)
+    script.write_text(
+        f"""#!/bin/bash
+set -euo pipefail
+mount --bind /usr/share {share_copy}
+mount -t tmpfs tmpfs /usr/share
+for entry in {share_copy}/*; do
+  name=$(basename "$entry")
+  if [ -d "$entry" ]; then mkdir -p "/usr/share/$name"; else : > "/usr/share/$name"; fi
+  mount --bind "$entry" "/usr/share/$name"
+done
+mkdir -p /usr/share/wine
+mount --bind {cache}/root/usr/share/wine /usr/share/wine
+mount -t tmpfs tmpfs /home
+mount -t tmpfs tmpfs /root
+export HOME={work}
+export LK_WORK={work}
+export WINEPREFIX={prefix}
+unset DISPLAY || true
+unset XAUTHORITY || true
+export WINEDEBUG=-all
+export WINEDLLOVERRIDES='mscoree=d;mshtml=d'
+export PATH={cache}/root/usr/lib/wine:/usr/bin:/bin
+cd {work}
+{quoted}
+"""
+    )
+    script.chmod(0o755)
+    return measure_with_env(
+        ["unshare", "--user", "--map-root-user", "--mount", "--net", "bash", str(script)],
+        os.environ.copy(),
+        work / "stdout.txt",
+        work / "stderr.txt",
+        timeout,
+    ) + ("none",)
+
+
+def hello_wine(runtime: dict, root: Path, report_dir: Path, timeout: int) -> dict:
+    directory = require_installed(runtime, root)
+    ensure_wine_preloader(directory, root / "downloads")
+    record = read_verified(directory)
+    launch = record.get("launch") or {}
+    zlib_rel = launch.get("zlib1") or ""
+    zlib = directory / "root" / zlib_rel if zlib_rel else None
+    wine64 = directory / "root" / str(launch.get("wine64") or "usr/lib/wine/wine64")
+    if not wine64.is_file():
+        wine64 = directory / "root/usr/lib/wine/wine64"
+    if not wine64.is_file():
+        wine64 = directory / "root/usr/bin/wine64"
+    if not wine64.is_file():
+        raise Refuse(f"wine64 missing under {directory / 'root'}")
+    work = report_dir / "wine"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    prefix = work / "prefix"
+    sys32 = prefix / "drive_c/windows/system32"
+    sys32.mkdir(parents=True)
+    if zlib and zlib.is_file():
+        shutil.copy(zlib, sys32 / "zlib1.dll")
+    wine_bin = str(wine64)
+
+    def invoke(command: list[str]) -> dict:
+        code, elapsed, peak, sandboxed = run_wine_isolated(command, directory, work, prefix, timeout)
+        stdout = (work / "stdout.txt").read_text(errors="replace")
+        stderr = (work / "stderr.txt").read_text(errors="replace")
+        return {
+            "code": code,
+            "elapsed_ms": elapsed,
+            "peak_rss_mib": peak,
+            "sandboxed": sandboxed,
+            "stdout": stdout,
+            "stderr": stderr,
+        }
+
+    cold = invoke([wine_bin, "cmd", "/c", "echo", "hello-from-wine"])
+    warm = invoke([wine_bin, "cmd", "/c", "echo", "hello-from-wine"])
+    notepad_script = ROOT / "scripts" / "wine-notepad.sh"
+    guest_script = work / "wine-notepad.sh"
+    guest_script.write_text(notepad_script.read_text())
+    guest_script.chmod(0o755)
+    notepad = invoke(["sh", str(guest_script)])
+    echo_text = (cold["stdout"] + warm["stdout"])
+    echo_ok = "hello-from-wine" in echo_text and cold["code"] == 0 and warm["code"] == 0
+    shot = work / "notepad.png"
+    luma = png_mean_luma(shot) if shot.is_file() else None
+    shot_ok = (
+        shot.is_file()
+        and shot.stat().st_size > 32
+        and png_info(shot) is not None
+        and luma is not None
+        and luma >= 8
+    )
+    passed = echo_ok and shot_ok and notepad["code"] == 0
+    reason = ""
+    if not passed:
+        bits = []
+        if not echo_ok:
+            bits.append("wine64 cmd /c echo did not print hello-from-wine")
+        if not shot_ok:
+            bits.append(
+                "notepad screenshot missing, empty, or blank "
+                f"(mean luma {luma}; a black X framebuffer is not a window)"
+            )
+        reason = "; ".join(bits)
+    report = {
+        "runtime": "wine",
+        "version": runtime["version"],
+        "sha256_verified": True,
+        "sandboxed": "none",
+        "sandbox_reason": (
+            "bwrap aborts Debian's wine64-preloader on this host "
+            "(`free(): invalid pointer`) once /tmp or the network namespace changes. "
+            "This run used `unshare --user --mount --net` instead: /home and /root are "
+            "empty tmpfs, the network namespace is dropped, and the pinned "
+            "usr/share/wine is bind-mounted over /usr/share/wine. "
+            "The report field stays none because it is not bubblewrap."
+        ),
+        "home": "unshare-tmpfs",
+        "network": "off",
+        "tier": report_tier(runtime),
+        "tier_note": note_for(runtime),
+        "note": REIMPLEMENTED_NOTE,
+        "cold_ms": cold["elapsed_ms"],
+        "warm_ms": warm["elapsed_ms"],
+        "peak_rss_mib": max(cold["peak_rss_mib"], warm["peak_rss_mib"], notepad["peak_rss_mib"]),
+        "assertions": [
+            {
+                "name": "echo hello-from-wine",
+                "passed": echo_ok,
+                "detail": echo_text.strip()[:500],
+            },
+            {
+                "name": "notepad png non-empty",
+                "passed": shot_ok,
+                "detail": {
+                    "bytes": shot.stat().st_size if shot.is_file() else 0,
+                    "png": list(png_info(shot) or []),
+                    "mean_luma": luma,
+                    "notepad_exit": notepad["code"],
+                },
+            },
+        ],
+        "covered": passed,
+        "reason": reason,
+        "stderr_tail": (cold["stderr"] + "\n" + notepad["stderr"])[-2000:],
+    }
+    return report
+
+
+def hello_android(runtime: dict, root: Path, report_dir: Path, timeout: int) -> dict:
+    directory = require_installed(runtime, root)
+    record = read_verified(directory)
+    java_home = directory / record.get("java_home", "")
+    java = java_home / "bin/java"
+    if not java.is_file():
+        raise Refuse(f"pinned JDK has no {java}")
+    script = ROOT / "scripts" / "android-tier0.sh"
+    work = report_dir / "android-tier0"
+    work.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["JAVA_HOME"] = str(java_home)
+    env["PATH"] = f"{java_home / 'bin'}:{env.get('PATH', '')}"
+    # Hide the network with a user namespace when we can. Cargo still sees
+    # the host home, so this is not the bwrap profile.
+    if shutil.which("unshare"):
+        argv = ["unshare", "--user", "--map-root-user", "--net", "bash", str(script)]
+        network = "off"
+    else:
+        argv = ["bash", str(script)]
+        network = "on"
+    code, elapsed, peak = measure_with_env(
+        argv,
+        env,
+        work / "stdout.txt",
+        work / "stderr.txt",
+        timeout,
+    )
+    stdout = (work / "stdout.txt").read_text(errors="replace")
+    stderr = (work / "stderr.txt").read_text(errors="replace")
+    passed = code == 0 and "passed" in stdout.lower()
+    reason = "" if passed else (stderr or stdout)[-1500:]
+    if "kotlinc is not on PATH" in stderr:
+        reason = "kotlinc is not on PATH. The workflow's runner image provides it. This example does not download an unpinned Kotlin compiler."
+    return {
+        "runtime": "temurin-jdk",
+        "version": runtime["version"],
+        "sha256_verified": True,
+        "sandboxed": "none",
+        "sandbox_reason": (
+            "The JNI smoke compiles this repository and needs the Cargo home. "
+            "The bwrap profile hides $HOME, so this step is not put in that sandbox. "
+            "java is the pinned Temurin JDK."
+        ),
+        "network": network,
+        "tier": "jvm-only",
+        "tier_note": note_for(runtime),
+        "note": REIMPLEMENTED_NOTE,
+        "cold_ms": elapsed,
+        "warm_ms": None,
+        "peak_rss_mib": peak,
+        "assertions": [
+            {
+                "name": "host-JVM JNI smoke",
+                "passed": passed,
+                "detail": stdout[-1500:],
+            }
+        ],
+        "covered": passed,
+        "reason": reason,
+        "java": str(java),
+    }
+
+
+def write_report(report: dict, report_dir: Path, name: str) -> Path:
+    report_dir.mkdir(parents=True, exist_ok=True)
+    path = report_dir / name
+    path.write_text(json.dumps(report, indent=2) + "\n")
+    print_report(report)
+    print(f"wrote {path}")
+    return path
+
+
+def print_report(report: dict) -> None:
+    print()
+    print(f"runtime:          {report.get('runtime')} {report.get('version')}")
+    print(f"sha256_verified:  {str(report.get('sha256_verified')).lower()}")
+    print(f"sandboxed:        {report.get('sandboxed')}")
+    if report.get("home"):
+        print(f"home:             {report.get('home')}")
+    print(f"network:          {report.get('network')}")
+    print(f"tier:             {report.get('tier')}")
+    print(f"tier_note:        {report.get('tier_note')}")
+    print(f"cold_ms:          {report.get('cold_ms')}")
+    print(f"warm_ms:          {report.get('warm_ms')}")
+    print(f"peak_rss_mib:     {report.get('peak_rss_mib')}")
+    for assertion in report.get("assertions") or []:
+        flag = "pass" if assertion.get("passed") else "fail"
+        print(f"assertion:        {flag} {assertion.get('name')}")
+    print(f"covered:          {str(report.get('covered')).lower()}")
+    if report.get("reason"):
+        print(f"reason:           {report['reason']}")
+    print(report.get("note") or REIMPLEMENTED_NOTE)
+
+
+def stretch_isim(runtime: dict, root: Path, report_dir: Path) -> dict:
+    directory = require_installed(runtime, root)
+    entry = isim_entry(runtime, directory)
+    work = report_dir / "stretch-isim"
+    if work.exists():
+        shutil.rmtree(work)
+    source = REPO / "examples" / "counter"
+    target = work / "counter"
+    shutil.copytree(source, target)
+    sandbox = shutil.which("bwrap") is not None
+    entry_arg = translate(entry, directory, work) if sandbox else str(entry)
+    app_arg = translate(target, directory, work) if sandbox else str(target)
+    env = hello_env(runtime, work / "data", sandbox, directory, work)
+    result = run_command(
+        runtime,
+        directory,
+        work,
+        [entry_arg, "build", app_arg],
+        env,
+        network=False,
+        timeout=180,
+        use_sandbox=sandbox,
+    )
+    passed = result["code"] == 0
+    tool = (result["stdout"] + result["stderr"]).strip()
+    report = {
+        "runtime": "isim",
+        "version": runtime["version"],
+        "sha256_verified": True,
+        "sandboxed": result["sandboxed"],
+        "network": "off",
+        "tier": "reimplemented-platform",
+        "tier_note": REIMPLEMENTED_NOTE,
+        "note": REIMPLEMENTED_NOTE,
+        "cold_ms": result["elapsed_ms"],
+        "warm_ms": None,
+        "peak_rss_mib": result["peak_rss_mib"],
+        "assertions": [
+            {
+                "name": "isim build examples/counter",
+                "passed": passed,
+                "detail": (result["stdout"] + result["stderr"])[-4000:],
+            }
+        ],
+        "covered": passed,
+        "reason": ""
+        if passed
+        else (
+            (tool + " " if tool else "")
+            + "examples/counter has no generated Xcode project and no iOS host; "
+            "it is a headless Rust binary. The failure is the finding. The app was not changed. "
+            "Network was off, so an unpinned Swift toolchain could not be downloaded."
+        ),
+        "exit": result["code"],
+    }
+    return report
+
+
+def stretch_wine(report_dir: Path) -> dict:
+    gcc = shutil.which("x86_64-w64-mingw32-gcc")
+    reason = (
+        "The Windows host template is crates/leptoskit_cli/src/native/templates/WindowsMain.rs "
+        "(plus WindowsBuild.rs and WindowsManifest.xml). It is generated into an app that links "
+        "leptoskit_windows; it is not a standalone program in the tree. "
+    )
+    if gcc:
+        reason += f"The MinGW compiler is {gcc}, but this draft did not cross-build the generated host."
+    else:
+        reason += (
+            "x86_64-w64-mingw32-gcc is not installed, so no Win32 exe was produced. "
+            "A substitute C program was not compiled in its place."
+        )
+    report = {
+        "runtime": "wine",
+        "version": "10.0~repack-6",
+        "sha256_verified": False,
+        "sandboxed": "none",
+        "network": "off",
+        "tier": "reimplemented-platform",
+        "tier_note": REIMPLEMENTED_NOTE,
+        "note": REIMPLEMENTED_NOTE,
+        "cold_ms": None,
+        "warm_ms": None,
+        "peak_rss_mib": None,
+        "assertions": [
+            {
+                "name": "cross-build Windows template",
+                "passed": False,
+                "detail": reason,
+            }
+        ],
+        "covered": False,
+        "reason": reason,
+    }
+    report_dir.mkdir(parents=True, exist_ok=True)
+    return report
+
+
+def cmd_sandbox_check(root: Path) -> int:
+    if not shutil.which("bwrap"):
+        print("sandbox-check: bwrap is not installed; nothing to prove")
+        return 1
+    runtime = root / "sandbox-check"
+    if runtime.exists():
+        shutil.rmtree(runtime)
+    runtime.mkdir(parents=True)
+    (runtime / "marker").write_text("from-cache\n")
+    work = root / "sandbox-check-work"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    canary = Path.home() / ".lk-headless-canary"
+    canary.write_text("secret\n")
+    fake = {"name": "sandbox-check", "version": "0", "tier": "tree"}
+    try:
+        env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMPDIR": "/tmp"}
+        script = (
+            "echo MARKER=$(cat /opt/runtime/marker); "
+            "echo CANARY=$(cat \"$HOME/.lk-headless-canary\" 2>&1 | head -1); "
+            f"echo HOMEFILE=$(cat {canary} 2>&1 | head -1); "
+            "touch /usr/lk-headless-probe 2>/tmp/usr-write.txt || true; "
+            "echo USR=$(head -1 /tmp/usr-write.txt); "
+            "python3 -c 'import urllib.request\n"
+            "try:\n"
+            "    urllib.request.urlopen(\"http://example.com\", timeout=3)\n"
+            "    print(\"NET=open\")\n"
+            "except Exception as exc:\n"
+            "    print(\"NET=blocked\", type(exc).__name__)\n' "
+        )
+        result = run_command(
+            fake,
+            runtime,
+            work,
+            ["bash", "-c", script],
+            env,
+            network=False,
+            timeout=30,
+            use_sandbox=True,
+        )
+    finally:
+        canary.unlink(missing_ok=True)
+    text = result["stdout"] + result["stderr"]
+    print(text)
+    ok = (
+        "MARKER=from-cache" in text
+        and "secret" not in text
+        and "Read-only file system" in text
+        and "NET=blocked" in text
+        and "NET=open" not in text
+    )
+    print("sandbox-check:", "pass" if ok else "fail", f"sandboxed={result['sandboxed']}")
+    return 0 if ok else 1
+
+
+def emit(report: dict, report_dir: Path, name: str, strict: bool) -> int:
+    write_report(report, report_dir, name)
+    if strict and not report.get("covered"):
+        return 1
+    if report.get("covered") is False and name.startswith("hello-"):
+        return 1
+    return 0 if report.get("covered") else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="runtimes",
+        description="Pinned headless runtimes for a Playwright-style smoke. "
+        + REIMPLEMENTED_NOTE,
+    )
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--cache", help="Override LK_RUNTIME_CACHE")
+    common.add_argument(
+        "--report-dir",
+        type=Path,
+        default=ROOT / "out",
+        help="Where JSON reports and screenshots are written",
+    )
+    common.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail if a requested runtime is not covered",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("list", parents=[common], help="Print the pin manifest")
+
+    doctor = sub.add_parser("doctor", parents=[common], help="Probe the host and say which runtimes are covered")
+    doctor.add_argument("--platform", choices=["ios", "windows", "android", "macos"])
+
+    install = sub.add_parser(
+        "install",
+        parents=[common],
+        help="Download a pinned runtime and refuse on hash or size mismatch",
+    )
+    install.add_argument("name")
+    install.add_argument("--offline", action="store_true")
+
+    verify = sub.add_parser("verify", parents=[common], help="Re-hash cached archives")
+    verify.add_argument("name", nargs="?")
+
+    run = sub.add_parser("run", parents=[common], help="Run a hello script, or an explicit app and script")
+    run.add_argument("name")
+    run.add_argument("--app")
+    run.add_argument("--script")
+    run.add_argument("--network", choices=["off", "on"], default="off")
+    run.add_argument("--repeat", type=int, default=0)
+    run.add_argument("--timeout", type=int, default=90)
+
+    hello = sub.add_parser("hello", parents=[common], help="Run the headless hello for isim, wine, or android")
+    hello.add_argument("name", choices=["isim", "wine", "android"])
+    hello.add_argument("--timeout", type=int, default=180)
+
+    stretch = sub.add_parser(
+        "stretch",
+        parents=[common],
+        help="Record the isim-build and Win32 cross-build attempts",
+    )
+    stretch.add_argument("name", choices=["isim", "wine"])
+
+    sub.add_parser(
+        "sandbox-check",
+        parents=[common],
+        help="Prove the bwrap profile hides home, blocks writes to /usr, and blocks the network",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "runtimes":
+        raw = raw[1:]
+    args = build_parser().parse_args(raw)
+    try:
+        runtimes = load_manifest()
+        root = cache_root(args.cache)
+        report_dir = args.report_dir
+        if args.command == "list":
+            return cmd_list(runtimes)
+        if args.command == "doctor":
+            return cmd_doctor(runtimes, root, args.platform, args.strict, report_dir)
+        if args.command == "install":
+            runtime = find_runtime(runtimes, args.name)
+            install_runtime(runtime, root, args.offline)
+            return 0
+        if args.command == "verify":
+            names = [args.name] if args.name else [
+                runtime["name"]
+                for runtime in runtimes
+                if runtime.get("enabled", True) and artifacts(runtime)
+            ]
+            for name in names:
+                runtime = find_runtime(runtimes, name)
+                directory = runtime_dir(root, runtime)
+                if not directory.is_dir():
+                    print(f"{name}: not installed")
+                    continue
+                checked = verify_runtime(runtime, directory)
+                print(f"{name}: verified {len(checked['files'])} file(s)")
+            return 0
+        if args.command == "sandbox-check":
+            return cmd_sandbox_check(root)
+        if args.command == "stretch":
+            if args.name == "isim":
+                report = stretch_isim(find_runtime(runtimes, "isim"), root, report_dir)
+                return emit(report, report_dir, "stretch-isim.json", args.strict)
+            report = stretch_wine(report_dir)
+            return emit(report, report_dir, "stretch-wine.json", args.strict)
+        if args.command == "hello":
+            if args.name == "isim":
+                report = hello_isim(find_runtime(runtimes, "isim"), root, report_dir, 3, args.timeout)
+                return emit(report, report_dir, "hello-isim.json", args.strict)
+            if args.name == "wine":
+                report = hello_wine(find_runtime(runtimes, "wine"), root, report_dir, args.timeout)
+                return emit(report, report_dir, "hello-wine.json", args.strict)
+            report = hello_android(find_runtime(runtimes, "temurin-jdk"), root, report_dir, max(args.timeout, 1800))
+            return emit(report, report_dir, "hello-android.json", args.strict)
+        if args.command == "run":
+            runtime = find_runtime(runtimes, args.name)
+            if not runtime.get("enabled", True):
+                ok, reason = coverage(runtime, host_probe(root))
+                print(format_coverage(runtime, ok, reason))
+                print(note_for(runtime))
+                return 1 if args.strict or not ok else 0
+            if args.name == "isim" and not args.app and not args.script:
+                repeat = args.repeat or 3
+                report = hello_isim(runtime, root, report_dir, repeat, args.timeout)
+                return emit(report, report_dir, "hello-isim.json", args.strict)
+            if args.name == "wine" and not args.app and not args.script:
+                report = hello_wine(runtime, root, report_dir, args.timeout)
+                return emit(report, report_dir, "hello-wine.json", args.strict)
+            if args.name == "android" or (args.name == "temurin-jdk" and not args.script):
+                report = hello_android(find_runtime(runtimes, "temurin-jdk"), root, report_dir, max(args.timeout, 1800))
+                return emit(report, report_dir, "hello-android.json", args.strict)
+            if not args.script:
+                raise Refuse("run needs --script, or no flags to use the built-in hello")
+            directory = require_installed(runtime, root)
+            work = report_dir / f"run-{args.name}"
+            work.mkdir(parents=True, exist_ok=True)
+            sandbox = shutil.which("bwrap") is not None
+            script = Path(args.script)
+            if not script.is_file():
+                raise Refuse(f"script not found: {script}")
+            copied = work / script.name
+            copied.write_text(script.read_text())
+            command = ["bash", translate(copied, directory, work) if sandbox else str(copied)]
+            env = {"LK_APP": args.app or "", "LK_WORK": "/opt/work" if sandbox else str(work)}
+            result = run_command(
+                runtime,
+                directory,
+                work,
+                command,
+                env,
+                network=args.network == "on",
+                timeout=args.timeout,
+                use_sandbox=sandbox,
+            )
+            report = {
+                "runtime": runtime["name"],
+                "version": runtime["version"],
+                "sha256_verified": True,
+                "sandboxed": result["sandboxed"],
+                "network": result["network"],
+                "tier": report_tier(runtime),
+                "tier_note": note_for(runtime),
+                "note": REIMPLEMENTED_NOTE,
+                "cold_ms": result["elapsed_ms"],
+                "warm_ms": None,
+                "peak_rss_mib": result["peak_rss_mib"],
+                "assertions": [
+                    {
+                        "name": "script exit 0",
+                        "passed": result["code"] == 0,
+                        "detail": (result["stdout"] + result["stderr"])[-2000:],
+                    }
+                ],
+                "covered": result["code"] == 0,
+                "reason": "" if result["code"] == 0 else f"exit {result['code']}",
+            }
+            return emit(report, report_dir, f"run-{args.name}.json", args.strict)
+    except Refuse as exc:
+        print(f"refusing: {exc}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        print(f"command failed: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
