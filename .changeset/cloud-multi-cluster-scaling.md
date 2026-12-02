@@ -4,7 +4,7 @@
 "leptoskit_cloud_platform": minor
 ---
 
-# Multi-cluster edge routing, sharded Postgres, and live cluster verification
+# Multi-cluster routing, sharded Postgres, and verify
 
 LeptosKit Cloud now wires multi-cluster edge routing and multi-shard shared Postgres end-to-end across the control plane, cluster worker, and platform generator:
 
