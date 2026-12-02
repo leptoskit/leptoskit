@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use anyhow::Result;
+#[cfg(unix)]
 use anyhow::ensure;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::infra::InfraConfig;
@@ -125,6 +126,7 @@ mod tests {
 	use leptoskit_config::infra::InfraPlugins;
 
 	use super::data_directory;
+	#[cfg(unix)]
 	use super::directory_lock;
 	use super::registered_environment;
 
