@@ -694,7 +694,8 @@ pub(crate) async fn accept_invitation(
 			invite_id: None,
 		}
 		.insert(cx.tx())
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 	}
 
 	audit::record(
@@ -741,22 +742,16 @@ pub(crate) async fn redeem_cloud_invite(
 
 	let client_desc = client(cx.context());
 	let services = services(cx.context())?;
-	let existing_grant = crate::tables::CloudGrant::query()
-		.filter(|row| row.account_id.eq(account))
-		.first(tx)
-		.await?;
+	let already_admitted =
+		!services.invite_only() || super::personal::is_admitted(tx, account).await?;
 	// An invite that grants a plan gives the new organisation that plan
 	// instead of the trial.
 	let trial = super::plans::carried(services, &invite).is_none();
 
 	// Redeeming the exact same invite again is idempotent, even if the invite
-	// has since reached its use cap: whether it admitted the caller or gave
-	// their organisation its plan.
-	if existing_grant
-		.as_ref()
-		.is_some_and(|grant| grant.invite_id == Some(invite.id))
-		|| super::plans::redeemed_by(tx, account, invite.id).await?
-	{
+	// has since reached its use cap, expired, or been revoked, or if the plan
+	// grant it gave has since ended.
+	if super::plans::redeemed_by(tx, account, invite.id).await? {
 		let org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
 		return Ok(summary(&org, Role::Owner));
 	}
@@ -782,23 +777,38 @@ pub(crate) async fn redeem_cloud_invite(
 	}
 
 	let mut org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
-	// The plan it carries goes to an organisation with no grant and no
-	// subscription: one already on a plan keeps it.
 	let (granted_plan, woke) =
-		super::plans::offer_invite_plan(tx, services, &mut org, &invite).await?;
+		match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
+			super::plans::OfferOutcome::Applied { woke } => (true, woke),
+			super::plans::OfferOutcome::KeptExisting {
+				current_plan,
+				invite_plan,
+			} if already_admitted => {
+				return Err(rpc::Error::conflict(format!(
+					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
+					 invite's `{invite_plan}` plan wasn't applied",
+					org.slug
+				)));
+			}
+			super::plans::OfferOutcome::NoPlan
+			| super::plans::OfferOutcome::KeptExisting { .. } => (false, false),
+		};
 
-	if existing_grant.is_none() {
+	let admitted_now = !already_admitted;
+	if admitted_now {
 		crate::tables::NewCloudGrant {
 			account_id: account,
 			invite_id: Some(invite.id),
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 	}
 
-	// An invite is used only when it admitted the caller or gave their
-	// organisation its plan.
-	if existing_grant.is_none() || granted_plan {
+	// An invite is used and permanently recorded as redeemed only when it
+	// admitted the caller or gave their organisation its plan.
+	if admitted_now || granted_plan {
+		super::plans::record_redemption(tx, invite.id, account).await?;
 		crate::tables::CloudInvite::update()
 			.filter(|row| row.id.eq(invite.id))
 			.set(|row| row.uses, invite.uses + 1)

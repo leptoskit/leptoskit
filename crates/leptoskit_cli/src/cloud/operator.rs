@@ -80,9 +80,9 @@ pub enum OperatorInviteCommand {
 		/// Days until this invite expires.
 		#[arg(long)]
 		expires_in_days: Option<u32>,
-		/// A plan the redeemer's organisation is granted, such as `pro`, in
-		/// place of the trial. An organisation already on a grant or a
-		/// subscription keeps its plan.
+		/// A plan the redeemer's organisation is granted, such as `pro`,
+		/// replacing a trial or expired grant. An organisation already on a
+		/// live non-trial grant or a running subscription keeps its plan.
 		#[arg(long)]
 		plan: Option<String>,
 		/// Days the granted plan lasts; without it, until revoked.

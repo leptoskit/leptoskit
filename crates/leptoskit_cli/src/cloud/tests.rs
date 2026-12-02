@@ -1409,6 +1409,30 @@ fn cloud_invite_redeem_never_echoes_code_on_refusal() {
 	assert!(!error.to_string().contains(code), "{error}");
 }
 
+#[test]
+fn cloud_invite_redeem_plan_not_applied_names_current_plan_and_hides_code() {
+	let code = "lki_a1b2c3d4_00112233445566778899aabbccddeeff";
+	let server = server(move |path, _, _| {
+		assert_eq!(path, "/rpc/redeem_cloud_invite");
+		(
+			axum::http::StatusCode::CONFLICT,
+			format!(
+				"ServerError|plan_not_applied: `ana` is already on the `pro` plan, so this \
+				 invite's `team` plan wasn't applied ({code})"
+			),
+		)
+			.into_response()
+	});
+	let directory = private_directory();
+	let context = signed_in(&server, &directory, None);
+	let error = execute(&parsed(&["invite", "redeem", code]), &context).unwrap_err();
+	let rendered = error.to_string();
+	assert!(rendered.contains("already on the `pro` plan"), "{rendered}");
+	assert!(rendered.contains("lk cloud billing status"), "{rendered}");
+	assert!(!rendered.contains(code), "{rendered}");
+	assert!(!format!("{error:?}").contains(code), "{error:?}");
+}
+
 fn mock_solana_cloud_server(
 	wallet_expected: String,
 	blockhash_reply: String,

@@ -657,8 +657,10 @@ impl std::fmt::Debug for IssuedCloudInvite {
 ///
 /// With `plan`, redeeming it also grants the redeemer's personal
 /// organisation that plan, for `plan_days` days or, without them, until
-/// revoked; unless the organisation already has a grant or a running
-/// subscription. The grant replaces the default trial.
+/// revoked. The grant replaces a trial or an expired unswept grant, never
+/// replaces a live operator or invite grant, and is never applied over a
+/// running subscription: an already-admitted caller in that state is refused
+/// with `Conflict` (`plan_not_applied`) without consuming a use.
 ///
 /// It is an action so the code is never kept, even as a receipt.
 ///

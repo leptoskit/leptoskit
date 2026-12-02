@@ -55,6 +55,11 @@ pub struct Rejected {
 
 impl std::fmt::Display for Rejected {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		if self.code == "plan_not_applied" && !self.message.is_empty() {
+			let server = super::printable(&self.message).replace('\n', " ");
+			let server = server.trim_end_matches('.');
+			return write!(f, "{server}. Check `lk cloud billing status`.");
+		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&super::printable(&self.message).replace('\n', " ")),
@@ -122,6 +127,10 @@ fn message(code: &str) -> Option<&'static str> {
 			"This cloud is invite-only. Redeem an invite code with `lk cloud invite redeem <code>`."
 		}
 		"invite_invalid" => "That invite code isn't valid, has expired, or has already been used.",
+		"plan_not_applied" => {
+			"This invite's plan wasn't applied because your personal organization already has a \
+			 grant or active subscription. Check `lk cloud billing status`."
+		}
 		"invitation_invalid" => {
 			"That invitation is no longer valid. Ask an organization owner for a new invitation."
 		}

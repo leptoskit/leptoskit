@@ -1036,6 +1036,21 @@ pub struct CloudGrant {
 	pub created_at: Timestamp,
 }
 
+/// Records permanently that `account_id` redeemed `invite_id`, whether to be
+/// admitted or to receive the plan the invite carries. Kept after any plan
+/// grant expires or is revoked so one account redeems a given invite at most
+/// once.
+#[table(name = "cloud_invite_redemptions", unique(invite_id, account_id))]
+pub struct CloudInviteRedemption {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub invite_id: Id<CloudInvite>,
+	#[db(no_foreign_key)]
+	pub account_id: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 /// An organisation put on a named plan without payment, until
 /// `expires_at` or until it is revoked: by an operator, by a redeemed
 /// invite that carries a plan, or as the trial a new personal organisation

@@ -2,13 +2,20 @@
 //! organisation starts with, run on SQLite (`control.rs`) and Postgres
 //! (`postgres.rs`).
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use leptoskit_cloud::billing::SubscriptionStatus;
 use leptoskit_cloud::pricing::Catalogue;
 use leptoskit_cloud::server::ControlConfig;
+use leptoskit_cloud::server::PaymentsConfig;
 use leptoskit_cloud::server::Trial;
+use leptoskit_cloud::solana::SolanaAddress;
 use leptoskit_cloud::tables::AuditEvent;
+use leptoskit_cloud::tables::CloudGrant;
 use leptoskit_cloud::tables::CloudInvite;
 use leptoskit_cloud::tables::Organization;
+use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::PlanGrant;
 use serde_json::Value;
 use serde_json::json;
@@ -19,6 +26,7 @@ use super::billing::ship_after;
 use super::shipping;
 use super::shipping::Shop;
 use super::subscriptions;
+use super::subscriptions::SolanaTestCluster;
 use super::subscriptions::Till;
 
 /// The tests' catalogue with `team` sold beside `pro`, and `staff`, a plan
@@ -499,8 +507,14 @@ pub async fn granted_usage_stops_at_what_the_plan_includes(app: &App, till: &Til
 
 /// Every new personal organisation starts on the trial, once per person:
 /// however many first requests race, and not again once it is revoked. An
-/// organisation someone makes besides it starts where everyone starts.
-pub async fn the_trial_is_given_once(app: &App) {
+/// organisation someone makes besides it starts where everyone starts, and
+/// unpaid granted organisations (trials included) count toward the free
+/// organisation limit until a subscription pays for them.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn the_trial_is_given_once(app: &App, till: &Till) {
 	let dan = app.sign_in("dan@example.com").await;
 	let calls = (0..4).map(|_| app.call("whoami", json!({}), As::Session(&dan)));
 	for answer in futures::future::join_all(calls).await {
@@ -516,6 +530,8 @@ pub async fn the_trial_is_given_once(app: &App) {
 		(1, 1)
 	);
 
+	// `hobby` allows 2 unpaid organisations: Dan's personal org on the trial
+	// counts as the first, and a second org starts on `hobby`.
 	let team = app
 		.call(
 			"create_organization",
@@ -526,6 +542,16 @@ pub async fn the_trial_is_given_once(app: &App) {
 		.expect(200)
 		.json();
 	assert_eq!(team["plan"], "hobby", "{team}");
+
+	// A third unpaid organisation is refused even while the personal org is
+	// still on the trial, so Dan cannot end up over the limit when it ends.
+	app.call(
+		"create_organization",
+		json!({ "slug": "dans-third", "name": "Dan's third" }),
+		As::Session(&dan),
+	)
+	.await
+	.refused(403, "quota_exceeded");
 
 	let ops = shipping::operator(app).await;
 	app.call(
@@ -545,6 +571,48 @@ pub async fn the_trial_is_given_once(app: &App) {
 	// The operator's own personal organisation had its trial too.
 	assert_eq!(audited(app, "plan_grant.trial").await, 2);
 	assert_eq!(grants(app).await, 1);
+
+	// An operator grant without a running subscription still counts as unpaid.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 14 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"create_organization",
+		json!({ "slug": "dans-third", "name": "Dan's third" }),
+		As::Session(&dan),
+	)
+	.await
+	.refused(403, "quota_exceeded");
+
+	// Once a subscription pays for the personal organisation, it no longer
+	// counts toward the unpaid limit.
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&dan),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_trial_sub",
+		("sub_trial_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	app.call(
+		"create_organization",
+		json!({ "slug": "dans-third", "name": "Dan's third" }),
+		As::Session(&dan),
+	)
+	.await
+	.expect(200);
 }
 
 /// Issues an invite as `ops` with `args`, and returns its code.
@@ -572,14 +640,16 @@ async fn uses(app: &App, id: &str) -> i64 {
 }
 
 /// An invite that carries a plan gives it, for its days, to the
-/// organisation of whoever redeems it, in place of the trial; again is
-/// the same. Someone whose organisation already has a grant keeps theirs,
-/// and the invite isn't used up on them.
+/// organisation of whoever redeems it: in place of a trial or an expired
+/// unswept grant, never over a live operator or invite grant or a running
+/// subscription (which is refused as `plan_not_applied` without burning a
+/// use).
 #[expect(
 	clippy::cognitive_complexity,
+	clippy::too_many_lines,
 	reason = "a scenario is one story, read top to bottom; its asserts are what count"
 )]
-pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App) {
+pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, till: &Till) {
 	let ops = shipping::operator(app).await;
 	let issue_with = |args: Value| app.call("issue_cloud_invite", args, As::Session(&ops));
 	issue_with(json!({ "plan": "gold" }))
@@ -645,8 +715,9 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App) {
 		.clone();
 	assert_eq!(bobs["invite"], id.as_str(), "{bobs}");
 
-	// Carol came in on a plain invite and has the trial: she keeps it.
-	let (plain, _) = issue(app, &ops, json!({})).await;
+	// Carol came in on a plain invite and has the `pro` trial: redeeming a
+	// plan-carrying invite replaces her trial.
+	let (plain, _) = issue(app, &ops, json!({ "max_uses": 5 })).await;
 	let carol = app.sign_in("carol@example.com").await;
 	let carols = app
 		.call(
@@ -669,10 +740,119 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App) {
 	)
 	.await
 	.expect(200);
-	let kept = subscription(app, &carols, As::Session(&carol)).await;
-	assert_eq!(kept["plan"], "pro", "{kept}");
-	assert_eq!(kept["grant"]["trial"], true, "{kept}");
-	assert_eq!(uses(app, &id).await, 1);
+	let upgraded = subscription(app, &carols, As::Session(&carol)).await;
+	assert_eq!(upgraded["plan"], "team", "{upgraded}");
+	assert_eq!(upgraded["grant"]["trial"], false, "{upgraded}");
+	assert_eq!(uses(app, &id).await, 2);
+
+	// Now Carol holds a live non-trial invite grant: a second plan invite is
+	// refused with `plan_not_applied`, naming her current plan, and burns no
+	// use.
+	let (second_code, second_invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "pro", "plan_days": 60, "max_uses": 2 }),
+	)
+	.await;
+	let second_id = second_invite["id"].as_str().expect("an id").to_owned();
+	let refused_grant = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": second_code }),
+			As::Session(&carol),
+		)
+		.await;
+	refused_grant.refused(409, "plan_not_applied");
+	assert!(
+		refused_grant.message().contains("team"),
+		"{}",
+		refused_grant.text
+	);
+	assert_eq!(uses(app, &second_id).await, 0);
+
+	// Dave has a running subscription: an invite's plan is never applied over
+	// it, refused as `plan_not_applied`, and consumes no use.
+	let dave = app.sign_in("dave@example.com").await;
+	let daves = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&dave),
+		)
+		.await
+		.expect(200)
+		.json();
+	let daves = daves["slug"].as_str().expect("a slug").to_owned();
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": daves }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"checkout",
+		json!({ "organization": daves, "plan": "pro" }),
+		As::Session(&dave),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_inv_sub",
+		("sub_inv_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	let refused_sub = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&dave),
+		)
+		.await;
+	refused_sub.refused(409, "plan_not_applied");
+	assert!(
+		refused_sub.message().contains("pro"),
+		"{}",
+		refused_sub.text
+	);
+	assert_eq!(uses(app, &id).await, 2);
+
+	// Erin has an expired operator grant that hasn't been swept yet: the
+	// invite's plan replaces it cleanly.
+	let erin = app.sign_in("erin@example.com").await;
+	let erins = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&erin),
+		)
+		.await
+		.expect(200)
+		.json();
+	let erins = erins["slug"].as_str().expect("a slug").to_owned();
+	app.call(
+		"grant_plan",
+		json!({ "organization": erins, "plan": "pro", "days": 1 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	ends_now(app, &erins).await;
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": code }),
+		As::Session(&erin),
+	)
+	.await
+	.expect(200);
+	let replaced = subscription(app, &erins, As::Session(&erin)).await;
+	assert_eq!(replaced["plan"], "team", "{replaced}");
+	assert_eq!(replaced["grant"]["trial"], false, "{replaced}");
+	assert_eq!(uses(app, &id).await, 3);
 
 	let redeems = AuditEvent::query()
 		.filter(|event| event.action.eq("cloud_invite.redeem"))
@@ -757,6 +937,27 @@ pub async fn the_migration_keeps_every_plan(
 			.expect("a billing account");
 	}
 
+	let prior_invite_id = uuid::Uuid::now_v7();
+	let prior_account_id = uuid::Uuid::now_v7();
+	let hash_literal = match db.dialect() {
+		leptoskit_db::Dialect::Sqlite => "x'0102030405060708090a0b0c0d0e0f10'",
+		leptoskit_db::Dialect::Postgres => r"'\x0102030405060708090a0b0c0d0e0f10'::bytea",
+	};
+	system
+		.run_script(&format!(
+			"INSERT INTO \"cloud_invites\" (\"id\", \"prefix\", \"code_hash\", \"note\", \
+			 \"max_uses\", \"uses\", \"issued_by\", \"created_at\") VALUES ({}, 'a1b2c3d4', \
+			 {hash_literal}, 'legacy', 5, 1, {}, {now}); INSERT INTO \"cloud_grants\" (\"id\", \
+			 \"account_id\", \"invite_id\", \"created_at\") VALUES ({}, {}, {}, {now})",
+			id_literal(db, prior_invite_id),
+			id_literal(db, uuid::Uuid::now_v7()),
+			id_literal(db, uuid::Uuid::now_v7()),
+			id_literal(db, prior_account_id),
+			id_literal(db, prior_invite_id),
+		))
+		.await
+		.expect("a prior invite and cloud grant");
+
 	db.migrate(migrations).await.expect("plan_grants applies");
 	let mut kept: Vec<(String, String, bool)> = Vec::new();
 
@@ -791,4 +992,1001 @@ pub async fn the_migration_keeps_every_plan(
 		.await
 		.expect("the paying account");
 	assert_eq!(account.subscribed_plan.as_deref(), Some("pro"));
+
+	let redemptions = leptoskit_cloud::tables::CloudInviteRedemption::query()
+		.all(&system)
+		.await
+		.expect("redemptions");
+	assert_eq!(redemptions.len(), 1, "{redemptions:?}");
+	assert_eq!(redemptions[0].invite_id.uuid(), prior_invite_id);
+	assert_eq!(redemptions[0].account_id.uuid(), prior_account_id);
+}
+
+/// A catalogue with `pro` carrying a 2-minute Linux build allowance, `team`
+/// carrying none, and `staff` priced by agreement (`monthly: None`).
+pub fn metered_catalogue() -> Catalogue {
+	leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [
+				{
+					"id": "hobby", "name": "Hobby", "monthly": 0,
+					"allowances": { "build_minutes_linux": 2 },
+					"limits": { "organizations": 2, "projects": 1, "custom_domains": 0 }
+				},
+				{
+					"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 20,
+					"allowances": { "build_minutes_linux": 2 },
+					"limits": { "custom_domains": 2 },
+					"spend_cap": 50
+				},
+				{
+					"id": "team", "name": "Team", "monthly": 5000, "included_usage": 20,
+					"limits": { "custom_domains": 2 },
+					"spend_cap": 500
+				},
+				{ "id": "staff", "name": "Staff" }
+			],
+			"meters": {
+				"build_minutes_linux": { "minor": 10 },
+				"compute_seconds_xs": { "minor": 1, "per": 100 }
+			}
+		}"#,
+	)
+	.expect("a metered catalogue")
+}
+
+/// Control-plane config enabling metered Stripe exports (`pro` and `team`)
+/// and Solana Subscriptions with metered overages over [`metered_catalogue`].
+pub fn metered_granting_and_solana(
+	till: &Till,
+	solana: &SolanaTestCluster,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let till = till.clone();
+	let solana_cfg = solana.config_with_overages(true);
+	move |config| {
+		config.catalogue = Some(metered_catalogue());
+		config.payments = Some(PaymentsConfig {
+			provider: Arc::new(till),
+			webhook_secret: subscriptions::WEBHOOK_SECRET.to_owned(),
+			livemode: false,
+			prices: BTreeMap::from([
+				("pro".to_owned(), subscriptions::PRO_PRICE.to_owned()),
+				("team".to_owned(), subscriptions::TEAM_PRICE.to_owned()),
+			]),
+			meter_events: BTreeMap::from([(
+				"build_minutes_linux".to_owned(),
+				"lk_build_minutes_linux".to_owned(),
+			)]),
+			automatic_tax: false,
+		});
+		config.solana_payments = Some(solana_cfg);
+	}
+}
+
+/// Control-plane config with scale limits on `hobby` (`xs`, 1 replica, sleep
+/// required) and larger always-on workloads allowed on `pro`, plus `staff`.
+pub fn granting_with_scale_limits(till: &Till) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let taking = subscriptions::taking_payment_with_scale_limits(till);
+	move |config| {
+		taking(config);
+	}
+}
+
+/// Metered overage is never exported for an abandoned checkout on a granted
+/// priced plan, expired grants are swept before `export_metered_usage` runs,
+/// and an organisation with a running subscription granted an agreement plan
+/// (`monthly: None`) has nothing exported to Stripe and nothing collectible
+/// on Solana.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+
+	// 1. Abandoned checkout (Stripe customer, status = None) on a granted
+	// priced plan (`team`, 0 allowance): nothing is exported to Stripe.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		ana,
+	)
+	.await
+	.expect(200);
+	// 2 build minutes = 20 minor units, within `team`'s 20 included usage so
+	// the zero unbilled cap isn't reached, yet over `team`'s 0 minute
+	// allowance.
+	ship_after(&shop, b"abandoned-checkout", 120).await;
+	shop.sweep().await;
+	assert!(
+		till.meter_events().is_empty(),
+		"abandoned checkout must not export meter events: {:?}",
+		till.meter_events()
+	);
+
+	// 2. Sweep order: Ana subscribes to `pro` (2-minute allowance) while her
+	// `team` grant (0 allowance) expires. One sweep settles the grant first
+	// so `export_metered_usage` sees `pro` and exports nothing for those 2
+	// minutes.
+	provider_says(
+		app,
+		till,
+		"evt_mo_1",
+		("sub_mo_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	ends_now(app, org).await;
+	let swept = app.control.sweep().await.expect("sweep");
+	assert_eq!(swept.plan_grants, 1, "{swept:?}");
+	assert!(
+		till.meter_events().is_empty(),
+		"expired grant must settle before metered export: {:?}",
+		till.meter_events()
+	);
+	assert_eq!(subscription(app, org, ana).await["plan"], "pro");
+
+	// 3. Running Stripe subscription granted an agreement plan (`staff`,
+	// `monthly: None`): nothing exported to Stripe while on `staff`.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "staff", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	ship_after(&shop, b"on-staff-stripe", 180).await;
+	shop.sweep().await;
+	assert!(
+		till.meter_events().is_empty(),
+		"agreement plan must not export meter events to Stripe: {:?}",
+		till.meter_events()
+	);
+
+	// Once `staff` expires, one sweep settles back to `pro` and exports the
+	// 3 overage minutes (5 used - 2 `pro` allowance).
+	ends_now(app, org).await;
+	let swept = app.control.sweep().await.expect("sweep after staff");
+	assert_eq!(swept.plan_grants, 1, "{swept:?}");
+	assert_eq!(swept.meter_exports, 1, "{swept:?}");
+	let events = till.meter_events();
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(events[0].value, 3, "{events:?}");
+
+	// 4. Running Solana subscription granted an agreement plan (`staff`):
+	// nothing collectible on Solana.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	app.project(As::Session(&bob), &bob_org, "solapp").await;
+	let subscriber = SolanaAddress::from_bytes([73; 32]);
+	let subscriber_str = subscriber.to_string();
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, 0);
+	app.call(
+		"solana_subscription_verify",
+		json!({
+			"organization": bob_org,
+			"plan": "pro",
+			"subscriber": subscriber_str,
+		}),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"grant_plan",
+		json!({ "organization": bob_org, "plan": "staff" }),
+		ops,
+	)
+	.await
+	.expect(200);
+	let bob_digest =
+		shipping::upload(app, As::Session(&bob), &bob_org, "solapp", b"solana-staff").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": bob_org,
+			"project": "solapp",
+			"environment": "production",
+			"source": { "kind": "upload", "archive": bob_digest },
+			"config": { "app": { "database": "sqlite" } },
+			"host": "bob-laptop",
+		}),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	let build = shop.build.take().await;
+	// Backdate claim so it counts 5 build minutes (50 minor units).
+	let build_id = leptoskit_db::Id::<leptoskit_cloud::tables::Job>::from_uuid(
+		build["job"]
+			.as_str()
+			.expect("job id")
+			.parse()
+			.expect("uuid"),
+	);
+	leptoskit_cloud::tables::Job::update()
+		.filter(|row| row.id.eq(build_id))
+		.set(
+			|row| row.claimed_at,
+			Some(leptoskit_db::now() - chrono::TimeDelta::seconds(300)),
+		)
+		.run(&app.system())
+		.await
+		.expect("backdate build");
+	shop.build
+		.finish(&build, shipping::built(&build, b"solana-staff", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	let collectibles = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": bob_org }),
+			ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		collectibles.as_array().map(Vec::len),
+		Some(0),
+		"agreement plan grant must leave nothing collectible on Solana: {collectibles}"
+	);
+}
+
+/// Redeeming the same multi-use plan invite again after its grant expires or
+/// is revoked gives nothing and consumes no use — including for an
+/// already-admitted person whose admission did not come from this invite.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_plan_invite_cannot_be_re_redeemed_after_expiry_or_revoke(app: &App) {
+	let ops = shipping::operator(app).await;
+	let (plain, _) = issue(app, &ops, json!({ "max_uses": 5 })).await;
+	let (code, invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "team", "plan_days": 30, "max_uses": 5, "note": "cohort" }),
+	)
+	.await;
+	let id = invite["id"].as_str().expect("an id").to_owned();
+
+	// Bob is already admitted (came in on a plain invite and had his trial
+	// revoked), redeems `code`, his grant expires and is swept, and redeeming
+	// the same invite again changes nothing and consumes no use.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&bob),
+		)
+		.await
+		.expect(200)
+		.json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": bob_org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": code }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		subscription(app, &bob_org, As::Session(&bob)).await["plan"],
+		"team"
+	);
+	assert_eq!(uses(app, &id).await, 1);
+
+	ends_now(app, &bob_org).await;
+	assert_eq!(app.control.sweep().await.expect("sweep").plan_grants, 1);
+	assert_eq!(
+		subscription(app, &bob_org, As::Session(&bob)).await["plan"],
+		"hobby"
+	);
+
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": code }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	let bob_after = subscription(app, &bob_org, As::Session(&bob)).await;
+	assert_eq!(bob_after["plan"], "hobby", "{bob_after}");
+	assert!(bob_after.get("grant").is_none(), "{bob_after}");
+	assert_eq!(uses(app, &id).await, 1);
+
+	// Carol is already admitted too, redeems `code`, her grant is revoked,
+	// and redeeming the same invite again gives nothing and consumes no use.
+	let carol = app.sign_in("carol@example.com").await;
+	let carol_org = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&carol),
+		)
+		.await
+		.expect(200)
+		.json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": carol_org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": code }),
+		As::Session(&carol),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		subscription(app, &carol_org, As::Session(&carol)).await["plan"],
+		"team"
+	);
+	assert_eq!(uses(app, &id).await, 2);
+
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": carol_org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		subscription(app, &carol_org, As::Session(&carol)).await["plan"],
+		"hobby"
+	);
+
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": code }),
+		As::Session(&carol),
+	)
+	.await
+	.expect(200);
+	let carol_after = subscription(app, &carol_org, As::Session(&carol)).await;
+	assert_eq!(carol_after["plan"], "hobby", "{carol_after}");
+	assert!(carol_after.get("grant").is_none(), "{carol_after}");
+	assert_eq!(uses(app, &id).await, 2);
+
+	// Bob can still redeem a different invite once his prior grant has ended.
+	let (other_code, other_invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "pro", "plan_days": 14, "max_uses": 2 }),
+	)
+	.await;
+	let other_id = other_invite["id"].as_str().expect("id").to_owned();
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": other_code }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		subscription(app, &bob_org, As::Session(&bob)).await["plan"],
+		"pro"
+	);
+	assert_eq!(uses(app, &other_id).await, 1);
+}
+
+/// On a cloud that is not invite-only, an already-usable account never
+/// consumes a use when an invite neither admits them nor gives a plan.
+pub async fn redeeming_without_admission_or_plan_consumes_no_use(app: &App) {
+	let ops = shipping::operator(app).await;
+	let alice = app.sign_in("alice@example.com").await;
+	let org = app.personal(As::Session(&alice)).await;
+
+	let (plain_code, plain_invite) = issue(app, &ops, json!({ "max_uses": 1 })).await;
+	let plain_id = plain_invite["id"].as_str().expect("id").to_owned();
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": plain_code }),
+		As::Session(&alice),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		uses(app, &plain_id).await,
+		0,
+		"plain invite must not consume a use on an open cloud"
+	);
+
+	// With a live operator grant, a plan invite refuses with `plan_not_applied`
+	// and consumes no use.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "staff" }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	let (team_code, team_invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "team", "plan_days": 30, "max_uses": 2 }),
+	)
+	.await;
+	let team_id = team_invite["id"].as_str().expect("id").to_owned();
+	let refused = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": team_code }),
+			As::Session(&alice),
+		)
+		.await;
+	refused.refused(409, "plan_not_applied");
+	assert!(refused.message().contains("staff"), "{}", refused.text);
+	assert_eq!(uses(app, &team_id).await, 0);
+}
+
+/// An expired grant that has not been swept is not reported as live by
+/// `subscription`, and `settle` deletes it and writes `plan_grant.expire` so
+/// the sweeper and `settle` cannot disagree.
+pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
+	app: &App,
+	till: &Till,
+) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let ops = shipping::operator(app).await;
+
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_exp_1",
+		("sub_exp_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 1 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+
+	// Expire without sweeping: `subscription` must not report the grant live.
+	ends_now(app, &org).await;
+	let before_sweep = subscription(app, &org, As::Session(&ana)).await;
+	assert!(
+		before_sweep.get("grant").is_none(),
+		"expired unswept grant must not be reported as live: {before_sweep}"
+	);
+
+	// A subscription webhook triggers `plans::settle` without sweeping: it
+	// must delete the expired grant and write `plan_grant.expire`.
+	provider_says(
+		app,
+		till,
+		"evt_exp_2",
+		("sub_exp_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	assert_eq!(grants(app).await, 0, "settle must delete the expired grant");
+	assert_eq!(
+		audited(app, "plan_grant.expire").await,
+		1,
+		"settle must write the same plan_grant.expire audit entry as sweep"
+	);
+	let settled = subscription(app, &org, As::Session(&ana)).await;
+	assert_eq!(settled["plan"], "pro", "{settled}");
+	assert!(settled.get("grant").is_none(), "{settled}");
+
+	// Sweeping afterwards finds nothing left and writes no duplicate audit.
+	assert_eq!(app.control.sweep().await.expect("sweep").plan_grants, 0);
+	assert_eq!(audited(app, "plan_grant.expire").await, 1);
+}
+
+/// A grant that begins, ends by date, and is revoked puts an oversized
+/// environment to sleep when the grant ends and wakes it when a grant begins.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": 0,
+			"scale": {
+				"app": { "size": "m", "min": 2, "max": 4, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	ship_after(&shop, b"oversized-grant", 30).await;
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+
+	// 1. Grant ends by date -> swept -> environment is put to sleep.
+	ends_now(app, org).await;
+	let swept = app.control.sweep().await.expect("sweep");
+	assert_eq!(swept.plan_grants, 1, "{swept:?}");
+	assert_eq!(subscription(app, org, ana).await["plan"], "hobby");
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_job["input"]["reason"], "plan_limit_exceeded");
+	assert_eq!(suspend_job["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// 2. A new grant begins -> environment is woken immediately.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 30 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+	let resume_job = shop.cluster.take().await;
+	assert_eq!(resume_job["input"]["kind"], "release");
+	shop.cluster
+		.finish(&resume_job, shipping::applied())
+		.await
+		.expect(200);
+
+	// 3. Grant is revoked -> environment is put to sleep again.
+	app.call("revoke_plan_grant", json!({ "organization": org }), ops)
+		.await
+		.expect(200);
+	assert_eq!(subscription(app, org, ana).await["plan"], "hobby");
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend_again = shop.cluster.take().await;
+	assert_eq!(suspend_again["input"]["kind"], "suspend_environment");
+	assert_eq!(suspend_again["input"]["reason"], "plan_limit_exceeded");
+	assert_eq!(suspend_again["input"]["mode"], "sleep");
+	shop.cluster
+		.finish(
+			&suspend_again,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+}
+
+/// Concurrent check-then-insert mutations on unique keys retry against the
+/// committed state instead of surfacing a raw `409 Conflict`, while real
+/// conflicts such as `slug_taken` are preserved.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App) {
+	let ops = shipping::operator(app).await;
+
+	// 1. `plans::put`: concurrent `grant_plan` calls on an org with no grant
+	// all succeed without a raw unique-violation 409.
+	let (plain, _) = issue(app, &ops, json!({ "max_uses": 10 })).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let ana_org = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": ana_org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+
+	// 1. `plans::put`: on Postgres, force a deterministic check-then-insert
+	// unique-key collision by holding an uncommitted `plan_grants` insert
+	// while `grant_plan` reads `None` and blocks on its own insert.
+	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
+		let org_id = Organization::query()
+			.filter(|row| row.slug.eq(ana_org.as_str()))
+			.one(&app.system())
+			.await
+			.expect("ana org")
+			.id;
+		let blocker = app.system().begin().await.expect("begin blocker");
+		leptoskit_cloud::tables::NewPlanGrant {
+			organization_id: org_id,
+			plan: "pro".to_owned(),
+			expires_at: None,
+			trial: false,
+			note: "raced".to_owned(),
+			granted_by: None,
+			invite_id: None,
+		}
+		.insert(&blocker)
+		.await
+		.expect("blocker insert");
+
+		let grant_call = app.call(
+			"grant_plan",
+			json!({ "organization": ana_org, "plan": "team", "days": 30 }),
+			As::Session(&ops),
+		);
+		let commit_blocker = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit blocker");
+		};
+		let (answer, ()) = tokio::join!(grant_call, commit_blocker);
+		answer.expect(200);
+		assert_eq!(
+			subscription(app, &ana_org, As::Session(&ana)).await["plan"],
+			"team"
+		);
+		app.call(
+			"revoke_plan_grant",
+			json!({ "organization": ana_org }),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200);
+	}
+
+	for round in 0..4 {
+		let grant_races = (0..6).map(|_| {
+			app.call(
+				"grant_plan",
+				json!({ "organization": ana_org, "plan": "team", "days": 30 }),
+				As::Session(&ops),
+			)
+		});
+		for answer in futures::future::join_all(grant_races).await {
+			answer.expect(200);
+		}
+		if round < 3 {
+			app.call(
+				"revoke_plan_grant",
+				json!({ "organization": ana_org }),
+				As::Session(&ops),
+			)
+			.await
+			.expect(200);
+		}
+	}
+	assert_eq!(
+		subscription(app, &ana_org, As::Session(&ana)).await["plan"],
+		"team"
+	);
+
+	// 2. `redeem_cloud_invite` (`cloud_grants`, `ensure_in_tx`, redemptions):
+	// concurrent redemptions by the same uninvited person all succeed and
+	// consume one use.
+	let (code, invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "team", "plan_days": 30, "max_uses": 10 }),
+	)
+	.await;
+	let invite_id = invite["id"].as_str().expect("id").to_owned();
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_races = (0..8).map(|_| {
+		app.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&bob),
+		)
+	});
+	let mut bob_slugs = Vec::new();
+	for answer in futures::future::join_all(bob_races).await {
+		let json = answer.expect(200).json();
+		bob_slugs.push(json["slug"].as_str().expect("slug").to_owned());
+	}
+	assert!(bob_slugs.iter().all(|slug| slug == &bob_slugs[0]));
+	assert_eq!(uses(app, &invite_id).await, 1);
+	let bob_account = leptoskit_db::Id::from_uuid(
+		app.account(As::Session(&bob))
+			.await
+			.parse()
+			.expect("account uuid"),
+	);
+	assert_eq!(
+		CloudGrant::query()
+			.filter(|row| row.account_id.eq(bob_account))
+			.count(&app.system())
+			.await
+			.expect("grants"),
+		1
+	);
+
+	// 3. `personal::ensure_in_tx` slug collision across two distinct people
+	// sharing an email local part: both succeed with distinct slugs.
+	let sam1 = app.sign_in("sam@one.example.com").await;
+	let sam2 = app.sign_in("sam@two.example.com").await;
+	let (r1, r2) = tokio::join!(
+		app.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&sam1)
+		),
+		app.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&sam2)
+		),
+	);
+	let slug1 = r1.expect(200).json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	let slug2 = r2.expect(200).json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	assert_ne!(slug1, slug2);
+	assert_eq!(uses(app, &invite_id).await, 3);
+
+	// 4. Concurrent redemptions by an already-admitted person on `hobby`
+	// racing on the redemptions table & `plans::put`: all succeed and
+	// consume one use. On Postgres, also force deterministic unique-key
+	// collisions on `organizations(slug)`, `cloud_grants(account_id)`, and
+	// `cloud_invite_redemptions(invite_id, account_id)`.
+	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
+		// Deterministic `personal::ensure_in_tx` slug collision.
+		let zoe = app.sign_in("zoe@example.com").await;
+		let blocker = app.system().begin().await.expect("begin slug blocker");
+		leptoskit_cloud::tables::NewOrganization {
+			slug: "zoe".to_owned(),
+			name: "Zoe Blocker".to_owned(),
+			plan: "hobby".to_owned(),
+			personal_owner: None,
+			created_by: leptoskit_db::Id::new(),
+		}
+		.insert(&blocker)
+		.await
+		.expect("insert slug blocker");
+		let redeem_zoe = app.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&zoe),
+		);
+		let commit_slug = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit slug blocker");
+		};
+		let (zoe_answer, ()) = tokio::join!(redeem_zoe, commit_slug);
+		let zoe_slug = zoe_answer.expect(200).json()["slug"]
+			.as_str()
+			.expect("slug")
+			.to_owned();
+		assert_eq!(zoe_slug, "zoe-2", "retry must advance past raced slug");
+
+		// Deterministic `cloud_grants(account_id)` collision in
+		// `redeem_cloud_invite`.
+		let uma = app.sign_in("uma@example.com").await;
+		let uma_id: leptoskit_db::Id<leptoskit_auth::Account> = leptoskit_db::Id::from_uuid(
+			app.account(As::Session(&uma))
+				.await
+				.parse()
+				.expect("uma uuid"),
+		);
+		let blocker = app.system().begin().await.expect("begin grant blocker");
+		leptoskit_cloud::tables::NewCloudGrant {
+			account_id: uma_id,
+			invite_id: None,
+		}
+		.insert(&blocker)
+		.await
+		.expect("insert cloud_grant blocker");
+		let redeem_uma = app.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&uma),
+		);
+		let commit_grant = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit grant blocker");
+		};
+		let (uma_answer, ()) = tokio::join!(redeem_uma, commit_grant);
+		uma_answer.expect(200);
+
+		// Deterministic `cloud_invite_redemptions(invite_id, account_id)`
+		// collision.
+		let leo = app.sign_in("leo@example.com").await;
+		let leo_id: leptoskit_db::Id<leptoskit_auth::Account> = leptoskit_db::Id::from_uuid(
+			app.account(As::Session(&leo))
+				.await
+				.parse()
+				.expect("leo uuid"),
+		);
+		let leo_org = app
+			.call(
+				"redeem_cloud_invite",
+				json!({ "code": plain }),
+				As::Session(&leo),
+			)
+			.await
+			.expect(200)
+			.json()["slug"]
+			.as_str()
+			.expect("slug")
+			.to_owned();
+		app.call(
+			"revoke_plan_grant",
+			json!({ "organization": leo_org }),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200);
+		let code_id =
+			leptoskit_db::Id::<CloudInvite>::from_uuid(invite_id.parse().expect("invite uuid"));
+		let uses_before = uses(app, &invite_id).await;
+		let blocker = app
+			.system()
+			.begin()
+			.await
+			.expect("begin redemption blocker");
+		leptoskit_cloud::tables::NewCloudInviteRedemption {
+			invite_id: code_id,
+			account_id: leo_id,
+		}
+		.insert(&blocker)
+		.await
+		.expect("insert redemption blocker");
+		let redeem_leo = app.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&leo),
+		);
+		let commit_redemption = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit redemption blocker");
+		};
+		let (leo_answer, ()) = tokio::join!(redeem_leo, commit_redemption);
+		leo_answer.expect(200);
+		assert_eq!(uses(app, &invite_id).await, uses_before);
+	}
+
+	let carol = app.sign_in("carol@example.com").await;
+	let carol_org = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plain }),
+			As::Session(&carol),
+		)
+		.await
+		.expect(200)
+		.json()["slug"]
+		.as_str()
+		.expect("slug")
+		.to_owned();
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": carol_org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	let carol_races = (0..4).map(|_| {
+		app.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&carol),
+		)
+	});
+	for answer in futures::future::join_all(carol_races).await {
+		answer.expect(200);
+	}
+	assert_eq!(uses(app, &invite_id).await, 4);
+
+	// 5. Real conflicts such as `slug_taken` are not swallowed.
+	let (a, b) = tokio::join!(
+		app.call(
+			"create_organization",
+			json!({ "slug": "shared-slug", "name": "One" }),
+			As::Session(&ops)
+		),
+		app.call(
+			"create_organization",
+			json!({ "slug": "shared-slug", "name": "Two" }),
+			As::Session(&ana)
+		),
+	);
+	let statuses = [a.status, b.status];
+	assert!(statuses.contains(&200), "{statuses:?}");
+	let loser = if a.status == 200 { b } else { a };
+	loser.refused(409, "slug_taken");
 }

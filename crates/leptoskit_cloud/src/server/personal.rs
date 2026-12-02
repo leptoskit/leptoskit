@@ -176,14 +176,16 @@ pub(crate) async fn ensure_in_tx(
 			created_by: account,
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		NewMembership {
 			organization_id: organization.id,
 			account_id: account,
 			role: Role::Owner,
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		audit::record(
 			tx,
 			&audit::Actor::Person(account),
@@ -196,7 +198,9 @@ pub(crate) async fn ensure_in_tx(
 		.await?;
 
 		if trial {
-			super::plans::start_trial(tx, services, &mut organization).await?;
+			super::plans::start_trial(tx, services, &mut organization)
+				.await
+				.map_err(super::retry_conflict)?;
 		}
 
 		return Ok(organization);

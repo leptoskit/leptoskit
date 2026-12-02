@@ -37,7 +37,7 @@ Options:
           Environment name, for the commands about one; defaults to production
 
       --plan <PLAN>
-          A plan the redeemer's organisation is granted, such as `pro`, in place of the trial. An organisation already on a grant or a subscription keeps its plan
+          A plan the redeemer's organisation is granted, such as `pro`, replacing a trial or expired grant. An organisation already on a live non-trial grant or a running subscription keeps its plan
 
       --plan-days <PLAN_DAYS>
           Days the granted plan lasts; without it, until revoked

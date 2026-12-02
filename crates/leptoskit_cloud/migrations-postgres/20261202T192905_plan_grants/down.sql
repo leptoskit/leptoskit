@@ -4,6 +4,7 @@
 -- loses data: every value in `billing_accounts.subscribed_plan` is deleted
 -- loses data: every value in `cloud_invites.plan` is deleted
 -- loses data: every value in `cloud_invites.plan_days` is deleted
+-- loses data: every row in `cloud_invite_redemptions` is deleted
 -- loses data: every row in `plan_grants` is deleted
 
 ALTER TABLE "billing_accounts" DROP COLUMN "subscribed_plan";
@@ -12,4 +13,4 @@ ALTER TABLE "cloud_invites" DROP COLUMN "plan";
 
 ALTER TABLE "cloud_invites" DROP COLUMN "plan_days";
 
-DROP TABLE "plan_grants";
+DROP TABLE "cloud_invite_redemptions", "plan_grants";

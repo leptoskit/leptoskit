@@ -654,10 +654,12 @@ pub(crate) async fn refuse_over_cap(
 	}))
 }
 
-/// `Forbidden` (`quota_exceeded`) when `account` has made as many
-/// organisations on the starting plan as that plan lets one person make.
-/// Every allowance and limit is an organisation's, so without this one
-/// person has as many of each as they care to make organisations.
+/// `Forbidden` (`quota_exceeded`) when `account` has made as many unpaid
+/// organisations (on the starting plan, or on a grant with no running
+/// subscription) as the starting plan lets one person make. Every allowance
+/// and limit is an organisation's, so without this one person has as many of
+/// each as they care to make organisations, or can slip past the limit during
+/// a trial.
 ///
 /// # Errors
 ///
@@ -676,15 +678,56 @@ pub(crate) async fn refuse_another_organization(
 	else {
 		return Ok(());
 	};
-	let count = Organization::query()
-		.filter(|row| row.created_by.eq(account) & row.plan.eq(plan))
-		.count(db)
+	let organizations = Organization::query()
+		.filter(|row| row.created_by.eq(account))
+		.all(db)
 		.await?;
+	let mut count = 0_u64;
+	let mut non_starting = Vec::new();
+
+	for organization in organizations {
+		if organization.plan == plan {
+			count += 1;
+		} else {
+			non_starting.push(organization.id);
+		}
+	}
+
+	if !non_starting.is_empty() && count < limit {
+		let mut granted = std::collections::HashSet::new();
+		let mut paying = std::collections::HashSet::new();
+
+		for chunk in non_starting.chunks(ENFORCE_CHUNK) {
+			for grant in crate::tables::PlanGrant::query()
+				.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+				.all(db)
+				.await?
+			{
+				granted.insert(grant.organization_id);
+			}
+			for billing in BillingAccount::query()
+				.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+				.all(db)
+				.await?
+			{
+				if super::plans::pays(&billing) {
+					paying.insert(billing.organization_id);
+				}
+			}
+		}
+
+		for id in non_starting {
+			if granted.contains(&id) && !paying.contains(&id) {
+				count += 1;
+			}
+		}
+	}
 
 	if count >= limit {
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: one person can make {limit} organisation{} on the `{plan}` plan, \
-			 their own included, and you have made that many",
+			"quota_exceeded: one person can make {limit} organisation{} without a paid \
+			 subscription (on `{plan}` or by grant), their own included, and you have made that \
+			 many",
 			if limit == 1 { "" } else { "s" },
 		)));
 	}
@@ -899,7 +942,8 @@ pub(crate) async fn pending_solana_overage(
 	};
 	let basis = cap_basis(db, organization.id).await?;
 	let (spend_cap, _) = effective_cap(plan, basis);
-	if nothing_pays(plan, basis)
+	if plan.monthly.is_none()
+		|| nothing_pays(plan, basis)
 		|| !shipping
 			.solana_payments
 			.as_ref()
@@ -2025,5 +2069,124 @@ mod tests {
 		};
 		assert_eq!(effective_cap(&staff, agreed), (None, false));
 		assert!(!bill(&catalogue, &staff, minutes(1_000_000), agreed).cap_reached);
+	}
+
+	#[tokio::test]
+	async fn pending_solana_overage_is_zero_on_agreement_plan() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test");
+		let hobby = plan("hobby", Some(0), 0, None);
+		let pro = plan("pro", Some(2000), 20, Some(50));
+		let staff = Plan {
+			id: Slug::parse("staff").expect("slug"),
+			name: "Staff".to_owned(),
+			monthly: None,
+			included_usage: 0,
+			allowances: BTreeMap::new(),
+			limits: Limits::default(),
+			spend_cap: None,
+		};
+		let shipping = Shipping {
+			store: super::super::storage::ObjectStore::new(
+				&super::super::storage::StorageConfig::Local {
+					directory: dir.path().to_path_buf(),
+				},
+				"http://127.0.0.1:0",
+			)
+			.expect("local store"),
+			apps_domain: "apps.example.test".to_owned(),
+			registry: "registry.example.test".to_owned(),
+			catalogue: Some(catalogue(vec![hobby, pro, staff])),
+			trial: None,
+			settings: super::super::ShippingSettings::default(),
+			jobs: std::sync::Arc::new(tokio::sync::Notify::new()),
+			_jobs_listener: None,
+			redactions: std::sync::Arc::from([]),
+			vault: super::super::vault::Vault::new(
+				leptoskit_auth::Keys::parse(&format!("test:{}", "A".repeat(43)))
+					.expect("vault key"),
+			),
+			resolver: std::sync::Arc::new(
+				super::super::dns::DnsOverHttps::new("https://cloudflare-dns.com/dns-query")
+					.expect("dns"),
+			),
+			payments: None,
+			solana_payments: Some(super::super::solana_payments::SolanaPaymentsConfig {
+				rpc: std::sync::Arc::new(super::super::solana_payments::FakeSolanaRpc::new()),
+				rpc_url_public: "https://api.devnet.solana.com".to_owned(),
+				cluster: "devnet".to_owned(),
+				program_id: crate::solana::subscriptions_program_id(),
+				merchant: crate::solana::SolanaAddress::from_bytes([1; 32]),
+				mint: crate::solana::usdc_devnet_mint(),
+				token_program: crate::solana::spl_token_program_id(),
+				plans: BTreeMap::new(),
+				allow_overages: true,
+				collection_rate: None,
+			}),
+			rates: super::super::RateLimits::default(),
+			throttle: std::sync::Arc::default(),
+			distributed_throttle: false,
+			client_ip_header: None,
+		};
+
+		let org = crate::tables::NewOrganization {
+			slug: "staff-solana".to_owned(),
+			name: "Staff Solana".to_owned(),
+			plan: "staff".to_owned(),
+			personal_owner: None,
+			created_by: Id::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("org");
+		NewBillingAccount {
+			organization_id: org.id,
+			spend_cap: None,
+			customer: None,
+			subscription: None,
+			status: Some(crate::billing::SubscriptionStatus::Active.code().to_owned()),
+			period_end: None,
+			cancel_at_period_end: None,
+			provider: Some("solana".to_owned()),
+			solana_subscriber: None,
+			solana_plan_pda: None,
+			solana_delegation_pda: None,
+			solana_authority_pda: None,
+			solana_mint: None,
+			solana_tx_signature: None,
+			subscribed_plan: Some("pro".to_owned()),
+		}
+		.insert(&system)
+		.await
+		.expect("billing account");
+		crate::tables::NewPlanGrant {
+			organization_id: org.id,
+			plan: "staff".to_owned(),
+			expires_at: None,
+			trial: false,
+			note: "staff".to_owned(),
+			granted_by: None,
+			invite_id: None,
+		}
+		.insert(&system)
+		.await
+		.expect("grant");
+		crate::tables::NewUsageTotal {
+			organization_id: org.id,
+			project_id: Id::from_uuid(uuid::Uuid::nil()),
+			period: "2026-12".to_owned(),
+			meter: Meter::LinuxBuildMinutes.code().to_owned(),
+			quantity: 50,
+		}
+		.insert(&system)
+		.await
+		.expect("usage");
+
+		let (overage, cap) = pending_solana_overage(&system, &shipping, &org, "2026-12")
+			.await
+			.expect("pending overage");
+		assert_eq!(overage, 0, "agreement plan must have zero Solana overage");
+		assert_eq!(cap, None);
 	}
 }

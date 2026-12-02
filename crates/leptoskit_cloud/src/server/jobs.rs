@@ -674,11 +674,11 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.backups = backups::sweep(db, batch).await?;
 	metering::sweep_storage_and_domains(services).await?;
 	swept.subscriptions = super::subscriptions::sweep(services).await?;
-	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
-	// Before limits are enforced, so they are enforced on the plan each
-	// organisation is now on.
+	// Before metered export and limit enforcement, so both read the plan
+	// each organisation is now on.
 	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
 	swept.plan_grants = plan_grants;
+	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
 	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
 	swept.suspended = suspended;
 	swept.resumed = resumed;

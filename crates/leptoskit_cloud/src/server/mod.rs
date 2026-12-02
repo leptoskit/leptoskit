@@ -313,6 +313,16 @@ pub(crate) fn delta(duration: Duration) -> chrono::TimeDelta {
 	chrono::TimeDelta::from_std(duration).unwrap_or(chrono::TimeDelta::MAX)
 }
 
+/// Turns a unique-key violation inside a serializable transaction into
+/// [`rpc::Error::Contended`], so the RPC runtime rolls back the aborted
+/// transaction and retries the mutation against the committed state.
+pub(crate) fn retry_conflict(error: leptoskit_db::DbError) -> rpc::Error {
+	match error {
+		leptoskit_db::DbError::Conflict { .. } => rpc::Error::Contended,
+		other => other.into(),
+	}
+}
+
 impl Services {
 	/// The services over `db`, sending mail with `mailer`, at `origin`.
 	pub(crate) fn new(

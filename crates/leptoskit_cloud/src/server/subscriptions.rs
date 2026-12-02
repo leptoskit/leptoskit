@@ -962,7 +962,7 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 			let Some(customer) = account.customer.as_deref() else {
 				continue;
 			};
-			if status(&account).is_some_and(|st| !st.keeps_plan()) {
+			if !plans::pays(&account) {
 				continue;
 			}
 			let Some(organization) = orgs.get(&account.organization_id) else {
@@ -970,7 +970,7 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 			};
 			let Some(plan) = catalogue
 				.plan(&organization.plan)
-				.filter(|plan| !plan.is_free())
+				.filter(|plan| plan.monthly.is_some_and(|monthly| monthly > 0))
 			else {
 				continue;
 			};

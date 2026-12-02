@@ -48,6 +48,8 @@ use crate::operator::MAX_GRANT_NOTE_LEN;
 use crate::operator::PlanGrantSummary;
 use crate::tables::BillingAccount;
 use crate::tables::CloudInvite;
+use crate::tables::CloudInviteRedemption;
+use crate::tables::NewCloudInviteRedemption;
 use crate::tables::NewPlanGrant;
 use crate::tables::Organization;
 use crate::tables::PlanGrant;
@@ -128,10 +130,12 @@ async fn account_of(
 }
 
 /// Puts `organization` on the plan [`decide`] answers, when it isn't on
-/// it, and answers the plan it was on before. Only the column changes: the
-/// caller does what the move means for it, such as bringing a cap down,
-/// writing the audit entry, and putting to sleep what the plan no longer
-/// allows.
+/// it, and answers the plan it was on before. When `organization` holds an
+/// expired grant that hasn't been swept yet, deletes it and writes the same
+/// `plan_grant.expire` audit entry the sweeper would so the two cannot
+/// disagree. Only the plan column and any expired grant change here: the
+/// caller does what a move means for it, such as bringing a cap down and
+/// putting to sleep what the plan no longer allows.
 ///
 /// # Errors
 ///
@@ -140,17 +144,40 @@ pub(crate) async fn settle(
 	tx: &Tx,
 	organization: &mut Organization,
 ) -> leptoskit_db::Result<Option<String>> {
+	settle_at(tx, organization, leptoskit_db::now()).await
+}
+
+async fn settle_at(
+	tx: &Tx,
+	organization: &mut Organization,
+	now: Timestamp,
+) -> leptoskit_db::Result<Option<String>> {
 	let grant = grant_of(tx, organization.id).await?;
 	let account = account_of(tx, organization.id).await?;
-	let plan = decide(grant.as_ref(), account.as_ref(), leptoskit_db::now());
+	let plan = decide(grant.as_ref(), account.as_ref(), now);
 
-	if plan == organization.plan {
-		return Ok(None);
+	let from = if plan == organization.plan {
+		None
+	} else {
+		let from = std::mem::replace(&mut organization.plan, plan.to_owned());
+		organization.save(tx).await?;
+		Some(from)
+	};
+
+	if let Some(expired) = grant.filter(|grant| !is_live(grant, now)) {
+		let ended = describe(&expired);
+		expired.destroy(tx).await?;
+		audit::record_organization_system(
+			tx,
+			"plan_grant.expire",
+			organization.id,
+			None,
+			Some(format!("{ended}; now on {}", organization.plan)),
+		)
+		.await?;
 	}
 
-	let from = std::mem::replace(&mut organization.plan, plan.to_owned());
-	organization.save(tx).await?;
-	Ok(Some(from))
+	Ok(from)
 }
 
 /// What a grant's beginning or end does once [`settle`] moved the plan: an
@@ -190,7 +217,7 @@ struct Terms {
 /// Puts `terms` on `organization` in place of any grant it has, and
 /// settles its plan. Answers the grant, and the plan the organisation was
 /// on before when it moved.
-async fn put(
+async fn put_in_tx(
 	tx: &Tx,
 	organization: &mut Organization,
 	terms: Terms,
@@ -217,6 +244,18 @@ async fn put(
 	Ok((grant, from))
 }
 
+/// [`put_in_tx`] inside a serializable RPC mutation, retrying on a concurrent
+/// unique-key race on `plan_grants(organization_id)`.
+async fn put(
+	tx: &Tx,
+	organization: &mut Organization,
+	terms: Terms,
+) -> rpc::Result<(PlanGrant, Option<String>)> {
+	put_in_tx(tx, organization, terms)
+		.await
+		.map_err(super::retry_conflict)
+}
+
 /// Starts `organization`, a personal organisation made in `tx`, on the
 /// control plane's trial, when it has one.
 ///
@@ -232,7 +271,7 @@ pub(crate) async fn start_trial(
 		return Ok(());
 	};
 
-	put(
+	put_in_tx(
 		tx,
 		organization,
 		Terms {
@@ -270,8 +309,9 @@ pub(crate) fn carried<'a>(services: &Services, invite: &'a CloudInvite) -> Optio
 		.map(|_| plan)
 }
 
-/// Whether `account`'s personal organisation holds the grant `invite` gave
-/// it, so redeeming that invite again changes nothing.
+/// Whether `account` has already redeemed `invite`, recorded permanently so
+/// expiry or revocation of a plan grant never lets the same account redeem
+/// the same invite again.
 ///
 /// # Errors
 ///
@@ -281,44 +321,91 @@ pub(crate) async fn redeemed_by(
 	account: Id<Account>,
 	invite: Id<CloudInvite>,
 ) -> leptoskit_db::Result<bool> {
-	let Some(organization) = Organization::query()
-		.filter(|row| row.personal_owner.eq(Some(account)))
-		.first(tx)
-		.await?
-	else {
-		return Ok(false);
-	};
-
-	Ok(grant_of(tx, organization.id)
-		.await?
-		.is_some_and(|grant| grant.invite_id == Some(invite)))
+	CloudInviteRedemption::query()
+		.filter(|row| row.invite_id.eq(invite) & row.account_id.eq(account))
+		.exists(tx)
+		.await
 }
 
-/// Grants `organization` the plan `invite` [`carried`], unless it carries
-/// none, or the organisation already has a grant or a running
-/// subscription. Answers whether it granted it, and whether workers should
-/// be woken.
+/// Records permanently that `account` redeemed `invite`, retrying on a
+/// concurrent unique-key race.
 ///
 /// # Errors
 ///
-/// When the database fails.
+/// [`rpc::Error::Contended`] on a concurrent insert of the same pair, or
+/// when the database fails.
+pub(crate) async fn record_redemption(
+	tx: &Tx,
+	invite: Id<CloudInvite>,
+	account: Id<Account>,
+) -> rpc::Result<()> {
+	NewCloudInviteRedemption {
+		invite_id: invite,
+		account_id: account,
+	}
+	.insert(tx)
+	.await
+	.map_err(super::retry_conflict)?;
+	Ok(())
+}
+
+/// Whether an invite's or admission's plan may be placed on an organisation
+/// holding `grant` and `account` at `now`: replaces a trial or an expired
+/// unswept grant, never a live operator or invite grant, and never over a
+/// running subscription.
+fn may_replace(
+	grant: Option<&PlanGrant>,
+	account: Option<&BillingAccount>,
+	now: Timestamp,
+) -> bool {
+	if account.is_some_and(pays) {
+		return false;
+	}
+
+	grant.is_none_or(|grant| grant.trial || !is_live(grant, now))
+}
+
+/// Outcome of offering an invite's carried plan to an organisation.
+pub(crate) enum OfferOutcome {
+	/// The invite carries no catalogued plan.
+	NoPlan,
+	/// The invite's plan was granted to the organisation.
+	Applied { woke: bool },
+	/// The organisation already holds a live non-trial grant or a running
+	/// subscription on `current_plan`, so `invite_plan` was not applied.
+	KeptExisting {
+		current_plan: String,
+		invite_plan: String,
+	},
+}
+
+/// Offers `organization` the plan `invite` [`carried`]. Replaces a trial or
+/// an expired unswept grant, never replaces a live operator or invite grant,
+/// and is never applied over a running subscription.
+///
+/// # Errors
+///
+/// [`rpc::Error::Contended`] on a concurrent grant race, or when the
+/// database fails.
 pub(crate) async fn offer_invite_plan(
 	tx: &Tx,
 	services: &Services,
 	organization: &mut Organization,
 	invite: &CloudInvite,
-) -> rpc::Result<(bool, bool)> {
+) -> rpc::Result<OfferOutcome> {
 	let Some(plan) = carried(services, invite) else {
-		return Ok((false, false));
+		return Ok(OfferOutcome::NoPlan);
 	};
 
-	if grant_of(tx, organization.id).await?.is_some()
-		|| account_of(tx, organization.id)
-			.await?
-			.as_ref()
-			.is_some_and(pays)
-	{
-		return Ok((false, false));
+	let now = leptoskit_db::now();
+	let existing = grant_of(tx, organization.id).await?;
+	let account = account_of(tx, organization.id).await?;
+
+	if !may_replace(existing.as_ref(), account.as_ref(), now) {
+		return Ok(OfferOutcome::KeptExisting {
+			current_plan: decide(existing.as_ref(), account.as_ref(), now).to_owned(),
+			invite_plan: plan.to_owned(),
+		});
 	}
 
 	let (_, from) = put(
@@ -338,12 +425,13 @@ pub(crate) async fn offer_invite_plan(
 		Some(_) => moved(tx, services, organization).await?,
 		None => false,
 	};
-	Ok((true, woke))
+	Ok(OfferOutcome::Applied { woke })
 }
 
-/// The grant `organization` has, for the billing page: its plan, when it
-/// ends, whether it is the trial, and whether nothing pays for usage
-/// beyond what the plan includes.
+/// The live grant `organization` has, for the billing page: its plan, when it
+/// ends, whether it is the trial, and whether nothing pays for usage beyond
+/// what the plan includes. An expired grant that has not been swept is not
+/// reported.
 ///
 /// # Errors
 ///
@@ -354,7 +442,11 @@ pub(crate) async fn granted(
 	organization: Id<Organization>,
 	account: Option<&BillingAccount>,
 ) -> leptoskit_db::Result<Option<GrantedPlan>> {
-	let Some(grant) = grant_of(db, organization).await? else {
+	let now = leptoskit_db::now();
+	let Some(grant) = grant_of(db, organization)
+		.await?
+		.filter(|grant| is_live(grant, now))
+	else {
 		return Ok(None);
 	};
 	let priced = services
@@ -381,7 +473,7 @@ pub(crate) async fn granted(
 pub(crate) async fn sweep(services: &Services) -> rpc::Result<(u32, bool)> {
 	let now = leptoskit_db::now();
 	let ended = PlanGrant::query()
-		.filter(|row| row.expires_at.lt(now))
+		.filter(|row| row.expires_at.lte(now))
 		.order_by(|row| row.expires_at.asc())
 		.limit(services.shipping().settings.sweep_batch())
 		.all(services.db())
@@ -412,7 +504,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<(u32, bool)> {
 async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Option<bool>> {
 	let now = leptoskit_db::now();
 	let Some(grant) = PlanGrant::query()
-		.filter(|row| row.id.eq(id) & row.expires_at.lt(now))
+		.filter(|row| row.id.eq(id) & row.expires_at.lte(now))
 		.first(tx)
 		.await?
 	else {
@@ -423,20 +515,10 @@ async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Opt
 		.filter(|row| row.id.eq(organization_id))
 		.one(tx)
 		.await?;
-	let ended = describe(&grant);
-	grant.destroy(tx).await?;
-	let woke = match settle(tx, &mut organization).await? {
+	let woke = match settle_at(tx, &mut organization, now).await? {
 		Some(_) => moved(tx, services, &organization).await?,
 		None => false,
 	};
-	audit::record_organization_system(
-		tx,
-		"plan_grant.expire",
-		organization_id,
-		None,
-		Some(format!("{ended}; now on {}", organization.plan)),
-	)
-	.await?;
 	Ok(Some(woke))
 }
 
@@ -742,5 +824,29 @@ mod tests {
 		assert!(check_days(Some(MAX_GRANT_DAYS)).is_ok());
 		assert!(check_days(Some(0)).is_err());
 		assert!(check_days(Some(MAX_GRANT_DAYS + 1)).is_err());
+	}
+
+	#[test]
+	fn replacement_replaces_trials_and_expired_grants_only() {
+		let now = leptoskit_db::now();
+		let later = Some(now + chrono::TimeDelta::days(1));
+		let earlier = Some(now - chrono::TimeDelta::seconds(1));
+		let mut trial = grant("pro", later);
+		trial.trial = true;
+		let live_operator = grant("team", later);
+		let permanent = grant("staff", None);
+		let expired_operator = grant("team", earlier);
+		let paying = account(Some(SubscriptionStatus::Active), Some("pro"));
+		let canceled = account(Some(SubscriptionStatus::Canceled), Some("pro"));
+
+		assert!(may_replace(None, None, now));
+		assert!(may_replace(None, Some(&canceled), now));
+		assert!(may_replace(Some(&trial), None, now));
+		assert!(may_replace(Some(&expired_operator), None, now));
+		assert!(!may_replace(Some(&live_operator), None, now));
+		assert!(!may_replace(Some(&permanent), None, now));
+		assert!(!may_replace(None, Some(&paying), now));
+		assert!(!may_replace(Some(&trial), Some(&paying), now));
+		assert!(!may_replace(Some(&expired_operator), Some(&paying), now));
 	}
 }

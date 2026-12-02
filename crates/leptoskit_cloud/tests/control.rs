@@ -194,14 +194,64 @@ async fn granted_usage_stops_at_what_the_plan_includes() {
 async fn the_trial_is_given_once() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::trialling(&till)).await;
-	grants::the_trial_is_given_once(&app).await;
+	grants::the_trial_is_given_once(&app, &till).await;
 }
 
 #[tokio::test]
 async fn an_invite_gives_its_plan_once_and_never_over_another() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
-	grants::an_invite_gives_its_plan_once_and_never_over_another(&app).await;
+	grants::an_invite_gives_its_plan_once_and_never_over_another(&app, &till).await;
+}
+
+#[tokio::test]
+async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants(
+		&app, &till, &solana,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn a_plan_invite_cannot_be_re_redeemed_after_expiry_or_revoke() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::a_plan_invite_cannot_be_re_redeemed_after_expiry_or_revoke(&app).await;
+}
+
+#[tokio::test]
+async fn redeeming_without_admission_or_plan_consumes_no_use() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::redeeming_without_admission_or_plan_consumes_no_use(&app).await;
+}
+
+#[tokio::test]
+async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_wakes_and_sleeps_an_oversized_environment() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::a_grant_wakes_and_sleeps_an_oversized_environment(&app).await;
+}
+
+#[tokio::test]
+async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::concurrent_grant_and_invite_mutations_retry_unique_races(&app).await;
 }
 
 /// The control plane refuses to start with a trial of a plan its catalogue
