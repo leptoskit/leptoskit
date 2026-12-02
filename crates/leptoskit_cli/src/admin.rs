@@ -22,7 +22,8 @@ pub enum AdminCommand {
 	/// `LEPTOSKIT_CONTROL_KEY` (the deployment service's owner credential).
 	/// For the Analytics area it reads `LEPTOSKIT_SERVICE_ANALYTICS_TOKEN`,
 	/// the analytics service's token, the same one the main site's server
-	/// has.
+	/// has, and for the Messaging area `LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN`,
+	/// the notifications service's.
 	Serve {
 		/// A repository whose `[infra]` the admin manages. Repeat for more.
 		#[arg(long, required = true)]
@@ -62,6 +63,13 @@ pub enum AdminCommand {
 		/// area explains how to connect.
 		#[arg(long)]
 		analytics_url: Option<String>,
+		/// Where the main site's notifications service answers, such as
+		/// `http://10.0.0.2:3120`: the address the admin can reach, not
+		/// necessarily the public one. Defaults to
+		/// `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL`; without either, the
+		/// Notifications page explains how to connect.
+		#[arg(long)]
+		notifications_url: Option<String>,
 		/// The admin pages' browser half: the directory `leptoskit build
 		/// --release --platform web` wrote in `crates/leptoskit_admin_pages`.
 		/// Defaults to `LEPTOSKIT_ADMIN_CLIENT_DIR`. Without either, the
@@ -85,6 +93,7 @@ pub fn run(command: AdminCommand) -> Result<()> {
 			environment,
 			app_name,
 			analytics_url,
+			notifications_url,
 			client_dir,
 		} => {
 			let secret = std::env::var("LEPTOSKIT_ADMIN_CLIENT_SECRET").context(
@@ -117,6 +126,22 @@ pub fn run(command: AdminCommand) -> Result<()> {
 				None => None,
 			};
 
+			let notifications_url = notifications_url
+				.or_else(|| std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_URL").ok())
+				.filter(|url| !url.trim().is_empty());
+			let notifications = match notifications_url {
+				Some(url) => {
+					Some(leptoskit_admin::NotificationsService::new(
+						url,
+						std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN").context(
+							"set LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN to the notifications \
+							 service's token, the one the main site's server uses",
+						)?,
+					))
+				}
+				None => None,
+			};
+
 			let client_dir = client_dir.or_else(|| {
 				std::env::var_os("LEPTOSKIT_ADMIN_CLIENT_DIR")
 					.filter(|directory| !directory.is_empty())
@@ -141,6 +166,10 @@ pub fn run(command: AdminCommand) -> Result<()> {
 				};
 				let admin = match analytics {
 					Some(analytics) => admin.analytics(analytics),
+					None => admin,
+				};
+				let admin = match notifications {
+					Some(notifications) => admin.notifications(notifications),
 					None => admin,
 				}
 				.build()
@@ -167,5 +196,46 @@ pub fn run(command: AdminCommand) -> Result<()> {
 			drop(lock);
 			Ok(())
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use clap::Parser as _;
+
+	use super::AdminCommand;
+	use crate::cli::Cli;
+	use crate::cli::Command;
+
+	fn serve(extra: &[&str]) -> AdminCommand {
+		let mut arguments = vec![
+			"lk",
+			"admin",
+			"serve",
+			"--project",
+			"notes",
+			"--main-site",
+			"https://notes.example",
+			"--client-id",
+			"admin",
+		];
+		arguments.extend_from_slice(extra);
+		let Command::Admin { command } = Cli::try_parse_from(arguments).unwrap().command else {
+			panic!("`lk admin serve` is the admin command");
+		};
+		command
+	}
+
+	#[test]
+	fn serve_takes_the_notifications_services_address() {
+		let AdminCommand::Serve {
+			notifications_url, ..
+		} = serve(&["--notifications-url", "http://10.0.0.2:3120"]);
+		assert_eq!(notifications_url.as_deref(), Some("http://10.0.0.2:3120"));
+
+		let AdminCommand::Serve {
+			notifications_url, ..
+		} = serve(&[]);
+		assert_eq!(notifications_url, None, "the environment fills it in later");
 	}
 }

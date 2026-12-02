@@ -8,6 +8,7 @@ The admin is a separate app with its own address, such as `admin.notes.example`.
 
 - **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the [deployment service](28-deployment-service.md)'s worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
 - **Analytics** reads your site's [product analytics](40-product-analytics.md): the web overview, trends, funnels, retention, people, a live event tail, and saved insights on dashboards. Before it's connected, it shows how to connect it rather than empty charts.
+- **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent this week, and how much of it was read. Before it's connected, it says what to set.
 - **Learn** has short lessons that tick themselves when they're true of your data: you applied a plan, a backup restored, a typed event arrived, you saved a funnel.
 
 Every card has a **Workings** drawer that walks what's on screen back to where it comes from: the `leptoskit.toml` lines that declare it, the `main.tf.json` they generate, the plan OpenTofu makes, the command the worker runs, and the check that says it's done. Press `W` to open it, and `Shift+W` to keep each card's source showing.
@@ -88,6 +89,60 @@ Once connected, these pages read your real data:
 
 Every chart's **Workings** drawer follows a number from end to end: the Rust type your app emits, the bytes it sends, the tables it lands in, the query as Rust, SQL, and HTTP (which change as you change the builder), and the rows that became the chart.
 
+## Connect notifications
+
+Messaging works the same way as analytics: the admin calls your site's [notifications service](notifications/readme.md) as the app, signed with the service's token. Give it the service's address, one the admin's machine can reach, and the same token your site's server uses:
+
+```sh
+export LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN=…   # the same token as the site's server
+lk admin serve --project /srv/notes \
+  --url https://admin.notes.example \
+  --main-site https://notes.example \
+  --client-id <client id> \
+  --notifications-url http://10.0.0.2:3120
+```
+
+`--notifications-url` defaults to `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL`. The token only ever lives on the admin's server, and with it the admin can send to anyone your site knows, so keep it in your secret store. Without both, the Notifications page says which to set; when the service doesn't answer, it says that instead of showing numbers it would have to guess.
+
+Once connected, **Messaging → Notifications** shows four figures:
+
+- **People you can reach**: everyone the service knows, which is who a send to everyone reaches. Someone is known once your app gives them an attribute, a topic, a preference, or a device.
+- **People with push**: people with a live device on APNs, FCM, and Web Push, and which of those the service has no credentials for.
+- **Sent this week**: sends your server made in the last seven days, and how many inbox rows they wrote.
+- **Inbox read rate**: how much of what the last 30 days' sends delivered was read, in the inbox, by opening the push, or by dismissing it.
+
+### Who may send
+
+Your site's roles decide this too. By default, anyone with an admin role may read, compose, and send notifications. Sending to everyone, or to more than 10,000 people, also needs the `notifications.broadcast` role, which your site gives nobody until you decide who should have it, here the accounts your `User` table marks as owners:
+
+```rust
+impl auth::Roles for User {
+    async fn roles(db: &Db, account: Id<Account>) -> auth::Result<Vec<String>> {
+        match User::find(db, account).await? {
+            Some(user) if user.owner => Ok(vec!["admin".into(), "notifications.broadcast".into()]),
+            Some(user) if user.admin => Ok(vec!["admin".into()]),
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+```
+
+To give each step its own roles, or move the threshold, pass `NotificationRoles` to the library (below):
+
+```rust
+use leptoskit_admin::NotificationRoles;
+
+let admin = Admin::builder("Notes")
+    // …
+    .notification_roles(
+        NotificationRoles::default()
+            .send(["admin", "support"])
+            .broadcast_over(50_000),
+    );
+```
+
+Someone needs an admin role to get into the admin at all, so these lists narrow who may do what inside it. As with every role, a change applies from the person's next sign-in.
+
 ## Embed it in your own server
 
 The admin is also a library, `leptoskit_admin`, for when you'd rather run it from your own binary:
@@ -107,7 +162,7 @@ let admin = Admin::builder("Notes")
 axum::serve(listener, admin.router()).await?;
 ```
 
-`service` is the deployment service's `control::Service`. Start its worker as `lk console serve` does, or operations wait in the queue. Add `.analytics(AnalyticsService::new(url, token))` (or `AnalyticsService::from_env()`, which reads the two variables above) to connect analytics.
+`service` is the deployment service's `control::Service`. Start its worker as `lk console serve` does, or operations wait in the queue. Add `.analytics(AnalyticsService::new(url, token))` (or `AnalyticsService::from_env()`, which reads the two variables above) to connect analytics, and `.notifications(NotificationsService::new(url, token))` (or `NotificationsService::from_env()`) to connect notifications.
 
 The admin's pages are moving from a hand-written script to Rust compiled to Wasm, a page at a time. The pages that have moved need their browser half, built once from a checkout of leptoskit:
 
@@ -127,7 +182,7 @@ cargo run -p admin_demo             # infrastructure, with analytics waiting for
 cargo run -p admin_demo -- --seed   # and a month of analytics
 ```
 
-Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics service inside the main site, at `http://localhost:4800`. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
+Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people, three topics, and Ada's phone; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends, some of them read. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
 
 ## What it doesn't do yet
 
@@ -135,3 +190,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
+- Messaging shows its four figures only: there's no list of sends, results page, audience browser, or composer yet, so notifications are still sent from your server.

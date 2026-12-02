@@ -16,6 +16,7 @@ pub mod analytics;
 pub mod insight;
 pub mod library;
 pub mod live;
+pub mod notifications;
 pub mod people;
 pub mod project;
 pub mod signin;
@@ -135,6 +136,7 @@ pub enum Section {
 	Retention,
 	Library,
 	People,
+	Notifications,
 	Projects,
 	Project(String),
 	ProjectHealth(String),
@@ -295,6 +297,8 @@ pub enum Page {
 	Actors(Box<analytics::Actors>),
 	/// What an analytics page says when it has nothing to read.
 	Notice(Box<analytics::Notice>),
+	/// The Messaging area's notifications: the send list's figures.
+	Notifications(Box<notifications::Notifications>),
 	/// Signing in, or being refused: the one page without the shell.
 	SignIn(Box<signin::SignIn>),
 }
@@ -319,6 +323,7 @@ impl Page {
 			Self::Dashboard(dashboard) => &dashboard.name,
 			Self::Actors(actors) => &actors.title,
 			Self::Notice(notice) => &notice.title,
+			Self::Notifications(_) => "Notifications",
 			Self::SignIn(sign_in) => {
 				match sign_in.outcome {
 					signin::Outcome::Refused(_) => "Not an admin",
@@ -340,6 +345,7 @@ impl Page {
 			| Self::People(_)
 			| Self::Dashboard(_)
 			| Self::Notice(_)
+			| Self::Notifications(_)
 			| Self::SignIn(_) => &[],
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
@@ -366,6 +372,7 @@ impl Page {
 			Self::Actors(actors) => actors.section.clone(),
 			Self::Web(_) => Section::Overview,
 			Self::Notice(notice) => notice.section.clone(),
+			Self::Notifications(_) => Section::Notifications,
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
 			Self::Project(project) => {
 				match project.tab {

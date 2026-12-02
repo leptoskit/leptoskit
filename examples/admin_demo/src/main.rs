@@ -11,6 +11,11 @@
 //! through the service's own ingestion; the site's pages add more as you
 //! click around.
 //!
+//! It runs the real notifications service as well, which the admin's
+//! Messaging area reads as the app. It starts with eight people, three
+//! topics, and Ada's phone, whose pushes go nowhere; `--seed` adds a few
+//! sends, some of them read.
+//!
 //! ```text
 //! cargo run -p admin_demo                  # simulated operations
 //! cargo run -p admin_demo -- --seed        # and a month of analytics
@@ -31,11 +36,13 @@ use std::sync::Arc;
 
 use admin_demo::analytics;
 use admin_demo::executor;
+use admin_demo::notifications;
 use anyhow::Context as _;
 use anyhow::Result;
 use leptoskit_admin::Admin;
 use leptoskit_admin::AnalyticsService;
 use leptoskit_admin::MainSite;
+use leptoskit_admin::NotificationsService;
 use leptoskit_auth::Keys;
 use leptoskit_deploy_console::control::Project;
 use leptoskit_deploy_console::control::Service;
@@ -50,6 +57,11 @@ const ANALYTICS: &str = "http://127.0.0.1:4800";
 /// this process accepts it, so it lives here, with the rest of the demo's
 /// invented credentials.
 const ANALYTICS_TOKEN: &str = "admin-demo-analytics-app-token-not-a-secret-0123";
+/// Where the admin reaches the main site's notifications service.
+const NOTIFICATIONS: &str = "http://127.0.0.1:4800";
+/// The notifications service's token for the app's own callers, invented
+/// by the demo like the analytics one.
+const NOTIFICATIONS_TOKEN: &str = "admin-demo-notifications-app-token-not-a-secret-0123";
 const ADMIN: &str = "http://127.0.0.1:4801";
 const PROJECT: &str = "notes-production";
 /// The demo's own owner credential for the in-process control service.
@@ -127,6 +139,10 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 		.data_dir(data.join("admin"))
 		.control(service.clone())
 		.analytics(AnalyticsService::new(ANALYTICS, ANALYTICS_TOKEN))
+		.notifications(NotificationsService::new(
+			NOTIFICATIONS,
+			NOTIFICATIONS_TOKEN,
+		))
 		// The admin says "Simulated" everywhere unless the real `lk`
 		// commands run.
 		.simulated_infrastructure(!real);
@@ -188,6 +204,33 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 			Err(error) => eprintln!("Analytics: {error:#}"),
 		}
 	});
+
+	// Who the notifications service knows, through its own operations, and
+	// with `--seed` a few sends.
+	tokio::spawn(async move {
+		let result = match notifications::seed(NOTIFICATIONS, NOTIFICATIONS_TOKEN).await {
+			Ok(()) if seed => {
+				notifications::seed_sends(NOTIFICATIONS, NOTIFICATIONS_TOKEN)
+					.await
+					.map(Some)
+			}
+			Ok(()) => Ok(None),
+			Err(error) => Err(error),
+		};
+
+		match result {
+			Ok(Some(sends)) => {
+				println!("Notifications: eight people, three topics, Ada's phone, {sends} sends");
+			}
+			Ok(None) => {
+				println!("Notifications: eight people, three topics, and Ada's phone");
+			}
+			Err(error) => eprintln!("Notifications: {error:#}"),
+		}
+	});
+
+	// The notifications service's workers run for as long as the demo.
+	let _notifications_workers = site.notifications;
 
 	tokio::select! {
 		result = leptoskit_axum::serve_listener(main_listener, site.router) => result?,

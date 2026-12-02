@@ -14,6 +14,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "hex",
  "leptoskit_admin",
  "leptoskit_analytics",
@@ -25,14 +26,17 @@ dependencies = [
  "leptoskit_db",
  "leptoskit_deploy_console",
  "leptoskit_idp",
+ "leptoskit_notifications",
  "leptoskit_rpc",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -5646,6 +5650,7 @@ version = "0.3.0"
 dependencies = [
  "any_spawner",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "futures",
  "http-body-util",
@@ -5662,8 +5667,10 @@ dependencies = [
  "leptoskit_db_schema",
  "leptoskit_deploy_console",
  "leptoskit_idp",
+ "leptoskit_notifications",
  "leptoskit_rpc",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

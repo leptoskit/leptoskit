@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use admin_demo::analytics;
+use admin_demo::notifications;
 use anyhow::Result;
 use axum::Extension;
 use axum::Json;
@@ -40,6 +41,7 @@ use leptoskit_idp::SigningAlgorithm;
 use crate::ADMIN;
 use crate::ANALYTICS_TOKEN;
 use crate::MAIN_SITE;
+use crate::NOTIFICATIONS_TOKEN;
 use crate::PROJECT;
 
 /// The main site's people. Ada keeps the place.
@@ -76,6 +78,8 @@ pub struct MainSite {
 	pub router: Router,
 	pub client_id: String,
 	pub client_secret: String,
+	/// The notifications service's workers, which fan sends out.
+	pub notifications: leptoskit_rpc::server::JobsHandle,
 }
 
 /// Sets up the main site, registers the admin as its first-party client,
@@ -123,6 +127,10 @@ pub async fn start(store: Store, data: &Path) -> Result<MainSite> {
 	// site's own server sending typed events to it, signed with the token
 	// the demo invented for its own callers.
 	let service = analytics::start(data, MAIN_SITE, ANALYTICS_TOKEN).await?;
+	// The notifications service too, with its workers, and push over a
+	// boundary that sends nothing anywhere.
+	let (notifications_routes, notifications) =
+		notifications::start(data, MAIN_SITE, NOTIFICATIONS_TOKEN).await?;
 	let events = Analytics::new(
 		MAIN_SITE,
 		Some(ANALYTICS_TOKEN.to_owned()),
@@ -139,6 +147,7 @@ pub async fn start(store: Store, data: &Path) -> Result<MainSite> {
 		.route("/demo/note", post(note))
 		.layer(Extension(events))
 		.merge(service)
+		.merge(notifications_routes)
 		.merge(auth.router())
 		.merge(idp.router());
 	// The IdP answers discovery and tokens from its layer, so the layers go
@@ -179,6 +188,7 @@ pub async fn start(store: Store, data: &Path) -> Result<MainSite> {
 		router,
 		client_id: client.client_id,
 		client_secret,
+		notifications,
 	})
 }
 

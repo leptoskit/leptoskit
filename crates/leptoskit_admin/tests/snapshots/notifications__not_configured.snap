@@ -1,0 +1,31 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, None)"
+---
+main [main]
+  div [notice] role=status
+  div [notifications-not-configured]
+    "Notifications"
+    "What your app's server sends: to an inbox on every device, and as a push where the person has one."
+    div [empty-state]
+      "Connect the admin to your notifications"
+      "The admin is its own app, so it reads your site's notifications the way your site's server does: from the notifications service, signed with the service's token. It hasn't been given either yet. Set both where the admin runs, then reload:"
+      div [code]
+        div [code-line]
+          span [code-text]
+            "# Wherever the admin runs: the main site's notifications service,"
+        div [code-line]
+          span [code-text]
+            "# at an address the admin can reach, and the token its server uses."
+        div [code-line]
+          span [code-text]
+            "export LEPTOSKIT_SERVICE_NOTIFICATIONS_URL=http://127.0.0.1:3120"
+        div [code-line]
+          span [code-text]
+            "export LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN=…   # the same token as the site's server"
+        div [code-line]
+          span [code-text]
+            "lk admin serve --main-site https://notes.example"
+        button [copy] label="Copy as shell"
+          "Copy"
+      "The token is the app's: with it the admin can send to anyone, so keep it in the admin's environment, never in a page. AdminBuilder::notifications does the same from Rust."
