@@ -34,7 +34,7 @@ if [ -z "${LEPTOSKIT_CLEAN_BUILD_ENV:-}" ]; then
 		RUSTC="$rustc_path"
 	)
 
-	for variable in CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN; do
+	for variable in CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_NET_RETRY CARGO_BUILD_JOBS SIMULATOR_UDID; do
 		if [ -n "${!variable:-}" ]; then
 			clean_env+=("$variable=${!variable}")
 		fi
@@ -60,7 +60,7 @@ simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 export SDKROOT
 export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="-C link-arg=-isysroot$simulator_sdk"
 
-"$LEPTOSKIT_PROBE_CARGO" build --release --package platform_probe --target aarch64-apple-ios-sim
+"$LEPTOSKIT_PROBE_CARGO" build --locked --release --package platform_probe --target aarch64-apple-ios-sim
 
 app="target/platform_probe.app"
 rm -rf "$app"
@@ -82,7 +82,10 @@ cat >"$app/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-udid="$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}.*(Booted)' | grep -oE '[0-9A-F-]{36}' || true)"
+udid="${SIMULATOR_UDID:-}"
+if [ -z "$udid" ]; then
+	udid="$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}.*(Booted)' | grep -oE '[0-9A-F-]{36}' || true)"
+fi
 if [ -z "$udid" ]; then
 	udid="$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}')"
 	xcrun simctl boot "$udid"

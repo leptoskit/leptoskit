@@ -146,7 +146,7 @@ jobs:
           # binaries with every feature, and denies rustc, clippy, and cargo warnings.
           cargo clippy --locked --all-features --keep-going --config 'build.warnings="deny"'
 
-      - name: unit tests
+      - name: unit and core runtime tests
         shell: bash
         run: |
           set -euo pipefail
@@ -162,6 +162,11 @@ jobs:
             --package leptoskit_plugin_watch_sync \
             --package leptoskit_plugin_ble \
             --package leptoskit_plugin_health
+          cargo test --locked --all-features --lib --tests \
+            --package leptoskit_codepush \
+            --package leptoskit_wasm \
+            --package leptoskit_bridge
+          cargo test --locked --package leptoskit_bridge --no-default-features --test allocations
 
       - name: check generated configuration schemas
         shell: bash

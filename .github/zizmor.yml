@@ -33,6 +33,8 @@ rules:
       - harmonyos.yml
       - docs.yml
       - hosted-pilot.yml
+      - main-verification.yml
+      - native-ui.yml
       - notifications-native.yml
       - publish.yml
       - release.yml
