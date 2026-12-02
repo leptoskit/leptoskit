@@ -178,3 +178,6 @@ db5d7ccc5a4cb505d5de42d105b687104b48d638:.audit/deep-audit-2026-11-07/acceptance
 db5d7ccc5a4cb505d5de42d105b687104b48d638:.audit/deep-audit-2026-11-07/auth-workspace-checkpoint/checkpoint.json:generic-api-key:33
 db5d7ccc5a4cb505d5de42d105b687104b48d638:.audit/deep-audit-2026-11-07/auth-workspace-checkpoint/checkpoint.json:generic-api-key:34
 101b2ee1e7acf5a060554a6a0bd7c9f597ff7903:crates/leptoskit_cloud_worker/src/publish.rs:generic-api-key:413
+5c6898c3db470427e7d9b6ef6353c200c23d406f:setup/scripts/notify_cloud_secret_change.py:generic-api-key:123
+5c6898c3db470427e7d9b6ef6353c200c23d406f:setup/scripts/notify_cloud_secret_change.py:generic-api-key:126
+5c6898c3db470427e7d9b6ef6353c200c23d406f:setup/scripts/tests/test_sync_cloud_secrets.sh:generic-api-key:468
