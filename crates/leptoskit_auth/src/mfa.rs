@@ -3,6 +3,7 @@
 //! and step-up, which a sensitive action asks for even of someone already
 //! signed in.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::TimeDelta;
@@ -1282,6 +1283,11 @@ impl Auth {
 	/// Emails the account's primary address about a change to how it signs
 	/// in. Best effort: the change has already happened and been recorded in
 	/// the audit trail, so a mailer failure doesn't undo or hide it.
+	///
+	/// On a Tokio runtime the mail is sent on its own task, so the answer
+	/// doesn't wait for the mail server: over SMTP that can take seconds,
+	/// which the person would spend looking at a page that seems stuck after
+	/// they've already confirmed.
 	pub(crate) async fn notify(&self, account: Id<Account>, subject: &str, text: &str) {
 		let Ok(Some(to)) = primary_email(&self.inner.db, account).await else {
 			return;
@@ -1302,8 +1308,22 @@ impl Auth {
 			text: rendered.text,
 			html: rendered.html,
 		};
-		// Nothing more can be done: the audit trail already holds the event.
-		let _ = self.inner.mailer.send(mail).await;
+		let mailer = Arc::clone(&self.inner.mailer);
+		let send = async move {
+			// Nothing more can be done: the audit trail already holds the
+			// event.
+			let _ = mailer.send(mail).await;
+		};
+
+		match tokio::runtime::Handle::try_current() {
+			Ok(runtime) => {
+				drop(runtime.spawn(send));
+				// A mailer that delivers at once, such as the development
+				// mailbox, has delivered before the answer goes.
+				tokio::task::yield_now().await;
+			}
+			Err(_) => send.await,
+		}
 	}
 }
 

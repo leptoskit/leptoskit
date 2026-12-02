@@ -1,0 +1,38 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: screen.semantics()
+---
+heading(1) "Account"
+region "You"
+  heading(2) "You"
+  text "ana@example.com"
+region "Sign-in methods"
+  heading(2) "Sign-in methods"
+  text "Email codes"
+  text "ana@example.com"
+  text "✓ On"
+  text "GitHub"
+  button "Link GitHub"
+  text "Google"
+  button "Link Google"
+  heading(3) "Passkeys"
+  list "Passkeys"
+    listitem
+      text "Remove Work laptop?"
+      text "It won't sign you in any more."
+      button "Remove"
+      button "Cancel"
+    listitem
+      text "Phone"
+      text "Added 18 Nov 2026, last used 20 Nov 2026"
+      button "Rename Phone"
+      button "Remove Phone"
+  button "Add a passkey"
+region "Signed in on"
+  heading(2) "Signed in on"
+  list "Where you're signed in"
+    listitem
+      text "Firefox on macOS"
+      text "Used 18 Nov 2026"
+      text "• This device"
+button "Sign out"
