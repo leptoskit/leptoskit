@@ -113,6 +113,7 @@ fn toolbar() -> impl IntoView {
 		),
 		html::button().id("run").child("Run ↗"),
 		html::button().id("share").child("Share link"),
+		html::a().href("/play/linux/").child("Linux guest"),
 	))
 }
 
