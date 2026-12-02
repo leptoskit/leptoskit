@@ -290,61 +290,66 @@ impl HostState {
 	/// charging the render budget for each node. The traversal uses heap
 	/// storage so an invalid tree is rejected without recursing through its
 	/// untrusted depth.
+	///
+	/// Each element is built when its node is reached and goes into its
+	/// parent once its own children are in, so it moves a few times however
+	/// large the subtree. Elements are large, and building every one before
+	/// assembling any moved each through two growing lists.
 	pub fn assemble_subtree(
 		&mut self,
 		root: i64,
 		charge: bool,
 	) -> Result<(Element, Structure), wasmi::Error> {
-		let mut stack = vec![(root, 1)];
-		let mut structure = Vec::new();
-		let mut elements = Vec::new();
+		let mut structure: Structure = Vec::new();
+		// The path from the root to the node being built: each element still
+		// taking children, its entry in `structure`, and how many it has.
+		let mut open: Vec<(Element, usize, usize)> = Vec::new();
+		let mut next = Some(root);
 
-		while let Some((id, depth)) = stack.pop() {
-			if depth > MAX_TREE_DEPTH {
-				return Err(host_trap(format!(
-					"the committed tree is deeper than {MAX_TREE_DEPTH} levels"
-				)));
-			}
-
-			let (bytes, element, children) = match self.nodes.get(&id) {
-				Some(node) => {
-					(
-						node.property_bytes,
-						Self::element_from_node(id, node)?,
-						node.children.clone(),
-					)
+		loop {
+			if let Some(id) = next.take() {
+				if open.len() >= MAX_TREE_DEPTH {
+					return Err(host_trap(format!(
+						"the committed tree is deeper than {MAX_TREE_DEPTH} levels"
+					)));
 				}
-				None => (0, Element::new(NativeKind::View), Vec::new()),
-			};
 
-			if charge {
-				self.budget.charge(256 + bytes)?;
-			}
+				let (bytes, mut element, children) = match self.nodes.get(&id) {
+					Some(node) => {
+						(
+							node.property_bytes,
+							Self::element_from_node(id, node)?,
+							node.children.clone(),
+						)
+					}
+					None => (0, Element::new(NativeKind::View), Vec::new()),
+				};
 
-			elements.push((element, children.len()));
-			stack.extend(children.iter().rev().map(|&child| (child, depth + 1)));
-			structure.push((id, children));
-		}
-
-		let mut assembled = Vec::with_capacity(elements.len());
-
-		for (mut element, child_count) in elements.into_iter().rev() {
-			if child_count > 0 {
-				element.children.reserve(child_count);
-
-				for _ in 0..child_count {
-					element
-						.children
-						.push(assembled.pop().expect("children precede their parent"));
+				if charge {
+					self.budget.charge(256 + bytes)?;
 				}
+
+				element.children.reserve_exact(children.len());
+				structure.push((id, children));
+				open.push((element, structure.len() - 1, 0));
 			}
 
-			assembled.push(element);
-		}
+			let (_, entry, taken) = open.last_mut().expect("the root is open until it closes");
+			let children = &structure[*entry].1;
 
-		let tree = assembled.pop().expect("the traversal includes its root");
-		debug_assert!(assembled.is_empty(), "the traversal describes one tree");
-		Ok((tree, structure))
+			if let Some(&child) = children.get(*taken) {
+				*taken += 1;
+				next = Some(child);
+				continue;
+			}
+
+			let (element, ..) = open.pop().expect("the element is open");
+
+			match open.last_mut() {
+				Some((parent, ..)) => parent.children.push(element),
+				None => return Ok((element, structure)),
+			}
+		}
 	}
 }
 
