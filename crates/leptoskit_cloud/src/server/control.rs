@@ -170,6 +170,10 @@ pub struct ControlConfig {
 	/// carries its own plan. `None` starts everyone on the plan everyone
 	/// starts on.
 	pub trial: Option<super::plans::Trial>,
+	/// Tracked control-plane environment variables (`name -> value`) used to
+	/// detect changes across restarts and email all cloud operators with a
+	/// warning. Leave empty to skip startup environment-change monitoring.
+	pub environment_variables: super::EnvironmentSnapshot,
 	/// Development mode, in debug builds only.
 	pub dev: Option<DevMode>,
 }
@@ -193,6 +197,9 @@ pub enum ControlError {
 	/// The live socket couldn't start.
 	#[error("live: {0}")]
 	Live(String),
+	/// A startup database query failed.
+	#[error("database: {0}")]
+	Db(#[from] leptoskit_db::DbError),
 }
 
 /// The control plane, built: its sign-in, its OAuth provider, and its
@@ -382,6 +389,16 @@ impl Control {
 		} else {
 			None
 		};
+
+		super::env_monitor::check_and_notify(
+			db,
+			&config.vault,
+			&config.mailer,
+			&origin,
+			&config.environment_variables,
+			config.dev.is_some(),
+		)
+		.await?;
 
 		Ok(Self {
 			auth,

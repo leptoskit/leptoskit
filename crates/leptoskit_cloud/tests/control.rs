@@ -452,3 +452,262 @@ async fn concurrent_acceptances_of_an_invitation_answer_alike() {
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
 	waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
 }
+
+#[tokio::test]
+async fn environment_variable_changes_email_all_active_admins_with_warning() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let admin1 = bootstrap_operator(&db, "admin1@example.test")
+		.await
+		.expect("admin1");
+	let _admin2 = bootstrap_operator(&db, "admin2@example.test")
+		.await
+		.expect("admin2");
+	let disabled_id = bootstrap_operator(&db, "disabled@example.test")
+		.await
+		.expect("disabled admin");
+	assert_ne!(admin1, disabled_id);
+
+	// Disable the third operator account so we verify disabled admins are
+	// skipped.
+	let disabled_hex = disabled_id.uuid().simple().to_string();
+	db.run_script(&format!(
+		"UPDATE \"auth_accounts\" SET \"disabled_at\" = '2026-01-01T00:00:00Z' WHERE \"id\" = \
+		 X'{disabled_hex}'"
+	))
+	.await
+	.expect("disable account");
+
+	let vault_k1 = Keys::single("k1", [11; 32]);
+	let base_env = || {
+		EnvironmentSnapshot::from_iter([
+			("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+			(
+				"LEPTOSKIT_CLOUD_MAIL_FROM",
+				"LeptosKit Cloud <old@example.test>",
+			),
+			(
+				"LEPTOSKIT_CLOUD_SMTP_URL",
+				"smtps://cloud:SUPER-SECRET-SMTP-PASS@smtp.example.test:465",
+			),
+			("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE", "true"),
+			("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+		])
+	};
+
+	// 1. First boot creates baseline without spamming admins.
+	let first = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1.clone();
+		config.environment_variables = base_env();
+	})
+	.await;
+	assert_eq!(first.mailbox.messages().len(), 0);
+
+	// 2. Restart with identical environment variables sends zero emails.
+	let unchanged = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1.clone();
+		config.environment_variables = base_env();
+	})
+	.await;
+	assert_eq!(unchanged.mailbox.messages().len(), 0);
+
+	// 3. Restart with 1 added, 1 changed, and 1 removed env var alerts both
+	//    active admins.
+	let changed_env = EnvironmentSnapshot::from_iter([
+		("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+		(
+			"LEPTOSKIT_CLOUD_MAIL_FROM",
+			"LeptosKit Cloud <new@example.test>",
+		),
+		(
+			"LEPTOSKIT_CLOUD_SMTP_URL",
+			"smtps://cloud:SUPER-SECRET-SMTP-PASS@smtp.example.test:465",
+		),
+		("LEPTOSKIT_CLOUD_INVITE_ONLY", "true"),
+		("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+	]);
+	let changed = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1;
+		config.environment_variables = changed_env;
+	})
+	.await;
+	let messages = changed.mailbox.messages();
+	assert_eq!(messages.len(), 2);
+	let mut recipients: Vec<&str> = messages.iter().map(|m| m.to.as_str()).collect();
+	recipients.sort_unstable();
+	assert_eq!(
+		recipients,
+		vec!["admin1@example.test", "admin2@example.test"]
+	);
+
+	for mail in &messages {
+		assert_eq!(
+			mail.subject,
+			"LeptosKit Cloud: 3 environment variables changed"
+		);
+		assert!(mail.text.contains("[ADDED] LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(mail.text.contains("[CHANGED] LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(
+			mail.text
+				.contains("[REMOVED] LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
+		);
+		assert!(mail.text.contains("WARNING"));
+		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
+		assert!(!mail.text.contains("new@example.test"));
+		assert!(!mail.text.contains("old@example.test"));
+		assert!(!mail.text.contains("SECRET-VAULT-RING-V1"));
+
+		let html = mail.html.as_deref().expect("branded HTML version");
+		assert!(html.starts_with("<!DOCTYPE html"));
+		assert!(html.contains("CONFIG ALERT"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+		assert!(
+			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
+				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
+		);
+		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
+		assert!(!html.contains("new@example.test"));
+	}
+
+	// Verify DB snapshot table and audit log never store raw values.
+	let sys = db.system("inspect env monitor state");
+	let snapshots = leptoskit_cloud::tables::ControlEnvSnapshot::query()
+		.all(&sys)
+		.await
+		.expect("snapshots");
+	assert_eq!(snapshots.len(), 1);
+	let snapshot_json = serde_json::to_string(&snapshots[0].fingerprints.0).expect("json");
+	assert!(!snapshot_json.contains("SUPER-SECRET-SMTP-PASS"));
+	assert!(!snapshot_json.contains("new@example.test"));
+	assert!(!snapshot_json.contains("SECRET-VAULT-RING-V1"));
+
+	let audits = leptoskit_cloud::tables::AuditEvent::query()
+		.filter(|row| row.action.eq("control.env.changed"))
+		.all(&sys)
+		.await
+		.expect("audit entries");
+	assert_eq!(audits.len(), 1);
+	let target = audits[0].target.as_deref().expect("audit target");
+	assert!(target.contains("+LEPTOSKIT_CLOUD_INVITE_ONLY"));
+	assert!(target.contains("~LEPTOSKIT_CLOUD_MAIL_FROM"));
+	assert!(target.contains("-LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+	assert!(!target.contains("new@example.test"));
+}
+
+#[tokio::test]
+async fn vault_key_rotation_and_retirement_env_change_alerts() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	bootstrap_operator(&db, "admin@example.test")
+		.await
+		.expect("admin");
+
+	let vault_k1 = Keys::single("k1", [11; 32]);
+	let base_env = EnvironmentSnapshot::from_iter([
+		("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+		(
+			"LEPTOSKIT_CLOUD_MAIL_FROM",
+			"LeptosKit Cloud <cloud@example.test>",
+		),
+		("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+	]);
+	let _baseline = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1;
+		config.environment_variables = base_env.clone();
+	})
+	.await;
+
+	// Rotating vault keys (k2 prepended while retaining k1) reports ONLY
+	// LEPTOSKIT_CLOUD_VAULT_KEYS as changed, not every unchanged variable.
+	let k1_b64 =
+		base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [11; 32]);
+	let k2_b64 =
+		base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [22; 32]);
+	let rotated_ring = format!("k2:{k2_b64},k1:{k1_b64}");
+	let vault_k2_k1 = Keys::parse(&rotated_ring).expect("rotated key ring");
+	let mut rotated_env = base_env;
+	rotated_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", &rotated_ring);
+	let rotated = support::app_with(db.clone(), |config| {
+		config.vault = vault_k2_k1;
+		config.environment_variables = rotated_env.clone();
+	})
+	.await;
+	let rotated_msgs = rotated.mailbox.messages();
+	assert_eq!(rotated_msgs.len(), 1);
+	assert_eq!(
+		rotated_msgs[0].subject,
+		"LeptosKit Cloud: Environment variable changed (LEPTOSKIT_CLOUD_VAULT_KEYS)"
+	);
+	assert!(!rotated_msgs[0].text.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+	assert!(!rotated_msgs[0].text.contains("previous vault key"));
+
+	// Retiring k2 completely (replacing with k3 alone) still warns admins
+	// and flags the retired fingerprint key.
+	let vault_k3 = Keys::single("k3", [33; 32]);
+	let mut retired_env = rotated_env;
+	retired_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", "k3:RETIRED-ROTATION");
+	let retired = support::app_with(db.clone(), |config| {
+		config.vault = vault_k3;
+		config.environment_variables = retired_env;
+	})
+	.await;
+	let retired_msgs = retired.mailbox.messages();
+	assert_eq!(retired_msgs.len(), 1);
+	assert!(retired_msgs[0].text.contains("previous vault key"));
+	assert!(
+		retired_msgs[0]
+			.html
+			.as_deref()
+			.unwrap()
+			.contains("VAULT KEY RETIRED")
+	);
+}
+
+#[tokio::test]
+async fn concurrent_replicas_deduplicate_env_change_alerts() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	bootstrap_operator(&db, "admin@example.test")
+		.await
+		.expect("admin");
+	let vault = Keys::single("k1", [7; 32]);
+
+	// Establish initial baseline.
+	let _baseline = support::app_with(db.clone(), |config| {
+		config.vault = vault.clone();
+		config.environment_variables =
+			EnvironmentSnapshot::from_iter([("LEPTOSKIT_CLOUD_MAIL_FROM", "v1@example.test")]);
+	})
+	.await;
+
+	// Two replicas start concurrently with the exact same env update.
+	let updated =
+		EnvironmentSnapshot::from_iter([("LEPTOSKIT_CLOUD_MAIL_FROM", "v2@example.test")]);
+	let (replica_a, replica_b) = tokio::join!(
+		support::app_with(db.clone(), |config| {
+			config.vault = vault.clone();
+			config.environment_variables = updated.clone();
+		}),
+		support::app_with(db.clone(), |config| {
+			config.vault = vault.clone();
+			config.environment_variables = updated.clone();
+		})
+	);
+
+	let total_alerts = replica_a.mailbox.messages().len() + replica_b.mailbox.messages().len();
+	assert_eq!(
+		total_alerts, 1,
+		"concurrent replicas must deduplicate to a single alert per admin"
+	);
+}

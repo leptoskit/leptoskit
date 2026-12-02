@@ -321,6 +321,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 		shipping: test_settings(),
 		invite_only: false,
 		trial: None,
+		environment_variables: leptoskit_cloud::server::EnvironmentSnapshot::default(),
 		dev: None,
 	}
 }

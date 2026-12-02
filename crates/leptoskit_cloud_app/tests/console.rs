@@ -196,6 +196,7 @@ impl Console {
 				shipping: ShippingSettings::default(),
 				invite_only,
 				trial: None,
+				environment_variables: leptoskit_cloud::server::EnvironmentSnapshot::default(),
 				dev: None,
 			},
 		)

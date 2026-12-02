@@ -1179,3 +1179,34 @@ pub struct RateLimitWindow {
 	pub expires_at_secs: i64,
 	pub hits: i64,
 }
+
+/// Last-seen vault-keyed HMAC fingerprints of the control plane's environment
+/// variables, used to detect additions, modifications, or removals across
+/// restarts and email all cloud operators with a warning. Never stores raw
+/// variable values.
+#[table(name = "control_env_snapshots")]
+pub struct ControlEnvSnapshot {
+	pub id: Id<Self>,
+	/// Singleton slot key (`control`) so concurrent replicas coordinate on one
+	/// row.
+	#[db(unique, min_len = 1, max_len = 32)]
+	pub slot: String,
+	/// ID of the vault key used to derive the HMAC key for `fingerprints`.
+	#[db(min_len = 1, max_len = 64)]
+	pub key_id: String,
+	/// Hex-encoded HMAC-SHA256 of a fixed domain constant under `key_id`,
+	/// verifying the same key material is present before comparing entries.
+	#[db(min_len = 64, max_len = 64)]
+	pub key_check: String,
+	/// Map of environment variable name to hex-encoded vault-keyed HMAC-SHA256
+	/// of `(name, value)`. Never holds values.
+	pub fingerprints: Json<std::collections::BTreeMap<String, String>>,
+	/// Bumped on every write so concurrent replicas racing during a rollout
+	/// deduplicate change alerts through optimistic concurrency.
+	#[db(version)]
+	pub revision: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
