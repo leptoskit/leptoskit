@@ -20,7 +20,8 @@ leptos = { workspace = true, features = ["ssr"] }
 leptos_axum = { workspace = true }
 leptoskit = { workspace = true, features = ["web", "apm", "db"] }
 leptoskit_admin_pages = { workspace = true, features = ["ssr"] }
-leptoskit_analytics = { workspace = true, features = ["service"] }
+# The analytics service's reads, without the service itself.
+leptoskit_analytics = { workspace = true, features = ["ops"] }
 leptoskit_auth = { workspace = true, features = ["axum", "oauth", "sqlite"] }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
@@ -37,6 +38,8 @@ uuid = { workspace = true, features = ["serde"] }
 [dev-dependencies]
 http-body-util = "0.1"
 insta = { workspace = true }
+# The tests run the analytics service itself, beside the admin.
+leptoskit_analytics = { workspace = true, features = ["service"] }
 leptoskit_axum = { workspace = true }
 leptoskit_idp = { workspace = true, features = ["axum", "sqlite"] }
 serde_json = { workspace = true }
