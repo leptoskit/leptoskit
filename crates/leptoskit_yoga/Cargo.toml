@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_yoga"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["gui", "no-std"]
 edition.workspace = true

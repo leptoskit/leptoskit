@@ -405,7 +405,9 @@ async function main(): Promise<void> {
 	if (
 		!build(
 			repo,
-			resolve(optionalString(args, "target-dir") ?? `${REPO_ROOT}/target/screen-web`),
+			resolve(
+				optionalString(args, "target-dir") ?? `${REPO_ROOT}/target/screen-web`,
+			),
 			headDist,
 			wasmBindgen,
 		)

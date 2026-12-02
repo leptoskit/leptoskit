@@ -68,7 +68,9 @@ function run(
 function which(binary: string): string | undefined {
 	const output = new Deno.Command("which", { args: [binary] }).outputSync();
 
-	return output.success ? new TextDecoder().decode(output.stdout).trim() : undefined;
+	return output.success
+		? new TextDecoder().decode(output.stdout).trim()
+		: undefined;
 }
 
 function xcrun(args: string[]): string {
@@ -127,7 +129,8 @@ function iosTarget(): Target {
 	const simulatorSdk = xcrun(["--sdk", "iphonesimulator", "--show-sdk-path"]);
 	const env: Record<string, string> = {
 		SDKROOT: xcrun(["--sdk", "macosx", "--show-sdk-path"]),
-		CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS: `-C link-arg=-isysroot${simulatorSdk}`,
+		CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS:
+			`-C link-arg=-isysroot${simulatorSdk}`,
 	};
 	const libclang = libclangPath();
 
@@ -173,7 +176,9 @@ function findNdk(explicit: string | undefined): string {
 	} catch {
 		fail("no Android NDK found; pass --android-ndk or set ANDROID_NDK_HOME");
 	}
-	versions.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+	versions.sort((left, right) =>
+		left.localeCompare(right, undefined, { numeric: true })
+	);
 
 	return `${sdk}/ndk/${versions[versions.length - 1]}`;
 }
@@ -213,11 +218,13 @@ function build(repo: string, target: Target, targetDir: string): string {
 	};
 
 	if (hasCounter) {
-		embedded.LEPTOSKIT_BENCH_COUNTER_WASM = `${wasmDir}/leptoskit_bench_counter.wasm`;
+		embedded.LEPTOSKIT_BENCH_COUNTER_WASM =
+			`${wasmDir}/leptoskit_bench_counter.wasm`;
 	}
 
 	if (hasScreen) {
-		embedded.LEPTOSKIT_BENCH_SCREEN_WASM = `${wasmDir}/leptoskit_bench_screen.wasm`;
+		embedded.LEPTOSKIT_BENCH_SCREEN_WASM =
+			`${wasmDir}/leptoskit_bench_screen.wasm`;
 	}
 
 	const command = [
@@ -389,13 +396,17 @@ async function main(): Promise<void> {
 	const only = optionalString(args, "only");
 	// Absolute, because the bench's build script reads the guest paths from
 	// its own package directory.
-	const targetDir = resolve(optionalString(args, "target-dir") ?? `${repo}/target`);
+	const targetDir = resolve(
+		optionalString(args, "target-dir") ?? `${repo}/target`,
+	);
 
 	if (platform !== "host" && !device && !args.flags.has("build-only")) {
 		fail(`--device is required for --platform ${platform}`);
 	}
 
-	const target = platform === "ios" ? iosTarget() : platform === "android"
+	const target = platform === "ios"
+		? iosTarget()
+		: platform === "android"
 		? androidTarget(
 			findNdk(optionalString(args, "android-ndk")),
 			(optionalString(args, "android-arch") as
@@ -413,7 +424,9 @@ async function main(): Promise<void> {
 			binary: build(
 				baseRepo,
 				target,
-				resolve(optionalString(args, "base-target-dir") ?? `${baseRepo}/target`),
+				resolve(
+					optionalString(args, "base-target-dir") ?? `${baseRepo}/target`,
+				),
 			),
 			subject: optionalString(args, "base-subject") ?? "base",
 			out: requireString(args, "base-out"),

@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## solana_kit_leptoskit [0.3.1](https://github.com/leptoskit/leptoskit/releases/tag/solana_kit_leptoskit/v0.3.1) (2026-12-02)
+
+### Features
+
+#### Solana wallet integration for LeptosKit apps
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bc777be](https://github.com/leptoskit/leptoskit/commit/bc777be7e731ed407411c613932e51233849ce5e)
+
+`solana_kit_leptoskit` now lives in the LeptosKit workspace. The adapter offers an Android Mobile Wallet Adapter connection, a local signing session on supported native hosts, browser wallet controls, and host-routed Solana RPC and REST transports.
+
+The Android generator lets a selected runtime plugin list direct Cargo dependency aliases in `android-source-dependencies`. It copies those dependencies' Kotlin alongside the plugin. The Solana plugin uses this to register its LeptosKit bridge wrapper while sharing wallet discovery, launch, and entropy with Solana Kit.
