@@ -60,10 +60,14 @@ pub(crate) async fn figures(
 	connection: &Connection,
 	now: DateTime<Utc>,
 ) -> Result<Figures, Failure> {
-	let (overview, recent) = futures::try_join!(
+	// Both are read at once. When neither answers, the overview names the
+	// failure, whichever request came back first.
+	let (overview, recent) = futures::join!(
 		connection.overview(),
 		recent(connection, now - chrono::Duration::days(30)),
-	)?;
+	);
+	let overview = overview?;
+	let recent = recent?;
 
 	let reach = Figure {
 		label: "People you can reach".to_owned(),
