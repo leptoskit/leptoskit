@@ -64,8 +64,9 @@ struct Card {
 enum Screen {
 	Ticker(u64),
 	Cards(Vec<Card>),
-	/// The feed, scrolled to this offset.
-	Feed(f64),
+	/// The feed, kept from one scroll to the next so it knows how fast it
+	/// moves.
+	Feed(Virtualizer),
 }
 
 impl Screen {
@@ -84,7 +85,7 @@ fn screen() -> Element {
 		let body = match screen {
 			Screen::Ticker(frame) => ticker(*frame),
 			Screen::Cards(cards) => cards_list(cards),
-			Screen::Feed(offset) => feed(*offset),
+			Screen::Feed(virtualizer) => feed(virtualizer),
 		};
 
 		View()
@@ -130,16 +131,23 @@ fn cards_list(cards: &[Card]) -> Element {
 		}))
 }
 
-/// The feed's window at `offset`, as the arena's `autoscroll` feed builds it.
-fn feed(offset: f64) -> Element {
-	let height = viewport_height() - HEADER_HEIGHT;
+/// The feed at the top, as the arena's `autoscroll` feed starts.
+fn top_of_feed() -> Virtualizer {
 	let mut virtualizer = Virtualizer::new(
 		VirtualOptions::fixed(FEED_ITEMS, FEED_ITEM_HEIGHT).with_overscan(FEED_OVERSCAN),
 	);
-	virtualizer.set_viewport(height.max(0.0));
-	virtualizer.scroll_to(offset);
+	virtualizer.set_viewport(feed_viewport());
+	virtualizer
+}
 
-	VirtualList(&virtualizer, Axis::Vertical, scrolled, feed_item)
+/// The height the feed's viewport has below the header.
+fn feed_viewport() -> f64 {
+	(viewport_height() - HEADER_HEIGHT).max(0.0)
+}
+
+/// The feed's window where it scrolled to.
+fn feed(virtualizer: &Virtualizer) -> Element {
+	VirtualList(virtualizer, Axis::Vertical, scrolled, feed_item)
 		.expect("a fixed estimate is valid")
 		.class("flex-1")
 		.aria_label("Feed")
@@ -151,8 +159,9 @@ fn feed(offset: f64) -> Element {
 fn scrolled(offset: f64) {
 	let moved = SCREEN.with_borrow_mut(|screen| {
 		match screen {
-			Screen::Feed(current) if (*current - offset).abs() >= 0.5 => {
-				*current = offset;
+			Screen::Feed(virtualizer) if (virtualizer.scroll_offset() - offset).abs() >= 0.5 => {
+				virtualizer.set_viewport(feed_viewport());
+				virtualizer.scroll_to(offset);
 				true
 			}
 			_ => false,
@@ -244,7 +253,7 @@ pub fn apply(step: Step) -> bool {
 				}
 			}
 			Step::ClearCards => *screen = Screen::empty_cards(),
-			Step::ShowFeed => *screen = Screen::Feed(0.0),
+			Step::ShowFeed => *screen = Screen::Feed(top_of_feed()),
 		}
 
 		true
