@@ -145,12 +145,25 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 		sdk.join("crates/leptoskit_analytics").display().to_string()
 	);
 
-	// The service, built from this checkout instead of crates.io.
+	// The service, built from this checkout instead of crates.io. The app
+	// targets only the web: with phones in `app.platforms`, `leptoskit dev`
+	// builds their guests after the app server starts, and doesn't take
+	// SIGTERM until they're built.
 	let config = project.join(leptoskit_config::CONFIG_FILE);
 	let text = std::fs::read_to_string(&config).expect("read leptoskit.toml");
+	let platforms = text.find("platforms = [").expect("app.platforms");
+	let end = platforms
+		+ text[platforms..]
+			.find(']')
+			.expect("the end of app.platforms")
+		+ 1;
 	std::fs::write(
 		&config,
-		format!("{text}\n[services.analytics]\npath = {analytics}\n"),
+		format!(
+			"{}platforms = [\"web\"]{}\n[services.analytics]\npath = {analytics}\n",
+			&text[..platforms],
+			&text[end..]
+		),
 	)
 	.expect("write leptoskit.toml");
 	// The server's client and the service's read operations.
