@@ -1425,3 +1425,205 @@ async fn a_maximum_age_needs_a_provider_that_issues_id_tokens() {
 		.await
 		.unwrap();
 }
+
+#[tokio::test]
+async fn a_second_factor_keeps_when_the_person_signed_in_at_the_provider() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = fresh_app(&db);
+
+		// Ada signs up with the provider trusted for `auth_time`, having
+		// signed in there just now, and turns on an authenticator.
+		let mut ada = Browser::default();
+		let location = ada
+			.through(
+				&app,
+				"trusted",
+				false,
+				signed_in_at("u-1", Some(epoch_in(-10))),
+			)
+			.await;
+		assert_eq!(location, "/home?auth=signed_in");
+		let setup = json_body(ada.post(&app, "/auth/totp", json!({})).await).await;
+		let secret = setup["secret"].as_str().unwrap().to_owned();
+		let confirmed = ada
+			.post(
+				&app,
+				"/auth/totp/confirm",
+				json!({ "code": totp::totp(&secret, 0) }),
+			)
+			.await;
+		assert_eq!(confirmed.status(), StatusCode::OK);
+
+		// On her laptop the provider answers with a sign-in from two hours
+		// ago. Her code finishes signing in, but the session still says when
+		// she last authenticated there, so it isn't fresh.
+		let auth_time = epoch_in(-2 * 3600);
+		let mut laptop = Browser::default();
+		let location = laptop
+			.through(&app, "trusted", false, signed_in_at("u-1", Some(auth_time)))
+			.await;
+		assert_eq!(
+			outcome(&location),
+			ProviderOutcome::SecondFactor(vec![Factor::Totp, Factor::RecoveryCode])
+		);
+		let finished = laptop
+			.post(
+				&app,
+				"/auth/second-factor",
+				json!({ "code": totp::totp(&secret, 1) }),
+			)
+			.await;
+		assert_eq!(
+			finished.status(),
+			StatusCode::OK,
+			"{}",
+			text(finished).await
+		);
+		let me = session_of(&laptop, &app).await;
+		assert!(me.mfa_at.is_some());
+		assert_eq!(me.authenticated_at.timestamp(), auth_time);
+		assert!(!me.authenticated_within(FRESH));
+	}
+}
+
+impl Browser {
+	/// Starts signing in with `provider`, coming back to `redirect_to`.
+	async fn start_for(&mut self, app: &App, provider: &str, redirect_to: &str) -> Response {
+		self.post(
+			app,
+			"/auth/oauth/start",
+			json!({ "provider": provider, "redirect_to": redirect_to }),
+		)
+		.await
+	}
+}
+
+/// The values of `name` in `url`'s query.
+fn query_values(url: &str, name: &str) -> Vec<String> {
+	url::Url::parse(url)
+		.unwrap()
+		.query_pairs()
+		.filter(|(key, _)| key == name)
+		.map(|(_, value)| value.into_owned())
+		.collect()
+}
+
+#[tokio::test]
+async fn signing_in_for_an_app_that_asked_for_a_fresh_sign_in_is_fresh_at_the_provider() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = fresh_app(&db);
+		// Where `/oauth/authorize` sends someone it asks to sign in again:
+		// back to the same request, with the `max_age` it now holds them to
+		// and the time a sign-in must come after.
+		let back_to = "/oauth/authorize?client_id=cli&request_uri=urn%3Aietf%3Aparams%3Aoauth%\
+		               3Arequest_uri%3Aabc&max_age=120&login_after=sealed";
+
+		// The provider is asked to sign them in again, within two minutes.
+		let mut ada = Browser::default();
+		let started = ada.start_for(&app, "company", back_to).await;
+		assert_eq!(started.status(), StatusCode::OK);
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		assert_eq!(query_values(&url, "prompt"), ["login"]);
+		assert_eq!(query_values(&url, "max_age"), ["120"]);
+
+		// Its answer must say so: an hour-old sign-in there signs no one in.
+		let back = app
+			.idp
+			.authorize(&url, signed_in_at("u-1", Some(epoch_in(-3600))));
+		let location = ada.callback(&app, "company", &back).await;
+		assert_eq!(
+			outcome(&location),
+			ProviderOutcome::Failed("provider".into())
+		);
+		assert!(!ada.signed_in());
+
+		// Signed in there again just now: back to the request, with a
+		// session dated by it.
+		let started = ada.start_for(&app, "company", back_to).await;
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		let auth_time = epoch_in(-5);
+		let back = app
+			.idp
+			.authorize(&url, signed_in_at("u-1", Some(auth_time)));
+		let location = ada.callback(&app, "company", &back).await;
+		assert_eq!(location, format!("{back_to}&auth=signed_in"));
+		assert_eq!(
+			session_of(&ada, &app).await.authenticated_at.timestamp(),
+			auth_time
+		);
+
+		// A provider that can't say when someone signed in can't be used for
+		// it, and starts nothing.
+		let mut grace = Browser::default();
+		let refused = grace.start_for(&app, "github", back_to).await;
+		assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+		assert!(!grace.jar.contains_key("__Host-provider"));
+
+		// A `max_age` alone, with no new sign-in asked for, is checked but
+		// not prompted for.
+		let mut alan = Browser::default();
+		let started = alan
+			.start_for(
+				&app,
+				"company",
+				"/oauth/authorize?client_id=cli&max_age=600",
+			)
+			.await;
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		assert_eq!(query_values(&url, "max_age"), ["600"]);
+		assert!(query_values(&url, "prompt").is_empty(), "{url}");
+		let back = app
+			.idp
+			.authorize(&url, signed_in_at("u-2", Some(epoch_in(-3600))));
+		let location = alan.callback(&app, "company", &back).await;
+		assert_eq!(
+			outcome(&location),
+			ProviderOutcome::Failed("provider".into())
+		);
+
+		// Anywhere else, or a request that asked for neither, signs in as
+		// it always has.
+		for elsewhere in [
+			"/home?max_age=5&login_after=sealed",
+			"/oauth/authorize/x?max_age=5",
+			"/oauth/authorize?client_id=cli",
+		] {
+			let mut browser = Browser::default();
+			let started = browser.start_for(&app, "company", elsewhere).await;
+			assert_eq!(started.status(), StatusCode::OK, "{elsewhere}");
+			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+			assert!(query_values(&url, "max_age").is_empty(), "{elsewhere}");
+			assert!(query_values(&url, "prompt").is_empty(), "{elsewhere}");
+			let started = browser.start_for(&app, "github", elsewhere).await;
+			assert_eq!(started.status(), StatusCode::OK, "{elsewhere}");
+		}
+	}
+}
+
+#[tokio::test]
+async fn trusting_auth_time_needs_a_provider_that_issues_id_tokens() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	let build = |provider: Provider| {
+		Auth::builder(&db, Keys::single("test", [3; 32]))
+			.app_name("Notes")
+			.origin(ORIGIN)
+			.mailer(Mailbox::new())
+			.provider(provider)
+			.build()
+	};
+
+	match build(Provider::github("github-client", SECRET).trust_auth_time(true)) {
+		Err(AuthError::Config(message)) => {
+			assert!(message.contains("github"), "{message}");
+		}
+		Err(error) => panic!("{error}"),
+		Ok(_) => panic!("GitHub has no ID tokens to read `auth_time` from"),
+	}
+
+	assert!(build(Provider::github("github-client", SECRET)).is_ok());
+	assert!(build(Provider::google("google-client", SECRET).trust_auth_time(true)).is_ok());
+}

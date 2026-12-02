@@ -18,3 +18,9 @@ let response = auth
 ```
 
 Sign-ins that use none of this are unchanged: their sessions are dated by when they started, whatever the provider's `auth_time` says.
+
+- `AuthBuilder::build` refuses `trust_auth_time(true)` on a provider that issues no ID tokens, such as GitHub, with a configuration error, since it would never have an `auth_time` to read.
+- An account with a second factor keeps the provider's `auth_time`: the session that `/auth/second-factor` finishes is dated by the earlier of the provider's sign-in and the start of the second step, not by when the code was typed.
+- A provider sign-in whose `redirect_to` is this site's own `/oauth/authorize`, as `leptoskit_idp` sends someone to sign in, asks the provider for that request's `max_age`, and for `prompt=login` when it carries `login_after`, and needs an `auth_time` that recent. A provider without ID tokens is refused with `unsupported` there.
+
+`authenticated_within` says when a session started, or, through a provider that says so, when its owner last authenticated there. A session started by an email code, or by a provider that doesn't send `auth_time`, is dated by when it started here, so it doesn't prove its owner signed in again; the guide says so, and how to ask for a second factor too.

@@ -90,10 +90,6 @@ pub(crate) enum Then {
 }
 
 impl Then {
-	pub(crate) fn seal(&self) -> Result<Vec<u8>> {
-		serde_json::to_vec(self).map_err(|_| AuthError::Config("a reset couldn't be stored".into()))
-	}
-
 	pub(crate) fn open(bytes: &[u8]) -> Result<Self> {
 		serde_json::from_slice(bytes).map_err(|_| AuthError::SignInExpired)
 	}
@@ -454,7 +450,7 @@ impl Auth {
 				self.check_gate(&tx, &attempt).await?;
 				let then = Then::ResetPassword { hash };
 				let challenge = self
-					.second_factor_challenge(&tx, account, factors, Some(&then))
+					.second_factor_challenge(&tx, account, factors, Some(then), None)
 					.await?;
 
 				return Ok((SignInStep::SecondFactor(challenge), account, false));

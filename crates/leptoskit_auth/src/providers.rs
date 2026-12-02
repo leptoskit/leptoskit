@@ -120,9 +120,15 @@ impl ProviderProfile {
 	/// they are: at the provider, when it said so and that counts, or else
 	/// `now`.
 	fn authenticated_at(&self, now: Timestamp) -> Timestamp {
+		self.provider_authenticated_at()
+			.map_or(now, |at| at.min(now))
+	}
+
+	/// When the provider said the person last authenticated there, when
+	/// that counts.
+	fn provider_authenticated_at(&self) -> Option<Timestamp> {
 		self.authenticated_at
 			.and_then(|seconds| Timestamp::from_timestamp(seconds, 0))
-			.map_or(now, |at| at.min(now))
 	}
 
 	/// The address, when the provider vouched for it and it's valid.
@@ -456,8 +462,16 @@ impl Auth {
 			let factors = self.factors(&tx, account.id).await?;
 
 			if !factors.is_empty() {
+				// The session it starts is dated by the provider's sign-in
+				// when that counts, not by when the code is entered.
 				let challenge = self
-					.second_factor_challenge(&tx, account.id, factors, None)
+					.second_factor_challenge(
+						&tx,
+						account.id,
+						factors,
+						None,
+						profile.provider_authenticated_at(),
+					)
 					.await?;
 
 				return Ok(ProviderResult::SecondFactor(challenge));

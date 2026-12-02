@@ -574,12 +574,27 @@ impl Provider {
 	/// ID token carries no `auth_time`, or one in the future, is refused.
 	///
 	/// Off by default, when a session is dated by when it started here.
-	/// Only providers that issue ID tokens have an `auth_time` to read: for
-	/// the others this changes nothing.
+	/// Only providers that issue ID tokens have an `auth_time` to read, so
+	/// [`AuthBuilder::build`](crate::AuthBuilder::build) refuses it for the
+	/// others, such as GitHub.
 	#[must_use]
 	pub fn trust_auth_time(mut self, trust: bool) -> Self {
 		self.trust_auth_time = trust;
 		self
+	}
+
+	/// Refuses settings that can't work together: trusting `auth_time` from
+	/// a provider that issues no ID tokens, which would never say it.
+	pub(crate) fn check_config(&self) -> Result<()> {
+		if self.trust_auth_time && self.id_token_rules().is_none() {
+			return Err(AuthError::Config(format!(
+				"`{}` issues no ID tokens, so it has no `auth_time` to trust: drop \
+				 `trust_auth_time` for it",
+				self.id
+			)));
+		}
+
+		Ok(())
 	}
 
 	/// Shows it to people as `name`, such as "Company SSO".
@@ -1421,6 +1436,12 @@ pub struct ProviderStart {
 /// authenticated, so a `max_age` with any other provider is refused when
 /// the sign-in starts.
 ///
+/// A sign-in on its way back to this site's own `/oauth/authorize`, for an
+/// app signing in with it, asks for what that request holds the person to
+/// without being told: its `max_age`, and `prompt=login` when it carries
+/// the `login_after` that endpoint adds when it asks someone to sign in
+/// again.
+///
 /// ```ignore
 /// // Sign in again at the provider, and no more than five minutes ago.
 /// let options = ProviderOptions::fresh(Duration::from_mins(5));
@@ -1468,7 +1489,60 @@ impl ProviderOptions {
 		self.max_age = Some(max_age);
 		self
 	}
+
+	/// These, and what a sign-in on its way back to `redirect_to` must ask
+	/// the provider for: when that's this site's own `/oauth/authorize`
+	/// (an app signing in with this one, `leptoskit_idp`), the `max_age`
+	/// the app holds the person to, and with `login_after`, which that
+	/// endpoint adds when it asks someone to sign in again, `prompt=login`
+	/// too. The provider must then really sign them in again, and say
+	/// when, or the sign-in is refused, rather than handing back a sign-in
+	/// from days ago that this site would date as now. What the options
+	/// already ask for stays.
+	fn asked_on_the_way_to(self, redirect_to: &str) -> Self {
+		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
+		let Some((path, query)) = location.split_once('?') else {
+			return self;
+		};
+
+		if path != AUTHORIZE_PATH {
+			return self;
+		}
+
+		let mut max_age: Option<u64> = None;
+		let mut again = false;
+
+		for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+			match &*name {
+				"max_age" => {
+					if let Ok(seconds) = value.parse::<u64>() {
+						max_age = Some(max_age.map_or(seconds, |earlier| earlier.min(seconds)));
+					}
+				}
+				"login_after" => again = true,
+				_ => {}
+			}
+		}
+
+		if again && max_age.is_none() {
+			max_age = Some(SIGN_IN_AGAIN.as_secs());
+		}
+
+		Self {
+			prompt: self.prompt.or(again.then_some(crate::Prompt::Login)),
+			max_age: self.max_age.or(max_age.map(Duration::from_secs)),
+		}
+	}
 }
+
+/// Where an app signing in with this site (`leptoskit_idp`) starts, and
+/// sends someone back to once they've signed in here.
+const AUTHORIZE_PATH: &str = "/oauth/authorize";
+
+/// How recently someone must have signed in at the provider when
+/// `/oauth/authorize` asked them to sign in again without saying for how
+/// long: five minutes, as `prompt=login` allows there.
+const SIGN_IN_AGAIN: Duration = Duration::from_mins(5);
 
 /// The provider's authorization page, with the flow and PKCE bound to
 /// `state`, asking what `options` say.
@@ -1830,6 +1904,11 @@ impl Auth {
 	) -> Result<ProviderStart> {
 		let provider = self.provider(provider)?;
 		let redirect_to = crate::providers::return_path(redirect_to)?;
+		let options = if me.is_none() {
+			options.asked_on_the_way_to(&redirect_to)
+		} else {
+			options
+		};
 		let max_age = options.max_age.map(|max_age| max_age.as_secs());
 
 		if max_age.is_some() && provider.id_token_rules().is_none() {

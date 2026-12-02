@@ -614,7 +614,7 @@ impl Auth {
 
 			if !factors.is_empty() {
 				let challenge = self
-					.second_factor_challenge(&tx, account.id, factors, None)
+					.second_factor_challenge(&tx, account.id, factors, None, None)
 					.await?;
 
 				return Ok(SignInStep::SecondFactor(challenge));

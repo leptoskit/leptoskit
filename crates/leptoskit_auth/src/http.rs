@@ -1686,6 +1686,12 @@ impl Auth {
 	/// `/auth/callback/{provider}`, which returns to `redirect_to` with how
 	/// the sign-in ended in its query, as any provider sign-in does.
 	///
+	/// Each call spends one of the browser's sign-in attempts and replaces
+	/// the cookie of any sign-in it's in the middle of, so the route should
+	/// answer only the app's own pages, never a link or form on another
+	/// site: refuse a `Sec-Fetch-Site` other than `same-origin` or `none`,
+	/// or, without one, an `Origin` or `Referer` that isn't the app's.
+	///
 	/// # Errors
 	///
 	/// As [`Auth::start_provider_with`].
