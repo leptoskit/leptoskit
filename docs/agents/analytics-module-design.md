@@ -7,7 +7,7 @@ Written 19 November 2026, against `main` at `baadbbc`. **Status: accepted on 2 D
 3. The admin becomes its own binary, (b) below, so `leptoskit_admin` and `leptoskit_admin_pages` are published.
 4. The scope is the order of work below. No `lk add analytics`.
 
-Progress: steps 1 to 3 are done: the `ops` feature (#1095, fixed by #1097), the APM rename (#1098), and the admin's own `leptoskit-admin` binary (#1100, #1102), whose published crate carries the pages' Wasm client. Step 4, the acceptance and dependency tests, is next.
+Progress: steps 1 to 4 are done: the `ops` feature (#1095, fixed by #1097), the APM rename (#1098), the admin's own `leptoskit-admin` binary (#1100, #1102), whose published crate carries the pages' Wasm client (#1103), the dependency test (#1104), and the acceptance journey (#1105), which project acceptance runs before each release. Step 5, dropping the `analytics` alias, waits for the next release.
 
 ## The decision this serves
 
