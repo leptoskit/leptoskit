@@ -38,6 +38,8 @@ All inputs come from environment variables, never CLI arguments. Passing argumen
 | `NOTIFICATIONS_DIGEST`            | `sha256:` + 64 lowercase hex for the notifications hub (required even when unconfigured).                                     |
 | `LK_DEPLOY_PREFLIGHT`             | Optional `0` or `1`. `1` runs validation, RBAC probes, and `--dry-run=server` with zero persisted mutations.                  |
 | `LK_DEPLOY_VERIFY_READYZ`         | Optional `0` or `1`. `1` probes `https://<LEPTOSKIT_CLOUD_ORIGIN>/readyz` with retries after rollouts finish (non-preflight). |
+| `LK_DEPLOY_NOTIFY_ON_CHANGE`      | Optional `0` or `1`. `1` sends a private TLS email alert when any runtime env var actually changes (non-preflight).           |
+| `LK_DEPLOY_ALERT_EMAIL`           | Optional bare recipient email for change alerts; falls back to `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` on `control`.       |
 
 The reviewed credential wrapper (`setup/scripts/with_cloud_release_secrets.sh`, backed by `deploy/cloud/monosecret.toml`) resolves the seven `LK_*` values in one batch, scrubs `OP_SERVICE_ACCOUNT_TOKEN`, preserves the release variables, and runs:
 
@@ -122,9 +124,20 @@ Key RBAC boundaries:
 - **Job-create warning:** `create` on `jobs` is granted only in `leptoskit-cloud-control`. Job creation permits submitting arbitrary pod templates, images, and commands subject to the namespace's Pod Security, ResourceQuota, and NetworkPolicy admission controls. Never grant `create jobs` in `kube-system` or other namespaces.
 - **No delete permission:** failed migration Jobs require manual administrator inspection and deletion.
 
+## Runtime secret sync and change notifications
+
+To propagate changes to `LeptosKit/Runtime` in 1Password (such as updating `mail-from`, rotating `smtp-url` / S3 credentials, or adding keys to `auth-keys` / `vault-keys`) without cutting a new release:
+
+- [`setup/scripts/sync_cloud_secrets.sh`](../../setup/scripts/sync_cloud_secrets.sh) validates all six runtime fields offline (including keyring format, non-overlap between `auth-keys` and `vault-keys`, TLS-enforced `smtp-url`, and valid `mail-from`), compares them against the live Secrets without printing any values, patches only Secrets whose target fields changed, stamps Kubernetes's opaque `metadata.resourceVersion` onto `Deployment/control` (`leptoskit.dev/control-secret-rv` and `leptoskit.dev/hot-s3-secret-rv`), waits for the rolling update, and verifies `/readyz`. It never modifies container images, never creates Jobs, and never writes secret values or secret hashes into annotations or logs.
+- [`.github/workflows/sync-cloud-secrets.yml`](../../.github/workflows/sync-cloud-secrets.yml) runs `sync_cloud_secrets.sh` hourly (at minute 17) and on manual `workflow_dispatch` (with optional `dry_run: true`) on `refs/heads/main`, inside the `cloud-production` environment, sharing the `cloud-production` concurrency lock (`cancel-in-progress: false`) with `deploy-cloud-release.yml` so secret syncs never race with releases.
+- `deploy_cloud_release.sh` stamps the same `resourceVersion` annotations on release rollouts and skips patching unchanged Secrets, so a same-release replay after a 1Password edit also rolls `Deployment/control` cleanly.
+- **Change visibility and private TLS alerts:** Both `sync_cloud_secrets.sh` and `deploy_cloud_release.sh` compute the exact list of changed runtime env var names (`LEPTOSKIT_CLOUD_AUTH_KEYS`, `LEPTOSKIT_CLOUD_VAULT_KEYS`, `LEPTOSKIT_CLOUD_SMTP_URL`, `LEPTOSKIT_CLOUD_MAIL_FROM`, `LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID`, `LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY` — names only, never values or hashes). When any variable changes:
+  1. The changed env var names and UTC timestamp are recorded on `Deployment/control` metadata annotations (`leptoskit.dev/last-secret-changed-env` and `leptoskit.dev/last-secret-sync-at`), in the GitHub Actions job summary (`$GITHUB_STEP_SUMMARY`), and in a workflow `::notice::`.
+  2. When `LK_DEPLOY_NOTIFY_ON_CHANGE=1` (enabled on live runs of both workflows, disabled on dry-runs/preflights), [`setup/scripts/notify_cloud_secret_change.py`](../../setup/scripts/notify_cloud_secret_change.py) sends a private TLS-enforced SMTP alert email using the resolved `smtp-url` and `mail-from` (no extra secrets or public GitHub issues). The recipient comes from `LK_DEPLOY_ALERT_EMAIL` (repository variable `LEPTOSKIT_CLOUD_ALERT_EMAIL`) and falls back to `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` on `Deployment/control`. No email is sent on no-op runs.
+
 ## Failure semantics and replay
 
-Rollouts verify `observedGeneration`, updated/ready/current/unavailable replica counts (and revision convergence for StatefulSets), pod phase, container readiness, pod images, and (for `control`) non-optional SMTP `secretKeyRef`s. On partial failure, the adapter reports the failing stage and leaves already-completed targets serving without performing a destructive rollback (migrations must be expand/contract compatible). Rerunning the same release reuses the completed migration Job and skips re-patching workloads that already match the target image, annotations, and SMTP references.
+Rollouts verify `observedGeneration`, updated/ready/current/unavailable replica counts (and revision convergence for StatefulSets), pod phase, container readiness, pod images, and (for `control`) non-optional SMTP `secretKeyRef`s. On partial failure, the adapter reports the failing stage and leaves already-completed targets serving without performing a destructive rollback (migrations must be expand/contract compatible). Rerunning the same release reuses the completed migration Job and skips re-patching workloads that already match the target image, annotations, Secret `resourceVersion`s, and SMTP references.
 
 ## Tests and limits
 
@@ -134,6 +147,7 @@ Run the offline regression suites:
 setup/scripts/deploy_cloud_release_test.sh
 setup/scripts/tests/test_cloud_release.sh
 setup/scripts/tests/test_bootstrap_cloud_release_access.sh
+setup/scripts/tests/test_sync_cloud_secrets.sh
 ```
 
 Limits: the checked-in suites do not contact a live production cluster, push or pull real OCI images, or exercise a live 1Password account. Verify a real cluster's first rollout with `preflight_only=true` (`LK_DEPLOY_PREFLIGHT=1`) before applying and confirm real sign-in mail delivery afterward.

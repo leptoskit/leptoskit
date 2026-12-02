@@ -155,6 +155,8 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           LK_DEPLOY_PREFLIGHT: ${{ inputs.preflight_only && '1' || '0' }}
           LK_DEPLOY_VERIFY_READYZ: ${{ inputs.preflight_only && '0' || '1' }}
+          LK_DEPLOY_NOTIFY_ON_CHANGE: ${{ inputs.preflight_only && '0' || '1' }}
+          LK_DEPLOY_ALERT_EMAIL: ${{ vars.LEPTOSKIT_CLOUD_ALERT_EMAIL || '' }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           CONTROL_DIGEST: ${{ inputs.control_digest }}
