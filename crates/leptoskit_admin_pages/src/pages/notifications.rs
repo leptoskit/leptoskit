@@ -186,7 +186,17 @@ impl RowActions {
 	fn write(self) {
 		self.go_with(
 			"The admin couldn't start a draft:",
-			send(crate::ops::ComposeNew {}),
+			send(crate::ops::ComposeNew { audience: None }),
+		);
+	}
+
+	/// Starts a new draft addressed to `audience` and opens it.
+	fn write_to(self, audience: leptoskit_notifications::SendTarget) {
+		self.go_with(
+			"The admin couldn't start a draft:",
+			send(crate::ops::ComposeNew {
+				audience: Some(audience),
+			}),
 		);
 	}
 
@@ -885,8 +895,40 @@ fn reads_word(count: u64) -> String {
 	}
 }
 
-/// The Audiences page.
-pub(crate) fn audiences(audiences: &Audiences) -> Element {
+/// **Write a notification to this**, on a row of Audiences, for someone
+/// who may write: a new draft addressed to `audience`. `what` names the
+/// row for a screen reader, and `id` its test id.
+fn write_to(
+	what: &str,
+	id: String,
+	audience: leptoskit_notifications::SendTarget,
+	actions: Option<RowActions>,
+) -> Element {
+	let mut button = Button("Write a notification to this")
+		.class(style::BUTTON_QUIET)
+		.aria_label(format!("Write a notification to {what}"))
+		.test_id(id);
+
+	if let Some(actions) = actions {
+		button = button.on_press(move || actions.write_to(audience.clone()));
+	}
+
+	button
+}
+
+/// The condition that holds for whoever holds `value` for `key`, as the
+/// service writes it.
+fn holding(key: &str, value: &str) -> String {
+	leptoskit_notifications::condition::Condition::Attribute {
+		key: key.to_owned(),
+		test: leptoskit_notifications::condition::Test::Equals(value.to_owned()),
+	}
+	.to_string()
+}
+
+/// The Audiences page. Someone who may write can start a draft from any
+/// topic or value.
+pub(crate) fn audiences(audiences: &Audiences, actions: Option<RowActions>) -> Element {
 	let header = components::header(
 		"Audiences",
 		"Who a send can be addressed to: everyone, a topic's subscribers, or a condition over \
@@ -907,8 +949,14 @@ pub(crate) fn audiences(audiences: &Audiences) -> Element {
 		.test_id("audiences")
 		.child(header)
 		.child(registry(catalogue))
-		.child(topics(&catalogue.topics))
-		.child(attributes(&catalogue.attributes))
+		.child(topics(
+			&catalogue.topics,
+			catalogue.compose.then_some(actions).map(Writer),
+		))
+		.child(attributes(
+			&catalogue.attributes,
+			catalogue.compose.then_some(actions).map(Writer),
+		))
 		.child(categories(&catalogue.categories))
 }
 
@@ -979,7 +1027,14 @@ fn list_pages<T>(listing: &Listing<T>, list: &str) -> Element {
 	pages
 }
 
-fn topics(listing: &Listing<crate::model::notifications::TopicRow>) -> Element {
+/// That the viewer may write, and the page's actions once it runs.
+#[derive(Clone, Copy)]
+struct Writer(Option<RowActions>);
+
+fn topics(
+	listing: &Listing<crate::model::notifications::TopicRow>,
+	writer: Option<Writer>,
+) -> Element {
 	let mut card = components::card("Topics")
 		.aside("subscribers")
 		.test_id("audiences-topics");
@@ -1015,6 +1070,15 @@ fn topics(listing: &Listing<crate::model::notifications::TopicRow>) -> Element {
 			);
 		}
 
+		if let Some(Writer(actions)) = writer {
+			name = name.child(write_to(
+				&format!("the subscribers of {}", row.topic),
+				format!("write-to:topic:{}", row.topic),
+				leptoskit_notifications::SendTarget::Topic(row.topic.clone()),
+				actions,
+			));
+		}
+
 		card = card.child(
 			View()
 				.class("flex-row items-center gap-3 border-b border-[var(--admin-line)] px-3 py-2")
@@ -1029,7 +1093,10 @@ fn topics(listing: &Listing<crate::model::notifications::TopicRow>) -> Element {
 	card.child(list_pages(listing, "topics")).build()
 }
 
-fn attributes(listing: &Listing<crate::model::notifications::AttributeRow>) -> Element {
+fn attributes(
+	listing: &Listing<crate::model::notifications::AttributeRow>,
+	writer: Option<Writer>,
+) -> Element {
 	let mut card = components::card("Attributes")
 		.aside("people holding each")
 		.test_id("audiences-attributes");
@@ -1052,15 +1119,24 @@ fn attributes(listing: &Listing<crate::model::notifications::AttributeRow>) -> E
 		let mut values = View().class("flex-row flex-wrap items-center gap-2");
 
 		for (value, people) in &row.values {
-			values = values.child(
-				View()
-					.class("flex-row items-center gap-1")
-					.child(components::code(value.clone()))
-					.child(
-						Text(people.clone())
-							.class("text-xs tabular-nums text-[var(--admin-ink-3)]"),
-					),
-			);
+			let mut held = View()
+				.class("flex-row items-center gap-1")
+				.test_id("value-row")
+				.child(components::code(value.clone()))
+				.child(
+					Text(people.clone()).class("text-xs tabular-nums text-[var(--admin-ink-3)]"),
+				);
+
+			if let Some(Writer(actions)) = writer {
+				held = held.child(write_to(
+					&format!("people whose {} is {value}", row.key),
+					format!("write-to:user.{}:{value}", row.key),
+					leptoskit_notifications::SendTarget::Condition(holding(&row.key, value)),
+					actions,
+				));
+			}
+
+			values = values.child(held);
 		}
 
 		if let Some(note) = &row.values_note {

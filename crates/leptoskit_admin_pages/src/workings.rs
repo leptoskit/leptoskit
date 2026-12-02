@@ -202,9 +202,20 @@ impl Workings {
 		self.open.with(|open| open.as_deref() == Some(id))
 	}
 
+	/// Whether drawer `id` is open, without rebuilding anything when that
+	/// changes.
+	fn is_open_untracked(&self, id: &str) -> bool {
+		self.open.with_untracked(|open| open.as_deref() == Some(id))
+	}
+
 	/// Opens drawer `id` and moves focus to its Close button; `from` gets
 	/// focus back when it closes.
 	pub fn show(&self, id: &str, from: Option<FocusRequest>) {
+		// Reading a notification's Workings is a Learn lesson.
+		if id == crate::send_workings::DRAWER && !self.is_open_untracked(id) {
+			crate::shell::preference(r#"{"kind":"use_note","note":"notification-workings"}"#);
+		}
+
 		self.linked.set(None);
 		self.open.set(Some(id.to_owned()));
 		self.opener.set(from);

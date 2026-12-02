@@ -36,7 +36,7 @@ use crate::style;
 const MOST_ZONES: usize = 40;
 
 /// The list the zone picker opens.
-const LIST: &str = "flex-col min-w-[240px] max-h-[280px] overflow-y-auto rounded-lg border \
+const LIST: &str = "flex-col min-w-[240px] max-h-[280px] overflow-scroll rounded-lg border \
                     border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-1";
 
 /// One zone in the list.
@@ -122,6 +122,62 @@ pub(crate) fn unfinished(fields: &DeliveryFields, earliest: &str) -> Option<Stri
 	}
 
 	None
+}
+
+/// A schedule further ahead than this many days is warned about. The
+/// service refuses one past a year.
+pub(crate) const FAR_AHEAD_DAYS: i64 = 30;
+
+/// An expiry closer than this many minutes after it shows is warned about:
+/// someone who doesn't look at their phone in that time never sees it.
+pub(crate) const EXPIRY_MARGIN_MINUTES: i64 = 60;
+
+/// What to warn about in `fields`, judged against `now` on the wall: a
+/// schedule more than [`FAR_AHEAD_DAYS`] ahead, and an expiry less than
+/// [`EXPIRY_MARGIN_MINUTES`] after it shows. Warnings don't stop a save or
+/// a send.
+///
+/// The page has no time zone data, so it compares times on the wall:
+/// `now` is on the wall of the zone the page was drawn in, so "30 days" is
+/// within a day of the truth when another zone is chosen, and a clock
+/// change between the two times can move the expiry's margin by an hour.
+pub(crate) fn cautions(fields: &DeliveryFields, now: &str) -> Vec<String> {
+	let wall = |text: &str| {
+		let text = text.trim();
+		chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M")
+			.or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S"))
+			.ok()
+	};
+	let now = wall(now);
+	let shows = match fields.when {
+		When::Now => now,
+		When::At | When::Local => wall(&fields.at),
+	};
+	let mut cautions = Vec::new();
+
+	if fields.when != When::Now
+		&& let (Some(shows), Some(now)) = (shows, now)
+		&& shows - now > chrono::Duration::days(FAR_AHEAD_DAYS)
+	{
+		cautions.push(format!(
+			"It goes more than {FAR_AHEAD_DAYS} days ahead, in {} days. Check the date: a \
+			 schedule that far out is easy to forget, and the audience may change by then.",
+			(shows - now).num_days()
+		));
+	}
+
+	if let (Some(shows), Some(expires)) = (shows, wall(&fields.expires))
+		&& expires > shows
+		&& expires - shows < chrono::Duration::minutes(EXPIRY_MARGIN_MINUTES)
+	{
+		cautions.push(format!(
+			"It expires less than an hour after it shows, {} min later: whoever doesn't look at \
+			 their phone by then never sees it.",
+			(expires - shows).num_minutes()
+		));
+	}
+
+	cautions
 }
 
 /// When it goes, in words, as the card holds it before the server has.
@@ -414,6 +470,8 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 			card = card.child(
 				components::status_word(Tone::Bad, problem.clone()).test_id("delivery-problem"),
 			);
+		} else {
+			card = card.children(caution_words(&fields, &draft.delivery.now));
 		}
 
 		return card.build();
@@ -532,9 +590,19 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 	} else if let Some(problem) = &problem {
 		card = card
 			.child(components::status_word(Tone::Bad, problem.clone()).test_id("delivery-problem"));
+	} else {
+		card = card.children(caution_words(&fields, &draft.delivery.now));
 	}
 
 	card.child(tests(writing)).build()
+}
+
+/// The cautions for `fields`, each as a warning.
+fn caution_words(fields: &DeliveryFields, now: &str) -> Vec<Element> {
+	cautions(fields, now)
+		.into_iter()
+		.map(|caution| components::status_word(Tone::Warn, caution).test_id("delivery-caution"))
+		.collect()
 }
 
 /// A test on the admin's own devices: the devices, the button, and how
@@ -695,6 +763,73 @@ mod tests {
 		assert_eq!(
 			unfinished(&fields(When::Now, "", "UTC", "soon"), earliest).as_deref(),
 			Some("The expiry isn't a date and a time.")
+		);
+	}
+
+	#[test]
+	fn the_zone_list_is_drawn_with_classes_that_compile() {
+		assert!(View().try_class(LIST).is_ok(), "{LIST}");
+		assert!(View().try_class(OPTION).is_ok(), "{OPTION}");
+		assert!(View().try_class(ACTIVE).is_ok(), "{ACTIVE}");
+	}
+
+	#[test]
+	fn a_far_schedule_and_an_expiry_close_to_it_are_warned_about() {
+		let now = "2026-12-02T12:00";
+		let said = |fields: &DeliveryFields| cautions(fields, now).join("\n");
+
+		// Nothing to say of now, or a week ahead with a day to show.
+		assert_eq!(said(&fields(When::Now, "", "UTC", "")), "");
+		assert_eq!(
+			said(&fields(
+				When::At,
+				"2026-12-09T09:00",
+				"UTC",
+				"2026-12-10T09:00"
+			)),
+			""
+		);
+		// Thirty days and a minute ahead, at a time or on each clock.
+		for when in [When::At, When::Local] {
+			let far = said(&fields(when, "2027-01-01T12:01", "UTC", ""));
+			assert!(far.contains("more than 30 days ahead, in 30 days"), "{far}");
+		}
+		assert_eq!(said(&fields(When::At, "2027-01-01T12:00", "UTC", "")), "");
+		// An expiry under an hour after it shows, from a time or from now.
+		let close = said(&fields(
+			When::At,
+			"2026-12-09T09:00",
+			"UTC",
+			"2026-12-09T09:45",
+		));
+		assert!(
+			close.contains("expires less than an hour after it shows, 45 min later"),
+			"{close}"
+		);
+		let now_close = said(&fields(When::Now, "", "UTC", "2026-12-02T12:30"));
+		assert!(now_close.contains("30 min later"), "{now_close}");
+		assert_eq!(
+			said(&fields(
+				When::At,
+				"2026-12-09T09:00",
+				"UTC",
+				"2026-12-09T10:00"
+			)),
+			"",
+			"an hour is enough"
+		);
+		// Both at once; and text that isn't a time says nothing.
+		assert_eq!(
+			cautions(
+				&fields(When::At, "2027-02-01T09:00", "UTC", "2027-02-01T09:10"),
+				now
+			)
+			.len(),
+			2
+		);
+		assert_eq!(
+			cautions(&fields(When::At, "soon", "UTC", "later"), now),
+			Vec::<String>::new()
 		);
 	}
 

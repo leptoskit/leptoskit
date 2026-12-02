@@ -92,12 +92,14 @@ pub(crate) async fn render(
 		}
 	};
 	let facts = server::analytics_facts(admin).await;
+	let messaging = server::messaging(admin, gate).await;
 	let proof = learn::Proof {
 		states: &control,
 		now: server::now(),
 		facts: facts.as_ref(),
 		preferences: &gate.preferences,
 		simulated: admin.inner().simulated_infrastructure,
+		notifications: &messaging,
 	};
 	let mut response = server::render_page(admin, gate, headers, &proof, page, None).await;
 
@@ -277,9 +279,14 @@ async fn audiences_page(
 		None => State::NotConfigured,
 		Some(connection) => {
 			state(
-				audiences::catalogue(connection, &cursors, chrono::Utc::now())
-					.await
-					.map(Found::Here),
+				audiences::catalogue(
+					connection,
+					&cursors,
+					chrono::Utc::now(),
+					admin.may(&gate.roles, NotificationCapability::Compose),
+				)
+				.await
+				.map(Found::Here),
 			)
 		}
 	};

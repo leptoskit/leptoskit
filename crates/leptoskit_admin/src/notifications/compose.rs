@@ -375,6 +375,8 @@ fn campaign_id(id: &str) -> rpc::Result<uuid::Uuid> {
 #[derive(Clone)]
 pub(crate) struct Composing {
 	pub(super) connection: Connection,
+	/// The signed-in admin's account, which their tests are counted by.
+	pub(super) account: String,
 	/// The signed-in admin, as the service records who acted.
 	pub(super) who: String,
 	/// What sending to a large audience will need of them.
@@ -412,13 +414,24 @@ impl Composing {
 			})
 	}
 
-	/// A new draft, named [`UNTITLED`], made by this admin.
-	pub(crate) async fn start(&self) -> rpc::Result<uuid::Uuid> {
+	/// A new draft, named [`UNTITLED`], made by this admin, addressed to
+	/// `audience` when one is given. One the service's checks refuse is
+	/// refused here, before anything is made.
+	pub(crate) async fn start(&self, audience: Option<SendTarget>) -> rpc::Result<uuid::Uuid> {
+		if let Some(target) = &audience
+			&& let Err(problem) = leptoskit_notifications::check_target(target)
+		{
+			return Err(rpc::Error::invalid(format!(
+				"The audience isn't one: {problem}"
+			)));
+		}
+
 		let saved = self
 			.connection
 			.call(leptoskit_notifications::campaign::CreateCampaign {
 				draft: CampaignDraft {
 					name: UNTITLED.to_owned(),
+					target: audience,
 					..CampaignDraft::default()
 				},
 				by: self.who.clone(),
@@ -612,9 +625,9 @@ pub(crate) fn conflict(
 }
 
 impl Compose for Composing {
-	fn create(&self) -> BoxFuture<'static, rpc::Result<String>> {
+	fn create(&self, audience: Option<SendTarget>) -> BoxFuture<'static, rpc::Result<String>> {
 		let this = self.clone();
-		async move { Ok(edit_href(this.start().await?)) }.boxed()
+		async move { Ok(edit_href(this.start(audience).await?)) }.boxed()
 	}
 
 	fn save(
@@ -806,6 +819,7 @@ async fn writer(
 
 	Ok(Composing {
 		connection,
+		account: me.account.to_string(),
 		who,
 		broadcasting,
 		person: account
@@ -820,7 +834,7 @@ async fn writer(
 
 /// The signed-in admin's main-site account, and who what they do is
 /// recorded as: its email, else its name, else their name in the admin.
-async fn recorded_as(
+pub(crate) async fn recorded_as(
 	admin: &Admin,
 	account: leptoskit_db::Id<leptoskit_auth::Account>,
 ) -> Result<(Option<crate::MainSiteAccount>, String), crate::AdminError> {
@@ -862,10 +876,14 @@ where
 			)));
 		}
 	};
+	// Whatever it changes, the Learn track reads afresh on the next page.
+	let (connection, who) = (composing.connection.clone(), composing.who.clone());
 	let context = leptoskit_db::Context::new().with(ComposePort(Arc::new(composing)));
 	let identity = rpc::server::Identity::new(context);
+	let answer = rpc::server::call_as(&admin.inner().db, identity, None, op).await;
+	connection.kept().forget(&who);
 
-	match rpc::server::call_as(&admin.inner().db, identity, None, op).await {
+	match answer {
 		Ok(output) => server::no_store(axum::Json(output).into_response()),
 		// A broadcast from someone who didn't sign in at the main site
 		// lately: the page sends them there, and back to the draft.
@@ -894,7 +912,7 @@ async fn new(
 		Err(error) => return refused(&error),
 	};
 
-	match composing.start().await {
+	match composing.start(None).await {
 		Ok(id) => Redirect::to(&edit_href(id)).into_response(),
 		Err(error) => refused(&error),
 	}

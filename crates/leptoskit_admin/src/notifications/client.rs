@@ -53,6 +53,10 @@ impl std::fmt::Display for Failure {
 pub(crate) struct Connection {
 	service: NotificationsService,
 	caller: AppCaller,
+	/// What each admin has done, as the Learn track last read it.
+	kept: super::learn::Kept,
+	/// When each admin last tested a draft on their own devices.
+	tests: super::throttle::Tests,
 }
 
 impl Connection {
@@ -62,7 +66,22 @@ impl Connection {
 			service.url.clone(),
 			service.token.clone(),
 		);
-		Self { service, caller }
+		Self {
+			service,
+			caller,
+			kept: super::learn::Kept::default(),
+			tests: super::throttle::Tests::default(),
+		}
+	}
+
+	/// What each admin has done, as the Learn track last read it.
+	pub(crate) fn kept(&self) -> &super::learn::Kept {
+		&self.kept
+	}
+
+	/// When each admin last tested a draft.
+	pub(crate) fn tests(&self) -> &super::throttle::Tests {
+		&self.tests
 	}
 
 	/// Calls `op` as the app, and answers what the service said, unexplained:

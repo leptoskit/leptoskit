@@ -20,6 +20,8 @@ main [main]
       "Subscribers"
       div [topic-row]
         "news.product"
+        button [write-to:topic:news.product] label="Write a notification to the subscribers of news.product"
+          "Write a notification to this"
         "4"
     div [audiences-attributes]
       "Attributes"
@@ -29,8 +31,11 @@ main [main]
       div [attribute-row]
         "user.plan"
         "3"
-        "pro"
-        "3"
+        div [value-row]
+          "pro"
+          "3"
+          button [write-to:user.plan:pro] label="Write a notification to people whose plan is pro"
+            "Write a notification to this"
     div [audiences-categories]
       "Categories"
       "opted out"

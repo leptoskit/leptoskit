@@ -11,9 +11,11 @@ pub(crate) mod client;
 pub(crate) mod compose;
 pub(crate) mod delivery;
 pub(crate) mod launch;
+pub(crate) mod learn;
 pub(crate) mod list;
 pub(crate) mod results;
 pub(crate) mod routes;
+pub(crate) mod throttle;
 
 use std::fmt::Write as _;
 

@@ -2537,3 +2537,588 @@ async fn a_scheduled_launch_is_cancelled_through_the_admin() {
 	let (_, html) = page(&world, &mut ada, &results).await;
 	assert!(!outline(&html).contains("cancel-send"));
 }
+
+// ── Learn, the glossary, Audiences' shortcut, and A5's safeguards ──────
+//
+// The Notifications track's lessons tick themselves from what the service
+// holds and what the admin did; the glossary has the words; a row of
+// Audiences starts a draft already addressed; and the delivery card and
+// the test send carry the safeguards A5 left.
+
+fn learn_path() -> String {
+	format!("{BASE}/learn")
+}
+
+/// The Notifications card on the Learn hub.
+fn notifications_track(html: &str) -> String {
+	subtree(&regions(&outline(html), &["main"]), "learn-notifications")
+}
+
+/// Notes `note` as used, as the page does when the person does it.
+async fn use_note(world: &World, browser: &mut Browser, note: &str) {
+	let response = browser
+		.post_json(
+			&world.admin,
+			ADMIN,
+			&format!("{BASE}/api/preferences"),
+			serde_json::json!({ "kind": "use_note", "note": note }),
+		)
+		.await;
+	assert!(response.status().is_success(), "{:?}", response.status());
+}
+
+/// Whether lesson `slug`'s row on the hub says it's done.
+fn done(track: &str, slug: &str) -> bool {
+	track
+		.lines()
+		.any(|line| line.contains(&format!("[lesson:{slug}]")) && line.contains(": done\""))
+}
+
+/// `track` with each `just now` or `3 min ago` written `<when>`, which a
+/// slow run moves.
+fn undated(track: &str) -> String {
+	track
+		.lines()
+		.map(|line| {
+			let cut = line.find(" just now\"").or_else(|| {
+				let before = line.strip_suffix(" min ago\"")?;
+				let digits = before.trim_end_matches(|c: char| c.is_ascii_digit());
+				(digits.len() < before.len()).then_some(digits.len())
+			});
+			match cut {
+				Some(at) => format!("{} <when>\"", &line[..at]),
+				None => line.to_owned(),
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+const NOTIFICATION_LESSONS: [&str; 6] = [
+	"write-a-draft",
+	"address-it",
+	"read-the-workings",
+	"test-on-your-device",
+	"schedule-or-launch",
+	"read-the-results",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+
+	// Nothing done yet: every lesson is listed, to do.
+	let (status, html) = page(&world, &mut ada, &learn_path()).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let track = notifications_track(&html);
+	for slug in NOTIFICATION_LESSONS {
+		assert!(
+			track.contains(&format!("[lesson:{slug}]")),
+			"{slug}: {track}"
+		);
+		assert!(!done(&track, slug), "{slug}: {track}");
+	}
+	assert!(track.contains("0/6"), "{track}");
+
+	// Ada writes a draft and addresses it to a topic.
+	let (status, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let id = edited(&serde_json::from_str::<String>(&body).unwrap());
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({
+			"id": id,
+			"revision": 1,
+			"message": fields("Half price today"),
+			"audience": { "topic": "news.product" },
+		}),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (_, html) = page(&world, &mut ada, &learn_path()).await;
+	let track = notifications_track(&html);
+	assert!(done(&track, "write-a-draft"), "{track}");
+	assert!(done(&track, "address-it"), "{track}");
+	assert!(track.contains("You wrote “Spring sale”"), "{track}");
+	assert!(track.contains("news.product"), "{track}");
+	assert!(!done(&track, "test-on-your-device"), "{track}");
+
+	// The lesson on testing points at the test on her draft.
+	let (status, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/learn/notifications/test-on-your-device"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let lesson = regions(&outline(&html), &["main"]);
+	assert!(lesson.contains("[points-at:composer-test]"), "{lesson}");
+	assert!(
+		lesson.contains(&format!("href={BASE}/notifications/campaigns/{id}/edit")),
+		"{lesson}"
+	);
+	assert!(lesson.contains("Not yet."), "{lesson}");
+
+	// She opens the Workings, tests it on her phone, sends it, and reads
+	// its results.
+	use_note(&world, &mut ada, "notification-workings").await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_test",
+		serde_json::json!({ "id": id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (_, html) = page(&world, &mut ada, &learn_path()).await;
+	let track = notifications_track(&html);
+	assert!(done(&track, "read-the-workings"), "{track}");
+	assert!(done(&track, "test-on-your-device"), "{track}");
+	assert!(
+		track.contains("You sent a test of “Spring sale” to your own devices"),
+		"{track}"
+	);
+	assert!(!done(&track, "schedule-or-launch"), "{track}");
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_check",
+		serde_json::json!({ "id": id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let checked: serde_json::Value = serde_json::from_str(&body).unwrap();
+	let saved = campaign(&notifications, id).await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({ "id": id, "revision": saved.revision, "counted": checked["people"] }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	use_note(&world, &mut ada, "notification-results").await;
+
+	let (_, html) = page(&world, &mut ada, &learn_path()).await;
+	let track = notifications_track(&html);
+	for slug in NOTIFICATION_LESSONS {
+		assert!(done(&track, slug), "{slug}: {track}");
+	}
+	assert!(track.contains("You launched “Spring sale”"), "{track}");
+	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+	insta::assert_snapshot!("learn_notifications", undated(&track));
+
+	// Every lesson's page says it holds, and points at its station.
+	for slug in NOTIFICATION_LESSONS {
+		let (status, html) = page(
+			&world,
+			&mut ada,
+			&format!("{BASE}/learn/notifications/{slug}"),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{slug}: {html}");
+		let lesson = regions(&outline(&html), &["main"]);
+		assert!(lesson.contains("[points-at:"), "{slug}: {lesson}");
+		assert!(!lesson.contains("Not yet."), "{slug}: {lesson}");
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lessons_point_at_the_composers_stations() {
+	let (_notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+
+	for (slug, points_at) in [
+		("write-a-draft", "write-notification"),
+		("address-it", "workings-tab:notification:address"),
+		("read-the-workings", "workings-tab:notification:write"),
+		("test-on-your-device", "composer-test"),
+		("schedule-or-launch", "review-send"),
+		("read-the-results", "results-people"),
+	] {
+		let (status, html) = page(
+			&world,
+			&mut ada,
+			&format!("{BASE}/learn/notifications/{slug}"),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{slug}: {html}");
+		let lesson = regions(&outline(&html), &["main"]);
+		assert!(
+			lesson.contains(&format!("[points-at:{points_at}]")),
+			"{slug}: {lesson}"
+		);
+	}
+
+	let (status, _) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/learn/notifications/no-such-lesson"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_service_the_notifications_track_says_what_to_set() {
+	let world = world().await;
+	let mut ada = world.ada().await;
+
+	let (status, html) = page(&world, &mut ada, &learn_path()).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let track = notifications_track(&html);
+	assert!(
+		track.contains("LEPTOSKIT_SERVICE_NOTIFICATIONS_URL"),
+		"{track}"
+	);
+	assert!(track.contains("[lesson:write-a-draft]"), "{track}");
+	assert!(!done(&track, "write-a-draft"), "{track}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_that_doesnt_answer_leaves_the_track_unchecked_and_says_so() {
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	drop(listener);
+	let world = world_with_notifications(
+		Some(leptoskit_admin::NotificationsService::new(
+			&url,
+			NOTIFICATIONS_TOKEN,
+		)),
+		None,
+	)
+	.await;
+	let mut ada = world.ada().await;
+
+	let (status, html) = page(&world, &mut ada, &learn_path()).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let track = notifications_track(&html);
+	assert!(track.contains("didn't answer"), "{track}");
+	assert!(!done(&track, "write-a-draft"), "{track}");
+	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_may_read_notifications_sees_the_track_and_isnt_asked_for_it() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(NotificationRoles::default().read(["messaging"])),
+	)
+	.await;
+	let mut ada = world.ada().await;
+
+	let (status, html) = page(&world, &mut ada, &learn_path()).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(!html.contains("learn-notifications"), "{html}");
+	assert!(!html.contains("lesson:write-a-draft"), "{html}");
+	let (status, _) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/learn/notifications/write-a-draft"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert!(
+		notifications.rpc_calls().is_empty(),
+		"the service was asked"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lesson_says_what_a_reader_without_the_role_needs() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(
+			NotificationRoles::default()
+				.compose(["writer"])
+				.send(["writer"]),
+		),
+	)
+	.await;
+	let mut ada = world.ada().await;
+
+	let (_, html) = page(&world, &mut ada, &learn_path()).await;
+	let track = notifications_track(&html);
+	let row = |slug: &str| subtree(&track, &format!("lesson:{slug}"));
+	assert!(
+		row("write-a-draft").contains("Needs the role that writes notifications"),
+		"{track}"
+	);
+	assert!(
+		row("schedule-or-launch").contains("Needs the role that sends notifications"),
+		"{track}"
+	);
+	assert!(!row("read-the-workings").contains("Needs"), "{track}");
+
+	// Up next is never a lesson they can't do.
+	let up_next = subtree(&regions(&outline(&html), &["main"]), "up-next");
+	assert!(!up_next.contains("Write a draft"), "{up_next}");
+
+	let (_, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/learn/notifications/schedule-or-launch"),
+	)
+	.await;
+	let lesson = regions(&outline(&html), &["main"]);
+	assert!(
+		lesson.contains("Needs the role that sends notifications"),
+		"{lesson}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_glossary_explains_the_words_notifications_use() {
+	let world = world().await;
+	let mut ada = world.ada().await;
+
+	let (status, html) = page(&world, &mut ada, &format!("{BASE}/learn/glossary")).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let glossary = subtree(
+		&regions(&outline(&html), &["main"]),
+		"glossary-notifications",
+	);
+	for term in [
+		"Topic",
+		"Condition",
+		"Registry",
+		"Fanout",
+		"Opt-out",
+		"Provider acceptance",
+		"Silent message",
+	] {
+		assert!(
+			glossary.contains(&format!("\"{term}\"")),
+			"{term}: {glossary}"
+		);
+	}
+	insta::assert_snapshot!("glossary_notifications", glossary);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_of_audiences_starts_a_draft_already_addressed_to_it() {
+	let (notifications, world, _) = seeded().await;
+	let mut ada = world.ada().await;
+
+	// Every topic and every value shown offers it.
+	let path = format!("{BASE}/notifications/audiences");
+	let (status, html) = page(&world, &mut ada, &path).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let screen = regions(&outline(&html), &["main"]);
+	assert!(screen.contains("[write-to:topic:news.product]"), "{screen}");
+	assert!(screen.contains("[write-to:user.plan:pro]"), "{screen}");
+	assert_eq!(
+		screen.matches("[write-to:").count(),
+		screen.matches("[topic-row]").count() + screen.matches("[value-row]").count(),
+		"{screen}"
+	);
+
+	// Pressing one starts a draft as Ada, addressed to the row.
+	for (audience, target) in [
+		(
+			serde_json::json!({ "topic": "news.product" }),
+			leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		),
+		(
+			serde_json::json!({ "condition": "user.plan == 'pro'" }),
+			leptoskit_notifications::SendTarget::Condition("user.plan == 'pro'".into()),
+		),
+	] {
+		let (status, body) = op(
+			&world,
+			&mut ada,
+			"compose_new",
+			serde_json::json!({ "audience": audience }),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		let made = campaign(
+			&notifications,
+			edited(&serde_json::from_str::<String>(&body).unwrap()),
+		)
+		.await;
+		assert_eq!(made.draft.target, Some(target));
+		assert_eq!(made.created_by, "ada@example.com");
+	}
+
+	// One that isn't an audience is refused with why, before the service
+	// is asked to make anything.
+	notifications.authorizations.lock().unwrap().clear();
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_new",
+		serde_json::json!({ "audience": { "condition": "user.plan ==" } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+	assert!(body.contains("The audience isn't one"), "{body}");
+	assert!(
+		!asked(&notifications).contains(&"create_campaign".to_owned()),
+		"{:?}",
+		asked(&notifications)
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_may_only_read_audiences_isnt_offered_a_draft() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(NotificationRoles::default().compose(["writer"])),
+	)
+	.await;
+	let mut ada = world.ada().await;
+
+	let (status, html) = page(&world, &mut ada, &format!("{BASE}/notifications/audiences")).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(!html.contains("write-to:"), "{}", outline(&html));
+	let (status, _) = op(
+		&world,
+		&mut ada,
+		"compose_new",
+		serde_json::json!({ "audience": { "topic": "news.product" } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// A draft made through the service, shown at `visible_at` and expiring
+/// at `expires_at`.
+async fn scheduled_draft(
+	notifications: &NotificationsFixture,
+	visible_at: chrono::DateTime<chrono::Utc>,
+	expires_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> uuid::Uuid {
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CreateCampaign {
+			draft: leptoskit_notifications::campaign::CampaignDraft {
+				name: "Spring sale".into(),
+				spec: leptoskit_notifications::SendSpec {
+					category: "news".into(),
+					title: "Half price today".into(),
+					body: "Everything in the shop.".into(),
+					visible_at: Some(visible_at),
+					expires_at,
+					..leptoskit_notifications::SendSpec::default()
+				},
+				target: Some(leptoskit_notifications::SendTarget::Topic(
+					"news.product".into(),
+				)),
+				note: None,
+			},
+			by: "grace@example.com".into(),
+		})
+		.await
+		.unwrap()
+		.id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_delivery_card_warns_of_a_far_schedule_and_an_expiry_close_to_it() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let now = chrono::Utc::now();
+	let cautions = |html: &str| {
+		subtree(
+			&subtree(&outline(html), "composer-delivery"),
+			"delivery-caution",
+		)
+	};
+
+	let far = scheduled_draft(&notifications, now + chrono::Duration::days(40), None).await;
+	let (status, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/notifications/campaigns/{far}/edit"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let said = cautions(&html);
+	assert!(said.contains("more than 30 days ahead"), "{said}");
+	assert!(!said.contains("expires"), "{said}");
+
+	let soon = now + chrono::Duration::days(2);
+	let close = scheduled_draft(
+		&notifications,
+		soon,
+		Some(soon + chrono::Duration::minutes(30)),
+	)
+	.await;
+	let (_, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/notifications/campaigns/{close}/edit"),
+	)
+	.await;
+	let said = cautions(&html);
+	assert!(
+		said.contains("expires less than an hour after it shows"),
+		"{said}"
+	);
+	assert!(!said.contains("30 days"), "{said}");
+
+	let fine = scheduled_draft(&notifications, soon, Some(soon + chrono::Duration::days(1))).await;
+	let (_, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/notifications/campaigns/{fine}/edit"),
+	)
+	.await;
+	assert_eq!(cautions(&html), "", "nothing to warn of");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_sends_are_limited_per_admin() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		None,
+	)
+	.await;
+	let test = serde_json::json!({ "id": draft.id });
+
+	for _ in 0..10 {
+		let (status, body) = op(&world, &mut ada, "compose_test", test.clone()).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+	}
+
+	notifications.authorizations.lock().unwrap().clear();
+	let (status, body) = op(&world, &mut ada, "compose_test", test.clone()).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+	assert!(body.contains("10 tests"), "{body}");
+	assert_eq!(
+		asked(&notifications),
+		Vec::<String>::new(),
+		"the service wasn't asked"
+	);
+	let tested = events_of(&notifications, draft.id)
+		.await
+		.into_iter()
+		.filter(|event| event.kind == leptoskit_notifications::campaign::CampaignEventKind::Tested)
+		.count();
+	assert_eq!(tested, 10);
+
+	// The limit is Ada's own: Grace, another admin, isn't held by it. The
+	// admin can't tell who she is in the service, so she has nowhere to
+	// test, which it says.
+	let mut grace = Browser::default();
+	world.notes_sign_in(&mut grace, "grace@example.com").await;
+	world.promote("grace").await;
+	world.continue_with_notes(&mut grace).await;
+	let (status, body) = op(&world, &mut grace, "compose_test", test).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+	assert!(body.contains("can't tell who you are"), "{body}");
+}

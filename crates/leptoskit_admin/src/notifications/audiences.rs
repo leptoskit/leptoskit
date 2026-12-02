@@ -81,6 +81,7 @@ pub(crate) async fn catalogue(
 	connection: &Connection,
 	cursors: &Cursors,
 	now: DateTime<Utc>,
+	compose: bool,
 ) -> Result<Catalogue, Failure> {
 	let (overview, topics, keys, categories) = futures::try_join!(
 		connection.overview(),
@@ -152,5 +153,6 @@ pub(crate) async fn catalogue(
 		topics,
 		attributes,
 		categories,
+		compose,
 	})
 }
