@@ -408,7 +408,9 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		|| draft.estimate.clone(),
 		|writing| writing.audience().estimate.get(),
 	);
-	let card = components::card("2 · Audience").test_id("composer-audience");
+	let card = components::card("2 · Audience")
+		.station(crate::send_workings::DRAWER, "Address", "SendTarget")
+		.test_id("composer-audience");
 
 	let Some(writing) = writing.filter(|_| draft.editable) else {
 		return card

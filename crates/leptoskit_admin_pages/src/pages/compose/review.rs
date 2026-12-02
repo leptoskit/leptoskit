@@ -225,7 +225,37 @@ fn line(label: &str, id: &str, value: String) -> Element {
 		.child(Text(value).class("min-w-0 flex-1 text-sm text-[var(--admin-ink)]"))
 }
 
-/// Card 4: the manifest, the typed call, and the button.
+/// The Workings in five lines, one per station.
+fn workings_summary(lines: &[(&'static str, String)]) -> Element {
+	let mut list = View()
+		.class("flex-col gap-1 rounded-lg border border-[var(--admin-line)] px-3 py-2")
+		.test_id("review:workings")
+		.child(Text("Workings").class(style::LABEL));
+
+	for (station, line) in lines {
+		list = list.child(
+			View()
+				.class("flex-row flex-wrap gap-x-3 gap-y-0.5")
+				.test_id(format!(
+					"review-workings:{}",
+					station.to_lowercase().replace(' ', "-")
+				))
+				.child(
+					Text((*station).to_owned())
+						.class("w-[72px] shrink-0 text-sm font-semibold text-[var(--admin-ink)]"),
+				)
+				.child(
+					components::prose(line)
+						.class("min-w-0 flex-1 text-sm text-[var(--admin-ink-2)]"),
+				),
+		);
+	}
+
+	list
+}
+
+/// Card 4: the manifest, the Workings in five lines, the send as Rust,
+/// and the button.
 pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 	let message = writing.map_or_else(|| draft.message.clone(), |writing| writing.message.get());
 	let target = writing.map_or_else(
@@ -244,7 +274,9 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		|| draft.delivery.problem.clone(),
 		|writing| writing.scheduling().problem.get(),
 	);
-	let revision = writing.map_or(draft.revision, |writing| writing.revision.get());
+	let (summary, rust) = super::composing(draft, writing, |composing| {
+		(composing.summary(), composing.rust())
+	});
 	let title = if message.title.trim().is_empty() {
 		"No title yet".to_owned()
 	} else {
@@ -260,34 +292,31 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		When::Now if fields.expires.trim().is_empty() => "Now, as soon as it's sent".to_owned(),
 		_ => draft.delivery.words.clone(),
 	};
-	let key = draft
-		.id
-		.parse::<uuid::Uuid>()
-		.map(|id| leptoskit_notifications::campaign::launch_key(id, revision))
-		.unwrap_or_default();
 	let mut card = components::card("4 · Review")
+		.station(crate::send_workings::DRAWER, "Check", "check_send")
 		.test_id("composer-review")
 		.child(line("Message", "message", title))
 		.child(line("Audience", "audience", who))
 		.child(line("When", "when", when))
 		.child(line("Who may", "who-may", draft.sending.words.clone()))
+		.child(workings_summary(&summary))
 		.child(
 			View()
 				.class("flex-col gap-1")
 				.test_id("review:call")
-				.child(Text("What sending it calls, as the app").class(style::LABEL))
-				.child(components::paper_code(
-					&format!(
-						"launch_campaign(id, revision: {revision}, by: you)\n→ Send {{ \
-						 idempotency_key: \"{key}\", spec, target, validate_only: false }}"
-					),
-					"the call",
-				))
+				.child(Text("The send launching makes, as the app's Rust").class(style::LABEL))
+				.child(match &rust {
+					Some(rust) => components::paper_code(rust, "Rust"),
+					None => {
+						Text("Choose who it goes to first: the call needs an audience.")
+							.class(style::MUTED)
+					}
+				})
 				.child(
 					Text(
-						"The key is this revision's: pressing twice, or a retry, sends once. \
-						 Saving again makes a new revision, which the admin counts again before \
-						 sending.",
+						"As saved. The key is this revision's: pressing twice, or a retry, sends \
+						 once. Saving again makes a new revision, which the admin counts again \
+						 before sending.",
 					)
 					.class(style::MUTED),
 				),

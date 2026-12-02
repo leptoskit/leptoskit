@@ -27,6 +27,7 @@ use crate::components::Tone;
 use crate::model::notifications::Badge;
 use crate::model::notifications::Composer;
 use crate::model::notifications::Draft;
+use crate::model::notifications::Held;
 use crate::model::notifications::Limits;
 use crate::model::notifications::MessageFields;
 use crate::model::notifications::Priority;
@@ -35,6 +36,7 @@ use crate::model::notifications::Provider;
 use crate::model::notifications::Saved;
 use crate::model::notifications::Sound;
 use crate::model::notifications::State;
+use crate::send_workings::Composing;
 use crate::style;
 
 mod audience;
@@ -149,11 +151,22 @@ pub(crate) struct Writing {
 	scheduling: StoredValue<delivery::Scheduling>,
 	/// The review card's state.
 	reviewing: StoredValue<review::Reviewing>,
+	/// The draft as the admin's server last saved it, which the Workings
+	/// are drawn from.
+	held: RwSignal<Held>,
+	/// Who launching records.
+	by: StoredValue<String>,
 }
 
 impl Writing {
-	/// The draft as the page was made with it.
-	pub(crate) fn new(draft: &Draft) -> Self {
+	/// The draft as the page was made with it. Its Workings are drawn
+	/// again into `page` as saves, measures and counts come back, with
+	/// what changed marked in `workings`' open drawer.
+	pub(crate) fn new(
+		draft: &Draft,
+		page: RwSignal<crate::model::Page>,
+		workings: crate::workings::Workings,
+	) -> Self {
 		let nothing: leptoskit::hooks::Action = std::sync::Arc::new(|| ());
 		let writing = Self {
 			id: StoredValue::new(draft.id.clone()),
@@ -170,6 +183,8 @@ impl Writing {
 			addressing: StoredValue::new(audience::Addressing::new(draft)),
 			scheduling: StoredValue::new(delivery::Scheduling::new(draft)),
 			reviewing: StoredValue::new(review::Reviewing::new()),
+			held: RwSignal::new(draft.held.clone()),
+			by: StoredValue::new(draft.by.clone()),
 		};
 
 		// Only the browser waits for typing to stop: the server draws the
@@ -191,6 +206,7 @@ impl Writing {
 					move || writing.measure(),
 					MEASURE_AFTER,
 				));
+			writing.redraw_workings(page, workings);
 			let addressing = writing.addressing.get_value();
 			addressing
 				.estimate_soon
@@ -235,7 +251,74 @@ impl Writing {
 			}
 		}
 
+		let _ = (page, workings);
 		writing
+	}
+
+	/// The draft's Workings as the page holds it now.
+	pub(crate) fn composing<R>(self, draw: impl FnOnce(&Composing<'_>) -> R) -> R {
+		let held = self.held.get();
+		let proofs = self.proofs.get();
+		let estimate = self.audience().estimate.get();
+		let id = self.id.get_value();
+		let by = self.by.get_value();
+
+		draw(&Composing {
+			id: &id,
+			// A save sets the revision, then what it saved: the Workings
+			// are drawn once, from the second.
+			revision: self.revision.get_untracked(),
+			by: &by,
+			held: &held,
+			proofs: &proofs,
+			estimate: &estimate,
+		})
+	}
+
+	/// Draws the Workings into `page` whenever what they show changes,
+	/// marking the lines that changed and saying so in the open drawer.
+	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+	fn redraw_workings(
+		self,
+		page: RwSignal<crate::model::Page>,
+		workings: crate::workings::Workings,
+	) {
+		leptos::prelude::Effect::new(move |_| {
+			#[expect(
+				clippy::redundant_closure_for_method_calls,
+				reason = "the method names one lifetime, and the closure needs any"
+			)]
+			let mut next = self.composing(|composing| composing.drawer());
+			let tab = workings.ask.get_untracked();
+			let change = page.with_untracked(|page| {
+				match page {
+					crate::model::Page::Composer(composer) => {
+						composer.drawers.first().and_then(|before| {
+							crate::analytics::swap::mark(before, &mut next, &tab)
+						})
+					}
+					_ => None,
+				}
+			});
+			page.update(|page| {
+				if let crate::model::Page::Composer(composer) = page {
+					composer.drawers = vec![next];
+				}
+			});
+
+			if let Some(change) = change
+				&& workings
+					.open
+					.with_untracked(|open| open.as_deref() == Some(crate::send_workings::DRAWER))
+			{
+				workings.open_station(&format!(
+					"{}|{}",
+					crate::send_workings::DRAWER,
+					change.station.to_lowercase()
+				));
+				workings.announce_change(Some(change.status()), change.line);
+			}
+		});
 	}
 
 	/// Changes the fields with `change`, then saves and measures once the
@@ -308,8 +391,12 @@ impl Writing {
 	/// the delivery's change the save carried, when it carried one.
 	fn saved(self, answer: Result<Saved, String>, again: bool, carried: Option<u32>) {
 		match answer {
-			Ok(Saved::Saved { revision }) => {
+			Ok(Saved::Saved { revision, held }) => {
 				self.revision.set(revision);
+
+				if let Some(held) = held {
+					self.held.set(*held);
+				}
 
 				if let Some(change) = carried {
 					self.delivery_saved(change);
@@ -646,20 +733,79 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 		.child(
 			View()
 				.class("flex-row items-start gap-5 max-xl:flex-col")
-				.child(
-					View()
-						.class("min-w-0 flex-1 flex-col gap-5 max-xl:w-full")
-						.child(message_card(draft, &message, open, writing))
-						.child(audience::card(draft, writing))
-						.child(delivery::card(draft, writing))
-						.child(review::card(draft, writing)),
-				)
+				.child(margin_rail(vec![
+					message_card(draft, &message, open, writing),
+					audience::card(draft, writing),
+					delivery::card(draft, writing),
+					review::card(draft, writing),
+				]))
 				.child(
 					View()
 						.class("w-[380px] shrink-0 flex-col gap-4 max-xl:w-full")
 						.child(proofs_card(draft, &message, &proofs)),
 				),
 		)
+}
+
+/// Draws with the draft's Workings: as the page holds it, or as it was
+/// drawn.
+pub(crate) fn composing<R>(
+	draft: &Draft,
+	writing: Option<Writing>,
+	draw: impl FnOnce(&Composing<'_>) -> R,
+) -> R {
+	match writing {
+		Some(writing) => writing.composing(draw),
+		None => {
+			draw(&Composing {
+				id: &draft.id,
+				revision: draft.revision,
+				by: &draft.by,
+				held: &draft.held,
+				proofs: &draft.proofs,
+				estimate: &draft.estimate,
+			})
+		}
+	}
+}
+
+/// The cards, down a margin rail that echoes the Workings rail: a mint dot
+/// beside each card, joined by the line. Phones have no margin for it.
+fn margin_rail(cards: Vec<Element>) -> Element {
+	let count = cards.len();
+	let mut column = View()
+		.class("min-w-0 flex-1 flex-col max-xl:w-full")
+		.test_id("margin-rail");
+
+	for (index, card) in cards.into_iter().enumerate() {
+		let line = match index {
+			0 => "absolute left-[6px] top-6 bottom-0 w-0.5 bg-[#14bf9b]",
+			last if last + 1 == count => "absolute left-[6px] top-0 h-6 w-0.5 bg-[#5ef2c2]",
+			_ => "absolute left-[6px] top-0 bottom-0 w-0.5 bg-[#14bf9b]",
+		};
+		column = column.child(
+			View()
+				.class("flex-row gap-3")
+				.child(
+					View()
+						.class("relative w-3.5 shrink-0 max-sm:hidden")
+						.aria_hidden(true)
+						.child(View().class(line))
+						.child(View().class(
+							"absolute left-0 top-[18px] h-3.5 w-3.5 rounded-full border-[3px] \
+							 border-[#5ef2c2] bg-[var(--admin-surface)]",
+						)),
+				)
+				.child(
+					View()
+						.class("min-w-0 flex-1 flex-col")
+						.class(if index + 1 == count { "" } else { "pb-5" })
+						.child(card),
+				),
+		);
+	}
+
+	column
 }
 
 /// A setter of one of the message's text fields.
@@ -922,6 +1068,7 @@ fn message_card(
 	.test_id("advanced");
 
 	components::card("1 · Message")
+		.station(crate::send_workings::DRAWER, "Write", "SendSpec")
 		.test_id("composer-message")
 		.child(name)
 		.child(category)
@@ -1136,6 +1283,7 @@ fn delivery_hints(
 fn proofs_card(draft: &Draft, message: &MessageFields, proofs: &Proofs) -> Element {
 	let mut card = components::card("Proofs")
 		.aside("approximate")
+		.station(crate::send_workings::DRAWER, "Deliver", "preview_push")
 		.test_id("proofs")
 		.child(
 			Text(

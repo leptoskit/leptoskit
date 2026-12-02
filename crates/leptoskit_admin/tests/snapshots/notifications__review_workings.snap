@@ -1,0 +1,28 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "anonymous(subtree(&outline, \"review:workings\"))"
+---
+div [review:workings]
+  "Workings"
+  div [review-workings:write]
+    "Write"
+    "news"
+    "· “Half price \"today\"” · 4 options"
+  div [review-workings:address]
+    "Address"
+    "topic"
+    "news"
+    "· walks the topic index"
+  div [review-workings:check]
+    "Check"
+    "passes"
+    "check_send"
+    "· nobody yet"
+  div [review-workings:fan-out]
+    "Fan out"
+    "1"
+    "sends"
+    "row · no batches"
+  div [review-workings:deliver]
+    "Deliver"
+    "goes now · revision 1, sent once"

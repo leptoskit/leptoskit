@@ -26,6 +26,11 @@ use leptoskit_admin_pages::model::notifications::Reason;
 use leptoskit_admin_pages::model::notifications::Sent;
 use leptoskit_admin_pages::model::notifications::Step;
 use leptoskit_admin_pages::model::notifications::Tab;
+use leptoskit_admin_pages::send_workings;
+use leptoskit_admin_pages::send_workings::Bench;
+use leptoskit_admin_pages::send_workings::Counts;
+use leptoskit_admin_pages::send_workings::Deliver;
+use leptoskit_admin_pages::workings::Drawer;
 use leptoskit_notifications::MessageKind;
 use leptoskit_notifications::SendSpec;
 use leptoskit_notifications::SendState;
@@ -51,7 +56,7 @@ pub(crate) async fn campaign(
 	connection: &Connection,
 	id: uuid::Uuid,
 	now: DateTime<Utc>,
-) -> Result<Found<(String, Ledger)>, Failure> {
+) -> Result<Found<(String, Ledger, Vec<Drawer>)>, Failure> {
 	let campaign = match connection.campaign(id).await? {
 		Found::Here(campaign) => campaign,
 		Found::Missing(message) => return Ok(Found::Missing(message)),
@@ -143,6 +148,25 @@ pub(crate) async fn campaign(
 		.iter()
 		.map(|event| event_of(event, now))
 		.collect();
+	// What was sent, once it was: the spec the service stored with the
+	// send, or the launched draft's when retention pruned it.
+	let drawers = match &campaign.send_key {
+		Some(key) if campaign.state != CampaignState::Draft => {
+			let spec = report
+				.as_ref()
+				.and_then(|report| report.spec.clone())
+				.unwrap_or_else(|| campaign.draft.spec.clone());
+			vec![workings(
+				key,
+				&spec,
+				campaign.draft.target.as_ref(),
+				sent.as_ref(),
+				pending.as_deref(),
+				&message.schedule,
+			)]
+		}
+		_ => Vec::new(),
+	};
 
 	Ok(Found::Here((
 		campaign.draft.name.clone(),
@@ -158,7 +182,31 @@ pub(crate) async fn campaign(
 			events,
 			cancel,
 		},
+		drawers,
 	)))
+}
+
+/// The Workings of a send that was made, filled with what it was and what
+/// it came to.
+fn workings(
+	key: &str,
+	spec: &SendSpec,
+	target: Option<&SendTarget>,
+	sent: Option<&Sent>,
+	pending: Option<&str>,
+	when: &str,
+) -> Drawer {
+	send_workings::drawer(&Bench {
+		key,
+		spec,
+		target,
+		proofs: None,
+		counts: match (sent, pending) {
+			(Some(sent), _) => Counts::Sent(sent),
+			(None, why) => Counts::Uncounted(why.unwrap_or("nothing was counted")),
+		},
+		deliver: Deliver::Sent { when },
+	})
 }
 
 /// What a campaign with nothing to count says instead.
@@ -181,7 +229,7 @@ pub(crate) async fn send(
 	connection: &Connection,
 	key: String,
 	now: DateTime<Utc>,
-) -> Result<Found<(String, Ledger)>, Failure> {
+) -> Result<Found<(String, Ledger, Vec<Drawer>)>, Failure> {
 	let report = match connection.report(key.clone()).await? {
 		Found::Here(report) => report,
 		Found::Missing(message) => return Ok(Found::Missing(message)),
@@ -201,6 +249,15 @@ pub(crate) async fn send(
 
 	let message = message(&spec, Some(&report.target), now);
 	let sent = sent(connection, &report).await?;
+	let target = estimate_target(&report.target);
+	let drawer = workings(
+		&key,
+		&spec,
+		target.as_ref(),
+		Some(&sent),
+		None,
+		&message.schedule,
+	);
 
 	Ok(Found::Here((
 		key.clone(),
@@ -216,6 +273,7 @@ pub(crate) async fn send(
 			events: Vec::new(),
 			cancel: None,
 		},
+		vec![drawer],
 	)))
 }
 

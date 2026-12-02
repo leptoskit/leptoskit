@@ -4,6 +4,11 @@ expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.
 ---
 div [composer-audience]
   "2 · Audience"
+  button [workings-tab:notification:address] label="Show workings: Address, SendTarget"
+    div [mint-piece]
+    "Workings"
+    span [mint-source]
+      "SendTarget"
   div [field:audience]
     "Who it goes to"
     div role=radiogroup label="Who it goes to"

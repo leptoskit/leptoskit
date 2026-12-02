@@ -37,6 +37,7 @@ use leptoskit_admin_pages::model::notifications::Delivery;
 use leptoskit_admin_pages::model::notifications::DeliveryFields;
 use leptoskit_admin_pages::model::notifications::Devices;
 use leptoskit_admin_pages::model::notifications::Draft;
+use leptoskit_admin_pages::model::notifications::Held;
 use leptoskit_admin_pages::model::notifications::Launched;
 use leptoskit_admin_pages::model::notifications::Limits;
 use leptoskit_admin_pages::model::notifications::MessageFields;
@@ -467,6 +468,11 @@ impl Composing {
 			)));
 		}
 
+		// What the Workings are drawn from, once it is saved.
+		let held = Held {
+			spec: draft.spec.clone(),
+			target: draft.target.clone(),
+		};
 		let answer = self
 			.connection
 			.call(leptoskit_notifications::campaign::UpdateCampaign {
@@ -481,6 +487,7 @@ impl Composing {
 			Ok(saved) => {
 				Ok(Saved::Saved {
 					revision: saved.revision,
+					held: Some(Box::new(held)),
 				})
 			}
 			Err(FnError::Network(message)) => Err(self.failed(&FnError::Network(message))),
@@ -789,21 +796,9 @@ async fn writer(
 			 LEPTOSKIT_SERVICE_NOTIFICATIONS_URL and _TOKEN where it runs.",
 		)
 	})?;
-	let account = access::main_site_account(&inner.db, me.account)
+	let (account, who) = recorded_as(admin, me.account)
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?;
-	let who = match &account {
-		Some(account) => account.email.clone().or_else(|| account.name.clone()),
-		None => None,
-	};
-	let who = match who {
-		Some(who) => who,
-		None => {
-			access::display_name(&inner.db, me.account)
-				.await
-				.map_err(|error| rpc::Error::server(error.to_string()))?
-		}
-	};
 	let broadcasting = Broadcasting::new(
 		&inner.notification_roles,
 		admin.may(&roles, NotificationCapability::Broadcast),
@@ -821,6 +816,25 @@ async fn writer(
 		zone: super::delivery::chosen_zone(headers)
 			.unwrap_or_else(|| super::delivery::DEFAULT_ZONE.to_owned()),
 	})
+}
+
+/// The signed-in admin's main-site account, and who what they do is
+/// recorded as: its email, else its name, else their name in the admin.
+async fn recorded_as(
+	admin: &Admin,
+	account: leptoskit_db::Id<leptoskit_auth::Account>,
+) -> Result<(Option<crate::MainSiteAccount>, String), crate::AdminError> {
+	let inner = admin.inner();
+	let found = access::main_site_account(&inner.db, account).await?;
+	let who = match found
+		.as_ref()
+		.and_then(|found| found.email.clone().or_else(|| found.name.clone()))
+	{
+		Some(who) => who,
+		None => access::display_name(&inner.db, account).await?,
+	};
+
+	Ok((found, who))
 }
 
 /// `POST {BASE}/rpc/<name>`: one of the composer's operations, run as the
@@ -991,6 +1005,7 @@ async fn edit(
 	};
 	let editable = admin.may(&gate.roles, NotificationCapability::Compose);
 	let chosen = super::delivery::chosen_zone(&headers);
+	let mut drawers = Vec::new();
 	let (title, state) = match (
 		admin.inner().notifications.as_ref(),
 		id.parse::<uuid::Uuid>(),
@@ -1072,7 +1087,30 @@ async fn edit(
 						)
 						.await,
 						sending: sending(&admin, &gate.roles),
+						held: Held {
+							spec: campaign.draft.spec.clone(),
+							target: campaign.draft.target.clone(),
+						},
+						by: match account {
+							Some(account) => {
+								recorded_as(&admin, account)
+									.await
+									.map_or_else(|_| gate.who.clone(), |(_, who)| who)
+							}
+							None => gate.who.clone(),
+						},
 					};
+					drawers = vec![
+						leptoskit_admin_pages::send_workings::Composing {
+							id: &draft.id,
+							revision: draft.revision,
+							by: &draft.by,
+							held: &draft.held,
+							proofs: &draft.proofs,
+							estimate: &draft.estimate,
+						}
+						.drawer(),
+					];
 					(
 						campaign.draft.name.clone(),
 						State::Connected(Box::new(draft)),
@@ -1085,7 +1123,11 @@ async fn edit(
 		State::Missing(_) => StatusCode::NOT_FOUND,
 		_ => StatusCode::OK,
 	};
-	let page = Page::Composer(Box::new(Composer { title, state }));
+	let page = Page::Composer(Box::new(Composer {
+		title,
+		state,
+		drawers,
+	}));
 
 	super::routes::render(&admin, &gate, &headers, page, status).await
 }

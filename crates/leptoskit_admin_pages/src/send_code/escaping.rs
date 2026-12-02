@@ -1,0 +1,30 @@
+call_as_app(leptoskit_notifications::Send {
+    idempotency_key: r#"quote-"and"-back\slash"#.into(),
+    spec: leptoskit_notifications::SendSpec {
+        category: "news".into(),
+        title: r#"She said "hi" \o/"#.into(),
+        body: "Line one\nLine two\tand a tab, an emoji 🎉, braces {} and a \u{202e}flip".into(),
+        data: Some(r##"{"quote":"\"#"}"##.into()),
+        visible_at: None,
+        expires_at: None,
+        options: leptoskit_notifications::MessageOptions {
+            kind: leptoskit_notifications::MessageKind::Notification,
+            priority: None,
+            image: None,
+            sound: None,
+            badge: None,
+            link: None,
+            collapse_key: None,
+            push_ttl: None,
+            android: None,
+            apple: None,
+            web: None,
+        },
+        variants: std::collections::BTreeMap::new(),
+        local_time: None,
+        label: None,
+    },
+    target: leptoskit_notifications::SendTarget::Condition("user.country == 'United Kingdom'".into()),
+    validate_only: false,
+})
+.await?
