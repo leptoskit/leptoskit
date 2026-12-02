@@ -18,7 +18,7 @@ use axum::routing::get;
 use axum::routing::post;
 use leptoskit_admin_pages::model::Section;
 use leptoskit_analytics::query::Query;
-use leptoskit_analytics::service::tables::Tile;
+use leptoskit_analytics::service::query::Tile;
 use leptoskit_auth::SignedIn;
 use serde::Deserialize;
 use serde_json::json;

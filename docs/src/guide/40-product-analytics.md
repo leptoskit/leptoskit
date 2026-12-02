@@ -74,6 +74,13 @@ Your server can ask the service about its persons: list them, read one with thei
 
 Once events are stored, the next question is always the same one asked in a spreadsheet: how many, of what, over which days, and how does that compare with last week? Writing that question as SQL by hand means every chart reimplements time buckets, property filters, and "count people, not events", and one unescaped property name away from a broken table. The analytics service answers it with one operation that takes a **query** — a small typed value, not a string — and returns the series, the steps, or the grid behind it.
 
+Your server calls these operations, and the person operations above, through `leptoskit_analytics`'s `ops` feature. It brings the operations and the values they answer with, but not the service itself: no database, and none of the service's code runs in your server.
+
+```toml
+# Cargo.toml (your app's server)
+leptoskit_analytics = { version = "0.3", features = ["ops"] }
+```
+
 A query is a Rust value your server builds and checks at compile time. Here is "sign-ups per day over the last week, beside the week before":
 
 ```rust
@@ -92,14 +99,9 @@ let question = Query::Trends(TrendsQuery {
 
 // On your server, as the app, with the service's token: your admin's
 // sign-in decided, above this line, that they may look.
-let answer = leptoskit_rpc::server::call_as(
-    &db,
-    leptoskit_rpc::server::Identity::anonymous()
-        .with_caller(leptoskit_rpc::server::APP_CALLER.to_owned()),
-    None,
-    leptoskit_analytics::service::query::Run { query: question },
-)
-.await?;
+let answer =
+    leptoskit_rpc::client::call_as_app(leptoskit_analytics::service::query::Run { query: question })
+        .await?;
 let leptoskit_analytics::query::QueryResult::Trends(trends) = answer.result else {
     unreachable!("the question was a trend");
 };

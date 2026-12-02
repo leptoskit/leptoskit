@@ -5,6 +5,9 @@
 //! depends on nothing, so it adds little to an app's bundle. With the `service`
 //! feature, it's the analytics service itself: a process of its own, with its
 //! own database, which `lk` runs when an app declares `[services.analytics]`.
+//! With the `ops` feature, it's the service's reads without the service:
+//! the operations' declarations and the views they answer with, so the
+//! admin and an app's server can call them without compiling the service.
 //!
 //! The design, and what's built so far, is in the repository's
 //! `docs/agents/analytics-service.md`.
@@ -14,7 +17,7 @@ pub mod client;
 pub mod query;
 pub mod wire;
 
-#[cfg(feature = "service")]
+#[cfg(feature = "ops")]
 pub mod service;
 
 /// The service's name: the `[services.analytics]` table in the app's

@@ -8,14 +8,17 @@
 //! §11's resumable stream with sampling, pause, and the faceted filter
 //! syntax is step 5's work; this is the ring and the stream it feeds.
 
+#[cfg(feature = "service")]
 use std::collections::VecDeque;
 
 use leptoskit_rpc as rpc;
 use serde::Deserialize;
 use serde::Serialize;
 
+#[cfg(feature = "service")]
 use super::accept::Row;
 
+#[cfg(feature = "service")]
 /// The most events the ring holds, §11's default. Dropping beyond it only
 /// loses what a tail can't show anyway: a reconnecting client that missed
 /// more than this is told how far behind it is.
@@ -45,12 +48,14 @@ impl rpc::Resumable for TailEvent {
 	}
 }
 
+#[cfg(feature = "service")]
 /// The ring itself. Cloning [`Ingest`](super::Ingest) shares one ring.
 #[derive(Default)]
 pub struct Tail {
 	events: std::sync::Mutex<Ring>,
 }
 
+#[cfg(feature = "service")]
 #[derive(Default)]
 struct Ring {
 	events: VecDeque<TailEvent>,
@@ -59,6 +64,7 @@ struct Ring {
 	next_seq: u64,
 }
 
+#[cfg(feature = "service")]
 impl Tail {
 	/// An empty ring.
 	#[must_use]
@@ -139,7 +145,7 @@ impl Tail {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "service"))]
 mod tests {
 	use std::sync::atomic::AtomicU8;
 	use std::sync::atomic::Ordering;

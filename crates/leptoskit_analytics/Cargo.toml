@@ -107,7 +107,7 @@ default = []
 # Building the service: ingestion, storage, and the binary. Only `lk` turns
 # this on, when it builds the service; the app never does.
 service = [
-	"insights",
+	"ops",
 	"typed",
 	"dep:chrono",
 	"dep:flate2",
@@ -125,6 +125,20 @@ service = [
 	"leptoskit_rpc/live",
 	"leptoskit_rpc/server",
 	"leptoskit_rpc/sqlite",
+]
+# The service's reads without the service: the operations in
+# `service::query` and `service::read`, and the views they answer with.
+# What the admin, or an app's server reading its own analytics, depends on.
+# No database and no operation bodies: `tests/dependencies.rs` keeps it so.
+ops = [
+	"insights",
+	"dep:leptoskit_rpc",
+	"dep:serde",
+	"dep:serde_json",
+	"dep:schemars",
+	"dep:uuid",
+	"schemars/uuid1",
+	"uuid/serde",
 ]
 # `#[derive(Event)]`, for typed events. A proc macro: it adds nothing to
 # an app's bundle.
