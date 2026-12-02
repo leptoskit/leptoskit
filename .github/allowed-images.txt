@@ -100,6 +100,8 @@ benchmarks/arena/apps/react-native/tier/android/app/src/main/res/mipmap-xxhdpi/i
 benchmarks/arena/apps/react-native/tier/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
 benchmarks/arena/apps/react-native/tier/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 benchmarks/arena/apps/react-native/tier/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+# The Cloud console's favicon, the brand mark compiled into the server.
+crates/leptoskit_cloud_app/assets/favicon.svg
 # Licensed input pictures for the depth model's spatial regression tests.
 crates/leptoskit_depth/tests/fixtures/corridor.jpg
 crates/leptoskit_depth/tests/fixtures/kitchen.jpg

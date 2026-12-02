@@ -32,6 +32,7 @@ pub const OUTPUT_NAME: &str = "leptoskit_cloud_app";
 
 const MONO: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Latin.woff2");
 const HAND: &[u8] = include_bytes!("../../assets/fonts/SkribbleNotoSketch-Latin.woff2");
+const FAVICON: &[u8] = include_bytes!("../../assets/favicon.svg");
 
 /// The leptos options the console renders with. `site` is the directory the
 /// client build wrote, holding `pkg/`.
@@ -76,6 +77,7 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 			move || shell(options.clone())
 		})
 		.fallback(render)
+		.route(style::FAVICON_PATH, get(|| async { favicon() }))
 		.route(
 			&format!("{}/{}", style::FONT_PATH, style::MONO_FONT),
 			get(|| async { font(MONO) }),
@@ -148,6 +150,26 @@ fn font(bytes: &'static [u8]) -> impl IntoResponse {
 			),
 		],
 		bytes,
+	)
+}
+
+/// The console's mark, linked by [`shell`] and served whether or not a client
+/// build is installed.
+fn favicon() -> impl IntoResponse {
+	(
+		[
+			(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("image/svg+xml"),
+			),
+			// A day, not the fonts' year: the bytes change with a deploy,
+			// while the address stays the same.
+			(
+				header::CACHE_CONTROL,
+				HeaderValue::from_static("public, max-age=86400"),
+			),
+		],
+		FAVICON,
 	)
 }
 

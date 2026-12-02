@@ -668,7 +668,7 @@ async fn sign_in_offers_only_the_methods_the_server_set_up() {
 }
 
 #[tokio::test]
-async fn the_faces_are_served_and_kept() {
+async fn the_faces_and_the_mark_are_served_and_kept() {
 	let _one = one_server().await;
 	let app = Console::start(false).await;
 	let font = app.get("/_leptoskit/fonts/skribble-mono.woff2", None).await;
@@ -677,6 +677,37 @@ async fn the_faces_are_served_and_kept() {
 	app.get("/_leptoskit/fonts/skribble-sketch.woff2", None)
 		.await
 		.expect(200);
+
+	let favicon = app.get("/_leptoskit/favicon.svg", None).await;
+	favicon.expect(200);
+	assert_eq!(favicon.content_type.as_deref(), Some("image/svg+xml"));
+	assert!(favicon.text.starts_with("<svg"), "{}", favicon.text);
+	assert_eq!(
+		favicon.cache_control.as_deref(),
+		Some("public, max-age=86400")
+	);
+	assert!(
+		favicon.content_security_policy.is_none(),
+		"{:?}",
+		favicon.content_security_policy
+	);
+
+	let sign_in = app.get("/sign-in", None).await;
+	sign_in.expect(200);
+	for expected in [
+		"rel=\"icon\"",
+		"type=\"image/svg+xml\"",
+		"href=\"/_leptoskit/favicon.svg\"",
+	] {
+		assert!(
+			sign_in.text.contains(expected),
+			"{expected} missing from /sign-in"
+		);
+	}
+	assert!(
+		!sign_in.text.contains("href=\"data:,\""),
+		"/sign-in still links an empty icon"
+	);
 }
 
 #[tokio::test]

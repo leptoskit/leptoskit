@@ -82,6 +82,9 @@ pub const MONO_FONT: &str = "skribble-mono.woff2";
 /// The hand face's file name under [`FONT_PATH`].
 pub const HAND_FONT: &str = "skribble-sketch.woff2";
 
+/// Where the server serves the console's mark, the browser's tab icon.
+pub const FAVICON_PATH: &str = "/_leptoskit/favicon.svg";
+
 /// Which appearance's values to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {
