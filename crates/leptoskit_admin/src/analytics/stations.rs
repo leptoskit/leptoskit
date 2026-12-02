@@ -316,10 +316,10 @@ fn tables() -> &'static [Table] {
 	TABLES.get_or_init(|| {
 		let mut tables = Vec::new();
 
-		for migration in leptoskit_analytics::service::MIGRATIONS {
+		for sql in leptoskit_analytics::service::MIGRATION_SQL {
 			let mut current: Option<Table> = None;
 
-			for line in migration.sql.lines() {
+			for line in sql.lines() {
 				let line = line.trim();
 
 				if let Some(rest) = line.strip_prefix("CREATE TABLE \"") {

@@ -20,8 +20,9 @@ leptos = { workspace = true, features = ["ssr"] }
 leptos_axum = { workspace = true }
 leptoskit = { workspace = true, features = ["web", "apm", "db"] }
 leptoskit_admin_pages = { workspace = true, features = ["ssr"] }
-# The analytics service's reads, without the service itself.
-leptoskit_analytics = { workspace = true, features = ["ops"] }
+# The analytics service's reads, without the service itself, and `typed`
+# for the wire format's typed events, which the Workings measure.
+leptoskit_analytics = { workspace = true, features = ["ops", "typed"] }
 leptoskit_auth = { workspace = true, features = ["axum", "oauth", "sqlite"] }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
