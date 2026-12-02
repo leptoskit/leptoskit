@@ -146,9 +146,8 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 	);
 
 	// The service, built from this checkout instead of crates.io. The app
-	// targets only the web: with phones in `app.platforms`, `leptoskit dev`
-	// builds their guests after the app server starts, and doesn't take
-	// SIGTERM until they're built.
+	// targets only the web, so `leptoskit dev` doesn't also build a guest for
+	// each phone in `app.platforms`, which this journey doesn't use.
 	let config = project.join(leptoskit_config::CONFIG_FILE);
 	let text = std::fs::read_to_string(&config).expect("read leptoskit.toml");
 	let platforms = text.find("platforms = [").expect("app.platforms");
