@@ -5,6 +5,9 @@
 //!
 //! The `ops` feature is the service's reads without the service, for the
 //! admin and an app's server: it compiles no database and no server.
+//!
+//! Analytics is opt in: `leptoskit` with its default features, and `lk`,
+//! compile none of it. The admin, which reads it, is installed on its own.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -63,6 +66,34 @@ fn the_operations_compile_none_of_the_service() {
 	);
 }
 
+/// Packages that only an app which asks for analytics compiles.
+const ANALYTICS: &[&str] = &[
+	"leptoskit_analytics",
+	"leptoskit_admin",
+	"leptoskit_admin_pages",
+];
+
+#[test]
+fn neither_leptoskit_nor_lk_compiles_analytics() {
+	for package in ["leptoskit", "leptoskit_cli"] {
+		let tree = tree_of(package, &[], None, "normal,build");
+		let found: Vec<&str> = tree
+			.lines()
+			.filter_map(|line| line.split_whitespace().next())
+			.filter(|name| ANALYTICS.contains(name))
+			.collect();
+		assert!(
+			found.is_empty(),
+			"{package} with its default features depends on {found:?}:\n{tree}"
+		);
+		assert!(
+			tree.lines()
+				.any(|line| line.starts_with(&format!("{package} "))),
+			"the tree is {package}'s:\n{tree}"
+		);
+	}
+}
+
 fn check(features: &[&str]) {
 	let tree = tree(features, Some("wasm32-unknown-unknown"));
 	let found: Vec<&str> = tree
@@ -82,6 +113,12 @@ fn check(features: &[&str]) {
 /// The normal dependencies `cargo tree` lists for these features, one
 /// package per line, for `target` or else the host.
 fn tree(features: &[&str], target: Option<&str>) -> String {
+	tree_of("leptoskit_analytics", features, target, "normal")
+}
+
+/// The dependencies of `package` along `edges` that `cargo tree` lists for
+/// these features, one package per line, for `target` or else the host.
+fn tree_of(package: &str, features: &[&str], target: Option<&str>, edges: &str) -> String {
 	let output = Command::new(env!("CARGO"))
 		.arg("tree")
 		.args(features)
@@ -94,9 +131,9 @@ fn tree(features: &[&str], target: Option<&str>) -> String {
 		.args([
 			"--offline",
 			"--package",
-			"leptoskit_analytics",
+			package,
 			"--edges",
-			"normal",
+			edges,
 			"--prefix",
 			"none",
 			"--format",
