@@ -586,3 +586,31 @@ fn restore_refuses_identical_paths() {
 	);
 	assert!(!previous.exists());
 }
+
+#[test]
+fn a_repository_registers_its_apm_environment_under_either_table() {
+	use leptoskit_config::infra::InfraApm;
+	use leptoskit_config::infra::InfraPlugins;
+
+	let staging = InfraApm {
+		environment: "staging".into(),
+		..InfraApm::default()
+	};
+
+	assert_eq!(environment(&InfraPlugins::default()), "production");
+	assert_eq!(
+		environment(&InfraPlugins {
+			apm: Some(staging.clone()),
+			..InfraPlugins::default()
+		}),
+		"staging"
+	);
+	assert_eq!(
+		environment(&InfraPlugins {
+			analytics: Some(staging),
+			..InfraPlugins::default()
+		}),
+		"staging",
+		"the old table name still registers its environment"
+	);
+}

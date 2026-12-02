@@ -257,15 +257,57 @@ impl Default for InfraPostgres {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct InfraPlugins {
-	pub analytics: Option<InfraAnalytics>,
+	/// Route metrics and request correlation in the app's own process.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub apm: Option<InfraApm>,
+	/// The old name of `apm`, accepted with a warning until the next
+	/// release. Rename the table to `[infra.plugins.apm]`.
+	// Read it through `apm()`, which takes either table.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(extend("deprecated" = true)))]
+	pub analytics: Option<InfraApm>,
 }
+
+impl InfraPlugins {
+	/// The APM plugin, under `[infra.plugins.apm]` or its old name,
+	/// `[infra.plugins.analytics]`.
+	#[must_use]
+	pub const fn apm(&self) -> Option<&InfraApm> {
+		match &self.apm {
+			Some(apm) => Some(apm),
+			None => self.analytics.as_ref(),
+		}
+	}
+
+	/// What to tell someone still using an old name, if they are.
+	#[must_use]
+	pub fn renamed(&self) -> Option<&'static str> {
+		self.analytics.is_some().then_some(
+			"[infra.plugins.analytics] is now [infra.plugins.apm]: rename the table. The old name \
+			 is accepted until the next release.",
+		)
+	}
+
+	fn problem(&self) -> Option<String> {
+		if self.apm.is_some() && self.analytics.is_some() {
+			return Some(
+				"set [infra.plugins.apm] only: [infra.plugins.analytics] is its old name".into(),
+			);
+		}
+		self.apm().and_then(InfraApm::problem)
+	}
+}
+
+/// The APM plugin's settings under their old name.
+#[deprecated(since = "0.4.0", note = "renamed to `InfraApm`")]
+pub type InfraAnalytics = InfraApm;
 
 /// Bounded, in-process route metrics. Requires the application's `apm`
 /// feature and the `LeptosKit` server entrypoint (or an explicit Axum mount).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
-pub struct InfraAnalytics {
+pub struct InfraApm {
 	/// Optional OTLP/HTTP metrics endpoint. Omitted: use the connected
 	/// deployment service, when present. No separate collector is required.
 	pub otlp_endpoint: Option<String>,
@@ -281,12 +323,12 @@ pub struct InfraAnalytics {
 	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 512)))]
 	pub max_series: usize,
 	/// Explicit app route templates accepted from the browser SDK. Empty
-	/// disables browser ingestion without disabling backend analytics.
+	/// disables browser ingestion without disabling backend metrics.
 	#[cfg_attr(feature = "schema", schemars(length(max = 32)))]
 	pub browser_routes: Vec<String>,
 }
 
-impl Default for InfraAnalytics {
+impl Default for InfraApm {
 	fn default() -> Self {
 		Self {
 			otlp_endpoint: None,
@@ -299,7 +341,7 @@ impl Default for InfraAnalytics {
 	}
 }
 
-impl InfraAnalytics {
+impl InfraApm {
 	#[must_use]
 	pub fn problem(&self) -> Option<String> {
 		if self
@@ -308,7 +350,7 @@ impl InfraAnalytics {
 			.is_some_and(|value| !export_endpoint(value))
 		{
 			return Some(
-				"infra.plugins.analytics.otlp_endpoint needs an HTTP(S) endpoint without URL \
+				"infra.plugins.apm.otlp_endpoint needs an HTTP(S) endpoint without URL \
 				 credentials, query or fragment"
 					.into(),
 			);
@@ -321,7 +363,7 @@ impl InfraAnalytics {
 		};
 
 		if self.version != 1 {
-			return Some("infra.plugins.analytics.version must be 1".into());
+			return Some("infra.plugins.apm.version must be 1".into());
 		}
 
 		if !valid(&self.environment)
@@ -331,8 +373,7 @@ impl InfraAnalytics {
 			|| self.browser_routes.iter().any(|s| !valid(s))
 		{
 			return Some(
-				"invalid analytics environment, retention, series budget or browser route \
-				 templates"
+				"invalid APM environment, retention, series budget or browser route templates"
 					.into(),
 			);
 		}
@@ -438,7 +479,7 @@ impl ManagedInfraConfig {
 			if self.instances != 1
 				|| self.services.cache
 				|| self.services.relay
-				|| self.plugins.analytics.is_some()
+				|| self.plugins.apm().is_some()
 				|| self.backups.enabled
 				|| self.control_url.is_some()
 				|| self.hosted_state
@@ -482,10 +523,7 @@ impl ManagedInfraConfig {
 		{
 			return Some("infra.control_url must use HTTPS or localhost HTTP".into());
 		}
-		self.plugins
-			.analytics
-			.as_ref()
-			.and_then(InfraAnalytics::problem)
+		self.plugins.problem()
 	}
 
 	/// A configuration problem, before generation or external commands run.
@@ -747,7 +785,7 @@ mod tests {
 
 	#[test]
 	fn plugin_versions_limits_and_route_names_are_checked() {
-		let mut plugin = InfraAnalytics::default();
+		let mut plugin = InfraApm::default();
 		assert!(plugin.problem().is_none());
 		for endpoint in [
 			"https://key:secret@example.com/v1/metrics",
@@ -773,5 +811,22 @@ mod tests {
 		assert!(
 			toml::from_str::<InfraPlugins>("[analytics]\ncustom_executable='plugin.sh'").is_err()
 		);
+		assert!(toml::from_str::<InfraPlugins>("[apm]\ncustom_executable='plugin.sh'").is_err());
+	}
+
+	#[test]
+	fn the_apm_plugin_is_read_under_its_old_name_with_a_warning() {
+		let plugins = toml::from_str::<InfraPlugins>("[apm]\nenvironment = 'staging'").unwrap();
+		assert_eq!(plugins.apm().unwrap().environment, "staging");
+		assert_eq!(plugins.renamed(), None);
+		assert_eq!(plugins.problem(), None);
+
+		let old = toml::from_str::<InfraPlugins>("[analytics]\nenvironment = 'staging'").unwrap();
+		assert_eq!(old.apm(), plugins.apm());
+		assert!(old.renamed().unwrap().contains("[infra.plugins.apm]"));
+		assert_eq!(old.problem(), None);
+
+		let both = toml::from_str::<InfraPlugins>("[apm]\n[analytics]").unwrap();
+		assert!(both.problem().unwrap().contains("[infra.plugins.apm] only"));
 	}
 }

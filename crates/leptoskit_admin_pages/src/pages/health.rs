@@ -111,10 +111,10 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 			"No requests reported yet",
 			"Health shows what your servers report: requests, latency, errors, and each host's \
 			 memory and disk, merged across instances. Servers start reporting once the app is \
-			 built with the apm feature and [infra] turns the analytics plugin on. Add this, \
-			 plan, apply, and deploy:",
+			 built with the apm feature and [infra] turns the APM plugin on. Add this, plan, \
+			 apply, and deploy:",
 			Some((
-				"[infra.plugins.analytics]\nversion = 1\nenvironment = \"production\"",
+				"[infra.plugins.apm]\nversion = 1\nenvironment = \"production\"",
 				"TOML",
 			)),
 			"The first numbers appear here a minute after the first request.",

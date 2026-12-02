@@ -68,11 +68,11 @@ pub(super) fn workflow(
 		names.insert("NATS_TOKEN".into());
 	}
 
-	if let Some(plugin) = &c.plugins.analytics {
-		names.insert("LEPTOSKIT_ANALYTICS_READ_KEY".into());
+	if let Some(plugin) = c.plugins.apm() {
+		names.insert(super::apm::READ_KEY.into());
 
 		if plugin.otlp_endpoint.is_some() {
-			names.insert("LEPTOSKIT_ANALYTICS_WRITE_KEY".into());
+			names.insert(super::apm::WRITE_KEY.into());
 		}
 	}
 
@@ -90,7 +90,12 @@ pub(super) fn workflow(
 	let mut env = serde_json::Map::new();
 
 	for name in names {
-		env.insert(name.clone(), json!(format!("${{{{ secrets.{name} }}}}")));
+		// A repository may still keep an APM key under its old name.
+		let value = match super::apm::old_name(&name) {
+			Some(old) => format!("${{{{ secrets.{name} || secrets.{old} }}}}"),
+			None => format!("${{{{ secrets.{name} }}}}"),
+		};
+		env.insert(name.clone(), json!(value));
 	}
 
 	env.insert(

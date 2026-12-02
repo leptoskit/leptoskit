@@ -153,9 +153,9 @@ If your app prefers the fastest answer to the strongest promise, set `LEPTOSKIT_
 The [application performance](27-analytics.md) package measures how long each of your routes takes. The analytics service stores those measurements too, so they sit beside your product analytics. Point the package's export at the service, in your app server's environment:
 
 ```sh
-LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT=<the service's private URL>/_leptoskit/services/analytics/otlp/v1/metrics
-LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL=otlp
-LEPTOSKIT_ANALYTICS_WRITE_KEY=<the service's token>
+LEPTOSKIT_APM_EXPORT_ENDPOINT=<the service's private URL>/_leptoskit/services/analytics/otlp/v1/metrics
+LEPTOSKIT_APM_EXPORT_PROTOCOL=otlp
+LEPTOSKIT_APM_WRITE_KEY=<the service's token>
 ```
 
 `leptoskit dev` and `leptoskit serve` give your server the service's private URL and token as `LEPTOSKIT_SERVICE_ANALYTICS_URL` and `LEPTOSKIT_SERVICE_ANALYTICS_TOKEN`. Each minute of each route is stored once, even when the export is retried, and only your server may send them.

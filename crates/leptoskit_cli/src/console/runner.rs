@@ -159,9 +159,7 @@ async fn run(
 	std::fs::create_dir_all(&directory)?;
 	prune_logs(&directory)?;
 	let config = leptoskit_config::LeptoskitConfig::load_from(&project.root)?;
-	let plugin = config
-		.managed_infra()
-		.and_then(|c| c.plugins.analytics.as_ref());
+	let plugin = config.managed_infra().and_then(|c| c.plugins.apm());
 	let mut command = tokio::process::Command::new(binary);
 	command
 		.args(args)
@@ -181,7 +179,7 @@ async fn run(
 
 	if let Some(plugin) = plugin {
 		command.env(
-			"LEPTOSKIT_ANALYTICS_READ_KEY",
+			crate::infra::apm::READ_KEY,
 			bindings
 				.map(|b| b.0.clone())
 				.map_or_else(|| service.managed_app_key(&project.id, false), Ok)?,
@@ -189,7 +187,7 @@ async fn run(
 
 		if plugin.otlp_endpoint.is_none() {
 			command.env(
-				"LEPTOSKIT_ANALYTICS_WRITE_KEY",
+				crate::infra::apm::WRITE_KEY,
 				bindings
 					.map(|b| b.1.clone())
 					.map_or_else(|| service.managed_app_key(&project.id, true), Ok)?,

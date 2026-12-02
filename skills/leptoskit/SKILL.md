@@ -96,9 +96,9 @@ Use `lk infra` when the owner explicitly wants to host on their own Hetzner, Dig
 
 - `.tf`/`.tofu` files are Terraform/OpenTofu infrastructure configuration. Keep app-owned resource additions next to the generated configuration; never silently overwrite edited generated files. Review `lk infra plan` before applying. Preserve remote-state locks and protected data resources.
 - `lk infra plugins` returns a versioned built-in capability catalog with app features, runtime bindings, secret names and data ownership. Native runtime bridge plugins are a separate extension mechanism.
-- To add embedded observability, enable the app's `analytics` and `server` features and configure `[infra.plugins.analytics]`. Managed server entrypoints mount it from deployment bindings. Install the browser module explicitly after the app's consent decision, using allowlisted route templates.
-- `lk infra analytics` returns read-only JSON evidence from one running instance. Read the release/instance identity, time coverage, collection loss and limitations before drawing conclusions. Browser reports are untrusted; HTTP latency alone does not establish host or database saturation. Request correlation is not a complete distributed trace, and snapshots reset on restart.
-- Use static operation/route names. Never include raw URLs, SQL, request bodies, exception messages or user identifiers. The analytics read key stays out of browser code, source control, logs and agent reports. Analytics findings never authorize provider writes; propose changes with their evidence and cost.
+- To add embedded observability, enable the app's `apm` and `server` features and configure `[infra.plugins.apm]`. Managed server entrypoints mount it from deployment bindings. Install the browser module explicitly after the app's consent decision, using allowlisted route templates.
+- `lk infra apm` returns read-only JSON evidence from one running instance. Read the release/instance identity, time coverage, collection loss and limitations before drawing conclusions. Browser reports are untrusted; HTTP latency alone does not establish host or database saturation. Request correlation is not a complete distributed trace, and snapshots reset on restart.
+- Use static operation/route names. Never include raw URLs, SQL, request bodies, exception messages or user identifiers. The APM read key stays out of browser code, source control, logs and agent reports. APM findings never authorize provider writes; propose changes with their evidence and cost.
 
 ## Agents write builder calls
 

@@ -85,13 +85,13 @@ Why not evolve the crate in place:
 
 What changes for existing users:
 
-| Today                                                   | After the split                                                                                                                           |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `leptoskit_analytics::{Analytics, Evidence, …}`         | `leptoskit_apm::{…}`, the same items                                                                                                      |
-| `leptoskit` feature `analytics` (route metrics)         | feature `apm`. `analytics` keeps implying `apm` for one release, with a changeset saying so, then means only the product-analytics client |
-| `leptoskit_axum` feature `analytics`                    | feature `apm`                                                                                                                             |
-| `/_leptoskit/analytics` and `/_leptoskit/analytics.mjs` | unchanged paths, served by `leptoskit_apm`                                                                                                |
-| `[infra.plugins.analytics]`, `lk infra analytics`       | unchanged for now: renaming a configuration key is a schema change for little gain. §22 records it as an owner decision                   |
+| Today                                                   | After the split                                                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `leptoskit_analytics::{Analytics, Evidence, …}`         | `leptoskit_apm::{…}`, the same items                                                                                                       |
+| `leptoskit` feature `analytics` (route metrics)         | feature `apm`. `analytics` keeps implying `apm` for one release, with a changeset saying so, then means only the product-analytics client  |
+| `leptoskit_axum` feature `analytics`                    | feature `apm`                                                                                                                              |
+| `/_leptoskit/analytics` and `/_leptoskit/analytics.mjs` | unchanged paths, served by `leptoskit_apm`                                                                                                 |
+| `[infra.plugins.analytics]`, `lk infra analytics`       | `[infra.plugins.apm]` and `lk infra apm`, with `LEPTOSKIT_APM_*` bindings; the old names warn for one release (owner decision, 2026-12-02) |
 
 The crates, when the plan in §20 is complete:
 

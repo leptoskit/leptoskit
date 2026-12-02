@@ -70,7 +70,7 @@ If the service restarts during an operation, the journal marks it interrupted. C
 Enable the app's [route metrics](27-analytics.md) and its infrastructure plugin. Service-managed releases automatically receive a project-specific ingestion credential and exporter endpoint. These credentials grant no deployment access. Query the fleet with:
 
 ```sh
-lk infra analytics
+lk infra apm
 ```
 
 The service merges reporting instances without double-counting repeated batches. It retains up to seven days and 100,000 contribution windows per project, removing the oldest windows first. Queries cover at most 24 hours. The response reports the earliest retained data and stale reporting instances. Missing instances are not automatically inferred from telemetry; compare with deployment inventory.

@@ -71,11 +71,7 @@ pub fn run(url: &str, root: &Path, data: &Path) -> Result<()> {
 	let store = Store::open(&data.join("local.sqlite3"))?;
 	let project = Project {
 		id: infra.name.clone(),
-		environment: infra
-			.plugins
-			.analytics
-			.as_ref()
-			.map_or_else(|| "production".into(), |a| a.environment.clone()),
+		environment: environment(&infra.plugins),
 		root,
 		revision: 0,
 	};
