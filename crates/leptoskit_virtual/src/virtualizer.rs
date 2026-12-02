@@ -217,6 +217,110 @@ struct Measurement {
 	end: f64,
 }
 
+/// Every item's position, however it was resolved.
+///
+/// A list of one fixed size that nothing has measured places item `i` at
+/// `padding_start + i * size`, so its window is arithmetic and costs the
+/// same for ten items as for a million. Any other list reads the table.
+enum Layout<'a> {
+	/// `count` items of `size`, from `start`.
+	Uniform { start: f64, size: f64, count: usize },
+	/// The resolved table.
+	Table(&'a [Measurement]),
+}
+
+impl Layout<'_> {
+	fn len(&self) -> usize {
+		match self {
+			Self::Uniform { count, .. } => *count,
+			Self::Table(measurements) => measurements.len(),
+		}
+	}
+
+	/// Where item `index` starts. Uniform positions multiply rather than
+	/// add up, so an item's end is exactly the next one's start.
+	fn start(&self, index: usize) -> f64 {
+		match self {
+			Self::Uniform { start, size, .. } => start + index as f64 * size,
+			Self::Table(measurements) => measurements[index].start,
+		}
+	}
+
+	fn end(&self, index: usize) -> f64 {
+		match self {
+			Self::Uniform { .. } => self.start(index + 1),
+			Self::Table(measurements) => measurements[index].end,
+		}
+	}
+
+	fn get(&self, index: usize) -> Measurement {
+		match self {
+			Self::Uniform { size, .. } => {
+				Measurement {
+					start: self.start(index),
+					size: *size,
+					end: self.end(index),
+				}
+			}
+			Self::Table(measurements) => measurements[index],
+		}
+	}
+
+	/// The end of the last item, or `None` for an empty list.
+	fn last_end(&self) -> Option<f64> {
+		self.len().checked_sub(1).map(|last| self.end(last))
+	}
+
+	/// How many items end at or before `offset`: the first item whose end
+	/// passes it.
+	fn ended_by(&self, offset: f64) -> usize {
+		match self {
+			Self::Uniform { start, size, count } => {
+				// The quotient lands on the answer or beside it; the steps
+				// settle it against the same `end` the window reads.
+				let mut index = (((offset - start) / size).floor().max(0.0) as usize).min(*count);
+
+				while index > 0 && self.end(index - 1) > offset {
+					index -= 1;
+				}
+
+				while index < *count && self.end(index) <= offset {
+					index += 1;
+				}
+
+				index
+			}
+			Self::Table(measurements) => {
+				measurements.partition_point(|measurement| measurement.end <= offset)
+			}
+		}
+	}
+
+	/// How many items, from `first`, start before `offset`.
+	fn started_before(&self, first: usize, offset: f64) -> usize {
+		match self {
+			Self::Uniform { start, size, count } => {
+				let mut index =
+					(((offset - start) / size).ceil().max(0.0) as usize).clamp(first, *count);
+
+				while index > first && self.start(index - 1) >= offset {
+					index -= 1;
+				}
+
+				while index < *count && self.start(index) < offset {
+					index += 1;
+				}
+
+				index
+			}
+			Self::Table(measurements) => {
+				measurements[first..].partition_point(|measurement| measurement.start < offset)
+					+ first
+			}
+		}
+	}
+}
+
 /// Headless list virtualization: which items intersect a scrolled viewport.
 ///
 /// The virtualizer is pure windowing math, in the style of `TanStack Virtual`.
@@ -256,13 +360,16 @@ pub struct Virtualizer {
 	overscan: usize,
 	padding_start: f64,
 	padding_end: f64,
-	/// The sizes the renderer reported, by index.
+	/// The sizes the renderer reported, by index. Empty until the first
+	/// measurement that differs from a fixed estimate, so a list nobody
+	/// measures allocates nothing per item.
 	measured: Vec<Option<f64>>,
 	scroll_offset: f64,
 	viewport: f64,
 	/// Every item's resolved position, built lazily: the entries present are
 	/// current, and a read extends the table to `count`. Changing a size or
 	/// the count truncates it, so only the items after the change re-resolve.
+	/// A uniform list never builds it.
 	measurements: Mutex<Vec<Measurement>>,
 }
 
@@ -280,10 +387,10 @@ impl Virtualizer {
 			overscan: options.overscan,
 			padding_start: options.padding_start,
 			padding_end: options.padding_end,
-			measured: vec![None; options.count],
+			measured: Vec::new(),
 			scroll_offset: 0.0,
 			viewport: 0.0,
-			measurements: Mutex::new(Vec::with_capacity(options.count)),
+			measurements: Mutex::new(Vec::new()),
 		}
 	}
 
@@ -315,7 +422,10 @@ impl Virtualizer {
 	/// Replaces the item count, keeping measurements for surviving indexes.
 	pub fn set_count(&mut self, count: usize) {
 		if count != self.count {
-			self.measured.resize(count, None);
+			if !self.measured.is_empty() {
+				self.measured.resize(count, None);
+			}
+
 			self.measurements.get_mut().truncate(count);
 			self.count = count;
 		}
@@ -336,6 +446,16 @@ impl Virtualizer {
 
 		if !is_layout_size(size) {
 			return Err(MeasureError::InvalidSize { index, value: size });
+		}
+
+		if self.measured.is_empty() {
+			// The size a fixed estimate already gives keeps the list uniform.
+			if matches!(self.estimate, Estimate::Fixed(fixed) if fixed.to_bits() == size.to_bits())
+			{
+				return Ok(());
+			}
+
+			self.measured.resize(self.count, None);
 		}
 
 		self.measured[index] = Some(size);
@@ -360,24 +480,20 @@ impl Virtualizer {
 	///
 	/// Empty when the viewport has no size yet or the count is zero.
 	pub fn items(&self) -> Result<Vec<VirtualItem>, InvalidEstimate> {
-		self.with_table(|measurements| {
-			let offset = self.clamped_offset(measurements);
-			let Some((first, last)) = Self::visible_range(measurements, offset, self.viewport)
-			else {
+		self.with_layout(|layout| {
+			let offset = self.clamped_offset(layout);
+			let Some((first, last)) = Self::visible_range(layout, offset, self.viewport) else {
 				return Vec::new();
 			};
 
 			let first = first.saturating_sub(self.overscan);
-			let last = last
-				.saturating_add(self.overscan)
-				.min(measurements.len() - 1);
+			let last = last.saturating_add(self.overscan).min(layout.len() - 1);
 
-			measurements[first..=last]
-				.iter()
-				.enumerate()
-				.map(|(offset, measurement)| {
+			(first..=last)
+				.map(|index| {
+					let measurement = layout.get(index);
 					VirtualItem {
-						index: first + offset,
+						index,
 						start: measurement.start,
 						size: measurement.size,
 					}
@@ -389,7 +505,7 @@ impl Virtualizer {
 	/// The content size along the scrolling axis: padding, every item, and
 	/// trailing padding.
 	pub fn total_size(&self) -> Result<f64, InvalidEstimate> {
-		self.with_table(|measurements| self.content_size(measurements))
+		self.with_layout(|layout| self.content_size(layout))
 	}
 
 	/// The scroll offset that brings `index` into the viewport at `align`.
@@ -407,10 +523,10 @@ impl Virtualizer {
 			.into());
 		}
 
-		let target = self.with_table(|measurements| {
-			let measurement = measurements[index];
+		let target = self.with_layout(|layout| {
+			let measurement = layout.get(index);
 			let viewport = self.viewport;
-			let offset = self.clamped_offset(measurements);
+			let offset = self.clamped_offset(layout);
 
 			let target = match align {
 				Align::Start => measurement.start,
@@ -429,59 +545,77 @@ impl Virtualizer {
 				}
 			};
 
-			target.clamp(0.0, self.max_offset(measurements))
+			target.clamp(0.0, self.max_offset(layout))
 		})?;
 		Ok(target)
 	}
 
-	/// The content size over a resolved table: both paddings and every item.
-	fn content_size(&self, measurements: &[Measurement]) -> f64 {
-		match measurements.last() {
-			Some(last) => last.end + self.padding_end,
+	/// The content size over resolved positions: both paddings and every
+	/// item.
+	fn content_size(&self, layout: &Layout<'_>) -> f64 {
+		match layout.last_end() {
+			Some(end) => end + self.padding_end,
 			None => self.padding_start + self.padding_end,
 		}
 	}
 
 	/// The largest offset the container can scroll to.
-	fn max_offset(&self, measurements: &[Measurement]) -> f64 {
-		(self.content_size(measurements) - self.viewport).max(0.0)
+	fn max_offset(&self, layout: &Layout<'_>) -> f64 {
+		(self.content_size(layout) - self.viewport).max(0.0)
 	}
 
 	/// The recorded scroll offset, held inside the scrollable range.
-	fn clamped_offset(&self, measurements: &[Measurement]) -> f64 {
-		self.scroll_offset.clamp(0.0, self.max_offset(measurements))
+	fn clamped_offset(&self, layout: &Layout<'_>) -> f64 {
+		self.scroll_offset.clamp(0.0, self.max_offset(layout))
 	}
 
 	/// The inclusive window of indexes intersecting the viewport.
-	fn visible_range(
-		measurements: &[Measurement],
-		offset: f64,
-		viewport: f64,
-	) -> Option<(usize, usize)> {
-		if measurements.is_empty() || viewport <= 0.0 {
+	fn visible_range(layout: &Layout<'_>, offset: f64, viewport: f64) -> Option<(usize, usize)> {
+		if layout.len() == 0 || viewport <= 0.0 {
 			return None;
 		}
 
 		// The first item whose end passes the viewport's start, then every
 		// item whose start precedes the viewport's end.
-		let first = measurements.partition_point(|measurement| measurement.end <= offset);
-		let last_exclusive = measurements[first..]
-			.partition_point(|measurement| measurement.start < offset + viewport)
-			+ first;
+		let first = layout.ended_by(offset);
+		let last_exclusive = layout.started_before(first, offset + viewport);
 
 		(first < last_exclusive).then(|| (first, last_exclusive - 1))
 	}
 
-	/// Runs `read` over the measurement table, first resolving every item the
-	/// table does not hold yet.
-	fn with_table<R>(&self, read: impl FnOnce(&[Measurement]) -> R) -> Result<R, InvalidEstimate> {
+	/// Runs `read` over every item's position: arithmetic for a uniform
+	/// list, otherwise the table, first resolving every item it does not
+	/// hold yet.
+	fn with_layout<R>(&self, read: impl FnOnce(&Layout<'_>) -> R) -> Result<R, InvalidEstimate> {
+		if let Estimate::Fixed(size) = self.estimate
+			&& self.measured.is_empty()
+		{
+			if self.count > 0 && !is_layout_size(size) {
+				return Err(InvalidEstimate {
+					index: 0,
+					value: size,
+				});
+			}
+
+			return Ok(read(&Layout::Uniform {
+				start: self.padding_start,
+				size,
+				count: self.count,
+			}));
+		}
+
 		let mut measurements = self.measurements.lock();
 		let mut start = measurements
 			.last()
 			.map_or(self.padding_start, |last| last.end);
 
 		for index in measurements.len()..self.count {
-			let size = self.measured[index].unwrap_or_else(|| self.estimate.size_of(index));
+			let size = self
+				.measured
+				.get(index)
+				.copied()
+				.flatten()
+				.unwrap_or_else(|| self.estimate.size_of(index));
 
 			if !is_layout_size(size) {
 				// The items before this one stay resolved; the next read
@@ -497,7 +631,7 @@ impl Virtualizer {
 			start += size;
 		}
 
-		Ok(read(&measurements))
+		Ok(read(&Layout::Table(&measurements)))
 	}
 }
 
