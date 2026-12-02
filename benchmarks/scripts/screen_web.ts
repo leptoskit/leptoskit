@@ -21,6 +21,7 @@
 // the framework.
 
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { launchBrowser, type Page } from "./cdp.ts";
 import {
@@ -396,7 +397,7 @@ async function main(): Promise<void> {
 		Deno.env.get("WASM_BINDGEN") ?? "wasm-bindgen";
 	const scratch = optionalString(args, "work-dir") ??
 		await Deno.makeTempDir({ prefix: "leptoskit-screen-web-" });
-	const repo = optionalString(args, "repo") ?? REPO_ROOT;
+	const repo = resolve(optionalString(args, "repo") ?? REPO_ROOT);
 	const sides: Side[] = [];
 
 	const headDist = `${scratch}/head`;
@@ -404,7 +405,7 @@ async function main(): Promise<void> {
 	if (
 		!build(
 			repo,
-			optionalString(args, "target-dir") ?? `${REPO_ROOT}/target/screen-web`,
+			resolve(optionalString(args, "target-dir") ?? `${REPO_ROOT}/target/screen-web`),
 			headDist,
 			wasmBindgen,
 		)
@@ -413,7 +414,8 @@ async function main(): Promise<void> {
 	}
 
 	sides.push({ subject, dist: headDist, out });
-	const baseRepo = optionalString(args, "base-repo");
+	const baseRepoArgument = optionalString(args, "base-repo");
+	const baseRepo = baseRepoArgument ? resolve(baseRepoArgument) : undefined;
 
 	if (baseRepo) {
 		const baseDist = `${scratch}/base`;
@@ -422,8 +424,10 @@ async function main(): Promise<void> {
 		if (
 			build(
 				baseRepo,
-				optionalString(args, "base-target-dir") ??
-					`${REPO_ROOT}/target/screen-web-base`,
+				resolve(
+					optionalString(args, "base-target-dir") ??
+						`${REPO_ROOT}/target/screen-web-base`,
+				),
 				baseDist,
 				wasmBindgen,
 			)
