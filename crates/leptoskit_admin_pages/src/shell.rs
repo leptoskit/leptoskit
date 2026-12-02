@@ -748,7 +748,15 @@ impl Shell {
 			.children(
 				self.page
 					.with(|page| {
-						matches!(page, Page::Project(_) | Page::Person(_) | Page::Insight(_))
+						matches!(
+							page,
+							Page::Project(_)
+								| Page::Person(_)
+								| Page::Insight(_)
+								| Page::Notifications(_)
+								| Page::NotificationResults(_)
+								| Page::Composer(_)
+						)
 					})
 					.then(|| self.confirm.view()),
 			)
@@ -1005,6 +1013,12 @@ pub fn stylesheet() -> String {
 /// Remembers a preference for the signed-in admin, and lets it go.
 pub(crate) fn preference(body: &str) {
 	browser::post(&format!("{BASE}/api/preferences"), body);
+}
+
+/// Sets a cookie on this page's site, such as a preference the server
+/// reads on the next page.
+pub(crate) fn set_cookie(cookie: &str) {
+	browser::set_cookie(cookie);
 }
 
 mod browser {

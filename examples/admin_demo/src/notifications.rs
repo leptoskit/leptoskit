@@ -69,6 +69,20 @@ pub fn ada() -> Uuid {
 	PEOPLE[0].1
 }
 
+/// Who a main-site account is in the notifications service, by the email
+/// the demo's main site signs them in with: `ada@notes.example` is Ada.
+/// The admin's "Test on my devices" asks this, so Ada's test reaches her
+/// phone; an email the demo doesn't know is nobody here.
+#[must_use]
+pub fn person_of(email: Option<&str>) -> Option<Uuid> {
+	let name = email?.strip_suffix("@notes.example")?;
+
+	PEOPLE
+		.iter()
+		.find(|(known, _)| *known == name)
+		.map(|(_, id)| *id)
+}
+
 /// What Ada's phone reports about itself, for device clauses to match.
 fn ada_phone() -> DeviceDetails {
 	DeviceDetails {
@@ -587,6 +601,68 @@ mod tests {
 			.find(|category| category.category == "news")
 			.unwrap();
 		assert_eq!(news.opted_out.count, 1);
+	}
+
+	/// The admin's "Test on my devices" reaches Ada's phone: her main-site
+	/// email names her person here, the service lists her imported APNs
+	/// device for that person, and a test of the seeded draft is accepted
+	/// at the push boundary. Nobody the demo doesn't know is mapped.
+	#[tokio::test]
+	async fn a_test_from_adas_admin_reaches_her_phone() {
+		let data = tempfile::tempdir().unwrap();
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let url = format!("http://{}", listener.local_addr().unwrap());
+		let (router, _workers) = start(data.path(), &url, TOKEN).await.unwrap();
+		tokio::spawn(leptoskit_axum::serve_listener(listener, router));
+		seed(&url, TOKEN).await.unwrap();
+		seed_campaigns(&url, TOKEN).await.unwrap();
+		let app = AppCaller::new(leptoskit_notifications::SERVICE, &url, TOKEN);
+
+		assert_eq!(person_of(Some("ada@notes.example")), Some(ada()));
+		assert_eq!(person_of(Some("someone@else.example")), None);
+		assert_eq!(person_of(None), None);
+
+		let endpoints = app
+			.call(leptoskit_notifications::push::PersonEndpoints {
+				person: ada(),
+				page: PageArgs::first(10),
+			})
+			.await
+			.unwrap()
+			.items;
+		assert_eq!(endpoints.len(), 1, "{endpoints:#?}");
+		assert_eq!(
+			endpoints[0].platform,
+			leptoskit_notifications::push::PushPlatform::Apns
+		);
+		assert!(endpoints[0].imported);
+
+		let draft = app
+			.call(Campaigns {
+				page: PageArgs::first(10),
+				filter: leptoskit_notifications::campaign::CampaignFilter::all(),
+			})
+			.await
+			.unwrap()
+			.items
+			.into_iter()
+			.find(|campaign| campaign.state == CampaignState::Draft)
+			.unwrap();
+		let outcomes = app
+			.call(leptoskit_notifications::campaign::TestCampaign {
+				id: draft.id,
+				person: ada(),
+				endpoint: None,
+				by: BY.to_owned(),
+			})
+			.await
+			.unwrap();
+		assert_eq!(outcomes.len(), 1, "{outcomes:#?}");
+		assert_eq!(outcomes[0].endpoint, endpoints[0].id);
+		assert_eq!(
+			outcomes[0].state,
+			leptoskit_notifications::push::DeliveryState::Accepted
+		);
 	}
 
 	/// The seed gives the composer's sentence builder something to walk

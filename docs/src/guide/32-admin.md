@@ -157,7 +157,36 @@ Under the card, the audience meter says how many people it reaches now, how many
 
 The audience saves with the rest of the draft. A half-built sentence stays on the page and isn't saved: the card says why, and that the draft keeps the last whole audience it had, or none.
 
-When it goes and a review before sending are the next two cards; they say so, and don't work yet.
+The delivery card says when it goes:
+
+- **Now**, as soon as it's sent.
+- **At a time**: a date and time on the wall, in a time zone you pick from a list. The zone starts as the one you last picked (the admin remembers it in a cookie), or your browser's own. The admin turns it into the moment it goes on its server, so a clock change between now and then is accounted for.
+- **On each person's clock**: the same wall time wherever each person is, from their device's time zone, with the zone you pick for people whose device doesn't say.
+
+An expiry is optional: when it stops showing in the inbox and on devices that haven't shown it yet. A time that has passed, a zone that isn't one, or an expiry that doesn't come after it shows is refused, both on the page and by the admin's server when it saves, with what to change. The delivery saves with the rest of the draft.
+
+**Test on my devices** pushes the draft as it's saved to the devices you have enrolled in the notifications service, now, whatever its schedule. Nobody else gets it, no inbox row is written, and the campaign's trail records the test. The card lists your devices first, and answers each one's outcome in words (accepted, rejected and why, or skipped). The admin finds you in the service by your account at your site: by default, the person whose id is your main-site account id. When your app names people another way, tell the admin how:
+
+```rust
+use leptoskit_admin::MainSiteAccount;
+
+let admin = Admin::builder("Notes")
+    // …
+    .notification_person(|account: &MainSiteAccount| {
+        // `account.subject` is the main site's account id; `email` and
+        // `name` are there when it released them.
+        people_by_email(account.email.as_deref()?)
+    });
+```
+
+The review card lists what will happen: the message, the audience in words with the meter's last count, when it goes, and whether your account may send it, then the call it makes (`launch_campaign`, and the `send` behind it with this revision's idempotency key). **Review and send** (or **Review and schedule**) counts the whole audience on the admin's server, then asks you to confirm with that number: "Send to 1,204 people". Sending checks everything again on the server:
+
+- your account needs the send role, and for a broadcast (everyone, or more than 10,000 people) the broadcast role as well;
+- a broadcast asks you to type the count, and to have signed in at your site within the last five minutes; if you haven't, the page sends you there to sign in, and back to the draft;
+- the audience is counted again, and if it grew by more than a tenth since you reviewed it, nothing is sent and the page says both numbers;
+- a schedule that has passed since you set it is refused.
+
+Pressing twice, or a retry after a dropped connection, sends once: each revision of a draft has its own key, and the service sends a key once. Sending opens the campaign's results. A scheduled campaign's results have **Cancel**, which asks first and stops it before it goes; cancelling needs the send role too.
 
 The proofs draw the message as an iOS lock screen, an Android notification shade, a web or macOS banner, and an inbox row. They're drawn on paper, so where lines break is approximate, but the bytes under each are the service's own: the admin asks it to build what it would send each provider (`preview_push`), and shows the size against the provider's limit and anything it would trim. A silent message shows a dashed outline in place of each.
 
@@ -221,7 +250,7 @@ The admin keeps the five minutes it asked for on its own server, with the rest o
 
 A fresh sign-in is only as strong as the way someone signs in at your site. `signed_in_within` says their session there started recently, or, through a provider that says when, that they authenticated there recently. A session your site started with an email code, or with a provider that doesn't send `auth_time`, is dated by when it started, so someone at a laptop left open could start one without any password: with a code from an inbox open in the next tab, or a provider the browser is still signed in to. Sign-ins with a passkey, a password, or a provider your site trusts for `auth_time` prove more; see [what `authenticated_within` proves](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action).
 
-Nothing in the admin asks for one yet. Sending to everyone will, as the composer gains a send button.
+In the admin, sending a broadcast from the composer asks for one.
 
 ## Embed it in your own server
 
@@ -262,7 +291,7 @@ cargo run -p admin_demo             # infrastructure, with analytics waiting for
 cargo run -p admin_demo -- --seed   # and a month of analytics
 ```
 
-Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people with a plan, a language, and a country (some with seats or a beta flag), three topics, and Ada's phone with its language and app version, enough to build a sentence clause by clause and watch the meter narrow; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends from the server and a draft, a scheduled, and a sent campaign, some of them read, and one person opts out of a category, so every tab and the Audiences page have something on them. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
+Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people with a plan, a language, and a country (some with seats or a beta flag), three topics, and Ada's phone with its language and app version, enough to build a sentence clause by clause and watch the meter narrow. Signed in as Ada, **Test on my devices** reaches her phone, since the demo maps her email to her person in the service; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends from the server and a draft, a scheduled, and a sent campaign, some of them read, and one person opts out of a category, so every tab and the Audiences page have something on them. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
 
 ## What it doesn't do yet
 
@@ -270,4 +299,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- The composer writes a draft's message and who it goes to, but not yet when, so campaigns are still launched from your server, and nothing can be cancelled from the admin. A sentence can't say "everyone except …", and groups go one level deep; deeper conditions are written by hand. "With a device" is a count of people only when one platform is reached. The proofs and the audience card aren't checked in a browser test yet. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.
+- The composer has no warning for a schedule far in the future or an expiry close to it, and a campaign can be cancelled only while it's scheduled, not once it's sending. Tests on your devices are limited only by the service's 100 per campaign. A sentence can't say "everyone except …", and groups go one level deep; deeper conditions are written by hand. "With a device" is a count of people only when one platform is reached. The proofs, the audience, delivery and review cards aren't checked in a browser test yet. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.

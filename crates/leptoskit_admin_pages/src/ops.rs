@@ -18,13 +18,18 @@ use serde::Serialize;
 use crate::components::Tone;
 use crate::model::Pulse;
 use crate::model::live::Arrival;
+use crate::model::notifications::Checked;
 use crate::model::notifications::Choice;
 use crate::model::notifications::ChoicesOf;
+use crate::model::notifications::DeliveryFields;
+use crate::model::notifications::Devices;
+use crate::model::notifications::Launched;
 use crate::model::notifications::MessageFields;
 use crate::model::notifications::Proofs;
 use crate::model::notifications::Reach;
 use crate::model::notifications::Saved;
 use crate::model::notifications::Source;
+use crate::model::notifications::TestOutcome;
 
 /// What happened to an operation, as it happens.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -108,6 +113,10 @@ pub async fn compose_new(cx: &rpc::ActionCx) -> rpc::Result<String> {
 /// `audience` is who it goes to, once the page holds a whole audience: the
 /// last one it could make, which a half-built condition doesn't replace.
 /// Without one, the draft keeps the audience it has.
+///
+/// `delivery` is when it goes, once the page changed it: the admin's
+/// server turns the time on the wall into the service's schedule, and
+/// refuses one that has passed. Without one, the draft keeps its schedule.
 #[rpc::action(crate = "leptoskit::rpc")]
 pub async fn compose_save(
 	cx: &rpc::ActionCx,
@@ -117,8 +126,63 @@ pub async fn compose_save(
 	#[serde(default, skip_serializing_if = "Option::is_none")] audience: Option<
 		leptoskit_notifications::SendTarget,
 	>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] delivery: Option<DeliveryFields>,
 ) -> rpc::Result<Saved> {
-	composer(cx)?.0.save(id, revision, message, audience).await
+	composer(cx)?
+		.0
+		.save(id, revision, message, audience, delivery)
+		.await
+}
+
+/// The signed-in admin's own devices, which a test goes to.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_devices(cx: &rpc::ActionCx) -> rpc::Result<Devices> {
+	composer(cx)?.0.devices().await
+}
+
+/// Pushes draft `id`, as it is saved, to the signed-in admin's own
+/// devices now, or to `device`, one of them: a test, which writes no
+/// inbox row and reaches nobody else. The campaign's trail records it.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_test(
+	cx: &rpc::ActionCx,
+	id: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")] device: Option<String>,
+) -> rpc::Result<Vec<TestOutcome>> {
+	composer(cx)?.0.test(id, device).await
+}
+
+/// Counts draft `id`'s whole audience now, as sending it would, and says
+/// what sending it will ask.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_check(cx: &rpc::ActionCx, id: String) -> rpc::Result<Checked> {
+	composer(cx)?.0.check(id).await
+}
+
+/// Sends or schedules draft `id` at `revision`, which the person reviewed
+/// as reaching `counted` people. A broadcast also needs `confirmation`,
+/// that count as they typed it, and a fresh sign-in. The admin's server
+/// counts again first, and refuses an audience that grew by more than a
+/// tenth. Pressing it twice sends once.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_launch(
+	cx: &rpc::ActionCx,
+	id: String,
+	revision: u32,
+	counted: u32,
+	#[serde(default)] confirmation: String,
+) -> rpc::Result<Launched> {
+	composer(cx)?
+		.0
+		.launch(id, revision, counted, confirmation)
+		.await
+}
+
+/// Cancels campaign `id`'s scheduled send before anyone sees it, and
+/// answers its results' address.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_cancel(cx: &rpc::ActionCx, id: String) -> rpc::Result<String> {
+	composer(cx)?.0.cancel(id).await
 }
 
 /// About how many people `target` reaches now, and how many of them opted
@@ -184,15 +248,42 @@ pub trait Compose: Send + Sync + 'static {
 	/// A new draft, and its composer's address.
 	fn create(&self) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
 
-	/// Saves `message` over draft `id`, made from `revision`, and
-	/// `audience` as who it goes to, when the page holds one.
+	/// Saves `message` over draft `id`, made from `revision`, with
+	/// `audience` as who it goes to and `delivery` as when, when the page
+	/// holds them.
 	fn save(
 		&self,
 		id: String,
 		revision: u32,
 		message: MessageFields,
 		audience: Option<leptoskit_notifications::SendTarget>,
+		delivery: Option<DeliveryFields>,
 	) -> futures::future::BoxFuture<'static, rpc::Result<Saved>>;
+
+	/// The admin's own devices.
+	fn devices(&self) -> futures::future::BoxFuture<'static, rpc::Result<Devices>>;
+
+	/// Tests draft `id` on the admin's own devices, or one of them.
+	fn test(
+		&self,
+		id: String,
+		device: Option<String>,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Vec<TestOutcome>>>;
+
+	/// Counts draft `id`'s whole audience.
+	fn check(&self, id: String) -> futures::future::BoxFuture<'static, rpc::Result<Checked>>;
+
+	/// Launches draft `id` at `revision`, reviewed as `counted` people.
+	fn launch(
+		&self,
+		id: String,
+		revision: u32,
+		counted: u32,
+		confirmation: String,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Launched>>;
+
+	/// Cancels campaign `id`'s scheduled send.
+	fn cancel(&self, id: String) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
 
 	/// About how many people `target` reaches, with `category`'s opt-outs.
 	fn estimate(

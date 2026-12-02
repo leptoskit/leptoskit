@@ -16,7 +16,8 @@
 //! topics, and Ada's phone, whose pushes go nowhere; `--seed` adds a few
 //! sends from the server and the admin's own campaigns (a draft, a
 //! scheduled one, and a sent one), some of them read, so every tab of the
-//! send list and the Audiences page has something on it.
+//! send list and the Audiences page has something on it. Signed in as
+//! Ada, a composer's "Test on my devices" reaches her phone.
 //!
 //! ```text
 //! cargo run -p admin_demo                  # simulated operations
@@ -145,6 +146,9 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 			NOTIFICATIONS,
 			NOTIFICATIONS_TOKEN,
 		))
+		// The main site makes a fresh account for Ada each run; the
+		// service knows her by a fixed id, so her test reaches her phone.
+		.notification_person(|account| notifications::person_of(account.email.as_deref()))
 		// The admin says "Simulated" everywhere unless the real `lk`
 		// commands run.
 		.simulated_infrastructure(!real);

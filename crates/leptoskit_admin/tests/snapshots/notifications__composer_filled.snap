@@ -6,7 +6,7 @@ main [main]
   div [notice] role=status
   div [composer]
     "Spring sale"
-    "A draft. It saves as you write, and nothing is sent from here yet."
+    "A draft. It saves as you write, and is sent only from its review."
     a label="All drafts" href=/_leptoskit/admin/notifications?tab=drafts
       "All drafts"
     div [save-status] role=status
@@ -141,12 +141,56 @@ main [main]
           "Nobody yet"
     div [composer-delivery]
       "3 · Delivery"
-      "comes next"
-      "When it goes, when it expires, and a test on your own device come after that."
+      div [field:when]
+        "When"
+        div role=radiogroup label="When"
+          button role=radio label="Now"
+            "Now"
+          button role=radio label="At a time"
+            "At a time"
+          button role=radio label="On each person's clock"
+            "On each person's clock"
+      div [field:expires]
+        "Expires"
+        input placeholder="YYYY-MM-DDTHH:MM"
+        "When it stops showing, in the inbox and on devices that haven't shown it yet. Empty: it stays until read."
+      span [delivery-words]
+        "Goes: Now"
+      div [composer-test]
+        "Test on my devices"
+        "Pushes the draft as it's saved to your own devices now, whatever its schedule. Nobody else gets it, no inbox row is written, and the campaign's trail records it."
+        span [devices-note]
+          "You have no devices enrolled in the notifications service. Sign in to your app on a phone, or in a browser that allows notifications, and a test can reach it."
+        button [test-send]
+          "Test on my devices"
     div [composer-review]
       "4 · Review"
-      "comes next"
-      "Then a review of what will happen, and the button that sends it."
+      div [review:message]
+        "Message"
+        "Half price today"
+      div [review:audience]
+        "Audience"
+        "topic news: nobody yet"
+      div [review:when]
+        "When"
+        "Now, as soon as it's sent"
+      div [review:who-may]
+        "Who may"
+        "Your account may send this. Sending to everyone, or to more than 10,000 people, needs the notifications.broadcast role, which your account doesn't have."
+      div [review:call]
+        "What sending it calls, as the app"
+        div [code]
+          div [code-line]
+            span [code-text]
+              "launch_campaign(id, revision: 1, by: you)"
+          div [code-line]
+            span [code-text]
+              "→ Send { idempotency_key: \"campaign:<draft>:r1\", spec, target, validate_only: false }"
+          button [copy] label="Copy as the call"
+            "Copy"
+        "The key is this revision's: pressing twice, or a retry, sends once. Saving again makes a new revision, which the admin counts again before sending."
+      button [review-send]
+        "Review and send"
     div [proofs]
       "Proofs"
       "approximate"

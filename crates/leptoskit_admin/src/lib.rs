@@ -387,6 +387,30 @@ impl NotificationRoles {
 	}
 }
 
+/// Who a signed-in admin is at the main site, as the admin's server knows
+/// them: what [`AdminBuilder::notification_person`] maps to a person the
+/// notifications service knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MainSiteAccount {
+	/// Their account's id at the main site: the subject of the ID token it
+	/// signed them in with.
+	pub subject: String,
+	/// Their email there, when it released one.
+	pub email: Option<String>,
+	/// Their name there, when it released one.
+	pub name: Option<String>,
+}
+
+/// How the admin finds the notifications service's person for a signed-in
+/// admin, for a test on their own devices.
+type PersonOf = Arc<dyn Fn(&MainSiteAccount) -> Option<uuid::Uuid> + Send + Sync>;
+
+/// The default: the person whose id is the admin's main-site account id.
+fn same_id(account: &MainSiteAccount) -> Option<uuid::Uuid> {
+	account.subject.parse().ok()
+}
+
 /// Why the admin couldn't start or answer.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum AdminError {
@@ -435,6 +459,7 @@ pub struct AdminBuilder {
 	analytics: Option<AnalyticsService>,
 	notifications: Option<NotificationsService>,
 	notification_roles: NotificationRoles,
+	notification_person: PersonOf,
 	simulated_infrastructure: bool,
 	http: Option<SharedHttp>,
 	client_dir: Option<PathBuf>,
@@ -527,6 +552,29 @@ impl AdminBuilder {
 	#[must_use]
 	pub fn notification_roles(mut self, roles: NotificationRoles) -> Self {
 		self.notification_roles = roles;
+		self
+	}
+
+	/// Who the notifications service knows a signed-in admin as, for a test
+	/// on their own devices: the person `person` answers for their
+	/// main-site account, or nobody.
+	///
+	/// By default it's the person whose id is their main-site account id,
+	/// which holds when your app names people in the service by their
+	/// account ids, as a server forwarding its signed-in people does. Map
+	/// them here when it names them otherwise:
+	///
+	/// ```no_run
+	/// # fn person_by_email(email: &str) -> Option<uuid::Uuid> { None }
+	/// # let builder = leptoskit_admin::Admin::builder("Notes");
+	/// let builder = builder.notification_person(|account| person_by_email(account.email.as_deref()?));
+	/// ```
+	#[must_use]
+	pub fn notification_person(
+		mut self,
+		person: impl Fn(&MainSiteAccount) -> Option<uuid::Uuid> + Send + Sync + 'static,
+	) -> Self {
+		self.notification_person = Arc::new(person);
 		self
 	}
 
@@ -675,6 +723,7 @@ impl AdminBuilder {
 			analytics: self.analytics.map(analytics::Connection::new),
 			notifications: self.notifications.map(notifications::Connection::new),
 			notification_roles: self.notification_roles,
+			notification_person: self.notification_person,
 			simulated_infrastructure: self.simulated_infrastructure,
 			client,
 		})))
@@ -700,6 +749,8 @@ pub(crate) struct Inner {
 	pub notifications: Option<notifications::Connection>,
 	/// Who may do what with notifications.
 	pub notification_roles: NotificationRoles,
+	/// Who the notifications service knows a signed-in admin as.
+	pub notification_person: PersonOf,
 	/// Whether infrastructure actions run against a stand-in cloud.
 	pub simulated_infrastructure: bool,
 	/// The pages' browser half.
@@ -722,6 +773,7 @@ impl Admin {
 			analytics: None,
 			notifications: None,
 			notification_roles: NotificationRoles::default(),
+			notification_person: Arc::new(same_id),
 			simulated_infrastructure: false,
 			http: None,
 			client_dir: None,

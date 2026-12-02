@@ -25,6 +25,8 @@ any_spawner = { workspace = true, optional = true, features = ["wasm-bindgen"] }
 chrono = { workspace = true }
 console_error_panic_hook = { workspace = true, optional = true }
 futures = { workspace = true }
+# The browser's own time zone, which a new schedule starts in.
+js-sys = { workspace = true, optional = true }
 leptos = { workspace = true }
 # `apm`: the fleet's measurements, which Health draws. `clock`: the
 # composer saves and measures once typing stops.
@@ -59,6 +61,7 @@ ssr = ["leptos/ssr", "leptoskit/db-sqlite", "leptoskit/rpc-live-streams", "lepto
 hydrate = [
 	"dep:any_spawner",
 	"dep:console_error_panic_hook",
+	"dep:js-sys",
 	"dep:leptoskit_plugin_clipboard",
 	"dep:wasm-bindgen",
 	"dep:wasm-bindgen-futures",

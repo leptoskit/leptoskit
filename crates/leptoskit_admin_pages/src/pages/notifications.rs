@@ -219,6 +219,26 @@ impl RowActions {
 	}
 }
 
+impl RowActions {
+	/// Asks, then cancels a launched campaign's scheduled send.
+	fn cancel(self, id: String, name: &str) {
+		let ask = Ask::new(
+			"Cancel the send",
+			format!(
+				"Stops `{name}` before anyone sees it: nobody gets it, and its inbox rows are \
+				 withdrawn. A cancelled campaign can't be sent again, but it can be copied."
+			),
+		)
+		.danger();
+		self.confirm.ask(ask, None, move |_| {
+			self.go_with(
+				"The admin couldn't cancel it:",
+				send(crate::ops::ComposeCancel { id: id.clone() }),
+			);
+		});
+	}
+}
+
 /// Sends `op` to the admin's server, and answers the address it gave or
 /// why not.
 #[cfg_attr(
@@ -562,7 +582,7 @@ fn send_link(row: &SendRow) -> Element {
 }
 
 /// One send's results.
-pub(crate) fn results(results: &Results) -> Element {
+pub(crate) fn results(results: &Results, actions: Option<RowActions>) -> Element {
 	let State::Connected(ledger) = &results.state else {
 		return unready(
 			&results.state,
@@ -571,18 +591,31 @@ pub(crate) fn results(results: &Results) -> Element {
 		.unwrap_or_else(heading);
 	};
 
-	let header = components::header(
-		&results.title,
-		&ledger.byline,
-		vec![
-			components::link_button(
-				components::Kind::Secondary,
-				"Refresh",
-				ledger.refresh.clone(),
-			),
-			components::link("All notifications", ledger.back.clone()),
-		],
-	);
+	let mut buttons = vec![
+		components::link_button(
+			components::Kind::Secondary,
+			"Refresh",
+			ledger.refresh.clone(),
+		),
+		components::link("All notifications", ledger.back.clone()),
+	];
+
+	if let Some(id) = &ledger.cancel {
+		let mut cancel = Button("Cancel")
+			.class(style::BUTTON_DANGER)
+			.test_id("cancel-send");
+
+		if let Some(actions) = actions {
+			let (id, title) = (id.clone(), results.title.clone());
+			cancel = cancel
+				.enabled(!actions.busy.get())
+				.on_press(move || actions.cancel(id.clone(), &title));
+		}
+
+		buttons.insert(0, cancel);
+	}
+
+	let header = components::header(&results.title, &ledger.byline, buttons);
 	let (tone, word) = &ledger.status;
 	let mut page = View()
 		.class("flex-col gap-5")

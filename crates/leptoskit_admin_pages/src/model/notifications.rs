@@ -239,6 +239,10 @@ pub struct Ledger {
 	/// send the server made.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub events: Vec<Event>,
+	/// The campaign's id, when its send can still be cancelled and the
+	/// viewer may: it is scheduled, and nobody has seen it yet.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cancel: Option<String>,
 }
 
 /// The message as it was written.
@@ -437,6 +441,139 @@ pub struct Draft {
 	pub estimate: Estimate,
 	/// The most people the service takes as named recipients.
 	pub most_people: usize,
+	/// When it goes, and the viewer's own devices to test it on.
+	pub delivery: Delivery,
+	/// Who may send it.
+	pub sending: Sending,
+}
+
+/// When a draft goes, as the delivery card holds it. The admin's server
+/// turns it into the service's schedule.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeliveryFields {
+	pub when: When,
+	/// The date and time on the wall, `2026-12-24T09:00`, for
+	/// [`When::At`] and [`When::Local`].
+	#[serde(default)]
+	pub at: String,
+	/// The IANA time zone `at` and `expires` are on the wall of, such as
+	/// `Europe/London`. For [`When::Local`], also where people the service
+	/// knows no time zone for are taken to be.
+	#[serde(default)]
+	pub zone: String,
+	/// When it stops being shown, on the same wall, or empty for never.
+	#[serde(default)]
+	pub expires: String,
+}
+
+/// When a draft goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum When {
+	/// As soon as it is sent.
+	#[default]
+	Now,
+	/// At one moment, the same for everyone.
+	At,
+	/// At a time on each person's own wall clock.
+	Local,
+}
+
+/// The delivery card, as the page was drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivery {
+	pub fields: DeliveryFields,
+	/// The IANA time zones to choose from.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub zones: Vec<String>,
+	/// Now, on the wall of `fields.zone`: the earliest time a picker offers.
+	pub now: String,
+	/// What's wrong with the delivery the draft holds: `Tue 1 Dec at 09:00
+	/// in Europe/London has passed.`
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub problem: Option<String>,
+	/// When it goes, in words: `Now`, `Thu 24 Dec 2026 at 09:00
+	/// (Europe/London)`.
+	pub words: String,
+	/// Whether the zone is one the admin chose, rather than the default.
+	#[serde(default)]
+	pub zone_chosen: bool,
+	/// The viewer's own devices, to test it on.
+	pub devices: Devices,
+}
+
+/// The devices a test goes to: the signed-in admin's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Devices {
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub devices: Vec<Device>,
+	/// Why there are none, or none that a test reaches.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub note: Option<String>,
+}
+
+/// One of the admin's own devices, without its credential.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Device {
+	/// The endpoint's opaque id.
+	pub id: String,
+	/// `iOS or macOS`.
+	pub label: String,
+	/// `en-GB · Europe/London · app 2.4.1 · imported by your server`.
+	pub detail: String,
+	/// Whether a test reaches it: its provider hasn't said it's gone.
+	pub live: bool,
+}
+
+/// What a test came to on one device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestOutcome {
+	/// The device, as [`Device::label`] names it.
+	pub device: String,
+	pub tone: Tone,
+	/// `Accepted`.
+	pub word: String,
+	/// What that means, in a sentence.
+	pub words: String,
+}
+
+/// Who may send a draft, as the review card says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sending {
+	/// Whether the viewer may send and schedule.
+	pub may_send: bool,
+	/// Whether they may also send to everyone, or to a large audience.
+	pub may_broadcast: bool,
+	/// Who may, in words.
+	pub words: String,
+}
+
+/// The whole count, just before sending: what the review's sheet asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Checked {
+	/// How many people it reaches now, counted whole.
+	pub people: u32,
+	/// What will happen: `You're about to notify 3 people now.`
+	pub sentence: String,
+	/// The button's words: `Send to 3 people`.
+	pub button: String,
+	/// Whether it is a broadcast, which needs the broadcast role, a fresh
+	/// sign-in, and the count typed.
+	pub broadcast: bool,
+	/// What to type to confirm a broadcast: the count, `48,213`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub confirm: Option<String>,
+}
+
+/// What a launch came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Launched {
+	/// The campaign's results.
+	pub href: String,
+	/// `Sent to 3 people.` or `Scheduled for Thu 24 Dec 2026 at 09:00.`
+	pub words: String,
+	/// Whether this repeats a launch that was already made, and sent
+	/// nothing more.
+	pub duplicate: bool,
 }
 
 /// Who a draft goes to, as the composer holds it: the choice, and what

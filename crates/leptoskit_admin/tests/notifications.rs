@@ -1663,3 +1663,697 @@ async fn who_may_only_read_sees_the_audience_and_isnt_counted_for() {
 		"{asked:?}"
 	);
 }
+
+// ── Delivery, test, review, launch and cancel ──────────────────────────
+//
+// Cards 3 and 4 of the composer: when a draft goes, a test on the admin's
+// own devices, the whole count before sending, the launch with its
+// safeguards, and cancelling a scheduled send. Every one is checked on the
+// admin's server, whatever the page offers.
+
+/// When a draft goes, as the delivery card sends it.
+fn delivery(when: &str, at: &str, zone: &str, expires: &str) -> serde_json::Value {
+	serde_json::json!({ "when": when, "at": at, "zone": zone, "expires": expires })
+}
+
+/// A whole draft, made through the service as `by`: a message to `target`,
+/// shown at `visible_at` when it has one.
+async fn whole_draft(
+	notifications: &NotificationsFixture,
+	target: leptoskit_notifications::SendTarget,
+	visible_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> leptoskit_notifications::campaign::SavedCampaign {
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CreateCampaign {
+			draft: leptoskit_notifications::campaign::CampaignDraft {
+				name: "Spring sale".into(),
+				spec: leptoskit_notifications::SendSpec {
+					category: "news".into(),
+					title: "Half price today".into(),
+					body: "Everything in the shop.".into(),
+					visible_at,
+					..leptoskit_notifications::SendSpec::default()
+				},
+				target: Some(target),
+				note: None,
+			},
+			by: "grace@example.com".into(),
+		})
+		.await
+		.unwrap()
+}
+
+/// What was done to campaign `id`, oldest first.
+async fn events_of(
+	notifications: &NotificationsFixture,
+	id: uuid::Uuid,
+) -> Vec<leptoskit_notifications::campaign::CampaignEvent> {
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CampaignEvents {
+			id,
+			page: leptoskit_rpc::PageArgs::first(50),
+		})
+		.await
+		.unwrap()
+		.items
+}
+
+/// The names of the operations the service was asked, in order.
+fn asked(notifications: &NotificationsFixture) -> Vec<String> {
+	notifications
+		.rpc_calls()
+		.into_iter()
+		.map(|(name, _)| name)
+		.collect()
+}
+
+/// The admin, connected to a fresh seeded service, deciding who may do
+/// what with `roles`, and knowing Ada at the main site as the service's
+/// Ada, whose phone the seed enrolled.
+async fn launching(roles: NotificationRoles) -> (NotificationsFixture, World) {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let connection = notifications.connection(NOTIFICATIONS_TOKEN);
+	let world = world_configured(None, false, move |admin| {
+		admin
+			.notifications(connection)
+			.notification_roles(roles)
+			.notification_person(|account: &leptoskit_admin::MainSiteAccount| {
+				(account.email.as_deref() == Some("ada@example.com")).then(|| person("ada"))
+			})
+	})
+	.await;
+
+	(notifications, world)
+}
+
+/// Ada, who signed in at the main site `minutes` ago and came to the admin
+/// just now.
+async fn ada_signed_in_there_ago(world: &World, minutes: i64) -> Browser {
+	let mut ada = Browser::default();
+	world.notes_sign_in(&mut ada, "ada@example.com").await;
+	world.promote("ada").await;
+	world.notes_signed_in_ago(minutes).await;
+	let to = world.continue_with_notes(&mut ada).await;
+	assert!(to.contains("auth=signed_in"), "{to}");
+	ada
+}
+
+/// The year after this one, for a schedule that is always ahead.
+fn next_year() -> i32 {
+	use chrono::Datelike as _;
+
+	chrono::Utc::now().year() + 1
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_saves_as_the_services_schedule_and_one_that_has_passed_is_refused() {
+	use chrono::TimeZone as _;
+
+	let (notifications, world, mut ada) = composing().await;
+	let (_, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	let id = edited(&serde_json::from_str::<String>(&body).unwrap());
+	let year = next_year();
+	let mut revision = 1;
+	let mut save = async |delivery: serde_json::Value, revision: u32| {
+		let (status, body) = op(
+			&world,
+			&mut ada,
+			"compose_save",
+			serde_json::json!({
+				"id": id,
+				"revision": revision,
+				"message": fields("Half price"),
+				"delivery": delivery,
+			}),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		serde_json::from_str::<serde_json::Value>(&body).unwrap()
+	};
+
+	// Nine in the morning in New York, in January, is two in the afternoon
+	// in UTC; the expiry is on the same wall.
+	let answer = save(
+		delivery(
+			"At",
+			&format!("{year}-01-15T09:00"),
+			"America/New_York",
+			&format!("{year}-01-16T09:00"),
+		),
+		revision,
+	)
+	.await;
+	revision += 1;
+	assert_eq!(
+		answer,
+		serde_json::json!({ "Saved": { "revision": revision } })
+	);
+	let spec = campaign(&notifications, id).await.draft.spec;
+	assert_eq!(
+		spec.visible_at,
+		Some(chrono::Utc.with_ymd_and_hms(year, 1, 15, 14, 0, 0).unwrap())
+	);
+	assert_eq!(
+		spec.expires_at,
+		Some(chrono::Utc.with_ymd_and_hms(year, 1, 16, 14, 0, 0).unwrap())
+	);
+	assert_eq!(spec.local_time, None);
+
+	// At each person's own nine o'clock, with London for people the
+	// service knows no zone for.
+	let answer = save(
+		delivery("Local", &format!("{year}-01-15T09:00"), "Europe/London", ""),
+		revision,
+	)
+	.await;
+	revision += 1;
+	assert_eq!(
+		answer,
+		serde_json::json!({ "Saved": { "revision": revision } })
+	);
+	let spec = campaign(&notifications, id).await.draft.spec;
+	assert_eq!(spec.visible_at, None);
+	assert_eq!(spec.expires_at, None);
+	assert_eq!(
+		spec.local_time,
+		Some(leptoskit_notifications::LocalTime {
+			at: format!("{year}-01-15T09:00"),
+			default_time_zone: Some("Europe/London".into()),
+		})
+	);
+
+	// Now clears the schedule.
+	let answer = save(delivery("Now", "", "Europe/London", ""), revision).await;
+	revision += 1;
+	assert_eq!(
+		answer,
+		serde_json::json!({ "Saved": { "revision": revision } })
+	);
+	let spec = campaign(&notifications, id).await.draft.spec;
+	assert_eq!((spec.visible_at, spec.local_time), (None, None));
+
+	// Saving a schedule is no more an event than saving the message.
+	assert_eq!(events_of(&notifications, id).await.len(), 1);
+
+	// A time that has passed, a zone that isn't one, a time that isn't
+	// one, and an expiry before the time it shows are refused with why,
+	// and nothing is saved.
+	for (delivery, why) in [
+		(
+			delivery("At", "2020-01-15T09:00", "Europe/London", ""),
+			"has passed",
+		),
+		(
+			delivery("Local", "2020-01-15T09:00", "Europe/London", ""),
+			"has passed",
+		),
+		(
+			delivery(
+				"At",
+				&format!("{year}-01-15T09:00"),
+				"Mars/Olympus_Mons",
+				"",
+			),
+			"`Mars/Olympus_Mons` isn't a time zone",
+		),
+		(
+			delivery("At", &format!("{year}-02-30T09:00"), "Europe/London", ""),
+			"isn't a date and time",
+		),
+		(
+			delivery(
+				"At",
+				&format!("{year}-01-15T09:00"),
+				"Europe/London",
+				&format!("{year}-01-15T08:00"),
+			),
+			"after it",
+		),
+	] {
+		let answer = save(delivery, revision).await;
+		let refused = answer["Refused"]
+			.as_str()
+			.unwrap_or_else(|| panic!("{answer}"));
+		assert!(refused.starts_with("The delivery isn't one: "), "{refused}");
+		assert!(refused.contains(why), "{refused}");
+		assert_eq!(campaign(&notifications, id).await.revision, revision);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_goes_to_the_admins_own_devices_and_is_recorded() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		None,
+	)
+	.await;
+
+	// The admin's server knows Ada as the service's Ada, and lists her
+	// phone without its token.
+	let (status, body) = op(&world, &mut ada, "compose_devices", serde_json::json!({})).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let devices: serde_json::Value = serde_json::from_str(&body).unwrap();
+	let listed = devices["devices"].as_array().unwrap();
+	assert_eq!(listed.len(), 1, "{devices}");
+	assert_eq!(listed[0]["label"], "iOS or macOS");
+	assert_eq!(listed[0]["live"], true);
+	assert!(!body.contains("aaaaaaaa"), "the token stays in the service");
+
+	// A test pushes it to her phone now, through APNs, which accepts it.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_test",
+		serde_json::json!({ "id": draft.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let outcomes: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(outcomes.as_array().unwrap().len(), 1, "{outcomes}");
+	assert_eq!(outcomes[0]["device"], "iOS or macOS");
+	assert_eq!(outcomes[0]["word"], "Accepted");
+	assert_eq!(outcomes[0]["tone"], "Good");
+
+	// The trail says Ada tested it, and the draft is still a draft.
+	let events = events_of(&notifications, draft.id).await;
+	let tested = events
+		.iter()
+		.find(|event| event.kind == leptoskit_notifications::campaign::CampaignEventKind::Tested)
+		.unwrap_or_else(|| panic!("{events:?}"));
+	assert_eq!(tested.by, "ada@example.com");
+	assert_eq!(
+		campaign(&notifications, draft.id).await.state,
+		leptoskit_notifications::campaign::CampaignState::Draft
+	);
+
+	// One of her devices by its id, too; another's id is refused.
+	let device = listed[0]["id"].as_str().unwrap();
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_test",
+		serde_json::json!({ "id": draft.id, "device": device }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_test",
+		serde_json::json!({ "id": draft.id, "device": uuid::Uuid::nil() }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+	assert!(body.contains("isn't one of your devices"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_the_service_doesnt_know_has_no_devices_to_test_on() {
+	// By default the admin is the person whose id is their main-site
+	// account's, and the service has never heard of Ada's account.
+	let (notifications, world, mut ada) = composing().await;
+	let (status, body) = op(&world, &mut ada, "compose_devices", serde_json::json!({})).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let devices: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(devices["devices"], serde_json::json!(null), "{devices}");
+	assert!(
+		devices["note"]
+			.as_str()
+			.unwrap()
+			.contains("no devices enrolled"),
+		"{devices}"
+	);
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		None,
+	)
+	.await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_test",
+		serde_json::json!({ "id": draft.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+	assert!(body.contains("no devices enrolled"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn launching_and_cancelling_need_the_send_role_before_the_service_is_asked() {
+	let (notifications, world) = launching(NotificationRoles::default().send(["sender"])).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Recipients(vec![person("ada")]),
+		None,
+	)
+	.await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	for (name, arguments) in [
+		(
+			"compose_launch",
+			serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 1 }),
+		),
+		("compose_cancel", serde_json::json!({ "id": draft.id })),
+	] {
+		let (status, body) = op(&world, &mut ada, name, arguments).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
+		assert!(body.contains("can't send notifications"), "{name}: {body}");
+	}
+
+	assert_eq!(asked(&notifications), Vec::<String>::new());
+	assert_eq!(
+		campaign(&notifications, draft.id).await.state,
+		leptoskit_notifications::campaign::CampaignState::Draft
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_sends_once_however_often_it_is_pressed() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Recipients(vec![person("ada"), person("grace")]),
+		None,
+	)
+	.await;
+
+	// The review counts the whole audience first.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_check",
+		serde_json::json!({ "id": draft.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let checked: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(checked["people"], 2, "{checked}");
+	assert_eq!(checked["broadcast"], false, "{checked}");
+	assert_eq!(checked["button"], "Send to 2 people", "{checked}");
+
+	let launch = serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 2 });
+	let (status, first) = op(&world, &mut ada, "compose_launch", launch.clone()).await;
+	assert_eq!(status, StatusCode::OK, "{first}");
+	let (status, again) = op(&world, &mut ada, "compose_launch", launch).await;
+	assert_eq!(status, StatusCode::OK, "{again}");
+	let first: serde_json::Value = serde_json::from_str(&first).unwrap();
+	let again: serde_json::Value = serde_json::from_str(&again).unwrap();
+	assert_eq!(first["duplicate"], false, "{first}");
+	assert_eq!(again["duplicate"], true, "{again}");
+	assert_eq!(first["href"], again["href"]);
+	assert_eq!(
+		first["href"],
+		format!("{BASE}/notifications/campaigns/{}", draft.id)
+	);
+	assert_eq!(first["words"], "Sent to 2 people.", "{first}");
+
+	// One send, launched once, by Ada.
+	let saved = campaign(&notifications, draft.id).await;
+	assert_eq!(
+		saved.state,
+		leptoskit_notifications::campaign::CampaignState::Launched
+	);
+	assert_eq!(saved.launched_by.as_deref(), Some("ada@example.com"));
+	let launches = events_of(&notifications, draft.id)
+		.await
+		.into_iter()
+		.filter(|event| {
+			event.kind == leptoskit_notifications::campaign::CampaignEventKind::Launched
+		})
+		.count();
+	assert_eq!(launches, 1);
+	let progress = notifications
+		.app()
+		.call(leptoskit_notifications::SendStatus {
+			idempotency_key: saved.send_key.unwrap(),
+		})
+		.await
+		.unwrap();
+	assert_eq!(progress.delivered, 2, "{progress:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_is_refused_when_the_audience_grew_by_more_than_a_tenth() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	// Four people are subscribed to `news.product`.
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Topic("news.product".into()),
+		None,
+	)
+	.await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 3 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CONFLICT, "{body}");
+	assert!(body.contains("grew from 3 people to 4 people"), "{body}");
+	assert!(body.contains("Review it again"), "{body}");
+	assert!(
+		!asked(&notifications).contains(&"launch_campaign".to_owned()),
+		"{:?}",
+		asked(&notifications)
+	);
+	assert_eq!(
+		campaign(&notifications, draft.id).await.state,
+		leptoskit_notifications::campaign::CampaignState::Draft
+	);
+
+	// The count the person confirmed is the count now: it goes.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 4 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_that_has_passed_is_refused_before_launching() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Recipients(vec![person("ada")]),
+		Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+	)
+	.await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	// The review says so, and so does the launch, before the service is
+	// asked to send it.
+	for (name, arguments) in [
+		("compose_check", serde_json::json!({ "id": draft.id })),
+		(
+			"compose_launch",
+			serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 1 }),
+		),
+	] {
+		let (status, body) = op(&world, &mut ada, name, arguments).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+		assert!(body.contains("has passed"), "{name}: {body}");
+		assert!(body.contains("choose a new time"), "{name}: {body}");
+	}
+
+	assert!(
+		!asked(&notifications)
+			.iter()
+			.any(|name| name == "launch_campaign" || name == "send"),
+		"{:?}",
+		asked(&notifications)
+	);
+	assert_eq!(
+		campaign(&notifications, draft.id).await.state,
+		leptoskit_notifications::campaign::CampaignState::Draft
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_needs_its_role_a_fresh_sign_in_and_the_count_typed() {
+	use leptoskit_notifications::SendTarget;
+
+	// By default nobody holds the broadcast role.
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let everyone = whole_draft(&notifications, SendTarget::Everyone, None).await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_check",
+		serde_json::json!({ "id": everyone.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let checked: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(checked["people"], 4, "{checked}");
+	assert_eq!(checked["broadcast"], true, "{checked}");
+	assert_eq!(checked["confirm"], "4", "{checked}");
+	notifications.authorizations.lock().unwrap().clear();
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({
+			"id": everyone.id,
+			"revision": everyone.revision,
+			"counted": 4,
+			"confirmation": "4",
+		}),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+	assert!(
+		body.contains("needs the notifications.broadcast role"),
+		"{body}"
+	);
+	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
+
+	// An audience over the threshold is a broadcast too.
+	let (notifications, world) = launching(NotificationRoles::default().broadcast_over(3)).await;
+	let mut ada = world.ada().await;
+	let topic = whole_draft(
+		&notifications,
+		SendTarget::Topic("news.product".into()),
+		None,
+	)
+	.await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({ "id": topic.id, "revision": topic.revision, "counted": 4 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+	assert!(
+		body.contains("needs the notifications.broadcast role"),
+		"{body}"
+	);
+
+	// With the role, Ada must also have signed in at the main site within
+	// five minutes: an hour ago sends her to sign in again, and back to
+	// this draft.
+	let (notifications, world) = launching(NotificationRoles::default().broadcast(["admin"])).await;
+	let mut stale = ada_signed_in_there_ago(&world, 60).await;
+	let everyone = whole_draft(&notifications, SendTarget::Everyone, None).await;
+	let launch = |confirmation: &str| {
+		serde_json::json!({
+			"id": everyone.id,
+			"revision": everyone.revision,
+			"counted": 4,
+			"confirmation": confirmation,
+		})
+	};
+	notifications.authorizations.lock().unwrap().clear();
+	let response = stale
+		.post_json(&world.admin, ADMIN, &op_path("compose_launch"), launch("4"))
+		.await;
+	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	assert_eq!(
+		json_body(response).await,
+		serde_json::json!({
+			"error": "fresh_sign_in",
+			"sign_in": world
+				.handle
+				.fresh_sign_in_path(&format!("{BASE}/notifications/campaigns/{}/edit", everyone.id))
+				.unwrap(),
+		})
+	);
+	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
+
+	// Signed in just now, she has to type the count as the review showed it.
+	let mut ada = world.ada().await;
+
+	for typed in ["", "5", "four"] {
+		let (status, body) = op(&world, &mut ada, "compose_launch", launch(typed)).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{typed}: {body}");
+		assert!(body.contains("type 4"), "{typed}: {body}");
+	}
+
+	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
+	let (status, body) = op(&world, &mut ada, "compose_launch", launch("4")).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let launched = events_of(&notifications, everyone.id)
+		.await
+		.into_iter()
+		.find(|event| event.kind == leptoskit_notifications::campaign::CampaignEventKind::Launched)
+		.unwrap();
+	assert_eq!(launched.by, "ada@example.com");
+	assert_eq!(
+		launched.detail.as_deref(),
+		Some("to everyone, as a broadcast")
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scheduled_launch_is_cancelled_through_the_admin() {
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let draft = whole_draft(
+		&notifications,
+		leptoskit_notifications::SendTarget::Recipients(vec![person("ada")]),
+		Some(chrono::Utc::now() + chrono::Duration::days(2)),
+	)
+	.await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		serde_json::json!({ "id": draft.id, "revision": draft.revision, "counted": 1 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let launched: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert!(
+		launched["words"]
+			.as_str()
+			.unwrap()
+			.starts_with("Scheduled for "),
+		"{launched}"
+	);
+
+	// Its results offer Cancel, which asks first.
+	let results = format!("{BASE}/notifications/campaigns/{}", draft.id);
+	let (status, html) = page(&world, &mut ada, &results).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(outline(&html).contains("cancel-send"), "{}", outline(&html));
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_cancel",
+		serde_json::json!({ "id": draft.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(serde_json::from_str::<String>(&body).unwrap(), results);
+	let saved = campaign(&notifications, draft.id).await;
+	assert_eq!(
+		saved.state,
+		leptoskit_notifications::campaign::CampaignState::Cancelled
+	);
+	assert_eq!(saved.cancelled_by.as_deref(), Some("ada@example.com"));
+
+	// Once cancelled, there's nothing left to cancel.
+	let (_, html) = page(&world, &mut ada, &results).await;
+	assert!(!outline(&html).contains("cancel-send"));
+}
