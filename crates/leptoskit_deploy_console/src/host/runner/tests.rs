@@ -19,16 +19,16 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::time::UNIX_EPOCH;
 
-use leptoskit_deploy_console::control::Action;
-use leptoskit_deploy_console::control::Intent;
-use leptoskit_deploy_console::control::Operation;
-use leptoskit_deploy_console::control::Project;
-#[cfg(unix)]
-use leptoskit_deploy_console::control::Service;
-use leptoskit_deploy_console::control::Store;
 use tempfile::TempDir;
 
 use super::*;
+use crate::control::Action;
+use crate::control::Intent;
+use crate::control::Operation;
+use crate::control::Project;
+#[cfg(unix)]
+use crate::control::Service;
+use crate::control::Store;
 
 /// A valid owner credential; the service never reaches the network in these
 /// tests.
@@ -481,7 +481,7 @@ async fn a_failed_build_stops_before_the_deploy() {
 #[tokio::test]
 async fn an_unavailable_commit_fails_before_a_workspace_is_created() {
 	let root = tempfile::tempdir().unwrap();
-	let status = crate::git::command(root.path())
+	let status = crate::host::git::command(root.path())
 		.args(["init", "--quiet"])
 		.status()
 		.unwrap();
@@ -516,7 +516,7 @@ fn hook_repository_settings_do_not_escape_into_deployment_git_commands() {
 	let outer = root.path().join("outer");
 	std::fs::create_dir(&outer).unwrap();
 	assert!(
-		crate::git::command(&outer)
+		crate::host::git::command(&outer)
 			.args(["init", "--quiet"])
 			.status()
 			.unwrap()
@@ -530,8 +530,7 @@ fn hook_repository_settings_do_not_escape_into_deployment_git_commands() {
 	let output = std::process::Command::new(std::env::current_exe().unwrap())
 		.args([
 			"--exact",
-			"console::runner::tests::an_unavailable_commit_fails_before_a_workspace_is_created",
-			"console::client::tests::deploy_requires_an_explicit_version_outside_git",
+			"host::runner::tests::an_unavailable_commit_fails_before_a_workspace_is_created",
 			"--test-threads=1",
 		])
 		.env("GIT_DIR", &admin)
@@ -543,11 +542,11 @@ fn hook_repository_settings_do_not_escape_into_deployment_git_commands() {
 	let stdout = String::from_utf8_lossy(&output.stdout);
 
 	assert!(
-		output.status.success() && stdout.contains("2 passed;"),
+		output.status.success() && stdout.contains("1 passed;"),
 		"{stdout}\n{}",
 		String::from_utf8_lossy(&output.stderr)
 	);
-	let config = crate::git::command(root.path())
+	let config = crate::host::git::command(root.path())
 		.arg("--git-dir")
 		.arg(&admin)
 		.args(["config", "--get", "core.bare"])
@@ -564,7 +563,7 @@ fn hook_repository_settings_do_not_escape_into_deployment_git_commands() {
 #[tokio::test]
 async fn a_failed_checkout_returns_the_generic_worker_failure() {
 	let root = tempfile::tempdir().unwrap();
-	let status = crate::git::command(root.path())
+	let status = crate::host::git::command(root.path())
 		.args(["init", "--quiet"])
 		.status()
 		.unwrap();
@@ -726,7 +725,7 @@ fn repository(config: &str) -> (TempDir, String) {
 	let root = tempfile::tempdir().unwrap();
 	std::fs::write(root.path().join("leptoskit.toml"), config).unwrap();
 	let run = |args: &[&str]| {
-		let status = crate::git::command(root.path())
+		let status = crate::host::git::command(root.path())
 			.args(args)
 			.status()
 			.unwrap();
@@ -744,7 +743,7 @@ fn repository(config: &str) -> (TempDir, String) {
 		"-m",
 		"fixture",
 	]);
-	let output = crate::git::command(root.path())
+	let output = crate::host::git::command(root.path())
 		.args(["rev-parse", "HEAD"])
 		.output()
 		.unwrap();
@@ -863,14 +862,14 @@ async fn a_workspace_left_by_a_previous_run_is_removed() {
 	let root = tempfile::tempdir().unwrap();
 	std::fs::write(root.path().join("leptoskit.toml"), config(false)).unwrap();
 	assert!(
-		crate::git::command(root.path())
+		crate::host::git::command(root.path())
 			.args(["init", "--quiet"])
 			.status()
 			.unwrap()
 			.success()
 	);
 	assert!(
-		crate::git::command(root.path())
+		crate::host::git::command(root.path())
 			.args([
 				"-c",
 				"user.name=Fixture",
@@ -890,7 +889,7 @@ async fn a_workspace_left_by_a_previous_run_is_removed() {
 	let operation = fixture.start(Action::Status);
 	let workspace = fixture.data.path().join("workspaces").join(&operation.id);
 	assert!(
-		crate::git::command(&fixture.root())
+		crate::host::git::command(&fixture.root())
 			.args(["worktree", "add", "--detach"])
 			.arg(&workspace)
 			.arg("HEAD")

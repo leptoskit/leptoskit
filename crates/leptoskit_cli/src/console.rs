@@ -2,10 +2,6 @@
 mod client;
 mod hosted_worker;
 
-/// The fixed deployment engine executor, public so an app embedding the
-/// deployment service runs the same worker it does.
-pub mod runner;
-
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +14,13 @@ use leptoskit_deploy_console::control::Project;
 use leptoskit_deploy_console::control::Scope;
 use leptoskit_deploy_console::control::Service;
 use leptoskit_deploy_console::control::Store;
-pub use runner::CommandRunner;
+/// The fixed deployment engine executor, public so an app embedding the
+/// deployment service runs the same worker it does. It lives in
+/// `leptoskit_deploy_console::host`, where the admin's binary reaches it too.
+pub use leptoskit_deploy_console::host::CommandRunner;
+pub(crate) use leptoskit_deploy_console::host::data_directory;
+pub(crate) use leptoskit_deploy_console::host::directory_lock;
+pub(crate) use leptoskit_deploy_console::host::open_service;
 
 #[derive(Debug, clap::Subcommand)]
 pub enum ConsoleCommand {
@@ -181,88 +183,6 @@ pub fn run(command: ConsoleCommand) -> Result<()> {
 			Store::open(&data.join("console.sqlite3"))?.rollback(&backup)
 		}
 	}
-}
-
-/// Opens the management store in `data`, registers each trusted repository,
-/// and returns the control service. Reads the owner credential from
-/// `LEPTOSKIT_CONTROL_KEY`.
-pub(crate) fn open_service(data: &Path, projects: Vec<PathBuf>, url: &str) -> Result<Service> {
-	let store = Store::open(&data.join("console.sqlite3"))?;
-
-	for root in projects {
-		let root = root
-			.canonicalize()
-			.context("registered repository does not exist")?;
-		let config = LeptoskitConfig::load_from(&root)?;
-		let infra = config
-			.infra
-			.and_then(leptoskit_config::infra::InfraConfig::into_managed)
-			.context("registration requires the managed application infrastructure preset")?;
-		store.register(&Project {
-			environment: environment(&infra.plugins),
-			id: infra.name,
-			root,
-			revision: 0,
-		})?;
-	}
-
-	let key = std::env::var("LEPTOSKIT_CONTROL_KEY").map_err(|_| {
-		anyhow::anyhow!(
-			"set LEPTOSKIT_CONTROL_KEY to a random owner credential of at least 32 characters"
-		)
-	})?;
-	Service::new(store, &key, url)
-}
-
-/// The deployment a managed repository registers as: the environment its
-/// APM plugin reports, under the plugin's new or old table, or `production`.
-fn environment(plugins: &leptoskit_config::infra::InfraPlugins) -> String {
-	plugins
-		.apm()
-		.map_or_else(|| "production".into(), |apm| apm.environment.clone())
-}
-
-pub(crate) fn data_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {
-	if let Some(path) = explicit {
-		return Ok(path);
-	}
-
-	Ok(
-		PathBuf::from(std::env::var_os("HOME").context("set HOME or pass --data")?)
-			.join(".local/share/leptoskit/console"),
-	)
-}
-
-pub(crate) fn directory_lock(path: &Path) -> Result<std::fs::File> {
-	#[cfg(unix)]
-	let existed = path.exists();
-	std::fs::create_dir_all(path)?;
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt as _;
-
-		if !existed {
-			std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-		}
-
-		ensure!(
-			std::fs::metadata(path)?
-				.permissions()
-				.mode()
-				.trailing_zeros()
-				>= 6,
-			"use a dedicated private management data directory"
-		);
-	}
-
-	let file = std::fs::OpenOptions::new()
-		.create(true)
-		.truncate(false)
-		.write(true)
-		.open(path.join("service.lock"))?;
-	fs4::FileExt::try_lock(&file)
-		.context("the deployment service is running; stop it before offline maintenance")?;
-	Ok(file)
 }
 
 pub fn deploy(args: &crate::infra::ReleaseArgs) -> Result<()> {

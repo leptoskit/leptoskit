@@ -73,7 +73,7 @@ leptoskit_codepush = { workspace = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["postgres", "sqlite", "geo", "vector"] }
 leptoskit_db_schema = { workspace = true }
-leptoskit_deploy_console = { workspace = true, features = ["server"] }
+leptoskit_deploy_console = { workspace = true, features = ["host"] }
 leptoskit_devtools_protocol = { workspace = true }
 leptoskit_fmt = { workspace = true, features = ["cli"] }
 leptoskit_idp = { workspace = true }
