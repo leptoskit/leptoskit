@@ -7,8 +7,11 @@
 //! its wall time: instructions decide a device's frame budget, and they do not
 //! depend on the machine or its load.
 
+use leptoskit_native::NativeEvent;
+use leptoskit_native::NativeKind;
 use leptoskit_wasm::EventKind;
 use leptoskit_wasm::WasmHost;
+use leptoskit_yoga::NodeId;
 
 use crate::report::Config;
 use crate::report::Report;
@@ -43,7 +46,7 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		"one ticker frame: 300 labels rewritten through the element adapter",
 		frame.wall.clone(),
 	);
-	report.count(
+	report.instructions(
 		"screen.ticker-frame-fuel",
 		frame.fuel.clone(),
 		"interpreter instructions for one ticker frame",
@@ -70,7 +73,7 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		"create 1,000 cards (2,000 labels) through the element adapter",
 		create.wall.clone(),
 	);
-	report.count(
+	report.instructions(
 		"screen.cards-create-fuel",
 		create.fuel.clone(),
 		"interpreter instructions to create 1,000 cards",
@@ -84,7 +87,7 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		"create 1,000 cards, then mark every tenth",
 		update.wall.clone(),
 	);
-	report.count(
+	report.instructions(
 		"screen.cards-update-fuel",
 		update.fuel.clone(),
 		"interpreter instructions to create and mark 1,000 cards",
@@ -98,11 +101,261 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		"create 1,000 cards, then clear them",
 		clear.wall.clone(),
 	);
-	report.count(
+	report.instructions(
 		"screen.cards-clear-fuel",
 		clear.fuel.clone(),
 		"interpreter instructions to create and clear 1,000 cards",
 	);
+
+	run_feed(report, config, &mut mounted);
+}
+
+/// Items in the screen guest's feed.
+const FEED_ITEMS: usize = 10_000;
+/// Each feed item's height, in points.
+const FEED_ITEM_HEIGHT: f32 = 72.0;
+/// The header row above the feed, in points.
+const HEADER_HEIGHT: f32 = 48.0;
+/// Scroll steps per sample.
+const FEED_STEPS: usize = 60;
+
+/// How a scroll scenario moves the feed, one step per display frame.
+#[derive(Clone, Copy)]
+enum Motion {
+	/// A finger dragging at 1.5 pt/ms, the arena's `autoscroll`, at 60 Hz.
+	Drag,
+	/// A hard fling at 8,000 pt/s, Android's default maximum, at 60 Hz.
+	Fling,
+	/// Jumps to unrelated places, as a scrubbed scroll bar or a jump to an
+	/// index: every step replaces the whole window.
+	Jump,
+}
+
+impl Motion {
+	/// The offset of `step`, starting from the top.
+	fn offset(self, step: usize) -> f32 {
+		let step = step as f32 + 1.0;
+		let end = FEED_ITEMS as f32 * FEED_ITEM_HEIGHT - 2_000.0;
+
+		match self {
+			Self::Drag => step * 25.0,
+			Self::Fling => step * 133.0,
+			// A stride that is not a multiple of an item, wrapped inside the
+			// list, so consecutive windows share no items.
+			Self::Jump => (step * 104_729.0) % end,
+		}
+	}
+}
+
+/// Runs the feed scenarios: mounting a 10,000-item virtual list, then
+/// scrolling it by drag, fling, and jump, with every step checked for blank
+/// space where an item belongs.
+fn run_feed(report: &mut Report, config: Config, mounted: &mut impl FnMut() -> Host) {
+	let mount = measure(config, mounted, |host| step(host, EventKind::Blur));
+	report.duration(
+		"screen.feed-mount",
+		"show a 10,000-item virtual list",
+		mount.wall.clone(),
+	);
+	report.instructions(
+		"screen.feed-mount-fuel",
+		mount.fuel.clone(),
+		"interpreter instructions to show a 10,000-item virtual list",
+	);
+
+	let mut feed = || {
+		let mut host = mounted();
+		step(&mut host, EventKind::Blur);
+		host
+	};
+
+	for (motion, name, label) in [
+		(Motion::Drag, "drag", "dragged at 1.5 pt/ms"),
+		(Motion::Fling, "fling", "flung at 8,000 pt/s"),
+		(Motion::Jump, "jump", "jumped to unrelated offsets"),
+	] {
+		let mut wall = Vec::with_capacity(config.runs);
+		let mut fuel = Vec::with_capacity(config.runs);
+		let mut worst = Vec::with_capacity(config.runs);
+
+		for iteration in 0..(config.warmup + config.runs) {
+			let mut host = feed();
+			let list = scroll_view(&host).expect("the feed shows a scroll view");
+			let mut times = Vec::with_capacity(FEED_STEPS);
+			let mut used = 0_u64;
+
+			for index in 0..FEED_STEPS {
+				let start = std::time::Instant::now();
+				scroll(&mut host, list, motion.offset(index));
+				times.push(start.elapsed().as_secs_f64() * 1000.0);
+				used += host.last_fuel_used();
+			}
+
+			if iteration >= config.warmup {
+				wall.push(times.iter().sum::<f64>() / FEED_STEPS as f64);
+				worst.push(times.iter().copied().fold(0.0, f64::max));
+				fuel.push(used as f64 / FEED_STEPS as f64);
+			}
+		}
+
+		report.latency(
+			&format!("screen.feed-{name}-step"),
+			&format!("one scroll step of the 10,000-item feed, {label}"),
+			wall,
+		);
+		report.tail(
+			&format!("screen.feed-{name}-worst-step"),
+			&format!("the slowest of 60 scroll steps, {label}"),
+			worst,
+		);
+		report.instructions(
+			&format!("screen.feed-{name}-step-fuel"),
+			fuel,
+			&format!("interpreter instructions per scroll step, {label}"),
+		);
+
+		// One unmeasured pass checks every step's window and counts what it
+		// sent the backend.
+		let mut host = feed();
+		let list = scroll_view(&host).expect("the feed shows a scroll view");
+		let mut blanks = 0_usize;
+		let mut mutations = 0_usize;
+		host.surface_mut().backend_mut().take_log();
+
+		for index in 0..FEED_STEPS {
+			let offset = motion.offset(index);
+			scroll(&mut host, list, offset);
+			mutations += host.surface_mut().backend_mut().take_log().len();
+
+			if let Err(problem) = covered(&host, list, offset) {
+				if blanks == 0 {
+					report.note(format!("feed {name}: {problem}"));
+				}
+
+				blanks += 1;
+			}
+		}
+
+		report.gate(
+			&format!("screen.feed-{name}-blank-steps"),
+			vec![blanks as f64],
+			&format!("scroll steps that left blank space in the viewport, {label}"),
+		);
+		report.count(
+			&format!("screen.feed-{name}-mutations"),
+			vec![mutations as f64 / FEED_STEPS as f64],
+			&format!("backend mutations per scroll step, {label}"),
+		);
+	}
+}
+
+/// The first scroll view under the root: the feed's list.
+fn scroll_view(host: &Host) -> Option<NodeId> {
+	let surface = host.surface();
+	let mut stack = vec![surface.root()?];
+
+	while let Some(node) = stack.pop() {
+		if surface.kind(node) == NativeKind::ScrollView {
+			return Some(node);
+		}
+
+		stack.extend(surface.children(node).iter().rev());
+	}
+
+	None
+}
+
+/// Reports a scroll to `offset`, as the platform's scroll view does.
+fn scroll(host: &mut Host, list: NodeId, offset: f32) {
+	host.dispatch(
+		list,
+		&NativeEvent::Scroll {
+			offset_x: 0.0,
+			offset_y: offset,
+		},
+	)
+	.expect("the feed takes the scroll");
+}
+
+/// Checks that the committed window fills the list's viewport at `offset`
+/// with the right items: every point of it lies in an item, and each item
+/// sits where its index puts it, titled with that index.
+fn covered(host: &Host, list: NodeId, offset: f32) -> Result<(), String> {
+	let surface = host.surface();
+	let viewport = surface.frame(list).ok_or("the list has no frame")?.height;
+	let expected_viewport = VIEWPORT.1 - HEADER_HEIGHT;
+
+	if (viewport - expected_viewport).abs() > 0.5 {
+		return Err(format!(
+			"the list is {viewport} pt tall, expected {expected_viewport}"
+		));
+	}
+
+	let content = *surface
+		.children(list)
+		.first()
+		.ok_or("the list has no content")?;
+	let mut items: Vec<(f32, f32, NodeId)> = surface
+		.children(content)
+		.iter()
+		.filter_map(|&item| {
+			surface
+				.frame(item)
+				.map(|frame| (frame.y, frame.y + frame.height, item))
+		})
+		.collect();
+	items.sort_by(|left, right| left.0.total_cmp(&right.0));
+
+	let bottom = offset + viewport;
+	let mut reached = offset;
+
+	for &(top, end, item) in &items {
+		if end <= reached {
+			continue;
+		}
+
+		if top > reached + 0.5 {
+			break;
+		}
+
+		let index = (top / FEED_ITEM_HEIGHT).round() as usize;
+		let title = title_of(surface, item);
+
+		if title.as_deref() != Some(format!("Item {index}").as_str()) {
+			return Err(format!(
+				"the item at {top} pt reads {title:?}, expected \"Item {index}\""
+			));
+		}
+
+		reached = end;
+
+		if reached >= bottom {
+			return Ok(());
+		}
+	}
+
+	Err(format!(
+		"blank from {reached} pt to {bottom} pt at offset {offset} ({} items built)",
+		items.len()
+	))
+}
+
+/// The first text under `node`, depth first: an item's title.
+fn title_of(
+	surface: &leptoskit_native::NativeSurface<leptoskit_native::HeadlessBackend>,
+	node: NodeId,
+) -> Option<String> {
+	let mut stack = vec![node];
+
+	while let Some(node) = stack.pop() {
+		if surface.kind(node) == NativeKind::Text {
+			return surface.props(node).text.clone();
+		}
+
+		stack.extend(surface.children(node).iter().rev());
+	}
+
+	None
 }
 
 /// Delivers one step event and returns the instructions it consumed.

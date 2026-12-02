@@ -74,6 +74,64 @@ impl Report {
 		);
 	}
 
+	/// Records a per-frame cost, in milliseconds: one scroll step or one
+	/// frame's work, which a display's frame budget bounds.
+	pub fn latency(&mut self, id: &str, label: &str, values: Vec<f64>) {
+		self.metrics.insert(
+			id.to_owned(),
+			Metric {
+				unit: "ms",
+				class: "latency",
+				label: label.to_owned(),
+				values,
+			},
+		);
+	}
+
+	/// Records the slowest of many steps, in milliseconds. A tail moves
+	/// more between runs than the mean it sits beside, so it has its own,
+	/// looser thresholds.
+	pub fn tail(&mut self, id: &str, label: &str, values: Vec<f64>) {
+		self.metrics.insert(
+			id.to_owned(),
+			Metric {
+				unit: "ms",
+				class: "tail",
+				label: label.to_owned(),
+				values,
+			},
+		);
+	}
+
+	/// Records interpreter instructions per sample. They do not depend on
+	/// the machine or its load, so a small change in them is a real one.
+	pub fn instructions(&mut self, id: &str, values: Vec<f64>, label: &str) {
+		self.metrics.insert(
+			id.to_owned(),
+			Metric {
+				unit: "count",
+				class: "instructions",
+				label: label.to_owned(),
+				values,
+			},
+		);
+	}
+
+	/// Records a correctness count that must stay zero, such as frames that
+	/// showed a blank where an item belonged. Any non-zero value fails the
+	/// comparison, whatever the base measured.
+	pub fn gate(&mut self, id: &str, values: Vec<f64>, label: &str) {
+		self.metrics.insert(
+			id.to_owned(),
+			Metric {
+				unit: "count",
+				class: "gate",
+				label: label.to_owned(),
+				values,
+			},
+		);
+	}
+
 	/// Records why a layer was skipped, so a missing section is explained.
 	pub fn note(&mut self, note: impl Into<String>) {
 		self.notes.push(note.into());

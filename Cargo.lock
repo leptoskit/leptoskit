@@ -5970,8 +5970,12 @@ version = "0.3.0"
 name = "leptoskit_bench_screen"
 version = "0.3.0"
 dependencies = [
+ "leptos",
  "leptoskit_native",
+ "leptoskit_virtual",
  "leptoskit_yoga",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

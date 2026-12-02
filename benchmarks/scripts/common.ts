@@ -20,7 +20,15 @@ export type MetricClass =
 	| "memory"
 	| "throughput"
 	| "count"
-	| "build";
+	| "build"
+	/** One frame's or one scroll step's work, which a frame budget bounds. */
+	| "latency"
+	/** The slowest of many steps: a tail, noisier than their mean. */
+	| "tail"
+	/** Interpreter instructions: the same on any machine, so small moves are real. */
+	| "instructions"
+	/** A correctness count that must stay zero, such as blank frames. */
+	| "gate";
 
 export interface Metric {
 	unit: MetricUnit;

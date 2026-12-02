@@ -1,26 +1,42 @@
-//! The screen guest: the arena's `ticker` and `mount` screens rendered through
-//! the element-tree adapter a shipped app uses.
+//! The screen guest: the arena's `ticker`, `mount`, and `autoscroll` screens
+//! rendered through the element tree a shipped app uses, on a device and in
+//! the browser alike.
 //!
 //! The hand-written guest beside it calls the rendering ABI directly, so it
 //! measures the ABI. This one measures the layer above: `Element` builders,
 //! Tailwind resolution, the retained tree, reconciliation, and the wire
 //! format — the work a real leptoskit app does per frame.
 //!
-//! Events drive the steps, so the harness needs no second entry point:
+//! Two builds share these screens:
 //!
-//! - `Press` ticks the ticker one frame (300 tiles rewritten);
-//! - `Change` creates 1,000 cards;
-//! - `Submit` marks every tenth card;
-//! - `Focus` clears the cards.
+//! - `guest` (the default) is the native Wasm guest the native-layer bench
+//!   embeds. Events drive the steps, so the harness needs no second entry
+//!   point: `Press` ticks the ticker one frame (300 tiles rewritten), `Change`
+//!   creates 1,000 cards, `Submit` marks every tenth card, `Focus` clears the
+//!   cards, and `Blur` shows the feed, 10,000 items in a virtual list. A
+//!   `Scroll` reaches the feed's own scroll handler, the way a platform's
+//!   scroll view reports a move, and the feed renders the window at the new
+//!   offset.
+//! - `web` renders the same screens through the leptos DOM renderer, with a
+//!   `step` export the browser harness calls by name.
 #![cfg(target_arch = "wasm32")]
-#![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
+#![cfg_attr(feature = "guest", allow(unsafe_code))] // Exported C names form the interpreter's entry points.
+
+#[cfg(feature = "guest")]
+mod abi;
+#[cfg(feature = "web")]
+mod web;
 
 use std::cell::RefCell;
 
 use leptoskit_native::Element;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
-use leptoskit_native::guest::mount;
+use leptoskit_virtual::Axis;
+use leptoskit_virtual::VirtualItem;
+use leptoskit_virtual::VirtualList;
+use leptoskit_virtual::VirtualOptions;
+use leptoskit_virtual::Virtualizer;
 
 /// Tiles across the ticker wall.
 const COLUMNS: u64 = 15;
@@ -28,6 +44,15 @@ const COLUMNS: u64 = 15;
 const ROWS: u64 = 20;
 /// Cards the `mount` screen creates.
 const CARDS: usize = 1_000;
+/// Items in the feed.
+pub const FEED_ITEMS: usize = 10_000;
+/// Each feed item's height, in points.
+pub const FEED_ITEM_HEIGHT: f64 = 72.0;
+/// Items built past each edge of the feed's viewport, as the arena's feed
+/// does: about `FlashList`'s default 250 pt draw distance.
+pub const FEED_OVERSCAN: usize = 4;
+/// The header row above the feed, in points.
+const HEADER_HEIGHT: f64 = 48.0;
 
 /// One card of the `mount` screen.
 struct Card {
@@ -39,6 +64,8 @@ struct Card {
 enum Screen {
 	Ticker(u64),
 	Cards(Vec<Card>),
+	/// The feed, scrolled to this offset.
+	Feed(f64),
 }
 
 impl Screen {
@@ -57,6 +84,7 @@ fn screen() -> Element {
 		let body = match screen {
 			Screen::Ticker(frame) => ticker(*frame),
 			Screen::Cards(cards) => cards_list(cards),
+			Screen::Feed(offset) => feed(*offset),
 		};
 
 		View()
@@ -74,61 +102,127 @@ fn header() -> Element {
 }
 
 fn ticker(frame: u64) -> Element {
-	View().class("flex-1").children((0..ROWS).map(|row| {
-		View()
-			.class("h-8 flex-row")
-			.children((0..COLUMNS).map(|column| {
-				let tile = row * COLUMNS + column;
+	View()
+		.class("flex-1")
+		.test_id("ticker")
+		.children((0..ROWS).map(|row| {
+			View()
+				.class("h-8 flex-row")
+				.children((0..COLUMNS).map(|column| {
+					let tile = row * COLUMNS + column;
 
-				View()
-					.class("flex-1 items-center justify-center")
-					.child(Text((frame + tile).to_string()).class("text-[10px]"))
-			}))
-	}))
+					View()
+						.class("flex-1 items-center justify-center")
+						.child(Text((frame + tile).to_string()).class("text-[10px]"))
+				}))
+		}))
 }
 
 fn cards_list(cards: &[Card]) -> Element {
-	View().class("flex-1").children(cards.iter().map(|card| {
-		View().class("px-4 py-2").children([
-			Text(card_title(card)),
-			Text(format!("Subtitle {}", card.number)).class("text-sm"),
-		])
-	}))
+	View()
+		.class("flex-1")
+		.test_id("cards")
+		.children(cards.iter().map(|card| {
+			View().class("px-4 py-2").children([
+				Text(card_title(card)),
+				Text(format!("Subtitle {}", card.number)).class("text-sm"),
+			])
+		}))
 }
 
-fn card_title(card: &Card) -> String {
-	if card.marked {
-		format!("Card {} !", card.number)
-	} else {
-		format!("Card {}", card.number)
+/// The feed's window at `offset`, as the arena's `autoscroll` feed builds it.
+fn feed(offset: f64) -> Element {
+	let height = viewport_height() - HEADER_HEIGHT;
+	let mut virtualizer = Virtualizer::new(
+		VirtualOptions::fixed(FEED_ITEMS, FEED_ITEM_HEIGHT).with_overscan(FEED_OVERSCAN),
+	);
+	virtualizer.set_viewport(height.max(0.0));
+	virtualizer.scroll_to(offset);
+
+	VirtualList(&virtualizer, Axis::Vertical, scrolled, feed_item)
+		.expect("a fixed estimate is valid")
+		.class("flex-1")
+		.aria_label("Feed")
+		.test_id("feed")
+}
+
+/// Records where the feed scrolled and renders the window there. A report
+/// of the offset the window was already built around changes nothing.
+fn scrolled(offset: f64) {
+	let moved = SCREEN.with_borrow_mut(|screen| {
+		match screen {
+			Screen::Feed(current) if (*current - offset).abs() >= 0.5 => {
+				*current = offset;
+				true
+			}
+			_ => false,
+		}
+	});
+
+	if moved {
+		changed();
 	}
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn leptoskit_main() {
-	mount(screen);
+/// The height the screen fills, in points.
+fn viewport_height() -> f64 {
+	#[cfg(feature = "web")]
+	let height = web::viewport_height();
+	#[cfg(not(feature = "web"))]
+	let height = leptoskit_native::guest::viewport().map(|(_, height)| f64::from(height));
+
+	height.unwrap_or(844.0)
 }
 
-/// Drives one step of the current screen. See the module docs for the mapping.
-#[unsafe(no_mangle)]
-pub extern "C" fn leptoskit_event(id: i64, kind: i32, pointer: i32, length: i32) -> i32 {
-	const PRESS: i32 = 0;
-	const CHANGE: i32 = 1;
-	const SUBMIT: i32 = 2;
-	const FOCUS: i32 = 3;
-	let _ = (id, pointer, length);
+/// Asks for a render after the screen's state changed. A native event's turn
+/// settles by rendering a view that keeps its state in plain values, so the
+/// guest has nothing to do; the browser renders when a signal says so.
+fn changed() {
+	#[cfg(feature = "web")]
+	web::changed();
+}
 
-	let step = SCREEN.with_borrow_mut(|screen| -> Option<bool> {
-		Some(match kind {
-			PRESS => {
+/// One step of the benchmark, by the harness's name for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+	/// One ticker frame: every tile rewritten.
+	Tick,
+	/// Show 1,000 cards.
+	CreateCards,
+	/// Mark every tenth card.
+	MarkCards,
+	/// Clear the cards.
+	ClearCards,
+	/// Show the feed at the top.
+	ShowFeed,
+}
+
+impl Step {
+	/// The step a harness names.
+	pub fn named(name: &str) -> Option<Self> {
+		Some(match name {
+			"tick" => Self::Tick,
+			"create-cards" => Self::CreateCards,
+			"mark-cards" => Self::MarkCards,
+			"clear-cards" => Self::ClearCards,
+			"show-feed" => Self::ShowFeed,
+			_ => return None,
+		})
+	}
+}
+
+/// Applies `step` to the screen's state. Returns false when the screen
+/// cannot take it, such as marking cards while the ticker shows.
+pub fn apply(step: Step) -> bool {
+	SCREEN.with_borrow_mut(|screen| {
+		match step {
+			Step::Tick => {
 				match screen {
 					Screen::Ticker(frame) => *frame += 1,
-					Screen::Cards(_) => *screen = Screen::Ticker(1),
+					Screen::Cards(_) | Screen::Feed(_) => *screen = Screen::Ticker(1),
 				}
-
-				true
 			}
-			CHANGE => {
+			Step::CreateCards => {
 				*screen = Screen::Cards(
 					(1..=CARDS)
 						.map(|number| {
@@ -139,46 +233,64 @@ pub extern "C" fn leptoskit_event(id: i64, kind: i32, pointer: i32, length: i32)
 						})
 						.collect(),
 				);
-
-				true
 			}
-			SUBMIT => {
+			Step::MarkCards => {
 				let Screen::Cards(cards) = &mut *screen else {
-					return None;
+					return false;
 				};
 
 				for card in cards.iter_mut().filter(|card| card.number % 10 == 0) {
 					card.marked = true;
 				}
-
-				true
 			}
-			FOCUS => {
-				*screen = Screen::empty_cards();
+			Step::ClearCards => *screen = Screen::empty_cards(),
+			Step::ShowFeed => *screen = Screen::Feed(0.0),
+		}
 
-				true
-			}
-			_ => return None,
-		})
-	});
+		true
+	})
+}
 
-	let Some(step) = step else {
-		return 0;
+/// Item `i`: a 40 pt swatch, its title, and its body twice.
+fn feed_item(item: &VirtualItem) -> Element {
+	let index = item.index;
+	let body = format!("This is the body of item {index}.");
+
+	View()
+		.class("h-[72px] flex-row items-center px-4 overflow-hidden")
+		.children([
+			View()
+				.class("w-10 h-10 mr-3 shrink-0")
+				.background(swatch(index)),
+			View().class("flex-1").children([
+				Text(format!("Item {index}")).class("text-[15px] font-semibold"),
+				Text(format!("{body} {body}")).class("text-xs"),
+			]),
+		])
+}
+
+/// A distinct colour per item, as the arena's `hsl(i * 37 % 360, 60%, 50%)`.
+fn swatch(index: usize) -> leptoskit_native::Color {
+	let hue = (index * 37 % 360) as f64 / 60.0;
+	let chroma = 0.6;
+	let second = chroma * (1.0 - (hue % 2.0 - 1.0).abs());
+	let (red, green, blue) = match hue as u32 {
+		0 => (chroma, second, 0.0),
+		1 => (second, chroma, 0.0),
+		2 => (0.0, chroma, second),
+		3 => (0.0, second, chroma),
+		4 => (second, 0.0, chroma),
+		_ => (chroma, 0.0, second),
 	};
+	let channel = |value: f64| ((value + 0.2) * 255.0).round() as u8;
 
-	if step {
-		leptoskit_native::guest::render();
+	leptoskit_native::Color::rgba(channel(red), channel(green), channel(blue), 255)
+}
+
+fn card_title(card: &Card) -> String {
+	if card.marked {
+		format!("Card {} !", card.number)
+	} else {
+		format!("Card {}", card.number)
 	}
-
-	1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn leptoskit_alloc(length: i32) -> i32 {
-	leptoskit_native::guest::alloc(length)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn leptoskit_abi_version() -> i32 {
-	leptoskit_native::guest::ABI_VERSION as i32
 }

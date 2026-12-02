@@ -8,15 +8,26 @@ license.workspace = true
 publish = false
 repository.workspace = true
 rust-version.workspace = true
-description = "The screen guest: the arena's ticker and cards rendered through the real element-tree adapter."
+description = "The screen guest: the arena's ticker, cards, and feed rendered through the real element-tree adapter."
 
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = ["guest"]
+# The native Wasm guest the native-layer bench embeds.
+guest = ["leptoskit_native/guest"]
+# The same screens in the browser, through the leptos DOM renderer.
+web = ["leptoskit_native/web", "dep:leptos", "dep:wasm-bindgen", "dep:web-sys"]
+
 # The guest compiles only for wasm32; the host build is an empty crate.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-leptoskit_native = { workspace = true, features = ["guest"] }
+leptos = { workspace = true, features = ["csr"], optional = true }
+leptoskit_native = { workspace = true }
+leptoskit_virtual = { workspace = true }
 leptoskit_yoga = { workspace = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, features = ["Window"], optional = true }
 
 [lints]
 workspace = true

@@ -1,8 +1,9 @@
 # leptoskit benchmarks
 
-Three kinds of benchmarks live here, with different jobs:
+Four kinds of benchmarks live here, with different jobs:
 
-- **The self comparison** runs on every pull request. It builds the fixture app with the base and head builds of the CLI, measures both in headless Chromium, hyperfines the build pipeline for both binaries, and posts a sticky PR comment flagging regressions against `benchmarks/policy.json`. Base and head are measured in the same job, on the same runner, with the same browser — the comparison is always apples to apples.
+- **The rendering performance check** runs on every pull request that touches the rendering stack. It measures the base and the head side by side in the browser, on Linux, and on an Android emulator (macOS and iOS report without failing), and fails on a regression or on a blank item while scrolling. See [the rendering performance check](#the-rendering-performance-check).
+- **The self comparison** (`benchmark:self`) runs on demand. It builds the fixture app with the base and head builds of the CLI, measures both in headless Chromium, hyperfines the build pipeline for both binaries, and posts a sticky PR comment flagging regressions against `benchmarks/policy.json`. Base and head are measured in the same job, on the same runner, with the same browser — the comparison is always apples to apples.
 - **The arena** measures leptoskit against React Native, Lynx, and Flutter on device, with one self-driving app per framework, on iOS, Android, macOS, Windows, Linux, and the web: launch, rendering, native-call round trips, presented frames from screen recordings, and the size of the same app at three sizes. Its design and app contract are in [`arena/README.md`](arena/README.md). Run it on demand with `devenv shell -- benchmark:arena`; `benchmark:arena:update` first moves every framework to its latest stable release.
 - **The external comparison** measures leptoskit against the competition — plain React in the DOM, React Native (through react-native-web), Flutter web, and vanilla JS as the floor — plus the build-speed face-off against cargo-leptos. These numbers are **static reference data**: rerun on demand with `devenv shell -- benchmark:docs`, never on every PR. They render into [the benchmarks chapter](../docs/src/benchmarks.md) of the book.
 
@@ -26,10 +27,36 @@ benchmarks/
   native/                leptoskit_bench: the view, wasm, tap, and JavaScript layers
     guest/               the Rust wasm guest driving the rendering ABI
     counter/             the starter counter screen, for the tap scenarios
+    screen/              the arena's screens and a 10,000-item feed, as a guest and for the web
   scripts/               the Deno harness: CDP driver, server, compare, docs
   results/               committed reference numbers (external + native-<platform> + sizes)
-  policy.json            regression thresholds for the self comparison
+  policy.json            regression thresholds for the performance check and the self comparison
 ```
+
+## The rendering performance check
+
+`.github/workflows/performance.yml` answers "did this pull request make rendering slower anywhere?" A change outside the rendering stack skips it. Otherwise each job checks out the base beside the head, builds both before measuring either, and runs them in alternating rounds on one runner, so a shift in the runner's speed lands on both sides:
+
+- **web** — `scripts/screen_web.ts` builds `native/screen` for the browser with the settings `leptoskit build --release` uses (`opt-level = "z"`, LTO, one codegen unit, `wasm-opt -Oz`) and measures it in headless Chromium at a phone's 390×844 viewport: transfer size, creating, marking, and clearing 1,000 cards, a ticker frame, mounting the feed, and scrolling it.
+- **linux** and **android** — `scripts/native_bench.ts` runs `leptoskit_bench` on the runner and on an x86_64 emulator: every layer below, including the same screens and feed through the wasm guest.
+- **macos** and **ios** — the same, reported without failing the workflow.
+
+The feed is a 10,000-item `VirtualList` of 72-point rows. It is scrolled three ways, 60 steps each: dragged (25 points a step), flung (133 points a step, 8,000 points a second at 60 Hz), and jumped to unrelated offsets. Each motion reports the mean and the slowest step, and on native the interpreter instructions and the backend mutations per step. After every step the check walks the committed window: every point of the viewport must lie in an item, at the position its index gives it, titled with that index. In the browser it also flings with `requestAnimationFrame` and checks every frame before and after it scrolls.
+
+Metric classes in `policy.json` decide what fails:
+
+| class          | used for                                   | fails when                                                                              |
+| -------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `gate`         | scroll steps or frames that showed a blank | head is above zero, whatever base measured                                              |
+| `instructions` | interpreter instructions (wasmi fuel)      | 10% and 50,000 more. Instructions do not depend on the machine, so a small move is real |
+| `count`        | backend mutations per step                 | 25% and 5,000 more                                                                      |
+| `latency`      | one scroll step or frame                   | 25% and 0.25 ms slower                                                                  |
+| `tail`         | the slowest of many steps                  | 60% and 2 ms slower                                                                     |
+| `duration`     | a whole scenario                           | 25% and 15 ms slower                                                                    |
+
+A regression needs both the percent and the absolute threshold, so noise on a fast scenario does not fail a run. Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to report regressions without failing.
+
+Run the browser half locally with `devenv shell benchmark:screen:web`. To compare two checkouts the way CI does, pass `--base-repo <checkout> --base-out target/perf/base.json --out target/perf/head.json` to `screen_web.ts` or `native_bench.ts`, then `bash benchmarks/scripts/perf_section.sh "<title>"` writes the table to `target/perf/section.md`.
 
 ## What the runtime benchmark measures
 
@@ -63,9 +90,9 @@ On device, a leptoskit interface is a wasm module interpreted by wasmi driving `
 - **tap** — the counter screen `leptoskit new` generates (`native/counter`), built with the same components and guest runtime as a new app: a tap presses its button, the guest re-renders, the host commits, and the changes are encoded the way the shell receives them. Besides the comparison against the base branch, a tap has a hard budget of one 60 Hz frame; a slower tap fails the run.
 - **js** — the same guest written in JavaScript, call for call, in QuickJS: an interpreter-class engine like Hermes, so "wasm layer versus JavaScript layer" is answered on identical hardware with an identical host. It is a stand-in for that engine class, not a Hermes measurement.
 
-Every scenario verifies the surface afterwards. The guests are embedded at build time (`LEPTOSKIT_BENCH_GUEST_WASM` and `LEPTOSKIT_BENCH_COUNTER_WASM`, set by the harness) so the binary carries its workload onto a device. Device builds generate the QuickJS bindings with bindgen and need a host libclang (Xcode's on macOS, the system LLVM's on Linux). Simulators and emulators run on the host CPU; physical devices differ.
+Every scenario verifies the surface afterwards. The guests are embedded at build time (`LEPTOSKIT_BENCH_GUEST_WASM`, `LEPTOSKIT_BENCH_COUNTER_WASM`, and `LEPTOSKIT_BENCH_SCREEN_WASM`, set by the harness) so the binary carries its workload onto a device. Device builds generate the QuickJS bindings with bindgen and need a host libclang (Xcode's on macOS, the system LLVM's on Linux). Simulators and emulators run on the host CPU; physical devices differ.
 
-The host run is part of every pull request's comparison; `benchmark:native`, `benchmark:native:ios`, and `benchmark:native:android` refresh the committed `results/native-<platform>.json`, and the `device comparison` workflow runs the simulator and emulator on demand.
+The host run is part of the rendering performance check; `benchmark:native`, `benchmark:native:ios`, and `benchmark:native:android` refresh the committed `results/native-<platform>.json`. The performance check also runs the binary on an Android emulator and in the iOS simulator; dispatch it by hand to measure any ref against any base.
 
 ## Local commands
 
@@ -79,6 +106,7 @@ The host run is part of every pull request's comparison; `benchmark:native`, `be
 | `benchmark:native`         | view, wasm, and JavaScript layers on this host → `results/native-host.json`        |
 | `benchmark:native:ios`     | the same on the booted iOS simulator → `results/native-ios.json`                   |
 | `benchmark:native:android` | the same on an Android device/emulator → `results/native-android.json`             |
+| `benchmark:screen:web`     | the screens and the feed in headless Chromium → `target/perf/web-head.json`        |
 | `benchmark:docs`           | `benchmark:native` + `benchmark:external`, then regenerate the docs tables         |
 | `benchmark:arena`          | the arena on every reachable target → `results/arena-<platform>.json`, sizes, docs |
 | `benchmark:arena:update`   | move the arena to the latest framework releases, then run it                       |
