@@ -19,3 +19,10 @@ paths = ['''^crates/leptoskit_notifications/tests/fixtures/test-only-rsa-key\.pe
 [[allowlists]]
 description = "The manifests' snapshots encode a fake secret value into a test Secret's base64 data; the value unlocks nothing outside the test suite"
 paths = ['''^crates/leptoskit_cloud_runtime/tests/snapshots/[^/]+\.snap$''']
+
+[[allowlists]]
+description = "Notifier field names and a test sentence that mention secret and key. They are not credential values."
+paths = [
+	'''^setup/scripts/notify_cloud_secret_change\.py$''',
+	'''^setup/scripts/tests/test_sync_cloud_secrets\.sh$''',
+]
