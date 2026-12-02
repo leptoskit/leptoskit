@@ -1,0 +1,73 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "named(&html, &campaigns)"
+---
+main [main]
+  div [notice] role=status
+  div [results]
+    "Release notes"
+    "Launched just now by grace@example.com"
+    a label="Refresh" href=/_leptoskit/admin/notifications/campaigns/<sent>
+      "Refresh"
+    a label="All notifications" href=/_leptoskit/admin/notifications?tab=sent
+      "All notifications"
+    "✓ Sent"
+    "campaign:<sent>:r1"
+    div [results-message]
+      "The message"
+      "Notification"
+      "What's new in Notes"
+      "From the admin's tests."
+      "To"
+      "3 people"
+      "Category"
+      "news"
+      "When"
+      "At once"
+    div [results-fanout]
+      "Fanout"
+      "People written or skipped"
+      "3 of 3 people"
+      "Complete: everyone the audience matched got an inbox row, or was skipped for opting out."
+    div [results-people]
+      "People"
+      "one inbox row each, on every device"
+      div [funnel-chart] role=img label="1. Matched: 3, 2. Inbox row: 2, 3. Read: 1, 4. Opened: 0"
+        "3"
+        "1. Matched"
+        "↘ 66.7%"
+        "2"
+        <vector>
+        "2. Inbox row"
+        "↘ 50.0%"
+        "1"
+        <vector>
+        "3. Read"
+        "↘ 0.0%"
+        "0"
+        <vector>
+        "4. Opened"
+      "1 person had opted out of"
+      "news"
+      "and got nothing: the hatched part before the inbox. Read and opened count the 2 rows still stored; opened is a tap on the push or one of its buttons."
+    div [results-devices]
+      "Devices"
+      "pushes, by platform"
+      "APNs"
+      "• 1 waiting"
+      "Accepted means the provider took the push, not that anyone saw it: reads and opens are under People."
+    div [results-reads]
+      "Reads over time"
+      "by the hour after it was made"
+      "Its one read came in the hour it was made."
+    "What was done"
+    "oldest first"
+    div [campaign-events]
+      "Created"
+      "by ada@example.com"
+      "just now"
+      "revision 1"
+      "Launched"
+      "by grace@example.com"
+      "just now"
+      "revision 1"

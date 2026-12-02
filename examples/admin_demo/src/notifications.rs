@@ -8,7 +8,10 @@
 //! app; nothing outside the process serving the routes should accept it.
 //! [`seed`] fills it through the service's own app-only operations: eight
 //! people with a plan and a language, three topics, and Ada's phone.
-//! [`seed_sends`] adds a week of sends, some of whose rows were read.
+//! [`seed_sends`] adds a week of sends, some of whose rows were read, and
+//! [`seed_campaigns`] the admin's own campaigns: a draft, one scheduled for
+//! later, one sent, and an opt-out, so every tab of the send list and the
+//! Audiences page has something real on it.
 
 use std::future::Future;
 use std::path::Path;
@@ -273,8 +276,148 @@ pub async fn seed_sends(url: &str, token: &str) -> Result<usize> {
 	Ok(sends.len())
 }
 
+/// Who made the demo's campaigns: Ada, the main site's admin.
+const BY: &str = "ada@notes.example";
+
+/// The admin's own campaigns, made through the service's app-only
+/// operations as the admin's composer will make them: a draft to
+/// `news.events`, a survey for the pro plan scheduled two days out, and an
+/// announcement sent to `news.product`, which some people read. Frances
+/// opts out of `news` first, so the Audiences page has a category someone
+/// left and the announcement's results show her as a loss. Returns how
+/// many campaigns it made.
+pub async fn seed_campaigns(url: &str, token: &str) -> Result<usize> {
+	use leptoskit_notifications::campaign::CampaignDraft;
+	use leptoskit_notifications::campaign::CreateCampaign;
+	use leptoskit_notifications::campaign::LaunchCampaign;
+
+	let app = AppCaller::new(leptoskit_notifications::SERVICE, url, token);
+
+	as_person(url, token, PEOPLE[6].1)?
+		.call(
+			"set_category_preference",
+			serde_json::json!({ "category": "news", "opted_out": true }),
+		)
+		.await
+		.context("opting Frances out of news")?;
+
+	let two_days = std::time::Duration::from_hours(48);
+	let campaigns = [
+		(
+			"Meetup invitations",
+			"Come to the Notes meetup",
+			SendTarget::Topic("news.events".into()),
+			None,
+			false,
+		),
+		(
+			"Pro plan survey",
+			"Tell us how Notes Pro is going",
+			SendTarget::Condition("user.plan == 'pro'".into()),
+			Some(leptoskit_db::now() + two_days),
+			true,
+		),
+		(
+			"Notes 2 announcement",
+			"Notes 2 is here",
+			SendTarget::Topic("news.product".into()),
+			None,
+			true,
+		),
+	];
+
+	for (name, title, target, visible_at, launch) in &campaigns {
+		let saved = app
+			.call(CreateCampaign {
+				draft: CampaignDraft {
+					name: (*name).to_owned(),
+					spec: SendSpec {
+						category: "news".to_owned(),
+						title: (*title).to_owned(),
+						body: "Sent from the admin demo.".to_owned(),
+						visible_at: *visible_at,
+						..SendSpec::default()
+					},
+					target: Some(target.clone()),
+					note: None,
+				},
+				by: BY.to_owned(),
+			})
+			.await
+			.map_err(|error| anyhow::anyhow!("making {name}: {}", error.message()))?;
+
+		if *launch {
+			app.call(LaunchCampaign {
+				id: saved.id,
+				revision: saved.revision,
+				by: BY.to_owned(),
+				broadcast: false,
+			})
+			.await
+			.map_err(|error| anyhow::anyhow!("launching {name}: {}", error.message()))?;
+		}
+
+		// A campaign's id is minted from the clock: a moment apart, so they
+		// list in the order they were made.
+		tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+	}
+
+	// The announcement fans out on the workers; once it has, the first
+	// three people read it.
+	for _ in 0..100 {
+		let page = app
+			.call(leptoskit_notifications::ListSends {
+				page: leptoskit_rpc::PageArgs::first(10),
+				filter: leptoskit_notifications::SendFilter::all()
+					.from_origin(leptoskit_notifications::SendOrigin::Campaign),
+			})
+			.await
+			.map_err(|error| {
+				anyhow::anyhow!("reading the campaigns' sends: {}", error.message())
+			})?;
+
+		if page
+			.items
+			.iter()
+			.all(|send| send.state == leptoskit_notifications::SendState::Complete)
+		{
+			break;
+		}
+
+		tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+	}
+
+	for (_, id) in &PEOPLE[..3] {
+		read_everything(url, token, *id)
+			.await
+			.with_context(|| format!("reading the inbox of {id}"))?;
+	}
+
+	Ok(campaigns.len())
+}
+
 /// Marks every row in `person`'s inbox read, as their own app would.
 async fn read_everything(url: &str, token: &str, person: Uuid) -> Result<()> {
+	let person = as_person(url, token, person)?;
+	let inbox = person
+		.call("inbox", serde_json::json!({ "page": { "limit": 50 } }))
+		.await?;
+
+	for item in inbox["items"].as_array().into_iter().flatten() {
+		person
+			.call(
+				"mark_read",
+				serde_json::json!({ "notification": item["id"] }),
+			)
+			.await?;
+	}
+
+	Ok(())
+}
+
+/// A caller of the service's own operations as `person`, under the
+/// identity the app forwards for them, as their own app would call.
+fn as_person(url: &str, token: &str, person: Uuid) -> Result<AsPerson> {
 	let signed = leptoskit_rpc::server::IdentityKey::new(leptoskit_notifications::SERVICE, token)
 		.context("the service's token is empty, so no identity can be forwarded")?
 		.mint(
@@ -282,32 +425,122 @@ async fn read_everything(url: &str, token: &str, person: Uuid) -> Result<()> {
 			std::time::SystemTime::now(),
 			leptoskit_rpc::server::IDENTITY_LIFETIME,
 		);
-	let client = reqwest::Client::new();
-	let call = |operation: &str, body: serde_json::Value| {
-		client
+
+	Ok(AsPerson {
+		url: url.to_owned(),
+		signed,
+		client: reqwest::Client::new(),
+	})
+}
+
+/// One person's calls into the service: see [`as_person`].
+struct AsPerson {
+	url: String,
+	signed: String,
+	client: reqwest::Client,
+}
+
+impl AsPerson {
+	/// Calls `operation` with `body`, and answers what it answered.
+	async fn call(&self, operation: &str, body: serde_json::Value) -> Result<serde_json::Value> {
+		let text = self
+			.client
 			.post(format!(
-				"{url}/_leptoskit/services/notifications/rpc/{operation}"
+				"{}/_leptoskit/services/notifications/rpc/{operation}",
+				self.url
 			))
-			.bearer_auth(&signed)
+			.bearer_auth(&self.signed)
 			.header(reqwest::header::CONTENT_TYPE, "application/json")
 			.body(body.to_string())
 			.send()
-	};
-	let inbox = call("inbox", serde_json::json!({ "page": { "limit": 50 } }))
-		.await?
-		.error_for_status()?
-		.text()
-		.await?;
-	let inbox: serde_json::Value = serde_json::from_str(&inbox)?;
+			.await?
+			.error_for_status()?
+			.text()
+			.await?;
 
-	for item in inbox["items"].as_array().into_iter().flatten() {
-		call(
-			"mark_read",
-			serde_json::json!({ "notification": item["id"] }),
-		)
-		.await?
-		.error_for_status()?;
+		Ok(if text.is_empty() {
+			serde_json::Value::Null
+		} else {
+			serde_json::from_str(&text)?
+		})
 	}
+}
 
-	Ok(())
+#[cfg(test)]
+mod tests {
+	use leptoskit_notifications::campaign::CampaignState;
+	use leptoskit_notifications::campaign::Campaigns;
+	use leptoskit_rpc::PageArgs;
+
+	use super::*;
+
+	const TOKEN: &str = "admin-demo-test-notifications-token-not-a-secret";
+
+	/// The seed gives every tab of the admin's send list, and its
+	/// Audiences page, something real: a draft, a scheduled campaign, a
+	/// sent one, the server's own sends, and a category someone left.
+	#[tokio::test]
+	async fn the_seed_fills_every_tab_and_the_audiences() {
+		let data = tempfile::tempdir().unwrap();
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let url = format!("http://{}", listener.local_addr().unwrap());
+		let (router, _workers) = start(data.path(), &url, TOKEN).await.unwrap();
+		tokio::spawn(leptoskit_axum::serve_listener(listener, router));
+
+		seed(&url, TOKEN).await.unwrap();
+		assert_eq!(seed_sends(&url, TOKEN).await.unwrap(), 3);
+		assert_eq!(seed_campaigns(&url, TOKEN).await.unwrap(), 3);
+
+		let app = AppCaller::new(leptoskit_notifications::SERVICE, &url, TOKEN);
+		let campaigns = app
+			.call(Campaigns {
+				page: PageArgs::first(10),
+				filter: leptoskit_notifications::campaign::CampaignFilter::all(),
+			})
+			.await
+			.unwrap()
+			.items;
+		let now = leptoskit_db::now();
+		let draft = campaigns
+			.iter()
+			.filter(|campaign| campaign.state == CampaignState::Draft)
+			.count();
+		let scheduled = campaigns
+			.iter()
+			.filter(|campaign| {
+				campaign.state == CampaignState::Launched
+					&& campaign.visible_at.is_some_and(|at| at > now)
+			})
+			.count();
+		let sent = campaigns
+			.iter()
+			.filter(|campaign| {
+				campaign.state == CampaignState::Launched
+					&& campaign.visible_at.is_none_or(|at| at <= now)
+			})
+			.count();
+		assert_eq!((draft, scheduled, sent), (1, 1, 1), "{campaigns:#?}");
+
+		let server = app
+			.call(leptoskit_notifications::CountSends {
+				filter: leptoskit_notifications::SendFilter::all()
+					.from_origin(leptoskit_notifications::SendOrigin::Server),
+			})
+			.await
+			.unwrap();
+		assert_eq!(server.count, 3);
+
+		let categories = app
+			.call(leptoskit_notifications::catalogue::Categories {
+				page: PageArgs::first(10),
+			})
+			.await
+			.unwrap()
+			.items;
+		let news = categories
+			.iter()
+			.find(|category| category.category == "news")
+			.unwrap();
+		assert_eq!(news.opted_out.count, 1);
+	}
 }

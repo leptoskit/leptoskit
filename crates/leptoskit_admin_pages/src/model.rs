@@ -137,6 +137,7 @@ pub enum Section {
 	Library,
 	People,
 	Notifications,
+	Audiences,
 	Projects,
 	Project(String),
 	ProjectHealth(String),
@@ -297,8 +298,12 @@ pub enum Page {
 	Actors(Box<analytics::Actors>),
 	/// What an analytics page says when it has nothing to read.
 	Notice(Box<analytics::Notice>),
-	/// The Messaging area's notifications: the send list's figures.
+	/// The Messaging area's send list, with its figures.
 	Notifications(Box<notifications::Notifications>),
+	/// The results of one send: a campaign's, or the server's.
+	NotificationResults(Box<notifications::Results>),
+	/// What a send can be addressed to.
+	Audiences(Box<notifications::Audiences>),
 	/// Signing in, or being refused: the one page without the shell.
 	SignIn(Box<signin::SignIn>),
 }
@@ -324,6 +329,8 @@ impl Page {
 			Self::Actors(actors) => &actors.title,
 			Self::Notice(notice) => &notice.title,
 			Self::Notifications(_) => "Notifications",
+			Self::NotificationResults(results) => &results.title,
+			Self::Audiences(_) => "Audiences",
 			Self::SignIn(sign_in) => {
 				match sign_in.outcome {
 					signin::Outcome::Refused(_) => "Not an admin",
@@ -346,6 +353,8 @@ impl Page {
 			| Self::Dashboard(_)
 			| Self::Notice(_)
 			| Self::Notifications(_)
+			| Self::NotificationResults(_)
+			| Self::Audiences(_)
 			| Self::SignIn(_) => &[],
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
@@ -372,7 +381,8 @@ impl Page {
 			Self::Actors(actors) => actors.section.clone(),
 			Self::Web(_) => Section::Overview,
 			Self::Notice(notice) => notice.section.clone(),
-			Self::Notifications(_) => Section::Notifications,
+			Self::Notifications(_) | Self::NotificationResults(_) => Section::Notifications,
+			Self::Audiences(_) => Section::Audiences,
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
 			Self::Project(project) => {
 				match project.tab {

@@ -62,6 +62,16 @@ async fn a_pruned_send_leaves_the_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sends_are_filtered_by_origin_and_counted() {
+	composer::sends_are_filtered_by_origin_and_counted(&service(false).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_sends_are_counted_at_once() {
+	composer::several_sends_are_counted_at_once(&service(false).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sends_from_before_the_history_are_not_listed() {
 	let before = MIGRATIONS
 		.iter()

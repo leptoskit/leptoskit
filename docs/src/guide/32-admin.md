@@ -8,7 +8,7 @@ The admin is a separate app with its own address, such as `admin.notes.example`.
 
 - **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the [deployment service](28-deployment-service.md)'s worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
 - **Analytics** reads your site's [product analytics](40-product-analytics.md): the web overview, trends, funnels, retention, people, a live event tail, and saved insights on dashboards. Before it's connected, it shows how to connect it rather than empty charts.
-- **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent this week, and how much of it was read. Before it's connected, it says what to set.
+- **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent and how much of it was read, each send's results, and what an audience can be built from. Before it's connected, it says what to set.
 - **Learn** has short lessons that tick themselves when they're true of your data: you applied a plan, a backup restored, a typed event arrived, you saved a funnel.
 
 Every card has a **Workings** drawer that walks what's on screen back to where it comes from: the `leptoskit.toml` lines that declare it, the `main.tf.json` they generate, the plan OpenTofu makes, the command the worker runs, and the check that says it's done. Press `W` to open it, and `Shift+W` to keep each card's source showing.
@@ -111,6 +111,19 @@ Once connected, **Messaging → Notifications** shows four figures:
 - **Sent this week**: sends your server made in the last seven days, and how many inbox rows they wrote.
 - **Inbox read rate**: how much of what the last 30 days' sends delivered was read, in the inbox, by opening the push, or by dismissing it.
 
+Under them is every send, on four tabs:
+
+- **Drafts**: campaigns someone is still writing, with who saved them last.
+- **Scheduled**: campaigns launched with a time still ahead. Their inbox rows are written but wait, unseen, until then.
+- **Sent**: launched campaigns, with how many people they reached, how much was read, and who launched them.
+- **From your server**: what your server sent itself with `call_as_app(Send { … })`, named by its idempotency key.
+
+Each row says what it is with an icon and a word, who it went to in words ("Topic `news.sports`", "Everyone", "pro plan in GB"), when, and how it did. An empty tab says what fills it, with the code to do so.
+
+A row opens its results. A campaign's results show the message, its fanout as it runs, and a ledger in people and in devices. The people ledger goes from who the audience matched, to who got an inbox row, to who read or opened it; people who had opted out of its category show as the part lost before the inbox. The devices ledger counts pushes on each platform, with why any failed in plain words. Below are the reads, hour by hour, and the campaign's trail: who created, changed, launched, or cancelled it, and when. A send from your server has the same results at `…/notifications/sends/<key>`. The page doesn't refresh itself; **Refresh** reads it again.
+
+**Messaging → Audiences** shows what a send can be addressed to: how many people the service knows, the topics they're subscribed to and whether people may subscribe themselves, the attributes your app set with the values most people hold, and the categories people opted out of.
+
 ### Who may send
 
 Your site's roles decide this too. By default, anyone with an admin role may read, compose, and send notifications. Sending to everyone, or to more than 10,000 people, also needs the `notifications.broadcast` role, which your site gives nobody until you decide who should have it, here the accounts your `User` table marks as owners:
@@ -182,7 +195,7 @@ cargo run -p admin_demo             # infrastructure, with analytics waiting for
 cargo run -p admin_demo -- --seed   # and a month of analytics
 ```
 
-Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people, three topics, and Ada's phone; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends, some of them read. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
+Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people, three topics, and Ada's phone; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends from the server and a draft, a scheduled, and a sent campaign, some of them read, and one person opts out of a category, so every tab and the Audiences page have something on them. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
 
 ## What it doesn't do yet
 
@@ -190,4 +203,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- Messaging shows its four figures only: there's no list of sends, results page, audience browser, or composer yet, so notifications are still sent from your server.
+- Messaging reads only: there's no composer yet, so drafts are saved and campaigns launched from your server, and nothing can be cancelled from the admin. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.

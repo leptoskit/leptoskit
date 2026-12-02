@@ -66,6 +66,8 @@ const ICON_RETENTION: &str = "M4 6h16|M4 12h11|M4 18h6";
 const ICON_LIBRARY: &str = "M4 4h16v16H4z|M4 10h16|M10 10v10";
 const ICON_PEOPLE: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c0-4 4-6 8-6s8 2 8 6";
 const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
+const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
+                              5a3 3 0 0 1 0 6|M18 14c2 .6 3 2.4 3 5";
 const ICON_SERVER: &str = "M4 4h16v7H4z|M4 13h16v7H4z|M8 7.5h.01|M8 16.5h.01";
 const ICON_HEALTH: &str = "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z";
 const ICON_CLOCK: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 7v5l3 2";
@@ -266,6 +268,12 @@ pub fn rail(viewer: &Viewer, section: &Section) -> Element {
 			ICON_BELL,
 			*section == Section::Notifications,
 		))
+		.child(item(
+			"Audiences",
+			format!("{BASE}/notifications/audiences"),
+			ICON_AUDIENCES,
+			*section == Section::Audiences,
+		))
 		.child(group("Infrastructure"));
 
 	if viewer.projects.is_empty() {
@@ -360,7 +368,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 			| Section::Library
 			| Section::People
 	);
-	let messaging = *section == Section::Notifications;
+	let messaging = matches!(section, Section::Notifications | Section::Audiences);
 	let learn = matches!(section, Section::Learn | Section::Glossary);
 	let infra_href = match viewer.projects.first() {
 		Some(project) if viewer.projects.len() == 1 => {
@@ -522,6 +530,7 @@ pub fn search_targets(viewer: &Viewer) -> Vec<Target> {
 		target("Library", "/analytics/library"),
 		target("People", "/analytics/people"),
 		target("Notifications", "/notifications"),
+		target("Audiences", "/notifications/audiences"),
 	];
 
 	if viewer.projects.is_empty() {
@@ -1091,6 +1100,7 @@ mod tests {
 
 		assert_eq!(labels("GLOSS"), ["Glossary"]);
 		assert_eq!(labels("notif"), ["Notifications"]);
+		assert_eq!(labels("audien"), ["Audiences"]);
 		assert_eq!(
 			labels("production"),
 			[

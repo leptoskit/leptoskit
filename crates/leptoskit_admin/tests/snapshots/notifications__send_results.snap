@@ -1,0 +1,60 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "named(&html, &campaigns)"
+---
+main [main]
+  div [notice] role=status
+  div [results]
+    "welcome"
+    "Sent by your server just now"
+    a label="Refresh" href=/_leptoskit/admin/notifications/sends/welcome
+      "Refresh"
+    a label="All notifications" href=/_leptoskit/admin/notifications?tab=server
+      "All notifications"
+    "✓ Sent"
+    "welcome"
+    div [results-message]
+      "The message"
+      "Notification"
+      "Welcome to Notes"
+      "To"
+      "3 people"
+      "Category"
+      "account"
+      "When"
+      "At once"
+    div [results-fanout]
+      "Fanout"
+      "People written or skipped"
+      "3 of 3 people"
+      "Complete: everyone the audience matched got an inbox row, or was skipped for opting out."
+    div [results-people]
+      "People"
+      "one inbox row each, on every device"
+      div [funnel-chart] role=img label="1. Matched: 3, 2. Inbox row: 3, 3. Read: 1, 4. Opened: 0"
+        "3"
+        "1. Matched"
+        "↘ 100.0%"
+        "3"
+        "2. Inbox row"
+        "↘ 33.3%"
+        "1"
+        <vector>
+        "3. Read"
+        "↘ 0.0%"
+        "0"
+        <vector>
+        "4. Opened"
+      "Nobody it matched had opted out of"
+      "account"
+      ". Read and opened count the 3 rows still stored; opened is a tap on the push or one of its buttons."
+    div [results-devices]
+      "Devices"
+      "pushes, by platform"
+      "APNs"
+      "• 1 waiting"
+      "Accepted means the provider took the push, not that anyone saw it: reads and opens are under People."
+    div [results-reads]
+      "Reads over time"
+      "by the hour after it was made"
+      "Its one read came in the hour it was made."

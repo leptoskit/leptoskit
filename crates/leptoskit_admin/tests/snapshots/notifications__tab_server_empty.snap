@@ -1,0 +1,102 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, None)"
+---
+main [main]
+  div [notice] role=status
+  div [notifications]
+    "Notifications"
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
+    div [notification-figures]
+      div [stat:reach]
+        "People you can reach"
+        span [stat-value]
+          "0"
+        "Everyone the service knows, which is who a send to everyone reaches: someone your app gave an attribute, a topic, a preference, or a device."
+      div [stat:push]
+        "People with push"
+        div [stat-parts]
+          "APNs"
+          "0"
+          "FCM"
+          "0"
+          "not configured"
+          "Web Push"
+          "0"
+          "not configured"
+        "People with a live device on each. One person can be on several, so these don't add up."
+      div [stat:sent-this-week]
+        "Sent this week"
+        span [stat-value]
+          "0"
+        "Nothing in the last 7 days."
+      div [stat:read-rate]
+        "Inbox read rate"
+        span [stat-value]
+          "—"
+        "No inbox rows from the last 30 days to read yet."
+    div [send-list:server]
+      nav label="Sends"
+        a label="Drafts" href=/_leptoskit/admin/notifications?tab=drafts
+          "Drafts"
+          "0"
+        a label="Scheduled" href=/_leptoskit/admin/notifications?tab=scheduled
+          "Scheduled"
+          "0"
+        a label="Sent" href=/_leptoskit/admin/notifications?tab=sent
+          "Sent"
+          "0"
+        a label="From your server" href=/_leptoskit/admin/notifications?tab=server current=page
+          "From your server"
+          "0"
+      div [empty-state]
+        "Your server hasn't sent anything yet"
+        "Everything your app's server sends with the service's token is listed here, by its idempotency key, with who it reached and how much of it was read. Send one:"
+        div [code]
+          div [code-line]
+            span [code-text]
+              "use leptoskit_notifications::SendSpec;"
+          div [code-line]
+            span [code-text]
+              "use leptoskit_notifications::SendTarget;"
+          div [code-line]
+            span [code-text]
+              "use leptoskit_rpc::client::call_as_app;"
+          div [code-line]
+            span [code-text]
+          div [code-line]
+            span [code-text]
+              "call_as_app(leptoskit_notifications::Send {"
+          div [code-line]
+            span [code-text]
+              "idempotency_key: format!(\"invoice-paid-{invoice_id}\"),"
+          div [code-line]
+            span [code-text]
+              "spec: SendSpec {"
+          div [code-line]
+            span [code-text]
+              "category: \"billing\".into(),"
+          div [code-line]
+            span [code-text]
+              "title: \"Invoice paid\".into(),"
+          div [code-line]
+            span [code-text]
+              "..SendSpec::default()"
+          div [code-line]
+            span [code-text]
+              "},"
+          div [code-line]
+            span [code-text]
+              "target: SendTarget::Topic(\"billing\".into()),"
+          div [code-line]
+            span [code-text]
+              "validate_only: false,"
+          div [code-line]
+            span [code-text]
+              "})"
+          div [code-line]
+            span [code-text]
+              ".await?;"
+          button [copy] label="Copy as Rust"
+            "Copy"
+        "A stable idempotency key makes a retry count once."
