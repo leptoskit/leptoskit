@@ -559,8 +559,11 @@ view! {
         on:change=set_send_at
     />
 }
+```
 
-// Before you save:
+Before you save, check the value the same way the field does:
+
+```rust
 match Keyboard::DateTime.check(&send_at.get(), Some(earliest), None) {
     Ok(()) => {}
     Err(DateTimeError::Empty) => { /* not set yet */ }

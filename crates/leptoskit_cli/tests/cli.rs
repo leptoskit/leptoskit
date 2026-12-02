@@ -3491,14 +3491,16 @@ fn lk_admin_runs_the_installed_admin() {
 		.unwrap();
 
 	assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+	let stdout = String::from_utf8_lossy(&output.stdout);
+	let lines: Vec<&str> = stdout.lines().collect();
+	assert_eq!(lines.len(), 5, "unexpected stdout: {stdout:?}");
+	assert_eq!(&lines[..4], ["serve", "--project", "notes", "--help"]);
+	let reported_lk = lines[4]
+		.strip_prefix("lk=")
+		.unwrap_or_else(|| panic!("expected lk= prefix, got {:?}", lines[4]));
 	assert_eq!(
-		String::from_utf8_lossy(&output.stdout),
-		format!(
-			"serve\n--project\nnotes\n--help\nlk={}\n",
-			std::fs::canonicalize(env!("CARGO_BIN_EXE_lk"))
-				.unwrap()
-				.display()
-		)
+		std::fs::canonicalize(reported_lk).unwrap(),
+		std::fs::canonicalize(env!("CARGO_BIN_EXE_lk")).unwrap()
 	);
 }
 
