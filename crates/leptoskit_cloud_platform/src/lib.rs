@@ -8,6 +8,7 @@ pub mod pricing;
 pub mod tofu;
 mod topology;
 pub mod up;
+pub mod verify;
 
 /// Deterministic relative paths and UTF-8 file contents; the library performs
 /// no I/O.

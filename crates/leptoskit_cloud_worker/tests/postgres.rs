@@ -38,6 +38,7 @@ fn step(name: &str) -> DatabaseStep {
 		backups: Backups::default(),
 		storage_limit_bytes: None,
 		dedicated: false,
+		shard: None,
 	}
 }
 
@@ -596,6 +597,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&BackupDatabaseInput {
 				environment: RuntimeValue(env_a.clone()),
 				database: db_a.clone(),
+				shard: None,
 				backup: backup_id,
 				expires_at: Utc::now() + ChronoDuration::hours(24),
 				max_bytes: Some(10 * 1024 * 1024),
@@ -629,6 +631,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&BackupDatabaseInput {
 				environment: RuntimeValue(env_a.clone()),
 				database: db_a.clone(),
+				shard: None,
 				backup: too_small_id,
 				expires_at: Utc::now() + ChronoDuration::hours(24),
 				max_bytes: Some(16),
@@ -661,6 +664,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&RestoreDatabaseInput {
 				environment: RuntimeValue(env_b.clone()),
 				database: db_b.clone(),
+				shard: None,
 				backup: backup_id,
 				location: taken.location.clone(),
 				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
@@ -698,6 +702,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&RestoreDatabaseInput {
 				environment: RuntimeValue(env_a.clone()),
 				database: db_a.clone(),
+				shard: None,
 				backup: backup_id,
 				location: taken.location.clone(),
 				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
@@ -756,6 +761,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&RestoreDatabaseInput {
 				environment: RuntimeValue(env_a.clone()),
 				database: db_a.clone(),
+				shard: None,
 				backup: uuid::Uuid::new_v4(),
 				location: safety.location.clone(),
 				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
@@ -798,6 +804,7 @@ async fn backup_and_restore_round_trips_data_enforces_max_bytes_blocks_spoofing_
 			&RestoreDatabaseInput {
 				environment: RuntimeValue(env_a.clone()),
 				database: db_a.clone(),
+				shard: None,
 				backup: corrupt_id,
 				location: corrupt_loc,
 				safety_expires_at: Utc::now() + ChronoDuration::hours(24),
@@ -970,6 +977,7 @@ async fn backup_and_restore_over_loopback_s3_http_server() {
 			&BackupDatabaseInput {
 				environment: RuntimeValue(env.clone()),
 				database: db_name.clone(),
+				shard: None,
 				backup: backup_id,
 				expires_at: Utc::now() - ChronoDuration::minutes(5),
 				max_bytes: Some(10 * 1024 * 1024),
@@ -997,6 +1005,7 @@ async fn backup_and_restore_over_loopback_s3_http_server() {
 			&RestoreDatabaseInput {
 				environment: RuntimeValue(env.clone()),
 				database: db_name.clone(),
+				shard: None,
 				backup: backup_id,
 				location: taken.location.clone(),
 				safety_expires_at: Utc::now() + ChronoDuration::hours(24),

@@ -98,6 +98,29 @@ pub enum Operation {
 		#[arg(long, default_value_t = false)]
 		json: bool,
 	},
+	/// Verify a live cluster's nodes, gVisor isolation, worker RBAC policy,
+	/// controllers, Postgres shards, and platform workloads against config.
+	Verify {
+		/// Operator TOML file.
+		#[arg(long)]
+		config: PathBuf,
+		/// Optional `<region>/<cluster>` (or cluster name) to verify.
+		#[arg(long)]
+		cluster: Option<String>,
+		/// Optional kubeconfig path passed to kubectl.
+		#[arg(long)]
+		kubeconfig: Option<PathBuf>,
+		/// Schedule a disposable pod under the configured `RuntimeClass` to
+		/// test live sandbox isolation and clean up afterwards.
+		#[arg(long, default_value_t = false)]
+		probe_isolation: bool,
+		/// Plan checks without contacting a live cluster.
+		#[arg(long, default_value_t = false)]
+		dry_run: bool,
+		/// Emit machine-readable JSON instead of plain text.
+		#[arg(long, default_value_t = false)]
+		json: bool,
+	},
 }
 
 impl Cli {
@@ -126,7 +149,8 @@ impl Cli {
 		| Operation::Bootstrap { config, .. }
 		| Operation::Check { config }
 		| Operation::PlanSummary { config }
-		| Operation::Up { config, .. }) = &self.command
+		| Operation::Up { config, .. }
+		| Operation::Verify { config, .. }) = &self.command
 		else {
 			unreachable!("config-free subcommands return above");
 		};
@@ -189,6 +213,39 @@ impl Cli {
 					let mut runner = crate::up::SystemRunner;
 					crate::up::execute(&config, &options, &mut runner)
 				}
+			}
+			Operation::Verify {
+				cluster,
+				kubeconfig,
+				probe_isolation,
+				dry_run,
+				json,
+				..
+			} => {
+				let options = crate::verify::VerifyOptions {
+					cluster: cluster.clone(),
+					kubeconfig: kubeconfig.clone(),
+					probe_isolation: *probe_isolation,
+					dry_run: *dry_run,
+				};
+				let report = if *dry_run {
+					let mut runner = crate::up::DryRunRunner::default();
+					crate::verify::execute(&config, &options, &mut runner)?
+				} else {
+					let mut runner = crate::up::SystemRunner;
+					crate::verify::execute(&config, &options, &mut runner)?
+				};
+				let rendered = if *json {
+					format!("{}\n", serde_json::to_string_pretty(&report)?)
+				} else {
+					report.render_text()
+				};
+				if !report.ok {
+					return Err(PlatformError::Invalid(format!(
+						"cluster verification failed:\n{rendered}"
+					)));
+				}
+				Ok(rendered)
 			}
 			Operation::Catalogue | Operation::CostModel { .. } => {
 				unreachable!("config-free subcommands return above")

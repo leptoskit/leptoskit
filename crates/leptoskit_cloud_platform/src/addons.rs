@@ -15,7 +15,7 @@ use crate::config::Pool;
 use crate::config::Registry;
 
 mod registry;
-mod workloads;
+pub(crate) mod workloads;
 
 /// Origin shared with the `OpenTofu` tunnel configuration.
 pub const TUNNEL_ORIGIN: &str = "http://traefik.kube-system.svc.cluster.local:80";

@@ -853,6 +853,10 @@ pub struct DatabaseStep {
 	/// the environment's own namespace rather than on the shared server.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub dedicated: bool,
+	/// Optional shared Postgres shard name (e.g. `shared-2`) when the cluster
+	/// runs multiple shared Postgres shards. `None` targets the primary shard.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 }
 
 /// `release`'s input: the spec to apply, and what it does to the database.
@@ -902,6 +906,9 @@ pub struct DestroyEnvironmentInput {
 	/// may never have been made.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub database: Option<String>,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub database_shard: Option<String>,
 	/// The environment's hosted notifications database, by its name and
 	/// its role's: dropped with the environment, if it exists.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -932,6 +939,9 @@ pub struct BackupDatabaseInput {
 	pub environment: RuntimeValue<EnvironmentRef>,
 	/// The database's name on the server.
 	pub database: String,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 	/// The backup's ID, which names it in `database_backups`.
 	pub backup: Uuid,
 	pub expires_at: Timestamp,
@@ -995,6 +1005,9 @@ pub struct RestoreDatabaseInput {
 	pub environment: RuntimeValue<EnvironmentRef>,
 	/// The database's name on the server.
 	pub database: String,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 	/// The backup to put back, by its ID and by where its worker said it
 	/// keeps it.
 	pub backup: Uuid,

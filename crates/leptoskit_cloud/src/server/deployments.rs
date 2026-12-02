@@ -399,12 +399,16 @@ fn cluster_unavailable(region: &str) -> rpc::Error {
 	))
 }
 
-/// The hostname `environment` wants.
+/// The hostname `environment` wants. When its cluster advertises a
+/// multi-cluster `ingress_domain` (e.g. `eu-2.apps.example.com`), the default
+/// hostname is placed beneath that cluster's wildcard domain; otherwise it uses
+/// the cloud's global `apps_domain`.
 fn wanted_hostname(
 	shipping: &Shipping,
 	organization: &Organization,
 	project: &Project,
 	environment: &Environment,
+	ingress_domain: Option<&str>,
 ) -> String {
 	let label = release::hostname_label(
 		&organization.slug,
@@ -412,7 +416,8 @@ fn wanted_hostname(
 		&environment.name,
 		environment.kind == EnvironmentKind::Production,
 	);
-	format!("{label}.{}", shipping.apps_domain)
+	let domain = ingress_domain.unwrap_or(&shipping.apps_domain);
+	format!("{label}.{domain}")
 }
 
 /// Where `environment` runs: its placement, made now for its first
@@ -442,16 +447,27 @@ async fn place(
 	let cluster = choose_cluster(tx, &project.region)
 		.await?
 		.ok_or_else(|| cluster_unavailable(&project.region))?;
-	let wanted = wanted_hostname(shipping, organization, project, environment);
+	let base_domain = cluster
+		.facts
+		.0
+		.ingress_domain
+		.as_deref()
+		.unwrap_or(&shipping.apps_domain);
+	let wanted = wanted_hostname(
+		shipping,
+		organization,
+		project,
+		environment,
+		cluster.facts.0.ingress_domain.as_deref(),
+	);
 	let taken = Placement::query()
 		.filter(|placement| placement.hostname.eq(wanted.as_str()))
 		.exists(tx)
 		.await?;
 	let hostname = if taken {
 		format!(
-			"{}.{}",
+			"{}.{base_domain}",
 			release::fallback_label(&organization.slug, &project.slug, environment_id.uuid()),
-			shipping.apps_domain
 		)
 	} else {
 		wanted
@@ -979,7 +995,7 @@ async fn ensure_databases(
 		&Organization,
 		&Project,
 		&Environment,
-		Id<Cluster>,
+		&Cluster,
 	),
 	database: Option<release::PlannedDatabase>,
 	notifications: bool,
@@ -990,7 +1006,8 @@ async fn ensure_databases(
 			&shipping.vault,
 			organization,
 			environment,
-			cluster,
+			cluster.id,
+			cluster.facts.0.postgres.as_ref(),
 			planned,
 		)
 		.await?;
@@ -1003,7 +1020,7 @@ async fn ensure_databases(
 			organization,
 			project,
 			environment,
-			cluster,
+			cluster.id,
 		)
 		.await?;
 	}
@@ -1065,7 +1082,7 @@ pub(crate) async fn deploy(
 	)
 	.map_err(|error| rpc::Error::invalid(error.to_string()))?;
 
-	let planned_database = plan.postgres;
+	let planned_database = plan.postgres.clone();
 	let planned_notifications = plan.notifications.is_some();
 	let number = next_number(cx.tx(), &environment).await?;
 	let source_detail = format!(
@@ -1104,7 +1121,7 @@ pub(crate) async fn deploy(
 
 	// After the deployment's row, so of two first deployments at once the
 	// second is told one is in flight.
-	let place = (&organization, &project, &environment, cluster.id);
+	let place = (&organization, &project, &environment, &cluster);
 	ensure_databases(
 		cx.tx(),
 		shipping,
@@ -1200,14 +1217,14 @@ pub(crate) async fn preview_release(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.first(cx.db())
 		.await?;
-	let hostname = placement.as_ref().map_or_else(
-		|| wanted_hostname(shipping, organization, &project, &environment),
-		|placement| placement.hostname.clone(),
-	);
 
 	if let Some(to) = rollback_to {
 		let target = by_number(cx.db(), &environment, to).await?;
 		rollback_target(&target, placement.as_ref())?;
+		let hostname = placement.as_ref().map_or_else(
+			|| wanted_hostname(shipping, organization, &project, &environment, None),
+			|placement| placement.hostname.clone(),
+		);
 		let resolved = resolve(&target.config.0, &environment)?;
 		let mut fine_print = target.fine_print.0.clone();
 		fine_print.push(rollback_note(&target));
@@ -1265,6 +1282,18 @@ pub(crate) async fn preview_release(
 			}
 		}
 	};
+	let hostname = placement.as_ref().map_or_else(
+		|| {
+			wanted_hostname(
+				shipping,
+				organization,
+				&project,
+				&environment,
+				facts.ingress_domain.as_deref(),
+			)
+		},
+		|placement| placement.hostname.clone(),
+	);
 	let plan = release::plan(&resolved, stored_scale(&environment), &config.app, &facts)
 		.map_err(|error| rpc::Error::invalid(error.to_string()))?;
 	let mut fine_print = fine_print(
@@ -1395,12 +1424,18 @@ async fn rollback_database(
 		return Ok(Some((step, None)));
 	}
 
-	let pooler_port = server.distinct_pooler_port();
+	let Some(resolved) = server.resolve_shard(step.shard.as_deref()) else {
+		return Err(unavailable(
+			"its cluster no longer says where its Postgres shard is",
+		));
+	};
+	let port = resolved.port;
+	let pooler_port = resolved.distinct_pooler_port();
 	Ok(Some((
 		step,
 		Some(DatabaseAccess {
 			namespace: server.namespace,
-			port: server.port,
+			port,
 			pooler_port,
 		}),
 	)))
@@ -2317,10 +2352,10 @@ pub(crate) async fn before_removal(
 	// shared Postgres) the database itself when the cluster's worker removes
 	// the environment. Dedicated CNPG clusters live inside the tenant's
 	// namespace and are removed with the namespace.
-	let database = super::databases::for_environment(tx, environment_id)
+	let (database, database_shard) = super::databases::for_environment(tx, environment_id)
 		.await?
 		.filter(|row| row.settings.0.size == crate::size::DatabaseSize::Shared)
-		.map(|row| row.name);
+		.map_or((None, None), |row| (Some(row.name), row.settings.0.shard));
 	// And its notifications: the hub drops the tenant now, and the
 	// cluster's worker its database.
 	let notifications = super::notifications::removing(tx, environment_id).await?;
@@ -2336,6 +2371,7 @@ pub(crate) async fn before_removal(
 			input: StoredInput::DestroyEnvironment(DestroyEnvironmentInput {
 				environment: RuntimeValue(environment_ref(organization, project, environment)),
 				database,
+				database_shard,
 				notifications,
 			}),
 		},
@@ -2598,11 +2634,19 @@ async fn built(tx: &Tx, mut changing: Changing, output: &BuildServerOutput) -> r
 		.await?
 		.filter(|_| changing.row.plan.0.notifications.is_some())
 		.map(|row| row.id.uuid());
+	let database_shard = if changing.row.plan.0.postgres.is_some() {
+		super::databases::for_environment(tx, environment.id)
+			.await?
+			.and_then(|row| row.settings.0.shard)
+	} else {
+		None
+	};
 	let target = SpecTarget {
 		environment: environment_ref(&organization, &project, &environment),
 		deployment: number(changing.row.number),
 		hostname: &hostname,
 		cluster: &cluster.facts.0,
+		database_shard: database_shard.as_deref(),
 		variables: &variables,
 		secrets: &secrets,
 		domains: &domains,
