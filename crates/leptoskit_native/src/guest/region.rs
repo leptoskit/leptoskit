@@ -50,7 +50,7 @@ fn queue(id: i64) {
 /// The subscription for one region node.
 pub(super) struct RegionSlot {
 	id: i64,
-	render: Arc<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>,
+	render: crate::reactive::RegionRender,
 	sources: Mutex<Vec<AnySource>>,
 	this: AnySubscriber,
 }

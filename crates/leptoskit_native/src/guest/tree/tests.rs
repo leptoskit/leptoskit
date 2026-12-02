@@ -1035,3 +1035,206 @@ fn a_region_splice_sends_only_its_own_subtree() {
 	);
 	assert_eq!(tree.nodes.len(), tree.order.len());
 }
+
+/// One render the way the guest runtime does it: elements the tree already
+/// shows from the same `memo` dependencies are skipped.
+fn render(tree: &mut Tree, host: &mut RecordedHost, view: impl FnOnce() -> Element) {
+	crate::memo::begin(tree.take_memos());
+	let element = view();
+	tree.restore_memos(crate::memo::close());
+	tree.update(element, host);
+	crate::memo::end();
+}
+
+#[test]
+fn a_memo_row_with_the_same_dependencies_is_neither_built_nor_sent() {
+	let builds = Arc::new(AtomicI32::new(0));
+	let list = |titles: &'static [&'static str]| {
+		let builds = Arc::clone(&builds);
+		move || {
+			Element::view().children(titles.iter().enumerate().map(|(index, &title)| {
+				let builds = Arc::clone(&builds);
+				Element::memo((index, title), move || {
+					builds.fetch_add(1, Ordering::Relaxed);
+					Element::view().child(Element::text(format!("{index}. {title}")))
+				})
+			}))
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, list(&["Mercury", "Venus", "Earth"]));
+	assert_eq!(builds.load(Ordering::Relaxed), 3);
+	host.created.clear();
+	host.updated.clear();
+
+	// The same rows: nothing is built, compared, or sent.
+	render(&mut tree, &mut host, list(&["Mercury", "Venus", "Earth"]));
+	assert_eq!(builds.load(Ordering::Relaxed), 3);
+	assert_eq!(host.updated, Vec::<i64>::new());
+	assert_eq!(texts(&host), ["0. Mercury", "1. Venus", "2. Earth"]);
+
+	// One row's dependency changed: only that row is built and sent.
+	render(&mut tree, &mut host, list(&["Mercury", "Mars", "Earth"]));
+	assert_eq!(builds.load(Ordering::Relaxed), 4);
+	assert_eq!(host.updated, vec![showing(&host, "1. Mars")]);
+	assert_eq!(host.created, Vec::<i64>::new());
+}
+
+#[test]
+fn a_scrolled_window_builds_only_the_rows_that_arrived() {
+	let builds = Arc::new(AtomicI32::new(0));
+	let window = |first: u32| {
+		let builds = Arc::clone(&builds);
+		move || {
+			Element::view()
+				.recycle_children()
+				.children((first..first + 4).map(|row| {
+					let builds = Arc::clone(&builds);
+					Element::view().key(row).child(Element::memo(row, move || {
+						builds.fetch_add(1, Ordering::Relaxed);
+						Element::text(format!("Row {row}"))
+					}))
+				}))
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, window(0));
+	let kept = showing(&host, "Row 2");
+	host.created.clear();
+
+	render(&mut tree, &mut host, window(1));
+	assert_eq!(builds.load(Ordering::Relaxed), 5, "only row 4 is built");
+	assert_eq!(host.created, Vec::<i64>::new(), "row 4 takes row 0's nodes");
+	assert_eq!(showing(&host, "Row 2"), kept);
+	let mut shown = texts(&host);
+	shown.sort();
+	assert_eq!(shown, ["Row 1", "Row 2", "Row 3", "Row 4"]);
+
+	// Back where it was: row 0 is built again, the others are kept.
+	render(&mut tree, &mut host, window(0));
+	assert_eq!(builds.load(Ordering::Relaxed), 6);
+}
+
+#[test]
+fn a_skipped_row_that_moved_is_rebuilt_from_what_it_stood_for() {
+	// Unkeyed rows match by position, so a row that moves to another
+	// position finds a different node there and is built from its copy.
+	let list = |order: &[u32]| {
+		let order = order.to_vec();
+		move || {
+			Element::view().children(
+				order
+					.into_iter()
+					.map(|row| Element::memo(row, move || Element::text(format!("Row {row}")))),
+			)
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, list(&[1, 2, 3]));
+	render(&mut tree, &mut host, list(&[3, 1, 2]));
+	let root = tree.root.unwrap();
+	let shown: Vec<_> = host.nodes[&root]
+		.children
+		.iter()
+		.map(|id| host.nodes[id].wire.props.text.clone().unwrap())
+		.collect();
+	assert_eq!(shown, ["Row 3", "Row 1", "Row 2"]);
+
+	// The rows can be kept again from their new places.
+	host.updated.clear();
+	render(&mut tree, &mut host, list(&[3, 1, 2]));
+	assert_eq!(host.updated, Vec::<i64>::new());
+}
+
+#[test]
+fn a_skipped_row_whose_parent_was_replaced_is_rescued() {
+	// The first child's kind changes, so its subtree, memo row included, is
+	// evicted before the stand-in in the second child reaches for it.
+	let screen = |first: NativeKind, row_in_first: bool| {
+		move || {
+			let row = || Element::memo("row", || Element::text("the row"));
+			let mut a = Element::new(first);
+			let mut b = Element::view();
+
+			if row_in_first {
+				a = a.child(row());
+			} else {
+				b = b.child(row());
+			}
+
+			Element::view().children([a, b])
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen(NativeKind::View, true));
+	render(&mut tree, &mut host, screen(NativeKind::ScrollView, false));
+	assert_eq!(texts(&host), ["the row"]);
+}
+
+#[test]
+fn a_repeated_memo_builds_its_second_copy() {
+	let list = || {
+		Element::view().children((0..2).map(|_| Element::memo("same", || Element::text("twin"))))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, list);
+	render(&mut tree, &mut host, list);
+	assert_eq!(texts(&host), ["twin", "twin"]);
+}
+
+#[test]
+fn a_kept_row_still_follows_its_bound_values() {
+	let owner = reactive_graph::owner::Owner::new();
+	owner.set();
+	let count = crate::reactive::RwSignal::new(0);
+	let screen = move || {
+		Element::view().child(Element::memo("counter", move || {
+			Element::view().child(Element::text_from(move || {
+				format!("Count: {}", count.get())
+			}))
+		}))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen);
+	render(&mut tree, &mut host, screen);
+	count.set(5);
+	tree.settle(&mut host);
+	assert_eq!(texts(&host), ["Count: 5"]);
+}
+
+#[test]
+fn a_memo_around_a_list_is_always_built() {
+	let owner = reactive_graph::owner::Owner::new();
+	owner.set();
+	let builds = Arc::new(AtomicI32::new(0));
+	let screen = {
+		let builds = Arc::clone(&builds);
+		move || {
+			let builds = Arc::clone(&builds);
+			Element::view().child(Element::memo("list", move || {
+				builds.fetch_add(1, Ordering::Relaxed);
+				crate::reactive::For(
+					|| vec![1, 2],
+					|item| *item,
+					|item| Element::text(item.to_string()),
+				)
+			}))
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen.clone());
+	render(&mut tree, &mut host, screen);
+	assert_eq!(
+		builds.load(Ordering::Relaxed),
+		2,
+		"a region subscribes as it builds"
+	);
+	assert_eq!(texts(&host), ["1", "2"]);
+}
