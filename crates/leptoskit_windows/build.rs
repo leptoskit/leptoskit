@@ -7,12 +7,14 @@ fn main() {
 		)
 		.join("app.manifest");
 
-		for target in ["tests", "examples"] {
-			println!("cargo:rustc-link-arg-{target}=/MANIFEST:EMBED");
-			println!(
-				"cargo:rustc-link-arg-{target}=/MANIFESTINPUT:{}",
-				manifest.display()
-			);
-		}
+		// Every executable this package builds needs the manifest: the
+		// windows it opens require common controls version 6 and per-monitor
+		// DPI awareness, which only the executable's manifest can request.
+		// `rustc-link-arg` reaches all of them, including a library's unit
+		// test harness, unlike `rustc-link-arg-tests`, which cargo rejects
+		// unless the package has an integration test target (this one does
+		// not).
+		println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+		println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
 	}
 }
