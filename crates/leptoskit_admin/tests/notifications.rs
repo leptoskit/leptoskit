@@ -555,3 +555,571 @@ async fn every_page_refuses_who_may_not_read_before_the_service_is_asked() {
 		"the service was asked"
 	);
 }
+
+// The composer: a new draft, the composer page, and the operations its
+// page calls from the browser. Each acts as the signed-in admin, and only
+// for one who may write.
+
+/// Where the browser sends the composer's operation `name`.
+fn op_path(name: &str) -> String {
+	format!("{BASE}/rpc/{name}")
+}
+
+/// What the composer's fields hold, with `title`, as the page sends them.
+fn fields(title: &str) -> serde_json::Value {
+	serde_json::json!({
+		"name": "Spring sale",
+		"category": "news",
+		"title": title,
+		"body": "Everything in the shop, today only.",
+		"image": "",
+		"link": "/shop",
+		"sound": "Default",
+		"sound_name": "",
+		"badge": "Unread",
+		"badge_number": "",
+		"priority": "High",
+		"silent": false,
+		"data": "{\"sale\": \"spring\"}",
+		"collapse_key": "spring",
+		"push_ttl": "3600",
+		"channel": "offers",
+	})
+}
+
+/// Sends the composer's operation `name` with `arguments`, as `browser`,
+/// from the admin's own pages.
+async fn op(
+	world: &World,
+	browser: &mut Browser,
+	name: &str,
+	arguments: serde_json::Value,
+) -> (StatusCode, String) {
+	let response = browser
+		.post_json(&world.admin, ADMIN, &op_path(name), arguments)
+		.await;
+	let status = response.status();
+	(status, text(response).await)
+}
+
+/// A campaign, as the service holds it.
+async fn campaign(
+	notifications: &NotificationsFixture,
+	id: uuid::Uuid,
+) -> leptoskit_notifications::campaign::SavedCampaign {
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::Campaign { id })
+		.await
+		.unwrap()
+}
+
+/// The campaign id at the end of a composer's address.
+fn edited(href: &str) -> uuid::Uuid {
+	let id = href
+		.strip_prefix(&format!("{BASE}/notifications/campaigns/"))
+		.and_then(|rest| rest.strip_suffix("/edit"))
+		.unwrap_or_else(|| panic!("not a composer's address: {href}"));
+	id.parse().unwrap()
+}
+
+/// The admin, connected to a fresh service, and Ada signed in to it.
+async fn composing() -> (NotificationsFixture, World, Browser) {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let world =
+		world_with_notifications(Some(notifications.connection(NOTIFICATIONS_TOKEN)), None).await;
+	let ada = world.ada().await;
+
+	(notifications, world, ada)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_starts_a_draft_as_the_admin_and_opens_its_composer() {
+	let (notifications, world, mut ada) = composing().await;
+
+	let response = ada
+		.post_json(
+			&world.admin,
+			ADMIN,
+			&format!("{BASE}/notifications/new"),
+			serde_json::json!({}),
+		)
+		.await;
+	let to = location(&response);
+	let id = edited(&to);
+	let saved = campaign(&notifications, id).await;
+	assert_eq!(saved.draft.name, "Untitled notification");
+	assert_eq!(saved.created_by, "ada@example.com");
+	assert_eq!(
+		saved.state,
+		leptoskit_notifications::campaign::CampaignState::Draft
+	);
+
+	let (status, html) = page(&world, &mut ada, &to).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(html.contains("data-testid=\"composer\""), "{html}");
+	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+	insta::assert_snapshot!(
+		"composer_empty",
+		screen(&html, None).replace(&id.to_string(), "<draft>")
+	);
+
+	// The page's own button does the same through its typed operation.
+	// Whoever the browser says made it, the draft is the signed-in admin's.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_new",
+		serde_json::json!({ "by": "mallory@example.com" }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let href: String = serde_json::from_str(&body).unwrap();
+	let made = campaign(&notifications, edited(&href)).await;
+	assert_eq!(made.created_by, "ada@example.com");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_draft_from_another_site_is_refused() {
+	let (notifications, world, mut ada) = composing().await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	for path in [format!("{BASE}/notifications/new"), op_path("compose_new")] {
+		let response = ada
+			.post_json(
+				&world.admin,
+				"https://elsewhere.example",
+				&path,
+				serde_json::json!({}),
+			)
+			.await;
+		assert!(
+			response.status().is_client_error(),
+			"{path}: {:?}",
+			response.status()
+		);
+	}
+
+	assert!(
+		notifications.rpc_calls().is_empty(),
+		"the service was asked"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_composer_shows_a_filled_draft_with_the_services_bytes() {
+	let (notifications, world, mut ada) = composing().await;
+	let saved = notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CreateCampaign {
+			draft: serde_json::from_value(serde_json::json!({
+				"name": "Spring sale",
+				"spec": {
+					"category": "news",
+					"title": "Half price today",
+					"body": "Everything in the shop, today only.",
+					"data": "{\"sale\": \"spring\"}",
+					"options": {
+						"image": "https://cdn.notes.example/sale.png",
+						"link": "https://elsewhere.example/sale",
+						"sound": "default",
+						"badge": "unread",
+						"priority": "high",
+						"collapse_key": "spring",
+						"push_ttl": 3600,
+						"android": { "channel_id": "offers" }
+					}
+				},
+				"target": { "topic": "news" }
+			}))
+			.unwrap(),
+			by: "grace@example.com".into(),
+		})
+		.await
+		.unwrap();
+	let path = format!("{BASE}/notifications/campaigns/{}/edit", saved.id);
+
+	let (status, html) = page(&world, &mut ada, &path).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+
+	// Each proof's meter is the service's own measure of the draft.
+	let previews = notifications
+		.app()
+		.call(leptoskit_notifications::preview::PreviewPush {
+			spec: saved.draft.spec.clone(),
+			sample: leptoskit_notifications::preview::PreviewSample::default(),
+		})
+		.await
+		.unwrap();
+	let outline = outline(&html);
+	for preview in &previews {
+		let measured = format!("\"{} of 4,096 bytes\"", preview.bytes);
+		assert!(
+			outline.contains(&measured),
+			"{:?}: {measured}\n{outline}",
+			preview.platform
+		);
+	}
+
+	insta::assert_snapshot!(
+		"composer_filled",
+		screen(&html, None).replace(&saved.id.to_string(), "<draft>")
+	);
+
+	// Launched, it is no longer a draft: its address opens its results.
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::LaunchCampaign {
+			id: saved.id,
+			revision: saved.revision,
+			by: "grace@example.com".into(),
+			broadcast: false,
+		})
+		.await
+		.unwrap();
+	let response = ada.get(&world.admin, ADMIN, &path).await;
+	assert_eq!(
+		location(&response),
+		format!("{BASE}/notifications/campaigns/{}", saved.id)
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_writes_the_fields_and_a_stale_one_says_who_changed_it() {
+	let (notifications, world, mut ada) = composing().await;
+	let (_, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	let id = edited(&serde_json::from_str::<String>(&body).unwrap());
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({ "id": id, "revision": 1, "message": fields("Half price") }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+		serde_json::json!({ "Saved": { "revision": 2 } })
+	);
+	let saved = campaign(&notifications, id).await;
+	assert_eq!(saved.draft.spec.title, "Half price");
+	assert_eq!(saved.draft.spec.options.link.as_deref(), Some("/shop"));
+	assert_eq!(saved.draft.spec.options.push_ttl, Some(3600));
+	assert_eq!(saved.updated_by, "ada@example.com");
+
+	// Grace saves from revision 2 on her own screen.
+	let mut theirs = saved.draft.clone();
+	theirs.spec.title = "Grace's title".into();
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::UpdateCampaign {
+			id,
+			revision: 2,
+			draft: theirs,
+			by: "grace@example.com".into(),
+		})
+		.await
+		.unwrap();
+
+	// Ada's page still holds revision 2: her save is refused, says who,
+	// and Grace's title stays.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({ "id": id, "revision": 2, "message": fields("Ada's title") }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+		serde_json::json!({ "Conflict": { "by": "grace@example.com", "when": "just now" } })
+	);
+	let now = campaign(&notifications, id).await;
+	assert_eq!(now.revision, 3);
+	assert_eq!(now.draft.spec.title, "Grace's title");
+
+	// Saving as often as the person types writes no event per save.
+	let events = notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CampaignEvents {
+			id,
+			page: leptoskit_rpc::PageArgs::first(10),
+		})
+		.await
+		.unwrap();
+	assert_eq!(events.items.len(), 1, "{:?}", events.items);
+
+	// A name the service refuses is said, and nothing is saved.
+	let mut unnamed = fields("Half price");
+	unnamed["name"] = serde_json::json!(" ");
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({ "id": id, "revision": 3, "message": unnamed }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert!(body.contains("Refused") && body.contains("name"), "{body}");
+	assert_eq!(campaign(&notifications, id).await.revision, 3);
+	assert!(!body.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_message_shows_nothing_in_every_proof() {
+	let (_notifications, world, mut ada) = composing().await;
+	let (_, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	let href = serde_json::from_str::<String>(&body).unwrap();
+	let id = edited(&href);
+	let mut silent = fields("Half price");
+	silent["silent"] = serde_json::json!(true);
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_save",
+		serde_json::json!({ "id": id, "revision": 1, "message": silent }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+
+	let (status, html) = page(&world, &mut ada, &href).await;
+	assert_eq!(status, StatusCode::OK);
+	let outline = outline(&html);
+	assert_eq!(
+		outline.matches("[proof-silent]").count(),
+		4,
+		"each proof is a dashed outline: {outline}"
+	);
+	assert!(
+		outline.contains("Nothing shown — your app's code receives"),
+		"{outline}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_preview_answers_the_services_own_bytes() {
+	let (notifications, world, mut ada) = composing().await;
+	let (_, body) = op(&world, &mut ada, "compose_new", serde_json::json!({})).await;
+	let id = edited(&serde_json::from_str::<String>(&body).unwrap());
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_preview",
+		serde_json::json!({ "id": id, "message": fields("Half price") }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let proofs: serde_json::Value = serde_json::from_str(&body).unwrap();
+
+	// The same message, measured by the service directly.
+	let mut spec: leptoskit_notifications::SendSpec = serde_json::from_value(serde_json::json!({
+		"category": "news",
+		"title": "Half price",
+		"body": "Everything in the shop, today only.",
+		"data": "{\"sale\": \"spring\"}",
+		"options": {
+			"link": "/shop",
+			"sound": "default",
+			"badge": "unread",
+			"priority": "high",
+			"collapse_key": "spring",
+			"push_ttl": 3600,
+			"android": { "channel_id": "offers" }
+		}
+	}))
+	.unwrap();
+	spec.label = None;
+	let previews = notifications
+		.app()
+		.call(leptoskit_notifications::preview::PreviewPush {
+			spec,
+			sample: leptoskit_notifications::preview::PreviewSample::default(),
+		})
+		.await
+		.unwrap();
+	let meters = proofs["meters"].as_array().unwrap();
+	assert_eq!(meters.len(), previews.len(), "{proofs}");
+
+	for (meter, preview) in meters.iter().zip(&previews) {
+		assert_eq!(meter["bytes"], preview.bytes, "{proofs}");
+		assert_eq!(meter["limit"], preview.limit, "{proofs}");
+		assert_eq!(meter["fits"], preview.fits, "{proofs}");
+	}
+
+	// A message the service can't measure yet says why.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_preview",
+		serde_json::json!({ "id": id, "message": fields("") }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let proofs: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert!(
+		proofs["unmeasured"].as_str().unwrap().contains("title"),
+		"{proofs}"
+	);
+	assert!(!body.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_is_duplicated_and_a_draft_archived() {
+	let (notifications, world, campaigns) = seeded().await;
+	let mut ada = world.ada().await;
+	let [draft, _, sent] = campaigns;
+
+	// The list offers both, and Archive only on a draft.
+	let (_, html) = page(&world, &mut ada, &tab_path("drafts")).await;
+	let drafts = outline(&html);
+	assert!(drafts.contains("row:archive"), "{drafts}");
+	assert!(drafts.contains("write-notification"), "{drafts}");
+	let (_, html) = page(&world, &mut ada, &tab_path("sent")).await;
+	let sent_tab = outline(&html);
+	assert!(sent_tab.contains("row:duplicate"), "{sent_tab}");
+	assert!(!sent_tab.contains("row:archive"), "{sent_tab}");
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_duplicate",
+		serde_json::json!({ "source": { "Campaign": { "id": sent, "revision": 1, "draft": false } } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let copy = campaign(
+		&notifications,
+		edited(&serde_json::from_str::<String>(&body).unwrap()),
+	)
+	.await;
+	assert_eq!(copy.created_by, "ada@example.com");
+	assert_eq!(copy.draft.spec.title, "What's new in Notes");
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_duplicate",
+		serde_json::json!({ "source": { "Send": { "key": "welcome" } } }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	edited(&serde_json::from_str::<String>(&body).unwrap());
+
+	// A launched campaign isn't archived here.
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_archive",
+		serde_json::json!({ "id": sent, "revision": 1 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_archive",
+		serde_json::json!({ "id": draft, "revision": 1 }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		serde_json::from_str::<String>(&body).unwrap(),
+		tab_path("drafts")
+	);
+	let archived = campaign(&notifications, draft).await;
+	assert_eq!(
+		archived.state,
+		leptoskit_notifications::campaign::CampaignState::Archived
+	);
+	assert_eq!(archived.updated_by, "ada@example.com");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_may_only_read_is_refused_every_change_before_the_service_is_asked() {
+	let notifications = notifications_service().await;
+	notifications.seed().await;
+	let [draft, _, sent] = notifications.seed_campaigns().await;
+	let world = world_with_notifications(
+		Some(notifications.connection(NOTIFICATIONS_TOKEN)),
+		Some(
+			NotificationRoles::default()
+				.compose(["writer"])
+				.send(["writer"]),
+		),
+	)
+	.await;
+	let mut ada = world.ada().await;
+	let mut grace = Browser::default();
+	world.notes_sign_in(&mut grace, "grace@example.com").await;
+	world.continue_with_notes(&mut grace).await;
+	notifications.authorizations.lock().unwrap().clear();
+
+	let response = ada
+		.post_json(
+			&world.admin,
+			ADMIN,
+			&format!("{BASE}/notifications/new"),
+			serde_json::json!({}),
+		)
+		.await;
+	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	assert!(text(response).await.contains("can't write notifications"));
+
+	for (name, arguments) in [
+		("compose_new", serde_json::json!({})),
+		(
+			"compose_save",
+			serde_json::json!({ "id": draft, "revision": 1, "message": fields("Mine") }),
+		),
+		(
+			"compose_preview",
+			serde_json::json!({ "id": draft, "message": fields("Mine") }),
+		),
+		(
+			"compose_duplicate",
+			serde_json::json!({ "source": { "Campaign": { "id": sent, "revision": 1, "draft": false } } }),
+		),
+		(
+			"compose_archive",
+			serde_json::json!({ "id": draft, "revision": 1 }),
+		),
+	] {
+		let (status, body) = op(&world, &mut ada, name, arguments.clone()).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
+		assert!(body.contains("can't write notifications"), "{name}: {body}");
+
+		// Someone who isn't an admin at all was never given an admin
+		// session, so they're told to sign in, as every admin API does.
+		let (status, body) = op(&world, &mut grace, name, arguments).await;
+		assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}: {body}");
+	}
+
+	assert!(
+		notifications.rpc_calls().is_empty(),
+		"the service was asked"
+	);
+
+	// They can still read the draft, as it is, and the list offers them
+	// nothing to change.
+	let (status, html) = page(
+		&world,
+		&mut ada,
+		&format!("{BASE}/notifications/campaigns/{draft}/edit"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(
+		html.contains("can read drafts but not change them"),
+		"{html}"
+	);
+	let (_, html) = page(&world, &mut ada, &tab_path("drafts")).await;
+	let outline = outline(&html);
+	assert!(!outline.contains("row:archive"), "{outline}");
+	assert!(!outline.contains("write-notification"), "{outline}");
+}

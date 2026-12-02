@@ -304,6 +304,8 @@ pub enum Page {
 	NotificationResults(Box<notifications::Results>),
 	/// What a send can be addressed to.
 	Audiences(Box<notifications::Audiences>),
+	/// One draft, written in the composer.
+	Composer(Box<notifications::Composer>),
 	/// Signing in, or being refused: the one page without the shell.
 	SignIn(Box<signin::SignIn>),
 }
@@ -331,6 +333,7 @@ impl Page {
 			Self::Notifications(_) => "Notifications",
 			Self::NotificationResults(results) => &results.title,
 			Self::Audiences(_) => "Audiences",
+			Self::Composer(composer) => &composer.title,
 			Self::SignIn(sign_in) => {
 				match sign_in.outcome {
 					signin::Outcome::Refused(_) => "Not an admin",
@@ -355,6 +358,7 @@ impl Page {
 			| Self::Notifications(_)
 			| Self::NotificationResults(_)
 			| Self::Audiences(_)
+			| Self::Composer(_)
 			| Self::SignIn(_) => &[],
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
@@ -381,7 +385,9 @@ impl Page {
 			Self::Actors(actors) => actors.section.clone(),
 			Self::Web(_) => Section::Overview,
 			Self::Notice(notice) => notice.section.clone(),
-			Self::Notifications(_) | Self::NotificationResults(_) => Section::Notifications,
+			Self::Notifications(_) | Self::NotificationResults(_) | Self::Composer(_) => {
+				Section::Notifications
+			}
 			Self::Audiences(_) => Section::Audiences,
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
 			Self::Project(project) => {

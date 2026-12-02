@@ -9,6 +9,8 @@ use crate::analytics::draw;
 use crate::analytics::format;
 use crate::components;
 use crate::components::Tone;
+use crate::confirm::Ask;
+use crate::confirm::Confirm;
 use crate::model::notifications::Audience;
 use crate::model::notifications::Audiences;
 use crate::model::notifications::Catalogue;
@@ -21,6 +23,7 @@ use crate::model::notifications::Results;
 use crate::model::notifications::SendList;
 use crate::model::notifications::SendRow;
 use crate::model::notifications::Sent;
+use crate::model::notifications::Source;
 use crate::model::notifications::State;
 use crate::model::notifications::Tab;
 use crate::style;
@@ -75,7 +78,7 @@ fn heading() -> Element {
 /// What a Messaging page shows before it's connected, when the service
 /// doesn't answer, or when what it names doesn't exist; `None` once there
 /// is something to show.
-fn unready<T>(state: &State<T>, header: Element) -> Option<Element> {
+pub(crate) fn unready<T>(state: &State<T>, header: Element) -> Option<Element> {
 	match state {
 		State::NotConfigured => {
 			Some(
@@ -138,8 +141,110 @@ fn unready<T>(state: &State<T>, header: Element) -> Option<Element> {
 	}
 }
 
+/// What the send list's rows and its header can do: start a draft, copy
+/// a campaign or a send, and archive a draft.
+#[derive(Clone, Copy)]
+pub(crate) struct RowActions {
+	confirm: Confirm,
+	notice: RwSignal<String>,
+	busy: RwSignal<bool>,
+}
+
+impl RowActions {
+	pub(crate) fn new(confirm: Confirm, notice: RwSignal<String>) -> Self {
+		Self {
+			confirm,
+			notice,
+			busy: RwSignal::new(false),
+		}
+	}
+
+	/// Runs `call`, which answers where to go next, and goes there, or
+	/// says why it couldn't.
+	fn go_with(
+		self,
+		failed: &'static str,
+		call: impl Future<Output = Result<String, String>> + 'static,
+	) {
+		if self.busy.get_untracked() {
+			return;
+		}
+
+		self.busy.set(true);
+		crate::spawn(async move {
+			match call.await {
+				Ok(href) => crate::go(&href),
+				Err(why) => {
+					self.busy.set(false);
+					self.notice.set(format!("{failed} {why}"));
+				}
+			}
+		});
+	}
+
+	/// Starts a new draft and opens it.
+	fn write(self) {
+		self.go_with(
+			"The admin couldn't start a draft:",
+			send(crate::ops::ComposeNew {}),
+		);
+	}
+
+	/// Copies `source` as a new draft and opens it.
+	fn duplicate(self, source: Source) {
+		self.go_with(
+			"The admin couldn't copy it:",
+			send(crate::ops::ComposeDuplicate { source }),
+		);
+	}
+
+	/// Asks, then archives the draft.
+	fn archive(self, id: String, revision: u32, name: &str) {
+		let ask = Ask::new(
+			"Archive",
+			format!(
+				"Puts `{name}` away. It leaves Drafts and can't be changed or sent any more, but \
+				 it can still be read and copied."
+			),
+		);
+		self.confirm.ask(ask, None, move |_| {
+			self.go_with(
+				"The admin couldn't archive it:",
+				send(crate::ops::ComposeArchive {
+					id: id.clone(),
+					revision,
+				}),
+			);
+		});
+	}
+}
+
+/// Sends `op` to the admin's server, and answers the address it gave or
+/// why not.
+#[cfg_attr(
+	not(all(feature = "hydrate", target_arch = "wasm32")),
+	expect(clippy::unused_async, reason = "only a browser sends anything")
+)]
+async fn send<O>(op: O) -> Result<String, String>
+where
+	O: leptoskit::rpc::Operation<Output = String> + 'static,
+{
+	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+	{
+		crate::live_connection();
+		leptoskit::rpc::client::call(op)
+			.await
+			.map_err(|error| error.message().to_owned())
+	}
+	#[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
+	{
+		let _ = op;
+		Err("only a browser sends anything.".to_owned())
+	}
+}
+
 /// The send list: four figures, then the tabs and the showing tab's rows.
-pub(crate) fn page(notifications: &Notifications) -> Element {
+pub(crate) fn page(notifications: &Notifications, actions: Option<RowActions>) -> Element {
 	if let Some(unready) = unready(&notifications.state, heading()) {
 		return unready;
 	}
@@ -148,12 +253,31 @@ pub(crate) fn page(notifications: &Notifications) -> Element {
 		return heading();
 	};
 
+	let header = if list.compose {
+		let mut write = Button("Write a notification")
+			.class(style::BUTTON_PRIMARY)
+			.test_id("write-notification");
+
+		if let Some(actions) = actions {
+			write = write.on_press(move || actions.write());
+		}
+
+		components::header(
+			"Notifications",
+			"What your app sends: to an inbox on every device, and as a push where the person has \
+			 one.",
+			vec![components::raised(write)],
+		)
+	} else {
+		heading()
+	};
+
 	View()
 		.class("flex-col gap-5")
 		.test_id("notifications")
-		.child(heading())
+		.child(header)
 		.child(tiles(&list.figures))
-		.child(send_list(list))
+		.child(send_list(list, actions))
 }
 
 /// The four figures, four across on a wide screen, two on a tablet, and
@@ -210,7 +334,7 @@ fn tile(id: &str, figure: &Figure) -> Element {
 }
 
 /// The tabs and the showing tab's rows, or what fills an empty tab.
-fn send_list(list: &SendList) -> Element {
+fn send_list(list: &SendList, actions: Option<RowActions>) -> Element {
 	let selected = list
 		.tabs
 		.iter()
@@ -251,7 +375,7 @@ fn send_list(list: &SendList) -> Element {
 	let mut rows = View().class("flex-col");
 
 	for row in &list.rows {
-		rows = rows.child(send_row(row));
+		rows = rows.child(send_row(row, list.compose, actions));
 	}
 
 	body = body.child(rows);
@@ -332,8 +456,62 @@ fn audience(audience: &Audience) -> Element {
 	row
 }
 
-/// One row: two lines on a phone, one across on a wide screen.
-fn send_row(row: &SendRow) -> Element {
+/// A row's actions, for someone who may write: Duplicate on anything,
+/// and Archive on a draft.
+fn row_actions(row: &SendRow, actions: Option<RowActions>) -> Element {
+	let mut duplicate = Button("Duplicate")
+		.class(style::BUTTON_QUIET)
+		.aria_label(format!("Duplicate {}", row.name))
+		.test_id("row:duplicate");
+
+	if let Some(actions) = actions {
+		let source = row.source.clone();
+		duplicate = duplicate.on_press(move || actions.duplicate(source.clone()));
+	}
+
+	let mut buttons = View()
+		.class("flex-row items-center gap-1 px-2")
+		.child(duplicate);
+
+	if let Source::Campaign {
+		id,
+		revision,
+		draft: true,
+	} = &row.source
+	{
+		let mut archive = Button("Archive")
+			.class(style::BUTTON_QUIET)
+			.aria_label(format!("Archive {}", row.name))
+			.test_id("row:archive");
+
+		if let Some(actions) = actions {
+			let (id, revision, name) = (id.clone(), *revision, row.name.clone());
+			archive = archive.on_press(move || actions.archive(id.clone(), revision, &name));
+		}
+
+		buttons = buttons.child(archive);
+	}
+
+	buttons
+}
+
+/// One row: two lines on a phone, one across on a wide screen, and its
+/// actions beside it for someone who may write.
+fn send_row(row: &SendRow, compose: bool, actions: Option<RowActions>) -> Element {
+	let link = send_link(row);
+
+	if !compose {
+		return link;
+	}
+
+	View()
+		.class("flex-row items-center max-sm:flex-col max-sm:items-start")
+		.child(View().class("min-w-0 flex-1 max-sm:w-full").child(link))
+		.child(row_actions(row, actions))
+}
+
+/// A row's link to its results, or to a draft's composer.
+fn send_link(row: &SendRow) -> Element {
 	let (tone, word) = &row.status;
 	let name = if row.key {
 		Text(row.name.clone())

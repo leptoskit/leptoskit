@@ -7,6 +7,7 @@
 
 pub(crate) mod audiences;
 pub(crate) mod client;
+pub(crate) mod compose;
 pub(crate) mod list;
 pub(crate) mod results;
 pub(crate) mod routes;

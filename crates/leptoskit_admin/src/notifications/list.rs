@@ -17,6 +17,7 @@ use chrono::Utc;
 use leptoskit_admin_pages::components::Tone;
 use leptoskit_admin_pages::model::notifications::SendList;
 use leptoskit_admin_pages::model::notifications::SendRow;
+use leptoskit_admin_pages::model::notifications::Source;
 use leptoskit_admin_pages::model::notifications::Tab;
 use leptoskit_admin_pages::model::notifications::TabLink;
 use leptoskit_notifications::CountedSend;
@@ -119,6 +120,7 @@ pub(crate) async fn list(
 	now: DateTime<Utc>,
 	tab: Option<Tab>,
 	after: Option<String>,
+	compose: bool,
 ) -> Result<SendList, Failure> {
 	let (figures, walk, server) = futures::try_join!(
 		super::figures(connection, now),
@@ -175,6 +177,7 @@ pub(crate) async fn list(
 		older,
 		newest: after.map(|_| href(tab, None)),
 		note,
+		compose,
 	})
 }
 
@@ -289,7 +292,17 @@ fn campaign_row(
 		delivered,
 		read,
 		by,
-		href: format!("{BASE}/notifications/campaigns/{}", campaign.id),
+		// A draft opens in the composer; anything launched, at its results.
+		href: if campaign.state == CampaignState::Draft {
+			super::compose::edit_href(campaign.id)
+		} else {
+			format!("{BASE}/notifications/campaigns/{}", campaign.id)
+		},
+		source: Source::Campaign {
+			id: campaign.id.to_string(),
+			revision: campaign.revision,
+			draft: campaign.state == CampaignState::Draft,
+		},
 	}
 }
 
@@ -363,6 +376,9 @@ fn server_row(send: &SendEntry, counts: Option<&CountedSend>, now: DateTime<Utc>
 		read,
 		by: "your server".to_owned(),
 		href: format!("{BASE}/notifications/sends/{}", super::encode(&send.key)),
+		source: Source::Send {
+			key: send.key.clone(),
+		},
 	}
 }
 

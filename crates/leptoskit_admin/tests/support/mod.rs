@@ -693,7 +693,7 @@ impl AnalyticsFixture {
 		leptoskit_admin::AnalyticsService::new(self.url.clone(), token)
 	}
 
-	fn app(&self) -> leptoskit_rpc::client::AppCaller {
+	pub fn app(&self) -> leptoskit_rpc::client::AppCaller {
 		leptoskit_rpc::client::AppCaller::new(
 			leptoskit_analytics::SERVICE,
 			self.url.clone(),
@@ -894,7 +894,7 @@ impl NotificationsFixture {
 		leptoskit_admin::NotificationsService::new(self.url.clone(), token)
 	}
 
-	fn app(&self) -> leptoskit_rpc::client::AppCaller {
+	pub fn app(&self) -> leptoskit_rpc::client::AppCaller {
 		leptoskit_rpc::client::AppCaller::new(
 			leptoskit_notifications::SERVICE,
 			self.url.clone(),

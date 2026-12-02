@@ -65,7 +65,17 @@ impl Connection {
 		Self { service, caller }
 	}
 
-	fn explain(&self, error: &FnError) -> Failure {
+	/// Calls `op` as the app, and answers what the service said, unexplained:
+	/// for a caller that tells a refusal from a failure itself.
+	pub(crate) async fn call<O: leptoskit_rpc::Operation>(
+		&self,
+		op: O,
+	) -> Result<O::Output, FnError> {
+		self.caller.call(op).await
+	}
+
+	/// What went wrong with a call, said for the person reading the page.
+	pub(crate) fn explain(&self, error: &FnError) -> Failure {
 		let message = error.message().to_owned();
 		Failure(match error {
 			FnError::Network(_) => {
