@@ -114,7 +114,14 @@ fn a_missing_face_fails_the_build_naming_it() {
 	);
 	assert!(message.contains("no font file at"), "{message}");
 	assert!(
-		message.contains(&root.path().join("assets/fonts").display().to_string()),
+		message.contains(
+			&root
+				.path()
+				.join("assets")
+				.join("fonts")
+				.display()
+				.to_string(),
+		),
 		"{message}"
 	);
 	assert!(

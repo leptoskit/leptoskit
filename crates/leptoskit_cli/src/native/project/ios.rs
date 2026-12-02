@@ -1324,9 +1324,14 @@ mod tests {
 		// The font manifest ships beside the update configuration, and the
 		// resources phase copies it into the bundle.
 		let fonts = format!(
-			"{} = {{isa = PBXFileReference; lastKnownFileType = file; path = \"{}\";",
+			"{} = {{isa = PBXFileReference; lastKnownFileType = file; path = {};",
 			super::id(super::FONTS_FILE),
-			root.join(".leptoskit/mobile/fonts.json").display()
+			super::quote(
+				&crate::native::generated_dir(root, crate::native::Target::Ios)
+					.join("mobile")
+					.join("fonts.json"),
+			)
+			.unwrap()
 		);
 		assert!(project.contains(&fonts), "{project}");
 		assert!(project.contains(&format!(

@@ -4183,7 +4183,9 @@ fn the_send_builds_once_and_submits_through_one_recorded_invocation() {
 	);
 	let copied = root
 		.path()
-		.join(".leptoskit/publish/solana/app-release.apk");
+		.join(".leptoskit/publish")
+		.join("solana")
+		.join("app-release.apk");
 	assert_eq!(
 		submit.args,
 		[
