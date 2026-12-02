@@ -122,11 +122,17 @@ pub(crate) async fn list(
 	after: Option<String>,
 	compose: bool,
 ) -> Result<SendList, Failure> {
-	let (figures, walk, server) = futures::try_join!(
+	// All three are read at once. When more than one doesn't answer, the
+	// figures name the failure first, so the page says the same thing
+	// whichever request came back first.
+	let (figures, walk, server) = futures::join!(
 		super::figures(connection, now),
 		walk(connection),
 		connection.count_sends(SendFilter::all().from_origin(SendOrigin::Server)),
-	)?;
+	);
+	let figures = figures?;
+	let walk = walk?;
+	let server = server?;
 	let in_tab = |wanted: Tab| -> Vec<&CampaignEntry> {
 		walk.campaigns
 			.iter()
