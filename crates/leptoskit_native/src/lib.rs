@@ -36,6 +36,7 @@ pub mod asset;
 pub mod backend;
 pub mod components;
 pub mod controls;
+pub mod date_time;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod element;
@@ -89,6 +90,7 @@ pub use controls::Progress;
 pub use controls::ProgressValue;
 pub use controls::RadioGroup;
 pub use controls::SliderState;
+pub use date_time::DateTimeError;
 pub use element::Element;
 pub use element::NativeEventSlot;
 pub use focus::FocusRequest;

@@ -1,5 +1,6 @@
 //! Keyboard and mouse routing into the shared event model.
 
+use leptoskit_native::Keyboard;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_yoga::NodeId;
@@ -452,6 +453,13 @@ fn scroll_to(backend: &mut TuiBackend, id: NodeId, y: f32) -> Vec<Dispatch> {
 		.collect()
 }
 
+/// Whether a date or time field in `format`, such as `YYYY-MM-DD`, takes
+/// `ch`: a digit, or one of the format's separators (`-`, `:`, and the `T`
+/// between a date and a time).
+fn takes(format: &str, ch: char) -> bool {
+	ch.is_ascii_digit() || (matches!(ch, '-' | ':' | 'T') && format.contains(ch))
+}
+
 /// Edits a field's draft, returning the change or submit event.
 ///
 /// Caret-only keys move within the draft and dispatch nothing.
@@ -474,6 +482,13 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 	let multiline = backend
 		.node(id)
 		.is_some_and(|node| node.kind == NativeKind::TextArea);
+	// A terminal has no date or time picker: a date or time field takes the
+	// digits and separators of its ISO format, up to the format's length.
+	let format = backend
+		.node(id)
+		.filter(|node| node.kind == NativeKind::TextInput)
+		.and(props.keyboard)
+		.and_then(Keyboard::date_time_format);
 
 	let mut chars: Vec<char> = draft.value.chars().collect();
 	let caret = draft.caret.min(chars.len());
@@ -484,6 +499,9 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			// Refuse the insertion past `max_length`, the way HTML's
 			// `maxlength` refuses characters past its cap.
 			if max_length.is_some_and(|max| chars.len() >= max) {
+				return Vec::new();
+			}
+			if format.is_some_and(|format| !takes(format, ch) || chars.len() >= format.len()) {
 				return Vec::new();
 			}
 			chars.insert(caret, ch);

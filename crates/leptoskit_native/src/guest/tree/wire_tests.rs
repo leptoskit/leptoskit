@@ -368,6 +368,36 @@ fn every_prop_crosses_from_guest_to_host() {
 }
 
 #[test]
+fn a_date_field_crosses_with_its_kind_bounds_and_value() {
+	for keyboard in [Keyboard::Date, Keyboard::Time, Keyboard::DateTime] {
+		let (min, max, value) = match keyboard {
+			Keyboard::Date => ("2026-12-02", "2027-01-31", "2026-12-24"),
+			Keyboard::Time => ("09:00", "17:30", "09:30"),
+			_ => ("2026-12-02T09:00", "2026-12-31T23:59", "2026-12-24T18:30"),
+		};
+		let (_, bytes, props) = sent(
+			Element::text_input()
+				.keyboard(keyboard)
+				.min(min)
+				.max(max)
+				.value(value),
+		);
+
+		let node = WireNode::from_wire(&bytes).expect("the host reads a date field");
+
+		assert_eq!(node.props, props, "{keyboard:?} changed on the way");
+		assert_eq!(node.props.keyboard, Some(keyboard));
+		assert_eq!(node.props.min(), Some(min));
+		assert_eq!(node.props.max(), Some(max));
+		assert_eq!(node.props.value.as_deref(), Some(value));
+		assert_eq!(
+			node.props.placeholder.as_deref(),
+			keyboard.date_time_format()
+		);
+	}
+}
+
+#[test]
 fn each_prop_crosses_alone() {
 	let bytes = encode_json(&every_prop(), &leptoskit_yoga::Style::default(), "");
 	let serde_json::Value::Object(sent) = serde_json::from_slice(&bytes).expect("a JSON object")

@@ -1884,22 +1884,77 @@ impl Element {
 	}
 
 	/// Which keyboard a `TextInput` asks its platform for: `Text` (the
-	/// default), `Email`, `Number`, `Decimal`, `Phone`, `Url`, or `Search`.
+	/// default), `Email`, `Number`, `Decimal`, `Phone`, `Url`, or `Search`;
+	/// or `Date`, `Time`, or `DateTime` for a date or time field.
 	///
-	/// The web gets a matching `type` (`email`, `tel`, `url`, `search`) or,
-	/// where HTML has no type, an `inputmode` (`numeric`, `decimal`). iOS
-	/// and Android shape their keyboards; GTK hints at the field's purpose.
-	/// macOS has no touch keyboard, so the prop does nothing there.
+	/// The web gets a matching `type` (`email`, `tel`, `url`, `search`,
+	/// `date`, `time`, `datetime-local`) or, where HTML has no type, an
+	/// `inputmode` (`numeric`, `decimal`). iOS and Android shape their
+	/// keyboards; GTK hints at the field's purpose. macOS has no touch
+	/// keyboard, so the prop does nothing there.
+	///
+	/// A date or time field without a placeholder takes its format as one,
+	/// such as `YYYY-MM-DD`, which every platform without a picker shows;
+	/// a [`placeholder`](Self::placeholder) of your own replaces it. Bound it
+	/// with [`min`](Self::min) and [`max`](Self::max), and check its value
+	/// with [`Keyboard::check`].
 	///
 	/// ```
 	/// use leptoskit_native::Keyboard;
 	/// use leptoskit_native::components::TextInput;
 	///
 	/// let email = TextInput().keyboard(Keyboard::Email);
+	/// let when = TextInput().keyboard(Keyboard::DateTime);
+	/// assert_eq!(when.props.placeholder.as_deref(), Some("YYYY-MM-DDTHH:MM"));
 	/// ```
 	#[must_use]
 	pub fn keyboard(mut self, keyboard: Keyboard) -> Self {
 		self.props.keyboard = Some(keyboard);
+
+		if self.props.placeholder.is_none()
+			&& let Some(format) = keyboard.date_time_format()
+		{
+			self.props.placeholder = Some(format.to_owned());
+		}
+
+		self
+	}
+
+	/// The earliest value a date or time field offers, in the field's own
+	/// format: `2026-12-02` for a [`Keyboard::Date`], `09:00` for a
+	/// [`Keyboard::Time`], `2026-12-02T09:00` for a [`Keyboard::DateTime`].
+	///
+	/// The web passes it to the browser's picker as `min`. Other platforms
+	/// show a text field and don't enforce it, so check the value with
+	/// [`Keyboard::check`] everywhere. A bound in another shape, or on any
+	/// other keyboard, is ignored.
+	///
+	/// ```
+	/// use leptoskit_native::Keyboard;
+	/// use leptoskit_native::components::TextInput;
+	///
+	/// let when = TextInput()
+	/// 	.keyboard(Keyboard::DateTime)
+	/// 	.min("2026-12-02T09:00")
+	/// 	.max("2026-12-31T23:59");
+	/// assert_eq!(when.props.min(), Some("2026-12-02T09:00"));
+	/// ```
+	#[must_use]
+	pub fn min(mut self, min: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::MIN.to_owned(), PropValue::Str(min.into()));
+		self
+	}
+
+	/// The latest value a date or time field offers, in the field's own
+	/// format. It works as [`min`](Self::min) does, and the web passes it as
+	/// `max`.
+	#[must_use]
+	pub fn max(mut self, max: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::MAX.to_owned(), PropValue::Str(max.into()));
 		self
 	}
 

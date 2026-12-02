@@ -534,6 +534,50 @@ What each platform honours:
 
 Text the application sets is never rewritten by capitalization or correction; they shape what the person types.
 
+### Ask for a date or a time
+
+`Keyboard::Date`, `Keyboard::Time`, and `Keyboard::DateTime` make a `TextInput` a date or time field. Its value is the ISO 8601 text a browser's own picker produces, on every platform:
+
+| Keyboard   | Value              | Example            | Web element                     |
+| ---------- | ------------------ | ------------------ | ------------------------------- |
+| `Date`     | `YYYY-MM-DD`       | `2026-12-24`       | `<input type="date">`           |
+| `Time`     | `HH:MM`, 24-hour   | `18:30`            | `<input type="time">`           |
+| `DateTime` | `YYYY-MM-DDTHH:MM` | `2026-12-24T18:30` | `<input type="datetime-local">` |
+
+`min` and `max` bound it, in the same format, and `Keyboard::check` checks a value against the format, the calendar, and the bounds:
+
+```rust
+let (send_at, set_send_at) = signal(String::new());
+let earliest = "2026-12-02T09:00";
+
+view! {
+    <TextInput
+        keyboard=Keyboard::DateTime
+        min=earliest
+        value=send_at
+        aria_label="Send at"
+        on:change=set_send_at
+    />
+}
+
+// Before you save:
+match Keyboard::DateTime.check(&send_at.get(), Some(earliest), None) {
+    Ok(()) => {}
+    Err(DateTimeError::Empty) => { /* not set yet */ }
+    Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */ }
+    Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */ }
+}
+```
+
+A field without a placeholder takes its format as one, such as `YYYY-MM-DDTHH:MM`; a `placeholder` of your own replaces it. A bound in another shape, or on any other keyboard, is ignored, as a browser ignores it, and bounds never wrap past midnight.
+
+**There is no time zone in the value.** A `DateTime` is the time on the wall. Pick the zone separately, for example with a [`ComboBox`](16-accessible-components.md#combobox) over IANA names such as `Europe/London`, and turn the two into an instant where your time-zone data lives, usually on the server (for example with [`jiff`](https://docs.rs/jiff)). leptoskit adds no time-zone database to your Wasm.
+
+What each platform shows:
+
+- The web shows the browser's own picker, with `min` and `max`. The picker keeps a person inside the bounds, but a browser still reports a typed value outside them, and reports an empty value while a person has filled in only part of the picker. Check the value with `Keyboard::check` anyway.
+- Every other platform has no picker yet, and shows a text field with the format as its placeholder. iOS offers its numbers-and-punctuation keyboard. The terminal takes only digits and the format's separators (`-`, `:`, `T`), up to the format's length. Android, macOS, Windows, and Linux take any text. None of them enforce `min` or `max`.
+
 ### Take several lines of text
 
 A `TextInput` holds one line: Enter submits it, and long text scrolls sideways. For a note, a comment, or a message, use `TextArea`. Enter adds a line, long lines wrap, and the field scrolls its own content once the text is taller than the field.

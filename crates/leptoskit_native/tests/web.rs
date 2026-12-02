@@ -366,6 +366,90 @@ fn typed_text_input_hints_render_exact_attributes() {
 	assert!(rest.contains("enterkeyhint=\"send\""), "{rest}");
 }
 
+/// The opening tag of the `index`th `<input>` in `html`, counted from 1.
+fn input_tag(html: &str, index: usize) -> &str {
+	let input = html.split("<input").nth(index).expect("an input");
+	input.split_once('>').map_or(input, |(tag, _)| tag)
+}
+
+#[test]
+fn date_and_time_fields_render_the_browsers_own_pickers_with_their_bounds() {
+	let element = Element::view().children([
+		TextInput()
+			.keyboard(Keyboard::Date)
+			.min("2026-12-02")
+			.max("2027-01-31")
+			.value("2026-12-24")
+			.accessibility_label("Day"),
+		TextInput()
+			.keyboard(Keyboard::Time)
+			.min("09:00")
+			.max("17:30")
+			.value("09:30")
+			.accessibility_label("Time"),
+		TextInput()
+			.keyboard(Keyboard::DateTime)
+			.min("2026-12-02T09:00")
+			.value("2026-12-24T18:30")
+			.accessibility_label("Send at"),
+		// A bound in the wrong shape is left out, as is one on a text field.
+		TextInput()
+			.keyboard(Keyboard::DateTime)
+			.min("2026-12-02")
+			.accessibility_label("Expires"),
+		TextInput().min("a").max("z").accessibility_label("Plain"),
+	]);
+	let html = render(element).to_html();
+
+	let date = input_tag(&html, 1);
+	assert!(date.contains("type=\"date\""), "{date}");
+	assert!(date.contains("min=\"2026-12-02\""), "{date}");
+	assert!(date.contains("max=\"2027-01-31\""), "{date}");
+	assert!(date.contains("value=\"2026-12-24\""), "{date}");
+	assert!(!date.contains("inputmode"), "{date}");
+
+	let time = input_tag(&html, 2);
+	assert!(time.contains("type=\"time\""), "{time}");
+	assert!(time.contains("min=\"09:00\""), "{time}");
+	assert!(time.contains("max=\"17:30\""), "{time}");
+	assert!(time.contains("value=\"09:30\""), "{time}");
+
+	let local = input_tag(&html, 3);
+	assert!(local.contains("type=\"datetime-local\""), "{local}");
+	assert!(local.contains("min=\"2026-12-02T09:00\""), "{local}");
+	assert!(!local.contains("max="), "{local}");
+	assert!(local.contains("value=\"2026-12-24T18:30\""), "{local}");
+	// A browser without a picker shows the field as text, with the format.
+	assert!(
+		local.contains("placeholder=\"YYYY-MM-DDTHH:MM\""),
+		"{local}"
+	);
+
+	let expires = input_tag(&html, 4);
+	assert!(expires.contains("type=\"datetime-local\""), "{expires}");
+	assert!(!expires.contains("min="), "{expires}");
+
+	let plain = input_tag(&html, 5);
+	assert!(plain.contains("type=\"text\""), "{plain}");
+	assert!(!plain.contains("min="), "{plain}");
+	assert!(!plain.contains("max="), "{plain}");
+}
+
+#[test]
+fn a_password_field_asking_for_a_date_stays_a_masked_field() {
+	let html = render(
+		leptoskit_native::components::PasswordInput()
+			.keyboard(Keyboard::Date)
+			.min("2026-12-02")
+			.accessibility_label("Code"),
+	)
+	.to_html();
+
+	let tag = input_tag(&html, 1);
+	assert!(tag.contains("type=\"password\""), "{tag}");
+	assert!(!tag.contains("min="), "{tag}");
+}
+
 #[test]
 fn emits_deterministic_scoped_styles_below_class_specificity() {
 	let element = Element::view()
