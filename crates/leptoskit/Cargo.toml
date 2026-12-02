@@ -150,6 +150,7 @@ agent-ui = ["dep:leptoskit_agent_ui"]
 # nothing browser-only is linked.
 guest = [
 	"leptoskit_native/guest",
+	"leptoskit_native/allocator",
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/guest",
 	"leptoskit_auth?/guest",
