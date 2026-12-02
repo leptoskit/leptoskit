@@ -83,18 +83,18 @@ pub async fn send_invite(cx: &rpc::JobCx, invite: Id<huddle_db::Invite>) -> rpc:
 	let channel = Channel::get(cx.db(), row.channel_id).await?;
 	let inviter = huddle_db::User::get(cx.db(), row.invited_by).await?;
 	let services = crate::services::get();
-	let mail = leptoskit_auth::Mail {
-		to: row.email.clone(),
-		subject: format!(
+	let mail = leptoskit_auth::Mail::plain(
+		row.email.clone(),
+		format!(
 			"{} invited you to #{} on Huddle",
 			inviter.name, channel.name
 		),
-		text: format!(
+		format!(
 			"{} invited you to #{} on Huddle. Sign in with this address and the channel is \
 			 waiting for you.",
 			inviter.name, channel.name
 		),
-	};
+	);
 
 	cx.step("send", || {
 		async move {

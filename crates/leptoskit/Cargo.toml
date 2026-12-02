@@ -30,6 +30,7 @@ leptoskit_codepush = { workspace = true, optional = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
 leptoskit_devtools = { workspace = true, optional = true, default-features = false }
+leptoskit_email = { workspace = true, optional = true }
 leptoskit_extension = { workspace = true, optional = true }
 leptoskit_form = { workspace = true, optional = true }
 leptoskit_game = { workspace = true, optional = true }
@@ -93,6 +94,8 @@ codepush = ["dep:leptoskit_codepush"]
 # The code push HTTP client, which also follows `leptoskit dev` in desktop
 # runners.
 codepush-http = ["codepush", "leptoskit_codepush/http"]
+# Responsive, cross-client HTML email components and plain-text rendering: `leptoskit::email`.
+email = ["dep:leptoskit_email"]
 form = ["dep:leptoskit_form", "aria", "leptoskit_devtools?/form"]
 # leptos, leptos_router, and leptos_meta, re-exported so an app reaches them
 # through leptoskit at the versions it was built against. The render-mode

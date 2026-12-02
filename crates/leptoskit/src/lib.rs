@@ -155,6 +155,12 @@ pub mod apm {
 #[doc(hidden)]
 pub use apm as analytics;
 
+/// Responsive, cross-client HTML email components and plain-text rendering.
+#[cfg(feature = "email")]
+pub mod email {
+	pub use leptoskit_email::*;
+}
+
 /// Durable notifications: the send format an app's server uses, the inbox
 /// operations its screens call, and the shared validation both sides run.
 /// The service itself is behind `leptoskit_notifications`'s `service`

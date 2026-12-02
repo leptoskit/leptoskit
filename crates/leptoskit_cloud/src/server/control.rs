@@ -709,6 +709,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.app_name("LeptosKit Cloud")
 		.origin(origin)
 		.mailer(config.mailer.clone())
+		.email_renderer(super::emails::CloudEmailRenderer)
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),
@@ -758,33 +759,79 @@ fn dev_sign_in(
 }
 
 /// `GET /_leptoskit/mail`: every email kept, newest first, as plain text.
+/// `GET /_leptoskit/mail/preview`: the same emails rendered with HTML previews.
 fn dev_routes(dev: &DevMode) -> Router {
 	let mailbox = dev.mailbox.clone();
-	Router::new().route(
-		"/_leptoskit/mail",
-		get(move || {
-			let mailbox = mailbox.clone();
-			async move {
-				let mut out = String::new();
+	let preview_mailbox = dev.mailbox.clone();
+	Router::new()
+		.route(
+			"/_leptoskit/mail",
+			get(move || {
+				let mailbox = mailbox.clone();
+				async move {
+					let mut out = String::new();
 
-				for mail in mailbox.messages().iter().rev() {
-					for part in [
-						"To: ",
-						mail.to.as_str(),
-						"\nSubject: ",
-						mail.subject.as_str(),
-						"\n\n",
-						mail.text.as_str(),
-						"\n\n----\n\n",
-					] {
-						out.push_str(part);
+					for mail in mailbox.messages().iter().rev() {
+						for part in [
+							"To: ",
+							mail.to.as_str(),
+							"\nSubject: ",
+							mail.subject.as_str(),
+							"\n\n",
+							mail.text.as_str(),
+							"\n\n----\n\n",
+						] {
+							out.push_str(part);
+						}
 					}
-				}
 
-				out
-			}
-		}),
-	)
+					out
+				}
+			}),
+		)
+		.route(
+			"/_leptoskit/mail/preview",
+			get(move || {
+				let mailbox = preview_mailbox.clone();
+				async move {
+					use std::fmt::Write as _;
+
+					let mut page = String::from(
+						"<!doctype html><meta charset=utf-8><title>LeptosKit Cloud \
+						 Mailbox</title><style>body{font:15px \
+						 system-ui;background:#faf6f0;color:#16111f;max-width:52rem;margin:2rem \
+						 auto;padding:0 1rem}article{background:#fffdf8;border:1px solid \
+						 #e8e0d4;border-radius:12px;padding:1.25rem;margin-bottom:1.\
+						 5rem}iframe{width:100%;min-height:560px;border:1px solid \
+						 #e8e0d4;border-radius:8px;background:#faf6f0}pre{white-space:pre-wrap;\
+						 background:#f3ede4;padding:1rem;border-radius:8px}</style><h1>LeptosKit \
+						 Cloud Mailbox</h1>",
+					);
+					for mail in mailbox.messages().iter().rev() {
+						let _ = write!(
+							page,
+							"<article><p><strong>To:</strong> {}</p><h2>{}</h2>",
+							leptoskit_email::escape::escape_html(&mail.to),
+							leptoskit_email::escape::escape_html(&mail.subject),
+						);
+						if let Some(html) = &mail.html {
+							let _ = write!(
+								page,
+								"<iframe sandbox=\"\" srcdoc=\"{}\"></iframe>",
+								leptoskit_email::escape::escape_attr(html),
+							);
+						}
+						let _ = write!(
+							page,
+							"<details><summary>Plain-text \
+							 fallback</summary><pre>{}</pre></details></article>",
+							leptoskit_email::escape::escape_html(&mail.text),
+						);
+					}
+					leptoskit_axum::axum::response::Html(page)
+				}
+			}),
+		)
 }
 
 /// The CLI's client ID: the oldest first-party client named

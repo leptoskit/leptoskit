@@ -190,6 +190,10 @@ pub use limits::Limits;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use limits::RateLimiter;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::DefaultEmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::EmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::MailError;
@@ -199,6 +203,12 @@ pub use mail::MailFuture;
 pub use mail::Mailbox;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mailer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::RenderedMail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::SecurityNoticeEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::SignInCodeEmail;
 #[cfg(all(feature = "smtp", any(feature = "postgres", feature = "sqlite")))]
 pub use mailers::SmtpMailer;
 #[cfg(all(feature = "webhook", any(feature = "postgres", feature = "sqlite")))]

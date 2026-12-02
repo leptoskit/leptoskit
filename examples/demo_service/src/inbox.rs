@@ -366,11 +366,11 @@ mod tests {
 	use crate::visitors::Persona;
 
 	fn mail(to: &str, code: &str) -> Mail {
-		Mail {
-			to: to.to_owned(),
-			subject: format!("Your Notes sign-in code: {code}"),
-			text: format!("Your code is {code}."),
-		}
+		Mail::plain(
+			to,
+			format!("Your Notes sign-in code: {code}"),
+			format!("Your code is {code}."),
+		)
 	}
 
 	/// An inbox over a database where `address` is owned by a real

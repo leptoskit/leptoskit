@@ -84,16 +84,23 @@ impl Auth {
 		finish(tx, result).await?;
 
 		let minutes = ttl.as_secs().div_ceil(60);
-		let app = &self.inner.app_name;
+		let rendered = self
+			.inner
+			.email_renderer
+			.sign_in_code(&crate::SignInCodeEmail {
+				app_name: &self.inner.app_name,
+				origin: self.inner.origin.as_deref(),
+				recipient: address.as_str(),
+				code: &code,
+				expires_minutes: minutes,
+			});
 		self.inner
 			.mailer
 			.send(Mail {
 				to: address.to_string(),
-				subject: format!("Your {app} sign-in code: {code}"),
-				text: format!(
-					"Your code to sign in to {app} is {code}.\n\nIt works once, for the next \
-					 {minutes} minutes. If you didn't ask for it, you can ignore this email."
-				),
+				subject: rendered.subject,
+				text: rendered.text,
+				html: rendered.html,
 			})
 			.await?;
 

@@ -5577,6 +5577,7 @@ dependencies = [
  "leptoskit_config",
  "leptoskit_db",
  "leptoskit_devtools",
+ "leptoskit_email",
  "leptoskit_extension",
  "leptoskit_form",
  "leptoskit_game",
@@ -5880,6 +5881,7 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_config",
  "leptoskit_db",
+ "leptoskit_email",
  "leptoskit_plugin_http",
  "leptoskit_plugin_passkeys",
  "leptoskit_plugin_secure_store",
@@ -6163,6 +6165,7 @@ dependencies = [
  "leptoskit_cloud_runtime",
  "leptoskit_config",
  "leptoskit_db",
+ "leptoskit_email",
  "leptoskit_idp",
  "leptoskit_rpc",
  "reqwest 0.12.28",
@@ -6553,6 +6556,14 @@ dependencies = [
  "skribble_rough",
  "syn 3.0.10",
  "tempfile",
+]
+
+[[package]]
+name = "leptoskit_email"
+version = "0.3.0"
+dependencies = [
+ "insta",
+ "markdown",
 ]
 
 [[package]]

@@ -1,10 +1,12 @@
-//! Sending email: the [`Mailer`] trait, and a mailbox for development and
-//! tests.
+//! Sending email: the [`Mailer`] trait, [`EmailRenderer`] templates, and a
+//! mailbox for development and tests.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+use leptoskit_email::prelude::*;
 
 /// An email to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,8 +15,243 @@ pub struct Mail {
 	pub to: String,
 	/// The subject line.
 	pub subject: String,
-	/// The plain-text body.
+	/// The plain-text body (used as the fallback when `html` is present).
 	pub text: String,
+	/// Optional HTML body. Mailers send a `multipart/alternative` message with
+	/// `text` as the plain-text fallback when present.
+	pub html: Option<String>,
+}
+
+impl Mail {
+	/// Builds a plain-text-only email.
+	#[must_use]
+	pub fn plain(
+		to: impl Into<String>,
+		subject: impl Into<String>,
+		text: impl Into<String>,
+	) -> Self {
+		Self {
+			to: to.into(),
+			subject: subject.into(),
+			text: text.into(),
+			html: None,
+		}
+	}
+
+	/// Builds an HTML email with a plain-text fallback.
+	#[must_use]
+	pub fn html(
+		to: impl Into<String>,
+		subject: impl Into<String>,
+		text: impl Into<String>,
+		html: impl Into<String>,
+	) -> Self {
+		Self {
+			to: to.into(),
+			subject: subject.into(),
+			text: text.into(),
+			html: Some(html.into()),
+		}
+	}
+}
+
+/// Data for rendering a sign-in verification code email.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInCodeEmail<'a> {
+	/// The app's display name (`AuthBuilder::app_name`).
+	pub app_name: &'a str,
+	/// The site's public origin, if configured (`AuthBuilder::origin`).
+	pub origin: Option<&'a str>,
+	/// The recipient email address.
+	pub recipient: &'a str,
+	/// The one-time sign-in code.
+	pub code: &'a str,
+	/// How many minutes the code stays valid.
+	pub expires_minutes: u64,
+}
+
+/// Data for rendering an account security notification email.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecurityNoticeEmail<'a> {
+	/// The app's display name (`AuthBuilder::app_name`).
+	pub app_name: &'a str,
+	/// The site's public origin, if configured (`AuthBuilder::origin`).
+	pub origin: Option<&'a str>,
+	/// The recipient email address.
+	pub recipient: &'a str,
+	/// Short summary of what changed (used as the heading and subject suffix).
+	pub title: &'a str,
+	/// Detailed explanation and recommended action.
+	pub message: &'a str,
+}
+
+/// Rendered subject, plain-text fallback, and optional HTML body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderedMail {
+	pub subject: String,
+	pub text: String,
+	pub html: Option<String>,
+}
+
+/// Renders transactional emails sent by [`Auth`](crate::Auth).
+///
+/// [`DefaultEmailRenderer`] renders responsive HTML emails with plain-text
+/// fallbacks via `leptoskit_email`. Supply a custom implementation via
+/// [`AuthBuilder::email_renderer`](crate::AuthBuilder::email_renderer) to apply
+/// your own brand styling.
+pub trait EmailRenderer: Send + Sync + 'static {
+	/// Renders the one-time sign-in code email.
+	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail;
+
+	/// Renders an account security notification email.
+	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail;
+}
+
+/// Built-in responsive HTML + plain-text email renderer powered by
+/// `leptoskit_email`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefaultEmailRenderer;
+
+impl EmailRenderer for DefaultEmailRenderer {
+	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		let app = info.app_name;
+		let code = info.code;
+		let minutes = info.expires_minutes;
+		let subject = format!("Your {app} sign-in code: {code}");
+		let text = format!(
+			"Your code to sign in to {app} is {code}.\n\nIt works once, for the next {minutes} \
+			 minutes. If you didn't ask for it, you can ignore this email."
+		);
+
+		let document = Html()
+			.child(Head().title(&subject))
+			.child(Preview(format!(
+				"Your {app} sign-in code is {code} — valid for {minutes} minutes."
+			)))
+			.child(
+				Body()
+					.class(
+						"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
+						 dark:text-[#fafafa] py-10 px-4 antialiased",
+					)
+					.child(
+						Container()
+							.class(
+								"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
+								 border-[#e4e4e7] dark:border-[#27272a] p-8",
+							)
+							.child(Text(app).class(
+								"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
+								 dark:text-[#a1a1aa]",
+							))
+							.child(Heading("Your sign-in code").class(
+								"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
+								 dark:text-[#fafafa]",
+							))
+							.child(
+								Text(format!(
+									"Enter this one-time code to sign in to {app}. It works once \
+									 and expires in {minutes} minutes."
+								))
+								.class(
+									"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
+									 dark:text-[#d4d4d8]",
+								),
+							)
+							.child(
+								Callout()
+									.class(
+										"bg-[#f4f4f5] dark:bg-[#27272a] border-[#e4e4e7] \
+										 dark:border-[#3f3f46] rounded-lg py-6 px-4 text-center",
+									)
+									.child(Text(code).class(
+										"m-0 font-mono text-3xl font-bold tracking-[0.22em] \
+										 tabular-nums text-[#18181b] dark:text-[#fafafa]",
+									)),
+							)
+							.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
+							.child(
+								Text(
+									"If you didn't ask for this code, you can safely ignore this \
+									 email.",
+								)
+								.class(
+									"m-0 text-xs leading-relaxed text-[#71717a] \
+									 dark:text-[#a1a1aa]",
+								),
+							),
+					),
+			);
+
+		RenderedMail {
+			subject,
+			text,
+			html: Some(render_html(&document)),
+		}
+	}
+
+	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
+		let app = info.app_name;
+		let subject = format!("{app}: {}", info.title);
+		let text = info.message.to_owned();
+
+		let action_button = info.origin.map(|origin| {
+			Section()
+				.class("pt-2 pb-2")
+				.child(Button(format!("Open {app}"), origin).class(
+					"bg-[#18181b] dark:bg-[#fafafa] text-white dark:text-[#18181b] px-5 py-3 \
+					 rounded-lg text-sm font-semibold",
+				))
+		});
+
+		let document = Html()
+			.child(Head().title(&subject))
+			.child(Preview(info.message))
+			.child(
+				Body()
+					.class(
+						"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
+						 dark:text-[#fafafa] py-10 px-4 antialiased",
+					)
+					.child(
+						Container()
+							.class(
+								"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
+								 border-[#e4e4e7] dark:border-[#27272a] p-8",
+							)
+							.child(Badge("SECURITY NOTICE").class(
+								"bg-[#f4f4f5] dark:bg-[#27272a] text-[#52525b] \
+								 dark:text-[#d4d4d8] uppercase",
+							))
+							.child(Heading(info.title).class(
+								"m-0 mt-4 mb-3 text-2xl font-semibold leading-tight \
+								 text-[#18181b] dark:text-[#fafafa]",
+							))
+							.child(Text(info.message).class(
+								"m-0 mb-5 text-sm leading-relaxed text-[#52525b] \
+								 dark:text-[#d4d4d8]",
+							))
+							.child_opt(action_button)
+							.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
+							.child(
+								Text(format!(
+									"This security notice was sent to {} for your {app} account.",
+									info.recipient
+								))
+								.class(
+									"m-0 text-xs leading-relaxed text-[#71717a] \
+									 dark:text-[#a1a1aa]",
+								),
+							),
+					),
+			);
+
+		RenderedMail {
+			subject,
+			text,
+			html: Some(render_html(&document)),
+		}
+	}
 }
 
 /// Why an email wasn't sent.
@@ -103,11 +340,7 @@ mod tests {
 	use super::*;
 
 	fn mail(to: &str) -> Mail {
-		Mail {
-			to: to.to_owned(),
-			subject: "Your code".to_owned(),
-			text: format!("The code for {to}"),
-		}
+		Mail::plain(to, "Your code", format!("The code for {to}"))
 	}
 
 	#[tokio::test]
@@ -155,5 +388,22 @@ mod tests {
 			kept.last().unwrap().to,
 			format!("{}@example.com", Mailbox::CAP - 1)
 		);
+	}
+
+	#[test]
+	fn default_renderer_produces_html_and_plain_text() {
+		let rendered = DefaultEmailRenderer.sign_in_code(&SignInCodeEmail {
+			app_name: "Notes",
+			origin: Some("https://notes.example"),
+			recipient: "ada@example.com",
+			code: "482910",
+			expires_minutes: 10,
+		});
+		assert_eq!(rendered.subject, "Your Notes sign-in code: 482910");
+		assert!(rendered.text.contains("482910"));
+		let html = rendered.html.expect("HTML body");
+		assert!(html.starts_with("<!DOCTYPE html"));
+		assert!(html.contains("482910"));
+		assert!(html.contains("Notes"));
 	}
 }

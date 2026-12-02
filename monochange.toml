@@ -212,6 +212,7 @@ packages = [
 	"leptoskit_db_schema",
 	"leptoskit_db_macros",
 	"leptoskit_db",
+	"leptoskit_email",
 	"leptoskit_auth",
 	"leptoskit_idp",
 	"leptoskit_notifications",
@@ -805,6 +806,10 @@ type = "cargo"
 
 [package.leptoskit_db]
 path = "crates/leptoskit_db"
+type = "cargo"
+
+[package.leptoskit_email]
+path = "crates/leptoskit_email"
 type = "cargo"
 
 [package.leptoskit_auth]
