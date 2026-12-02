@@ -179,7 +179,7 @@ let admin = Admin::builder("Notes")
     });
 ```
 
-The review card lists what will happen: the message, the audience in words with the meter's last count, when it goes, and whether your account may send it, then the call it makes (`launch_campaign`, and the `send` behind it with this revision's idempotency key). **Review and send** (or **Review and schedule**) counts the whole audience on the admin's server, then asks you to confirm with that number: "Send to 1,204 people". Sending checks everything again on the server:
+The review card lists what will happen: the message, the audience in words with the meter's last count, when it goes, and whether your account may send it. Under that are the draft's Workings in five lines (below), and the send launching makes, written as the Rust your own server would write to make it: `call_as_app(leptoskit_notifications::Send { … })` with this revision's idempotency key and every field of the message spelled out, `options` included. **Copy** copies it, ready to paste into a server function. **Review and send** (or **Review and schedule**) counts the whole audience on the admin's server, then asks you to confirm with that number: "Send to 1,204 people". Sending checks everything again on the server:
 
 - your account needs the send role, and for a broadcast (everyone, or more than 10,000 people) the broadcast role as well;
 - a broadcast asks you to type the count, and to have signed in at your site within the last five minutes; if you haven't, the page sends you there to sign in, and back to the draft;
@@ -187,6 +187,16 @@ The review card lists what will happen: the message, the audience in words with 
 - a schedule that has passed since you set it is refused.
 
 Pressing twice, or a retry after a dropped connection, sends once: each revision of a draft has its own key, and the service sends a key once. Sending opens the campaign's results. A scheduled campaign's results have **Cancel**, which asks first and stops it before it goes; cancelling needs the send role too.
+
+Every card has a mint **Workings** tab that opens the draft's Workings at its own station, and a mint rail down the cards' margin echoes the drawer's. The drawer follows the draft as the admin's server last saved it, so it shows what launching would send, and it's drawn again after each save, with the lines that changed washed mint:
+
+- **Write**: the `SendSpec`, as Rust.
+- **Address**: the `SendTarget`, and which index the service walks to find the audience: a topic's subscribers, when nobody without one of its topics can match, or every person it knows.
+- **Check**: the checks the service makes before it writes anything, the bytes each provider is sent against its limit, and the meter's count.
+- **Fan out**: the one `sends` row the send records, about how many batches of 500 the service walks the audience in, who has a device on each platform, and the jobs that run when it shows and expires.
+- **Deliver**: when it goes, and the `launch_campaign` call the admin makes as your app.
+
+A send's results page has the same five stations, filled with what was sent: the message the service stored, what it was addressed to, what it came to, and the call that made it. A send from your server to named people can't be written whole, since the service keeps how many people it named, not who.
 
 The proofs draw the message as an iOS lock screen, an Android notification shade, a web or macOS banner, and an inbox row. They're drawn on paper, so where lines break is approximate, but the bytes under each are the service's own: the admin asks it to build what it would send each provider (`preview_push`), and shows the size against the provider's limit and anything it would trim. A silent message shows a dashed outline in place of each.
 
@@ -299,4 +309,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- The composer has no warning for a schedule far in the future or an expiry close to it, and a campaign can be cancelled only while it's scheduled, not once it's sending. Tests on your devices are limited only by the service's 100 per campaign. A sentence can't say "everyone except …", and groups go one level deep; deeper conditions are written by hand. "With a device" is a count of people only when one platform is reached. The proofs, the audience, delivery and review cards aren't checked in a browser test yet. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.
+- The composer has no warning for a schedule far in the future or an expiry close to it, and a campaign can be cancelled only while it's scheduled, not once it's sending. Tests on your devices are limited only by the service's 100 per campaign. A sentence can't say "everyone except …", and groups go one level deep; deeper conditions are written by hand. "With a device" is a count of people only when one platform is reached. The proofs, the audience, delivery and review cards, and the Workings redrawing as you save, aren't checked in a browser test yet. The Workings show the draft as saved, so they catch up with what you type once it saves. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.
