@@ -14,6 +14,7 @@
 mod guests;
 mod native;
 mod session;
+mod stop;
 
 use std::net::IpAddr;
 use std::net::SocketAddr;
@@ -199,8 +200,20 @@ fn develop<D, W, S>(
 	rebuild: impl FnOnce(S, &W),
 ) -> Result<()> {
 	let watching = watch(&database)?;
-	let started = start(database)?;
+	let started = match start(database) {
+		Ok(started) => started,
+		// Asked to stop while starting: the build it stopped failed, and
+		// nothing after it started.
+		Err(_) if stop::requested() => return Ok(()),
+		Err(error) => return Err(error),
+	};
 	rebuild(started, &watching);
+	Ok(())
+}
+
+/// Fails once `dev` was asked to stop, so startup builds nothing more.
+fn starting() -> Result<()> {
+	anyhow::ensure!(!stop::requested(), "asked to stop while starting");
 	Ok(())
 }
 
@@ -315,10 +328,12 @@ impl Started {
 		};
 
 		let studio = start_studio(studio, database.as_ref())?;
+		starting()?;
 		let web = selection
 			.web
 			.then(|| Web::start(config, root, port, runtime, database.as_ref()))
 			.transpose()?;
+		starting()?;
 		let extension = selection
 			.extension
 			.then(|| {
@@ -332,6 +347,7 @@ impl Started {
 		let native = if selection.native.is_empty() && phones.is_empty() {
 			None
 		} else {
+			starting()?;
 			let mut native =
 				native::NativeDev::start(root, config, &selection.native, devices, tools, runtime)?;
 
@@ -340,7 +356,10 @@ impl Started {
 					continue;
 				}
 
+				starting()?;
+
 				if let Err(error) = native.publish_phone_guest(config, platform) {
+					starting()?;
 					ui::tagged(
 						platform,
 						format_args!("the phone guest was not published: {error:#}"),
@@ -374,10 +393,11 @@ fn watch(
 	database: Option<&crate::db::DevDatabase>,
 ) -> Result<Watching> {
 	let (events_tx, events_rx) = mpsc::channel::<Wake>();
-	let stop = events_tx.clone();
+	let wake = events_tx.clone();
 	runtime.spawn(async move {
 		leptoskit_axum::shutdown_signal().await;
-		let _ = stop.send(Wake::Stop);
+		stop::request();
+		let _ = wake.send(Wake::Stop);
 	});
 
 	let (mut watcher, heard, scope) = start_watcher(config, root, events_tx, database)?;
@@ -1051,6 +1071,8 @@ impl Web {
 					}
 				}
 			}
+			// Asked to stop mid-build: the build was stopped, not broken.
+			Err(_) if stop::requested() => {}
 			Err(error) => {
 				ui::tagged_error("web", format_args!("{BAD}rebuild failed:{BAD:#} {error:#}"));
 			}
