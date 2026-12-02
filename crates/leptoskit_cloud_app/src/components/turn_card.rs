@@ -260,7 +260,7 @@ impl TurnCard {
 					.child(View().class(style::MINT_PIECE).aria_hidden(true))
 					.child(
 						Heading(2, format!("Workings: {}", self.title))
-							.class("text-base font-semibold text-[#f4efe8]"),
+							.class(style::UNDERSIDE_TITLE),
 					)
 					.child(View().class("grow"))
 					.child(back),

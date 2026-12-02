@@ -4,36 +4,36 @@ expression: phone.tree()
 ---
 scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
-    view text=None label=None value=None frame=(16.0,32.0,368.0,581.1) visible=true enabled=true
-      view text=None label=None value=None frame=(16.0,32.0,368.0,581.1) visible=true enabled=true
-      view text=None label=None value=None frame=(16.0,32.0,368.0,581.1) visible=true enabled=true
+    view text=None label=None value=None frame=(16.0,32.0,368.0,591.3) visible=true enabled=true
+      view text=None label=None value=None frame=(16.0,32.0,368.0,591.3) visible=true enabled=true
+      view text=None label=None value=None frame=(16.0,32.0,368.0,591.3) visible=true enabled=true
         view text=None label=None value=None frame=(37.0,57.0,326.0,20.0) visible=true enabled=true
           view text=None label=None value=None frame=(37.0,57.0,20.0,20.0) visible=true enabled=true
             view text=None label=None value=None frame=(37.0,59.9,7.9,17.1) visible=true enabled=true
             view text=None label=None value=None frame=(47.0,69.1,7.9,7.9) visible=true enabled=true
             view text=None label=None value=None frame=(47.7,57.0,7.9,7.9) visible=true enabled=true
-          text text=Some("LeptosKit Cloud") label=None value=None frame=(65.0,59.0,120.0,16.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,97.0,326.0,135.4) visible=true enabled=true
+          text text=Some("LeptosKit Cloud") label=None value=None frame=(65.0,58.0,154.3,18.0) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,97.0,326.0,139.9) visible=true enabled=true
           text text=Some("Enter your invite code.") label=None value=None frame=(37.0,97.0,326.0,64.4) visible=true enabled=true
-          text text=Some("This cloud is invite-only. Signed in as ana@example.com — enter your invite code to create your workspace.") label=None value=None frame=(37.0,169.4,326.0,63.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,252.4,326.0,63.7) visible=true enabled=true
-          text text=Some("Invite code") label=None value=None frame=(37.0,252.4,326.0,13.7) visible=true enabled=true
-          text_input text=None label=Some("Invite code") value=Some("") frame=(37.0,272.1,326.0,44.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,336.1,326.0,48.0) visible=true enabled=true
-          view text=None label=None value=None frame=(39.0,338.1,322.0,44.0) visible=true enabled=true
-            view text=None label=None value=None frame=(39.0,338.1,322.0,44.0) visible=true enabled=true
-            pressable text=None label=Some("Redeem invite") value=None frame=(39.0,338.1,322.0,44.0) visible=true enabled=true
-              text text=Some("Redeem invite") label=None value=None frame=(148.0,352.1,104.0,16.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,404.1,326.0,1.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,425.1,326.0,95.0) visible=true enabled=true
-          text text=Some("Or redeem from your terminal:") label=None value=None frame=(37.0,425.1,326.0,21.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,454.1,326.0,66.0) visible=true enabled=true
-            view text=None label=None value=None frame=(38.0,476.6,252.0,21.1) visible=true enabled=true
-              view text=None label=None value=None frame=(38.0,476.6,252.0,21.1) visible=true enabled=true
-                text text=Some("$") label=None value=None frame=(50.0,476.6,7.4,21.1) visible=true enabled=true
-                text text=Some("lk cloud invite redeem <code>") label=None value=None frame=(65.4,476.6,215.4,21.1) visible=true enabled=true
-            pressable text=None label=Some("Copy lk cloud invite redeem <code>") value=None frame=(298.0,465.1,56.0,44.0) visible=true enabled=true
-              text text=Some("Copy") label=None value=None frame=(310.0,479.1,32.0,16.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,540.1,92.0,48.0) visible=true enabled=true
-          pressable text=None label=Some("Sign out") value=None frame=(39.0,542.1,88.0,44.0) visible=true enabled=true
-            text text=Some("Sign out") label=None value=None frame=(51.0,556.1,64.0,16.0) visible=true enabled=true
+          text text=Some("This cloud is invite-only. Signed in as ana@example.com — enter your invite code to create your workspace.") label=None value=None frame=(37.0,169.4,326.0,67.5) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,256.9,326.0,67.9) visible=true enabled=true
+          text text=Some("Invite code") label=None value=None frame=(37.0,256.9,326.0,17.9) visible=true enabled=true
+          text_input text=None label=Some("Invite code") value=Some("") frame=(37.0,280.8,326.0,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,344.8,326.0,48.0) visible=true enabled=true
+          view text=None label=None value=None frame=(39.0,346.8,322.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(39.0,346.8,322.0,44.0) visible=true enabled=true
+            pressable text=None label=Some("Redeem invite") value=None frame=(39.0,346.8,322.0,44.0) visible=true enabled=true
+              text text=Some("Redeem invite") label=None value=None frame=(144.3,360.2,111.4,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,412.8,326.0,1.0) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,433.8,326.0,96.5) visible=true enabled=true
+          text text=Some("Or redeem from your terminal:") label=None value=None frame=(37.0,433.8,326.0,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(37.0,464.3,326.0,66.0) visible=true enabled=true
+            view text=None label=None value=None frame=(38.0,486.7,249.7,21.1) visible=true enabled=true
+              view text=None label=None value=None frame=(38.0,486.7,249.7,21.1) visible=true enabled=true
+                text text=Some("$") label=None value=None frame=(50.0,486.7,7.4,21.1) visible=true enabled=true
+                text text=Some("lk cloud invite redeem <code>") label=None value=None frame=(65.4,486.7,215.4,21.1) visible=true enabled=true
+            pressable text=None label=Some("Copy lk cloud invite redeem <code>") value=None frame=(295.7,475.3,58.3,44.0) visible=true enabled=true
+              text text=Some("Copy") label=None value=None frame=(307.7,488.7,34.3,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,550.3,96.6,48.0) visible=true enabled=true
+          pressable text=None label=Some("Sign out") value=None frame=(39.0,552.3,92.6,44.0) visible=true enabled=true
+            text text=Some("Sign out") label=None value=None frame=(51.0,565.7,68.6,17.1) visible=true enabled=true

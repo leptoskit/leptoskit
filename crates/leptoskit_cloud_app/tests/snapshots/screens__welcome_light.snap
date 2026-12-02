@@ -9,4 +9,4 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Do you have a leptoskit app already?"       #16111f on #fffaf0 17.80
 "Yes, ship it from my terminal"              #faf6f0 on #16111f 17.20
 "Not yet, ship a starter"                    #16111f on #fffdf8 18.22
-"Look around first"                          #4d4558 on #fffaf0  8.75
+"Look around first"                          #16111f on #fffaf0 17.80

@@ -54,6 +54,8 @@ url = { workspace = true, optional = true }
 any_spawner = { workspace = true, optional = true, features = ["wasm-bindgen"] }
 console_error_panic_hook = { workspace = true, optional = true }
 leptoskit_plugin_clipboard = { workspace = true, optional = true }
+# The device's light or dark setting, and the appearance the browser keeps.
+leptoskit_use = { workspace = true, optional = true, features = ["local-storage", "web"] }
 wasm-bindgen = { workspace = true, optional = true }
 # The address bar's host, and a full reload after signing out.
 web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
@@ -104,6 +106,7 @@ hydrate = [
 	"dep:any_spawner",
 	"dep:console_error_panic_hook",
 	"dep:leptoskit_plugin_clipboard",
+	"dep:leptoskit_use",
 	"dep:wasm-bindgen",
 	"dep:web-sys",
 	"leptos/hydrate",

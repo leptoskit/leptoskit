@@ -6,6 +6,7 @@ banner
   button "LeptosKit Cloud: your projects"
   button "Acme: projects"
   status "Plan: Pro. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
   button "Your account"
 navigation "Console"
   text "Acme"

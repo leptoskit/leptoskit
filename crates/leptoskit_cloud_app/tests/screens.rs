@@ -10,6 +10,7 @@
 use std::fmt::Write as _;
 
 use insta::assert_snapshot;
+use leptoskit::appearance::Appearance as AppearanceChoice;
 use leptoskit::auth::IdentityInfo;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
@@ -837,7 +838,7 @@ fn a_new_organisations_slug_is_checked_as_it_is_typed() {
 }
 
 #[test]
-fn account_lists_sign_in_methods_devices_and_appearance() {
+fn account_lists_sign_in_methods_and_devices() {
 	let current: leptoskit::auth::Device = serde_json::from_value(json!({
 		"id": "00000000-0000-4000-8000-000000000001",
 		"account_id": "00000000-0000-4000-8000-000000000002",
@@ -937,6 +938,36 @@ fn chips_say_only_what_the_console_knows() {
 			)
 	});
 	assert_snapshot!("chips_semantics", chips.semantics());
+}
+
+#[test]
+fn the_top_bar_switches_between_light_and_dark() {
+	let mut screen = Screen::open(Route::Account, &World::ana(Vec::new()), DESKTOP);
+	assert!(
+		screen.semantics().contains("Switch to dark appearance"),
+		"{}",
+		screen.semantics()
+	);
+
+	// The device's setting is the browser's to know; here it's light, so one
+	// press shows dark and the next shows light, and the name follows.
+	screen
+		.tester
+		.tap(&Finder::label("Switch to dark appearance"))
+		.expect("switching to dark");
+	assert_eq!(
+		leptoskit::appearance::get_untracked(),
+		AppearanceChoice::Dark
+	);
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::label("Switch to light appearance"))
+		.expect("switching to light");
+	assert_eq!(
+		leptoskit::appearance::get_untracked(),
+		AppearanceChoice::Light
+	);
 }
 
 #[test]

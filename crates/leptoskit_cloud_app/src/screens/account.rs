@@ -1,14 +1,13 @@
-//! `/account`: how you sign in, where you're signed in, and how the console
-//! looks (`docs/agents/cloud-design.md` §14.5).
+//! `/account`: how you sign in and where you're signed in
+//! (`docs/agents/cloud-design.md` §14.5). The top bar's switch sets how the
+//! console looks.
 
-use leptoskit::appearance::Appearance;
 use leptoskit::auth::Device;
 use leptoskit::auth::IdentityInfo;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::StartProvider;
 use leptoskit::native::Role;
-use leptoskit::native::Tristate;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 
@@ -46,8 +45,6 @@ pub struct AccountPage {
 	pub devices: Load<Vec<Device>>,
 	/// Whether this browser can add a passkey.
 	pub can_add_passkey: bool,
-	/// The console's appearance.
-	pub appearance: Appearance,
 	/// The last action's error.
 	pub problem: Option<String>,
 	/// Whether signing out is running.
@@ -71,7 +68,6 @@ impl AccountPage {
 			passkeys: Load::of(&account.passkeys, auth_problem),
 			devices: Load::of(&account.devices, auth_problem),
 			can_add_passkey: console.mounted.get() && cfg!(target_arch = "wasm32"),
-			appearance: leptoskit::appearance::get(),
 			problem: account
 				.add_passkey
 				.error()
@@ -122,15 +118,6 @@ pub fn view(console: &Console, navigation: &Navigation, page: &AccountPage) -> E
 		))
 		.child(card("Sign-in methods", sign_in_methods(&console, page)))
 		.child(card("Signed in on", devices(&console, &page.devices)))
-		.child(card(
-			"Appearance",
-			[
-				appearance(&console, page.appearance),
-				// leptoskit doesn't keep the choice yet (cloud-design.md §19
-				// gap 14), so the card doesn't promise it will.
-				Text("Lasts until the page reloads.").class(style::MUTED),
-			],
-		))
 		.child(focus_ring(
 			console.focus,
 			"account-sign-out",
@@ -225,7 +212,7 @@ fn sign_in_methods(console: &Console, page: &AccountPage) -> Vec<Element> {
 	}
 
 	rows.push(View().class(style::RULE_ACROSS).aria_hidden(true));
-	rows.push(Heading(3, "Passkeys").class("text-sm font-semibold"));
+	rows.push(Heading(3, "Passkeys").class(style::LABEL));
 
 	match &page.passkeys {
 		Load::Loading => rows.push(super::loading("Loading passkeys", &["h-11 w-full"])),
@@ -311,7 +298,7 @@ fn method_row(name: &str, detail: Option<String>, action: Option<Element>) -> El
 		.child(
 			View()
 				.class("flex-1 flex-col")
-				.child(Text(name).class(style::BODY).class("font-semibold"))
+				.child(Text(name).class(style::BODY))
 				.children(detail.map(|detail| Text(detail).class(style::MUTED))),
 		)
 		.children(action)
@@ -381,41 +368,4 @@ fn devices(console: &Console, devices: &Load<Vec<Device>>) -> Vec<Element> {
 			]
 		}
 	}
-}
-
-fn appearance(console: &Console, chosen: Appearance) -> Element {
-	let console = *console;
-	let choices = [
-		(Appearance::System, "System", "account-appearance-system"),
-		(Appearance::Light, "Light", "account-appearance-light"),
-		(Appearance::Dark, "Dark", "account-appearance-dark"),
-	];
-
-	View()
-		.class("flex-row flex-wrap gap-2")
-		.role(Role::RadioGroup)
-		.accessibility_label("Appearance")
-		.children(choices.into_iter().map(|(appearance, label, id)| {
-			let selected = appearance == chosen;
-			let choice = Pressable(label)
-				.role(Role::Radio)
-				.aria_checked(if selected {
-					Tristate::True
-				} else {
-					Tristate::False
-				})
-				.class(if selected {
-					"min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
-					 border-[var(--cloud-ink)] bg-[var(--cloud-surface)] px-4 text-sm font-semibold"
-				} else {
-					"min-h-11 flex-row items-center gap-2 rounded-lg border \
-					 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 text-sm \
-					 text-[var(--cloud-ink-2)]"
-				})
-				.on_press(move || leptoskit::appearance::set(appearance))
-				.children(selected.then(|| Text("✓").aria_hidden(true)))
-				.child(Text(label));
-
-			focus_ring(console.focus, id, choice)
-		}))
 }

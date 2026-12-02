@@ -20,6 +20,7 @@ use super::masthead;
 use super::redirect;
 use crate::components::Connection;
 use crate::components::Kind;
+use crate::components::Tone;
 use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
@@ -400,7 +401,8 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 						.role(Role::ListItem)
 						.child(
 							Text("✓")
-								.class("text-sm font-semibold text-[var(--cloud-good)]")
+								.class("text-[15px] leading-normal")
+								.class(Tone::Good.text())
 								.aria_hidden(true),
 						)
 						.child(Text(line).class(style::BODY).class("flex-1"))
@@ -470,8 +472,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 
 	lines.push(sheet_rule());
 	lines.push(
-		Text("By continuing you accept the Terms and the Privacy notice.")
-			.class("text-xs leading-normal text-[var(--cloud-ink-3)]"),
+		Text("By continuing you accept the Terms and the Privacy notice.").class(style::LABEL),
 	);
 
 	sheet(lines).test_id("sign-in")
@@ -612,11 +613,8 @@ fn quiet_ways(
 	ways.into_iter()
 		.enumerate()
 		.flat_map(|(index, way)| {
-			let separator = (index + 1 < count).then(|| {
-				Text("·")
-					.class("text-sm text-[var(--cloud-ink-3)]")
-					.aria_hidden(true)
-			});
+			let separator =
+				(index + 1 < count).then(|| Text("·").class(style::MUTED).aria_hidden(true));
 			std::iter::once(way).chain(separator)
 		})
 		.collect()

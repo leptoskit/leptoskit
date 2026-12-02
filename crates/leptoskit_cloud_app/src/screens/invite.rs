@@ -281,7 +281,8 @@ fn invite_field(
 		} else {
 			style::INPUT
 		})
-		.class("w-full font-mono")
+		.class("w-full")
+		.class(style::MONO)
 		.on_change(move |text: &str| {
 			flow.problem.set(None);
 			flow.redeem.reset();

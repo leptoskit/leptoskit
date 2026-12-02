@@ -241,11 +241,11 @@ fn card(
 fn fact(label: &str, value: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-2")
-		.child(Text(label).class("text-xs font-medium text-[#c9c0b6] w-16"))
+		.child(Text(label).class(style::UNDERSIDE_LABEL).class("w-16"))
 		.child(
 			Text(value.to_owned())
 				.class(style::UNDERSIDE_TEXT)
-				.class("font-[var(--cloud-font-mono)]"),
+				.class(style::MONO),
 		)
 }
 
