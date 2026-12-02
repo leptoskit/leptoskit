@@ -8,7 +8,7 @@ The admin is a separate app with its own address, such as `admin.notes.example`.
 
 - **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the [deployment service](28-deployment-service.md)'s worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
 - **Analytics** reads your site's [product analytics](40-product-analytics.md): the web overview, trends, funnels, retention, people, a live event tail, and saved insights on dashboards. Before it's connected, it shows how to connect it rather than empty charts.
-- **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent this week, and how much of it was read. Before it's connected, it says what to set.
+- **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent and how much of it was read, each send's results, and what an audience can be built from. Before it's connected, it says what to set.
 - **Learn** has short lessons that tick themselves when they're true of your data: you applied a plan, a backup restored, a typed event arrived, you saved a funnel.
 
 Every card has a **Workings** drawer that walks what's on screen back to where it comes from: the `leptoskit.toml` lines that declare it, the `main.tf.json` they generate, the plan OpenTofu makes, the command the worker runs, and the check that says it's done. Press `W` to open it, and `Shift+W` to keep each card's source showing.
@@ -42,6 +42,16 @@ lk auth idp client add "Notes admin" --first-party --secret-post \
 ```
 
 The command prints the client ID and, once, its secret. Keep the secret in your secret store.
+
+## Install the admin
+
+The admin is installed on its own, so `lk` stays small on every machine that doesn't run one. On the machine that will, install the version that matches your `lk`:
+
+```sh
+cargo install leptoskit_admin --version <lk --version> --locked
+```
+
+That installs `leptoskit-admin`, with its pages' browser half built in. `lk admin` runs it with the same arguments, so `lk admin serve …` below is `leptoskit-admin serve …`, and its deployments run through that `lk`. Until it's installed, `lk admin` prints the command. To run `leptoskit-admin` yourself, give it the `lk` to run with `--lk` or `LEPTOSKIT_CLI`; otherwise it uses the `lk` on your `PATH`.
 
 ## Start the admin
 
@@ -111,6 +121,37 @@ Once connected, **Messaging → Notifications** shows four figures:
 - **Sent this week**: sends your server made in the last seven days, and how many inbox rows they wrote.
 - **Inbox read rate**: how much of what the last 30 days' sends delivered was read, in the inbox, by opening the push, or by dismissing it.
 
+Under them is every send, on four tabs:
+
+- **Drafts**: campaigns someone is still writing, with who saved them last.
+- **Scheduled**: campaigns launched with a time still ahead. Their inbox rows are written but wait, unseen, until then.
+- **Sent**: launched campaigns, with how many people they reached, how much was read, and who launched them.
+- **From your server**: what your server sent itself with `call_as_app(Send { … })`, named by its idempotency key.
+
+Each row says what it is with an icon and a word, who it went to in words ("Topic `news.sports`", "Everyone", "pro plan in GB"), when, and how it did. An empty tab says what fills it, with the code to do so.
+
+A draft opens in the composer (below); any other row opens its results. A campaign's results show the message, its fanout as it runs, and a ledger in people and in devices. The people ledger goes from who the audience matched, to who got an inbox row, to who read or opened it; people who had opted out of its category show as the part lost before the inbox. The devices ledger counts pushes on each platform, with why any failed in plain words. Below are the reads, hour by hour, and the campaign's trail: who created, changed, launched, or cancelled it, and when. A send from your server has the same results at `…/notifications/sends/<key>`. The page doesn't refresh itself; **Refresh** reads it again.
+
+### Write a notification
+
+**Write a notification**, above the tabs, starts a draft named "Untitled notification" and opens it at `…/notifications/campaigns/<id>/edit`. The draft is made as you, the signed-in admin: the admin's server says who, never the page. Each row also has **Duplicate**, which copies a campaign or a send from your server into a new draft and opens it, and a draft's row has **Archive**, which asks first, then puts the draft away: it leaves Drafts and can't be changed or sent, but can still be read and copied.
+
+The composer is one page: the message on the left and proofs on the right, one above the other on a phone. The message card holds:
+
+- **Internal name** and **Category**. The name is only for the people writing it; the category is what people opt out of.
+- **Title** and **Body**, each with a counter in bytes against the service's own limits (200 and 2,000), since that is what the providers count.
+- **Image**, an https address. iOS only shows it when your app has a Notification Service Extension.
+- **Link**, a path in your app or an https address. A link to another host than your site's is warned about.
+- **Advanced**: the sound, the badge (a number or the person's unread count), the priority, whether it's a silent data message, the data as a JSON object, a collapse key, how long a provider may hold the push, and the Android channel. A silent message is warned about: nothing is shown, Web Push devices are skipped, no inbox row is written, and it can't carry a sound, image, link or channel.
+
+Who it goes to, when it goes, and a review before sending are the next three cards; they say so, and don't work yet.
+
+The proofs draw the message as an iOS lock screen, an Android notification shade, a web or macOS banner, and an inbox row. They're drawn on paper, so where lines break is approximate, but the bytes under each are the service's own: the admin asks it to build what it would send each provider (`preview_push`), and shows the size against the provider's limit and anything it would trim. A silent message shows a dashed outline in place of each.
+
+The draft saves itself once you stop typing, and the page says **Saving…** and then **Saved** in a status region screen readers announce. Each save names the revision the page read. If someone else saved, launched, or archived the draft since, the save is refused, nothing is overwritten, and the page says who changed it and when, with **Read it again** to load their version. Saving writes no event to the campaign's trail; the draft says who saved it last. Someone who may only read sees the draft as it is, with the fields locked, and is refused every change on the server before the service is asked.
+
+**Messaging → Audiences** shows what a send can be addressed to: how many people the service knows, the topics they're subscribed to and whether people may subscribe themselves, the attributes your app set with the values most people hold, and the categories people opted out of.
+
 ### Who may send
 
 Your site's roles decide this too. By default, anyone with an admin role may read, compose, and send notifications. Sending to everyone, or to more than 10,000 people, also needs the `notifications.broadcast` role, which your site gives nobody until you decide who should have it, here the accounts your `User` table marks as owners:
@@ -164,14 +205,14 @@ axum::serve(listener, admin.router()).await?;
 
 `service` is the deployment service's `control::Service`. Start its worker as `lk console serve` does, or operations wait in the queue. Add `.analytics(AnalyticsService::new(url, token))` (or `AnalyticsService::from_env()`, which reads the two variables above) to connect analytics, and `.notifications(NotificationsService::new(url, token))` (or `NotificationsService::from_env()`) to connect notifications.
 
-The admin's pages are moving from a hand-written script to Rust compiled to Wasm, a page at a time. The pages that have moved need their browser half, built once from a checkout of leptoskit:
+The admin's pages run in the browser as Rust compiled to Wasm. A `leptoskit-admin` installed from crates.io has that browser half built in, made from the same pages, so there's nothing to set up. A build from a checkout of leptoskit, and an admin mounted in your own binary, need it built once:
 
 ```sh
 cd crates/leptoskit_admin_pages
 leptoskit build --release --platform web --out /var/lib/notes-admin/client
 ```
 
-Pass that directory to `lk admin serve --client-dir` (or set `LEPTOSKIT_ADMIN_CLIENT_DIR`), or to the library with `.client_dir("/var/lib/notes-admin/client")`. Without it, those pages render and stay as the server drew them: links work, but the theme switch, the account menu and search don't. So far that is Learn, its lessons, the Glossary, Projects, each operation's page, every project tab except Health, the analytics Library, People, and each person's page.
+Pass that directory to `lk admin serve --client-dir` (or set `LEPTOSKIT_ADMIN_CLIENT_DIR`), or to the library with `.client_dir("/var/lib/notes-admin/client")`. `.embedded_client()` serves the built-in one instead, when the crate came from crates.io. Without it, those pages render and stay as the server drew them: links work, but the theme switch, the account menu and search don't. So far that is Learn, its lessons, the Glossary, Projects, each operation's page, every project tab except Health, the analytics Library, People, and each person's page.
 
 ## Try it on your machine
 
@@ -182,7 +223,7 @@ cargo run -p admin_demo             # infrastructure, with analytics waiting for
 cargo run -p admin_demo -- --seed   # and a month of analytics
 ```
 
-Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people, three topics, and Ada's phone; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends, some of them read. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
+Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people, three topics, and Ada's phone; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends from the server and a draft, a scheduled, and a sent campaign, some of them read, and one person opts out of a category, so every tab and the Audiences page have something on them. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
 
 ## What it doesn't do yet
 
@@ -190,4 +231,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- Messaging shows its four figures only: there's no list of sends, results page, audience browser, or composer yet, so notifications are still sent from your server.
+- The composer writes a draft's message, but not yet who it goes to or when, so campaigns are still launched from your server, and nothing can be cancelled from the admin. The proofs aren't checked in a browser test yet. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.

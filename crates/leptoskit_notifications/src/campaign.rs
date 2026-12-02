@@ -207,6 +207,12 @@ pub struct CampaignEntry {
 	/// The idempotency key of its send, once launched.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub send_key: Option<String>,
+	/// When it was launched.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub launched_at: Option<leptoskit_db::Timestamp>,
+	/// Who launched it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub launched_by: Option<String>,
 }
 
 /// Which campaigns [`campaigns`] lists.
@@ -464,7 +470,7 @@ pub fn check_actor(by: &str) -> Result<(), String> {
 /// launched.
 #[must_use]
 pub fn launch_key(id: uuid::Uuid, revision: u32) -> String {
-	format!("campaign:{id}:r{revision}")
+	format!("{}{id}:r{revision}", crate::history::CAMPAIGN_KEY_PREFIX)
 }
 
 /// Refuses every caller but the app's server.
@@ -839,6 +845,26 @@ mod tests {
 		assert!(check_actor(" ").is_err());
 		assert!(check_actor(&"a".repeat(MAX_ACTOR_LEN + 1)).is_err());
 		assert!(check_actor("a\tb").is_err());
+	}
+
+	#[test]
+	fn a_launch_key_is_a_campaigns_and_no_other_key_is() {
+		use crate::history::SendOrigin;
+
+		assert_eq!(
+			SendOrigin::of_key(&launch_key(uuid::Uuid::nil(), 1)),
+			SendOrigin::Campaign
+		);
+		assert_eq!(SendOrigin::of_key("Campaign:x"), SendOrigin::Campaign);
+		for key in [
+			"invoice-7",
+			"campaign",
+			"invoice:campaign:7",
+			"recurrence:x:1",
+			"é",
+		] {
+			assert_eq!(SendOrigin::of_key(key), SendOrigin::Server, "{key}");
+		}
 	}
 
 	#[test]

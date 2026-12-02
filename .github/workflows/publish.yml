@@ -190,11 +190,16 @@ jobs:
   # The DevTools interface is built once, for the version being released, and the hash of its
   # archive goes into every binary below. `leptoskit dev` downloads exactly that archive and checks
   # the hash before serving it, so the interface and the CLI that fetches it always match.
+  #
+  # The admin pages' Wasm client is built here too, with the same `leptoskit`, and passed on as the
+  # `admin-client` artifact. The crate jobs copy it into `leptoskit_admin` before packaging, so
+  # every `leptoskit-admin` built from crates.io serves the client made from its own pages.
   devtools-ui:
     name: build the DevTools interface
     needs: [validate, sdk-acceptance, project-acceptance]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The admin pages' client builds here too.
+    timeout-minutes: 60
     env:
       CC: gcc
       CXX: g++
@@ -271,6 +276,26 @@ jobs:
           sha256sum "$archive" | cut -d' ' -f1 >"$archive.sha256"
           test -s "$archive"
           echo "sha256=$(cat "$archive.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: build the admin pages' client
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          target="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
+          rm -rf "$root/crates/leptoskit_admin_pages/dist" "$RUNNER_TEMP/admin-client"
+          (cd "$root/crates/leptoskit_admin_pages" && "$target/debug/leptoskit" build --platform web --release)
+          mkdir -p "$RUNNER_TEMP/admin-client"
+          cp -R "$root/crates/leptoskit_admin_pages/dist/pkg" "$RUNNER_TEMP/admin-client/pkg"
+          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages.js"
+          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages_bg.wasm"
+
+      - name: pass the admin pages' client to the crate jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-client
+          path: ${{ runner.temp }}/admin-client
+          if-no-files-found: error
 
       - name: upload the interface to the draft release
         if: inputs.dry_run != true
@@ -618,6 +643,14 @@ jobs:
           test -n "$SHA256"
           echo "$SHA256" > crates/leptoskit_cli/devtools-ui.sha256
 
+      - name: build the admin pages' client into leptoskit_admin
+        # `leptoskit_admin`'s build script embeds `client/pkg`, so the published crate serves the
+        # client made from its own pages. Like the hash above, it is generated rather than committed.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: admin-client
+          path: crates/leptoskit_admin/client
+
       - name: install the libraries the crates link
         # Verifying a package builds it, and leptoskit_gtk links GTK 4 on Linux, as the coverage
         # job's build does.
@@ -704,6 +737,12 @@ jobs:
           set -euo pipefail
           test -n "$SHA256"
           echo "$SHA256" > crates/leptoskit_cli/devtools-ui.sha256
+
+      - name: restore the validated admin pages' client
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: admin-client
+          path: crates/leptoskit_admin/client
 
       - name: download consumer acceptance evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

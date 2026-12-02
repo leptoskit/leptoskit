@@ -6,14 +6,18 @@ use leptoskit_rpc as rpc;
 
 use crate::AppSend;
 use crate::Notification;
+use crate::history::CAMPAIGN_KEY_PREFIX;
+use crate::history::CountedSend;
 use crate::history::HourCount;
 use crate::history::MAX_PINNED_SENDS;
 use crate::history::MAX_REPORT_HOURS;
 use crate::history::MAX_SENDS_PAGE;
 use crate::history::PushCounts;
 use crate::history::ReasonCount;
+use crate::history::SENDS_COUNT_CAP;
 use crate::history::SendEntry;
 use crate::history::SendFilter;
+use crate::history::SendOrigin;
 use crate::history::TargetKind;
 use crate::history::TargetSummary;
 use crate::push::DeliveryReason;
@@ -41,6 +45,16 @@ pub(crate) async fn list(
 		query = query.filter(|send| send.state.eq(state.as_str().to_owned()));
 	}
 
+	match filter.origin {
+		Some(SendOrigin::Campaign) => {
+			query = query.filter(|send| send.idempotency_key.ilike(&campaign_pattern()));
+		}
+		Some(SendOrigin::Server) => {
+			query = query.filter(|send| !send.idempotency_key.ilike(&campaign_pattern()));
+		}
+		None => {}
+	}
+
 	let rows = super::paginate_bounded(
 		db,
 		query,
@@ -56,6 +70,152 @@ pub(crate) async fn list(
 		end: rows.end,
 		has_more: rows.has_more,
 	})
+}
+
+/// The `LIKE` pattern a campaign's key matches: the launch prefix, then
+/// anything. The prefix holds no `%` or `_`, so it matches as written.
+fn campaign_pattern() -> String {
+	format!("{CAMPAIGN_KEY_PREFIX}%")
+}
+
+/// The read behind [`count`]: the history's sends `filter` keeps, counted
+/// up to one past [`SENDS_COUNT_CAP`].
+pub(crate) fn count_read(dialect: leptoskit_db::Dialect, filter: &SendFilter) -> Statement {
+	let mut args = Vec::new();
+	let mut clauses = vec!["\"history_id\" IS NOT NULL".to_owned()];
+
+	if let Some(state) = filter.state {
+		args.push(leptoskit_db::Value::Text(state.as_str().to_owned()));
+		clauses.push(format!(
+			"\"state\" = {}",
+			super::placeholder(dialect, args.len())
+		));
+	}
+
+	if let Some(origin) = filter.origin {
+		// The same match the list's filter makes: `ILIKE` on Postgres, and
+		// SQLite's `LIKE`, which ignores the case of ASCII letters too.
+		let like = match dialect {
+			leptoskit_db::Dialect::Postgres => "ILIKE",
+			leptoskit_db::Dialect::Sqlite => "LIKE",
+		};
+		args.push(leptoskit_db::Value::Text(campaign_pattern()));
+		let matches = format!(
+			"\"idempotency_key\" {like} {}",
+			super::placeholder(dialect, args.len())
+		);
+		clauses.push(match origin {
+			SendOrigin::Campaign => matches,
+			SendOrigin::Server => format!("NOT ({matches})"),
+		});
+	}
+
+	args.push(leptoskit_db::Value::Int(i64::from(SENDS_COUNT_CAP) + 1));
+
+	Statement::new(
+		format!(
+			"SELECT count(*) FROM (SELECT 1 FROM \"sends\" WHERE {} LIMIT {}) AS capped",
+			clauses.join(" AND "),
+			super::placeholder(dialect, args.len())
+		),
+		args,
+	)
+}
+
+/// How many sends `filter` keeps, up to [`SENDS_COUNT_CAP`].
+///
+/// # Errors
+///
+/// Whatever the read fails with.
+pub(crate) async fn count(
+	db: &impl leptoskit_db::Read,
+	filter: &SendFilter,
+) -> rpc::Result<crate::catalogue::Count> {
+	let rows = count_read(db.dialect(), filter)
+		.reads::<AppSend>()
+		.fetch(db)
+		.await?;
+	let counted = super::count_of(rows.first().and_then(|row| row.first()));
+
+	Ok(crate::catalogue::Count {
+		count: counted.min(SENDS_COUNT_CAP),
+		exact: counted <= SENDS_COUNT_CAP,
+	})
+}
+
+/// The read behind [`counted`]'s inbox counts: the asked sends' rows,
+/// found through the index that leads with `send_key`, counted per send.
+pub(crate) fn inbox_counts_read(dialect: leptoskit_db::Dialect, keys: &[String]) -> Statement {
+	let placeholders: Vec<String> = (1..=keys.len())
+		.map(|number| super::placeholder(dialect, number))
+		.collect();
+
+	Statement::new(
+		format!(
+			"SELECT \"send_key\", count(*), count(\"read_at\"), count(\"opened_at\"), \
+			 count(\"dismissed_at\"), count(\"cancelled_at\") FROM \"notifications\" WHERE \
+			 \"send_key\" IN ({}) GROUP BY \"send_key\"",
+			placeholders.join(", ")
+		),
+		keys.iter()
+			.map(|key| leptoskit_db::Value::Text(key.clone()))
+			.collect(),
+	)
+}
+
+/// The counts of the sends `keys` name, in the order asked, each once,
+/// leaving out a key no send holds.
+///
+/// # Errors
+///
+/// Whatever a read fails with.
+pub(crate) async fn counted(
+	db: &impl leptoskit_db::Read,
+	keys: &[String],
+) -> rpc::Result<Vec<CountedSend>> {
+	let mut asked: Vec<String> = Vec::with_capacity(keys.len());
+
+	for key in keys {
+		if !asked.contains(key) {
+			asked.push(key.clone());
+		}
+	}
+
+	if asked.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let sends = AppSend::query()
+		.filter(|send| send.idempotency_key.in_list(asked.clone()))
+		.all(db)
+		.await?;
+	let rows = inbox_counts_read(db.dialect(), &asked)
+		.reads::<Notification>()
+		.fetch(db)
+		.await?;
+
+	Ok(asked
+		.iter()
+		.filter_map(|key| {
+			let send = sends.iter().find(|send| send.idempotency_key == *key)?;
+			let row = rows
+				.iter()
+				.find(|row| text_of(row.first()) == Some(key.as_str()));
+			let count = |index: usize| super::count_of(row.and_then(|row| row.get(index)));
+
+			Some(CountedSend {
+				key: key.clone(),
+				progress: super::progress_of(send),
+				inbox: crate::InboxCounts {
+					rows: count(1),
+					read: count(2),
+					opened: count(3),
+					dismissed: count(4),
+					cancelled: count(5),
+				},
+			})
+		})
+		.collect())
 }
 
 /// The spec a send's record stores, when it stores one that still parses.

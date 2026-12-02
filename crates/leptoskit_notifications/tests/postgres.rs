@@ -1671,6 +1671,28 @@ async fn a_pruned_send_leaves_the_list_on_postgres() {
 	composer::a_pruned_send_leaves_the_list(&composer_service(&postgres, false).await).await;
 }
 
+/// Sends are filtered by origin and counted on Postgres too, where a
+/// pattern match ignores case.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn sends_are_filtered_by_origin_and_counted_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	composer::sends_are_filtered_by_origin_and_counted(&composer_service(&postgres, false).await)
+		.await;
+}
+
+/// Several sends are counted at once on Postgres too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn several_sends_are_counted_at_once_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	composer::several_sends_are_counted_at_once(&composer_service(&postgres, false).await).await;
+}
+
 /// The overview counts what the service knows on Postgres too.
 #[tokio::test(flavor = "multi_thread")]
 #[cfg(feature = "service")]

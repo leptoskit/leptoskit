@@ -10,11 +10,19 @@ repository.workspace = true
 rust-version.workspace = true
 description = "One admin web app for a leptoskit site: analytics, infrastructure, and lessons, signed in through the site's own sign-in."
 
+# The admin, installed on its own: `cargo install leptoskit_admin`. `lk admin`
+# runs it.
+[[bin]]
+name = "leptoskit-admin"
+path = "src/main.rs"
+
 [dependencies]
 # The pages' work runs on leptos's executor, which is tokio here.
 any_spawner = { workspace = true, features = ["tokio"] }
+anyhow = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum = { workspace = true }
@@ -24,10 +32,12 @@ leptoskit_admin_pages = { workspace = true, features = ["ssr"] }
 # for the wire format's typed events, which the Workings measure.
 leptoskit_analytics = { workspace = true, features = ["ops", "typed"] }
 leptoskit_auth = { workspace = true, features = ["axum", "oauth", "sqlite"] }
+leptoskit_axum = { workspace = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 leptoskit_db_schema = { workspace = true }
-leptoskit_deploy_console = { workspace = true, features = ["server"] }
+# `host` runs the deployment service's worker in the binary.
+leptoskit_deploy_console = { workspace = true, features = ["server", "host"] }
 # The notifications service's operation types, which the admin calls as
 # the app. No features: the service itself runs elsewhere.
 leptoskit_notifications = { workspace = true }
@@ -36,7 +46,7 @@ reqwest = { workspace = true, features = ["rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "process", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "net", "process", "rt-multi-thread", "sync", "time"] }
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
@@ -46,7 +56,6 @@ http-body-util = "0.1"
 insta = { workspace = true }
 # The tests run the analytics service itself, beside the admin.
 leptoskit_analytics = { workspace = true, features = ["service"] }
-leptoskit_axum = { workspace = true }
 leptoskit_idp = { workspace = true, features = ["axum", "sqlite"] }
 # The real notifications service, run in the tests the way analytics is.
 leptoskit_notifications = { workspace = true, features = ["service"] }

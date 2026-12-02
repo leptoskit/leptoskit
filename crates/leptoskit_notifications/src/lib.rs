@@ -34,7 +34,9 @@
 //!   [`import_push_endpoints`](push::import_push_endpoints) answer only the
 //!   app's server, signed with the service's token
 //!   ([`rpc::client::call_as_app`]). So do the [`recurrence`] operations, which
-//!   make a send that repeats on a schedule. A recipient has no operation that
+//!   make a send that repeats on a schedule, and the [`history`],
+//!   [`catalogue`], and [`campaign`] operations, which list and count sends,
+//!   describe audiences, and keep campaigns. A recipient has no operation that
 //!   sends, steers a push, or describes anyone with attributes — segments must
 //!   not be forgeable from the client side.
 //! - [`inbox`], [`unread_count`], [`category_preferences`], [`mark_read`],
@@ -84,16 +86,24 @@ pub mod service;
 
 pub mod push;
 
+pub use history::CountSends;
+pub use history::CountedSend;
 pub use history::HourCount;
 pub use history::ListSends;
 pub use history::PushCounts;
 pub use history::ReasonCount;
+pub use history::SendCounts;
 pub use history::SendEntry;
 pub use history::SendFilter;
+pub use history::SendOrigin;
 pub use history::TargetKind;
 pub use history::TargetSummary;
 #[cfg(feature = "service")]
+pub use history::count_sends;
+#[cfg(feature = "service")]
 pub use history::list_sends;
+#[cfg(feature = "service")]
+pub use history::send_counts;
 pub use local::LocalTime;
 pub use local::Variant;
 pub use options::AndroidOptions;

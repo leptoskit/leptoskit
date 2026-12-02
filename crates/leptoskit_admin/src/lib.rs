@@ -58,6 +58,15 @@ use leptoskit_auth::ProviderHttp;
 use leptoskit_auth::ProviderRequest;
 use leptoskit_db::Db;
 use leptoskit_deploy_console::control::Service;
+
+/// Whether this build of the admin carries the pages' client, which the
+/// release workflow builds in. A build from a checkout doesn't, and needs
+/// [`AdminBuilder::client_dir`] for its pages to respond in the browser.
+#[must_use]
+pub fn has_embedded_client() -> bool {
+	client::Client::is_embedded()
+}
+
 /// The admin's colour custom properties as one stylesheet fragment, so a
 /// page beside the admin, such as the main site's sign-in, can wear the
 /// same paper, ink, ember, and mint without copying the values.
@@ -426,6 +435,7 @@ pub struct AdminBuilder {
 	simulated_infrastructure: bool,
 	http: Option<SharedHttp>,
 	client_dir: Option<PathBuf>,
+	embedded_client: bool,
 }
 
 impl AdminBuilder {
@@ -550,6 +560,16 @@ impl AdminBuilder {
 		self
 	}
 
+	/// Serves the pages' client built into this binary, when it has one
+	/// (see [`has_embedded_client`]) and no [`client_dir`](Self::client_dir)
+	/// is given. `leptoskit-admin` asks for it; a binary built from a
+	/// checkout has none, and its pages render as without a client.
+	#[must_use]
+	pub fn embedded_client(mut self) -> Self {
+		self.embedded_client = true;
+		self
+	}
+
 	/// Opens the database and sets up sign-in.
 	///
 	/// # Errors
@@ -630,6 +650,9 @@ impl AdminBuilder {
 			.map_err(|error| AdminError::Config(error.to_string()))?;
 		let client = match &self.client_dir {
 			Some(directory) => client::Client::load(directory)?,
+			None if self.embedded_client => {
+				client::Client::embedded()?.unwrap_or_else(client::Client::absent)
+			}
 			None => client::Client::absent(),
 		};
 
@@ -696,6 +719,7 @@ impl Admin {
 			simulated_infrastructure: false,
 			http: None,
 			client_dir: None,
+			embedded_client: false,
 		}
 	}
 

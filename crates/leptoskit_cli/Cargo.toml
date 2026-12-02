@@ -63,7 +63,6 @@ ignore = { workspace = true }
 # App icons: one source image, resized for every platform; and the store
 # screenshots, checked before they are uploaded.
 image = { version = "0.25.8", default-features = false, features = ["jpeg", "png"] }
-leptoskit_admin = { workspace = true }
 leptoskit_apm = { workspace = true }
 leptoskit_auth = { workspace = true, features = ["oauth", "postgres", "sqlite"] }
 leptoskit_axum = { workspace = true }
@@ -73,7 +72,7 @@ leptoskit_codepush = { workspace = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["postgres", "sqlite", "geo", "vector"] }
 leptoskit_db_schema = { workspace = true }
-leptoskit_deploy_console = { workspace = true, features = ["server"] }
+leptoskit_deploy_console = { workspace = true, features = ["host"] }
 leptoskit_devtools_protocol = { workspace = true }
 leptoskit_fmt = { workspace = true, features = ["cli"] }
 leptoskit_idp = { workspace = true }

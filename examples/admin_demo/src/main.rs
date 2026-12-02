@@ -14,7 +14,9 @@
 //! It runs the real notifications service as well, which the admin's
 //! Messaging area reads as the app. It starts with eight people, three
 //! topics, and Ada's phone, whose pushes go nowhere; `--seed` adds a few
-//! sends, some of them read.
+//! sends from the server and the admin's own campaigns (a draft, a
+//! scheduled one, and a sent one), some of them read, so every tab of the
+//! send list and the Audiences page has something on it.
 //!
 //! ```text
 //! cargo run -p admin_demo                  # simulated operations
@@ -206,21 +208,29 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 	});
 
 	// Who the notifications service knows, through its own operations, and
-	// with `--seed` a few sends.
+	// with `--seed` a few sends from the server and the admin's campaigns.
 	tokio::spawn(async move {
 		let result = match notifications::seed(NOTIFICATIONS, NOTIFICATIONS_TOKEN).await {
 			Ok(()) if seed => {
-				notifications::seed_sends(NOTIFICATIONS, NOTIFICATIONS_TOKEN)
-					.await
-					.map(Some)
+				match notifications::seed_sends(NOTIFICATIONS, NOTIFICATIONS_TOKEN).await {
+					Ok(sends) => {
+						notifications::seed_campaigns(NOTIFICATIONS, NOTIFICATIONS_TOKEN)
+							.await
+							.map(|campaigns| Some((sends, campaigns)))
+					}
+					Err(error) => Err(error),
+				}
 			}
 			Ok(()) => Ok(None),
 			Err(error) => Err(error),
 		};
 
 		match result {
-			Ok(Some(sends)) => {
-				println!("Notifications: eight people, three topics, Ada's phone, {sends} sends");
+			Ok(Some((sends, campaigns))) => {
+				println!(
+					"Notifications: eight people, three topics, Ada's phone, {sends} sends, \
+					 {campaigns} campaigns"
+				);
 			}
 			Ok(None) => {
 				println!("Notifications: eight people, three topics, and Ada's phone");

@@ -1001,7 +1001,8 @@ impl Auth {
 
 	/// Whether `method` — `email`, `password`, `passkey`, or `wallet` — is
 	/// still a way to sign in here, as [`AuthBuilder::sign_in_methods`]
-	/// named them.
+	/// named them. Only the HTTP routes ask.
+	#[cfg(feature = "axum")]
 	pub(crate) fn allows_method(&self, method: &str) -> bool {
 		self.inner
 			.methods

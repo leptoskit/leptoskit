@@ -149,7 +149,7 @@ fn help_text_is_pinned() {
 		&["infra", "release", "rollback", "--help"][..],
 		&["infra", "graph", "--help"][..],
 		&["infra", "plugins", "--help"][..],
-		&["infra", "analytics", "--help"][..],
+		&["infra", "apm", "--help"][..],
 		&["infra", "generate", "--help"][..],
 		&["infra", "build", "--help"][..],
 		&["infra", "build-verified", "--help"][..],

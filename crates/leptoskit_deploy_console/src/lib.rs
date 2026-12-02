@@ -10,6 +10,9 @@
 #[cfg(feature = "server")]
 pub mod control;
 
+#[cfg(feature = "host")]
+pub mod host;
+
 #[cfg(feature = "server")]
 pub mod hosted;
 

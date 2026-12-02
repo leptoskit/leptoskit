@@ -1,0 +1,64 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "named(&html, &campaigns)"
+---
+main [main]
+  div [notice] role=status
+  div [notifications]
+    "Notifications"
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
+    button [write-notification]
+      "Write a notification"
+    div [notification-figures]
+      div [stat:reach]
+        "People you can reach"
+        span [stat-value]
+          "4"
+        "Everyone the service knows, which is who a send to everyone reaches: someone your app gave an attribute, a topic, a preference, or a device."
+      div [stat:push]
+        "People with push"
+        div [stat-parts]
+          "APNs"
+          "1"
+          "FCM"
+          "0"
+          "not configured"
+          "Web Push"
+          "0"
+          "not configured"
+        "People with a live device on each. One person can be on several, so these don't add up."
+      div [stat:sent-this-week]
+        "Sent this week"
+        span [stat-value]
+          "4"
+        "4 sends in the last 7 days, 8 inbox rows written."
+      div [stat:read-rate]
+        "Inbox read rate"
+        span [stat-value]
+          "37.5%"
+        "3 of 8 inbox rows read, over the 4 sends of the last 30 days: in the inbox, by opening the push, or by dismissing it."
+    div [send-list:sent]
+      nav label="Sends"
+        a label="Drafts" href=/_leptoskit/admin/notifications?tab=drafts
+          "Drafts"
+          "1"
+        a label="Scheduled" href=/_leptoskit/admin/notifications?tab=scheduled
+          "Scheduled"
+          "1"
+        a label="Sent" href=/_leptoskit/admin/notifications?tab=sent current=page
+          "Sent"
+          "1"
+        a label="From your server" href=/_leptoskit/admin/notifications?tab=server
+          "From your server"
+          "2"
+      a [send-row] label="Release notes" href=/_leptoskit/admin/notifications/campaigns/<sent>
+        "✓ Sent"
+        "Release notes"
+        "What's new in Notes"
+        "3 people"
+        "sent just now"
+        "2 delivered"
+        "50.0% read"
+        "by grace@example.com"
+      button [row:duplicate] label="Duplicate Release notes"
+        "Duplicate"

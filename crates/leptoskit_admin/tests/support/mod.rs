@@ -693,7 +693,7 @@ impl AnalyticsFixture {
 		leptoskit_admin::AnalyticsService::new(self.url.clone(), token)
 	}
 
-	fn app(&self) -> leptoskit_rpc::client::AppCaller {
+	pub fn app(&self) -> leptoskit_rpc::client::AppCaller {
 		leptoskit_rpc::client::AppCaller::new(
 			leptoskit_analytics::SERVICE,
 			self.url.clone(),
@@ -894,7 +894,7 @@ impl NotificationsFixture {
 		leptoskit_admin::NotificationsService::new(self.url.clone(), token)
 	}
 
-	fn app(&self) -> leptoskit_rpc::client::AppCaller {
+	pub fn app(&self) -> leptoskit_rpc::client::AppCaller {
 		leptoskit_rpc::client::AppCaller::new(
 			leptoskit_notifications::SERVICE,
 			self.url.clone(),
@@ -1001,6 +1001,173 @@ impl NotificationsFixture {
 		assert!(read.status().is_success(), "{read:?}");
 
 		self.authorizations.lock().unwrap().clear();
+	}
+
+	/// Three campaigns, as the admin's own screens would make them later:
+	/// a draft for `news.product`, one launched for three days from now to
+	/// Ada and Grace, and one launched at once to Ada, Grace and Alan,
+	/// which Ada read and Alan, who left `news` first, never got. Answers
+	/// their ids, in that order. Call it after
+	/// [`NotificationsFixture::seed`].
+	pub async fn seed_campaigns(&self) -> [uuid::Uuid; 3] {
+		use leptoskit_notifications::SendSpec;
+		use leptoskit_notifications::SendTarget;
+		use leptoskit_notifications::campaign::CampaignDraft;
+
+		let app = self.app();
+		// Alan left `news` before any of it was sent, so a campaign in it
+		// that matches him skips him.
+		self.opt_out("alan", "news").await;
+		let draft = |name: &str, title: &str, target: SendTarget, visible_at| {
+			CampaignDraft {
+				name: name.into(),
+				spec: SendSpec {
+					category: "news".into(),
+					title: title.into(),
+					body: "From the admin's tests.".into(),
+					visible_at,
+					..SendSpec::default()
+				},
+				target: Some(target),
+				note: None,
+			}
+		};
+		let mut ids = Vec::new();
+
+		for (name, title, target, visible_at, launched_by) in [
+			(
+				"Spring sale",
+				"Half price today",
+				SendTarget::Topic("news.product".into()),
+				None,
+				None,
+			),
+			(
+				"Winter launch",
+				"Notes 2 is coming",
+				SendTarget::Recipients(vec![person("ada"), person("grace")]),
+				Some(chrono::Utc::now() + chrono::Duration::days(3) + chrono::Duration::hours(1)),
+				Some("ada@example.com"),
+			),
+			(
+				"Release notes",
+				"What's new in Notes",
+				SendTarget::Recipients(vec![person("ada"), person("grace"), person("alan")]),
+				None,
+				Some("grace@example.com"),
+			),
+		] {
+			let saved = app
+				.call(leptoskit_notifications::campaign::CreateCampaign {
+					draft: draft(name, title, target, visible_at),
+					by: "ada@example.com".into(),
+				})
+				.await
+				.unwrap();
+
+			if let Some(by) = launched_by {
+				app.call(leptoskit_notifications::campaign::LaunchCampaign {
+					id: saved.id,
+					revision: saved.revision,
+					by: by.into(),
+					broadcast: false,
+				})
+				.await
+				.unwrap();
+			}
+
+			ids.push(saved.id);
+			// A campaign's id is minted from the clock: a moment apart, so
+			// they list in the order they were made.
+			tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+		}
+
+		self.read_everything("ada").await;
+		self.authorizations.lock().unwrap().clear();
+
+		[ids[0], ids[1], ids[2]]
+	}
+
+	/// `count` more sends from the server to Ada, keyed `bulk-1` onwards.
+	pub async fn seed_bulk(&self, count: usize) {
+		use leptoskit_notifications::SendSpec;
+		use leptoskit_notifications::SendTarget;
+
+		let app = self.app();
+
+		for n in 1..=count {
+			app.call(leptoskit_notifications::Send {
+				idempotency_key: format!("bulk-{n}"),
+				spec: SendSpec {
+					category: "account".into(),
+					title: format!("Bulk {n}"),
+					..SendSpec::default()
+				},
+				target: SendTarget::Recipients(vec![person("ada")]),
+				validate_only: false,
+			})
+			.await
+			.unwrap();
+			tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+		}
+
+		self.authorizations.lock().unwrap().clear();
+	}
+
+	/// Marks every row `name` can see read, as their own app would.
+	async fn read_everything(&self, name: &str) {
+		let inbox = self
+			.call_as(name, "inbox", json!({ "page": { "limit": 50 } }))
+			.await;
+
+		for item in inbox["items"].as_array().unwrap() {
+			self.call_as(name, "mark_read", json!({ "notification": item["id"] }))
+				.await;
+		}
+	}
+
+	/// Opts `name` out of `category`, as their own app would.
+	async fn opt_out(&self, name: &str, category: &str) {
+		self.call_as(
+			name,
+			"set_category_preference",
+			json!({ "category": category, "opted_out": true }),
+		)
+		.await;
+	}
+
+	/// Calls the service's `operation` as `name`, under the identity the
+	/// app forwards for them, and answers what it answered.
+	async fn call_as(&self, name: &str, operation: &str, body: Value) -> Value {
+		let signed = leptoskit_rpc::server::IdentityKey::new(
+			leptoskit_notifications::SERVICE,
+			NOTIFICATIONS_TOKEN,
+		)
+		.unwrap()
+		.mint(
+			person(name),
+			std::time::SystemTime::now(),
+			leptoskit_rpc::server::IDENTITY_LIFETIME,
+		);
+		let response = reqwest::Client::new()
+			.post(format!(
+				"{}/_leptoskit/services/notifications/rpc/{operation}",
+				self.url
+			))
+			.bearer_auth(&signed)
+			.header(header::CONTENT_TYPE, "application/json")
+			.body(body.to_string())
+			.send()
+			.await
+			.unwrap();
+		assert!(response.status().is_success(), "{operation}: {response:?}");
+		let text = response.text().await.unwrap();
+
+		if text.is_empty() {
+			Value::Null
+		} else {
+			serde_json::from_str(&text).unwrap()
+		}
 	}
 
 	/// The rpc operations the service answered, by name, with the

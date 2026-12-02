@@ -71,7 +71,7 @@ pub fn run(url: &str, root: &Path, data: &Path) -> Result<()> {
 	let store = Store::open(&data.join("local.sqlite3"))?;
 	let project = Project {
 		id: infra.name.clone(),
-		environment: environment(&infra.plugins),
+		environment: leptoskit_deploy_console::host::registered_environment(&infra.plugins),
 		root,
 		revision: 0,
 	};
