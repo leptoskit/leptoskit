@@ -624,6 +624,20 @@ impl WasmHost<HeadlessBackend> {
 	}
 }
 
+/// When the engine checks a guest's function bodies.
+#[derive(Clone, Copy)]
+enum Validation {
+	/// Each function when it is first called. Starting an app then skips
+	/// checking the many functions its first frames never run, which was
+	/// most of the cost of loading a guest. A body that is not valid traps
+	/// when called instead of failing the load; at launch there is no
+	/// earlier guest to keep either way.
+	OnFirstCall,
+	/// Every function before the module loads, so a replacement that would
+	/// fail later is refused while the running guest keeps working.
+	UpFront,
+}
+
 /// One instantiated module and the entry points the host calls.
 struct Guest {
 	store: Store<HostState>,
@@ -643,9 +657,13 @@ struct Guest {
 impl Guest {
 	/// Compiles the module, links the host functions, and checks the module's
 	/// declared ABI version when it exports one.
-	fn instantiate(wasm: &[u8]) -> Result<Self, WasmError> {
+	fn instantiate(wasm: &[u8], validation: Validation) -> Result<Self, WasmError> {
 		let mut config = Config::default();
 		config.consume_fuel(true);
+		config.compilation_mode(match validation {
+			Validation::OnFirstCall => wasmi::CompilationMode::Lazy,
+			Validation::UpFront => wasmi::CompilationMode::LazyTranslation,
+		});
 		let engine = Engine::new(&config);
 		let module =
 			Module::new(&engine, wasm).map_err(|error| WasmError::Compile(error.to_string()))?;
@@ -751,7 +769,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`WasmError::ResourceLimitExceeded`].
 	pub fn new(mut backend: B, wasm: &[u8]) -> Result<Self, WasmError> {
 		backend.limit_mutation_log(MAX_RENDER_MUTATION_BYTES);
-		let guest = Guest::instantiate(wasm)?;
+		let guest = Guest::instantiate(wasm, Validation::OnFirstCall)?;
 
 		Ok(Self {
 			identity: HostIdentity(std::sync::Arc::new(())),
@@ -791,7 +809,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// untouched. The new guest runs under the same resource limits as one
 	/// from [`Self::new`].
 	pub fn replace_guest(&mut self, wasm: &[u8]) -> Result<(), WasmError> {
-		let guest = Guest::instantiate(wasm)?;
+		let guest = Guest::instantiate(wasm, Validation::UpFront)?;
 		let timers = self.timer_plugin.is_some();
 
 		if let Some(timer) = self.timer.take() {

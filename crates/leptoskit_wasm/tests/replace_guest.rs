@@ -126,6 +126,45 @@ fn a_replacement_guest_reuses_the_committed_widgets() {
 }
 
 #[test]
+fn a_module_with_an_invalid_function_leaves_the_running_guest() {
+	let mut host = started("Count");
+	let identity = host.identity();
+	// Well formed, but a function that is never called returns the wrong
+	// type: a launch would trap only if it ran, a replacement checks it now.
+	let invalid =
+		counter("Total").replace("\n)\n", "\n  (func $never (result i32) (i64.const 0))\n)\n");
+
+	let error = host
+		.replace_guest(invalid.as_bytes())
+		.expect_err("an invalid function body does not load as a replacement");
+	assert!(matches!(error, WasmError::Compile(_)), "{error:?}");
+	assert_eq!(identity, host.identity());
+
+	let pressed = host
+		.dispatch(button(&host), &NativeEvent::Press)
+		.expect("the running guest still answers");
+	assert_eq!(pressed, EventOutcome::Handled);
+	assert_eq!(label(&host), "Count: 1");
+}
+
+#[test]
+fn a_launch_checks_only_the_functions_it_calls() {
+	let invalid =
+		counter("Count").replace("\n)\n", "\n  (func $never (result i32) (i64.const 0))\n)\n");
+
+	let mut host = WasmHost::headless(invalid.as_bytes())
+		.expect("a launch does not check a function it never calls");
+	host.start(VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
+		.expect("start the counter");
+
+	let pressed = host
+		.dispatch(button(&host), &NativeEvent::Press)
+		.expect("press the counter");
+	assert_eq!(pressed, EventOutcome::Handled);
+	assert_eq!(label(&host), "Count: 1");
+}
+
+#[test]
 fn a_module_that_fails_to_compile_leaves_the_running_guest() {
 	let mut host = started("Count");
 	let identity = host.identity();
