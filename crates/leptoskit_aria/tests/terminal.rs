@@ -6,6 +6,11 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use leptoskit_aria::ComboBox;
+use leptoskit_aria::ComboBoxOption;
+use leptoskit_aria::ComboBoxPick;
+use leptoskit_aria::ComboBoxState;
+use leptoskit_aria::Field;
 use leptoskit_aria::Menu;
 use leptoskit_aria::RadioGroup;
 use leptoskit_aria::Tabs;
@@ -339,4 +344,125 @@ fn a_closed_menu_keeps_its_items_out_of_the_tab_order() {
 		account_session(vec![plain(KeyCode::Tab), plain(KeyCode::Tab)]),
 		(false, vec![], "[ Save ]".to_owned())
 	);
+}
+
+/// What happened to the category picker.
+#[derive(Default)]
+struct Categories {
+	state: ComboBoxState,
+	picked: Vec<ComboBoxPick>,
+	saved: bool,
+}
+
+/// A category picker labelled on row 0, its field on row 1, then a Save
+/// button.
+fn categories_screen(categories: &Arc<Mutex<Categories>>) -> Element {
+	let field = Field::new("category", "Category");
+	let state = categories.lock().unwrap().state.clone();
+	let (changed, picked, saved) = (
+		Arc::clone(categories),
+		Arc::clone(categories),
+		Arc::clone(categories),
+	);
+
+	Column()
+		.child(field.label_element())
+		.child(
+			ComboBox::new("category", state)
+				.field(field)
+				.option(ComboBoxOption::new("Billing"))
+				.option(ComboBoxOption::new("Bookings"))
+				.option(ComboBoxOption::new("Marketing"))
+				.on_change(move |next| changed.lock().unwrap().state = next)
+				.on_pick(move |pick| picked.lock().unwrap().picked.push(pick))
+				.into(),
+		)
+		.child(Text(""))
+		.child(Text(""))
+		.child(Text(""))
+		.child(Text(""))
+		.child(Button("Save").on_press(move || saved.lock().unwrap().saved = true))
+}
+
+fn categories_session(events: Vec<SourceEvent>) -> Categories {
+	let categories = Arc::new(Mutex::new(Categories::default()));
+	session(
+		{
+			let categories = Arc::clone(&categories);
+			move || categories_screen(&categories)
+		},
+		events,
+	);
+
+	std::mem::take(&mut *categories.lock().unwrap())
+}
+
+fn typed(text: &str) -> impl Iterator<Item = SourceEvent> + '_ {
+	text.chars()
+		.map(|character| plain(KeyCode::Char(character)))
+}
+
+#[test]
+fn typing_and_the_arrows_pick_from_a_combobox_with_focus_in_the_field() {
+	let events = std::iter::once(plain(KeyCode::Tab))
+		.chain(typed("ing"))
+		.chain([plain(KeyCode::Down), plain(KeyCode::Down)])
+		.chain([plain(KeyCode::Enter)])
+		.collect();
+	let picked = categories_session(events);
+
+	assert_eq!(picked.picked, [ComboBoxPick::Option(1)]);
+	assert_eq!(
+		picked.state,
+		ComboBoxState {
+			text: "Bookings".to_owned(),
+			open: false,
+			active: None,
+		}
+	);
+
+	// Focus never left the field: what is typed next goes on in it.
+	let events = std::iter::once(plain(KeyCode::Tab))
+		.chain(typed("mar"))
+		.chain([plain(KeyCode::Down)])
+		.chain(typed("k"))
+		.collect();
+	let typing = categories_session(events);
+	assert_eq!(typing.state.text, "mark");
+	assert!(typing.state.open);
+}
+
+#[test]
+fn escape_closes_a_combobox_then_clears_it() {
+	let keys = |escapes: usize| {
+		std::iter::once(plain(KeyCode::Tab))
+			.chain(typed("bil"))
+			.chain(std::iter::repeat_n(plain(KeyCode::Escape), escapes))
+			.collect()
+	};
+
+	let closed = categories_session(keys(1)).state;
+	assert_eq!((closed.text.as_str(), closed.open), ("bil", false));
+	assert_eq!(categories_session(keys(2)).state, ComboBoxState::default());
+}
+
+#[test]
+fn tab_closes_a_combobox_and_moves_on() {
+	let opened = || {
+		std::iter::once(plain(KeyCode::Tab))
+			.chain(typed("b"))
+			.chain([plain(KeyCode::Down)])
+	};
+	let before = categories_session(opened().collect());
+	assert!(before.state.open);
+	assert_eq!(before.state.active, Some(0));
+
+	let events = opened()
+		.chain([plain(KeyCode::Tab), plain(KeyCode::Enter)])
+		.collect();
+	let after = categories_session(events);
+
+	assert!(!after.state.open);
+	assert!(after.picked.is_empty(), "nothing was picked");
+	assert!(after.saved, "focus moved on to Save");
 }
