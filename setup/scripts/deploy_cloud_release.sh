@@ -353,6 +353,8 @@ if ! control_plan="$(
 			s3_access_field: $s3a.key, s3_secret_field: $s3s.key,
 			control_origin: ($env["LEPTOSKIT_CLOUD_ORIGIN"].value // ""),
 			control_repo: $repo, control_old_image: $c.image, control_image: $new_image,
+			live_control_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] // ""),
+			live_hot_s3_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] // ""),
 			up_to_date: (($c.image == $new_image) and (($missing_smtp | length) == 0) and release_annotations_match($tag; $sha; $digest)),
 			patch: {
 				metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
@@ -378,6 +380,8 @@ control_origin="$(jq -r '.control_origin' <<<"$control_plan")"
 control_repo="$(jq -r '.control_repo' <<<"$control_plan")"
 control_old_image="$(jq -r '.control_old_image' <<<"$control_plan")"
 control_image="$(jq -r '.control_image' <<<"$control_plan")"
+live_control_secret_rv="$(jq -r '.live_control_secret_rv' <<<"$control_plan")"
+live_hot_s3_secret_rv="$(jq -r '.live_hot_s3_secret_rv' <<<"$control_plan")"
 control_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$control_plan")"
 jq -c '.patch' <<<"$control_plan" >"$work/control-patch.json"
 chmod 600 "$work/control-patch.json"
@@ -645,25 +649,41 @@ if [ "$notifications_configured" = yes ]; then
 	check_workload_watch_rbac "$notifications_namespace" "$hub_kind" "$notif_hint"
 fi
 
-# 5. Confirm Secret keys (names only) and prepare mode-0600 merge patches.
+# 5. Confirm Secret keys, detect field diffs, and prepare mode-0600 merge patches.
 stage="preflight: secrets"
-secret_keys() {
+read_secret_json() {
 	local ns="$1" name="$2" dest="$3"
-	kubectl -n "$ns" get secret "$name" -o json 2>"$work/secret-read.err" |
-		jq -r '(.data // {}) | keys[]' >"$dest" 2>"$work/secret-parse.err" ||
+	kubectl -n "$ns" get secret "$name" -o json >"$dest" 2>"$work/secret-read.err" ||
 		fail "cannot read Secret/$ns/$name (authorization or API error)"
+	chmod 600 "$dest"
 }
 
 require_secret_key() {
-	grep -Fxq -- "$2" "$1" || fail "Secret/$3 is missing expected key $2"
+	local file="$1" key="$2" name="$3"
+	jq -e --arg k "$key" '(.data // {}) | has($k)' "$file" >/dev/null ||
+		fail "Secret/$name is missing expected key $key"
 }
 
-secret_keys "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.keys"
-require_secret_key "$work/control-secret.keys" "$auth_field" "$control_secret"
-require_secret_key "$work/control-secret.keys" "$vault_field" "$control_secret"
-secret_keys "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.keys"
-require_secret_key "$work/hot-secret.keys" "$s3_access_field" "$hot_s3_secret"
-require_secret_key "$work/hot-secret.keys" "$s3_secret_field" "$hot_s3_secret"
+secret_differs() {
+	local live_file="$1" patch_file="$2"
+	! jq -e --slurpfile p "$patch_file" '
+		(.data // {}) as $live
+		| ($p[0].data // {}) | to_entries
+		| all(($live[.key] // null) == .value)
+	' "$live_file" >/dev/null
+}
+
+read_secret_json "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.live.json"
+require_secret_key "$work/control-secret.live.json" "$auth_field" "$control_secret"
+require_secret_key "$work/control-secret.live.json" "$vault_field" "$control_secret"
+if [ "$hot_s3_secret" = "$control_secret" ]; then
+	cp "$work/control-secret.live.json" "$work/hot-secret.live.json"
+	chmod 600 "$work/hot-secret.live.json"
+else
+	read_secret_json "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.live.json"
+fi
+require_secret_key "$work/hot-secret.live.json" "$s3_access_field" "$hot_s3_secret"
+require_secret_key "$work/hot-secret.live.json" "$s3_secret_field" "$hot_s3_secret"
 
 base64_value() { printf '%s' "$1" | base64 | tr -d '\n'; }
 
@@ -675,15 +695,32 @@ smtp_b64="$(base64_value "$smtp_url")"
 mail_b64="$(base64_value "$mail_from")"
 s3_access_b64="$(base64_value "$s3_access_key")"
 s3_secret_b64="$(base64_value "$s3_secret_key")"
-cat >"$control_secret_patch" <<EOF
+if [ "$hot_s3_secret" = "$control_secret" ]; then
+	cat >"$control_secret_patch" <<EOF
+{"data":{"$auth_field":"$auth_b64","$vault_field":"$vault_b64","smtp-url":"$smtp_b64","mail-from":"$mail_b64","$s3_access_field":"$s3_access_b64","$s3_secret_field":"$s3_secret_b64"}}
+EOF
+	chmod 600 "$control_secret_patch"
+else
+	cat >"$control_secret_patch" <<EOF
 {"data":{"$auth_field":"$auth_b64","$vault_field":"$vault_b64","smtp-url":"$smtp_b64","mail-from":"$mail_b64"}}
 EOF
-cat >"$hot_secret_patch" <<EOF
+	cat >"$hot_secret_patch" <<EOF
 {"data":{"$s3_access_field":"$s3_access_b64","$s3_secret_field":"$s3_secret_b64"}}
 EOF
-chmod 600 "$control_secret_patch" "$hot_secret_patch"
+	chmod 600 "$control_secret_patch" "$hot_secret_patch"
+fi
 unset auth_keys vault_keys s3_access_key s3_secret_key smtp_url mail_from \
 	auth_b64 vault_b64 smtp_b64 mail_b64 s3_access_b64 s3_secret_b64
+
+control_secret_changed=no
+hot_s3_secret_changed=no
+secret_differs "$work/control-secret.live.json" "$control_secret_patch" && control_secret_changed=yes
+if [ "$hot_s3_secret" != "$control_secret" ]; then
+	secret_differs "$work/hot-secret.live.json" "$hot_secret_patch" && hot_s3_secret_changed=yes
+fi
+control_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/control-secret.live.json")"
+hot_s3_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/hot-secret.live.json")"
+rm -f -- "$work/control-secret.live.json" "$work/hot-secret.live.json"
 
 write_workload_patch() {
 	local dest="$1" container="$2" image="$3" digest="$4"
@@ -742,7 +779,9 @@ dry_run_workload() {
 if [ "$preflight" = 1 ]; then
 	stage="preflight: dry run"
 	patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch" server
-	patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch" server
+	if [ "$hot_s3_secret" != "$control_secret" ]; then
+		patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch" server
+	fi
 	note "preflight would patch Secret/$CONTROL_NAMESPACE/$control_secret and Secret/$CONTROL_NAMESPACE/$hot_s3_secret"
 
 	read_resource "$CONTROL_NAMESPACE" job "$migration_job" "$work/preflight-migration.json" yes
@@ -777,21 +816,52 @@ if [ "$preflight" = 1 ]; then
 	exit 0
 fi
 
-# 7. Patch Secrets before migration.
+# 7. Patch Secrets before migration (skipping unchanged Secrets to preserve
+#    Kubernetes metadata.resourceVersion), then stamp resourceVersions onto
+#    Deployment/control's pod template so Secret updates trigger a rollout.
 stage="secrets"
-patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch"
-patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch"
+if [ "$control_secret_changed" = yes ]; then
+	patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch"
+fi
+if [ "$hot_s3_secret" != "$control_secret" ] && [ "$hot_s3_secret_changed" = yes ]; then
+	patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch"
+fi
 pass "updated auth, vault, SMTP, and hot-storage Secret fields"
 
-secret_keys "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.after.keys"
+read_secret_json "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.after.json"
 for key in "$auth_field" "$vault_field" smtp-url mail-from; do
-	require_secret_key "$work/control-secret.after.keys" "$key" "$control_secret"
+	require_secret_key "$work/control-secret.after.json" "$key" "$control_secret"
 done
-secret_keys "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.after.keys"
-for key in "$s3_access_field" "$s3_secret_field"; do
-	require_secret_key "$work/hot-secret.after.keys" "$key" "$hot_s3_secret"
-done
+control_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/control-secret.after.json")"
+if [ "$hot_s3_secret" = "$control_secret" ]; then
+	for key in "$s3_access_field" "$s3_secret_field"; do
+		require_secret_key "$work/control-secret.after.json" "$key" "$control_secret"
+	done
+	hot_s3_secret_rv="$control_secret_rv"
+else
+	read_secret_json "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.after.json"
+	for key in "$s3_access_field" "$s3_secret_field"; do
+		require_secret_key "$work/hot-secret.after.json" "$key" "$hot_s3_secret"
+	done
+	hot_s3_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/hot-secret.after.json")"
+fi
+rm -f -- "$work/control-secret.after.json" "$work/hot-secret.after.json"
 pass "verified patched Secret key names"
+
+if [ -n "$control_secret_rv" ] || [ -n "$hot_s3_secret_rv" ]; then
+	jq -c --arg c_rv "$control_secret_rv" --arg s_rv "$hot_s3_secret_rv" '
+		.spec.template.metadata.annotations += (
+			(if $c_rv != "" then {"leptoskit.dev/control-secret-rv": $c_rv} else {} end)
+			+ (if $s_rv != "" then {"leptoskit.dev/hot-s3-secret-rv": $s_rv} else {} end)
+		)
+	' "$work/control-patch.json" >"$work/control-patch.tmp"
+	mv "$work/control-patch.tmp" "$work/control-patch.json"
+	chmod 600 "$work/control-patch.json"
+	if { [ -n "$control_secret_rv" ] && [ "$live_control_secret_rv" != "$control_secret_rv" ]; } ||
+		{ [ -n "$hot_s3_secret_rv" ] && [ "$live_hot_s3_secret_rv" != "$hot_s3_secret_rv" ]; }; then
+		control_up_to_date=no
+	fi
+fi
 
 # 8. Resumable versioned migration Job before any Deployment patch.
 stage="migration"

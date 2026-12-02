@@ -122,9 +122,17 @@ Key RBAC boundaries:
 - **Job-create warning:** `create` on `jobs` is granted only in `leptoskit-cloud-control`. Job creation permits submitting arbitrary pod templates, images, and commands subject to the namespace's Pod Security, ResourceQuota, and NetworkPolicy admission controls. Never grant `create jobs` in `kube-system` or other namespaces.
 - **No delete permission:** failed migration Jobs require manual administrator inspection and deletion.
 
+## Runtime secret sync between releases
+
+To propagate changes to `LeptosKit/Runtime` in 1Password (such as updating `mail-from`, rotating `smtp-url` / S3 credentials, or adding keys to `auth-keys` / `vault-keys`) without cutting a new release:
+
+- [`setup/scripts/sync_cloud_secrets.sh`](../../setup/scripts/sync_cloud_secrets.sh) validates all six runtime fields offline (including keyring format, non-overlap between `auth-keys` and `vault-keys`, TLS-enforced `smtp-url`, and valid `mail-from`), compares them against the live Secrets without printing any values, patches only Secrets whose target fields changed, stamps Kubernetes's opaque `metadata.resourceVersion` onto `Deployment/control` (`leptoskit.dev/control-secret-rv` and `leptoskit.dev/hot-s3-secret-rv`), waits for the rolling update, and verifies `/readyz`. It never modifies container images, never creates Jobs, and never writes secret values or secret hashes into annotations or logs.
+- [`.github/workflows/sync-cloud-secrets.yml`](../../.github/workflows/sync-cloud-secrets.yml) runs `sync_cloud_secrets.sh` hourly (at minute 17) and on manual `workflow_dispatch` (with optional `dry_run: true`) on `refs/heads/main`, inside the `cloud-production` environment, sharing the `cloud-production` concurrency lock (`cancel-in-progress: false`) with `deploy-cloud-release.yml` so secret syncs never race with releases.
+- `deploy_cloud_release.sh` stamps the same `resourceVersion` annotations on release rollouts and skips patching unchanged Secrets, so a same-release replay after a 1Password edit also rolls `Deployment/control` cleanly.
+
 ## Failure semantics and replay
 
-Rollouts verify `observedGeneration`, updated/ready/current/unavailable replica counts (and revision convergence for StatefulSets), pod phase, container readiness, pod images, and (for `control`) non-optional SMTP `secretKeyRef`s. On partial failure, the adapter reports the failing stage and leaves already-completed targets serving without performing a destructive rollback (migrations must be expand/contract compatible). Rerunning the same release reuses the completed migration Job and skips re-patching workloads that already match the target image, annotations, and SMTP references.
+Rollouts verify `observedGeneration`, updated/ready/current/unavailable replica counts (and revision convergence for StatefulSets), pod phase, container readiness, pod images, and (for `control`) non-optional SMTP `secretKeyRef`s. On partial failure, the adapter reports the failing stage and leaves already-completed targets serving without performing a destructive rollback (migrations must be expand/contract compatible). Rerunning the same release reuses the completed migration Job and skips re-patching workloads that already match the target image, annotations, Secret `resourceVersion`s, and SMTP references.
 
 ## Tests and limits
 
@@ -134,6 +142,7 @@ Run the offline regression suites:
 setup/scripts/deploy_cloud_release_test.sh
 setup/scripts/tests/test_cloud_release.sh
 setup/scripts/tests/test_bootstrap_cloud_release_access.sh
+setup/scripts/tests/test_sync_cloud_secrets.sh
 ```
 
 Limits: the checked-in suites do not contact a live production cluster, push or pull real OCI images, or exercise a live 1Password account. Verify a real cluster's first rollout with `preflight_only=true` (`LK_DEPLOY_PREFLIGHT=1`) before applying and confirm real sign-in mail delivery afterward.

@@ -238,7 +238,10 @@ patch)
 	printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
 	tmp="$FAKE_STATE.tmp"
 	if [ "$kind" = "secret" ]; then
-		jq --arg k "$key" --slurpfile p "$patch_file" '.secrets[$k].data = ((.secrets[$k].data // {}) + ($p[0].data // {}))' "$FAKE_STATE" >"$tmp"
+		jq --arg k "$key" --slurpfile p "$patch_file" '
+			.secrets[$k].data = ((.secrets[$k].data // {}) + ($p[0].data // {}))
+			| .secrets[$k].metadata.resourceVersion = (((.secrets[$k].metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
+		' "$FAKE_STATE" >"$tmp"
 	else
 		jq --arg b "$bucket" --arg k "$key" --slurpfile p "$patch_file" '
 			def merge_env($base; $add):
@@ -426,7 +429,7 @@ run_adapter() {
 		LK_RUNTIME_S3_ACCESS_KEY_ID="$CANARY_S3_ID" \
 		LK_RUNTIME_S3_SECRET_ACCESS_KEY="$CANARY_S3_SECRET" \
 		LK_RUNTIME_SMTP_URL="$CANARY_SMTP" \
-		LK_RUNTIME_MAIL_FROM="$CANARY_MAIL" \
+		LK_RUNTIME_MAIL_FROM="${TEST_MAIL_FROM:-$CANARY_MAIL}" \
 		RELEASE_TAG="$tag" \
 		RELEASE_SHA="${TEST_RELEASE_SHA:-$DEFAULT_RELEASE_SHA}" \
 		CONTROL_DIGEST="${TEST_CONTROL_DIGEST:-$DEFAULT_CONTROL_DIGEST}" \
@@ -540,11 +543,24 @@ fi
 run_adapter
 if [ "$rc" -eq 0 ] &&
 	grep -Fq "reused completed migration Job/leptoskit-cloud-control/$MIGRATION_JOB" "$case_dir/stdout.log" &&
+	! grep -Fq "patch secret" "$case_dir/mutations.log" &&
 	! grep -Fq "create job" "$case_dir/mutations.log" &&
 	! grep -Fq "patch deployment" "$case_dir/mutations.log"; then
-	pass_case "Idempotent replay reuses completed migration Job and skips patching up-to-date Deployments"
+	pass_case "Idempotent replay reuses completed migration Job and skips patching unchanged Secrets and Deployments"
 else
 	fail_case "Idempotent replay failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3b: Updating mail-from on same-release replay patches control-secrets and rolls Deployment/control ---
+: >"$case_dir/mutations.log"
+TEST_MAIL_FROM="LeptosKit Cloud <updated@example.com>" run_adapter
+if [ "$rc" -eq 0 ] &&
+	[ "$(cat "$case_dir/mutations.log")" = "$(printf '%s\n' "patch secret leptoskit-cloud-control/control-secrets" "patch deployment leptoskit-cloud-control/control")" ] &&
+	jq -e '.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "3"' "$case_dir/state.json" >/dev/null &&
+	! grep -Fq "updated@example.com" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log"; then
+	pass_case "Same-release replay with updated mail-from patches control-secrets and rolls Deployment/control via resourceVersion"
+else
+	fail_case "Same-release mail-from update failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 4: Stale tag guard fails before any Secret patch, Job create, or Deployment patch ---
