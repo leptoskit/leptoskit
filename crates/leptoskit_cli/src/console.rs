@@ -198,13 +198,9 @@ pub(crate) fn open_service(data: &Path, projects: Vec<PathBuf>, url: &str) -> Re
 			.infra
 			.and_then(leptoskit_config::infra::InfraConfig::into_managed)
 			.context("registration requires the managed application infrastructure preset")?;
-		let environment = infra
-			.plugins
-			.analytics
-			.map_or_else(|| "production".into(), |a| a.environment);
 		store.register(&Project {
+			environment: environment(&infra.plugins),
 			id: infra.name,
-			environment,
 			root,
 			revision: 0,
 		})?;
@@ -216,6 +212,14 @@ pub(crate) fn open_service(data: &Path, projects: Vec<PathBuf>, url: &str) -> Re
 		)
 	})?;
 	Service::new(store, &key, url)
+}
+
+/// The deployment a managed repository registers as: the environment its
+/// APM plugin reports, under the plugin's new or old table, or `production`.
+fn environment(plugins: &leptoskit_config::infra::InfraPlugins) -> String {
+	plugins
+		.apm()
+		.map_or_else(|| "production".into(), |apm| apm.environment.clone())
 }
 
 pub(crate) fn data_directory(explicit: Option<PathBuf>) -> Result<PathBuf> {
