@@ -102,6 +102,30 @@ impl DevSession {
 		self.seen.join("\n")
 	}
 
+	/// What keeps `dev` from stopping: the processes still in its group, and
+	/// what each of its own threads waits on, where `ps` can say.
+	fn still_running(&self) -> String {
+		let group = self.child.id().to_string();
+		let ps = |args: &[&str]| {
+			Command::new("ps").args(args).output().map_or_else(
+				|error| format!("(ps failed: {error})"),
+				|output| String::from_utf8_lossy(&output.stdout).into_owned(),
+			)
+		};
+		let processes: Vec<String> = ps(&["-eo", "pgid=,pid=,ppid=,stat=,etime=,args="])
+			.lines()
+			.filter(|line| line.split_whitespace().next() == Some(group.as_str()))
+			.map(str::to_owned)
+			.collect();
+		let threads = ps(&["-L", "-o", "tid,stat,wchan:32,comm", "-p", &group]);
+
+		format!(
+			"Still running in its group (pgid pid ppid stat elapsed command):\n{}\n\nIts \
+			 threads:\n{threads}",
+			processes.join("\n")
+		)
+	}
+
 	/// Sends `SIGTERM` and requires a clean exit.
 	pub fn stop(mut self) {
 		let terminated = Command::new("kill")
@@ -115,11 +139,14 @@ impl DevSession {
 				break status;
 			}
 
-			assert!(
-				std::time::Instant::now() < deadline,
-				"`leptoskit dev` did not stop within 15 seconds after SIGTERM; it printed:\n{}",
-				self.printed()
-			);
+			if std::time::Instant::now() >= deadline {
+				let left = self.still_running();
+				panic!(
+					"`leptoskit dev` did not stop within 15 seconds after \
+					 SIGTERM.\n\n{left}\n\nIt printed:\n{}",
+					self.printed()
+				);
+			}
 
 			std::thread::sleep(std::time::Duration::from_millis(20));
 		};
