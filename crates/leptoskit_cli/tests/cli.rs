@@ -1096,6 +1096,74 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 	dev.stop();
 }
 
+/// `SIGTERM` while `leptoskit dev` starts stops it then, not once its builds
+/// finish: the build it's waiting on is stopped, and nothing after it starts.
+/// Here `cargo build` never finishes; every other cargo command is the real
+/// one, offline, with the repository's lock file.
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_stops_on_sigterm_while_a_build_runs() {
+	use std::os::unix::fs::PermissionsExt as _;
+	use std::time::Duration;
+
+	let scratch = Scratch::new("dev-stop-building");
+	let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let created = leptoskit(
+		&scratch.path,
+		&[
+			"new",
+			"stops",
+			"--sdk-path",
+			sdk.to_str().expect("UTF-8 repository path"),
+		],
+	);
+	assert!(created.status.success(), "{}", stderr(&created));
+	let project = scratch.path.join("stops");
+	std::fs::copy(sdk.join("Cargo.lock"), project.join("Cargo.lock")).expect("copy Cargo.lock");
+	let tools = scratch.path.join("tools");
+	std::fs::create_dir_all(&tools).expect("create tools");
+	let cargo = tools.join("cargo");
+	std::fs::write(
+		&cargo,
+		"#!/bin/sh\nfor argument in \"$@\"; do\n\tif [ \"$argument\" = build ]; then\n\t\twhile \
+		 :; do sleep 1; done\n\tfi\ndone\nexec \"$REAL_CARGO\" \"$@\"\n",
+	)
+	.expect("write cargo");
+	std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod cargo");
+	let path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(
+		&std::env::var_os("PATH").unwrap_or_default(),
+	)))
+	.expect("PATH");
+	let port = std::net::TcpListener::bind("127.0.0.1:0")
+		.and_then(|listener| listener.local_addr())
+		.expect("a free port")
+		.port()
+		.to_string();
+
+	let mut command = Command::new(env!("CARGO_BIN_EXE_leptoskit"));
+	command
+		.current_dir(&project)
+		.args([
+			"dev",
+			"--platform",
+			"web",
+			"--port",
+			&port,
+			"--no-secrets",
+			"--no-devtools",
+		])
+		.env("PATH", path)
+		.env("CARGO", &cargo)
+		.env("REAL_CARGO", env!("CARGO"))
+		.env("CARGO_NET_OFFLINE", "true");
+	let mut dev = DevSession::from_command(command);
+	// Printed before the first build starts.
+	dev.expect("watching", Duration::from_mins(2));
+	// Long enough for that build's cargo to be running.
+	std::thread::sleep(Duration::from_secs(2));
+	dev.stop();
+}
+
 #[cfg(unix)]
 #[test]
 fn abandoning_a_dev_session_closes_its_descendants_output_pipes() {
