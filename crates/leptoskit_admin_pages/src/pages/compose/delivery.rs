@@ -398,7 +398,9 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		let (changes, taken) = writing.scheduling().changes.get_value();
 		changes != taken
 	});
-	let card = components::card("3 · Delivery").test_id("composer-delivery");
+	let card = components::card("3 · Delivery")
+		.station(crate::send_workings::DRAWER, "Deliver", "launch_campaign")
+		.test_id("composer-delivery");
 	let editable = draft.editable && writing.is_some();
 
 	let Some(writing) = writing.filter(|_| draft.editable) else {

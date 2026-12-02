@@ -63,6 +63,7 @@ pub fn card(title: impl Into<String>) -> Card {
 		title: title.into(),
 		aside: None,
 		workings: None,
+		station: None,
 		test_id: None,
 		body: Vec::new(),
 	}
@@ -73,6 +74,8 @@ pub struct Card {
 	title: String,
 	aside: Option<String>,
 	workings: Option<(String, String)>,
+	/// The station the mint tab opens the drawer at.
+	station: Option<String>,
 	test_id: Option<String>,
 	body: Vec<Element>,
 }
@@ -90,6 +93,20 @@ impl Card {
 	#[must_use]
 	pub fn workings(mut self, drawer: impl Into<String>, source: impl Into<String>) -> Self {
 		self.workings = Some((drawer.into(), source.into()));
+		self
+	}
+
+	/// Gives the card a mint tab that opens Workings drawer `drawer` at
+	/// `station`, labelled with `source` in Workings mode.
+	#[must_use]
+	pub fn station(
+		mut self,
+		drawer: impl Into<String>,
+		station: impl Into<String>,
+		source: impl Into<String>,
+	) -> Self {
+		self.workings = Some((drawer.into(), source.into()));
+		self.station = Some(station.into());
 		self
 	}
 
@@ -128,18 +145,26 @@ impl Card {
 		if let Some((drawer, source)) = &self.workings {
 			header = header
 				.child(View().class("grow"))
-				.child(mint_tab(drawer, source));
+				.child(match &self.station {
+					Some(station) => station_tab(drawer, station, source),
+					None => mint_tab(drawer, source),
+				});
 		}
 
 		let open = self.workings.as_ref().is_some_and(|(drawer, _)| {
-			crate::workings::Workings::current().is_some_and(|workings| workings.is_open(drawer))
+			crate::workings::Workings::current().is_some_and(|workings| {
+				match &self.station {
+					Some(station) => workings.is_open_at(drawer, station),
+					None => workings.is_open(drawer),
+				}
+			})
 		});
 		let mut card = View()
 			.class(if open { style::CARD_OPEN } else { style::CARD })
 			.child(header)
 			.children(self.body);
 
-		if let Some((drawer, _)) = self.workings {
+		if let Some((drawer, _)) = self.workings.filter(|_| self.station.is_none()) {
 			card = card.test_id(format!("card:{drawer}"));
 		}
 
@@ -199,6 +224,61 @@ pub fn mint_tab(drawer: &str, source: &str) -> Element {
 		.child(Text("Workings"))
 		.child(
 			Text(source)
+				.class(style::MINT_SOURCE)
+				.test_id("mint-source"),
+		)
+}
+
+/// A mint tab that opens drawer `drawer` at one of its stations:
+/// `workings-tab:<drawer>:<station>`.
+pub fn station_tab(drawer: &str, station: &str, source: &str) -> Element {
+	let id = format!("workings-tab:{drawer}:{}", station.to_lowercase());
+	let label = format!("Show workings: {station}, {source}");
+
+	if let Some(workings) = crate::workings::Workings::current() {
+		let open = workings.is_open_at(drawer, station);
+		let mode = workings.mode.get();
+		let here = FocusRequest::new();
+		let (drawer, station) = (drawer.to_owned(), station.to_owned());
+
+		return Pressable(label)
+			.class(match (open, mode) {
+				(true, _) => style::MINT_TAB_OPEN,
+				(false, true) => style::MINT_TAB,
+				(false, false) => style::MINT_TAB_QUIET,
+			})
+			.aria_expanded(open)
+			.test_id(id)
+			.focus_on(here)
+			.on_press(move || workings.toggle_station_of(&drawer, &station, Some(here)))
+			.child(
+				View()
+					.class(if open {
+						style::MINT_PIECE_OPEN
+					} else {
+						style::MINT_PIECE
+					})
+					.test_id("mint-piece"),
+			)
+			.child(Text("Workings"))
+			.children(mode.then(|| {
+				Text(source.to_owned())
+					.class(if open {
+						style::MINT_SOURCE_OPEN
+					} else {
+						style::MINT_SOURCE
+					})
+					.test_id("mint-source")
+			}));
+	}
+
+	Pressable(label)
+		.class(style::MINT_TAB)
+		.test_id(id)
+		.child(View().class(style::MINT_PIECE).test_id("mint-piece"))
+		.child(Text("Workings"))
+		.child(
+			Text(source.to_owned())
 				.class(style::MINT_SOURCE)
 				.test_id("mint-source"),
 		)

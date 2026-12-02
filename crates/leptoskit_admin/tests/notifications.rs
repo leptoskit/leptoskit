@@ -800,11 +800,16 @@ async fn a_save_writes_the_fields_and_a_stale_one_says_who_changed_it() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::OK, "{body}");
-	assert_eq!(
-		serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-		serde_json::json!({ "Saved": { "revision": 2 } })
-	);
+	let answer = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+	assert_eq!(answer["Saved"]["revision"], 2, "{body}");
 	let saved = campaign(&notifications, id).await;
+	// It answers what it saved, which the page's Workings are drawn from:
+	// the service's own spec, and no audience yet.
+	assert_eq!(
+		answer["Saved"]["held"],
+		serde_json::json!({ "spec": serde_json::to_value(&saved.draft.spec).unwrap() }),
+		"{body}"
+	);
 	assert_eq!(saved.draft.spec.title, "Half price");
 	assert_eq!(saved.draft.spec.options.link.as_deref(), Some("/shop"));
 	assert_eq!(saved.draft.spec.options.push_ttl, Some(3600));
@@ -867,6 +872,172 @@ async fn a_save_writes_the_fields_and_a_stale_one_says_who_changed_it() {
 	assert!(body.contains("Refused") && body.contains("name"), "{body}");
 	assert_eq!(campaign(&notifications, id).await.revision, 3);
 	assert!(!body.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+}
+
+/// A filled draft to a topic, as Grace saved it.
+async fn filled_draft(
+	notifications: &NotificationsFixture,
+) -> leptoskit_notifications::campaign::SavedCampaign {
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::CreateCampaign {
+			draft: serde_json::from_value(serde_json::json!({
+				"name": "Spring sale",
+				"spec": {
+					"category": "news",
+					"title": "Half price \"today\"",
+					"body": "Everything in the shop, today only.",
+					"data": "{\"sale\": \"spring\"}",
+					"options": {
+						"link": "/shop",
+						"badge": "unread",
+						"priority": "high",
+						"android": { "channel_id": "offers" }
+					}
+				},
+				"target": { "topic": "news" }
+			}))
+			.unwrap(),
+			by: "grace@example.com".into(),
+		})
+		.await
+		.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_composers_workings_show_the_saved_send_as_rust() {
+	let (notifications, world, mut ada) = composing().await;
+	let saved = filled_draft(&notifications).await;
+	let path = format!("{BASE}/notifications/campaigns/{}/edit", saved.id);
+
+	let (status, html) = page(&world, &mut ada, &path).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
+	let outline = outline(&html);
+	let anonymous = |text: String| text.replace(&saved.id.to_string(), "<draft>");
+
+	// The drawer: five stations, each with the draft's own values.
+	insta::assert_snapshot!(
+		"composer_workings",
+		anonymous(subtree(&outline, "drawer:notification"))
+	);
+
+	// Each card has a mint tab to its station.
+	for (card, station) in [
+		("composer-message", "write"),
+		("composer-audience", "address"),
+		("composer-delivery", "deliver"),
+		("composer-review", "check"),
+		("proofs", "deliver"),
+	] {
+		assert!(
+			subtree(&outline, card).contains(&format!("[workings-tab:notification:{station}]")),
+			"{card} has no tab to {station}\n{outline}"
+		);
+	}
+
+	// The review: the Workings in five lines, and the send as Rust, which
+	// is the generator's, written from what the service holds.
+	insta::assert_snapshot!(
+		"review_workings",
+		anonymous(subtree(&outline, "review:workings"))
+	);
+	let key = leptoskit_notifications::campaign::launch_key(saved.id, saved.revision);
+	let rust = leptoskit_admin_pages::send_code::send(
+		&key,
+		&saved.draft.spec,
+		saved.draft.target.as_ref().unwrap(),
+		false,
+	);
+	let call = subtree(&outline, "review:call");
+
+	// An outline trims each line's indent; the page keeps it.
+	for line in rust.lines() {
+		assert!(
+			call.contains(&format!("{:?}", line.trim_start())),
+			"{line}\n{call}"
+		);
+	}
+
+	assert!(call.contains("label=\"Copy as Rust\""), "{call}");
+	assert!(
+		!call.contains("launch_campaign(id"),
+		"the call in words is gone"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sent_campaigns_workings_hold_what_was_sent() {
+	let (notifications, world, mut ada) = composing().await;
+	let saved = filled_draft(&notifications).await;
+	notifications
+		.app()
+		.call(leptoskit_notifications::campaign::LaunchCampaign {
+			id: saved.id,
+			revision: saved.revision,
+			by: "grace@example.com".into(),
+			broadcast: false,
+		})
+		.await
+		.unwrap();
+
+	let path = format!("{BASE}/notifications/campaigns/{}", saved.id);
+	let (status, html) = page(&world, &mut ada, &path).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	let drawer = subtree(&outline(&html), "drawer:notification");
+
+	// Deliver is the send the service made, written as the app would make
+	// it again, under the key it was made with.
+	let key = leptoskit_notifications::campaign::launch_key(saved.id, saved.revision);
+	let rust = leptoskit_admin_pages::send_code::send(
+		&key,
+		&saved.draft.spec,
+		saved.draft.target.as_ref().unwrap(),
+		false,
+	);
+
+	let shown = code_texts(&drawer).join("\n");
+	let written: Vec<String> = rust.lines().map(without_spaces).collect();
+	assert!(shown.contains(&written.join("\n")), "{rust}\n---\n{shown}");
+
+	// Check and Fan out are what it came to.
+	assert!(drawer.contains("Counted: matched"), "{drawer}");
+	assert!(drawer.contains(&format!("{key:?}")), "{drawer}");
+}
+
+/// `text` without its spaces: the drawer colours code in spans, and an
+/// outline doesn't keep a span of spaces.
+fn without_spaces(text: &str) -> String {
+	text.chars().filter(|character| *character != ' ').collect()
+}
+
+/// Each line of code in `outline`, its coloured spans joined, without
+/// spaces.
+fn code_texts(outline: &str) -> Vec<String> {
+	let mut lines = Vec::new();
+	let mut under: Option<usize> = None;
+
+	for line in outline.lines() {
+		let depth = line.len() - line.trim_start().len();
+
+		if under.is_some_and(|top| depth <= top) {
+			under = None;
+		}
+
+		if under.is_some() {
+			let text = line.trim();
+			let text = serde_json::from_str::<String>(text).unwrap_or_else(|_| text.to_owned());
+			if let Some(last) = lines.last_mut() {
+				let last: &mut String = last;
+				last.push_str(&without_spaces(&text));
+			}
+		} else if line.contains("[code-text]") {
+			under = Some(depth);
+			lines.push(String::new());
+		}
+	}
+
+	lines
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1188,6 +1359,7 @@ async fn the_estimate_answers_the_services_own_counts() {
 			"devices": "1 with a device",
 			"platforms": [["iOS and macOS", "1"]],
 			"exact": true,
+			"matched": service.targeted,
 		})
 	);
 
@@ -1454,12 +1626,16 @@ async fn each_audience_saves_into_the_drafts_target() {
 		.await;
 		assert_eq!(status, StatusCode::OK, "{body}");
 		revision += 1;
-		assert_eq!(
-			serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-			serde_json::json!({ "Saved": { "revision": revision } })
-		);
+		let answer = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+		assert_eq!(answer["Saved"]["revision"], revision, "{body}");
 		let saved = campaign(&notifications, id).await;
 		assert_eq!(saved.draft.target.as_ref(), Some(&target));
+		// The answer holds the target saved, for the Workings.
+		assert_eq!(
+			answer["Saved"]["held"]["target"],
+			serde_json::to_value(&target).unwrap(),
+			"{body}"
+		);
 	}
 
 	// A save without an audience keeps the one the draft has: a page whose
@@ -1807,11 +1983,13 @@ async fn a_delivery_saves_as_the_services_schedule_and_one_that_has_passed_is_re
 	)
 	.await;
 	revision += 1;
-	assert_eq!(
-		answer,
-		serde_json::json!({ "Saved": { "revision": revision } })
-	);
+	assert_eq!(answer["Saved"]["revision"], revision, "{answer}");
 	let spec = campaign(&notifications, id).await.draft.spec;
+	// The answer holds the schedule saved, for the Workings.
+	assert_eq!(
+		answer["Saved"]["held"]["spec"],
+		serde_json::to_value(&spec).unwrap()
+	);
 	assert_eq!(
 		spec.visible_at,
 		Some(chrono::Utc.with_ymd_and_hms(year, 1, 15, 14, 0, 0).unwrap())
@@ -1830,11 +2008,12 @@ async fn a_delivery_saves_as_the_services_schedule_and_one_that_has_passed_is_re
 	)
 	.await;
 	revision += 1;
-	assert_eq!(
-		answer,
-		serde_json::json!({ "Saved": { "revision": revision } })
-	);
+	assert_eq!(answer["Saved"]["revision"], revision, "{answer}");
 	let spec = campaign(&notifications, id).await.draft.spec;
+	assert_eq!(
+		answer["Saved"]["held"]["spec"],
+		serde_json::to_value(&spec).unwrap()
+	);
 	assert_eq!(spec.visible_at, None);
 	assert_eq!(spec.expires_at, None);
 	assert_eq!(
@@ -1848,11 +2027,12 @@ async fn a_delivery_saves_as_the_services_schedule_and_one_that_has_passed_is_re
 	// Now clears the schedule.
 	let answer = save(delivery("Now", "", "Europe/London", ""), revision).await;
 	revision += 1;
-	assert_eq!(
-		answer,
-		serde_json::json!({ "Saved": { "revision": revision } })
-	);
+	assert_eq!(answer["Saved"]["revision"], revision, "{answer}");
 	let spec = campaign(&notifications, id).await.draft.spec;
+	assert_eq!(
+		answer["Saved"]["held"]["spec"],
+		serde_json::to_value(&spec).unwrap()
+	);
 	assert_eq!((spec.visible_at, spec.local_time), (None, None));
 
 	// Saving a schedule is no more an event than saving the message.

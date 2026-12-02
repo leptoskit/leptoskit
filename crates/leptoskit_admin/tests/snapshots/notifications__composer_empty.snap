@@ -11,179 +11,216 @@ main [main]
       "All drafts"
     div [save-status] role=status
       "Saved just now by ada@example.com"
-    div [composer-message]
-      "1 · Message"
-      div [field:name]
-        "Internal name"
-        span [counter:name]
-          "21 / 120 bytes"
-        input placeholder=""
-        "Only the people writing it see this."
-      div [field:category]
-        "Category"
-        span [counter:category]
-          "0 / 64 bytes"
-        input placeholder=""
-        "What people opt out of, such as marketing or billing. Someone who opted out of it won't get this."
-      div [field:title]
-        "Title"
-        span [counter:title]
-          "0 / 200 bytes"
-        input placeholder=""
-      div [field:body]
-        "Body"
-        span [counter:body]
-          "0 / 2,000 bytes"
-        "Limits are in bytes, not letters: é is two, and most emoji four."
-      div [field:image]
-        "Image"
-        span [counter:image]
-          "0 / 1,024 bytes"
-        input placeholder=""
-        "An https address. iOS shows it only when your app has a Notification Service Extension; Android and the web show it as it is."
-      div [field:link]
-        "Link"
-        span [counter:link]
-          "0 / 1,024 bytes"
-        input placeholder=""
-        "Where a tap goes: a path in your app, such as /orders/42, or an https address."
-      button [advanced]
-        "Advanced"
-      section [advanced-panel]
-        div [field:kind]
-          "What it is"
-          div role=radiogroup label="What it is"
-            button role=radio label="A notification"
-              "A notification"
-            button role=radio label="A silent data message"
-              "A silent data message"
-        div [field:sound]
-          "Sound"
-          div role=radiogroup label="Sound"
-            button role=radio label="The platform decides"
-              "The platform decides"
-            button role=radio label="The default sound"
-              "The default sound"
-            button role=radio label="No sound"
-              "No sound"
-            button role=radio label="One of your app's"
-              "One of your app's"
-        div [field:badge]
-          "Badge"
-          div role=radiogroup label="Badge"
-            button role=radio label="Leave it"
-              "Leave it"
-            button role=radio label="A number"
-              "A number"
-            button role=radio label="Their unread count"
-              "Their unread count"
-        div [field:priority]
-          "Priority"
-          div role=radiogroup label="Priority"
-            button role=radio label="Each platform's default"
-              "Each platform's default"
-            button role=radio label="High: wake the device now"
-              "High: wake the device now"
-            button role=radio label="Normal: save battery"
-              "Normal: save battery"
-        div [field:data]
-          "Data"
-          span [counter:data]
-            "0 / 4,096 bytes"
-          "A JSON object your app's code receives with it, such as {\"order\": \"42\"}."
-        div [field:collapse-key]
-          "Collapse key"
-          span [counter:collapse-key]
-            "0 / 32 bytes"
+    div [margin-rail]
+      div [composer-message]
+        "1 · Message"
+        button [workings-tab:notification:write] label="Show workings: Write, SendSpec"
+          div [mint-piece]
+          "Workings"
+          span [mint-source]
+            "SendSpec"
+        div [field:name]
+          "Internal name"
+          span [counter:name]
+            "21 / 120 bytes"
           input placeholder=""
-          "A later push with the same key replaces this one if a device hasn't shown it yet. Letters, digits, - and _."
-        div [field:push-ttl]
-          "Push lifetime, in seconds"
-          input placeholder=""
-          "How long a provider may hold the push for a device it can't reach, up to 2,419,200 (28 days). 0 is now or never. Empty leaves it to the expiry and each provider."
-        div [field:channel]
-          "Android channel"
-          span [counter:channel]
+          "Only the people writing it see this."
+        div [field:category]
+          "Category"
+          span [counter:category]
             "0 / 64 bytes"
           input placeholder=""
-          "The id your app gave the channel when it configured it. A channel the device doesn't have falls back to your app's default."
-    div [composer-audience]
-      "2 · Audience"
-      div [field:audience]
-        "Who it goes to"
-        div role=radiogroup label="Who it goes to"
-          button role=radio label="Everyone"
-            "Everyone"
-          button role=radio label="A topic"
-            "A topic"
-          button role=radio label="People who match…"
-            "People who match…"
-      button [audience-more]
-        "Advanced"
-      section [audience-more-panel]
-        button [audience:people]
-          "Specific people"
-        "Up to 1,000 people, named by the ids your app gives them in the service."
-      "Choose who it goes to. Nothing is sent from here yet."
-      div [audience-meter]
-        div role=status
-          "Choose who it goes to, and it's counted here."
-    div [composer-delivery]
-      "3 · Delivery"
-      div [field:when]
-        "When"
-        div role=radiogroup label="When"
-          button role=radio label="Now"
-            "Now"
-          button role=radio label="At a time"
-            "At a time"
-          button role=radio label="On each person's clock"
-            "On each person's clock"
-      div [field:expires]
-        "Expires"
-        input placeholder="YYYY-MM-DDTHH:MM"
-        "When it stops showing, in the inbox and on devices that haven't shown it yet. Empty: it stays until read."
-      span [delivery-words]
-        "Goes: Now"
-      div [composer-test]
-        "Test on my devices"
-        "Pushes the draft as it's saved to your own devices now, whatever its schedule. Nobody else gets it, no inbox row is written, and the campaign's trail records it."
-        span [devices-note]
-          "You have no devices enrolled in the notifications service. Sign in to your app on a phone, or in a browser that allows notifications, and a test can reach it."
-        button [test-send]
+          "What people opt out of, such as marketing or billing. Someone who opted out of it won't get this."
+        div [field:title]
+          "Title"
+          span [counter:title]
+            "0 / 200 bytes"
+          input placeholder=""
+        div [field:body]
+          "Body"
+          span [counter:body]
+            "0 / 2,000 bytes"
+          "Limits are in bytes, not letters: é is two, and most emoji four."
+        div [field:image]
+          "Image"
+          span [counter:image]
+            "0 / 1,024 bytes"
+          input placeholder=""
+          "An https address. iOS shows it only when your app has a Notification Service Extension; Android and the web show it as it is."
+        div [field:link]
+          "Link"
+          span [counter:link]
+            "0 / 1,024 bytes"
+          input placeholder=""
+          "Where a tap goes: a path in your app, such as /orders/42, or an https address."
+        button [advanced]
+          "Advanced"
+        section [advanced-panel]
+          div [field:kind]
+            "What it is"
+            div role=radiogroup label="What it is"
+              button role=radio label="A notification"
+                "A notification"
+              button role=radio label="A silent data message"
+                "A silent data message"
+          div [field:sound]
+            "Sound"
+            div role=radiogroup label="Sound"
+              button role=radio label="The platform decides"
+                "The platform decides"
+              button role=radio label="The default sound"
+                "The default sound"
+              button role=radio label="No sound"
+                "No sound"
+              button role=radio label="One of your app's"
+                "One of your app's"
+          div [field:badge]
+            "Badge"
+            div role=radiogroup label="Badge"
+              button role=radio label="Leave it"
+                "Leave it"
+              button role=radio label="A number"
+                "A number"
+              button role=radio label="Their unread count"
+                "Their unread count"
+          div [field:priority]
+            "Priority"
+            div role=radiogroup label="Priority"
+              button role=radio label="Each platform's default"
+                "Each platform's default"
+              button role=radio label="High: wake the device now"
+                "High: wake the device now"
+              button role=radio label="Normal: save battery"
+                "Normal: save battery"
+          div [field:data]
+            "Data"
+            span [counter:data]
+              "0 / 4,096 bytes"
+            "A JSON object your app's code receives with it, such as {\"order\": \"42\"}."
+          div [field:collapse-key]
+            "Collapse key"
+            span [counter:collapse-key]
+              "0 / 32 bytes"
+            input placeholder=""
+            "A later push with the same key replaces this one if a device hasn't shown it yet. Letters, digits, - and _."
+          div [field:push-ttl]
+            "Push lifetime, in seconds"
+            input placeholder=""
+            "How long a provider may hold the push for a device it can't reach, up to 2,419,200 (28 days). 0 is now or never. Empty leaves it to the expiry and each provider."
+          div [field:channel]
+            "Android channel"
+            span [counter:channel]
+              "0 / 64 bytes"
+            input placeholder=""
+            "The id your app gave the channel when it configured it. A channel the device doesn't have falls back to your app's default."
+      div [composer-audience]
+        "2 · Audience"
+        button [workings-tab:notification:address] label="Show workings: Address, SendTarget"
+          div [mint-piece]
+          "Workings"
+          span [mint-source]
+            "SendTarget"
+        div [field:audience]
+          "Who it goes to"
+          div role=radiogroup label="Who it goes to"
+            button role=radio label="Everyone"
+              "Everyone"
+            button role=radio label="A topic"
+              "A topic"
+            button role=radio label="People who match…"
+              "People who match…"
+        button [audience-more]
+          "Advanced"
+        section [audience-more-panel]
+          button [audience:people]
+            "Specific people"
+          "Up to 1,000 people, named by the ids your app gives them in the service."
+        "Choose who it goes to. Nothing is sent from here yet."
+        div [audience-meter]
+          div role=status
+            "Choose who it goes to, and it's counted here."
+      div [composer-delivery]
+        "3 · Delivery"
+        button [workings-tab:notification:deliver] label="Show workings: Deliver, launch_campaign"
+          div [mint-piece]
+          "Workings"
+          span [mint-source]
+            "launch_campaign"
+        div [field:when]
+          "When"
+          div role=radiogroup label="When"
+            button role=radio label="Now"
+              "Now"
+            button role=radio label="At a time"
+              "At a time"
+            button role=radio label="On each person's clock"
+              "On each person's clock"
+        div [field:expires]
+          "Expires"
+          input placeholder="YYYY-MM-DDTHH:MM"
+          "When it stops showing, in the inbox and on devices that haven't shown it yet. Empty: it stays until read."
+        span [delivery-words]
+          "Goes: Now"
+        div [composer-test]
           "Test on my devices"
-    div [composer-review]
-      "4 · Review"
-      div [review:message]
-        "Message"
-        "No title yet"
-      div [review:audience]
-        "Audience"
-        "no audience"
-      div [review:when]
-        "When"
-        "Now, as soon as it's sent"
-      div [review:who-may]
-        "Who may"
-        "Your account may send this. Sending to everyone, or to more than 10,000 people, needs the notifications.broadcast role, which your account doesn't have."
-      div [review:call]
-        "What sending it calls, as the app"
-        div [code]
-          div [code-line]
-            span [code-text]
-              "launch_campaign(id, revision: 1, by: you)"
-          div [code-line]
-            span [code-text]
-              "→ Send { idempotency_key: \"campaign:<draft>:r1\", spec, target, validate_only: false }"
-          button [copy] label="Copy as the call"
-            "Copy"
-        "The key is this revision's: pressing twice, or a retry, sends once. Saving again makes a new revision, which the admin counts again before sending."
-      button [review-send]
-        "Review and send"
-      "Choose who it goes to first."
+          "Pushes the draft as it's saved to your own devices now, whatever its schedule. Nobody else gets it, no inbox row is written, and the campaign's trail records it."
+          span [devices-note]
+            "You have no devices enrolled in the notifications service. Sign in to your app on a phone, or in a browser that allows notifications, and a test can reach it."
+          button [test-send]
+            "Test on my devices"
+      div [composer-review]
+        "4 · Review"
+        button [workings-tab:notification:check] label="Show workings: Check, check_send"
+          div [mint-piece]
+          "Workings"
+          span [mint-source]
+            "check_send"
+        div [review:message]
+          "Message"
+          "No title yet"
+        div [review:audience]
+          "Audience"
+          "no audience"
+        div [review:when]
+          "When"
+          "Now, as soon as it's sent"
+        div [review:who-may]
+          "Who may"
+          "Your account may send this. Sending to everyone, or to more than 10,000 people, needs the notifications.broadcast role, which your account doesn't have."
+        div [review:workings]
+          "Workings"
+          div [review-workings:write]
+            "Write"
+            "no category · no title yet · no options"
+          div [review-workings:address]
+            "Address"
+            "no audience yet"
+          div [review-workings:check]
+            "Check"
+            "1 problem"
+          div [review-workings:fan-out]
+            "Fan out"
+            "1"
+            "sends"
+            "row · batches once counted"
+          div [review-workings:deliver]
+            "Deliver"
+            "goes now · revision 1, sent once"
+        div [review:call]
+          "The send launching makes, as the app's Rust"
+          "Choose who it goes to first: the call needs an audience."
+          "As saved. The key is this revision's: pressing twice, or a retry, sends once. Saving again makes a new revision, which the admin counts again before sending."
+        button [review-send]
+          "Review and send"
+        "Choose who it goes to first."
     div [proofs]
       "Proofs"
       "approximate"
+      button [workings-tab:notification:deliver] label="Show workings: Deliver, preview_push"
+        div [mint-piece]
+        "Workings"
+        span [mint-source]
+          "preview_push"
       "Drawn on paper, not by each device: where lines break is approximate. The bytes are the service's own, measured by the code that sends."
       span [unmeasured]
         "Not measured yet: a category is 1 to 64 bytes."
@@ -216,3 +253,347 @@ main [main]
         "No title yet"
         "no category yet · just now"
         "The inbox keeps the whole message, on every device."
+aside [drawer-aside] label="Workings"
+  div [drawer:notification] label="Workings: This draft, as the send it makes"
+    "Workings"
+    "This draft, as the send it makes"
+    div [drawer-changed] role=status
+    button [workings-close] label="Close workings (W)"
+      "Close"
+    div [drawer-scroll]
+      div [station:write]
+        div [station-dot]
+        div [station-head]
+          "Write"
+          "SendSpec, as saved"
+        button [station-toggle] label="Write station"
+          "▾"
+        div [station-body]
+          "The message as the admin's server saved it, in Rust: what launching sends. Every field is written,"
+          "options"
+          "too, and one the composer doesn't show is kept as it is."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendSpec"
+                "{"
+            div [code-line]
+              "2"
+              span [code-text]
+                "category"
+                ":"
+                "String"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "title"
+                ":"
+                "String"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "4"
+              span [code-text]
+                "body"
+                ":"
+                "String"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "data"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "6"
+              span [code-text]
+                "visible_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "7"
+              span [code-text]
+                "expires_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "8"
+              span [code-text]
+                "options"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageOptions"
+                "{"
+            div [code-line]
+              "9"
+              span [code-text]
+                "kind"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageKind"
+                ":"
+                ":"
+                "Notification"
+                ","
+            div [code-line]
+              "10"
+              span [code-text]
+                "priority"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "11"
+              span [code-text]
+                "image"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "12"
+              span [code-text]
+                "sound"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "13"
+              span [code-text]
+                "badge"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "14"
+              span [code-text]
+                "link"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "15"
+              span [code-text]
+                "collapse_key"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "16"
+              span [code-text]
+                "push_ttl"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "17"
+              span [code-text]
+                "android"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "18"
+              span [code-text]
+                "apple"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "19"
+              span [code-text]
+                "web"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "20"
+              span [code-text]
+                "}"
+                ","
+            div [code-line]
+              "21"
+              span [code-text]
+                "variants"
+                ":"
+                "std"
+                ":"
+                ":"
+                "collections"
+                ":"
+                ":"
+                "BTreeMap"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "22"
+              span [code-text]
+                "local_time"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "23"
+              span [code-text]
+                "label"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "24"
+              span [code-text]
+                "}"
+      div [station:address]
+        div [station-dot]
+        div [station-head]
+          "Address"
+          "SendTarget"
+        button [station-toggle] label="Address station"
+          "▾"
+        div [station-body]
+          "Who it goes to."
+          "No audience yet: choose who it goes to in card 2."
+      div [station:check]
+        div [station-dot]
+        div [station-head]
+          "Check"
+          "check_send, preview_push, validate_only"
+        button [station-toggle] label="Check station"
+          "▾"
+        div [station-body]
+          "What the service checks before it writes anything (the admin checks the same first), what each provider is sent against its limit, and the audience a dry run counts."
+          "✕"
+          "check_spec"
+          ": a category is 1 to 64 bytes"
+          "!"
+          "check_target"
+          ": no audience yet"
+          "•"
+          "preview_push"
+          ": not measured yet: a category is 1 to 64 bytes"
+          "•"
+          "Not counted: Choose who it goes to, and it's counted here."
+      div [station:fan-out]
+        div [station-dot]
+        div [station-head]
+          "Fan out"
+          "sends, fanout_send, wake_send"
+        button [station-toggle] label="Fan out station"
+          "▾"
+        div [station-body]
+          "The send records one"
+          "sends"
+          "row, then"
+          "fanout_send"
+          "walks the audience in batches, each batch's inbox rows and pushes in one transaction."
+          "•"
+          "One"
+          "sends"
+          "row keyed"
+          "campaign:<draft>:r1"
+          "•"
+          "fanout_send"
+          "batches of up to 500 people, once counted"
+          "•"
+          "A"
+          "wake_send"
+          "job when it shows"
+      div [station:deliver]
+        div [station-dot]
+        div [station-head]
+          "Deliver"
+          "launch_campaign"
+        button [station-toggle] label="Deliver station"
+          "▾"
+        div [station-body]
+          "Goes now. Launching sends revision 1 once, as"
+          "Send"
+          "keyed"
+          "campaign:<draft>:r1"
+          ": a double press or a retry sends nothing more, and saving again makes a new revision."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "call_as_app(leptoskit_notifications"
+                ":"
+                ":"
+                "campaign"
+                ":"
+                ":"
+                "LaunchCampaign"
+                "{"
+            div [code-line]
+              "2"
+              span [code-text]
+                "id"
+                ":"
+                "\"<draft>\""
+                ".parse().expect("
+                "\"a campaign's id\""
+                ")"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "revision"
+                ":"
+                "1"
+                ","
+            div [code-line]
+              "4"
+              span [code-text]
+                "by"
+                ":"
+                "\"ada@example.com\""
+                ".into()"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "broadcast"
+                ":"
+                "false"
+                ","
+            div [code-line]
+              "6"
+              span [code-text]
+                "}"
+                ")"
+            div [code-line]
+              "7"
+              span [code-text]
+                ".await?"
+      button [copy-all]
+        "Copy all"
+      a label="Open the notifications guide" href=https://leptoskit.dev/docs/guide/notifications/sending.html
+        "Open docs"

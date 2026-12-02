@@ -17,6 +17,7 @@ use leptoskit_admin_pages::model::notifications::Notifications;
 use leptoskit_admin_pages::model::notifications::Results;
 use leptoskit_admin_pages::model::notifications::State;
 use leptoskit_admin_pages::model::notifications::Tab;
+use leptoskit_admin_pages::workings::Drawer;
 use leptoskit_auth::SignedIn;
 use serde::Deserialize;
 
@@ -175,6 +176,7 @@ async fn campaign(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+	let mut drawers = Vec::new();
 	let (title, state) = match (connection(&admin), id.parse::<uuid::Uuid>()) {
 		(None, _) => ("Campaign".to_owned(), State::NotConfigured),
 		(Some(_), Err(_)) => {
@@ -184,8 +186,9 @@ async fn campaign(
 			)
 		}
 		(Some(connection), Ok(id)) => {
-			let (title, mut state) =
+			let (title, mut state, found) =
 				titled(results::campaign(connection, id, chrono::Utc::now()).await);
+			drawers = found;
 
 			// Who may send may cancel what hasn't been seen yet.
 			if !admin.may(&gate.roles, NotificationCapability::Send)
@@ -205,7 +208,11 @@ async fn campaign(
 		}
 	};
 	let status = status_of(&state);
-	let page = Page::NotificationResults(Box::new(Results { title, state }));
+	let page = Page::NotificationResults(Box::new(Results {
+		title,
+		state,
+		drawers,
+	}));
 
 	render(&admin, &gate, &headers, page, status).await
 }
@@ -222,26 +229,36 @@ async fn send(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+	let mut drawers = Vec::new();
 	let (title, state) = match connection(&admin) {
 		None => (key, State::NotConfigured),
 		Some(connection) => {
-			let (title, state) =
+			let (title, state, found) =
 				titled(results::send(connection, key.clone(), chrono::Utc::now()).await);
+			drawers = found;
 			(if title.is_empty() { key } else { title }, state)
 		}
 	};
 	let status = status_of(&state);
-	let page = Page::NotificationResults(Box::new(Results { title, state }));
+	let page = Page::NotificationResults(Box::new(Results {
+		title,
+		state,
+		drawers,
+	}));
 
 	render(&admin, &gate, &headers, page, status).await
 }
 
 /// A results page's title and state from what the service answered.
-fn titled<T>(read: Result<Found<(String, T)>, Failure>) -> (String, State<T>) {
+fn titled<T>(
+	read: Result<Found<(String, T, Vec<Drawer>)>, Failure>,
+) -> (String, State<T>, Vec<Drawer>) {
 	match read {
-		Ok(Found::Here((title, ledger))) => (title, State::Connected(Box::new(ledger))),
-		Ok(Found::Missing(message)) => (String::new(), State::Missing(message)),
-		Err(failure) => (String::new(), State::Unreachable(failure.0)),
+		Ok(Found::Here((title, ledger, drawers))) => {
+			(title, State::Connected(Box::new(ledger)), drawers)
+		}
+		Ok(Found::Missing(message)) => (String::new(), State::Missing(message), Vec::new()),
+		Err(failure) => (String::new(), State::Unreachable(failure.0), Vec::new()),
 	}
 }
 

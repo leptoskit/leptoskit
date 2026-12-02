@@ -123,7 +123,7 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 		Page::Composer(composer) => {
 			let writing = match &composer.state {
 				crate::model::notifications::State::Connected(draft) => {
-					Some(compose::Writing::new(draft))
+					Some(compose::Writing::new(draft, shell.page, shell.workings))
 				}
 				_ => None,
 			};

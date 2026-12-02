@@ -71,3 +71,583 @@ main [main]
       "by grace@example.com"
       "just now"
       "revision 1"
+aside [drawer-aside] label="Workings"
+  div [drawer:notification] label="Workings: This send, as it was made"
+    "Workings"
+    "This send, as it was made"
+    div [drawer-changed] role=status
+    button [workings-close] label="Close workings (W)"
+      "Close"
+    div [drawer-scroll]
+      div [station:write]
+        div [station-dot]
+        div [station-head]
+          "Write"
+          "SendSpec, as stored"
+        button [station-toggle] label="Write station"
+          "▾"
+        div [station-body]
+          "The message the service stored for this send, in Rust, every field written."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendSpec"
+                "{"
+            div [code-line]
+              "2"
+              span [code-text]
+                "category"
+                ":"
+                "\"news\""
+                ".into()"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "title"
+                ":"
+                "\"What's new in Notes\""
+                ".into()"
+                ","
+            div [code-line]
+              "4"
+              span [code-text]
+                "body"
+                ":"
+                "\"From the admin's tests.\""
+                ".into()"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "data"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "6"
+              span [code-text]
+                "visible_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "7"
+              span [code-text]
+                "expires_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "8"
+              span [code-text]
+                "options"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageOptions"
+                "{"
+            div [code-line]
+              "9"
+              span [code-text]
+                "kind"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageKind"
+                ":"
+                ":"
+                "Notification"
+                ","
+            div [code-line]
+              "10"
+              span [code-text]
+                "priority"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "11"
+              span [code-text]
+                "image"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "12"
+              span [code-text]
+                "sound"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "13"
+              span [code-text]
+                "badge"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "14"
+              span [code-text]
+                "link"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "15"
+              span [code-text]
+                "collapse_key"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "16"
+              span [code-text]
+                "push_ttl"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "17"
+              span [code-text]
+                "android"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "18"
+              span [code-text]
+                "apple"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "19"
+              span [code-text]
+                "web"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "20"
+              span [code-text]
+                "}"
+                ","
+            div [code-line]
+              "21"
+              span [code-text]
+                "variants"
+                ":"
+                "std"
+                ":"
+                ":"
+                "collections"
+                ":"
+                ":"
+                "BTreeMap"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "22"
+              span [code-text]
+                "local_time"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "23"
+              span [code-text]
+                "label"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "24"
+              span [code-text]
+                "}"
+      div [station:address]
+        div [station-dot]
+        div [station-head]
+          "Address"
+          "SendTarget"
+        button [station-toggle] label="Address station"
+          "▾"
+        div [station-body]
+          "3 people named: one transaction writes every row and answers at once, with no fanout."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendTarget"
+                ":"
+                ":"
+                "Recipients(vec!"
+                "["
+            div [code-line]
+              "2"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000001\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000002\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "4"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000003\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "]"
+                ")"
+      div [station:check]
+        div [station-dot]
+        div [station-head]
+          "Check"
+          "check_send, preview_push, validate_only"
+        button [station-toggle] label="Check station"
+          "▾"
+        div [station-body]
+          "What the service checks before it writes anything (the admin checks the same first), what each provider is sent against its limit, and the audience a dry run counts."
+          "✓"
+          "check_spec"
+          ": the message holds together"
+          "✓"
+          "check_target"
+          ": the audience is one"
+          "•"
+          "Counted: matched 3 · inbox row 2 · read 1 · opened 0"
+      div [station:fan-out]
+        div [station-dot]
+        div [station-head]
+          "Fan out"
+          "sends, fanout_send, wake_send"
+        button [station-toggle] label="Fan out station"
+          "▾"
+        div [station-body]
+          "Named people need no fanout: the send and every row are written together."
+          "•"
+          "One"
+          "sends"
+          "row keyed"
+          "campaign:<sent>:r1"
+          ", and a row for each of 3 people, in one transaction"
+          "•"
+          "APNs: 1 waiting"
+          "•"
+          "A"
+          "wake_send"
+          "job when it shows"
+      div [station:deliver]
+        div [station-dot]
+        div [station-head]
+          "Deliver"
+          "Send"
+        button [station-toggle] label="Deliver station"
+          "▾"
+        div [station-body]
+          "At once. The send as the app's server would make it again."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "call_as_app(leptoskit_notifications"
+                ":"
+                ":"
+                "Send"
+                "{"
+            div [code-line]
+              "2"
+              span [code-text]
+                "idempotency_key"
+                ":"
+                "\"campaign:<sent>:r1\""
+                ".into()"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "spec"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendSpec"
+                "{"
+            div [code-line]
+              "4"
+              span [code-text]
+                "category"
+                ":"
+                "\"news\""
+                ".into()"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "title"
+                ":"
+                "\"What's new in Notes\""
+                ".into()"
+                ","
+            div [code-line]
+              "6"
+              span [code-text]
+                "body"
+                ":"
+                "\"From the admin's tests.\""
+                ".into()"
+                ","
+            div [code-line]
+              "7"
+              span [code-text]
+                "data"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "8"
+              span [code-text]
+                "visible_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "9"
+              span [code-text]
+                "expires_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "10"
+              span [code-text]
+                "options"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageOptions"
+                "{"
+            div [code-line]
+              "11"
+              span [code-text]
+                "kind"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageKind"
+                ":"
+                ":"
+                "Notification"
+                ","
+            div [code-line]
+              "12"
+              span [code-text]
+                "priority"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "13"
+              span [code-text]
+                "image"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "14"
+              span [code-text]
+                "sound"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "15"
+              span [code-text]
+                "badge"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "16"
+              span [code-text]
+                "link"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "17"
+              span [code-text]
+                "collapse_key"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "18"
+              span [code-text]
+                "push_ttl"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "19"
+              span [code-text]
+                "android"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "20"
+              span [code-text]
+                "apple"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "21"
+              span [code-text]
+                "web"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "22"
+              span [code-text]
+                "}"
+                ","
+            div [code-line]
+              "23"
+              span [code-text]
+                "variants"
+                ":"
+                "std"
+                ":"
+                ":"
+                "collections"
+                ":"
+                ":"
+                "BTreeMap"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "24"
+              span [code-text]
+                "local_time"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "25"
+              span [code-text]
+                "label"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "26"
+              span [code-text]
+                "}"
+                ","
+            div [code-line]
+              "27"
+              span [code-text]
+                "target"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendTarget"
+                ":"
+                ":"
+                "Recipients(vec!"
+                "["
+            div [code-line]
+              "28"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000001\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "29"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000002\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "30"
+              span [code-text]
+                "\"0a0a0000-0000-7000-8000-000000000003\""
+                ".parse().expect("
+                "\"a person's id\""
+                ")"
+                ","
+            div [code-line]
+              "31"
+              span [code-text]
+                "]"
+                ")"
+                ","
+            div [code-line]
+              "32"
+              span [code-text]
+                "validate_only"
+                ":"
+                "false"
+                ","
+            div [code-line]
+              "33"
+              span [code-text]
+                "}"
+                ")"
+            div [code-line]
+              "34"
+              span [code-text]
+                ".await?"
+      button [copy-all]
+        "Copy all"
+      a label="Open the notifications guide" href=https://leptoskit.dev/docs/guide/notifications/sending.html
+        "Open docs"

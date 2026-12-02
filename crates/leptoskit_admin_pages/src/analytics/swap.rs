@@ -281,17 +281,17 @@ pub fn link(link: Element, href: String) -> Element {
 
 /// What a change changed, as the drawer shows it.
 #[derive(Debug, PartialEq, Eq)]
-struct Change {
+pub(crate) struct Change {
 	/// The first station with a changed line.
-	station: String,
+	pub(crate) station: String,
 	/// That line's text, when the person can see it: a line in an Ask tab
 	/// nobody is looking at can't be shown, though its station can.
-	line: Option<String>,
+	pub(crate) line: Option<String>,
 }
 
 impl Change {
 	/// `Ask changed: interval: Interval::Week`.
-	fn status(&self) -> String {
+	pub(crate) fn status(&self) -> String {
 		let Some(line) = &self.line else {
 			return format!("{} changed", self.station);
 		};
@@ -309,7 +309,7 @@ impl Change {
 
 /// Marks the lines of `after` that `before` didn't have, block by block,
 /// and says where the first one is. `tab` is the Ask tab showing.
-fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Change> {
+pub(crate) fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Change> {
 	let mut first: Option<Change> = None;
 
 	for station in &mut after.stations {

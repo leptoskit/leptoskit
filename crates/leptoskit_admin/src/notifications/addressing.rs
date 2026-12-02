@@ -138,6 +138,7 @@ pub(crate) fn reach_of(
 		} else {
 			format!("At least {people}")
 		},
+		matched: estimate.targeted,
 		after_opt_outs: (!nobody && !category.trim().is_empty()).then(|| {
 			format!(
 				"{} after opt-outs from {}",

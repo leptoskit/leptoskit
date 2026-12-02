@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::components::Tone;
+use crate::workings::Drawer;
 
 /// What a Messaging page can show.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,6 +212,9 @@ pub struct Results {
 	/// The page's title: the campaign's name, or the send's key.
 	pub title: String,
 	pub state: State<Ledger>,
+	/// The Workings of what was sent, where the service still holds it.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub drawers: Vec<Drawer>,
 }
 
 /// What one send said, and what became of it.
@@ -402,6 +406,10 @@ pub struct Composer {
 	/// The page's title: the draft's name.
 	pub title: String,
 	pub state: State<Draft>,
+	/// The draft's Workings, as the page was drawn. The page draws them
+	/// again from each save.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub drawers: Vec<Drawer>,
 }
 
 /// A draft as the composer holds it.
@@ -445,6 +453,19 @@ pub struct Draft {
 	pub delivery: Delivery,
 	/// Who may send it.
 	pub sending: Sending,
+	/// The draft as the admin's server saved it: what launching sends.
+	pub held: Held,
+	/// Who launching it records: the signed-in admin.
+	pub by: String,
+}
+
+/// A draft's send as the admin's server last saved it, which the Workings
+/// and **Copy as Rust** are written from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Held {
+	pub spec: leptoskit_notifications::SendSpec,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub target: Option<leptoskit_notifications::SendTarget>,
 }
 
 /// When a draft goes, as the delivery card holds it. The admin's server
@@ -812,6 +833,10 @@ pub struct Reach {
 	/// `About 48,213 people`, or `At least 5,000 people` when the count
 	/// stopped short.
 	pub people: String,
+	/// How many people it matched, as a number: the fanout's batches are
+	/// worked out from it.
+	#[serde(default)]
+	pub matched: u32,
 	/// `46,900 after opt-outs from news`, when the message has a category.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub after_opt_outs: Option<String>,
@@ -971,10 +996,15 @@ pub struct Meter {
 }
 
 /// What a save came to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum Saved {
 	/// Saved, now at this revision.
-	Saved { revision: u32 },
+	Saved {
+		revision: u32,
+		/// What it saved, for the Workings.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		held: Option<Box<Held>>,
+	},
 	/// Someone changed the draft since the revision the page holds, so
 	/// nothing was saved.
 	Conflict {

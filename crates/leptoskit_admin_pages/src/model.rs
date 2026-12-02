@@ -356,10 +356,10 @@ impl Page {
 			| Self::Dashboard(_)
 			| Self::Notice(_)
 			| Self::Notifications(_)
-			| Self::NotificationResults(_)
 			| Self::Audiences(_)
-			| Self::Composer(_)
 			| Self::SignIn(_) => &[],
+			Self::NotificationResults(results) => &results.drawers,
+			Self::Composer(composer) => &composer.drawers,
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
 			Self::Person(person) => std::slice::from_ref(&person.drawer),
