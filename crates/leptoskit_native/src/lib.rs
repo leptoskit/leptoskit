@@ -30,7 +30,21 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "allocator")))]
+mod allocator;
 pub mod appearance;
+
+/// The native guest's allocator: free lists per size class over Rust's
+/// default, which spends a fifth of a rebuilt frame placing blocks.
+#[cfg(all(
+	target_arch = "wasm32",
+	feature = "allocator",
+	not(target_feature = "atomics")
+))]
+#[global_allocator]
+static ALLOCATOR: allocator::Allocator<std::alloc::System> =
+	allocator::Allocator::new(std::alloc::System);
+
 pub mod aria;
 pub mod asset;
 pub mod backend;

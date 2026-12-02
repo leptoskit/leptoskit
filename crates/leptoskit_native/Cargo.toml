@@ -55,6 +55,9 @@ required-features = ["web"]
 
 [features]
 default = []
+# Installs a size-class allocator as the global allocator of a wasm32 guest.
+# `leptoskit/guest` turns it on; leave it off to bring your own.
+allocator = []
 devtools = ["dep:leptoskit_devtools_protocol"]
 links = ["dep:leptoskit_plugin_linking"]
 rive = ["leptoskit_rive/native", "leptoskit_rive/web"]

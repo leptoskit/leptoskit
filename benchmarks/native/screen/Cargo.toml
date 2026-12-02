@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 [features]
 default = ["guest"]
 # The native Wasm guest the native-layer bench embeds.
-guest = ["leptoskit_native/guest"]
+guest = ["leptoskit_native/guest", "leptoskit_native/allocator"]
 # The same screens in the browser, through the leptos DOM renderer.
 web = ["leptoskit_native/web", "dep:leptos", "dep:wasm-bindgen", "dep:web-sys"]
 
