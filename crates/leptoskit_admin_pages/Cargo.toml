@@ -31,9 +31,15 @@ leptos = { workspace = true }
 leptoskit = { workspace = true, features = ["apm", "aria", "auth", "clock", "query", "rpc", "web"] }
 # The insights engine's types: a query, and what it answered.
 leptoskit_analytics = { workspace = true, features = ["insights"] }
+# The notifications service's shared types, with no feature: a send's
+# target, and the condition grammar the audience builder parses in the
+# browser as it is built. They compile for Wasm without the service.
+leptoskit_notifications = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+# A named recipient's id.
+uuid = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 # The theme's cookie, the device's appearance, saving a preference, and a

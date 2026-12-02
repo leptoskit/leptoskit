@@ -429,6 +429,267 @@ pub struct Draft {
 	pub back: String,
 	/// What each provider would be sent, as the page was made.
 	pub proofs: Proofs,
+	/// Who it goes to, as the audience card holds it.
+	pub audience: AudienceFields,
+	/// What the audience pickers offer before anyone types.
+	pub offered: Offered,
+	/// How many people the draft's audience reaches, as the page was made.
+	pub estimate: Estimate,
+	/// The most people the service takes as named recipients.
+	pub most_people: usize,
+}
+
+/// Who a draft goes to, as the composer holds it: the choice, and what
+/// each choice needs. Only the chosen one is saved; the others keep what
+/// was typed in them while the page is open.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudienceFields {
+	/// The choice, once someone made one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub kind: Option<AudienceKind>,
+	/// The topic, for [`AudienceKind::Topic`].
+	#[serde(default)]
+	pub topic: String,
+	/// The sentence, for [`AudienceKind::Matching`] built from parts.
+	#[serde(default)]
+	pub sentence: Sentence,
+	/// Whether the condition is written by hand instead.
+	#[serde(default)]
+	pub by_hand: bool,
+	/// The condition as written by hand.
+	#[serde(default)]
+	pub text: String,
+	/// The people's ids as pasted, for [`AudienceKind::People`].
+	#[serde(default)]
+	pub people: String,
+}
+
+/// The four audiences, in the words the card offers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudienceKind {
+	/// Every person the service knows.
+	Everyone,
+	/// A topic's subscribers.
+	Topic,
+	/// People a condition matches.
+	Matching,
+	/// People named by their ids.
+	People,
+}
+
+/// "People who match…" as a sentence: parts joined by one word, each part
+/// a clause or a group of clauses in brackets joined by the other word,
+/// then the clauses that rule people out, joined by "or".
+///
+/// `subscribed to news.sports and whose plan is pro or team, unless …`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sentence {
+	/// The word between the parts. A group's clauses take the other.
+	#[serde(default)]
+	pub join: Join,
+	/// The parts, each one clause or a group of several.
+	#[serde(default)]
+	pub parts: Vec<Vec<Clause>>,
+	/// "unless …": the clauses that rule people out, joined by "or".
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub unless: Vec<Clause>,
+}
+
+/// The word that joins a sentence's parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Join {
+	/// `&&`: every part holds.
+	#[default]
+	And,
+	/// `||`: any part holds.
+	Or,
+}
+
+impl Join {
+	/// The other word.
+	#[must_use]
+	pub fn other(self) -> Self {
+		match self {
+			Self::And => Self::Or,
+			Self::Or => Self::And,
+		}
+	}
+
+	/// The word: `and`.
+	#[must_use]
+	pub fn word(self) -> &'static str {
+		match self {
+			Self::And => "and",
+			Self::Or => "or",
+		}
+	}
+}
+
+/// One clause of a sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clause {
+	pub subject: Subject,
+	/// The topic, the attribute's key, or the device detail's name. Empty
+	/// until picked.
+	#[serde(default)]
+	pub key: String,
+	/// What the attribute or device detail is compared with. A topic has
+	/// none.
+	#[serde(default)]
+	pub op: Op,
+	/// The values compared with: one, or several for [`Op::OneOf`], and
+	/// none for [`Op::Has`]. Empty until picked.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub values: Vec<String>,
+}
+
+impl Clause {
+	/// A clause about `subject`, with nothing picked yet.
+	#[must_use]
+	pub fn new(subject: Subject) -> Self {
+		Self {
+			subject,
+			key: String::new(),
+			op: Op::Is,
+			values: Vec::new(),
+		}
+	}
+}
+
+/// What a clause asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Subject {
+	/// "subscribed to `news.sports`": `'news.sports' in topics`.
+	Topic,
+	/// "whose `plan` is `pro`": `user.plan == 'pro'`.
+	Attribute,
+	/// "with a device whose `platform` is `apns`": `device.platform ==
+	/// 'apns'`.
+	Device,
+}
+
+/// How an attribute or device detail is compared: every operator the
+/// condition grammar has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Op {
+	/// `==`.
+	#[default]
+	Is,
+	/// `!=`.
+	IsNot,
+	/// `in [...]`.
+	OneOf,
+	/// `has(...)`.
+	Has,
+	/// `<`: numbers, or versions for `device.app_version`.
+	Less,
+	/// `<=`.
+	AtMost,
+	/// `>`.
+	More,
+	/// `>=`.
+	AtLeast,
+}
+
+impl Op {
+	/// Every operator, in the order a picker offers them.
+	pub const ALL: [Self; 8] = [
+		Self::Is,
+		Self::IsNot,
+		Self::OneOf,
+		Self::Has,
+		Self::Less,
+		Self::AtMost,
+		Self::More,
+		Self::AtLeast,
+	];
+
+	/// The operator in words: `is one of`.
+	#[must_use]
+	pub fn words(self) -> &'static str {
+		match self {
+			Self::Is => "is",
+			Self::IsNot => "isn't",
+			Self::OneOf => "is one of",
+			Self::Has => "is set",
+			Self::Less => "is less than",
+			Self::AtMost => "is at most",
+			Self::More => "is more than",
+			Self::AtLeast => "is at least",
+		}
+	}
+
+	/// Whether it compares with one value, several, or none.
+	#[must_use]
+	pub fn values(self) -> usize {
+		match self {
+			Self::Has => 0,
+			Self::OneOf => usize::MAX,
+			_ => 1,
+		}
+	}
+}
+
+/// What the audience pickers offer before anyone types: the first page of
+/// topics and of attribute keys, each with how many people it stands for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+	pub topics: Vec<Choice>,
+	pub keys: Vec<Choice>,
+}
+
+/// One option of an audience picker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Choice {
+	/// The topic, key, or value.
+	pub label: String,
+	/// How many people: `3 subscribers`, `1,204 people`.
+	pub detail: String,
+	/// Whether a condition can name it. One that can't is shown, and can't
+	/// be picked.
+	pub targetable: bool,
+}
+
+/// Which list an audience picker asks the service for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum ChoicesOf {
+	/// The topics with subscribers.
+	Topics,
+	/// The values people hold for an attribute key.
+	Values { key: String },
+}
+
+/// How many people an audience reaches, or why it isn't counted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Estimate {
+	/// The service counted it.
+	Counted(Reach),
+	/// It isn't counted, and why: `Pick a topic to count it.`
+	Uncounted(String),
+}
+
+/// The audience meter: how many people, after opt-outs, and with a device
+/// on each platform, as the service counted them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reach {
+	/// `About 48,213 people`, or `At least 5,000 people` when the count
+	/// stopped short.
+	pub people: String,
+	/// `46,900 after opt-outs from news`, when the message has a category.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub after_opt_outs: Option<String>,
+	/// `41,002 with a device`, when anyone has one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub devices: Option<String>,
+	/// Each platform push reaches, with how many: `iOS and macOS 12,040`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub platforms: Vec<(String, String)>,
+	/// Whether the service walked the whole audience. When not, every
+	/// number is "at least".
+	pub exact: bool,
+	/// What sending to it will need, when it is a broadcast.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub broadcast: Option<String>,
 }
 
 /// The service's limits on what a message holds, in bytes unless named

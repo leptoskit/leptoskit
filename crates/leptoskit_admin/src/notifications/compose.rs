@@ -29,14 +29,18 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use leptoskit_admin_pages::model::Page;
 use leptoskit_admin_pages::model::notifications::Badge;
+use leptoskit_admin_pages::model::notifications::Choice;
+use leptoskit_admin_pages::model::notifications::ChoicesOf;
 use leptoskit_admin_pages::model::notifications::Composer;
 use leptoskit_admin_pages::model::notifications::Draft;
 use leptoskit_admin_pages::model::notifications::Limits;
 use leptoskit_admin_pages::model::notifications::MessageFields;
 use leptoskit_admin_pages::model::notifications::Meter;
+use leptoskit_admin_pages::model::notifications::Offered;
 use leptoskit_admin_pages::model::notifications::Priority;
 use leptoskit_admin_pages::model::notifications::Proofs;
 use leptoskit_admin_pages::model::notifications::Provider;
+use leptoskit_admin_pages::model::notifications::Reach;
 use leptoskit_admin_pages::model::notifications::Saved;
 use leptoskit_admin_pages::model::notifications::Sound;
 use leptoskit_admin_pages::model::notifications::Source;
@@ -46,6 +50,7 @@ use leptoskit_admin_pages::ops::Compose;
 use leptoskit_admin_pages::ops::ComposePort;
 use leptoskit_auth::SignedIn;
 use leptoskit_notifications::SendSpec;
+use leptoskit_notifications::SendTarget;
 use leptoskit_notifications::campaign::CampaignDraft;
 use leptoskit_notifications::campaign::CampaignState;
 use leptoskit_notifications::campaign::SavedCampaign;
@@ -64,6 +69,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::Connection;
+use super::addressing;
+use super::addressing::Broadcasting;
 use super::list;
 use crate::Admin;
 use crate::BASE;
@@ -91,6 +98,14 @@ pub(crate) fn router() -> Router {
 		.route(
 			&operation::<leptoskit_admin_pages::ops::ComposePreview>(),
 			post(run::<leptoskit_admin_pages::ops::ComposePreview>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeEstimate>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeEstimate>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeChoices>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeChoices>),
 		)
 		.route(
 			&operation::<leptoskit_admin_pages::ops::ComposeDuplicate>(),
@@ -333,6 +348,8 @@ pub(crate) struct Composing {
 	connection: Connection,
 	/// The signed-in admin, as the service records who acted.
 	who: String,
+	/// What sending to a large audience will need of them.
+	broadcasting: Broadcasting,
 }
 
 impl Composing {
@@ -379,11 +396,26 @@ impl Composing {
 		id: uuid::Uuid,
 		revision: u32,
 		fields: &MessageFields,
+		audience: Option<SendTarget>,
 	) -> rpc::Result<Saved> {
+		// The page sends an audience only once it is whole; one that isn't
+		// is refused here, so the draft keeps the last that was.
+		if let Some(target) = &audience
+			&& let Err(problem) = leptoskit_notifications::check_target(target)
+		{
+			return Ok(Saved::Refused(format!("The audience isn't one: {problem}")));
+		}
+
 		let now = self.read(id).await?;
 
 		if let Some(conflict) = conflict(&now, revision, Utc::now()) {
 			return Ok(conflict);
+		}
+
+		let mut draft = written(now.draft, fields);
+
+		if audience.is_some() {
+			draft.target = audience;
 		}
 
 		let answer = self
@@ -391,7 +423,7 @@ impl Composing {
 			.call(leptoskit_notifications::campaign::UpdateCampaign {
 				id,
 				revision,
-				draft: written(now.draft, fields),
+				draft,
 				by: self.who.clone(),
 			})
 			.await;
@@ -534,10 +566,11 @@ impl Compose for Composing {
 		id: String,
 		revision: u32,
 		message: MessageFields,
+		audience: Option<SendTarget>,
 	) -> BoxFuture<'static, rpc::Result<Saved>> {
 		let this = self.clone();
 		async move {
-			this.save_fields(campaign_id(&id)?, revision, &message)
+			this.save_fields(campaign_id(&id)?, revision, &message, audience)
 				.await
 		}
 		.boxed()
@@ -550,6 +583,27 @@ impl Compose for Composing {
 	) -> BoxFuture<'static, rpc::Result<Proofs>> {
 		let this = self.clone();
 		async move { this.preview_fields(campaign_id(&id)?, &message).await }.boxed()
+	}
+
+	fn estimate(
+		&self,
+		target: SendTarget,
+		category: String,
+	) -> BoxFuture<'static, rpc::Result<Reach>> {
+		let this = self.clone();
+		async move {
+			addressing::estimate(&this.connection, target, &category, &this.broadcasting).await
+		}
+		.boxed()
+	}
+
+	fn choices(
+		&self,
+		of: ChoicesOf,
+		prefix: String,
+	) -> BoxFuture<'static, rpc::Result<Vec<Choice>>> {
+		let this = self.clone();
+		async move { addressing::choices(&this.connection, of, prefix).await }.boxed()
 	}
 
 	fn duplicate(&self, source: Source) -> BoxFuture<'static, rpc::Result<String>> {
@@ -614,8 +668,16 @@ async fn writer(admin: &Admin, me: Option<SignedIn>) -> Result<Composing, rpc::E
 	let who = access::display_name(&inner.db, me.account)
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?;
+	let broadcasting = Broadcasting::new(
+		&inner.notification_roles,
+		admin.may(&roles, NotificationCapability::Broadcast),
+	);
 
-	Ok(Composing { connection, who })
+	Ok(Composing {
+		connection,
+		who,
+		broadcasting,
+	})
 }
 
 /// `POST {BASE}/rpc/<name>`: one of the composer's operations, run as the
@@ -698,6 +760,24 @@ async fn edit(
 							.into_response();
 					}
 
+					// Only who may write is offered the pickers and the count.
+					let broadcasting = editable.then(|| {
+						Broadcasting::new(
+							&admin.inner().notification_roles,
+							admin.may(&gate.roles, NotificationCapability::Broadcast),
+						)
+					});
+					let offered = match broadcasting {
+						Some(_) => addressing::offered(connection).await,
+						None => Offered::default(),
+					};
+					let estimate = addressing::first_estimate(
+						connection,
+						campaign.draft.target.as_ref(),
+						&campaign.draft.spec.category,
+						broadcasting.as_ref(),
+					)
+					.await;
 					let proofs = match measure(connection, campaign.draft.spec.clone()).await {
 						Ok(proofs) => proofs,
 						Err(error) => {
@@ -723,6 +803,12 @@ async fn edit(
 						edit: edit_href(id),
 						back: list::tab_href(Tab::Drafts),
 						proofs,
+						audience: leptoskit_admin_pages::audience::fields_of(
+							campaign.draft.target.as_ref(),
+						),
+						offered,
+						estimate,
+						most_people: leptoskit_notifications::MAX_RECIPIENTS,
 					};
 					(
 						campaign.draft.name.clone(),
@@ -743,7 +829,6 @@ async fn edit(
 
 #[cfg(test)]
 mod tests {
-	use leptoskit_notifications::SendTarget;
 	use leptoskit_notifications::options::AppleOptions;
 
 	use super::*;

@@ -1,0 +1,30 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.to_string(), \"<draft>\")"
+---
+div [composer-audience]
+  "2 · Audience"
+  div [field:audience]
+    "Who it goes to"
+    div role=radiogroup label="Who it goes to"
+      button role=radio label="Everyone"
+        "Everyone"
+      button role=radio label="A topic"
+        "A topic"
+      button role=radio label="People who match…"
+        "People who match…"
+  button [audience-more]
+    "Advanced"
+  section [audience-more-panel]
+    button [audience:people]
+      "Specific people"
+    "Up to 1,000 people, named by the ids your app gives them in the service."
+  span [everyone-note]
+    "Everyone is every person the notifications service knows: someone your app set an attribute for, who subscribed to a topic, set a notification preference, or enrolled a device. It isn't every account on your site: someone who has done none of those isn't known to the service, and doesn't get it."
+  div [audience-meter]
+    div [reach] role=status label="About 4 people · 3 after opt-outs from news · 1 with a device, on iOS and macOS"
+      "About 4 people"
+      "· 3 after opt-outs from news"
+      "· 1 with a device, on iOS and macOS"
+    span [broadcast]
+      "! Sending to everyone needs the notifications.broadcast role, which your account doesn't have, whatever the count."

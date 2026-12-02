@@ -13,6 +13,7 @@
 //! [`components`], [`workings`], [`charts`], and the rail).
 
 pub mod analytics;
+pub mod audience;
 pub mod charts;
 pub mod components;
 pub mod confirm;

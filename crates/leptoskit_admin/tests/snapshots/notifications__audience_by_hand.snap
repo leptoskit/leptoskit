@@ -1,0 +1,40 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.to_string(), \"<draft>\")"
+---
+div [composer-audience]
+  "2 · Audience"
+  div [field:audience]
+    "Who it goes to"
+    div role=radiogroup label="Who it goes to"
+      button role=radio label="Everyone"
+        "Everyone"
+      button role=radio label="A topic"
+        "A topic"
+      button role=radio label="People who match…"
+        "People who match…"
+  button [audience-more]
+    "Advanced"
+  section [audience-more-panel]
+    button [audience:people]
+      "Specific people"
+    "Up to 1,000 people, named by the ids your app gives them in the service."
+  div role=group label="How the condition is written"
+    button [audience:sentence]
+      "Build a sentence"
+    button [audience:by-hand]
+      "Write it yourself"
+  div [field:condition]
+    "Condition"
+    "'news.product' in topics && !(user.plan == 'pro' && has(user.beta))"
+    "The grammar the service reads: 'news.sports' in topics, user.plan == 'pro', device.platform == 'apns', has(user.beta), with &&, ||, ! and brackets."
+  div [condition]
+    span [condition-text] label="Condition: 'news.product' in topics &amp;&amp; !(user.plan == 'pro' &amp;&amp; has(user.beta))"
+      "'news.product' in topics && !(user.plan == 'pro' && has(user.beta))"
+    button [copy] label="Copy the condition"
+      "Copy"
+  div [audience-meter]
+    div [reach] role=status label="About 4 people · 3 after opt-outs from news · 1 with a device, on iOS and macOS"
+      "About 4 people"
+      "· 3 after opt-outs from news"
+      "· 1 with a device, on iOS and macOS"

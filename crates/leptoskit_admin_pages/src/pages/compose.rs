@@ -37,6 +37,8 @@ use crate::model::notifications::Sound;
 use crate::model::notifications::State;
 use crate::style;
 
+mod audience;
+
 /// How long the page waits after the last change before it saves.
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
@@ -44,6 +46,14 @@ const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
 /// How long it waits after the last change before it measures again.
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 const MEASURE_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// How long it waits after the audience last changed before it counts it.
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+const COUNT_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long a picker waits after the last key before it asks for options.
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+const FETCH_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The class of every field the composer writes in.
 const INPUT: &str = "w-full rounded-lg border border-[var(--admin-line-strong)] \
@@ -131,6 +141,8 @@ pub(crate) struct Writing {
 	save_soon: StoredValue<leptoskit::hooks::Action>,
 	/// Measures once the person stops typing.
 	measure_soon: StoredValue<leptoskit::hooks::Action>,
+	/// The audience card's state.
+	addressing: StoredValue<audience::Addressing>,
 }
 
 impl Writing {
@@ -149,6 +161,7 @@ impl Writing {
 			measuring: StoredValue::new((false, false)),
 			save_soon: StoredValue::new(nothing.clone()),
 			measure_soon: StoredValue::new(nothing),
+			addressing: StoredValue::new(audience::Addressing::new(draft)),
 		};
 
 		// Only the browser waits for typing to stop: the server draws the
@@ -170,6 +183,21 @@ impl Writing {
 					move || writing.measure(),
 					MEASURE_AFTER,
 				));
+			let addressing = writing.addressing.get_value();
+			addressing
+				.estimate_soon
+				.set_value(leptoskit::hooks::use_debounce_fn(
+					clock,
+					move || writing.count(),
+					COUNT_AFTER,
+				));
+			addressing
+				.fetch_soon
+				.set_value(leptoskit::hooks::use_debounce_fn(
+					clock,
+					move || writing.fetch_now(),
+					FETCH_AFTER,
+				));
 		}
 
 		writing
@@ -182,10 +210,22 @@ impl Writing {
 			return;
 		}
 
+		let category = self
+			.message
+			.with_untracked(|message| message.category.clone());
 		self.message.update(change);
 		self.status.set(Standing::Saving);
 		(self.save_soon.get_value())();
 		(self.measure_soon.get_value())();
+
+		// Who opted out depends on the category.
+		if self
+			.message
+			.with_untracked(|message| message.category != category)
+			&& self.audience().target.with_untracked(Option::is_some)
+		{
+			(self.audience().estimate_soon.get_value())();
+		}
 	}
 
 	/// Saves the fields over the revision the page holds. A save that
@@ -210,9 +250,10 @@ impl Writing {
 		let id = self.id.get_value();
 		let revision = self.revision.get_untracked();
 		let message = self.message.get_untracked();
+		let audience = self.audience().target.get_untracked();
 
 		crate::spawn(async move {
-			let answer = send_save(id, revision, message).await;
+			let answer = send_save(id, revision, message, audience).await;
 			let (_, again) = self.saving.get_value();
 			self.saving.set_value((false, false));
 			self.saved(answer, again);
@@ -285,7 +326,12 @@ impl Writing {
 	not(all(feature = "hydrate", target_arch = "wasm32")),
 	expect(clippy::unused_async, reason = "only a browser sends anything")
 )]
-async fn send_save(id: String, revision: u32, message: MessageFields) -> Result<Saved, String> {
+async fn send_save(
+	id: String,
+	revision: u32,
+	message: MessageFields,
+	audience: Option<leptoskit_notifications::SendTarget>,
+) -> Result<Saved, String> {
 	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 	{
 		crate::live_connection();
@@ -293,13 +339,14 @@ async fn send_save(id: String, revision: u32, message: MessageFields) -> Result<
 			id,
 			revision,
 			message,
+			audience,
 		})
 		.await
 		.map_err(|error| error.message().to_owned())
 	}
 	#[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
 	{
-		let _ = (id, revision, message);
+		let _ = (id, revision, message, audience);
 		Err("only a browser saves".to_owned())
 	}
 }
@@ -542,13 +589,7 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 					View()
 						.class("min-w-0 flex-1 flex-col gap-5 max-xl:w-full")
 						.child(message_card(draft, &message, open, writing))
-						.child(coming(
-							"2 · Audience",
-							"composer-audience",
-							"Who it goes to comes next: everyone, a topic, people who match a \
-							 sentence you build, or named people, with how many that is as you \
-							 build it.",
-						))
+						.child(audience::card(draft, writing))
 						.child(coming(
 							"3 · Delivery",
 							"composer-delivery",
