@@ -326,50 +326,6 @@ impl Fixture {
 }
 
 #[test]
-fn an_explicit_data_directory_is_used_verbatim() {
-	let path = PathBuf::from("management/data");
-
-	assert_eq!(data_directory(Some(path.clone())).unwrap(), path);
-}
-
-#[cfg(unix)]
-#[test]
-fn the_service_lock_is_private_and_exclusive() {
-	use std::os::unix::fs::PermissionsExt as _;
-
-	let root = tempfile::tempdir().unwrap();
-	let path = root.path().join("data");
-	let first = directory_lock(&path).unwrap();
-
-	assert_eq!(
-		std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-		0o700
-	);
-	assert!(path.join("service.lock").exists());
-	let second = directory_lock(&path).unwrap_err();
-	assert!(
-		second
-			.to_string()
-			.contains("the deployment service is running"),
-		"unexpected error: {second}"
-	);
-
-	drop(first);
-	assert!(directory_lock(&path).is_ok());
-
-	let public = root.path().join("public");
-	std::fs::create_dir(&public).unwrap();
-	std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755)).unwrap();
-	let error = directory_lock(&public).unwrap_err();
-	assert!(
-		error
-			.to_string()
-			.contains("dedicated private management data directory"),
-		"unexpected error: {error}"
-	);
-}
-
-#[test]
 fn backup_and_rollback_keep_recoverable_copies() {
 	let fixture = Fixture::new();
 	let backup = fixture.out.path().join("before-rollback.sqlite3");
@@ -587,30 +543,56 @@ fn restore_refuses_identical_paths() {
 	assert!(!previous.exists());
 }
 
+/// A pre-push hook in a linked worktree runs the tests with `GIT_DIR` and
+/// friends pointing at its own repository. The client's git commands must
+/// still read the project's, and leave the hook's untouched. The deployment
+/// service's runner has the same test for its checkouts.
+#[cfg(unix)]
 #[test]
-fn a_repository_registers_its_apm_environment_under_either_table() {
-	use leptoskit_config::infra::InfraApm;
-	use leptoskit_config::infra::InfraPlugins;
-
-	let staging = InfraApm {
-		environment: "staging".into(),
-		..InfraApm::default()
-	};
-
-	assert_eq!(environment(&InfraPlugins::default()), "production");
-	assert_eq!(
-		environment(&InfraPlugins {
-			apm: Some(staging.clone()),
-			..InfraPlugins::default()
-		}),
-		"staging"
+fn hook_repository_settings_do_not_escape_into_the_client_s_git_commands() {
+	let root = tempfile::tempdir().unwrap();
+	let outer = root.path().join("outer");
+	std::fs::create_dir(&outer).unwrap();
+	assert!(
+		crate::git::command(&outer)
+			.args(["init", "--quiet"])
+			.status()
+			.unwrap()
+			.success()
 	);
+	// Linked worktrees use an administrative directory whose name is not
+	// `.git`. An inherited GIT_DIR makes `git init` reinitialize that
+	// directory as bare instead of initializing the intended repository.
+	let admin = root.path().join("hook-admin");
+	std::fs::rename(outer.join(".git"), &admin).unwrap();
+	let output = std::process::Command::new(std::env::current_exe().unwrap())
+		.args([
+			"--exact",
+			"console::client::tests::deploy_requires_an_explicit_version_outside_git",
+			"--test-threads=1",
+		])
+		.env("GIT_DIR", &admin)
+		.env("GIT_COMMON_DIR", &admin)
+		.env("GIT_INDEX_FILE", admin.join("index"))
+		.env_remove("GIT_WORK_TREE")
+		.output()
+		.unwrap();
+	let stdout = String::from_utf8_lossy(&output.stdout);
+
+	assert!(
+		output.status.success() && stdout.contains("1 passed;"),
+		"{stdout}\n{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let config = crate::git::command(root.path())
+		.arg("--git-dir")
+		.arg(&admin)
+		.args(["config", "--get", "core.bare"])
+		.output()
+		.unwrap();
+	assert!(config.status.success());
 	assert_eq!(
-		environment(&InfraPlugins {
-			analytics: Some(staging),
-			..InfraPlugins::default()
-		}),
-		"staging",
-		"the old table name still registers its environment"
+		config.stdout, b"false\n",
+		"the hook's repository was reinitialized"
 	);
 }

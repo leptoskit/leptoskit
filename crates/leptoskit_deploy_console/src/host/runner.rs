@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use leptoskit_deploy_console::control::*;
 use tokio::io::AsyncReadExt as _;
 use tokio::io::AsyncWriteExt as _;
+
+use crate::control::*;
 
 pub struct CommandRunner {
 	data: PathBuf,
@@ -61,7 +62,7 @@ impl Executor for CommandRunner {
 
 			let workspace = data.join("workspaces").join(&operation.id);
 			if workspace.exists() {
-				let _ = tokio::process::Command::from(crate::git::command(&project.root))
+				let _ = tokio::process::Command::from(super::git::command(&project.root))
 					.args(["worktree", "remove", "--force"])
 					.arg(&workspace)
 					.stdout(std::process::Stdio::null())
@@ -179,7 +180,7 @@ async fn run(
 
 	if let Some(plugin) = plugin {
 		command.env(
-			crate::infra::apm::READ_KEY,
+			super::APM_READ_KEY,
 			bindings
 				.map(|b| b.0.clone())
 				.map_or_else(|| service.managed_app_key(&project.id, false), Ok)?,
@@ -187,7 +188,7 @@ async fn run(
 
 		if plugin.otlp_endpoint.is_none() {
 			command.env(
-				crate::infra::apm::WRITE_KEY,
+				super::APM_WRITE_KEY,
 				bindings
 					.map(|b| b.1.clone())
 					.map_or_else(|| service.managed_app_key(&project.id, true), Ok)?,
@@ -287,7 +288,7 @@ async fn checkout(
 		return Ok(None);
 	}
 
-	let exists = tokio::process::Command::from(crate::git::command(&project.root))
+	let exists = tokio::process::Command::from(super::git::command(&project.root))
 		.args(["cat-file", "-e", &format!("{version}^{{commit}}")])
 		.stdout(std::process::Stdio::null())
 		.stderr(std::process::Stdio::null())
@@ -295,7 +296,7 @@ async fn checkout(
 		.await?;
 
 	if !exists.success() {
-		let fetched = tokio::process::Command::from(crate::git::command(&project.root))
+		let fetched = tokio::process::Command::from(super::git::command(&project.root))
 			.args(["fetch", "--no-tags", "origin", version])
 			.stdout(std::process::Stdio::null())
 			.stderr(std::process::Stdio::null())
@@ -310,7 +311,7 @@ async fn checkout(
 	let workspaces = data.join("workspaces");
 	std::fs::create_dir_all(&workspaces)?;
 	let path = workspaces.join(&operation.id);
-	let added = tokio::process::Command::from(crate::git::command(&project.root))
+	let added = tokio::process::Command::from(super::git::command(&project.root))
 		.args(["worktree", "add", "--detach"])
 		.arg(&path)
 		.arg(version)
