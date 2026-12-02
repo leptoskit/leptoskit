@@ -63,6 +63,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(&at("/assets/sketch.woff2"), get(|| async { font(SKETCH) }))
 		.route(&at("/assets/mono.woff2"), get(|| async { font(MONO) }))
 		.merge(analytics::routes::router())
+		.merge(crate::notifications::routes::router())
 		.merge(crate::live::router(&admin))
 		.merge(auth.router())
 		.layer(Extension(admin))
@@ -99,6 +100,9 @@ pub(crate) fn no_store(mut response: Response) -> Response {
 /// A signed-in admin, or the response that turns everyone else away.
 pub(crate) struct Gate {
 	pub who: String,
+	/// The roles the main site released for them at sign-in, which the
+	/// admin's capabilities are checked against.
+	pub roles: Vec<String>,
 	pub preferences: access::Preferences,
 }
 
@@ -135,7 +139,11 @@ pub(crate) async fn gate(
 		.await
 		.map_err(|error| failure(&error.to_string()))?;
 
-	Ok(Gate { who, preferences })
+	Ok(Gate {
+		who,
+		roles,
+		preferences,
+	})
 }
 
 /// Whether an API caller is a signed-in admin.

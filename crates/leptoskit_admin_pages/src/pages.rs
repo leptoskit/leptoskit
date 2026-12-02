@@ -8,6 +8,7 @@ mod insight;
 mod learn;
 mod library;
 mod live;
+mod notifications;
 mod people;
 mod project;
 mod signin;
@@ -135,6 +136,7 @@ pub fn content(page: &Page) -> Element {
 		Page::Dashboard(dashboard) => analytics::dashboard(dashboard),
 		Page::Actors(actors) => analytics::actors(actors),
 		Page::Notice(notice) => analytics::notice(notice),
+		Page::Notifications(notifications) => notifications::page(notifications),
 		// Drawn by `screen_of`, which knows the viewer.
 		Page::SignIn(_) => {
 			leptoskit::prelude::Text("Sign in to see this page.").class(crate::style::MUTED)

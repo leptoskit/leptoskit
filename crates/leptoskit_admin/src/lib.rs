@@ -37,6 +37,7 @@ mod client;
 mod infra;
 mod learn;
 mod live;
+mod notifications;
 mod server;
 mod signin;
 
@@ -177,6 +178,203 @@ impl std::fmt::Debug for AnalyticsService {
 	}
 }
 
+/// The main site's notifications service, which the Messaging area reads.
+///
+/// The admin calls it the way the main site's server does: at the
+/// service's private URL, signed with the service's token
+/// (`LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN` on the main site), as the
+/// caller the service knows as the app. Only the admin's server holds the
+/// token; pages never see it. With it the admin can send to anyone the
+/// service knows, so the admin decides who may do what with
+/// [`NotificationRoles`].
+#[derive(Clone)]
+pub struct NotificationsService {
+	url: String,
+	token: String,
+}
+
+impl NotificationsService {
+	/// The service at `url`, its private origin (such as
+	/// `http://127.0.0.1:3120`), signed with `token`.
+	pub fn new(url: impl Into<String>, token: impl Into<String>) -> Self {
+		Self {
+			url: url.into().trim_end_matches('/').to_owned(),
+			token: token.into(),
+		}
+	}
+
+	/// The service as the main site's server is told about it:
+	/// `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL` and
+	/// `LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN`. `None` unless both are set.
+	#[must_use]
+	pub fn from_env() -> Option<Self> {
+		let read = |name: &str| {
+			std::env::var(name)
+				.ok()
+				.filter(|value| !value.trim().is_empty())
+		};
+		Some(Self::new(
+			read("LEPTOSKIT_SERVICE_NOTIFICATIONS_URL")?,
+			read("LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN")?,
+		))
+	}
+
+	/// The service's origin.
+	#[must_use]
+	pub fn url(&self) -> &str {
+		&self.url
+	}
+}
+
+impl std::fmt::Debug for NotificationsService {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("NotificationsService")
+			.field("url", &self.url)
+			.finish_non_exhaustive()
+	}
+}
+
+/// What an admin may do with notifications. Each is checked on the admin's
+/// server, after the sign-in gate, against the roles the main site
+/// released for the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationCapability {
+	/// See what was sent, to whom, and how it went.
+	Read,
+	/// Write drafts, preview them, estimate an audience, and test on your
+	/// own device.
+	Compose,
+	/// Send, schedule, and cancel; test on someone else's device.
+	Send,
+	/// Send to everyone, or to an audience larger than
+	/// [`NotificationRoles::broadcast_over`]. It needs
+	/// [`NotificationCapability::Send`] as well.
+	Broadcast,
+}
+
+/// Who a send is for, as far as the roles it needs go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendAudience {
+	/// Everyone the service knows.
+	Everyone,
+	/// An audience of this many people: a topic, a condition, or named
+	/// people, counted before the send.
+	People(u64),
+}
+
+/// The roles each [`NotificationCapability`] needs, any one of which will
+/// do. Set them with [`AdminBuilder::notification_roles`].
+///
+/// By default the admin roles ([`AdminBuilder::roles`]) may read, compose,
+/// and send, and broadcasting needs `notifications.broadcast`, a role the
+/// main site gives nobody until you decide who should have it. A list
+/// narrows within the admin roles: someone needs an admin role to get in at
+/// all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationRoles {
+	read: Option<Vec<String>>,
+	compose: Option<Vec<String>>,
+	send: Option<Vec<String>>,
+	broadcast: Vec<String>,
+	broadcast_over: u64,
+}
+
+impl Default for NotificationRoles {
+	fn default() -> Self {
+		Self {
+			read: None,
+			compose: None,
+			send: None,
+			broadcast: vec![Self::BROADCAST.to_owned()],
+			broadcast_over: Self::BROADCAST_OVER,
+		}
+	}
+}
+
+impl NotificationRoles {
+	/// The role broadcasting needs by default.
+	pub const BROADCAST: &'static str = "notifications.broadcast";
+	/// The largest audience a send needs no broadcast role for, by default.
+	pub const BROADCAST_OVER: u64 = 10_000;
+
+	/// The roles that may see notifications. The admin roles by default.
+	#[must_use]
+	pub fn read<S: Into<String>>(mut self, roles: impl IntoIterator<Item = S>) -> Self {
+		self.read = Some(roles.into_iter().map(Into::into).collect());
+		self
+	}
+
+	/// The roles that may write drafts and test them on their own device.
+	/// The admin roles by default.
+	#[must_use]
+	pub fn compose<S: Into<String>>(mut self, roles: impl IntoIterator<Item = S>) -> Self {
+		self.compose = Some(roles.into_iter().map(Into::into).collect());
+		self
+	}
+
+	/// The roles that may send, schedule, and cancel. The admin roles by
+	/// default.
+	#[must_use]
+	pub fn send<S: Into<String>>(mut self, roles: impl IntoIterator<Item = S>) -> Self {
+		self.send = Some(roles.into_iter().map(Into::into).collect());
+		self
+	}
+
+	/// The roles that may send to everyone, or to more people than
+	/// [`NotificationRoles::broadcast_over`]: `notifications.broadcast` by
+	/// default. An empty list lets nobody.
+	#[must_use]
+	pub fn broadcast<S: Into<String>>(mut self, roles: impl IntoIterator<Item = S>) -> Self {
+		self.broadcast = roles.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// The largest audience a send needs no broadcast role for: 10,000 by
+	/// default.
+	#[must_use]
+	pub fn broadcast_over(mut self, people: u64) -> Self {
+		self.broadcast_over = people;
+		self
+	}
+
+	/// What sending to `audience` needs: [`NotificationCapability::Broadcast`]
+	/// for everyone or for more than [`NotificationRoles::broadcast_over`]
+	/// people, and [`NotificationCapability::Send`] otherwise.
+	#[must_use]
+	pub fn needed_to_send(&self, audience: SendAudience) -> NotificationCapability {
+		match audience {
+			SendAudience::People(people) if people <= self.broadcast_over => {
+				NotificationCapability::Send
+			}
+			_ => NotificationCapability::Broadcast,
+		}
+	}
+
+	/// Whether someone holding `held` may do `capability`, when the admin
+	/// roles are `admin_roles`: a list left unset is the admin roles, and
+	/// broadcasting needs the send roles too.
+	#[must_use]
+	pub fn allows<S: AsRef<str>>(
+		&self,
+		admin_roles: &[String],
+		held: &[S],
+		capability: NotificationCapability,
+	) -> bool {
+		let any = |roles: &[String]| {
+			held.iter()
+				.any(|role| roles.iter().any(|allowed| allowed == role.as_ref()))
+		};
+		let list = |roles: &Option<Vec<String>>| any(roles.as_deref().unwrap_or(admin_roles));
+
+		match capability {
+			NotificationCapability::Read => list(&self.read),
+			NotificationCapability::Compose => list(&self.compose),
+			NotificationCapability::Send => list(&self.send),
+			NotificationCapability::Broadcast => list(&self.send) && any(&self.broadcast),
+		}
+	}
+}
+
 /// Why the admin couldn't start or answer.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum AdminError {
@@ -223,6 +421,8 @@ pub struct AdminBuilder {
 	db: Option<Db>,
 	control: Option<Service>,
 	analytics: Option<AnalyticsService>,
+	notifications: Option<NotificationsService>,
+	notification_roles: NotificationRoles,
 	simulated_infrastructure: bool,
 	http: Option<SharedHttp>,
 	client_dir: Option<PathBuf>,
@@ -298,6 +498,22 @@ impl AdminBuilder {
 	#[must_use]
 	pub fn analytics(mut self, service: AnalyticsService) -> Self {
 		self.analytics = Some(service);
+		self
+	}
+
+	/// The main site's notifications service, which the Messaging area
+	/// reads. Without it, the Notifications page says how to connect one.
+	#[must_use]
+	pub fn notifications(mut self, service: NotificationsService) -> Self {
+		self.notifications = Some(service);
+		self
+	}
+
+	/// Who may read, compose, send, and broadcast notifications. See
+	/// [`NotificationRoles`] for the defaults.
+	#[must_use]
+	pub fn notification_roles(mut self, roles: NotificationRoles) -> Self {
+		self.notification_roles = roles;
 		self
 	}
 
@@ -428,6 +644,8 @@ impl AdminBuilder {
 			auth,
 			control: self.control,
 			analytics: self.analytics.map(analytics::Connection::new),
+			notifications: self.notifications.map(notifications::Connection::new),
+			notification_roles: self.notification_roles,
 			simulated_infrastructure: self.simulated_infrastructure,
 			client,
 		})))
@@ -450,6 +668,9 @@ pub(crate) struct Inner {
 	pub auth: Auth,
 	pub control: Option<Service>,
 	pub analytics: Option<analytics::Connection>,
+	pub notifications: Option<notifications::Connection>,
+	/// Who may do what with notifications.
+	pub notification_roles: NotificationRoles,
 	/// Whether infrastructure actions run against a stand-in cloud.
 	pub simulated_infrastructure: bool,
 	/// The pages' browser half.
@@ -470,6 +691,8 @@ impl Admin {
 			db: None,
 			control: None,
 			analytics: None,
+			notifications: None,
+			notification_roles: NotificationRoles::default(),
 			simulated_infrastructure: false,
 			http: None,
 			client_dir: None,
@@ -480,6 +703,15 @@ impl Admin {
 	/// `/auth`, and `/` sending people to the admin.
 	pub fn router(&self) -> axum::Router {
 		server::router(self.clone())
+	}
+
+	/// Whether someone holding `roles` may do `capability` with
+	/// notifications, by this admin's [`NotificationRoles`].
+	#[must_use]
+	pub fn may<S: AsRef<str>>(&self, roles: &[S], capability: NotificationCapability) -> bool {
+		self.0
+			.notification_roles
+			.allows(&self.0.roles, roles, capability)
 	}
 
 	/// The admin's sign-in, for embedders that add their own routes.
@@ -500,6 +732,7 @@ impl std::fmt::Debug for Admin {
 			.field("origin", &self.0.origin)
 			.field("main_site", &self.0.main_site)
 			.field("roles", &self.0.roles)
+			.field("notification_roles", &self.0.notification_roles)
 			.field("simulated_infrastructure", &self.0.simulated_infrastructure)
 			.finish_non_exhaustive()
 	}

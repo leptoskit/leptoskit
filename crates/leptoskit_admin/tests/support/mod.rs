@@ -279,6 +279,35 @@ pub async fn world_with_options(
 	analytics: Option<leptoskit_admin::AnalyticsService>,
 	simulated: bool,
 ) -> World {
+	world_configured(analytics, simulated, |admin| admin).await
+}
+
+/// Both sites, with the admin reading `notifications` when one is given,
+/// and deciding who may do what with `roles` when they're given.
+pub async fn world_with_notifications(
+	notifications: Option<leptoskit_admin::NotificationsService>,
+	roles: Option<leptoskit_admin::NotificationRoles>,
+) -> World {
+	world_configured(None, false, move |mut admin| {
+		if let Some(notifications) = notifications {
+			admin = admin.notifications(notifications);
+		}
+
+		if let Some(roles) = roles {
+			admin = admin.notification_roles(roles);
+		}
+
+		admin
+	})
+	.await
+}
+
+/// Both sites, with the admin's builder finished by `configure`.
+pub async fn world_configured(
+	analytics: Option<leptoskit_admin::AnalyticsService>,
+	simulated: bool,
+	configure: impl FnOnce(leptoskit_admin::AdminBuilder) -> leptoskit_admin::AdminBuilder,
+) -> World {
 	let notes_db = Db::connect("sqlite::memory:").await.unwrap();
 	let admin_db = Db::connect("sqlite::memory:").await.unwrap();
 	leptoskit_db::testing::create_tables(&notes_db)
@@ -362,7 +391,7 @@ pub async fn world_with_options(
 		admin = admin.analytics(analytics);
 	}
 
-	let admin = admin.build().await.unwrap();
+	let admin = configure(admin).build().await.unwrap();
 
 	World {
 		notes,
@@ -715,6 +744,276 @@ impl AnalyticsFixture {
 			.iter()
 			.filter(|(path, _)| path.contains("/rpc/"))
 			.map(|(_, authorization)| authorization.clone())
+			.collect()
+	}
+}
+
+/// The token the notifications service knows the app by.
+pub const NOTIFICATIONS_TOKEN: &str = "test-only-notifications-token-0123456789";
+
+/// The notifications service's people, by a name the tests use.
+pub fn person(name: &str) -> uuid::Uuid {
+	let n: u128 = match name {
+		"ada" => 1,
+		"grace" => 2,
+		"alan" => 3,
+		"edsger" => 4,
+		other => panic!("no person called {other}"),
+	};
+	uuid::Uuid::from_u128(0x0A0A_0000_0000_7000_8000_0000_0000_0000 | n)
+}
+
+/// The push boundary the service sends through: it accepts every push and
+/// sends nothing anywhere.
+struct AcceptEverything;
+
+impl leptoskit_notifications::service::transport::Boundary for AcceptEverything {
+	fn post(
+		&self,
+		_request: leptoskit_notifications::service::transport::WireRequest,
+	) -> std::pin::Pin<
+		Box<
+			dyn Future<
+					Output = Result<
+						leptoskit_notifications::service::transport::WireResponse,
+						leptoskit_notifications::service::transport::WireError,
+					>,
+				> + Send
+				+ '_,
+		>,
+	> {
+		Box::pin(async {
+			Ok(leptoskit_notifications::service::transport::WireResponse {
+				status: 200,
+				headers: Vec::new(),
+				body: Vec::new(),
+			})
+		})
+	}
+}
+
+/// The real notifications service on a local port, with APNs configured
+/// over a boundary that accepts everything, and every request's
+/// `Authorization` header written down.
+pub struct NotificationsFixture {
+	pub url: String,
+	pub authorizations: Authorizations,
+	_data: tempfile::TempDir,
+}
+
+/// Starts the service, migrated and listening, with no workers: a send to
+/// named people lands at once, and nothing here waits for a job.
+pub async fn notifications_service() -> NotificationsFixture {
+	use leptoskit_notifications::service::config;
+	use leptoskit_notifications::service::push;
+	use leptoskit_notifications::service::transport::PushRuntime;
+	use leptoskit_rpc::server::APP_CALLER;
+	use leptoskit_rpc::server::Anonymous;
+	use leptoskit_rpc::server::ServiceCallers;
+
+	let data = tempfile::tempdir().unwrap();
+	let db = Db::connect(&format!(
+		"sqlite://{}?mode=rwc",
+		data.path().join("notifications.sqlite3").display()
+	))
+	.await
+	.unwrap();
+	db.migrate(leptoskit_notifications::MIGRATIONS)
+		.await
+		.unwrap();
+	// A key made for this run: APNs takes it, and nothing ever checks it.
+	let key_p8 = {
+		let document = ring::signature::EcdsaKeyPair::generate_pkcs8(
+			&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+			&ring::rand::SystemRandom::new(),
+		)
+		.unwrap();
+		format!(
+			"-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+			base64::Engine::encode(
+				&base64::engine::general_purpose::STANDARD,
+				document.as_ref()
+			)
+		)
+	};
+	let config = config::PushConfig {
+		apns: Some(config::ApnsConfig {
+			key_p8,
+			key_id: "KEY".into(),
+			team_id: "TEAM".into(),
+			topic: "example.notes".into(),
+			environment: config::ApnsEnvironment::Sandbox,
+		}),
+		fcm: None,
+		web: None,
+	};
+	let push = push::Push {
+		paused: push::Paused::default(),
+		runtime: Some(std::sync::Arc::new(
+			PushRuntime::build_over(&config, std::sync::Arc::new(AcceptEverything)).unwrap(),
+		)),
+	};
+	let callers = ServiceCallers::new(Anonymous)
+		.caller(NOTIFICATIONS_TOKEN, APP_CALLER)
+		.forwarded_identity(leptoskit_notifications::SERVICE, NOTIFICATIONS_TOKEN);
+	let (router, live) =
+		leptoskit_notifications::service::routes_with_push(db, Some(NOTES), callers, push);
+	live.start().await.unwrap();
+	let authorizations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let seen = authorizations.clone();
+	let router = router.layer(axum::middleware::from_fn(
+		move |request: axum::extract::Request, next: axum::middleware::Next| {
+			let seen = seen.clone();
+			async move {
+				let authorization = request
+					.headers()
+					.get(header::AUTHORIZATION)
+					.and_then(|value| value.to_str().ok())
+					.map(str::to_owned);
+				seen.lock()
+					.unwrap()
+					.push((request.uri().path().to_owned(), authorization));
+				next.run(request).await
+			}
+		},
+	));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+	NotificationsFixture {
+		url,
+		authorizations,
+		_data: data,
+	}
+}
+
+impl NotificationsFixture {
+	/// The admin's connection to it, signed with `token`.
+	pub fn connection(&self, token: &str) -> leptoskit_admin::NotificationsService {
+		leptoskit_admin::NotificationsService::new(self.url.clone(), token)
+	}
+
+	fn app(&self) -> leptoskit_rpc::client::AppCaller {
+		leptoskit_rpc::client::AppCaller::new(
+			leptoskit_notifications::SERVICE,
+			self.url.clone(),
+			NOTIFICATIONS_TOKEN,
+		)
+	}
+
+	/// Four people with attributes and topics, a device for Ada, and two
+	/// sends to named people, one of whose rows Ada read: four people the
+	/// service knows, one with APNs, two sends, four rows, one read.
+	pub async fn seed(&self) {
+		use leptoskit_notifications::SendSpec;
+		use leptoskit_notifications::SendTarget;
+		use leptoskit_notifications::push::ImportEndpoint;
+		use leptoskit_notifications::push::PushCredential;
+
+		let everyone = ["ada", "grace", "alan", "edsger"].map(person).to_vec();
+		let app = self.app();
+		app.call(leptoskit_notifications::SetPersonAttributes {
+			persons: everyone[..3].to_vec(),
+			set: [("plan".to_owned(), "pro".to_owned())].into(),
+			remove: Vec::new(),
+		})
+		.await
+		.unwrap();
+		app.call(leptoskit_notifications::SubscribeToTopic {
+			topic: "news.product".into(),
+			persons: everyone.clone(),
+		})
+		.await
+		.unwrap();
+		let imported = app
+			.call(leptoskit_notifications::push::ImportPushEndpoints {
+				endpoints: vec![ImportEndpoint {
+					person: person("ada"),
+					credential: PushCredential::Apns {
+						device_token: format!("{:a<64}", "ada"),
+					},
+					device: leptoskit_notifications::DeviceDetails::default(),
+				}],
+			})
+			.await
+			.unwrap();
+		assert_eq!(imported.imported, 1, "{imported:?}");
+
+		for (key, title, persons) in [
+			("welcome", "Welcome to Notes", everyone[..3].to_vec()),
+			("invoice-paid", "Invoice paid", vec![person("ada")]),
+		] {
+			app.call(leptoskit_notifications::Send {
+				idempotency_key: key.into(),
+				spec: SendSpec {
+					category: "account".into(),
+					title: title.into(),
+					..SendSpec::default()
+				},
+				target: SendTarget::Recipients(persons),
+				validate_only: false,
+			})
+			.await
+			.unwrap();
+		}
+
+		// Ada reads her welcome, as her own app would, under the identity
+		// the app forwards for her.
+		let ada = leptoskit_rpc::server::IdentityKey::new(
+			leptoskit_notifications::SERVICE,
+			NOTIFICATIONS_TOKEN,
+		)
+		.unwrap()
+		.mint(
+			person("ada"),
+			std::time::SystemTime::now(),
+			leptoskit_rpc::server::IDENTITY_LIFETIME,
+		);
+		let call = |operation: &str, body: Value| {
+			reqwest::Client::new()
+				.post(format!(
+					"{}/_leptoskit/services/notifications/rpc/{operation}",
+					self.url
+				))
+				.bearer_auth(&ada)
+				.header(header::CONTENT_TYPE, "application/json")
+				.body(body.to_string())
+				.send()
+		};
+		let inbox = call("inbox", json!({ "page": { "limit": 10 } }))
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap();
+		let inbox: Value = serde_json::from_str(&inbox).unwrap();
+		let welcome = inbox["items"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|item| item["title"] == "Welcome to Notes")
+			.unwrap_or_else(|| panic!("{inbox}"))["id"]
+			.clone();
+		let read = call("mark_read", json!({ "notification": welcome }))
+			.await
+			.unwrap();
+		assert!(read.status().is_success(), "{read:?}");
+
+		self.authorizations.lock().unwrap().clear();
+	}
+
+	/// The rpc operations the service answered, by name, with the
+	/// `Authorization` header each carried.
+	pub fn rpc_calls(&self) -> Vec<(String, Option<String>)> {
+		self.authorizations
+			.lock()
+			.unwrap()
+			.iter()
+			.filter_map(|(path, authorization)| {
+				path.split_once("/rpc/")
+					.map(|(_, name)| (name.to_owned(), authorization.clone()))
+			})
 			.collect()
 	}
 }
