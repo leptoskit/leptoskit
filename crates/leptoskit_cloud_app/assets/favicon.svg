@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-labelledby="title">
+	<title id="title">LeptosKit Cloud</title>
+	<style>
+		@media (prefers-color-scheme: dark) {
+			.ember { fill: #ff5a73; }
+			.ember-warm { fill: #ff8a5c; }
+			.mint { fill: #5ef2c2; }
+		}
+	</style>
+	<g transform="translate(2 2)">
+		<rect class="ember" x="0" y="4" width="11" height="24" rx="3" fill="#e5304f" />
+		<rect class="ember-warm" x="14" y="17" width="11" height="11" rx="3" fill="#ff7a45" />
+		<rect class="mint" x="15" y="0" width="11" height="11" rx="3" fill="#14bf9b" transform="rotate(-12 20.5 5.5)" />
+	</g>
+</svg>

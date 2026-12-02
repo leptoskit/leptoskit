@@ -130,7 +130,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 					content="width=device-width, initial-scale=1, viewport-fit=cover"
 				/>
 				<meta name="color-scheme" content="light dark" />
-				<link rel="icon" href="data:," />
+				<link rel="icon" type="image/svg+xml" href=crate::style::FAVICON_PATH />
 				<title>"LeptosKit Cloud"</title>
 				<HydrationScripts options />
 				<style>{css}</style>
