@@ -50,14 +50,22 @@ if [ ! -x "$binary" ]; then
 	exit 1
 fi
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 json="$cache/webdriver-${version}.json"
-python3 - "$binary" "$json" <<'PY'
+python3 - "$binary" "$json" "$repo_root/webdriver.json" <<'PY'
 import json
+import os
 import sys
 
-binary, path = sys.argv[1], sys.argv[2]
+binary, path, base_path = sys.argv[1], sys.argv[2], sys.argv[3]
+config = {}
+if os.path.isfile(base_path):
+    with open(base_path, "r", encoding="utf-8") as base:
+        config = json.load(base)
+chrome_options = config.setdefault("goog:chromeOptions", {})
+chrome_options["binary"] = binary
 with open(path, "w", encoding="utf-8") as out:
-    json.dump({"goog:chromeOptions": {"binary": binary}}, out)
+    json.dump(config, out)
     out.write("\n")
 PY
 printf '%s\n' "$json"

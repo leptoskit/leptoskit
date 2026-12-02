@@ -1,0 +1,675 @@
+name: main verification
+
+# Full cross-platform, runtime, browser, and code-push verification on main.
+# Pull requests keep ci.yml fast (Linux formatting, clippy, and core unit/runtime
+# tests); every push to main verifies Linux shards, compiled Wasm guests, browser
+# suites, macOS, Windows, iOS simulator, and Android emulator (including end-to-end
+# signed code push and rollback).
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  CARGO_BUILD_JOBS: "4"
+
+# Never cancel an in-progress run on main so main always gets a full verdict;
+# GitHub Actions queues at most one pending run for the latest commit.
+concurrency:
+  group: main-verification-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  linux-shards:
+    name: Linux tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - workspace
+          - cli
+          - database
+          - compile-errors
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CC: gcc
+      CXX: g++
+      LEPTOSKIT_REQUIRE_POSTGRES: "1"
+      LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS: "postgis,vector"
+      LEPTOSKIT_REQUIRE_NATS: "1"
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install native libraries and test services
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          packages=(
+            build-essential pkg-config libssl-dev cmake clang libclang-dev
+            libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core
+          )
+          if [ "$SHARD" != "compile-errors" ]; then
+            packages+=(postgresql postgresql-16-postgis-3 postgresql-16-pgvector nats-server)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-linux-${{ matrix.shard }}
+          cache-on-failure: false
+
+      - name: fetch crates for offline compile-fail fixtures
+        if: matrix.shard == 'compile-errors'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_host="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo fetch --locked --target "$test_host"
+
+      - name: run shard tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$SHARD" = "workspace" ]; then
+            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh workspace
+            bash setup/scripts/run_displayed.sh cargo test --locked --manifest-path examples/file_routes/Cargo.toml
+            cargo test --locked --manifest-path examples/dev_client/Cargo.toml
+            cargo test --locked --manifest-path devtools/Cargo.toml
+          else
+            bash setup/scripts/test-shard.sh "$SHARD"
+          fi
+
+  linux-guests-and-jni:
+    name: Linux code push, Wasm guests, GTK4 parity, and Kotlin/JNI
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev xvfb dbus-x11 at-spi2-core fonts-dejavu-core
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-linux-guests-jni
+          cache-on-failure: false
+
+      - name: test code push and async plugin hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --all-features --package leptoskit_codepush
+          cargo test --locked --package leptoskit_bridge --package leptoskit_bridge_ffi \
+            --package leptoskit_plugin_http --package leptoskit_plugin_websocket \
+            --features leptoskit_bridge/async-host,leptoskit_bridge_ffi/async-host,leptoskit_plugin_http/async-host,leptoskit_plugin_websocket/async-host
+
+      - name: check guest isolation and wire precision
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked --target wasm32-unknown-unknown --no-default-features \
+            --package leptoskit_bridge --package leptoskit_plugin_http --package leptoskit_plugin_websocket \
+            --features leptoskit_bridge/guest,leptoskit_plugin_http/guest,leptoskit_plugin_websocket/guest
+          guest_tree="$(cargo tree --locked --target wasm32-unknown-unknown \
+            --no-default-features --edges normal --prefix none --format '{p}' \
+            --package leptoskit_bridge --package leptoskit_plugin_http --package leptoskit_plugin_websocket \
+            --features leptoskit_bridge/guest,leptoskit_plugin_http/guest,leptoskit_plugin_websocket/guest)"
+          if grep -Eq '^(tokio|tokio-util|wasm-bindgen|js-sys|web-sys) v' <<< "$guest_tree"; then
+            echo "Interpreter guest acquired an async host or browser dependency" >&2
+            exit 1
+          fi
+          bridge_tree="$(cargo tree --locked --package leptoskit_bridge \
+            --no-default-features --edges normal --prefix none --format '{p}')"
+          if grep -Eq '^(tokio|tokio-util) v' <<< "$bridge_tree"; then
+            echo "Default bridge acquired an async runtime dependency" >&2
+            exit 1
+          fi
+          cargo test --locked --package leptoskit_bridge --no-default-features --test allocations
+          cargo test --locked -p leptoskit_native --features guest,rive,serde_json/arbitrary_precision wire_tests
+          cargo test --locked -p leptoskit_wasm --features serde_json/arbitrary_precision
+
+      - name: run compiled Wasm guests through the interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          guest_target="$PWD/target"
+          cargo build --locked --release --target wasm32-unknown-unknown --package plugin_guest_probe
+          LEPTOSKIT_PLUGIN_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest -- --ignored
+          cargo build --locked --release --target wasm32-unknown-unknown --package plugin_replies_probe
+          LEPTOSKIT_PLUGIN_REPLY_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_replies_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test plugin_replies -- --ignored
+          cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe
+          analytics_probes="$(mktemp -d)"
+          trap 'rm -rf "$analytics_probes"' EXIT
+          cp "$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm" "$analytics_probes/plain.wasm"
+          cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe --features typed
+          LEPTOSKIT_ANALYTICS_GUEST="$analytics_probes/plain.wasm" \
+            LEPTOSKIT_ANALYTICS_TYPED_GUEST="$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test analytics_guest -- --ignored
+          cargo build --locked --release --target wasm32-unknown-unknown --package timer_guest_probe
+          LEPTOSKIT_TIMER_GUEST="$guest_target/wasm32-unknown-unknown/release/timer_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test timers -- --ignored
+          cargo build --locked --release --target wasm32-unknown-unknown --package notifications_guest_probe
+          LEPTOSKIT_NOTIFICATIONS_GUEST="$guest_target/wasm32-unknown-unknown/release/notifications_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test notifications_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe
+          LEPTOSKIT_HOOKS_GUEST="$guest_target/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test hooks_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe
+          LEPTOSKIT_REBUILD_GUEST="$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test rebuild_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe
+          LEPTOSKIT_AGENT_UI_GUEST="$guest_target/wasm32-unknown-unknown/debug/agent_ui_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test agent_ui_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package soundboard_example
+          LEPTOSKIT_SOUNDBOARD_GUEST="$guest_target/wasm32-unknown-unknown/debug/soundboard_example.wasm" \
+            cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe \
+            --features devtools --target-dir "$guest_target/devtools-guest"
+          LEPTOSKIT_DEVTOOLS_GUEST="$guest_target/devtools-guest/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest -- --ignored
+
+      - name: run Kotlin/JNI bridge smoke and lifecycle tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+            --test jni_async_lifecycle -- --ignored
+          cargo build --locked --package leptoskit_bridge_ffi
+          mkdir -p target/plugin-jni
+          task_jdk="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v javac)")")")}"
+          g++ -std=c++20 -Wall -Wextra -Werror -fPIC \
+            -I "$task_jdk/include" -I "$task_jdk/include/linux" \
+            crates/leptoskit_bridge_ffi/android/bridge.cpp \
+            target/debug/libleptoskit_bridge_ffi.a \
+            -shared -ldl -lpthread -lm -o target/plugin-jni/libleptoskit_bridge_jni.so
+          kotlinc crates/leptoskit_bridge_ffi/android/NativePlugin.kt \
+            crates/leptoskit_bridge_ffi/android-tests/BridgeSmoke.kt \
+            -include-runtime -d target/plugin-jni/smoke.jar
+          java -Djava.library.path=target/plugin-jni -jar target/plugin-jni/smoke.jar
+
+      - name: check GTK4 grid layout parity against Yoga
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash setup/scripts/run_displayed.sh \
+            cargo run --locked -p leptoskit_gtk --example grid_parity_gtk -- "$RUNNER_TEMP/grid-parity-gtk"
+
+  linux-wasm-and-browser:
+    name: Wasm Clippy, Rive, and browser suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-wasm-browser
+          cache-on-failure: false
+
+      - name: setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.21.0"
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: install wasm-bindgen-cli
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+
+      - name: lint Wasm browser and guest targets
+        shell: bash
+        run: bash setup/scripts/clippy.sh wasm32-unknown-unknown
+
+      - name: run Deno and native Rive tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          deno test crates/leptoskit_rive/tests/lifecycle.mjs
+          deno test crates/leptoskit_app/tests/landing.mjs
+          cargo test --locked --package leptoskit_rive --package leptoskit_native \
+            --package leptoskit_wasm --package leptoskit_bridge_ffi \
+            --features leptoskit_rive/native,leptoskit_rive/serde,leptoskit_native/rive,leptoskit_native/serde,leptoskit_wasm/rive,leptoskit_bridge_ffi/app \
+            --lib --test native --test asset --test rive
+
+      - name: run browser component, Rive, and plugin suites in Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          driver="${CHROMEWEBDRIVER:+${CHROMEWEBDRIVER}/chromedriver}"
+          if [ -z "$driver" ] || [ ! -x "$driver" ]; then
+            driver="$(command -v chromedriver)"
+          fi
+          export CHROMEDRIVER="$driver"
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON="$(bash setup/scripts/chrome_for_tests.sh)"
+          export WASM_BINDGEN_TEST_WEBDRIVER_JSON
+
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_testing_library
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_query
+          cargo test --locked --target wasm32-unknown-unknown --package auth_pages_example --features web --test browser
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web --test web_browser --test web_splash
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_rive --features web --test browser
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web,rive --test web_rive
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_use --features local-storage --test web_storage --test web_storage_worker
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_use --features web,clock --test web --test web_worker --test web_clock
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_analytics --features web,derive --test web --test web_pageviews
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_analytics --features web,derive,typed --test web --test web_pageviews
+          cargo test --locked --target wasm32-unknown-unknown --package gallery --features web --test web
+          cargo test --locked --target wasm32-unknown-unknown --manifest-path examples/file_routes/Cargo.toml \
+            --features web --test web_browser
+
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_plugin_audio \
+            --package leptoskit_plugin_battery \
+            --package leptoskit_plugin_device \
+            --package leptoskit_plugin_dialog \
+            --package leptoskit_plugin_document_picker \
+            --package leptoskit_plugin_cellular \
+            --package leptoskit_plugin_image_picker \
+            --package leptoskit_plugin_screen_orientation \
+            --package leptoskit_plugin_sharing \
+            --package leptoskit_plugin_filesystem \
+            --package leptoskit_plugin_network \
+            --package leptoskit_plugin_network_info \
+            --package leptoskit_plugin_posture \
+            --package leptoskit_plugin_keep_awake \
+            --package leptoskit_plugin_speech \
+            --package leptoskit_plugin_store \
+            --features leptoskit_plugin_store/async-storage \
+            --package leptoskit_plugin_http \
+            --package leptoskit_plugin_logging \
+            --package leptoskit_plugin_notifications \
+            --package leptoskit_plugin_location \
+            --package leptoskit_plugin_image_manipulator \
+            --package leptoskit_sensor
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_plugin_crypto --features web
+          cargo run --locked --package leptoskit_plugin_websocket \
+            --example browser_test_server -- --test
+
+  macos:
+    name: macOS Clippy, AppKit/plugins, platform probe, and Swift bridge
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-macos
+          cache-on-failure: false
+
+      - name: lint macOS host
+        shell: bash
+        run: bash setup/scripts/clippy.sh
+
+      - name: run macOS platform shard and probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash setup/scripts/test-shard.sh macos
+          cargo run --locked --release --package platform_probe
+
+      - name: lint Swift
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v swiftlint >/dev/null || brew install swiftlint
+          swiftlint lint --strict --config .swiftlint.yml
+
+      - name: test Swift bridge and Apple plugin packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+            --test apple_async_lifecycle
+          cargo build --locked --package leptoskit_bridge_ffi --features async-host
+          rust_lib="$PWD/target/debug"
+          swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker "$rust_lib"
+          sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          for manifest in crates/leptoskit_plugin_*/Package.swift crates/leptoskit_sensor/Package.swift; do
+            plugin="$(dirname "$manifest")"
+            if [ -d "$plugin/apple-tests" ] || [ -d "$plugin/tests/apple" ]; then
+              swift test --package-path "$plugin" -Xlinker -L -Xlinker "$rust_lib"
+            else
+              swift build --package-path "$plugin" -Xlinker -L -Xlinker "$rust_lib"
+            fi
+            swift build --package-path "$plugin" \
+              --triple arm64-apple-ios17.0-simulator \
+              --sdk "$sim_sdk"
+          done
+
+  macos-cli:
+    name: macOS CLI tests
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-macos-cli
+          cache-on-failure: false
+
+      - name: run macOS CLI shard
+        shell: bash
+        run: bash setup/scripts/test-shard.sh macos-cli
+
+  windows:
+    name: Windows Clippy, Win32/plugins, and platform probe
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows
+          cache-on-failure: false
+
+      - name: lint Windows host
+        shell: bash
+        run: bash setup/scripts/clippy.sh
+
+      - name: run Windows platform shard and probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /c/Strawberry/perl/bin ]; then
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          bash setup/scripts/test-shard.sh windows
+          cargo run --locked --release --package platform_probe
+
+  windows-cli:
+    name: Windows CLI and app broker tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows-cli
+          cache-on-failure: false
+
+      - name: run Windows CLI shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /c/Strawberry/perl/bin ]; then
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          bash setup/scripts/test-shard.sh windows-cli
+
+  ios:
+    name: iOS Clippy, simulator probe, and mobile code push
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: boot iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r runtime device_type < <(xcrun simctl list runtimes available --json | jq -er '
+            [.runtimes[] | select(.platform == "iOS")]
+            | sort_by(.version | split(".") | map(tonumber)) | last
+            | "\(.identifier) \([.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))]
+              | sort_by(.name | ltrimstr("iPhone ") | tonumber) | last | .identifier)"')
+          udid="$(xcrun simctl create "Leptoskit iOS verification" "$device_type" "$runtime")"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          echo "SIMULATOR_BOOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-ios
+          cache-on-failure: false
+
+      - name: lint iOS target
+        shell: bash
+        run: bash setup/scripts/clippy.sh aarch64-apple-ios
+
+      - name: wait for simulator boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          boot_deadline=$((SIMULATOR_BOOT_STARTED + 900))
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b &
+          boot=$!
+          while kill -0 "$boot" 2>/dev/null; do
+            if [ "$(date +%s)" -ge "$boot_deadline" ]; then
+              kill "$boot"
+              echo "Simulator $SIMULATOR_UDID did not finish booting within 900 seconds" >&2
+              xcrun simctl list devices >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          wait "$boot"
+          echo "Simulator ready by $(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started"
+
+      - name: run iOS simulator platform probe
+        shell: bash
+        run: bash setup/scripts/ios_probe_run.sh
+
+      - name: run iOS simulator code push and rollback journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p leptoskit_cli --bin leptoskit
+          cargo run --locked -p leptoskit_cli --example mobile_codepush -- \
+            --platform ios \
+            --device "$SIMULATOR_UDID" \
+            --sdk-path . \
+            --cli target/debug/leptoskit \
+            --output "$RUNNER_TEMP/mobile-codepush-ios"
+
+      - name: retain iOS code push evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-codepush-ios
+          path: |
+            ${{ runner.temp }}/mobile-codepush-ios/*.log
+            ${{ runner.temp }}/mobile-codepush-ios/milestone.xcresult
+          if-no-files-found: ignore
+
+  android:
+    name: Android Clippy, emulator probe, and mobile code push
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NDK_VERSION: 27.1.12297006
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-android
+          cache-on-failure: false
+
+      - name: install the android sdk packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash setup/scripts/android_sdk_install.sh \
+            "ndk;${NDK_VERSION}" "platforms;android-35" "platforms;android-36" \
+            "build-tools;36.0.0" "build-tools;37.0.0" \
+            emulator "system-images;android-35;default;x86_64" platform-tools
+
+      - name: lint Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          bash setup/scripts/clippy.sh aarch64-linux-android
+
+      - name: build the CLI
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: run Android emulator platform probe and code push journey
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+            bash setup/scripts/android_settle.sh emulator-5554
+            ANDROID_TARGET=x86_64-linux-android bash setup/scripts/android_probe_run.sh
+            cargo run --locked -p leptoskit_cli --example mobile_codepush -- \
+              --platform android \
+              --android-target android-x86_64 \
+              --device emulator-5554 \
+              --sdk-path . \
+              --cli target/debug/leptoskit \
+              --output "$RUNNER_TEMP/mobile-codepush-android"
+
+      - name: retain Android code push evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-codepush-android
+          path: |
+            ${{ runner.temp }}/mobile-codepush-android/*.log
+            ${{ runner.temp }}/mobile-codepush-android/screenshots
+          if-no-files-found: ignore

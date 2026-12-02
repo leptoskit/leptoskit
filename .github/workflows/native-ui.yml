@@ -1,5 +1,8 @@
 name: native UI
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +12,9 @@ env:
   # failures of index files failed whole jobs (config.json, rquickjs,
   # serde_core). Cargo retries spurious network errors with backoff; three
   # attempts were not enough on hosted runners.
+  CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
 # Superseded pull request and branch runs are cancelled; a run on main never
 # is, so main always gets a complete native verdict.
 concurrency:
@@ -71,9 +76,8 @@ jobs:
             bash setup/scripts/native_wda_build.sh "$SIMULATOR_UDID" "$RUNNER_TEMP/wda" || status=$?
             echo "$status" >"$RUNNER_TEMP/wda.status"
           ) >"$RUNNER_TEMP/wda-build.log" 2>&1 </dev/null &
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: "nightly-2026-10-21"
+      - name: install rust
+        uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: build native test runner
         run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance
@@ -156,9 +160,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: "nightly-2026-10-21"
+      - name: install rust
+        uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: build native test runners and the dialog plugin fixture
         run: |
@@ -190,9 +193,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: "nightly-2026-10-21"
+      - name: install rust
+        uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance
       - name: test native Windows file chooser
@@ -218,9 +220,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: "nightly-2026-10-21"
+      - name: install rust
+        uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: describe the runner
         id: runner
@@ -228,7 +229,7 @@ jobs:
           echo "kernel=$(uname -r)" >> "$GITHUB_OUTPUT"
           echo "user=$(id -u)-$(id -g)" >> "$GITHUB_OUTPUT"
           echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - uses: $/.github/actions/ubuntu-archive
+      - uses: ./.github/actions/ubuntu-archive
       - name: install the GTK4 dialog fixture's development libraries
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev pkg-config
       - run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance --example dialog_plugin_journey

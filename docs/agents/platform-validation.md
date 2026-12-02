@@ -4,21 +4,33 @@ How the repository proves that each platform works: the runtime probe, the widge
 
 ## What CI runs
 
-Pull requests and pushes to `main` run one Linux workflow, `ci.yml`:
+Pull requests run one fast Linux workflow, `ci.yml`:
 
-| Job                             | What it does                                                                                                                                                                                                            |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fmt`                           | `leptoskit-fmt --check` for Rust and `view!` markup.                                                                                                                                                                    |
-| `workflow lint`                 | Offline `zizmor` audit of `.github`.                                                                                                                                                                                    |
-| `clippy, build, and unit tests` | `cargo clippy --locked --all-features` for the workspace's default members (the crates), then `cargo test --lib` for `leptoskit_yoga`, `leptoskit_native`, and `leptoskit_config`, then the configuration schema check. |
+| Job                             | What it does                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fmt`                           | `leptoskit-fmt --check` for Rust and `view!` markup.                                                                                                                                                                                                                                        |
+| `workflow lint`                 | Offline `zizmor` audit of `.github`.                                                                                                                                                                                                                                                        |
+| `clippy, build, and unit tests` | `cargo clippy --locked --all-features` for the workspace's default members (the crates), `cargo test --lib` for core UI/config/watch crates, `cargo test --all-features --lib --tests` for `leptoskit_codepush`, `leptoskit_wasm`, and `leptoskit_bridge`, plus schema and lockfile checks. |
 
-The toolchain is the channel in `rust-toolchain.toml`, installed with dtolnay/rust-toolchain. Jobs install their own system libraries and Cargo tools. They do not install Nix or enter `devenv shell`.
+The toolchain is the channel in `rust-toolchain.toml`, installed with `.github/actions/rust` (`dtolnay/rust-toolchain`). Jobs install their own system libraries and Cargo tools. They do not install Nix or enter `devenv shell`.
 
-There is no macOS, Windows, iOS, or Android leg on a pull request. Release binaries still build on the operating system that artifact needs, in `publish.yml`, which is tag and dispatch only. Generated project and SDK acceptance run there too, before publication. Docs deploy from `main`. HarmonyOS, native UI, benchmarks, the hosted pilot, and the services deploy journeys are `workflow_dispatch` only.
+Every push to `main` (and manual `workflow_dispatch`) also runs two cross-platform verification workflows with non-cancelling `main` concurrency queueing:
 
-Platform suites below stay available locally through `devenv shell`. They are not pull-request checks.
+- `main-verification.yml`:
+  - **Linux shards** (`workspace`, `cli`, `database`, `compile-errors` from [`setup/scripts/test-shard.sh`](../../setup/scripts/test-shard.sh)) with Postgres (PostGIS + pgvector) and NATS required, plus standalone workspace tests (`examples/file_routes`, `examples/dev_client`, `devtools`).
+  - **Linux runtime, guests, GTK4 parity, and Kotlin/JNI**: full `leptoskit_codepush` and async plugin host tests, guest isolation and `serde_json/arbitrary_precision` wire tests, all compiled `wasm32-unknown-unknown` guest-through-interpreter probes, Kotlin/JNI bridge lifecycle and smoke tests, and `grid_parity_gtk` under Xvfb.
+  - **Wasm Clippy, Rive, and browser suites**: `setup/scripts/clippy.sh wasm32-unknown-unknown`, Deno/native Rive tests, and the Chrome `wasm-bindgen-test` component, Rive, and plugin suites.
+  - **macOS (`macos`, `macos-cli`)**: host Clippy, the `macos` and `macos-cli` test shards, native `platform_probe`, `swiftlint`, and Apple Swift bridge/plugin package tests (macOS + iOS simulator builds).
+  - **Windows (`windows`, `windows-cli`)**: host Clippy, the `windows` and `windows-cli` test shards, and native `platform_probe`.
+  - **iOS (`macos-latest` simulator)**: `clippy.sh aarch64-apple-ios`, [`setup/scripts/ios_probe_run.sh`](../../setup/scripts/ios_probe_run.sh), and the full [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) signed OTA update + rollback journey.
+  - **Android (`ubuntu-latest` KVM emulator)**: `clippy.sh aarch64-linux-android`, [`setup/scripts/android_probe_run.sh`](../../setup/scripts/android_probe_run.sh) (`x86_64-linux-android`), and [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) (`--android-target android-x86_64`).
+- `native-ui.yml`: real OS dialogs and pixel conformance across iOS simulator, Android emulator, macOS, Windows, and an isolated Linux GTK 4 desktop container.
 
-The packages whose tests change with the operating system are still listed as the `windows`, `windows-cli`, `macos`, and `macos-cli` shards in [`setup/scripts/test-shard.sh`](../../setup/scripts/test-shard.sh). Run the shard for the OS you are on; CI does not.
+There is still no macOS, Windows, iOS, or Android leg on a pull request. Release binaries still build on the operating system that artifact needs, in `publish.yml`, which is tag and dispatch only. Generated project and SDK acceptance run on Monochange release PRs and in `publish.yml`, before publication. Docs build on `main` and deploy on verified releases. HarmonyOS, notifications native, benchmarks, the hosted pilot, and the services deploy journeys remain `workflow_dispatch` only.
+
+Platform suites below also stay available locally through `devenv shell`.
+
+The packages whose tests change with the operating system are listed as the `windows`, `windows-cli`, `macos`, and `macos-cli` shards in [`setup/scripts/test-shard.sh`](../../setup/scripts/test-shard.sh). They run on `main` in `main-verification.yml` and can be run locally for the OS you are on.
 
 The local pre-push gate runs the grouped Wasm Clippy checks, covering browser and guest feature combinations. Optional server dependencies, such as the file router's SSR integration, stay behind native target guards even when a browser build enables every feature.
 
@@ -189,7 +201,7 @@ They are interpreter and HTTP integration tests. They do not prove the AppKit, U
 
 ## Code push journey
 
-`cargo run -p leptoskit_cli --example mobile_codepush -- --platform ios|android --device <id> --sdk-path . --cli target/debug/leptoskit` runs the full journey against a booted simulator or emulator. Pull requests do not. It scaffolds an app, builds four signed guests from one source, and serves them from a local registry. Then it taps a counter that steps by one, downloads and activates a replacement that steps by ten, and relaunches offline. Then it activates a guest that traps on startup and checks that the working guest is still interactive, both straight away and after a relaunch. Finally it installs a second good update after that rollback, and checks that it survives an offline relaunch.
+`cargo run -p leptoskit_cli --example mobile_codepush -- --platform ios|android --device <id> --sdk-path . --cli target/debug/leptoskit` runs the full journey against a booted simulator or emulator. It runs on every push to `main` in `main-verification.yml` (pull requests do not run it). It scaffolds an app, builds four signed guests from one source, and serves them from a local registry. Then it taps a counter that steps by one, downloads and activates a replacement that steps by ten, and relaunches offline. Then it activates a guest that traps on startup and checks that the working guest is still interactive, both straight away and after a relaunch. Finally it installs a second good update after that rollback, and checks that it survives an offline relaunch.
 
 ## `leptoskit dev` reload
 
