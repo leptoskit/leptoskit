@@ -197,6 +197,28 @@ let admin = Admin::builder("Notes")
 
 Someone needs an admin role to get into the admin at all, so these lists narrow who may do what inside it. As with every role, a change applies from the person's next sign-in.
 
+### A fresh sign-in for dangerous actions
+
+Your site's roles say who may do something; a fresh sign-in shows it's them doing it now, not someone at a laptop they left open. The admin dates each session by when its owner last signed in at your site (the ID token's `auth_time`), not by when they came to the admin, so someone who signed in there last week and opened the admin just now isn't fresh.
+
+The library gives an action two things to ask for one. `admin.signed_in_within(&me, FRESH_SIGN_IN)` says whether `me` signed in at your site within the last five minutes. When they haven't, `admin.fresh_sign_in_path(here)` is the admin's own `/_leptoskit/admin/sign-in/fresh?return_to=…`, which sends the browser to your site with OpenID Connect's `prompt=login` and `max_age=300`. Your site asks them to sign in again, and they come back to `here` with `auth=signed_in` in its query:
+
+```rust
+use leptoskit_admin::FRESH_SIGN_IN;
+
+if !admin.signed_in_within(&me, FRESH_SIGN_IN) {
+    // `here` is the page they were on, such as the composer.
+    let Some(again) = admin.fresh_sign_in_path(&here) else { return bad_request() };
+    return Redirect::to(&again).into_response();
+}
+```
+
+`here` must be a page of the admin: a path under `/_leptoskit/admin`, with no `..`, `//`, or `\`. Anything else, such as another site's address, gets `None` from `fresh_sign_in_path` and a 400 from the route, which starts no sign-in, so a crafted link can't use the admin to send anyone elsewhere.
+
+The admin keeps the five minutes it asked for on its own server, with the rest of the sign-in, and checks your site's answer against them: an ID token without `auth_time`, or with one older than five minutes (and a minute's leeway for clocks), signs no one in, and they stay signed in as before. Changing the address on the way, to drop `max_age`, doesn't loosen that. Your site's sign-in page must sign people in again when it's sent there for a fresh sign-in, even when they're already signed in.
+
+Nothing in the admin asks for one yet. Sending to everyone will, as the composer gains a send button.
+
 ## Embed it in your own server
 
 The admin is also a library, `leptoskit_admin`, for when you'd rather run it from your own binary:

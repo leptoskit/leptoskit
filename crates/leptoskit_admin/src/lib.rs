@@ -34,6 +34,7 @@
 mod access;
 mod analytics;
 mod client;
+mod fresh;
 mod infra;
 mod learn;
 mod live;
@@ -44,6 +45,7 @@ mod signin;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub use fresh::FRESH_SIGN_IN;
 pub use leptoskit_admin_pages::BASE;
 pub use leptoskit_admin_pages::Environment;
 use leptoskit_admin_pages::components;
@@ -56,6 +58,7 @@ use leptoskit_auth::Provider;
 use leptoskit_auth::ProviderFuture;
 use leptoskit_auth::ProviderHttp;
 use leptoskit_auth::ProviderRequest;
+use leptoskit_auth::SignedIn;
 use leptoskit_db::Db;
 use leptoskit_deploy_console::control::Service;
 
@@ -629,6 +632,9 @@ impl AdminBuilder {
 		)
 		.map_err(|error| AdminError::Config(error.to_string()))?
 		.userinfo(true)
+		// Each session is dated by when its owner last signed in at the main
+		// site, so a dangerous action can ask for a fresh sign-in there.
+		.trust_auth_time(true)
 		.scopes(["openid", "email", "profile", "roles"]);
 		let mut auth = Auth::builder(&db, keys)
 			.app_name(format!("{} admin", self.app_name))
@@ -742,6 +748,38 @@ impl Admin {
 	#[must_use]
 	pub fn auth(&self) -> &Auth {
 		&self.0.auth
+	}
+
+	/// Whether `me` signed in at the main site within `within`, such as
+	/// [`FRESH_SIGN_IN`]: the question to ask before a dangerous action,
+	/// such as a broadcast. Every admin session is dated by when its owner
+	/// last authenticated at the main site (its ID token's `auth_time`),
+	/// not by when they came back to the admin, so an admin who was already
+	/// signed in there days ago isn't fresh. When they aren't, send them to
+	/// [`Admin::fresh_sign_in_path`].
+	///
+	/// ```ignore
+	/// if !admin.signed_in_within(&me, leptoskit_admin::FRESH_SIGN_IN) {
+	/// 	// `here` is the admin page they were on, such as the composer.
+	/// 	let again = admin.fresh_sign_in_path(&here).ok_or(NotAnAdminPage)?;
+	/// 	return Ok(Redirect::to(&again).into_response());
+	/// }
+	/// ```
+	#[must_use]
+	pub fn signed_in_within(&self, me: &SignedIn, within: std::time::Duration) -> bool {
+		me.authenticated_within(within)
+	}
+
+	/// The admin's own path that asks the main site for a fresh sign-in, at
+	/// most [`FRESH_SIGN_IN`] old (with `prompt=login`), then comes back to
+	/// `return_to`: `{BASE}/sign-in/fresh?return_to=…`. Send the browser
+	/// there with a link or a redirect. `None` when `return_to` isn't a page
+	/// of this admin: a path under [`BASE`], without `..`, `//`, or `\`.
+	/// The route checks it again, so a hand-made link can't send anyone
+	/// elsewhere either.
+	#[must_use]
+	pub fn fresh_sign_in_path(&self, return_to: &str) -> Option<String> {
+		fresh::path(return_to)
 	}
 
 	pub(crate) fn inner(&self) -> &Inner {
