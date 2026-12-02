@@ -2529,13 +2529,16 @@ impl Element {
 	#[must_use]
 	pub fn children(mut self, children: impl IntoIterator<Item = Element>) -> Self {
 		let children = children.into_iter();
-		// Growing the list moves every element already in it, and elements
-		// are large; reserving once spares that, above all in the guest's
-		// interpreter.
-		self.children.reserve(children.size_hint().0);
 
-		for child in children {
-			self.push_child(child);
+		if matches!(self.kind, NativeKind::Text | NativeKind::Button) {
+			for child in children {
+				self.push_child_text_or_button(child);
+			}
+		} else {
+			// Elements are large, so each move costs: extending writes every
+			// child straight into the list, reserved once, instead of moving
+			// it through a push.
+			self.children.extend(children);
 		}
 
 		self
