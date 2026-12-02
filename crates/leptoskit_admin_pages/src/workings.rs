@@ -826,6 +826,7 @@ pub fn aside(drawers: &[Drawer]) -> Element {
 mod browser {
 	#[cfg(feature = "hydrate")]
 	thread_local! {
+		#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 		static REMEMBERED: std::cell::RefCell<Option<web_sys::HtmlElement>> =
 			const { std::cell::RefCell::new(None) };
 	}
