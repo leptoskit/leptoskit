@@ -108,7 +108,14 @@ jobs:
         env:
           BASE: ${{ needs.changes.outputs.base }}
         run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      - uses: ./.github/actions/rust
+      # rustup installs the toolchain, components, and targets that
+      # rust-toolchain.toml pins.
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.8
@@ -179,7 +186,14 @@ jobs:
         env:
           BASE: ${{ needs.changes.outputs.base }}
         run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      - uses: ./.github/actions/rust
+      # rustup installs the toolchain, components, and targets that
+      # rust-toolchain.toml pins.
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.8
@@ -238,9 +252,13 @@ jobs:
         env:
           BASE: ${{ needs.changes.outputs.base }}
         run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      - uses: ./.github/actions/rust
-        with:
-          targets: x86_64-linux-android
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add x86_64-linux-android
+          rustc --version
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.8
@@ -330,9 +348,17 @@ jobs:
         env:
           BASE: ${{ needs.changes.outputs.base }}
         run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      - uses: ./.github/actions/rust
-        with:
-          targets: ${{ matrix.targets }}
+      - name: install the pinned toolchain
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          if [ -n "$TARGETS" ]; then
+            rustup target add "$TARGETS"
+          fi
+          rustc --version
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.8
