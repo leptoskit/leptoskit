@@ -737,8 +737,8 @@ mod tests {
 		)
 	}
 
-	/// The fixtures under `send_code/`: what the generator writes, compiled
-	/// as the code an app's server would hold.
+	/// The fixtures under `send_code/fixtures/`: what the generator writes,
+	/// compiled as the code an app's server would hold.
 	#[expect(
 		clippy::unused_async,
 		reason = "the generated code awaits the call, as an app's server does"
@@ -758,7 +758,7 @@ mod tests {
 					pub(super) fn $name() -> leptoskit_notifications::Send {
 						let built = async {
 							Ok::<_, std::convert::Infallible>(include!(concat!(
-								"send_code/",
+								"send_code/fixtures/",
 								stringify!($name),
 								".rs"
 							)))
@@ -792,49 +792,49 @@ mod tests {
 				"minimal",
 				minimal(),
 				compiled::minimal(),
-				include_str!("send_code/minimal.rs"),
+				include_str!("send_code/fixtures/minimal.rs"),
 			),
 			(
 				"full_options",
 				full_options(),
 				compiled::full_options(),
-				include_str!("send_code/full_options.rs"),
+				include_str!("send_code/fixtures/full_options.rs"),
 			),
 			(
 				"recipients",
 				recipients(),
 				compiled::recipients(),
-				include_str!("send_code/recipients.rs"),
+				include_str!("send_code/fixtures/recipients.rs"),
 			),
 			(
 				"everyone",
 				everyone(),
 				compiled::everyone(),
-				include_str!("send_code/everyone.rs"),
+				include_str!("send_code/fixtures/everyone.rs"),
 			),
 			(
 				"silent",
 				silent(),
 				compiled::silent(),
-				include_str!("send_code/silent.rs"),
+				include_str!("send_code/fixtures/silent.rs"),
 			),
 			(
 				"scheduled",
 				scheduled(),
 				compiled::scheduled(),
-				include_str!("send_code/scheduled.rs"),
+				include_str!("send_code/fixtures/scheduled.rs"),
 			),
 			(
 				"local",
 				local(),
 				compiled::local(),
-				include_str!("send_code/local.rs"),
+				include_str!("send_code/fixtures/local.rs"),
 			),
 			(
 				"escaping",
 				escaping(),
 				compiled::escaping(),
-				include_str!("send_code/escaping.rs"),
+				include_str!("send_code/fixtures/escaping.rs"),
 			),
 		]
 	}
@@ -851,7 +851,7 @@ mod tests {
 			assert_eq!(
 				written,
 				fixture.trim_end(),
-				"{name}: the generated Rust isn't send_code/{name}.rs"
+				"{name}: the generated Rust isn't send_code/fixtures/{name}.rs"
 			);
 		}
 	}
