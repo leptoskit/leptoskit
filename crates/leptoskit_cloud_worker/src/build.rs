@@ -260,6 +260,7 @@ mod tests {
 				environment: "production".to_owned(),
 				number: 1,
 			},
+			tenant: None,
 			archive: Download {
 				url,
 				expires_at: "2026-11-19T00:00:00Z".parse().expect("a time"),

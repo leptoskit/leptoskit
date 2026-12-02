@@ -505,6 +505,12 @@ async fn claim_job(
 		crate::workers::LeasedSecrets::default()
 	};
 	job.save(tx).await?;
+	// A build or a publish is told whose it is by ID, from its row as it is
+	// now: the worker keys its caches by it.
+	let tenant = match job.kind {
+		JobKind::BuildServer | JobKind::Publish => jobs::tenant(tx, &job).await?,
+		_ => None,
+	};
 	let attempt = u32::try_from(job.attempt).unwrap_or(u32::MAX);
 
 	match job.kind {
@@ -518,7 +524,7 @@ async fn claim_job(
 		attempt,
 		lease_expires_at: job.lease_expires_at.unwrap_or(now),
 		lease_seconds: settings.lease_seconds(),
-		input: jobs::assignment_input(services, &job.input.0, settings.download)?,
+		input: jobs::assignment_input(services, &job.input.0, tenant, settings.download)?,
 		secrets,
 	}))
 }

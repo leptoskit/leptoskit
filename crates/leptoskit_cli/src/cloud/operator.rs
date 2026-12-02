@@ -565,7 +565,7 @@ fn process_collectible(
 	context
 		.client
 		.reserve_solana_collection(operator::ReserveSolanaCollection {
-			organization: item.organization_slug.clone(),
+			organization_id: item.organization_id,
 			quote_fingerprint: item.fingerprint()?,
 			attempt: operator::SolanaCollectionAttempt {
 				billing_period: item.billing_period.clone(),
@@ -586,7 +586,7 @@ fn process_collectible(
 	let receipt = context
 		.client
 		.record_solana_collection(operator::RecordSolanaCollection {
-			organization: item.organization_slug.clone(),
+			organization_id: item.organization_id,
 			billing_period: item.billing_period.clone(),
 			tx_signature,
 			amount_atomic: pull.pull_amount,

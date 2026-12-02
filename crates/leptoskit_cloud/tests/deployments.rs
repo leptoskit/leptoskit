@@ -82,6 +82,11 @@ async fn a_lapsed_build_is_retried_then_abandoned() {
 }
 
 #[tokio::test]
+async fn a_build_is_named_by_ids_whatever_its_slug_becomes() {
+	shipping::a_build_is_named_by_ids_whatever_its_slug_becomes(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_lapsed_release_waits_for_reconciliation() {
 	shipping::a_lapsed_release_waits_for_reconciliation(&support::app().await).await;
 }
@@ -820,6 +825,21 @@ async fn solana_collector_and_metered_overages_with_spend_cap_enforcement() {
 	.await;
 	subscriptions::solana_collector_and_metered_overages_with_spend_cap_enforcement(&app, &solana)
 		.await;
+}
+
+#[tokio::test]
+async fn a_collection_records_to_its_organisation_after_the_slug_changes_hands() {
+	let solana = subscriptions::SolanaTestCluster::new();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(
+		db,
+		subscriptions::taking_solana_payments_with_overages(&solana),
+	)
+	.await;
+	subscriptions::a_collection_records_to_its_organisation_after_the_slug_changes_hands(
+		&app, &solana,
+	)
+	.await;
 }
 
 #[tokio::test]

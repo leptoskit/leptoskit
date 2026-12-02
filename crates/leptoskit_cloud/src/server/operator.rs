@@ -1113,9 +1113,22 @@ const SOLANA_COLLECTION_EVENT_KIND: &str = "solana.collection";
 /// Keep organization lookups below SQLite's bind-parameter limit.
 const SOLANA_ORG_BATCH: usize = 500;
 
+/// Whose Solana subscriptions to load.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum Collectible {
+	/// Every organisation's.
+	All,
+	/// The organisation an operator named by its slug.
+	Slug(String),
+	/// The organisation a collection was quoted for, by ID. Once a quote is
+	/// made nothing about its collection looks the slug up again, so a slug
+	/// that changes hands never moves a payment to another organisation.
+	Id(Uuid),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadCollectibleCandidates {
-	organization: Option<String>,
+	organization: Collectible,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1155,10 +1168,11 @@ async fn load_collectible_candidates(
 	operator(cx.db(), cx.context()).await?;
 	let services = services(cx.context())?;
 
-	let filter_org = match args.organization.as_deref() {
-		Some(slug) => {
+	let filter_org = match &args.organization {
+		Collectible::All => None,
+		Collectible::Slug(slug) => {
 			let org = Organization::query()
-				.filter(|row| row.slug.eq(slug))
+				.filter(|row| row.slug.eq(slug.as_str()))
 				.first(cx.db())
 				.await?
 				.ok_or_else(|| {
@@ -1169,7 +1183,15 @@ async fn load_collectible_candidates(
 				})?;
 			Some(org)
 		}
-		None => None,
+		Collectible::Id(id) => {
+			let id = Id::<Organization>::from_uuid(*id);
+			let org = Organization::query()
+				.filter(|row| row.id.eq(id))
+				.first(cx.db())
+				.await?
+				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			Some(org)
+		}
 	};
 
 	if services.shipping().solana_payments.is_none() {
@@ -1280,7 +1302,7 @@ async fn load_collectible_candidates(
 
 pub(crate) async fn solana_collectible_subscriptions(
 	cx: &rpc::ActionCx,
-	organization: Option<String>,
+	organization: Collectible,
 ) -> rpc::Result<Vec<crate::operator::CollectibleSolanaSubscription>> {
 	let services = services(cx.context())?;
 	let loaded = cx.query(LoadCollectibleCandidates { organization }).await?;
@@ -1343,21 +1365,22 @@ pub(crate) async fn solana_collectible_subscriptions(
 
 pub(crate) async fn reserve_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization: Uuid,
 	attempt: crate::operator::SolanaCollectionAttempt,
 	quote_fingerprint: String,
 ) -> rpc::Result<()> {
 	let services = services(cx.context())?;
 	operator(services.db(), cx.context()).await?;
-	let rows = solana_collectible_subscriptions(cx, Some(organization)).await?;
+	let rows = solana_collectible_subscriptions(cx, Collectible::Id(organization)).await?;
 	let quote = rows
 		.first()
 		.ok_or_else(|| rpc::Error::conflict("nothing_collectible"))?;
 	let previous_receipt = quote.previous_receipt;
-	if quote
-		.fingerprint()
-		.map_err(|_| rpc::Error::server("cannot serialize quote"))?
-		!= quote_fingerprint
+	if quote.organization_id != organization
+		|| quote
+			.fingerprint()
+			.map_err(|_| rpc::Error::server("cannot serialize quote"))?
+			!= quote_fingerprint
 		|| quote.billing_period != attempt.billing_period
 		|| attempt.amount_atomic == 0
 		|| quote.allocate(attempt.amount_atomic) != (attempt.amount_atomic, attempt.overage_minor)
@@ -1496,14 +1519,9 @@ pub(crate) async fn reconcile_collections(
 			.map_err(rpc_error)?
 		{
 			Some(transaction) if transaction.meta.err.is_null() => {
-				let org = Organization::query()
-					.filter(|r| r.id.eq(row.organization_id))
-					.first(db)
-					.await?
-					.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 				record_solana_collection(
 					cx,
-					org.slug,
+					row.organization_id.uuid(),
 					attempt.billing_period.clone(),
 					attempt.tx_signature.clone(),
 					attempt.amount_atomic,
@@ -1530,7 +1548,8 @@ struct RecordSolanaCollectionTx {
 	verified_delegation: String,
 	verified_subscriber: String,
 	verified_plan: String,
-	organization: String,
+	/// The organisation the collection was reserved for, by ID.
+	organization: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -1679,17 +1698,12 @@ async fn record_solana_collection_tx(
 		));
 	}
 
+	let org_id = Id::<Organization>::from_uuid(args.organization);
 	let org = Organization::query()
-		.filter(|row| row.slug.eq(args.organization.as_str()))
+		.filter(|row| row.id.eq(org_id))
 		.first(cx.tx())
 		.await?
-		.ok_or_else(|| {
-			rpc::Error::not_found(format!(
-				"organization_not_found: there is no organisation `{}`",
-				super::shown(&args.organization)
-			))
-		})?;
-	let org_id = org.id;
+		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 	// Serialize allocations against this billing account before comparing
 	// outstanding usage. On SQLite the mutation already owns the write
 	// transaction.
@@ -1788,7 +1802,7 @@ async fn record_solana_collection_tx(
 
 pub(crate) async fn record_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -1799,8 +1813,9 @@ pub(crate) async fn record_solana_collection(
 	let invalid = || rpc::Error::invalid("invalid_collection: invalid subscription address");
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
+	let org_id = Id::<Organization>::from_uuid(organization);
 	let org = Organization::query()
-		.filter(|r| r.slug.eq(organization.as_str()))
+		.filter(|r| r.id.eq(org_id))
 		.first(services.db())
 		.await?
 		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;

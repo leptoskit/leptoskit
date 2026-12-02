@@ -1967,6 +1967,13 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	let (org, ana) = (shop.org.as_str(), shop.as_ana());
 	let ops = super::shipping::operator(app).await;
 	let as_ops = As::Session(&ops);
+	let org_id = Organization::query()
+		.filter(|row| row.slug.eq(org))
+		.one(&app.system())
+		.await
+		.expect("org row")
+		.id
+		.uuid();
 
 	let subscriber = SolanaAddress::from_bytes([71; 32]);
 	let subscriber_str = subscriber.to_string();
@@ -2010,7 +2017,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	app.call(
 		"record_solana_collection",
 		json!({
-			"organization": org,
+			"organization_id": org_id,
 			"billing_period": period,
 			"tx_signature": pull_sig_1,
 			"amount_atomic": solana.amount,
@@ -2038,6 +2045,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert_eq!(items.len(), 1, "{collectibles}");
 	let item = &items[0];
 	assert_eq!(item["organization_slug"], org);
+	assert_eq!(item["organization_id"], json!(org_id));
 	assert_eq!(item["plan_slug"], "pro");
 	assert_eq!(item["subscriber"], subscriber_str);
 	assert_eq!(item["plan_pda"], solana.plan_pda.to_string());
@@ -2064,7 +2072,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.fingerprint()
 		.unwrap()
 	};
-	let make_attempt = |byte| json!({"organization":org,"quote_fingerprint":fingerprint(item),"attempt":{"tx_signature":leptoskit_db::base58::encode(&[byte;64]),"blockhash":blockhash,"billing_period":period,"amount_atomic":10,"overage_minor":0}});
+	let make_attempt = |byte| json!({"organization_id":org_id,"quote_fingerprint":fingerprint(item),"attempt":{"tx_signature":leptoskit_db::base58::encode(&[byte;64]),"blockhash":blockhash,"billing_period":period,"amount_atomic":10,"overage_minor":0}});
 	let (left, right) = tokio::join!(
 		app.call("reserve_solana_collection", make_attempt(40), as_ops),
 		app.call("reserve_solana_collection", make_attempt(41), as_ops)
@@ -2106,9 +2114,9 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 
 	// Simulate on-chain pull completion, then record the collection.
 	let collected = 20_300_u64;
-	app.call("reserve_solana_collection", json!({"organization":org,"quote_fingerprint":fingerprint(item),"attempt":{"billing_period":period,"tx_signature":pull_sig_1,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":collected,"overage_minor":30}}),as_ops).await.expect(200);
+	app.call("reserve_solana_collection", json!({"organization_id":org_id,"quote_fingerprint":fingerprint(item),"attempt":{"billing_period":period,"tx_signature":pull_sig_1,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":collected,"overage_minor":30}}),as_ops).await.expect(200);
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, collected);
-	let request = json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":30});
+	let request = json!({"organization_id":org_id,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":30});
 	app.call("record_solana_collection", request.clone(), as_ops)
 		.await
 		.refused(409, "collection_not_finalized");
@@ -2140,7 +2148,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.call(
 			"record_solana_collection",
 			json!({
-				"organization": org,
+				"organization_id": org_id,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
 				"amount_atomic": collected,
@@ -2166,7 +2174,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.call(
 			"record_solana_collection",
 			json!({
-				"organization": org,
+				"organization_id": org_id,
 				"billing_period": period,
 				"tx_signature": pull_sig_1,
 				"amount_atomic": collected,
@@ -2179,7 +2187,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(replay["recorded"], false);
 	assert_eq!(replay["collected_at"], receipt["collected_at"]);
-	app.call("record_solana_collection", json!({"organization":org,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":0}), as_ops)
+	app.call("record_solana_collection", json!({"organization_id":org_id,"billing_period":period,"tx_signature":pull_sig_1,"amount_atomic":collected,"overage_amount_minor":0}), as_ops)
 		.await.refused(409, "collection_already_recorded");
 	solana.rpc.clear_failures();
 	assert_eq!(audited(app, "billing.solana_collect").await, 1);
@@ -2313,7 +2321,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.json();
 	assert_eq!(uncapped_collectibles[0]["overage_amount_minor"], 90);
 	let signature = leptoskit_db::base58::encode(&[59; 64]);
-	let mut pending = json!({"organization":org,"quote_fingerprint":fingerprint(&uncapped_collectibles[0]),"attempt":{"billing_period":period,"tx_signature":signature,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":50,"overage_minor":5}});
+	let mut pending = json!({"organization_id":org_id,"quote_fingerprint":fingerprint(&uncapped_collectibles[0]),"attempt":{"billing_period":period,"tx_signature":signature,"blockhash":SolanaAddress::from_bytes([8;32]).to_string(),"amount_atomic":50,"overage_minor":5}});
 	app.call("reserve_solana_collection", pending.clone(), as_ops)
 		.await
 		.expect(200);
@@ -2387,4 +2395,160 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	app.call("reserve_solana_collection", pending, as_ops)
 		.await
 		.refused(409, "stale_collection_quote");
+}
+
+/// A collection is quoted and reserved for Ana's organisation while it is
+/// called by its first slug. Before the transfer is recorded, Ana's
+/// organisation takes another slug and Bob's takes the one she gave up.
+/// Reconciling and recording still settle the payment with Ana's
+/// organisation, by the ID it was reserved for, and never with Bob's.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_hands(
+	app: &App,
+	solana: &SolanaTestCluster,
+) {
+	use leptoskit_cloud::solana::SolanaAddress;
+	use leptoskit_cloud::tables::Organization;
+
+	let ana = app.sign_in("ana-moves@example.com").await;
+	let slug = app.personal(As::Session(&ana)).await;
+	let bob = app.sign_in("bob-takes@example.com").await;
+	let bob_slug = app.personal(As::Session(&bob)).await;
+	let ops = super::shipping::operator(app).await;
+	let as_ops = As::Session(&ops);
+	let row = |slug: String| {
+		async move {
+			Organization::query()
+				.filter(|row| row.slug.eq(slug.as_str()))
+				.one(&app.system())
+				.await
+				.expect("an organisation")
+		}
+	};
+	let ana_id = row(slug.clone()).await.id;
+	let bob_id = row(bob_slug.clone()).await.id;
+
+	let subscriber = SolanaAddress::from_bytes([72; 32]);
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, 0);
+	app.call(
+		"solana_subscription_verify",
+		json!({ "organization": slug, "plan": "pro", "subscriber": subscriber.to_string() }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+
+	// The operator quotes Ana's organisation by its slug, and reserves the
+	// transfer for the ID the quote names.
+	let quotes = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": slug }),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	let quote = &quotes[0];
+	assert_eq!(quote["organization_id"], json!(ana_id.uuid()), "{quotes}");
+	let amount = quote["base_amount_atomic"].as_u64().expect("a base amount");
+	let fingerprint = serde_json::from_value::<
+		leptoskit_cloud::operator::CollectibleSolanaSubscription,
+	>(quote.clone())
+	.expect("a quote")
+	.fingerprint()
+	.expect("a fingerprint");
+	let period = quote["billing_period"].clone();
+	let signature = leptoskit_db::base58::encode(&[73; 64]);
+	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
+	app.call(
+		"reserve_solana_collection",
+		json!({
+			"organization_id": ana_id.uuid(),
+			"quote_fingerprint": fingerprint,
+			"attempt": {
+				"billing_period": period,
+				"tx_signature": signature,
+				"blockhash": blockhash,
+				"amount_atomic": amount,
+				"overage_minor": 0,
+			},
+		}),
+		as_ops,
+	)
+	.await
+	.expect(200);
+
+	// The transfer lands. Meanwhile Ana's organisation gives up its slug,
+	// and Bob's takes it.
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, amount);
+	solana.seed_collection(&blockhash, subscriber, &signature, amount);
+	let mut moved = row(slug.clone()).await;
+	"ana-moved".clone_into(&mut moved.slug);
+	moved.save(&app.system()).await.expect("ana's new slug");
+	let mut taker = row(bob_slug.clone()).await;
+	taker.slug.clone_from(&slug);
+	taker
+		.save(&app.system())
+		.await
+		.expect("bob takes ana's old slug");
+
+	// Reconciling finds the landed transfer and records it with Ana's
+	// organisation.
+	app.call("reconcile_solana_collections", json!({}), as_ops)
+		.await
+		.expect(200);
+	let events = PaymentEvent::query()
+		.filter(|event| event.kind.eq("solana.collection"))
+		.all(&app.system())
+		.await
+		.expect("payment events");
+	assert_eq!(events.len(), 1);
+	assert_eq!(events[0].organization_id, Some(ana_id));
+
+	// Recording it again by the reserved ID is a replay, named by Ana's
+	// organisation's slug as it is now.
+	let replay = app
+		.call(
+			"record_solana_collection",
+			json!({
+				"organization_id": ana_id.uuid(),
+				"billing_period": period,
+				"tx_signature": signature,
+				"amount_atomic": amount,
+			}),
+			as_ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(replay["recorded"], false, "{replay}");
+	assert_eq!(replay["organization_id"], json!(ana_id.uuid()));
+	assert_eq!(replay["organization_slug"], "ana-moved");
+
+	// Bob's organisation, which now holds the slug the quote was made
+	// under, can't claim the payment.
+	app.call(
+		"record_solana_collection",
+		json!({
+			"organization_id": bob_id.uuid(),
+			"billing_period": period,
+			"tx_signature": signature,
+			"amount_atomic": amount,
+		}),
+		as_ops,
+	)
+	.await
+	.refused(409, "collection_already_recorded");
+	assert_eq!(
+		PaymentEvent::query()
+			.filter(|event| event.organization_id.eq(Some(bob_id)))
+			.count(&app.system())
+			.await
+			.expect("bob's payment events"),
+		0
+	);
 }

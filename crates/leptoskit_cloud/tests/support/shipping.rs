@@ -2843,3 +2843,101 @@ pub async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_remov
 		Some(target_shard.as_str())
 	);
 }
+
+/// A build worker keys its caches by whose build it is. The control plane
+/// names that by ID, read from the job's row when it is claimed: a build
+/// queued before Ana's organisation changed its slug, and retried after,
+/// is named as it was, and Bob's organisation, which takes the slug she
+/// gave up, has a project `notes` named apart from hers.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
+	use leptoskit_cloud::tables::Organization;
+	use leptoskit_cloud::tables::Project;
+
+	async fn by_slug(app: &App, slug: &str) -> Organization {
+		Organization::query()
+			.filter(|row| row.slug.eq(slug))
+			.one(&app.system())
+			.await
+			.expect("an organisation")
+	}
+
+	async fn notes_of(app: &App, organization: &Organization) -> Project {
+		let organization = organization.id;
+		Project::query()
+			.filter(|row| row.organization_id.eq(organization) & row.slug.eq("notes"))
+			.one(&app.system())
+			.await
+			.expect("a project")
+	}
+
+	let shop = Shop::open(app).await;
+	let slug = shop.org.clone();
+	let ana = by_slug(app, &slug).await;
+	let ana_tenant = json!({
+		"organization": ana.id.uuid(),
+		"project": notes_of(app, &ana).await.id.uuid(),
+	});
+	let digest = shop.upload(b"a build queued before a rename").await;
+	shop.deploy("production", &digest, json!({}))
+		.await
+		.expect(200);
+
+	// Ana's organisation takes another slug while its build is queued.
+	let mut moved = ana.clone();
+	"ana-moved".clone_into(&mut moved.slug);
+	moved.save(&app.system()).await.expect("a new slug");
+
+	let first = shop.build.take().await;
+	assert_eq!(first["input"]["kind"], "build_server");
+	assert_eq!(first["input"]["tenant"], ana_tenant, "{first}");
+	assert_eq!(first["input"]["deployment"]["organization"], slug.as_str());
+
+	// Retried after the rename, it is named the same.
+	shop.lapse_leases().await;
+	shop.sweep().await;
+	let second = shop.build.take().await;
+	assert_eq!(second["attempt"], 2);
+	assert_eq!(second["input"]["tenant"], ana_tenant);
+	shop.build
+		.finish(&second, built(&second, b"img", &[]))
+		.await
+		.expect(200);
+
+	// Bob's organisation takes the slug Ana's gave up, with a project of
+	// the same name. Its build names the same slugs, and other IDs.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_slug = app.personal(As::Session(&bob)).await;
+	let mut taker = by_slug(app, &bob_slug).await;
+	taker.slug.clone_from(&slug);
+	taker.save(&app.system()).await.expect("the freed slug");
+	app.project(As::Session(&bob), &slug, "notes").await;
+	let digest = upload(app, As::Session(&bob), &slug, "notes", b"bob's build").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": slug,
+			"project": "notes",
+			"environment": "production",
+			"source": { "kind": "upload", "archive": digest },
+			"config": { "app": {} },
+			"host": "bob-laptop",
+		}),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	let theirs = shop.build.take().await;
+	assert_eq!(theirs["input"]["deployment"]["organization"], slug.as_str());
+	assert_eq!(
+		theirs["input"]["tenant"],
+		json!({
+			"organization": taker.id.uuid(),
+			"project": notes_of(app, &taker).await.id.uuid(),
+		})
+	);
+	assert_ne!(theirs["input"]["tenant"], ana_tenant);
+}
