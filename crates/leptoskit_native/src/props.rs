@@ -860,6 +860,17 @@ impl NativeProps {
 		self.accessibility_label.as_deref().or(self.text.as_deref())
 	}
 
+	/// Whether a media prop is set, which only its own kind may carry.
+	pub(crate) fn has_media(&self) -> bool {
+		self.rive.is_some()
+			|| self.scene3d.is_some()
+			|| self.video.is_some()
+			|| self.camera.is_some()
+			|| self.map.is_some()
+			|| self.live_photo.is_some()
+			|| self.canvist_editor.is_some()
+	}
+
 	/// Whether this element names itself, for merge and validation rules:
 	/// a non-whitespace label or a labelling reference.
 	#[must_use]

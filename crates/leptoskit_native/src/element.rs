@@ -280,6 +280,33 @@ fn discard<E>(element: Element, error: E) -> E {
 	error
 }
 
+/// Whether [`Element::check`] has rules for `kind` beyond those for any
+/// element.
+fn has_own_rules(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::Pressable
+			| NativeKind::Rive
+			| NativeKind::Scene3d
+			| NativeKind::Video
+			| NativeKind::Camera
+			| NativeKind::Map
+			| NativeKind::LivePhoto
+			| NativeKind::CanvistEditor
+			| NativeKind::Image
+			| NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::Switch
+			| NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+			| NativeKind::LinearProgressIndicator
+			| NativeKind::ActivityIndicator
+			| NativeKind::Vector
+	)
+}
+
 /// Whether a kind has a pressed state for `active:` utilities to style.
 pub(crate) fn is_pressable(kind: NativeKind) -> bool {
 	matches!(kind, NativeKind::Button | NativeKind::Pressable)
@@ -423,7 +450,10 @@ impl Element {
 	}
 
 	/// The control and accessibility checks for one element.
-	#[allow(clippy::too_many_lines)]
+	///
+	/// Every element of every frame passes through here, so the rules for
+	/// particular kinds and media props sit behind one test: a plain `View`
+	/// or `Text` meets only the rules that apply to any element.
 	fn check<'a>(
 		&'a self,
 		button_ancestor: Option<NativeKind>,
@@ -438,29 +468,75 @@ impl Element {
 		}
 
 		if let Some(container) = button_ancestor
-			&& (matches!(
-				self.kind,
-				NativeKind::Button
-					| NativeKind::Pressable
-					| NativeKind::ScrollView
-					| NativeKind::TextInput
-					| NativeKind::TextArea
-					| NativeKind::PasswordInput
-					| NativeKind::CanvistEditor
-					| NativeKind::Switch
-					| NativeKind::Checkbox
-					| NativeKind::Radio
-					| NativeKind::Slider
-			) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
-				|| self.classes.may_scroll()
-				|| (container == NativeKind::Pressable
-					&& (!self.handlers.is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
+			&& self.interrupts_button(container)
 		{
 			return Err(ControlTreeError::InteractiveDescendant {
 				container,
 				descendant: self.kind,
 			});
 		}
+
+		if has_own_rules(self.kind) || self.props.has_media() {
+			self.check_kind()?;
+		}
+
+		if self
+			.props
+			.scroll_offset
+			.is_some_and(|offset| !offset.is_finite())
+		{
+			return Err(ControlTreeError::InvalidScrollOffset);
+		}
+
+		if self.props.aria.is_some() || self.props.overlay.is_some() {
+			self.validate_aria(id_refs)?;
+		}
+
+		if self.kind == NativeKind::Radio {
+			let group = self
+				.props
+				.radio_group
+				.as_ref()
+				.ok_or(ControlTreeError::MissingRadioGroup)?;
+
+			if self.props.checked == Some(true) && !selected_groups.insert(group.name()) {
+				return Err(ControlTreeError::MultipleSelectedRadio {
+					group: group.name().to_owned(),
+				});
+			}
+		}
+
+		Ok(())
+	}
+
+	/// Whether this element may not sit inside a `container` button: it is
+	/// interactive or scrolls itself.
+	#[inline(never)]
+	fn interrupts_button(&self, container: NativeKind) -> bool {
+		(matches!(
+			self.kind,
+			NativeKind::Button
+				| NativeKind::Pressable
+				| NativeKind::ScrollView
+				| NativeKind::TextInput
+				| NativeKind::TextArea
+				| NativeKind::PasswordInput
+				| NativeKind::CanvistEditor
+				| NativeKind::Switch
+				| NativeKind::Checkbox
+				| NativeKind::Radio
+				| NativeKind::Slider
+		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
+			|| self.classes.may_scroll()
+			|| (container == NativeKind::Pressable
+				&& (!self.handlers.is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
+	}
+
+	/// The rules for kinds with rules of their own, and for media props on
+	/// any kind.
+	#[inline(never)]
+	fn check_kind(&self) -> Result<(), crate::controls::ControlTreeError> {
+		use crate::controls::ControlTreeError;
 
 		if self.kind == NativeKind::Pressable && !self.props.names_itself() {
 			return Err(ControlTreeError::MissingPressableLabel);
@@ -596,32 +672,6 @@ impl Element {
 				.is_some_and(|a| a.multiline == Some(true))
 		{
 			return Err(ControlTreeError::MultilineTextInput { kind: self.kind });
-		}
-
-		if self
-			.props
-			.scroll_offset
-			.is_some_and(|offset| !offset.is_finite())
-		{
-			return Err(ControlTreeError::InvalidScrollOffset);
-		}
-
-		if self.props.aria.is_some() || self.props.overlay.is_some() {
-			self.validate_aria(id_refs)?;
-		}
-
-		if self.kind == NativeKind::Radio {
-			let group = self
-				.props
-				.radio_group
-				.as_ref()
-				.ok_or(ControlTreeError::MissingRadioGroup)?;
-
-			if self.props.checked == Some(true) && !selected_groups.insert(group.name()) {
-				return Err(ControlTreeError::MultipleSelectedRadio {
-					group: group.name().to_owned(),
-				});
-			}
 		}
 
 		Ok(())
