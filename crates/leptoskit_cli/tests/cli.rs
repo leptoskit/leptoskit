@@ -21,7 +21,7 @@ use leptoskit_cli::s3::ACCESS_KEY_ID_ENV;
 use leptoskit_cli::s3::SECRET_ACCESS_KEY_ENV;
 use leptoskit_cli::s3::SESSION_TOKEN_ENV;
 
-mod support;
+pub mod support;
 
 use support::Scratch;
 #[cfg(unix)]

@@ -140,8 +140,6 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 		String::from_utf8_lossy(&created.stderr)
 	);
 	let project = scratch.path.join("notes");
-	// The repository's lock file pins the versions it tests with.
-	std::fs::copy(sdk.join("Cargo.lock"), project.join("Cargo.lock")).expect("copy Cargo.lock");
 	let analytics = format!(
 		"{:?}",
 		sdk.join("crates/leptoskit_analytics").display().to_string()
@@ -176,6 +174,22 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 	let source = std::fs::read_to_string(&main).expect("read src/main.rs");
 	std::fs::write(&main, format!("{source}{ROUND_TRIP}")).expect("write src/main.rs");
 
+	// The repository's lock file pins the versions it tests with. Cargo
+	// prunes it to this app's packages the first time it runs: that happens
+	// now, so `leptoskit dev` doesn't see the lock file change under its first
+	// build and rebuild while the test talks to it.
+	std::fs::copy(sdk.join("Cargo.lock"), project.join("Cargo.lock")).expect("copy Cargo.lock");
+	let metadata = Command::new(env!("CARGO"))
+		.args(["metadata", "--format-version", "1"])
+		.current_dir(&project)
+		.output()
+		.expect("run cargo metadata");
+	assert!(
+		metadata.status.success(),
+		"{}",
+		String::from_utf8_lossy(&metadata.stderr)
+	);
+
 	let port = std::net::TcpListener::bind("127.0.0.1:0")
 		.and_then(|listener| listener.local_addr())
 		.expect("a free port")
@@ -200,11 +214,11 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 	let mut dev = DevSession::from_command(command);
 	dev.ready(Duration::from_mins(40));
 	let response = support::dev::get(&port, ROUTE);
-	dev.stop();
-
 	assert!(
-		response.contains("read back installed_analytics for person-"),
-		"{response}"
+		response.contains("read back installed_analytics for person-")
+			&& response.contains(r#""from":"outside""#),
+		"{response}\n\n`leptoskit dev` printed:\n{}",
+		dev.printed()
 	);
-	assert!(response.contains(r#""from":"outside""#), "{response}");
+	dev.stop();
 }

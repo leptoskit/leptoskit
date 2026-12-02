@@ -96,6 +96,12 @@ impl DevSession {
 		);
 	}
 
+	/// Everything `dev` has printed so far, for a failure's message.
+	pub fn printed(&mut self) -> String {
+		self.seen.extend(self.output.try_iter());
+		self.seen.join("\n")
+	}
+
 	/// Sends `SIGTERM` and requires a clean exit.
 	pub fn stop(mut self) {
 		let terminated = Command::new("kill")
@@ -111,8 +117,10 @@ impl DevSession {
 
 			assert!(
 				std::time::Instant::now() < deadline,
-				"`leptoskit dev` did not stop within 15 seconds after SIGTERM"
+				"`leptoskit dev` did not stop within 15 seconds after SIGTERM; it printed:\n{}",
+				self.printed()
 			);
+
 			std::thread::sleep(std::time::Duration::from_millis(20));
 		};
 		self.seen.extend(self.output.try_iter());
