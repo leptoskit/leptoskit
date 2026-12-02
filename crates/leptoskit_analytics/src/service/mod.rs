@@ -33,6 +33,7 @@ pub mod otlp;
 pub mod persons;
 pub mod query;
 pub mod read;
+mod schema;
 #[cfg(feature = "service")]
 mod serve;
 #[cfg(feature = "service")]
@@ -43,5 +44,6 @@ pub mod tail;
 #[cfg(feature = "service")]
 pub mod ua;
 
+pub use schema::MIGRATION_SQL;
 #[cfg(feature = "service")]
 pub use serve::*;

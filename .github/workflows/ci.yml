@@ -196,6 +196,10 @@ jobs:
           cargo check --locked --workspace --keep-going \
             --exclude huddle_ios \
             --exclude huddle_macos
+          # `lk` alone, the way `cargo install leptoskit_cli` builds it. In the
+          # workspace check above, other crates' features can fill in one that a
+          # dependency of `lk` forgot to ask for.
+          cargo check --locked --package leptoskit_cli --bins
           for pkg in gallery observatory_example postcard_example; do
             cargo check --locked --target wasm32-unknown-unknown \
               --package "$pkg" --lib --features web
