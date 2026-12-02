@@ -56,6 +56,7 @@ use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::account;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
+use leptoskit_cloud_app::screens::username::refusal;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
 use leptoskit_router::Routable as _;
@@ -878,6 +879,117 @@ fn account_lists_sign_in_methods_and_devices() {
 	snapshot_screen("account", |width| {
 		Screen::open(Route::Account, &world, width)
 	});
+}
+
+#[test]
+fn the_username_is_changed_in_place_and_says_what_moves() {
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		..World::ana(Vec::new())
+	};
+	let mut screen = Screen::open(Route::Account, &world, DESKTOP);
+	assert!(
+		screen
+			.semantics()
+			.contains("text \"Username\"\n    text \"ana\"\n    button \"Edit username\""),
+		"{}",
+		screen.semantics()
+	);
+	screen
+		.tester
+		.tap(&Finder::label("Edit username"))
+		.expect("opening the field");
+	assert_snapshot!("account_username_editing_semantics", screen.semantics());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Username"), "device")
+		.expect("typing a username");
+	screen
+		.tester
+		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
+		.expect("the slug rules, as it's typed");
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Username"), "bob")
+		.expect("typing another");
+	screen
+		.tester
+		.get_by_text(
+			"Your console address becomes cloud.example.test/bob, and commands take --org bob; \
+			 update [cloud].organization in any project that names ana. Environments you've \
+			 deployed keep their addresses. Anyone may take ana once it's free.",
+		)
+		.expect("what changes and what doesn't");
+	// The server's answer to saving a username in use.
+	screen.console.username.problem.set(Some(refusal(
+		"bob",
+		"slug_taken: `bob` is taken; choose another",
+	)));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("✕ “bob” is taken; choose another.")
+		.expect("a taken username, by the field");
+
+	screen
+		.tester
+		.tap(&Finder::label("Cancel"))
+		.expect("closing the field");
+	assert!(screen.semantics().contains("button \"Edit username\""));
+	assert_eq!(screen.console.username.problem.get_untracked(), None);
+}
+
+#[test]
+fn the_username_sits_at_its_labels_size_and_its_field_has_save_and_cancel_under_it() {
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		..World::ana(Vec::new())
+	};
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = Screen::open(Route::Account, &world, width);
+		let label = screen
+			.tester
+			.find(&Finder::text("Username"))
+			.expect("the label")
+			.frame;
+		// The top bar names the organisation too; the value is the "ana"
+		// nearest the label.
+		let value = screen
+			.tester
+			.find_all(&Finder::text("ana"))
+			.into_iter()
+			.map(|widget| widget.frame)
+			.min_by(|a, b| (a.y - label.y).abs().total_cmp(&(b.y - label.y).abs()))
+			.expect("the value");
+		assert!(
+			(label.y - value.y).abs() < 0.5 && (label.height - value.height).abs() < 0.5,
+			"{value:?} on {label:?}'s line at its size"
+		);
+
+		screen
+			.tester
+			.tap(&Finder::label("Edit username"))
+			.expect("opening the field");
+		buttons_sit_under(&screen, "Username", "Save");
+	}
+}
+
+#[test]
+fn a_member_sees_their_username_without_changing_it() {
+	let world = World {
+		me: Some(me(&[organization("ana", "ana", true, "admin")])),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Account, &world, DESKTOP);
+	assert!(screen.semantics().contains("text \"ana\""));
+	assert!(!screen.semantics().contains("Edit username"));
 }
 
 #[test]

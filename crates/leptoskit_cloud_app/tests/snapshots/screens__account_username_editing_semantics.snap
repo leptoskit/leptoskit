@@ -1,0 +1,44 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: screen.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account" [current=page]
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  button "New project"
+  button "Billing"
+main
+  heading(1) "Account"
+  region "You"
+    heading(2) "You"
+    text "ana@example.com"
+    form "Change your username"
+      textbox "Username"
+      text "Your username is your console address, cloud.example.test/ana, and what --org and [cloud].organization take. Environments you've deployed keep their addresses."
+      button "Save" [disabled]
+      button "Cancel"
+  region "Sign-in methods"
+    heading(2) "Sign-in methods"
+    text "Email codes"
+    text "ana@example.com"
+    text "✓ On"
+    text "GitHub"
+    button "Link GitHub"
+    text "Google"
+    button "Link Google"
+    heading(3) "Passkeys"
+    text "No passkeys yet. A passkey signs you in with your fingerprint, face or screen lock."
+  region "Signed in on"
+    heading(2) "Signed in on"
+    list "Where you're signed in"
+  button "Sign out"
+navigation "Sections"
+  button "Apps"
+  button "You" [current=page]

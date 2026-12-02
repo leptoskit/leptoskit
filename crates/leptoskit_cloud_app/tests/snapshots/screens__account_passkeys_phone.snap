@@ -2,66 +2,72 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: phone.tree()
 ---
-view text=None label=None value=None frame=(0.0,0.0,400.0,884.1) visible=true enabled=true
+view text=None label=None value=None frame=(0.0,0.0,400.0,944.1) visible=true enabled=true
   text text=Some("Account") label=None value=None frame=(0.0,0.0,400.0,37.5) visible=true enabled=true
-  view text=None label=Some("You") value=None frame=(0.0,61.5,400.0,93.2) visible=true enabled=true
+  view text=None label=Some("You") value=None frame=(0.0,61.5,400.0,153.2) visible=true enabled=true
     text text=Some("You") label=None value=None frame=(17.0,78.5,366.0,24.8) visible=true enabled=true
     text text=Some("ana@example.com") label=None value=None frame=(17.0,115.2,366.0,22.5) visible=true enabled=true
-  view text=None label=Some("Sign-in methods") value=None frame=(0.0,178.8,400.0,493.6) visible=true enabled=true
-    text text=Some("Sign-in methods") label=None value=None frame=(17.0,195.8,366.0,24.8) visible=true enabled=true
-    view text=None label=None value=None frame=(17.0,232.5,366.0,45.0) visible=true enabled=true
-      view text=None label=None value=None frame=(17.0,232.5,319.7,45.0) visible=true enabled=true
-        text text=Some("Email codes") label=None value=None frame=(17.0,232.5,319.7,22.5) visible=true enabled=true
-        text text=Some("ana@example.com") label=None value=None frame=(17.0,255.0,319.7,22.5) visible=true enabled=true
-      text text=Some("✓ On") label=None value=None frame=(348.7,243.8,34.3,22.5) visible=true enabled=true
-    view text=None label=None value=None frame=(17.0,289.5,366.0,48.0) visible=true enabled=true
-      view text=None label=None value=None frame=(17.0,302.2,221.7,22.5) visible=true enabled=true
-        text text=Some("GitHub") label=None value=None frame=(17.0,302.2,221.7,22.5) visible=true enabled=true
-      view text=None label=None value=None frame=(250.7,289.5,132.3,48.0) visible=true enabled=true
-        pressable text=None label=Some("Link GitHub") value=None frame=(252.7,291.5,128.3,44.0) visible=true enabled=true
-          text text=Some("Link GitHub") label=None value=None frame=(269.7,304.9,94.3,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,149.8,366.0,48.0) visible=true enabled=true
+      text text=Some("Username") label=None value=None frame=(17.0,162.5,68.6,22.5) visible=true enabled=true
+      text text=Some("ana") label=None value=None frame=(97.6,162.5,25.7,22.5) visible=true enabled=true
+      view text=None label=None value=None frame=(135.3,149.8,62.3,48.0) visible=true enabled=true
+        pressable text=None label=Some("Edit username") value=None frame=(137.3,151.8,58.3,44.0) visible=true enabled=true
+          text text=Some("Edit") label=None value=None frame=(149.3,165.2,34.3,17.1) visible=true enabled=true
+  view text=None label=Some("Sign-in methods") value=None frame=(0.0,238.8,400.0,493.6) visible=true enabled=true
+    text text=Some("Sign-in methods") label=None value=None frame=(17.0,255.8,366.0,24.8) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,292.5,366.0,45.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,292.5,319.7,45.0) visible=true enabled=true
+        text text=Some("Email codes") label=None value=None frame=(17.0,292.5,319.7,22.5) visible=true enabled=true
+        text text=Some("ana@example.com") label=None value=None frame=(17.0,315.0,319.7,22.5) visible=true enabled=true
+      text text=Some("✓ On") label=None value=None frame=(348.7,303.8,34.3,22.5) visible=true enabled=true
     view text=None label=None value=None frame=(17.0,349.5,366.0,48.0) visible=true enabled=true
       view text=None label=None value=None frame=(17.0,362.2,221.7,22.5) visible=true enabled=true
-        text text=Some("Google") label=None value=None frame=(17.0,362.2,221.7,22.5) visible=true enabled=true
+        text text=Some("GitHub") label=None value=None frame=(17.0,362.2,221.7,22.5) visible=true enabled=true
       view text=None label=None value=None frame=(250.7,349.5,132.3,48.0) visible=true enabled=true
-        pressable text=None label=Some("Link Google") value=None frame=(252.7,351.5,128.3,44.0) visible=true enabled=true
-          text text=Some("Link Google") label=None value=None frame=(269.7,364.9,94.3,17.1) visible=true enabled=true
-    view text=None label=None value=None frame=(17.0,409.5,366.0,1.0) visible=true enabled=true
-    text text=Some("Passkeys") label=None value=None frame=(17.0,422.5,366.0,17.9) visible=true enabled=true
-    view text=None label=Some("Passkeys") value=None frame=(17.0,452.4,366.0,143.0) visible=true enabled=true
-      view text=None label=None value=None frame=(17.0,452.4,366.0,67.5) visible=true enabled=true
-        view text=None label=None value=None frame=(17.0,452.4,254.0,67.5) visible=true enabled=true
-          text text=Some("Work laptop") label=None value=None frame=(17.0,452.4,254.0,22.5) visible=true enabled=true
-          text text=Some("Added 18 Nov 2026, last used 20 Nov 2026") label=None value=None frame=(17.0,474.9,254.0,45.0) visible=true enabled=true
-        view text=None label=None value=None frame=(283.0,462.1,100.0,48.0) visible=true enabled=true
-          view text=None label=None value=None frame=(283.0,462.1,48.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Rename Work laptop") value=None frame=(285.0,464.1,44.0,44.0) visible=true enabled=true
-              vector text=None label=None value=None frame=(298.0,477.1,18.0,18.0) visible=true enabled=true
-          view text=None label=None value=None frame=(335.0,462.1,48.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Remove Work laptop") value=None frame=(337.0,464.1,44.0,44.0) visible=true enabled=true
-              vector text=None label=None value=None frame=(350.0,477.1,18.0,18.0) visible=true enabled=true
-      view text=None label=None value=None frame=(17.0,527.9,366.0,67.5) visible=true enabled=true
-        view text=None label=None value=None frame=(17.0,527.9,254.0,67.5) visible=true enabled=true
-          text text=Some("Phone") label=None value=None frame=(17.0,527.9,254.0,22.5) visible=true enabled=true
-          text text=Some("Added 18 Nov 2026, last used 20 Nov 2026") label=None value=None frame=(17.0,550.4,254.0,45.0) visible=true enabled=true
-        view text=None label=None value=None frame=(283.0,537.6,100.0,48.0) visible=true enabled=true
-          view text=None label=None value=None frame=(283.0,537.6,48.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Rename Phone") value=None frame=(285.0,539.6,44.0,44.0) visible=true enabled=true
-              vector text=None label=None value=None frame=(298.0,552.6,18.0,18.0) visible=true enabled=true
-          view text=None label=None value=None frame=(335.0,537.6,48.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Remove Phone") value=None frame=(337.0,539.6,44.0,44.0) visible=true enabled=true
-              vector text=None label=None value=None frame=(350.0,552.6,18.0,18.0) visible=true enabled=true
-    view text=None label=None value=None frame=(17.0,607.4,149.4,48.0) visible=true enabled=true
-      pressable text=None label=Some("Add a passkey") value=None frame=(19.0,609.4,145.4,44.0) visible=true enabled=true
-        text text=Some("Add a passkey") label=None value=None frame=(61.7,618.4,60.0,34.3) visible=true enabled=true
-  view text=None label=Some("Signed in on") value=None frame=(0.0,696.4,400.0,115.8) visible=true enabled=true
-    text text=Some("Signed in on") label=None value=None frame=(17.0,713.4,366.0,24.8) visible=true enabled=true
-    view text=None label=Some("Where you're signed in") value=None frame=(17.0,750.1,366.0,45.0) visible=true enabled=true
-      view text=None label=None value=None frame=(17.0,750.1,366.0,45.0) visible=true enabled=true
-        view text=None label=None value=None frame=(17.0,750.1,242.6,45.0) visible=true enabled=true
-          text text=Some("Firefox on macOS") label=None value=None frame=(17.0,750.1,242.6,22.5) visible=true enabled=true
-          text text=Some("Used 18 Nov 2026") label=None value=None frame=(17.0,772.6,242.6,22.5) visible=true enabled=true
-        text text=Some("• This device") label=None value=None frame=(271.6,761.4,111.4,22.5) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,836.1,106.6,48.0) visible=true enabled=true
-    pressable text=None label=Some("Sign out") value=None frame=(2.0,838.1,102.6,44.0) visible=true enabled=true
-      text text=Some("Sign out") label=None value=None frame=(19.0,851.6,68.6,17.1) visible=true enabled=true
+        pressable text=None label=Some("Link GitHub") value=None frame=(252.7,351.5,128.3,44.0) visible=true enabled=true
+          text text=Some("Link GitHub") label=None value=None frame=(269.7,364.9,94.3,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,409.5,366.0,48.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,422.2,221.7,22.5) visible=true enabled=true
+        text text=Some("Google") label=None value=None frame=(17.0,422.2,221.7,22.5) visible=true enabled=true
+      view text=None label=None value=None frame=(250.7,409.5,132.3,48.0) visible=true enabled=true
+        pressable text=None label=Some("Link Google") value=None frame=(252.7,411.5,128.3,44.0) visible=true enabled=true
+          text text=Some("Link Google") label=None value=None frame=(269.7,424.9,94.3,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,469.5,366.0,1.0) visible=true enabled=true
+    text text=Some("Passkeys") label=None value=None frame=(17.0,482.5,366.0,17.9) visible=true enabled=true
+    view text=None label=Some("Passkeys") value=None frame=(17.0,512.4,366.0,143.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,512.4,366.0,67.5) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,512.4,254.0,67.5) visible=true enabled=true
+          text text=Some("Work laptop") label=None value=None frame=(17.0,512.4,254.0,22.5) visible=true enabled=true
+          text text=Some("Added 18 Nov 2026, last used 20 Nov 2026") label=None value=None frame=(17.0,534.9,254.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(283.0,522.1,100.0,48.0) visible=true enabled=true
+          view text=None label=None value=None frame=(283.0,522.1,48.0,48.0) visible=true enabled=true
+            pressable text=None label=Some("Rename Work laptop") value=None frame=(285.0,524.1,44.0,44.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(298.0,537.1,18.0,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(335.0,522.1,48.0,48.0) visible=true enabled=true
+            pressable text=None label=Some("Remove Work laptop") value=None frame=(337.0,524.1,44.0,44.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(350.0,537.1,18.0,18.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,587.9,366.0,67.5) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,587.9,254.0,67.5) visible=true enabled=true
+          text text=Some("Phone") label=None value=None frame=(17.0,587.9,254.0,22.5) visible=true enabled=true
+          text text=Some("Added 18 Nov 2026, last used 20 Nov 2026") label=None value=None frame=(17.0,610.4,254.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(283.0,597.6,100.0,48.0) visible=true enabled=true
+          view text=None label=None value=None frame=(283.0,597.6,48.0,48.0) visible=true enabled=true
+            pressable text=None label=Some("Rename Phone") value=None frame=(285.0,599.6,44.0,44.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(298.0,612.6,18.0,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(335.0,597.6,48.0,48.0) visible=true enabled=true
+            pressable text=None label=Some("Remove Phone") value=None frame=(337.0,599.6,44.0,44.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(350.0,612.6,18.0,18.0) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,667.4,149.4,48.0) visible=true enabled=true
+      pressable text=None label=Some("Add a passkey") value=None frame=(19.0,669.4,145.4,44.0) visible=true enabled=true
+        text text=Some("Add a passkey") label=None value=None frame=(61.7,678.4,60.0,34.3) visible=true enabled=true
+  view text=None label=Some("Signed in on") value=None frame=(0.0,756.4,400.0,115.8) visible=true enabled=true
+    text text=Some("Signed in on") label=None value=None frame=(17.0,773.4,366.0,24.8) visible=true enabled=true
+    view text=None label=Some("Where you're signed in") value=None frame=(17.0,810.1,366.0,45.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,810.1,366.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,810.1,242.6,45.0) visible=true enabled=true
+          text text=Some("Firefox on macOS") label=None value=None frame=(17.0,810.1,242.6,22.5) visible=true enabled=true
+          text text=Some("Used 18 Nov 2026") label=None value=None frame=(17.0,832.6,242.6,22.5) visible=true enabled=true
+        text text=Some("• This device") label=None value=None frame=(271.6,821.4,111.4,22.5) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,896.1,106.6,48.0) visible=true enabled=true
+    pressable text=None label=Some("Sign out") value=None frame=(2.0,898.1,102.6,44.0) visible=true enabled=true
+      text text=Some("Sign out") label=None value=None frame=(19.0,911.6,68.6,17.1) visible=true enabled=true

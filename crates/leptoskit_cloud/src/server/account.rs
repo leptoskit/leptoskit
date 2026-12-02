@@ -25,6 +25,7 @@ use crate::account::OrganizationSummary;
 use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
 use crate::tables::ApiToken;
+use crate::tables::Deployment;
 use crate::tables::Invitation;
 use crate::tables::Membership;
 use crate::tables::NewInvitation;
@@ -245,6 +246,107 @@ pub(crate) async fn create_organization(
 	.await?;
 
 	Ok(summary(&organization, Role::Owner))
+}
+
+pub(crate) async fn rename_organization(
+	cx: &rpc::MutationCx,
+	organization: &str,
+	slug: Option<String>,
+	name: Option<String>,
+) -> rpc::Result<OrganizationSummary> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		organization,
+		Permission::ManageOwners,
+	)
+	.await?;
+
+	if slug.is_none() && name.is_none() {
+		return Err(rpc::Error::invalid(
+			"nothing_to_change: give a new slug, a new name, or both",
+		));
+	}
+
+	if let Some(slug) = &slug {
+		check_organization_slug(slug)?;
+	}
+
+	let name = name.as_deref().map(check_name).transpose()?;
+	let mut row = access.organization.clone();
+	let old_slug = row.slug.clone();
+	let old_name = row.name.clone();
+	let new_slug = slug.unwrap_or_else(|| old_slug.clone());
+	let new_name = name.unwrap_or_else(|| old_name.clone());
+
+	if new_slug == old_slug && new_name == old_name {
+		return Ok(summary(&row, access.role));
+	}
+
+	if new_slug != old_slug {
+		refuse_while_deploying(cx.tx(), &row).await?;
+	}
+
+	row.slug.clone_from(&new_slug);
+	row.name.clone_from(&new_name);
+	row.save(cx.tx())
+		.await
+		.map_err(|error| slug_taken(error, &new_slug))?;
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"organization.rename",
+		Some(row.id),
+		None,
+		Some(rename_target(&old_slug, &new_slug, &old_name, &new_name)),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(summary(&row, access.role))
+}
+
+/// `Conflict` (`deployment_in_flight`) while a deployment of `organization`
+/// is queued, building, or rolling out: its build and release were queued
+/// naming the old slug, and its sheet and logs would answer under one that
+/// no longer finds it.
+async fn refuse_while_deploying(
+	db: &impl leptoskit_db::Read,
+	organization: &Organization,
+) -> rpc::Result<()> {
+	let organization_id = organization.id;
+
+	if let Some(row) = Deployment::query()
+		.filter(|row| {
+			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
+		})
+		.first(db)
+		.await?
+	{
+		return Err(rpc::Error::conflict(format!(
+			"deployment_in_flight: deployment #{} is {}; wait for it, or cancel it, before \
+			 changing the slug",
+			row.number,
+			row.state.0.name()
+		)));
+	}
+
+	Ok(())
+}
+
+/// What the audit log says a rename changed.
+fn rename_target(old_slug: &str, new_slug: &str, old_name: &str, new_name: &str) -> String {
+	let mut changes = Vec::new();
+
+	if old_slug != new_slug {
+		changes.push(format!("slug {old_slug} -> {new_slug}"));
+	}
+
+	if old_name != new_name {
+		changes.push(format!("name {old_name:?} -> {new_name:?}"));
+	}
+
+	changes.join("; ")
 }
 
 /// A unique violation on a slug as `Conflict` (`slug_taken`); anything else

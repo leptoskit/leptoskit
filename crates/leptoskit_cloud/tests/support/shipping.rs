@@ -2941,3 +2941,121 @@ pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
 	);
 	assert_ne!(theirs["input"]["tenant"], ana_tenant);
 }
+
+/// A slug stays while one of the organisation's deployments is in flight,
+/// and its name doesn't. Once the slug moves, its environments keep the
+/// hostnames they were placed at, and an organisation that takes the old
+/// slug is placed at the fallback for the label it spells.
+pub async fn a_rename_waits_for_deployments_and_keeps_hostnames(app: &App) {
+	let shop = Shop::open(app).await;
+	let old = shop.org.clone();
+	let first = shop.ship("production", b"v1", &[]).await;
+	let hostname = shop.sheet("production", first).await["hostname"]
+		.as_str()
+		.expect("a hostname")
+		.to_owned();
+	let rename = |args: Value| app.call("rename_organization", args, shop.as_ana());
+
+	let digest = shop.upload(b"v2").await;
+	let second = shop
+		.deploy("production", &digest, json!({ "database": "sqlite" }))
+		.await;
+	let second = second.expect(200).json()["number"]
+		.as_u64()
+		.expect("a number");
+	rename(json!({ "organization": old, "slug": "ana-lima" }))
+		.await
+		.refused(409, "deployment_in_flight");
+	rename(json!({ "organization": old, "name": "Ana Lima" }))
+		.await
+		.expect(200);
+
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, b"v2", &[]))
+		.await
+		.expect(200);
+	rename(json!({ "organization": old, "slug": "ana-lima" }))
+		.await
+		.refused(409, "deployment_in_flight");
+	let release = shop.cluster.take().await;
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	rename(json!({ "organization": old, "slug": "ana-lima" }))
+		.await
+		.expect(200);
+
+	let sheet = |organization: &str, number: u64| {
+		app.call(
+			"deployment",
+			json!({
+				"organization": organization,
+				"project": "notes",
+				"environment": "production",
+				"number": number,
+			}),
+			shop.as_ana(),
+		)
+	};
+	let moved = sheet("ana-lima", second).await;
+	assert_eq!(
+		moved.expect(200).json()["hostname"],
+		hostname.as_str(),
+		"the environment kept its hostname"
+	);
+	sheet(&old, second).await.expect(404);
+
+	// Carl takes the slug Ana's organisation gave up, with a project of the
+	// same name: the label they spell is Ana's still, so Carl's is the
+	// fallback.
+	let carl = app.sign_in("carl@example.com").await;
+	app.call(
+		"create_organization",
+		json!({ "slug": old, "name": "Carl's" }),
+		As::Session(&carl),
+	)
+	.await
+	.expect(200);
+	app.project(As::Session(&carl), &old, "notes").await;
+	let digest = upload(app, As::Session(&carl), &old, "notes", b"carl's").await;
+	let theirs = app
+		.call(
+			"deploy",
+			json!({
+				"organization": old,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+				"config": { "app": { "database": "sqlite" } },
+				"host": "carl-laptop",
+			}),
+			As::Session(&carl),
+		)
+		.await;
+	let number = theirs.expect(200).json()["number"]
+		.as_u64()
+		.expect("a number");
+	let theirs = app
+		.call(
+			"deployment",
+			json!({
+				"organization": old,
+				"project": "notes",
+				"environment": "production",
+				"number": number,
+			}),
+			As::Session(&carl),
+		)
+		.await;
+	let theirs = theirs.expect(200).json()["hostname"]
+		.as_str()
+		.expect("a hostname")
+		.to_owned();
+	assert_ne!(theirs, hostname);
+	let label = theirs
+		.strip_suffix(&format!(".{APPS_DOMAIN}"))
+		.expect("under the apps domain");
+	let suffix = label
+		.strip_prefix(&format!("notes-{old}-"))
+		.expect("the fallback for the label it spells");
+	assert_eq!(suffix.len(), 12, "{theirs}");
+}

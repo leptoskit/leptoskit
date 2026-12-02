@@ -263,6 +263,18 @@ pub enum OrgCommand {
 		#[arg(long)]
 		slug: Option<String>,
 	},
+	/// Renames an organization: a new slug, a new name, or both. Owners
+	/// only; the old slug is anyone's at once.
+	Rename {
+		/// Its slug now.
+		organization: String,
+		/// The new slug: 3 to 40 lower-case letters, digits and hyphens.
+		#[arg(long, required_unless_present = "name")]
+		slug: Option<String>,
+		/// The new display name.
+		#[arg(long)]
+		name: Option<String>,
+	},
 	/// Lists the members of an organization.
 	Members { organization: String },
 	/// Emails an invitation to join.
@@ -585,6 +597,9 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
 		CloudCommand::Operator { command } => operator::format_output(command, result),
+		CloudCommand::Org {
+			command: OrgCommand::Rename { organization, .. },
+		} => rename_text(organization, result),
 		_ => human(result),
 	}
 }
@@ -610,6 +625,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			match command {
 				OrgCommand::List => Requirement::SignedIn,
 				OrgCommand::Create { .. } => Requirement::Person,
+				OrgCommand::Rename { .. } => Requirement::Organization(Permission::ManageOwners),
 				OrgCommand::Members { .. } => {
 					Requirement::Organization(Permission::ViewOrganization)
 				}
@@ -751,6 +767,17 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			value(client.create_organization(account::CreateOrganization {
 				name: name.clone(),
 				slug: requested.clone().unwrap_or_else(|| slug(name)),
+			})?)
+		}
+		OrgCommand::Rename {
+			organization,
+			slug,
+			name,
+		} => {
+			value(client.rename_organization(account::RenameOrganization {
+				organization: organization.clone(),
+				slug: slug.clone(),
+				name: name.clone(),
 			})?)
 		}
 		OrgCommand::Members { organization } => {
@@ -1079,6 +1106,25 @@ pub(super) fn printable(text: &str) -> String {
 			if hidden { ' ' } else { c }
 		})
 		.collect()
+}
+
+/// What `lk cloud org rename` says: what changed and, when the slug did,
+/// where the old one is still written down.
+fn rename_text(old: &str, result: &Value) -> String {
+	let old = printable(old);
+	let slug = printable(result["slug"].as_str().unwrap_or_default());
+	let name = printable(result["name"].as_str().unwrap_or_default());
+
+	if slug == old {
+		return format!("`{old}` is now called {name}.");
+	}
+
+	format!(
+		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to \"{slug}\" in \
+		 any leptoskit.toml that names \"{old}\", and use `--org {slug}` from now on: nothing \
+		 answers to `{old}` any more, and anyone may take it. Deployed environments keep their \
+		 addresses."
+	)
 }
 
 fn human(value: &Value) -> String {

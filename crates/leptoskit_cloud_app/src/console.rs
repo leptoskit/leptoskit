@@ -47,6 +47,7 @@ use leptoskit_cloud::account::CreateOrganization;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::RedeemCloudInvite;
+use leptoskit_cloud::account::RenameOrganization;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::billing::BillingLink;
@@ -195,6 +196,19 @@ pub struct NewOrganization {
 	pub slug: RwSignal<Option<String>>,
 	/// Making it.
 	pub create: MutationHandle<CreateOrganization, OrganizationSummary, FnError>,
+}
+
+/// The account page's username field.
+#[derive(Clone, Copy)]
+pub struct UsernameState {
+	/// Whether the field is open.
+	pub editing: RwSignal<bool>,
+	/// The username, as typed.
+	pub typed: RwSignal<String>,
+	/// The server's refusal of the last save, as the field says it.
+	pub problem: RwSignal<Option<String>>,
+	/// Renaming the person's own organisation.
+	pub rename: MutationHandle<RenameOrganization, OrganizationSummary, FnError>,
 }
 
 /// The account page's reads and its one action.
@@ -454,6 +468,66 @@ impl NewOrganization {
 	}
 }
 
+impl UsernameState {
+	/// A save puts the renamed organisation in place of the old one in what
+	/// the console holds, so the rail, its links and the projects it asks
+	/// for name the new slug at once, and a billing page's typed state that
+	/// belonged to the old slug moves with it. Then it asks again for the
+	/// person, their organisations and the projects, without waiting.
+	fn new(billing_owner: RwSignal<Option<String>>) -> Self {
+		Self {
+			editing: RwSignal::new(false),
+			typed: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
+				move |args| {
+					let old = args.variables.organization.as_str();
+					let renamed = &args.data;
+					let replace = |organizations: &mut Vec<OrganizationSummary>| {
+						for organization in organizations.iter_mut() {
+							if organization.id == renamed.id {
+								organization.clone_from(renamed);
+							}
+						}
+					};
+
+					args.client.update_query_data(
+						&query_scope::<Whoami>(),
+						Args::new(Whoami {}),
+						|me| {
+							me.map(|mut me: WhoAmI| {
+								replace(&mut me.organizations);
+								me
+							})
+						},
+					);
+					args.client.update_query_data(
+						&query_scope::<Organizations>(),
+						Args::new(Organizations {}),
+						|organizations| {
+							organizations.map(|mut organizations| {
+								replace(&mut organizations);
+								organizations
+							})
+						},
+					);
+
+					if billing_owner.get_untracked().as_deref() == Some(old) {
+						billing_owner.set(Some(renamed.slug.clone()));
+					}
+
+					drop(args.client.invalidate_scope(&query_scope::<Whoami>()));
+					drop(
+						args.client
+							.invalidate_scope(&query_scope::<Organizations>()),
+					);
+					drop(args.client.invalidate_scope(&query_scope::<Projects>()));
+				},
+			)),
+		}
+	}
+}
+
 impl AccountState {
 	/// The account page's reads, asked on `/account` only, in this order.
 	fn new(navigation: &Navigation) -> Self {
@@ -545,6 +619,8 @@ pub struct Console {
 	pub new_organization: NewOrganization,
 	/// The account page.
 	pub account: AccountState,
+	/// The account page's username field.
+	pub username: UsernameState,
 	/// The billing page.
 	pub billing: BillingState,
 	/// Which cards are turned over.
@@ -645,6 +721,7 @@ impl Console {
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new(navigation);
 		let billing = BillingState::new(navigation);
+		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
 		let new_organization = NewOrganization::new();
@@ -701,6 +778,7 @@ impl Console {
 			invite,
 			new_organization,
 			account,
+			username,
 			billing,
 			turned: Turned::new(),
 			focus: RwSignal::new(None),

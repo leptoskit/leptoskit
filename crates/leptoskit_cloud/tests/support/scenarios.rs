@@ -1982,3 +1982,203 @@ pub async fn a_members_tokens_follow_their_role(app: &App) {
 		.expect("the token");
 	assert!(row.revoked_at.is_some());
 }
+
+/// An owner renames their organisation, and everything it has follows the
+/// new slug: projects, tokens, members and billing are found by it, and
+/// the old slug finds nothing, free for anyone to take at once. Only an
+/// owner, and only a person, renames; the new slug keeps the slug rules.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn an_owner_renames_an_organisation(app: &App) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	app.project(As::Session(&ana), &org, "web").await;
+	let (token, token_id) = app
+		.token(As::Session(&ana), &org, &["admin", "manage"], None)
+		.await;
+	let bea = app
+		.join(As::Session(&ana), &org, "bea@example.com", "admin")
+		.await;
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	let rename = |args: Value, caller| app.call("rename_organization", args, caller);
+
+	// Only an owner, and only as a person.
+	rename(
+		json!({ "organization": org, "slug": "ana-lima" }),
+		As::Session(&bea),
+	)
+	.await
+	.refused(403, "insufficient_role");
+	rename(
+		json!({ "organization": org, "slug": "ana-lima" }),
+		As::Bearer(&token),
+	)
+	.await
+	.refused(403, "person_required");
+	rename(
+		json!({ "organization": org, "slug": "ana-lima" }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(404);
+
+	// The slug rules, the console's own words, and slugs in use.
+	for (slug, code) in [
+		("Ana_Lima", "invalid_slug"),
+		("an", "invalid_slug"),
+		("account", "invalid_slug"),
+	] {
+		rename(
+			json!({ "organization": org, "slug": slug }),
+			As::Session(&ana),
+		)
+		.await
+		.refused(400, code);
+	}
+
+	rename(
+		json!({ "organization": org, "slug": bob_org }),
+		As::Session(&ana),
+	)
+	.await
+	.refused(409, "slug_taken");
+	rename(json!({ "organization": org }), As::Session(&ana))
+		.await
+		.refused(400, "nothing_to_change");
+	rename(
+		json!({ "organization": org, "name": " " }),
+		As::Session(&ana),
+	)
+	.await
+	.refused(400, "invalid_name");
+
+	// What it has already changes nothing, and isn't audited.
+	let same = rename(
+		json!({ "organization": org, "slug": org, "name": "ana" }),
+		As::Session(&ana),
+	)
+	.await;
+	same.expect(200);
+	assert_eq!(same.json()["slug"], org.as_str());
+	let audit_entries = || {
+		async {
+			AuditEvent::query()
+				.filter(|entry| entry.action.eq("organization.rename"))
+				.all(&app.system())
+				.await
+				.expect("read")
+		}
+	};
+	assert!(audit_entries().await.is_empty());
+
+	let renamed = rename(
+		json!({ "organization": org, "slug": "ana-lima", "name": "Ana Lima" }),
+		As::Session(&ana),
+	)
+	.await;
+	renamed.expect(200);
+	assert_eq!(renamed.json()["slug"], "ana-lima");
+	assert_eq!(renamed.json()["name"], "Ana Lima");
+	assert_eq!(renamed.json()["personal"], true);
+	assert_eq!(renamed.json()["role"], "owner");
+	assert_eq!(app.personal(As::Session(&ana)).await, "ana-lima");
+
+	let entries = audit_entries().await;
+	assert_eq!(entries.len(), 1);
+	assert_eq!(
+		entries[0].target.as_deref(),
+		Some(r#"slug ana -> ana-lima; name "ana" -> "Ana Lima""#)
+	);
+	let ana_account: Id<Account> = id(&app.account(As::Session(&ana)).await);
+	assert_eq!(entries[0].account_id, Some(ana_account));
+
+	// Everything it has is found by the new slug, and nothing by the old.
+	let projects = app
+		.call(
+			"projects",
+			json!({ "organization": "ana-lima" }),
+			As::Session(&ana),
+		)
+		.await;
+	assert_eq!(projects.expect(200).json()[0]["slug"], "web");
+	let tokens = app
+		.call(
+			"tokens",
+			json!({ "organization": "ana-lima" }),
+			As::Session(&ana),
+		)
+		.await;
+	assert_eq!(tokens.expect(200).json()[0]["id"], token_id.as_str());
+	let members = app
+		.call(
+			"members",
+			json!({ "organization": "ana-lima" }),
+			As::Session(&bea),
+		)
+		.await;
+	assert_eq!(members.expect(200).json().as_array().map(Vec::len), Some(2));
+	app.call(
+		"usage",
+		json!({ "organization": "ana-lima" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	// The token is the organisation's, whatever it's called.
+	app.call(
+		"projects",
+		json!({ "organization": "ana-lima" }),
+		As::Bearer(&token),
+	)
+	.await
+	.expect(200);
+
+	for operation in ["projects", "tokens", "members", "usage"] {
+		app.call(
+			operation,
+			json!({ "organization": "ana" }),
+			As::Session(&ana),
+		)
+		.await
+		.expect(404);
+	}
+
+	// The old slug is anyone's at once, and the newcomer gets none of it.
+	let carl = app.sign_in("carl@example.com").await;
+	app.call(
+		"create_organization",
+		json!({ "slug": "ana", "name": "Carl's" }),
+		As::Session(&carl),
+	)
+	.await
+	.expect(200);
+	let theirs = app
+		.call(
+			"projects",
+			json!({ "organization": "ana" }),
+			As::Session(&carl),
+		)
+		.await;
+	assert_eq!(theirs.expect(200).json(), json!([]));
+	app.call(
+		"projects",
+		json!({ "organization": "ana" }),
+		As::Bearer(&token),
+	)
+	.await
+	.expect(404);
+
+	// A name alone changes the name.
+	let named = rename(
+		json!({ "organization": "ana-lima", "name": "Ana" }),
+		As::Session(&ana),
+	)
+	.await;
+	named.expect(200);
+	assert_eq!(named.json()["slug"], "ana-lima");
+	assert_eq!(named.json()["name"], "Ana");
+}

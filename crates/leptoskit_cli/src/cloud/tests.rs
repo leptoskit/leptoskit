@@ -408,6 +408,18 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			json!([organization.clone()]),
 		),
 		(
+			vec!["org", "rename", "team", "--slug", "crew"],
+			"rename_organization",
+			json!({"organization": "team", "slug": "crew", "name": null}),
+			organization.clone(),
+		),
+		(
+			vec!["org", "rename", "team", "--name", "Crew"],
+			"rename_organization",
+			json!({"organization": "team", "slug": null, "name": "Crew"}),
+			organization.clone(),
+		),
+		(
 			vec!["org", "create", "Team"],
 			"create_organization",
 			json!({"slug": "team", "name": "Team"}),
@@ -2593,4 +2605,30 @@ fn cloud_mcp_invite_redeem_requires_person_session_and_hides_code_on_error() {
 	assert_eq!(rejected["isError"], true);
 	let err_msg = rejected["content"][0]["text"].as_str().unwrap();
 	assert!(!err_msg.contains(bad_code), "{err_msg}");
+}
+
+#[test]
+fn a_rename_says_where_the_old_slug_is_still_written() {
+	let moved = rename_text("team", &json!({ "slug": "crew", "name": "Crew" }));
+	assert_eq!(
+		moved,
+		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to \"crew\" in any \
+		 leptoskit.toml that names \"team\", and use `--org crew` from now on: nothing answers to \
+		 `team` any more, and anyone may take it. Deployed environments keep their addresses."
+	);
+	assert_eq!(
+		rename_text("team", &json!({ "slug": "team", "name": "Crew" })),
+		"`team` is now called Crew."
+	);
+}
+
+#[test]
+fn a_rename_needs_a_slug_or_a_name() {
+	use clap::Parser as _;
+	let error = crate::cli::Cli::try_parse_from(["lk", "cloud", "org", "rename", "team"])
+		.expect_err("nothing to change");
+	assert_eq!(
+		error.kind(),
+		clap::error::ErrorKind::MissingRequiredArgument
+	);
 }

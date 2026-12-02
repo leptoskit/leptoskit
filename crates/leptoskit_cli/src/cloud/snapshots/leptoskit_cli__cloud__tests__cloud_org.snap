@@ -9,6 +9,7 @@ Usage: org [OPTIONS] <COMMAND>
 Commands:
   list               Lists organizations you can see
   create             Creates an organization with you as owner
+  rename             Renames an organization: a new slug, a new name, or both. Owners only; the old slug is anyone's at once
   members            Lists the members of an organization
   invite             Emails an invitation to join
   invitations        Lists pending invitations

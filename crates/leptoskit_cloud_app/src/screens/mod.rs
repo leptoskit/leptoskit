@@ -12,6 +12,7 @@ pub mod invite;
 pub mod organizations;
 pub mod projects;
 pub mod sign_in;
+pub mod username;
 pub mod welcome;
 
 #[cfg(feature = "ssr")]

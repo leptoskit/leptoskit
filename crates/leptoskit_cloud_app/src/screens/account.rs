@@ -12,6 +12,7 @@ use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 
+use super::username::Username;
 use crate::components::ICON_BIN;
 use crate::components::ICON_PENCIL;
 use crate::components::IconTone;
@@ -45,6 +46,8 @@ pub fn date(at: &leptoskit::db::Timestamp) -> String {
 pub struct AccountPage {
 	/// The address the account signs in with.
 	pub email: Option<String>,
+	/// The username, and its field.
+	pub username: Option<Username>,
 	/// The providers the server set up.
 	pub providers: Vec<ProviderInfo>,
 	/// The providers connected to the account.
@@ -73,6 +76,7 @@ impl AccountPage {
 
 		Self {
 			email,
+			username: Username::read(console),
 			providers: console.providers.data().unwrap_or_default(),
 			identities: Load::of(&account.identities, auth_problem),
 			passkeys: Load::of(&account.passkeys, auth_problem),
@@ -129,7 +133,13 @@ pub fn view(console: &Console, navigation: &Navigation, page: &AccountPage) -> E
 					.clone()
 					.unwrap_or_else(|| "No email address on this account.".to_owned()),
 			)
-			.class(style::BODY)],
+			.class(style::BODY)]
+			.into_iter()
+			.chain(
+				page.username
+					.as_ref()
+					.map(|username| super::username::view(&console, username)),
+			),
 		))
 		.child(card("Sign-in methods", sign_in_methods(&console, page)))
 		.child(card("Signed in on", devices(&console, &page.devices)))

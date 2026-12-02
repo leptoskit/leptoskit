@@ -253,7 +253,8 @@ pub enum Permission {
 	/// Invite people, list and revoke invitations, and change or remove
 	/// members below owner.
 	ManageMembers,
-	/// Make someone an owner, or demote or remove an owner.
+	/// Make someone an owner, or demote or remove an owner; rename the
+	/// organisation.
 	ManageOwners,
 	/// List, create, and revoke API tokens.
 	ManageTokens,
@@ -404,6 +405,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("whoami", Requirement::SignedIn),
 	("organizations", Requirement::SignedIn),
 	("create_organization", Requirement::Person),
+	(
+		"rename_organization",
+		Requirement::Organization(Permission::ManageOwners),
+	),
 	(
 		"members",
 		Requirement::Organization(Permission::ViewOrganization),

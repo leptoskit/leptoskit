@@ -14,6 +14,9 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Account"                                    #f4efe8 on #16111f 16.19
 "You"                                        #f4efe8 on #1d1726 15.26
 "ana@example.com"                            #f4efe8 on #1d1726 15.26
+"Username"                                   #c9c0d0 on #1d1726  9.92
+"ana"                                        #f4efe8 on #1d1726 15.26
+"Edit"                                       #f4efe8 on #1d1726 15.26
 "Sign-in methods"                            #f4efe8 on #1d1726 15.26
 "Email codes"                                #f4efe8 on #1d1726 15.26
 "ana@example.com"                            #9d93a8 on #1d1726  5.96

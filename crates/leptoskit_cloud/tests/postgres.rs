@@ -150,6 +150,13 @@ async fn a_members_tokens_follow_their_role() {
 	}
 }
 
+#[tokio::test]
+async fn an_owner_renames_an_organisation() {
+	if let Some((_postgres, app)) = app().await {
+		scenarios::an_owner_renames_an_organisation(&app).await;
+	}
+}
+
 /// The shipping scenarios on Postgres: its serializable transactions
 /// refuse the claim races and the in-flight races differently.
 mod shipping {
@@ -209,6 +216,13 @@ mod shipping {
 	async fn a_build_is_named_by_ids_whatever_its_slug_becomes() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::a_build_is_named_by_ids_whatever_its_slug_becomes(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_rename_waits_for_deployments_and_keeps_hostnames() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_rename_waits_for_deployments_and_keeps_hostnames(&app).await;
 		}
 	}
 
