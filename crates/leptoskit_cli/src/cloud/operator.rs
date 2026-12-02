@@ -1049,6 +1049,27 @@ fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {
 		OperatorWaitlistCommand::Admit { plan, days, .. } => {
 			let email = printable(value["email"].as_str().unwrap_or("?"));
 
+			match value["skipped"]["reason"].as_str() {
+				Some("already_in") => {
+					return format!(
+						"{email} was in already, another way: marked their entry, granted \
+						 nothing, and mailed nobody."
+					);
+				}
+				Some("plan_kept") => {
+					let current =
+						printable(value["skipped"]["current_plan"].as_str().unwrap_or("?"));
+					let named = plan
+						.as_deref()
+						.map_or("the named plan".to_owned(), printable);
+					return format!(
+						"Let {email} in, and mailed them. Their organisation keeps its {current} \
+						 plan, so {named} wasn't granted."
+					);
+				}
+				_ => {}
+			}
+
 			match plan {
 				Some(plan) => {
 					let days = days.map_or(Value::Null, Value::from);

@@ -1661,4 +1661,40 @@ mod waitlist {
 			waitlist::an_invite_lets_a_waiting_person_in_too(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn admitting_someone_already_in_changes_nothing() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::admitting_someone_already_in_changes_nothing(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_organisation_invitation_lets_a_waiting_person_in() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::an_organisation_invitation_lets_a_waiting_person_in(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn joining_answers_who_is_in_and_refuses_tokens() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::joining_answers_who_is_in_and_refuses_tokens(&app).await;
+		}
+	}
+
+	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+	async fn concurrent_joins_and_admissions_retry_unique_races() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::concurrent_joins_and_admissions_retry_unique_races(&app).await;
+		}
+	}
 }

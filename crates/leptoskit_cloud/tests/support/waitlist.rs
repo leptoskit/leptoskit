@@ -2,7 +2,11 @@
 //! Postgres (`postgres.rs`): people without an invite join it, and an
 //! operator lets them in, oldest first, with a plan or the trial.
 
+use leptoskit_auth::Account;
 use leptoskit_cloud::tables::AuditEvent;
+use leptoskit_cloud::tables::NewCloudGrant;
+use leptoskit_cloud::tables::NewWaitlistEntry;
+use leptoskit_db::Id;
 use serde_json::Value;
 use serde_json::json;
 
@@ -49,6 +53,15 @@ async fn personal_plan(app: &App, caller: As<'_>) -> Value {
 	.await
 	.expect(200)
 	.json()
+}
+
+/// How many admission mails `email` was sent.
+fn admissions_mailed(app: &App, email: &str) -> usize {
+	app.mailbox
+		.messages()
+		.iter()
+		.filter(|mail| mail.to == email && mail.subject == "You're in: LeptosKit Cloud")
+		.count()
 }
 
 /// How many audit entries `action` has.
@@ -264,4 +277,236 @@ pub async fn an_invite_lets_a_waiting_person_in_too(app: &App) {
 			.get("waitlisted")
 			.is_none()
 	);
+}
+
+/// Someone who joined and then came in a way that left their entry waiting,
+/// here by being made an operator, is in already: letting them in from the
+/// list marks the entry and changes nothing else. Their organisation keeps
+/// the plan an operator granted it, and they are not mailed again.
+pub async fn admitting_someone_already_in_changes_nothing(app: &App) {
+	let ops = shipping::operator(app).await;
+	let hugo = app.sign_in("hugo@example.com").await;
+	app.call("join_waitlist", json!({}), As::Session(&hugo))
+		.await
+		.expect(200);
+	leptoskit_cloud::server::grant_operator(&app.db, "hugo@example.com")
+		.await
+		.expect("an operator");
+	let organization = app.personal(As::Session(&hugo)).await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": organization, "plan": "team", "days": 30 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+
+	let entry = entry_of(app, &ops, "hugo@example.com").await;
+	assert!(entry["admitted_at"].is_null(), "{entry}");
+	let admitted = app
+		.call(
+			"admit_from_waitlist",
+			json!({ "entry": entry["id"], "plan": "pro", "days": 14 }),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert!(admitted["admitted_at"].is_string(), "{admitted}");
+	assert!(admitted["admitted_by"].is_null(), "{admitted}");
+	assert_eq!(admitted["skipped"]["reason"], "already_in", "{admitted}");
+
+	let plan = personal_plan(app, As::Session(&hugo)).await;
+	assert_eq!(plan["plan"], "team", "{plan}");
+	assert_eq!(plan["grant"]["trial"], false, "{plan}");
+	assert_eq!(admissions_mailed(app, "hugo@example.com"), 0);
+	assert_eq!(audited(app, "waitlist.admit").await, 1);
+	assert_eq!(audited(app, "plan_grant.grant").await, 1);
+	app.call(
+		"admit_from_waitlist",
+		json!({ "entry": entry["id"] }),
+		As::Session(&ops),
+	)
+	.await
+	.refused(409, "already_admitted");
+}
+
+/// Accepting an organisation's invitation while waiting lets the person in
+/// and marks their entry with no operator.
+pub async fn an_organisation_invitation_lets_a_waiting_person_in(app: &App) {
+	let ops = shipping::operator(app).await;
+	let team = app.personal(As::Session(&ops)).await;
+	let iris = app.sign_in("iris@example.com").await;
+	app.call("join_waitlist", json!({}), As::Session(&iris))
+		.await
+		.expect(200);
+	let token = app
+		.invite(As::Session(&ops), &team, "iris@example.com", "developer")
+		.await;
+	app.call(
+		"accept_invitation",
+		json!({ "token": token }),
+		As::Session(&iris),
+	)
+	.await
+	.expect(200);
+
+	let entry = entry_of(app, &ops, "iris@example.com").await;
+	assert!(entry["admitted_at"].is_string(), "{entry}");
+	assert!(entry["admitted_by"].is_null(), "{entry}");
+	let who = whoami(app, As::Session(&iris)).await;
+	assert!(
+		who.get("admitted").is_none() && who.get("waitlisted").is_none(),
+		"{who}"
+	);
+	app.call("organizations", json!({}), As::Session(&iris))
+		.await
+		.expect(200);
+	app.call(
+		"admit_from_waitlist",
+		json!({ "entry": entry["id"] }),
+		As::Session(&ops),
+	)
+	.await
+	.refused(409, "already_admitted");
+}
+
+/// Someone already in who asks to join is told so and never listed; an API
+/// token can't join, because only a person waits.
+pub async fn joining_answers_who_is_in_and_refuses_tokens(app: &App) {
+	let ops = shipping::operator(app).await;
+	let invite = app
+		.call("issue_cloud_invite", json!({}), As::Session(&ops))
+		.await
+		.expect(200)
+		.json();
+	let jack = app.sign_in("jack@example.com").await;
+	app.call(
+		"redeem_cloud_invite",
+		json!({ "code": invite["code"] }),
+		As::Session(&jack),
+	)
+	.await
+	.expect(200);
+
+	for caller in [&jack, &ops] {
+		let place = app
+			.call("join_waitlist", json!({}), As::Session(caller))
+			.await
+			.expect(200)
+			.json();
+		assert_eq!(place, json!({ "admitted": true, "joined_at": null }));
+	}
+	assert_eq!(waitlist(app, &ops).await, Vec::<Value>::new());
+	assert_eq!(audited(app, "waitlist.join").await, 0);
+
+	let organization = app.personal(As::Session(&jack)).await;
+	let (token, _) = app
+		.token(As::Session(&jack), &organization, &["admin"], None)
+		.await;
+	app.call("join_waitlist", json!({}), As::Bearer(&token))
+		.await
+		.refused(403, "person_required");
+}
+
+/// Concurrent joins and admissions that race on a unique key retry against
+/// what committed instead of answering a raw conflict: a double join
+/// answers the person's place, and of several admissions of one entry, one
+/// lets them in and mails them.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
+	let ops = shipping::operator(app).await;
+	let postgres = app.system().dialect() == leptoskit_db::Dialect::Postgres;
+
+	// On Postgres, hold an uncommitted entry for the same account while
+	// `join_waitlist` reads none and blocks on its own insert.
+	if postgres {
+		let kim = app.sign_in("kim@example.com").await;
+		let account = Id::<Account>::from_uuid(
+			app.account(As::Session(&kim))
+				.await
+				.parse()
+				.expect("an account"),
+		);
+		let blocker = app.system().begin().await.expect("begin the blocker");
+		NewWaitlistEntry {
+			account_id: account,
+			email: "kim@example.com".to_owned(),
+			admitted_at: None,
+			admitted_by: None,
+		}
+		.insert(&blocker)
+		.await
+		.expect("the blocker's entry");
+		let join = app.call("join_waitlist", json!({}), As::Session(&kim));
+		let commit = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit the blocker");
+		};
+		let (answer, ()) = tokio::join!(join, commit);
+		let place = answer.expect(200).json();
+		assert_eq!(place["admitted"], false, "{place}");
+		let entry = entry_of(app, &ops, "kim@example.com").await;
+		assert_eq!(place["joined_at"], entry["joined_at"], "{place}");
+
+		// And hold an uncommitted admission for the same account while
+		// `admit_from_waitlist` reads none and blocks on its own insert:
+		// once it retries, they are in already.
+		let blocker = app.system().begin().await.expect("begin the blocker");
+		NewCloudGrant {
+			account_id: account,
+			invite_id: None,
+		}
+		.insert(&blocker)
+		.await
+		.expect("the blocker's admission");
+		let admit = app.call(
+			"admit_from_waitlist",
+			json!({ "entry": entry["id"], "plan": "team" }),
+			As::Session(&ops),
+		);
+		let commit = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit the blocker");
+		};
+		let (answer, ()) = tokio::join!(admit, commit);
+		let admitted = answer.expect(200).json();
+		assert_eq!(admitted["skipped"]["reason"], "already_in", "{admitted}");
+		assert_eq!(admissions_mailed(app, "kim@example.com"), 0);
+	}
+
+	// Several joins at once keep one place.
+	let lena = app.sign_in("lena@example.com").await;
+	let joins = (0..6).map(|_| app.call("join_waitlist", json!({}), As::Session(&lena)));
+	let places: Vec<Value> = futures::future::join_all(joins)
+		.await
+		.iter()
+		.map(|answer| answer.expect(200).json())
+		.collect();
+	assert!(places.iter().all(|place| place == &places[0]), "{places:?}");
+	assert_eq!(places[0]["admitted"], false);
+	let entry = entry_of(app, &ops, "lena@example.com").await;
+
+	// Several admissions at once let them in once and mail them once.
+	let admissions = (0..6).map(|_| {
+		app.call(
+			"admit_from_waitlist",
+			json!({ "entry": entry["id"], "plan": "team" }),
+			As::Session(&ops),
+		)
+	});
+	let answers = futures::future::join_all(admissions).await;
+	assert_eq!(
+		answers.iter().filter(|answer| answer.status == 200).count(),
+		1,
+		"{answers:?}"
+	);
+	for answer in answers.iter().filter(|answer| answer.status != 200) {
+		answer.refused(409, "already_admitted");
+	}
+	assert_eq!(admissions_mailed(app, "lena@example.com"), 1);
+	assert_eq!(personal_plan(app, As::Session(&lena)).await["plan"], "team");
 }

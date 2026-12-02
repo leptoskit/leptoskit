@@ -809,6 +809,23 @@ pub struct WaitlistEntrySummary {
 	/// The operator who let them in; `None` while they wait, or when they
 	/// came in another way, by an invite or an organisation's invitation.
 	pub admitted_by: Option<Uuid>,
+	/// In `admit_from_waitlist`'s answer only: what letting them in left
+	/// undone. `None` when it did everything asked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub skipped: Option<AdmissionSkipped>,
+}
+
+/// What letting someone in from the waitlist left undone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum AdmissionSkipped {
+	/// They were in already, another way: the entry is marked, nothing is
+	/// granted, and nobody is mailed.
+	AlreadyIn,
+	/// They are let in and mailed, but their organisation keeps
+	/// `current_plan`, from a live grant or a running subscription, instead
+	/// of the plan named.
+	PlanKept { current_plan: String },
 }
 
 /// Everyone on the waitlist, oldest first, those let in included.
@@ -820,7 +837,10 @@ pub async fn waitlist(cx: &rpc::QueryCx) -> rpc::Result<Vec<WaitlistEntrySummary
 
 /// Lets someone on the waitlist in: admits their account, makes their
 /// personal organisation on `plan` for `days` (or until revoked) when one
-/// is named, else on the trial, and mails them.
+/// is named, else on the trial, and mails them. Someone in already, another
+/// way, has their entry marked and nothing else; a named plan never
+/// replaces a live grant from an operator or an invite, or a running
+/// subscription. The answer's `skipped` says when either happened.
 ///
 /// # Errors
 ///

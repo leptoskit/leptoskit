@@ -2132,6 +2132,23 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 		format_human(&plain_args.command, &admitted),
 		"Let dave@example.com in, and mailed them."
 	);
+	// What admitting left undone is said instead.
+	let mut already_in = admitted.clone();
+	already_in["skipped"] = json!({ "reason": "already_in" });
+	assert_eq!(
+		format_human(&admit_args.command, &already_in),
+		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
+		 mailed nobody."
+	);
+	let mut plan_kept = admitted.clone();
+	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
+	assert_eq!(
+		format_human(&admit_args.command, &plan_kept),
+		"Let dave@example.com in, and mailed them. Their organisation keeps its team plan, so pro \
+		 wasn't granted."
+	);
+	// The documented JSON carries it only when something was left undone.
+	assert!(admitted.get("skipped").is_none(), "{admitted}");
 
 	// Days without a plan are refused before anything is sent.
 	let error = refused(&["operator", "waitlist", "admit", &entry_arg, "--days", "30"]);

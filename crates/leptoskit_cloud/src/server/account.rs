@@ -825,7 +825,7 @@ pub(crate) async fn redeem_cloud_invite(
 			super::plans::OfferOutcome::Applied { woke } => (true, woke),
 			super::plans::OfferOutcome::KeptExisting {
 				current_plan,
-				invite_plan,
+				offered_plan: invite_plan,
 			} if already_admitted => {
 				return Err(rpc::Error::conflict(format!(
 					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \

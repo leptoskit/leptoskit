@@ -7,7 +7,15 @@
 //! organisation's invitation, is marked with no operator. Admitting does
 //! what redeeming an invite does: it admits the account (`cloud_grants`),
 //! makes the personal organisation with the plan the operator names, or
-//! the trial when they name none, and then mails the person.
+//! the trial when they name none, and then mails the person. The named plan
+//! follows the invite's rule (`plans::may_replace`): it never replaces a
+//! live grant from an operator or an invite, or a running subscription.
+//! Someone in already, another way that left their entry waiting, has the
+//! entry marked with no operator and nothing else: no plan, no mail.
+//!
+//! An admission isn't recorded in `cloud_invite_redemptions`: that table
+//! keeps each invite from being redeemed twice by one account, and an
+//! admission redeems no invite. `cloud_grants` and the entry record it.
 
 use leptoskit_auth::Account;
 use leptoskit_auth::Mailer as _;
@@ -23,10 +31,11 @@ use super::identity::Caller;
 use super::identity::caller;
 use super::identity::client;
 use super::jobs;
+use super::plans::OfferOutcome;
 use super::services;
 use crate::account::WaitlistPlace;
+use crate::operator::AdmissionSkipped;
 use crate::operator::WaitlistEntrySummary;
-use crate::tables::CloudGrant;
 use crate::tables::NewCloudGrant;
 use crate::tables::NewWaitlistEntry;
 use crate::tables::WaitlistEntry;
@@ -112,7 +121,10 @@ pub(crate) async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistP
 		admitted_by: None,
 	}
 	.insert(cx.tx())
-	.await?;
+	.await
+	// A concurrent join of the same account inserted first: retry, and
+	// answer the place it kept.
+	.map_err(super::retry_conflict)?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(caller),
@@ -137,6 +149,7 @@ fn summary(entry: &WaitlistEntry) -> WaitlistEntrySummary {
 		joined_at: entry.joined_at,
 		admitted_at: entry.admitted_at,
 		admitted_by: entry.admitted_by.map(|id| id.uuid()),
+		skipped: None,
 	}
 }
 
@@ -205,34 +218,62 @@ pub(crate) async fn admit_from_waitlist(
 	let account = entry.account_id;
 	let client = client(cx.context());
 
-	if !CloudGrant::query()
-		.filter(|row| row.account_id.eq(account))
-		.exists(cx.tx())
-		.await?
-	{
-		NewCloudGrant {
-			account_id: account,
-			invite_id: None,
-		}
-		.insert(cx.tx())
+	// In already, another way that left the entry waiting, such as being
+	// made an operator: mark the entry, and grant and mail nothing, so a
+	// plan they hold stays and they aren't told twice.
+	if super::personal::is_admitted(cx.tx(), account).await? {
+		entry.admitted_at = Some(leptoskit_db::now());
+		entry.save(cx.tx()).await?;
+		audit::record(
+			cx.tx(),
+			&Actor::Person(operator),
+			"waitlist.admit",
+			None,
+			None,
+			Some(format!("{}, in already", entry.id)),
+			&client,
+		)
 		.await?;
+		return Ok(WaitlistEntrySummary {
+			skipped: Some(AdmissionSkipped::AlreadyIn),
+			..summary(&entry)
+		});
 	}
+
+	NewCloudGrant {
+		account_id: account,
+		invite_id: None,
+	}
+	.insert(cx.tx())
+	.await
+	// A concurrent admission of the same account inserted first: retry,
+	// and find them in already.
+	.map_err(super::retry_conflict)?;
 
 	let mut organization =
 		super::personal::ensure_in_tx(cx.tx(), services, account, &client, plan.is_none()).await?;
-	let woke = match &plan {
+	let outcome = match &plan {
 		Some(plan) => {
-			super::plans::grant_on_admission(
-				cx.tx(),
-				services,
-				&mut organization,
-				plan,
-				days,
-				operator,
+			Some(
+				super::plans::grant_on_admission(
+					cx.tx(),
+					services,
+					&mut organization,
+					plan,
+					days,
+					operator,
+				)
+				.await?,
 			)
-			.await?
 		}
-		None => false,
+		None => None,
+	};
+	let (woke, skipped) = match outcome {
+		Some(OfferOutcome::Applied { woke }) => (woke, None),
+		Some(OfferOutcome::KeptExisting { current_plan, .. }) => {
+			(false, Some(AdmissionSkipped::PlanKept { current_plan }))
+		}
+		Some(OfferOutcome::NoPlan) | None => (false, None),
 	};
 	entry.admitted_at = Some(leptoskit_db::now());
 	entry.admitted_by = Some(operator);
@@ -243,9 +284,12 @@ pub(crate) async fn admit_from_waitlist(
 		"waitlist.admit",
 		Some(organization.id),
 		None,
-		Some(match &plan {
-			Some(plan) => format!("{}, granting {plan}", entry.id),
-			None => entry.id.to_string(),
+		Some(match (&plan, &skipped) {
+			(Some(plan), None) => format!("{}, granting {plan}", entry.id),
+			(Some(plan), Some(_)) => {
+				format!("{}, keeping {} over {plan}", entry.id, organization.plan)
+			}
+			(None, _) => entry.id.to_string(),
 		}),
 		&client,
 	)
@@ -270,5 +314,8 @@ pub(crate) async fn admit_from_waitlist(
 		}
 	});
 
-	Ok(summary(&entry))
+	Ok(WaitlistEntrySummary {
+		skipped,
+		..summary(&entry)
+	})
 }

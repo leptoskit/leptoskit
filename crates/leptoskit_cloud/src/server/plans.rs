@@ -731,23 +731,50 @@ fn may_replace(
 	grant.is_none_or(|grant| grant.trial || !is_live(grant, now))
 }
 
-/// Outcome of offering an invite's carried plan to an organisation.
+/// Outcome of offering a plan to an organisation, from an invite or an
+/// admission from the waitlist.
 pub(crate) enum OfferOutcome {
 	/// The invite carries no catalogued plan.
 	NoPlan,
-	/// The invite's plan was granted to the organisation.
+	/// The plan was granted to the organisation.
 	Applied { woke: bool },
 	/// The organisation already holds a live non-trial grant or a running
-	/// subscription on `current_plan`, so `invite_plan` was not applied.
+	/// subscription on `current_plan`, so `offered_plan` was not applied.
 	KeptExisting {
 		current_plan: String,
-		invite_plan: String,
+		offered_plan: String,
 	},
 }
 
-/// Offers `organization` the plan `invite` [`carried`]. Replaces a trial or
-/// an expired unswept grant, never replaces a live operator or invite grant,
+/// Puts `terms` on `organization` when [`may_replace`] allows it: replaces a
+/// trial or an expired unswept grant, never a live operator or invite grant,
 /// and is never applied over a running subscription.
+async fn offer(
+	tx: &Tx,
+	services: &Services,
+	organization: &mut Organization,
+	terms: Terms,
+) -> rpc::Result<OfferOutcome> {
+	let now = leptoskit_db::now();
+	let existing = grant_of(tx, organization.id).await?;
+	let account = account_of(tx, organization.id).await?;
+
+	if !may_replace(existing.as_ref(), account.as_ref(), now) {
+		return Ok(OfferOutcome::KeptExisting {
+			current_plan: decide(existing.as_ref(), account.as_ref(), now).to_owned(),
+			offered_plan: terms.plan,
+		});
+	}
+
+	let Put { from, .. } = put(tx, organization, terms).await?;
+	let woke = match from {
+		Some(_) => moved(tx, services, organization).await?,
+		None => false,
+	};
+	Ok(OfferOutcome::Applied { woke })
+}
+
+/// Offers `organization` the plan `invite` [`carried`], as [`offer`] does.
 ///
 /// # Errors
 ///
@@ -763,19 +790,9 @@ pub(crate) async fn offer_invite_plan(
 		return Ok(OfferOutcome::NoPlan);
 	};
 
-	let now = leptoskit_db::now();
-	let existing = grant_of(tx, organization.id).await?;
-	let account = account_of(tx, organization.id).await?;
-
-	if !may_replace(existing.as_ref(), account.as_ref(), now) {
-		return Ok(OfferOutcome::KeptExisting {
-			current_plan: decide(existing.as_ref(), account.as_ref(), now).to_owned(),
-			invite_plan: plan.to_owned(),
-		});
-	}
-
-	let Put { from, .. } = put(
+	offer(
 		tx,
+		services,
 		organization,
 		Terms {
 			plan: plan.to_owned(),
@@ -786,21 +803,17 @@ pub(crate) async fn offer_invite_plan(
 			invite: Some(invite.id),
 		},
 	)
-	.await?;
-	let woke = match from {
-		Some(_) => moved(tx, services, organization).await?,
-		None => false,
-	};
-	Ok(OfferOutcome::Applied { woke })
+	.await
 }
 
-/// Grants `plan` to `organization`, the personal organisation of someone
-/// `operator` just let in from the waitlist, for `days` or until revoked.
-/// Answers whether workers should be woken.
+/// Offers `plan` to `organization`, the personal organisation of someone
+/// `operator` just let in from the waitlist, for `days` or until revoked, as
+/// [`offer`] does.
 ///
 /// # Errors
 ///
-/// When the database fails.
+/// [`rpc::Error::Contended`] on a concurrent grant race, or when the
+/// database fails.
 pub(crate) async fn grant_on_admission(
 	tx: &Tx,
 	services: &Services,
@@ -808,9 +821,10 @@ pub(crate) async fn grant_on_admission(
 	plan: &str,
 	days: Option<u32>,
 	operator: Id<Account>,
-) -> rpc::Result<bool> {
-	let Put { from, .. } = put(
+) -> rpc::Result<OfferOutcome> {
+	offer(
 		tx,
+		services,
 		organization,
 		Terms {
 			plan: plan.to_owned(),
@@ -821,12 +835,7 @@ pub(crate) async fn grant_on_admission(
 			invite: None,
 		},
 	)
-	.await?;
-
-	match from {
-		Some(_) => moved(tx, services, organization).await,
-		None => Ok(false),
-	}
+	.await
 }
 
 /// The live grant `organization` has, for the billing page: its plan, when it
