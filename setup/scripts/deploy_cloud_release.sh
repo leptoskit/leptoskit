@@ -781,7 +781,10 @@ fi
 
 changed_env_csv=""
 if [ "${#changed_env_vars[@]}" -gt 0 ]; then
-	changed_env_csv="$(IFS=','; printf '%s' "${changed_env_vars[*]}")"
+	changed_env_csv="$(
+		IFS=','
+		printf '%s' "${changed_env_vars[*]}"
+	)"
 	note "detected changed runtime env vars: $changed_env_csv"
 else
 	note "no runtime env vars changed"

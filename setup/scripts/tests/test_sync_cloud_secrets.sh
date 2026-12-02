@@ -510,26 +510,74 @@ fi
 
 # --- Test 6: Workflow static security invariants on sync-cloud-secrets.yml ---
 wf_ok=yes
-grep -Fq "group: cloud-production" "$sync_workflow" || { fail_case "sync workflow must share cloud-production concurrency group"; wf_ok=no; }
-grep -Fq "cancel-in-progress: false" "$sync_workflow" || { fail_case "sync workflow must not cancel in-progress rollouts"; wf_ok=no; }
-grep -Fq "environment: cloud-production" "$sync_workflow" || { fail_case "sync workflow must use cloud-production environment"; wf_ok=no; }
-grep -Fq "if: github.ref == 'refs/heads/main'" "$sync_workflow" || { fail_case "sync workflow must stay main-only"; wf_ok=no; }
-grep -Fq "vars.LEPTOSKIT_DEPLOY_RUNNER" "$sync_workflow" || { fail_case "sync workflow must respect LEPTOSKIT_DEPLOY_RUNNER"; wf_ok=no; }
-grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$sync_workflow" || { fail_case "sync workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"; wf_ok=no; }
-grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$sync_workflow" || { fail_case "sync workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"; wf_ok=no; }
-grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$deploy_workflow" || { fail_case "deploy workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"; wf_ok=no; }
-grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$deploy_workflow" || { fail_case "deploy workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"; wf_ok=no; }
-grep -Fq "persist-credentials: false" "$sync_workflow" || { fail_case "sync workflow must disable checkout credential persistence"; wf_ok=no; }
-grep -Fq "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/sync_cloud_secrets.sh" "$sync_workflow" || { fail_case "sync workflow must use with_cloud_release_secrets.sh"; wf_ok=no; }
-[ "$(grep -c '^          OP_SERVICE_ACCOUNT_TOKEN:' "$sync_workflow")" = 1 ] || { fail_case "OP_SERVICE_ACCOUNT_TOKEN must be step-only and appear once"; wf_ok=no; }
-! grep -qE '^ {0,8}OP_SERVICE_ACCOUNT_TOKEN:' "$sync_workflow" || { fail_case "OP_SERVICE_ACCOUNT_TOKEN appears below step scope"; wf_ok=no; }
+grep -Fq "group: cloud-production" "$sync_workflow" || {
+	fail_case "sync workflow must share cloud-production concurrency group"
+	wf_ok=no
+}
+grep -Fq "cancel-in-progress: false" "$sync_workflow" || {
+	fail_case "sync workflow must not cancel in-progress rollouts"
+	wf_ok=no
+}
+grep -Fq "environment: cloud-production" "$sync_workflow" || {
+	fail_case "sync workflow must use cloud-production environment"
+	wf_ok=no
+}
+grep -Fq "if: github.ref == 'refs/heads/main'" "$sync_workflow" || {
+	fail_case "sync workflow must stay main-only"
+	wf_ok=no
+}
+grep -Fq "vars.LEPTOSKIT_DEPLOY_RUNNER" "$sync_workflow" || {
+	fail_case "sync workflow must respect LEPTOSKIT_DEPLOY_RUNNER"
+	wf_ok=no
+}
+grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$sync_workflow" || {
+	fail_case "sync workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"
+	wf_ok=no
+}
+grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$sync_workflow" || {
+	fail_case "sync workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"
+	wf_ok=no
+}
+grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$deploy_workflow" || {
+	fail_case "deploy workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"
+	wf_ok=no
+}
+grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$deploy_workflow" || {
+	fail_case "deploy workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"
+	wf_ok=no
+}
+grep -Fq "persist-credentials: false" "$sync_workflow" || {
+	fail_case "sync workflow must disable checkout credential persistence"
+	wf_ok=no
+}
+grep -Fq "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/sync_cloud_secrets.sh" "$sync_workflow" || {
+	fail_case "sync workflow must use with_cloud_release_secrets.sh"
+	wf_ok=no
+}
+[ "$(grep -c '^          OP_SERVICE_ACCOUNT_TOKEN:' "$sync_workflow")" = 1 ] || {
+	fail_case "OP_SERVICE_ACCOUNT_TOKEN must be step-only and appear once"
+	wf_ok=no
+}
+! grep -qE '^ {0,8}OP_SERVICE_ACCOUNT_TOKEN:' "$sync_workflow" || {
+	fail_case "OP_SERVICE_ACCOUNT_TOKEN appears below step scope"
+	wf_ok=no
+}
 secret_refs="$(grep -oE '\$\{\{ *secrets\.[A-Za-z0-9_]+ *\}\}' "$sync_workflow" | sort -u)"
-[ "$secret_refs" = '${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}' ] || { fail_case "sync workflow references unexpected secrets: $secret_refs"; wf_ok=no; }
-! grep -q "secrets: inherit" "$sync_workflow" || { fail_case "sync workflow must not inherit secrets"; wf_ok=no; }
+[ "$secret_refs" = '${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}' ] || {
+	fail_case "sync workflow references unexpected secrets: $secret_refs"
+	wf_ok=no
+}
+! grep -q "secrets: inherit" "$sync_workflow" || {
+	fail_case "sync workflow must not inherit secrets"
+	wf_ok=no
+}
 # Verify concurrency group matches deploy-cloud-release.yml exactly.
 deploy_group="$(awk '/^concurrency:/{c=1;next} c && /group:/{print $2; exit}' "$deploy_workflow")"
 sync_group="$(awk '/^concurrency:/{c=1;next} c && /group:/{print $2; exit}' "$sync_workflow")"
-[ "$deploy_group" = "$sync_group" ] || { fail_case "sync concurrency group ($sync_group) does not match deploy ($deploy_group)"; wf_ok=no; }
+[ "$deploy_group" = "$sync_group" ] || {
+	fail_case "sync concurrency group ($sync_group) does not match deploy ($deploy_group)"
+	wf_ok=no
+}
 [ "$wf_ok" = yes ] && pass_case "sync-cloud-secrets.yml passes all security invariants (shared cloud-production lock, main-only, step-only token, change alerts, zero secret inheritance)"
 
 if [ "$failures" -ne 0 ]; then
