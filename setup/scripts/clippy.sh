@@ -47,7 +47,7 @@ host() {
 #
 # Every feature, every target.
 wasm_full=(
-	gallery leptoskit_3d leptoskit_bench_counter leptoskit_bench_guest leptoskit_bridge
+	gallery leptoskit_3d leptoskit_bench_counter leptoskit_bench_guest leptoskit_bench_screen leptoskit_bridge
 	leptoskit_canvas leptoskit_canvist
 	leptoskit_extension
 	leptoskit_l10n

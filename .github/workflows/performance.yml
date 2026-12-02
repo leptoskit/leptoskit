@@ -1,0 +1,477 @@
+name: performance
+
+# The rendering performance check. Every pull request measures its base and
+# its head side by side, on one runner, in alternating rounds, so the
+# comparison never spans machines or days:
+#
+# - web: the screen benchmark (ticker, 1,000 cards, and a 10,000-item virtual
+#   list) built for the browser and measured in headless Chromium;
+# - linux: the native, wasm, and screen layers on the runner's CPU;
+# - android: the same binary on an x86_64 emulator;
+# - macos and ios: the same on Apple silicon and in the iOS simulator. They
+#   report but never fail the check.
+#
+# A job fails when a metric crosses its fail line in `benchmarks/policy.json`,
+# or when any scroll step or fling frame showed blank space where an item
+# belonged. Its table goes to the job summary and to one sticky comment on the
+# pull request. A pull request that touches no rendering code skips every
+# measurement and passes.
+#
+# Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to
+# report regressions without failing on them.
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The commit or branch to compare the dispatched ref against
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  LEPTOSKIT_ALLOW_BENCH_REGRESSIONS: ${{ vars.LEPTOSKIT_ALLOW_BENCH_REGRESSIONS }}
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Decides whether the change can move rendering at all, and which commit
+  # is its base.
+  changes:
+    name: what to measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      measure: ${{ steps.decide.outputs.measure }}
+      base: ${{ steps.decide.outputs.base }}
+      head: ${{ steps.decide.outputs.head }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: decide
+        name: compare the changed paths with the rendering stack
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DISPATCH_BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base="$PR_BASE"
+            head="$PR_HEAD"
+          else
+            git fetch --no-tags origin "$DISPATCH_BASE"
+            base="$(git rev-parse FETCH_HEAD)"
+            head="$(git rev-parse HEAD)"
+          fi
+          # The crates a screen's frame passes through, the benchmarks, and
+          # what builds them.
+          pattern='^(crates/leptoskit(_native|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          if [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
+            measure=true
+          else
+            measure=false
+          fi
+          {
+            echo "measure=$measure"
+            echo "base=$base"
+            echo "head=$head"
+          } >> "$GITHUB_OUTPUT"
+          echo "base $base, head $head, measure: $measure"
+
+  web:
+    name: web (headless Chromium)
+    needs: changes
+    if: needs.changes.outputs.measure == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out the base beside the head
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      # rustup installs the toolchain, components, and targets that
+      # rust-toolchain.toml pins.
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+      - name: install wasm-bindgen and binaryen
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
+            -o "$archive"
+          echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          archive="$RUNNER_TEMP/binaryen.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz \
+            -o "$archive"
+          echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-web
+          cache-targets: false
+          cache-on-failure: false
+      - name: measure base and head
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/screen_web.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --target-dir target/screen-web --base-target-dir target/screen-web-base \
+            --runs 7
+      - id: compare
+        name: compare base with head
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "Web: the screens in headless Chromium"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-web
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        shell: bash
+        env:
+          STATUS: ${{ steps.compare.outputs.status }}
+        run: exit "${STATUS:-1}"
+
+  linux:
+    name: linux (native layers)
+    needs: changes
+    if: needs.changes.outputs.measure == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out the base beside the head
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      # rustup installs the toolchain, components, and targets that
+      # rust-toolchain.toml pins.
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-linux
+          cache-targets: false
+          cache-on-failure: false
+      - name: measure base and head
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/native_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --target-dir target/perf-head --base-target-dir target/perf-base \
+            --runs 20 --rounds 5
+      - id: compare
+        name: compare base with head
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "Linux: native, wasm, and screen layers"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-linux
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        shell: bash
+        env:
+          STATUS: ${{ steps.compare.outputs.status }}
+        run: exit "${STATUS:-1}"
+
+  android:
+    name: android (x86_64 emulator)
+    needs: changes
+    if: needs.changes.outputs.measure == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      NDK_VERSION: 27.1.12297006
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out the base beside the head
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add x86_64-linux-android
+          rustc --version
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+      - name: install libclang for the QuickJS bindings
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev
+      # With retries, so android-emulator-runner's own unretried install finds
+      # every package current and downloads nothing.
+      - name: install the android sdk packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash setup/scripts/android_sdk_install.sh "ndk;${NDK_VERSION}" \
+            emulator "system-images;android-35;default;x86_64" "platforms;android-35" platform-tools
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-android
+          cache-targets: false
+          cache-on-failure: false
+      - name: build base and head
+        shell: bash
+        run: |
+          set -euo pipefail
+          deno run -A benchmarks/scripts/native_bench.ts --build-only \
+            --platform android --android-arch x86_64 --android-ndk "$ANDROID_HOME/ndk/$NDK_VERSION" \
+            --out target/perf/head.json --base-repo .perf-base --base-out target/perf/base.json \
+            --target-dir target/perf-head --base-target-dir target/perf-base
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: measure base and head on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          cores: 2
+          disable-animations: true
+          # Each line of `script` runs as its own command: no continuations.
+          script: |
+            mkdir -p target/perf
+            deno run -A benchmarks/scripts/native_bench.ts --platform android --device emulator-5554 --android-arch x86_64 --android-ndk "$ANDROID_HOME/ndk/$NDK_VERSION" --out target/perf/head.json --subject head --base-repo .perf-base --base-out target/perf/base.json --target-dir target/perf-head --base-target-dir target/perf-base --only native,yoga,wasm,screen,tap --runs 12 --rounds 4
+      - id: compare
+        name: compare base with head
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "Android: native, wasm, and screen layers on an x86_64 emulator"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-android
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        shell: bash
+        env:
+          STATUS: ${{ steps.compare.outputs.status }}
+        run: exit "${STATUS:-1}"
+
+  # Apple silicon and the iOS simulator report beside the required platforms
+  # but never fail the check: hosted macOS runners are scarcer and noisier.
+  apple:
+    name: ${{ matrix.platform }} (optional)
+    needs: changes
+    if: needs.changes.outputs.measure == 'true'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            targets: ""
+          - platform: ios
+            targets: aarch64-apple-ios-sim
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out the base beside the head
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - name: install the pinned toolchain
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          if [ -n "$TARGETS" ]; then
+            rustup target add "$TARGETS"
+          fi
+          rustc --version
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-${{ matrix.platform }}
+          cache-targets: false
+          cache-on-failure: false
+      - name: boot a simulator
+        if: matrix.platform == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r runtime device_type < <(xcrun simctl list runtimes available --json | jq -er '
+            [.runtimes[] | select(.platform == "iOS")]
+            | sort_by(.version | split(".") | map(tonumber)) | last
+            | "\(.identifier) \([.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))]
+              | sort_by(.name | ltrimstr("iPhone ") | tonumber) | last | .identifier)"')
+          udid="$(xcrun simctl create "Leptoskit performance" "$device_type" "$runtime")"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+      - name: measure base and head
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          # macOS runs bash 3.2, where `set -u` rejects an empty array, so
+          # the host build names its platform too.
+          if [ "$PLATFORM" = ios ]; then
+            xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+            device=(--platform ios --device "$SIMULATOR_UDID")
+          else
+            device=(--platform host)
+          fi
+          deno run -A benchmarks/scripts/native_bench.ts "${device[@]}" \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --target-dir target/perf-head --base-target-dir target/perf-base \
+            --runs 15 --rounds 5
+      - id: compare
+        name: compare base with head
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [ "$PLATFORM" = ios ]; then
+            title="iOS: native, wasm, and screen layers in the simulator (optional)"
+          else
+            title="macOS: native, wasm, and screen layers on Apple silicon (optional)"
+          fi
+          bash benchmarks/scripts/perf_section.sh "$title"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-${{ matrix.platform }}
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        shell: bash
+        env:
+          STATUS: ${{ steps.compare.outputs.status }}
+        run: exit "${STATUS:-1}"
+
+  # One sticky comment with every platform's table.
+  report:
+    name: report
+    needs: [changes, web, linux, android, apple]
+    if: always() && needs.changes.outputs.measure == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: perf-*
+          path: perf
+      - name: assemble the comment
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+          HEAD: ${{ needs.changes.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## 📊 Rendering performance"
+            echo
+            echo "base \`${BASE:0:7}\` → head \`${HEAD:0:7}\`, measured side by side in alternating rounds on each runner · thresholds in \`benchmarks/policy.json\` · [run]($RUN_URL)"
+            echo
+            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts scroll steps or frames that showed blank space where an item belonged, and any non-zero value fails. macOS and iOS report without failing the check."
+            echo
+            for platform in web linux android macos ios; do
+              section="perf/perf-$platform/section.md"
+              if [ -f "$section" ]; then
+                echo "<details$( [ "$platform" = web ] || [ "$platform" = linux ] || [ "$platform" = android ] && echo ' open')>"
+                echo "<summary>$(head -n 1 "$section" | sed 's/^## //')</summary>"
+                echo
+                tail -n +2 "$section"
+                echo
+                echo "</details>"
+                echo
+              fi
+            done
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: post the comment
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: rendering-performance
+          path: comment.md

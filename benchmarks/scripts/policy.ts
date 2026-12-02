@@ -76,6 +76,23 @@ export function classify(
 		};
 	}
 
+	// A gate is a correctness count: any non-zero head fails, whatever the
+	// base measured, and zero passes.
+	if (metricClass === "gate") {
+		const delta = head - base;
+		return {
+			id,
+			label,
+			unit,
+			base,
+			head,
+			delta,
+			percent: base === 0 ? null : (delta / base) * 100,
+			direction: delta === 0 ? "unchanged" : delta > 0 ? "worse" : "better",
+			status: head > 0 ? "fail" : head < base ? "improved" : "ok",
+		};
+	}
+
 	const worse = higherIsBetter(metricClass, unit) ? head < base : head > base;
 	const delta = head - base;
 	const percent = base === 0 ? null : (delta / base) * 100;

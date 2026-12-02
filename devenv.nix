@@ -400,9 +400,8 @@ in
           echo "boot an iOS simulator first (xcrun simctl boot <udid>)" >&2
           exit 1
         fi
-        cargo build --release --package leptoskit_cli --bin leptoskit
         deno run -A "$repo_root/benchmarks/scripts/native_bench.ts" \
-          --platform ios --device "$udid" --cli "$repo_root/target/release/leptoskit" \
+          --platform ios --device "$udid" \
           --out "$repo_root/benchmarks/results/native-ios.json" --subject native-ios "$@"
       '';
       description = "Measure the native, wasm, and JavaScript layers on the booted iOS simulator.";
@@ -414,12 +413,21 @@ in
         repo_root="$(git rev-parse --show-toplevel)"
         serial="''${1:-emulator-5554}"
         shift || true
-        cargo build --release --package leptoskit_cli --bin leptoskit
         deno run -A "$repo_root/benchmarks/scripts/native_bench.ts" \
-          --platform android --device "$serial" --cli "$repo_root/target/release/leptoskit" \
+          --platform android --device "$serial" \
           --out "$repo_root/benchmarks/results/native-android.json" --subject native-android "$@"
       '';
       description = "Measure the native, wasm, and JavaScript layers on an Android device or emulator (serial as the first argument; --android-arch x86_64 for emulators).";
+      binary = "bash";
+    };
+    "benchmark:screen:web" = {
+      exec = ''
+        set -euo pipefail
+        repo_root="$(git rev-parse --show-toplevel)"
+        deno run -A "$repo_root/benchmarks/scripts/screen_web.ts" \
+          --out "$repo_root/target/perf/web-head.json" --subject web "$@"
+      '';
+      description = "Measure the screen benchmark (ticker, cards, 10,000-item feed) in headless Chromium.";
       binary = "bash";
     };
     "benchmark:size" = {
