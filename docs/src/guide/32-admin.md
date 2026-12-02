@@ -130,7 +130,25 @@ Under them is every send, on four tabs:
 
 Each row says what it is with an icon and a word, who it went to in words ("Topic `news.sports`", "Everyone", "pro plan in GB"), when, and how it did. An empty tab says what fills it, with the code to do so.
 
-A row opens its results. A campaign's results show the message, its fanout as it runs, and a ledger in people and in devices. The people ledger goes from who the audience matched, to who got an inbox row, to who read or opened it; people who had opted out of its category show as the part lost before the inbox. The devices ledger counts pushes on each platform, with why any failed in plain words. Below are the reads, hour by hour, and the campaign's trail: who created, changed, launched, or cancelled it, and when. A send from your server has the same results at `…/notifications/sends/<key>`. The page doesn't refresh itself; **Refresh** reads it again.
+A draft opens in the composer (below); any other row opens its results. A campaign's results show the message, its fanout as it runs, and a ledger in people and in devices. The people ledger goes from who the audience matched, to who got an inbox row, to who read or opened it; people who had opted out of its category show as the part lost before the inbox. The devices ledger counts pushes on each platform, with why any failed in plain words. Below are the reads, hour by hour, and the campaign's trail: who created, changed, launched, or cancelled it, and when. A send from your server has the same results at `…/notifications/sends/<key>`. The page doesn't refresh itself; **Refresh** reads it again.
+
+### Write a notification
+
+**Write a notification**, above the tabs, starts a draft named "Untitled notification" and opens it at `…/notifications/campaigns/<id>/edit`. The draft is made as you, the signed-in admin: the admin's server says who, never the page. Each row also has **Duplicate**, which copies a campaign or a send from your server into a new draft and opens it, and a draft's row has **Archive**, which asks first, then puts the draft away: it leaves Drafts and can't be changed or sent, but can still be read and copied.
+
+The composer is one page: the message on the left and proofs on the right, one above the other on a phone. The message card holds:
+
+- **Internal name** and **Category**. The name is only for the people writing it; the category is what people opt out of.
+- **Title** and **Body**, each with a counter in bytes against the service's own limits (200 and 2,000), since that is what the providers count.
+- **Image**, an https address. iOS only shows it when your app has a Notification Service Extension.
+- **Link**, a path in your app or an https address. A link to another host than your site's is warned about.
+- **Advanced**: the sound, the badge (a number or the person's unread count), the priority, whether it's a silent data message, the data as a JSON object, a collapse key, how long a provider may hold the push, and the Android channel. A silent message is warned about: nothing is shown, Web Push devices are skipped, no inbox row is written, and it can't carry a sound, image, link or channel.
+
+Who it goes to, when it goes, and a review before sending are the next three cards; they say so, and don't work yet.
+
+The proofs draw the message as an iOS lock screen, an Android notification shade, a web or macOS banner, and an inbox row. They're drawn on paper, so where lines break is approximate, but the bytes under each are the service's own: the admin asks it to build what it would send each provider (`preview_push`), and shows the size against the provider's limit and anything it would trim. A silent message shows a dashed outline in place of each.
+
+The draft saves itself once you stop typing, and the page says **Saving…** and then **Saved** in a status region screen readers announce. Each save names the revision the page read. If someone else saved, launched, or archived the draft since, the save is refused, nothing is overwritten, and the page says who changed it and when, with **Read it again** to load their version. Saving writes no event to the campaign's trail; the draft says who saved it last. Someone who may only read sees the draft as it is, with the fields locked, and is refused every change on the server before the service is asked.
 
 **Messaging → Audiences** shows what a send can be addressed to: how many people the service knows, the topics they're subscribed to and whether people may subscribe themselves, the attributes your app set with the values most people hold, and the categories people opted out of.
 
@@ -213,4 +231,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- Messaging reads only: there's no composer yet, so drafts are saved and campaigns launched from your server, and nothing can be cancelled from the admin. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.
+- The composer writes a draft's message, but not yet who it goes to or when, so campaigns are still launched from your server, and nothing can be cancelled from the admin. The proofs aren't checked in a browser test yet. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10.

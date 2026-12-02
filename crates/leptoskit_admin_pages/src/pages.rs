@@ -1,6 +1,7 @@
 //! The pages this crate builds, each framed by the [`Shell`].
 
 mod analytics;
+mod compose;
 mod glossary;
 mod health;
 mod infra;
@@ -101,6 +102,29 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 				})
 			})
 		}
+		Page::Notifications(_) => {
+			let actions = notifications::RowActions::new(shell.confirm, shell.notice);
+			Box::new(move || {
+				let Page::Notifications(list) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(notifications::page(list, Some(actions)))
+			})
+		}
+		Page::Composer(composer) => {
+			let writing = match &composer.state {
+				crate::model::notifications::State::Connected(draft) => {
+					Some(compose::Writing::new(draft))
+				}
+				_ => None,
+			};
+			Box::new(move || {
+				let Page::Composer(composer) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(compose::page(composer, writing))
+			})
+		}
 		// Nobody is signed in to see the shell, so sign-in has none.
 		Page::SignIn(_) => {
 			let start = signin::Start::new();
@@ -136,9 +160,10 @@ pub fn content(page: &Page) -> Element {
 		Page::Dashboard(dashboard) => analytics::dashboard(dashboard),
 		Page::Actors(actors) => analytics::actors(actors),
 		Page::Notice(notice) => analytics::notice(notice),
-		Page::Notifications(notifications) => notifications::page(notifications),
+		Page::Notifications(notifications) => notifications::page(notifications, None),
 		Page::NotificationResults(results) => notifications::results(results),
 		Page::Audiences(audiences) => notifications::audiences(audiences),
+		Page::Composer(composer) => compose::page(composer, None),
 		// Drawn by `screen_of`, which knows the viewer.
 		Page::SignIn(_) => {
 			leptoskit::prelude::Text("Sign in to see this page.").class(crate::style::MUTED)

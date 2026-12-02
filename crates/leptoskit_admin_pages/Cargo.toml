@@ -26,8 +26,9 @@ chrono = { workspace = true }
 console_error_panic_hook = { workspace = true, optional = true }
 futures = { workspace = true }
 leptos = { workspace = true }
-# `apm`: the fleet's measurements, which Health draws.
-leptoskit = { workspace = true, features = ["apm", "aria", "auth", "query", "rpc", "web"] }
+# `apm`: the fleet's measurements, which Health draws. `clock`: the
+# composer saves and measures once typing stops.
+leptoskit = { workspace = true, features = ["apm", "aria", "auth", "clock", "query", "rpc", "web"] }
 # The insights engine's types: a query, and what it answered.
 leptoskit_analytics = { workspace = true, features = ["insights"] }
 schemars = { workspace = true }

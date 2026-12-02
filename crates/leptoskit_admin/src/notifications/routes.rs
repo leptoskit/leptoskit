@@ -48,7 +48,7 @@ pub(crate) fn router() -> Router {
 	clippy::result_large_err,
 	reason = "the error is the response sent instead, once per request; boxing it buys nothing"
 )]
-async fn reader(
+pub(crate) async fn reader(
 	admin: &Admin,
 	me: Option<SignedIn>,
 	headers: &HeaderMap,
@@ -77,7 +77,7 @@ fn state<T>(read: Result<Found<T>, Failure>) -> State<T> {
 }
 
 /// Renders `page` in the shell, with `status` when it isn't 200.
-async fn render(
+pub(crate) async fn render(
 	admin: &Admin,
 	gate: &server::Gate,
 	headers: &HeaderMap,
@@ -142,9 +142,15 @@ async fn notifications(
 		None => State::NotConfigured,
 		Some(connection) => {
 			state(
-				list::list(connection, chrono::Utc::now(), tab, after)
-					.await
-					.map(Found::Here),
+				list::list(
+					connection,
+					chrono::Utc::now(),
+					tab,
+					after,
+					admin.may(&gate.roles, NotificationCapability::Compose),
+				)
+				.await
+				.map(Found::Here),
 			)
 		}
 	};

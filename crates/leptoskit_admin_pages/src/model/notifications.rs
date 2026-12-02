@@ -5,6 +5,7 @@
 //! server, as the app. The pages carry words and numbers already
 //! formatted, and never the service's token.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -50,6 +51,9 @@ pub struct SendList {
 	/// history.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub note: Option<String>,
+	/// Whether the viewer may write: start a draft, duplicate, and archive.
+	#[serde(default)]
+	pub compose: bool,
 }
 
 /// The send list's tabs.
@@ -132,8 +136,24 @@ pub struct SendRow {
 	pub read: String,
 	/// Who sent it: a person, or `your server`.
 	pub by: String,
-	/// Its results page.
+	/// Its results page, or for a draft, its composer.
 	pub href: String,
+	/// What it is, for the row's actions.
+	pub source: Source,
+}
+
+/// What a row is: a campaign, or a send the app's server made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Source {
+	/// A campaign, at the revision the list read.
+	Campaign {
+		id: String,
+		revision: u32,
+		/// Whether it is still a draft, which only can be archived.
+		draft: bool,
+	},
+	/// A send, by its idempotency key.
+	Send { key: String },
 }
 
 /// An audience in words: `Topic` and `news.sports` set in mono,
@@ -370,4 +390,205 @@ pub struct CategoryRow {
 	pub opted_out: String,
 	/// `last sent 3 h ago`, or `nothing sent in it`.
 	pub last_sent: String,
+}
+
+/// The composer: one draft, written in place and saved as it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Composer {
+	/// The page's title: the draft's name.
+	pub title: String,
+	pub state: State<Draft>,
+}
+
+/// A draft as the composer holds it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+	/// The campaign's id.
+	pub id: String,
+	/// The revision the page was read at. Every save names the one it was
+	/// made from.
+	pub revision: u32,
+	/// Whether the viewer may change it. Someone who may only read sees it
+	/// as it is.
+	pub editable: bool,
+	/// `Saved 3 min ago by ada@example.com`.
+	pub saved: String,
+	/// What the fields hold.
+	pub message: MessageFields,
+	/// The service's limits, which the counters count against.
+	pub limits: Limits,
+	/// The app's name, as the proofs show it.
+	pub app: String,
+	/// The app's own host, which a link that goes elsewhere is warned about:
+	/// `notes.example`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub app_host: Option<String>,
+	/// This page's address, to read the draft again.
+	pub edit: String,
+	/// The Drafts tab.
+	pub back: String,
+	/// What each provider would be sent, as the page was made.
+	pub proofs: Proofs,
+}
+
+/// The service's limits on what a message holds, in bytes unless named
+/// otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+	pub name: usize,
+	pub category: usize,
+	pub title: usize,
+	pub body: usize,
+	pub data: usize,
+	pub url: usize,
+	pub sound: usize,
+	pub collapse_key: usize,
+	pub channel: usize,
+	/// The longest push lifetime, in seconds.
+	pub push_ttl: u32,
+}
+
+/// What the composer's fields hold: the parts of a campaign's draft it
+/// writes. Everything else in the draft is kept as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MessageFields {
+	/// What the people working on it call it. Never sent.
+	pub name: String,
+	pub category: String,
+	pub title: String,
+	pub body: String,
+	/// An `https` image, or empty.
+	pub image: String,
+	/// Where a tap goes: an `https` address or a path, or empty.
+	pub link: String,
+	pub sound: Sound,
+	/// The sound's name, when [`Sound::Named`].
+	pub sound_name: String,
+	pub badge: Badge,
+	/// The badge's number as typed, when [`Badge::Number`].
+	pub badge_number: String,
+	pub priority: Priority,
+	/// A silent data message: nothing shown, the app's code gets `data`.
+	pub silent: bool,
+	/// The send's `data`, a JSON object as typed, or empty.
+	pub data: String,
+	pub collapse_key: String,
+	/// How long a provider may hold the push, in seconds as typed, or empty.
+	pub push_ttl: String,
+	/// The Android notification channel, or empty.
+	pub channel: String,
+}
+
+/// The sound a notification plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Sound {
+	/// The platform and the person's settings decide.
+	#[default]
+	Platform,
+	/// The platform's default sound.
+	Default,
+	/// No sound.
+	Silent,
+	/// A sound of the app's own, by name.
+	Named,
+}
+
+/// What the notification sets the app's badge to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Badge {
+	/// Leaves it alone.
+	#[default]
+	Leave,
+	/// A number.
+	Number,
+	/// Each person's unread count, worked out as their push goes.
+	Unread,
+}
+
+/// How urgently a push wakes the device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Priority {
+	/// Each platform's own default.
+	#[default]
+	Platform,
+	High,
+	Normal,
+}
+
+/// The providers a proof is measured against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Provider {
+	Apns,
+	Fcm,
+	WebPush,
+}
+
+impl Provider {
+	/// The provider's name: `APNs`.
+	#[must_use]
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Apns => "APNs",
+			Self::Fcm => "FCM",
+			Self::WebPush => "Web Push",
+		}
+	}
+}
+
+/// What each provider would be sent, measured by the service.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Proofs {
+	/// One meter per provider, in the service's order.
+	pub meters: Vec<Meter>,
+	/// Why the service couldn't measure it yet: `a title is 1 to 200
+	/// bytes`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub unmeasured: Option<String>,
+}
+
+impl Proofs {
+	/// The meter of `provider`, once measured.
+	#[must_use]
+	pub fn meter(&self, provider: Provider) -> Option<&Meter> {
+		self.meters.iter().find(|meter| meter.provider == provider)
+	}
+}
+
+/// One provider's request, measured: its bytes against its limit, and what
+/// was trimmed to fit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Meter {
+	pub provider: Provider,
+	pub bytes: u32,
+	pub limit: u32,
+	/// What was dropped to fit, in order, in words.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub trimmed: Vec<String>,
+	/// Whether it fits once trimmed. When not, nothing goes to this
+	/// provider.
+	pub fits: bool,
+	/// Why this provider is never sent it, when it isn't.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub skipped: Option<String>,
+}
+
+/// What a save came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Saved {
+	/// Saved, now at this revision.
+	Saved { revision: u32 },
+	/// Someone changed the draft since the revision the page holds, so
+	/// nothing was saved.
+	Conflict {
+		/// Who: `grace@example.com`.
+		by: String,
+		/// `2 min ago`.
+		when: String,
+		/// What they did, when it was more than a save: `launched`.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		did: Option<String>,
+	},
+	/// The service refused it, and why: `a campaign's name is 1 to 120
+	/// bytes`.
+	Refused(String),
 }

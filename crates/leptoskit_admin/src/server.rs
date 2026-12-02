@@ -64,6 +64,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(&at("/assets/mono.woff2"), get(|| async { font(MONO) }))
 		.merge(analytics::routes::router())
 		.merge(crate::notifications::routes::router())
+		.merge(crate::notifications::compose::router())
 		.merge(crate::live::router(&admin))
 		.merge(auth.router())
 		.layer(Extension(admin))

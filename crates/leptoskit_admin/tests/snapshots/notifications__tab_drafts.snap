@@ -7,6 +7,8 @@ main [main]
   div [notifications]
     "Notifications"
     "What your app sends: to an inbox on every device, and as a push where the person has one."
+    button [write-notification]
+      "Write a notification"
     div [notification-figures]
       div [stat:reach]
         "People you can reach"
@@ -49,7 +51,7 @@ main [main]
         a label="From your server" href=/_leptoskit/admin/notifications?tab=server
           "From your server"
           "2"
-      a [send-row] label="Spring sale" href=/_leptoskit/admin/notifications/campaigns/<draft>
+      a [send-row] label="Spring sale" href=/_leptoskit/admin/notifications/campaigns/<draft>/edit
         "• Draft"
         "Spring sale"
         "Half price today"
@@ -59,3 +61,7 @@ main [main]
         "—"
         "—"
         "by ada@example.com"
+      button [row:duplicate] label="Duplicate Spring sale"
+        "Duplicate"
+      button [row:archive] label="Archive Spring sale"
+        "Archive"

@@ -18,6 +18,10 @@ use serde::Serialize;
 use crate::components::Tone;
 use crate::model::Pulse;
 use crate::model::live::Arrival;
+use crate::model::notifications::MessageFields;
+use crate::model::notifications::Proofs;
+use crate::model::notifications::Saved;
+use crate::model::notifications::Source;
 
 /// What happened to an operation, as it happens.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -86,3 +90,95 @@ pub trait Backend: Send + Sync + 'static {
 #[cfg(feature = "ssr")]
 #[derive(Clone)]
 pub struct Port(pub std::sync::Arc<dyn Backend>);
+
+/// Starts a new draft, named by the signed-in admin's server, and answers
+/// its composer's address.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_new(cx: &rpc::ActionCx) -> rpc::Result<String> {
+	composer(cx)?.0.create().await
+}
+
+/// Saves what the composer's fields hold over draft `id`, made from
+/// `revision`. A draft someone changed since is not overwritten: the answer
+/// says who.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_save(
+	cx: &rpc::ActionCx,
+	id: String,
+	revision: u32,
+	message: MessageFields,
+) -> rpc::Result<Saved> {
+	composer(cx)?.0.save(id, revision, message).await
+}
+
+/// What each provider would be sent for draft `id` with the composer's
+/// fields, measured by the service.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_preview(
+	cx: &rpc::ActionCx,
+	id: String,
+	message: MessageFields,
+) -> rpc::Result<Proofs> {
+	composer(cx)?.0.preview(id, message).await
+}
+
+/// Copies a campaign or a send as a new draft, and answers its composer's
+/// address.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_duplicate(cx: &rpc::ActionCx, source: Source) -> rpc::Result<String> {
+	composer(cx)?.0.duplicate(source).await
+}
+
+/// Archives draft `id`, read at `revision`, and answers the Drafts tab's
+/// address.
+#[rpc::action(crate = "leptoskit::rpc")]
+pub async fn compose_archive(cx: &rpc::ActionCx, id: String, revision: u32) -> rpc::Result<String> {
+	composer(cx)?.0.archive(id, revision).await
+}
+
+/// The caller's [`Compose`], which the admin's server puts in the context
+/// of an admin who may write notifications.
+#[cfg(feature = "ssr")]
+fn composer(cx: &rpc::ActionCx) -> rpc::Result<&ComposePort> {
+	cx.get::<ComposePort>()
+		.ok_or_else(|| rpc::Error::forbidden("Only the admin's own pages write notifications."))
+}
+
+/// The admin's side of the composer, for one signed-in admin who may
+/// write notifications. It acts as them: every change names them.
+#[cfg(feature = "ssr")]
+pub trait Compose: Send + Sync + 'static {
+	/// A new draft, and its composer's address.
+	fn create(&self) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
+
+	/// Saves `message` over draft `id`, made from `revision`.
+	fn save(
+		&self,
+		id: String,
+		revision: u32,
+		message: MessageFields,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Saved>>;
+
+	/// Measures draft `id` with `message` in place.
+	fn preview(
+		&self,
+		id: String,
+		message: MessageFields,
+	) -> futures::future::BoxFuture<'static, rpc::Result<Proofs>>;
+
+	/// A copy of `source` as a new draft, and its composer's address.
+	fn duplicate(&self, source: Source)
+	-> futures::future::BoxFuture<'static, rpc::Result<String>>;
+
+	/// Archives draft `id`, read at `revision`, and answers where to go.
+	fn archive(
+		&self,
+		id: String,
+		revision: u32,
+	) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
+}
+
+/// The caller's [`Compose`], as the composer's operations find it.
+#[cfg(feature = "ssr")]
+#[derive(Clone)]
+pub struct ComposePort(pub std::sync::Arc<dyn Compose>);

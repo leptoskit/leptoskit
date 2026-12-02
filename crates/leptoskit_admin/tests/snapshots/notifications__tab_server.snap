@@ -7,6 +7,8 @@ main [main]
   div [notifications]
     "Notifications"
     "What your app sends: to an inbox on every device, and as a push where the person has one."
+    button [write-notification]
+      "Write a notification"
     div [notification-figures]
       div [stat:reach]
         "People you can reach"
@@ -62,6 +64,8 @@ main [main]
         "1 delivered"
         "100.0% read"
         "by your server"
+      button [row:duplicate] label="Duplicate invoice-paid"
+        "Duplicate"
       a [send-row] label="welcome" href=/_leptoskit/admin/notifications/sends/welcome
         "✓ Sent"
         "welcome"
@@ -71,3 +75,5 @@ main [main]
         "3 delivered"
         "33.3% read"
         "by your server"
+      button [row:duplicate] label="Duplicate welcome"
+        "Duplicate"
