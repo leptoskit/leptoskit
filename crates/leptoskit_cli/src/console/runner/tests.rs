@@ -64,7 +64,7 @@ registry_username = 'team'
 	.to_owned();
 
 	if analytics {
-		text.push_str("\n[infra.plugins.analytics]\n");
+		text.push_str("\n[infra.plugins.apm]\n");
 	}
 
 	text
@@ -167,10 +167,10 @@ impl FakeCli {
 		let script = format!(
 			"#!/bin/sh\nset -eu\n{{ printf '%s\\n' \"$@\"; printf '%s\\n' '--'; }} >> \
 			 {calls}\nfor key in LEPTOSKIT_CONTROL_ORIGIN LEPTOSKIT_CONTROL_LOCAL \
-			 LEPTOSKIT_ANALYTICS_READ_KEY LEPTOSKIT_ANALYTICS_WRITE_KEY TF_HTTP_ADDRESS \
-			 TF_HTTP_LOCK_ADDRESS TF_HTTP_UNLOCK_ADDRESS TF_HTTP_USERNAME TF_HTTP_PASSWORD \
-			 TF_HTTP_LOCK_METHOD TF_HTTP_UNLOCK_METHOD; do\nif value=$(printenv \"$key\"); then \
-			 printf '%s=%s\\n' \"$key\" \"$value\"; fi\ndone > {environment}\n{body}",
+			 LEPTOSKIT_APM_READ_KEY LEPTOSKIT_APM_WRITE_KEY TF_HTTP_ADDRESS TF_HTTP_LOCK_ADDRESS \
+			 TF_HTTP_UNLOCK_ADDRESS TF_HTTP_USERNAME TF_HTTP_PASSWORD TF_HTTP_LOCK_METHOD \
+			 TF_HTTP_UNLOCK_METHOD; do\nif value=$(printenv \"$key\"); then printf '%s=%s\\n' \
+			 \"$key\" \"$value\"; fi\ndone > {environment}\n{body}",
 			calls = quote(&calls),
 			environment = quote(&environment),
 		);
@@ -640,8 +640,8 @@ async fn hosted_bindings_and_state_reach_the_child() {
 	let environment = cli.environment();
 
 	for (key, value) in [
-		("LEPTOSKIT_ANALYTICS_READ_KEY", "read-key"),
-		("LEPTOSKIT_ANALYTICS_WRITE_KEY", "write-key"),
+		("LEPTOSKIT_APM_READ_KEY", "read-key"),
+		("LEPTOSKIT_APM_WRITE_KEY", "write-key"),
 		("TF_HTTP_ADDRESS", "http://127.0.0.1:9/state"),
 		("TF_HTTP_LOCK_ADDRESS", "http://127.0.0.1:9/state"),
 		("TF_HTTP_UNLOCK_ADDRESS", "http://127.0.0.1:9/state"),
@@ -964,13 +964,11 @@ async fn an_otlp_plugin_does_not_need_a_managed_write_key() {
 	assert!(result.succeeded);
 	let environment = cli.environment();
 	assert_eq!(
-		environment
-			.get("LEPTOSKIT_ANALYTICS_READ_KEY")
-			.map(String::len),
+		environment.get("LEPTOSKIT_APM_READ_KEY").map(String::len),
 		Some(64)
 	);
 	assert!(
-		!environment.contains_key("LEPTOSKIT_ANALYTICS_WRITE_KEY"),
+		!environment.contains_key("LEPTOSKIT_APM_WRITE_KEY"),
 		"an explicit OTLP endpoint owns the write path"
 	);
 }
@@ -988,8 +986,8 @@ async fn the_connected_service_supplies_distinct_analytics_keys() {
 	assert!(result.succeeded);
 
 	let environment = cli.environment();
-	let read = environment.get("LEPTOSKIT_ANALYTICS_READ_KEY").unwrap();
-	let write = environment.get("LEPTOSKIT_ANALYTICS_WRITE_KEY").unwrap();
+	let read = environment.get("LEPTOSKIT_APM_READ_KEY").unwrap();
+	let write = environment.get("LEPTOSKIT_APM_WRITE_KEY").unwrap();
 	assert_eq!(read.len(), 64);
 	assert_eq!(write.len(), 64);
 	assert_ne!(read, write);

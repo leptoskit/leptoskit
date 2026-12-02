@@ -16,7 +16,7 @@ leptoskit = { version = "0.1", features = ["server", "apm"] }
 For the managed deployment described in [Deploying a server](24-deploying.md), add this table alongside your existing infrastructure configuration:
 
 ```toml
-[infra.plugins.analytics]
+[infra.plugins.apm]
 version = 1
 environment = "production"
 retained_windows = 15
@@ -24,9 +24,11 @@ max_series = 128
 browser_routes = ["/", "/notes/{id}", "/settings"]
 ```
 
-With the [deployment service](28-deployment-service.md), app credentials and the collector endpoint are bound automatically. For a direct deployment, supply `LEPTOSKIT_ANALYTICS_READ_KEY` through your deployment secret store. Use a random value of at least 32 printable non-space characters. It grants read access to analytics, so keep it on the server and with trusted agents.
+With the [deployment service](28-deployment-service.md), app credentials and the collector endpoint are bound automatically. For a direct deployment, supply `LEPTOSKIT_APM_READ_KEY` through your deployment secret store. Use a random value of at least 32 printable non-space characters. It grants read access to these measurements, so keep it on the server and with trusted agents.
 
 `lk infra plugins` prints the capabilities, app features, bindings and secret names. Regenerate the managed configuration, review and apply the saved plan, then deploy a new app version with your usual release flow. The plugin adds environment settings to the app and its deployment workflow. It adds no new cloud resources or containers. Normal app memory and request costs still apply.
+
+Before the plugin was named `apm`, it was `[infra.plugins.analytics]`, its settings were `LEPTOSKIT_ANALYTICS_*`, and `lk infra apm` was `lk infra analytics`. The old names still work until the next release, each with a warning that names the new one.
 
 Servers using `leptoskit::server::serve_listener_with` (including the generated entrypoints) install the collector from those settings. A custom Axum entrypoint can instead call `leptoskit::apm::server::mount` with a `ServerConfig`. Mount it once, after adding application routes, and avoid a second automatic environment mount. Backend code can use `server::Timer` for a named database, RPC, job or live operation; these hooks are explicit.
 
@@ -35,7 +37,7 @@ Servers using `leptoskit::server::serve_listener_with` (including the generated 
 With the read key available in your shell, run:
 
 ```sh
-lk infra analytics
+lk infra apm
 ```
 
 When connected to the deployment service, this returns durable measurements merged across reporting instances. Without that connection, it returns JSON from **one running instance**. It includes service, environment, release and instance identity, minute counts, latency histograms, collection loss, a small request-correlation buffer and advisory error findings. The underlying endpoint is `GET /_leptoskit/analytics` with a bearer read key.
@@ -70,7 +72,7 @@ The module respects Global Privacy Control and Do Not Track. It keeps no persist
 
 The connected deployment service retains aggregate history in its shared SQLite store and displays fleet measurements in the dashboard. Repeated batches update each producer's contribution instead of adding it again. The app exports every 30 seconds with one in-flight batch. Unexported recent data can be lost on an app crash; a prolonged collector outage can exceed the app's retained window.
 
-For an external OTLP/HTTP metrics backend, set `infra.plugins.analytics.otlp_endpoint` to its metrics endpoint. If the backend requires a bearer credential, supply `LEPTOSKIT_ANALYTICS_WRITE_KEY` through the worker's secret store. This selects the external sink in place of the deployment service's collector. The adapter exports completed delta histograms; the backend must deduplicate repeated timestamps after an ambiguous transport failure. The app API reports export failures.
+For an external OTLP/HTTP metrics backend, set `infra.plugins.apm.otlp_endpoint` to its metrics endpoint. If the backend requires a bearer credential, supply `LEPTOSKIT_APM_WRITE_KEY` through the worker's secret store. This selects the external sink in place of the deployment service's collector. The adapter exports completed delta histograms; the backend must deduplicate repeated timestamps after an ambiguous transport failure. The app API reports export failures.
 
 Automatic DB/RPC hooks, Web Vitals, complete distributed traces, session replay, funnels and automatic infrastructure changes are separate capabilities. Current request correlation and explicit timers remain available.
 

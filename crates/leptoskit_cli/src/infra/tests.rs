@@ -157,10 +157,10 @@ fn external_hetzner_hosts_do_not_emit_empty_digitalocean_resource_blocks() {
 #[test]
 fn the_worker_origin_cannot_be_redirected_by_repository_connection_metadata() {
 	let mut config = config();
-	config.plugins.analytics = Some(leptoskit_config::infra::InfraAnalytics::default());
+	config.plugins.apm = Some(leptoskit_config::infra::InfraApm::default());
 	config.control_url = Some("https://another-console.example".into());
 	let (endpoint, protocol) =
-		runtime::analytics_sink(&config, Some("https://trusted-worker.example")).unwrap();
+		runtime::apm_sink(&config, Some("https://trusted-worker.example")).unwrap();
 	assert_eq!(
 		endpoint,
 		"https://trusted-worker.example/api/v1/projects/notes-production/analytics/ingest"
@@ -293,13 +293,13 @@ fn ci_workflow_builds_before_deploying_and_uses_shared_state() {
 		.as_managed_mut()
 		.unwrap()
 		.plugins
-		.analytics = Some(leptoskit_config::infra::InfraAnalytics::default());
+		.apm = Some(leptoskit_config::infra::InfraApm::default());
 	let workflow = ci::workflow(&config, &project).unwrap();
 	assert_eq!(
-		workflow["jobs"]["deploy"]["steps"][1]["env"]["LEPTOSKIT_ANALYTICS_READ_KEY"],
-		"${{ secrets.LEPTOSKIT_ANALYTICS_READ_KEY }}"
+		workflow["jobs"]["deploy"]["steps"][1]["env"]["LEPTOSKIT_APM_READ_KEY"],
+		"${{ secrets.LEPTOSKIT_APM_READ_KEY || secrets.LEPTOSKIT_ANALYTICS_READ_KEY }}"
 	);
-	assert!(workflow["jobs"]["build"]["steps"][1]["env"]["LEPTOSKIT_ANALYTICS_READ_KEY"].is_null());
+	assert!(workflow["jobs"]["build"]["steps"][1]["env"]["LEPTOSKIT_APM_READ_KEY"].is_null());
 }
 
 #[test]
@@ -396,13 +396,16 @@ fn release_configuration_uses_private_services_and_secret_references() {
 	assert!(yaml.contains("10.42.0.10:5432:5432"));
 	assert!(secrets.contains("DATABASE_URL=$DATABASE_URL"));
 	let mut c = self::config();
-	c.plugins.analytics = Some(leptoskit_config::infra::InfraAnalytics {
+	c.plugins.apm = Some(leptoskit_config::infra::InfraApm {
 		browser_routes: vec!["/notes/{id}".into()],
 		..Default::default()
 	});
 	let (analytics_yaml, references) =
 		runtime::kamal(&c, &project, &["192.0.2.10".into()], "10.42.0.10").unwrap();
 	insta::assert_snapshot!("managed_analytics", analytics_yaml);
+	assert!(references.contains("LEPTOSKIT_APM_READ_KEY=$LEPTOSKIT_APM_READ_KEY"));
+	// For one release, an app still on the previous leptoskit_apm reads the
+	// old names.
 	assert!(references.contains("LEPTOSKIT_ANALYTICS_READ_KEY=$LEPTOSKIT_ANALYTICS_READ_KEY"));
 	assert!(references.contains("LEPTOSKIT_RELEASE=$LEPTOSKIT_RELEASE"));
 	assert_eq!(resources(&c), resources(&self::config())); // No new cloud resources.

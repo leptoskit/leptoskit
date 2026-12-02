@@ -2719,12 +2719,12 @@
 			},
 			"additionalProperties": false
 		},
-		"InfraAnalytics": {
+		"InfraApm": {
 			"description": "Bounded, in-process route metrics. Requires the application's `apm`\nfeature and the `LeptosKit` server entrypoint (or an explicit Axum mount).",
 			"type": "object",
 			"properties": {
 				"browser_routes": {
-					"description": "Explicit app route templates accepted from the browser SDK. Empty\ndisables browser ingestion without disabling backend analytics.",
+					"description": "Explicit app route templates accepted from the browser SDK. Empty\ndisables browser ingestion without disabling backend metrics.",
 					"type": "array",
 					"default": [],
 					"items": {
@@ -2972,15 +2972,27 @@
 			"type": "object",
 			"properties": {
 				"analytics": {
+					"description": "The old name of `apm`, accepted with a warning until the next\nrelease. Rename the table to `[infra.plugins.apm]`.",
 					"anyOf": [
 						{
-							"$ref": "#/$defs/InfraAnalytics"
+							"$ref": "#/$defs/InfraApm"
 						},
 						{
 							"type": "null"
 						}
 					],
-					"default": null
+					"deprecated": true
+				},
+				"apm": {
+					"description": "Route metrics and request correlation in the app's own process.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/InfraApm"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false
@@ -3525,9 +3537,7 @@
 				"plugins": {
 					"description": "Versioned optional infrastructure capabilities. No plugin executes\narbitrary downloaded code or gets provider credentials at runtime.",
 					"$ref": "#/$defs/InfraPlugins",
-					"default": {
-						"analytics": null
-					}
+					"default": {}
 				},
 				"postgres": {
 					"description": "The managed Postgres server's connection limit, and the pool size the\napp's server opens, for the connection budget `lk infra plan` and\n`lk doctor` check.",

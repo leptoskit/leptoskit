@@ -242,6 +242,7 @@ fn cli(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
 		.env_remove("DIGITALOCEAN_TOKEN")
 		.env_remove("AWS_ACCESS_KEY_ID")
 		.env_remove("AWS_SECRET_ACCESS_KEY")
+		.env_remove("LEPTOSKIT_APM_READ_KEY")
 		.env_remove("LEPTOSKIT_ANALYTICS_READ_KEY")
 		.envs(env.iter().copied())
 		.output()
@@ -515,11 +516,11 @@ fn the_management_service_runs_existing_releases_after_the_request_client_discon
 }
 
 #[test]
-fn analytics_plugin_binds_release_identity_through_deploy_and_rollback() {
+fn apm_plugin_binds_release_identity_through_deploy_and_rollback() {
 	let root = project();
 	fs::write(
 		root.path().join("leptoskit.toml"),
-		format!("{CONFIG}\n[infra.plugins.analytics]\nbrowser_routes=['/notes/{{id}}']\n"),
+		format!("{CONFIG}\n[infra.plugins.apm]\nbrowser_routes=['/notes/{{id}}']\n"),
 	)
 	.unwrap();
 	let catalog = cli(root.path(), &["infra", "plugins"], &[]);
@@ -535,11 +536,7 @@ fn analytics_plugin_binds_release_identity_through_deploy_and_rollback() {
 		vec!["deploy", "--version", "v2"],
 		vec!["deploy", "--rollback", "v1"],
 	] {
-		succeeds(&cli(
-			root.path(),
-			&args,
-			&[("LEPTOSKIT_ANALYTICS_READ_KEY", key)],
-		));
+		succeeds(&cli(root.path(), &args, &[("LEPTOSKIT_APM_READ_KEY", key)]));
 	}
 	assert_eq!(
 		fs::read_to_string(root.path().join("infra/notes-production/boot-versions")).unwrap(),
@@ -547,7 +544,7 @@ fn analytics_plugin_binds_release_identity_through_deploy_and_rollback() {
 	);
 	let generated =
 		fs::read_to_string(root.path().join("infra/notes-production/release.yml")).unwrap();
-	assert!(generated.contains("LEPTOSKIT_ANALYTICS_READ_KEY"));
+	assert!(generated.contains("LEPTOSKIT_APM_READ_KEY"));
 	assert!(!generated.contains(key));
 	assert!(!String::from_utf8(catalog.stdout).unwrap().contains(key));
 }
@@ -1373,23 +1370,23 @@ fn missing_secrets_and_database_drift_stop_before_any_application_boot() {
 		"set required secret EXTRA_SECRET",
 	);
 
-	let analytics = configured(&format!("{CONFIG}\n[infra.plugins.analytics]\n"));
-	succeeds(&cli(analytics.path(), &["infra", "generate"], &[]));
+	let apm = configured(&format!("{CONFIG}\n[infra.plugins.apm]\n"));
+	succeeds(&cli(apm.path(), &["infra", "generate"], &[]));
 	fails_with(
 		&cli(
-			analytics.path(),
+			apm.path(),
 			&["deploy", "--setup", "--version", "v1"],
-			&[("LEPTOSKIT_ANALYTICS_READ_KEY", "")],
+			&[("LEPTOSKIT_APM_READ_KEY", "")],
 		),
-		"set required secret LEPTOSKIT_ANALYTICS_READ_KEY",
+		"set required secret LEPTOSKIT_APM_READ_KEY",
 	);
 	fails_with(
 		&cli(
-			analytics.path(),
+			apm.path(),
 			&["deploy", "--setup", "--version", "v1"],
-			&[("LEPTOSKIT_ANALYTICS_READ_KEY", "short")],
+			&[("LEPTOSKIT_APM_READ_KEY", "short")],
 		),
-		"LEPTOSKIT_ANALYTICS_READ_KEY needs 32..=256 printable non-space ASCII characters",
+		"LEPTOSKIT_APM_READ_KEY needs 32..=256 printable non-space ASCII characters",
 	);
 
 	let services = configured(&format!(
@@ -1822,24 +1819,62 @@ fn offers_require_tokens_and_a_positive_minimum_and_budgets_never_guess_prices()
 }
 
 #[test]
-fn analytics_requires_an_enabled_plugin_and_a_read_key() {
+fn apm_requires_an_enabled_plugin_and_a_read_key() {
 	let plain = project();
 	fails_with(
-		&cli(plain.path(), &["infra", "analytics"], &[]),
-		"enable [infra.plugins.analytics] first",
+		&cli(plain.path(), &["infra", "apm"], &[]),
+		"enable [infra.plugins.apm] first",
 	);
-	let enabled = configured(&format!("{CONFIG}\n[infra.plugins.analytics]\n"));
+	let enabled = configured(&format!("{CONFIG}\n[infra.plugins.apm]\n"));
 	fails_with(
-		&cli(enabled.path(), &["infra", "analytics"], &[]),
-		"set LEPTOSKIT_ANALYTICS_READ_KEY",
+		&cli(enabled.path(), &["infra", "apm"], &[]),
+		"set LEPTOSKIT_APM_READ_KEY",
 	);
 	fails_with(
 		&cli(
 			enabled.path(),
-			&["infra", "analytics"],
-			&[("LEPTOSKIT_ANALYTICS_READ_KEY", "short")],
+			&["infra", "apm"],
+			&[("LEPTOSKIT_APM_READ_KEY", "short")],
 		),
-		"invalid analytics read key",
+		"invalid APM read key",
+	);
+}
+
+#[test]
+fn the_apm_plugin_s_old_names_still_work_with_warnings() {
+	let old = configured(&format!("{CONFIG}\n[infra.plugins.analytics]\n"));
+	let output = cli(
+		old.path(),
+		&["infra", "analytics"],
+		&[("LEPTOSKIT_ANALYTICS_READ_KEY", "short")],
+	);
+	fails_with(&output, "invalid APM read key");
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(
+		stderr.contains("[infra.plugins.analytics] is now [infra.plugins.apm]"),
+		"{stderr}"
+	);
+	assert!(
+		stderr.contains("`lk infra analytics` is now `lk infra apm`"),
+		"{stderr}"
+	);
+	assert!(
+		stderr.contains("LEPTOSKIT_ANALYTICS_READ_KEY is now LEPTOSKIT_APM_READ_KEY"),
+		"{stderr}"
+	);
+
+	let catalog = cli(old.path(), &["infra", "plugins"], &[]);
+	succeeds(&catalog);
+	let manifest: serde_json::Value = serde_json::from_slice(&catalog.stdout).unwrap();
+	assert_eq!(manifest["plugins"][0]["id"], "leptoskit.apm");
+	assert_eq!(manifest["plugins"][0]["enabled"], true);
+
+	let both = configured(&format!(
+		"{CONFIG}\n[infra.plugins.apm]\n[infra.plugins.analytics]\n"
+	));
+	fails_with(
+		&cli(both.path(), &["infra", "plugins"], &[]),
+		"set [infra.plugins.apm] only",
 	);
 }
 

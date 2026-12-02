@@ -34,15 +34,15 @@ pub(super) fn kamal(
 		);
 	}
 
-	if let Some(plugin) = &c.plugins.analytics {
-		names.insert("LEPTOSKIT_ANALYTICS_READ_KEY".into());
+	if let Some(plugin) = c.plugins.apm() {
+		names.extend(super::apm::names(super::apm::READ_KEY));
 		names.insert("LEPTOSKIT_RELEASE".into());
 
 		if plugin.otlp_endpoint.is_none()
 			&& (c.control_url.is_some() || std::env::var_os("LEPTOSKIT_CONTROL_ORIGIN").is_some())
-			|| std::env::var_os("LEPTOSKIT_ANALYTICS_WRITE_KEY").is_some()
+			|| super::apm::names(super::apm::WRITE_KEY).any(|name| std::env::var_os(name).is_some())
 		{
-			names.insert("LEPTOSKIT_ANALYTICS_WRITE_KEY".into());
+			names.extend(super::apm::names(super::apm::WRITE_KEY));
 		}
 	}
 
@@ -75,38 +75,26 @@ pub(super) fn kamal(
 			"env": {"secret": ["TUNNEL_TOKEN"]}, "options": {"network": "kamal"}}
 	}});
 
-	if let Some(plugin) = &c.plugins.analytics {
-		let sink = analytics_sink(c, std::env::var("LEPTOSKIT_CONTROL_ORIGIN").ok().as_deref());
+	if let Some(plugin) = c.plugins.apm() {
+		let sink = apm_sink(c, std::env::var("LEPTOSKIT_CONTROL_ORIGIN").ok().as_deref());
+		let mut clear = vec![
+			("LEPTOSKIT_APM", "1".to_owned()),
+			("LEPTOSKIT_APM_SERVICE", c.name.clone()),
+			("LEPTOSKIT_APM_ENVIRONMENT", plugin.environment.clone()),
+			("LEPTOSKIT_APM_ORIGIN", format!("https://{}", c.domain)),
+			("LEPTOSKIT_APM_WINDOWS", plugin.retained_windows.to_string()),
+			("LEPTOSKIT_APM_MAX_SERIES", plugin.max_series.to_string()),
+			("LEPTOSKIT_APM_ROUTES", plugin.browser_routes.join(",")),
+		];
 
 		if let Some((endpoint, protocol)) = sink {
-			config["env"]["clear"]["LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT"] = json!(endpoint);
-			config["env"]["clear"]["LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL"] = json!(protocol);
+			clear.push(("LEPTOSKIT_APM_EXPORT_ENDPOINT", endpoint));
+			clear.push(("LEPTOSKIT_APM_EXPORT_PROTOCOL", protocol.to_owned()));
 		}
-		for (name, value) in [
-			("LEPTOSKIT_ANALYTICS", "1".to_owned()),
-			("LEPTOSKIT_ANALYTICS_SERVICE", c.name.clone()),
-			(
-				"LEPTOSKIT_ANALYTICS_ENVIRONMENT",
-				plugin.environment.clone(),
-			),
-			(
-				"LEPTOSKIT_ANALYTICS_ORIGIN",
-				format!("https://{}", c.domain),
-			),
-			(
-				"LEPTOSKIT_ANALYTICS_WINDOWS",
-				plugin.retained_windows.to_string(),
-			),
-			(
-				"LEPTOSKIT_ANALYTICS_MAX_SERIES",
-				plugin.max_series.to_string(),
-			),
-			(
-				"LEPTOSKIT_ANALYTICS_ROUTES",
-				plugin.browser_routes.join(","),
-			),
-		] {
-			config["env"]["clear"][name] = json!(value);
+		for (name, value) in clear {
+			for name in super::apm::names(name) {
+				config["env"]["clear"][name] = json!(value);
+			}
 		}
 	}
 
@@ -165,11 +153,11 @@ pub(super) fn kamal(
 	Ok((serde_json::to_string_pretty(&config)? + "\n", secrets))
 }
 
-pub(super) fn analytics_sink(
+pub(super) fn apm_sink(
 	c: &InfraConfig,
 	worker_origin: Option<&str>,
 ) -> Option<(String, &'static str)> {
-	let plugin = c.plugins.analytics.as_ref()?;
+	let plugin = c.plugins.apm()?;
 
 	if let Some(endpoint) = &plugin.otlp_endpoint {
 		return Some((endpoint.clone(), "otlp"));

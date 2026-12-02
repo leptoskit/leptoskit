@@ -8,7 +8,7 @@ use leptoskit_apm::server::{self};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-	let key = std::env::var("LEPTOSKIT_ANALYTICS_READ_KEY")?;
+	let key = std::env::var("LEPTOSKIT_APM_READ_KEY")?;
 	let (app, _) = server::mount(
 		Router::new().route("/notes/{id}", get(|| async { "hello" })),
 		ServerConfig {

@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cli/src/infra/tests.rs
-assertion_line: 246
 expression: analytics_yaml
 ---
 {
@@ -63,6 +62,13 @@ expression: analytics_yaml
       "LEPTOSKIT_ANALYTICS_ROUTES": "/notes/{id}",
       "LEPTOSKIT_ANALYTICS_SERVICE": "notes-production",
       "LEPTOSKIT_ANALYTICS_WINDOWS": "15",
+      "LEPTOSKIT_APM": "1",
+      "LEPTOSKIT_APM_ENVIRONMENT": "production",
+      "LEPTOSKIT_APM_MAX_SERIES": "128",
+      "LEPTOSKIT_APM_ORIGIN": "https://app.example.com",
+      "LEPTOSKIT_APM_ROUTES": "/notes/{id}",
+      "LEPTOSKIT_APM_SERVICE": "notes-production",
+      "LEPTOSKIT_APM_WINDOWS": "15",
       "LEPTOS_ENV": "PROD",
       "LEPTOS_OUTPUT_NAME": "notes",
       "LEPTOS_SITE_ADDR": "0.0.0.0:3000",
@@ -72,6 +78,7 @@ expression: analytics_yaml
       "AUTH_KEY",
       "DATABASE_URL",
       "LEPTOSKIT_ANALYTICS_READ_KEY",
+      "LEPTOSKIT_APM_READ_KEY",
       "LEPTOSKIT_RELEASE"
     ]
   },

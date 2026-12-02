@@ -32,7 +32,7 @@ relay = true
 enabled = true
 daily = 7
 
-[infra.plugins.analytics]
+[infra.plugins.apm]
 version = 1
 environment = "production"
 
