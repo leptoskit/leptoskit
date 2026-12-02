@@ -7,7 +7,7 @@ Written 19 November 2026, against `main` at `baadbbc`. **Status: accepted on 2 D
 3. The admin becomes its own binary, (b) below, so `leptoskit_admin` and `leptoskit_admin_pages` are published.
 4. The scope is the order of work below. No `lk add analytics`.
 
-Progress: step 1, the `ops` feature, and step 2, the APM rename, are done. Step 3 is the admin's own binary: the deployment service's host moved to `leptoskit_deploy_console::host` (#1100), and `leptoskit-admin` replaces the admin inside `lk`. Shipping the pages' Wasm client with each release comes next.
+Progress: steps 1 to 3 are done: the `ops` feature (#1095, fixed by #1097), the APM rename (#1098), and the admin's own `leptoskit-admin` binary (#1100, #1102), whose published crate carries the pages' Wasm client. Step 4, the acceptance and dependency tests, is next.
 
 ## The decision this serves
 
