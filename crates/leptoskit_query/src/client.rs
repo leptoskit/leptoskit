@@ -598,7 +598,7 @@ impl QueryClient {
 	/// How many queries are fetching, without subscribing.
 	#[must_use]
 	pub fn fetching_count(&self) -> usize {
-		self.inner.cache.fetching.get_untracked()
+		self.inner.cache.fetching_count.get_untracked()
 	}
 
 	/// How many matching queries are fetching, without subscribing.

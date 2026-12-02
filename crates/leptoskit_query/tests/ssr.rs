@@ -541,3 +541,170 @@ async fn reads_in_the_browser_never_hold_suspense() {
 
 	owner.cleanup();
 }
+
+/// Reading a query on one worker thread while another thread publishes new
+/// data must wait for the write instead of failing a non-blocking lock and
+/// panicking with a misleading "already been disposed" error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_a_query_while_another_thread_writes_data_never_panics() {
+	use std::sync::Barrier;
+
+	/// Releases `barrier` even if the reader panics before reaching it, so the
+	/// writer thread cannot deadlock when a regression fails.
+	struct Release(Option<Arc<Barrier>>);
+	impl Drop for Release {
+		fn drop(&mut self) {
+			if let Some(barrier) = self.0.take() {
+				barrier.wait();
+			}
+		}
+	}
+
+	/// A payload whose drop synchronizes with a concurrent reader, making the
+	/// write-in-progress overlap deterministic. Clones omit the barriers so
+	/// only the cached entry replaced by `set_query_data` blocks in `Drop`.
+	#[derive(Debug)]
+	struct Synchronized {
+		version: u32,
+		entered_drop: Option<Arc<Barrier>>,
+		finish_drop: Option<Arc<Barrier>>,
+	}
+
+	impl Clone for Synchronized {
+		fn clone(&self) -> Self {
+			Self {
+				version: self.version,
+				entered_drop: None,
+				finish_drop: None,
+			}
+		}
+	}
+
+	impl Drop for Synchronized {
+		fn drop(&mut self) {
+			if let Some(entered) = self.entered_drop.take() {
+				entered.wait();
+			}
+			if let Some(finish) = self.finish_drop.take() {
+				finish.wait();
+			}
+		}
+	}
+
+	init();
+	let client = quiet_client();
+	let scope = QueryScope::new(|_key: u32| {
+		async {
+			Ok::<Synchronized, Failure>(Synchronized {
+				version: 0,
+				entered_drop: None,
+				finish_drop: None,
+			})
+		}
+	})
+	.with_name("concurrent-write")
+	.with_retry(Retry::never());
+
+	let entered_drop = Arc::new(Barrier::new(2));
+	let finish_drop = Arc::new(Barrier::new(2));
+	client.set_query_data(
+		&scope,
+		1,
+		Synchronized {
+			version: 1,
+			entered_drop: Some(Arc::clone(&entered_drop)),
+			finish_drop: Some(Arc::clone(&finish_drop)),
+		},
+	);
+
+	let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
+	let query = owner.with(|| {
+		use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 1,
+			QueryObserverOptions::new().with_enabled(|| false),
+		)
+	});
+
+	let writer = std::thread::spawn({
+		let client = client.clone();
+		let scope = scope.clone();
+		move || {
+			client.set_query_data(
+				&scope,
+				1,
+				Synchronized {
+					version: 2,
+					entered_drop: None,
+					finish_drop: None,
+				},
+			);
+		}
+	});
+
+	entered_drop.wait();
+	let release = Release(Some(Arc::clone(&finish_drop)));
+	let observed = owner.with(|| query.data()).expect("query still has data");
+	assert_eq!(observed.version, 2);
+	drop(release);
+	writer.join().expect("writer thread completes cleanly");
+	owner.cleanup();
+}
+
+/// Multi-threaded SSR renders reading a query while its spawned fetch settles
+/// concurrently on another worker thread must never fail with a disposed read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_ssr_reads_and_writes_never_panic() {
+	init();
+	let client = quiet_client();
+	let scope =
+		QueryScope::new(|_key: u32| async { Ok::<Vec<String>, Failure>(vec!["note".into()]) })
+			.with_name("concurrent-ssr")
+			.with_retry(Retry::never())
+			.with_ssr();
+	let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
+	let query = owner.with(|| {
+		use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 1,
+			QueryObserverOptions::new().with_enabled(|| false),
+		)
+	});
+
+	let done = Arc::new(AtomicBool::new(false));
+	let writers: Vec<_> = (0..2)
+		.map(|worker| {
+			let client = client.clone();
+			let scope = scope.clone();
+			let done = Arc::clone(&done);
+			std::thread::spawn(move || {
+				let mut iteration = 0usize;
+				while !done.load(Ordering::Relaxed) {
+					client.set_query_data(
+						&scope,
+						1,
+						vec![format!("worker-{worker}-{iteration}"); 32],
+					);
+					iteration += 1;
+				}
+			})
+		})
+		.collect();
+
+	for _ in 0..20_000 {
+		let _ = owner.with(|| query.data());
+		let _ = owner.with(|| query.with_data(Vec::len));
+		let _ = owner.with(|| query.status());
+		let _ = owner.with(|| query.fetch_status());
+		let _ = owner.with(|| query.meta());
+		let _ = owner.with(|| query.get());
+	}
+
+	done.store(true, Ordering::Relaxed);
+	for writer in writers {
+		writer.join().expect("writer finishes cleanly");
+	}
+	owner.cleanup();
+}

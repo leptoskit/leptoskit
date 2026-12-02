@@ -25,18 +25,19 @@ use crate::mutation::MutationState;
 use crate::mutation::MutationStatus;
 use crate::scope::QueryData;
 use crate::scope::QueryError;
+use crate::signal::ReactiveCell;
 use crate::time::BoxFuture;
 
 /// Per-field signals of one mutation.
 pub(crate) struct MutationSignals<V, T, E> {
-	pub(crate) status: ArcRwSignal<MutationStatus>,
-	pub(crate) data: ArcRwSignal<Option<T>>,
-	pub(crate) error: ArcRwSignal<Option<E>>,
-	pub(crate) variables: ArcRwSignal<Option<V>>,
-	pub(crate) failure_count: ArcRwSignal<u32>,
-	pub(crate) failure_reason: ArcRwSignal<Option<E>>,
-	pub(crate) is_paused: ArcRwSignal<bool>,
-	pub(crate) submitted_at: ArcRwSignal<Option<u64>>,
+	pub(crate) status: ReactiveCell<MutationStatus>,
+	pub(crate) data: ReactiveCell<Option<T>>,
+	pub(crate) error: ReactiveCell<Option<E>>,
+	pub(crate) variables: ReactiveCell<Option<V>>,
+	pub(crate) failure_count: ReactiveCell<u32>,
+	pub(crate) failure_reason: ReactiveCell<Option<E>>,
+	pub(crate) is_paused: ReactiveCell<bool>,
+	pub(crate) submitted_at: ReactiveCell<Option<u64>>,
 }
 
 pub(crate) type RunFuture = Shared<BoxFuture<'static, ()>>;
@@ -46,7 +47,7 @@ pub(crate) struct Mutation<V, T, E, C> {
 	pub(crate) scope_id: ScopeId,
 	pub(crate) scope_name: Arc<str>,
 	pub(crate) signals: MutationSignals<V, T, E>,
-	pub(crate) context: ArcRwSignal<Option<C>>,
+	pub(crate) context: ReactiveCell<Option<C>>,
 	pub(crate) run: Mutex<Option<RunFuture>>,
 }
 
@@ -84,9 +85,7 @@ where
 	}
 
 	pub(crate) fn set_paused(&self, paused: bool) {
-		if self.signals.is_paused.get_untracked() != paused {
-			self.signals.is_paused.set(paused);
-		}
+		let _ = self.signals.is_paused.replace_if_changed(paused);
 	}
 
 	pub(crate) fn outcome(&self) -> Result<T, E> {
@@ -260,6 +259,7 @@ struct SerialQueue {
 pub(crate) struct MutationCacheInner {
 	mutations: RwLock<Vec<Arc<dyn AnyMutation>>>,
 	pub(crate) pending: ArcRwSignal<usize>,
+	pub(crate) pending_count: ReactiveCell<usize>,
 	pub(crate) version: ArcTrigger,
 	serial: Mutex<HashMap<Arc<str>, SerialQueue>>,
 	pub(crate) next_id: AtomicU64,
@@ -271,11 +271,31 @@ impl MutationCacheInner {
 		Arc::new(Self {
 			mutations: RwLock::new(Vec::new()),
 			pending: ArcRwSignal::new(0),
+			pending_count: ReactiveCell::new(0),
 			version: ArcTrigger::new(),
 			serial: Mutex::new(HashMap::new()),
 			next_id: AtomicU64::new(1),
 			listeners: Listeners::default(),
 		})
+	}
+
+	pub(crate) fn increment_pending(&self) {
+		self.pending_count.maybe_update(|count| {
+			*count += 1;
+			true
+		});
+		self.pending.update(|count| *count += 1);
+	}
+
+	pub(crate) fn decrement_pending(&self) {
+		self.pending_count.maybe_update(|count| {
+			let next = count.saturating_sub(1);
+			let changed = next != *count;
+			*count = next;
+			changed
+		});
+		self.pending
+			.update(|count| *count = count.saturating_sub(1));
 	}
 
 	pub(crate) fn add(&self, mutation: &Arc<dyn AnyMutation>) {
@@ -389,8 +409,8 @@ impl Drop for SerialPermit {
 #[must_use]
 #[track_caller]
 pub fn use_is_mutating() -> Signal<usize> {
-	let count = use_query_client().mutating_count_signal();
-	Signal::derive(move || count.get())
+	let cache = Arc::clone(use_query_client().mutations());
+	Signal::derive(move || cache.pending_count.get())
 }
 
 /// The state of every cached mutation of a scope, newest last, as a signal.
@@ -417,7 +437,7 @@ impl QueryClient {
 	/// How many mutations are running, without subscribing.
 	#[must_use]
 	pub fn mutating_count(&self) -> usize {
-		self.mutations().pending.get_untracked()
+		self.mutations().pending_count.get_untracked()
 	}
 
 	/// How many matching mutations are running, without subscribing.

@@ -15,6 +15,7 @@ use crate::listeners::Subscription;
 use crate::options::GcTime;
 use crate::query::AnyQuery;
 use crate::query::QueryInfo;
+use crate::signal::ReactiveCell;
 use crate::time::millis;
 use crate::time::now_ms;
 
@@ -48,8 +49,13 @@ type Bucket = Vec<Arc<dyn AnyQuery>>;
 
 pub(crate) struct CacheInner {
 	queries: RwLock<HashMap<(ScopeId, u64), Bucket>>,
-	/// How many queries are fetching right now.
+	/// How many queries are fetching right now (exposed through
+	/// [`QueryClient::fetching_count_signal`](crate::QueryClient::fetching_count_signal)).
 	pub(crate) fetching: ArcRwSignal<usize>,
+	/// Thread-safe mirror for
+	/// [`QueryClient::fetching_count`](crate::QueryClient::fetching_count)
+	/// and [`use_is_fetching`](crate::use_is_fetching).
+	pub(crate) fetching_count: ReactiveCell<usize>,
 	/// Notified whenever a query is added or removed.
 	pub(crate) version: ArcTrigger,
 	listeners: Listeners<CacheNotification>,
@@ -62,10 +68,30 @@ impl CacheInner {
 		Arc::new(Self {
 			queries: RwLock::new(HashMap::new()),
 			fetching: ArcRwSignal::new(0),
+			fetching_count: ReactiveCell::new(0),
 			version: ArcTrigger::new(),
 			listeners: Listeners::default(),
 			pending_hydration: Mutex::new(HashMap::new()),
 		})
+	}
+
+	pub(crate) fn increment_fetching(&self) {
+		self.fetching_count.maybe_update(|count| {
+			*count += 1;
+			true
+		});
+		self.fetching.update(|count| *count += 1);
+	}
+
+	pub(crate) fn decrement_fetching(&self) {
+		self.fetching_count.maybe_update(|count| {
+			let next = count.saturating_sub(1);
+			let changed = next != *count;
+			*count = next;
+			changed
+		});
+		self.fetching
+			.update(|count| *count = count.saturating_sub(1));
 	}
 
 	/// The query whose key hashes to `key_hash` and satisfies `is_key`.

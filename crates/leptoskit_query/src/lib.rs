@@ -181,6 +181,7 @@ mod queries;
 mod query;
 mod retry;
 mod scope;
+mod signal;
 
 mod state;
 mod time;

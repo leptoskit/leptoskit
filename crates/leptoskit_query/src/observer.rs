@@ -40,12 +40,13 @@ use crate::query::FetchFuture;
 use crate::query::FetchOptions;
 use crate::query::ObserverEntry;
 use crate::query::Query;
+use crate::query::QueryCells;
 use crate::query::QueryInfo;
-use crate::query::QuerySignals;
 use crate::scope::QueryData;
 use crate::scope::QueryError;
 use crate::scope::QueryKey;
 use crate::scope::QueryScope;
+use crate::signal::ReactiveCell;
 use crate::state::FetchStatus;
 use crate::state::QueryMeta;
 use crate::state::QueryState;
@@ -56,7 +57,7 @@ static NEXT_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The key-erased face of a [`Query`], so an observer need not know `K`.
 pub(crate) trait QueryAccess<T, E>: Send + Sync {
-	fn signals(&self) -> &QuerySignals<T, E>;
+	fn signals(&self) -> &QueryCells<T, E>;
 	fn options(&self) -> &ResolvedQueryOptions<E>;
 	fn fetch(&self, options: FetchOptions) -> FetchFuture;
 	fn in_flight(&self) -> Option<FetchFuture>;
@@ -84,7 +85,7 @@ where
 	T: QueryData,
 	E: QueryError,
 {
-	fn signals(&self) -> &QuerySignals<T, E> {
+	fn signals(&self) -> &QueryCells<T, E> {
 		&self.signals
 	}
 
@@ -172,7 +173,7 @@ pub(crate) type Access<T, E> = Arc<dyn QueryAccess<T, E>>;
 pub(crate) struct Observer<T, E> {
 	client: QueryClient,
 	/// The query being watched; `None` while the key is `None`.
-	current: ArcRwSignal<Option<Access<T, E>>>,
+	current: ReactiveCell<Option<Access<T, E>>>,
 	/// Keeps this observer registered with the current query; dropping it
 	/// unregisters. Held here rather than undone by hand so that an observer
 	/// dropped without an explicit unbind still leaves its query, which can
@@ -183,10 +184,10 @@ pub(crate) struct Observer<T, E> {
 	placeholder: Placeholder<T>,
 	initial_data: Mutex<Option<(T, Option<u64>)>>,
 	/// Data from the last query watched, for `Placeholder::KeepPrevious`.
-	previous_data: ArcRwSignal<Option<T>>,
+	previous_data: ReactiveCell<Option<T>>,
 	/// Update counts when the current query was bound, so
 	/// `is_fetched_after_mount` can tell new fetches from old.
-	bound_counts: ArcRwSignal<(u32, u32)>,
+	bound_counts: ReactiveCell<(u32, u32)>,
 	id: u64,
 	last_enabled: AtomicBool,
 	/// Bumped to retire the interval task of a previous binding.
@@ -199,7 +200,7 @@ impl<T: 'static, E: 'static> fmt::Debug for Observer<T, E> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Observer")
 			.field("id", &self.id)
-			.field("bound", &self.current.try_with_untracked(Option::is_some))
+			.field("bound", &self.current.with_untracked(Option::is_some))
 			.finish_non_exhaustive()
 	}
 }
@@ -218,14 +219,14 @@ where
 		} = options;
 		Arc::new(Self {
 			client,
-			current: ArcRwSignal::new(None),
+			current: ReactiveCell::new(None),
 			registration: Mutex::new(None),
 			enabled: enabled.unwrap_or_else(|| Arc::new(|| true)),
 			overlay,
 			placeholder,
 			initial_data: Mutex::new(initial_data),
-			previous_data: ArcRwSignal::new(None),
-			bound_counts: ArcRwSignal::new((0, 0)),
+			previous_data: ReactiveCell::new(None),
+			bound_counts: ReactiveCell::new((0, 0)),
 			id: NEXT_OBSERVER_ID.fetch_add(1, Ordering::Relaxed),
 			last_enabled: AtomicBool::new(false),
 			interval_generation: AtomicU64::new(0),
@@ -534,13 +535,12 @@ where
 
 	// ---- reading -----------------------------------------------------------
 	fn with_query<R>(&self, read: impl FnOnce(Option<&Access<T, E>>) -> R) -> R {
-		self.current.with(|query| {
-			if let Some(query) = query {
-				Self::hold_suspense(query);
-			}
+		let query = self.current.get();
+		if let Some(query) = &query {
+			Self::hold_suspense(query);
+		}
 
-			read(query.as_ref())
-		})
+		read(query.as_ref())
 	}
 
 	fn own_data(&self) -> Option<T> {

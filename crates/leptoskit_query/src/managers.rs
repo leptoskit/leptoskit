@@ -14,14 +14,15 @@ use parking_lot::Mutex;
 
 use crate::listeners::Listeners;
 use crate::listeners::Subscription;
+use crate::signal::ReactiveCell;
 
-static FOCUSED: LazyLock<ArcRwSignal<Option<bool>>> = LazyLock::new(|| ArcRwSignal::new(None));
+static FOCUSED: LazyLock<ReactiveCell<Option<bool>>> = LazyLock::new(|| ReactiveCell::new(None));
 static FOCUS_LISTENERS: LazyLock<Listeners<bool>> = LazyLock::new(Listeners::default);
 /// Notified when the browser's own visibility changes, which `FOCUSED` does
 /// not see while detection is automatic.
 static FOCUS_DETECTED: LazyLock<ArcTrigger> = LazyLock::new(ArcTrigger::new);
 
-static ONLINE: LazyLock<ArcRwSignal<bool>> = LazyLock::new(|| ArcRwSignal::new(true));
+static ONLINE: LazyLock<ReactiveCell<bool>> = LazyLock::new(|| ReactiveCell::new(true));
 static ONLINE_LISTENERS: LazyLock<Listeners<bool>> = LazyLock::new(Listeners::default);
 static ONLINE_WAITERS: Mutex<Vec<oneshot::Sender<()>>> = Mutex::new(Vec::new());
 
@@ -103,11 +104,9 @@ impl OnlineManager {
 	/// [`NetworkMode::Online`](crate::NetworkMode) and refetches every query
 	/// that refetches on reconnect.
 	pub fn set_online(online: bool) {
-		if ONLINE.get_untracked() == online {
+		if ONLINE.replace_if_changed(online).is_none() {
 			return;
 		}
-
-		ONLINE.set(online);
 
 		if online {
 			let waiters = std::mem::take(&mut *ONLINE_WAITERS.lock());
