@@ -89,6 +89,37 @@ pub struct SecondFactorChallenge {
 	pub expires_at: Timestamp,
 }
 
+/// What the second step of signing in keeps sealed beside it: what to do
+/// once it succeeds, and when the first step proved who the person is, if
+/// that was before the step began.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecondStep {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	then: Option<crate::passwords::Then>,
+	/// Seconds since the epoch, such as a provider's `auth_time`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	authenticated_at: Option<i64>,
+}
+
+impl SecondStep {
+	fn seal(&self) -> Result<Vec<u8>> {
+		serde_json::to_vec(self)
+			.map_err(|_| AuthError::Config("a second step couldn't be stored".into()))
+	}
+
+	/// What [`SecondStep::seal`] made, or a step sealed before it existed,
+	/// which held only what to do next.
+	fn open(bytes: &[u8]) -> Result<Self> {
+		serde_json::from_slice(bytes).or_else(|_| {
+			Ok(Self {
+				then: Some(crate::passwords::Then::open(bytes)?),
+				authenticated_at: None,
+			})
+		})
+	}
+}
+
 /// An authenticator that was just turned on: the session, elevated and with
 /// a new token, and the recovery codes, when the account had none.
 #[derive(Debug)]
@@ -146,6 +177,24 @@ impl SignedIn {
 			&& self
 				.mfa_at
 				.is_some_and(|at| leptoskit_db::now() - at <= window)
+	}
+
+	/// Whether this session's owner proved who they are within `window`:
+	/// [`SignedIn::authenticated_at`] is no older. For a session a provider
+	/// signed in with `Provider::trust_auth_time`, or with a `max_age`,
+	/// that's when they last authenticated at the provider; otherwise it's
+	/// when the session started here.
+	///
+	/// ```ignore
+	/// if !me.authenticated_within(Duration::from_mins(5)) {
+	/// 	// Send them to sign in again before the dangerous action.
+	/// }
+	/// ```
+	pub fn authenticated_within(&self, window: Duration) -> bool {
+		let Ok(window) = TimeDelta::from_std(window) else {
+			return false;
+		};
+		leptoskit_db::now() - self.authenticated_at <= window
 	}
 
 	/// `Ok` when this session used a second factor within `window`, and
@@ -257,14 +306,16 @@ impl Auth {
 
 	/// Starts the second step of signing in to `account`, retiring any
 	/// earlier one. `then` is what to do once it succeeds besides signing
-	/// in, such as the new password of a reset that waits for it; it's
-	/// sealed with the step.
+	/// in, such as the new password of a reset that waits for it, and
+	/// `authenticated_at` when the first step happened earlier than now,
+	/// such as a provider's `auth_time`; both are sealed with the step.
 	pub(crate) async fn second_factor_challenge(
 		&self,
 		tx: &Tx,
 		account: Id<Account>,
 		factors: Vec<Factor>,
-		then: Option<&crate::passwords::Then>,
+		then: Option<crate::passwords::Then>,
+		authenticated_at: Option<Timestamp>,
 	) -> Result<SecondFactorChallenge> {
 		let now = leptoskit_db::now();
 		let token = SessionToken::generate()?;
@@ -280,13 +331,16 @@ impl Auth {
 			.await?;
 		let subject = account.to_string();
 		let hash = token.hash();
-		let state = then
-			.map(|then| {
-				let context =
-					crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
-				self.inner.keys.seal(&context, &then.seal()?)
-			})
-			.transpose()?;
+		let step = SecondStep {
+			then,
+			authenticated_at: authenticated_at.map(|at| at.timestamp()),
+		};
+		let state = if step.then.is_some() || step.authenticated_at.is_some() {
+			let context = crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
+			Some(self.inner.keys.seal(&context, &step.seal()?)?)
+		} else {
+			None
+		};
 		NewChallenge {
 			purpose: Purpose::SecondFactor,
 			subject,
@@ -474,26 +528,34 @@ impl Auth {
 			.await?
 			.ok_or(proof.refused())?;
 
+		// The session is dated by the first step: when the challenge began,
+		// or earlier, when a provider said the person authenticated there
+		// before that.
+		let mut authenticated_at = challenge.created_at;
+
 		if let Some(sealed) = &challenge.state {
 			let context = crate::passkeys::ceremony_context(
 				Purpose::SecondFactor,
 				&challenge.subject,
 				&challenge.secret_hash,
 			);
-			let then = crate::passwords::Then::open(&self.inner.keys.open(&context, sealed)?)?;
-			self.then(tx, account, then, request).await?;
+			let step = SecondStep::open(&self.inner.keys.open(&context, sealed)?)?;
+
+			if let Some(at) = step
+				.authenticated_at
+				.and_then(|seconds| Timestamp::from_timestamp(seconds, 0))
+			{
+				authenticated_at = authenticated_at.min(at);
+			}
+
+			if let Some(then) = step.then {
+				self.then(tx, account, then, request).await?;
+			}
 		}
 
 		let now = leptoskit_db::now();
 		let sign_in = self
-			.start_session(
-				tx,
-				account,
-				Aal::Two,
-				challenge.created_at,
-				Some(now),
-				request,
-			)
+			.start_session(tx, account, Aal::Two, authenticated_at, Some(now), request)
 			.await?;
 		record(tx, Some(account), EventKind::SignedIn, request).await?;
 
@@ -1353,6 +1415,31 @@ fn normalize_recovery_code(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_second_step_keeps_when_the_first_happened_and_reads_older_ones() {
+		let step = SecondStep {
+			then: Some(crate::passwords::Then::ResetPassword {
+				hash: "hash".into(),
+			}),
+			authenticated_at: Some(1_800_000_000),
+		};
+		let opened = SecondStep::open(&step.seal().unwrap()).unwrap();
+		assert_eq!(opened.authenticated_at, Some(1_800_000_000));
+		assert!(matches!(
+			opened.then,
+			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "hash"
+		));
+
+		// A step sealed before it kept a time held only what to do next.
+		let older = SecondStep::open(br#"{"ResetPassword":{"hash":"old"}}"#).unwrap();
+		assert_eq!(older.authenticated_at, None);
+		assert!(matches!(
+			older.then,
+			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "old"
+		));
+		assert!(SecondStep::open(b"nonsense").is_err());
+	}
 
 	#[test]
 	fn recovery_codes_are_readable_and_normalize_as_typed() {

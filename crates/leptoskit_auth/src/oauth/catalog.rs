@@ -72,6 +72,7 @@ fn fixed(
 		endpoints: Some(endpoints),
 		store_tokens: false,
 		userinfo: false,
+		trust_auth_time: false,
 		quirks,
 	}
 }

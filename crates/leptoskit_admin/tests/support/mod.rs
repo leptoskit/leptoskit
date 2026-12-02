@@ -214,8 +214,38 @@ impl Browser {
 		response
 	}
 
+	/// The cookie `name` the browser keeps for `origin`.
+	pub fn cookie(&self, origin: &str, name: &str) -> Option<String> {
+		self.jars.get(origin)?.get(name).cloned()
+	}
+
 	pub async fn get(&mut self, router: &Router, origin: &str, path: &str) -> Response {
 		self.send(router, origin, Request::get(path), Body::empty())
+			.await
+	}
+
+	/// A `GET` with `headers`, such as the `Sec-Fetch-Site` a browser sends
+	/// with a navigation.
+	pub async fn get_with(
+		&mut self,
+		router: &Router,
+		origin: &str,
+		path: &str,
+		headers: &[(&str, &str)],
+	) -> Response {
+		let mut request = Request::get(path);
+
+		for (name, value) in headers {
+			request = request.header(*name, *value);
+		}
+
+		self.send(router, origin, request, Body::empty()).await
+	}
+
+	/// A `GET` the way a browser sends a link followed on `origin`'s own
+	/// pages: `Sec-Fetch-Site: same-origin`.
+	pub async fn follow(&mut self, router: &Router, origin: &str, path: &str) -> Response {
+		self.get_with(router, origin, path, &[("sec-fetch-site", "same-origin")])
 			.await
 	}
 
@@ -254,6 +284,8 @@ pub async fn json_body(response: Response) -> Value {
 
 /// Both sites, the control service, and the project.
 pub struct World {
+	/// The admin itself, for the questions its routes ask.
+	pub handle: Admin,
 	pub notes: Router,
 	pub notes_db: Db,
 	mailbox: Mailbox,
@@ -394,6 +426,7 @@ pub async fn world_configured(
 	let admin = configure(admin).build().await.unwrap();
 
 	World {
+		handle: admin.clone(),
 		notes,
 		notes_db,
 		mailbox,
@@ -429,6 +462,36 @@ impl World {
 			)
 			.await;
 		assert_eq!(verified.status(), StatusCode::OK);
+	}
+
+	/// Moves every sign-in at the main site `minutes` into the past, as
+	/// time passing would.
+	pub async fn notes_signed_in_ago(&self, minutes: i64) {
+		use leptoskit_db::Connection as _;
+
+		self.notes_db
+			.system("test: age the main site's sign-ins")
+			.execute(leptoskit_db::Statement {
+				sql: "UPDATE auth_sessions SET authenticated_at = ?1".into(),
+				args: vec![leptoskit_db::Value::Timestamp(
+					leptoskit_db::now() - chrono::TimeDelta::minutes(minutes),
+				)],
+			})
+			.await
+			.unwrap();
+	}
+
+	/// Who the browser is signed in to the admin as.
+	pub async fn signed_in(&self, browser: &Browser) -> leptoskit_auth::SignedIn {
+		let token = browser
+			.cookie(ADMIN, "__Host-session")
+			.expect("signed in to the admin");
+		self.handle
+			.auth()
+			.resolve(&leptoskit_auth::SessionToken::new(token.as_str()))
+			.await
+			.unwrap()
+			.expect("a live session")
 	}
 
 	/// Makes someone an admin at the main site.

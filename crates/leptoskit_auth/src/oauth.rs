@@ -9,8 +9,10 @@
 //!
 //! ID tokens are checked here with `ring`: the signature against the
 //! provider's published keys (fetched again when an unknown key ID appears),
-//! then `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, and the nonce. Only
-//! asymmetric algorithms are accepted; `none` and HMAC never are.
+//! then `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, and the nonce, and
+//! `auth_time` when the flow asked for a `max_age` or the provider dates
+//! sessions by it. Only asymmetric algorithms are accepted; `none` and
+//! HMAC never are.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -99,6 +101,10 @@ pub struct Provider {
 	/// Whether `/userinfo` is fetched with the access token after the code
 	/// exchange, and its claims merged with the ID token's. Off by default.
 	pub(crate) userinfo: bool,
+	/// Whether a session it signs in is dated by the ID token's
+	/// `auth_time`, when the person last authenticated at the provider,
+	/// rather than by when they came back here. Off by default.
+	pub(crate) trust_auth_time: bool,
 	quirks: Quirks,
 }
 
@@ -349,6 +355,7 @@ impl Provider {
 			),
 			store_tokens: false,
 			userinfo: false,
+			trust_auth_time: false,
 			quirks: Quirks {
 				select_account: true,
 				offline: Offline::Param("access_type", "offline"),
@@ -400,6 +407,7 @@ impl Provider {
 			),
 			store_tokens: false,
 			userinfo: false,
+			trust_auth_time: false,
 			quirks: Quirks::default(),
 		})
 	}
@@ -429,6 +437,7 @@ impl Provider {
 			)),
 			store_tokens: false,
 			userinfo: false,
+			trust_auth_time: false,
 			quirks: Quirks {
 				identify: Identify::IdToken(IdTokenRules {
 					trust_email: false,
@@ -459,6 +468,7 @@ impl Provider {
 			)),
 			store_tokens: false,
 			userinfo: false,
+			trust_auth_time: false,
 			quirks: Quirks {
 				identify: Identify::Api(Box::new(ApiProfile::github())),
 				select_account: true,
@@ -510,6 +520,7 @@ impl Provider {
 			endpoints: None,
 			store_tokens: false,
 			userinfo: false,
+			trust_auth_time: false,
 			quirks: Quirks {
 				select_account: true,
 				offline: Offline::Scope("offline_access"),
@@ -553,6 +564,37 @@ impl Provider {
 	pub fn userinfo(mut self, fetch: bool) -> Self {
 		self.userinfo = fetch;
 		self
+	}
+
+	/// Dates each session it signs in by the ID token's `auth_time`: when
+	/// the person last authenticated at the provider, rather than when they
+	/// came back to this site. [`SignedIn::authenticated_at`] then answers
+	/// "when did this person last sign in there?", which an app asks before
+	/// a dangerous action (see [`ProviderOptions::fresh`]). A sign-in whose
+	/// ID token carries no `auth_time`, or one in the future, is refused.
+	///
+	/// Off by default, when a session is dated by when it started here.
+	/// Only providers that issue ID tokens have an `auth_time` to read, so
+	/// [`AuthBuilder::build`](crate::AuthBuilder::build) refuses it for the
+	/// others, such as GitHub.
+	#[must_use]
+	pub fn trust_auth_time(mut self, trust: bool) -> Self {
+		self.trust_auth_time = trust;
+		self
+	}
+
+	/// Refuses settings that can't work together: trusting `auth_time` from
+	/// a provider that issues no ID tokens, which would never say it.
+	pub(crate) fn check_config(&self) -> Result<()> {
+		if self.trust_auth_time && self.id_token_rules().is_none() {
+			return Err(AuthError::Config(format!(
+				"`{}` issues no ID tokens, so it has no `auth_time` to trust: drop \
+				 `trust_auth_time` for it",
+				self.id
+			)));
+		}
+
+		Ok(())
 	}
 
 	/// Shows it to people as `name`, such as "Company SSO".
@@ -1316,6 +1358,53 @@ fn check_subject(claims: &IdClaims) -> Result<()> {
 	Ok(())
 }
 
+/// When the person last authenticated at the provider, by the ID token's
+/// `auth_time`, for a flow that asked for a `max_age` (in seconds) or a
+/// provider trusted to date sessions by it; `None` for any other, whatever
+/// the token says, so those sign-ins go on as before.
+///
+/// Where it counts, OpenID Connect Core §3.1.2.1 and §3.1.3.7 say the
+/// token must carry it and that it must be recent enough: a token without
+/// one, with one later than now, or with one older than `max_age` is
+/// refused. Both checks allow the same minute of clock skew as `exp` and
+/// `iat`.
+fn checked_auth_time(
+	claims: &IdClaims,
+	max_age: Option<u64>,
+	trusted: bool,
+	now: i64,
+) -> Result<Option<i64>> {
+	if max_age.is_none() && !trusted {
+		return Ok(None);
+	}
+
+	let auth_time = claims
+		.other
+		.get("auth_time")
+		.and_then(serde_json::Value::as_i64)
+		.ok_or_else(|| {
+			AuthError::Provider("the ID token doesn't say when the person signed in".into())
+		})?;
+
+	// Later than now, or outside what a date can hold, so no session could
+	// be dated by it.
+	if auth_time > now + SKEW || chrono::DateTime::from_timestamp(auth_time, 0).is_none() {
+		return Err(wrong_claim("authentication time"));
+	}
+
+	if let Some(max_age) = max_age {
+		let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
+
+		if now.saturating_sub(auth_time) > max_age.saturating_add(SKEW) {
+			return Err(AuthError::Provider(
+				"the person didn't sign in at the provider recently enough".into(),
+			));
+		}
+	}
+
+	Ok(Some(auth_time.min(now)))
+}
+
 fn wrong_claim(what: &str) -> AuthError {
 	AuthError::Provider(format!("the ID token's {what} is wrong"))
 }
@@ -1334,8 +1423,129 @@ pub struct ProviderStart {
 	pub nonce: Option<String>,
 }
 
+/// What a sign-in asks the provider for besides who the person is: OpenID
+/// Connect's `prompt`, and `max_age`, the longest since the person last
+/// authenticated there that the sign-in accepts.
+///
+/// A `max_age` is kept with the flow on the server, beside its nonce and
+/// PKCE verifier, so a browser that strips it from the authorization page
+/// changes nothing: the callback still requires the ID token's
+/// `auth_time`, no older than `max_age` (with a minute's clock skew), as
+/// OpenID Connect Core §3.1.2.1 and §3.1.3.7 say, and refuses the sign-in
+/// otherwise. Only providers that issue ID tokens can say when someone
+/// authenticated, so a `max_age` with any other provider is refused when
+/// the sign-in starts.
+///
+/// A sign-in on its way back to this site's own `/oauth/authorize`, for an
+/// app signing in with it, asks for what that request holds the person to
+/// without being told: its `max_age`, and `prompt=login` when it carries
+/// the `login_after` that endpoint adds when it asks someone to sign in
+/// again.
+///
+/// ```ignore
+/// // Sign in again at the provider, and no more than five minutes ago.
+/// let options = ProviderOptions::fresh(Duration::from_mins(5));
+/// let start = auth.start_provider_with("main", None, Some("/admin"), options, &request).await?;
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProviderOptions {
+	prompt: Option<crate::Prompt>,
+	max_age: Option<Duration>,
+}
+
+impl ProviderOptions {
+	/// Nothing beyond signing in: the provider decides whether to ask.
+	#[must_use]
+	pub const fn new() -> Self {
+		Self {
+			prompt: None,
+			max_age: None,
+		}
+	}
+
+	/// A fresh sign-in: the provider asks the person to sign in again
+	/// (`prompt=login`), and the sign-in is refused unless they
+	/// authenticated there within `max_age`.
+	#[must_use]
+	pub const fn fresh(max_age: Duration) -> Self {
+		Self {
+			prompt: Some(crate::Prompt::Login),
+			max_age: Some(max_age),
+		}
+	}
+
+	/// Asks the provider to `prompt` the person, as
+	/// [`StartProvider::prompt`](crate::StartProvider::prompt) does.
+	#[must_use]
+	pub const fn prompt(mut self, prompt: crate::Prompt) -> Self {
+		self.prompt = Some(prompt);
+		self
+	}
+
+	/// Sends `max_age`, in whole seconds, and accepts only an ID token
+	/// whose `auth_time` is at most that old.
+	#[must_use]
+	pub const fn max_age(mut self, max_age: Duration) -> Self {
+		self.max_age = Some(max_age);
+		self
+	}
+
+	/// These, and what a sign-in on its way back to `redirect_to` must ask
+	/// the provider for: when that's this site's own `/oauth/authorize`
+	/// (an app signing in with this one, `leptoskit_idp`), the `max_age`
+	/// the app holds the person to, and with `login_after`, which that
+	/// endpoint adds when it asks someone to sign in again, `prompt=login`
+	/// too. The provider must then really sign them in again, and say
+	/// when, or the sign-in is refused, rather than handing back a sign-in
+	/// from days ago that this site would date as now. What the options
+	/// already ask for stays.
+	fn asked_on_the_way_to(self, redirect_to: &str) -> Self {
+		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
+		let Some((path, query)) = location.split_once('?') else {
+			return self;
+		};
+
+		if path != AUTHORIZE_PATH {
+			return self;
+		}
+
+		let mut max_age: Option<u64> = None;
+		let mut again = false;
+
+		for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+			match &*name {
+				"max_age" => {
+					if let Ok(seconds) = value.parse::<u64>() {
+						max_age = Some(max_age.map_or(seconds, |earlier| earlier.min(seconds)));
+					}
+				}
+				"login_after" => again = true,
+				_ => {}
+			}
+		}
+
+		if again && max_age.is_none() {
+			max_age = Some(SIGN_IN_AGAIN.as_secs());
+		}
+
+		Self {
+			prompt: self.prompt.or(again.then_some(crate::Prompt::Login)),
+			max_age: self.max_age.or(max_age.map(Duration::from_secs)),
+		}
+	}
+}
+
+/// Where an app signing in with this site (`leptoskit_idp`) starts, and
+/// sends someone back to once they've signed in here.
+const AUTHORIZE_PATH: &str = "/oauth/authorize";
+
+/// How recently someone must have signed in at the provider when
+/// `/oauth/authorize` asked them to sign in again without saying for how
+/// long: five minutes, as `prompt=login` allows there.
+const SIGN_IN_AGAIN: Duration = Duration::from_mins(5);
+
 /// The provider's authorization page, with the flow and PKCE bound to
-/// `state`.
+/// `state`, asking what `options` say.
 fn authorization_url(
 	provider: &Provider,
 	authorization_endpoint: &str,
@@ -1343,14 +1553,14 @@ fn authorization_url(
 	state: &str,
 	challenge: &str,
 	nonce: &str,
-	prompt: Option<crate::Prompt>,
+	options: ProviderOptions,
 ) -> Result<url::Url> {
 	let mut url = url::Url::parse(authorization_endpoint)
 		.map_err(|_| AuthError::Config(format!("`{}` has a bad authorization URL", provider.id)))?;
 	let mut query = url.query_pairs_mut();
 
 	for (name, value) in
-		authorization_params(provider, redirect_uri, state, challenge, nonce, prompt)
+		authorization_params(provider, redirect_uri, state, challenge, nonce, options)
 	{
 		query.append_pair(name, &value);
 	}
@@ -1367,7 +1577,7 @@ fn authorization_params(
 	state: &str,
 	challenge: &str,
 	nonce: &str,
-	prompt: Option<crate::Prompt>,
+	options: ProviderOptions,
 ) -> Vec<(&'static str, String)> {
 	let quirks = &provider.quirks;
 	let offline = provider.store_tokens.then_some(quirks.offline);
@@ -1398,8 +1608,12 @@ fn authorization_params(
 
 	params.extend(extra_params(quirks, offline));
 
-	if let Some(prompt) = prompt {
+	if let Some(prompt) = options.prompt {
 		params.push(("prompt", prompt.as_str().to_string()));
+	}
+
+	if let Some(max_age) = options.max_age {
+		params.push(("max_age", max_age.as_secs().to_string()));
 	}
 
 	params
@@ -1535,6 +1749,32 @@ impl Auth {
 		prompt: Option<crate::Prompt>,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
+		let options = ProviderOptions {
+			prompt,
+			max_age: None,
+		};
+		self.start_provider_with(provider, me, redirect_to, options, request)
+			.await
+	}
+
+	/// [`Auth::start_provider`], asking the provider for what `options`
+	/// say: such as [`ProviderOptions::fresh`], for a fresh sign-in before
+	/// a dangerous action. Its `max_age` is kept with the flow, and the
+	/// callback refuses an ID token without an `auth_time` that recent.
+	///
+	/// # Errors
+	///
+	/// As [`Auth::start_provider`], and [`AuthError::Unsupported`] for a
+	/// `max_age` with a provider that issues no ID tokens, which has no way
+	/// to say when the person signed in.
+	pub async fn start_provider_with(
+		&self,
+		provider: &str,
+		me: Option<&SignedIn>,
+		redirect_to: Option<&str>,
+		options: ProviderOptions,
+		request: &RequestInfo,
+	) -> Result<ProviderStart> {
 		if request.transport == Transport::Bearer {
 			return Err(AuthError::Unsupported(
 				"a native app signs in with a provider through the system browser: start it with \
@@ -1542,7 +1782,7 @@ impl Auth {
 			));
 		}
 
-		self.begin_provider(provider, me, redirect_to, None, prompt, request)
+		self.begin_provider(provider, me, redirect_to, None, options, request)
 			.await
 	}
 
@@ -1604,7 +1844,11 @@ impl Auth {
 			transport: Transport::Bearer,
 			..request.clone()
 		};
-		self.begin_provider(provider, me, redirect_to, Some(native), prompt, &request)
+		let options = ProviderOptions {
+			prompt,
+			max_age: None,
+		};
+		self.begin_provider(provider, me, redirect_to, Some(native), options, &request)
 			.await
 	}
 
@@ -1655,11 +1899,24 @@ impl Auth {
 		me: Option<&SignedIn>,
 		redirect_to: Option<&str>,
 		native: Option<&crate::NativeStart>,
-		prompt: Option<crate::Prompt>,
+		options: ProviderOptions,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
 		let provider = self.provider(provider)?;
 		let redirect_to = crate::providers::return_path(redirect_to)?;
+		let options = if me.is_none() {
+			options.asked_on_the_way_to(&redirect_to)
+		} else {
+			options
+		};
+		let max_age = options.max_age.map(|max_age| max_age.as_secs());
+
+		if max_age.is_some() && provider.id_token_rules().is_none() {
+			return Err(AuthError::Unsupported(
+				"only a provider that issues ID tokens can say when the person last signed in \
+				 there, which `max_age` needs",
+			));
+		}
 
 		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
@@ -1693,6 +1950,7 @@ impl Auth {
 			redirect_to,
 			intent,
 			native: native.cloned(),
+			max_age,
 		};
 		let state = self
 			.store_ceremony_for(
@@ -1710,7 +1968,10 @@ impl Auth {
 			state.expose(),
 			&challenge,
 			&nonce,
-			prompt_for(provider, me.is_some(), prompt),
+			ProviderOptions {
+				prompt: prompt_for(provider, me.is_some(), options.prompt),
+				..options
+			},
 		)?;
 
 		Ok(ProviderStart {
@@ -1863,6 +2124,12 @@ impl Auth {
 			now: leptoskit_db::now().timestamp(),
 		};
 		let claims = verify_id_token(providers, provider, &endpoints, id_token, expected).await?;
+		let authenticated_at = checked_auth_time(
+			&claims,
+			flow.max_age,
+			provider.trust_auth_time,
+			expected.now,
+		)?;
 		let claims_map = id_token_claims(&claims);
 		let profile = ProviderProfile {
 			subject: claims.sub.clone(),
@@ -1876,6 +2143,7 @@ impl Auth {
 			picture: claims.picture.clone(),
 			claims: Some(claims_map),
 			grant: None,
+			authenticated_at,
 		};
 		Ok((flow, profile))
 	}
@@ -1951,6 +2219,14 @@ impl Auth {
 
 		let mut profile = match &provider.quirks.identify {
 			Identify::Api(api) => {
+				// Starting refuses this; a flow that asked anyway can't be
+				// told when the person signed in, so it fails closed.
+				if flow.max_age.is_some() {
+					return Err(AuthError::Provider(
+						"this provider can't say when the person signed in".into(),
+					));
+				}
+
 				let access = text("access_token")
 					.ok_or_else(|| AuthError::Provider("no access token".into()))?;
 				api.read(providers, &access, &tokens, user_agent).await?
@@ -1966,6 +2242,12 @@ impl Auth {
 				};
 				let claims =
 					verify_id_token(providers, provider, &endpoints, &id_token, expected).await?;
+				let authenticated_at = checked_auth_time(
+					&claims,
+					flow.max_age,
+					provider.trust_auth_time,
+					expected.now,
+				)?;
 				let subject = scoped_subject(rules, &claims)?;
 				let mut merged = id_token_claims(&claims);
 
@@ -2009,6 +2291,7 @@ impl Auth {
 					picture: field("picture"),
 					claims: Some(merged),
 					grant: None,
+					authenticated_at,
 				};
 
 				if matches!(provider.flavor, Flavor::Apple) && profile.name.is_none() {
@@ -2445,6 +2728,73 @@ mod tests {
 
 	fn claims(json: serde_json::Value) -> IdClaims {
 		serde_json::from_value(json).unwrap()
+	}
+
+	#[test]
+	fn auth_time_counts_only_when_asked_for_and_must_be_recent_then() {
+		let now = 1_800_000_000;
+		let token = |auth_time: Option<serde_json::Value>| {
+			let mut json = serde_json::json!({
+				"iss": ISSUER, "sub": "ada", "aud": "client", "exp": now + 300, "iat": now,
+			});
+
+			if let Some(auth_time) = auth_time {
+				json["auth_time"] = auth_time;
+			}
+
+			claims(json)
+		};
+		let at = |seconds: i64| Some(serde_json::Value::from(seconds));
+
+		// Not asked for: ignored, whatever it says, as before.
+		assert_eq!(
+			checked_auth_time(&token(None), None, false, now).unwrap(),
+			None
+		);
+		assert_eq!(
+			checked_auth_time(&token(at(now - 86_400)), None, false, now).unwrap(),
+			None
+		);
+
+		// With a five-minute `max_age`: recent enough, within the skew, or
+		// a little ahead (clamped to now) passes.
+		for (auth_time, dated) in [
+			(now - 30, now - 30),
+			(now - 300 - SKEW, now - 300 - SKEW),
+			(now + 10, now),
+		] {
+			assert_eq!(
+				checked_auth_time(&token(at(auth_time)), Some(300), false, now).unwrap(),
+				Some(dated),
+				"{auth_time}"
+			);
+		}
+
+		// Missing, not a whole number, too old, too far ahead, or beyond any
+		// date: refused.
+		for auth_time in [
+			None,
+			Some(serde_json::Value::from("1800000000")),
+			Some(serde_json::Value::from(1_799_999_999.5)),
+			at(now - 300 - SKEW - 1),
+			at(now + SKEW + 1),
+			at(i64::MIN),
+		] {
+			assert!(
+				checked_auth_time(&token(auth_time.clone()), Some(300), false, now).is_err(),
+				"{auth_time:?}"
+			);
+		}
+
+		// Trusted to date sessions: it must be there and possible, however
+		// old.
+		assert_eq!(
+			checked_auth_time(&token(at(now - 86_400)), None, true, now).unwrap(),
+			Some(now - 86_400)
+		);
+		assert!(checked_auth_time(&token(None), None, true, now).is_err());
+		assert!(checked_auth_time(&token(at(i64::MIN)), None, true, now).is_err());
+		assert!(checked_auth_time(&token(at(now + 3600)), None, true, now).is_err());
 	}
 
 	#[test]
@@ -3026,7 +3376,10 @@ mod tests {
 				"state",
 				"challenge",
 				"nonce",
-				prompt_for(provider, linking, None),
+				ProviderOptions {
+					prompt: prompt_for(provider, linking, None),
+					max_age: None,
+				},
 			)
 			.into_iter()
 			.find(|(key, _)| *key == name)
@@ -3307,6 +3660,7 @@ mod tests {
 			redirect_to: "/home".into(),
 			intent: Intent::SignIn,
 			native: None,
+			max_age: Some(300),
 		};
 		assert_eq!(Flow::open(&flow.seal().unwrap()).unwrap(), flow);
 		assert!(matches!(
@@ -3406,7 +3760,10 @@ mod tests {
 				"state",
 				"challenge",
 				"nonce",
-				prompt_for(provider, linking, prompt),
+				ProviderOptions {
+					prompt: prompt_for(provider, linking, prompt),
+					max_age: None,
+				},
 			)
 			.into_iter()
 			.filter(|(key, _)| *key == "prompt")
@@ -3434,6 +3791,45 @@ mod tests {
 	}
 
 	#[test]
+	fn a_maximum_age_reaches_the_authorization_page_in_seconds() {
+		let sso = Provider::oidc("sso", "SSO", ISSUER, "client", None).unwrap();
+		let url = authorization_url(
+			&sso,
+			"https://sso.example/authorize",
+			"https://notes.example/auth/callback/sso",
+			"state",
+			"challenge",
+			"nonce",
+			ProviderOptions::fresh(Duration::from_secs(300)),
+		)
+		.unwrap();
+		let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+		let values = |name: &str| {
+			query
+				.iter()
+				.filter(|(key, _)| key == name)
+				.map(|(_, value)| value.as_str())
+				.collect::<Vec<_>>()
+		};
+
+		assert_eq!(values("max_age"), ["300"]);
+		assert_eq!(values("prompt"), ["login"]);
+
+		// Without one, the page says nothing about it, as before.
+		let url = authorization_url(
+			&sso,
+			"https://sso.example/authorize",
+			"https://notes.example/auth/callback/sso",
+			"state",
+			"challenge",
+			"nonce",
+			ProviderOptions::new(),
+		)
+		.unwrap();
+		assert!(!url.query_pairs().any(|(key, _)| key == "max_age"), "{url}");
+	}
+
+	#[test]
 	fn an_authorization_endpoint_must_be_a_url() {
 		let refused = authorization_url(
 			&Provider::google("client", "secret"),
@@ -3442,7 +3838,7 @@ mod tests {
 			"state",
 			"challenge",
 			"nonce",
-			None,
+			ProviderOptions::new(),
 		)
 		.unwrap_err();
 		assert!(

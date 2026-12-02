@@ -157,6 +157,8 @@ impl ApiProfile {
 			// points at is.
 			claims: None,
 			grant: None,
+			// An API says nothing about when the person signed in there.
+			authenticated_at: None,
 		})
 	}
 

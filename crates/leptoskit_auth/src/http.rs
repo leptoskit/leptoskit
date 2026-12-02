@@ -1675,6 +1675,54 @@ impl Auth {
 		Ok(response)
 	}
 
+	/// Starts signing in with `provider` as `options` ask, and sends the
+	/// browser there: a `303 See Other` to the provider's authorization
+	/// page, with the same `HttpOnly` cookie `POST /auth/oauth/start` sets
+	/// to bind the flow to this browser. For a route of the app's own that
+	/// starts a sign-in by a link or a redirect, such as one asking for a
+	/// fresh sign-in with
+	/// [`ProviderOptions::fresh`](crate::ProviderOptions::fresh)
+	/// before a dangerous action. The provider comes back to
+	/// `/auth/callback/{provider}`, which returns to `redirect_to` with how
+	/// the sign-in ended in its query, as any provider sign-in does.
+	///
+	/// Each call spends one of the browser's sign-in attempts and replaces
+	/// the cookie of any sign-in it's in the middle of, so the route should
+	/// answer only the app's own pages, never a link or form on another
+	/// site: refuse a `Sec-Fetch-Site` other than `same-origin` or `none`,
+	/// or, without one, an `Origin` or `Referer` that isn't the app's.
+	///
+	/// # Errors
+	///
+	/// As [`Auth::start_provider_with`].
+	#[cfg(feature = "oauth")]
+	pub async fn provider_sign_in_redirect(
+		&self,
+		provider: &str,
+		redirect_to: Option<&str>,
+		options: crate::ProviderOptions,
+		request: &RequestInfo,
+	) -> Result<Response, AuthError> {
+		let request = RequestInfo {
+			transport: Transport::Cookie,
+			..request.clone()
+		};
+		let start = self
+			.start_provider_with(provider, None, redirect_to, options, &request)
+			.await?;
+		let location = HeaderValue::from_str(&start.url)
+			.map_err(|_| AuthError::Config(format!("`{provider}` has a bad authorization URL")))?;
+		let mut response = StatusCode::SEE_OTHER.into_response();
+		let headers = response.headers_mut();
+		headers.insert(header::LOCATION, location);
+		headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+		headers.insert(
+			header::SET_COOKIE,
+			self.named_cookie(self.provider_cookie_name(), start.binding.expose(), 600),
+		);
+		Ok(response)
+	}
+
 	#[cfg(not(feature = "oauth"))]
 	#[allow(clippy::unused_async, reason = "it stands in for the provider flow")]
 	async fn provider_redirect(

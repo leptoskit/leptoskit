@@ -50,6 +50,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(BASE, get(home))
 		.route(&at("/"), get(home))
 		.route(&at("/sign-in"), get(sign_in))
+		.route(&at(crate::fresh::PATH), get(crate::fresh::start))
 		.route(&at("/infra/projects"), get(projects))
 		.route(&at("/infra/projects/{id}"), get(project_home))
 		.route(&at("/infra/projects/{id}/{tab}"), get(project))

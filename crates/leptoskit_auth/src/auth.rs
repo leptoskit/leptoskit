@@ -438,8 +438,9 @@ impl AuthBuilder {
 	/// # Errors
 	///
 	/// [`AuthError::Config`] without a mailer, when roles require a second
-	/// factor but nothing reads them, or when the origin can't be a passkey
-	/// relying party.
+	/// factor but nothing reads them, when the origin can't be a passkey
+	/// relying party, or when a provider trusts an `auth_time` it can't give
+	/// (`Provider::trust_auth_time` on one without ID tokens).
 	pub fn build(self) -> Result<Auth> {
 		let mailer = self.mailer.ok_or_else(|| {
 			AuthError::Config("set a mailer, such as `Mailbox::new()` in development".into())
@@ -463,6 +464,11 @@ impl AuthBuilder {
 			.filter(|origin| !crate::passkeys::is_ip_origin(origin))
 			.map(|origin| crate::passkeys::relying_party(origin, &self.app_name, &self.native))
 			.transpose()?;
+		#[cfg(feature = "oauth")]
+		for provider in &self.providers {
+			provider.check_config()?;
+		}
+
 		#[cfg(feature = "oauth")]
 		let providers = crate::oauth::Providers::new(self.providers, self.provider_http);
 
