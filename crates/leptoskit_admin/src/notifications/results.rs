@@ -136,6 +136,8 @@ pub(crate) async fn campaign(
 		None => None,
 	};
 	let pending = sent.is_none().then(|| pending(&campaign));
+	// A launched send nobody can see yet can still be stopped.
+	let cancel = (campaign.state == CampaignState::Launched && scheduled).then(|| id.to_string());
 	let events = events
 		.items
 		.iter()
@@ -154,6 +156,7 @@ pub(crate) async fn campaign(
 			sent,
 			pending,
 			events,
+			cancel,
 		},
 	)))
 }
@@ -162,9 +165,8 @@ pub(crate) async fn campaign(
 fn pending(campaign: &SavedCampaign) -> String {
 	match (campaign.state, &campaign.send_key) {
 		(CampaignState::Draft, _) => {
-			"It hasn't been launched, so nothing was sent and there's nothing to count yet. \
-			 Launching from the admin comes with the composer; until then your server launches it \
-			 with `launch_campaign`."
+			"It hasn't been launched, so nothing was sent and there's nothing to count yet. Send \
+			 it from its composer's review."
 				.to_owned()
 		}
 		(_, Some(_)) => {
@@ -212,6 +214,7 @@ pub(crate) async fn send(
 			sent: Some(sent),
 			pending: None,
 			events: Vec::new(),
+			cancel: None,
 		},
 	)))
 }
@@ -464,7 +467,7 @@ fn reads(report: &SendSummary) -> (Vec<u64>, (String, String)) {
 }
 
 /// What a reason code means, and what to do about it.
-fn reason_words(reason: DeliveryReason) -> (&'static str, &'static str) {
+pub(crate) fn reason_words(reason: DeliveryReason) -> (&'static str, &'static str) {
 	match reason {
 		DeliveryReason::EndpointRevoked => {
 			(

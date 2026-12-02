@@ -24,6 +24,10 @@ axum = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
+# A draft's time on a wall, in an IANA time zone, as the instant the
+# notifications service schedules: the same version and time zone data the
+# service itself carries.
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum = { workspace = true }
 leptoskit = { workspace = true, features = ["web", "apm", "db"] }

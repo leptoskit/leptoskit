@@ -9,6 +9,8 @@ pub(crate) mod addressing;
 pub(crate) mod audiences;
 pub(crate) mod client;
 pub(crate) mod compose;
+pub(crate) mod delivery;
+pub(crate) mod launch;
 pub(crate) mod list;
 pub(crate) mod results;
 pub(crate) mod routes;
@@ -36,6 +38,8 @@ use leptoskit_notifications::history::MAX_COUNTED_SENDS;
 use leptoskit_notifications::history::MAX_SENDS_PAGE;
 use leptoskit_notifications::push::PushPlatform;
 use leptoskit_rpc::PageArgs;
+
+use crate::BASE;
 
 /// The most pages of the send history the figures read: 500 sends.
 const HISTORY_PAGES: usize = 5;
@@ -238,6 +242,11 @@ pub(crate) fn count(count: Count) -> String {
 	} else {
 		format!("{number}+")
 	}
+}
+
+/// A campaign's results.
+pub(crate) fn results_href(id: uuid::Uuid) -> String {
+	format!("{BASE}/notifications/campaigns/{id}")
 }
 
 /// `1204` as `1,204`.

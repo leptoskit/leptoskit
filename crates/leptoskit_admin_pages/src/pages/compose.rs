@@ -38,6 +38,8 @@ use crate::model::notifications::State;
 use crate::style;
 
 mod audience;
+mod delivery;
+mod review;
 
 /// How long the page waits after the last change before it saves.
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
@@ -143,6 +145,10 @@ pub(crate) struct Writing {
 	measure_soon: StoredValue<leptoskit::hooks::Action>,
 	/// The audience card's state.
 	addressing: StoredValue<audience::Addressing>,
+	/// The delivery card's state.
+	scheduling: StoredValue<delivery::Scheduling>,
+	/// The review card's state.
+	reviewing: StoredValue<review::Reviewing>,
 }
 
 impl Writing {
@@ -162,6 +168,8 @@ impl Writing {
 			save_soon: StoredValue::new(nothing.clone()),
 			measure_soon: StoredValue::new(nothing),
 			addressing: StoredValue::new(audience::Addressing::new(draft)),
+			scheduling: StoredValue::new(delivery::Scheduling::new(draft)),
+			reviewing: StoredValue::new(review::Reviewing::new()),
 		};
 
 		// Only the browser waits for typing to stop: the server draws the
@@ -198,6 +206,33 @@ impl Writing {
 					move || writing.fetch_now(),
 					FETCH_AFTER,
 				));
+
+			// The admin's own zone, until they choose one: the browser's.
+			// Only a draft with no time yet takes it, since a time already
+			// set was drawn on the server's clock; and only once the page
+			// is hydrated, so the server's drawing stays as drawn.
+			let scheduling = writing.scheduling();
+			let unscheduled = scheduling.fields.with_untracked(|fields| {
+				fields.when == crate::model::notifications::When::Now && fields.expires.is_empty()
+			});
+
+			if !draft.delivery.zone_chosen
+				&& unscheduled
+				&& let Some(zone) = delivery::browser_zone()
+				&& draft.delivery.zones.contains(&zone)
+			{
+				let _ = leptos::prelude::set_timeout(
+					move || {
+						scheduling
+							.fields
+							.update(|fields| fields.zone.clone_from(&zone));
+						scheduling
+							.zone_box
+							.update(|state| state.text.clone_from(&zone));
+					},
+					std::time::Duration::ZERO,
+				);
+			}
 		}
 
 		writing
@@ -251,20 +286,34 @@ impl Writing {
 		let revision = self.revision.get_untracked();
 		let message = self.message.get_untracked();
 		let audience = self.audience().target.get_untracked();
+		let delivery = self.delivery_to_save();
+		let carried = delivery.as_ref().map(|(_, change)| *change);
 
 		crate::spawn(async move {
-			let answer = send_save(id, revision, message, audience).await;
+			let answer = send_save(
+				id,
+				revision,
+				message,
+				audience,
+				delivery.map(|(fields, _)| fields),
+			)
+			.await;
 			let (_, again) = self.saving.get_value();
 			self.saving.set_value((false, false));
-			self.saved(answer, again);
+			self.saved(answer, again, carried);
 		});
 	}
 
-	/// What a save came to: the next revision, or why not.
-	fn saved(self, answer: Result<Saved, String>, again: bool) {
+	/// What a save came to: the next revision, or why not. `carried` is
+	/// the delivery's change the save carried, when it carried one.
+	fn saved(self, answer: Result<Saved, String>, again: bool, carried: Option<u32>) {
 		match answer {
 			Ok(Saved::Saved { revision }) => {
 				self.revision.set(revision);
+
+				if let Some(change) = carried {
+					self.delivery_saved(change);
+				}
 
 				if again {
 					self.save();
@@ -280,12 +329,22 @@ impl Writing {
 				)));
 			}
 			Ok(Saved::Refused(why)) if again => {
-				self.status.set(Standing::Refused(why));
+				self.refused(why);
 				self.save();
 			}
-			Ok(Saved::Refused(why)) => self.status.set(Standing::Refused(why)),
+			Ok(Saved::Refused(why)) => self.refused(why),
 			Err(why) => self.status.set(Standing::Offline(why)),
 		}
+	}
+
+	/// Says why a save was refused, beside the delivery too when it was the
+	/// delivery that was refused.
+	fn refused(self, why: String) {
+		if why.starts_with("The delivery isn't one") {
+			self.scheduling().problem.set(Some(why.clone()));
+		}
+
+		self.status.set(Standing::Refused(why));
 	}
 
 	/// Asks the service to measure the fields as they are.
@@ -331,6 +390,7 @@ async fn send_save(
 	revision: u32,
 	message: MessageFields,
 	audience: Option<leptoskit_notifications::SendTarget>,
+	delivery: Option<crate::model::notifications::DeliveryFields>,
 ) -> Result<Saved, String> {
 	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 	{
@@ -340,13 +400,14 @@ async fn send_save(
 			revision,
 			message,
 			audience,
+			delivery,
 		})
 		.await
 		.map_err(|error| error.message().to_owned())
 	}
 	#[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
 	{
-		let _ = (id, revision, message, audience);
+		let _ = (id, revision, message, audience, delivery);
 		Err("only a browser saves".to_owned())
 	}
 }
@@ -553,7 +614,7 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 		message.name.clone()
 	};
 	let subtitle = if draft.editable {
-		"A draft. It saves as you write, and nothing is sent from here yet."
+		"A draft. It saves as you write, and is sent only from its review."
 	} else {
 		"A draft. Your account can read drafts but not change them; the main site gives the roles \
 		 that can."
@@ -590,17 +651,8 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 						.class("min-w-0 flex-1 flex-col gap-5 max-xl:w-full")
 						.child(message_card(draft, &message, open, writing))
 						.child(audience::card(draft, writing))
-						.child(coming(
-							"3 · Delivery",
-							"composer-delivery",
-							"When it goes, when it expires, and a test on your own device come \
-							 after that.",
-						))
-						.child(coming(
-							"4 · Review",
-							"composer-review",
-							"Then a review of what will happen, and the button that sends it.",
-						)),
+						.child(delivery::card(draft, writing))
+						.child(review::card(draft, writing)),
 				)
 				.child(
 					View()
@@ -608,15 +660,6 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 						.child(proofs_card(draft, &message, &proofs)),
 				),
 		)
-}
-
-/// A card that says what comes later.
-fn coming(title: &str, id: &str, text: &str) -> Element {
-	components::card(title)
-		.aside("comes next")
-		.test_id(id)
-		.child(Text(text.to_owned()).class(style::MUTED))
-		.build()
 }
 
 /// A setter of one of the message's text fields.

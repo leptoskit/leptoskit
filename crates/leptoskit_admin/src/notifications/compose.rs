@@ -29,10 +29,15 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use leptoskit_admin_pages::model::Page;
 use leptoskit_admin_pages::model::notifications::Badge;
+use leptoskit_admin_pages::model::notifications::Checked;
 use leptoskit_admin_pages::model::notifications::Choice;
 use leptoskit_admin_pages::model::notifications::ChoicesOf;
 use leptoskit_admin_pages::model::notifications::Composer;
+use leptoskit_admin_pages::model::notifications::Delivery;
+use leptoskit_admin_pages::model::notifications::DeliveryFields;
+use leptoskit_admin_pages::model::notifications::Devices;
 use leptoskit_admin_pages::model::notifications::Draft;
+use leptoskit_admin_pages::model::notifications::Launched;
 use leptoskit_admin_pages::model::notifications::Limits;
 use leptoskit_admin_pages::model::notifications::MessageFields;
 use leptoskit_admin_pages::model::notifications::Meter;
@@ -42,10 +47,12 @@ use leptoskit_admin_pages::model::notifications::Proofs;
 use leptoskit_admin_pages::model::notifications::Provider;
 use leptoskit_admin_pages::model::notifications::Reach;
 use leptoskit_admin_pages::model::notifications::Saved;
+use leptoskit_admin_pages::model::notifications::Sending;
 use leptoskit_admin_pages::model::notifications::Sound;
 use leptoskit_admin_pages::model::notifications::Source;
 use leptoskit_admin_pages::model::notifications::State;
 use leptoskit_admin_pages::model::notifications::Tab;
+use leptoskit_admin_pages::model::notifications::TestOutcome;
 use leptoskit_admin_pages::ops::Compose;
 use leptoskit_admin_pages::ops::ComposePort;
 use leptoskit_auth::SignedIn;
@@ -75,6 +82,7 @@ use super::list;
 use crate::Admin;
 use crate::BASE;
 use crate::NotificationCapability;
+use crate::NotificationRoles;
 use crate::access;
 use crate::server;
 
@@ -114,6 +122,26 @@ pub(crate) fn router() -> Router {
 		.route(
 			&operation::<leptoskit_admin_pages::ops::ComposeArchive>(),
 			post(run::<leptoskit_admin_pages::ops::ComposeArchive>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeDevices>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeDevices>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeTest>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeTest>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeCheck>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeCheck>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeLaunch>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeLaunch>),
+		)
+		.route(
+			&operation::<leptoskit_admin_pages::ops::ComposeCancel>(),
+			post(run::<leptoskit_admin_pages::ops::ComposeCancel>),
 		)
 }
 
@@ -345,21 +373,31 @@ fn campaign_id(id: &str) -> rpc::Result<uuid::Uuid> {
 /// write: the service, and the name every change is made under.
 #[derive(Clone)]
 pub(crate) struct Composing {
-	connection: Connection,
+	pub(super) connection: Connection,
 	/// The signed-in admin, as the service records who acted.
-	who: String,
+	pub(super) who: String,
 	/// What sending to a large audience will need of them.
-	broadcasting: Broadcasting,
+	pub(super) broadcasting: Broadcasting,
+	/// Who the notifications service knows them as, for a test on their
+	/// own devices.
+	pub(super) person: Option<uuid::Uuid>,
+	/// Whether they signed in at the main site recently enough for a
+	/// broadcast.
+	pub(super) fresh: bool,
+	/// Who may do what, and how large an audience is a broadcast.
+	pub(super) roles: NotificationRoles,
+	/// The time zone the admin chose, which a schedule is said in.
+	pub(super) zone: String,
 }
 
 impl Composing {
 	/// What the service said, as an error the browser can read.
-	fn failed(&self, error: &FnError) -> rpc::Error {
+	pub(super) fn failed(&self, error: &FnError) -> rpc::Error {
 		rpc::Error::server(self.connection.explain(error).0)
 	}
 
 	/// Campaign `id` as the service holds it.
-	async fn read(&self, id: uuid::Uuid) -> rpc::Result<SavedCampaign> {
+	pub(super) async fn read(&self, id: uuid::Uuid) -> rpc::Result<SavedCampaign> {
 		self.connection
 			.call(leptoskit_notifications::campaign::Campaign { id })
 			.await
@@ -397,6 +435,7 @@ impl Composing {
 		revision: u32,
 		fields: &MessageFields,
 		audience: Option<SendTarget>,
+		delivery: Option<DeliveryFields>,
 	) -> rpc::Result<Saved> {
 		// The page sends an audience only once it is whole; one that isn't
 		// is refused here, so the draft keeps the last that was.
@@ -416,6 +455,16 @@ impl Composing {
 
 		if audience.is_some() {
 			draft.target = audience;
+		}
+
+		// When it goes, once the page changed it, as the service's
+		// schedule; one that has passed, or isn't one, is refused.
+		if let Some(delivery) = &delivery
+			&& let Err(problem) = super::delivery::schedule(delivery, &mut draft.spec, Utc::now())
+		{
+			return Ok(Saved::Refused(format!(
+				"The delivery isn't one: {problem}."
+			)));
 		}
 
 		let answer = self
@@ -567,10 +616,11 @@ impl Compose for Composing {
 		revision: u32,
 		message: MessageFields,
 		audience: Option<SendTarget>,
+		delivery: Option<DeliveryFields>,
 	) -> BoxFuture<'static, rpc::Result<Saved>> {
 		let this = self.clone();
 		async move {
-			this.save_fields(campaign_id(&id)?, revision, &message, audience)
+			this.save_fields(campaign_id(&id)?, revision, &message, audience, delivery)
 				.await
 		}
 		.boxed()
@@ -611,6 +661,45 @@ impl Compose for Composing {
 		async move { Ok(edit_href(this.copy(source).await?)) }.boxed()
 	}
 
+	fn devices(&self) -> BoxFuture<'static, rpc::Result<Devices>> {
+		let this = self.clone();
+		async move { this.own_devices().await }.boxed()
+	}
+
+	fn test(
+		&self,
+		id: String,
+		device: Option<String>,
+	) -> BoxFuture<'static, rpc::Result<Vec<TestOutcome>>> {
+		let this = self.clone();
+		async move { this.test_on_own(campaign_id(&id)?, device).await }.boxed()
+	}
+
+	fn check(&self, id: String) -> BoxFuture<'static, rpc::Result<Checked>> {
+		let this = self.clone();
+		async move { this.count_whole(campaign_id(&id)?).await }.boxed()
+	}
+
+	fn launch(
+		&self,
+		id: String,
+		revision: u32,
+		counted: u32,
+		confirmation: String,
+	) -> BoxFuture<'static, rpc::Result<Launched>> {
+		let this = self.clone();
+		async move {
+			this.send_it(campaign_id(&id)?, revision, counted, &confirmation)
+				.await
+		}
+		.boxed()
+	}
+
+	fn cancel(&self, id: String) -> BoxFuture<'static, rpc::Result<String>> {
+		let this = self.clone();
+		async move { this.stop(campaign_id(&id)?).await }.boxed()
+	}
+
 	fn archive(&self, id: String, revision: u32) -> BoxFuture<'static, rpc::Result<String>> {
 		let this = self.clone();
 		async move {
@@ -632,10 +721,38 @@ fn refused(error: &rpc::Error) -> Response {
 	server::no_store(response)
 }
 
-/// Who is calling, once they are a signed-in admin who may write
-/// notifications and the admin is connected to the service; otherwise why
-/// not, before the service is asked anything.
-async fn writer(admin: &Admin, me: Option<SignedIn>) -> Result<Composing, rpc::Error> {
+/// What each of the composer's operations needs of the signed-in admin.
+trait Needs {
+	const CAPABILITY: NotificationCapability;
+}
+
+macro_rules! needs {
+	($capability:ident: $($op:ident),+ $(,)?) => {
+		$(
+			impl Needs for leptoskit_admin_pages::ops::$op {
+				const CAPABILITY: NotificationCapability = NotificationCapability::$capability;
+			}
+		)+
+	};
+}
+
+needs!(Compose: ComposeNew, ComposeSave, ComposePreview, ComposeEstimate, ComposeChoices,
+	ComposeDuplicate, ComposeArchive, ComposeDevices, ComposeTest, ComposeCheck);
+needs!(Send: ComposeLaunch, ComposeCancel);
+
+/// The code a launch refuses with when a broadcast needs a fresh sign-in;
+/// [`run`] answers it as the page reads it.
+pub(super) const FRESH_SIGN_IN: &str = "fresh_sign_in";
+
+/// Who is calling, once they are a signed-in admin who may do `capability`
+/// with notifications and the admin is connected to the service;
+/// otherwise why not, before the service is asked anything.
+async fn writer(
+	admin: &Admin,
+	me: Option<SignedIn>,
+	capability: NotificationCapability,
+	headers: &HeaderMap,
+) -> Result<Composing, rpc::Error> {
 	let inner = admin.inner();
 	let Some(me) = me else {
 		return Err(rpc::Error::unauthorized("Sign in to the admin first."));
@@ -659,15 +776,34 @@ async fn writer(admin: &Admin, me: Option<SignedIn>) -> Result<Composing, rpc::E
 		));
 	}
 
+	if !admin.may(&roles, capability) {
+		return Err(rpc::Error::forbidden(
+			"Your account can't send notifications in this admin: it may write drafts and test \
+			 them on your own devices. The main site gives the roles that can send.",
+		));
+	}
+
 	let connection = inner.notifications.clone().ok_or_else(|| {
 		rpc::Error::not_found(
 			"The admin isn't connected to a notifications service: set \
 			 LEPTOSKIT_SERVICE_NOTIFICATIONS_URL and _TOKEN where it runs.",
 		)
 	})?;
-	let who = access::display_name(&inner.db, me.account)
+	let account = access::main_site_account(&inner.db, me.account)
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?;
+	let who = match &account {
+		Some(account) => account.email.clone().or_else(|| account.name.clone()),
+		None => None,
+	};
+	let who = match who {
+		Some(who) => who,
+		None => {
+			access::display_name(&inner.db, me.account)
+				.await
+				.map_err(|error| rpc::Error::server(error.to_string()))?
+		}
+	};
 	let broadcasting = Broadcasting::new(
 		&inner.notification_roles,
 		admin.may(&roles, NotificationCapability::Broadcast),
@@ -677,17 +813,29 @@ async fn writer(admin: &Admin, me: Option<SignedIn>) -> Result<Composing, rpc::E
 		connection,
 		who,
 		broadcasting,
+		person: account
+			.as_ref()
+			.and_then(|account| (inner.notification_person)(account)),
+		fresh: admin.signed_in_within(&me, crate::FRESH_SIGN_IN),
+		roles: inner.notification_roles.clone(),
+		zone: super::delivery::chosen_zone(headers)
+			.unwrap_or_else(|| super::delivery::DEFAULT_ZONE.to_owned()),
 	})
 }
 
 /// `POST {BASE}/rpc/<name>`: one of the composer's operations, run as the
 /// signed-in admin once they may write.
-async fn run<O>(Extension(admin): Extension<Admin>, me: Option<SignedIn>, body: Bytes) -> Response
+async fn run<O>(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	headers: HeaderMap,
+	body: Bytes,
+) -> Response
 where
-	O: rpc::Operation<Context = rpc::server::ActionCx> + DeserializeOwned,
+	O: rpc::Operation<Context = rpc::server::ActionCx> + DeserializeOwned + Needs,
 	O::Output: Serialize,
 {
-	let composing = match writer(&admin, me).await {
+	let composing = match writer(&admin, me, O::CAPABILITY, &headers).await {
 		Ok(composing) => composing,
 		Err(error) => return refused(&error),
 	};
@@ -705,14 +853,29 @@ where
 
 	match rpc::server::call_as(&admin.inner().db, identity, None, op).await {
 		Ok(output) => server::no_store(axum::Json(output).into_response()),
+		// A broadcast from someone who didn't sign in at the main site
+		// lately: the page sends them there, and back to the draft.
+		Err(rpc::Error::Refused { code, message, .. }) if code == FRESH_SIGN_IN => {
+			server::no_store(
+				(
+					StatusCode::FORBIDDEN,
+					axum::Json(serde_json::json!({ "error": FRESH_SIGN_IN, "sign_in": message })),
+				)
+					.into_response(),
+			)
+		}
 		Err(error) => refused(&error),
 	}
 }
 
 /// `POST {BASE}/notifications/new`: starts a draft as the signed-in admin
 /// and opens its composer.
-async fn new(Extension(admin): Extension<Admin>, me: Option<SignedIn>) -> Response {
-	let composing = match writer(&admin, me).await {
+async fn new(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	headers: HeaderMap,
+) -> Response {
+	let composing = match writer(&admin, me, NotificationCapability::Compose, &headers).await {
 		Ok(composing) => composing,
 		Err(error) => return refused(&error),
 	};
@@ -720,6 +883,95 @@ async fn new(Extension(admin): Extension<Admin>, me: Option<SignedIn>) -> Respon
 	match composing.start().await {
 		Ok(id) => Redirect::to(&edit_href(id)).into_response(),
 		Err(error) => refused(&error),
+	}
+}
+
+/// The delivery card for `spec`, on the wall of the zone the admin chose
+/// (`chosen`), or the one a local time names, or UTC; and, for someone who
+/// may write, their own devices to test on.
+async fn delivery_card(
+	admin: &Admin,
+	connection: &Connection,
+	account: Option<leptoskit_db::Id<leptoskit_auth::Account>>,
+	spec: &SendSpec,
+	chosen: Option<String>,
+) -> Delivery {
+	let zone = chosen
+		.clone()
+		.or_else(|| {
+			spec.local_time
+				.as_ref()
+				.map(|local| local.default_zone().to_owned())
+		})
+		.unwrap_or_else(|| super::delivery::DEFAULT_ZONE.to_owned());
+	let now = Utc::now();
+	let devices = match account {
+		None => Devices::default(),
+		Some(account) => {
+			let person = access::main_site_account(&admin.inner().db, account)
+				.await
+				.ok()
+				.flatten()
+				.and_then(|account| (admin.inner().notification_person)(&account));
+
+			super::launch::own_devices(connection, person)
+				.await
+				.unwrap_or_else(|error| {
+					Devices {
+						devices: Vec::new(),
+						note: Some(error.message().to_owned()),
+					}
+				})
+		}
+	};
+
+	Delivery {
+		fields: super::delivery::fields_of(spec, &zone),
+		zones: if account.is_some() {
+			super::delivery::zones()
+		} else {
+			Vec::new()
+		},
+		now: super::delivery::now_in(&zone, now),
+		problem: super::delivery::passed(spec, &zone, now),
+		words: super::delivery::words(spec, &zone),
+		zone_chosen: chosen.is_some(),
+		devices,
+	}
+}
+
+/// Who may send, said for the viewer holding `roles`.
+fn sending(admin: &Admin, roles: &[String]) -> Sending {
+	let may_send = admin.may(roles, NotificationCapability::Send);
+	let may_broadcast = admin.may(roles, NotificationCapability::Broadcast);
+	let broadcasting = Broadcasting::new(&admin.inner().notification_roles, may_broadcast);
+	let role = broadcasting.role();
+	let over = super::people(broadcasting.over);
+	let words = match (may_send, may_broadcast) {
+		(false, _) => {
+			"Your account may write drafts and test them on your own devices, but not send them. \
+			 The main site gives the roles that can."
+				.to_owned()
+		}
+		(true, false) => {
+			format!(
+				"Your account may send this. Sending to everyone, or to more than {over}, needs \
+				 {role}, which your account doesn't have."
+			)
+		}
+		(true, true) => {
+			format!(
+				"Your account may send this, and has {role}: sending to everyone, or to more than \
+				 {over}, also asks you to type the count and to have signed in within five \
+				 minutes."
+			)
+		}
+	};
+
+	Sending {
+		may_send,
+		may_broadcast,
+		words,
 	}
 }
 
@@ -732,11 +984,13 @@ async fn edit(
 	headers: HeaderMap,
 	Path(id): Path<String>,
 ) -> Response {
+	let account = me.as_ref().map(|me| me.account);
 	let gate = match super::routes::reader(&admin, me, &headers).await {
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
 	let editable = admin.may(&gate.roles, NotificationCapability::Compose);
+	let chosen = super::delivery::chosen_zone(&headers);
 	let (title, state) = match (
 		admin.inner().notifications.as_ref(),
 		id.parse::<uuid::Uuid>(),
@@ -809,6 +1063,15 @@ async fn edit(
 						offered,
 						estimate,
 						most_people: leptoskit_notifications::MAX_RECIPIENTS,
+						delivery: delivery_card(
+							&admin,
+							connection,
+							account.filter(|_| editable),
+							&campaign.draft.spec,
+							chosen.clone(),
+						)
+						.await,
+						sending: sending(&admin, &gate.roles),
 					};
 					(
 						campaign.draft.name.clone(),

@@ -184,8 +184,16 @@ async fn campaign(
 			)
 		}
 		(Some(connection), Ok(id)) => {
-			let (title, state) =
+			let (title, mut state) =
 				titled(results::campaign(connection, id, chrono::Utc::now()).await);
+
+			// Who may send may cancel what hasn't been seen yet.
+			if !admin.may(&gate.roles, NotificationCapability::Send)
+				&& let State::Connected(ledger) = &mut state
+			{
+				ledger.cancel = None;
+			}
+
 			(
 				if title.is_empty() {
 					"Campaign".to_owned()

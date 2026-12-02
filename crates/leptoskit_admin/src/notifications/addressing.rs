@@ -41,7 +41,7 @@ impl Broadcasting {
 	}
 
 	/// `the notifications.broadcast role`, `the owner or ops role`.
-	fn role(&self) -> String {
+	pub(crate) fn role(&self) -> String {
 		match self.roles.as_slice() {
 			[] => "the broadcast role".to_owned(),
 			[one] => format!("the {one} role"),

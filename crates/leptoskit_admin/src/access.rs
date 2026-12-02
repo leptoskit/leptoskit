@@ -217,6 +217,30 @@ pub(crate) async fn display_name(db: &Db, account: Id<Account>) -> Result<String
 		}))
 }
 
+/// Who someone is at the main site: their account's id there, and the
+/// email and name it released, when the admin has them.
+pub(crate) async fn main_site_account(
+	db: &Db,
+	account: Id<Account>,
+) -> Result<Option<crate::MainSiteAccount>, AdminError> {
+	let db = db.system("admin: who is signed in");
+	let identity = Identity::query()
+		.filter(|identity| {
+			identity.account_id.eq(account) & identity.provider.eq(PROVIDER.to_owned())
+		})
+		.first(&db)
+		.await
+		.map_err(AdminError::database)?;
+
+	Ok(identity.map(|identity| {
+		crate::MainSiteAccount {
+			subject: identity.subject,
+			email: identity.email,
+			name: identity.name,
+		}
+	}))
+}
+
 /// Reads someone's preferences.
 pub(crate) async fn preferences(db: &Db, account: Id<Account>) -> Result<Preferences, AdminError> {
 	let db = db.system("admin: preferences");
