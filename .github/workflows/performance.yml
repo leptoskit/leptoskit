@@ -387,11 +387,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/perf
+          # macOS runs bash 3.2, where `set -u` rejects an empty array, so
+          # the host build names its platform too.
           if [ "$PLATFORM" = ios ]; then
             xcrun simctl bootstatus "$SIMULATOR_UDID" -b
             device=(--platform ios --device "$SIMULATOR_UDID")
           else
-            device=()
+            device=(--platform host)
           fi
           deno run -A benchmarks/scripts/native_bench.ts "${device[@]}" \
             --out target/perf/head.json --subject head \
