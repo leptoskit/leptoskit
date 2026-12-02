@@ -166,4 +166,3 @@ Once the platform is installed, [cloud-release-rollouts.md](cloud-release-rollou
 ## Not validated and not done
 
 No live provider apply, node boot, chart install, server-side schema check, WireGuard connectivity, gVisor isolation drill, NetworkPolicy packet test, public TLS issuance, registry push/pull round trip, sleep/wake traffic check, or CNPG backup/restore drill has been exercised against real cloud accounts yet. Offline unit tests and deterministic snapshots verify generated OpenTofu JSON, bootstrap scripts, Kubernetes manifests (`00`–`60`), `up` orchestration, and `verify` checks. Production HA storage and automated credential rotation remain operator work. Do not declare a live deployment production-ready until `leptoskit-cloud-platform verify --probe-isolation` and the remaining acceptance drills have recorded results against real cloud accounts.
-
