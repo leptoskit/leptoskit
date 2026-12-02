@@ -108,6 +108,32 @@ impl XrPlugin {
 		config
 	}
 
+	/// Starts or configures the session, and waits for it to run while the app
+	/// is out of sight, so the guest is told what it got. A start the guest
+	/// gave up on by then never runs.
+	async fn run(
+		&self,
+		method: MethodId,
+		payload: &[u8],
+		cancellation: &CancellationToken,
+	) -> Result<Vec<u8>, Error> {
+		let config = self.limited(decode(payload)?);
+
+		if method == START {
+			self.runtime.start(config)?;
+		} else {
+			self.runtime.configure(config)?;
+		}
+
+		let mut settled = self.runtime.settled();
+
+		if method == START {
+			settled = settled.abandon_on_drop();
+		}
+
+		Ok(encode(&cancellable(cancellation, settled).await?))
+	}
+
 	fn call(&self, method: MethodId, payload: &[u8]) -> Result<Vec<u8>, Error> {
 		let runtime = &self.runtime;
 
@@ -120,8 +146,6 @@ impl XrPlugin {
 				let request = decode::<Prepare>(payload)?;
 				encode(&runtime.prepare(request.mode, request.install))
 			}
-			START => encode(&runtime.start(self.limited(decode(payload)?))?),
-			CONFIGURE => encode(&runtime.configure(self.limited(decode(payload)?))?),
 			HIT_TEST => encode(&runtime.hit_test(&decode(payload)?)?),
 			ADD_ANCHOR => {
 				let request = decode::<AddAnchor>(payload)?;
@@ -192,12 +216,15 @@ impl AsyncPlugin for XrPlugin {
 				return Err(Error::Cancelled);
 			}
 
-			let reply = if method == NEXT_FRAME {
-				let request = decode::<NextFrame>(&payload)?;
-				let frame = cancellable(&cancellation, self.runtime.next_frame(request)).await?;
-				encode(&frame)
-			} else {
-				self.call(method, &payload)?
+			let reply = match method {
+				NEXT_FRAME => {
+					let request = decode::<NextFrame>(&payload)?;
+					let frame =
+						cancellable(&cancellation, self.runtime.next_frame(request)).await?;
+					encode(&frame)
+				}
+				START | CONFIGURE => self.run(method, &payload, &cancellation).await?,
+				_ => self.call(method, &payload)?,
 			};
 
 			Ok(Bytes::from(reply).into())
@@ -230,9 +257,15 @@ pub fn from_context(context: &AppContext, options_json: &str) -> Result<XrPlugin
 	#[cfg(not(all(target_os = "android", feature = "quest")))]
 	let immersive = None;
 
+	let lifecycle = context.lifecycle.clone();
 	let runtime = match &options.replay {
-		Some(path) => XrRuntime::new(replay(&context.data_dir, path, options.replay_loop)?),
-		None => XrRuntime::new(platform_backend(context, immersive.as_ref())),
+		Some(path) => {
+			XrRuntime::with_lifecycle(
+				replay(&context.data_dir, path, options.replay_loop)?,
+				lifecycle,
+			)
+		}
+		None => XrRuntime::with_lifecycle(platform_backend(context, immersive.as_ref()), lifecycle),
 	};
 
 	// A depth crate's estimator, installed before or after.

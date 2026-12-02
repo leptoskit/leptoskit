@@ -352,6 +352,52 @@ fn a_host_without_a_display_link_never_leaves_a_guest_waiting() {
 }
 
 #[test]
+fn a_cancelled_lifecycle_wait_is_dropped_without_the_platform() {
+	use leptoskit_bridge::lifecycle::AppState;
+	use leptoskit_bridge::lifecycle::CHANGED;
+	use leptoskit_bridge::lifecycle::LIFECYCLE_PLUGIN;
+
+	let mut diagnostic = MaybeUninit::uninit();
+	// SAFETY: All app accesses are exclusive and the input lives for the call.
+	unsafe {
+		let app = create(
+			FRAME_GUEST.as_ptr(),
+			FRAME_GUEST.len(),
+			diagnostic.as_mut_ptr(),
+			|_| Ok(()),
+		);
+		assert!(!app.is_null());
+		assert_eq!(lk_app_enable_lifecycle(app, 0), 0);
+		assert_eq!(lk_app_start(app, 100.0, 100.0), 0);
+		let [wait, malformed] = [vec![AppState::Active.code()], vec![3]].map(|from| {
+			(*app).with_host(|host| {
+				let plugin = host.plugins().resolve(LIFECYCLE_PLUGIN).unwrap();
+				host.plugins()
+					.submit(plugin, CHANGED, Bytes::from(from))
+					.unwrap()
+			})
+		});
+
+		// Neither call is the platform's, and the malformed one fails at once.
+		let mut request = MaybeUninit::<NativeRequest>::uninit();
+		assert_eq!(lk_app_next_request(app, request.as_mut_ptr()), 0);
+		(*app).with_host(|host| {
+			assert_eq!(host.plugins().result(wait), Ok(None));
+			assert_eq!(
+				host.plugins().result(malformed),
+				Ok(Some(&Err(Error::InvalidArgument)))
+			);
+		});
+
+		(*app)
+			.with_host(|host| host.plugins().cancel(wait))
+			.unwrap();
+		assert_eq!((*app).next_cancelled(), None);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
 fn the_frame_clock_rejects_a_missing_app() {
 	// SAFETY: Each function checks for a null app before using it.
 	unsafe {

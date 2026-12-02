@@ -13,6 +13,8 @@ description = "Bounded binary calls and events between LeptosKit guests and nati
 [features]
 guest = []
 async-host = ["dep:tokio-util"]
+# The browser's side of what a guest asks the host for.
+web = ["dep:futures", "dep:gloo-events", "dep:web-sys"]
 # Records every call's timeline for leptoskit's devtools; see `devtools`.
 devtools = ["dep:leptoskit_devtools_protocol"]
 
@@ -25,6 +27,11 @@ thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio-util = { version = "0.7", features = ["rt"], optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+futures = { workspace = true, optional = true }
+gloo-events = { version = "0.2", optional = true }
+web-sys = { workspace = true, optional = true, features = ["Document", "EventTarget", "VisibilityState", "Window"] }
 
 [dev-dependencies]
 leptoskit_log = { workspace = true, features = ["testing"] }

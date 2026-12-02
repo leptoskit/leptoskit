@@ -14,6 +14,7 @@ use super::Viewport;
 use super::XrFrame;
 use super::camera::upright_fov;
 use super::camera::upright_transform;
+use super::runtime::target;
 use crate::image::CameraImage;
 use crate::math::Fov;
 use crate::math::Pose;
@@ -27,6 +28,8 @@ use crate::types::*;
 /// The vertical field of view an orientation session renders with: a
 /// phone camera's, so a scene looks the same size as in AR.
 const VERTICAL_FOV: f32 = 1.05;
+/// Seconds between tries to open a camera the platform took.
+const REOPEN_PERIOD: f64 = 1.0;
 
 /// A device's rotation, as the platform's rotation-vector or attitude sensor
 /// reports it.
@@ -55,11 +58,16 @@ pub trait OrientationSource: Send {
 /// turned upright and cropped to the screen, and render with the camera's
 /// field of view so the scene keeps the picture's scale. Without the
 /// camera permission such a session starts without the picture, unless it
-/// requires it.
+/// requires it. A camera the platform takes back, such as for another app, is
+/// closed, and opened again when it can be.
 pub struct OrientationBackend<S> {
 	source: S,
 	camera: Option<Box<dyn CameraSource>>,
 	filming: bool,
+	/// When to open the camera again, for a session that lost it.
+	reopen_at: Option<f64>,
+	/// Whether the paused session had, or was trying to reopen, the camera.
+	paused_filming: bool,
 	viewport: Viewport,
 	running: bool,
 	recentre: Option<Quat>,
@@ -84,6 +92,8 @@ impl<S: OrientationSource> OrientationBackend<S> {
 			source,
 			camera: None,
 			filming: false,
+			reopen_at: None,
+			paused_filming: false,
 			viewport: Viewport::default(),
 			running: false,
 			recentre: None,
@@ -105,14 +115,25 @@ impl<S: OrientationSource> OrientationBackend<S> {
 	}
 
 	/// Opens or closes the camera for `features`, returning the features
-	/// that work.
-	fn film(&mut self, config: &SessionConfig, mut features: Features) -> Result<Features, Error> {
+	/// that work. A session that `held` the camera keeps the feature while
+	/// something else has it, and opens it later.
+	fn film(
+		&mut self,
+		config: &SessionConfig,
+		mut features: Features,
+		held: bool,
+	) -> Result<Features, Error> {
 		let wanted = features.contains(Features::CAMERA_IMAGE);
+		let held = held || self.reopen_at.take().is_some();
 
 		match self.camera.as_mut() {
 			Some(camera) if wanted && !self.filming => {
 				match camera.start() {
 					Ok(()) => self.filming = true,
+					Err(error) if held && error != Error::PermissionDenied => {
+						log::warn!(target: &target(), "cannot open the camera yet: {error:?}");
+						self.reopen_at = Some(f64::NEG_INFINITY);
+					}
 					Err(error) if config.required.contains(Features::CAMERA_IMAGE) => {
 						return Err(error);
 					}
@@ -128,6 +149,60 @@ impl<S: OrientationSource> OrientationBackend<S> {
 		}
 
 		Ok(features)
+	}
+
+	/// Closes a camera the platform took, and opens it again when it can.
+	fn keep_filming(&mut self, time: f64) {
+		let Some(camera) = self.camera.as_mut() else {
+			return;
+		};
+
+		if self.filming && !camera.running() {
+			log::warn!(target: &target(), "the platform took the camera: closing it to try again");
+			camera.stop();
+			self.filming = false;
+			self.reopen_at = Some(time + REOPEN_PERIOD);
+		}
+
+		if self.reopen_at.is_none_or(|at| time < at) {
+			return;
+		}
+
+		match camera.start() {
+			Ok(()) => {
+				log::info!(target: &target(), "opened the camera again");
+				self.filming = true;
+				self.reopen_at = None;
+			}
+			Err(Error::PermissionDenied) => {
+				log::warn!(target: &target(), "the camera is no longer allowed");
+				self.reopen_at = None;
+			}
+			Err(error) => {
+				log::warn!(target: &target(), "cannot open the camera yet: {error:?}");
+				self.reopen_at = Some(time + REOPEN_PERIOD);
+			}
+		}
+	}
+
+	fn begin(
+		&mut self,
+		config: &SessionConfig,
+		features: Features,
+		held: bool,
+	) -> Result<Started, Error> {
+		self.source.start()?;
+		let features = match self.film(config, features, held) {
+			Ok(features) => features,
+			Err(error) => {
+				self.source.stop();
+				return Err(error);
+			}
+		};
+		self.running = true;
+		self.recentre = None;
+		self.last_time = None;
+		Ok(Started::new(ReferenceSpace::Local, features))
 	}
 
 	fn frame(&mut self, time: f64, device: Quat) -> XrFrame {
@@ -208,29 +283,20 @@ impl<S: OrientationSource> Backend for OrientationBackend<S> {
 	}
 
 	fn start(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
-		self.source.start()?;
-		let features = match self.film(config, features) {
-			Ok(features) => features,
-			Err(error) => {
-				self.source.stop();
-				return Err(error);
-			}
-		};
-		self.running = true;
-		self.recentre = None;
-		self.last_time = None;
-		Ok(Started::new(ReferenceSpace::Local, features))
+		self.begin(config, features, false)
 	}
 
 	fn configure(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
-		let features = self.film(config, features)?;
+		let features = self.film(config, features, false)?;
 		Ok(Started::new(ReferenceSpace::Local, features))
 	}
 
-	fn update(&mut self, _time: f64) -> Result<Option<XrFrame>, Error> {
+	fn update(&mut self, time: f64) -> Result<Option<XrFrame>, Error> {
 		if !self.running {
 			return Err(Error::Unavailable);
 		}
+
+		self.keep_filming(time);
 
 		let Some((time, device)) = self.source.latest() else {
 			return Ok(None);
@@ -248,7 +314,24 @@ impl<S: OrientationSource> Backend for OrientationBackend<S> {
 		self.viewport = viewport;
 	}
 
+	fn pause(&mut self) {
+		let filming = self.filming || self.reopen_at.is_some();
+		self.stop();
+		self.paused_filming = filming;
+	}
+
+	/// The sensor may count its heading from elsewhere now, so the world is
+	/// the way the device looks again, as when it started.
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		let started = self.begin(config, features, self.paused_filming)?;
+		self.paused_filming = false;
+		Ok(started)
+	}
+
 	fn stop(&mut self) {
+		self.reopen_at = None;
+		self.paused_filming = false;
+
 		if self.running {
 			self.source.stop();
 			self.running = false;

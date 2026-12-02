@@ -17,6 +17,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::lifecycle::AppLifecycle;
+
 /// Callback invoked when the last [`PlatformContext`] clone drops.
 pub type ReleasePlatformContext =
 	unsafe extern "C" fn(platform_vm: *mut c_void, platform_context: *mut c_void);
@@ -170,6 +172,9 @@ pub struct AppContext {
 	/// Optional platform-native host handles (`JavaVM`/`Context` on Android,
 	/// presentation-owner resolver on Apple).
 	pub platform: Option<PlatformContext>,
+	/// The app's lifecycle, for plugins that may use a device only while the
+	/// app is on screen.
+	pub lifecycle: AppLifecycle,
 }
 
 impl AppContext {
@@ -181,6 +186,7 @@ impl AppContext {
 			data_dir,
 			cache_dir,
 			platform: None,
+			lifecycle: AppLifecycle::default(),
 		}
 	}
 

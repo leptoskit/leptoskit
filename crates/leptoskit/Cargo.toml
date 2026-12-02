@@ -287,6 +287,8 @@ devtools = [
 ]
 web = [
 	"leptoskit_native/web",
+	"dep:leptoskit_bridge",
+	"leptoskit_bridge/web",
 	"leptoskit_3d?/web",
 	"leptoskit_devtools?/web",
 	"leptoskit_l10n?/web",

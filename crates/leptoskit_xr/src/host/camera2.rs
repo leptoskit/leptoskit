@@ -16,12 +16,15 @@ use std::ffi::c_char;
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use leptoskit_bridge::Error;
 
 use super::CameraSource;
 use super::CapturedImage;
 use super::Intrinsics;
+use super::runtime::target;
 use crate::image::ycbcr_from_yuv420;
 
 /// The most pixels a stream may have: enough for a sharp background on a
@@ -91,7 +94,31 @@ struct SessionCallbacks {
 }
 
 unsafe extern "C" fn ignore_state(_: *mut c_void, _: *mut c_void) {}
-unsafe extern "C" fn ignore_error(_: *mut c_void, _: *mut c_void, _: i32) {}
+
+/// Another app, or the system, took the camera. Closing the device here would
+/// wait for this callback, so the source is told and closes it on its own
+/// thread.
+///
+/// # Safety
+///
+/// `lost` is the `AtomicBool` of the [`Open`] that opened the device, which it
+/// closes before dropping.
+unsafe extern "C" fn disconnected(lost: *mut c_void, _: *mut c_void) {
+	log::warn!(target: &target(), "the camera was disconnected");
+	// SAFETY: As above.
+	unsafe { &*lost.cast::<AtomicBool>() }.store(true, Ordering::Release);
+}
+
+/// The camera failed, with one of `ERROR_CAMERA_IN_USE` and its neighbours.
+///
+/// # Safety
+///
+/// As [`disconnected`].
+unsafe extern "C" fn failed(lost: *mut c_void, _: *mut c_void, code: i32) {
+	log::warn!(target: &target(), "the camera failed with error {code}");
+	// SAFETY: As above.
+	unsafe { &*lost.cast::<AtomicBool>() }.store(true, Ordering::Release);
+}
 
 macro_rules! library {
 	($api:ident, $file:literal, $($name:ident: fn($($argument:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
@@ -193,6 +220,8 @@ struct Open {
 	container: *mut c_void,
 	session: *mut c_void,
 	callbacks: Box<DeviceCallbacks>,
+	/// Set by the device's callbacks: the platform took the camera.
+	lost: Arc<AtomicBool>,
 	session_callbacks: Box<SessionCallbacks>,
 	manager: Manager,
 }
@@ -209,6 +238,7 @@ impl Drop for Open {
 			}
 			if !self.device.is_null() {
 				(camera.ACameraDevice_close)(self.device);
+				log::info!(target: &target(), "closed the camera");
 			}
 			if !self.request.is_null() {
 				(camera.ACaptureRequest_free)(self.request);
@@ -268,6 +298,7 @@ impl Camera2Source {
 
 	fn connect(choice: &Choice) -> Result<Open, Error> {
 		let (camera, media) = apis().ok_or(Error::Unavailable)?;
+		let lost = Arc::new(AtomicBool::new(false));
 		let mut open = Open {
 			camera,
 			media,
@@ -279,10 +310,11 @@ impl Camera2Source {
 			container: std::ptr::null_mut(),
 			session: std::ptr::null_mut(),
 			callbacks: Box::new(DeviceCallbacks {
-				context: std::ptr::null_mut(),
-				disconnected: ignore_state,
-				error: ignore_error,
+				context: Arc::as_ptr(&lost).cast_mut().cast(),
+				disconnected,
+				error: failed,
 			}),
+			lost,
 			session_callbacks: Box::new(SessionCallbacks {
 				context: std::ptr::null_mut(),
 				closed: ignore_state,
@@ -295,7 +327,10 @@ impl Camera2Source {
 			match status {
 				OK => Ok(()),
 				PERMISSION_DENIED => Err(Error::PermissionDenied),
-				_ => Err(Error::Native),
+				status => {
+					log::warn!(target: &target(), "opening the camera failed with status {status}");
+					Err(Error::Native)
+				}
 			}
 		};
 		let (width, height) = choice.size;
@@ -419,6 +454,7 @@ impl CameraSource for Camera2Source {
 		let choice = self.choice.clone().ok_or(Error::Unavailable)?;
 		self.open = Some(Self::connect(&choice)?);
 		self.latest = None;
+		log::info!(target: &target(), "opened camera {:?}", choice.id);
 		Ok(())
 	}
 
@@ -430,6 +466,12 @@ impl CameraSource for Camera2Source {
 		}
 
 		self.latest.clone()
+	}
+
+	fn running(&self) -> bool {
+		self.open
+			.as_ref()
+			.is_some_and(|open| !open.lost.load(Ordering::Acquire))
 	}
 
 	fn stop(&mut self) {

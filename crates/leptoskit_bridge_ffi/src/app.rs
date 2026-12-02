@@ -21,6 +21,8 @@ use leptoskit_bridge::MethodId;
 use leptoskit_bridge::Plugin;
 use leptoskit_bridge::PluginId;
 use leptoskit_bridge::Reply;
+use leptoskit_bridge::lifecycle::AppLifecycle;
+use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_log::target;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
@@ -38,6 +40,7 @@ mod devtools;
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
 mod guest;
+mod lifecycle;
 mod render;
 #[cfg(not(target_arch = "wasm32"))]
 mod rive;
@@ -165,6 +168,7 @@ impl NativeAppContext {
 				data_dir: path(self.data_dir, self.data_dir_len)?,
 				cache_dir: path(self.cache_dir, self.cache_dir_len)?,
 				platform,
+				lifecycle: AppLifecycle::default(),
 			})
 		}
 	}
@@ -197,6 +201,8 @@ pub unsafe fn create_with_context(
 	unsafe {
 		create_reporting(wasm, len, error, |app| {
 			let context = context.map_err(|error| format!("app context: {error:?}"))?;
+			// The plugins read the state the host writes through the app.
+			app.lifecycle = context.lifecycle.clone();
 			install(app, &context).map_err(|error| app.registration_failure(error))
 		})
 	}
@@ -222,6 +228,13 @@ pub struct App {
 	frame_plugin: Option<PluginId>,
 	/// Guest calls waiting for the next display frame.
 	frame_waiters: Vec<CallId>,
+	/// The app's lifecycle as the platform reports it, shared with the Rust
+	/// plugins.
+	lifecycle: AppLifecycle,
+	/// The lifecycle as the guest reads it, on a host that reports it
+	/// ([`Self::enable_lifecycle`]); elsewhere the guest's calls report
+	/// `Unavailable`.
+	guest_lifecycle: Option<lifecycle::GuestLifecycle>,
 	/// Leaves layout-only containers out of the platform's view tree.
 	flattener: leptoskit_native::flatten::Flattener,
 	nodes: BTreeMap<usize, NodeId>,
@@ -283,6 +296,8 @@ impl App {
 			workers: BTreeMap::new(),
 			frame_plugin: None,
 			frame_waiters: Vec::new(),
+			lifecycle: AppLifecycle::default(),
+			guest_lifecycle: None,
 			flattener: leptoskit_native::flatten::Flattener::default(),
 			nodes: BTreeMap::new(),
 			error: String::new(),
@@ -495,8 +510,9 @@ impl App {
 	}
 
 	/// Every plugin answered in Rust, whose calls never reach the platform's
-	/// plugin router. The interpreter's own (its timer), the frame clock, and
-	/// each plugin [`Self::install`] took are answered in this app. Worker and
+	/// plugin router. The interpreter's own (its timer), the frame clock, the
+	/// lifecycle, and each plugin [`Self::install`] took are answered in this
+	/// app. Worker and
 	/// async plugins reach the platform only as the Rust job [`lk_app_worker`]
 	/// or `lk_app_async` makes of each call, for its executor to run.
 	pub fn rust_plugins(&self) -> Vec<PluginId> {
@@ -507,6 +523,7 @@ impl App {
 		let plugins = host
 			.served_plugins()
 			.chain(self.frame_plugin)
+			.chain(self.guest_lifecycle.as_ref().map(|guest| guest.plugin))
 			.chain(self.plugins.keys().map(|id| PluginId(*id)))
 			.chain(self.workers.keys().map(|id| PluginId(*id)));
 
@@ -517,8 +534,8 @@ impl App {
 	}
 
 	/// Routes cancellation through the same service owner as native requests.
-	/// A cancelled frame request or timer is dropped here: the platform never
-	/// saw it, and the host's timer stops before its deadline.
+	/// A cancelled frame request, lifecycle wait, or timer is dropped here: the
+	/// platform never saw it, and the host's timer stops before its deadline.
 	pub fn next_cancelled(&mut self) -> Option<CallId> {
 		loop {
 			let id = self
@@ -528,6 +545,14 @@ impl App {
 
 			if let Some(index) = self.frame_waiters.iter().position(|waiter| *waiter == id) {
 				self.frame_waiters.swap_remove(index);
+				continue;
+			}
+
+			if self
+				.guest_lifecycle
+				.as_mut()
+				.is_some_and(|guest| guest.cancel(id))
+			{
 				continue;
 			}
 
@@ -605,6 +630,66 @@ impl App {
 		}
 
 		Ok(())
+	}
+
+	/// Offers the guest the app's lifecycle, starting from `state`, which the
+	/// Rust plugins see at once. Call it before starting the guest, and only
+	/// from a host that reports every later change: it promises plugins that
+	/// [`AppState::Background`] holds whenever the app is not on screen.
+	pub fn enable_lifecycle(&mut self, state: AppState) -> Result<(), Error> {
+		use leptoskit_bridge::lifecycle::CHANGED;
+		use leptoskit_bridge::lifecycle::LIFECYCLE_PLUGIN;
+		use leptoskit_bridge::lifecycle::STATE;
+
+		if self.started || self.guest_lifecycle.is_some() {
+			return Err(Error::Busy);
+		}
+
+		// Before the guest can ask a plugin for anything.
+		self.lifecycle.set(state);
+		let bridge = self.host_mut().plugins();
+		let id = bridge.register(LIFECYCLE_PLUGIN, [STATE, CHANGED])?;
+		bridge.grant(id, STATE, true)?;
+		bridge.grant(id, CHANGED, true)?;
+		self.guest_lifecycle = Some(lifecycle::GuestLifecycle::new(id, state));
+		Ok(())
+	}
+
+	/// The app's lifecycle, as its host reports it.
+	#[must_use]
+	pub fn lifecycle(&self) -> &AppLifecycle {
+		&self.lifecycle
+	}
+
+	/// Answers the guest calls waiting for the lifecycle to change, then lets
+	/// the guest run.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn deliver_lifecycle(&mut self, state: AppState) -> i32 {
+		let Some(guest) = self.guest_lifecycle.as_mut() else {
+			return 0;
+		};
+		let answered = guest.deliver(state);
+
+		if answered.is_empty() {
+			return 0;
+		}
+
+		for id in answered {
+			let reply = Ok(lifecycle::reply(state));
+
+			match self.host_mut().plugins().complete(id, reply) {
+				// The guest stopped waiting between the request and the change.
+				Ok(()) | Err(Error::InvalidCall) => {}
+				Err(error) => {
+					self.fail(format!("deliver the app lifecycle: {error:?}"));
+
+					return -1;
+				}
+			}
+		}
+
+		let result = self.host_mut().wake_plugins();
+		self.record(result)
 	}
 
 	/// Installs a selected Rust plugin and grants its declared methods.
@@ -839,6 +924,18 @@ impl App {
 				return Ok(NextRequest::Idle);
 			};
 
+			if let Some(guest) = self
+				.guest_lifecycle
+				.as_mut()
+				.filter(|guest| guest.plugin == request.plugin)
+			{
+				if let Some(reply) = guest.answer(&request) {
+					self.complete_inline(request.id, reply)?;
+				}
+
+				continue;
+			}
+
 			let Some(plugin) = self.plugins.get_mut(&request.plugin.0) else {
 				return Ok(NextRequest::Platform(request));
 			};
@@ -865,20 +962,27 @@ impl App {
 				Err(Error::Native)
 			});
 
-			if let Err(error) = self.host_mut().plugins().complete(request.id, reply) {
-				self.fail(format!("complete Rust plugin: {error:?}"));
-
-				return Err(());
-			}
-
-			let result = self.host_mut().wake_plugins();
-
-			if self.record(result) != 0 {
-				return Err(());
-			}
+			self.complete_inline(request.id, reply)?;
 		}
 
 		Ok(NextRequest::Yield)
+	}
+
+	/// Completes a call answered in this app, then lets the guest run.
+	fn complete_inline(&mut self, id: CallId, reply: Result<Bytes, Error>) -> Result<(), ()> {
+		if let Err(error) = self.host_mut().plugins().complete(id, reply) {
+			self.fail(format!("complete Rust plugin: {error:?}"));
+
+			return Err(());
+		}
+
+		let result = self.host_mut().wake_plugins();
+
+		if self.record(result) == 0 {
+			Ok(())
+		} else {
+			Err(())
+		}
 	}
 }
 
@@ -1476,6 +1580,36 @@ pub unsafe extern "C" fn lk_app_enable_frames(app: *mut App) -> i32 {
 			-1
 		}
 	}
+}
+
+/// Offers the guest the app's lifecycle, starting from `state`: 0 on screen
+/// and receiving input, 1 on screen but not receiving input, 2 not on screen.
+/// Call before [`lk_app_start`] or [`lk_guest_spawn`], and only from a host
+/// that reports every later change with [`lk_guest_set_lifecycle`] (a host
+/// with no interface stays 2). Rust plugins that use the camera run it only
+/// while the app is on screen, so a host that reports 2 late, or not at all,
+/// leaves it running out of sight. Zero on success, negative on failure.
+///
+/// # Safety
+/// `app` is exclusively borrowed on its owning thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_enable_lifecycle(app: *mut App, state: i32) -> i32 {
+	// SAFETY: The embedding host owns the app.
+	let (Some(app), Some(state)) = (unsafe { app.as_mut() }, decode_app_state(state)) else {
+		return -1;
+	};
+
+	match app.enable_lifecycle(state) {
+		Ok(()) => 0,
+		Err(error) => {
+			app.fail(format!("enable the app lifecycle: {error:?}"));
+			-1
+		}
+	}
+}
+
+fn decode_app_state(state: i32) -> Option<AppState> {
+	u8::try_from(state).ok().and_then(AppState::from_code)
 }
 
 /// Reports whether the guest waits for a display frame (1) or not (0).

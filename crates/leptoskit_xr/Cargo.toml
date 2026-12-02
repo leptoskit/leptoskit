@@ -44,7 +44,7 @@ unavailable = true
 [features]
 guest = ["leptoskit_bridge/guest"]
 # The runtime and the platform backends.
-host = []
+host = ["dep:leptoskit_log", "dep:log"]
 # The plugin generated hosts register; turns on `host`.
 async-host = ["host", "leptoskit_bridge/async-host", "dep:serde", "dep:serde_json"]
 # The OpenXR backend, for Meta Quest, Android XR, and PC headsets.
@@ -78,6 +78,8 @@ web = [
 glam = { workspace = true, optional = true }
 leptoskit_3d = { workspace = true, optional = true, features = ["renderer"] }
 leptoskit_bridge = { workspace = true }
+leptoskit_log = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 serde_json = { workspace = true, optional = true }
 

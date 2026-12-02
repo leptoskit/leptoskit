@@ -17,6 +17,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use leptoskit_bridge::Error;
+use leptoskit_bridge::lifecycle::AppLifecycle;
 
 use super::Backend;
 use super::CameraFrame;
@@ -39,6 +40,9 @@ const IDLE_PERIOD: Duration = Duration::from_millis(50);
 /// Frames arriving this much early still count as due, so a 60 Hz source
 /// delivering at 59.9 Hz does not halve a 60 Hz guest rate.
 const RATE_SLACK: f64 = 0.002;
+/// How long a session waits before trying again to resume a backend that
+/// failed to, such as while another app still holds the camera.
+const RESUME_RETRY: Duration = Duration::from_secs(1);
 
 /// One backend and at most one session, shared by the plugin that serves the
 /// guest and the renderer that draws the frames.
@@ -46,11 +50,28 @@ const RATE_SLACK: f64 = 0.002;
 /// Something must call [`XrRuntime::update`] once per display frame while a
 /// session runs: the renderer's frame loop, or the [`Driver`] thread from
 /// [`XrRuntime::drive`] when nothing renders.
+///
+/// # While the app is out of sight
+///
+/// A handheld session ([`Mode::PhoneAr`] or [`Mode::Orientation`]) runs its
+/// backend, and so the camera, only while the app is on screen
+/// ([`AppState::is_visible`](leptoskit_bridge::lifecycle::AppState::is_visible)).
+/// The trigger is being *stopped*, not *paused*: a system permission dialog
+/// pauses the app but leaves it on screen, and so does another app beside it,
+/// and neither ends what the person is looking at.
+///
+/// Out of sight, the session stays but nothing runs: starting or configuring
+/// one records the configuration and opens nothing, [`XrRuntime::update`]
+/// returns no frames, and frame requests wait. Back on screen, the next update
+/// applies the recorded configuration, and [`XrRuntime::session`] reports what
+/// it got. Headset sessions are left to their runtime, which owns their
+/// lifecycle and camera.
 pub struct XrRuntime {
 	state: Mutex<State>,
 	external_driver: AtomicBool,
 	clock: Instant,
 	listener: Mutex<Option<Listener>>,
+	lifecycle: AppLifecycle,
 }
 
 /// Called after a session starts, changes, or stops.
@@ -69,10 +90,24 @@ struct State {
 	waiters: Vec<Waker>,
 	estimator: Option<Box<dyn DepthEstimator>>,
 	presented: Option<u32>,
+	/// The session that last ended by failing to come back on screen.
+	failed: Option<(u64, Error)>,
+}
+
+/// What a session's backend is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Running {
+	/// Nothing yet: the session was asked for out of sight.
+	Recorded,
+	Live,
+	/// Paused out of sight. When it is back on screen, resuming waits for
+	/// this moment, if any.
+	Suspended(Option<Instant>),
 }
 
 struct Session {
 	generation: u64,
+	running: Running,
 	config: SessionConfig,
 	info: SessionInfo,
 	latest: Option<Arc<XrFrame>>,
@@ -97,7 +132,16 @@ impl Session {
 
 impl XrRuntime {
 	/// A runtime over `backend`, with no session running.
+	///
+	/// It takes the app to be on screen always: a host that knows better uses
+	/// [`XrRuntime::with_lifecycle`].
 	pub fn new(backend: impl Backend + 'static) -> Arc<Self> {
+		Self::with_lifecycle(backend, AppLifecycle::default())
+	}
+
+	/// A runtime over `backend` that runs handheld sessions only while
+	/// `lifecycle` has the app on screen.
+	pub fn with_lifecycle(backend: impl Backend + 'static, lifecycle: AppLifecycle) -> Arc<Self> {
 		Arc::new(Self {
 			state: Mutex::new(State {
 				backend: Box::new(backend),
@@ -106,15 +150,68 @@ impl XrRuntime {
 				waiters: Vec::new(),
 				estimator: None,
 				presented: None,
+				failed: None,
 			}),
 			external_driver: AtomicBool::new(false),
 			clock: Instant::now(),
 			listener: Mutex::new(None),
+			lifecycle,
 		})
 	}
 
 	fn lock(&self) -> MutexGuard<'_, State> {
 		self.state.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Whether a session of `mode` may run its backend now.
+	fn allows(&self, mode: Mode) -> bool {
+		match mode {
+			Mode::PhoneAr | Mode::Orientation => self.lifecycle.state().is_visible(),
+			Mode::ImmersiveVr | Mode::ImmersiveAr => true,
+		}
+	}
+
+	/// Suspends or resumes the session to match the app's lifecycle. Returns
+	/// whether the session changed, so the caller tells the listener once it
+	/// has let go of the lock.
+	fn follow_lifecycle(&self, state: &mut State) -> bool {
+		let Some(session) = state.session.as_mut() else {
+			return false;
+		};
+		let allowed = self.allows(session.config.mode);
+
+		match session.running {
+			Running::Live if !allowed => {
+				session.running = Running::Suspended(None);
+				log::info!(target: &target(), "the app left the screen: suspending the session");
+				state.backend.pause();
+
+				if let Some(estimator) = state.estimator.as_mut() {
+					estimator.reset();
+				}
+
+				true
+			}
+			Running::Suspended(Some(_)) if !allowed => {
+				session.running = Running::Suspended(None);
+				false
+			}
+			Running::Recorded if allowed => state.resume(Begin::Start),
+			Running::Suspended(retry) if allowed && retry.is_none_or(|at| Instant::now() >= at) => {
+				state.resume(Begin::Resume)
+			}
+			_ => false,
+		}
+	}
+
+	/// Suspends or resumes the session when the app's visibility changed since
+	/// the last call, as [`XrRuntime::update`] does first.
+	pub fn sync_lifecycle(&self) {
+		let changed = self.follow_lifecycle(&mut self.lock());
+
+		if changed {
+			self.changed();
+		}
 	}
 
 	/// Calls `listener` after a session starts, changes, or stops, on the
@@ -157,6 +254,10 @@ impl XrRuntime {
 
 	/// Starts a session. Fails with `Busy` while one runs, and `Unavailable`
 	/// when the device lacks the mode or a required feature.
+	///
+	/// While the app is out of sight, a handheld session only records its
+	/// configuration, and the info it returns has no features yet; wait for
+	/// them with [`XrRuntime::settled`].
 	pub fn start(&self, config: SessionConfig) -> Result<SessionInfo, Error> {
 		let info = self.start_locked(config)?;
 		self.changed();
@@ -170,10 +271,22 @@ impl XrRuntime {
 			return Err(Error::Busy);
 		}
 
-		let (info, estimate_depth) = begin(&mut state, &config, false)?;
+		let (info, estimate_depth, running) = if self.allows(config.mode) {
+			let (info, estimate_depth) = begin(&mut state, &config, Begin::Start)?;
+			(info, estimate_depth, Running::Live)
+		} else {
+			let mut info = state.negotiate(&config)?;
+			info.features = Features::NONE;
+			log::info!(
+				target: &target(),
+				"the app is out of sight: {config:?} starts when it is back"
+			);
+			(info, false, Running::Recorded)
+		};
 		state.generation += 1;
 		state.session = Some(Session {
 			generation: state.generation,
+			running,
 			config,
 			info,
 			latest: None,
@@ -190,7 +303,9 @@ impl XrRuntime {
 	}
 
 	/// Changes the running session's features, reference space, or frame
-	/// rate. The mode can't change: stop and start again for that.
+	/// rate. The mode can't change: stop and start again for that. Out of
+	/// sight, a handheld session records the change and applies it when it is
+	/// back on screen, as [`XrRuntime::start`] does.
 	pub fn configure(&self, config: SessionConfig) -> Result<SessionInfo, Error> {
 		let info = self.configure_locked(config)?;
 		self.changed();
@@ -198,6 +313,7 @@ impl XrRuntime {
 	}
 
 	fn configure_locked(&self, config: SessionConfig) -> Result<SessionInfo, Error> {
+		self.sync_lifecycle();
 		let mut state = self.lock();
 
 		match &state.session {
@@ -208,7 +324,15 @@ impl XrRuntime {
 			Some(_) => {}
 		}
 
-		let (info, estimate_depth) = begin(&mut state, &config, true)?;
+		if !state.live() {
+			state.negotiate(&config)?;
+			let session = state.session.as_mut().ok_or(Error::Unavailable)?;
+			session.config = config;
+			log::info!(target: &target(), "the session is suspended: recorded {config:?}");
+			return Ok(session.info);
+		}
+
+		let (info, estimate_depth) = begin(&mut state, &config, Begin::Configure)?;
 		let session = state.session.as_mut().ok_or(Error::Unavailable)?;
 		session.config = config;
 		session.info = info;
@@ -216,19 +340,43 @@ impl XrRuntime {
 		Ok(info)
 	}
 
-	/// The running session, if any.
+	/// Waits for the session to run with the configuration it was last given:
+	/// at once while it runs, and otherwise until the app is back on screen.
+	/// Resolves with what the session runs with, the error it ended with
+	/// instead, or `Cancelled` when it was stopped first.
+	pub fn settled(self: &Arc<Self>) -> Settled {
+		let generation = self
+			.lock()
+			.session
+			.as_ref()
+			.map(|session| session.generation);
+
+		Settled {
+			runtime: Arc::clone(self),
+			generation,
+			abandon: false,
+		}
+	}
+
+	/// The session, if any. One suspended out of sight reports what it ran
+	/// with last, and one that has not run yet has no features.
 	pub fn session(&self) -> Option<SessionInfo> {
 		self.lock().session.as_ref().map(|session| session.info)
 	}
 
 	/// Polls the backend for a new frame and hands it to the guest when its
 	/// frame rate allows. Returns the new frame for the renderer, or `None`
-	/// when nothing changed or no session runs. `time` is the caller's
-	/// monotonic clock in seconds.
+	/// when nothing changed, no session runs, or the app is out of sight.
+	/// `time` is the caller's monotonic clock in seconds.
 	pub fn update(&self, time: f64) -> Result<Option<Arc<XrFrame>>, Error> {
+		self.sync_lifecycle();
 		let mut state = self.lock();
 		let state = &mut *state;
-		let Some(session) = state.session.as_mut() else {
+		let Some(session) = state
+			.session
+			.as_mut()
+			.filter(|session| session.running == Running::Live)
+		else {
 			return Ok(None);
 		};
 		let Some(mut frame) = state.backend.update(time)? else {
@@ -412,20 +560,7 @@ impl XrRuntime {
 
 	/// Ends the session. Waiting frame requests resolve with `Cancelled`.
 	pub fn stop(&self) {
-		let mut state = self.lock();
-		let stopped = state.session.take().is_some();
-
-		if stopped {
-			state.backend.stop();
-			state.presented = None;
-
-			if let Some(estimator) = state.estimator.as_mut() {
-				estimator.reset();
-			}
-		}
-
-		wake(&mut state.waiters);
-		drop(state);
+		let stopped = self.lock().end();
 
 		if stopped {
 			self.changed();
@@ -476,24 +611,114 @@ fn estimated(capabilities: Capabilities, estimating: bool) -> Capabilities {
 		})
 }
 
-/// Starts (or, with `configure`, reconfigures) the backend for `config`,
-/// asking it for the camera picture when the depth estimator stands in for
-/// depth it lacks. Returns the session's info and whether the estimator
-/// fills in depth.
+/// How [`begin`] runs the backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Begin {
+	Start,
+	Configure,
+	Resume,
+}
+
+impl State {
+	/// Whether a session runs its backend now.
+	fn live(&self) -> bool {
+		self.session
+			.as_ref()
+			.is_some_and(|session| session.running == Running::Live)
+	}
+
+	/// What the device offers a session with `config`.
+	fn negotiate(&self, config: &SessionConfig) -> Result<SessionInfo, Error> {
+		negotiate(
+			&estimated(self.backend.capabilities(), self.estimator.is_some()),
+			config,
+		)
+	}
+
+	/// Runs the recorded configuration now that the app is on screen.
+	fn resume(&mut self, how: Begin) -> bool {
+		let Some(session) = self.session.as_ref() else {
+			return false;
+		};
+		let (generation, config) = (session.generation, session.config);
+		log::info!(target: &target(), "the app is on screen: running the session with {config:?}");
+
+		match begin(self, &config, how) {
+			Ok((info, estimate_depth)) => {
+				if let Some(session) = self.session.as_mut() {
+					session.running = Running::Live;
+					session.info = info;
+					session.estimate_depth = estimate_depth;
+				}
+
+				log::info!(target: &target(), "the session runs with {:?}", info.features);
+				wake(&mut self.waiters);
+				true
+			}
+			Err(error)
+				if how == Begin::Resume
+					&& !matches!(
+						error,
+						Error::PermissionDenied | Error::Unavailable | Error::InvalidArgument
+					) =>
+			{
+				log::warn!(target: &target(), "cannot resume the session yet: {error:?}");
+
+				if let Some(session) = self.session.as_mut() {
+					session.running = Running::Suspended(Some(Instant::now() + RESUME_RETRY));
+				}
+
+				false
+			}
+			Err(error) => {
+				log::warn!(target: &target(), "the session ended instead of running: {error:?}");
+				self.failed = Some((generation, error));
+				self.end();
+				true
+			}
+		}
+	}
+
+	/// Ends the session, if any. Returns whether there was one.
+	fn end(&mut self) -> bool {
+		let ended = self.session.take();
+
+		if let Some(session) = &ended {
+			if session.running != Running::Recorded {
+				self.backend.stop();
+			}
+
+			self.presented = None;
+
+			if let Some(estimator) = self.estimator.as_mut() {
+				estimator.reset();
+			}
+		}
+
+		wake(&mut self.waiters);
+		ended.is_some()
+	}
+}
+
+/// The log target of this plugin's records.
+pub(super) fn target() -> String {
+	leptoskit_log::target::plugin(crate::protocol::NAME)
+}
+
+/// Starts, reconfigures, or resumes the backend for `config`, asking it for the
+/// camera picture when the depth estimator stands in for depth it lacks.
+/// Returns the session's info and whether the estimator fills in depth.
 fn begin(
 	state: &mut State,
 	config: &SessionConfig,
-	configure: bool,
+	how: Begin,
 ) -> Result<(SessionInfo, bool), Error> {
 	let offered = state
 		.backend
 		.capabilities()
 		.features(config.mode)
 		.unwrap_or_default();
-	let mut info = negotiate(
-		&estimated(state.backend.capabilities(), state.estimator.is_some()),
-		config,
-	)?;
+	let mut info = state.negotiate(config)?;
 	let estimating = state.estimator.is_some()
 		&& info.features.contains(Features::DEPTH)
 		&& offered.contains(Features::CAMERA_IMAGE);
@@ -507,10 +732,10 @@ fn begin(
 		}
 	}
 
-	let mut started = if configure {
-		state.backend.configure(config, asked)?
-	} else {
-		state.backend.start(config, asked)?
+	let mut started = match how {
+		Begin::Start => state.backend.start(config, asked)?,
+		Begin::Configure => state.backend.configure(config, asked)?,
+		Begin::Resume => state.backend.resume(config, asked)?,
 	};
 	let estimate_depth = estimating
 		&& !started.features.contains(Features::DEPTH)
@@ -521,7 +746,8 @@ fn begin(
 	}
 
 	if let Err(error) = accept(&mut info, config, started) {
-		if !configure {
+		// The session ends when it fails to start or resume.
+		if how != Begin::Configure {
 			state.backend.stop();
 		}
 
@@ -560,6 +786,15 @@ fn accept(info: &mut SessionInfo, config: &SessionConfig, started: Started) -> R
 	Ok(())
 }
 
+fn wait(waiters: &mut Vec<Waker>, context: &Context<'_>) {
+	if !waiters
+		.iter()
+		.any(|waiter| waiter.will_wake(context.waker()))
+	{
+		waiters.push(context.waker().clone());
+	}
+}
+
 fn wake(waiters: &mut Vec<Waker>) {
 	for waiter in waiters.drain(..) {
 		waiter.wake();
@@ -571,8 +806,10 @@ fn drive(runtime: &Weak<XrRuntime>, stop: &AtomicBool) {
 		let Some(runtime) = runtime.upgrade() else {
 			return;
 		};
-		let active =
-			!runtime.external_driver.load(Ordering::Acquire) && runtime.session().is_some();
+		// Even while a renderer drives the session: it stops drawing when the
+		// app leaves the screen, and the camera must not wait for it.
+		runtime.sync_lifecycle();
+		let active = !runtime.external_driver.load(Ordering::Acquire) && runtime.lock().live();
 
 		if active && runtime.update(runtime.now()).is_err() {
 			runtime.stop();
@@ -598,6 +835,70 @@ impl Drop for Driver {
 		if let Some(thread) = self.thread.take() {
 			let _ = thread.join();
 		}
+	}
+}
+
+/// A wait for the session to run; see [`XrRuntime::settled`].
+#[derive(Debug)]
+pub struct Settled {
+	runtime: Arc<XrRuntime>,
+	generation: Option<u64>,
+	abandon: bool,
+}
+
+impl Settled {
+	/// Ends the session when this is dropped before it has run.
+	#[must_use]
+	pub fn abandon_on_drop(mut self) -> Self {
+		self.abandon = true;
+		self
+	}
+}
+
+impl Drop for Settled {
+	fn drop(&mut self) {
+		if !self.abandon {
+			return;
+		}
+
+		let mut state = self.runtime.lock();
+		let unused = state.session.as_ref().is_some_and(|session| {
+			Some(session.generation) == self.generation && session.running == Running::Recorded
+		});
+
+		if !unused {
+			return;
+		}
+
+		state.end();
+		drop(state);
+		self.runtime.changed();
+	}
+}
+
+impl Future for Settled {
+	type Output = Result<SessionInfo, Error>;
+
+	fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+		let mut state = self.runtime.lock();
+		let state = &mut *state;
+
+		match &state.session {
+			Some(session) if Some(session.generation) == self.generation => {
+				if session.running == Running::Live {
+					return Poll::Ready(Ok(session.info));
+				}
+			}
+			_ => {
+				return Poll::Ready(Err(match state.failed {
+					Some((generation, error)) if Some(generation) == self.generation => error,
+					_ => Error::Cancelled,
+				}));
+			}
+		}
+
+		wait(&mut state.waiters, context);
+		Poll::Pending
 	}
 }
 
@@ -631,14 +932,7 @@ impl Future for NextGuestFrame {
 			return Poll::Ready(Ok(frame.to_guest(*sequence, include_planes)));
 		}
 
-		if !state
-			.waiters
-			.iter()
-			.any(|waiter| waiter.will_wake(context.waker()))
-		{
-			state.waiters.push(context.waker().clone());
-		}
-
+		wait(&mut state.waiters, context);
 		Poll::Pending
 	}
 }

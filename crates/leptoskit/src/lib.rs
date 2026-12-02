@@ -275,6 +275,27 @@ pub mod guest {
 	pub use leptoskit_native::guest::*;
 }
 
+#[cfg(all(
+	any(feature = "guest", feature = "web"),
+	target_arch = "wasm32",
+	target_os = "unknown"
+))]
+pub mod lifecycle {
+	//! Whether the person can see and use the app: one API for a native app's
+	//! guest, which asks its host, and the browser, which reads
+	//! `document.visibilityState`.
+	pub use leptoskit_bridge::Error;
+	#[cfg(feature = "guest")]
+	pub use leptoskit_bridge::guest::app_state;
+	#[cfg(feature = "guest")]
+	pub use leptoskit_bridge::guest::app_state_change;
+	pub use leptoskit_bridge::lifecycle::AppState;
+	#[cfg(not(feature = "guest"))]
+	pub use leptoskit_bridge::web::app_state;
+	#[cfg(not(feature = "guest"))]
+	pub use leptoskit_bridge::web::app_state_change;
+}
+
 #[cfg(feature = "devtools")]
 pub mod devtools {
 	//! The `DevTools` agents. `leptoskit dev` compiles them into development

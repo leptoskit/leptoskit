@@ -11,7 +11,11 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::time::Duration;
 
+use leptoskit_bridge::Error;
 use leptoskit_bridge::guest::Client;
+use leptoskit_bridge::guest::app_state;
+use leptoskit_bridge::guest::app_state_change;
+use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_bridge::timer::SLEEP;
 use leptoskit_bridge::timer::TIMER_PLUGIN;
 use leptoskit_bridge::timer::encode;
@@ -46,6 +50,14 @@ pub extern "C" fn leptoskit_main() {
 	SPAWNER.with(|spawner| {
 		spawner
 			.spawn_local(async {
+				// This host reports no lifecycle, as none did before it
+				// existed: the calls answer rather than wait.
+				assert_eq!(app_state().await, Err(Error::Unavailable));
+				assert_eq!(
+					app_state_change(AppState::Active).await,
+					Err(Error::Unavailable)
+				);
+
 				if !leptoskit_bridge::guest::timer_available() {
 					assert_eq!(
 						leptoskit_query::try_sleep(Duration::from_millis(1)).await,

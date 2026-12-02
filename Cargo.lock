@@ -5970,11 +5970,14 @@ name = "leptoskit_bridge"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "futures",
+ "gloo-events",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
  "log",
  "thiserror 2.0.21",
  "tokio-util",
+ "web-sys",
 ]
 
 [[package]]
@@ -6276,6 +6279,7 @@ dependencies = [
 name = "leptoskit_cloud_worker"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "clap",
  "futures",
@@ -8279,7 +8283,9 @@ dependencies = [
  "leptoskit_3d",
  "leptoskit_bridge",
  "leptoskit_depth",
+ "leptoskit_log",
  "libloading 0.8.9",
+ "log",
  "objc2",
  "objc2-ar-kit",
  "objc2-av-foundation",

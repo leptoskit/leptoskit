@@ -25,7 +25,7 @@ Rive players must stay on the thread that created them (see [rive.md](rive.md)).
 
 The `App` isn't `Send`: Rive players and plugins installed with `App::install` are not. The guest runtime never shares it. It lends the whole `App` to one thread at a time:
 
-1. The UI thread creates the app, registers plugins, sets the text measurer, enables frames, and activates the service, as it does today.
+1. The UI thread creates the app, registers plugins, sets the text measurer, enables frames and the lifecycle, and activates the service, as it does today.
 2. `lk_guest_spawn` lends the `App` to a new thread. From then on the UI thread doesn't touch it.
 3. `lk_guest_stop` asks the guest to stop and waits for the step in progress. The guest releases its Rive players on its own thread, then exits. The UI thread owns the `App` again and closes it through the existing `lk_app_begin_close` path.
 
@@ -38,7 +38,7 @@ Waiting in `lk_guest_stop` is bounded by one guest step. A guest stuck in an end
 A mutex-guarded state with a condition variable carries two queues. The UI side never waits on the guest while holding the mutex.
 
 - **The inbox**, UI to guest:
-  - start, resize, events, display frames, plugin replies, worker replies, wakes, Rive ticks, system Back, and stop;
+  - start, resize, events, display frames, lifecycle changes (each one, in order; Rust plugins read them from a shared atomic the UI thread writes first), plugin replies, worker replies, wakes, Rive ticks, system Back, and stop;
   - the first display frame enqueued in place keeps the newest timestamp, so a slow guest never works through a backlog of frames;
   - a scroll event replaces the one still queued for the same view.
 - **The outbox**, guest to UI:

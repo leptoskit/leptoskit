@@ -1,11 +1,16 @@
 package dev.leptoskit.mobile
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import dev.leptoskit.bridge.NativeBridge
@@ -66,6 +71,69 @@ internal object NativeFailureView {
         }
 }
 
+/** The app's lifecycle, as `lk_app_enable_lifecycle` defines it. */
+internal object NativeAppState {
+    /** On screen and receiving input: the activity is resumed. */
+    const val ACTIVE = 0
+
+    /** On screen but not receiving input: paused, such as behind a permission dialog. */
+    const val INACTIVE = 1
+
+    /** Not on screen: the activity is stopped. */
+    const val BACKGROUND = 2
+}
+
+/**
+ * Follows the activity that shows a view. Plugins keep the camera off while
+ * it is [NativeAppState.BACKGROUND], so that is the activity being *stopped*:
+ * a paused activity is still on screen behind a permission dialog, or beside
+ * another app's window.
+ */
+internal class NativeActivityLifecycle(
+    private val activity: Activity,
+    private val onChange: (Int) -> Unit,
+) : Application.ActivityLifecycleCallbacks {
+    /** Until the first callback: an activity whose window isn't shown yet has not started. */
+    var state: Int =
+        if (activity.window?.decorView?.windowVisibility == View.VISIBLE) NativeAppState.ACTIVE else NativeAppState.BACKGROUND
+        private set
+
+    init {
+        activity.application.registerActivityLifecycleCallbacks(this)
+    }
+
+    fun close() = activity.application.unregisterActivityLifecycleCallbacks(this)
+
+    private fun change(
+        changed: Activity,
+        next: Int,
+    ) {
+        if (changed !== activity || next == state) return
+        state = next
+        onChange(next)
+    }
+
+    override fun onActivityStarted(started: Activity) = change(started, NativeAppState.INACTIVE)
+
+    override fun onActivityResumed(resumed: Activity) = change(resumed, NativeAppState.ACTIVE)
+
+    override fun onActivityPaused(paused: Activity) = change(paused, NativeAppState.INACTIVE)
+
+    override fun onActivityStopped(stopped: Activity) = change(stopped, NativeAppState.BACKGROUND)
+
+    override fun onActivityDestroyed(destroyed: Activity) = change(destroyed, NativeAppState.BACKGROUND)
+
+    override fun onActivityCreated(
+        created: Activity,
+        state: Bundle?,
+    ) {}
+
+    override fun onActivitySaveInstanceState(
+        saved: Activity,
+        state: Bundle,
+    ) {}
+}
+
 /**
  * Called by JNI on the guest thread after it posts something; the view takes
  * it on the main looper.
@@ -114,6 +182,14 @@ class LeptosKitView(
     private var closeStarted = false
     private var frameScheduled = false
 
+    /** Null in a context with no activity, where the guest's lifecycle calls report `Unavailable`. */
+    private val lifecycle =
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+            ?.let { activity -> NativeActivityLifecycle(activity, ::lifecycleChanged) }
+    private val onScreen get() = lifecycle?.state != NativeAppState.BACKGROUND
+
     /** Answers owed for system Back offers the guest has not answered yet, oldest first. */
     private val systemBackAnswers = ArrayDeque<(Boolean) -> Unit>()
 
@@ -152,6 +228,7 @@ class LeptosKitView(
             register(NativeApp.plugins(app), dispatcher)
             // This view drives the guest's frame clock from the Choreographer.
             checkStatus(NativeApp.enableFrames(app))
+            enableLifecycle()
             // Timers are optional: an unavailable one stays `Unavailable` to
             // the guest instead of failing application startup.
             NativeApp.enableTimers(app)
@@ -194,6 +271,7 @@ class LeptosKitView(
         if (closeStarted) return
         closeStarted = true
         NativeServiceWakeBroker.install(null)
+        lifecycle?.close()
         riveAnimator?.close()
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         frameScheduled = false
@@ -442,8 +520,30 @@ class LeptosKitView(
         runUi { checkGuest(NativeApp.guestEvent(guest, node, kind, value.toByteArray(Charsets.UTF_8))) }
     }
 
+    private fun enableLifecycle() {
+        val lifecycle = lifecycle
+
+        if (lifecycle == null) {
+            NativeLog.warn(NativeLog.BRIDGE, "no activity shows this view, so the app's lifecycle is unknown")
+
+            return
+        }
+
+        checkStatus(NativeApp.enableLifecycle(app, lifecycle.state))
+    }
+
+    /** Tells the plugins before returning, so the camera is released as the activity stops. */
+    private fun lifecycleChanged(state: Int) {
+        if (guest == 0L) return
+        runUi {
+            checkGuest(NativeApp.guestSetLifecycle(guest, state))
+            scheduleFrame()
+        }
+    }
+
+    /** Frames stop while the app is off screen, as a browser's and iOS's do, and the guest's wait lasts until it is back. */
     private fun scheduleFrame() {
-        if (guest == 0L || frameScheduled || NativeApp.guestFrameRequested(guest) != 1) return
+        if (guest == 0L || !onScreen || frameScheduled || NativeApp.guestFrameRequested(guest) != 1) return
         frameScheduled = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
@@ -452,7 +552,7 @@ class LeptosKitView(
     private fun deliverFrame(frameTimeNanos: Long) {
         frameScheduled = false
 
-        if (guest == 0L) return
+        if (guest == 0L || !onScreen) return
         val refreshRate = display?.refreshRate?.takeIf { it > 0f } ?: 60f
         runUi {
             checkGuest(NativeApp.guestFrame(guest, frameTimeNanos, (1_000_000_000f / refreshRate).toLong()))

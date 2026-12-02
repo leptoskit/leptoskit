@@ -123,6 +123,7 @@ int32_t lk_app_enable_timers(lk_app *app) { return 0; }
 int32_t lk_app_poll_timers(lk_app *app) { return 0; }
 /* The fixture guest never waits for a display frame, so the link stays paused. */
 int32_t lk_app_enable_frames(lk_app *app) { return 0; }
+int32_t lk_app_enable_lifecycle(lk_app *app, int32_t state) { return 0; }
 int32_t lk_app_frame_requested(lk_app *app) { return 0; }
 int32_t lk_app_frame(lk_app *app, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len) { return 0; }
@@ -357,6 +358,7 @@ int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind, const 
 /* The fixture guest never waits for a display frame, so the link stays paused. */
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_guest_frame_requested(const lk_guest *guest) { return 0; }
+int32_t lk_guest_set_lifecycle(const lk_guest *guest, int32_t state) { return 0; }
 int32_t lk_guest_wake(const lk_guest *guest) { return guest_step(guest); }
 int32_t lk_guest_complete(const lk_guest *guest, uint64_t id, int32_t error, const uint8_t *data, size_t len) {
     abort();

@@ -736,6 +736,21 @@ impl Backend for ArKitBackend {
 		self.viewport = viewport;
 	}
 
+	fn pause(&mut self) {
+		if let Some(session) = &self.session {
+			// SAFETY: Releases the camera; the session keeps its map.
+			unsafe { session.pause() };
+		}
+	}
+
+	fn resume(&mut self, config: &SessionConfig, features: Features) -> Result<Started, Error> {
+		if camera_allowed() == Some(false) {
+			return Err(Error::PermissionDenied);
+		}
+
+		self.configure(config, features)
+	}
+
 	fn stop(&mut self) {
 		if let Some(session) = self.session.take() {
 			// SAFETY: Pauses the session, which releases the camera.
