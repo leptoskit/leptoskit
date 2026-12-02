@@ -87,17 +87,18 @@ pub fn VirtualList(
 ) -> Result<Element, InvalidEstimate> {
 	let items = virtualizer.items()?;
 	let set_size = aria_count(virtualizer.count());
-	let mut content = content_sized(virtualizer.total_size()?, axis).recycle_children();
-
-	for virtual_item in &items {
-		content = content.child(
+	// The rows go in with one `children` call, which reserves the list once
+	// and writes each row straight into it, instead of moving the content
+	// element through a `child` call per row.
+	let content = content_sized(virtualizer.total_size()?, axis)
+		.recycle_children()
+		.children(items.iter().map(|virtual_item| {
 			placed(virtual_item, axis)
 				.key(virtual_item.index)
 				.aria_pos_in_set(aria_count(virtual_item.index + 1))
 				.aria_set_size(set_size)
-				.child(item(virtual_item)),
-		);
-	}
+				.child(item(virtual_item))
+		}));
 
 	let list = ScrollView()
 		.role(Role::List)
