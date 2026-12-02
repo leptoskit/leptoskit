@@ -21,9 +21,11 @@ use leptoskit_cli::s3::ACCESS_KEY_ID_ENV;
 use leptoskit_cli::s3::SECRET_ACCESS_KEY_ENV;
 use leptoskit_cli::s3::SESSION_TOKEN_ENV;
 
-mod support;
+pub mod support;
 
 use support::Scratch;
+#[cfg(unix)]
+use support::dev::DevSession;
 use support::fixture_project;
 
 /// Every file every fixture is expected to carry. Fixtures are data, not
@@ -1042,7 +1044,10 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 
 	let mut dev = DevSession::start(&project, &["dev", "--platform", "web", "--port", &port]);
 	dev.ready(Duration::from_mins(15));
-	assert!(page(&port).contains("<html"), "the server renders the page");
+	assert!(
+		support::dev::get(&port, "/").contains("<html"),
+		"the server renders the page"
+	);
 
 	let main = project.join("src/main.rs");
 	let source = std::fs::read_to_string(&main).expect("read src/main.rs");
@@ -1055,7 +1060,7 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 	.expect("fix src/main.rs");
 	dev.expect("[web] rebuilt the server in", Duration::from_mins(10));
 	assert!(
-		page(&port).contains("<html"),
+		support::dev::get(&port, "/").contains("<html"),
 		"the restarted server renders the page"
 	);
 	dev.stop();
@@ -1085,148 +1090,10 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 
 	dev.ready(Duration::from_mins(15));
 	assert!(
-		page(&port).contains("<html"),
+		support::dev::get(&port, "/").contains("<html"),
 		"the server serves web/index.html"
 	);
 	dev.stop();
-}
-
-/// A running `leptoskit dev`, read line by line.
-#[cfg(unix)]
-struct DevSession {
-	child: std::process::Child,
-	output: std::sync::mpsc::Receiver<String>,
-	seen: Vec<String>,
-}
-
-#[cfg(unix)]
-impl DevSession {
-	fn start(project: &Path, args: &[&str]) -> Self {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_leptoskit"));
-		command.current_dir(project).args(args).arg("--no-secrets");
-		Self::from_command(command)
-	}
-
-	fn from_command(mut command: Command) -> Self {
-		use std::io::BufRead as _;
-		use std::os::unix::process::CommandExt as _;
-		use std::process::Stdio;
-
-		let mut child = command
-			.process_group(0)
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			.spawn()
-			.expect("start leptoskit dev");
-		// Both streams feed one channel, so a failure shows the build's
-		// errors beside `dev`'s own lines.
-		let (lines, output) = std::sync::mpsc::channel();
-		let streams: [Box<dyn std::io::Read + Send>; 2] = [
-			Box::new(child.stdout.take().expect("piped stdout")),
-			Box::new(child.stderr.take().expect("piped stderr")),
-		];
-
-		for stream in streams {
-			let lines = lines.clone();
-			std::thread::spawn(move || {
-				for line in std::io::BufReader::new(stream)
-					.lines()
-					.map_while(Result::ok)
-				{
-					let _ = lines.send(line);
-				}
-			});
-		}
-
-		Self {
-			child,
-			output,
-			seen: Vec::new(),
-		}
-	}
-
-	/// The web server can start before cold phone guests finish building.
-	/// Both readiness markers share one budget for the complete startup.
-	/// `watching` is printed when the watcher starts, which is before that
-	/// build, so a line read while waiting for the other marker still counts.
-	fn ready(&mut self, within: std::time::Duration) {
-		let started = std::time::Instant::now();
-		self.expect_seen("[web] app server at", within);
-		self.expect_seen("watching", within.saturating_sub(started.elapsed()));
-	}
-
-	/// `prefix` may already have been read while waiting for another line.
-	fn expect_seen(&mut self, prefix: &str, within: std::time::Duration) {
-		if let Some(index) = self.seen.iter().position(|line| line.starts_with(prefix)) {
-			self.seen.remove(index);
-			return;
-		}
-
-		self.expect(prefix, within);
-	}
-
-	/// Waits for a line starting with `prefix`.
-	fn expect(&mut self, prefix: &str, within: std::time::Duration) {
-		let deadline = std::time::Instant::now() + within;
-
-		while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-			match self.output.recv_timeout(left) {
-				Ok(line) if line.starts_with(prefix) => return,
-				Ok(line) => self.seen.push(line),
-				Err(_) => break,
-			}
-		}
-
-		panic!(
-			"`leptoskit dev` never printed `{prefix}`; it printed:\n{}",
-			self.seen.join("\n")
-		);
-	}
-
-	/// Sends `SIGTERM` and requires a clean exit.
-	fn stop(mut self) {
-		let terminated = Command::new("kill")
-			.args(["-TERM", &self.child.id().to_string()])
-			.status()
-			.expect("run kill");
-		assert!(terminated.success());
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-		let status = loop {
-			if let Some(status) = self.child.try_wait().expect("wait for leptoskit dev") {
-				break status;
-			}
-
-			assert!(
-				std::time::Instant::now() < deadline,
-				"`leptoskit dev` did not stop within 15 seconds after SIGTERM"
-			);
-			std::thread::sleep(std::time::Duration::from_millis(20));
-		};
-		self.seen.extend(self.output.try_iter());
-		assert!(
-			status.success(),
-			"`leptoskit dev` exits cleanly on SIGTERM: {status}\n{}",
-			self.seen.join("\n")
-		);
-	}
-}
-
-#[cfg(unix)]
-impl Drop for DevSession {
-	fn drop(&mut self) {
-		if let Ok(None) = self.child.try_wait() {
-			// Only this session's isolated group, including unfinished builds
-			// and the app server, is stopped when a test fails or abandons it.
-			if let Ok(raw) = i32::try_from(self.child.id())
-				&& let Some(pid) = rustix::process::Pid::from_raw(raw)
-			{
-				let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-			}
-			let _ = self.child.kill();
-			let _ = self.child.wait();
-		}
-	}
 }
 
 #[cfg(unix)]
@@ -1248,35 +1115,6 @@ fn abandoning_a_dev_session_closes_its_descendants_output_pipes() {
 		output.recv_timeout(Duration::from_secs(5)),
 		Err(mpsc::RecvTimeoutError::Disconnected)
 	));
-}
-
-/// `GET /` from the dev server on `port`, retried while the server starts.
-#[cfg(unix)]
-fn page(port: &str) -> String {
-	use std::io::Read as _;
-	use std::io::Write as _;
-	use std::time::Duration;
-	use std::time::Instant;
-
-	let deadline = Instant::now() + Duration::from_mins(1);
-
-	loop {
-		let response =
-			std::net::TcpStream::connect(format!("127.0.0.1:{port}")).and_then(|mut stream| {
-				stream
-					.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-				let mut response = String::new();
-				stream.read_to_string(&mut response)?;
-				Ok(response)
-			});
-
-		match response {
-			Ok(response) if response.starts_with("HTTP/1.1 200") => return response,
-
-			_ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-			other => panic!("the dev server never served the page: {other:?}"),
-		}
-	}
 }
 
 /// `dev` checks `serve.address` before it builds anything.

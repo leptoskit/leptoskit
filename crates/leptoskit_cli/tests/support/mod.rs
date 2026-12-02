@@ -1,10 +1,14 @@
-//! Shared integration-test support: scratch directories and fixture copies.
+//! Shared integration-test support: scratch directories, fixture copies,
+//! and running `leptoskit dev`.
 
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+
+#[cfg(unix)]
+pub mod dev;
 
 /// A temporary directory that removes itself on drop, so tests leave
 /// nothing behind.

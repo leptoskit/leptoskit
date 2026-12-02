@@ -117,11 +117,12 @@ class ProjectAcceptance(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
         cases = self.calls()
-        self.assertEqual(len(cases), 3)
+        self.assertEqual(len(cases), 4)
         expected = [
             ("db", "the_database_scaffold_migrates_and_serves"),
             ("db", "the_auth_scaffold_signs_people_in"),
             ("universal", "generated_application_shares_behavior_and_selects_platform_overrides"),
+            ("analytics", "an_app_installs_analytics_records_an_event_and_reads_it_back"),
         ]
 
         for call, (binary, name) in zip(cases, expected):
