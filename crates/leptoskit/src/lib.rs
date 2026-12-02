@@ -150,11 +150,6 @@ pub mod apm {
 	pub use leptoskit_apm::*;
 }
 
-/// The old name of [`apm`], kept for one release.
-#[cfg(feature = "apm")]
-#[doc(hidden)]
-pub use apm as analytics;
-
 /// Responsive, cross-client HTML email components and plain-text rendering.
 #[cfg(feature = "email")]
 pub mod email {
