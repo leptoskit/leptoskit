@@ -2,7 +2,7 @@
 
 Use Solana Kit RPC transports and wallet controls in a `LeptosKit` app. The interpreted guest uses typed clients while the native host owns network connections, signing sessions and platform access.
 
-This adapter is developed in the `LeptosKit` workspace. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and use `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use the SDK revision declared in the `LeptosKit` workspace manifest so that shared Rust types have the same Cargo source.
+This adapter is developed in the `LeptosKit` workspace. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and use `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use the same Solana Kit versions declared in the `LeptosKit` workspace manifest so that shared Rust types have the same Cargo source.
 
 Set `default-features = false` on direct dependencies on `solana_kit_client`, `solana_kit_native`, and `solana_kit_browser`. This keeps the SDK's `arbitrary-precision` feature off the app's shared `serde_json` dependency.
 

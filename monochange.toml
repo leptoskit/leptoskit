@@ -299,7 +299,6 @@ type = "cargo"
 path = "crates/leptoskit_canvist"
 type = "cargo"
 
-# Publish with the release group once the SDK includes its Kotlin on crates.io.
 [package.solana_kit_leptoskit]
 path = "crates/solana_kit_leptoskit"
 type = "cargo"

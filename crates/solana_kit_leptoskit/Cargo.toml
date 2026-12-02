@@ -6,8 +6,6 @@ edition.workspace = true
 homepage.workspace = true
 include = ["src/**", "android/**", "tests/**", "README.md", "LICENSE"]
 license.workspace = true
-# Publish after solana_kit_native ships its Android sources on crates.io.
-publish = false
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
