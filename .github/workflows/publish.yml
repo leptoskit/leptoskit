@@ -318,7 +318,8 @@ jobs:
     name: build ${{ matrix.target }}
     needs: [validate, devtools-ui]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Five dist-profile (full LTO) binaries built sequentially take ~75-100 minutes on Windows and macOS runners.
+    timeout-minutes: 150
     permissions:
       # Uploading the archives and their checksums to the draft release is this job's only write.
       contents: write
@@ -440,6 +441,40 @@ jobs:
         if: endsWith(matrix.target, 'windows-msvc')
         shell: bash
         run: echo "RUSTFLAGS=${RUSTFLAGS:-} -C target-feature=+crt-static" >> "$GITHUB_ENV"
+
+      - name: configure perl for vendored openssl on windows
+        # Git Bash's minimal MSYS perl lacks Locale::Maketext::Simple required by
+        # OpenSSL's Configure script. Point openssl-src at the runner's preinstalled
+        # Strawberry Perl without adding Strawberry's MinGW toolchain to PATH.
+        if: endsWith(matrix.target, 'windows-msvc')
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl_win='C:\Strawberry\perl\bin\perl.exe'
+          perl_posix="$(cygpath -u "$perl_win")"
+          if [ ! -x "$perl_posix" ]; then
+            echo "::error::Expected Strawberry Perl at $perl_win"
+            exit 1
+          fi
+          echo "OPENSSL_SRC_PERL=$perl_win" >> "$GITHUB_ENV"
+
+      - name: pre-build leptoskit binary to avoid parallel fat LTO
+        # `upload binaries` passes `--bin leptoskit --bin lk`, which otherwise runs two full-LTO
+        # `rustc` and linker invocations simultaneously. On 16 GB Linux runners (both gnu and musl)
+        # and 7 GB macOS runners, parallel fat LTO can trigger OOM runner shutdowns or heavy swap
+        # thrashing. Building `leptoskit` first with the exact same build tool and environment lets
+        # the upload step reuse it and run LTO for `lk` alone.
+        env:
+          LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_tool=cargo
+          if [[ "$TARGET" == *-musl ]]; then
+            build_tool=cross
+          fi
+          "$build_tool" build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET"
 
       - name: upload binaries
         # The binary embeds the hash of the interface built for this release, so
