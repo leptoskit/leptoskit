@@ -83,8 +83,6 @@ reactive_graph = { workspace = true }
 
 [features]
 default = []
-# The old name of `apm`, kept for one release.
-analytics = ["apm"]
 android = ["dep:leptoskit_android"]
 # Route metrics and request correlation inside the app's own process.
 apm = ["dep:leptoskit_apm", "leptoskit_axum?/apm"]
