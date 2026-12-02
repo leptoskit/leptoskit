@@ -180,7 +180,8 @@ pub struct VirtualOptions {
 	/// The size estimate for unmeasured items.
 	pub estimate: Estimate,
 	/// Extra items rendered on each side of the viewport, absorbing scroll
-	/// velocity cheaply.
+	/// velocity cheaply. While the list moves, the side it moves away from
+	/// keeps one of them; see [`Virtualizer::scroll_to`].
 	pub overscan: usize,
 	/// Layout units of content before the first item.
 	pub padding_start: f64,
@@ -365,6 +366,11 @@ pub struct Virtualizer {
 	/// measures allocates nothing per item.
 	measured: Vec<Option<f64>>,
 	scroll_offset: f64,
+	/// How far the last scroll moved, towards the end when positive. Zero
+	/// until a second offset arrives: the first is a position, not a move.
+	travel: f64,
+	/// Whether an offset has been recorded.
+	scrolled: bool,
 	viewport: f64,
 	/// Every item's resolved position, built lazily: the entries present are
 	/// current, and a read extends the table to `count`. Changing a size or
@@ -389,6 +395,8 @@ impl Virtualizer {
 			padding_end: options.padding_end,
 			measured: Vec::new(),
 			scroll_offset: 0.0,
+			travel: 0.0,
+			scrolled: false,
 			viewport: 0.0,
 			measurements: Mutex::new(Vec::new()),
 		}
@@ -410,8 +418,26 @@ impl Virtualizer {
 	/// elastic edge; the window resolves against it clamped to the scrollable
 	/// range, so a list that shrank under its scroll position still renders
 	/// its last items.
+	///
+	/// A virtualizer kept from one scroll to the next also remembers how far
+	/// the last one moved, and [`items`](Self::items) builds that far past
+	/// the viewport in its direction. A scroll view moves its content before
+	/// the app hears of it, so a list built only for the offset it was told
+	/// shows blank space for a frame whenever a fling moves faster than its
+	/// overscan; built one move ahead, the next frame lands on items. The
+	/// side the list moves away from keeps one item of overscan, enough for
+	/// a turn back, so the extra work ahead is mostly paid for behind. A move
+	/// longer than the viewport is a jump, not a fling, and builds nothing
+	/// ahead. A virtualizer built afresh for every render has only ever seen
+	/// one offset, so keep it in the screen's state to get this.
 	pub fn scroll_to(&mut self, offset: f64) {
+		self.travel = if self.scrolled {
+			offset - self.scroll_offset
+		} else {
+			0.0
+		};
 		self.scroll_offset = offset;
+		self.scrolled = true;
 	}
 
 	/// The current scroll offset.
@@ -476,18 +502,50 @@ impl Virtualizer {
 		Ok(())
 	}
 
-	/// The items to render: the visible window plus overscan on each side.
+	/// The items to render: the visible window plus overscan on each side,
+	/// and, while the list scrolls, the distance of its last move ahead of
+	/// the viewport (see [`scroll_to`](Self::scroll_to)).
 	///
 	/// Empty when the viewport has no size yet or the count is zero.
 	pub fn items(&self) -> Result<Vec<VirtualItem>, InvalidEstimate> {
 		self.with_layout(|layout| {
 			let offset = self.clamped_offset(layout);
-			let Some((first, last)) = Self::visible_range(layout, offset, self.viewport) else {
+			let lead = if self.travel.abs() <= self.viewport {
+				self.travel
+			} else {
+				0.0
+			};
+			// The viewport stretched over where the next move would take it.
+			let start = (offset + lead.min(0.0)).max(0.0);
+			let end = offset + self.viewport + lead.max(0.0);
+			let Some((first, last)) = Self::visible_range(layout, start, end - start) else {
 				return Vec::new();
 			};
+			// Items of one size cross a span in one of two counts, depending
+			// on where their edges fall. While the list moves, building the
+			// larger count keeps the window one size, so a recycling list
+			// moves a row from one edge to the other rather than creating one
+			// on one frame and deleting it on the next.
+			let last = match layout {
+				Layout::Uniform { size, .. } if lead != 0.0 => {
+					let most = ((end - start) / size).ceil() as usize + 1;
+					last.max(first.saturating_add(most - 1))
+				}
+				Layout::Uniform { .. } | Layout::Table(_) => last,
+			};
 
-			let first = first.saturating_sub(self.overscan);
-			let last = last.saturating_add(self.overscan).min(layout.len() - 1);
+			// The side a moving list leaves needs only cover a turn back, so
+			// it keeps one item of overscan and the work goes ahead.
+			let behind = self.overscan.min(1);
+			let (before, after) = if lead > 0.0 {
+				(behind, self.overscan)
+			} else if lead < 0.0 {
+				(self.overscan, behind)
+			} else {
+				(self.overscan, self.overscan)
+			};
+			let first = first.saturating_sub(before);
+			let last = last.saturating_add(after).min(layout.len() - 1);
 
 			(first..=last)
 				.map(|index| {

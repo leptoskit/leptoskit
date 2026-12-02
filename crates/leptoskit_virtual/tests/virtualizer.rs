@@ -68,6 +68,51 @@ fn overscan_widens_both_sides_without_leaving_the_items() {
 }
 
 #[test]
+fn a_scroll_builds_as_far_ahead_as_it_last_moved() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0).with_overscan(3));
+	virtualizer.set_viewport(400.0);
+
+	// The first offset is a position, not a move: three items each side.
+	virtualizer.scroll_to(1_000.0);
+	assert_eq!(indexes(&virtualizer), (17..31).collect::<Vec<_>>());
+
+	// A move of 150 down builds the 150 below the viewport too, where the
+	// scroll view will be before the app hears of its next move, and keeps
+	// one item of overscan above. A moving list also builds as many items
+	// as the span can ever cross, so its window keeps one size whichever
+	// way the item edges fall.
+	virtualizer.scroll_to(1_150.0);
+	assert_eq!(indexes(&virtualizer), (22..38).collect::<Vec<_>>());
+
+	// Moving back up builds ahead above.
+	virtualizer.scroll_to(1_050.0);
+	assert_eq!(indexes(&virtualizer), (16..31).collect::<Vec<_>>());
+
+	// A move longer than the viewport is a jump: nothing ahead.
+	virtualizer.scroll_to(20_000.0);
+	assert_eq!(indexes(&virtualizer), (397..411).collect::<Vec<_>>());
+
+	// Coming to rest builds the plain window again.
+	virtualizer.scroll_to(20_100.0);
+	virtualizer.scroll_to(20_100.0);
+	assert_eq!(indexes(&virtualizer), (399..413).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_fresh_virtualizer_builds_nothing_ahead() {
+	// A screen that builds its virtualizer anew on every render reports a
+	// position each time, never a move.
+	let window = |offset: f64| {
+		let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0));
+		virtualizer.set_viewport(400.0);
+		virtualizer.scroll_to(offset);
+		indexes(&virtualizer)
+	};
+	assert_eq!(window(1_000.0), (20..28).collect::<Vec<_>>());
+	assert_eq!(window(1_150.0), (23..31).collect::<Vec<_>>());
+}
+
+#[test]
 fn an_unknown_viewport_renders_nothing() {
 	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10, 50.0));
 	virtualizer.scroll_to(0.0);
@@ -476,6 +521,8 @@ fn a_uniform_list_resolves_without_a_table() {
 fn a_uniform_list_matches_the_table_it_skips() {
 	// The same sizes through a per-item estimate always build the table, so
 	// the two must agree at every offset, edges and item boundaries included.
+	// Each offset is reported twice, so the list is at rest there: a moving
+	// uniform list also keeps its window one size, which the table cannot.
 	for (size, overscan, padding_start, padding_end) in [
 		(72.0, 4, 0.0, 0.0),
 		(37.5, 0, 12.0, 30.0),
@@ -500,8 +547,10 @@ fn a_uniform_list_matches_the_table_it_skips() {
 
 			for step in -4..(4 * 210) {
 				let offset = f64::from(step) * size / 4.0 + padding_start;
-				uniform.scroll_to(offset);
-				table.scroll_to(offset);
+				for _ in 0..2 {
+					uniform.scroll_to(offset);
+					table.scroll_to(offset);
+				}
 				assert_eq!(
 					uniform.items(),
 					table.items(),
