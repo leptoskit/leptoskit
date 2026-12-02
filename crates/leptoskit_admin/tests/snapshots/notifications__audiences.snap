@@ -1,0 +1,46 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, None)"
+---
+main [main]
+  div [notice] role=status
+  div [audiences]
+    "Audiences"
+    "Who a send can be addressed to: everyone, a topic's subscribers, or a condition over topics, attributes, and devices."
+    div [audiences-registry]
+      "The registry"
+      "4"
+      "The people the service knows. Someone becomes known by an act: your server sets an attribute for them, subscribes them to a topic, they set a preference, or a device of theirs enrolls. A send to"
+      "Everyone"
+      "reaches every one of them, and a condition that could match someone holding none of its topics walks the same list."
+    div [audiences-topics]
+      "Topics"
+      "subscribers"
+      "Topic"
+      "Subscribers"
+      div [topic-row]
+        "news.product"
+        "4"
+    div [audiences-attributes]
+      "Attributes"
+      "people holding each"
+      "Attribute"
+      "People"
+      div [attribute-row]
+        "user.plan"
+        "3"
+        "pro"
+        "3"
+    div [audiences-categories]
+      "Categories"
+      "opted out"
+      "Category"
+      "Opted out"
+      div [category-row]
+        "account"
+        "last sent just now"
+        "0"
+      div [category-row]
+        "news"
+        "last sent just now"
+        "1"

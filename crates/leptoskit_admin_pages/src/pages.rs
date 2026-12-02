@@ -137,6 +137,8 @@ pub fn content(page: &Page) -> Element {
 		Page::Actors(actors) => analytics::actors(actors),
 		Page::Notice(notice) => analytics::notice(notice),
 		Page::Notifications(notifications) => notifications::page(notifications),
+		Page::NotificationResults(results) => notifications::results(results),
+		Page::Audiences(audiences) => notifications::audiences(audiences),
 		// Drawn by `screen_of`, which knows the viewer.
 		Page::SignIn(_) => {
 			leptoskit::prelude::Text("Sign in to see this page.").class(crate::style::MUTED)

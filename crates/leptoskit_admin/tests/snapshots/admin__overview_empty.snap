@@ -63,6 +63,10 @@ nav [rail] label="Admin"
     <vector>
     span [rail-label]
       "Notifications"
+  a label="Audiences" href=/_leptoskit/admin/notifications/audiences
+    <vector>
+    span [rail-label]
+      "Audiences"
   span [rail-label]
     "INFRASTRUCTURE"
   a label="notes-production" href=/_leptoskit/admin/infra/projects/notes-production/overview current=page

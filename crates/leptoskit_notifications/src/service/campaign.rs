@@ -154,6 +154,8 @@ fn entry(row: &CampaignRow) -> CampaignEntry {
 		updated_at: row.updated_at,
 		updated_by: row.updated_by.clone(),
 		send_key: row.send_key.clone(),
+		launched_at: row.launched_at,
+		launched_by: row.launched_by.clone(),
 	}
 }
 

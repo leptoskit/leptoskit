@@ -6,7 +6,7 @@ main [main]
   div [notice] role=status
   div [notifications-not-configured]
     "Notifications"
-    "What your app's server sends: to an inbox on every device, and as a push where the person has one."
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
     div [empty-state]
       "Connect the admin to your notifications"
       "The admin is its own app, so it reads your site's notifications the way your site's server does: from the notifications service, signed with the service's token. It hasn't been given either yet. Set both where the admin runs, then reload:"

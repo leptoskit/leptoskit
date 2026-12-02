@@ -6,7 +6,7 @@ main [main]
   div [notice] role=status
   div [notifications]
     "Notifications"
-    "What your app's server sends: to an inbox on every device, and as a push where the person has one."
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
     div [notification-figures]
       div [stat:reach]
         "People you can reach"
@@ -35,53 +35,39 @@ main [main]
         span [stat-value]
           "25.0%"
         "1 of 4 inbox rows read, over the 2 sends of the last 30 days: in the inbox, by opening the push, or by dismissing it."
-    "Send from your server"
-    "every send it makes counts here"
-    "Your server sends with the service's token, the one the admin reads with. A stable idempotency key makes a retry count once:"
-    div [code]
-      div [code-line]
-        span [code-text]
-          "use leptoskit_notifications::SendSpec;"
-      div [code-line]
-        span [code-text]
-          "use leptoskit_notifications::SendTarget;"
-      div [code-line]
-        span [code-text]
-          "use leptoskit_rpc::client::call_as_app;"
-      div [code-line]
-        span [code-text]
-      div [code-line]
-        span [code-text]
-          "call_as_app(leptoskit_notifications::Send {"
-      div [code-line]
-        span [code-text]
-          "idempotency_key: format!(\"invoice-paid-{invoice_id}\"),"
-      div [code-line]
-        span [code-text]
-          "spec: SendSpec {"
-      div [code-line]
-        span [code-text]
-          "category: \"billing\".into(),"
-      div [code-line]
-        span [code-text]
-          "title: \"Invoice paid\".into(),"
-      div [code-line]
-        span [code-text]
-          "..SendSpec::default()"
-      div [code-line]
-        span [code-text]
-          "},"
-      div [code-line]
-        span [code-text]
-          "target: SendTarget::Topic(\"billing\".into()),"
-      div [code-line]
-        span [code-text]
-          "validate_only: false,"
-      div [code-line]
-        span [code-text]
-          "})"
-      div [code-line]
-        span [code-text]
-          ".await?;"
-      button [copy] label="Copy as Rust"
-        "Copy"
+    div [send-list:server]
+      nav label="Sends"
+        a label="Drafts" href=/_leptoskit/admin/notifications?tab=drafts
+          "Drafts"
+          "0"
+        a label="Scheduled" href=/_leptoskit/admin/notifications?tab=scheduled
+          "Scheduled"
+          "0"
+        a label="Sent" href=/_leptoskit/admin/notifications?tab=sent
+          "Sent"
+          "0"
+        a label="From your server" href=/_leptoskit/admin/notifications?tab=server current=page
+          "From your server"
+          "2"
+      div [note:notifications-server]
+        "Each of these came from your server's call_as_app(Send { … }), named by its idempotency key. A retry with the same key counts once."
+        button [note-dismiss:notifications-server]
+          "Got it"
+      a [send-row] label="invoice-paid" href=/_leptoskit/admin/notifications/sends/invoice-paid
+        "✓ Sent"
+        "invoice-paid"
+        "Invoice paid"
+        "1 person"
+        "just now"
+        "1 delivered"
+        "0.0% read"
+        "by your server"
+      a [send-row] label="welcome" href=/_leptoskit/admin/notifications/sends/welcome
+        "✓ Sent"
+        "welcome"
+        "Welcome to Notes"
+        "3 people"
+        "just now"
+        "3 delivered"
+        "33.3% read"
+        "by your server"

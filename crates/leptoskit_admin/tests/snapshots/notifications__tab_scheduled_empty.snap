@@ -1,0 +1,55 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, None)"
+---
+main [main]
+  div [notice] role=status
+  div [notifications]
+    "Notifications"
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
+    div [notification-figures]
+      div [stat:reach]
+        "People you can reach"
+        span [stat-value]
+          "0"
+        "Everyone the service knows, which is who a send to everyone reaches: someone your app gave an attribute, a topic, a preference, or a device."
+      div [stat:push]
+        "People with push"
+        div [stat-parts]
+          "APNs"
+          "0"
+          "FCM"
+          "0"
+          "not configured"
+          "Web Push"
+          "0"
+          "not configured"
+        "People with a live device on each. One person can be on several, so these don't add up."
+      div [stat:sent-this-week]
+        "Sent this week"
+        span [stat-value]
+          "0"
+        "Nothing in the last 7 days."
+      div [stat:read-rate]
+        "Inbox read rate"
+        span [stat-value]
+          "—"
+        "No inbox rows from the last 30 days to read yet."
+    div [send-list:scheduled]
+      nav label="Sends"
+        a label="Drafts" href=/_leptoskit/admin/notifications?tab=drafts
+          "Drafts"
+          "0"
+        a label="Scheduled" href=/_leptoskit/admin/notifications?tab=scheduled current=page
+          "Scheduled"
+          "0"
+        a label="Sent" href=/_leptoskit/admin/notifications?tab=sent
+          "Sent"
+          "0"
+        a label="From your server" href=/_leptoskit/admin/notifications?tab=server
+          "From your server"
+          "0"
+      div [empty-state]
+        "Nothing scheduled"
+        "A campaign launched with a time still ahead waits here until its time comes. Until then it can be cancelled, and nobody sees a thing."
+        "Give a draft's spec a visible_at, or a local_time for each person's own clock, before it's launched."

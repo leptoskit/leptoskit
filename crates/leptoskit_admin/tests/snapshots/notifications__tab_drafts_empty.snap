@@ -1,0 +1,93 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, None)"
+---
+main [main]
+  div [notice] role=status
+  div [notifications]
+    "Notifications"
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
+    div [notification-figures]
+      div [stat:reach]
+        "People you can reach"
+        span [stat-value]
+          "0"
+        "Everyone the service knows, which is who a send to everyone reaches: someone your app gave an attribute, a topic, a preference, or a device."
+      div [stat:push]
+        "People with push"
+        div [stat-parts]
+          "APNs"
+          "0"
+          "FCM"
+          "0"
+          "not configured"
+          "Web Push"
+          "0"
+          "not configured"
+        "People with a live device on each. One person can be on several, so these don't add up."
+      div [stat:sent-this-week]
+        "Sent this week"
+        span [stat-value]
+          "0"
+        "Nothing in the last 7 days."
+      div [stat:read-rate]
+        "Inbox read rate"
+        span [stat-value]
+          "—"
+        "No inbox rows from the last 30 days to read yet."
+    div [send-list:drafts]
+      nav label="Sends"
+        a label="Drafts" href=/_leptoskit/admin/notifications?tab=drafts current=page
+          "Drafts"
+          "0"
+        a label="Scheduled" href=/_leptoskit/admin/notifications?tab=scheduled
+          "Scheduled"
+          "0"
+        a label="Sent" href=/_leptoskit/admin/notifications?tab=sent
+          "Sent"
+          "0"
+        a label="From your server" href=/_leptoskit/admin/notifications?tab=server
+          "From your server"
+          "0"
+      div [empty-state]
+        "No drafts yet"
+        "A draft is a notification someone is still writing: saved in the service, changed as often as it takes, tried on a phone, and then launched once. Writing one here comes next; until then your server can save one:"
+        div [code]
+          div [code-line]
+            span [code-text]
+              "use leptoskit_notifications::campaign::CampaignDraft;"
+          div [code-line]
+            span [code-text]
+              "use leptoskit_notifications::campaign::CreateCampaign;"
+          div [code-line]
+            span [code-text]
+              "use leptoskit_rpc::client::call_as_app;"
+          div [code-line]
+            span [code-text]
+          div [code-line]
+            span [code-text]
+              "call_as_app(CreateCampaign {"
+          div [code-line]
+            span [code-text]
+              "draft: CampaignDraft {"
+          div [code-line]
+            span [code-text]
+              "name: \"Spring sale\".into(),"
+          div [code-line]
+            span [code-text]
+              "..CampaignDraft::default()"
+          div [code-line]
+            span [code-text]
+              "},"
+          div [code-line]
+            span [code-text]
+              "by: \"ada@example.com\".into(),"
+          div [code-line]
+            span [code-text]
+              "})"
+          div [code-line]
+            span [code-text]
+              ".await?;"
+          button [copy] label="Copy as Rust"
+            "Copy"
+        "Every save names the revision it was made from, so two people can't overwrite each other."
