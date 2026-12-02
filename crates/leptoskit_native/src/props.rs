@@ -663,6 +663,12 @@ impl NativeProps {
 	pub const HREF: &'static str = "href";
 	/// The key in [`extra`](Self::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
+	/// The key in [`extra`](Self::extra) that holds a date or time field's
+	/// latest value, set by [`Element::max`](crate::Element::max).
+	pub const MAX: &'static str = "max";
+	/// The key in [`extra`](Self::extra) that holds a date or time field's
+	/// earliest value, set by [`Element::min`](crate::Element::min).
+	pub const MIN: &'static str = "min";
 	/// The key in [`extra`](Self::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
 
@@ -741,6 +747,32 @@ impl NativeProps {
 	pub fn download(&self) -> Option<&str> {
 		match self.extra.get(Self::DOWNLOAD) {
 			Some(PropValue::Str(name)) if is_safe_file_name(name) => Some(name),
+			_ => None,
+		}
+	}
+
+	/// The earliest value of a date or time field, set by
+	/// [`Element::min`](crate::Element::min), when its
+	/// [`keyboard`](Self::keyboard) is a date or time kind and the bound has
+	/// that kind's shape. Anything else is no bound, as a browser ignores a
+	/// `min` it can't read.
+	#[must_use]
+	pub fn min(&self) -> Option<&str> {
+		self.date_time_bound(Self::MIN)
+	}
+
+	/// The latest value of a date or time field, set by
+	/// [`Element::max`](crate::Element::max), read as [`min`](Self::min) is.
+	#[must_use]
+	pub fn max(&self) -> Option<&str> {
+		self.date_time_bound(Self::MAX)
+	}
+
+	fn date_time_bound(&self, key: &str) -> Option<&str> {
+		let keyboard = self.keyboard?;
+
+		match self.extra.get(key) {
+			Some(PropValue::Str(bound)) if keyboard.is_well_formed(bound) => Some(bound),
 			_ => None,
 		}
 	}
@@ -1162,6 +1194,13 @@ pub enum TextAlign {
 /// `type` (and an `inputmode` where HTML has no type), iOS and Android pick
 /// a keyboard layout, and GTK hints at the field's purpose. A platform with
 /// no keyboard of its own, such as macOS, shows the ordinary field.
+///
+/// [`Date`](Self::Date), [`Time`](Self::Time), and
+/// [`DateTime`](Self::DateTime) make a date or time field. Its value is the
+/// ISO 8601 text a browser's own picker produces, which
+/// [`date_time_format`](Self::date_time_format) names and
+/// [`check`](Self::check) checks. The web shows the browser's picker; every
+/// other platform shows a text field with the format as its placeholder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(
 	feature = "serde",
@@ -1184,6 +1223,16 @@ pub enum Keyboard {
 	Url,
 	/// Searching, as inside one screen.
 	Search,
+	/// A calendar date, `YYYY-MM-DD`, such as `2026-12-24`. The web shows
+	/// `<input type="date">`.
+	Date,
+	/// A time of day in hours and minutes, `HH:MM` on a 24-hour clock, such
+	/// as `18:30`. The web shows `<input type="time">`.
+	Time,
+	/// A date and a time on the wall, `YYYY-MM-DDTHH:MM`, such as
+	/// `2026-12-24T18:30`, with no offset and no time zone: the app picks
+	/// the zone separately. The web shows `<input type="datetime-local">`.
+	DateTime,
 }
 
 /// How typing is capitalized in a text field, set by

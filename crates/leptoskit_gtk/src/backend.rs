@@ -1884,7 +1884,9 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 
 	// Keyboard shape becomes the field's input purpose, where GTK has one:
 	// email, phone, URL, and the numeric family. Search has no distinct
-	// purpose and keeps the default.
+	// purpose and keeps the default. GTK has no date or time purpose or
+	// picker in an entry, so a date or time field is free text showing its
+	// ISO format as the placeholder.
 	if kind != NativeKind::PasswordInput {
 		let purpose = match props.keyboard {
 			Some(Keyboard::Email) => gtk::InputPurpose::Email,
@@ -1892,7 +1894,14 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 			Some(Keyboard::Url) => gtk::InputPurpose::Url,
 			Some(Keyboard::Number) => gtk::InputPurpose::Digits,
 			Some(Keyboard::Decimal) => gtk::InputPurpose::Number,
-			Some(Keyboard::Text | Keyboard::Search) | None => gtk::InputPurpose::FreeForm,
+			Some(
+				Keyboard::Text
+				| Keyboard::Search
+				| Keyboard::Date
+				| Keyboard::Time
+				| Keyboard::DateTime,
+			)
+			| None => gtk::InputPurpose::FreeForm,
 		};
 		entry.set_input_purpose(purpose);
 	}

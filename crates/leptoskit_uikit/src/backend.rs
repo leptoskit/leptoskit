@@ -1080,6 +1080,10 @@ fn keyboard_type(keyboard: Option<Keyboard>) -> UIKeyboardType {
 		Some(Keyboard::Phone) => UIKeyboardType::PhonePad,
 		Some(Keyboard::Url) => UIKeyboardType::URL,
 		Some(Keyboard::Search) => UIKeyboardType::WebSearch,
+		// No picker: the ISO text's digits and separators.
+		Some(Keyboard::Date | Keyboard::Time | Keyboard::DateTime) => {
+			UIKeyboardType::NumbersAndPunctuation
+		}
 		Some(Keyboard::Text) | None => UIKeyboardType::Default,
 	}
 }

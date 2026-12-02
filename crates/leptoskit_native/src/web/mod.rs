@@ -1450,6 +1450,16 @@ fn text_input(
 		return text_area(props, text, enabled, chain, attrs);
 	}
 
+	// A date or time field's bounds go to the browser's picker. A password
+	// field is never one.
+	let (min, max) = if kind == NativeKind::TextInput {
+		(
+			props.min().map(str::to_owned),
+			props.max().map(str::to_owned),
+		)
+	} else {
+		(None, None)
+	};
 	let value = props.value.unwrap_or(text);
 	// A shaped keyboard is a `type` where HTML has one, and an `inputmode`
 	// where it has none. A password field keeps its type whatever it asks
@@ -1460,6 +1470,9 @@ fn text_input(
 		Some(Keyboard::Phone) => (Some("tel"), None),
 		Some(Keyboard::Url) => (Some("url"), None),
 		Some(Keyboard::Search) => (Some("search"), None),
+		Some(Keyboard::Date) => (Some("date"), None),
+		Some(Keyboard::Time) => (Some("time"), None),
+		Some(Keyboard::DateTime) => (Some("datetime-local"), None),
 		Some(Keyboard::Number) => (None, Some("numeric")),
 		Some(Keyboard::Decimal) => (None, Some("decimal")),
 		_ => (None, None),
@@ -1480,6 +1493,8 @@ fn text_input(
 		.placeholder(props.placeholder.unwrap_or_default())
 		.attr("autocomplete", props.autocomplete)
 		.attr("inputmode", input_mode)
+		.attr("min", min)
+		.attr("max", max)
 		.attr("readonly", props.read_only == Some(true))
 		.attr(
 			"maxlength",
