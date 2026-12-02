@@ -3560,3 +3560,68 @@ fn watch_preparation_enforces_requirements_before_writing_and_records_optional_g
 		);
 	}
 }
+
+/// `lk admin` runs `leptoskit-admin` with its arguments untouched, tells it
+/// which `lk` to run for deployments, and exits as the admin does.
+#[cfg(unix)]
+#[test]
+fn lk_admin_runs_the_installed_admin() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let dir = tempfile::tempdir().unwrap();
+	let admin = dir.path().join("leptoskit-admin");
+	std::fs::write(
+		&admin,
+		"#!/bin/sh\nprintf '%s\\n' \"$@\"\nprintf 'lk=%s\\n' \"$LEPTOSKIT_CLI\"\nexit 3\n",
+	)
+	.unwrap();
+	std::fs::set_permissions(&admin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+	let output = Command::new(env!("CARGO_BIN_EXE_lk"))
+		.args(["admin", "serve", "--project", "notes", "--help"])
+		.env("LEPTOSKIT_ADMIN", &admin)
+		.current_dir(dir.path())
+		.output()
+		.unwrap();
+
+	assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+	assert_eq!(
+		String::from_utf8_lossy(&output.stdout),
+		format!(
+			"serve\n--project\nnotes\n--help\nlk={}\n",
+			std::fs::canonicalize(env!("CARGO_BIN_EXE_lk"))
+				.unwrap()
+				.display()
+		)
+	);
+}
+
+/// Without the admin installed, `lk admin` says how to install the version
+/// that matches it.
+#[cfg(unix)]
+#[test]
+fn lk_admin_without_the_admin_says_how_to_install_it() {
+	let dir = tempfile::tempdir().unwrap();
+	// A copy, so the build directory's own `leptoskit-admin`, when the
+	// workspace built one, isn't beside it.
+	let lk = dir.path().join("lk");
+	std::fs::copy(env!("CARGO_BIN_EXE_lk"), &lk).unwrap();
+
+	let output = Command::new(&lk)
+		.args(["admin", "serve"])
+		.env_remove("LEPTOSKIT_ADMIN")
+		.env("PATH", dir.path())
+		.current_dir(dir.path())
+		.output()
+		.unwrap();
+
+	assert!(!output.status.success());
+	let stderr = stderr(&output);
+	assert!(
+		stderr.contains(&format!(
+			"cargo install leptoskit_admin --version {} --locked",
+			env!("CARGO_PKG_VERSION")
+		)),
+		"{stderr}"
+	);
+}

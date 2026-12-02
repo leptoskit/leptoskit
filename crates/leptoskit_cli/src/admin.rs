@@ -1,241 +1,175 @@
-//! `lk admin serve`: the admin web app, with the deployment service and its
-//! worker embedded, signed in through the main site.
+//! `lk admin`: runs the admin, `leptoskit-admin`, which is installed on its
+//! own so that `lk` compiles none of it, nor the analytics service it reads.
+//!
+//! `lk admin serve …` runs `leptoskit-admin serve …` with the same
+//! arguments, and tells it to run this `lk` for deployments.
 
+use std::ffi::OsStr;
+use std::ffi::OsString;
+use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::Context;
 use anyhow::Result;
-use leptoskit_admin::Admin;
-use leptoskit_admin::Environment;
-use leptoskit_admin::MainSite;
 
-use crate::console::CommandRunner;
+/// The admin's binary.
+const ADMIN: &str = "leptoskit-admin";
 
-#[derive(Debug, clap::Subcommand)]
-pub enum AdminCommand {
-	/// Serves the admin for trusted repositories. People sign in on the main
-	/// site; only accounts it gives an admin role get in.
-	///
-	/// Reads `LEPTOSKIT_ADMIN_CLIENT_SECRET` (the client secret the main site
-	/// issued), `LEPTOSKIT_ADMIN_KEYS` (the admin's own session keys), and
-	/// `LEPTOSKIT_CONTROL_KEY` (the deployment service's owner credential).
-	/// For the Analytics area it reads `LEPTOSKIT_SERVICE_ANALYTICS_TOKEN`,
-	/// the analytics service's token, the same one the main site's server
-	/// has, and for the Messaging area `LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN`,
-	/// the notifications service's.
-	Serve {
-		/// A repository whose `[infra]` the admin manages. Repeat for more.
-		#[arg(long, required = true)]
-		project: Vec<PathBuf>,
-		/// Where the admin keeps its database and the deployment journal.
-		#[arg(long)]
-		data: Option<PathBuf>,
-		#[arg(long, default_value = "127.0.0.1:4801")]
-		bind: std::net::SocketAddr,
-		/// The admin's public origin, such as `https://admin.notes.example`.
-		#[arg(long, default_value = "http://127.0.0.1:4801")]
-		url: String,
-		/// The main site's origin, which is the issuer the admin signs in
-		/// through.
-		#[arg(long)]
-		main_site: String,
-		/// The client ID the main site issued to the admin.
-		#[arg(long)]
-		client_id: String,
-		/// The main site's name, for "Continue with …". Defaults to
-		/// `--app-name`.
-		#[arg(long)]
-		main_site_name: Option<String>,
-		/// A role that lets an account in. Repeat to accept several.
-		#[arg(long = "role", default_value = "admin")]
-		roles: Vec<String>,
-		/// Which deployment this admin watches.
-		#[arg(long, default_value = "production")]
-		environment: Environment,
-		/// The app's name, shown in the top bar.
-		#[arg(long, default_value = "LeptosKit")]
-		app_name: String,
-		/// Where the main site's analytics service answers, such as
-		/// `http://10.0.0.2:4800`: the address the admin can reach, not
-		/// necessarily the public one. Defaults to
-		/// `LEPTOSKIT_SERVICE_ANALYTICS_URL`; without either, the Analytics
-		/// area explains how to connect.
-		#[arg(long)]
-		analytics_url: Option<String>,
-		/// Where the main site's notifications service answers, such as
-		/// `http://10.0.0.2:3120`: the address the admin can reach, not
-		/// necessarily the public one. Defaults to
-		/// `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL`; without either, the
-		/// Notifications page explains how to connect.
-		#[arg(long)]
-		notifications_url: Option<String>,
-		/// The admin pages' browser half: the directory `leptoskit build
-		/// --release --platform web` wrote in `crates/leptoskit_admin_pages`.
-		/// Defaults to `LEPTOSKIT_ADMIN_CLIENT_DIR`. Without either, the
-		/// pages that moved to Wasm render but don't respond to presses.
-		#[arg(long)]
-		client_dir: Option<PathBuf>,
-	},
+/// The admin binary to run, instead of finding one.
+const ADMIN_ENV: &str = "LEPTOSKIT_ADMIN";
+
+/// Where the admin finds the `lk` its deployment worker runs.
+const LK_ENV: &str = "LEPTOSKIT_CLI";
+
+/// Runs the admin with `args`, such as `serve --project …`.
+pub fn run(args: &[OsString]) -> Result<()> {
+	let lk = std::env::current_exe()?;
+	let admin = find(
+		&lk,
+		std::env::var_os(ADMIN_ENV).as_deref(),
+		std::env::var_os("PATH").as_deref(),
+	)?
+	.with_context(|| {
+		format!(
+			"the admin is installed on its own, so `lk` doesn't carry it. Install the version \
+			 that matches this `lk`:\n\n    cargo install leptoskit_admin --version {} \
+			 --locked\n\nthen run `lk admin` again, or set {ADMIN_ENV} to its path",
+			env!("CARGO_PKG_VERSION")
+		)
+	})?;
+	let mut command = std::process::Command::new(&admin);
+	command.args(args).env(LK_ENV, &lk);
+
+	#[cfg(unix)]
+	{
+		use std::os::unix::process::CommandExt as _;
+
+		// Only returns when the admin couldn't start.
+		let error = command.exec();
+		Err(error).with_context(|| format!("could not run {}", admin.display()))
+	}
+
+	#[cfg(not(unix))]
+	{
+		let status = command
+			.status()
+			.with_context(|| format!("could not run {}", admin.display()))?;
+
+		if !status.success() {
+			std::process::exit(status.code().unwrap_or(1));
+		}
+
+		Ok(())
+	}
 }
 
-pub fn run(command: AdminCommand) -> Result<()> {
-	match command {
-		AdminCommand::Serve {
-			project,
-			data,
-			bind,
-			url,
-			main_site,
-			client_id,
-			main_site_name,
-			roles,
-			environment,
-			app_name,
-			analytics_url,
-			notifications_url,
-			client_dir,
-		} => {
-			let secret = std::env::var("LEPTOSKIT_ADMIN_CLIENT_SECRET").context(
-				"set LEPTOSKIT_ADMIN_CLIENT_SECRET to the client secret the main site issued to \
-				 the admin",
-			)?;
-			let keys = leptoskit_auth::Keys::from_env("LEPTOSKIT_ADMIN_KEYS")?;
-			let data = crate::console::data_directory(data)?;
-			let lock = crate::console::directory_lock(&data)?;
-			let service = crate::console::open_service(&data, project, &url)?;
-			let mut site = MainSite::new(main_site, client_id, secret);
-
-			if let Some(name) = main_site_name {
-				site = site.name(name);
-			}
-
-			let analytics_url = analytics_url
-				.or_else(|| std::env::var("LEPTOSKIT_SERVICE_ANALYTICS_URL").ok())
-				.filter(|url| !url.trim().is_empty());
-			let analytics = match analytics_url {
-				Some(url) => {
-					Some(leptoskit_admin::AnalyticsService::new(
-						url,
-						std::env::var("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN").context(
-							"set LEPTOSKIT_SERVICE_ANALYTICS_TOKEN to the analytics service's \
-							 token, the one the main site's server uses",
-						)?,
-					))
-				}
-				None => None,
-			};
-
-			let notifications_url = notifications_url
-				.or_else(|| std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_URL").ok())
-				.filter(|url| !url.trim().is_empty());
-			let notifications = match notifications_url {
-				Some(url) => {
-					Some(leptoskit_admin::NotificationsService::new(
-						url,
-						std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN").context(
-							"set LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN to the notifications \
-							 service's token, the one the main site's server uses",
-						)?,
-					))
-				}
-				None => None,
-			};
-
-			let client_dir = client_dir.or_else(|| {
-				std::env::var_os("LEPTOSKIT_ADMIN_CLIENT_DIR")
-					.filter(|directory| !directory.is_empty())
-					.map(PathBuf::from)
-			});
-			let runtime = tokio::runtime::Builder::new_multi_thread()
-				.worker_threads(4)
-				.enable_all()
-				.build()?;
-			runtime.block_on(async {
-				let admin = Admin::builder(app_name)
-					.origin(&url)
-					.main_site(site)
-					.roles(roles)
-					.environment(environment)
-					.keys(keys)
-					.data_dir(data.join("admin"))
-					.control(service.clone());
-				let admin = match client_dir {
-					Some(directory) => admin.client_dir(directory),
-					None => admin,
-				};
-				let admin = match analytics {
-					Some(analytics) => admin.analytics(analytics),
-					None => admin,
-				};
-				let admin = match notifications {
-					Some(notifications) => admin.notifications(notifications),
-					None => admin,
-				}
-				.build()
-				.await?;
-				let mut worker = service.worker(Arc::new(CommandRunner::new(
-					data,
-					std::env::current_exe()?,
-					service.clone(),
-				)))?;
-				let listener = tokio::net::TcpListener::bind(bind).await?;
-				println!("LeptosKit admin: {url}{}", leptoskit_admin::BASE);
-				let result = tokio::select! {
-					result = leptoskit_axum::serve_listener(listener, admin.router()) => result,
-					_ = &mut worker => anyhow::bail!(
-						"deployment worker stopped; restart the admin and reconcile interrupted \
-						 operations"
-					),
-				};
-				worker.abort();
-				let _ = worker.await;
-				result?;
-				Ok::<_, anyhow::Error>(())
-			})?;
-			drop(lock);
-			Ok(())
-		}
+/// The admin binary: `admin_env` when set, else `leptoskit-admin` beside
+/// `lk` (where `cargo install` puts both), else on `path`, a `PATH` value.
+fn find(lk: &Path, admin_env: Option<&OsStr>, path: Option<&OsStr>) -> Result<Option<PathBuf>> {
+	if let Some(named) = admin_env.filter(|named| !named.is_empty()) {
+		let named = PathBuf::from(named);
+		anyhow::ensure!(
+			named.is_file(),
+			"{ADMIN_ENV} is `{}`, which isn't a file",
+			named.display()
+		);
+		return Ok(Some(named));
 	}
+
+	let name = Path::new(ADMIN).with_extension(std::env::consts::EXE_EXTENSION);
+	let beside = lk.parent().map(|directory| directory.join(&name));
+
+	Ok(beside
+		.into_iter()
+		.chain(
+			path.into_iter()
+				.flat_map(std::env::split_paths)
+				.map(|directory| directory.join(&name)),
+		)
+		.find(|candidate| candidate.is_file()))
 }
 
 #[cfg(test)]
 mod tests {
+	use std::ffi::OsStr;
+	use std::path::Path;
+	use std::path::PathBuf;
+
 	use clap::Parser as _;
 
-	use super::AdminCommand;
+	use super::find;
 	use crate::cli::Cli;
 	use crate::cli::Command;
 
-	fn serve(extra: &[&str]) -> AdminCommand {
-		let mut arguments = vec![
+	fn binary(directory: &Path, name: &str) -> PathBuf {
+		let path = directory
+			.join(name)
+			.with_extension(std::env::consts::EXE_EXTENSION);
+		std::fs::write(&path, "").unwrap();
+		path
+	}
+
+	#[test]
+	fn the_admin_s_arguments_pass_through_untouched() {
+		let Command::Admin { args } = Cli::try_parse_from([
 			"lk",
 			"admin",
 			"serve",
 			"--project",
 			"notes",
-			"--main-site",
-			"https://notes.example",
-			"--client-id",
-			"admin",
-		];
-		arguments.extend_from_slice(extra);
-		let Command::Admin { command } = Cli::try_parse_from(arguments).unwrap().command else {
-			panic!("`lk admin serve` is the admin command");
+			"--notifications-url",
+			"http://10.0.0.2:3120",
+			"--help",
+		])
+		.unwrap()
+		.command
+		else {
+			panic!("`lk admin` is the admin command");
 		};
-		command
+		assert_eq!(
+			args,
+			[
+				"serve",
+				"--project",
+				"notes",
+				"--notifications-url",
+				"http://10.0.0.2:3120",
+				"--help"
+			]
+		);
 	}
 
 	#[test]
-	fn serve_takes_the_notifications_services_address() {
-		let AdminCommand::Serve {
-			notifications_url, ..
-		} = serve(&["--notifications-url", "http://10.0.0.2:3120"]);
-		assert_eq!(notifications_url.as_deref(), Some("http://10.0.0.2:3120"));
+	fn the_admin_is_found_beside_lk_before_the_path() {
+		let installed = tempfile::tempdir().unwrap();
+		let elsewhere = tempfile::tempdir().unwrap();
+		let lk = binary(installed.path(), "lk");
+		let beside = binary(installed.path(), "leptoskit-admin");
+		let on_path = binary(elsewhere.path(), "leptoskit-admin");
+		let path = elsewhere.path().as_os_str();
 
-		let AdminCommand::Serve {
-			notifications_url, ..
-		} = serve(&[]);
-		assert_eq!(notifications_url, None, "the environment fills it in later");
+		assert_eq!(find(&lk, None, Some(path)).unwrap(), Some(beside.clone()));
+
+		std::fs::remove_file(&beside).unwrap();
+		assert_eq!(find(&lk, None, Some(path)).unwrap(), Some(on_path));
+		assert_eq!(find(&lk, None, None).unwrap(), None);
+	}
+
+	#[test]
+	fn a_named_admin_wins_and_must_exist() {
+		let installed = tempfile::tempdir().unwrap();
+		let lk = binary(installed.path(), "lk");
+		binary(installed.path(), "leptoskit-admin");
+		let named = binary(installed.path(), "my-admin");
+
+		assert_eq!(
+			find(&lk, Some(named.as_os_str()), None).unwrap(),
+			Some(named)
+		);
+		let missing = installed.path().join("missing");
+		let error = find(&lk, Some(missing.as_os_str()), None).unwrap_err();
+		assert!(error.to_string().contains("isn't a file"), "{error}");
+		// An empty variable is unset.
+		assert!(find(&lk, Some(OsStr::new("")), None).unwrap().is_some());
 	}
 }

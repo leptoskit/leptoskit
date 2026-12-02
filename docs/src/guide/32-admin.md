@@ -43,6 +43,16 @@ lk auth idp client add "Notes admin" --first-party --secret-post \
 
 The command prints the client ID and, once, its secret. Keep the secret in your secret store.
 
+## Install the admin
+
+The admin is installed on its own, so `lk` stays small on every machine that doesn't run one. On the machine that will, install the version that matches your `lk`:
+
+```sh
+cargo install leptoskit_admin --version <lk --version> --locked
+```
+
+That installs `leptoskit-admin`. `lk admin` runs it with the same arguments, so `lk admin serve …` below is `leptoskit-admin serve …`, and its deployments run through that `lk`. Until it's installed, `lk admin` prints the command. To run `leptoskit-admin` yourself, give it the `lk` to run with `--lk` or `LEPTOSKIT_CLI`; otherwise it uses the `lk` on your `PATH`.
+
 ## Start the admin
 
 Run it on the same trusted machine as your [deployment service](28-deployment-service.md), with its three secrets in the environment:
