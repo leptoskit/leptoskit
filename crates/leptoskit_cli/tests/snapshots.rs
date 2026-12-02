@@ -18,7 +18,7 @@ use std::process::Stdio;
 use leptoskit_cli::new_project;
 use leptoskit_codepush::ReleaseStore;
 
-mod support;
+pub mod support;
 
 use support::Scratch;
 use support::fixture_project;
