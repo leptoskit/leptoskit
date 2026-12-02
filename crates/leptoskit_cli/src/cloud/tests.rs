@@ -1854,6 +1854,165 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 	assert_eq!(seen.lock().unwrap().len(), 3);
 }
 
+#[test]
+fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
+	let grant_id = uuid::Uuid::now_v7();
+	let grant = move |expires_at: Value| {
+		json!({
+			"id": grant_id,
+			"organization": "acme",
+			"plan": "pro",
+			"expires_at": expires_at,
+			"trial": false,
+			"note": "design partner",
+			"granted_by": uuid::Uuid::nil(),
+			"invite": null,
+			"created_at": "2026-12-01T00:00:00Z",
+		})
+	};
+	let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+	let seen_clone = Arc::clone(&seen);
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone.lock().unwrap().push(path.to_owned());
+		match path {
+			"/rpc/grant_plan" => {
+				assert_eq!(
+					parsed,
+					json!({
+						"organization": "acme",
+						"plan": "pro",
+						"days": 30,
+						"note": "design partner",
+					})
+				);
+				json_response(grant(json!("2026-12-31T00:00:00Z")))
+			}
+			"/rpc/revoke_plan_grant" => {
+				assert_eq!(parsed, json!({ "organization": "acme" }));
+				json_response(grant(json!("2026-12-31T00:00:00Z")))
+			}
+			"/rpc/plan_grants" => {
+				json_response(json!([grant(Value::Null), {
+					"id": uuid::Uuid::now_v7(),
+					"organization": "dan",
+					"plan": "pro",
+					"expires_at": "2026-12-31T00:00:00Z",
+					"trial": true,
+					"note": "",
+					"granted_by": null,
+					"invite": null,
+					"created_at": "2026-12-01T00:00:00Z",
+				}]))
+			}
+			"/rpc/issue_cloud_invite" => {
+				assert_eq!(parsed["plan"], "team");
+				assert_eq!(parsed["plan_days"], 30);
+				json_response(json!({
+					"invite": {
+						"id": uuid::Uuid::now_v7(),
+						"prefix": "0123abcd",
+						"email": null,
+						"note": "",
+						"max_uses": 1,
+						"uses": 0,
+						"expires_at": null,
+						"revoked_at": null,
+						"issued_by": uuid::Uuid::nil(),
+						"created_at": "2026-12-01T00:00:00Z",
+						"plan": "team",
+						"plan_days": 30,
+					},
+					"code": format!("lki_0123abcd_{}", "f".repeat(32)),
+				}))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let text = |args: &CloudArgs, value: &Value| {
+		match &args.command {
+			CloudCommand::Operator { command } => operator::format_output(command, value),
+			_ => unreachable!("an operator command"),
+		}
+	};
+
+	let grant_args = parsed(&[
+		"operator",
+		"plan",
+		"grant",
+		"acme",
+		"--plan",
+		"pro",
+		"--days",
+		"30",
+		"--note",
+		"design partner",
+	]);
+	let granted = execute(&grant_args, &ctx).unwrap();
+	assert_eq!(
+		text(&grant_args, &granted),
+		"Granted `acme` the pro plan until 2026-12-31T00:00:00Z."
+	);
+
+	let list_args = parsed(&["operator", "plan", "list"]);
+	let listed = execute(&list_args, &ctx).unwrap();
+	assert_eq!(
+		text(&list_args, &listed),
+		"ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE\nacme\tpro\tgrant\tnever\tdesign \
+		 partner\ndan\tpro\ttrial\t2026-12-31T00:00:00Z\t"
+	);
+	assert_eq!(text(&list_args, &json!([])), "No plan grants.");
+
+	let revoke_args = parsed(&["operator", "plan", "revoke", "acme"]);
+	let revoked = execute(&revoke_args, &ctx).unwrap();
+	assert_eq!(
+		text(&revoke_args, &revoked),
+		"Revoked `acme`'s grant of the pro plan."
+	);
+
+	let issue_args = parsed(&[
+		"operator",
+		"invite",
+		"issue",
+		"--plan",
+		"team",
+		"--plan-days",
+		"30",
+	]);
+	let issued = execute(&issue_args, &ctx).unwrap();
+	assert!(
+		text(&issue_args, &issued).ends_with("\nGrants: team for 30 days"),
+		"{}",
+		text(&issue_args, &issued)
+	);
+
+	// Days without a plan are refused before anything is sent.
+	let error = refused(&["operator", "invite", "issue", "--plan-days", "30"]);
+	assert!(error.contains("--plan"), "{error}");
+	assert_eq!(seen.lock().unwrap().len(), 4);
+}
+
+/// What clap says when it refuses `lk cloud <args>`.
+fn refused(args: &[&str]) -> String {
+	use clap::Parser as _;
+	crate::cli::Cli::try_parse_from(["lk", "cloud"].into_iter().chain(args.iter().copied()))
+		.map(|_| ())
+		.unwrap_err()
+		.to_string()
+}
+
 struct SolanaCollectFixture {
 	_dir: tempfile::TempDir,
 	_rpc_server: Server,

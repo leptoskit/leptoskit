@@ -38,6 +38,7 @@ pub(crate) mod notifications;
 pub(crate) mod operator;
 mod payments;
 mod personal;
+pub(crate) mod plans;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
@@ -95,6 +96,7 @@ pub use payments::Stripe;
 pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
+pub use plans::Trial;
 pub use solana_payments::CollectionRate;
 pub use solana_payments::FakeSolanaRpc;
 pub use solana_payments::HttpSolanaRpc;
@@ -152,6 +154,9 @@ pub(crate) struct Shipping {
 	pub(crate) apps_domain: String,
 	pub(crate) registry: String,
 	pub(crate) catalogue: Option<Catalogue>,
+	/// The trial every new personal organisation starts with, when there is
+	/// one.
+	pub(crate) trial: Option<Trial>,
 	pub(crate) settings: ShippingSettings,
 	pub(crate) jobs: Arc<tokio::sync::Notify>,
 	/// Keeps the Postgres `LISTEN` connection alive for the lifetime of the

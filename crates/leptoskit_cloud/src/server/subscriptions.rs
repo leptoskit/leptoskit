@@ -42,6 +42,7 @@ use super::payments::PaymentError;
 use super::payments::PaymentsConfig;
 use super::payments::Subscription;
 use super::personal::STARTING_PLAN;
+use super::plans;
 use super::services;
 use super::solana_payments;
 use super::solana_payments::SolanaBillingError;
@@ -191,6 +192,7 @@ fn build_subscription_summary(
 	services: &Services,
 	plan: String,
 	account: Option<&BillingAccount>,
+	grant: Option<crate::billing::GrantedPlan>,
 ) -> SubscriptionSummary {
 	let stripe = services.shipping().payments.as_ref();
 	let solana_cfg = services.shipping().solana_payments.as_ref();
@@ -207,6 +209,7 @@ fn build_subscription_summary(
 		solana_payments: solana_cfg.is_some(),
 		solana_sold: solana_cfg.map_or_else(Vec::new, |config| solana_sold(services, config)),
 		solana: account.and_then(|account| solana_info(services, account)),
+		grant,
 	}
 }
 
@@ -219,10 +222,12 @@ pub(crate) async fn subscription(
 			.await?;
 	let services = services(cx.context())?;
 	let account = account(cx.db(), access.organization.id).await?;
+	let grant = plans::granted(cx.db(), services, access.organization.id, account.as_ref()).await?;
 	Ok(build_subscription_summary(
 		services,
 		access.organization.plan.clone(),
 		account.as_ref(),
+		grant,
 	))
 }
 
@@ -350,6 +355,7 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 					solana_authority_pda: None,
 					solana_mint: None,
 					solana_tx_signature: None,
+					subscribed_plan: None,
 				})
 				.insert(cx.tx())
 				.await
@@ -649,7 +655,7 @@ fn plan_for(
 /// organisation moves to, whenever metered billing isn't enabled for this
 /// provider or the destination plan is free. One that fits, or none at all,
 /// is left as it is.
-async fn clamp_cap_to_plan(
+pub(crate) async fn clamp_cap_to_plan(
 	tx: &leptoskit_db::Tx,
 	services: &Services,
 	allow_metered_overage: bool,
@@ -686,10 +692,9 @@ async fn clamp_cap_to_plan(
 /// Another subscription than the one followed takes its place only when it
 /// pays for a plan sold here and the one followed no longer keeps one: an
 /// old one ending says nothing about the one that replaced it, and a
-/// second one beside a running one changes nothing. A subscription that is
-/// over puts the organisation back where everyone starts only from a plan
-/// that is sold: a plan an operator put it on by agreement isn't the
-/// provider's to take away.
+/// second one beside a running one changes nothing. The subscription only
+/// says which plan it pays for; the plan the organisation is on is
+/// [`plans::decide`]'s, so a grant that hasn't ended outlasts every event.
 async fn apply(
 	tx: &leptoskit_db::Tx,
 	services: &Services,
@@ -752,22 +757,24 @@ async fn apply(
 	account.solana_authority_pda = None;
 	account.solana_mint = None;
 	account.solana_tx_signature = None;
+
+	// A status that neither keeps a plan nor is over, such as a first
+	// payment still being made, and a price nobody knows, change nothing.
+	if subscription.status.is_over() {
+		account.subscribed_plan = None;
+	} else if let Some(plan) = plan {
+		account.subscribed_plan = Some(plan);
+	}
+
 	account.save(tx).await?;
 	let mut organization = Organization::query()
 		.filter(|row| row.id.eq(organization_id))
 		.one(tx)
 		.await?;
-
-	let sold = config.prices.contains_key(organization.plan.as_str());
 	let mut woke = false;
 
-	if let Some(plan) = plan
-		&& plan != organization.plan
-		&& (sold || !subscription.status.is_over())
-	{
-		let target = format!("{} to {plan}", organization.plan);
-		organization.plan = plan;
-		organization.save(tx).await?;
+	if let Some(from) = plans::settle(tx, &mut organization).await? {
+		let target = format!("{from} to {}", organization.plan);
 		clamp_cap_to_plan(
 			tx,
 			services,
@@ -1650,6 +1657,7 @@ async fn commit_solana_subscription(
 	}
 
 	let subscription_ref = format!("solana:{}", args.subscription_pda);
+	let subscribed_plan = (!args.status.is_over()).then(|| args.plan_slug.clone());
 	let mut billing_account = match existing {
 		Some(mut row) => {
 			row.provider = Some(BillingProvider::Solana.code().to_owned());
@@ -1665,6 +1673,7 @@ async fn commit_solana_subscription(
 			if args.tx_signature.is_some() {
 				row.solana_tx_signature = args.tx_signature;
 			}
+			row.subscribed_plan.clone_from(&subscribed_plan);
 			row.save(cx.tx()).await?;
 			row
 		}
@@ -1684,6 +1693,7 @@ async fn commit_solana_subscription(
 				solana_authority_pda: Some(args.authority_pda),
 				solana_mint: Some(args.mint),
 				solana_tx_signature: args.tx_signature,
+				subscribed_plan,
 			}
 			.insert(cx.tx())
 			.await?
@@ -1696,10 +1706,8 @@ async fn commit_solana_subscription(
 		.await?;
 	let mut woke = false;
 
-	if organization.plan != args.plan_slug {
-		let change = format!("{} to {}", organization.plan, args.plan_slug);
-		organization.plan.clone_from(&args.plan_slug);
-		organization.save(cx.tx()).await?;
+	if let Some(from) = plans::settle(cx.tx(), &mut organization).await? {
+		let change = format!("{from} to {}", organization.plan);
 		let allow_overages = services
 			.shipping()
 			.solana_payments
@@ -1742,7 +1750,9 @@ async fn commit_solana_subscription(
 	)
 	.await?;
 
-	let summary = build_subscription_summary(services, organization.plan, Some(&billing_account));
+	let grant = plans::granted(cx.tx(), services, organization_id, Some(&billing_account)).await?;
+	let summary =
+		build_subscription_summary(services, organization.plan, Some(&billing_account), grant);
 	Ok(CommittedSolanaSubscription { summary, woke })
 }
 
@@ -2030,24 +2040,24 @@ pub(crate) async fn apply_synced_solana(
 				billing_account.period_end = synced.period_end;
 			}
 			billing_account.cancel_at_period_end = Some(synced.cancel_at_period_end);
-			billing_account.save(tx).await?;
 
 			if !synced.status.is_over() {
+				billing_account.save(tx).await?;
 				return Ok(false);
 			}
 
+			billing_account.subscribed_plan = None;
+			billing_account.save(tx).await?;
 			let mut organization = Organization::query()
 				.filter(|row| row.id.eq(organization_id))
 				.one(tx)
 				.await?;
-			let sold_by_solana = config.plans.contains_key(organization.plan.as_str());
-			if !sold_by_solana || organization.plan == STARTING_PLAN {
+			// A grant that hasn't ended keeps the organisation on its plan.
+			let Some(from) = plans::settle(tx, &mut organization).await? else {
 				return Ok(false);
-			}
+			};
 
-			let change = format!("{} to {STARTING_PLAN}", organization.plan);
-			STARTING_PLAN.clone_into(&mut organization.plan);
-			organization.save(tx).await?;
+			let change = format!("{from} to {}", organization.plan);
 			clamp_cap_to_plan(
 				tx,
 				&services,

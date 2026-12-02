@@ -1315,3 +1315,79 @@ mod coordination {
 		assert_eq!(second_sweep.rate_limit_windows, 0, "{second_sweep:?}");
 	}
 }
+
+/// Plan grants, invites that carry a plan, and the trial
+/// (`support/grants.rs`), on Postgres.
+mod grants {
+	use super::postgres;
+	use super::support;
+	use super::support::grants;
+	use super::support::subscriptions::Till;
+
+	async fn db() -> Option<(postgres::Postgres, leptoskit_db::Db)> {
+		let server = postgres::Postgres::start()?;
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		Some((server, db))
+	}
+
+	#[tokio::test]
+	async fn the_plan_grants_migration_keeps_every_plan() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		grants::the_migration_keeps_every_plan(&db, leptoskit_cloud::POSTGRES_MIGRATIONS).await;
+	}
+
+	#[tokio::test]
+	async fn a_grant_outlasts_the_subscriptions_events() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::a_grant_outlasts_the_subscriptions_events(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_grant_that_ends_falls_back() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::a_grant_that_ends_falls_back(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn granted_usage_stops_at_what_the_plan_includes() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::granted_usage_stops_at_what_the_plan_includes(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn the_trial_is_given_once() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling(&till)).await;
+			grants::the_trial_is_given_once(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_invite_gives_its_plan_once_and_never_over_another() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			grants::an_invite_gives_its_plan_once_and_never_over_another(&app).await;
+		}
+	}
+}

@@ -1,0 +1,16 @@
+---
+"leptoskit_cloud": minor
+"leptoskit_cloud_app": minor
+"leptoskit_cloud_platform": minor
+"leptoskit_cli": minor
+---
+
+# Grant cloud plans, invite with a plan, and a trial
+
+An operator can now put an organisation on a plan without payment: `lk cloud operator plan grant <org> --plan pro --days 30` for a month, or with no `--days` until `lk cloud operator plan revoke <org>`. `lk cloud operator plan list` shows every grant and when it ends. A grant outlasts the organisation's subscription: while it lasts the organisation stays on the granted plan, and when it ends, on its date or revoked, the organisation is on the plan its subscription pays for, or on `hobby`. Nothing is deleted when a plan ends; environments the new plan doesn't allow are put to sleep.
+
+On a granted plan with a monthly price and no subscription paying, usage stops at what the plan includes, as it does on a free plan, and the spend cap can't be raised. A plan with no monthly price is priced by agreement and keeps the catalogue's own limits; the default catalogue now has such a plan, `staff`, for operators to grant themselves.
+
+Invites can carry a plan: `lk cloud operator invite issue --plan pro --plan-days 30` gives that plan to whoever redeems it, unless their organisation already has a grant or a subscription.
+
+A control plane can give every new personal organisation a trial with `LEPTOSKIT_CLOUD_TRIAL_PLAN` and `LEPTOSKIT_CLOUD_TRIAL_DAYS` (`[scaling] trial_plan` and `trial_days` in the platform config), once per person. It refuses to start with a trial plan its catalogue doesn't have. `lk cloud billing status` shows the grant or trial and when it ends.

@@ -88,7 +88,7 @@ lk cloud logs --follow
 - Wake an idle-hibernated environment using `lk cloud env wake [name]`.
 - Declare application object-storage buckets under `[cloud.storage.buckets.<name>]` (`public`, `max_size_gb`) in `leptoskit.toml`.
 - Every `lk cloud` command supports `--json`, `--org`, `--project`, and `-e / --environment`.
-- Operator binaries installed beside `lk` or on `PATH` dispatch Cargo-style via `lk cloud <name>` (`lk cloud platform`, `lk cloud worker`, `lk cloud control`, plus built-in `lk cloud operator invite|solana`).
+- Operator binaries installed beside `lk` or on `PATH` dispatch Cargo-style via `lk cloud <name>` (`lk cloud platform`, `lk cloud worker`, `lk cloud control`, plus built-in `lk cloud operator invite|plan|solana`).
 
 ## Self-hosted infrastructure and analytics (`lk infra`)
 

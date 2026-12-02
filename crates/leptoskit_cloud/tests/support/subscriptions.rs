@@ -282,7 +282,7 @@ async fn post(app: &App, secret: &str, body: &Value) -> u16 {
 
 /// Sends the event `id` of `kind` about `object`, signed as the provider
 /// signs.
-async fn send(app: &App, id: &str, kind: &str, object: Value) -> u16 {
+pub async fn send(app: &App, id: &str, kind: &str, object: Value) -> u16 {
 	post(
 		app,
 		WEBHOOK_SECRET,
@@ -807,8 +807,8 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 	assert_eq!(swept.subscriptions, 1);
 	assert_eq!(subscription().await["plan"], "hobby");
 
-	// A plan an operator put the organisation on by agreement isn't the
-	// provider's to take away.
+	// A plan an operator granted isn't the provider's to take away: the
+	// grant outlasts the subscription ending.
 	till.subscribe("sub_4", "cus_1", SubscriptionStatus::Active, PRO_PRICE);
 	assert_eq!(
 		send(
@@ -820,13 +820,14 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 		.await,
 		200
 	);
-	let slug = org.clone();
-	leptoskit_cloud::tables::Organization::update()
-		.filter(|organization| organization.slug.eq(slug.as_str()))
-		.set(|organization| organization.plan, "agreed".to_owned())
-		.run(&app.system())
-		.await
-		.expect("change the plan");
+	let ops = super::shipping::operator(app).await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "note": "by agreement" }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
 	till.subscribe("sub_4", "cus_1", SubscriptionStatus::Canceled, PRO_PRICE);
 	assert_eq!(
 		send(
@@ -841,7 +842,12 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 	let agreed = subscription().await;
 	assert_eq!(
 		(&agreed["plan"], &agreed["status"]),
-		(&json!("agreed"), &json!("canceled"))
+		(&json!("pro"), &json!("canceled"))
+	);
+	assert_eq!(
+		agreed["grant"],
+		json!({ "plan": "pro", "expires_at": null, "trial": false, "unbilled": true }),
+		"{agreed}"
 	);
 }
 

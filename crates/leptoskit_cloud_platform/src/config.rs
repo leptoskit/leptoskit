@@ -647,6 +647,16 @@ pub struct ScalingConfig {
 	/// (`LEPTOSKIT_CLOUD_INVITE_ONLY=true`).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub invite_only: bool,
+	/// The plan every new personal organisation is granted as its trial
+	/// (`LEPTOSKIT_CLOUD_TRIAL_PLAN`), such as `pro`: one in the price
+	/// catalogue, or the control plane refuses to start. Set with
+	/// `trial_days`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trial_plan: Option<String>,
+	/// How many days the trial runs (`LEPTOSKIT_CLOUD_TRIAL_DAYS`,
+	/// `1..=3650`). Set with `trial_plan`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trial_days: Option<u32>,
 	/// Control-plane database pool connection ceiling
 	/// (`LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -710,6 +720,22 @@ impl ScalingConfig {
 	}
 
 	fn validate(&self) -> Result<(), PlatformError> {
+		require(
+			self.trial_plan.is_some() == self.trial_days.is_some(),
+			"scaling.trial_plan and scaling.trial_days are set together",
+		)?;
+		if let Some(plan) = &self.trial_plan {
+			require(
+				!plan.trim().is_empty(),
+				"scaling.trial_plan must name a plan",
+			)?;
+		}
+		if let Some(days) = self.trial_days {
+			require(
+				(1..=3_650).contains(&days),
+				"scaling.trial_days must be between 1 and 3650",
+			)?;
+		}
 		if let Some(conns) = self.control_plane_db_max_connections {
 			require(
 				conns >= 1,

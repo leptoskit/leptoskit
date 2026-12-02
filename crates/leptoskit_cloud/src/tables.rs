@@ -5,7 +5,8 @@
 //! jobs, log chunks, and what clusters report; variables, secrets and the
 //! keys they are sealed with, and the leases that say where a secret's
 //! value went; managed databases and the backups taken of them; what each
-//! organisation used each month, and its spend cap.
+//! organisation used each month, and its spend cap; and the plans granted
+//! to organisations without payment.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
@@ -871,6 +872,12 @@ pub struct BillingAccount {
 	/// subscription.
 	#[db(max_len = 88)]
 	pub solana_tx_signature: Option<String>,
+	/// The plan the followed subscription pays for, as last heard, while it
+	/// isn't over. Kept apart from `organizations.plan`, which a
+	/// [`PlanGrant`] can hold above it: when the grant ends, the
+	/// organisation goes back to this plan.
+	#[db(max_len = 40)]
+	pub subscribed_plan: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -1007,6 +1014,11 @@ pub struct CloudInvite {
 	pub revoked_at: Option<Timestamp>,
 	#[db(no_foreign_key)]
 	pub issued_by: Id<Account>,
+	/// The plan a redeemer's personal organisation is granted, if any.
+	#[db(max_len = 40)]
+	pub plan: Option<String>,
+	/// How many days that grant runs; `None` with a plan runs until revoked.
+	pub plan_days: Option<i64>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -1022,6 +1034,39 @@ pub struct CloudGrant {
 	pub invite_id: Option<Id<CloudInvite>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
+}
+
+/// An organisation put on a named plan without payment, until
+/// `expires_at` or until it is revoked: by an operator, by a redeemed
+/// invite that carries a plan, or as the trial a new personal organisation
+/// gets. One at a time; a grant that ends is deleted, and the audit log
+/// keeps what it was. While it lasts it decides the organisation's plan,
+/// above any subscription (`server::plans`).
+#[table(name = "plan_grants", index(expires_at))]
+pub struct PlanGrant {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// A plan in the catalogue, such as `pro`.
+	#[db(min_len = 1, max_len = 40)]
+	pub plan: String,
+	/// When it ends; `None` runs until it is revoked.
+	pub expires_at: Option<Timestamp>,
+	/// Whether it is the trial every new personal organisation gets.
+	pub trial: bool,
+	#[db(max_len = 200)]
+	pub note: String,
+	/// The operator who granted it, or who issued the invite it came with.
+	/// `None` for a trial.
+	#[db(no_foreign_key)]
+	pub granted_by: Option<Id<Account>>,
+	/// The invite it came with, when it came with one.
+	#[db(no_foreign_key)]
+	pub invite_id: Option<Id<CloudInvite>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
 }
 
 /// Periodic object-storage metering cursor per organisation, so repeated

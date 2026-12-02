@@ -1,6 +1,7 @@
 //! What the people who run the cloud do through the API: register the
 //! clusters environments run on, pair and revoke workers, see the jobs,
-//! and settle a release whose worker went quiet.
+//! settle a release whose worker went quiet, issue invite codes, and put
+//! organisations on a plan without payment.
 //!
 //! Only an operator may: a person in the `operators` table, granted from the
 //! server's command line. A token never may, whatever its scopes, and every
@@ -622,6 +623,13 @@ pub struct CloudInviteSummary {
 	pub revoked_at: Option<Timestamp>,
 	pub issued_by: Uuid,
 	pub created_at: Timestamp,
+	/// The plan a redeemer's personal organisation is granted, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan: Option<String>,
+	/// How many days that grant runs; with a plan and no days, it runs
+	/// until revoked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan_days: Option<u32>,
 }
 
 /// A newly issued cloud invite and its code, shown this once. Its `Debug`
@@ -647,12 +655,20 @@ impl std::fmt::Debug for IssuedCloudInvite {
 /// Issues a cloud invite code that admits accounts when the cloud runs in
 /// invite-only mode. Shown once; only the hash of its secret part is kept.
 ///
+/// With `plan`, redeeming it also grants the redeemer's personal
+/// organisation that plan, for `plan_days` days or, without them, until
+/// revoked; unless the organisation already has a grant or a running
+/// subscription. The grant replaces the default trial.
+///
 /// It is an action so the code is never kept, even as a receipt.
 ///
 /// # Errors
 ///
 /// `Invalid` for a malformed email, over-long note, `max_uses` outside
-/// `1..=10_000`, or `expires_in_days` outside `1..=3_650`.
+/// `1..=10_000`, `expires_in_days` outside `1..=3_650`, `plan_days` outside
+/// `1..=3_650` or without a `plan` (`invalid_days`); `NotFound`
+/// (`plan_not_found`) for a plan the catalogue doesn't have; `Conflict`
+/// (`unpriced`) for a plan on a cloud without a catalogue.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::action]
 pub async fn issue_cloud_invite(
@@ -661,8 +677,19 @@ pub async fn issue_cloud_invite(
 	#[serde(default)] note: String,
 	#[serde(default)] max_uses: Option<u32>,
 	#[serde(default)] expires_in_days: Option<u32>,
+	#[serde(default)] plan: Option<String>,
+	#[serde(default)] plan_days: Option<u32>,
 ) -> rpc::Result<IssuedCloudInvite> {
-	crate::server::operator::issue_cloud_invite(cx, email, note, max_uses, expires_in_days).await
+	crate::server::operator::issue_cloud_invite(
+		cx,
+		email,
+		note,
+		max_uses,
+		expires_in_days,
+		plan,
+		plan_days,
+	)
+	.await
 }
 
 /// Every cloud invite, newest first, revoked and expired ones included.
@@ -685,6 +712,85 @@ pub async fn revoke_cloud_invite(
 	invite: Uuid,
 ) -> rpc::Result<CloudInviteSummary> {
 	crate::server::operator::revoke_cloud_invite(cx, invite).await
+}
+
+/// The longest a plan grant may run, in days.
+pub const MAX_GRANT_DAYS: u32 = 3_650;
+
+/// The longest note an operator may attach to a plan grant.
+pub const MAX_GRANT_NOTE_LEN: usize = 200;
+
+/// A plan an organisation is on without payment, as operators see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanGrantSummary {
+	pub id: Uuid,
+	/// The organisation's slug.
+	pub organization: String,
+	/// The plan granted, such as `pro`.
+	pub plan: String,
+	/// When it ends, or `None` when it runs until revoked.
+	pub expires_at: Option<Timestamp>,
+	/// Whether it is the trial every new personal organisation gets.
+	pub trial: bool,
+	pub note: String,
+	/// The operator who granted it, or who issued the invite it came with.
+	pub granted_by: Option<Uuid>,
+	/// The invite it came with.
+	pub invite: Option<Uuid>,
+	pub created_at: Timestamp,
+}
+
+/// Puts `organization` on `plan` without payment, for `days` days or, with
+/// none, until revoked. It replaces any grant the organisation has, and
+/// while it lasts it decides the plan above any subscription; when it ends
+/// the organisation goes back to the plan its subscription pays for, or to
+/// the plan everyone starts on.
+///
+/// On a plan with a monthly price, an organisation with no running
+/// subscription stops at what the plan includes: nobody pays for more. A
+/// plan priced by agreement (no monthly price) keeps the catalogue's own
+/// limits and cap, so an operator who wants no limits defines such a plan
+/// and grants it.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`, `plan_not_found`); `Conflict`
+/// (`unpriced`) on a cloud without a catalogue; `Invalid` (`invalid_days`,
+/// `invalid_note`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn grant_plan(
+	cx: &rpc::MutationCx,
+	organization: String,
+	plan: String,
+	#[serde(default)] days: Option<u32>,
+	#[serde(default)] note: String,
+) -> rpc::Result<PlanGrantSummary> {
+	crate::server::plans::grant_plan(cx, &organization, &plan, days, note).await
+}
+
+/// Ends `organization`'s plan grant now, and puts it back on the plan its
+/// subscription pays for, or on the plan everyone starts on.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`, `grant_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn revoke_plan_grant(
+	cx: &rpc::MutationCx,
+	organization: String,
+) -> rpc::Result<PlanGrantSummary> {
+	crate::server::plans::revoke_plan_grant(cx, &organization).await
+}
+
+/// Every plan grant, the soonest to end first and those without an end
+/// last. A grant whose end has passed is listed until the next sweep ends
+/// it.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantSummary>> {
+	crate::server::plans::plan_grants(cx).await
 }
 
 /// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due

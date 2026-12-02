@@ -1,5 +1,6 @@
-//! Operator-only `lk cloud operator` CLI commands: cloud invite administration
-//! and local-keypair Solana Subscriptions pull collection.
+//! Operator-only `lk cloud operator` CLI commands: cloud invite
+//! administration, plan grants, and local-keypair Solana Subscriptions pull
+//! collection.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -49,6 +50,12 @@ pub enum OperatorCommand {
 		#[command(subcommand)]
 		command: OperatorInviteCommand,
 	},
+	/// Puts organisations on a plan without payment, for a while or until
+	/// revoked.
+	Plan {
+		#[command(subcommand)]
+		command: OperatorPlanCommand,
+	},
 	/// Operates on-chain Solana Subscriptions collection.
 	Solana {
 		#[command(subcommand)]
@@ -73,6 +80,14 @@ pub enum OperatorInviteCommand {
 		/// Days until this invite expires.
 		#[arg(long)]
 		expires_in_days: Option<u32>,
+		/// A plan the redeemer's organisation is granted, such as `pro`, in
+		/// place of the trial. An organisation already on a grant or a
+		/// subscription keeps its plan.
+		#[arg(long)]
+		plan: Option<String>,
+		/// Days the granted plan lasts; without it, until revoked.
+		#[arg(long, requires = "plan")]
+		plan_days: Option<u32>,
 	},
 	/// Lists all cloud invites, newest first.
 	List,
@@ -81,6 +96,33 @@ pub enum OperatorInviteCommand {
 		/// Invite UUID from `lk cloud operator invite list`.
 		id: uuid::Uuid,
 	},
+}
+
+/// Operator plan grant commands.
+#[derive(Debug, Subcommand)]
+pub enum OperatorPlanCommand {
+	/// Grants an organisation a plan from the price catalogue, in place of
+	/// any grant it has.
+	Grant {
+		/// The organisation's slug.
+		organization: String,
+		/// The plan, such as `pro`, or a plan priced by agreement.
+		#[arg(long)]
+		plan: String,
+		/// Days the grant lasts; without it, until revoked.
+		#[arg(long)]
+		days: Option<u32>,
+		/// Why it was granted, for the audit log and the listing.
+		#[arg(long, default_value = "")]
+		note: String,
+	},
+	/// Ends an organisation's grant now.
+	Revoke {
+		/// The organisation's slug.
+		organization: String,
+	},
+	/// Lists every grant, the soonest to end first.
+	List,
 }
 
 /// Operator Solana Subscriptions commands.
@@ -109,7 +151,36 @@ pub enum OperatorSolanaCommand {
 pub(super) fn run(command: &OperatorCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	match command {
 		OperatorCommand::Invite { command } => run_invite(command, context),
+		OperatorCommand::Plan { command } => run_plan(command, context),
 		OperatorCommand::Solana { command } => run_solana(command, args, context),
+	}
+}
+
+fn run_plan(command: &OperatorPlanCommand, context: &Context) -> Result<Value> {
+	match command {
+		OperatorPlanCommand::Grant {
+			organization,
+			plan,
+			days,
+			note,
+		} => {
+			value(context.client.grant_plan(operator::GrantPlan {
+				organization: organization.clone(),
+				plan: plan.clone(),
+				days: *days,
+				note: note.clone(),
+			})?)
+		}
+		OperatorPlanCommand::Revoke { organization } => {
+			value(
+				context
+					.client
+					.revoke_plan_grant(operator::RevokePlanGrant {
+						organization: organization.clone(),
+					})?,
+			)
+		}
+		OperatorPlanCommand::List => value(context.client.plan_grants(operator::PlanGrants {})?),
 	}
 }
 
@@ -120,6 +191,8 @@ fn run_invite(command: &OperatorInviteCommand, context: &Context) -> Result<Valu
 			note,
 			max_uses,
 			expires_in_days,
+			plan,
+			plan_days,
 		} => {
 			value(
 				context
@@ -129,6 +202,8 @@ fn run_invite(command: &OperatorInviteCommand, context: &Context) -> Result<Valu
 						note: note.clone(),
 						max_uses: *max_uses,
 						expires_in_days: *expires_in_days,
+						plan: plan.clone(),
+						plan_days: *plan_days,
 					})?,
 			)
 		}
@@ -757,6 +832,7 @@ fn get_latest_blockhash(rpc_url: &url::Url) -> Result<String> {
 pub(super) fn format_output(command: &OperatorCommand, value: &Value) -> String {
 	match command {
 		OperatorCommand::Invite { command } => format_invite(command, value),
+		OperatorCommand::Plan { command } => format_plan(command, value),
 		OperatorCommand::Solana {
 			command: OperatorSolanaCommand::Collect { .. },
 		} => format_collect(value),
@@ -783,6 +859,9 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 			}
 			if let Some(note) = invite["note"].as_str().filter(|n| !n.is_empty()) {
 				let _ = write!(out, "\nNote: {}", printable(note));
+			}
+			if let Some(plan) = invite["plan"].as_str() {
+				let _ = write!(out, "\nGrants: {}", granted_for(plan, &invite["plan_days"]));
 			}
 			out
 		}
@@ -827,6 +906,75 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 				printable(id),
 				printable(prefix)
 			)
+		}
+	}
+}
+
+/// `plan`, and for how long: `pro for 30 days`, or `pro until revoked`.
+fn granted_for(plan: &str, days: &Value) -> String {
+	match days.as_u64() {
+		Some(1) => format!("{} for 1 day", printable(plan)),
+		Some(days) => format!("{} for {days} days", printable(plan)),
+		None => format!("{} until revoked", printable(plan)),
+	}
+}
+
+/// One grant: its organisation, plan, kind, and end.
+fn grant_line(grant: &Value) -> String {
+	let organization = grant["organization"].as_str().unwrap_or("?");
+	let plan = grant["plan"].as_str().unwrap_or("?");
+	let kind = if grant["trial"].as_bool().unwrap_or(false) {
+		"trial"
+	} else if grant["invite"].is_string() {
+		"invite"
+	} else {
+		"grant"
+	};
+	let ends = grant["expires_at"].as_str().unwrap_or("never");
+	let note = grant["note"].as_str().unwrap_or("");
+	format!(
+		"{}\t{}\t{kind}\t{}\t{}",
+		printable(organization),
+		printable(plan),
+		printable(ends),
+		printable(note)
+	)
+}
+
+fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
+	let organization = value["organization"].as_str().unwrap_or("?");
+	let plan = value["plan"].as_str().unwrap_or("?");
+
+	match command {
+		OperatorPlanCommand::Grant { .. } => {
+			let until = value["expires_at"].as_str().map_or_else(
+				|| "until revoked".to_owned(),
+				|end| format!("until {}", printable(end)),
+			);
+			format!(
+				"Granted `{}` the {} plan {until}.",
+				printable(organization),
+				printable(plan)
+			)
+		}
+		OperatorPlanCommand::Revoke { .. } => {
+			format!(
+				"Revoked `{}`'s grant of the {} plan.",
+				printable(organization),
+				printable(plan)
+			)
+		}
+		OperatorPlanCommand::List => {
+			let Some(grants) = value.as_array().filter(|grants| !grants.is_empty()) else {
+				return "No plan grants.".to_owned();
+			};
+			let mut out = String::from("ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE");
+
+			for grant in grants {
+				let _ = write!(out, "\n{}", grant_line(grant));
+			}
+
+			out
 		}
 	}
 }

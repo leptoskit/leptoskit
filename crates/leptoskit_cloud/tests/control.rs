@@ -9,6 +9,8 @@
 
 mod support;
 
+use leptoskit_cloud::server::Control;
+use support::grants;
 use support::scenarios;
 
 #[tokio::test]
@@ -160,4 +162,81 @@ async fn email_restricted_expired_and_revoked_invites() {
 async fn org_invitation_auto_admits_in_invite_only_mode() {
 	support::invites::org_invitation_auto_admits_in_invite_only_mode(&invite_only_app().await)
 		.await;
+}
+
+/// A migrated in-memory SQLite database.
+async fn sqlite() -> leptoskit_db::Db {
+	leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await
+}
+
+#[tokio::test]
+async fn a_grant_outlasts_the_subscriptions_events() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_grant_outlasts_the_subscriptions_events(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_that_ends_falls_back() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_grant_that_ends_falls_back(&app, &till).await;
+}
+
+#[tokio::test]
+async fn granted_usage_stops_at_what_the_plan_includes() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::granted_usage_stops_at_what_the_plan_includes(&app, &till).await;
+}
+
+#[tokio::test]
+async fn the_trial_is_given_once() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling(&till)).await;
+	grants::the_trial_is_given_once(&app).await;
+}
+
+#[tokio::test]
+async fn an_invite_gives_its_plan_once_and_never_over_another() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::an_invite_gives_its_plan_once_and_never_over_another(&app).await;
+}
+
+/// The control plane refuses to start with a trial of a plan its catalogue
+/// doesn't have, or of no length.
+#[tokio::test]
+async fn a_trial_needs_a_plan_in_the_catalogue() {
+	let storage = tempfile::tempdir().expect("a storage directory");
+
+	for (plan, days) in [("gold", 30), ("pro", 0)] {
+		let db = sqlite().await;
+		let mut config = support::config(storage.path());
+		config.catalogue = Some(grants::catalogue());
+		config.trial = Some(leptoskit_cloud::server::Trial {
+			plan: plan.to_owned(),
+			days,
+		});
+		let Err(error) = Control::start(&db, config).await else {
+			panic!("a trial of `{plan}` for {days} days started");
+		};
+		assert!(error.to_string().contains("trial"), "{error}");
+	}
+	// Without a catalogue, nothing is a plan.
+	let db = sqlite().await;
+	let mut config = support::config(storage.path());
+	config.trial = Some(leptoskit_cloud::server::Trial {
+		plan: "pro".to_owned(),
+		days: 30,
+	});
+	assert!(Control::start(&db, config).await.is_err());
+}
+
+#[tokio::test]
+async fn the_plan_grants_migration_keeps_every_plan() {
+	let db = leptoskit_db::Db::connect("sqlite::memory:")
+		.await
+		.expect("an in-memory database");
+	grants::the_migration_keeps_every_plan(&db, leptoskit_cloud::MIGRATIONS).await;
 }

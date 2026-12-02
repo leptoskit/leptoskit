@@ -1,0 +1,41 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Grants an organisation a plan from the price catalogue, in place of any grant it has
+
+Usage: grant [OPTIONS] --plan <PLAN> <ORGANIZATION>
+
+Arguments:
+  <ORGANIZATION>
+          The organisation's slug
+
+Options:
+      --plan <PLAN>
+          The plan, such as `pro`, or a plan priced by agreement
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --days <DAYS>
+          Days the grant lasts; without it, until revoked
+
+      --json
+          Prints the documented JSON result
+
+      --note <NOTE>
+          Why it was granted, for the audit log and the listing
+          
+          [default: ""]
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "fe289d6103383d0388c93dbaa629bf5b07799a7974262b8982b34ddcd9ede1de",
+  "admin_schema_json": "54844ca7c159ae9cecdb2a3b7fe0699dfc6f5cf1b7ff7a3c3adaccb74d4b6704",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -126,6 +126,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "plan_grants_expires_at_idx",
+      "plan_grants_organization_id_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -246,6 +248,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "plan_grants",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -308,8 +311,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 301,
-    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
+    "objects": 304,
+    "sql_sha256": "14f9ed49a209ea44342b1ca66d3672baa9f786618c4736677d2fd0eba82c4a99"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -390,8 +393,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "19316301dbeb99ea2ecc9f309c829f105bba1f8751bd12074ec4e0bf5db64d27",
-  "format": 6,
+  "fingerprint": "b6d6a5b47611c4cf674278c01bd35c9a0704d622393be2cdc7ba0e956bd306b6",
+  "format": 7,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -514,6 +517,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "plan_grants_expires_at_idx",
+      "plan_grants_organization_id_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -634,6 +639,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "plan_grants",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -696,7 +702,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 301,
-    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
+    "objects": 304,
+    "sql_sha256": "14f9ed49a209ea44342b1ca66d3672baa9f786618c4736677d2fd0eba82c4a99"
   }
 }

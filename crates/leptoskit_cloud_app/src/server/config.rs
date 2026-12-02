@@ -29,6 +29,7 @@ use leptoskit_cloud::server::SolanaPaymentsConfig;
 use leptoskit_cloud::server::SolanaPlanSpec;
 use leptoskit_cloud::server::StorageConfig;
 use leptoskit_cloud::server::Stripe;
+use leptoskit_cloud::server::Trial;
 use leptoskit_cloud::server::catalogue_from_json;
 use leptoskit_cloud::size::Region;
 use leptoskit_cloud::solana::SolanaAddress;
@@ -210,6 +211,12 @@ pub const MAX_HIBERNATION_DAYS: u32 = 3_650;
 /// `true` to gate new account activation behind operator-issued invite codes
 /// or organisation invitations. Defaults to `false`.
 pub const INVITE_ONLY: &str = "LEPTOSKIT_CLOUD_INVITE_ONLY";
+/// Optional plan every new personal organisation is granted as its trial,
+/// such as `pro`: one in [`PRICE_CATALOGUE`]. Set with [`TRIAL_DAYS`], or
+/// neither.
+pub const TRIAL_PLAN: &str = "LEPTOSKIT_CLOUD_TRIAL_PLAN";
+/// How many days the trial runs (`1..=3650`). Set with [`TRIAL_PLAN`].
+pub const TRIAL_DAYS: &str = "LEPTOSKIT_CLOUD_TRIAL_DAYS";
 /// In `--dev`, the directory the control plane keeps objects in and serves
 /// on loopback, instead of an S3 store.
 pub const STORAGE_DIR: &str = "LEPTOSKIT_CLOUD_STORAGE_DIR";
@@ -451,6 +458,7 @@ impl ServeConfig {
 		let distributed_throttle = bool_var(vars, DISTRIBUTED_THROTTLE, false)?;
 		let shipping = shipping_settings(vars)?;
 		let invite_only = bool_var(vars, INVITE_ONLY, false)?;
+		let trial = trial(vars)?;
 		let bootstrap_operator_email = bootstrap_operator_email(vars)?;
 		let (mailer, mailbox) = if dev {
 			let mailbox = Mailbox::new();
@@ -489,12 +497,38 @@ impl ServeConfig {
 				client_ip_header: client_ip_header(vars)?,
 				shipping,
 				invite_only,
+				trial,
 				dev: mailbox.map(|mailbox| DevMode { mailbox }),
 			},
 			site: read(vars, SITE).map(std::path::PathBuf::from),
 			bootstrap_operator_email,
 			origin_from_bind,
 		})
+	}
+}
+
+/// The trial from [`TRIAL_PLAN`] and [`TRIAL_DAYS`], both or neither. The
+/// control plane refuses to start when the plan isn't in the catalogue.
+fn trial(vars: Vars<'_>) -> Result<Option<Trial>, ConfigError> {
+	let most = leptoskit_cloud::operator::MAX_GRANT_DAYS;
+
+	match (read(vars, TRIAL_PLAN), read(vars, TRIAL_DAYS)) {
+		(None, None) => Ok(None),
+		(Some(_), None) => Err(ConfigError::Missing(TRIAL_DAYS)),
+		(None, Some(_)) => Err(ConfigError::Missing(TRIAL_PLAN)),
+		(Some(plan), Some(days)) => {
+			let days = days
+				.parse::<u32>()
+				.ok()
+				.filter(|days| (1..=most).contains(days))
+				.ok_or_else(|| {
+					invalid(
+						TRIAL_DAYS,
+						format!("must be an integer between 1 and {most}"),
+					)
+				})?;
+			Ok(Some(Trial { plan, days }))
+		}
 	}
 }
 
@@ -1603,6 +1637,8 @@ mod tests {
 			(MAX_CLUSTER_WORKER_CONCURRENCY, "64"),
 			(HIBERNATION_AFTER_DAYS, "14"),
 			(INVITE_ONLY, "true"),
+			(TRIAL_PLAN, "pro"),
+			(TRIAL_DAYS, "30"),
 		]);
 		let cfg = ServeConfig::from_vars(&vars(&custom), false).expect("valid custom");
 		assert_eq!(cfg.db_max_connections, 128);
@@ -1621,6 +1657,14 @@ mod tests {
 		assert_eq!(cfg.control.shipping.max_cluster_worker_concurrency, 64);
 		assert_eq!(cfg.control.shipping.hibernation_after_days, Some(14));
 		assert!(cfg.control.invite_only);
+		assert_eq!(
+			cfg.control.trial,
+			Some(Trial {
+				plan: "pro".to_owned(),
+				days: 30
+			})
+		);
+		assert_eq!(base.control.trial, None);
 
 		// `HIBERNATION_AFTER_DAYS=0` explicitly disables idle hibernation.
 		let mut disabled_hibernation = production();
@@ -1658,6 +1702,22 @@ mod tests {
 			let message = error(&invalid_pairs, false);
 			assert!(message.starts_with(name), "{name}={bad}: {message}");
 		}
+
+		// A trial runs for a number of days in range.
+		for bad in ["0", "3651", "a month"] {
+			let mut invalid_pairs = production();
+			invalid_pairs.extend_from_slice(&[(TRIAL_PLAN, "pro"), (TRIAL_DAYS, bad)]);
+			let message = error(&invalid_pairs, false);
+			assert!(message.starts_with(TRIAL_DAYS), "{bad}: {message}");
+		}
+
+		// The trial's plan and its days come together.
+		for (name, missing) in [(TRIAL_PLAN, TRIAL_DAYS), (TRIAL_DAYS, TRIAL_PLAN)] {
+			let mut half = production();
+			half.push((name, "30"));
+			let message = error(&half, false);
+			assert!(message.contains(missing), "{name} alone: {message}");
+		}
 	}
 
 	#[tokio::test]
@@ -1673,7 +1733,7 @@ mod tests {
 		let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid default catalogue");
 		let catalogue = config.control.catalogue.expect("catalogue loaded");
 		assert_eq!(catalogue.currency().as_str(), "usd");
-		assert_eq!(catalogue.plans().len(), 3);
+		assert_eq!(catalogue.plans().len(), 4);
 		let hobby = catalogue.plan("hobby").expect("hobby plan");
 		assert_eq!(hobby.monthly, Some(0));
 		assert_eq!(hobby.spend_cap, Some(0));

@@ -14,6 +14,7 @@ use super::authorize;
 use super::identity::Caller;
 use super::identity::caller;
 use super::identity::client;
+use super::jobs;
 use super::secret;
 use super::services;
 use crate::access::Permission;
@@ -739,18 +740,24 @@ pub(crate) async fn redeem_cloud_invite(
 	}
 
 	let client_desc = client(cx.context());
+	let services = services(cx.context())?;
 	let existing_grant = crate::tables::CloudGrant::query()
 		.filter(|row| row.account_id.eq(account))
 		.first(tx)
 		.await?;
+	// An invite that grants a plan gives the new organisation that plan
+	// instead of the trial.
+	let trial = super::plans::carried(services, &invite).is_none();
 
 	// Redeeming the exact same invite again is idempotent, even if the invite
-	// has since reached its use cap.
+	// has since reached its use cap: whether it admitted the caller or gave
+	// their organisation its plan.
 	if existing_grant
 		.as_ref()
 		.is_some_and(|grant| grant.invite_id == Some(invite.id))
+		|| super::plans::redeemed_by(tx, account, invite.id).await?
 	{
-		let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+		let org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
 		return Ok(summary(&org, Role::Owner));
 	}
 
@@ -774,32 +781,49 @@ pub(crate) async fn redeem_cloud_invite(
 		}
 	}
 
-	let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+	let mut org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
+	// The plan it carries goes to an organisation with no grant and no
+	// subscription: one already on a plan keeps it.
+	let (granted_plan, woke) =
+		super::plans::offer_invite_plan(tx, services, &mut org, &invite).await?;
 
-	// Only consume an invite use and create a grant if the caller isn't
-	// already granted access.
 	if existing_grant.is_none() {
-		crate::tables::CloudInvite::update()
-			.filter(|row| row.id.eq(invite.id))
-			.set(|row| row.uses, invite.uses + 1)
-			.run(tx)
-			.await?;
 		crate::tables::NewCloudGrant {
 			account_id: account,
 			invite_id: Some(invite.id),
 		}
 		.insert(tx)
 		.await?;
+	}
+
+	// An invite is used only when it admitted the caller or gave their
+	// organisation its plan.
+	if existing_grant.is_none() || granted_plan {
+		crate::tables::CloudInvite::update()
+			.filter(|row| row.id.eq(invite.id))
+			.set(|row| row.uses, invite.uses + 1)
+			.run(tx)
+			.await?;
 		audit::record(
 			tx,
 			&Actor::from(caller),
 			"cloud_invite.redeem",
 			Some(org.id),
 			None,
-			Some(format!("{} (lki_{})", invite.id, invite.prefix)),
+			Some(match (&invite.plan, granted_plan) {
+				(Some(plan), true) => {
+					format!("{} (lki_{}), granting {plan}", invite.id, invite.prefix)
+				}
+				_ => format!("{} (lki_{})", invite.id, invite.prefix),
+			}),
 			&client_desc,
 		)
 		.await?;
+	}
+
+	if woke {
+		let waker = services.clone();
+		cx.after_commit(async move { jobs::wake(&waker) });
 	}
 
 	Ok(summary(&org, Role::Owner))
