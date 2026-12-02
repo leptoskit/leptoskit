@@ -105,13 +105,16 @@ int32_t lk_app_set_service_wake_reason(lk_app *app, int32_t reason);
  * points in face (a declared face's position in fonts.json, -1 for the system
  * font) at font_weight (1-1000: the CSS weight for the system font, the weight
  * to draw a declared face at) in rtl direction within width logical points
- * (-1 unbounded, -2 the widest word), writes the logical width and height to
- * out[0] and out[1], and returns true. It may run on any thread. release runs
- * once, after the last measurement. */
+ * (-1 unbounded, -2 the widest word), with every line line_height logical
+ * points tall (0 the font's own), which the host scales as it scales
+ * font_size, writes the logical width and height to out[0] and out[1], and
+ * returns true. It may run on any thread. release runs once, after the last
+ * measurement. */
 typedef struct lk_text_measurer {
     void *context;
     bool (*measure)(void *context, const uint8_t *text, size_t len, float font_size,
-                    uint32_t font_weight, int32_t face, float width, bool rtl, float *out);
+                    uint32_t font_weight, int32_t face, float width, bool rtl,
+                    float line_height, float *out);
     void (*release)(void *context);
 } lk_text_measurer;
 /* The app's declared fonts. Before creating the first app, the host registers

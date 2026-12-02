@@ -1,5 +1,6 @@
 package dev.leptoskit.mobile
 
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
@@ -8,11 +9,13 @@ import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristic
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.LineHeightSpan
 import android.util.DisplayMetrics
 import android.util.TypedValue
+import android.widget.TextView
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -88,6 +91,92 @@ internal class ExactLineHeightSpan(
 }
 
 /**
+ * Everything that decides where text breaks and how tall its lines are. The
+ * measurer lays text out with it and the renderer draws text with it, so the
+ * two cannot disagree: a view that broke its lines differently could need a
+ * line more than its frame holds, and would lose it.
+ *
+ * Lines break by glyph advances, as CSS breaks them. Since Android 15 a text
+ * view breaks by glyph bounds unless told otherwise, so a word whose ink
+ * reaches past its advances would wrap its last glyph in the box it was
+ * measured for.
+ */
+internal object NativeTextLayout {
+    private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
+    private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /** The pixels [size] logical points of font size draw at, in the user's font scale. */
+    fun fontSize(
+        size: Float,
+        metrics: DisplayMetrics,
+    ): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
+
+    /**
+     * The pixels a line of [height] logical points takes in text of [size].
+     * It grows with the font scale by the factor the text itself does, as
+     * [TextView.setLineHeight] grows one given in scaled points. From Android
+     * 14 that factor depends on the size, so scaling the height as a size of
+     * its own would change the space between lines.
+     */
+    fun lineHeight(
+        height: Float,
+        size: Float,
+        metrics: DisplayMetrics,
+    ): Float = if (size > 0f) height * (fontSize(size, metrics) / size) else height * metrics.density
+
+    /** Lays [text] out in [width] pixels as a text view given [apply] would. */
+    fun layout(
+        text: CharSequence,
+        paint: TextPaint,
+        width: Int,
+        direction: TextDirectionHeuristic,
+    ): Layout =
+        StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, width)
+            .setIncludePad(false)
+            .setTextDirection(direction)
+            .setBreakStrategy(BREAK_STRATEGY)
+            .setHyphenationFrequency(HYPHENATION)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setUseLineSpacingFromFallbacks(true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) setUseBoundsForWidth(false)
+            }.build()
+
+    /** Makes [view] lay its text out as [layout] does. Unchanged settings are not set: each lays the view out again. */
+    fun apply(view: TextView) {
+        if (view.includeFontPadding) view.includeFontPadding = false
+        if (view.breakStrategy != BREAK_STRATEGY) view.breakStrategy = BREAK_STRATEGY
+        if (view.hyphenationFrequency != HYPHENATION) view.hyphenationFrequency = HYPHENATION
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !view.isFallbackLineSpacing) view.isFallbackLineSpacing = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && view.useBoundsForWidth) view.useBoundsForWidth = false
+    }
+
+    /**
+     * Draws a label's laid-out text where [TextView] does, without clipping it
+     * to the view: CSS shows the ink that reaches past a line's box, such as a
+     * descender below a tight line or an overhang left of the first glyph.
+     * Returns false before the view has a layout to draw.
+     */
+    fun draw(
+        view: TextView,
+        canvas: Canvas,
+    ): Boolean {
+        val layout = view.layout ?: return false
+        val paint = view.paint
+        paint.color = view.currentTextColor
+        paint.drawableState = view.drawableState
+
+        canvas.save()
+        canvas.translate(view.compoundPaddingLeft.toFloat(), view.totalPaddingTop.toFloat())
+        layout.draw(canvas)
+        canvas.restore()
+
+        return true
+    }
+}
+
+/**
  * Measures the shared tree's text with the typeface and size [NativeWidgetProps]
  * draws it with, so layout gives each label and button the width Android needs.
  * The native library calls [measure] by name on whichever thread lays out.
@@ -110,6 +199,8 @@ internal class NativeTextMeasurer(
      * Returns the logical width and height of UTF-8 [text] at [fontSize] (in the
      * scaled points text views use) in [face], and [rtl] direction within
      * [width] logical points: `-1` is unbounded and `-2` is the widest word.
+     * Each line is [lineHeight] scaled points tall, or the font's own height
+     * when that is `0`.
      * [face] is a declared face's position in `fonts.json`, drawn at [weight],
      * or `-1` for the system font at CSS [weight].
      */
@@ -121,6 +212,7 @@ internal class NativeTextMeasurer(
         face: Int,
         width: Float,
         rtl: Boolean,
+        lineHeight: Float,
     ): FloatArray {
         val value = text.toString(Charsets.UTF_8)
         val paint = paint(fontSize, weight, face)
@@ -136,7 +228,12 @@ internal class NativeTextMeasurer(
         // as one run, which `BoringLayout` measures without a line breaker.
         // It always lays out exactly one line, so text wider than the bound
         // must wrap through `StaticLayout`, as `TextView` does.
-        val boring = BoringLayout.isBoring(value, paint, direction, true, null)?.takeIf { it.width <= bound }
+        val boring =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                BoringLayout.isBoring(value, paint, direction, true, null)?.takeIf { it.width <= bound }
+            } else {
+                null
+            }
         val measured =
             if (boring != null) {
                 BoringLayout.make(
@@ -150,13 +247,7 @@ internal class NativeTextMeasurer(
                     false,
                 )
             } else {
-                StaticLayout.Builder
-                    .obtain(value, 0, value.length, paint, bound)
-                    .setIncludePad(false)
-                    .setTextDirection(direction)
-                    .setBreakStrategy(BREAK_STRATEGY)
-                    .setHyphenationFrequency(HYPHENATION)
-                    .build()
+                NativeTextLayout.layout(value, paint, bound, direction)
             }
 
         var widest = 0f
@@ -167,7 +258,14 @@ internal class NativeTextMeasurer(
         // renderer snaps the final frame outward to pixels separately.
         val constrainedWidth = if (width >= 0f) logicalWidth.coerceAtMost(width) else logicalWidth
 
-        return floatArrayOf(constrainedWidth, measured.height / metrics.density)
+        val height =
+            if (lineHeight > 0f) {
+                measured.lineCount * NativeTextLayout.lineHeight(lineHeight, fontSize, metrics)
+            } else {
+                measured.height.toFloat()
+            }
+
+        return floatArrayOf(constrainedWidth, height / metrics.density)
     }
 
     private fun paint(
@@ -183,7 +281,7 @@ internal class NativeTextMeasurer(
 
         val paint =
             (existing ?: TextPaint(TextPaint.ANTI_ALIAS_FLAG)).apply {
-                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
+                textSize = NativeTextLayout.fontSize(size, metrics)
 
                 typeface = if (face == SYSTEM_FACE) nativeTypeface(weight) else NativeFonts.face(face, weight)
                 isAntiAlias = true
@@ -196,15 +294,9 @@ internal class NativeTextMeasurer(
         return paint
     }
 
-    internal companion object {
-        /** How text breaks into lines, here and in the text views that draw it. */
-        const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
-
-        /** Whether text hyphenates, here and in the text views that draw it. */
-        const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
-
-        private const val UNBOUNDED = -1f
-        private const val WIDEST_WORD = -2f
-        private const val SYSTEM_FACE = -1
+    private companion object {
+        const val UNBOUNDED = -1f
+        const val WIDEST_WORD = -2f
+        const val SYSTEM_FACE = -1
     }
 }

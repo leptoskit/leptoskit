@@ -16,9 +16,19 @@ use leptoskit_yoga::Size;
 use crate::app::App;
 
 /// The host's measuring function: context, text, length, font size, weight,
-/// face, width, right-to-left, and the two floats it writes.
-type Measure =
-	unsafe extern "C" fn(*mut c_void, *const u8, usize, f32, u32, i32, f32, bool, *mut f32) -> bool;
+/// face, width, right-to-left, line height, and the two floats it writes.
+type Measure = unsafe extern "C" fn(
+	*mut c_void,
+	*const u8,
+	usize,
+	f32,
+	u32,
+	i32,
+	f32,
+	bool,
+	f32,
+	*mut f32,
+) -> bool;
 
 /// A host text measurer and its owned context.
 ///
@@ -28,8 +38,11 @@ type Measure =
 /// `font_weight` (1 to 1000: the CSS weight for the system font, the weight to
 /// draw a declared face at), in `rtl` direction within `width` logical points
 /// (`-1` unbounded, `-2` the widest word), writes the logical width and height
-/// to `out[0]` and `out[1]`, and returns `true`. It may run on any thread.
-/// `release` runs once, after the last measurement.
+/// to `out[0]` and `out[1]`, and returns `true`. Every line is `line_height`
+/// logical points tall, or the font's own height when that is `0`. The host
+/// scales it exactly as it scales `font_size`: only the host knows the user's
+/// font scale, so the height layout reserves has to come from there. It may
+/// run on any thread. `release` runs once, after the last measurement.
 #[repr(C)]
 pub struct NativeTextMeasurer {
 	pub context: *mut c_void,
@@ -51,18 +64,7 @@ impl TextMeasurer for HostMeasurer {
 			AvailableSpace::MaxContent => -1.0,
 		};
 
-		let size = self.natural(text, style, width);
-
-		// The host sets lines at the font's own height; the renderer draws
-		// each one at the line height, so the label is that many lines tall.
-		if style.line_height.is_some()
-			&& let Some(size) = size
-			&& let Some(line) = self.natural(" ", style, -1.0)
-		{
-			return style.fit_line_height(size, line.height);
-		}
-
-		size.unwrap_or_else(|| {
+		self.host_size(text, style, width).unwrap_or_else(|| {
 			// The host reports why it could not measure; layout still needs a
 			// size, so it falls back to the approximation for this label.
 			ApproxTextMeasurer::new().measure(text, style, available)
@@ -71,9 +73,8 @@ impl TextMeasurer for HostMeasurer {
 }
 
 impl HostMeasurer {
-	/// The host's size for `text` at the font's own line height, or `None`
-	/// when the host could not measure it.
-	fn natural(&self, text: &str, style: TextStyle, width: f32) -> Option<Size<f32>> {
+	/// The host's size for `text`, or `None` when it could not measure it.
+	fn host_size(&self, text: &str, style: TextStyle, width: f32) -> Option<Size<f32>> {
 		let (face, weight) = match style.face {
 			Some(face) => (i32::from(face.index), u32::from(face.weight)),
 			None => (-1, u32::from(style.font_weight.value())),
@@ -91,6 +92,7 @@ impl HostMeasurer {
 				face,
 				width,
 				style.direction == Direction::Rtl,
+				style.line_height.unwrap_or(0.0),
 				size.as_mut_ptr(),
 			)
 		};
@@ -179,8 +181,8 @@ mod tests {
 	}
 
 	/// Records the call and reports three points per byte and a line of the
-	/// font size's height per line of text, or fails for the text `fail`,
-	/// and for a space at 13 points.
+	/// font size's height per line of text, or 1.5 times the line height it
+	/// was given, as a user's larger text scales it. Fails for the text `fail`.
 	unsafe extern "C" fn measure(
 		context: *mut c_void,
 		text: *const u8,
@@ -190,6 +192,7 @@ mod tests {
 		face: i32,
 		width: f32,
 		rtl: bool,
+		line_height: f32,
 		out: *mut f32,
 	) -> bool {
 		// SAFETY: Each test passes a live host as the context, and the
@@ -206,15 +209,20 @@ mod tests {
 			.push((text.to_owned(), font_size, weight, width, rtl));
 		host.faces.lock().unwrap().push(face);
 
-		if text == "fail" || (text == " " && (font_size - 13.0).abs() < f32::EPSILON) {
+		if text == "fail" {
 			return false;
 		}
+
+		let line = if line_height > 0.0 {
+			line_height * 1.5
+		} else {
+			font_size
+		};
 
 		// SAFETY: See above.
 		unsafe {
 			out.write(text.len() as f32 * 3.0);
-			out.add(1)
-				.write(font_size * text.split('\n').count() as f32);
+			out.add(1).write(line * text.split('\n').count() as f32);
 		}
 		true
 	}
@@ -342,7 +350,7 @@ mod tests {
 	}
 
 	#[test]
-	fn host_sizes_take_the_line_height_per_line() {
+	fn layout_reserves_the_line_height_the_host_scaled() {
 		let host = Host::default();
 		let measurer = HostMeasurer {
 			context: host.context() as usize,
@@ -357,15 +365,11 @@ mod tests {
 			}
 		};
 
-		// Two lines of 20 points become two lines of 30.
+		// The host scales each line of 30 points by 1.5: layout reserves the
+		// height it reports, never the unscaled one.
 		assert_eq!(
 			measurer.measure("one\ntwo", style(20.0), unbounded),
-			Size::new(21.0, 60.0)
-		);
-		// Without a natural line to count by, the host's size stands.
-		assert_eq!(
-			measurer.measure("one\ntwo", style(13.0), unbounded),
-			Size::new(21.0, 26.0)
+			Size::new(21.0, 90.0)
 		);
 		// A failed measurement still falls back to the approximation, which
 		// takes the line height too.

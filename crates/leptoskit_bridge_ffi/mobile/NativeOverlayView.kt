@@ -53,7 +53,11 @@ internal class NativeModalDialog(
 internal class NativeOverlayContent(
     context: Context,
     val owner: NativeOverlayView,
-) : FrameLayout(context)
+) : FrameLayout(context) {
+    init {
+        clipChildren = false
+    }
+}
 
 /**
  * A `Modal` or `Popover`'s place in the tree.

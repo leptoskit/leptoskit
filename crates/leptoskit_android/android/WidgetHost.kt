@@ -26,6 +26,7 @@ import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristic
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextWatcher
@@ -795,17 +796,15 @@ class WidgetHost(
                 }
 
                 "text", "text_run" -> {
-                    TextView(context).apply {
-                        includeFontPadding = false
-                        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-                        setFallbackLineSpacing(false)
+                    Label(context).apply {
+                        TextLayout.apply(this)
                         gravity = Gravity.TOP or Gravity.START
                     }
                 }
 
                 "button" -> {
                     PressButton(context).apply {
+                        TextLayout.apply(this)
                         isAllCaps = false
                         setPadding(0, 0, 0, 0)
                         minWidth = 0
@@ -2091,6 +2090,19 @@ class WidgetHost(
 
             if (changed) onPressedChanged?.invoke(pressed)
         }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!TextLayout.draw(this, canvas)) super.onDraw(canvas)
+        }
+    }
+
+    /** The shared tree's text. Its ink is not clipped to its frame; see [TextLayout.draw]. */
+    private class Label(
+        context: Context,
+    ) : TextView(context) {
+        override fun onDraw(canvas: Canvas) {
+            if (!TextLayout.draw(this, canvas)) super.onDraw(canvas)
+        }
     }
 
     private class PressableGroup(
@@ -2207,19 +2219,12 @@ class WidgetHost(
                     else -> width * density
                 }
             val layout =
-                StaticLayout.Builder
-                    .obtain(
-                        text,
-                        0,
-                        text.length,
-                        paint,
-                        ceil(limit.toDouble()).toInt().coerceAtLeast(1),
-                    ).setIncludePad(false)
-                    .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
-                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                    .setUseLineSpacingFromFallbacks(false)
-                    .build()
+                TextLayout.layout(
+                    text,
+                    paint,
+                    ceil(limit.toDouble()).toInt().coerceAtLeast(1),
+                    if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR,
+                )
             var actual = 0f
             repeat(layout.lineCount) { actual = max(actual, layout.getLineWidth(it)) }
             val pixelWidth = ceil(actual.coerceAtMost(limit.coerceAtLeast(0f)).toDouble()).toFloat()
@@ -2262,6 +2267,67 @@ private fun autofillHint(token: String): String? =
 
         else -> null
     }
+
+/**
+ * Everything that decides where text breaks and how tall its lines are, for
+ * [WidgetHost.measureText] and the views that draw what it measured. Lines
+ * break by glyph advances, as CSS breaks them: since Android 15 a text view
+ * breaks by glyph bounds unless told otherwise, and would wrap the last glyph
+ * of a word whose ink reaches past its advances.
+ */
+internal object TextLayout {
+    private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
+    private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /** Lays [text] out in [width] pixels as a text view given [apply] would. */
+    fun layout(
+        text: CharSequence,
+        paint: TextPaint,
+        width: Int,
+        direction: TextDirectionHeuristic,
+    ): Layout =
+        StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, width)
+            .setIncludePad(false)
+            .setTextDirection(direction)
+            .setBreakStrategy(BREAK_STRATEGY)
+            .setHyphenationFrequency(HYPHENATION)
+            .setUseLineSpacingFromFallbacks(false)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) setUseBoundsForWidth(false)
+            }.build()
+
+    /** Makes [view] lay its text out as [layout] does. */
+    fun apply(view: TextView) {
+        view.includeFontPadding = false
+        view.breakStrategy = BREAK_STRATEGY
+        view.hyphenationFrequency = HYPHENATION
+        view.isFallbackLineSpacing = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) view.useBoundsForWidth = false
+    }
+
+    /**
+     * Draws a label's laid-out text where [TextView] does, without clipping it
+     * to the view: CSS shows the ink that reaches past a line's box. Returns
+     * false before the view has a layout to draw.
+     */
+    fun draw(
+        view: TextView,
+        canvas: Canvas,
+    ): Boolean {
+        val layout = view.layout ?: return false
+        val paint = view.paint
+        paint.color = view.currentTextColor
+        paint.drawableState = view.drawableState
+
+        canvas.save()
+        canvas.translate(view.compoundPaddingLeft.toFloat(), view.totalPaddingTop.toFloat())
+        layout.draw(canvas)
+        canvas.restore()
+
+        return true
+    }
+}
 
 /**
  * Sets every line to [height] pixels with its glyphs centered in it, as CSS's
