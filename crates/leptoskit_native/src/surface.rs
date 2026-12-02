@@ -132,6 +132,9 @@ struct ShadowNode {
 	gesture: Option<crate::gesture::Gesture>,
 	children: Vec<NodeId>,
 	parent: Option<NodeId>,
+	/// The key the element that built this node carried, which a rebuild
+	/// matches it by among its siblings.
+	key: Option<u64>,
 	/// Cached text measurement inputs and recent width-keyed results.
 	/// Stored inline (no `Arc`, `RwLock`, or cloned text `String`); layout
 	/// reads the live text slice directly from `props`.

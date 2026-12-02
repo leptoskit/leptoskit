@@ -109,6 +109,11 @@ pub struct Element {
 	/// [`For`](crate::reactive::For) and [`Show`](crate::reactive::Show) set
 	/// it.
 	pub(crate) region: Option<crate::reactive::Region>,
+	/// The identity [`Element::key`] gave the element among its siblings.
+	pub(crate) key: Option<u64>,
+	/// Whether rows that left hand their widgets to rows that arrived; see
+	/// [`Element::recycle_children`].
+	pub(crate) recycles: bool,
 }
 
 /// Describes what the element renders, leaving out where it was created: the
@@ -144,6 +149,14 @@ impl std::fmt::Debug for Element {
 
 		if self.region.is_some() {
 			debug.field("region", &true);
+		}
+
+		if let Some(key) = self.key {
+			debug.field("key", &key);
+		}
+
+		if self.recycles {
+			debug.field("recycles", &true);
 		}
 
 		debug.finish()
@@ -623,6 +636,8 @@ impl Element {
 			gesture: None,
 			bindings: None,
 			region: None,
+			key: None,
+			recycles: false,
 		}
 	}
 
@@ -1192,6 +1207,8 @@ impl Element {
 			gesture: self.gesture.clone(),
 			bindings: self.bindings.clone(),
 			region: self.region.clone(),
+			key: self.key,
+			recycles: self.recycles,
 		}
 	}
 
@@ -1478,6 +1495,47 @@ impl Element {
 		self.props
 			.extra
 			.insert(NativeProps::TEST_ID.to_owned(), PropValue::Str(id.into()));
+		self
+	}
+
+	/// Names this element among its siblings, so a rebuild that moves it to
+	/// another position keeps its widget and everything inside it.
+	///
+	/// Children are otherwise matched by position: when a list scrolls or
+	/// gains a row at the top, every row after the change is rewritten with
+	/// its neighbour's content. Give each row of a list that moves the key of
+	/// what it shows, such as a database id or an index into the full list,
+	/// and a rebuild sends only the rows that arrived or left. Keys need to be
+	/// unique among siblings; a repeated key builds its element afresh.
+	///
+	/// ```
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let rows = (40..60).map(|index| View().key(index).child(Text(format!("Row {index}"))));
+	/// let list = View().children(rows);
+	/// assert_eq!(list.children.len(), 20);
+	/// ```
+	#[must_use]
+	pub fn key(mut self, key: impl std::hash::Hash) -> Self {
+		self.key = Some(crate::reactive::hash_key(&key));
+		self
+	}
+
+	/// Lets a rebuild hand the widgets of keyed children that left to keyed
+	/// children that arrived, the way a recycling list reuses its cells.
+	///
+	/// A [`VirtualList`] scrolled by one row drops a row at one edge and adds
+	/// one at the other. With this, the row that arrives takes over the
+	/// widgets of the row that left, so the scroll rewrites one row and
+	/// creates nothing. Anything a widget holds besides its properties, such
+	/// as a running animation, goes with it, so use it where rows show
+	/// content rather than keep state.
+	///
+	/// [`VirtualList`]: https://docs.rs/leptoskit_virtual
+	#[must_use]
+	pub fn recycle_children(mut self) -> Self {
+		self.recycles = true;
 		self
 	}
 

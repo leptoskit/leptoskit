@@ -271,7 +271,9 @@ impl HostState {
 	}
 
 	fn element_from_node(id: i64, node: &HostNode) -> Result<Element, wasmi::Error> {
-		let mut element = Element::new(node.kind.unwrap_or(NativeKind::View));
+		// The wire id is the guest node's identity: keyed by it, a child the
+		// guest moved keeps its widget instead of rebinding its neighbour's.
+		let mut element = Element::new(node.kind.unwrap_or(NativeKind::View)).key(id);
 		element.props = node.wire.props.clone();
 		element.style = node.wire.style.clone();
 
