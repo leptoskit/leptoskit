@@ -11,11 +11,13 @@ use crate::components::Tone;
 use crate::model::Learn;
 use crate::model::Lesson;
 use crate::model::LessonRow;
+use crate::model::NotificationsTrack;
 use crate::style;
 
 /// The tracks' titles.
 const ANALYTICS: &str = "Analytics";
 const INFRASTRUCTURE: &str = "Infrastructure";
+const NOTIFICATIONS: &str = "Notifications";
 const BUILD_TITLE: &str = "Build with leptoskit";
 
 /// The Build track: chapters of the book, which the admin can't check.
@@ -109,7 +111,12 @@ fn lesson_row(row: &LessonRow) -> Element {
 						Text(row.evidence.clone().unwrap_or_else(|| row.check.clone()))
 							.class(style::MUTED)
 							.class("text-xs"),
-					),
+					)
+					.children(row.needs.iter().map(|needs| {
+						Text(needs.clone())
+							.class(style::LABEL)
+							.test_id("lesson-needs")
+					})),
 			)
 			.child(Text(format!("{} min", row.minutes)).class(style::LABEL)),
 	)
@@ -125,7 +132,14 @@ fn track(rows: &[LessonRow]) -> Element {
 pub(crate) fn hub(learn: &Learn) -> Element {
 	let (analytics_done, analytics_total) = done(&learn.analytics);
 	let (infra_done, infra_total) = done(&learn.infrastructure);
-	let (done, total) = (analytics_done + infra_done, analytics_total + infra_total);
+	let (notifications_done, notifications_total) = learn
+		.notifications
+		.as_ref()
+		.map_or((0, 0), |track| done(&track.rows));
+	let (done, total) = (
+		analytics_done + infra_done + notifications_done,
+		analytics_total + infra_total + notifications_total,
+	);
 
 	let mut analytics = track(&learn.analytics);
 
@@ -164,7 +178,12 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 		.child(
 			Text(format!(
 				"Finish a track and a piece of the mark lands. Analytics {analytics_done} of \
-				 {analytics_total} · Infrastructure {infra_done} of {infra_total}"
+				 {analytics_total} · Infrastructure {infra_done} of {infra_total}{}",
+				if learn.notifications.is_some() {
+					format!(" · Notifications {notifications_done} of {notifications_total}")
+				} else {
+					String::new()
+				}
 			))
 			.class(style::MUTED)
 			.class("text-center")
@@ -234,10 +253,17 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 				.class("grid grid-cols-2 gap-4 max-lg:grid-cols-1")
 				.test_id("grid-main")
 				.child(
-					components::card(ANALYTICS)
-						.aside(format!("{analytics_done}/{analytics_total}"))
-						.child(analytics)
-						.build(),
+					View()
+						.class("flex-col gap-4")
+						.child(
+							components::card(ANALYTICS)
+								.aside(format!("{analytics_done}/{analytics_total}"))
+								.child(analytics)
+								.build(),
+						)
+						.children(learn.notifications.as_ref().map(|track| {
+							notifications(track, notifications_done, notifications_total)
+						})),
 				)
 				.child(
 					View()
@@ -258,6 +284,22 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 		)
 }
 
+/// The Notifications track's card, and what to set when its lessons can't
+/// be checked.
+fn notifications(track: &NotificationsTrack, done: usize, total: usize) -> Element {
+	let mut lessons = self::track(&track.rows);
+
+	if let Some(why) = &track.unreadable {
+		lessons = lessons.child(Text(why.clone()).class(style::MUTED));
+	}
+
+	components::card(NOTIFICATIONS)
+		.aside(format!("{done}/{total}"))
+		.test_id("learn-notifications")
+		.child(lessons)
+		.build()
+}
+
 /// One lesson: what it teaches, where to do it, and whether it holds.
 pub(crate) fn lesson(lesson: &Lesson) -> Element {
 	View()
@@ -270,16 +312,31 @@ pub(crate) fn lesson(lesson: &Lesson) -> Element {
 				.class(style::BODY)
 				.class("text-base"),
 		)
-		.child(
-			components::card("Do it")
-				.child(Text(format!("{}.", lesson.outcome)).class(style::SECONDARY))
-				.child(components::link_button(
-					components::Kind::Primary,
-					"Open the screen",
-					lesson.target.clone(),
-				))
-				.build(),
-		)
+		.child({
+			let mut card = components::card("Do it")
+				.child(Text(format!("{}.", lesson.outcome)).class(style::SECONDARY));
+
+			if let Some(look_for) = &lesson.look_for {
+				card = card.child(
+					Text(format!("Look for: {}.", look_for.words))
+						.class(style::SECONDARY)
+						.test_id(format!("points-at:{}", look_for.test_id)),
+				);
+			}
+
+			if let Some(needs) = &lesson.needs {
+				card = card.child(
+					components::status_word(Tone::Warn, needs.clone()).test_id("lesson-needs"),
+				);
+			}
+
+			card.child(components::link_button(
+				components::Kind::Primary,
+				"Open the screen",
+				lesson.target.clone(),
+			))
+			.build()
+		})
 		.child(
 			components::card("Outcome")
 				.test_id("outcome")
@@ -309,6 +366,7 @@ mod tests {
 			href: format!("{BASE}/learn/infrastructure/{slug}"),
 			evidence: evidence.map(str::to_owned),
 			check: "Check: it holds".to_owned(),
+			needs: None,
 		}
 	}
 
@@ -330,12 +388,29 @@ mod tests {
 				analytics: vec![row("first-typed-event", None)],
 				infrastructure: vec![row("what-infra-describes", Some("It does"))],
 				analytics_readable: readable,
+				notifications: Some(NotificationsTrack {
+					rows: vec![LessonRow {
+						needs: Some("Needs the role that sends notifications.".to_owned()),
+						..row("schedule-or-launch", None)
+					}],
+					unreadable: (!readable).then(|| "Set the variables.".to_owned()),
+				}),
 				up_next,
 			};
 			assert!(hub(&learn).validate().is_ok());
 		}
 
-		for evidence in [None, Some("You applied a plan just now".to_owned())] {
+		for (evidence, look_for, needs) in [
+			(None, None, None),
+			(
+				Some("You applied a plan just now".to_owned()),
+				Some(crate::model::LookFor {
+					words: "Test on my devices".to_owned(),
+					test_id: "composer-test".to_owned(),
+				}),
+				Some("Needs the role that writes notifications.".to_owned()),
+			),
+		] {
 			let page = lesson(&Lesson {
 				title: "Plan, review, apply".to_owned(),
 				track: INFRASTRUCTURE.to_owned(),
@@ -344,6 +419,8 @@ mod tests {
 				outcome: "You applied a plan".to_owned(),
 				target: format!("{BASE}/infra/projects"),
 				evidence,
+				look_for,
+				needs,
 			});
 			assert!(page.validate().is_ok());
 		}

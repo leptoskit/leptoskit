@@ -250,6 +250,11 @@ impl Composing {
 		id: uuid::Uuid,
 		device: Option<String>,
 	) -> rpc::Result<Vec<TestOutcome>> {
+		// Counted per admin before the service is asked anything.
+		self.connection
+			.tests()
+			.take(&self.account, std::time::Instant::now())
+			.map_err(|wait| rpc::Error::too_many(super::throttle::refusal(wait)))?;
 		let endpoints = endpoints(&self.connection, self.person)
 			.await?
 			.map_err(rpc::Error::invalid)?;

@@ -113,21 +113,23 @@ async fn finish(
 	open: Option<String>,
 	shown: Shown,
 ) -> Response {
+	let Shown(page) = shown;
+
+	if headers.contains_key(leptoskit_admin_pages::PAGE_HEADER) {
+		return server::no_store(Json(*page).into_response());
+	}
+
+	let messaging = server::messaging(admin, &ready.gate).await;
 	let proof = learn::Proof {
 		states: &ready.states,
 		now: server::now(),
 		facts: ready.facts.as_ref().and_then(|facts| facts.as_ref().ok()),
 		preferences: &ready.gate.preferences,
 		simulated: admin.inner().simulated_infrastructure,
+		notifications: &messaging,
 	};
 
-	let Shown(page) = shown;
-
-	if headers.contains_key(leptoskit_admin_pages::PAGE_HEADER) {
-		server::no_store(Json(*page).into_response())
-	} else {
-		server::render_page(admin, &ready.gate, headers, &proof, *page, open).await
-	}
+	server::render_page(admin, &ready.gate, headers, &proof, *page, open).await
 }
 
 /// Gates, connects, and renders what `$body` makes of a [`Context`] named

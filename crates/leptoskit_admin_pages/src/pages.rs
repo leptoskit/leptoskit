@@ -111,13 +111,31 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 				shell.frame(notifications::page(list, Some(actions)))
 			})
 		}
-		Page::NotificationResults(_) => {
+		Page::NotificationResults(results) => {
 			let actions = notifications::RowActions::new(shell.confirm, shell.notice);
+
+			// Reading a send's results is a Learn lesson.
+			if matches!(
+				results.state,
+				crate::model::notifications::State::Connected(_)
+			) {
+				crate::shell::preference(r#"{"kind":"use_note","note":"notification-results"}"#);
+			}
+
 			Box::new(move || {
 				let Page::NotificationResults(results) = &shell.model.page else {
 					return shell.frame(content(&shell.model.page));
 				};
 				shell.frame(notifications::results(results, Some(actions)))
+			})
+		}
+		Page::Audiences(_) => {
+			let actions = notifications::RowActions::new(shell.confirm, shell.notice);
+			Box::new(move || {
+				let Page::Audiences(audiences) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(notifications::audiences(audiences, Some(actions)))
 			})
 		}
 		Page::Composer(composer) => {
@@ -171,7 +189,7 @@ pub fn content(page: &Page) -> Element {
 		Page::Notice(notice) => analytics::notice(notice),
 		Page::Notifications(notifications) => notifications::page(notifications, None),
 		Page::NotificationResults(results) => notifications::results(results, None),
-		Page::Audiences(audiences) => notifications::audiences(audiences),
+		Page::Audiences(audiences) => notifications::audiences(audiences, None),
 		Page::Composer(composer) => compose::page(composer, None),
 		// Drawn by `screen_of`, which knows the viewer.
 		Page::SignIn(_) => {

@@ -353,6 +353,10 @@ pub struct Catalogue {
 	pub topics: Listing<TopicRow>,
 	pub attributes: Listing<AttributeRow>,
 	pub categories: Listing<CategoryRow>,
+	/// Whether the viewer may write: each topic and value then offers a
+	/// draft addressed to it.
+	#[serde(default)]
+	pub compose: bool,
 }
 
 /// A page of one list, and where the next one is.

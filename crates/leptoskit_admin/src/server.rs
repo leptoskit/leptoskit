@@ -101,6 +101,8 @@ pub(crate) fn no_store(mut response: Response) -> Response {
 
 /// A signed-in admin, or the response that turns everyone else away.
 pub(crate) struct Gate {
+	/// Their account at the main site, as the admin's sessions name it.
+	pub account: leptoskit_db::Id<leptoskit_auth::Account>,
 	pub who: String,
 	/// The roles the main site released for them at sign-in, which the
 	/// admin's capabilities are checked against.
@@ -142,6 +144,7 @@ pub(crate) async fn gate(
 		.map_err(|error| failure(&error.to_string()))?;
 
 	Ok(Gate {
+		account: me.account,
 		who,
 		roles,
 		preferences,
@@ -229,6 +232,40 @@ pub(crate) async fn states(admin: &Admin) -> Result<Vec<ProjectState>, String> {
 pub(crate) async fn analytics_facts(admin: &Admin) -> Option<analytics::Facts> {
 	let connection = admin.inner().analytics.as_ref()?;
 	connection.facts().await.ok()
+}
+
+/// What the Notifications track is checked against for the person `gate`
+/// let in: nothing for someone who may not read notifications, before the
+/// service is asked anything.
+pub(crate) async fn messaging(admin: &Admin, gate: &Gate) -> learn::Messaging {
+	use crate::NotificationCapability;
+	use crate::learn::MessagingState;
+
+	let may = |capability| admin.may(&gate.roles, capability);
+	let state = if may(NotificationCapability::Read) {
+		match admin.inner().notifications.as_ref() {
+			None => MessagingState::NotConfigured,
+			Some(connection) => {
+				match crate::notifications::compose::recorded_as(admin, gate.account).await {
+					Err(error) => MessagingState::Unreadable(error.to_string()),
+					Ok((_, who)) => {
+						match connection.learn_facts(&who).await {
+							Ok(facts) => MessagingState::Read(Box::new(facts)),
+							Err(failure) => MessagingState::Unreadable(failure.0),
+						}
+					}
+				}
+			}
+		}
+	} else {
+		MessagingState::Hidden
+	};
+
+	learn::Messaging {
+		state,
+		may_compose: may(NotificationCapability::Compose),
+		may_send: may(NotificationCapability::Send),
+	}
 }
 
 /// Who is looking at a signed-in screen, and how they like the admin.
@@ -330,12 +367,14 @@ async fn hydrated_screen(
 		Err(error) => return failure(&format!("the control service didn't answer: {error}")),
 	};
 	let facts = analytics_facts(admin).await;
+	let messaging = messaging(admin, &gate).await;
 	let proof = learn::Proof {
 		states: &states,
 		now: now(),
 		facts: facts.as_ref(),
 		preferences: &gate.preferences,
 		simulated: admin.inner().simulated_infrastructure,
+		notifications: &messaging,
 	};
 	let Some(page) = page(&proof) else {
 		return not_found();

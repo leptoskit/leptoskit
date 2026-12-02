@@ -256,7 +256,8 @@ pub enum NotificationCapability {
 	/// Write drafts, preview them, estimate an audience, and test on your
 	/// own device.
 	Compose,
-	/// Send, schedule, and cancel; test on someone else's device.
+	/// Send, schedule, and cancel. A test still goes only to the admin's
+	/// own devices.
 	Send,
 	/// Send to everyone, or to an audience larger than
 	/// [`NotificationRoles::broadcast_over`]. It needs

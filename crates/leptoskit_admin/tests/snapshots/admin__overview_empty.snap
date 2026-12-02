@@ -90,7 +90,7 @@ nav [rail] label="Admin"
     span [rail-label]
       "Your progress"
     span [rail-label]
-      "1/11"
+      "1/17"
   a label="Glossary" href=/_leptoskit/admin/learn/glossary
     <vector>
     span [rail-label]

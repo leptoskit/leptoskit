@@ -1,0 +1,37 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: undated(&track)
+---
+div [learn-notifications]
+  "Notifications"
+  "6/6"
+  a [lesson:write-a-draft] label="Write a draft: done" href=/_leptoskit/admin/learn/notifications/write-a-draft
+    "✓"
+    "Write a draft"
+    "You wrote “Spring sale”"
+    "4 min"
+  a [lesson:address-it] label="Address it: done" href=/_leptoskit/admin/learn/notifications/address-it
+    "✓"
+    "Address it"
+    "“Spring sale” goes to topic news.product"
+    "4 min"
+  a [lesson:read-the-workings] label="Read its Workings: done" href=/_leptoskit/admin/learn/notifications/read-the-workings
+    "✓"
+    "Read its Workings"
+    "You opened a notification's Workings"
+    "3 min"
+  a [lesson:test-on-your-device] label="Send a test to your own device: done" href=/_leptoskit/admin/learn/notifications/test-on-your-device
+    "✓"
+    "Send a test to your own device"
+    "You sent a test of “Spring sale” to your own devices <when>"
+    "3 min"
+  a [lesson:schedule-or-launch] label="Schedule or send it: done" href=/_leptoskit/admin/learn/notifications/schedule-or-launch
+    "✓"
+    "Schedule or send it"
+    "You launched “Spring sale” <when>"
+    "5 min"
+  a [lesson:read-the-results] label="Read its results: done" href=/_leptoskit/admin/learn/notifications/read-the-results
+    "✓"
+    "Read its results"
+    "You read a send's results"
+    "4 min"

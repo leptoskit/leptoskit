@@ -100,10 +100,17 @@ pub trait Backend: Send + Sync + 'static {
 pub struct Port(pub std::sync::Arc<dyn Backend>);
 
 /// Starts a new draft, named by the signed-in admin's server, and answers
-/// its composer's address.
+/// its composer's address. With `audience`, such as a topic a row of
+/// Audiences names, the draft is addressed to it; the admin's server
+/// refuses one the service's checks would.
 #[rpc::action(crate = "leptoskit::rpc")]
-pub async fn compose_new(cx: &rpc::ActionCx) -> rpc::Result<String> {
-	composer(cx)?.0.create().await
+pub async fn compose_new(
+	cx: &rpc::ActionCx,
+	#[serde(default, skip_serializing_if = "Option::is_none")] audience: Option<
+		leptoskit_notifications::SendTarget,
+	>,
+) -> rpc::Result<String> {
+	composer(cx)?.0.create(audience).await
 }
 
 /// Saves what the composer's fields hold over draft `id`, made from
@@ -245,8 +252,12 @@ fn composer(cx: &rpc::ActionCx) -> rpc::Result<&ComposePort> {
 /// write notifications. It acts as them: every change names them.
 #[cfg(feature = "ssr")]
 pub trait Compose: Send + Sync + 'static {
-	/// A new draft, and its composer's address.
-	fn create(&self) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
+	/// A new draft, addressed to `audience` when there is one, and its
+	/// composer's address.
+	fn create(
+		&self,
+		audience: Option<leptoskit_notifications::SendTarget>,
+	) -> futures::future::BoxFuture<'static, rpc::Result<String>>;
 
 	/// Saves `message` over draft `id`, made from `revision`, with
 	/// `audience` as who it goes to and `delivery` as when, when the page
