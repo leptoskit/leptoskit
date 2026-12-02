@@ -72,10 +72,16 @@ fn scrolled(arena: &Arena, offset: f64) {
 	}
 }
 
-/// Item `i`: a 40 pt square in `hsl(i * 37 % 360, 60%, 50%)`, its title, and
-/// its body twice.
+/// Item `i`, kept as it is while it stays in the window, as the React Native
+/// app keeps its rows with `memo`.
 fn item(item: &VirtualItem) -> Element {
 	let index = item.index;
+	Element::memo(index, || row(index))
+}
+
+/// Item `i`: a 40 pt square in `hsl(i * 37 % 360, 60%, 50%)`, its title, and
+/// its body twice.
+fn row(index: usize) -> Element {
 	let body = format!("This is the body of item {index}.");
 
 	View()
