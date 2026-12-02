@@ -150,16 +150,28 @@ fn summary(row: &Domain, target: Option<&str>) -> DomainSummary {
 }
 
 /// The hostname the cloud serves `environment` at, once it has been
-/// deployed: where a custom domain points.
+/// deployed: where a custom domain's CNAME points. When the environment's
+/// cluster advertises a multi-cluster `ingress_domain` (for example
+/// `eu-2.apps.example.com`), custom domains CNAME directly to that cluster's
+/// edge hostname; otherwise they CNAME to the environment's default hostname.
 async fn target(
 	db: &impl leptoskit_db::Read,
 	environment: Id<Environment>,
 ) -> leptoskit_db::Result<Option<String>> {
-	Ok(Placement::query()
+	let Some(placement) = Placement::query()
 		.filter(|placement| placement.environment_id.eq(environment))
 		.first(db)
 		.await?
-		.map(|placement| placement.hostname))
+	else {
+		return Ok(None);
+	};
+	let cluster_id = placement.cluster_id;
+	let ingress_domain = crate::tables::Cluster::query()
+		.filter(|cluster| cluster.id.eq(cluster_id))
+		.first(db)
+		.await?
+		.and_then(|cluster| cluster.facts.0.ingress_domain);
+	Ok(Some(ingress_domain.unwrap_or(placement.hostname)))
 }
 
 async fn named(
@@ -222,6 +234,19 @@ pub(crate) async fn attach_domain(
 		&services.shipping().apps_domain,
 		services.origin(),
 	)?;
+	// Reject hostnames under any registered cluster's multi-cluster
+	// `ingress_domain` even when that domain sits outside `apps_domain`.
+	let clusters = crate::tables::Cluster::query().all(cx.tx()).await?;
+	for cluster in clusters {
+		if let Some(domain) = cluster.facts.0.ingress_domain.as_deref() {
+			let domain = domain.to_ascii_lowercase();
+			if at_or_under(hostname, &domain) {
+				return Err(invalid(format!(
+					"`{hostname}` is under `{domain}`, which is the cloud's own"
+				)));
+			}
+		}
+	}
 	let target = target(cx.tx(), environment_id).await?;
 	let rows = Domain::query()
 		.filter(|row| row.environment_id.eq(environment_id))

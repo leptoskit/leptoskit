@@ -2432,3 +2432,414 @@ pub async fn report_status_batch_persists_multiple_environments_redacts_secrets_
 		.json();
 	assert_eq!(staging_status["processes"][0]["ready"], 1);
 }
+
+/// A cluster declaring `ingress_domain` gives new placements hostnames under
+/// that domain, predicts it in `preview_release`, returns it as the custom
+/// domain CNAME target, and blocks tenants from attaching hostnames under it.
+pub async fn multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets(app: &App) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	app.project(As::Session(&ana), &org, "notes").await;
+	let ops = operator(app).await;
+
+	app.call(
+		"register_cluster",
+		json!({
+			"name": "eu-two",
+			"region": DEFAULT_REGION,
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"ingress_domain": "eu-eu-2.apps.example.com",
+			},
+			"capacity_notes": "secondary EU cluster",
+		}),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+
+	// Preview predicts the cluster's ingress_domain suffix before placement.
+	let preview = app
+		.call(
+			"preview_release",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"config": {
+					"cloud": {
+						"organization": org,
+						"project": "notes",
+					},
+					"app": {},
+				},
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	let preview_host = preview["hostname"].as_str().expect("preview hostname");
+	assert!(
+		preview_host.ends_with(".eu-eu-2.apps.example.com"),
+		"{preview_host}"
+	);
+
+	// Deploying places the environment under `eu-eu-2.apps.example.com`.
+	let digest = upload(app, As::Session(&ana), &org, "notes", b"edge-v1").await;
+	let deployed = app
+		.call(
+			"deploy",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	let sheet = app
+		.call(
+			"deployment",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"number": deployed["number"],
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	let placed_host = sheet["hostname"].as_str().expect("deployed hostname");
+	assert_eq!(placed_host, preview_host);
+
+	// Attaching a customer domain returns the cluster's ingress_domain as the
+	// CNAME target.
+	let attached = app
+		.call(
+			"attach_domain",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"hostname": "shop.customer.test",
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	let cname = attached["records"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|r| r["kind"] == "CNAME")
+		.expect("cname record");
+	assert_eq!(cname["value"], "eu-eu-2.apps.example.com", "{attached}");
+
+	// Tenants cannot claim hostnames equal to or beneath a cluster's
+	// ingress_domain.
+	for reserved in ["eu-eu-2.apps.example.com", "evil.eu-eu-2.apps.example.com"] {
+		app.call(
+			"attach_domain",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"hostname": reserved,
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.refused(400, "invalid_domain");
+	}
+}
+
+async fn assert_invalid_shards_rejected(app: &App, ops: &str) {
+	for bad_shards in [
+		json!([{ "name": "shared", "host": "shared-rw.database.svc.cluster.local", "port": 5432 }]),
+		json!([{ "name": "BAD_SHARD", "host": "shared-2-rw.database.svc.cluster.local", "port": 5432 }]),
+		json!([
+			{ "name": "shared-2", "host": "shared-2-rw.database.svc.cluster.local", "port": 5432 },
+			{ "name": "shared-2", "host": "shared-2-rw.database.svc.cluster.local", "port": 5432 },
+		]),
+	] {
+		app.call(
+			"register_cluster",
+			json!({
+				"name": "eu-bad-shards",
+				"region": DEFAULT_REGION,
+				"facts": {
+					"runtime_class": "gvisor",
+					"postgres": {
+						"namespace": "database",
+						"host": "shared-rw.database.svc.cluster.local",
+						"port": 5432,
+						"tls": true,
+						"shards": bad_shards,
+					}
+				},
+				"capacity_notes": "invalid",
+			}),
+			As::Session(ops),
+		)
+		.await
+		.refused(400, "invalid_facts");
+	}
+}
+
+struct ShardedShop<'a> {
+	app: &'a App,
+	ana: String,
+	org: String,
+	ops: String,
+	digest: String,
+	builder: Worker<'a>,
+	cluster_worker: Worker<'a>,
+}
+
+impl<'a> ShardedShop<'a> {
+	async fn open(app: &'a App) -> Self {
+		let ana = app.sign_in("ana@example.com").await;
+		let org = app.personal(As::Session(&ana)).await;
+		app.project(As::Session(&ana), &org, "notes").await;
+		let ops = operator(app).await;
+		assert_invalid_shards_rejected(app, &ops).await;
+
+		app.call(
+			"register_cluster",
+			json!({
+				"name": "eu-sharded",
+				"region": DEFAULT_REGION,
+				"facts": {
+					"runtime_class": "gvisor",
+					"wakes_sleeping": true,
+					"postgres": {
+						"namespace": "database",
+						"host": "shared-rw.database.svc.cluster.local",
+						"port": 5432,
+						"tls": true,
+						"pooler_host": "shared-pooler-rw.database.svc.cluster.local",
+						"pooler_port": 5432,
+						"shards": [
+							{
+								"name": "shared-2",
+								"host": "shared-2-rw.database.svc.cluster.local",
+								"port": 5432,
+								"pooler_host": "shared-2-pooler-rw.database.svc.cluster.local",
+								"pooler_port": 5432,
+							},
+							{
+								"name": "shared-3",
+								"host": "shared-3-rw.database.svc.cluster.local",
+								"port": 5432,
+								"pooler_host": "shared-3-pooler-rw.database.svc.cluster.local",
+								"pooler_port": 5432,
+							}
+						]
+					}
+				},
+				"capacity_notes": "3 shared shards",
+			}),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200);
+		let builder = pair(app, &ops, json!({ "role": "build" }), "builder-shard").await;
+		let cluster_worker = pair(
+			app,
+			&ops,
+			json!({ "role": "cluster", "cluster": "eu-sharded" }),
+			"cluster-shard",
+		)
+		.await;
+		let digest = upload(app, As::Session(&ana), &org, "notes", b"shard-v1").await;
+		Self {
+			app,
+			ana,
+			org,
+			ops,
+			digest,
+			builder,
+			cluster_worker,
+		}
+	}
+
+	async fn deploy(&self, env_name: &str, image_bytes: &[u8]) -> Option<String> {
+		self.app
+			.call(
+				"deploy",
+				json!({
+					"organization": self.org,
+					"project": "notes",
+					"environment": env_name,
+					"source": { "kind": "upload", "archive": self.digest },
+					"config": {
+						"cloud": {
+							"organization": self.org,
+							"project": "notes",
+						},
+						"app": { "database": "postgres" },
+					},
+				}),
+				As::Session(&self.ana),
+			)
+			.await
+			.expect(200);
+
+		let build_job = self.builder.take().await;
+		self.builder
+			.finish(&build_job, built(&build_job, image_bytes, &[]))
+			.await
+			.expect(200);
+		let release_job = self.cluster_worker.take().await;
+		let assigned = release_job["input"]["database"]["shard"]
+			.as_str()
+			.map(str::to_owned);
+		let db_url = release_job["secrets"]["DATABASE_URL"]
+			.as_str()
+			.expect("leased DATABASE_URL");
+
+		let expected_host = match &assigned {
+			None => "@shared-pooler-rw.database.svc.cluster.local:5432/".to_owned(),
+			Some(name) => format!("@{name}-pooler-rw.database.svc.cluster.local:5432/"),
+		};
+		assert!(db_url.contains(&expected_host), "{db_url}");
+		self.cluster_worker
+			.finish(&release_job, applied())
+			.await
+			.expect(200);
+		assigned
+	}
+}
+
+/// Multi-shard shared Postgres deterministically distributes environments,
+/// keeps each environment pinned across redeploys, leases the shard's pooler
+/// URL, propagates `shard` to release/backup/destroy jobs, and refuses removing
+/// an in-use shard from cluster facts.
+pub async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(app: &App) {
+	let shop = ShardedShop::open(app).await;
+
+	let mut env_names = vec!["production".to_owned()];
+	for idx in 1..=10 {
+		let name = format!("shard-env-{idx}");
+		app.call(
+			"create_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"name": name,
+				"kind": "staging",
+			}),
+			As::Session(&shop.ana),
+		)
+		.await
+		.expect(200);
+		env_names.push(name);
+	}
+
+	let mut sharded_env: Option<(String, String)> = None;
+	let mut observed_shards = std::collections::BTreeSet::new();
+	for env_name in &env_names {
+		let assigned = shop.deploy(env_name, b"img").await;
+		if let Some(shard_name) = &assigned
+			&& sharded_env.is_none()
+			&& env_name != "production"
+		{
+			sharded_env = Some((env_name.clone(), shard_name.clone()));
+		}
+		observed_shards.insert(assigned.unwrap_or_else(|| "shared".to_owned()));
+	}
+
+	let (target_env, target_shard) =
+		sharded_env.expect("at least one non-production environment placed on a secondary shard");
+	assert!(
+		observed_shards.len() >= 2,
+		"expected environments to spread across shards, got {observed_shards:?}"
+	);
+
+	// Redeploying target_env preserves the exact same shard.
+	let redeployed = shop.deploy(&target_env, b"img-v2").await;
+	assert_eq!(redeployed.as_deref(), Some(target_shard.as_str()));
+
+	// Operator cannot remove an in-use shard from cluster facts.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-sharded",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"postgres": {
+					"namespace": "database",
+					"host": "shared-rw.database.svc.cluster.local",
+					"port": 5432,
+					"tls": true,
+					"pooler_host": "shared-pooler-rw.database.svc.cluster.local",
+					"pooler_port": 5432,
+					"shards": []
+				}
+			}
+		}),
+		As::Session(&shop.ops),
+	)
+	.await
+	.refused(409, "cluster_has_databases");
+
+	// Backup job propagates the environment's shard.
+	app.call(
+		"create_backup",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": target_env,
+		}),
+		As::Session(&shop.ana),
+	)
+	.await
+	.expect(200);
+	let backup_job = shop.cluster_worker.take().await;
+	assert_eq!(backup_job["input"]["kind"], "backup_database");
+	assert_eq!(
+		backup_job["input"]["shard"].as_str(),
+		Some(target_shard.as_str())
+	);
+	shop.cluster_worker
+		.finish(
+			&backup_job,
+			json!({
+				"kind": "backup_database",
+				"result": "taken",
+				"location": "s3://backups/shard-test.dump",
+				"bytes": 4096,
+			}),
+		)
+		.await
+		.expect(200);
+
+	// Destroying the environment propagates `database_shard`.
+	app.call(
+		"delete_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": target_env,
+			"confirm": target_env,
+		}),
+		As::Session(&shop.ana),
+	)
+	.await
+	.expect(200);
+	let destroy_job = shop.cluster_worker.take().await;
+	assert_eq!(destroy_job["input"]["kind"], "destroy_environment");
+	assert_eq!(
+		destroy_job["input"]["database_shard"].as_str(),
+		Some(target_shard.as_str())
+	);
+}

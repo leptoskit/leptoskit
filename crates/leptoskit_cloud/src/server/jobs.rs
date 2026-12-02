@@ -807,6 +807,7 @@ mod tests {
 					},
 				),
 				database: None,
+				database_shard: None,
 				notifications: None,
 			})),
 			attempt: 0,

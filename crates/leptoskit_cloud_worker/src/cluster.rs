@@ -339,6 +339,8 @@ fn private_lease(
 pub struct ClusterRole {
 	place: Arc<dyn Place>,
 	databases: Option<Arc<dyn Databases>>,
+	/// Additional named shared Postgres shards (such as `"shared-2"`).
+	database_shards: BTreeMap<String, Arc<dyn Databases>>,
 	backups: Option<BackupStore>,
 	/// Timestamp of the last periodic expired-backup cleanup pass so status
 	/// ticks prune expired dumps without scanning object storage on every tick.
@@ -442,9 +444,11 @@ fn pod_cursor_key(line: &leptoskit_cloud_runtime::LogLine) -> &str {
 impl std::fmt::Debug for ClusterRole {
 	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		let tracked = self.tracked.lock().map_or(0, |guard| guard.len());
+		let shards: Vec<&str> = self.database_shards.keys().map(String::as_str).collect();
 		formatter
 			.debug_struct("ClusterRole")
 			.field("databases", &self.databases.is_some())
+			.field("database_shards", &shards)
 			.field("backups", &self.backups.is_some())
 			.field("bounds", &self.bounds)
 			.field("storage_limit_bytes", &self.storage_limit_bytes)
@@ -461,6 +465,7 @@ impl ClusterRole {
 		Self {
 			place,
 			databases: None,
+			database_shards: BTreeMap::new(),
 			backups: None,
 			last_backup_prune: Arc::default(),
 			bounds: Bounds::default(),
@@ -485,6 +490,17 @@ impl ClusterRole {
 	#[must_use]
 	pub fn databases(mut self, databases: Arc<dyn Databases>) -> Self {
 		self.databases = Some(databases);
+		self
+	}
+
+	/// Registers an additional shared Postgres shard (such as `"shared-2"`).
+	#[must_use]
+	pub fn database_shard(
+		mut self,
+		name: impl Into<String>,
+		databases: Arc<dyn Databases>,
+	) -> Self {
+		self.database_shards.insert(name.into(), databases);
 		self
 	}
 
@@ -598,38 +614,90 @@ impl ClusterRole {
 			.unwrap_or_default()
 	}
 
-	/// Measures all shared Postgres databases in a single query and enforces
-	/// per-database disk storage quotas (flipping over-quota databases to
+	fn databases_for(&self, shard: Option<&str>) -> Result<&Arc<dyn Databases>, String> {
+		match shard {
+			None => {
+				self.databases
+					.as_ref()
+					.ok_or_else(|| "this cluster's worker has no database server".to_owned())
+			}
+			Some(name) => {
+				self.database_shards.get(name).ok_or_else(|| {
+					format!("this cluster's worker has no Postgres shard named `{name}`")
+				})
+			}
+		}
+	}
+
+	/// Measures all shared Postgres databases across the primary server and all
+	/// configured shards, enforcing per-database disk storage quotas on each
+	/// shard independently (flipping over-quota databases to
 	/// `default_transaction_read_only = on` and restoring read-write once back
 	/// under limit).
 	async fn meter_and_enforce_shared_databases(&self) -> BTreeMap<String, u64> {
-		let Some(databases) = &self.databases else {
+		let mut servers: Vec<(&str, &Arc<dyn Databases>)> = Vec::new();
+		if let Some(primary) = &self.databases {
+			servers.push(("shared", primary));
+		}
+		for (name, databases) in &self.database_shards {
+			servers.push((name.as_str(), databases));
+		}
+		if servers.is_empty() {
 			return BTreeMap::new();
-		};
+		}
 
+		let cached_read_only = self
+			.read_only_databases
+			.lock()
+			.map(|guard| guard.clone())
+			.unwrap_or_default();
+		let mut all_sizes = BTreeMap::new();
+		let mut merged_read_only = BTreeSet::new();
+
+		for (shard_label, databases) in servers {
+			let (db_sizes, shard_read_only) = self
+				.meter_and_enforce_shard(shard_label, databases, &cached_read_only)
+				.await;
+			merged_read_only.extend(shard_read_only);
+			all_sizes.extend(db_sizes);
+		}
+
+		if let Ok(mut guard) = self.read_only_databases.lock() {
+			*guard = merged_read_only;
+		}
+
+		all_sizes
+	}
+
+	async fn meter_and_enforce_shard(
+		&self,
+		shard_label: &str,
+		databases: &Arc<dyn Databases>,
+		cached_read_only: &BTreeSet<String>,
+	) -> (BTreeMap<String, u64>, BTreeSet<String>) {
 		let db_sizes = match databases.measure_all_database_bytes().await {
 			Ok(sizes) => sizes,
 			Err(error) => {
-				eprintln!("leptoskit-cloud-worker: shared Postgres size scrape failed: {error}");
-				return BTreeMap::new();
+				eprintln!(
+					"leptoskit-cloud-worker: shared Postgres size scrape failed on \
+					 `{shard_label}`: {error}"
+				);
+				return (BTreeMap::new(), BTreeSet::new());
 			}
 		};
 
 		let mut current_read_only = match databases.read_only_databases().await {
-			Ok(set) => {
-				if let Ok(mut guard) = self.read_only_databases.lock() {
-					guard.clone_from(&set);
-				}
-				set
-			}
+			Ok(set) => set,
 			Err(error) => {
 				eprintln!(
-					"leptoskit-cloud-worker: shared Postgres read-only check failed: {error}"
+					"leptoskit-cloud-worker: shared Postgres read-only check failed on \
+					 `{shard_label}`: {error}"
 				);
-				self.read_only_databases
-					.lock()
-					.map(|guard| guard.clone())
-					.unwrap_or_default()
+				cached_read_only
+					.iter()
+					.filter(|name| db_sizes.contains_key(*name))
+					.cloned()
+					.collect()
 			}
 		};
 
@@ -645,34 +713,30 @@ impl ClusterRole {
 			}
 
 			match databases.set_read_only(db_name, should_be_ro).await {
+				Ok(()) if should_be_ro => {
+					current_read_only.insert(db_name.clone());
+					eprintln!(
+						"leptoskit-cloud-worker: database {db_name} on `{shard_label}` exceeded \
+						 storage quota ({bytes} bytes); flipped to read-only"
+					);
+				}
 				Ok(()) => {
-					if should_be_ro {
-						current_read_only.insert(db_name.clone());
-						eprintln!(
-							"leptoskit-cloud-worker: database {db_name} exceeded storage quota \
-							 ({bytes} bytes); flipped to read-only"
-						);
-					} else {
-						current_read_only.remove(db_name);
-						eprintln!(
-							"leptoskit-cloud-worker: database {db_name} is within storage quota \
-							 ({bytes} bytes); restored read-write"
-						);
-					}
-					if let Ok(mut guard) = self.read_only_databases.lock() {
-						guard.clone_from(&current_read_only);
-					}
+					current_read_only.remove(db_name);
+					eprintln!(
+						"leptoskit-cloud-worker: database {db_name} on `{shard_label}` is within \
+						 storage quota ({bytes} bytes); restored read-write"
+					);
 				}
 				Err(error) => {
 					eprintln!(
 						"leptoskit-cloud-worker: failed to toggle read-only={should_be_ro} on \
-						 {db_name}: {error}"
+						 {db_name} (`{shard_label}`): {error}"
 					);
 				}
 			}
 		}
 
-		db_sizes
+		(db_sizes, current_read_only)
 	}
 
 	/// Scrapes `Runtime::status` and recent `Runtime::logs` for every tracked
@@ -1188,9 +1252,7 @@ impl ClusterRole {
 			));
 		}
 
-		let Some(databases) = &self.databases else {
-			return Err("this cluster's worker has no database server".to_owned());
-		};
+		let databases = self.databases_for(step.shard.as_deref())?;
 		let password = address
 			.and_then(|address| url::Url::parse(address).ok())
 			.and_then(|address| address.password().map(str::to_owned))
@@ -1207,18 +1269,20 @@ impl ClusterRole {
 		let named = [
 			(
 				input.database.as_deref(),
+				input.database_shard.as_deref(),
 				database_name(environment),
 				"database",
 			),
 			(
 				input.notifications.as_deref(),
+				None,
 				notifications_database_name(environment),
 				"notifications database",
 			),
 		];
 		let mut dropping = Vec::new();
 
-		for (name, expected, what) in &named {
+		for (name, shard, expected, what) in &named {
 			let Some(name) = name else {
 				continue;
 			};
@@ -1230,11 +1294,12 @@ impl ClusterRole {
 				};
 			}
 
-			let Some(databases) = &self.databases else {
-				log.line("worker: this worker has no database server");
-				return DestroyOutcome::Failed {
-					reason: "this cluster's worker has no database server".to_owned(),
-				};
+			let databases = match self.databases_for(*shard) {
+				Ok(databases) => databases,
+				Err(reason) => {
+					log.line(format!("worker: {reason}"));
+					return DestroyOutcome::Failed { reason };
+				}
 			};
 			dropping.push((databases, *name, *what));
 		}
@@ -1334,6 +1399,7 @@ impl ClusterRole {
 			.take_backup_inner(
 				environment,
 				&input.database,
+				input.shard.as_deref(),
 				input.backup,
 				input.expires_at,
 				input.max_bytes,
@@ -1374,10 +1440,12 @@ impl ClusterRole {
 			return RestoreOutcome::Failed { reason };
 		}
 
-		let Some(databases) = &self.databases else {
-			let reason = "this cluster's worker has no database server".to_owned();
-			log.line(format!("worker: {reason}"));
-			return RestoreOutcome::Failed { reason };
+		let databases = match self.databases_for(input.shard.as_deref()) {
+			Ok(databases) => databases,
+			Err(reason) => {
+				log.line(format!("worker: {reason}"));
+				return RestoreOutcome::Failed { reason };
+			}
 		};
 		let Some(backups) = &self.backups else {
 			let reason = "this cluster's worker has no backup storage configured".to_owned();
@@ -1423,6 +1491,7 @@ impl ClusterRole {
 			.take_backup_inner(
 				environment,
 				&input.database,
+				input.shard.as_deref(),
 				uuid::Uuid::new_v4(),
 				input.safety_expires_at,
 				input.max_bytes,
@@ -1462,13 +1531,12 @@ impl ClusterRole {
 		&self,
 		environment: &EnvironmentRef,
 		database: &str,
+		shard: Option<&str>,
 		backup_id: uuid::Uuid,
 		expires_at: chrono::DateTime<chrono::Utc>,
 		max_bytes: Option<u64>,
 	) -> Result<BackupTaken, String> {
-		let Some(databases) = &self.databases else {
-			return Err("this cluster's worker has no database server".to_owned());
-		};
+		let databases = self.databases_for(shard)?;
 		let Some(backups) = &self.backups else {
 			return Err("this cluster's worker has no backup storage configured".to_owned());
 		};
@@ -1818,6 +1886,7 @@ mod tests {
 			backups: leptoskit_cloud::size::Backups::Daily,
 			storage_limit_bytes: None,
 			dedicated: false,
+			shard: None,
 		}
 	}
 
@@ -1937,6 +2006,7 @@ mod tests {
 			backups: leptoskit_cloud::size::Backups::Daily,
 			storage_limit_bytes: None,
 			dedicated: true,
+			shard: None,
 		});
 
 		let mut secrets = BTreeMap::from([
@@ -2161,6 +2231,7 @@ mod tests {
 		let input = DestroyEnvironmentInput {
 			environment: leptoskit_cloud::workers::RuntimeValue(environment.clone()),
 			database: Some(database_name(&environment)),
+			database_shard: None,
 			notifications: Some(notifications_database_name(&environment)),
 		};
 		let outcome = role(&recording, None).destroy(&input, &log).await;
@@ -2302,5 +2373,97 @@ mod tests {
 			.filter(|asked| matches!(asked, Asked::Remove { .. }))
 			.collect();
 		assert_eq!(removed, Vec::new());
+	}
+
+	#[tokio::test]
+	async fn postgres_shards_route_ensure_destroy_and_quota_metering() {
+		let primary = Recording::default();
+		let shard2 = Recording::default();
+		let (log, _lines) = LogSink::collecting();
+		let environment = environment();
+		let db_name = database_name(&environment);
+
+		let cluster = role(&primary, None)
+			.database_shard("shared-2", Arc::new(shard2.clone()))
+			.storage_limit_mib(1);
+
+		// 1. Release targeting `shared-2` provisions the app database on shard2
+		// and keeps notifications on the primary server.
+		let mut input = release(Vec::new());
+		input.database.as_mut().unwrap().shard = Some("shared-2".to_owned());
+		let outcome = cluster.release(&input, leased(), &log).await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+
+		assert!(shard2.asked().iter().any(|asked| {
+			matches!(asked, Asked::Ensure { name, password } if name == &db_name && password == "app-password")
+		}));
+		assert!(
+			!primary
+				.asked()
+				.iter()
+				.any(|asked| { matches!(asked, Asked::Ensure { name, .. } if name == &db_name) })
+		);
+		assert!(primary.asked().iter().any(|asked| {
+			matches!(asked, Asked::Ensure { name, .. } if name == &notifications_database_name(&environment))
+		}));
+
+		// 2. Unknown shard is refused before touching the cluster runtime.
+		let mut bad = release(Vec::new());
+		bad.database.as_mut().unwrap().shard = Some("shared-9".to_owned());
+		let outcome = cluster.release(&bad, leased(), &log).await;
+		assert!(matches!(
+			outcome,
+			ReleaseOutcome::NotReady { reason, .. } if reason.contains("shared-9")
+		));
+
+		// 3. Storage metering merges sizes across primary and shards and
+		// enforces read-only on the owning shard.
+		let other_db = format!("env_{}", Uuid::from_u128(42).simple());
+		primary
+			.sizes
+			.lock()
+			.expect("lock")
+			.insert(other_db.clone(), 256 * 1024);
+		shard2
+			.sizes
+			.lock()
+			.expect("lock")
+			.insert(db_name.clone(), 2 * 1024 * 1024);
+		let sizes = cluster.meter_and_enforce_shared_databases().await;
+		assert_eq!(sizes.get(&other_db), Some(&(256 * 1024)));
+		assert_eq!(sizes.get(&db_name), Some(&(2 * 1024 * 1024)));
+		assert!(shard2.asked().iter().any(|asked| {
+			matches!(asked, Asked::SetReadOnly { name, read_only: true } if name == &db_name)
+		}));
+		assert!(
+			!primary.asked().iter().any(|asked| {
+				matches!(asked, Asked::SetReadOnly { name, .. } if name == &db_name)
+			})
+		);
+
+		// 4. Destroy drops the app DB on shard2 and notifications on primary.
+		let destroy_input = DestroyEnvironmentInput {
+			environment: leptoskit_cloud::workers::RuntimeValue(environment.clone()),
+			database: Some(db_name.clone()),
+			database_shard: Some("shared-2".to_owned()),
+			notifications: Some(notifications_database_name(&environment)),
+		};
+		let outcome = cluster.destroy(&destroy_input, &log).await;
+		assert_eq!(outcome, DestroyOutcome::Destroyed);
+		assert!(
+			shard2
+				.asked()
+				.iter()
+				.any(|asked| { matches!(asked, Asked::Remove { name } if name == &db_name) })
+		);
+		assert!(
+			!primary
+				.asked()
+				.iter()
+				.any(|asked| { matches!(asked, Asked::Remove { name } if name == &db_name) })
+		);
+		assert!(primary.asked().iter().any(|asked| {
+			matches!(asked, Asked::Remove { name } if name == &notifications_database_name(&environment))
+		}));
 	}
 }

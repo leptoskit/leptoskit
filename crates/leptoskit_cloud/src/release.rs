@@ -362,10 +362,14 @@ pub struct PlannedProcess {
 }
 
 /// The managed Postgres database a plan's environment has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PlannedDatabase {
 	pub size: DatabaseSize,
 	pub backups: Backups,
+	/// Optional shared Postgres shard (`shared-2`, …, `shared-N`) assigned to
+	/// this environment when the cluster runs multiple shared Postgres shards.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 }
 
 /// The hosted notifications a plan's environment is a tenant of.
@@ -491,7 +495,11 @@ pub fn plan(
 				return Err(PlanError::DedicatedDatabase { size });
 			}
 
-			Some(PlannedDatabase { size, backups })
+			Some(PlannedDatabase {
+				size,
+				backups,
+				shard: None,
+			})
 		}
 		ResolvedDatabase::Sqlite { .. } | ResolvedDatabase::None => None,
 	};
@@ -763,6 +771,8 @@ pub struct SpecTarget<'a> {
 	pub domains: &'a [String],
 	/// The environment's hosted notifications tenant, when it has one.
 	pub notifications: Option<Uuid>,
+	/// Optional shared Postgres shard assigned to this environment's database.
+	pub database_shard: Option<&'a str>,
 }
 
 fn web_asset_route(
@@ -872,11 +882,13 @@ pub fn spec(
 				&& !secret_env.contains_key(DB_MAX_CONNECTIONS)
 				&& let Some(planned_db) = &plan.postgres
 			{
+				let shard_name = target.database_shard.or(planned_db.shard.as_deref());
 				let pooled_shared = target
 					.cluster
 					.postgres
 					.as_ref()
-					.is_some_and(|server| server.pooler_host.is_some());
+					.and_then(|server| server.resolve_shard(shard_name))
+					.is_some_and(|resolved| resolved.pooler_host.is_some());
 				env.insert(
 					DB_MAX_CONNECTIONS.to_owned(),
 					default_db_max_connections(planned_db.size, pooled_shared).to_string(),
@@ -977,11 +989,15 @@ fn spec_database(
 		(None, _) => Ok((None, None)),
 		(Some(_), None) => Err(SpecBuildError::NoPostgres),
 		(Some(planned_db), Some(server)) if planned_db.size == DatabaseSize::Shared => {
+			let shard_name = target.database_shard.or(planned_db.shard.as_deref());
+			let resolved = server
+				.resolve_shard(shard_name)
+				.ok_or(SpecBuildError::NoPostgres)?;
 			Ok((
 				Some(DatabaseAccess {
-					namespace: server.namespace.clone(),
-					port: server.port,
-					pooler_port: server.distinct_pooler_port(),
+					namespace: resolved.namespace.to_owned(),
+					port: resolved.port,
+					pooler_port: resolved.distinct_pooler_port(),
 				}),
 				None,
 			))
@@ -1263,6 +1279,7 @@ mod tests {
 				secrets: &[],
 				domains: &[],
 				notifications: Some(TENANT),
+				database_shard: None,
 			},
 		)
 		.expect("a spec");
@@ -1310,6 +1327,7 @@ mod tests {
 			dedicated_supported: false,
 			dedicated_storage_class: None,
 			shared_storage_limit_mib: None,
+			shards: Vec::new(),
 		}
 	}
 
@@ -1441,6 +1459,7 @@ mod tests {
 			Some(PlannedDatabase {
 				size: DatabaseSize::Shared,
 				backups: Backups::Daily,
+				shard: None,
 			})
 		);
 		assert!(
@@ -1715,6 +1734,7 @@ mod tests {
 				secrets: &[],
 				domains: &domains,
 				notifications: Some(TENANT),
+				database_shard: None,
 			},
 		)
 		.expect("a spec");
@@ -1857,6 +1877,7 @@ mod tests {
 					secrets: &[],
 					domains: &[],
 					notifications: None,
+					database_shard: None,
 				},
 			),
 			Err(SpecBuildError::NoNotifications)
@@ -1953,6 +1974,7 @@ mod tests {
 				secrets: &[],
 				domains: &[],
 				notifications: None,
+				database_shard: None,
 			},
 		)
 		.unwrap_err();

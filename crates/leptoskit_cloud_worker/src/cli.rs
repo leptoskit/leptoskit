@@ -198,6 +198,17 @@ pub struct Run {
 	/// authority signed it.
 	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_POSTGRES_CA")]
 	pub postgres_ca: Option<PathBuf>,
+	/// For a cluster's worker: an additional shared Postgres shard name (such
+	/// as `shared-2`). Repeat once per shard. Its administrator URI is read
+	/// from `LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_<SHARD>` (with `-`
+	/// replaced by `_`), keeping credentials out of process arguments.
+	#[arg(long = "postgres-shard")]
+	pub postgres_shards: Vec<String>,
+	/// For a cluster's worker: optional PEM CA bundle for a named Postgres
+	/// shard in `<SHARD>=<PATH>` format (defaults to `--postgres-ca` when
+	/// omitted).
+	#[arg(long = "postgres-shard-ca")]
+	pub postgres_shard_cas: Vec<String>,
 	/// For a cluster's worker: the namespace the Postgres server runs in,
 	/// the only one a release's processes may reach a database in. Needed
 	/// with `--postgres-url`.
@@ -608,7 +619,79 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 		}
 	}
 
+	if !arguments.postgres_shards.is_empty() && arguments.postgres_url.is_none() {
+		return Err(CommandError::Usage(
+			"--postgres-shard requires --postgres-url for the primary shard".to_owned(),
+		));
+	}
+
+	let mut seen_shards = std::collections::BTreeSet::new();
+	for shard in &arguments.postgres_shards {
+		if shard == "shared" || !is_valid_shard_name(shard) {
+			return Err(CommandError::Usage(format!(
+				"--postgres-shard `{shard}` must be a lowercase DNS label other than `shared`"
+			)));
+		}
+		if !seen_shards.insert(shard.as_str()) {
+			return Err(CommandError::Usage(format!(
+				"duplicate --postgres-shard `{shard}`"
+			)));
+		}
+	}
+
+	let shard_cas = parse_shard_cas(&arguments.postgres_shard_cas)?;
+	for shard in shard_cas.keys() {
+		if !seen_shards.contains(shard.as_str()) {
+			return Err(CommandError::Usage(format!(
+				"--postgres-shard-ca names `{shard}`, which is not listed with --postgres-shard"
+			)));
+		}
+	}
+
 	Ok(())
+}
+
+/// Environment variable holding the administrator Postgres URI for `shard`.
+#[must_use]
+pub fn postgres_shard_env_var(shard: &str) -> String {
+	format!(
+		"LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_{}",
+		shard.to_ascii_uppercase().replace('-', "_")
+	)
+}
+
+fn is_valid_shard_name(name: &str) -> bool {
+	!name.is_empty()
+		&& name.len() <= 63
+		&& !name.starts_with('-')
+		&& !name.ends_with('-')
+		&& name
+			.bytes()
+			.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn parse_shard_cas(
+	entries: &[String],
+) -> Result<std::collections::BTreeMap<String, PathBuf>, CommandError> {
+	let mut map = std::collections::BTreeMap::new();
+	for entry in entries {
+		let Some((shard, path)) = entry.split_once('=') else {
+			return Err(CommandError::Usage(format!(
+				"--postgres-shard-ca `{entry}` must use `<SHARD>=<PATH>`"
+			)));
+		};
+		if shard.is_empty() || path.is_empty() {
+			return Err(CommandError::Usage(format!(
+				"--postgres-shard-ca `{entry}` must use `<SHARD>=<PATH>`"
+			)));
+		}
+		if map.insert(shard.to_owned(), PathBuf::from(path)).is_some() {
+			return Err(CommandError::Usage(format!(
+				"duplicate --postgres-shard-ca for `{shard}`"
+			)));
+		}
+	}
+	Ok(map)
 }
 
 async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), CommandError> {
@@ -741,6 +824,7 @@ fn build_cluster_worker(
 		)?,
 	};
 	let mut databases = None;
+	let mut shard_databases: Vec<(String, Arc<dyn crate::cluster::Databases>)> = Vec::new();
 
 	if let Some(address) = arguments.postgres_url {
 		let Some(namespace) = arguments.postgres_namespace else {
@@ -748,24 +832,50 @@ fn build_cluster_worker(
 				"a database server needs --postgres-namespace".to_owned(),
 			));
 		};
-		let mut postgres = Postgres::new(address.expose())
-			.map_err(|error| CommandError::Usage(error.to_string()))?
-			.connection_limit(arguments.postgres_connection_limit)
-			.allow_unowned_system_databases(arguments.postgres_allow_unowned_system_dbs);
+		let shard_cas = parse_shard_cas(&arguments.postgres_shard_cas)?;
+		let pg_dump_bin = arguments.pg_dump_bin;
+		let pg_restore_bin = arguments.pg_restore_bin;
+		let primary_ca = arguments.postgres_ca;
 
-		if let Some(path) = arguments.postgres_ca {
-			let pem = std::fs::read(&path)
-				.map_err(|error| CommandError::Usage(format!("{}: {error}", path.display())))?;
-			postgres = postgres
-				.trust(&pem)
+		let build_pg = |uri: &str, ca: Option<&PathBuf>| -> Result<Postgres, CommandError> {
+			let mut postgres = Postgres::new(uri)
 				.map_err(|error| CommandError::Usage(error.to_string()))?
-				.ca_path(path);
-		}
-		if let Some(bin) = arguments.pg_dump_bin {
-			postgres = postgres.pg_dump_bin(bin);
-		}
-		if let Some(bin) = arguments.pg_restore_bin {
-			postgres = postgres.pg_restore_bin(bin);
+				.connection_limit(arguments.postgres_connection_limit)
+				.allow_unowned_system_databases(arguments.postgres_allow_unowned_system_dbs);
+
+			if let Some(path) = ca {
+				let pem = std::fs::read(path)
+					.map_err(|error| CommandError::Usage(format!("{}: {error}", path.display())))?;
+				postgres = postgres
+					.trust(&pem)
+					.map_err(|error| CommandError::Usage(error.to_string()))?
+					.ca_path(path.clone());
+			}
+			if let Some(bin) = &pg_dump_bin {
+				postgres = postgres.pg_dump_bin(bin.clone());
+			}
+			if let Some(bin) = &pg_restore_bin {
+				postgres = postgres.pg_restore_bin(bin.clone());
+			}
+			Ok(postgres)
+		};
+
+		let primary = build_pg(address.expose(), primary_ca.as_ref())?;
+		for shard in &arguments.postgres_shards {
+			let env_name = postgres_shard_env_var(shard);
+			let uri = std::env::var(&env_name).map_err(|_| {
+				CommandError::Usage(format!(
+					"Postgres shard `{shard}` requires environment variable `{env_name}`"
+				))
+			})?;
+			if uri.trim().is_empty() {
+				return Err(CommandError::Usage(format!(
+					"environment variable `{env_name}` for Postgres shard `{shard}` is empty"
+				)));
+			}
+			let ca = shard_cas.get(shard).or(primary_ca.as_ref());
+			let shard_pg = build_pg(&uri, ca)?;
+			shard_databases.push((shard.clone(), Arc::new(shard_pg)));
 		}
 
 		bounds.database = Some(DatabaseAccess {
@@ -775,7 +885,7 @@ fn build_cluster_worker(
 				.postgres_pooler_port
 				.filter(|port| *port != arguments.postgres_port),
 		});
-		databases = Some(Arc::new(postgres));
+		databases = Some(Arc::new(primary));
 	}
 
 	let backup_store = resolve_backup_store(
@@ -794,6 +904,9 @@ fn build_cluster_worker(
 
 	if let Some(postgres) = databases {
 		cluster = cluster.databases(postgres);
+	}
+	for (name, shard_db) in shard_databases {
+		cluster = cluster.database_shard(name, shard_db);
 	}
 	if let Some(backups) = backup_store {
 		cluster = cluster.backups(backups);
@@ -1080,6 +1193,85 @@ mod tests {
 			};
 			let error = validate_run_args(&invalid).expect_err("out of bounds");
 			assert!(error.to_string().contains("--concurrency"), "{error}");
+		}
+	}
+
+	#[test]
+	fn postgres_shard_flags_and_env_var_naming_are_validated() {
+		assert_eq!(
+			postgres_shard_env_var("shared-2"),
+			"LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_SHARED_2"
+		);
+
+		let Command::Run(valid) = Command::parse_from([
+			"leptoskit-cloud-worker",
+			"run",
+			"--state",
+			"/tmp/state",
+			"--postgres-url",
+			"postgres://postgres:pw@shared-rw.database.svc.cluster.local:5432/postgres",
+			"--postgres-namespace",
+			"database",
+			"--postgres-shard",
+			"shared-2",
+			"--postgres-shard-ca",
+			"shared-2=/etc/leptoskit/postgres-ca-shared-2/ca.crt",
+		]) else {
+			panic!("expected Run");
+		};
+		assert!(validate_run_args(&valid).is_ok());
+
+		// Requires primary --postgres-url.
+		let Command::Run(no_primary) = Command::parse_from([
+			"leptoskit-cloud-worker",
+			"run",
+			"--state",
+			"/tmp/state",
+			"--postgres-shard",
+			"shared-2",
+		]) else {
+			panic!("expected Run");
+		};
+		assert!(validate_run_args(&no_primary).is_err());
+
+		// Rejects reserved name `shared`, duplicates, and unmatched CA flags.
+		for extra in [
+			vec!["--postgres-shard", "shared"],
+			vec!["--postgres-shard", "BAD_NAME"],
+			vec![
+				"--postgres-shard",
+				"shared-2",
+				"--postgres-shard",
+				"shared-2",
+			],
+			vec![
+				"--postgres-shard",
+				"shared-2",
+				"--postgres-shard-ca",
+				"shared-3=/tmp/ca.crt",
+			],
+			vec![
+				"--postgres-shard",
+				"shared-2",
+				"--postgres-shard-ca",
+				"missing-equals",
+			],
+		] {
+			let mut argv = vec![
+				"leptoskit-cloud-worker",
+				"run",
+				"--state",
+				"/tmp/state",
+				"--postgres-url",
+				"postgres://postgres:pw@shared-rw:5432/postgres",
+				"--postgres-namespace",
+				"database",
+			];
+			argv.extend(extra);
+			let Command::Run(invalid) = Command::parse_from(argv) else {
+				panic!("expected Run");
+			};
+			assert!(validate_run_args(&invalid).is_err());
 		}
 	}
 }

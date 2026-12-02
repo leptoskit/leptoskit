@@ -241,6 +241,75 @@ fn check_facts(facts: &ClusterFacts) -> rpc::Result<()> {
 		));
 	}
 
+	check_postgres_shards(&postgres.shards)
+}
+
+fn check_postgres_shards(shards: &[crate::operator::PostgresShard]) -> rpc::Result<()> {
+	if shards.len() > crate::operator::MAX_POSTGRES_SHARDS {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_facts: at most {} additional Postgres shards are supported",
+			crate::operator::MAX_POSTGRES_SHARDS
+		)));
+	}
+
+	let mut seen_shards = std::collections::BTreeSet::new();
+	for shard in shards {
+		if !crate::release::is_dns_label(&shard.name) || shard.name == "shared" {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: each Postgres shard name is a lower-case DNS label other than \
+				 `shared`, such as `shared-2`",
+			));
+		}
+
+		if !seen_shards.insert(shard.name.as_str()) {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: duplicate Postgres shard `{}`",
+				shard.name
+			)));
+		}
+
+		if !is_host(&shard.host) {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` host is a DNS name in lower case, such as \
+				 `shared-2-rw.database.svc`",
+				shard.name
+			)));
+		}
+
+		if shard.port == 0 {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` port is 1 to 65535",
+				shard.name
+			)));
+		}
+
+		if let Some(pooler_host) = &shard.pooler_host
+			&& !is_host(pooler_host)
+		{
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` pooler host is a DNS name in lower case, such \
+				 as `shared-2-pooler-rw.database.svc`",
+				shard.name
+			)));
+		}
+
+		if let Some(pooler_port) = shard.pooler_port {
+			if pooler_port == 0 {
+				return Err(rpc::Error::invalid(format!(
+					"invalid_facts: Postgres shard `{}` pooler port is 1 to 65535",
+					shard.name
+				)));
+			}
+
+			if shard.pooler_host.is_none() {
+				return Err(rpc::Error::invalid(format!(
+					"invalid_facts: Postgres shard `{}` `pooler_port` requires `pooler_host`",
+					shard.name
+				)));
+			}
+		}
+	}
+
 	Ok(())
 }
 
@@ -285,6 +354,10 @@ fn described(facts: &ClusterFacts) -> String {
 
 			if let Some(limit_mib) = server.shared_storage_limit_mib {
 				let _ = write!(summary, ", shared limit {limit_mib}MiB");
+			}
+
+			if !server.shards.is_empty() {
+				let _ = write!(summary, ", +{} shards", server.shards.len());
 			}
 
 			summary
@@ -354,6 +427,17 @@ pub(crate) async fn set_cluster_facts(
 			"cluster_has_databases: environments keep a database on `{name}`'s Postgres server, \
 			 so its facts must say where it is"
 		)));
+	}
+
+	if let Some(postgres) = &facts.postgres {
+		for shard in super::databases::in_use_shards_on_cluster(cx.tx(), cluster.id).await? {
+			if postgres.resolve_shard(Some(&shard)).is_none() {
+				return Err(rpc::Error::conflict(format!(
+					"cluster_has_databases: environments keep a database on `{name}`'s Postgres \
+					 shard `{shard}`, so its facts must keep that shard"
+				)));
+			}
+		}
 	}
 
 	if facts.notifications.is_none()

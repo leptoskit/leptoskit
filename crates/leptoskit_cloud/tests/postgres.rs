@@ -1021,6 +1021,26 @@ mod scaling {
 			.await;
 		}
 	}
+
+	#[tokio::test]
+	async fn multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets() {
+		if let Some((_postgres, app)) = app().await {
+			support::shipping::multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets(
+				&app,
+			)
+			.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal() {
+		if let Some((_postgres, app)) = app().await {
+			support::shipping::sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(
+				&app,
+			)
+			.await;
+		}
+	}
 }
 
 /// Cross-replica control-plane coordination on real PostgreSQL 16:

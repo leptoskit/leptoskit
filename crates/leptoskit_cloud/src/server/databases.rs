@@ -69,6 +69,23 @@ pub(crate) async fn on_cluster(
 		.await
 }
 
+/// Distinct non-primary shared Postgres shard names currently holding databases
+/// on `cluster`.
+pub(crate) async fn in_use_shards_on_cluster(
+	db: &impl leptoskit_db::Read,
+	cluster: Id<Cluster>,
+) -> leptoskit_db::Result<std::collections::BTreeSet<String>> {
+	let rows = Database::query()
+		.filter(|row| row.cluster_id.eq(cluster))
+		.all(db)
+		.await?;
+	Ok(rows
+		.into_iter()
+		.filter(|row| row.settings.0.size == crate::size::DatabaseSize::Shared)
+		.filter_map(|row| row.settings.0.shard)
+		.collect())
+}
+
 fn summary(row: &Database) -> DatabaseSummary {
 	DatabaseSummary {
 		name: row.name.clone(),
@@ -101,8 +118,9 @@ pub(crate) async fn database(
 }
 
 /// Makes sure `environment` has a database row for a deployment planned
-/// with Postgres: made now, with a new password, when it has none, and
-/// otherwise kept, with what the plan asks of it.
+/// with Postgres: made now, with a new password and deterministic shard
+/// assignment when the cluster has multiple shared shards, and otherwise kept,
+/// preserving its existing shard while updating size/backups.
 ///
 /// # Errors
 ///
@@ -115,15 +133,31 @@ pub(crate) async fn ensure(
 	organization: &Organization,
 	environment: &Environment,
 	cluster: Id<Cluster>,
-	planned: PlannedDatabase,
+	server: Option<&ClusterPostgres>,
+	mut planned: PlannedDatabase,
 ) -> rpc::Result<()> {
 	if let Some(mut row) = for_environment(tx, environment.id).await? {
+		// Preserve the shard the database was originally created on so
+		// subsequent deployments never move a live shared database.
+		if planned.size == crate::size::DatabaseSize::Shared {
+			planned.shard = row.settings.0.shard.clone();
+		} else {
+			planned.shard = None;
+		}
 		if row.settings.0 != planned {
 			row.settings = Json(planned);
 			row.save(tx).await?;
 		}
 
 		return Ok(());
+	}
+
+	if planned.size == crate::size::DatabaseSize::Shared && planned.shard.is_none() {
+		planned.shard = server
+			.and_then(|server| server.pick_shard(environment.id.uuid()))
+			.map(str::to_owned);
+	} else if planned.size != crate::size::DatabaseSize::Shared {
+		planned.shard = None;
 	}
 
 	let key = vault.data_key_for_writing(tx, organization.id).await?;
@@ -170,6 +204,7 @@ pub(crate) async fn step(
 				.and_then(|server| server.shared_storage_limit_mib)
 				.map(|mib| mib.saturating_mul(1024 * 1024))
 		};
+		let shard = (!dedicated).then_some(row.settings.0.shard).flatten();
 		DatabaseStep {
 			role: row.name.clone(),
 			name: row.name,
@@ -177,6 +212,7 @@ pub(crate) async fn step(
 			backups: row.settings.0.backups,
 			storage_limit_bytes,
 			dedicated,
+			shard,
 		}
 	}))
 }
@@ -230,15 +266,29 @@ pub(crate) fn url(server: &ClusterPostgres, name: &str, password: &str) -> Strin
 }
 
 /// The `DATABASE_URL` an app process connects to for a shared database on
-/// `server`: routed through `pooler_host` (and `pooler_port`) when configured,
-/// or directly to `host:port` otherwise.
-pub(crate) fn app_url(server: &ClusterPostgres, name: &str, password: &str) -> String {
+/// `resolved`: routed through `pooler_host` (and `pooler_port`) when
+/// configured, or directly to `host:port` otherwise.
+pub(crate) fn resolved_app_url(
+	resolved: &crate::operator::ResolvedPostgres<'_>,
+	name: &str,
+	password: &str,
+) -> String {
 	format!(
 		"postgres://{name}:{password}@{}:{}/{name}?sslmode={}",
-		server.app_host(),
-		server.app_port(),
-		if server.tls { "require" } else { "disable" }
+		resolved.app_host(),
+		resolved.app_port(),
+		if resolved.tls { "require" } else { "disable" }
 	)
+}
+
+/// The `DATABASE_URL` an app process connects to for a shared database on
+/// `server`'s primary shard.
+#[cfg(test)]
+pub(crate) fn app_url(server: &ClusterPostgres, name: &str, password: &str) -> String {
+	let resolved = server
+		.resolve_shard(None)
+		.expect("primary shard always resolves");
+	resolved_app_url(&resolved, name, password)
 }
 
 /// The `DATABASE_URL` an app process connects to for a dedicated in-namespace
@@ -295,6 +345,17 @@ pub(crate) async fn address(
 			.to_owned()));
 	};
 
+	let resolved_shard = if dedicated.is_some() {
+		None
+	} else {
+		let Some(resolved) = server.resolve_shard(row.settings.0.shard.as_deref()) else {
+			return Ok(Err("its cluster no longer says where its Postgres shard \
+			               is; ask the operator"
+				.to_owned()));
+		};
+		Some(resolved)
+	};
+
 	if let Some(dedicated_spec) = dedicated {
 		if !server.dedicated_supported {
 			return Ok(Err("its cluster no longer supports dedicated Postgres \
@@ -307,14 +368,14 @@ pub(crate) async fn address(
 			               the environment's database; deploy again"
 				.to_owned()));
 		}
-	} else {
+	} else if let Some(resolved) = &resolved_shard {
 		// The spec opens the network to where the server (and pooler, if on a
 		// distinct port) was when the release was built. An address somewhere
 		// else would be one nothing can reach.
 		if door.is_none_or(|door| {
-			door.namespace != server.namespace
-				|| door.port != server.port
-				|| door.pooler_port != server.distinct_pooler_port()
+			door.namespace != resolved.namespace
+				|| door.port != resolved.port
+				|| door.pooler_port != resolved.distinct_pooler_port()
 		}) {
 			return Ok(Err("its cluster's Postgres server moved after this \
 			               release was built; deploy again"
@@ -348,7 +409,8 @@ pub(crate) async fn address(
 	let url = if dedicated.is_some() {
 		dedicated_url(&row.name, &password)
 	} else {
-		app_url(&server, &row.name, &password)
+		let resolved = resolved_shard.expect("shared database resolved shard above");
+		resolved_app_url(&resolved, &row.name, &password)
 	};
 	Ok(Ok(Address { row, url, password }))
 }
@@ -432,6 +494,7 @@ mod tests {
 			dedicated_supported: false,
 			dedicated_storage_class: None,
 			shared_storage_limit_mib: None,
+			shards: Vec::new(),
 		};
 		assert_eq!(
 			url(&server, "env_ab", "c0ffee"),
@@ -468,5 +531,24 @@ mod tests {
 			dedicated_url("env_ab", "c0ffee"),
 			"postgres://env_ab:c0ffee@db-pooler:5432/env_ab?sslmode=require"
 		);
+
+		// Shards resolve to their own host/pooler while inheriting namespace +
+		// TLS.
+		server.shards.push(crate::operator::PostgresShard {
+			name: "shared-2".to_owned(),
+			host: "shared-2-rw.leptoskit-postgres.svc".to_owned(),
+			port: 5432,
+			pooler_host: Some("shared-2-pooler-rw.leptoskit-postgres.svc".to_owned()),
+			pooler_port: Some(6432),
+		});
+		let shard = server
+			.resolve_shard(Some("shared-2"))
+			.expect("shard resolves");
+		assert_eq!(
+			resolved_app_url(&shard, "env_ab", "c0ffee"),
+			"postgres://env_ab:c0ffee@shared-2-pooler-rw.leptoskit-postgres.svc:6432/env_ab?\
+			 sslmode=require"
+		);
+		assert!(server.resolve_shard(Some("missing")).is_none());
 	}
 }

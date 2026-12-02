@@ -437,6 +437,7 @@ pub(crate) async fn step(
 			backups: Backups::Daily,
 			storage_limit_bytes: None,
 			dedicated: false,
+			shard: None,
 		}
 	}))
 }

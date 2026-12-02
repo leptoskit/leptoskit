@@ -126,6 +126,83 @@ pub struct ClusterNotifications {
 	pub port: u16,
 }
 
+/// Maximum number of additional shared Postgres shards on one cluster
+/// (primary `"shared"` plus up to 63 additional shards = 64 total).
+pub const MAX_POSTGRES_SHARDS: usize = 63;
+
+/// One additional shared Postgres shard inside a cluster's Postgres namespace.
+///
+/// The primary shard is configured directly on [`ClusterPostgres`]; additional
+/// shards (`shared-2`, …, `shared-N`) are declared here and receive new
+/// environments via deterministic sharding in [`ClusterPostgres::pick_shard`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PostgresShard {
+	/// Shard identifier (a lower-case DNS label other than `"shared"`, e.g.
+	/// `shared-2`).
+	pub name: String,
+	/// Direct Postgres Service host for admin DDL, migrations, and backups
+	/// (e.g. `shared-2-rw.database.svc`).
+	pub host: String,
+	/// Direct Postgres Service port.
+	pub port: u16,
+	/// Optional `PgBouncer` pooler Service host for application connections
+	/// (e.g. `shared-2-pooler-rw.database.svc`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_host: Option<String>,
+	/// Optional `PgBouncer` pooler port. Defaults to `port` when omitted.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_port: Option<u16>,
+}
+
+/// Resolved endpoint information for either the primary shared Postgres server
+/// or one of its [`PostgresShard`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedPostgres<'a> {
+	pub shard: Option<&'a str>,
+	pub namespace: &'a str,
+	pub host: &'a str,
+	pub port: u16,
+	pub tls: bool,
+	pub pooler_host: Option<&'a str>,
+	pub pooler_port: Option<u16>,
+}
+
+impl ResolvedPostgres<'_> {
+	/// The host app processes connect to: the `PgBouncer` pooler when
+	/// configured, or the direct Postgres Service otherwise.
+	#[must_use]
+	pub fn app_host(&self) -> &str {
+		self.pooler_host.unwrap_or(self.host)
+	}
+
+	/// The port app processes connect to: `pooler_port` when `pooler_host` is
+	/// configured, defaulting to `port`.
+	#[must_use]
+	pub const fn app_port(&self) -> u16 {
+		if self.pooler_host.is_some() {
+			match self.pooler_port {
+				Some(port) => port,
+				None => self.port,
+			}
+		} else {
+			self.port
+		}
+	}
+
+	/// A pooler port to open in the network policy when it differs from `port`.
+	#[must_use]
+	pub const fn distinct_pooler_port(&self) -> Option<u16> {
+		if self.pooler_host.is_some()
+			&& let Some(pooler_port) = self.pooler_port
+			&& pooler_port != self.port
+		{
+			return Some(pooler_port);
+		}
+
+		None
+	}
+}
+
 /// A cluster's shared Postgres server, as its processes reach it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClusterPostgres {
@@ -160,6 +237,11 @@ pub struct ClusterPostgres {
 	/// on shared Postgres databases.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub shared_storage_limit_mib: Option<u64>,
+	/// Optional additional shared Postgres shards (`shared-2`, …, `shared-N`)
+	/// in the same `namespace` for horizontally scaling shared tenant
+	/// databases.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub shards: Vec<PostgresShard>,
 }
 
 impl ClusterPostgres {
@@ -195,6 +277,65 @@ impl ClusterPostgres {
 		}
 
 		None
+	}
+
+	/// Resolves `shard` to its concrete host/port/pooler settings. `None` or
+	/// `Some("shared")` resolves to the primary server; any other name looks up
+	/// [`Self::shards`], returning `None` if that shard is not configured.
+	#[must_use]
+	pub fn resolve_shard(&self, shard: Option<&str>) -> Option<ResolvedPostgres<'_>> {
+		match shard {
+			None | Some("shared") => {
+				Some(ResolvedPostgres {
+					shard: None,
+					namespace: &self.namespace,
+					host: &self.host,
+					port: self.port,
+					tls: self.tls,
+					pooler_host: self.pooler_host.as_deref(),
+					pooler_port: self.pooler_port,
+				})
+			}
+			Some(name) => {
+				self.shards
+					.iter()
+					.find(|entry| entry.name == name)
+					.map(|entry| {
+						ResolvedPostgres {
+							shard: Some(entry.name.as_str()),
+							namespace: &self.namespace,
+							host: &entry.host,
+							port: entry.port,
+							tls: self.tls,
+							pooler_host: entry.pooler_host.as_deref(),
+							pooler_port: entry.pooler_port,
+						}
+					})
+			}
+		}
+	}
+
+	/// Deterministically assigns a new shared database for `environment` across
+	/// the primary server (`None`) and [`Self::shards`] (`Some(shard_name)`).
+	/// Returns `None` whenever no additional shards are configured.
+	#[must_use]
+	pub fn pick_shard(&self, environment: Uuid) -> Option<&str> {
+		if self.shards.is_empty() {
+			return None;
+		}
+
+		use sha2::Digest as _;
+		let digest = sha2::Sha256::digest(environment.as_bytes());
+		let hash = u64::from_be_bytes([
+			digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+		]);
+		let total = 1_u64.saturating_add(self.shards.len() as u64);
+		let bucket = usize::try_from(hash % total).unwrap_or(0);
+		if bucket == 0 {
+			None
+		} else {
+			self.shards.get(bucket - 1).map(|shard| shard.name.as_str())
+		}
 	}
 }
 

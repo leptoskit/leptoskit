@@ -1625,3 +1625,15 @@ async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
 	let app = support::app().await;
 	notifications::sharded_notification_tenants_partitions_cluster_without_overlap(&app).await;
 }
+
+#[tokio::test]
+async fn multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets() {
+	let app = support::app().await;
+	shipping::multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets(&app).await;
+}
+
+#[tokio::test]
+async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal() {
+	let app = support::app().await;
+	shipping::sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(&app).await;
+}
