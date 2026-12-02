@@ -471,11 +471,7 @@ pub struct GridStyle {
 /// `align_items: Stretch`, and `flex_shrink: 0`, which is what a native app
 /// expects out of the box.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-	feature = "serde",
-	derive(serde::Serialize, serde::Deserialize),
-	serde(default)
-)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(default))]
 pub struct Style {
 	/// Box generation mode.
 	pub display: Display,
@@ -531,6 +527,102 @@ pub struct Style {
 	pub border: Rect<f32>,
 	/// Grid properties, used when `display` is `Grid`.
 	pub grid: Option<Box<GridStyle>>,
+}
+
+/// Writes only the fields that differ from [`Style::default`]; reading fills
+/// the rest from it. A native guest sends an element's style this way, so a
+/// row that sets a position and an inset sends those two fields, not all
+/// twenty-seven, and the host parses as little.
+#[cfg(feature = "serde")]
+impl serde::Serialize for Style {
+	#[inline(never)]
+	#[allow(
+		clippy::float_cmp,
+		clippy::cognitive_complexity,
+		reason = "one flat check per field: only a field equal to its default is left out"
+	)]
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		use serde::ser::SerializeStruct;
+
+		// Destructured in full, so a new field cannot be left out.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+		let default = Self::default();
+
+		macro_rules! sparse {
+			($($field:ident),* $(,)?) => {{
+				$(let $field = (*$field != default.$field).then_some($field);)*
+				let len = 0 $(+ usize::from($field.is_some()))*;
+				let mut state = serializer.serialize_struct("Style", len)?;
+
+				$(
+					match $field {
+						Some(value) => state.serialize_field(stringify!($field), value)?,
+						None => state.skip_field(stringify!($field))?,
+					}
+				)*
+
+				state.end()
+			}};
+		}
+
+		sparse!(
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		)
+	}
 }
 
 impl Default for Style {

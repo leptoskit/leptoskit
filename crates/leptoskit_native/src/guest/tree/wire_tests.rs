@@ -368,6 +368,65 @@ fn every_prop_crosses_from_guest_to_host() {
 }
 
 #[test]
+fn a_style_sends_only_its_changed_fields() {
+	use leptoskit_yoga::Dimension;
+	use leptoskit_yoga::FlexDirection;
+	use leptoskit_yoga::PositionType;
+	use leptoskit_yoga::Rect;
+
+	let style = leptoskit_yoga::Style {
+		position: PositionType::Absolute,
+		flex_direction: FlexDirection::Row,
+		aspect_ratio: Some(1.5),
+		inset: Rect {
+			top: Dimension::Points(4.0),
+			..Rect::default()
+		},
+		padding: Rect {
+			top: Dimension::Percent(0.5),
+			right: Dimension::Points(3.0),
+			bottom: Dimension::Points(3.0),
+			left: Dimension::Points(3.0),
+		},
+		grid: Some(Box::default()),
+		..leptoskit_yoga::Style::default()
+	};
+	let bytes = encode_json(&NativeProps::default(), &style, "");
+	let sent: serde_json::Value = serde_json::from_slice(&bytes).expect("a JSON object");
+	let serde_json::Value::Object(fields) = &sent["style"] else {
+		panic!("the guest sends the style as an object: {sent}");
+	};
+
+	let mut keys: Vec<_> = fields.keys().map(String::as_str).collect();
+	keys.sort_unstable();
+	assert_eq!(
+		keys,
+		[
+			"aspect_ratio",
+			"flex_direction",
+			"grid",
+			"inset",
+			"padding",
+			"position"
+		],
+		"a default field crossed"
+	);
+
+	for (label, bytes) in [
+		("binary", encode(&NativeProps::default(), &style, "")),
+		("json", bytes),
+	] {
+		let node = WireNode::from_wire(&bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(node.style, style, "the style changed on the way ({label})");
+	}
+	assert_eq!(
+		serde_json::to_string(&leptoskit_yoga::Style::default()).expect("a style serializes"),
+		"{}"
+	);
+}
+
+#[test]
 fn a_date_field_crosses_with_its_kind_bounds_and_value() {
 	for keyboard in [Keyboard::Date, Keyboard::Time, Keyboard::DateTime] {
 		let (min, max, value) = match keyboard {
