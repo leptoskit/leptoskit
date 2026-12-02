@@ -5,7 +5,7 @@
 "leptoskit_email": minor
 ---
 
-# Responsive HTML emails with `leptoskit_email` and branded LeptosKit Cloud templates
+# Responsive HTML emails with `leptoskit_email`
 
 Adds a new `leptoskit_email` crate (re-exported as `leptoskit::email` behind the `email` feature) modeled on React Email for building responsive, cross-client HTML emails with automatic plain-text fallbacks:
 
