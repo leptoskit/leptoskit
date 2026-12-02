@@ -234,6 +234,8 @@ pub use oauth::ProviderFuture;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderHttp;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
+pub use oauth::ProviderOptions;
+#[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderRequest;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderResponse;

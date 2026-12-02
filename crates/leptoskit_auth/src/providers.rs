@@ -12,6 +12,7 @@ use std::fmt;
 use leptoskit_db::Connection;
 use leptoskit_db::Email;
 use leptoskit_db::Id;
+use leptoskit_db::Timestamp;
 use leptoskit_db::Tx;
 use serde::Deserialize;
 use serde::Serialize;
@@ -73,6 +74,12 @@ pub(crate) struct ProviderProfile {
 	/// The provider's tokens, when the app keeps them (`store_tokens`).
 	#[serde(default)]
 	pub grant: Option<ProviderGrant>,
+	/// When the person last authenticated at the provider, in seconds since
+	/// the epoch: the ID token's `auth_time`, checked, for a flow that asked
+	/// for a `max_age` or a provider trusted to date sessions with it.
+	/// `None` otherwise, when the session is dated by when it starts here.
+	#[serde(default)]
+	pub authenticated_at: Option<i64>,
 }
 
 impl ProviderProfile {
@@ -109,6 +116,15 @@ impl fmt::Debug for ProviderGrant {
 }
 
 impl ProviderProfile {
+	/// When the session this sign-in starts says its owner last proved who
+	/// they are: at the provider, when it said so and that counts, or else
+	/// `now`.
+	fn authenticated_at(&self, now: Timestamp) -> Timestamp {
+		self.authenticated_at
+			.and_then(|seconds| Timestamp::from_timestamp(seconds, 0))
+			.map_or(now, |at| at.min(now))
+	}
+
 	/// The address, when the provider vouched for it and it's valid.
 	fn verified_email(&self) -> Option<Email> {
 		self.email
@@ -156,6 +172,11 @@ pub(crate) struct Flow {
 	/// before native apps could sign in have none.
 	#[serde(default)]
 	pub native: Option<crate::NativeStart>,
+	/// The `max_age` the flow asked for, in seconds: the ID token's
+	/// `auth_time` must be no older. Kept here, sealed on the server, so
+	/// the browser can't drop it. Flows sealed before it existed have none.
+	#[serde(default)]
+	pub max_age: Option<u64>,
 }
 
 impl Flow {
@@ -442,9 +463,9 @@ impl Auth {
 				return Ok(ProviderResult::SecondFactor(challenge));
 			}
 
-			let now = leptoskit_db::now();
+			let authenticated_at = profile.authenticated_at(leptoskit_db::now());
 			let sign_in = self
-				.start_session(&tx, account.id, Aal::One, now, None, request)
+				.start_session(&tx, account.id, Aal::One, authenticated_at, None, request)
 				.await?;
 			record(&tx, Some(account.id), EventKind::SignedIn, request).await?;
 			Ok(ProviderResult::SignedIn(Box::new(sign_in)))
@@ -560,9 +581,9 @@ impl Auth {
 
 		(self.inner.sign_up)(tx, account.id, &profile.profile()).await?;
 		record(tx, Some(account.id), EventKind::SignedUp, request).await?;
-		let now = leptoskit_db::now();
+		let authenticated_at = profile.authenticated_at(leptoskit_db::now());
 		let mut sign_in = self
-			.start_session(tx, account.id, Aal::One, now, None, request)
+			.start_session(tx, account.id, Aal::One, authenticated_at, None, request)
 			.await?;
 		record(tx, Some(account.id), EventKind::SignedIn, request).await?;
 		sign_in.signed_up = true;
@@ -1051,10 +1072,7 @@ impl Auth {
 	}
 
 	/// The merge offer for `me`'s session, without using it up.
-	async fn peek_merge(
-		&self,
-		me: &SignedIn,
-	) -> Result<Option<(PendingMerge, leptoskit_db::Timestamp)>> {
+	async fn peek_merge(&self, me: &SignedIn) -> Result<Option<(PendingMerge, Timestamp)>> {
 		let subject = merge_subject(me.session);
 		let Some((state, expires_at)) = self.peek_ceremony(Purpose::Merge, &subject).await? else {
 			return Ok(None);

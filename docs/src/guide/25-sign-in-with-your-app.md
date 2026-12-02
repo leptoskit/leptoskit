@@ -243,6 +243,8 @@ Apps authenticate to the token endpoints with their secret (HTTP Basic, or in th
 
 **Pushing the request first.** A sign-in link carries everything the app asks for in the address bar, where browser extensions and logs see it, and where it can be changed on the way. An app with a server can instead post the same parameters to `/oauth/par`, authenticated, and get a `request_uri` that works once. It then sends the browser to `/oauth/authorize?client_id=…&request_uri=…`. Anything `/oauth/authorize` would refuse is refused at the push, while the app's server can still read why.
 
+**Asking for a recent sign-in.** An app about to do something dangerous can pass `max_age`, in seconds: if the person signed in at your site longer ago than that, they're sent to your sign-in page to do it again before the app gets a code. `prompt=login` always asks again. Your sign-in page sends them back to the same request without the `prompt`, with a `max_age` of five minutes, or the app's own when it asked for less, so they aren't asked forever but a sign-in older than the app asked for never satisfies it. Every ID token carries `auth_time`, when the person last signed in at your site, for the app to check; `leptoskit::auth` does with `ProviderOptions::fresh` ([a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)). Your sign-in page must sign the person in again when it's sent there with such a request, even if they're signed in already; one that sends signed-in people straight back sends them round in a loop.
+
 **Asking for claims in the ID token.** By default an ID token says only who signed in; the rest comes from `userinfo`. An app that wants, say, the email address in the ID token itself passes the `claims` parameter, such as `{"id_token":{"email":null}}`. Only claims the granted scopes release appear, so asking can't reveal more than `userinfo` would.
 
 The answer to a code carries three tokens:
@@ -460,6 +462,8 @@ methods = ["oidc:main"]
 ```
 
 Every other way to sign in is off: its routes answer 404, and the sign-in pages see none of it. Leave `methods` out to keep everything on, which is the default. Guard each server function with `auth::require_role("admin")?`, or extract `auth::WithRole<Admin>` in an axum handler, and a session that somehow got past the gate still can't do anything.
+
+**Ask again before dangerous actions.** Add `.trust_auth_time(true)` to the main site's provider, and each of the admin app's sessions is dated by when the person last signed in at the main site, which its ID tokens say in `auth_time`, rather than by when they came back to the admin. Before something hard to undo, check `me.authenticated_within(Duration::from_mins(5))`, and when it's false, send the browser to a route that calls `auth.provider_sign_in_redirect("main", Some(here), ProviderOptions::fresh(Duration::from_mins(5)), &request)`: the main site asks them to sign in again, and the admin app refuses the answer unless it says they did. The [admin](32-admin.md#a-fresh-sign-in-for-dangerous-actions) works this way.
 
 ## What isn't there yet
 

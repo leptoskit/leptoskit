@@ -649,6 +649,25 @@ The page goes to the provider's sign-in page, and comes back to `redirect_to` (a
 
 Who someone is at a provider is the provider's own ID for them, never their email address: some providers let people set any address, and trusting it is how accounts get taken over. So a provider sign-in never signs in to an account just because the email matches. When it does match, the outcome is `EmailInUse`: the person can sign in to that account with their email and connect the provider from its security screen, or `continue_provider_sign_up()` for a separate account without that address. An address is only stored as verified when the provider vouches for it. Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, and TikTok never do, so accounts made with them start without an address.
 
+### A fresh sign-in for a dangerous action
+
+Before something hard to undo, such as a message to everyone, an app can ask the provider to sign the person in again and to prove they did so recently. On the server, start the sign-in with `ProviderOptions::fresh`, which sends OpenID Connect's `prompt=login` and `max_age`:
+
+```rust
+use std::time::Duration;
+
+use leptoskit::auth::ProviderOptions;
+
+// In an axum handler: a 303 to the provider, with the cookie that binds the flow to this browser.
+auth.provider_sign_in_redirect("main", Some("/danger"), ProviderOptions::fresh(Duration::from_mins(5)), &request).await
+```
+
+`Auth::start_provider_with` does the same and returns the URL and the binding, for a route that sets the cookie itself. `ProviderOptions::new().max_age(…)` asks for the maximum age without `prompt=login`.
+
+When the provider sends the person back, the ID token must carry `auth_time`, and it must be no older than `max_age`, with a minute's leeway for clocks that disagree. A token without it, with one older, or with one in the future fails the sign-in with `Failed("provider")`, and the person stays signed in as they were. The `max_age` is kept with the flow on your server, beside its nonce, so a browser that removes it from the provider's address doesn't loosen it. Only providers that issue ID tokens can say when someone signed in, so asking another provider, such as GitHub, for a `max_age` is refused with `unsupported` before the sign-in starts.
+
+A session that a fresh sign-in starts is dated by the provider's `auth_time`. Then `me.authenticated_within(window)` answers "did this person sign in within `window`?", and `SignedIn::authenticated_at` says when. To date every session from a provider that way, not only fresh ones, set `Provider::trust_auth_time(true)`. Every sign-in through it then needs an `auth_time`, and a session can start already older than the time since it began here. That's how the [admin](32-admin.md#a-fresh-sign-in-for-dangerous-actions) knows how long ago someone last signed in at your site. Without either, a session is dated by when it started here, as before, whatever the provider says.
+
 ### Connecting, disconnecting, and merging
 
 From the security screen, `link_provider()` connects a provider to the signed-in account, after a recent sign-in or step-up. `use_identities()` lists connected accounts, and `unlink_identity()` disconnects one, as long as the account keeps a way to sign in.
@@ -732,7 +751,7 @@ Your providers need no extra setup for apps: the provider sends the browser back
 ### How it's kept safe
 
 - Every flow uses PKCE (`S256`), except with Notion and TikTok, whose web sign-ins don't take it, a random `state`, and, for OpenID Connect, a `nonce`. They're kept on the server, encrypted, for ten minutes, and the browser keeps only a random token in an `HttpOnly` cookie, so a sign-in only finishes in the browser that started it.
-- ID tokens must be signed by a key the provider publishes (RS256, PS256, ES256, ES384, or EdDSA; never `none` or a shared secret), for your client, from the right issuer (for Microsoft, the person's own tenant), unexpired, and with the flow's nonce.
+- ID tokens must be signed by a key the provider publishes (RS256, PS256, ES256, ES384, or EdDSA; never `none` or a shared secret), for your client, from the right issuer (for Microsoft, the person's own tenant), unexpired, and with the flow's nonce. A flow that asked for a `max_age`, or a provider set to `trust_auth_time`, also needs a recent enough `auth_time`, checked against the `max_age` the server kept, not the one in the browser's address.
 - Apple posts its answer from its own site, which `SameSite` cookies don't follow, so that post only gets a page that posts it again from your site; it never signs anyone in by itself.
 - Provider secrets come from environment variables; Apple's client secret is signed for each request from your `.p8` key, so there's nothing to rotate.
 - A native app signs in in the system browser, never a web view inside the app, so the app never sees the person's password at the provider. Your site sends the browser back to the app with the provider's answer, and the app finishes with a token that never left it: an answer intercepted on the way, or a sign-in link someone else started, signs no one in. The app's return address must be one of its own: `<package id>:/auth/native/return`, your site's `/auth/native/return`, or a loopback address on the device.

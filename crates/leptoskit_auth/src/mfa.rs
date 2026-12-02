@@ -148,6 +148,24 @@ impl SignedIn {
 				.is_some_and(|at| leptoskit_db::now() - at <= window)
 	}
 
+	/// Whether this session's owner proved who they are within `window`:
+	/// [`SignedIn::authenticated_at`] is no older. For a session a provider
+	/// signed in with `Provider::trust_auth_time`, or with a `max_age`,
+	/// that's when they last authenticated at the provider; otherwise it's
+	/// when the session started here.
+	///
+	/// ```ignore
+	/// if !me.authenticated_within(Duration::from_mins(5)) {
+	/// 	// Send them to sign in again before the dangerous action.
+	/// }
+	/// ```
+	pub fn authenticated_within(&self, window: Duration) -> bool {
+		let Ok(window) = TimeDelta::from_std(window) else {
+			return false;
+		};
+		leptoskit_db::now() - self.authenticated_at <= window
+	}
+
 	/// `Ok` when this session used a second factor within `window`, and
 	/// otherwise [`AuthError::StepUpRequired`], which the client answers by
 	/// asking for a code and calling step-up.

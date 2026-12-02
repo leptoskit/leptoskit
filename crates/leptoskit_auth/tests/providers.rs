@@ -1,7 +1,8 @@
 //! Third-party sign-in through the real routes, against a fake identity
 //! provider served from memory: the generic OpenID Connect client, Google,
 //! Apple, Microsoft, and GitHub; forged and replayed answers; linking,
-//! unlinking, and merging accounts.
+//! unlinking, and merging accounts; and fresh sign-ins, with `max_age`
+//! and `auth_time`.
 
 #![cfg(all(
 	feature = "postgres",
@@ -40,6 +41,7 @@ use leptoskit_auth::Mailbox;
 use leptoskit_auth::MergeOffer;
 use leptoskit_auth::Provider;
 use leptoskit_auth::ProviderInfo;
+use leptoskit_auth::ProviderOptions;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::SessionResponse;
@@ -1109,4 +1111,317 @@ async fn the_last_way_to_sign_in_stays_and_merges_respect_two_step() {
 	// offer to make.
 	let response = ada.post(&app, "/auth/merge/cancel", json!({})).await;
 	assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+/// How long the fresh sign-ins below accept since the person last
+/// authenticated at the provider.
+const FRESH: std::time::Duration = std::time::Duration::from_mins(5);
+
+/// The app, with a route of its own that starts a fresh sign-in with the
+/// company's single sign-on, and a second provider at the same issuer
+/// trusted to date sessions by its `auth_time`.
+fn fresh_app(db: &Db) -> App {
+	let idp = FakeIdp::new();
+	let mailbox = Mailbox::new();
+	let auth = Auth::builder(db, Keys::single("test", [3; 32]))
+		.app_name("Notes")
+		.origin(ORIGIN)
+		.mailer(mailbox.clone())
+		.provider(
+			Provider::oidc(
+				"company",
+				"Company SSO",
+				oidc::ISSUER,
+				"notes-client",
+				Some(SECRET.into()),
+			)
+			.unwrap(),
+		)
+		.provider(
+			Provider::oidc(
+				"trusted",
+				"Trusted SSO",
+				oidc::ISSUER,
+				"trusted-client",
+				Some(SECRET.into()),
+			)
+			.unwrap()
+			.trust_auth_time(true),
+		)
+		.provider(Provider::github("github-client", SECRET))
+		.provider_http(idp.clone())
+		.build()
+		.unwrap();
+	let fresh = auth.clone();
+	let router = Router::new()
+		.route(
+			"/fresh",
+			axum::routing::get(move |request: RequestInfo| {
+				let auth = fresh.clone();
+				async move {
+					auth.provider_sign_in_redirect(
+						"company",
+						Some("/settings/danger"),
+						ProviderOptions::fresh(FRESH),
+						&request,
+					)
+					.await
+				}
+			}),
+		)
+		.merge(auth.router())
+		.layer(auth.layer());
+	App {
+		auth,
+		router,
+		idp,
+		mailbox,
+	}
+}
+
+/// Seconds since the epoch, `seconds` from now.
+fn epoch_in(seconds: i64) -> i64 {
+	leptoskit_db::now().timestamp() + seconds
+}
+
+/// Someone at the provider, who last authenticated there at `auth_time`
+/// (seconds since the epoch), or who the ID token doesn't say when, with
+/// `None`.
+fn signed_in_at(sub: &str, auth_time: Option<i64>) -> Value {
+	let mut claims = person(sub, &format!("{sub}@example.com"), true);
+
+	if let Some(auth_time) = auth_time {
+		claims["auth_time"] = auth_time.into();
+	}
+
+	claims
+}
+
+/// Who the browser's session says is signed in, and when they proved it.
+async fn session_of(browser: &Browser, app: &App) -> leptoskit_auth::SignedIn {
+	let token = browser.jar.get("__Host-session").expect("a session");
+	app.auth
+		.resolve(&SessionToken::new(token.as_str()))
+		.await
+		.unwrap()
+		.expect("a live session")
+}
+
+impl Browser {
+	/// Starts a fresh sign-in at the app's own `/fresh`, which sends the
+	/// browser straight to the provider. Returns the authorization page.
+	async fn start_fresh(&mut self, app: &App) -> String {
+		let response = self.get(app, "/fresh").await;
+		assert_eq!(
+			response.status(),
+			StatusCode::SEE_OTHER,
+			"{}",
+			text(response).await
+		);
+		assert!(self.jar.contains_key("__Host-provider"), "the binding");
+		response.headers()[header::LOCATION]
+			.to_str()
+			.unwrap()
+			.to_owned()
+	}
+}
+
+/// The authorization page without the parameters named, as a browser that
+/// tampered with it would send it.
+fn without(url: &str, names: &[&str]) -> String {
+	let mut url = url::Url::parse(url).unwrap();
+	let kept: Vec<(String, String)> = url
+		.query_pairs()
+		.into_owned()
+		.filter(|(name, _)| !names.contains(&name.as_str()))
+		.collect();
+	url.query_pairs_mut().clear().extend_pairs(kept);
+	url.into()
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_asks_for_and_checks_a_recent_authentication() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = fresh_app(&db);
+
+		// The authorization page asks to sign in again, within five minutes.
+		let mut ada = Browser::default();
+		let url = ada.start_fresh(&app).await;
+		let query: HashMap<String, String> = url::Url::parse(&url)
+			.unwrap()
+			.query_pairs()
+			.into_owned()
+			.collect();
+		assert_eq!(query.get("max_age").map(String::as_str), Some("300"));
+		assert_eq!(query.get("prompt").map(String::as_str), Some("login"));
+
+		// Authenticated there half a minute ago: signed in, and the session
+		// says when.
+		let auth_time = epoch_in(-30);
+		let back = app
+			.idp
+			.authorize(&url, signed_in_at("u-1", Some(auth_time)));
+		let location = ada.callback(&app, "company", &back).await;
+		assert_eq!(location, "/settings/danger?auth=signed_in");
+		let me = session_of(&ada, &app).await;
+		assert_eq!(me.authenticated_at.timestamp(), auth_time);
+		assert!(me.authenticated_within(FRESH));
+
+		// Within the minute's clock skew past the five minutes: still fine.
+		let mut skewed = Browser::default();
+		let url = skewed.start_fresh(&app).await;
+		let back = app
+			.idp
+			.authorize(&url, signed_in_at("u-1", Some(epoch_in(-330))));
+		let location = skewed.callback(&app, "company", &back).await;
+		assert_eq!(outcome(&location), ProviderOutcome::SignedIn);
+
+		// An ID token that doesn't say when, says too long ago, or says
+		// later than now is refused, and signs no one in.
+		for auth_time in [None, Some(epoch_in(-3600)), Some(epoch_in(3600))] {
+			let mut browser = Browser::default();
+			let url = browser.start_fresh(&app).await;
+			let back = app.idp.authorize(&url, signed_in_at("u-2", auth_time));
+			let location = browser.callback(&app, "company", &back).await;
+			assert_eq!(
+				outcome(&location),
+				ProviderOutcome::Failed("provider".into()),
+				"{auth_time:?}"
+			);
+			assert!(!browser.signed_in(), "{auth_time:?}");
+		}
+
+		// A sign-in without a maximum age goes on as it always has, whatever
+		// the provider says: the session is dated by when it started here.
+		let mut grace = Browser::default();
+		let location = grace
+			.through(
+				&app,
+				"company",
+				false,
+				signed_in_at("u-3", Some(epoch_in(-3600))),
+			)
+			.await;
+		assert_eq!(location, "/home?auth=signed_in");
+		assert!(session_of(&grace, &app).await.authenticated_within(FRESH));
+		let mut quiet = Browser::default();
+		let location = quiet
+			.through(&app, "company", false, signed_in_at("u-4", None))
+			.await;
+		assert_eq!(location, "/home?auth=signed_in");
+	}
+}
+
+#[tokio::test]
+async fn a_maximum_age_stripped_from_the_authorization_page_still_holds() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = fresh_app(&db);
+
+		// The browser drops `max_age` and `prompt` on the way, and the
+		// provider, not asked, reuses a sign-in from an hour ago, or says
+		// nothing of when. The flow kept its maximum age on the server.
+		for auth_time in [Some(epoch_in(-3600)), None] {
+			let mut browser = Browser::default();
+			let url = browser.start_fresh(&app).await;
+			let tampered = without(&url, &["max_age", "prompt"]);
+			assert!(!tampered.contains("max_age"), "{tampered}");
+			let back = app.idp.authorize(&tampered, signed_in_at("u-1", auth_time));
+			let location = browser.callback(&app, "company", &back).await;
+			assert_eq!(
+				outcome(&location),
+				ProviderOutcome::Failed("provider".into()),
+				"{auth_time:?}"
+			);
+			assert!(!browser.signed_in(), "{auth_time:?}");
+		}
+
+		// A larger `max_age` in its place changes nothing either.
+		let mut browser = Browser::default();
+		let url = browser.start_fresh(&app).await;
+		let mut loosened = url::Url::parse(&without(&url, &["max_age"])).unwrap();
+		loosened.query_pairs_mut().append_pair("max_age", "86400");
+		let back = app.idp.authorize(
+			loosened.as_str(),
+			signed_in_at("u-1", Some(epoch_in(-3600))),
+		);
+		let location = browser.callback(&app, "company", &back).await;
+		assert_eq!(
+			outcome(&location),
+			ProviderOutcome::Failed("provider".into())
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_provider_trusted_for_auth_time_dates_its_sessions_by_it() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = fresh_app(&db);
+
+		// Signed in there two hours ago: the session says so, so it isn't
+		// fresh, though it started just now.
+		let auth_time = epoch_in(-2 * 3600);
+		let mut ada = Browser::default();
+		let location = ada
+			.through(&app, "trusted", false, signed_in_at("u-1", Some(auth_time)))
+			.await;
+		assert_eq!(location, "/home?auth=signed_in");
+		let me = session_of(&ada, &app).await;
+		assert_eq!(me.authenticated_at.timestamp(), auth_time);
+		assert!(!me.authenticated_within(FRESH));
+		assert!(me.authenticated_within(std::time::Duration::from_hours(3)));
+
+		// Without an `auth_time`, or with one in the future, it can't date
+		// the session, so it doesn't start one.
+		for auth_time in [None, Some(epoch_in(3600))] {
+			let mut browser = Browser::default();
+			let location = browser
+				.through(&app, "trusted", false, signed_in_at("u-2", auth_time))
+				.await;
+			assert_eq!(
+				outcome(&location),
+				ProviderOutcome::Failed("provider".into()),
+				"{auth_time:?}"
+			);
+			assert!(!browser.signed_in(), "{auth_time:?}");
+		}
+	}
+}
+
+#[tokio::test]
+async fn a_maximum_age_needs_a_provider_that_issues_id_tokens() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let app = fresh_app(&db);
+	let request = RequestInfo::default();
+
+	let refused = app
+		.auth
+		.start_provider_with(
+			"github",
+			None,
+			Some("/home"),
+			ProviderOptions::fresh(FRESH),
+			&request,
+		)
+		.await
+		.unwrap_err();
+	assert!(matches!(refused, AuthError::Unsupported(_)), "{refused}");
+
+	// Asking only for the prompt is fine with any provider.
+	app.auth
+		.start_provider_with(
+			"github",
+			None,
+			Some("/home"),
+			ProviderOptions::new().prompt(leptoskit_auth::Prompt::Login),
+			&request,
+		)
+		.await
+		.unwrap();
 }
