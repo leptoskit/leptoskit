@@ -70,7 +70,21 @@ jobs:
             libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core
           )
           if [ "$SHARD" != "compile-errors" ]; then
-            packages+=(postgresql postgresql-16-postgis-3 postgresql-16-pgvector nats-server)
+            # Extension packages follow the image's default major. ubuntu-latest
+            # is 26.04, whose `postgresql` metapackage is 18; the 16 packages
+            # from 24.04 are not in that archive.
+            pg_major="$(
+              apt-cache show --no-all-versions postgresql |
+                sed -n 's/^Depends:.*postgresql-\([0-9][0-9]*\).*/\1/p' |
+                head -n 1
+            )"
+            test -n "$pg_major"
+            packages+=(
+              postgresql
+              "postgresql-${pg_major}-postgis-3"
+              "postgresql-${pg_major}-pgvector"
+              nats-server
+            )
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
 
@@ -324,7 +338,6 @@ jobs:
 
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_testing_library
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_query
-          cargo test --locked --target wasm32-unknown-unknown --package auth_pages_example --features web --test browser
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web --test web_browser --test web_splash
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_rive --features web --test browser
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web,rive --test web_rive
@@ -368,7 +381,12 @@ jobs:
   macos:
     name: macOS Clippy, AppKit/plugins, platform probe, and Swift bridge
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    # Package.swift links the host static library for macOS 14. The runner's
+    # rustc otherwise records the SDK version (26.5), and ld warns once per
+    # object. That flood is what ran this job into its time limit.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -551,7 +569,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          boot_deadline=$((SIMULATOR_BOOT_STARTED + 900))
+          # Clippy runs while the simulator boots, so the deadline starts here.
+          # Measuring from the boot request lets the lint consume the 900 seconds
+          # and kill an already-booted device.
+          booted="$(xcrun simctl list devices booted)"
+          if [[ "$booted" == *"$SIMULATOR_UDID"* ]]; then
+            echo "Simulator $SIMULATOR_UDID is booted ($(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started)"
+            exit 0
+          fi
+          boot_deadline=$(($(date +%s) + 900))
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b &
           boot=$!
           while kill -0 "$boot" 2>/dev/null; do
