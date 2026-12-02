@@ -95,11 +95,25 @@ fn assert_absent(tree: &str, banned: &[&str]) {
 	assert!(found.is_empty(), "this build depends on {found:?}:\n{tree}");
 }
 
+/// The workspace's lockfile. Resolving the throwaway client from it keeps
+/// every version the workspace already built, including one whose release
+/// was yanked after CI resolved it: Cargo only refuses to *select* a yanked
+/// version, and a version the lockfile already carries is not selected again.
+fn workspace_lock() -> Vec<u8> {
+	let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+	let workspace = manifest
+		.ancestors()
+		.find(|ancestor| ancestor.join("Cargo.lock").is_file())
+		.expect("the workspace has a lockfile");
+	std::fs::read(workspace.join("Cargo.lock")).expect("read the workspace lockfile")
+}
+
 /// A client may share a build with a database user without enabling Cloud's
 /// server. Check each backend separately so one cannot mask the other.
 #[test]
 fn shared_types_compile_with_unified_database_backends() {
 	let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+	let lock = workspace_lock();
 	let directory = tempfile::tempdir().expect("temporary client");
 	std::fs::create_dir(directory.path().join("src")).expect("source directory");
 	std::fs::write(directory.path().join("src/lib.rs"), "").expect("client source");
@@ -118,6 +132,10 @@ fn shared_types_compile_with_unified_database_backends() {
 			root.join("../leptoskit_db")
 		);
 		std::fs::write(directory.path().join("Cargo.toml"), manifest).expect("manifest");
+		// Fresh every iteration: `cargo check` prunes the copy down to this
+		// backend's graph, and each of the others still needs every version
+		// the workspace locks.
+		std::fs::write(directory.path().join("Cargo.lock"), &lock).expect("lockfile");
 		let output = Command::new("cargo")
 			.args(["check", "--offline", "--manifest-path"])
 			.arg(directory.path().join("Cargo.toml"))
