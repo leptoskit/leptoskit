@@ -48,6 +48,7 @@ leptoskit_plugin_menu = { workspace = true, optional = true }
 leptoskit_plugin_updater = { workspace = true, optional = true }
 leptoskit_plugin_window_state = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_rive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 leptoskit_service_worker = { workspace = true, optional = true }
@@ -62,6 +63,7 @@ leptoskit_wearos = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
 reactive_stores = { workspace = true }
+wasm_split_helpers = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 leptoskit_android = { workspace = true, optional = true }

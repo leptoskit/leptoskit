@@ -99,19 +99,41 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+pub use leptoskit_macros::Props;
 pub use leptoskit_macros::component;
+pub use leptoskit_macros::island;
+pub use leptoskit_macros::lazy;
 pub use leptoskit_macros::platform_module;
+pub use leptoskit_macros::slot;
 pub use leptoskit_macros::view;
 pub use leptoskit_native::view::Children;
 pub use leptoskit_native::view::Fragment;
 pub use leptoskit_native::view::IntoChildren;
 pub use leptoskit_native::view::IntoView;
 
-/// Support for code that `view!` and `#[component]` generate. Not public API.
+/// Fine-grained reactive graph, field stores (`#[derive(Store, Patch)]`),
+/// scoped async executor, causal observability, and flight recorder.
+pub mod reactive {
+	pub use leptoskit_macros::Patch;
+	pub use leptoskit_macros::Store;
+	pub use leptoskit_reactive::*;
+}
+
+/// Unified fallible Wasm code splitting (`#[leptoskit::lazy]` and
+/// [`SplitLoaderError`]).
+pub mod split {
+	pub use leptoskit_macros::lazy;
+	pub use wasm_split_helpers::SplitLoaderError;
+}
+
+/// Support for code that `#[component]`, `#[derive(Props)]`, `#[slot]`,
+/// `#[derive(Store, Patch)]`, `#[lazy]`, and `view!` generate. Not public API.
 #[doc(hidden)]
 pub mod __private {
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::view::__private::*;
+	pub use leptoskit_reactive as reactive;
+	pub use wasm_split_helpers as wasm_split;
 }
 
 pub mod config {
@@ -658,8 +680,12 @@ pub mod platform {
 pub mod prelude {
 	pub use leptoskit_config::LeptoskitConfig;
 	pub use leptoskit_config::Platform;
+	pub use leptoskit_macros::Props;
 	pub use leptoskit_macros::component;
+	pub use leptoskit_macros::island;
+	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
+	pub use leptoskit_macros::slot;
 	pub use leptoskit_macros::view;
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::Element;
