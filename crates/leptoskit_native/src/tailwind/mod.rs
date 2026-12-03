@@ -139,9 +139,9 @@ const PARSED_MAX_BYTES: usize = 4096;
 /// How many bits of a class string's hash pick its set of recent slots.
 const RECENT_BITS: u32 = 7;
 
-thread_local! {
+crate::local::local! {
 	/// Parsed class strings.
-	static PARSED: std::cell::RefCell<ParsedCache> = std::cell::RefCell::new(ParsedCache::default());
+	static PARSED: std::cell::RefCell<ParsedCache> = std::cell::RefCell::new(ParsedCache::new());
 }
 
 /// Parsed class strings, by their exact text, with the recently used ones
@@ -158,16 +158,14 @@ struct ParsedCache {
 	recent: [Option<(Rc<str>, Tailwind)>; 2 << RECENT_BITS],
 }
 
-impl Default for ParsedCache {
-	fn default() -> Self {
+impl ParsedCache {
+	const fn new() -> Self {
 		Self {
-			by_text: std::collections::HashMap::default(),
+			by_text: std::collections::HashMap::with_hasher(crate::hash::FastHash::new()),
 			recent: [const { None }; 2 << RECENT_BITS],
 		}
 	}
-}
 
-impl ParsedCache {
 	fn get(&mut self, classes: &str) -> Option<Tailwind> {
 		let set = recent_set(classes);
 

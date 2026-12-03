@@ -15,9 +15,9 @@ use crate::hash::FastHash;
 
 thread_local! {
 	static COLORS: RefCell<HashMap<Box<str>, Color, FastHash>> =
-		RefCell::new(HashMap::with_hasher(FastHash::default()));
+		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 	static LENGTHS: RefCell<HashMap<Box<str>, ThemeLength, FastHash>> =
-		RefCell::new(HashMap::with_hasher(FastHash::default()));
+		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 }
 
 /// A length token stored in [`Theme`], matching the absolute units the

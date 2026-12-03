@@ -49,8 +49,11 @@ impl Render {
 	}
 }
 
-thread_local! {
-	static RENDER: RefCell<Render> = RefCell::default();
+crate::local::local! {
+	static RENDER: RefCell<Render> = RefCell::new(Render {
+		kept: HashMap::with_hasher(FastHash::new()),
+		number: 0,
+	});
 }
 
 /// The node to keep in place of building the element `hash` names, or
