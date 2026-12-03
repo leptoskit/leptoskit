@@ -221,14 +221,26 @@ fn indicator_of(tester: &WidgetTester, control: NodeId) -> NodeId {
 
 /// The stroke paths an indicator draws, with their widths.
 fn strokes(tester: &WidgetTester, indicator: NodeId) -> Vec<(String, f32)> {
+	pen_strokes(tester, indicator)
+		.into_iter()
+		.map(|(path, width, _)| (path, width))
+		.collect()
+}
+
+/// The strokes under `indicator`, each with whether it is in the focus pen
+/// (the light half, which these tests render in) rather than a band of
+/// paper under it.
+fn pen_strokes(tester: &WidgetTester, indicator: NodeId) -> Vec<(String, f32, bool)> {
 	let surface = tester.surface();
+	let pen = ink::color(FOCUS.light);
 	let mut found = Vec::new();
 	let mut pending = surface.children(indicator).to_vec();
 	while let Some(id) = pending.pop() {
+		let in_pen = surface.props(id).color == Some(pen);
 		if let Some(drawing) = surface.props(id).drawing.as_ref() {
 			for path in drawing.paths() {
 				if let Some(stroke) = path.stroke_style() {
-					found.push((path.data().to_string(), stroke.width()));
+					found.push((path.data().to_string(), stroke.width(), in_pen));
 				}
 			}
 		}
@@ -319,10 +331,17 @@ fn focus_redraws_the_outline_heavier_in_the_focus_pen_and_blur_removes_it() {
 				tester.pump();
 
 				let indicator = indicator_of(tester, id);
-				let focus = strokes(tester, indicator);
+				let drawn = pen_strokes(tester, indicator);
+				let focus: Vec<_> = drawn.iter().filter(|(.., pen)| *pen).collect();
 				assert_eq!(focus.len(), 1, "{}: one focus outline", control.name);
-				let (path, width) = &focus[0];
+				let (path, width, _) = focus[0];
 				assert!((width - heavier).abs() < f32::EPSILON, "{}", control.name);
+				// A filled control's outline sits on a wider band of paper
+				// on the same path, which keeps it apart from the fill.
+				for (band, band_width, _) in drawn.iter().filter(|(.., pen)| !*pen) {
+					assert_eq!(band, path, "{}: the band follows the outline", control.name);
+					assert!(*band_width > heavier, "{}", control.name);
+				}
 				// The same hand-drawn path as the control's own border, not a
 				// new shape around it.
 				let owner = tester.surface().parent(indicator).expect("a parent");

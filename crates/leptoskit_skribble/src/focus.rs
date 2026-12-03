@@ -87,6 +87,10 @@ const FOCUS_WEIGHT: f32 = 2.0;
 /// length whatever the theme's line.
 const FOCUS_MIN_WIDTH: f32 = 3.0;
 
+/// How far the band of paper under a filled control's focus outline reaches
+/// past each side of it, in logical pixels.
+const FOCUS_GAP: f32 = 1.5;
+
 /// The width of the focus outline for a theme whose line is `stroke_width`.
 ///
 /// ```
@@ -104,7 +108,9 @@ pub fn focus_width(stroke_width: f32) -> f32 {
 ///
 /// The path is taken from the ink's own drawing, so it matches the border
 /// stroke for stroke whatever the fill. Ink without an outline has no focus
-/// outline.
+/// outline. A filled control's outline is drawn over a band of the theme's
+/// paper on the same path, so the focus line stands apart from a fill as
+/// close to the pen as a blue primary button.
 ///
 /// ```
 /// use leptoskit_skribble::Theme;
@@ -121,10 +127,24 @@ pub fn focus_width(stroke_width: f32) -> f32 {
 /// ```
 pub fn focus_drawing(ink: &Ink, tone: Tone) -> InkDrawing {
 	let drawing = ink.drawing();
-	match ink.outline {
-		Some(_) => outline_focus(&drawing, tone, focus_width(ink.theme.stroke_width)),
-		None => InkDrawing::new(drawing.width, drawing.height, drawing.scaling),
+	if ink.outline.is_none() {
+		return InkDrawing::new(drawing.width, drawing.height, drawing.scaling);
 	}
+	let width = focus_width(ink.theme.stroke_width);
+	let focus = outline_focus(&drawing, tone, width);
+	if ink.fill.is_none() {
+		return focus;
+	}
+	let paper = Tone {
+		light: ink.theme.light.paper,
+		dark: ink.theme.dark.paper,
+	};
+	let mut banded = InkDrawing::new(focus.width, focus.height, focus.scaling);
+	for path in focus.paths {
+		banded.push_stroke(path.data.clone(), paper, width + 2.0 * FOCUS_GAP);
+		banded.push_stroke(path.data, tone, width);
+	}
+	banded
 }
 
 /// The focus outline of a finished drawing whose outline is its last stroke,
@@ -238,11 +258,18 @@ mod tests {
 		let ink = components::button(ButtonVariant::Primary, 3, Theme::SKRIBBLE);
 		let drawing = ink.drawing();
 		let focus = focus_drawing(&ink, FOCUS);
-		assert_eq!(focus.paths.len(), 1);
-		assert_eq!(
-			focus.paths[0].data,
-			drawing.paths.last().expect("an outline").data
-		);
+		let outline = &drawing.paths.last().expect("an outline").data;
+		// A band of paper, then the pen, both on the outline's own path.
+		assert_eq!(focus.paths.len(), 2);
+		assert!(focus.paths.iter().all(|path| &path.data == outline));
+		assert!(matches!(
+			focus.paths[0].paint,
+			InkPaint::Stroke { tone, width } if tone.light == Theme::SKRIBBLE.light.paper && width == 3.2 + 2.0 * FOCUS_GAP
+		));
+		assert!(matches!(
+			focus.paths[1].paint,
+			InkPaint::Stroke { tone, width } if tone == FOCUS && width == 3.2
+		));
 		assert_eq!(focus.width, drawing.width);
 		assert_eq!(focus.scaling, drawing.scaling);
 	}
