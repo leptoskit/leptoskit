@@ -53,11 +53,14 @@
 //!
 //! A grant's row is deleted when it ends, so the months are kept in
 //! `grant_months`, one row per organisation and month, never deleted: the
-//! month a grant is put in ([`put_in_tx`]), the month that is running on
-//! every sweep while a grant lives ([`sweep`]), and, when a grant ends,
-//! every month from its start to the month of its last moment
-//! ([`remove`]). A grant that ends at a month's first instant was last held
-//! the month before.
+//! month a grant's row is made in ([`put_in_tx`]), the month that is
+//! running on every sweep for each grant made by then and still live
+//! ([`sweep`]), and, when a grant ends, every month from its start to the
+//! month of its last moment ([`remove`]). A grant that ends at a month's
+//! first instant was last held the month before. Every month is read from
+//! the grant's own `created_at`, never from a time read before its row was
+//! written: across midnight at a month's turn, that time is the month
+//! before, which held no grant.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -339,9 +342,11 @@ async fn mark_months(
 }
 
 /// Records the month that is running at `now` for every organisation whose
-/// grant is live then, so a grant that lives across the end of a month
-/// records each month it lives in. Running it again in the same month
-/// records nothing. Answers how many it recorded.
+/// grant was made by `now` and is live then, so a grant that lives across
+/// the end of a month records each month it lives in. A grant made after
+/// `now`, which a sweep that read the time before midnight can meet, isn't
+/// counted for `now`'s month: it wasn't held in it. Running it again in the
+/// same month records nothing. Answers how many it recorded.
 async fn mark_live(db: &leptoskit_db::Db, now: Timestamp) -> leptoskit_db::Result<u64> {
 	use leptoskit_db::Connection as _;
 	use leptoskit_db::Dialect;
@@ -355,7 +360,8 @@ async fn mark_live(db: &leptoskit_db::Db, now: Timestamp) -> leptoskit_db::Resul
 		r#"INSERT INTO "grant_months" ("id", "organization_id", "month", "created_at")
 SELECT {id}, "plan_grants"."organization_id", {month}, {at}
 FROM "plan_grants"
-WHERE ("plan_grants"."expires_at" IS NULL OR "plan_grants"."expires_at" > {at})
+WHERE "plan_grants"."created_at" <= {at}
+	AND ("plan_grants"."expires_at" IS NULL OR "plan_grants"."expires_at" > {at})
 	AND NOT EXISTS (
 		SELECT 1 FROM "grant_months"
 		WHERE "grant_months"."organization_id" = "plan_grants"."organization_id"
@@ -557,7 +563,9 @@ async fn put_at(
 	}
 	.insert(tx)
 	.await?;
-	mark_months(tx, organization.id, now, now).await?;
+	// The month it is put in is the one its row was made in: `now` was read
+	// before the insert, and can be the last moment of the month before.
+	mark_months(tx, organization.id, grant.created_at, grant.created_at).await?;
 	settle_at(tx, organization, now).await?;
 	let from = (organization.plan != before).then_some(before);
 	Ok(Put {
@@ -1586,8 +1594,8 @@ mod tests {
 			(organization, account)
 		}
 
-		/// Puts `staff` on `organization` at `at`, ending at `ends`, as an
-		/// operator's grant is put.
+		/// Puts `staff` on `organization`, which has never held a grant, at
+		/// `at`, ending at `ends`, as an operator's grant is put.
 		async fn grant(
 			&self,
 			organization: &mut Organization,
@@ -1595,21 +1603,9 @@ mod tests {
 			ends: Option<Timestamp>,
 		) {
 			let tx = self.db().begin().await.expect("a transaction");
-			let Put { grant, .. } = put_at(
-				&tx,
-				organization,
-				Terms {
-					plan: "staff".to_owned(),
-					days: None,
-					trial: false,
-					note: String::new(),
-					granted_by: None,
-					invite: None,
-				},
-				at,
-			)
-			.await
-			.expect("a grant");
+			let Put { grant, .. } = put_at(&tx, organization, staff(), at)
+				.await
+				.expect("a grant");
 			PlanGrant::update()
 				.filter(|row| row.id.eq(grant.id))
 				.set(|row| row.created_at, at)
@@ -1617,6 +1613,16 @@ mod tests {
 				.run(&tx)
 				.await
 				.expect("its dates");
+			// The put recorded the month its row was made in, which is the
+			// clock's: this grant was made at `at`, in `at`'s month.
+			GrantMonth::query()
+				.filter(|row| row.organization_id.eq(organization.id))
+				.delete(&tx)
+				.await
+				.expect("the clock's month");
+			mark_months(&tx, organization.id, at, at)
+				.await
+				.expect("its month");
 			tx.commit().await.expect("committed");
 		}
 
@@ -1642,6 +1648,18 @@ mod tests {
 				.collect();
 			months.sort();
 			months
+		}
+	}
+
+	/// What an operator grants in these tests: `staff`, until revoked.
+	fn staff() -> Terms {
+		Terms {
+			plan: "staff".to_owned(),
+			days: None,
+			trial: false,
+			note: String::new(),
+			granted_by: None,
+			invite: None,
 		}
 	}
 
@@ -1821,5 +1839,69 @@ mod tests {
 				granted.id.uuid()
 			)]
 		);
+	}
+
+	/// The first instant of December 2026, and the last millisecond before
+	/// it.
+	fn december() -> (Timestamp, Timestamp) {
+		let first = at_minute(12, 1, 0, 0);
+		(first, first - chrono::TimeDelta::milliseconds(1))
+	}
+
+	/// A grant put by a mutation that read the time in the last millisecond
+	/// of November, whose row is made once December has begun (as every row
+	/// made now is), is recorded for the month its row was made in, never
+	/// for November.
+	#[tokio::test]
+	async fn a_grant_put_as_a_month_turns_is_recorded_for_the_month_it_was_made_in() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-11", 5).await;
+		let (december, read_before) = december();
+		let tx = bench.db().begin().await.expect("a transaction");
+		let Put { grant, .. } = put_at(&tx, &mut granted, staff(), read_before)
+			.await
+			.expect("a grant");
+		tx.commit().await.expect("committed");
+
+		assert!(grant.created_at >= december, "{}", grant.created_at);
+		assert_eq!(
+			bench.months(granted.id).await,
+			[metering::period(grant.created_at)]
+		);
+		assert!(
+			held_grant(bench.db(), &[granted.id], "2026-11")
+				.await
+				.expect("held")
+				.is_empty()
+		);
+	}
+
+	/// A sweep that read the time in the last millisecond of November meets
+	/// a grant made at December's first instant: it records nothing for it.
+	/// A sweep at that instant records December.
+	#[tokio::test]
+	async fn a_sweep_as_a_month_turns_records_only_grants_made_by_then() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-12", 5).await;
+		let (december, read_before) = december();
+		bench.grant(&mut granted, december, None).await;
+		GrantMonth::query()
+			.filter(|row| row.organization_id.eq(granted.id))
+			.delete(bench.db())
+			.await
+			.expect("the put's month forgotten");
+
+		assert_eq!(
+			mark_live(bench.db(), read_before)
+				.await
+				.expect("live months"),
+			0
+		);
+		assert_eq!(bench.months(granted.id).await, Vec::<String>::new());
+		assert_eq!(
+			mark_live(bench.db(), december).await.expect("live months"),
+			1
+		);
+		assert_eq!(bench.months(granted.id).await, ["2026-12"]);
 	}
 }
