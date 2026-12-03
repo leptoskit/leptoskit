@@ -192,14 +192,19 @@ pub(crate) trait ScheduledEffect: Send + Sync {
 }
 
 thread_local! {
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ACTIVE_OBSERVER: RefCell<Option<AnySubscriber>> = const { RefCell::new(None) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static BATCH_DEPTH: Cell<u32> = const { Cell::new(0) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static CURRENT_TX: Cell<TxId> = const { Cell::new(TxId::ZERO) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static FLUSHING: Cell<bool> = const { Cell::new(false) };
 	static PENDING_IMMEDIATE: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
 		const { RefCell::new(VecDeque::new()) };
 	static PENDING_EFFECTS: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
 		const { RefCell::new(VecDeque::new()) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static EVAL_STACK: RefCell<Vec<CycleStep>> = const { RefCell::new(Vec::new()) };
 }
 

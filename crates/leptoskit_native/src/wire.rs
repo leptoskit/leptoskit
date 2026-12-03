@@ -72,6 +72,7 @@ pub const READ_FEATURES: u64 = WIRE_PACKED_STYLE | WIRE_PACKED_ARIA;
 
 thread_local! {
 	/// The wire features the host offered, which this guest also reads.
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static OFFERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
