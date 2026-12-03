@@ -255,7 +255,10 @@ pub async fn accept_invitation(
 /// `NotFound` (`invite_invalid`) for a code that is malformed, unknown,
 /// revoked, expired, or has no remaining uses; `Forbidden` (`wrong_email`)
 /// when the invite is restricted to a different verified primary email
-/// address; `Forbidden` (`person_required`) for an API token.
+/// address; `Forbidden` (`person_required`) for an API token; `Conflict`
+/// (`plan_not_applied`) when the caller is already admitted and the invite
+/// carries a plan that cannot be applied over their live non-trial grant or
+/// running subscription.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::mutation]
 pub async fn redeem_cloud_invite(

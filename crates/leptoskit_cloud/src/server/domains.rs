@@ -219,7 +219,7 @@ pub(crate) async fn attach_domain(
 	environment_name: &str,
 	hostname: &str,
 ) -> rpc::Result<DomainSummary> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		organization,
@@ -227,6 +227,8 @@ pub(crate) async fn attach_domain(
 		Permission::ManageConfig,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment_id = environment(cx.tx(), &project, environment_name).await?.id;
 	let services = services(cx.context())?;
 	check(

@@ -531,6 +531,11 @@ pub struct Swept {
 	pub subscriptions: u32,
 	/// Metered usage deltas exported to the payment provider.
 	pub meter_exports: u32,
+	/// Plan grants ended because their date passed.
+	pub plan_grants: u32,
+	/// Invite redemptions recorded for admissions an earlier release made
+	/// without one.
+	pub invite_redemptions: u32,
 	/// Environments queued for suspension due to spend cap or plan limits.
 	pub suspended: u32,
 	/// Suspended environments queued to resume after limits cleared.
@@ -672,6 +677,11 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.backups = backups::sweep(db, batch).await?;
 	metering::sweep_storage_and_domains(services).await?;
 	swept.subscriptions = super::subscriptions::sweep(services).await?;
+	// Before metered export and limit enforcement, so both read the plan
+	// each organisation is now on.
+	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
+	swept.plan_grants = plan_grants;
+	swept.invite_redemptions = super::plans::repair_redemptions(db).await?;
 	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
 	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
 	swept.suspended = suspended;
@@ -680,7 +690,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.hibernated = hibernated;
 	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
 
-	if woke || suspended > 0 || resumed > 0 || hibernated > 0 {
+	if woke || grants_woke || suspended > 0 || resumed > 0 || hibernated > 0 {
 		wake(services);
 	}
 

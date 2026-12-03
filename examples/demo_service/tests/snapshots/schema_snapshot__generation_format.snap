@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "fe289d6103383d0388c93dbaa629bf5b07799a7974262b8982b34ddcd9ede1de",
+  "admin_schema_json": "5eeb3fb6d0f0467133030f44dcc0d4da0bf3a119828cf6793a5eac7f95da2fcf",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -40,6 +40,7 @@ expression: snapshot
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
       "cloud_grants_account_id_key",
+      "cloud_invite_redemptions_invite_id_account_id_key",
       "cloud_invites_code_hash_key",
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
@@ -73,6 +74,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
+      "grant_months_organization_id_month_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -126,6 +128,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "plan_grants_expires_at_idx",
+      "plan_grants_organization_id_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -194,6 +198,7 @@ expression: snapshot
       "campaigns",
       "category_preferences",
       "cloud_grants",
+      "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
       "contexts",
@@ -212,6 +217,7 @@ expression: snapshot
       "event_definitions",
       "event_schemas",
       "events",
+      "grant_months",
       "group_types",
       "groups",
       "idp_assertions",
@@ -246,6 +252,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "plan_grants",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -308,8 +315,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 301,
-    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
+    "objects": 308,
+    "sql_sha256": "3fa8df64d570eba218d3ec8ba14f91ec8edab5257f8f7788dcd2fad8833c1d67"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -390,8 +397,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "19316301dbeb99ea2ecc9f309c829f105bba1f8751bd12074ec4e0bf5db64d27",
-  "format": 6,
+  "fingerprint": "035bbda8d4a4b11de6ea321aa0180addf04ab91a34b20d27d91b765ecf63b4ca",
+  "format": 7,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -428,6 +435,7 @@ expression: snapshot
       "category_preferences_category_opted_out_idx",
       "category_preferences_person_category_key",
       "cloud_grants_account_id_key",
+      "cloud_invite_redemptions_invite_id_account_id_key",
       "cloud_invites_code_hash_key",
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
@@ -461,6 +469,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
+      "grant_months_organization_id_month_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -514,6 +523,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "plan_grants_expires_at_idx",
+      "plan_grants_organization_id_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -582,6 +593,7 @@ expression: snapshot
       "campaigns",
       "category_preferences",
       "cloud_grants",
+      "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
       "contexts",
@@ -600,6 +612,7 @@ expression: snapshot
       "event_definitions",
       "event_schemas",
       "events",
+      "grant_months",
       "group_types",
       "groups",
       "idp_assertions",
@@ -634,6 +647,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "plan_grants",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -696,7 +710,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 301,
-    "sql_sha256": "30297abd9b6812d49b0762ed4e58abc452fc766adc90fe339214385c5a593b0a"
+    "objects": 308,
+    "sql_sha256": "3fa8df64d570eba218d3ec8ba14f91ec8edab5257f8f7788dcd2fad8833c1d67"
   }
 }

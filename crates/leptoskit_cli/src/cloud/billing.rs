@@ -532,6 +532,24 @@ pub(super) fn status_text(value: &Value) -> String {
 	if value["cancel_at_period_end"].as_bool() == Some(true) {
 		out.push_str("\nCancels at period end: yes");
 	}
+	if let Some(grant) = value.get("grant").filter(|grant| grant.is_object()) {
+		let plan = printable(grant["plan"].as_str().unwrap_or("?"));
+		let kind = if grant["trial"].as_bool() == Some(true) {
+			"Trial"
+		} else {
+			"Granted"
+		};
+		let until = grant["expires_at"].as_str().map_or_else(
+			|| "until revoked".to_owned(),
+			|end| format!("until {}", printable(end)),
+		);
+		let _ = write!(out, "\n{kind}: {plan} {until}");
+		if grant["unbilled"].as_bool() == Some(true) {
+			out.push_str(
+				"\nUsage beyond what the plan includes stops until a subscription pays for it",
+			);
+		}
+	}
 	if let Some(solana) = value.get("solana").and_then(Value::as_object) {
 		if let Some(cluster) = solana
 			.get("cluster")

@@ -147,13 +147,15 @@ pub(crate) async fn create_project(
 	region: Option<String>,
 	detected: Detected,
 ) -> rpc::Result<CreatedProject> {
-	let access = authorize::organization(
+	let mut access = authorize::organization(
 		cx.tx(),
 		cx.context(),
 		organization,
 		Permission::CreateProject,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	check_slug(&slug, &RESERVED_PROJECT_SLUGS, "a project")?;
 	let name = check_name(&name)?;
 	let region = match region {
@@ -382,7 +384,7 @@ pub(crate) async fn update_environment(
 	revision: i64,
 	scale: EnvironmentScale,
 ) -> rpc::Result<EnvironmentSummary> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		organization,
@@ -390,6 +392,8 @@ pub(crate) async fn update_environment(
 		Permission::ManageEnvironments,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let mut row = environment(cx.tx(), &project, environment_name).await?;
 	let out_of_date = || {
 		rpc::Error::conflict(format!(

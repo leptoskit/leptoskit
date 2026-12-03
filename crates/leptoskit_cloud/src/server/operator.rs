@@ -57,7 +57,7 @@ const MAX_REGION_LEN: usize = 32;
 /// `Unauthorized` for an anonymous caller; `Forbidden` for a worker, a
 /// token (`person_required`), or a person who isn't an operator
 /// (`operator_required`).
-async fn operator(
+pub(crate) async fn operator(
 	db: &impl leptoskit_db::Read,
 	context: &leptoskit_db::Context,
 ) -> rpc::Result<Id<Account>> {
@@ -935,7 +935,27 @@ fn cloud_invite_summary(row: &crate::tables::CloudInvite) -> crate::operator::Cl
 		revoked_at: row.revoked_at,
 		issued_by: row.issued_by.uuid(),
 		created_at: row.created_at,
+		plan: row.plan.clone(),
+		plan_days: row.plan_days.and_then(|days| u32::try_from(days).ok()),
 	}
+}
+
+/// `note`, trimmed, when it has at most `max` characters and no control
+/// characters.
+///
+/// # Errors
+///
+/// `Invalid` (`invalid_note`) otherwise.
+pub(crate) fn check_note(note: &str, max: usize) -> rpc::Result<String> {
+	let note = note.trim();
+
+	if note.chars().count() > max || note.chars().any(char::is_control) {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_note: a note has at most {max} characters and no control characters"
+		)));
+	}
+
+	Ok(note.to_owned())
 }
 
 pub(crate) async fn issue_cloud_invite(
@@ -944,12 +964,16 @@ pub(crate) async fn issue_cloud_invite(
 	note: String,
 	max_uses: Option<u32>,
 	expires_in_days: Option<u32>,
+	plan: Option<String>,
+	plan_days: Option<u32>,
 ) -> rpc::Result<crate::operator::IssuedCloudInvite> {
 	cx.mutate(IssueCloudInvite {
 		email,
 		note,
 		max_uses,
 		expires_in_days,
+		plan,
+		plan_days,
 	})
 	.await
 }
@@ -962,6 +986,8 @@ struct IssueCloudInvite {
 	note: String,
 	max_uses: Option<u32>,
 	expires_in_days: Option<u32>,
+	plan: Option<String>,
+	plan_days: Option<u32>,
 }
 
 impl rpc::Operation for IssueCloudInvite {
@@ -995,15 +1021,17 @@ async fn issue_invite(
 		None => None,
 	};
 
-	let note = args.note.trim().to_owned();
-	if note.chars().count() > crate::operator::MAX_INVITE_NOTE_LEN
-		|| note.chars().any(char::is_control)
-	{
-		return Err(rpc::Error::invalid(format!(
-			"invalid_note: a note has at most {} characters and no control characters",
-			crate::operator::MAX_INVITE_NOTE_LEN
-		)));
-	}
+	let note = check_note(&args.note, crate::operator::MAX_INVITE_NOTE_LEN)?;
+	let plan = match &args.plan {
+		Some(plan) => Some(super::plans::catalogued(services(cx.context())?, plan)?),
+		None if args.plan_days.is_some() => {
+			return Err(rpc::Error::invalid(
+				"invalid_days: plan_days needs a plan to grant",
+			));
+		}
+		None => None,
+	};
+	super::plans::check_days(args.plan_days)?;
 
 	let max_uses = args.max_uses.unwrap_or(1);
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
@@ -1041,9 +1069,16 @@ async fn issue_invite(
 		expires_at,
 		revoked_at: None,
 		issued_by: account,
+		plan,
+		plan_days: args.plan_days.map(i64::from),
 	}
 	.insert(cx.tx())
 	.await?;
+	let carries = match (&row.plan, row.plan_days) {
+		(Some(plan), Some(days)) => format!(" with {plan} for {days} days"),
+		(Some(plan), None) => format!(" with {plan} until revoked"),
+		(None, _) => String::new(),
+	};
 
 	audit::record(
 		cx.tx(),
@@ -1051,7 +1086,7 @@ async fn issue_invite(
 		"cloud_invite.issue",
 		None,
 		None,
-		Some(format!("{} (lki_{})", row.id, row.prefix)),
+		Some(format!("{} (lki_{}){carries}", row.id, row.prefix)),
 		&client(cx.context()),
 	)
 	.await?;
@@ -1263,10 +1298,16 @@ async fn load_collectible_candidates(
 		let Some(org) = orgs.get(&account.organization_id) else {
 			continue;
 		};
+		// The subscription pays for the plan it was started on, whatever a
+		// grant gives the organisation meanwhile.
+		let Some(plan_slug) = account.subscribed_plan.clone() else {
+			continue;
+		};
 		let (overage_amount_minor, spend_cap_minor) = super::billing::pending_solana_overage(
 			cx.db(),
 			services.shipping(),
 			org,
+			&account,
 			&billing_period,
 		)
 		.await?;
@@ -1287,7 +1328,7 @@ async fn load_collectible_candidates(
 			previous_receipt: last_receipt.as_ref().map(|row| row.id.uuid()),
 			organization_id: org.id.uuid(),
 			organization_slug: org.slug.clone(),
-			plan_slug: org.plan.clone(),
+			plan_slug,
 			subscriber,
 			plan_pda,
 			billing_period: billing_period.clone(),

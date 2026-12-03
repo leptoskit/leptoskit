@@ -38,6 +38,7 @@ pub(crate) mod notifications;
 pub(crate) mod operator;
 mod payments;
 mod personal;
+pub(crate) mod plans;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
@@ -95,6 +96,7 @@ pub use payments::Stripe;
 pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
+pub use plans::Trial;
 pub use solana_payments::CollectionRate;
 pub use solana_payments::FakeSolanaRpc;
 pub use solana_payments::HttpSolanaRpc;
@@ -140,6 +142,9 @@ struct ServicesInner {
 	default_region: String,
 	invite_only: bool,
 	shipping: Shipping,
+	/// Set once the provider has been asked about every running Stripe
+	/// subscription in this process (`subscriptions::reconcile_at_start`).
+	reconciled_at_start: tokio::sync::OnceCell<()>,
 }
 
 /// What deployments need: where archives and logs are kept, the domain
@@ -152,6 +157,9 @@ pub(crate) struct Shipping {
 	pub(crate) apps_domain: String,
 	pub(crate) registry: String,
 	pub(crate) catalogue: Option<Catalogue>,
+	/// The trial every new personal organisation starts with, when there is
+	/// one.
+	pub(crate) trial: Option<Trial>,
 	pub(crate) settings: ShippingSettings,
 	pub(crate) jobs: Arc<tokio::sync::Notify>,
 	/// Keeps the Postgres `LISTEN` connection alive for the lifetime of the
@@ -308,6 +316,16 @@ pub(crate) fn delta(duration: Duration) -> chrono::TimeDelta {
 	chrono::TimeDelta::from_std(duration).unwrap_or(chrono::TimeDelta::MAX)
 }
 
+/// Turns a unique-key violation inside a serializable transaction into
+/// [`rpc::Error::Contended`], so the RPC runtime rolls back the aborted
+/// transaction and retries the mutation against the committed state.
+pub(crate) fn retry_conflict(error: leptoskit_db::DbError) -> rpc::Error {
+	match error {
+		leptoskit_db::DbError::Conflict { .. } => rpc::Error::Contended,
+		other => other.into(),
+	}
+}
+
 impl Services {
 	/// The services over `db`, sending mail with `mailer`, at `origin`.
 	pub(crate) fn new(
@@ -326,8 +344,15 @@ impl Services {
 				default_region: default_region.into(),
 				invite_only,
 				shipping,
+				reconciled_at_start: tokio::sync::OnceCell::new(),
 			}),
 		}
+	}
+
+	/// Whether, and once, the provider has been asked about every running
+	/// Stripe subscription in this process.
+	pub(crate) fn reconciled_at_start(&self) -> &tokio::sync::OnceCell<()> {
+		&self.inner.reconciled_at_start
 	}
 
 	/// The database, with policies bypassed.

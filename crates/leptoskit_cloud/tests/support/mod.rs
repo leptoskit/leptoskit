@@ -13,6 +13,7 @@ pub mod billing;
 pub mod config;
 pub mod databases;
 pub mod domains;
+pub mod grants;
 pub mod invites;
 pub mod limits;
 pub mod notifications;
@@ -289,30 +290,22 @@ pub fn unlimited() -> RateLimits {
 	}
 }
 
-/// A control plane over `db`, which must be migrated, with `configure`
-/// applied to its configuration: a local store in a fresh directory,
-/// [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue, and
-/// [`test_settings`].
-pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App {
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-		.await
-		.expect("a free port");
-	let address = listener.local_addr().expect("an address");
-	let origin = format!("http://{address}");
-	let mailbox = Mailbox::new();
-	let dns = Dns::default();
-	let storage = tempfile::tempdir().expect("a storage directory");
-	let mut config = ControlConfig {
-		origin: origin.clone(),
+/// The configuration [`app_with`] starts from, storing objects in
+/// `storage`: [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue, no trial,
+/// and [`test_settings`]. Its origin, mailer, and resolver are placeholders
+/// `app_with` replaces.
+pub fn config(storage: &std::path::Path) -> ControlConfig {
+	ControlConfig {
+		origin: "http://127.0.0.1".to_owned(),
 		keys: keys(),
 		vault: Keys::single("vault-test", [42; 32]),
-		mailer: SharedMailer::new(mailbox.clone()),
-		resolver: Arc::new(dns.clone()),
+		mailer: SharedMailer::new(Mailbox::new()),
+		resolver: Arc::new(Dns::default()),
 		github: None,
 		google: None,
 		default_region: DEFAULT_REGION.to_owned(),
 		storage: StorageConfig::Local {
-			directory: storage.path().to_owned(),
+			directory: storage.to_owned(),
 		},
 		apps_domain: APPS_DOMAIN.to_owned(),
 		registry: REGISTRY.to_owned(),
@@ -326,8 +319,28 @@ pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App
 		client_ip_header: None,
 		shipping: test_settings(),
 		invite_only: false,
+		trial: None,
 		dev: None,
-	};
+	}
+}
+
+/// A control plane over `db`, which must be migrated, with `configure`
+/// applied to its configuration: a local store in a fresh directory,
+/// [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue, and
+/// [`test_settings`].
+pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App {
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+		.await
+		.expect("a free port");
+	let address = listener.local_addr().expect("an address");
+	let origin = format!("http://{address}");
+	let mailbox = Mailbox::new();
+	let dns = Dns::default();
+	let storage = tempfile::tempdir().expect("a storage directory");
+	let mut config = config(storage.path());
+	config.origin.clone_from(&origin);
+	config.mailer = SharedMailer::new(mailbox.clone());
+	config.resolver = Arc::new(dns.clone());
 	configure(&mut config);
 	let control = Control::start(&db, config)
 		.await

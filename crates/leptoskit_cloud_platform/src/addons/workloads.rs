@@ -186,6 +186,10 @@ pub(super) fn control_plane_documents(
 	if config.scaling.invite_only {
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_INVITE_ONLY", "value": "true"}));
 	}
+	if let (Some(plan), Some(days)) = (&config.scaling.trial_plan, config.scaling.trial_days) {
+		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_PLAN", "value": plan}));
+		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_DAYS", "value": days.to_string()}));
+	}
 	if let Some(max_conns) = config.scaling.control_plane_db_max_connections {
 		serve_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS", "value": max_conns.to_string()}),

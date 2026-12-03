@@ -195,6 +195,7 @@ impl Console {
 				client_ip_header: None,
 				shipping: ShippingSettings::default(),
 				invite_only,
+				trial: None,
 				dev: None,
 			},
 		)

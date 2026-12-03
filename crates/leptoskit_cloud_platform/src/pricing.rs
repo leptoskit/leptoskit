@@ -78,6 +78,28 @@ pub struct DefaultCatalogue {
 	pub meters: BTreeMap<String, DefaultUnitPrice>,
 }
 
+/// The plan priced by agreement: no monthly price, no allowances, no limits
+/// and no spend cap. Nobody subscribes to it; an operator grants it, such as
+/// to their own organisation (`lk cloud operator plan grant`).
+fn staff_plan() -> DefaultPlan {
+	DefaultPlan {
+		id: "staff".to_owned(),
+		name: "Staff".to_owned(),
+		monthly: None,
+		included_usage: 0,
+		allowances: BTreeMap::new(),
+		limits: DefaultLimits {
+			organizations: None,
+			projects: None,
+			custom_domains: None,
+			max_size: None,
+			max_replicas: None,
+			require_sleep: false,
+		},
+		spend_cap: None,
+	}
+}
+
 /// Builds the default production price catalogue for `LeptosKit` Cloud.
 ///
 /// Prices are in USD cents (`currency = "usd"`) sized for 65–85%+ gross margins
@@ -152,6 +174,7 @@ pub fn default_catalogue() -> DefaultCatalogue {
 			},
 			spend_cap: Some(25_000),
 		},
+		staff_plan(),
 	];
 
 	// Retail meter prices targeting 65-85%+ gross margin on Hetzner + R2 +
@@ -552,7 +575,7 @@ mod tests {
 	fn default_catalogue_covers_all_fifteen_meters_and_round_trips() {
 		let cat = default_catalogue();
 		assert_eq!(cat.currency, "usd");
-		assert_eq!(cat.plans.len(), 3);
+		assert_eq!(cat.plans.len(), 4);
 		assert_eq!(cat.meters.len(), ALL_METERS.len());
 
 		for meter in ALL_METERS {
@@ -632,6 +655,25 @@ mod tests {
 				team.limits.require_sleep,
 			),
 			(Some(20), None, None, None, None, false)
+		);
+
+		// Granted by an operator, never sold: nothing caps it.
+		let staff = cat.plans.iter().find(|p| p.id == "staff").expect("staff");
+		assert_eq!(
+			(staff.monthly, staff.included_usage, staff.spend_cap),
+			(None, 0, None)
+		);
+		assert!(staff.allowances.is_empty());
+		assert_eq!(
+			(
+				staff.limits.organizations,
+				staff.limits.projects,
+				staff.limits.custom_domains,
+				staff.limits.max_size.as_deref(),
+				staff.limits.max_replicas,
+				staff.limits.require_sleep,
+			),
+			(None, None, None, None, None, false)
 		);
 	}
 

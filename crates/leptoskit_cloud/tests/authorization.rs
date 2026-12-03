@@ -589,6 +589,7 @@ impl Fixture {
 			| "jobs"
 			| "plans"
 			| "cloud_invites"
+			| "plan_grants"
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"
@@ -601,6 +602,7 @@ impl Fixture {
 				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
 			}
 			"members"
+			| "revoke_plan_grant"
 			| "projects"
 			| "invitations"
 			| "tokens"
@@ -807,7 +809,7 @@ impl Fixture {
 				})
 			}
 			"usage" | "subscription" | "portal" => json!({ "organization": organization }),
-			"checkout" => json!({ "organization": organization, "plan": "pro" }),
+			"checkout" | "grant_plan" => json!({ "organization": organization, "plan": "pro" }),
 			"solana_subscription_prepare" | "solana_subscription_verify" => {
 				json!({
 					"organization": organization,
@@ -1011,6 +1013,9 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
+				// The matrix's control plane has no catalogue to grant from.
+				"grant_plan" => Outcome::Refused(409, "unpriced"),
+				"revoke_plan_grant" => Outcome::Refused(404, "grant_not_found"),
 				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),
 				"record_solana_collection" => Outcome::Refused(409, "collection_not_reserved"),
 				_ => Outcome::Answered(200),

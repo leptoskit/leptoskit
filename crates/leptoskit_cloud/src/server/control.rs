@@ -165,6 +165,11 @@ pub struct ControlConfig {
 	/// until admitted by an operator, a redeemed invite code, or an accepted
 	/// organisation invitation.
 	pub invite_only: bool,
+	/// The trial every new personal organisation starts with: a grant of a
+	/// catalogue plan for some days, unless the invite its owner redeems
+	/// carries its own plan. `None` starts everyone on the plan everyone
+	/// starts on.
+	pub trial: Option<super::plans::Trial>,
 	/// Development mode, in debug builds only.
 	pub dev: Option<DevMode>,
 }
@@ -249,6 +254,7 @@ impl Control {
 		check_apps_domain(&config.apps_domain)?;
 		check_registry(&config.registry)?;
 		check_catalogue(config.catalogue.as_ref())?;
+		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
 		check_payments(config.payments.as_ref(), config.catalogue.as_ref())?;
 		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
 		let store = ObjectStore::new(&config.storage, &origin)
@@ -300,6 +306,7 @@ impl Control {
 				apps_domain: config.apps_domain.clone(),
 				registry: config.registry.trim_end_matches('/').to_owned(),
 				catalogue: config.catalogue.clone(),
+				trial: config.trial.clone(),
 				settings: config.shipping,
 				jobs: jobs_notify,
 				_jobs_listener: jobs_listener,
@@ -360,6 +367,16 @@ impl Control {
 		// session layer then carries.
 		let router = router.layer(auth.layer()).layer(idp.layer());
 
+		// Asks the payment provider about every running subscription once,
+		// in the background: the first metered export waits for it, and the
+		// provider being away doesn't keep the control plane from starting.
+		if config.payments.is_some() {
+			let services = services.clone();
+			tokio::spawn(async move {
+				super::subscriptions::reconcile_at_start(&services).await;
+			});
+		}
+
 		let sweeper = if services.shipping().settings.run_sweeper {
 			Some(Sweeper(tokio::spawn(sweep_forever(services.clone()))))
 		} else {
@@ -416,6 +433,38 @@ impl Control {
 	pub async fn sweep(&self) -> leptoskit_rpc::Result<Swept> {
 		jobs::sweep(&self.services).await
 	}
+
+	/// Runs limit enforcement's last step for the placement `placement`
+	/// alone, as a sweep runs it once it has found the environment within
+	/// its plan and cap again: the step decides again, in its own
+	/// transaction, by what is in force then. Answers whether it queued the
+	/// wake. Tests use it to change what the sweep decided by before the
+	/// step runs.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	#[doc(hidden)]
+	pub async fn resume_placement(&self, placement: uuid::Uuid) -> leptoskit_rpc::Result<bool> {
+		super::billing::try_resume_placement(&self.services, leptoskit_db::Id::from_uuid(placement))
+			.await
+	}
+
+	/// [`Control::resume_placement`]'s twin for putting an environment to
+	/// sleep: the step decides again whether it is over its cap or its
+	/// plan's limits. Answers whether it queued the sleep.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	#[doc(hidden)]
+	pub async fn suspend_placement(&self, placement: uuid::Uuid) -> leptoskit_rpc::Result<bool> {
+		super::billing::try_suspend_placement(
+			&self.services,
+			leptoskit_db::Id::from_uuid(placement),
+		)
+		.await
+	}
 }
 
 /// `Config` when `catalogue` lacks the plan every organisation starts on:
@@ -433,6 +482,37 @@ fn check_catalogue(catalogue: Option<&Catalogue>) -> Result<(), ControlError> {
 		}
 		_ => Ok(()),
 	}
+}
+
+/// `Config` when the trial names a plan the catalogue doesn't have, or a
+/// length out of `1..=MAX_GRANT_DAYS`: every new personal organisation
+/// would be unpriced, and so unlimited, or never get it.
+fn check_trial(
+	trial: Option<&super::plans::Trial>,
+	catalogue: Option<&Catalogue>,
+) -> Result<(), ControlError> {
+	let Some(trial) = trial else {
+		return Ok(());
+	};
+
+	if catalogue
+		.and_then(|catalogue| catalogue.plan(&trial.plan))
+		.is_none()
+	{
+		return Err(ControlError::Config(format!(
+			"the trial's plan `{}` isn't in the price catalogue",
+			trial.plan
+		)));
+	}
+
+	if !(1..=crate::operator::MAX_GRANT_DAYS).contains(&trial.days) {
+		return Err(ControlError::Config(format!(
+			"a trial runs between 1 and {} days",
+			crate::operator::MAX_GRANT_DAYS
+		)));
+	}
+
+	Ok(())
 }
 
 /// The shortest secret for the provider's events that is taken.
