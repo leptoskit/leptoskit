@@ -1118,6 +1118,129 @@ fn a_scrolled_window_builds_only_the_rows_that_arrived() {
 }
 
 #[test]
+fn a_row_around_a_kept_item_is_kept_with_it() {
+	let builds = Arc::new(AtomicI32::new(0));
+	let wraps = Arc::new(AtomicI32::new(0));
+	// Rows `first..first + 4`, each placed `gap` apart, around a memoized item
+	// whose title is `titles[row]`.
+	let window = |first: u32, gap: u32, titles: [&'static str; 6]| {
+		let builds = Arc::clone(&builds);
+		let wraps = Arc::clone(&wraps);
+		move || {
+			Element::view()
+				.recycle_children()
+				.children((first..first + 4).map(|row| {
+					let builds = Arc::clone(&builds);
+					let wraps = Arc::clone(&wraps);
+					let title = titles[row as usize];
+					let item = Element::memo((row, title), move || {
+						builds.fetch_add(1, Ordering::Relaxed);
+						Element::text(format!("{row}. {title}"))
+					});
+					Element::memo_around(row * gap, item, move |item| {
+						wraps.fetch_add(1, Ordering::Relaxed);
+						Element::view()
+							.key(row)
+							.test_id(format!("at {}", row * gap))
+							.child(item)
+					})
+				}))
+		}
+	};
+	let titles = ["a", "b", "c", "d", "e", "f"];
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, window(0, 10, titles));
+	assert_eq!(
+		(
+			builds.load(Ordering::Relaxed),
+			wraps.load(Ordering::Relaxed)
+		),
+		(4, 4)
+	);
+	host.created.clear();
+	host.updated.clear();
+
+	// Scrolled by one: the rows that stayed are neither built nor wrapped,
+	// and the row that arrived takes over the nodes of the one that left.
+	render(&mut tree, &mut host, window(1, 10, titles));
+	assert_eq!(
+		(
+			builds.load(Ordering::Relaxed),
+			wraps.load(Ordering::Relaxed)
+		),
+		(5, 5)
+	);
+	assert_eq!(host.created, Vec::<i64>::new());
+	let arrived = showing(&host, "4. e");
+	let parent = host
+		.nodes
+		.iter()
+		.find(|(_, node)| node.children.contains(&arrived))
+		.map(|(id, _)| *id)
+		.expect("the row holds its item");
+	let mut updated = host.updated.clone();
+	updated.sort_unstable();
+	let mut expected = vec![parent, arrived];
+	expected.sort_unstable();
+	assert_eq!(updated, expected);
+	host.updated.clear();
+
+	// The rows moved: each row is wrapped again, and each item is kept.
+	render(&mut tree, &mut host, window(1, 20, titles));
+	assert_eq!(
+		(
+			builds.load(Ordering::Relaxed),
+			wraps.load(Ordering::Relaxed)
+		),
+		(5, 9)
+	);
+	assert_eq!(host.updated.len(), 4, "only the rows' own props change");
+	host.updated.clear();
+
+	// An item changed: its row is wrapped and built again, alone.
+	let mut changed = titles;
+	changed[2] = "C";
+	render(&mut tree, &mut host, window(1, 20, changed));
+	assert_eq!(
+		(
+			builds.load(Ordering::Relaxed),
+			wraps.load(Ordering::Relaxed)
+		),
+		(6, 10)
+	);
+	assert_eq!(host.updated, vec![showing(&host, "2. C")]);
+	let mut shown = texts(&host);
+	shown.sort();
+	assert_eq!(shown, ["1. b", "2. C", "3. d", "4. e"]);
+}
+
+#[test]
+fn a_row_around_an_item_that_is_not_memoized_is_always_built() {
+	let wraps = Arc::new(AtomicI32::new(0));
+	let screen = {
+		let wraps = Arc::clone(&wraps);
+		move || {
+			let wraps = Arc::clone(&wraps);
+			Element::view().child(Element::memo_around(
+				1,
+				Element::text("plain"),
+				move |item| {
+					wraps.fetch_add(1, Ordering::Relaxed);
+					Element::view().child(item)
+				},
+			))
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen.clone());
+	render(&mut tree, &mut host, screen);
+	assert_eq!(wraps.load(Ordering::Relaxed), 2);
+	assert_eq!(texts(&host), ["plain"]);
+}
+
+#[test]
 fn a_skipped_row_that_moved_is_rebuilt_from_what_it_stood_for() {
 	// Unkeyed rows match by position, so a row that moves to another
 	// position finds a different node there and is built from its copy.

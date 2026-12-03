@@ -1703,6 +1703,57 @@ impl Element {
 		let location = std::panic::Location::caller();
 		let hash =
 			crate::reactive::hash_key(&(location.file(), location.line(), location.column(), deps));
+		Self::memo_hashed(hash, build)
+	}
+
+	/// The element `wrap` puts around `child`, built only when `deps` or the
+	/// child changed since the screen last showed it, when `child` comes
+	/// from [`memo`](Self::memo).
+	///
+	/// A wrapper that only places a memoized child, such as a list's row
+	/// container, would otherwise be built and compared on every render while
+	/// its child is kept. Here the wrapper is kept with its child: `deps` must
+	/// name everything the wrapper itself shows, and the child's own
+	/// dependencies stand for the child. A child that is not memoized is
+	/// wrapped every time, as `wrap(child)` would be.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let row = |index: usize, offset: f32| {
+	/// 	let title = Element::memo(index, || Text(format!("Row {index}")));
+	/// 	Element::memo_around(offset.to_bits(), title, |title| View().child(title))
+	/// };
+	/// assert_eq!(
+	/// 	row(3, 40.0).children[0].props.text.as_deref(),
+	/// 	Some("Row 3")
+	/// );
+	/// ```
+	#[track_caller]
+	pub fn memo_around(
+		deps: impl std::hash::Hash,
+		child: Self,
+		wrap: impl FnOnce(Self) -> Self,
+	) -> Self {
+		let Some(inner) = child.memo else {
+			return wrap(child);
+		};
+		let location = std::panic::Location::caller();
+		let hash = crate::reactive::hash_key(&(
+			location.file(),
+			location.line(),
+			location.column(),
+			deps,
+			inner.hash(),
+		));
+		Self::memo_hashed(hash, || wrap(child))
+	}
+
+	/// A stand-in for the committed element `hash` names, or the element
+	/// `build` returns, marked to be kept next time.
+	fn memo_hashed(hash: u64, build: impl FnOnce() -> Self) -> Self {
 		let memo = Memo::new(hash, false);
 
 		if let Some(node) = crate::memo::skip(memo.hash()) {
