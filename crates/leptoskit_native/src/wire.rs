@@ -840,43 +840,61 @@ pub fn encode_binary_into(
 	out[header + 1..header + 5].copy_from_slice(&present.to_le_bytes());
 
 	if rest {
-		let tail = RestWireNode {
-			rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
-			scene3d: props.scene3d,
-			video: props.video,
-			camera: props.camera,
-			map: props.map,
-			live_photo: props.live_photo,
-			canvist_editor: props.canvist_editor,
-			autocomplete: props.autocomplete.as_deref(),
-			keyboard: props.keyboard,
-			read_only: props.read_only,
-			max_length: props.max_length,
-			capitalize: props.capitalize,
-			autocorrect: props.autocorrect,
-			submit_label: props.submit_label,
-			radio_group: props.radio_group.as_ref(),
-			slider: props.slider,
-			progress: props.progress,
-			drawing: props.drawing.as_ref(),
-			aria: if aria.is_some() {
-				None
-			} else {
-				props.aria.as_deref()
-			},
-			border_widths: props.border_widths,
-			transform: props.transform,
-			animation: props.animation.as_deref(),
-			font_family: props.font_family,
-			spans: props.spans.as_deref(),
-			reveal: props.reveal,
-			overlay: props.overlay.as_ref(),
-			extra: &props.extra,
-			style,
-			rive_inputs,
-		};
-		serde_json::to_writer(out, &tail).expect("native element properties serialize");
+		write_rest(out, props, omit_rive, aria.is_some(), style, rive_inputs);
 	}
+}
+
+/// Writes the JSON tail: every property the binary form has no field for.
+///
+/// It stays out of [`encode_binary_into`], which every element goes
+/// through, because the interpreter translates a function whole the first
+/// time it runs. Most elements set none of these properties, and a screen
+/// whose elements set none never translates the serializer.
+#[inline(never)]
+fn write_rest(
+	out: &mut Vec<u8>,
+	props: &NativeProps,
+	omit_rive: bool,
+	aria_packed: bool,
+	style: Option<&leptoskit_yoga::Style>,
+	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+) {
+	let tail = RestWireNode {
+		rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
+		scene3d: props.scene3d,
+		video: props.video,
+		camera: props.camera,
+		map: props.map,
+		live_photo: props.live_photo,
+		canvist_editor: props.canvist_editor,
+		autocomplete: props.autocomplete.as_deref(),
+		keyboard: props.keyboard,
+		read_only: props.read_only,
+		max_length: props.max_length,
+		capitalize: props.capitalize,
+		autocorrect: props.autocorrect,
+		submit_label: props.submit_label,
+		radio_group: props.radio_group.as_ref(),
+		slider: props.slider,
+		progress: props.progress,
+		drawing: props.drawing.as_ref(),
+		aria: if aria_packed {
+			None
+		} else {
+			props.aria.as_deref()
+		},
+		border_widths: props.border_widths,
+		transform: props.transform,
+		animation: props.animation.as_deref(),
+		font_family: props.font_family,
+		spans: props.spans.as_deref(),
+		reveal: props.reveal,
+		overlay: props.overlay.as_ref(),
+		extra: &props.extra,
+		style,
+		rive_inputs,
+	};
+	serde_json::to_writer(out, &tail).expect("native element properties serialize");
 }
 
 struct Cursor<'a> {

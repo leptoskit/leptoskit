@@ -1128,6 +1128,30 @@ fn plain_f32(bytes: &[u8]) -> Option<f32> {
 }
 
 pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
+	match kind {
+		0 => Some(NativeEvent::Press),
+		3 => Some(NativeEvent::Focus),
+		4 => Some(NativeEvent::Blur),
+		5 => {
+			let (x, y) = scroll_offsets(payload).or_else(|| scroll_json(payload))?;
+
+			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
+				offset_x: x,
+				offset_y: y,
+			})
+		}
+		9 => Some(NativeEvent::Dismiss),
+		_ => decode_json_event(kind, payload),
+	}
+}
+
+/// The events whose payload is JSON: text, toggles, values, and keys.
+///
+/// They stay out of [`decode_event`] because the interpreter translates a
+/// function whole the first time it runs: a press, the first event most
+/// screens see, would otherwise translate a JSON parser it never uses.
+#[inline(never)]
+fn decode_json_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	#[derive(Deserialize)]
 	struct Text {
 		value: String,
@@ -1143,14 +1167,7 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 		value: f64,
 	}
 
-	#[derive(Deserialize)]
-	struct Scroll {
-		x: f32,
-		y: f32,
-	}
-
 	match kind {
-		0 => Some(NativeEvent::Press),
 		1 | 2 => {
 			let Text { value } = serde_json::from_slice(payload).ok()?;
 
@@ -1158,19 +1175,6 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				NativeEvent::Change { value }
 			} else {
 				NativeEvent::Submit { value }
-			})
-		}
-		3 => Some(NativeEvent::Focus),
-		4 => Some(NativeEvent::Blur),
-		5 => {
-			let (x, y) = scroll_offsets(payload).or_else(|| {
-				let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
-				Some((x, y))
-			})?;
-
-			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
-				offset_x: x,
-				offset_y: y,
 			})
 		}
 		6 => {
@@ -1184,9 +1188,23 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				.then_some(NativeEvent::ValueChange { value })
 		}
 		8 => serde_json::from_slice(payload).ok().map(NativeEvent::Key),
-		9 => Some(NativeEvent::Dismiss),
 		_ => None,
 	}
+}
+
+/// A scroll payload [`scroll_offsets`] does not read, through the full JSON
+/// parser, kept out of [`decode_event`] for the same reason as
+/// [`decode_json_event`].
+#[inline(never)]
+fn scroll_json(payload: &[u8]) -> Option<(f32, f32)> {
+	#[derive(Deserialize)]
+	struct Scroll {
+		x: f32,
+		y: f32,
+	}
+
+	let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+	Some((x, y))
 }
 
 /// Applies controlled-widget proposal rules before application handlers run.
