@@ -156,6 +156,11 @@ async fn provider_says(
 
 /// Moves the grant of `organization` to have ended a minute ago.
 async fn ends_now(app: &App, organization: &str) {
+	ends_in(app, organization, chrono::TimeDelta::minutes(-1)).await;
+}
+
+/// Moves the grant of `organization` to end `from_now` from now.
+async fn ends_in(app: &App, organization: &str, from_now: chrono::TimeDelta) {
 	let slug = organization.to_owned();
 	let id = Organization::query()
 		.filter(|row| row.slug.eq(slug.as_str()))
@@ -165,13 +170,10 @@ async fn ends_now(app: &App, organization: &str) {
 		.id;
 	PlanGrant::update()
 		.filter(|row| row.organization_id.eq(id))
-		.set(
-			|row| row.expires_at,
-			Some(leptoskit_db::now() - chrono::TimeDelta::minutes(1)),
-		)
+		.set(|row| row.expires_at, Some(leptoskit_db::now() + from_now))
 		.run(&app.system())
 		.await
-		.expect("end the grant");
+		.expect("move the grant's end");
 }
 
 /// The organisation `slug`.
@@ -194,22 +196,28 @@ async fn billing_account(app: &App, slug: &str) -> BillingAccount {
 		.expect("the billing account")
 }
 
-/// Moves the last month the organisation `slug` held a grant in to long
-/// ago, so this month reads as one after it: what a later month charges,
-/// without waiting for one.
+/// Moves every month the organisation `slug` held a grant in back a
+/// century, so this month reads as a later one with no grant in it: what a
+/// later month charges, without waiting for one. Its grant must have ended.
 async fn grant_months_ago(app: &App, slug: &str) {
 	let id = organization(app, slug).await.id;
-	GrantMonth::query()
+	let months = GrantMonth::query()
 		.filter(|row| row.organization_id.eq(id))
-		.one(&app.system())
+		.all(&app.system())
 		.await
-		.expect("a month with a grant in it");
-	GrantMonth::update()
-		.filter(|row| row.organization_id.eq(id))
-		.set(|row| row.month, "2000-01".to_owned())
-		.run(&app.system())
-		.await
-		.expect("move the month back");
+		.expect("the months with a grant in them");
+	assert!(!months.is_empty(), "a month with a grant in it");
+
+	for month in months {
+		let year: u32 = month.month[..4].parse().expect("a year");
+		let back = format!("{}{}", year - 100, &month.month[4..]);
+		GrantMonth::update()
+			.filter(|row| row.id.eq(month.id))
+			.set(|row| row.month, back)
+			.run(&app.system())
+			.await
+			.expect("move the month back");
+	}
 }
 
 /// The one Solana collection quoted for `organization`, as `ops` asks.
@@ -311,6 +319,13 @@ pub async fn a_grant_outlasts_the_subscriptions_events(app: &App, till: &Till) {
 		"{paying}"
 	);
 	assert_eq!(paying["grant"]["unbilled"], false, "{paying}");
+	// Nothing is granted over a subscription that pays: not another plan,
+	// not even the one it is on.
+	for plan in ["staff", "team"] {
+		let refused = grant(json!({ "organization": org, "plan": plan })).await;
+		refused.refused(409, "subscribed");
+		assert!(refused.message().contains("`pro` plan"), "{}", refused.text);
+	}
 	// A change of the subscription's plan doesn't move it either.
 	provider_says(
 		app,
@@ -378,6 +393,14 @@ pub async fn a_grant_that_ends_falls_back(app: &App, till: &Till) {
 	let org = app.personal(As::Session(&ana)).await;
 	app.project(As::Session(&ana), &org, "notes").await;
 	let ops = shipping::operator(app).await;
+	// On a grant, Ana starts paying for `pro` before it ends.
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 1 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
 	app.call(
 		"checkout",
 		json!({ "organization": org, "plan": "pro" }),
@@ -394,13 +417,6 @@ pub async fn a_grant_that_ends_falls_back(app: &App, till: &Till) {
 		subscriptions::PRO_PRICE,
 	)
 	.await;
-	app.call(
-		"grant_plan",
-		json!({ "organization": org, "plan": "team", "days": 1 }),
-		As::Session(&ops),
-	)
-	.await
-	.expect(200);
 	assert_eq!(
 		subscription(app, &org, As::Session(&ana)).await["plan"],
 		"team"
@@ -1197,27 +1213,17 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 	);
 	assert_eq!(subscription(app, org, ana).await["plan"], "pro");
 
-	// 3. Running Stripe subscription granted an agreement plan (`staff`,
-	// `monthly: None`): nothing exported to Stripe while on `staff`.
+	// 3. Nothing is granted over the running subscription. What it uses
+	// later this month isn't exported either: the month had a grant in it.
 	app.call(
 		"grant_plan",
 		json!({ "organization": org, "plan": "staff", "days": 1 }),
 		ops,
 	)
 	.await
-	.expect(200);
-	ship_after(&shop, b"on-staff-stripe", 180).await;
-	shop.sweep().await;
-	assert!(
-		till.meter_events().is_empty(),
-		"agreement plan must not export meter events to Stripe: {:?}",
-		till.meter_events()
-	);
-
-	// Nor once `staff` ends: the month had a grant in it.
-	ends_now(app, org).await;
-	let swept = app.control.sweep().await.expect("sweep after staff");
-	assert_eq!(swept.plan_grants, 1, "{swept:?}");
+	.refused(409, "subscribed");
+	ship_after(&shop, b"after-the-grant-stripe", 180).await;
+	let swept = app.control.sweep().await.expect("sweep after the grant");
 	assert_eq!(swept.meter_exports, 0, "{swept:?}");
 	assert!(
 		till.meter_events().is_empty(),
@@ -1235,12 +1241,19 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 	assert_eq!(events.len(), 1, "{events:?}");
 	assert_eq!(events[0].value, 3, "{events:?}");
 
-	// 4. Running Solana subscription granted an agreement plan (`staff`):
-	// its base fee is collected under `pro`, the plan it pays for, and
-	// nothing for usage this month.
+	// 4. An organisation on an agreement plan (`staff`) by grant starts a
+	// Solana subscription to `pro`: its base fee is collected under `pro`,
+	// the plan it pays for, and nothing for usage this month.
 	let bob = app.sign_in("bob@example.com").await;
 	let bob_org = app.personal(As::Session(&bob)).await;
 	app.project(As::Session(&bob), &bob_org, "solapp").await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": bob_org, "plan": "staff" }),
+		ops,
+	)
+	.await
+	.expect(200);
 	let subscriber = SolanaAddress::from_bytes([73; 32]);
 	let subscriber_str = subscriber.to_string();
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, 0);
@@ -1252,13 +1265,6 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 			"subscriber": subscriber_str,
 		}),
 		As::Session(&bob),
-	)
-	.await
-	.expect(200);
-	app.call(
-		"grant_plan",
-		json!({ "organization": bob_org, "plan": "staff" }),
-		ops,
 	)
 	.await
 	.expect(200);
@@ -1548,9 +1554,31 @@ pub async fn redeeming_without_admission_or_plan_consumes_no_use(app: &App) {
 	assert_eq!(uses(app, &team_id).await, 0);
 }
 
+/// The organisations `plan_grants` lists for `ops`.
+async fn listed(app: &App, ops: &str) -> Vec<String> {
+	app.call("plan_grants", json!({}), As::Session(ops))
+		.await
+		.expect(200)
+		.json()
+		.as_array()
+		.expect("grants")
+		.iter()
+		.map(|grant| {
+			grant["organization"]
+				.as_str()
+				.expect("an organisation")
+				.to_owned()
+		})
+		.collect()
+}
+
 /// An expired grant that has not been swept is not reported as live by
-/// `subscription`, and `settle` deletes it and writes `plan_grant.expire` so
-/// the sweeper and `settle` cannot disagree.
+/// `subscription` nor listed by `plan_grants`, and `settle` deletes it and
+/// writes `plan_grant.expire` so the sweeper and `settle` cannot disagree.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
 pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
 	app: &App,
 	till: &Till,
@@ -1559,6 +1587,13 @@ pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
 	let org = app.personal(As::Session(&ana)).await;
 	let ops = shipping::operator(app).await;
 
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 1 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
 	app.call(
 		"checkout",
 		json!({ "organization": org, "plan": "pro" }),
@@ -1575,21 +1610,18 @@ pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
 		subscriptions::PRO_PRICE,
 	)
 	.await;
-	app.call(
-		"grant_plan",
-		json!({ "organization": org, "plan": "team", "days": 1 }),
-		As::Session(&ops),
-	)
-	.await
-	.expect(200);
 
-	// Expire without sweeping: `subscription` must not report the grant live.
+	assert_eq!(listed(app, &ops).await, std::slice::from_ref(&org));
+
+	// Expire without sweeping: `subscription` must not report the grant
+	// live, and operators aren't shown it.
 	ends_now(app, &org).await;
 	let before_sweep = subscription(app, &org, As::Session(&ana)).await;
 	assert!(
 		before_sweep.get("grant").is_none(),
 		"expired unswept grant must not be reported as live: {before_sweep}"
 	);
+	assert_eq!(listed(app, &ops).await, Vec::<String>::new());
 	assert_eq!(
 		before_sweep["plan"], "pro",
 		"an expired unswept grant's plan is not the plan: {before_sweep}"
@@ -2429,6 +2461,13 @@ pub async fn a_paying_organization_never_counts_as_free(app: &App, till: &Till) 
 	let org = app.personal(As::Session(&dan)).await;
 	let ops = shipping::operator(app).await;
 	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "hobby", "days": 30 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
 		"checkout",
 		json!({ "organization": org, "plan": "pro" }),
 		As::Session(&dan),
@@ -2444,13 +2483,6 @@ pub async fn a_paying_organization_never_counts_as_free(app: &App, till: &Till) 
 		subscriptions::PRO_PRICE,
 	)
 	.await;
-	app.call(
-		"grant_plan",
-		json!({ "organization": org, "plan": "hobby", "days": 30 }),
-		As::Session(&ops),
-	)
-	.await
-	.expect(200);
 	assert_eq!(
 		subscription(app, &org, As::Session(&dan)).await["plan"],
 		"hobby"
@@ -2677,4 +2709,371 @@ pub async fn the_sweeper_records_a_redemption_an_earlier_release_left_out(app: &
 			.expect("redemptions"),
 		1
 	);
+}
+
+/// The months the organisation `slug` is recorded as holding a grant in,
+/// in order.
+async fn months_of(app: &App, slug: &str) -> Vec<String> {
+	let id = organization(app, slug).await.id;
+	let mut months: Vec<String> = GrantMonth::query()
+		.filter(|row| row.organization_id.eq(id))
+		.all(&app.system())
+		.await
+		.expect("the months with a grant in them")
+		.into_iter()
+		.map(|row| row.month)
+		.collect();
+	months.sort();
+	months
+}
+
+/// The month before the one that is running, as `YYYY-MM`.
+fn last_month() -> String {
+	use chrono::Datelike as _;
+
+	let now = leptoskit_db::now();
+	let first = now
+		.date_naive()
+		.with_day(1)
+		.expect("the first of the month");
+	(first - chrono::TimeDelta::days(1))
+		.format("%Y-%m")
+		.to_string()
+}
+
+/// Every sweep records the month that is running for every live grant,
+/// once however often it sweeps, so a grant put in an earlier month is
+/// recorded for this one too. When the grant ends, every month it was held
+/// in is recorded, and the records stay.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn the_months_a_grant_is_held_in_are_recorded(app: &App) {
+	let ops = shipping::operator(app).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let this_month = leptoskit_db::now().format("%Y-%m").to_string();
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 30 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		months_of(app, &org).await,
+		std::slice::from_ref(&this_month)
+	);
+
+	// A grant put last month, with only last month written.
+	let id = organization(app, &org).await.id;
+	let began = {
+		use chrono::Datelike as _;
+
+		let now = leptoskit_db::now();
+		now.with_day(1).expect("the first of the month") - chrono::TimeDelta::days(1)
+	};
+	PlanGrant::update()
+		.filter(|row| row.organization_id.eq(id))
+		.set(|row| row.created_at, began)
+		.run(&app.system())
+		.await
+		.expect("a grant put last month");
+	GrantMonth::update()
+		.filter(|row| row.organization_id.eq(id))
+		.set(|row| row.month, last_month())
+		.run(&app.system())
+		.await
+		.expect("only last month written");
+
+	app.control.sweep().await.expect("a sweep");
+	assert_eq!(
+		months_of(app, &org).await,
+		[last_month(), this_month.clone()]
+	);
+	app.control.sweep().await.expect("another sweep");
+	assert_eq!(
+		months_of(app, &org).await,
+		[last_month(), this_month.clone()]
+	);
+
+	// Without either row, ending it records both.
+	for row in GrantMonth::query()
+		.filter(|row| row.organization_id.eq(id))
+		.all(&app.system())
+		.await
+		.expect("the months")
+	{
+		row.destroy(&app.system()).await.expect("forget a month");
+	}
+	app.call(
+		"revoke_plan_grant",
+		json!({ "organization": org }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	assert_eq!(grants(app).await, 0);
+	assert_eq!(
+		months_of(app, &org).await,
+		[last_month(), this_month.clone()]
+	);
+	app.control.sweep().await.expect("a sweep after it ended");
+	assert_eq!(months_of(app, &org).await, [last_month(), this_month]);
+}
+
+/// The placement of the one environment there is.
+async fn placement(app: &App) -> Placement {
+	Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists")
+}
+
+/// Enforcement decides again, in the transaction that queues a sleep or a
+/// wake, by the plan in force then. A sleep decided once a grant ended is
+/// not queued while a grant lives, and a wake decided while a grant lived
+/// is not queued once it has ended: an environment over what the plan it
+/// falls back to allows stays asleep. Run with
+/// [`granting_with_scale_limits`].
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn enforcement_decides_again_when_it_queues(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": 0,
+			"scale": {
+				"app": { "size": "m", "min": 2, "max": 4, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	ship_after(&shop, b"decided-again", 30).await;
+	let id = placement(app).await.id.uuid();
+
+	// The grant lives: nothing is put to sleep.
+	assert!(!app.control.suspend_placement(id).await.expect("a sleep"));
+	assert_eq!(placement(app).await.suspended_reason, None);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// It ended: the environment is over `hobby`'s limits and sleeps.
+	ends_now(app, org).await;
+	assert!(app.control.suspend_placement(id).await.expect("a sleep"));
+	assert_eq!(
+		placement(app).await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let sleep = shop.cluster.take().await;
+	assert_eq!(sleep["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&sleep,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// A wake decided while the grant lived, its step run once it has
+	// ended, before any sweep: nothing wakes.
+	assert!(!app.control.resume_placement(id).await.expect("a wake"));
+	assert_eq!(
+		placement(app).await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// With a grant live again, the same step wakes it.
+	ends_in(app, org, chrono::TimeDelta::days(1)).await;
+	assert!(app.control.resume_placement(id).await.expect("a wake"));
+	assert_eq!(placement(app).await.suspended_reason, None);
+	let wake = shop.cluster.take().await;
+	assert_eq!(wake["input"]["kind"], "release");
+	shop.cluster
+		.finish(&wake, shipping::applied())
+		.await
+		.expect(200);
+}
+
+/// A control plane that starts asks the provider about every running Stripe
+/// subscription, once, before its first metered export. A change of plan
+/// whose event never came, with the organisation settled on the plan it
+/// was paying for, is caught at start: the organisation is settled on the
+/// plan it pays for now, and the export that follows charges that plan's
+/// overage. Run with [`metered_granting_and_solana`].
+pub async fn a_control_plane_asks_about_every_subscription_before_it_exports(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_start_1",
+		("sub_start_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	// The change to `team` whose event never came: what the subscription
+	// pays for and the organisation's plan agree, on `pro`.
+	till.subscribe(
+		"sub_start_1",
+		"cus_1",
+		SubscriptionStatus::Active,
+		subscriptions::TEAM_PRICE,
+	);
+	built_this_month(app, &ana, &org, 5).await;
+	assert_eq!(
+		billing_account(app, &org).await.subscribed_plan.as_deref(),
+		Some("pro")
+	);
+	assert_eq!(organization(app, &org).await.plan, "pro");
+
+	// A new release starts on the same database, and sweeps.
+	let started = super::app_with(app.db.clone(), metered_granting_and_solana(till, solana)).await;
+	started.control.sweep().await.expect("a sweep");
+
+	assert_eq!(
+		billing_account(app, &org).await.subscribed_plan.as_deref(),
+		Some("team")
+	);
+	assert_eq!(organization(app, &org).await.plan, "team");
+	// `team` includes no build minutes: all five are charged, never the
+	// three past `pro`'s two.
+	let events = till.meter_events();
+	assert!(!events.is_empty(), "an export");
+	for event in &events {
+		assert!(event.identifier.ends_with(":5"), "{events:?}");
+		assert_eq!(event.value, 5, "{events:?}");
+	}
+}
+
+/// An invite an earlier release admitted someone with, spending a use and
+/// recording no redemption, redeemed again on this one: the admission is
+/// the proof. Before the sweeper records the redemption, the retry records
+/// it, spends no second use (the invite, used up, isn't refused), and gives
+/// the plan the invite carries in place of the trial. After the sweeper has
+/// recorded it, the retry is a redemption already made: no use, and the
+/// invite's plan isn't given.
+pub async fn an_admission_by_an_earlier_release_is_a_redemption(app: &App) {
+	let ops = shipping::operator(app).await;
+	let admitted_earlier = async |email: &str| {
+		let (code, invite) = issue(
+			app,
+			&ops,
+			json!({ "plan": "team", "plan_days": 30, "max_uses": 1 }),
+		)
+		.await;
+		let id = invite["id"].as_str().expect("an id").to_owned();
+		let invite_id = leptoskit_db::Id::<CloudInvite>::from_uuid(id.parse().expect("a uuid"));
+		let person = app.sign_in(email).await;
+		let account = app.account(As::Session(&person)).await;
+		leptoskit_cloud::tables::NewCloudGrant {
+			account_id: leptoskit_db::Id::from_uuid(account.parse().expect("a uuid")),
+			invite_id: Some(invite_id),
+		}
+		.insert(&app.system())
+		.await
+		.expect("an earlier release's admission");
+		CloudInvite::update()
+			.filter(|row| row.id.eq(invite_id))
+			.set(|row| row.uses, 1)
+			.run(&app.system())
+			.await
+			.expect("its use");
+		(person, code, id)
+	};
+	let redemptions = async |id: &str| {
+		let id = leptoskit_db::Id::<CloudInvite>::from_uuid(id.parse().expect("a uuid"));
+		CloudInviteRedemption::query()
+			.filter(|row| row.invite_id.eq(id))
+			.count(&app.system())
+			.await
+			.expect("redemptions")
+	};
+
+	// Retried before the sweeper records it.
+	let (dan, code, id) = admitted_earlier("dan@example.com").await;
+	let redeemed = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&dan),
+		)
+		.await
+		.expect(200)
+		.json();
+	let dans = redeemed["slug"].as_str().expect("a slug").to_owned();
+	assert_eq!(uses(app, &id).await, 1);
+	assert_eq!(redemptions(&id).await, 1);
+	assert_eq!(
+		subscription(app, &dans, As::Session(&dan)).await["plan"],
+		"team"
+	);
+	assert_eq!(
+		app.control
+			.sweep()
+			.await
+			.expect("a sweep")
+			.invite_redemptions,
+		0
+	);
+
+	// Retried after the sweeper recorded it.
+	let (erin, code, id) = admitted_earlier("erin@example.com").await;
+	assert_eq!(
+		app.control
+			.sweep()
+			.await
+			.expect("a sweep")
+			.invite_redemptions,
+		1
+	);
+	let redeemed = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": code }),
+			As::Session(&erin),
+		)
+		.await
+		.expect(200)
+		.json();
+	let erins = redeemed["slug"].as_str().expect("a slug").to_owned();
+	assert_eq!(uses(app, &id).await, 1);
+	assert_eq!(redemptions(&id).await, 1);
+	// The organisation keeps what it had: the trial an admitted person's
+	// organisation starts with, not the invite's `team`.
+	let summary = subscription(app, &erins, As::Session(&erin)).await;
+	assert_eq!(summary["plan"], "pro", "{summary}");
+	assert_eq!(summary["grant"]["trial"], true, "{summary}");
 }

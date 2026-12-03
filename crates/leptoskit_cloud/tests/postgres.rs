@@ -583,6 +583,25 @@ mod notifications {
 		.await;
 		notifications::an_unpaid_grant_stops_pushing_at_its_allowance(&app).await;
 	}
+
+	#[tokio::test]
+	async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month() {
+		let Some(server) = super::postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = super::support::app_with(db, |config| {
+			config.catalogue = Some(notifications::catalogue_with_no_pushes_in_pro());
+		})
+		.await;
+		notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
+			.await;
+	}
 }
 
 /// Managed Postgres databases (`support/databases.rs`), on Postgres.
@@ -1552,6 +1571,47 @@ mod grants {
 			let till = Till::default();
 			let app = support::app_with(db, grants::granting(&till)).await;
 			grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn the_months_a_grant_is_held_in_are_recorded() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::the_months_a_grant_is_held_in_are_recorded(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn enforcement_decides_again_when_it_queues() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting_with_scale_limits(&till)).await;
+			grants::enforcement_decides_again_when_it_queues(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_control_plane_asks_about_every_subscription_before_it_exports() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let solana = SolanaTestCluster::new();
+			let app =
+				support::app_with(db, grants::metered_granting_and_solana(&till, &solana)).await;
+			grants::a_control_plane_asks_about_every_subscription_before_it_exports(
+				&app, &till, &solana,
+			)
+			.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_admission_by_an_earlier_release_is_a_redemption() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
 		}
 	}
 }

@@ -17,13 +17,12 @@ CREATE TABLE "grant_months" (
 	"organization_id" BLOB NOT NULL CHECK (length("organization_id") = 16),
 	"month" TEXT NOT NULL,
 	"created_at" TEXT NOT NULL,
-	"updated_at" TEXT NOT NULL,
 	CONSTRAINT "grant_months_pkey" PRIMARY KEY ("id"),
 	CONSTRAINT "grant_months_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations" ("id") ON DELETE CASCADE,
 	CONSTRAINT "grant_months_month_length" CHECK (length("month") >= 7 AND length("month") <= 7)
 ) STRICT;
 
-CREATE UNIQUE INDEX "grant_months_organization_id_key" ON "grant_months" ("organization_id");
+CREATE UNIQUE INDEX "grant_months_organization_id_month_key" ON "grant_months" ("organization_id", "month");
 
 CREATE TABLE "plan_grants" (
 	"id" BLOB NOT NULL CHECK (length("id") = 16),
@@ -70,6 +69,12 @@ WHERE "organizations"."plan" <> 'hobby'
 		WHERE "billing_accounts"."organization_id" = "organizations"."id"
 			AND "billing_accounts"."status" IN ('trialing', 'active', 'past_due')
 	);
+
+-- Each of those grants is put this month, which no metered overage is
+-- charged for.
+INSERT INTO "grant_months" ("id", "organization_id", "month", "created_at")
+SELECT randomblob(16), "plan_grants"."organization_id", strftime('%Y-%m', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM "plan_grants";
 
 -- Prior invite redemptions stay recorded permanently so an invite already
 -- used to admit an account stays idempotent.

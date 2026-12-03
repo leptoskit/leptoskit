@@ -121,7 +121,7 @@ pub enum OperatorPlanCommand {
 		/// The organisation's slug.
 		organization: String,
 	},
-	/// Lists every grant, the soonest to end first.
+	/// Lists the live grants, the soonest to end first.
 	List,
 }
 

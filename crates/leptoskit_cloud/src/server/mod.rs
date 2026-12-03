@@ -142,6 +142,9 @@ struct ServicesInner {
 	default_region: String,
 	invite_only: bool,
 	shipping: Shipping,
+	/// Set once the provider has been asked about every running Stripe
+	/// subscription in this process (`subscriptions::reconcile_at_start`).
+	reconciled_at_start: tokio::sync::OnceCell<()>,
 }
 
 /// What deployments need: where archives and logs are kept, the domain
@@ -341,8 +344,15 @@ impl Services {
 				default_region: default_region.into(),
 				invite_only,
 				shipping,
+				reconciled_at_start: tokio::sync::OnceCell::new(),
 			}),
 		}
+	}
+
+	/// Whether, and once, the provider has been asked about every running
+	/// Stripe subscription in this process.
+	pub(crate) fn reconciled_at_start(&self) -> &tokio::sync::OnceCell<()> {
+		&self.inner.reconciled_at_start
 	}
 
 	/// The database, with policies bypassed.

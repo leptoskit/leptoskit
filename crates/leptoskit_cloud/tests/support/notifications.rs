@@ -936,6 +936,103 @@ pub async fn an_unpaid_grant_stops_pushing_at_its_allowance(app: &App) {
 	assert_eq!(summary(&shop, "production").await["pushes_paused"], true);
 }
 
+/// [`catalogue`] with `pro` including no hosted pushes.
+pub fn catalogue_with_no_pushes_in_pro() -> leptoskit_cloud::pricing::Catalogue {
+	leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [
+				{
+					"id": "hobby", "name": "Hobby", "monthly": 0,
+					"allowances": { "build_minutes_linux": 1000, "notification_pushes": 10 }
+				},
+				{
+					"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 20,
+					"allowances": { "notification_pushes": 0 },
+					"spend_cap": 50
+				}
+			],
+			"meters": {
+				"build_minutes_linux": { "minor": 10 },
+				"compute_seconds_xs": { "minor": 0 },
+				"notification_pushes": { "minor": 10, "per": 1000 }
+			}
+		}"#,
+	)
+	.expect("a catalogue")
+}
+
+/// On a plan that includes no pushes, held by grant with nothing paying
+/// for it, pushes are stopped from the first moment of every month, before
+/// anything is pushed that month. Back on a plan that includes some, they
+/// start again. Run with [`catalogue_with_no_pushes_in_pro`].
+pub async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let tenant = summary(&shop, "production").await["tenant"]
+		.as_str()
+		.expect("a tenant")
+		.to_owned();
+	let hub = hub(&shop, "eu-one").await;
+	let answer = ask(&hub, json!([])).await;
+	assert_eq!(answer["paused"], json!([]));
+	let version = answer["changed"][0]["version"].clone();
+	let known = json!([{ "tenant": tenant, "version": version }]);
+	hub.call(
+		"report_notifications",
+		json!({
+			"usage": [{ "tenant": tenant, "after": Value::Null, "until": "c1", "pushes": 3 }],
+		}),
+	)
+	.await
+	.expect(200);
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([]));
+
+	shop.app
+		.call(
+			"grant_plan",
+			json!({ "organization": shop.org, "plan": "pro" }),
+			shop.as_ops(),
+		)
+		.await
+		.expect(200);
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([tenant]));
+
+	// The month turns: nothing is counted in the new one yet.
+	let last_month = {
+		use chrono::Datelike as _;
+
+		let first = leptoskit_db::now()
+			.date_naive()
+			.with_day(1)
+			.expect("the first of the month");
+		(first - chrono::TimeDelta::days(1))
+			.format("%Y-%m")
+			.to_string()
+	};
+	UsageTotal::update()
+		.filter(|row| row.meter.eq("notification_pushes"))
+		.set(|row| row.period, last_month)
+		.run(&shop.app.system())
+		.await
+		.expect("the month turns");
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([tenant]));
+	assert_eq!(summary(&shop, "production").await["pushes_paused"], true);
+
+	// Back on `hobby`, which includes ten, they start again.
+	shop.app
+		.call(
+			"revoke_plan_grant",
+			json!({ "organization": shop.org }),
+			shop.as_ops(),
+		)
+		.await
+		.expect(200);
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([]));
+	assert_eq!(summary(&shop, "production").await["pushes_paused"], false);
+}
+
 /// The bill's line for hosted pushes.
 fn pushes_line(cost: &Value) -> Value {
 	cost["lines"]

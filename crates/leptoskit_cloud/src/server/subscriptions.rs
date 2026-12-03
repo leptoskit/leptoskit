@@ -928,6 +928,87 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 	Ok(asked)
 }
 
+/// How many running Stripe subscriptions [`reconcile_at_start`] asks the
+/// provider about at once.
+const RECONCILE_AT_ONCE: usize = 8;
+
+/// Asks the provider, once per process, about every Stripe subscription
+/// that runs, and writes what it says ([`follow`]), settling each
+/// organisation. An earlier release, during a rollout, could leave
+/// `subscribed_plan` stale while the organisation's plan was settled to
+/// match it, so nothing else would notice; the first metered export of the
+/// process waits for this ([`export_metered_usage`]), and the control plane
+/// starts it as it starts. Accounts are read a page at a time and asked
+/// about [`RECONCILE_AT_ONCE`] at a time, each at most [`FOLLOW_ROUNDS`]
+/// times. The provider failing for one subscription leaves it as it was
+/// and asks about the rest; the database failing ends the pass, which
+/// isn't tried again, and is logged.
+pub(crate) async fn reconcile_at_start(services: &Services) {
+	services
+		.reconciled_at_start()
+		.get_or_init(|| {
+			async {
+				if let Err(error) = reconcile_running(services).await {
+					eprintln!(
+						"leptoskit-cloud: couldn't ask the payment provider about every running \
+						 subscription at start: {error}"
+					);
+				}
+			}
+		})
+		.await;
+}
+
+/// [`reconcile_at_start`]'s pass. Answers how many subscriptions it asked
+/// about.
+async fn reconcile_running(services: &Services) -> rpc::Result<u64> {
+	use futures::StreamExt as _;
+
+	let Some(config) = &services.shipping().payments else {
+		return Ok(0);
+	};
+	let mut cursor: Option<Id<BillingAccount>> = None;
+	let mut asked = 0_u64;
+
+	loop {
+		let accounts = BillingAccount::query()
+			.filter(|row| {
+				let running = (row.provider.is_null()
+					| row.provider.eq(BillingProvider::Stripe.code()))
+					& row.subscription.is_not_null()
+					& (row.status.eq(SubscriptionStatus::Trialing.code())
+						| row.status.eq(SubscriptionStatus::Active.code())
+						| row.status.eq(SubscriptionStatus::PastDue.code()));
+				match cursor {
+					Some(after) => running & row.id.gt(after),
+					None => running,
+				}
+			})
+			.order_by(|row| row.id.asc())
+			.limit(EXPORT_CHUNK as u64)
+			.all(services.db())
+			.await?;
+		let page_len = accounts.len();
+		cursor = accounts.last().map(|row| row.id);
+		let ids: Vec<String> = accounts
+			.into_iter()
+			.filter_map(|account| account.subscription)
+			.collect();
+		asked += u64::try_from(ids.len()).unwrap_or(u64::MAX);
+		futures::stream::iter(ids)
+			.for_each_concurrent(RECONCILE_AT_ONCE, |id| {
+				async move {
+					follow(services, config, &id, None).await;
+				}
+			})
+			.await;
+
+		if page_len < EXPORT_CHUNK {
+			return Ok(asked);
+		}
+	}
+}
+
 /// Up to `most` running Stripe subscriptions whose organisation is not on
 /// the plan [`plans::decide`] gives it, so what was written about the
 /// subscription is not what it pays for: one written by an earlier release
@@ -1017,6 +1098,22 @@ const EXPORT_CHUNK: usize = 500;
 /// When the database fails. Provider outages are logged and retried on the
 /// next sweep without aborting remaining organisations.
 pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32> {
+	let now = leptoskit_db::now();
+	export_month(services, &metering::period(now), now).await
+}
+
+/// [`export_metered_usage`] for `month` (`YYYY-MM`), the month an export
+/// that began at `now` bills: by the time an account is reached, that
+/// month can be over.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn export_month(
+	services: &Services,
+	month: &str,
+	now: leptoskit_db::Timestamp,
+) -> rpc::Result<u32> {
 	let Some(config) = &services.shipping().payments else {
 		return Ok(0);
 	};
@@ -1026,10 +1123,12 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 	let Some(catalogue) = &services.shipping().catalogue else {
 		return Ok(0);
 	};
+	// Not before every running subscription's plan has been asked about
+	// once in this process: one an earlier release left stale would be
+	// priced on the wrong plan.
+	reconcile_at_start(services).await;
 
 	let db = services.db();
-	let now = leptoskit_db::now();
-	let month = metering::period(now);
 	let mut exported = 0_u32;
 	let mut cursor: Option<Id<BillingAccount>> = None;
 
@@ -1054,8 +1153,10 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 
 		let org_ids: Vec<Id<Organization>> = accounts.iter().map(|a| a.organization_id).collect();
 		// No overage is charged for a month in which the organisation held
-		// a grant at any moment, even once it has ended.
-		let granted = plans::held_grant(db, &org_ids, &month).await?;
+		// a grant at any moment, even once it has ended: asked about the
+		// month this export bills, which can be over by the time it is
+		// asked.
+		let granted = plans::held_grant(db, &org_ids, month).await?;
 
 		for account in accounts {
 			if provider_of(&account) == Some(BillingProvider::Solana) {
@@ -1079,13 +1180,13 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 			};
 
 			let org_id = account.organization_id;
-			let usage_rows = metering::rows(db, org_id, &month).await?;
+			let usage_rows = metering::rows(db, org_id, month).await?;
 			if usage_rows.is_empty() {
 				continue;
 			}
 			let usage = metering::total(&usage_rows);
 			let previous_exports: HashMap<String, u64> = MeterExport::query()
-				.filter(|row| row.organization_id.eq(org_id) & row.period.eq(month.as_str()))
+				.filter(|row| row.organization_id.eq(org_id) & row.period.eq(month))
 				.all(db)
 				.await?
 				.into_iter()
@@ -1122,7 +1223,7 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 					.await
 				{
 					Ok(()) => {
-						record_meter_export(db, org_id, &month, meter_code, billable).await?;
+						record_meter_export(db, org_id, month, meter_code, billable).await?;
 						exported += 1;
 					}
 					Err(error) => {

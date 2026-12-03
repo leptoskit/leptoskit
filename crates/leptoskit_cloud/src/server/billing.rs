@@ -526,9 +526,10 @@ pub(crate) async fn set_spend_cap(
 /// this month: where nothing pays for usage beyond what the plan includes
 /// ([`nothing_pays`]: a plan that costs nothing, or a priced plan held by
 /// grant with no subscription running), on a plan that lists a
-/// `notification_pushes` allowance, with that allowance used. A
-/// subscription pays for pushes past its plan's allowance, and a plan that
-/// lists none isn't stopped; an unpriced organisation never is.
+/// `notification_pushes` allowance, with that allowance used: an allowance
+/// of zero is used from the month's first moment, before any push is
+/// counted. A subscription pays for pushes past its plan's allowance, and a
+/// plan that lists none isn't stopped; an unpriced organisation never is.
 ///
 /// # Errors
 ///
@@ -576,11 +577,18 @@ pub(crate) async fn pushes_stopped(
 		*total = total.saturating_add(u64::try_from(row.quantity).unwrap_or_default());
 	}
 
-	let near: Vec<Id<Organization>> = pushed
-		.iter()
-		.filter(|(_, pushed)| **pushed >= least)
-		.map(|(id, _)| *id)
-		.collect();
+	// A plan that includes no pushes stops an organisation nothing pays for
+	// from the start of the month, before it has pushed at all: every
+	// organisation is near then, not only those with a row this month.
+	let near: Vec<Id<Organization>> = if least == 0 {
+		organizations.iter().copied().collect()
+	} else {
+		pushed
+			.iter()
+			.filter(|(_, pushed)| **pushed >= least)
+			.map(|(id, _)| *id)
+			.collect()
+	};
 
 	if near.is_empty() {
 		return Ok(stopped);
@@ -1609,9 +1617,7 @@ async fn enforce_one_placement(
 
 	match placement.suspended_reason.as_deref() {
 		None => {
-			if let Some(reason) = desired_reason
-				&& try_suspend_placement(services, placement.id, reason).await?
-			{
+			if desired_reason.is_some() && try_suspend_placement(services, placement.id).await? {
 				return Ok(EnforcementAction::Suspended);
 			}
 		}
@@ -1655,12 +1661,98 @@ async fn update_suspended_reason(
 	.await
 }
 
-async fn try_suspend_placement(
+/// What an environment's placement runs, read in the transaction that acts
+/// on it.
+struct Placed {
+	environment: Environment,
+	project: Project,
+	/// On the plan [`super::plans::decide`] gives it at the time of reading.
+	organization: Organization,
+	live: Deployment,
+}
+
+/// What `placement` runs, read in `tx`, and why it should sleep by what is
+/// in force now: its organisation over its spend cap, or its live
+/// deployment over the limits of the plan the organisation is on now. A
+/// grant that ended since the sweep decided decides nothing here, and one
+/// put since then does. `None` when the environment isn't deployed.
+async fn decide_in_tx(
+	tx: &Tx,
+	shipping: &Shipping,
+	placement: &Placement,
+) -> rpc::Result<Option<(Placed, Option<SuspendReason>)>> {
+	let env_id = placement.environment_id;
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(env_id)))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let Some(environment) = Environment::query()
+		.filter(|row| row.id.eq(env_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let project_id = environment.project_id;
+	let Some(project) = Project::query()
+		.filter(|row| row.id.eq(project_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let org_id = project.organization_id;
+	let Some(mut organization) = Organization::query()
+		.filter(|row| row.id.eq(org_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let cluster_id = placement.cluster_id;
+	let cluster = Cluster::query()
+		.filter(|row| row.id.eq(cluster_id))
+		.one(tx)
+		.await?;
+	super::plans::current(tx, std::iter::once(&mut organization)).await?;
+	let month = metering::period(leptoskit_db::now());
+	let reason = if is_cap_reached(tx, shipping, &organization, &month).await? {
+		Some(SuspendReason::SpendCapReached)
+	} else if plan_limits_exceeded(
+		shipping,
+		&organization,
+		&environment.name,
+		&live,
+		cluster.facts.0.wakes_sleeping,
+	) {
+		Some(SuspendReason::PlanLimitExceeded)
+	} else {
+		None
+	};
+	Ok(Some((
+		Placed {
+			environment,
+			project,
+			organization,
+			live,
+		},
+		reason,
+	)))
+}
+
+/// Puts the environment `placement_id` is for to sleep when, decided again
+/// in this transaction ([`decide_in_tx`]), it is over its cap or its plan's
+/// limits, for that reason. Answers whether it queued the sleep.
+pub(crate) async fn try_suspend_placement(
 	services: &Services,
 	placement_id: Id<Placement>,
-	reason: SuspendReason,
 ) -> rpc::Result<bool> {
+	let owned = services.clone();
 	jobs::serializable(services.db(), move |tx| {
+		let services = owned.clone();
 		Box::pin(async move {
 			let Some(mut placement) = Placement::query()
 				.filter(|row| {
@@ -1673,35 +1765,16 @@ async fn try_suspend_placement(
 			else {
 				return Ok(false);
 			};
-			let env_id = placement.environment_id;
-			let Some(environment) = Environment::query()
-				.filter(|row| row.id.eq(env_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let project_id = environment.project_id;
-			let Some(project) = Project::query()
-				.filter(|row| row.id.eq(project_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let org_id = project.organization_id;
-			let Some(organization) = Organization::query()
-				.filter(|row| row.id.eq(org_id))
-				.first(tx)
-				.await?
+			let Some((placed, Some(reason))) =
+				decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
 			queue_suspend_in_tx(
 				tx,
-				&organization,
-				&project,
-				&environment,
+				&placed.organization,
+				&placed.project,
+				&placed.environment,
 				&mut placement,
 				reason,
 				SuspendMode::Sleep,
@@ -1712,11 +1785,17 @@ async fn try_suspend_placement(
 	.await
 }
 
-async fn try_resume_placement(
+/// Wakes the environment `placement_id` is for, asleep for its cap or its
+/// plan's limits, when, decided again in this transaction
+/// ([`decide_in_tx`]), it is within both. Answers whether it queued the
+/// wake.
+pub(crate) async fn try_resume_placement(
 	services: &Services,
 	placement_id: Id<Placement>,
 ) -> rpc::Result<bool> {
+	let owned = services.clone();
 	jobs::serializable(services.db(), move |tx| {
+		let services = owned.clone();
 		Box::pin(async move {
 			let Some(mut placement) = Placement::query()
 				.filter(|row| {
@@ -1738,48 +1817,21 @@ async fn try_resume_placement(
 			) {
 				return Ok(false);
 			}
-			let env_id = placement.environment_id;
-			if environment_has_active_job(tx, env_id).await? {
+			if environment_has_active_job(tx, placement.environment_id).await? {
 				return Ok(false);
 			}
-			let Some(live) = Deployment::query()
-				.filter(|row| row.live_environment.eq(Some(env_id)))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let Some(environment) = Environment::query()
-				.filter(|row| row.id.eq(env_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let project_id = environment.project_id;
-			let Some(project) = Project::query()
-				.filter(|row| row.id.eq(project_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let org_id = project.organization_id;
-			let Some(organization) = Organization::query()
-				.filter(|row| row.id.eq(org_id))
-				.first(tx)
-				.await?
+			let Some((placed, None)) = decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
 
 			if !deployments::queue_resume_release(
 				tx,
-				&organization,
-				&project,
-				&environment,
+				&placed.organization,
+				&placed.project,
+				&placed.environment,
 				&placement,
-				&live,
+				&placed.live,
 			)
 			.await?
 			{
@@ -1793,9 +1845,12 @@ async fn try_resume_placement(
 			audit::record_organization_system(
 				tx,
 				"environment.resume",
-				organization.id,
-				Some(project.id),
-				Some(format!("{} (was {previous_reason})", environment.name)),
+				placed.organization.id,
+				Some(placed.project.id),
+				Some(format!(
+					"{} (was {previous_reason})",
+					placed.environment.name
+				)),
 			)
 			.await?;
 			Ok(true)

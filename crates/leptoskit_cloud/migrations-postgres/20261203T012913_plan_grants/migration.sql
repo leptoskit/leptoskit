@@ -21,18 +21,18 @@ CREATE TABLE "grant_months" (
 	"organization_id" uuid NOT NULL,
 	"month" text NOT NULL,
 	"created_at" timestamptz NOT NULL,
-	"updated_at" timestamptz NOT NULL,
 	CONSTRAINT "grant_months_pkey" PRIMARY KEY ("id"),
 	CONSTRAINT "grant_months_month_length" CHECK (char_length("month") >= 7 AND char_length("month") <= 7)
 );
 
-CREATE UNIQUE INDEX "grant_months_organization_id_key" ON "grant_months" ("organization_id");
+CREATE UNIQUE INDEX "grant_months_organization_id_month_key" ON "grant_months" ("organization_id", "month");
 
-COMMENT ON TABLE "grant_months" IS 'The last calendar month (UTC) in which an organisation held a plan
-grant, kept after the grant is deleted. No metered overage is charged
-for a month in which an organisation held a grant at any moment
-(`server::plans::held_grant`). One row per organisation, written when a
-grant is put and when one ends; it only moves forward.';
+COMMENT ON TABLE "grant_months" IS 'A calendar month (UTC) in which an organisation held a plan grant at
+any moment. No metered overage is charged for it
+(`server::plans::held_grant`). One row per organisation and month,
+written when a grant is put, for the month that is running while a grant
+lives, and for every month a grant spanned when it ends; never deleted
+when the grant is.';
 
 COMMENT ON COLUMN "grant_months"."month" IS '`YYYY-MM`, as metering writes a month.';
 
@@ -104,6 +104,12 @@ WHERE "organizations"."plan" <> 'hobby'
 		WHERE "billing_accounts"."organization_id" = "organizations"."id"
 			AND "billing_accounts"."status" IN ('trialing', 'active', 'past_due')
 	);
+
+-- Each of those grants is put this month, which no metered overage is
+-- charged for.
+INSERT INTO "grant_months" ("id", "organization_id", "month", "created_at")
+SELECT gen_random_uuid(), "plan_grants"."organization_id", to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), now()
+FROM "plan_grants";
 
 -- Prior invite redemptions stay recorded permanently so an invite already
 -- used to admit an account stays idempotent.

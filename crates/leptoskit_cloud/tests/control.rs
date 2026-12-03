@@ -326,6 +326,40 @@ async fn the_sweeper_records_a_redemption_an_earlier_release_left_out() {
 	grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
 }
 
+#[tokio::test]
+async fn the_months_a_grant_is_held_in_are_recorded() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_months_a_grant_is_held_in_are_recorded(&app).await;
+}
+
+#[tokio::test]
+async fn enforcement_decides_again_when_it_queues() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::enforcement_decides_again_when_it_queues(&app).await;
+}
+
+#[tokio::test]
+async fn a_control_plane_asks_about_every_subscription_before_it_exports() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::a_control_plane_asks_about_every_subscription_before_it_exports(&app, &till, &solana)
+		.await;
+}
+
+#[tokio::test]
+async fn an_admission_by_an_earlier_release_is_a_redemption() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
+}
+
 /// The control plane refuses to start with a trial of a plan its catalogue
 /// doesn't have, or of no length.
 #[tokio::test]

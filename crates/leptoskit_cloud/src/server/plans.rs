@@ -28,6 +28,12 @@
 //! ([`sweep`]), revoked, or replaced, is deleted; the audit log keeps what
 //! it was. A person has one personal organisation, ever, so one trial.
 //!
+//! A grant is never put on an organisation a subscription pays for
+//! ([`pays`]): an operator's is refused (`subscribed`), an invite's plan
+//! isn't applied, and the trial is skipped. The reverse is allowed: an
+//! organisation on a grant may start a subscription, so someone on a trial
+//! can pay before it ends, and while both last the grant decides the plan.
+//!
 //! On a plan with a monthly price, nobody pays for usage beyond what the
 //! plan includes while the organisation has a grant and no subscription
 //! runs, so its spend cap is zero (`billing::CapBasis`). A plan priced by
@@ -38,10 +44,20 @@
 //! plan it pays for ([`BillingAccount::subscribed_plan`]): the provider's
 //! price on Stripe, and on Solana that plan's base fee through its
 //! delegation. Metered overage is charged on neither for a calendar month
-//! in which the organisation held a grant at any moment, however the month
-//! ends ([`held_grant`]); outside such months it is priced on the
-//! subscribed plan, as it was before grants. A grant's row is deleted when
-//! it ends, so the last month it was held in is kept in `grant_months`.
+//! (UTC) in which the organisation held a grant at any moment
+//! ([`held_grant`]): from the moment it holds one, for the rest of that
+//! month and every later month the grant is still held in. Each decision
+//! asks about the month it bills. Overage exported or collected earlier in
+//! a month, before any grant, stays as it is. Outside such months overage
+//! is priced on the subscribed plan, as it was before grants.
+//!
+//! A grant's row is deleted when it ends, so the months are kept in
+//! `grant_months`, one row per organisation and month, never deleted: the
+//! month a grant is put in ([`put_in_tx`]), the month that is running on
+//! every sweep while a grant lives ([`sweep`]), and, when a grant ends,
+//! every month from its start to the month of its last moment
+//! ([`remove`]). A grant that ends at a month's first instant was last held
+//! the month before.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -236,29 +252,37 @@ fn last_held(grant: &PlanGrant, now: Timestamp) -> Timestamp {
 	}
 }
 
-/// Whether an organisation holding `grant`, with `mark` the last month it
-/// is recorded to have held one in, held a grant at any moment in `month`
-/// as of `now`. The mark keeps only the last month; months before it are
-/// known only while the grant's row lasts, which is all any caller asks
-/// about, since overage is only exported and collected for the month that
-/// is running.
-fn held_in(
-	grant: Option<&PlanGrant>,
-	mark: Option<&GrantMonth>,
-	month: &str,
-	now: Timestamp,
-) -> bool {
-	mark.is_some_and(|mark| mark.month == month)
-		|| grant.is_some_and(|grant| {
-			metering::period(grant.created_at).as_str() <= month
-				&& month <= metering::period(last_held(grant, now)).as_str()
+/// Each month (`YYYY-MM`, UTC) from the one `from` is in to the one `to` is
+/// in, both included: only `to`'s when `from` is later.
+fn months(from: Timestamp, to: Timestamp) -> Vec<String> {
+	use chrono::Datelike as _;
+
+	let index = |at: Timestamp| i64::from(at.year()) * 12 + i64::from(at.month0());
+	let last = index(to);
+	(index(from).min(last)..=last)
+		.map(|index| {
+			format!(
+				"{:04}-{:02}",
+				index.div_euclid(12),
+				index.rem_euclid(12) + 1
+			)
 		})
+		.collect()
+}
+
+/// Whether `grant`, a row that is still there, was held at any moment in
+/// `month` as of `now`: from the month it began to the month of its last
+/// moment.
+fn spans(grant: &PlanGrant, month: &str, now: Timestamp) -> bool {
+	metering::period(grant.created_at).as_str() <= month
+		&& month <= metering::period(last_held(grant, now)).as_str()
 }
 
 /// The organisations among `organizations` that held a plan grant at any
-/// moment in `month` (`YYYY-MM`): a grant they still have, live or past its
-/// date and not swept, or one that ended in it. No metered overage is
-/// charged to them for that month, on Stripe or on Solana.
+/// moment in `month` (`YYYY-MM`), the month the caller bills: one recorded
+/// in `grant_months`, or a grant row still there, live or past its date and
+/// not swept, that spans it. No metered overage is charged to them for
+/// that month, on Stripe or on Solana.
 ///
 /// # Errors
 ///
@@ -269,8 +293,7 @@ pub(crate) async fn held_grant(
 	month: &str,
 ) -> leptoskit_db::Result<HashSet<Id<Organization>>> {
 	let now = leptoskit_db::now();
-	let mut grants = HashMap::new();
-	let mut marks = HashMap::new();
+	let mut held = HashSet::new();
 
 	for chunk in organizations.chunks(ORGANIZATION_BATCH) {
 		for grant in PlanGrant::query()
@@ -278,58 +301,85 @@ pub(crate) async fn held_grant(
 			.all(db)
 			.await?
 		{
-			grants.insert(grant.organization_id, grant);
+			if spans(&grant, month, now) {
+				held.insert(grant.organization_id);
+			}
 		}
-		for mark in GrantMonth::query()
-			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+		for recorded in GrantMonth::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()) & row.month.eq(month))
 			.all(db)
 			.await?
 		{
-			marks.insert(mark.organization_id, mark);
+			held.insert(recorded.organization_id);
 		}
 	}
 
-	Ok(organizations
-		.iter()
-		.copied()
-		.filter(|id| held_in(grants.get(id), marks.get(id), month, now))
-		.collect())
+	Ok(held)
 }
 
-/// Records that `organization` held a grant in the month of `at`, unless a
-/// later month is recorded already.
-async fn mark_held(
+/// Records that `organization` held a grant in every month from the one
+/// `from` is in to the one `to` is in. A month already recorded stays as
+/// it is.
+async fn mark_months(
 	tx: &Tx,
 	organization: Id<Organization>,
-	at: Timestamp,
+	from: Timestamp,
+	to: Timestamp,
 ) -> leptoskit_db::Result<()> {
-	let month = metering::period(at);
-
-	match GrantMonth::query()
-		.filter(|row| row.organization_id.eq(organization))
-		.first(tx)
-		.await?
-	{
-		Some(mark) if mark.month >= month => Ok(()),
-		Some(mut mark) => {
-			mark.month = month;
-			mark.save(tx).await
+	for month in months(from, to) {
+		NewGrantMonth {
+			organization_id: organization,
+			month,
 		}
-		None => {
-			NewGrantMonth {
-				organization_id: organization,
-				month,
-			}
-			.insert(tx)
-			.await?;
-			Ok(())
-		}
+		.upsert(tx, |row| (row.organization_id, row.month))
+		.await?;
 	}
+
+	Ok(())
 }
 
-/// Deletes `grant`, an ending grant, keeping the month it was last held in.
+/// Records the month that is running at `now` for every organisation whose
+/// grant is live then, so a grant that lives across the end of a month
+/// records each month it lives in. Running it again in the same month
+/// records nothing. Answers how many it recorded.
+async fn mark_live(db: &leptoskit_db::Db, now: Timestamp) -> leptoskit_db::Result<u64> {
+	use leptoskit_db::Connection as _;
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Value;
+
+	let (id, month, at) = match db.dialect() {
+		Dialect::Postgres => ("gen_random_uuid()", "$1::text", "$2::timestamptz"),
+		Dialect::Sqlite => ("randomblob(16)", "?1", "?2"),
+	};
+	let sql = format!(
+		r#"INSERT INTO "grant_months" ("id", "organization_id", "month", "created_at")
+SELECT {id}, "plan_grants"."organization_id", {month}, {at}
+FROM "plan_grants"
+WHERE ("plan_grants"."expires_at" IS NULL OR "plan_grants"."expires_at" > {at})
+	AND NOT EXISTS (
+		SELECT 1 FROM "grant_months"
+		WHERE "grant_months"."organization_id" = "plan_grants"."organization_id"
+			AND "grant_months"."month" = {month}
+	)
+ON CONFLICT DO NOTHING"#
+	);
+	db.execute(leptoskit_db::Statement::new(
+		sql,
+		vec![Value::Text(metering::period(now)), Value::Timestamp(now)],
+	))
+	.await
+}
+
+/// Deletes `grant`, an ending grant, keeping every month it was held in,
+/// from the one it began in to the one of its last moment.
 async fn remove(tx: &Tx, grant: PlanGrant, now: Timestamp) -> leptoskit_db::Result<()> {
-	mark_held(tx, grant.organization_id, last_held(&grant, now)).await?;
+	mark_months(
+		tx,
+		grant.organization_id,
+		grant.created_at,
+		last_held(&grant, now),
+	)
+	.await?;
 	grant.destroy(tx).await
 }
 
@@ -472,7 +522,16 @@ async fn put_in_tx(
 	organization: &mut Organization,
 	terms: Terms,
 ) -> leptoskit_db::Result<Put> {
-	let now = leptoskit_db::now();
+	put_at(tx, organization, terms, leptoskit_db::now()).await
+}
+
+/// [`put_in_tx`] as of `now`.
+async fn put_at(
+	tx: &Tx,
+	organization: &mut Organization,
+	terms: Terms,
+	now: Timestamp,
+) -> leptoskit_db::Result<Put> {
 	let before = organization.plan.clone();
 	settle_at(tx, organization, now).await?;
 	let replaced = match grant_of(tx, organization.id).await? {
@@ -498,7 +557,7 @@ async fn put_in_tx(
 	}
 	.insert(tx)
 	.await?;
-	mark_held(tx, organization.id, now).await?;
+	mark_months(tx, organization.id, now, now).await?;
 	settle_at(tx, organization, now).await?;
 	let from = (organization.plan != before).then_some(before);
 	Ok(Put {
@@ -509,8 +568,7 @@ async fn put_in_tx(
 }
 
 /// [`put_in_tx`] inside a serializable RPC mutation, retrying on a concurrent
-/// unique-key race on `plan_grants(organization_id)` or
-/// `grant_months(organization_id)`.
+/// unique-key race on `plan_grants(organization_id)`.
 async fn put(tx: &Tx, organization: &mut Organization, terms: Terms) -> rpc::Result<Put> {
 	put_in_tx(tx, organization, terms)
 		.await
@@ -518,7 +576,8 @@ async fn put(tx: &Tx, organization: &mut Organization, terms: Terms) -> rpc::Res
 }
 
 /// Starts `organization`, a personal organisation made in `tx`, on the
-/// control plane's trial, when it has one.
+/// control plane's trial, when it has one and no subscription pays for the
+/// organisation.
 ///
 /// # Errors
 ///
@@ -531,6 +590,14 @@ pub(crate) async fn start_trial(
 	let Some(trial) = &services.shipping().trial else {
 		return Ok(());
 	};
+
+	// A grant is never put on an organisation a subscription pays for.
+	if account_of(tx, organization.id)
+		.await?
+		.is_some_and(|account| pays(&account))
+	{
+		return Ok(());
+	}
 
 	put_in_tx(
 		tx,
@@ -764,8 +831,9 @@ pub(crate) async fn granted(
 
 /// Ends every grant past its date, a batch at a time until none is left or
 /// [`SWEEP_ROUNDS`] batches have been ended, and puts each organisation
-/// back on the plan [`decide`] answers. Answers how many ended, and whether
-/// workers should be woken.
+/// back on the plan [`decide`] answers; then records the month that is
+/// running for every grant still live ([`mark_live`]). Answers how many
+/// ended, and whether workers should be woken.
 ///
 /// # Errors
 ///
@@ -805,6 +873,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<(u32, bool)> {
 		}
 	}
 
+	mark_live(services.db(), leptoskit_db::now()).await?;
 	Ok((count, wake))
 }
 
@@ -916,6 +985,30 @@ fn until(expires_at: Option<Timestamp>) -> String {
 	)
 }
 
+/// `Conflict` (`subscribed`) when a subscription pays for `organization`:
+/// a grant is never put over one.
+async fn refuse_paying(tx: &Tx, organization: &Organization) -> rpc::Result<()> {
+	let Some(account) = account_of(tx, organization.id).await?.filter(pays) else {
+		return Ok(());
+	};
+	let paid = account.subscribed_plan.as_deref().map_or_else(
+		|| "a subscription".to_owned(),
+		|plan| format!("the `{plan}` plan"),
+	);
+	Err(rpc::Error::conflict(format!(
+		"subscribed: `{}` already pays for {paid}, and a plan is granted only to an organisation \
+		 nothing pays for",
+		organization.slug
+	)))
+}
+
+/// Puts `organization` on `plan` for `days`, or until revoked, in place of
+/// any grant it has.
+///
+/// # Errors
+///
+/// `organization_not_found`, `plan_not_found`, `unpriced`, `invalid_days`,
+/// `invalid_note`, and `subscribed` when a subscription pays for it.
 pub(crate) async fn grant_plan(
 	cx: &rpc::MutationCx,
 	organization: &str,
@@ -929,6 +1022,7 @@ pub(crate) async fn grant_plan(
 	check_days(days)?;
 	let note = super::operator::check_note(&note, MAX_GRANT_NOTE_LEN)?;
 	let mut organization = organization_named(cx.tx(), organization).await?;
+	refuse_paying(cx.tx(), &organization).await?;
 	let Put {
 		grant,
 		from,
@@ -1015,9 +1109,20 @@ pub(crate) async fn revoke_plan_grant(
 	Ok(revoked)
 }
 
+/// Every grant in force, the soonest to end first. One past its date has
+/// ended, swept or not, and isn't listed.
+///
+/// # Errors
+///
+/// `Forbidden` for anyone but an operator, or when the database fails.
 pub(crate) async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantSummary>> {
 	super::operator::operator(cx.db(), cx.context()).await?;
-	let mut grants = PlanGrant::query().all(cx.db()).await?;
+	// A grant past its date has ended, swept or not.
+	let now = leptoskit_db::now();
+	let mut grants = PlanGrant::query()
+		.filter(|row| row.expires_at.is_null() | row.expires_at.gt(now))
+		.all(cx.db())
+		.await?;
 	grants.sort_by_key(|grant| {
 		(
 			grant.expires_at.is_none(),
@@ -1173,44 +1278,504 @@ mod tests {
 			.expect("a time")
 	}
 
-	fn mark(month: &str) -> GrantMonth {
-		GrantMonth {
-			id: Id::new(),
-			organization_id: Id::new(),
-			month: month.to_owned(),
-			created_at: leptoskit_db::now(),
-			updated_at: leptoskit_db::now(),
-		}
-	}
-
 	#[test]
-	fn a_month_with_a_grant_in_it_stays_known_once_the_grant_ends() {
+	fn a_grant_spans_the_months_from_its_start_to_its_last_moment() {
 		let now = at(12, 15, 12);
 		let since = |grant: &mut PlanGrant, month| grant.created_at = at(month, 1, 9);
 
 		// Held now, and in every month since it began.
 		let mut lasting = grant("team", None);
 		since(&mut lasting, 10);
-		assert!(held_in(Some(&lasting), None, "2026-12", now));
-		assert!(held_in(Some(&lasting), None, "2026-11", now));
-		assert!(!held_in(Some(&lasting), None, "2026-09", now));
+		assert!(spans(&lasting, "2026-12", now));
+		assert!(spans(&lasting, "2026-11", now));
+		assert!(!spans(&lasting, "2026-09", now));
 
 		// Ended this month and not swept yet: this month had it.
 		let mut ended_now = grant("team", Some(at(12, 2, 0)));
 		since(&mut ended_now, 11);
-		assert!(held_in(Some(&ended_now), None, "2026-12", now));
+		assert!(spans(&ended_now, "2026-12", now));
 
 		// Ended at the very start of this month: the last moment it was held
 		// was last month's.
 		let mut ended_before = grant("team", Some(at(12, 1, 0)));
 		since(&mut ended_before, 11);
 		assert_eq!(metering::period(last_held(&ended_before, now)), "2026-11");
-		assert!(!held_in(Some(&ended_before), None, "2026-12", now));
-		assert!(held_in(Some(&ended_before), None, "2026-11", now));
+		assert!(!spans(&ended_before, "2026-12", now));
+		assert!(spans(&ended_before, "2026-11", now));
 
-		// Once the row is gone, only the mark says so.
-		assert!(held_in(None, Some(&mark("2026-12")), "2026-12", now));
-		assert!(!held_in(None, Some(&mark("2026-11")), "2026-12", now));
-		assert!(!held_in(None, None, "2026-12", now));
+		// Every month between two moments, across a year's end.
+		assert_eq!(months(at(11, 30, 23), at(11, 30, 23)), ["2026-11"]);
+		assert_eq!(
+			months(at(10, 20, 0), at(12, 1, 0)),
+			["2026-10", "2026-11", "2026-12"]
+		);
+		let january = {
+			use chrono::TimeZone as _;
+			chrono::Utc
+				.with_ymd_and_hms(2027, 1, 3, 0, 0, 0)
+				.single()
+				.expect("a time")
+		};
+		assert_eq!(months(at(12, 31, 23), january), ["2026-12", "2027-01"]);
+		assert_eq!(months(january, at(12, 31, 23)), ["2026-12"]);
+	}
+
+	/// A payment provider that takes metered usage and nothing else.
+	#[derive(Debug, Default)]
+	struct Meters(std::sync::Mutex<Vec<String>>);
+
+	impl Meters {
+		fn reported(&self) -> Vec<String> {
+			self.0.lock().expect("the meters").clone()
+		}
+	}
+
+	fn away<'a, T: Send + 'a>() -> super::super::payments::Call<'a, T> {
+		Box::pin(async { Err(super::super::payments::PaymentError::Unavailable) })
+	}
+
+	impl super::super::payments::Payments for Meters {
+		fn customer(
+			&self,
+			_: super::super::payments::NewCustomer,
+		) -> super::super::payments::Call<'_, String> {
+			away()
+		}
+
+		fn checkout<'a>(
+			&'a self,
+			_: super::super::payments::Checkout<'a>,
+		) -> super::super::payments::Call<'a, String> {
+			away()
+		}
+
+		fn portal<'a>(
+			&'a self,
+			_: &'a str,
+			_: &'a str,
+		) -> super::super::payments::Call<'a, String> {
+			away()
+		}
+
+		fn subscription<'a>(
+			&'a self,
+			_: &'a str,
+		) -> super::super::payments::Call<'a, super::super::payments::Subscription> {
+			away()
+		}
+
+		fn charge_customer<'a>(
+			&'a self,
+			_: &'a str,
+		) -> super::super::payments::Call<'a, Option<String>> {
+			away()
+		}
+
+		fn report_meter_event<'a>(
+			&'a self,
+			event: super::super::payments::MeterEvent<'a>,
+		) -> super::super::payments::Call<'a, ()> {
+			self.0
+				.lock()
+				.expect("the meters")
+				.push(event.identifier.to_owned());
+			Box::pin(async { Ok(()) })
+		}
+	}
+
+	/// A control plane's services over a migrated SQLite database, with no
+	/// routes: `pro` sold through Stripe with Linux build minutes metered
+	/// past its two included, and through Solana with overage, at a minor
+	/// unit a minute.
+	struct Bench {
+		services: Services,
+		meters: std::sync::Arc<Meters>,
+		_store: tempfile::TempDir,
+	}
+
+	impl Bench {
+		async fn new() -> Self {
+			let store = tempfile::tempdir().expect("a store");
+			let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+			let meters = std::sync::Arc::new(Meters::default());
+			let catalogue = crate::server::catalogue_from_json(
+				r#"{
+					"currency": "usd",
+					"plans": [
+						{ "id": "hobby", "name": "Hobby", "monthly": 0 },
+						{
+							"id": "pro", "name": "Pro", "monthly": 2000,
+							"allowances": { "build_minutes_linux": 2 },
+							"spend_cap": 5000
+						},
+						{ "id": "staff", "name": "Staff" }
+					],
+					"meters": { "build_minutes_linux": { "minor": 1 } }
+				}"#,
+			)
+			.expect("a catalogue");
+			let shipping = super::super::Shipping {
+				store: super::super::storage::ObjectStore::new(
+					&super::super::storage::StorageConfig::Local {
+						directory: store.path().to_path_buf(),
+					},
+					"http://127.0.0.1:0",
+				)
+				.expect("a local store"),
+				apps_domain: "apps.example.test".to_owned(),
+				registry: "registry.example.test".to_owned(),
+				catalogue: Some(catalogue),
+				trial: None,
+				settings: super::super::ShippingSettings::default(),
+				jobs: std::sync::Arc::new(tokio::sync::Notify::new()),
+				_jobs_listener: None,
+				redactions: std::sync::Arc::from([]),
+				vault: super::super::vault::Vault::new(
+					leptoskit_auth::Keys::parse(&format!("test:{}", "A".repeat(43)))
+						.expect("a vault key"),
+				),
+				resolver: std::sync::Arc::new(
+					super::super::dns::DnsOverHttps::new("https://cloudflare-dns.com/dns-query")
+						.expect("a resolver"),
+				),
+				payments: Some(super::super::payments::PaymentsConfig {
+					provider: meters.clone(),
+					webhook_secret: "whsec_a_secret_nobody_guesses".to_owned(),
+					livemode: false,
+					prices: std::collections::BTreeMap::from([(
+						"pro".to_owned(),
+						"price_pro".to_owned(),
+					)]),
+					meter_events: std::collections::BTreeMap::from([(
+						"build_minutes_linux".to_owned(),
+						"lk_build_minutes_linux".to_owned(),
+					)]),
+					automatic_tax: false,
+				}),
+				solana_payments: Some(super::super::solana_payments::SolanaPaymentsConfig {
+					rpc: std::sync::Arc::new(super::super::solana_payments::FakeSolanaRpc::new()),
+					rpc_url_public: "https://api.devnet.solana.com".to_owned(),
+					cluster: "devnet".to_owned(),
+					program_id: crate::solana::subscriptions_program_id(),
+					merchant: crate::solana::SolanaAddress::from_bytes([1; 32]),
+					mint: crate::solana::usdc_devnet_mint(),
+					token_program: crate::solana::spl_token_program_id(),
+					plans: std::collections::BTreeMap::new(),
+					allow_overages: true,
+					collection_rate: None,
+				}),
+				rates: super::super::RateLimits::default(),
+				throttle: std::sync::Arc::default(),
+				distributed_throttle: false,
+				client_ip_header: None,
+			};
+			let services = Services::new(
+				&db,
+				super::super::SharedMailer::new(leptoskit_auth::Mailbox::new()),
+				"http://127.0.0.1",
+				super::super::DEFAULT_REGION,
+				false,
+				shipping,
+			);
+			Self {
+				services,
+				meters,
+				_store: store,
+			}
+		}
+
+		fn db(&self) -> &leptoskit_db::Db {
+			self.services.db()
+		}
+
+		/// An organisation on `pro`, paid for by a running subscription on
+		/// `provider`, that used `minutes` of Linux builds in `month`: three
+		/// past what `pro` includes when `minutes` is five.
+		async fn paying(
+			&self,
+			slug: &str,
+			provider: &str,
+			month: &str,
+			minutes: i64,
+		) -> (Organization, BillingAccount) {
+			let organization = crate::tables::NewOrganization {
+				slug: slug.to_owned(),
+				name: slug.to_owned(),
+				plan: "pro".to_owned(),
+				personal_owner: None,
+				created_by: Id::new(),
+			}
+			.insert(self.db())
+			.await
+			.expect("an organisation");
+			let stripe = provider == "stripe";
+			let account = crate::tables::NewBillingAccount {
+				organization_id: organization.id,
+				spend_cap: None,
+				customer: stripe.then(|| format!("cus_{slug}")),
+				subscription: stripe.then(|| format!("sub_{slug}")),
+				status: Some(SubscriptionStatus::Active.code().to_owned()),
+				period_end: None,
+				cancel_at_period_end: None,
+				provider: Some(provider.to_owned()),
+				solana_subscriber: None,
+				solana_plan_pda: None,
+				solana_delegation_pda: None,
+				solana_authority_pda: None,
+				solana_mint: None,
+				solana_tx_signature: None,
+				subscribed_plan: Some("pro".to_owned()),
+			}
+			.insert(self.db())
+			.await
+			.expect("a billing account");
+			crate::tables::NewUsageTotal {
+				organization_id: organization.id,
+				project_id: Id::from_uuid(uuid::Uuid::nil()),
+				period: month.to_owned(),
+				meter: crate::pricing::Meter::LinuxBuildMinutes.code().to_owned(),
+				quantity: minutes,
+			}
+			.insert(self.db())
+			.await
+			.expect("usage");
+			(organization, account)
+		}
+
+		/// Puts `staff` on `organization` at `at`, ending at `ends`, as an
+		/// operator's grant is put.
+		async fn grant(
+			&self,
+			organization: &mut Organization,
+			at: Timestamp,
+			ends: Option<Timestamp>,
+		) {
+			let tx = self.db().begin().await.expect("a transaction");
+			let Put { grant, .. } = put_at(
+				&tx,
+				organization,
+				Terms {
+					plan: "staff".to_owned(),
+					days: None,
+					trial: false,
+					note: String::new(),
+					granted_by: None,
+					invite: None,
+				},
+				at,
+			)
+			.await
+			.expect("a grant");
+			PlanGrant::update()
+				.filter(|row| row.id.eq(grant.id))
+				.set(|row| row.created_at, at)
+				.set(|row| row.expires_at, ends)
+				.run(&tx)
+				.await
+				.expect("its dates");
+			tx.commit().await.expect("committed");
+		}
+
+		/// What the sweeper does for `organization` at `now`: ends its grant
+		/// when it is past its date, then records the month that is running
+		/// for every grant still live.
+		async fn sweep_at(&self, organization: &mut Organization, now: Timestamp) {
+			let tx = self.db().begin().await.expect("a transaction");
+			settle_at(&tx, organization, now).await.expect("settled");
+			tx.commit().await.expect("committed");
+			mark_live(self.db(), now).await.expect("live months");
+		}
+
+		/// The months recorded for `organization`, in order.
+		async fn months(&self, organization: Id<Organization>) -> Vec<String> {
+			let mut months: Vec<String> = GrantMonth::query()
+				.filter(|row| row.organization_id.eq(organization))
+				.all(self.db())
+				.await
+				.expect("months")
+				.into_iter()
+				.map(|row| row.month)
+				.collect();
+			months.sort();
+			months
+		}
+	}
+
+	fn at_minute(month: u32, day: u32, hour: u32, minute: u32) -> Timestamp {
+		use chrono::TimeZone as _;
+		chrono::Utc
+			.with_ymd_and_hms(2026, month, day, hour, minute, 0)
+			.single()
+			.expect("a time")
+	}
+
+	/// An export of November begins a minute before midnight. Before it
+	/// reaches the account, a grant held through November ends in December
+	/// and is swept. November's overage is still not exported, nor is
+	/// December's; an organisation that held no grant is exported as
+	/// before.
+	#[tokio::test]
+	async fn a_month_being_exported_keeps_a_grant_that_ends_in_the_next() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-11", 5).await;
+		bench.paying("paying", "stripe", "2026-11", 5).await;
+		bench
+			.grant(
+				&mut granted,
+				at_minute(11, 10, 9, 0),
+				Some(at_minute(12, 1, 0, 30)),
+			)
+			.await;
+		let started = at_minute(11, 30, 23, 59);
+
+		bench.sweep_at(&mut granted, at_minute(12, 1, 0, 31)).await;
+		assert_eq!(bench.months(granted.id).await, ["2026-11", "2026-12"]);
+		super::super::subscriptions::export_month(&bench.services, "2026-11", started)
+			.await
+			.expect("an export");
+
+		let reported = bench.meters.reported();
+		assert_eq!(reported.len(), 1, "{reported:?}");
+		assert!(
+			!reported
+				.iter()
+				.any(|identifier| identifier.contains(&granted.id.uuid().to_string())),
+			"{reported:?}"
+		);
+	}
+
+	/// A Solana collection quoted for November once a grant held through
+	/// November has ended in December charges no overage for November.
+	#[tokio::test]
+	async fn a_solana_quote_for_a_month_keeps_a_grant_that_ends_in_the_next() {
+		let bench = Bench::new().await;
+		let (mut granted, account) = bench.paying("granted", "solana", "2026-11", 5).await;
+		let (paying, paying_account) = bench.paying("paying", "solana", "2026-11", 5).await;
+		bench
+			.grant(
+				&mut granted,
+				at_minute(11, 10, 9, 0),
+				Some(at_minute(12, 1, 0, 30)),
+			)
+			.await;
+		bench.sweep_at(&mut granted, at_minute(12, 1, 0, 31)).await;
+
+		let shipping = bench.services.shipping();
+		let (overage, _) = super::super::billing::pending_solana_overage(
+			bench.db(),
+			shipping,
+			&granted,
+			&account,
+			"2026-11",
+		)
+		.await
+		.expect("a quote");
+		assert_eq!(overage, 0);
+		let (overage, _) = super::super::billing::pending_solana_overage(
+			bench.db(),
+			shipping,
+			&paying,
+			&paying_account,
+			"2026-11",
+		)
+		.await
+		.expect("a quote");
+		assert_eq!(overage, 3, "five minutes, two of them included");
+	}
+
+	/// A grant that ends exactly as December begins was last held in
+	/// November: December isn't recorded, and is billed.
+	#[tokio::test]
+	async fn a_grant_that_ends_as_a_month_begins_records_only_the_month_before() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-12", 5).await;
+		bench
+			.grant(
+				&mut granted,
+				at_minute(11, 10, 9, 0),
+				Some(at_minute(12, 1, 0, 0)),
+			)
+			.await;
+		bench.sweep_at(&mut granted, at_minute(12, 2, 0, 0)).await;
+
+		assert_eq!(bench.months(granted.id).await, ["2026-11"]);
+		assert!(
+			held_grant(bench.db(), &[granted.id], "2026-11")
+				.await
+				.expect("held")
+				.contains(&granted.id)
+		);
+		assert!(
+			held_grant(bench.db(), &[granted.id], "2026-12")
+				.await
+				.expect("held")
+				.is_empty()
+		);
+	}
+
+	/// A grant put in October and live through two months' ends records
+	/// October, November and December as the sweeper meets each, once.
+	#[tokio::test]
+	async fn a_grant_live_across_two_months_ends_records_all_three() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-12", 5).await;
+		bench
+			.grant(&mut granted, at_minute(10, 20, 9, 0), None)
+			.await;
+		assert_eq!(bench.months(granted.id).await, ["2026-10"]);
+
+		for day in [1, 15] {
+			bench.sweep_at(&mut granted, at_minute(11, day, 0, 5)).await;
+		}
+		bench.sweep_at(&mut granted, at_minute(12, 1, 0, 5)).await;
+		assert_eq!(
+			mark_live(bench.db(), at_minute(12, 1, 0, 6))
+				.await
+				.expect("live months"),
+			0,
+			"a month already recorded"
+		);
+		assert_eq!(
+			bench.months(granted.id).await,
+			["2026-10", "2026-11", "2026-12"]
+		);
+	}
+
+	/// A month recorded long ago never keeps overage from a later month in
+	/// which no grant was held.
+	#[tokio::test]
+	async fn an_old_grant_month_never_keeps_a_later_one_from_its_overage() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("granted", "stripe", "2026-12", 5).await;
+		bench
+			.grant(
+				&mut granted,
+				at_minute(10, 1, 9, 0),
+				Some(at_minute(10, 20, 0, 0)),
+			)
+			.await;
+		bench.sweep_at(&mut granted, at_minute(10, 21, 0, 0)).await;
+		assert_eq!(bench.months(granted.id).await, ["2026-10"]);
+		assert!(
+			held_grant(bench.db(), &[granted.id], "2026-12")
+				.await
+				.expect("held")
+				.is_empty()
+		);
+
+		super::super::subscriptions::export_month(
+			&bench.services,
+			"2026-12",
+			at_minute(12, 5, 0, 0),
+		)
+		.await
+		.expect("an export");
+		assert_eq!(
+			bench.meters.reported(),
+			[format!(
+				"lk:{}:2026-12:build_minutes_linux:3",
+				granted.id.uuid()
+			)]
+		);
 	}
 }

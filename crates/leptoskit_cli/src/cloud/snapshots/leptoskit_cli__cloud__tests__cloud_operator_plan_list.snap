@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Lists every grant, the soonest to end first
+Lists the live grants, the soonest to end first
 
 Usage: list [OPTIONS]
 

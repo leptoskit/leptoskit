@@ -808,7 +808,15 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 	assert_eq!(subscription().await["plan"], "hobby");
 
 	// A plan an operator granted isn't the provider's to take away: the
-	// grant outlasts the subscription ending.
+	// grant outlasts a subscription started after it ending.
+	let ops = super::shipping::operator(app).await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "note": "by agreement" }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
 	till.subscribe("sub_4", "cus_1", SubscriptionStatus::Active, PRO_PRICE);
 	assert_eq!(
 		send(
@@ -820,14 +828,6 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 		.await,
 		200
 	);
-	let ops = super::shipping::operator(app).await;
-	app.call(
-		"grant_plan",
-		json!({ "organization": org, "plan": "pro", "note": "by agreement" }),
-		As::Session(&ops),
-	)
-	.await
-	.expect(200);
 	till.subscribe("sub_4", "cus_1", SubscriptionStatus::Canceled, PRO_PRICE);
 	assert_eq!(
 		send(
