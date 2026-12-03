@@ -697,19 +697,18 @@ impl Style {
 	/// Whether this is [`Style::default`], bit for bit.
 	///
 	/// Faster than `*self == Style::default()`: it compares each field with
-	/// a constant, without stopping early and without building a default,
-	/// and a renderer asks it of each element it sends. A length of `-0.0`
-	/// where the default has `0.0` is not the default here, so a caller that
-	/// skips default styles sends that one, which lays out the same.
+	/// a constant, without building a default, and stops at the first field
+	/// that differs. A renderer asks it of each element it sends. A length of
+	/// `-0.0` where the default has `0.0` is not the default here, so a
+	/// caller that skips default styles sends that one, which lays out the
+	/// same.
 	#[must_use]
-	#[expect(
-		clippy::needless_bitwise_bool,
-		reason = "every field is checked without branching, which is faster than stopping at the \
-		          first difference when most styles are the default"
-	)]
 	pub fn is_default(&self) -> bool {
 		// Destructured in full, so a new field cannot be left out. The
-		// values match `Default`, which a test holds them to.
+		// values match `Default`, which a test holds them to. Inside the
+		// native guest's interpreter, a branch on each field costs less than
+		// combining every comparison before one branch, even when every
+		// field is the default.
 		let Self {
 			display,
 			position,
@@ -741,43 +740,43 @@ impl Style {
 		} = self;
 		let auto = |dimension: &Dimension| matches!(dimension, Dimension::Auto);
 		let all_auto = |rect: &Rect<Dimension>| {
-			auto(&rect.top) & auto(&rect.right) & auto(&rect.bottom) & auto(&rect.left)
+			auto(&rect.top) && auto(&rect.right) && auto(&rect.bottom) && auto(&rect.left)
 		};
 		let zero_points = |dimension: &Dimension| matches!(dimension, Dimension::Points(points) if points.to_bits() == 0);
 
 		(*display == Display::Flex)
-			& (*position == PositionType::Relative)
-			& (*direction == Direction::Ltr)
-			& (*flex_direction == FlexDirection::Column)
-			& (*justify_content == JustifyContent::FlexStart)
-			& (*align_items == Align::Stretch)
-			& (*align_self == Align::Auto)
-			& (*align_content == Align::Auto)
-			& (*flex_wrap == FlexWrap::NoWrap)
-			& (*overflow == Overflow::Visible)
-			& (*box_sizing == BoxSizing::BorderBox)
-			& ((flex_grow.to_bits() | flex_shrink.to_bits()) == 0)
-			& auto(flex_basis)
-			& all_auto(gap)
-			& auto(width)
-			& auto(height)
-			& auto(min_width)
-			& auto(max_width)
-			& auto(min_height)
-			& auto(max_height)
-			& aspect_ratio.is_none()
-			& all_auto(inset)
-			& zero_points(&margin.top)
-			& zero_points(&margin.right)
-			& zero_points(&margin.bottom)
-			& zero_points(&margin.left)
-			& all_auto(padding)
-			& ((border.top.to_bits()
+			&& (*position == PositionType::Relative)
+			&& (*direction == Direction::Ltr)
+			&& (*flex_direction == FlexDirection::Column)
+			&& (*justify_content == JustifyContent::FlexStart)
+			&& (*align_items == Align::Stretch)
+			&& (*align_self == Align::Auto)
+			&& (*align_content == Align::Auto)
+			&& (*flex_wrap == FlexWrap::NoWrap)
+			&& (*overflow == Overflow::Visible)
+			&& (*box_sizing == BoxSizing::BorderBox)
+			&& ((flex_grow.to_bits() | flex_shrink.to_bits()) == 0)
+			&& auto(flex_basis)
+			&& all_auto(gap)
+			&& auto(width)
+			&& auto(height)
+			&& auto(min_width)
+			&& auto(max_width)
+			&& auto(min_height)
+			&& auto(max_height)
+			&& aspect_ratio.is_none()
+			&& all_auto(inset)
+			&& zero_points(&margin.top)
+			&& zero_points(&margin.right)
+			&& zero_points(&margin.bottom)
+			&& zero_points(&margin.left)
+			&& all_auto(padding)
+			&& ((border.top.to_bits()
 				| border.right.to_bits()
 				| border.bottom.to_bits()
 				| border.left.to_bits())
 				== 0)
-			& grid.is_none()
+			&& grid.is_none()
 	}
 }
 
