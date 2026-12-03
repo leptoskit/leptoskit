@@ -828,6 +828,20 @@ where
 	}
 }
 
+impl<Inner, Prev, T, Read, Write> Subfield<Inner, Prev, T, Read, Write> {
+	/// Constructs a reactive field projection over any [`StoreAccess`] handle.
+	#[must_use]
+	pub fn new(inner: Inner, index: usize, read: Read, write: Write) -> Self {
+		Self {
+			inner,
+			path: vec![index],
+			read,
+			write,
+			_marker: PhantomData,
+		}
+	}
+}
+
 impl<Inner, Prev, T, Read, Write> Subfield<Inner, Prev, T, Read, Write>
 where
 	Inner: StoreAccess<Value = Prev>,
@@ -855,12 +869,27 @@ where
 		ReadF: Fn(&T) -> &F + Clone + Send + Sync + 'static,
 		WriteF: Fn(&mut T) -> &mut F + Clone + Send + Sync + 'static,
 	{
-		Subfield {
-			inner: self,
-			path: vec![index],
-			read,
-			write,
-			_marker: PhantomData,
+		Subfield::new(self, index, read, write)
+	}
+
+	/// Diffs `next` against this subfield's value and notifies only changed
+	/// nested paths.
+	#[track_caller]
+	pub fn patch(&self, next: T)
+	where
+		T: PatchField,
+	{
+		let mut path = self.full_path();
+		let mut changed = Vec::new();
+		if self
+			.try_write_level(|slot| slot.patch_field(next, &mut path, &mut changed))
+			.is_some()
+		{
+			graph::batch(|| {
+				for changed_path in &changed {
+					self.inner.notify_path(changed_path);
+				}
+			});
 		}
 	}
 }

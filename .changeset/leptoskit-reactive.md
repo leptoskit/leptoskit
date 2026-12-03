@@ -2,7 +2,7 @@
 "leptoskit_reactive": minor
 ---
 
-# Internalize the reactive graph and causal observability in `leptoskit_reactive`
+# Add `leptoskit_reactive` core and causal observability
 
 Adds the new `leptoskit_reactive` crate as the foundation for decoupling `leptoskit` from upstream `reactive_graph`, `reactive_stores`, `hydration_context`, and `any_spawner`:
 

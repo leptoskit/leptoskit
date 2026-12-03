@@ -70,6 +70,7 @@ pub use signal::signal;
 pub use store::ArcStore;
 pub use store::PatchField;
 pub use store::Store;
+pub use store::StoreAccess;
 pub use store::StorePath;
 pub use store::Subfield;
 pub use stored_value::LocalStoredValue;
