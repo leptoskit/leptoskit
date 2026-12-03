@@ -1,5 +1,7 @@
 //! The `autoscroll` and `busy` feed: 2,000 cards in leptoskit's virtual list.
 
+use std::ops::RangeInclusive;
+
 use leptoskit::prelude::Color;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Text;
@@ -29,10 +31,7 @@ const OVERSCAN: usize = 4;
 /// target when it sets one.
 #[component]
 pub fn FeedList(arena: &Arena, feed: &Feed) -> Element {
-	let mut virtualizer =
-		Virtualizer::new(VirtualOptions::fixed(LENGTH, ITEM_HEIGHT).with_overscan(OVERSCAN));
-	virtualizer.set_viewport(VIEWPORT_HEIGHT);
-	virtualizer.scroll_to(feed.offset);
+	let virtualizer = window_at(feed.offset);
 	let arena = arena.clone();
 	// Each row shows nothing but its index, as the React Native app keeps its
 	// rows with `memo`, so a scroll that keeps the window skips it whole.
@@ -52,9 +51,19 @@ pub fn FeedList(arena: &Arena, feed: &Feed) -> Element {
 	}
 }
 
+/// The feed's window at `offset`.
+fn window_at(offset: f64) -> Virtualizer {
+	let mut virtualizer =
+		Virtualizer::new(VirtualOptions::fixed(LENGTH, ITEM_HEIGHT).with_overscan(OVERSCAN));
+	virtualizer.set_viewport(VIEWPORT_HEIGHT);
+	virtualizer.scroll_to(offset);
+	virtualizer
+}
+
 /// Records where the list scrolled. The window is rebuilt only when the
-/// offset moved from the one it was built around, so the report of an
-/// offset the scenario set itself costs no render.
+/// offset moved to other rows than the ones it was built around, so the
+/// report of an offset the scenario set itself costs no render, and
+/// neither does a move that keeps every row.
 fn scrolled(arena: &Arena, offset: f64) {
 	let moved = {
 		let mut model = arena.read();
@@ -62,7 +71,7 @@ fn scrolled(arena: &Arena, offset: f64) {
 			return;
 		};
 		feed.reported = offset;
-		(feed.offset - offset).abs() >= 0.5
+		(feed.offset - offset).abs() >= 0.5 && rows(offset) != rows(feed.offset)
 	};
 
 	if moved {
@@ -72,6 +81,13 @@ fn scrolled(arena: &Arena, offset: f64) {
 			}
 		});
 	}
+}
+
+/// The rows the feed builds at `offset`.
+fn rows(offset: f64) -> Option<RangeInclusive<usize>> {
+	window_at(offset)
+		.range()
+		.expect("a fixed estimate is valid")
 }
 
 /// Item `i`: a 40 pt square in `hsl(i * 37 % 360, 60%, 50%)`, its title, and

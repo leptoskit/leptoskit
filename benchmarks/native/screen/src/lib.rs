@@ -28,6 +28,7 @@ mod abi;
 mod web;
 
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 
 use leptoskit_native::Element;
 use leptoskit_native::components::Text;
@@ -64,8 +65,8 @@ enum Screen {
 	Ticker(u64),
 	Cards(Vec<Card>),
 	/// The feed, kept from one scroll to the next so it knows how fast it
-	/// moves.
-	Feed(Virtualizer),
+	/// moves, and the rows a scroll last rendered: none before the first.
+	Feed(Box<Virtualizer>, Option<RangeInclusive<usize>>),
 }
 
 impl Screen {
@@ -84,7 +85,7 @@ fn screen() -> Element {
 		let body = match screen {
 			Screen::Ticker(frame) => ticker(*frame),
 			Screen::Cards(cards) => cards_list(cards),
-			Screen::Feed(virtualizer) => feed(virtualizer),
+			Screen::Feed(virtualizer, _) => feed(virtualizer),
 		};
 
 		View()
@@ -162,14 +163,25 @@ fn feed(virtualizer: &Virtualizer) -> Element {
 }
 
 /// Records where the feed scrolled and renders the window there. A report
-/// of the offset the window was already built around changes nothing.
+/// of the offset the window was already built around changes nothing, and
+/// neither does a move that keeps the rows the feed last rendered: the
+/// native turn skips its render for both.
 fn scrolled(offset: f64) {
 	let moved = SCREEN.with_borrow_mut(|screen| {
 		match screen {
-			Screen::Feed(virtualizer) if (virtualizer.scroll_offset() - offset).abs() >= 0.5 => {
+			Screen::Feed(virtualizer, shown)
+				if (virtualizer.scroll_offset() - offset).abs() >= 0.5 =>
+			{
 				virtualizer.set_viewport(feed_viewport());
 				virtualizer.scroll_to(offset);
-				true
+				let rows = virtualizer.range().expect("a fixed estimate is valid");
+
+				if rows == *shown {
+					false
+				} else {
+					*shown = rows;
+					true
+				}
 			}
 			_ => false,
 		}
@@ -177,6 +189,9 @@ fn scrolled(offset: f64) {
 
 	if moved {
 		changed();
+	} else {
+		#[cfg(feature = "guest")]
+		leptoskit_native::guest::unchanged();
 	}
 }
 
@@ -235,7 +250,7 @@ pub fn apply(step: Step) -> bool {
 			Step::Tick => {
 				match screen {
 					Screen::Ticker(frame) => *frame += 1,
-					Screen::Cards(_) | Screen::Feed(_) => *screen = Screen::Ticker(1),
+					Screen::Cards(_) | Screen::Feed(..) => *screen = Screen::Ticker(1),
 				}
 			}
 			Step::CreateCards => {
@@ -260,7 +275,7 @@ pub fn apply(step: Step) -> bool {
 				}
 			}
 			Step::ClearCards => *screen = Screen::empty_cards(),
-			Step::ShowFeed => *screen = Screen::Feed(top_of_feed()),
+			Step::ShowFeed => *screen = Screen::Feed(Box::new(top_of_feed()), None),
 		}
 
 		true

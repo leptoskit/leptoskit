@@ -2,6 +2,7 @@
 //! core, following `TanStack Virtual`'s model.
 
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -509,43 +510,9 @@ impl Virtualizer {
 	/// Empty when the viewport has no size yet or the count is zero.
 	pub fn items(&self) -> Result<Vec<VirtualItem>, InvalidEstimate> {
 		self.with_layout(|layout| {
-			let offset = self.clamped_offset(layout);
-			let lead = if self.travel.abs() <= self.viewport {
-				self.travel
-			} else {
-				0.0
-			};
-			// The viewport stretched over where the next move would take it.
-			let start = (offset + lead.min(0.0)).max(0.0);
-			let end = offset + self.viewport + lead.max(0.0);
-			let Some((first, last)) = Self::visible_range(layout, start, end - start) else {
+			let Some((first, last)) = self.window(layout) else {
 				return Vec::new();
 			};
-			// Items of one size cross a span in one of two counts, depending
-			// on where their edges fall. While the list moves, building the
-			// larger count keeps the window one size, so a recycling list
-			// moves a row from one edge to the other rather than creating one
-			// on one frame and deleting it on the next.
-			let last = match layout {
-				Layout::Uniform { size, .. } if lead != 0.0 => {
-					let most = ((end - start) / size).ceil() as usize + 1;
-					last.max(first.saturating_add(most - 1))
-				}
-				Layout::Uniform { .. } | Layout::Table(_) => last,
-			};
-
-			// The side a moving list leaves needs only cover a turn back, so
-			// it keeps one item of overscan and the work goes ahead.
-			let behind = self.overscan.min(1);
-			let (before, after) = if lead > 0.0 {
-				(behind, self.overscan)
-			} else if lead < 0.0 {
-				(self.overscan, behind)
-			} else {
-				(self.overscan, self.overscan)
-			};
-			let first = first.saturating_sub(before);
-			let last = last.saturating_add(after).min(layout.len() - 1);
 
 			(first..=last)
 				.map(|index| {
@@ -558,6 +525,60 @@ impl Virtualizer {
 				})
 				.collect()
 		})
+	}
+
+	/// The indexes [`items`](Self::items) returns, first to last, or `None`
+	/// when it returns none.
+	///
+	/// This is the cheap way to ask whether a scroll changed the window:
+	/// across a change of only the offset or the viewport, the same range
+	/// means the same items, so a screen that rebuilds from them can skip a
+	/// scroll that keeps it. Compare the range before and after
+	/// [`scroll_to`](Self::scroll_to) rather than the items, which this does
+	/// not allocate.
+	pub fn range(&self) -> Result<Option<RangeInclusive<usize>>, InvalidEstimate> {
+		self.with_layout(|layout| self.window(layout).map(|(first, last)| first..=last))
+	}
+
+	/// The first and last index [`items`](Self::items) returns.
+	fn window(&self, layout: &Layout<'_>) -> Option<(usize, usize)> {
+		let offset = self.clamped_offset(layout);
+		let lead = if self.travel.abs() <= self.viewport {
+			self.travel
+		} else {
+			0.0
+		};
+		// The viewport stretched over where the next move would take it.
+		let start = (offset + lead.min(0.0)).max(0.0);
+		let end = offset + self.viewport + lead.max(0.0);
+		let (first, last) = Self::visible_range(layout, start, end - start)?;
+		// Items of one size cross a span in one of two counts, depending
+		// on where their edges fall. While the list moves, building the
+		// larger count keeps the window one size, so a recycling list
+		// moves a row from one edge to the other rather than creating one
+		// on one frame and deleting it on the next.
+		let last = match layout {
+			Layout::Uniform { size, .. } if lead != 0.0 => {
+				let most = ((end - start) / size).ceil() as usize + 1;
+				last.max(first.saturating_add(most - 1))
+			}
+			Layout::Uniform { .. } | Layout::Table(_) => last,
+		};
+
+		// The side a moving list leaves needs only cover a turn back, so
+		// it keeps one item of overscan and the work goes ahead.
+		let behind = self.overscan.min(1);
+		let (before, after) = if lead > 0.0 {
+			(behind, self.overscan)
+		} else if lead < 0.0 {
+			(self.overscan, behind)
+		} else {
+			(self.overscan, self.overscan)
+		};
+		let first = first.saturating_sub(before);
+		let last = last.saturating_add(after).min(layout.len() - 1);
+
+		Some((first, last))
 	}
 
 	/// The content size along the scrolling axis: padding, every item, and

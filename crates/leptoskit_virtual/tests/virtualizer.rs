@@ -113,6 +113,72 @@ fn a_fresh_virtualizer_builds_nothing_ahead() {
 }
 
 #[test]
+fn the_range_names_the_items_a_scroll_builds() {
+	// Uniform rows place the window by arithmetic, per-item estimates
+	// through the table; the range follows both, at rest and moving, ahead
+	// either way and on a jump.
+	let fixed = VirtualOptions::fixed(1000, 50.0).with_overscan(3);
+	let table = VirtualOptions {
+		estimate: Estimate::PerItem(Arc::new(|index: usize| 40.0 + (index % 3) as f64 * 10.0)),
+		overscan: 2,
+		..VirtualOptions::fixed(1000, 0.0)
+	};
+
+	for options in [fixed, table] {
+		let mut virtualizer = Virtualizer::new(options);
+		virtualizer.set_viewport(400.0);
+
+		for offset in [
+			0.0, 1_000.0, 1_010.0, 1_150.0, 1_050.0, 20_000.0, 20_100.0, 20_100.0, 0.0,
+		] {
+			virtualizer.scroll_to(offset);
+			let items = indexes(&virtualizer);
+			let range = virtualizer.range().expect("the estimate is valid");
+			assert_eq!(
+				range.map(Iterator::collect::<Vec<_>>),
+				Some(items),
+				"at {offset}"
+			);
+		}
+	}
+}
+
+#[test]
+fn a_scroll_inside_the_window_keeps_its_range() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0).with_overscan(3));
+	virtualizer.set_viewport(400.0);
+	virtualizer.scroll_to(1_000.0);
+	virtualizer.scroll_to(1_020.0);
+	let before = virtualizer.range();
+
+	// The same move again lands inside the items already built: nothing
+	// to render. Another 30 points brings in the next row.
+	virtualizer.scroll_to(1_040.0);
+	assert_eq!(virtualizer.range(), before);
+	virtualizer.scroll_to(1_070.0);
+	assert_ne!(virtualizer.range(), before);
+}
+
+#[test]
+fn a_list_that_builds_nothing_has_no_range() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10, 50.0));
+	virtualizer.scroll_to(0.0);
+	assert_eq!(virtualizer.range(), Ok(None), "no viewport yet");
+
+	let virtualizer = mounted(0, 50.0, 400.0, 0.0);
+	assert_eq!(virtualizer.range(), Ok(None), "no items");
+
+	let virtualizer = mounted(10, 0.0, 400.0, 0.0);
+	assert_eq!(
+		virtualizer.range(),
+		Err(InvalidEstimate {
+			index: 0,
+			value: 0.0
+		})
+	);
+}
+
+#[test]
 fn an_unknown_viewport_renders_nothing() {
 	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10, 50.0));
 	virtualizer.scroll_to(0.0);

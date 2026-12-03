@@ -76,6 +76,23 @@ MemoVirtualList(
 
 `deps` must name everything the row shows: like a stale dependency list in React's `useMemo`, a missing one shows a stale row. Renderers other than the native guest build every item every time, so the choice changes how much work a frame does, never what it shows.
 
+## Scrolls that keep the window
+
+Many scroll reports move a list less than a row, and overscan has already built the rows such a move brings into view, so the window stays the same and rebuilding the screen produces the same tree. `range` returns the first and last index of the window without building it. Compare it across the move and rebuild only when it changed:
+
+```rust,ignore
+/// Moves the feed to `offset`. Returns whether it shows other rows now.
+fn scrolled(feed: &mut Feed, offset: f64) -> bool {
+	feed.virtualizer.scroll_to(offset);
+	let rows = feed.virtualizer.range().expect("a fixed estimate is valid");
+	let moved = rows != feed.shown;
+	feed.shown = rows;
+	moved
+}
+```
+
+Give the virtualizer every offset either way: it remembers how fast the list moves, which decides how far ahead the next window builds. Then skip the rebuild the way the screen keeps its state. With signals, move a virtualizer kept in a signal with `update_untracked`, which rebuilds nothing, and call `notify` on that signal only when the rows changed (both traits are in `reactive_graph::traits`). On the native guest, a screen that keeps its state in plain values is built again after every event it handles, because the runtime cannot see what a handler changed; when the rows did not change, call `leptoskit::guest::unchanged()` from the scroll handler and that build is skipped.
+
 ## Sizes
 
 Sizes start from an `Estimate`: one fixed number for uniform rows, or a function of the index for mixed content. The window resolves against estimates until a real size arrives through `measure`, and a changed measurement shifts every item after it, so estimated windows settle as the renderer measures. Only the items after a change resolve again, so measuring near the end of a long list stays cheap. An estimate that returns anything but a finite positive size is an error naming the index — never a silently clamped offset.
