@@ -261,7 +261,8 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 /// The code, large, spelled out for a screen reader.
 fn code_text(code: &str) -> Element {
 	Text(code.to_owned())
-		.class("font-[var(--cloud-font-mono)] text-3xl font-semibold tracking-wider self-center")
+		.class(style::MONO)
+		.class("text-3xl tracking-wider self-center")
 		.accessibility_label(spell_code(code))
 		.test_id("device-code")
 }
@@ -286,6 +287,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 	let input = TextInput()
 		.value(flow.typed.get())
 		.placeholder("WDJB-MJHT")
+		.class(style::MONO)
 		.autocomplete("one-time-code")
 		.focused(true)
 		.on_change(move |text: &str| flow.typed.set(text.to_owned()))

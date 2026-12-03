@@ -144,7 +144,7 @@ pub fn masthead() -> Element {
 	View()
 		.class("flex-row items-center gap-2")
 		.child(mark(20.0))
-		.child(Text("LeptosKit Cloud").class("text-sm font-semibold text-[var(--cloud-ink)]"))
+		.child(Text("LeptosKit Cloud").class(style::WORDMARK))
 }
 
 /// Signed out on a page that needs someone signed in: the page stays, and a

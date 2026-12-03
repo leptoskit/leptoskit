@@ -5,10 +5,10 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "LeptosKit Cloud"                            #f4efe8 on #221b2c 14.56
 "Enter your invite code."                    #f4efe8 on #221b2c 14.56
 "This cloud is invite-only. Signed in as "   #c9c0d0 on #221b2c  9.46
-"Invite code"                                #9d93a8 on #221b2c  5.69
+"Invite code"                                #c9c0d0 on #221b2c  9.46
 "Redeem invite"                              #16111f on #f4efe8 16.19
 "Or redeem from your terminal:"              #c9c0d0 on #221b2c  9.46
 "$"                                          #9d93a8 on #251e30  5.49
 "lk cloud invite redeem <code>"              #f4efe8 on #251e30 14.05
-"Copy"                                       #c9c0d0 on #251e30  9.13
-"Sign out"                                   #c9c0d0 on #221b2c  9.46
+"Copy"                                       #f4efe8 on #251e30 14.05
+"Sign out"                                   #f4efe8 on #221b2c 14.56

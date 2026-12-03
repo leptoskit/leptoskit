@@ -523,12 +523,9 @@ fn solana_wallet_selector(
 					Tristate::False
 				})
 				.class(if is_selected {
-					"min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
-					 border-[var(--cloud-ink)] bg-[var(--cloud-surface)] px-4 text-sm font-semibold"
+					style::CHOICE_SELECTED
 				} else {
-					"min-h-11 flex-row items-center gap-2 rounded-lg border \
-					 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 text-sm \
-					 text-[var(--cloud-ink-2)]"
+					style::CHOICE
 				})
 				.on_press({
 					let name = name.clone();

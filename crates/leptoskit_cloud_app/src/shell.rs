@@ -26,6 +26,7 @@ use crate::components::ShippingChip;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
+use crate::components::theme_toggle;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::Who;
@@ -40,6 +41,7 @@ use crate::style;
 pub fn desk(children: Children) -> Element {
 	ScrollView()
 		.class("h-screen w-full bg-[var(--cloud-paper)]")
+		.class(style::SKETCH)
 		.child(
 			View()
 				.class(style::DESK)
@@ -279,7 +281,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
 			.class("min-h-11 flex-row items-center cursor-pointer")
-			.child(Text(org.name.clone()).class("text-sm font-semibold truncate"))
+			.child(
+				Text(org.name.clone())
+					.class(style::CARD_TITLE)
+					.class("truncate"),
+			)
 	});
 	let email = match &chrome.me {
 		Load::Ready(me) => me.email.clone(),
@@ -300,6 +306,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.children(offline)
 		.children(shipping)
 		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
+		.child(theme_toggle(console))
 		.child(avatar(email.as_deref(), &chrome.route))
 }
 
@@ -313,10 +320,13 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 		.class(style::TARGET)
 		.child(
 			View()
-				.class("h-8 w-8 items-center justify-center rounded-full bg-[var(--cloud-sunken)]")
+				.class(
+					"h-8 w-8 items-center justify-center rounded-full border \
+					 border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)]",
+				)
 				.child(
 					Text(initial)
-						.class("text-sm font-semibold")
+						.class("text-base leading-none")
 						.aria_hidden(true),
 				),
 		);
@@ -449,12 +459,7 @@ fn filter(console: &Console) -> Element {
 		.child(
 			crate::components::field("rail-filter", "Filter projects", input, None).class("flex-1"),
 		)
-		.child(
-			Text("/")
-				.class(style::LABEL)
-				.class("rounded border border-[var(--cloud-line)] px-1.5")
-				.aria_hidden(true),
-		)
+		.child(Text("/").class(style::KEY).aria_hidden(true))
 }
 
 fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
@@ -522,7 +527,7 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 								 rounded-[4px] bg-[var(--cloud-sunken)]",
 							)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[11px] font-semibold")),
+							.child(Text(initial).class("text-[12px] leading-none")),
 					)
 					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
 

@@ -220,7 +220,7 @@ impl CostMeter {
 		let mut text = Text(words);
 
 		if let Some(tone) = tone {
-			text = text.class(tone.text()).class("font-semibold");
+			text = text.class(tone.text());
 		}
 
 		let face = View().class(style::CHIP_FACE).child(text.aria_hidden(true));
@@ -290,7 +290,7 @@ impl OfflineChip {
 			Status(words.clone())
 				.aria_live(Live::Polite)
 				.class(style::CHIP_FACE)
-				.class("text-xs font-medium")
+				.class("text-[13px]")
 				.class(Tone::Warn.text())
 				.test_id("offline-chip"),
 		)

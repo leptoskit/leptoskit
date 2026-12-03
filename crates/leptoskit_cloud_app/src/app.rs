@@ -94,6 +94,7 @@ pub fn App() -> impl IntoView {
 fn live(console: &Console) {
 	let console = *console;
 	Effect::new(move |_| console.mounted.set(true));
+	crate::components::theme_toggle::start(&console);
 
 	let live = leptoskit::rpc::client::use_live_status();
 	let was_live = StoredValue::new(false);

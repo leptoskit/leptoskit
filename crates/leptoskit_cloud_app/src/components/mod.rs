@@ -11,6 +11,7 @@ mod command_block;
 mod mark;
 mod qr;
 mod sheet;
+pub mod theme_toggle;
 mod turn_card;
 
 pub use chips::Connection;
@@ -39,6 +40,7 @@ pub use sheet::Stamp;
 pub use sheet::StampSize;
 pub use sheet::sheet;
 pub use sheet::sheet_rule;
+pub use theme_toggle::theme_toggle;
 pub use turn_card::TurnCard;
 pub use turn_card::Turned;
 pub use turn_card::mint_tab;
@@ -97,7 +99,7 @@ impl Tone {
 /// A state word with its icon: `✓ Approved`.
 pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
 	Text(format!("{} {}", tone.icon(), word.into()))
-		.class("text-sm font-semibold")
+		.class("text-[15px] leading-normal")
 		.class(tone.text())
 }
 
@@ -157,13 +159,18 @@ pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element 
 	}
 }
 
-/// A plain text link.
+/// A plain text link, with a pencil line under it.
 pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	let label = label.into();
 	Pressable(label.clone())
 		.href(href)
 		.class("min-h-11 justify-center cursor-pointer")
-		.child(Text(label).class(style::LINK))
+		.child(
+			View()
+				.class("flex-col self-start gap-px")
+				.child(Text(label).class(style::LINK))
+				.child(View().class(style::LINK_LINE).aria_hidden(true)),
+		)
 }
 
 /// A button that runs `action`, styled as `kind`, before any elevation. A

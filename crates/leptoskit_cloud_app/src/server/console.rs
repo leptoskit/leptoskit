@@ -83,7 +83,7 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 			get(|| async { font(MONO) }),
 		)
 		.route(
-			&format!("{}/{}", style::FONT_PATH, style::HAND_FONT),
+			&format!("{}/{}", style::FONT_PATH, style::SKETCH_FONT),
 			get(|| async { font(HAND) }),
 		);
 
