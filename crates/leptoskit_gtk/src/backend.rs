@@ -635,6 +635,44 @@ impl Drop for Suppression {
 }
 
 impl GtkBackend {
+	/// Reports where each scroll view an applied offset moved ended up.
+	///
+	/// Moving the adjustment raises its `value-changed` signal inside the
+	/// commit, where every event is suppressed, so the report waits for the
+	/// main loop's next idle turn, as the person's own scroll would. The
+	/// `Scroll` event then says where the view is, as on the other
+	/// platforms, and a virtual list follows it.
+	fn report_scrolls(&self, scrolled: Vec<NodeId>) {
+		if scrolled.is_empty() {
+			return;
+		}
+
+		let weak = Rc::downgrade(&self.state);
+		glib::idle_add_local_once(move || {
+			let Some(state) = weak.upgrade() else {
+				return;
+			};
+			let flag = state.borrow().suppressed.clone();
+
+			for id in scrolled {
+				let scroll = state.borrow().widgets.get(&id).and_then(|widget| {
+					widget
+						.control
+						.downcast_ref::<gtk::ScrolledWindow>()
+						.cloned()
+				});
+
+				if let Some(scroll) = scroll {
+					let event = NativeEvent::Scroll {
+						offset_x: scroll.hadjustment().value() as f32,
+						offset_y: scroll.vadjustment().value() as f32,
+					};
+					emit(&weak, &flag, id, event);
+				}
+			}
+		});
+	}
+
 	/// Moves keyboard focus to the widget a batch asked to focus.
 	///
 	/// The move waits for the main loop's next idle turn. By then the commit
@@ -743,10 +781,11 @@ impl NativeBackend for GtkBackend {
 
 		self.applying = false;
 		update_scroll_extents(&self.state.borrow());
-		scroll_to_offsets(&mut self.state.borrow_mut());
+		let scrolled = scroll_to_offsets(&mut self.state.borrow_mut());
 		sync_hosts(&mut self.state.borrow_mut());
 		self.refresh();
 		drop(guard);
+		self.report_scrolls(scrolled);
 		self.focus_requested(mutations);
 	}
 
@@ -940,9 +979,12 @@ impl NativeBackend for GtkBackend {
 		self.refresh_if_unbatched();
 
 		if !self.applying {
-			let state = &mut *self.state.borrow_mut();
-			update_scroll_extents(state);
-			scroll_to_offsets(state);
+			let scrolled = {
+				let state = &mut *self.state.borrow_mut();
+				update_scroll_extents(state);
+				scroll_to_offsets(state)
+			};
+			self.report_scrolls(scrolled);
 		}
 	}
 
@@ -1494,18 +1536,20 @@ fn update_scroll_extents(state: &State) {
 	}
 }
 
-/// Scrolls each scroll view that was given a new offset. GTK does not
-/// animate an adjustment, so an animated offset arrives at once.
-fn scroll_to_offsets(state: &mut State) {
-	for id in std::mem::take(&mut state.scrolls) {
-		let Some(widget) = state.widgets.get(&id) else {
-			continue;
+/// Scrolls each scroll view that was given a new offset, and returns them.
+/// GTK does not animate an adjustment, so an animated offset arrives at
+/// once.
+fn scroll_to_offsets(state: &mut State) -> Vec<NodeId> {
+	let mut scrolled = std::mem::take(&mut state.scrolls);
+	scrolled.retain(|id| {
+		let Some(widget) = state.widgets.get(id) else {
+			return false;
 		};
 		let (Some(offset), Some(scroll)) = (
 			widget.props.scroll_offset,
 			widget.control.downcast_ref::<gtk::ScrolledWindow>(),
 		) else {
-			continue;
+			return false;
 		};
 		let (width, height) = widget.content.extent().unwrap_or_default();
 
@@ -1521,7 +1565,10 @@ fn scroll_to_offsets(state: &mut State) {
 
 			adjustment.set_value(f64::from(value.max(0.0)));
 		}
-	}
+
+		true
+	});
+	scrolled
 }
 
 fn configure(widget: &Widget, _dark: Option<bool>) {
