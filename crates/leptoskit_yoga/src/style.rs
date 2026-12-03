@@ -626,45 +626,64 @@ impl serde::Serialize for Style {
 }
 
 impl Default for Style {
+	/// A copy of one constant: in a wasm interpreter, such as the native
+	/// guest's, one bulk copy costs less than a store for each field.
 	fn default() -> Self {
-		Self {
-			display: Display::default(),
-			position: PositionType::default(),
-			direction: Direction::default(),
-			flex_direction: FlexDirection::Column,
-			justify_content: JustifyContent::default(),
-			align_items: Align::Stretch,
-			align_self: Align::default(),
-			align_content: Align::default(),
-			flex_wrap: FlexWrap::default(),
-			overflow: Overflow::default(),
-			box_sizing: BoxSizing::default(),
-			flex_grow: 0.0,
-			flex_shrink: 0.0,
-			flex_basis: Dimension::default(),
-			gap: Rect::default(),
-			width: Dimension::default(),
-			height: Dimension::default(),
-			min_width: Dimension::default(),
-			max_width: Dimension::default(),
-			min_height: Dimension::default(),
-			max_height: Dimension::default(),
-			aspect_ratio: None,
-			inset: Rect::default(),
-			// CSS margins default to zero, not `auto`, so unset margins never
-			// absorb free space.
-			margin: Rect {
-				top: Dimension::Points(0.0),
-				right: Dimension::Points(0.0),
-				bottom: Dimension::Points(0.0),
-				left: Dimension::Points(0.0),
-			},
-			padding: Rect::default(),
-			border: Rect::default(),
-			grid: None,
-		}
+		DEFAULT
 	}
 }
+
+/// [`Style::default`].
+const DEFAULT: Style = {
+	const AUTO: Rect<Dimension> = Rect {
+		top: Dimension::Auto,
+		right: Dimension::Auto,
+		bottom: Dimension::Auto,
+		left: Dimension::Auto,
+	};
+
+	Style {
+		display: Display::Flex,
+		position: PositionType::Relative,
+		direction: Direction::Ltr,
+		flex_direction: FlexDirection::Column,
+		justify_content: JustifyContent::FlexStart,
+		align_items: Align::Stretch,
+		align_self: Align::Auto,
+		align_content: Align::Auto,
+		flex_wrap: FlexWrap::NoWrap,
+		overflow: Overflow::Visible,
+		box_sizing: BoxSizing::BorderBox,
+		flex_grow: 0.0,
+		flex_shrink: 0.0,
+		flex_basis: Dimension::Auto,
+		gap: AUTO,
+		width: Dimension::Auto,
+		height: Dimension::Auto,
+		min_width: Dimension::Auto,
+		max_width: Dimension::Auto,
+		min_height: Dimension::Auto,
+		max_height: Dimension::Auto,
+		aspect_ratio: None,
+		inset: AUTO,
+		// CSS margins default to zero, not `auto`, so unset margins never
+		// absorb free space.
+		margin: Rect {
+			top: Dimension::Points(0.0),
+			right: Dimension::Points(0.0),
+			bottom: Dimension::Points(0.0),
+			left: Dimension::Points(0.0),
+		},
+		padding: AUTO,
+		border: Rect {
+			top: 0.0,
+			right: 0.0,
+			bottom: 0.0,
+			left: 0.0,
+		},
+		grid: None,
+	}
+};
 
 impl Style {
 	/// A style with `flex_direction: Row`, matching the CSS default.
