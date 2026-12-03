@@ -297,7 +297,7 @@ fn encode(props: &NativeProps, style: &leptoskit_yoga::Style, class: &str) -> Ve
 	wire::encode_binary_into(
 		&mut out,
 		props,
-		super::sent_style(style),
+		super::sent_style(style, style.is_default()),
 		class,
 		false,
 		None,
@@ -333,7 +333,7 @@ fn encode_json(props: &NativeProps, style: &leptoskit_yoga::Style, class: &str) 
 
 	serde_json::to_vec(&JsonWire {
 		props,
-		style: super::sent_style(style),
+		style: super::sent_style(style, style.is_default()),
 		class,
 		#[cfg(feature = "devtools")]
 		source: Some("src/oath.rs:12:5"),
