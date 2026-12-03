@@ -42,7 +42,9 @@ impl<B: NativeBackend> NativeSurface<B> {
 				available.width = AvailableSpace::MaxContent;
 			}
 
-			if let Some(size) = cache.size(available.width) {
+			// A button's native chrome is laid out with its title, so only
+			// plain text reuses a wider measurement.
+			if let Some(size) = cache.size(available.width, kind != NativeKind::Button) {
 				return size;
 			}
 

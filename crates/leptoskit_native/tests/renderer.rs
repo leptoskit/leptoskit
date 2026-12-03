@@ -659,6 +659,63 @@ fn color_change_does_not_remeasure_text() {
 }
 
 #[test]
+fn a_label_that_keeps_its_measured_width_is_measured_once() {
+	// A list row: a badge beside a column that shrinks to its labels, so each
+	// label is offered the row's width and then the column's, which is the
+	// widest label's measured width.
+	let title = "Item 42";
+	let body = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll";
+	let row = Element::view()
+		.with_style(|style| {
+			style.flex_direction = FlexDirection::Row;
+			style.align_items = Align::FlexStart;
+		})
+		.child(Element::view().with_style(|style| {
+			style.width = Dimension::Points(32.0);
+			style.height = Dimension::Points(32.0);
+		}))
+		.child(
+			Element::view()
+				.with_style(|style| style.align_items = Align::FlexStart)
+				.child(Element::text(title))
+				.child(Element::text(body)),
+		);
+	let measurements = Arc::new(AtomicUsize::new(0));
+	let backend = HeadlessBackend::new()
+		.with_text_measurer(Arc::new(CountingMeasurer(Arc::clone(&measurements))));
+	let mut surface = NativeSurface::new(backend);
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root(&row);
+
+	assert_eq!(
+		measurements.load(Ordering::SeqCst),
+		2,
+		"one measurement per label"
+	);
+
+	let root = surface.root().expect("root");
+	let column = surface.children(root)[1];
+
+	for (label, text) in surface.children(column).iter().zip([title, body]) {
+		let frame = surface.frame(*label).expect("label frame");
+		let measured = ApproxTextMeasurer::new().measure(
+			text,
+			TextStyle::default(),
+			Size::new(
+				AvailableSpace::Definite(frame.width),
+				AvailableSpace::MaxContent,
+			),
+		);
+
+		assert_eq!(
+			(frame.width, frame.height),
+			(measured.width, measured.height),
+			"{text}"
+		);
+	}
+}
+
+#[test]
 fn refreshing_font_metrics_reflows_without_replacing_widgets_or_handlers() {
 	let presses = Arc::new(AtomicUsize::new(0));
 	let counter = Arc::clone(&presses);

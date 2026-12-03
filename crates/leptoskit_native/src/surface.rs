@@ -7,6 +7,7 @@ use std::time::Instant;
 
 #[cfg(feature = "devtools")]
 use leptoskit_devtools_protocol::Commit;
+use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::Rect;
 use leptoskit_yoga::Size;
@@ -191,7 +192,7 @@ struct TextMeasureCache {
 	/// the offered width alone, while one layout pass offers each label
 	/// several heights; keyed by width, creating 1,000 cards measures each
 	/// label once instead of three times.
-	sizes: [Option<(leptoskit_yoga::AvailableSpace, Size<f32>)>; 2],
+	sizes: [Option<(AvailableSpace, Size<f32>)>; 2],
 }
 
 impl TextMeasureCache {
@@ -204,25 +205,49 @@ impl TextMeasureCache {
 		}
 	}
 
+	/// The size of the text in `width`: one measured in that width, or, when
+	/// `narrower` allows, one measured in a wider width (or none) that the
+	/// text already fits.
+	///
+	/// Lines break greedily, as on every platform the renderer draws text:
+	/// each line takes the words that fit. Text set in a width that came out
+	/// no wider than `width` breaks at the same words in `width`, so it has
+	/// the same size there, and a flex row that shrinks a label to the width
+	/// it measured, as a list row does, measures it once instead of twice.
 	#[inline]
-	fn size(&self, width: leptoskit_yoga::AvailableSpace) -> Option<Size<f32>> {
-		if let Some((measured, size)) = self.sizes[0]
-			&& measured == width
-		{
+	fn size(&self, width: AvailableSpace, narrower: bool) -> Option<Size<f32>> {
+		let sizes = self.sizes.iter().flatten();
+
+		if let Some(&(_, size)) = sizes.clone().find(|(measured, _)| *measured == width) {
 			return Some(size);
 		}
-		if let Some((measured, size)) = self.sizes[1]
-			&& measured == width
-		{
-			return Some(size);
+
+		if !narrower {
+			return None;
 		}
-		None
+
+		let AvailableSpace::Definite(offered) = width else {
+			return None;
+		};
+
+		sizes
+			.filter(|(measured, size)| {
+				let wider = match *measured {
+					AvailableSpace::Definite(measured) => measured >= offered,
+					AvailableSpace::MaxContent => true,
+					AvailableSpace::MinContent => false,
+				};
+
+				wider && size.width <= offered
+			})
+			.map(|&(_, size)| size)
+			.next()
 	}
 
 	/// Keeps the newest two sizes: a label is offered its max-content width
 	/// and its final width.
 	#[inline]
-	fn remember(&mut self, width: leptoskit_yoga::AvailableSpace, size: Size<f32>) {
+	fn remember(&mut self, width: AvailableSpace, size: Size<f32>) {
 		self.sizes = [Some((width, size)), self.sizes[0]];
 	}
 }

@@ -7,11 +7,20 @@
 //! its wall time: instructions decide a device's frame budget, and they do not
 //! depend on the machine or its load.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+
+use leptoskit_native::ApproxTextMeasurer;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
+use leptoskit_native::TextMeasurer;
+use leptoskit_native::TextStyle;
 use leptoskit_wasm::EventKind;
 use leptoskit_wasm::WasmHost;
+use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::NodeId;
+use leptoskit_yoga::Size;
 
 use crate::report::Config;
 use crate::report::Report;
@@ -98,19 +107,28 @@ fn run_on(report: &mut Report, config: Config, engine: Engine, load: impl Fn() -
 		&fuel("for one ticker frame"),
 	);
 
-	let mutations = {
+	let (mutations, measured) = {
 		let mut host = mounted();
+		let measured = count_text_measurements(&mut host);
 		// The mount's own mutations are not a frame's.
 		host.surface_mut().backend_mut().take_log();
 		host.dispatch_wire(ROOT_WIRE_ID, EventKind::Press, None)
 			.expect("the ticker ticks");
 
-		host.surface_mut().backend_mut().take_log().len() as f64
+		(
+			host.surface_mut().backend_mut().take_log().len() as f64,
+			measured.load(Ordering::Relaxed) as f64,
+		)
 	};
 	report.count(
 		&id("ticker-mutations"),
 		vec![mutations],
 		"backend mutations queued by one ticker frame",
+	);
+	report.count(
+		&id("ticker-text-measurements"),
+		vec![measured],
+		"labels measured by one ticker frame",
 	);
 
 	let create = measure(config, &mut mounted, |host| step(host, EventKind::Change));
@@ -268,11 +286,12 @@ fn run_feed(
 		);
 
 		// One unmeasured pass checks every step's window and counts what it
-		// sent the backend.
+		// sent the backend and how much text it measured.
 		let mut host = feed();
 		let list = scroll_view(&host).expect("the feed shows a scroll view");
 		let mut blanks = 0_usize;
 		let mut mutations = 0_usize;
+		let measured = count_text_measurements(&mut host);
 		host.surface_mut().backend_mut().take_log();
 
 		for index in 0..FEED_STEPS {
@@ -299,6 +318,34 @@ fn run_feed(
 			vec![mutations as f64 / FEED_STEPS as f64],
 			&format!("backend mutations per scroll step, {label}"),
 		);
+		report.count(
+			&format!("{}.feed-{name}-text-measurements", engine.prefix),
+			vec![measured.load(Ordering::Relaxed) as f64 / FEED_STEPS as f64],
+			&format!("labels measured per scroll step, {label}"),
+		);
+	}
+}
+
+/// Counts the labels `host` measures from now on.
+fn count_text_measurements(host: &mut Host) -> Arc<AtomicUsize> {
+	let measured = Arc::new(AtomicUsize::new(0));
+	let counter = Arc::new(CountingMeasurer(Arc::clone(&measured)));
+	host.update_backend(|backend| backend.set_text_measurer(counter));
+	// Replacing the measurer measured the shown labels again.
+	measured.store(0, Ordering::Relaxed);
+
+	measured
+}
+
+/// The headless backend's approximate measurer, counting its calls. On
+/// every platform a measurement is a call into its text layout, which costs
+/// far more than the approximation, so the count is what a device pays.
+struct CountingMeasurer(Arc<AtomicUsize>);
+
+impl TextMeasurer for CountingMeasurer {
+	fn measure(&self, text: &str, style: TextStyle, available: Size<AvailableSpace>) -> Size<f32> {
+		self.0.fetch_add(1, Ordering::Relaxed);
+		ApproxTextMeasurer::new().measure(text, style, available)
 	}
 }
 
