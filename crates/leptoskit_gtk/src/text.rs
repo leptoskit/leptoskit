@@ -27,6 +27,9 @@ pub(crate) struct TextContent {
 	/// The height of every line, in pixels, as CSS `line-height` gives it.
 	pub line_height: Option<f32>,
 	pub align: TextAlign,
+	/// The color the text asked for, or `None` for its CSS color, which
+	/// the theme gives a `label` node or the text inherits.
+	pub color: Option<gtk::gdk::RGBA>,
 }
 
 mod imp {
@@ -80,11 +83,13 @@ mod imp {
 				return;
 			};
 			let obj = self.obj();
-			let align = self
+			let (align, color) = self
 				.content
 				.borrow()
 				.as_ref()
-				.map_or(TextAlign::Start, |content| content.align);
+				.map_or((TextAlign::Start, None), |content| {
+					(content.align, content.color)
+				});
 			let mut xalign = match align {
 				TextAlign::Start => 0.0,
 				TextAlign::Center => 0.5,
@@ -98,7 +103,7 @@ mod imp {
 			let (_, logical) = layout.pixel_extents();
 			let x = (xalign * (obj.width() - logical.width()) as f32 - logical.x() as f32).floor();
 			#[allow(deprecated)]
-			let color = obj.style_context().color();
+			let color = color.unwrap_or_else(|| obj.style_context().color());
 
 			snapshot.save();
 			snapshot.translate(&graphene::Point::new(x, 0.0));

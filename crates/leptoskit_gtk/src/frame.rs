@@ -343,7 +343,7 @@ impl Default for Frame {
 	}
 }
 
-fn rgba(color: Color) -> gtk::gdk::RGBA {
+pub(crate) fn rgba(color: Color) -> gtk::gdk::RGBA {
 	gtk::gdk::RGBA::new(
 		f32::from(color.red()) / 255.0,
 		f32::from(color.green()) / 255.0,

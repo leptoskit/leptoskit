@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::hash::BuildHasherDefault;
+use std::hash::Hasher;
 use std::rc::Rc;
 use std::rc::Weak;
 use std::sync::Arc;
@@ -49,6 +51,11 @@ struct Widget {
 	rect: graphene::Rect,
 	css: gtk::CssProvider,
 	css_text: RefCell<String>,
+	/// Whether `css` styles the control. Text and plain views go without
+	/// until they need it: GTK keeps a style cascade for each widget with
+	/// its own stylesheet, and dropping one searches every other cascade's
+	/// signal handlers.
+	styled: Cell<bool>,
 	animation: Option<glib::SourceId>,
 	radio_anchor: Option<gtk::CheckButton>,
 	/// Set for a `Modal` or `Popover`: GTK shows its frame in a window of
@@ -58,7 +65,7 @@ struct Widget {
 
 #[derive(Default)]
 struct State {
-	widgets: HashMap<NodeId, Widget>,
+	widgets: HashMap<NodeId, Widget, Ids>,
 	listener: Option<EventListener>,
 	suppressed: Rc<Cell<bool>>,
 	dark: Option<bool>,
@@ -79,7 +86,43 @@ struct State {
 	/// props, and those mapped or unmapped, since GTK resets an accessible's
 	/// hidden state when it maps. Shared with the map handlers, which run
 	/// while the state may be borrowed.
-	restyle: Rc<RefCell<HashSet<NodeId>>>,
+	restyle: Rc<RefCell<HashSet<NodeId, Ids>>>,
+	/// How many widgets are a `Modal` or `Popover`. Without any, a child's
+	/// frame goes at its index, with no siblings to count.
+	overlay_widgets: usize,
+}
+
+/// Hashes the node ids the backend keys its widgets by. Commits look widgets
+/// up by id constantly, and `SipHash` was 3% of mounting 1,000 cards.
+type Ids = BuildHasherDefault<IdHasher>;
+
+/// A multiply-rotate hash, after rustc's `FxHash`. Node ids come from the
+/// surface, so resistance to crafted collisions buys nothing.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl IdHasher {
+	const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+	fn add(&mut self, word: u64) {
+		self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+	}
+}
+
+impl Hasher for IdHasher {
+	fn finish(&self) -> u64 {
+		self.0
+	}
+
+	fn write(&mut self, bytes: &[u8]) {
+		for byte in bytes {
+			self.add(u64::from(*byte));
+		}
+	}
+
+	fn write_usize(&mut self, word: usize) {
+		self.add(word as u64);
+	}
 }
 
 struct Host {
@@ -913,9 +956,13 @@ impl NativeBackend for GtkBackend {
 			None
 		};
 
-		control
-			.style_context()
-			.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		let styled = needs_stylesheet(kind, props);
+
+		if styled {
+			control
+				.style_context()
+				.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		}
 
 		// A provider styles only the widget it is added to, and a text
 		// area's text lives in the view inside its scrolled window.
@@ -960,6 +1007,7 @@ impl NativeBackend for GtkBackend {
 			rect: graphene::Rect::new(0.0, 0.0, 0.0, 0.0),
 			css,
 			css_text: RefCell::new(String::new()),
+			styled: Cell::new(styled),
 			animation: None,
 			radio_anchor,
 			overlay: None,
@@ -979,6 +1027,7 @@ impl NativeBackend for GtkBackend {
 		}
 
 		state.restyle.borrow_mut().insert(id);
+		state.overlay_widgets += usize::from(widget.overlay.is_some());
 		state.widgets.insert(id, widget);
 		drop(state);
 		self.refresh_if_unbatched();
@@ -1058,25 +1107,25 @@ impl NativeBackend for GtkBackend {
 		let frame = widget.frame.clone();
 		let rect = widget.rect;
 		let overlay = widget.overlay.is_some();
-		let Some(siblings) = state
-			.widgets
-			.get(&parent)
-			.map(|parent| parent.children.clone())
-		else {
+		let Some(siblings) = state.widgets.get(&parent).map(|parent| &parent.children) else {
 			return;
 		};
 		let index = index.min(siblings.len());
 		// An overlay's frame is in its own window, so the overlays before
 		// this child do not count towards where its frame goes.
-		let position = siblings[..index]
-			.iter()
-			.filter(|id| {
-				state
-					.widgets
-					.get(id)
-					.is_some_and(|widget| widget.overlay.is_none())
-			})
-			.count();
+		let position = if state.overlay_widgets == 0 {
+			index
+		} else {
+			siblings[..index]
+				.iter()
+				.filter(|id| {
+					state
+						.widgets
+						.get(id)
+						.is_some_and(|widget| widget.overlay.is_none())
+				})
+				.count()
+		};
 		let Some(parent) = state.widgets.get_mut(&parent) else {
 			return;
 		};
@@ -1127,7 +1176,14 @@ impl NativeBackend for GtkBackend {
 		let removed = {
 			let mut state = self.state.borrow_mut();
 			state.overlays.retain(|overlay| *overlay != id);
-			state.widgets.remove(&id)
+			let removed = state.widgets.remove(&id);
+			if removed
+				.as_ref()
+				.is_some_and(|widget| widget.overlay.is_some())
+			{
+				state.overlay_widgets = state.overlay_widgets.saturating_sub(1);
+			}
+			removed
 		};
 
 		if let Some(mut widget) = removed {
@@ -1633,11 +1689,21 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	) {
 		widget.frame.set_overflow(gtk::Overflow::Hidden);
 	}
-	let css = control_css(widget.kind, props);
+	if !widget.styled.get() && needs_stylesheet(widget.kind, props) {
+		widget
+			.control
+			.style_context()
+			.add_provider(&widget.css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		widget.styled.set(true);
+	}
 
-	if *widget.css_text.borrow() != css {
-		widget.css.load_from_data(&css);
-		widget.css_text.replace(css);
+	if widget.styled.get() {
+		let css = control_css(widget.kind, props);
+
+		if *widget.css_text.borrow() != css {
+			widget.css.load_from_data(&css);
+			widget.css_text.replace(css);
+		}
 	}
 
 	if let Some(text) = widget.control.downcast_ref::<crate::text::Text>() {
@@ -1709,6 +1775,26 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	}
 
 	crate::accessibility::apply(&widget.control, props, widget.kind);
+}
+
+/// Whether a control needs its own stylesheet. Text sets its font and color
+/// itself. A plain view draws neither, and needs one only to hand its color
+/// down to the text inside, which inherits it.
+fn needs_stylesheet(kind: NativeKind, props: &NativeProps) -> bool {
+	match kind {
+		NativeKind::Text | NativeKind::TextRun => false,
+		NativeKind::View
+		| NativeKind::Modal
+		| NativeKind::Popover
+		| NativeKind::Custom(_)
+		| NativeKind::Scene3d
+		| NativeKind::Video
+		| NativeKind::Camera
+		| NativeKind::Map
+		| NativeKind::LivePhoto
+		| NativeKind::CanvistEditor => props.color.is_some(),
+		_ => true,
+	}
 }
 
 /// The application stylesheet for one control: its font and color, and the
@@ -1790,6 +1876,7 @@ fn configure_text(text: &crate::text::Text, props: &NativeProps) {
 		font: crate::measure::font_with_italic(style, props.italic.unwrap_or(false)),
 		line_height: style.line_height,
 		align: props.text_align.unwrap_or_default(),
+		color: props.color.map(crate::frame::rgba),
 	});
 }
 
