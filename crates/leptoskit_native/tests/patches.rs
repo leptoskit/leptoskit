@@ -558,3 +558,41 @@ fn a_stand_in_must_name_a_committed_child_of_its_kind() {
 		assert_eq!(surface.backend().log(), []);
 	}
 }
+
+#[test]
+fn patching_from_a_list_empties_it_and_keeps_its_capacity() {
+	let mut surface =
+		mounted(&Element::view().children([Element::text("Count: 0"), Element::text("Footer")]));
+	let counter = node(&surface, &[0]);
+	let mut patches = Vec::with_capacity(8);
+	patches.push(node_patch(counter, Element::text("Count: 1")));
+
+	assert_eq!(
+		surface.try_patch_from(&mut patches),
+		Ok(Some(vec![counter]))
+	);
+	assert!(patches.is_empty());
+	assert!(patches.capacity() >= 8);
+	assert_eq!(surface.props(counter).text.as_deref(), Some("Count: 1"));
+
+	// A list the surface declines is emptied too.
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	patches.push(node_patch(counter, Element::text("Count: 2")));
+	assert_eq!(surface.try_patch_from(&mut patches), Ok(None));
+	assert!(patches.is_empty());
+}
+
+#[test]
+fn an_element_filled_in_place_matches_one_built_by_value() {
+	let text = || Element::text("Row");
+	let mut filled = text();
+	filled.set_key(7_i64);
+	filled.try_add_class("p-2").expect("a valid class");
+	filled.try_add_class("font-bold").expect("a valid class");
+	let built = text().key(7_i64).class("p-2").class("font-bold");
+	assert_eq!(format!("{filled:?}"), format!("{built:?}"));
+
+	// An invalid class leaves the classes as they were.
+	assert!(filled.try_add_class("md:hover:totally-unknown").is_err());
+	assert_eq!(filled.classes().classes(), built.classes().classes());
+}

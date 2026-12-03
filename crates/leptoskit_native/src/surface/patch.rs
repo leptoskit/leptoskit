@@ -78,13 +78,32 @@ impl<B: NativeBackend> NativeSurface<B> {
 		&mut self,
 		mut patches: Vec<SourcePatch>,
 	) -> Result<Option<Vec<NodeId>>, ControlTreeError> {
+		self.try_patch_from(&mut patches)
+	}
+
+	/// Commits `patches` as [`Self::try_patch`] does, then empties the list
+	/// and keeps its capacity, so a host that patches every frame reuses one
+	/// list of large elements rather than allocating it each time.
+	pub fn try_patch_from(
+		&mut self,
+		patches: &mut Vec<SourcePatch>,
+	) -> Result<Option<Vec<NodeId>>, ControlTreeError> {
+		let answer = self.patch_in_place(patches);
+		patches.clear();
+		answer
+	}
+
+	fn patch_in_place(
+		&mut self,
+		patches: &mut [SourcePatch],
+	) -> Result<Option<Vec<NodeId>>, ControlTreeError> {
 		if self.source.is_none() || self.root.is_none() || self.relationships {
 			return Ok(None);
 		}
 
 		let mut paths = Vec::with_capacity(patches.len());
 
-		for patch in &patches {
+		for patch in patches.iter() {
 			let node = patch.node();
 
 			if !self.is_committed(node) {

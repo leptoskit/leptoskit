@@ -347,6 +347,12 @@ struct HostState {
 	walk_stamp: u32,
 	/// The nodes one walk passed, kept for its capacity.
 	walked: Vec<i64>,
+	/// The regions a patch plan found, and whether each is a subtree, kept
+	/// for its capacity.
+	planned_regions: Vec<(i64, bool)>,
+	/// The last applied patches' lists, empty and kept for their capacity:
+	/// a list of elements as long as a screen's rows is a large allocation.
+	patch_lists: incremental::WirePatches,
 }
 
 impl HostState {

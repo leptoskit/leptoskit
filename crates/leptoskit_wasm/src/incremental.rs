@@ -156,16 +156,32 @@ impl HostState {
 		}
 
 		let stamp = self.next_walk_stamp();
-		// Each patchable node, and whether a node above it changed its
-		// structure.
-		let mut subtrees = Vec::with_capacity(self.dirty_structure.len());
-		let mut nodes = Vec::with_capacity(self.dirty_props.len());
+		// Each region to patch, and whether it is a subtree. The list is
+		// kept between plans for its capacity: a list as long as a screen's
+		// rows is a large allocation, which the system allocator makes
+		// expensive.
+		let mut regions = std::mem::take(&mut self.planned_regions);
+		regions.clear();
+		let planned = self.plan_regions(root, stamp, &mut regions);
+		let patches = planned.and_then(|()| self.patch_regions(&regions));
+		self.planned_regions = regions;
+		patches
+	}
 
+	/// Lists each changed node that can be patched in place, subtrees first,
+	/// leaving out those inside a subtree that is rebuilt.
+	fn plan_regions(
+		&mut self,
+		root: i64,
+		stamp: u32,
+		regions: &mut Vec<(i64, bool)>,
+	) -> Result<(), HostTrap> {
 		for index in 0..self.dirty_structure.len() {
 			let id = self.dirty_structure[index];
 
-			if let Some(rebuilt_above) = self.patch_walk(id, root, stamp)? {
-				subtrees.push((id, rebuilt_above));
+			// A region inside a rebuilt subtree is rebuilt with it.
+			if self.patch_walk(id, root, stamp)? == Some(false) {
+				regions.push((id, true));
 			}
 		}
 
@@ -173,38 +189,33 @@ impl HostState {
 			let id = self.dirty_props[index];
 
 			if !self.nodes.get(&id).is_some_and(|node| node.dirty_structure)
-				&& let Some(rebuilt_above) = self.patch_walk(id, root, stamp)?
+				&& self.patch_walk(id, root, stamp)? == Some(false)
 			{
-				nodes.push((id, rebuilt_above));
+				regions.push((id, false));
 			}
 		}
 
-		// A region inside a rebuilt subtree is rebuilt with it.
-		let mut regions = Vec::with_capacity(subtrees.len() + nodes.len());
+		Ok(())
+	}
 
-		for (id, subtree, rebuilt_above) in subtrees
-			.iter()
-			.map(|&(id, above)| (id, true, above))
-			.chain(nodes.iter().map(|&(id, above)| (id, false, above)))
-		{
-			if !rebuilt_above {
-				regions.push((id, subtree));
-			}
-		}
-
-		let mut patches = WirePatches {
-			sources: Vec::with_capacity(regions.len()),
-			regions: Vec::with_capacity(regions.len()),
-		};
+	/// Assembles the patch of each planned region, or `None` when one cannot
+	/// be patched in place.
+	fn patch_regions(&mut self, regions: &[(i64, bool)]) -> Result<Option<WirePatches>, HostTrap> {
+		let mut patches = std::mem::take(&mut self.patch_lists);
+		patches.sources.clear();
+		patches.regions.clear();
+		patches.sources.reserve(regions.len());
+		patches.regions.reserve(regions.len());
 		// A changed child list keeps the children that did not change, with
 		// nothing changed below them, rather than assembling them again.
 		let mut changed_below = std::mem::take(&mut self.changed_below);
 
-		if !subtrees.is_empty() {
+		// Subtrees come first.
+		if regions.first().is_some_and(|&(_, subtree)| subtree) {
 			self.mark_changed_below(&mut changed_below);
 		}
 
-		for (id, subtree) in regions {
+		for &(id, subtree) in regions {
 			// A patchable node is committed. The surface's node is looked up
 			// again when the patches apply.
 			let Some(&node) = self.committed.node_by_wire.get(&id) else {
@@ -222,10 +233,19 @@ impl HostState {
 				});
 			} else {
 				self.charge_node(id)?;
+				let wire_node = self.nodes.get(&id);
+				let kind = wire_node.and_then(|node| node.kind);
 				patches.sources.push(SourcePatch::Node {
 					node,
-					element: self.element_for(id)?,
+					element: Element::new(kind.unwrap_or(NativeKind::View)),
 				});
+
+				if let Some(wire_node) = wire_node {
+					let Some(SourcePatch::Node { element, .. }) = patches.sources.last_mut() else {
+						unreachable!("a node patch was just planned");
+					};
+					Self::fill_element(element, id, wire_node)?;
+				}
 				patches.regions.push(WireRegion {
 					wire: id,
 					structure: None,
@@ -422,28 +442,23 @@ impl HostState {
 		self.budget.charge(256 + bytes)
 	}
 
-	/// The element for one wire node, without children.
-	pub fn element_for(&self, id: i64) -> Result<Element, HostTrap> {
-		let Some(node) = self.nodes.get(&id) else {
-			return Ok(Element::new(NativeKind::View));
-		};
-		Self::element_from_node(id, node)
-	}
-
-	fn element_from_node(id: i64, node: &HostNode) -> Result<Element, HostTrap> {
+	/// Fills `element`, new and of the node's kind, from the wire node `id`,
+	/// without its children. Elements are large, so each is filled where it
+	/// will stay instead of being built and moved there.
+	fn fill_element(element: &mut Element, id: i64, node: &HostNode) -> Result<(), HostTrap> {
 		// The wire id is the guest node's identity: keyed by it, a child the
 		// guest moved keeps its widget instead of rebinding its neighbour's.
-		let mut element = Element::new(node.kind.unwrap_or(NativeKind::View)).key(id);
+		element.set_key(id);
 		element.props = node.wire.props.clone();
 		element.style = node.wire.style.clone();
 
 		if !node.wire.class.is_empty() {
-			element = element
-				.try_class(&node.wire.class)
+			element
+				.try_add_class(&node.wire.class)
 				.map_err(|error| host_trap(format!("node {id}: {error}")))?;
 		}
 
-		Ok(element)
+		Ok(())
 	}
 
 	/// Assembles the subtree under `root` with its structure in pre-order,
@@ -494,26 +509,32 @@ impl HostState {
 					)));
 				}
 
-				let (bytes, mut element, children) = match self.nodes.get(&id) {
-					Some(node) => (
-						node.property_bytes,
-						Self::element_from_node(id, node)?,
-						node.children.clone(),
-					),
-					None => (0, Element::new(NativeKind::View), Vec::new()),
-				};
-
-				if charge {
-					self.budget.charge(256 + bytes)?;
-				}
-
 				// Below a new node every node is new too, and nothing is kept.
 				let committed = changed_below.is_some()
 					&& (open.is_empty() || committed_parent)
 					&& self.committed.node_by_wire.contains_key(&id);
-				element.children.reserve_exact(children.len());
+				let node = self.nodes.get(&id);
+				let kind = node.and_then(|node| node.kind);
+				let children = node.map_or_else(Vec::new, |node| node.children.clone());
+				let count = children.len();
 				structure.push((id, children));
-				open.push((element, structure.len() - 1, 0, committed));
+				open.push((
+					Element::new(kind.unwrap_or(NativeKind::View)),
+					structure.len() - 1,
+					0,
+					committed,
+				));
+				let (element, ..) = open.last_mut().expect("the node was just opened");
+				element.children.reserve_exact(count);
+
+				if let Some(node) = node {
+					Self::fill_element(element, id, node)?;
+				}
+
+				if charge {
+					let bytes = node.map_or(0, |node| node.property_bytes);
+					self.budget.charge(256 + bytes)?;
+				}
 			}
 
 			let (_, entry, taken, _) = open.last_mut().expect("the root is open until it closes");
@@ -544,7 +565,7 @@ pub(super) fn apply<B: NativeBackend>(
 ) -> Result<bool, HostTrap> {
 	let WirePatches {
 		mut sources,
-		regions,
+		mut regions,
 	} = patches;
 	let mut planned = Vec::with_capacity(regions.len());
 
@@ -559,13 +580,13 @@ pub(super) fn apply<B: NativeBackend>(
 
 	let held = surface.pressed().is_some();
 	let Some(replaced) = surface
-		.try_patch(sources)
+		.try_patch_from(&mut sources)
 		.map_err(|error| host_trap(error.to_string()))?
 	else {
 		return Ok(false);
 	};
 
-	for ((region, before), after) in regions.into_iter().zip(planned).zip(replaced) {
+	for ((region, before), after) in regions.drain(..).zip(planned).zip(replaced) {
 		let WireRegion {
 			wire,
 			structure,
@@ -610,6 +631,7 @@ pub(super) fn apply<B: NativeBackend>(
 		super::resync(surface, state);
 	}
 
+	state.patch_lists = WirePatches { sources, regions };
 	Ok(true)
 }
 
