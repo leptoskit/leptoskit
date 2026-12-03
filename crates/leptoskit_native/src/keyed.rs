@@ -73,28 +73,28 @@ pub(crate) struct Slot {
 /// For each of `next`, the index in `previous` of the child it reuses, if
 /// any. A previous child is reused at most once, and only by a child of its
 /// own kind.
+///
+/// A keyed child reuses the previous child just past the last one reused
+/// when it has the child's key, and otherwise the first previous child with
+/// that key. A scrolled list keeps its rows in order, so nearly every row is
+/// found at that first look; out-of-order keys are found by scanning, and
+/// once the scans have read a few times as many children as there are, by a
+/// map built then. In the native guest's interpreter, building that map for
+/// every scrolled frame cost a twentieth of the frame.
 pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Option<usize>> {
 	// Most rebuilds keep every child where it was.
 	if previous == next {
 		return (0..next.len()).map(Some).collect();
 	}
 
-	let mut by_key: HashMap<Key, usize, FastHash> =
-		HashMap::with_capacity_and_hasher(previous.len(), FastHash::default());
-
-	for (index, slot) in previous.iter().enumerate() {
-		if let Some(key) = slot.key {
-			by_key.entry(key).or_insert(index);
-		}
-	}
-
+	let mut finder = Finder::new(previous);
 	let mut claimed = vec![false; previous.len()];
 	let mut reused: Vec<Option<usize>> = next
 		.iter()
 		.enumerate()
 		.map(|(index, slot)| {
 			let candidate = match slot.key {
-				Some(key) => by_key.remove(&key),
+				Some(key) => finder.find(key),
 				None => {
 					previous
 						.get(index)
@@ -106,6 +106,7 @@ pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Optio
 
 			if let Some(old) = found {
 				claimed[old] = true;
+				finder.cursor = old + 1;
 			}
 
 			found
@@ -134,6 +135,62 @@ pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Optio
 	}
 
 	reused
+}
+
+/// Finds previous children by key for [`plan`].
+struct Finder<'a> {
+	previous: &'a [Slot],
+	/// Where the next child is looked for first: just past the last child
+	/// reused.
+	cursor: usize,
+	/// How many more previous children scans may read before a map is
+	/// built instead.
+	budget: usize,
+	/// The first previous child with each key, once scans ran out.
+	by_key: Option<HashMap<Key, usize, FastHash>>,
+}
+
+impl<'a> Finder<'a> {
+	fn new(previous: &'a [Slot]) -> Self {
+		Self {
+			previous,
+			cursor: 0,
+			budget: 4 * previous.len() + 16,
+			by_key: None,
+		}
+	}
+
+	fn find(&mut self, key: Key) -> Option<usize> {
+		if self
+			.previous
+			.get(self.cursor)
+			.is_some_and(|old| old.key == Some(key))
+		{
+			return Some(self.cursor);
+		}
+
+		if let Some(by_key) = &self.by_key {
+			return by_key.get(&key).copied();
+		}
+
+		if let Some(budget) = self.budget.checked_sub(self.previous.len()) {
+			self.budget = budget;
+			return self.previous.iter().position(|old| old.key == Some(key));
+		}
+
+		let mut by_key =
+			HashMap::with_capacity_and_hasher(self.previous.len(), FastHash::default());
+
+		for (index, slot) in self.previous.iter().enumerate() {
+			if let Some(key) = slot.key {
+				by_key.entry(key).or_insert(index);
+			}
+		}
+
+		let found = by_key.get(&key).copied();
+		self.by_key = Some(by_key);
+		found
+	}
 }
 
 /// Which of `order`, the previous positions of the reused children in their
@@ -298,6 +355,35 @@ mod tests {
 		assert_eq!(
 			plan(&keyed(&[1, 2]), &keyed(&[1, 1, 2]), false),
 			[Some(0), None, Some(1)]
+		);
+	}
+
+	#[test]
+	fn rows_found_out_of_order_match_by_scan_and_by_map() {
+		// Far more out-of-order keys than the scans may read: the map
+		// takes over and finds the same rows.
+		let previous: Vec<u64> = (1..=40).collect();
+		let next: Vec<u64> = previous.iter().rev().copied().collect();
+		let expected: Vec<Option<usize>> = (0..40).rev().map(Some).collect();
+		assert_eq!(plan(&keyed(&previous), &keyed(&next), false), expected);
+
+		// A key that is gone stays unmatched however it is looked for.
+		let mut next = next;
+		next[20] = 99;
+		let mut expected = expected;
+		expected[20] = None;
+		assert_eq!(plan(&keyed(&previous), &keyed(&next), false), expected);
+	}
+
+	#[test]
+	fn a_repeated_previous_key_hands_its_rows_out_in_order() {
+		assert_eq!(
+			plan(&keyed(&[1, 1, 2]), &keyed(&[1, 1]), false),
+			[Some(0), Some(1)]
+		);
+		assert_eq!(
+			plan(&keyed(&[2, 1, 1]), &keyed(&[1, 1, 2]), false),
+			[Some(1), Some(2), Some(0)]
 		);
 	}
 
