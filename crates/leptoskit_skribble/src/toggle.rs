@@ -2,26 +2,42 @@
 //!
 //! Each is one accessible control containing its drawing and its label, so
 //! the whole row responds to a press and assistive technology announces the
-//! label with the state.
+//! label with the state. Keyboard focus redraws the mark's outline (the
+//! square, the circle, or the track) in the focus pen with a heavier line.
 
 use leptoskit::native::Element;
+use leptoskit::native::FocusIndicator;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use skribble_core::Ink;
+use skribble_core::Tone;
 use skribble_core::components;
 
 use crate::Theme;
+use crate::focus::FOCUS;
+use crate::focus::FocusOutline;
 use crate::ink::layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
+/// The focus outline of a toggle whose mark is outlined by `ink`.
+fn mark_focus(ink: &Ink, focus: Tone, label: &str) -> FocusOutline {
+	FocusOutline::new(ink, focus, FocusIndicator::WhileFocusVisible, label)
+}
+
 /// The shared row: an accessible control with `role` and `checked`, its
-/// drawing, then its label.
+/// drawing, then its label. The drawing holds `outline`'s indicator.
+#[allow(
+	clippy::too_many_arguments,
+	reason = "one private helper shared by three components"
+)]
 fn toggle_row(
 	label: String,
 	role: Role,
 	checked: bool,
 	disabled: bool,
 	drawing: Element,
+	outline: &FocusOutline,
 	theme: Theme,
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
@@ -34,6 +50,7 @@ fn toggle_row(
 		.child(drawing)
 		.child(Text(label).class("text-base"))
 		.on_press(on_press);
+	let row = outline.control(row);
 	if disabled {
 		row.class("opacity-50")
 	} else {
@@ -75,14 +92,20 @@ pub fn WiredCheckbox(
 	/// The colours to draw with.
 	#[prop(default = Theme::SKRIBBLE)]
 	theme: Theme,
+	/// The pen the mark's outline is redrawn with while it has keyboard
+	/// focus.
+	#[prop(default = FOCUS)]
+	focus: Tone,
 	/// Extra Tailwind classes for the row.
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
 	let ink = components::checkbox(checked, seed, theme);
+	let outline = mark_focus(&ink.square, focus, &label);
 	let drawing = View()
 		.class("w-6 h-6")
 		.child(layer(&ink.square.drawing()))
+		.child(outline.indicator())
 		.children(ink.tick.map(|tick| layer(&tick.drawing())));
 	let row = toggle_row(
 		label,
@@ -90,6 +113,7 @@ pub fn WiredCheckbox(
 		checked,
 		disabled,
 		drawing,
+		&outline,
 		theme,
 		move || on_toggle(!checked),
 	);
@@ -148,14 +172,20 @@ pub fn WiredRadio(
 	/// The colours to draw with.
 	#[prop(default = Theme::SKRIBBLE)]
 	theme: Theme,
+	/// The pen the mark's outline is redrawn with while it has keyboard
+	/// focus.
+	#[prop(default = FOCUS)]
+	focus: Tone,
 	/// Extra Tailwind classes for the row.
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
 	let ink = components::radio(selected, seed, theme);
+	let outline = mark_focus(&ink.ring, focus, &label);
 	let drawing = View()
 		.class("w-6 h-6")
 		.child(layer(&ink.ring.drawing()))
+		.child(outline.indicator())
 		.children(ink.dot.map(|dot| layer(&dot.drawing())));
 	let row = toggle_row(
 		label,
@@ -163,6 +193,7 @@ pub fn WiredRadio(
 		selected,
 		disabled,
 		drawing,
+		&outline,
 		theme,
 		on_select,
 	);
@@ -201,14 +232,20 @@ pub fn WiredSwitch(
 	/// The colours to draw with.
 	#[prop(default = Theme::SKRIBBLE)]
 	theme: Theme,
+	/// The pen the mark's outline is redrawn with while it has keyboard
+	/// focus.
+	#[prop(default = FOCUS)]
+	focus: Tone,
 	/// Extra Tailwind classes for the row.
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
 	let ink = components::switch(on, seed, theme);
+	let outline = mark_focus(&ink.track, focus, &label);
 	let drawing = View()
 		.class("w-[52px] h-7")
 		.child(layer(&ink.track.drawing()))
+		.child(outline.indicator())
 		.child(
 			View()
 				.class("absolute top-[4px] w-5 h-5")
@@ -221,6 +258,7 @@ pub fn WiredSwitch(
 		on,
 		disabled,
 		drawing,
+		&outline,
 		theme,
 		move || on_toggle(!on),
 	);

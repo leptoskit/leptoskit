@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use leptoskit::native::Element;
+use leptoskit::native::FocusIndicator;
 use leptoskit::native::Role;
 use leptoskit::prelude::Pressable;
 use leptoskit::prelude::Text;
@@ -21,6 +22,10 @@ use skribble_core::maps::pin_drawing;
 use skribble_core::maps::pin_origin;
 
 use crate::Theme;
+use crate::focus::FOCUS;
+use crate::focus::FocusOutline;
+use crate::focus::focus_width;
+use crate::focus::outline_focus;
 use crate::ink::tone_class;
 use crate::ink::vectors;
 
@@ -120,9 +125,6 @@ pub(crate) fn elements(
 			let (left, top) = pin_origin(camera, pin.position, width, height)?;
 			let drawing = pin_drawing(pin.category, theme, seed.wrapping_add(index as i64));
 			let mut children = vectors(&drawing);
-			if !pin.label.is_empty() {
-				children.push(label(pin, theme));
-			}
 			let container = if let Some(on_press) = &pin.on_press {
 				let on_press = Arc::clone(on_press);
 				let name = if pin.label.is_empty() {
@@ -130,9 +132,17 @@ pub(crate) fn elements(
 				} else {
 					pin.label.as_str()
 				};
-				Pressable(name.to_owned())
-					.class("items-center")
-					.on_press(move || on_press())
+				// A pressable pin is a control, so keyboard focus redraws its
+				// outline in the focus pen.
+				let focus = outline_focus(&drawing, FOCUS, focus_width(theme.stroke_width));
+				let outline =
+					FocusOutline::drawn(focus, FocusIndicator::WhileFocusVisible, (name, index));
+				children.push(outline.indicator());
+				outline.control(
+					Pressable(name.to_owned())
+						.class("items-center")
+						.on_press(move || on_press()),
+				)
 			} else {
 				let view = View();
 				if pin.label.is_empty() {
@@ -141,6 +151,9 @@ pub(crate) fn elements(
 					view.role(Role::Img).aria_label(pin.label.clone())
 				}
 			};
+			if !pin.label.is_empty() {
+				children.push(label(pin, theme));
+			}
 			Some(container.children(children).with_style(|style| {
 				style.position = PositionType::Absolute;
 				style.width = Dimension::Points(PIN_WIDTH);

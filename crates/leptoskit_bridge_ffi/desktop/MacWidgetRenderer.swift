@@ -62,6 +62,34 @@ final class PressButton: NSButton {
 /// A flipped container activated by a click gesture, reporting holds from
 /// the mouse down to its matching mouse up, which AppKit delivers here even
 /// after the pointer leaves.
+/// A text field that says when it gains keyboard focus. AppKit announces
+/// the start of editing only at the first keystroke, so a field focused by a
+/// click or Tab would not report focus until the person typed.
+final class MacTextField: NSTextField {
+    var onFocus: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+
+        if became { onFocus?() }
+
+        return became
+    }
+}
+
+/// The masked twin of `MacTextField`.
+final class MacSecureTextField: NSSecureTextField {
+    var onFocus: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+
+        if became { onFocus?() }
+
+        return became
+    }
+}
+
 final class PressView: NSView {
     var onHold: ((Bool) -> Void)?
     override var isFlipped: Bool { true }
@@ -93,6 +121,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private var applying = false
     /// The widget this transaction asks to focus once, through `Element::focus_on`.
     private var focusTarget: Int?
+    /// The text field being edited, which has reported focus and not yet blur.
+    private var editing: Int?
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
     var onEvent: ((Int, UInt32, String) -> Void)?
@@ -289,7 +319,16 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             widget = press
         case "text_input", "TextInput", "password_input", "PasswordInput":
             let secure = ["password_input", "PasswordInput"].contains(item.kind)
-            widget = editable(secure ? NSSecureTextField() : NSTextField())
+            let report: () -> Void = { [weak self] in self?.focused(item.id) }
+            if secure {
+                let field = MacSecureTextField()
+                field.onFocus = report
+                widget = editable(field)
+            } else {
+                let field = MacTextField()
+                field.onFocus = report
+                widget = editable(field)
+            }
         case "text_area", "TextArea":
             let area = MacTextArea()
             area.onChange = { [weak self] value in self?.event(item.id, 1, value) }
@@ -383,6 +422,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             scrolls.forget(item.id)
             properties[item.id] = nil
             if focusTarget == item.id { focusTarget = nil }
+            if editing == item.id { editing = nil }
             motion.forget(item.id)
 
             // A view animating out, or inside one, goes when its animation ends.
@@ -472,12 +512,23 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
                 editor.isContinuousSpellCheckingEnabled = false
             }
 
-            event(id, 3)
+            focused(id)
         }
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        if let field = notification.object as? NSTextField, let id = node(field) { event(id, 4) }
+        if let field = notification.object as? NSTextField, let id = node(field) {
+            if editing == id { editing = nil }
+            event(id, 4)
+        }
+    }
+
+    /// Reports focus once per editing session: when the field gains focus,
+    /// not again when the first keystroke begins editing.
+    private func focused(_ id: Int) {
+        guard editing != id else { return }
+        editing = id
+        event(id, 3)
     }
 
     func event(_ node: Int, _ kind: UInt32, _ text: String = "") {
@@ -632,8 +683,8 @@ enum MacWidgetStyle {
         button.font = font(props)
         button.contentTintColor = props.color.map(color)
         button.isEnabled = props.enabled ?? true
-        button.isBordered = props.background == nil
-            && props.borderWidth == nil && props.cornerRadius == nil
+        button.isBordered = !props.isCustomDrawn
+        button.focusRingType = props.drawsOwnFocus ? .none : .default
     }
 
     private static func applyField(_ props: WidgetProps, to field: NSTextField) {
@@ -649,6 +700,15 @@ enum MacWidgetStyle {
         field.textColor = props.color.map(color) ?? .labelColor
         field.alignment = alignment(props.textAlign)
         field.isEnabled = props.enabled ?? true
+        // A field the app paints draws none of its own chrome: no bezel, no
+        // fill and no border inside the app's frame, as `MacTextArea` does.
+        let custom = props.isCustomDrawn
+        // Clearing the border also clears the bezel, so the bezel comes second.
+        field.isBordered = false
+        field.isBezeled = !custom
+        field.drawsBackground = !custom
+        // The app draws the focus indicator, so AppKit draws no ring.
+        field.focusRingType = props.drawsOwnFocus ? .none : .default
         // A read-only field refuses edits but stays selectable and copyable.
         field.isEditable = props.readOnly != true
         field.isSelectable = true

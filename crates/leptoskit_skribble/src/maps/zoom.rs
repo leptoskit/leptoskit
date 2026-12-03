@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use leptoskit::native::Element;
+use leptoskit::native::FocusIndicator;
 use leptoskit::prelude::*;
 use leptoskit::yoga::Dimension;
 use skribble_core::maps::ZOOM_BUTTON_SIZE;
@@ -10,6 +11,10 @@ use skribble_core::maps::zoom_button_drawing;
 use skribble_core::maps::zoom_steps;
 
 use crate::Theme;
+use crate::focus::FOCUS;
+use crate::focus::FocusOutline;
+use crate::focus::focus_width;
+use crate::focus::outline_focus;
 use crate::ink::layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
@@ -90,14 +95,18 @@ fn button(
 	on_press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	let drawing = zoom_button_drawing(seed, theme);
-	Pressable(label.to_owned())
+	let focus = outline_focus(&drawing, FOCUS, focus_width(theme.stroke_width));
+	let outline = FocusOutline::drawn(focus, FocusIndicator::WhileFocusVisible, label);
+	let button = Pressable(label.to_owned())
 		.class("items-center justify-center")
 		.class(tone_class("text", theme.ink()))
 		.child(layer(&drawing))
+		.child(outline.indicator())
 		.child(Text(glyph.to_owned()).class("text-xl font-bold"))
 		.with_style(|style| {
 			style.width = Dimension::Points(ZOOM_BUTTON_SIZE);
 			style.height = Dimension::Points(ZOOM_BUTTON_SIZE);
 		})
-		.on_press(on_press)
+		.on_press(on_press);
+	outline.control(button)
 }

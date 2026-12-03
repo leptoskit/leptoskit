@@ -67,6 +67,22 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The less common properties the guest keeps by name, such as `focus_ring`.
+    let extra: WidgetExtraProps?
+}
+
+/// The named properties of `NativeProps::extra` that hosts act on. Each value
+/// arrives tagged with its type, as `{"Str":"drawn"}`.
+struct WidgetExtraProps: Decodable, Equatable {
+    /// `drawn` when the app draws the control's focus indicator: `Element::draws_own_focus`.
+    let focusRing: WidgetTaggedValue?
+}
+
+/// One `PropValue`, tagged with its type. Hosts read only strings so far.
+struct WidgetTaggedValue: Decodable, Equatable {
+    let string: String?
+
+    enum CodingKeys: String, CodingKey { case string = "Str" }
 }
 
 /// What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it.
@@ -81,6 +97,14 @@ struct WidgetOverlay: Decodable, Equatable {
 }
 
 extension WidgetProps {
+    /// Whether the app draws this control's focus indicator itself, so the
+    /// host must not draw a focus ring of its own around it.
+    var drawsOwnFocus: Bool { extra?.focusRing?.string == "drawn" }
+
+    /// Whether the app paints the control's background, border, or corners,
+    /// which replace a field's or button's own chrome: `NativeProps::is_custom_drawn`.
+    var isCustomDrawn: Bool { background != nil || borderWidth != nil || cornerRadius != nil }
+
     /// The first `autocomplete` token password managers read on every platform.
     var textContent: TextContent? {
         autocomplete?.lowercased().split(whereSeparator: \.isWhitespace)

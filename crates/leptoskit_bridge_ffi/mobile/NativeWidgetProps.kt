@@ -58,6 +58,11 @@ internal class NativeWidgetProps(
         val visibility = if (props.hidden == true) View.INVISIBLE else View.VISIBLE
 
         if (widget.visibility != visibility) widget.visibility = visibility
+        // A control whose app draws its focus indicator gets no default
+        // keyboard-focus highlight on top of it.
+        val highlight = !drawsOwnFocus(props)
+
+        if (widget.defaultFocusHighlightEnabled != highlight) widget.defaultFocusHighlightEnabled = highlight
         val alpha = (props.opacity ?: 1.0).toFloat()
 
         // An animated widget's opacity is the renderer's motion to set.
@@ -181,6 +186,13 @@ internal class NativeWidgetProps(
                 }
             }
     }
+
+    /** Whether the app draws this control's focus indicator: `Element::draws_own_focus`. */
+    private fun drawsOwnFocus(props: WidgetProps): Boolean =
+        props.rest
+            ?.optJSONObject("extra")
+            ?.optJSONObject("focus_ring")
+            ?.optString("Str") == "drawn"
 
     /** A view's background color, corner radius and border. */
     private data class Backdrop(

@@ -691,6 +691,7 @@ pub mod prelude {
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::EventOutcome;
+	pub use leptoskit_native::FocusIndicator;
 	pub use leptoskit_native::FocusRequest;
 	pub use leptoskit_native::Gesture;
 	pub use leptoskit_native::GestureEvent;

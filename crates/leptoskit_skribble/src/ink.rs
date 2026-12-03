@@ -26,7 +26,7 @@ use skribble_core::Tone;
 use skribble_core::colorway::Rgba;
 
 /// Covers the parent, so the drawing stretches with it.
-const COVER: &str = "absolute top-0 left-0 w-full h-full";
+pub(crate) const COVER: &str = "absolute top-0 left-0 w-full h-full";
 
 /// `rgba`, a skribble colour, as a leptoskit colour.
 ///

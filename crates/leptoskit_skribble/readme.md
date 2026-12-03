@@ -71,6 +71,16 @@ pub fn welcome(on_start: impl Fn() + Send + Sync + 'static) -> Element {
 }
 ```
 
+### Focus
+
+<!-- {=skribbleFocusRule} -->
+
+A focused Skribble control shows focus by redrawing its own hand-drawn outline in the focus colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears on a Skribble control, on any host.
+
+<!-- {/skribbleFocusRule} -->
+
+Text fields show the heavier outline while they hold focus; buttons, checkboxes, radios, switches, and map controls show it after keyboard navigation and not after a click, as the web's `:focus-visible` does. The default pen is `focus::FOCUS`, a blue ballpoint that keeps 3:1 against the paper in light and dark; pass `focus` to a component to use your own. A control you draw yourself follows the rule with `FocusOutline`: put its `indicator()` right after the border and pass the focusable element through `control()`, which turns the platform's ring off and shows the outline between focus and blur.
+
 Three examples render a static HTML page each, which doubles as a visual check of the ink in light and dark mode:
 
 ```sh

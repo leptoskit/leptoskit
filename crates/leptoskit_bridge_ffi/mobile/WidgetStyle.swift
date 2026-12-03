@@ -55,10 +55,20 @@ enum WidgetStyle {
         if widget.layer.borderColor != borderColor { widget.layer.borderColor = borderColor }
 
         applyClipping(props, to: widget)
+        applyFocusEffect(props, to: widget)
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
+    }
+
+    /// A control whose app draws its own focus indicator gets an effect that
+    /// draws nothing, so a hardware keyboard's focus halo does not ring it;
+    /// every other view keeps the system's choice.
+    private static func applyFocusEffect(_ props: WidgetProps, to widget: UIView) {
+        let drawn = props.drawsOwnFocus
+
+        if drawn != (widget.focusEffect != nil) { widget.focusEffect = drawn ? UIFocusEffect() : nil }
     }
 
     private static func applyControl(_ props: WidgetProps, to widget: UIView) {
