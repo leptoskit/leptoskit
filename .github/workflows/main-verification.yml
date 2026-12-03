@@ -110,12 +110,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SHARD" = "workspace" ]; then
-            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh workspace
+            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh workspace --no-fail-fast
             bash setup/scripts/run_displayed.sh cargo test --locked --manifest-path examples/file_routes/Cargo.toml
             cargo test --locked --manifest-path examples/dev_client/Cargo.toml
             cargo test --locked --manifest-path devtools/Cargo.toml
           else
-            bash setup/scripts/test-shard.sh "$SHARD"
+            bash setup/scripts/test-shard.sh "$SHARD" --no-fail-fast
           fi
 
   linux-guests-and-jni:
@@ -382,7 +382,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash setup/scripts/test-shard.sh macos
+          bash setup/scripts/test-shard.sh macos --no-fail-fast
           cargo run --locked --release --package platform_probe
 
       - name: lint Swift
@@ -435,7 +435,7 @@ jobs:
 
       - name: run macOS CLI shard
         shell: bash
-        run: bash setup/scripts/test-shard.sh macos-cli
+        run: bash setup/scripts/test-shard.sh macos-cli --no-fail-fast
 
   windows:
     name: Windows Clippy, Win32/plugins, and platform probe
@@ -467,7 +467,7 @@ jobs:
           if [ -d /c/Strawberry/perl/bin ]; then
             export PATH="/c/Strawberry/perl/bin:$PATH"
           fi
-          bash setup/scripts/test-shard.sh windows
+          bash setup/scripts/test-shard.sh windows --no-fail-fast
           cargo run --locked --release --package platform_probe
 
   windows-cli:
@@ -496,7 +496,7 @@ jobs:
           if [ -d /c/Strawberry/perl/bin ]; then
             export PATH="/c/Strawberry/perl/bin:$PATH"
           fi
-          bash setup/scripts/test-shard.sh windows-cli
+          bash setup/scripts/test-shard.sh windows-cli --no-fail-fast
 
   ios:
     name: iOS Clippy, simulator probe, and mobile code push
