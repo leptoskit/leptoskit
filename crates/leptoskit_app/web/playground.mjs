@@ -4,19 +4,21 @@ const run = document.querySelector("#run");
 const output = document.querySelector("#output");
 const diagnostics = document.querySelector("#diagnostics");
 const starter = source.value;
+// Each starter's source matches one the playground service compiles ahead
+// of time (leptoskit_playground_server), so picking it runs at once.
 const examples = {
 	Counter: starter,
 	Form: starter.replace(
-		'<Text>"A small idea starts here"</Text>',
-		'<TextInput placeholder="Your next idea" />',
+		'Text("A small idea starts here")',
+		'TextInput().placeholder("Your next idea")',
 	),
 	List: starter.replace(
-		'<Text>"A small idea starts here"</Text>',
-		'<View>{["Sketch", "Build", "Ship"].map(|item| view! { <Text>{item}</Text> })}</View>',
+		'Text("A small idea starts here")',
+		'View().children(["Sketch", "Build", "Ship"].map(Text))',
 	),
 	Motion: starter.replace(
-		'<Text>"A small idea starts here"</Text>',
-		'<Text motion=Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY)>"Hello, motion"</Text>',
+		'Text("A small idea starts here")',
+		'Text("Hello, motion").motion(Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY))',
 	),
 	Layout: starter.replace(
 		'"p-8 gap-4 flex-col"',
