@@ -220,6 +220,18 @@ fn node_insert(
 	state
 		.budget
 		.charge(256 + 8 * (state.sibling_count(child) + shifted))?;
+
+	// A parent whose children changed lists every child again, and most keep
+	// their place: one already at `index` under `parent` stays as it is.
+	if state
+		.nodes
+		.get(&parent)
+		.and_then(|node| node.children.get(index as u32 as usize))
+		== Some(&child)
+	{
+		return Ok(());
+	}
+
 	// Walk up from the parent: finding the child means the insert would close
 	// a cycle. The walk is bounded, so a hostile chain cannot stall the host.
 	let mut ancestor = Some(parent);
