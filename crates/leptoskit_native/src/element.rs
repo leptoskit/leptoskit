@@ -255,6 +255,15 @@ impl NativeEventSlot {
 /// flash; the web adapter emits the same factor as an `opacity()` filter.
 pub(crate) const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
 
+/// A memo call site, as the address of its `Location`: each call site has
+/// one, at an address that stays put while the program runs, and memo hashes
+/// never leave it. Hashing the file name instead took a pass over its bytes
+/// on every `memo` call inside the native guest's interpreter.
+#[inline]
+fn memo_site(location: &'static std::panic::Location<'static>) -> usize {
+	std::ptr::from_ref(location).addr()
+}
+
 /// Fails [`Element::class`], out of line so the panic's formatting stays
 /// out of every call.
 #[cold]
@@ -1717,9 +1726,7 @@ impl Element {
 	/// ```
 	#[track_caller]
 	pub fn memo(deps: impl std::hash::Hash, build: impl FnOnce() -> Self) -> Self {
-		let location = std::panic::Location::caller();
-		let hash =
-			crate::reactive::hash_key(&(location.file(), location.line(), location.column(), deps));
+		let hash = crate::reactive::hash_key(&(memo_site(std::panic::Location::caller()), deps));
 		Self::memo_hashed(hash, build)
 	}
 
@@ -1757,11 +1764,8 @@ impl Element {
 		let Some(inner) = child.memo else {
 			return wrap(child);
 		};
-		let location = std::panic::Location::caller();
 		let hash = crate::reactive::hash_key(&(
-			location.file(),
-			location.line(),
-			location.column(),
+			memo_site(std::panic::Location::caller()),
 			deps,
 			inner.hash(),
 		));
