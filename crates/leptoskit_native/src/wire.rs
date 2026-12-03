@@ -590,178 +590,104 @@ pub fn encode_binary_into(
 	let style = if packed.is_some() { None } else { style };
 	let rest = has_rest_fields(props, style, omit_rive, rive_inputs);
 	let rare = props.rare.get_if_set();
+	// One pass writes each set field and its bit together, then fills in the
+	// header: a second pass over every field to find which are set first
+	// would cost as much as the writes inside the native guest's interpreter.
+	let header = out.len();
+	out.push(BINARY_MAGIC);
+	out.extend_from_slice(&[0; 4]);
 	let mut present: u32 = 0;
 
 	if !class.is_empty() {
 		present |= F_CLASS;
-	}
-	if props.text.is_some() {
-		present |= F_TEXT;
-	}
-	if props.source.is_some() {
-		present |= F_SOURCE;
-	}
-	if props.accessibility_label.is_some() {
-		present |= F_ACCESSIBILITY_LABEL;
-	}
-	if props.id.is_some() {
-		present |= F_ID;
-	}
-	if props.color.is_some() {
-		present |= F_COLOR;
-	}
-	if props.background.is_some() {
-		present |= F_BACKGROUND;
-	}
-	if props.border_color.is_some() {
-		present |= F_BORDER_COLOR;
-	}
-	if props.enabled.is_some() {
-		present |= F_ENABLED;
-	}
-	if props.hidden.is_some() {
-		present |= F_HIDDEN;
-	}
-	if props.clip.is_some() {
-		present |= F_CLIP;
-	}
-	if props.italic.is_some() {
-		present |= F_ITALIC;
-	}
-	if props.corner_radius.is_some() {
-		present |= F_CORNER_RADIUS;
-	}
-	if props.border_width.is_some() {
-		present |= F_BORDER_WIDTH;
-	}
-	if props.opacity.is_some() {
-		present |= F_OPACITY;
-	}
-	if props.font_size.is_some() {
-		present |= F_FONT_SIZE;
-	}
-	if props.font_weight.is_some() {
-		present |= F_FONT_WEIGHT;
-	}
-	if props.text_align.is_some() {
-		present |= F_TEXT_ALIGN;
-	}
-	if props.direction.is_some() {
-		present |= F_DIRECTION;
-	}
-	if props.line_height.is_some() {
-		present |= F_LINE_HEIGHT;
-	}
-	if let Some(rare) = rare {
-		if rare.placeholder.is_some() {
-			present |= F_PLACEHOLDER;
-		}
-		if rare.value.is_some() {
-			present |= F_VALUE;
-		}
-		if rare.focused.is_some() {
-			present |= F_FOCUSED;
-		}
-		if rare.checked.is_some() {
-			present |= F_CHECKED;
-		}
-		if rare.running.is_some() {
-			present |= F_RUNNING;
-		}
-		if rare.scroll_offset.is_some() {
-			present |= F_SCROLL_OFFSET;
-		}
-		if rare.focus_request.is_some() {
-			present |= F_FOCUS_REQUEST;
-		}
-		if rare.appearance.is_some() {
-			present |= F_APPEARANCE;
-		}
-	}
-	if devtools_source.is_some() {
-		present |= F_DEVTOOLS_SOURCE;
-	}
-	if devtools_component.is_some() {
-		present |= F_DEVTOOLS_COMPONENT;
-	}
-	if packed.is_some() {
-		present |= F_PACKED_STYLE;
-	}
-	if rest {
-		present |= F_REST_JSON;
-	}
-
-	out.push(BINARY_MAGIC);
-	out.extend_from_slice(&present.to_le_bytes());
-
-	if !class.is_empty() {
 		put_str(out, class);
 	}
 	if let Some(s) = props.text.as_deref() {
+		present |= F_TEXT;
 		put_str(out, s);
 	}
 	if let Some(s) = props.source.as_deref() {
+		present |= F_SOURCE;
 		put_str(out, s);
 	}
 	if let Some(rare) = rare {
 		if let Some(s) = rare.placeholder.as_deref() {
+			present |= F_PLACEHOLDER;
 			put_str(out, s);
 		}
 		if let Some(s) = rare.value.as_deref() {
+			present |= F_VALUE;
 			put_str(out, s);
 		}
 	}
 	if let Some(s) = props.accessibility_label.as_deref() {
+		present |= F_ACCESSIBILITY_LABEL;
 		put_str(out, s);
 	}
 	if let Some(s) = props.id.as_deref() {
+		present |= F_ID;
 		put_str(out, s);
 	}
 	if let Some(c) = props.color {
+		present |= F_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(c) = props.background {
+		present |= F_BACKGROUND;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(c) = props.border_color {
+		present |= F_BORDER_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(b) = props.enabled {
+		present |= F_ENABLED;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.hidden {
+		present |= F_HIDDEN;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.clip {
+		present |= F_CLIP;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.italic {
+		present |= F_ITALIC;
 		out.push(u8::from(b));
 	}
 	if let Some(rare) = rare {
 		if let Some(b) = rare.focused {
+			present |= F_FOCUSED;
 			out.push(u8::from(b));
 		}
 		if let Some(b) = rare.checked {
+			present |= F_CHECKED;
 			out.push(u8::from(b));
 		}
 		if let Some(b) = rare.running {
+			present |= F_RUNNING;
 			out.push(u8::from(b));
 		}
 	}
 	if let Some(v) = props.corner_radius {
+		present |= F_CORNER_RADIUS;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.border_width {
+		present |= F_BORDER_WIDTH;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.opacity {
+		present |= F_OPACITY;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.font_size {
+		present |= F_FONT_SIZE;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(w) = props.font_weight {
+		present |= F_FONT_WEIGHT;
 		out.push(match w {
 			FontWeight::Thin => 0,
 			FontWeight::ExtraLight => 1,
@@ -775,6 +701,7 @@ pub fn encode_binary_into(
 		});
 	}
 	if let Some(a) = props.text_align {
+		present |= F_TEXT_ALIGN;
 		out.push(match a {
 			TextAlign::Start => 0,
 			TextAlign::Center => 1,
@@ -782,12 +709,14 @@ pub fn encode_binary_into(
 		});
 	}
 	if let Some(d) = props.direction {
+		present |= F_DIRECTION;
 		out.push(match d {
 			Direction::Ltr => 0,
 			Direction::Rtl => 1,
 		});
 	}
 	if let Some(lh) = props.line_height {
+		present |= F_LINE_HEIGHT;
 		match lh {
 			LineHeight::Relative(v) => {
 				out.push(0);
@@ -801,14 +730,17 @@ pub fn encode_binary_into(
 	}
 	if let Some(rare) = rare {
 		if let Some(so) = rare.scroll_offset {
+			present |= F_SCROLL_OFFSET;
 			out.extend_from_slice(&so.x.to_le_bytes());
 			out.extend_from_slice(&so.y.to_le_bytes());
 			out.push(u8::from(so.animated));
 		}
 		if let Some(fr) = rare.focus_request {
+			present |= F_FOCUS_REQUEST;
 			out.extend_from_slice(&fr.to_le_bytes());
 		}
 		if let Some(ap) = rare.appearance {
+			present |= F_APPEARANCE;
 			out.push(match ap {
 				Appearance::System => 0,
 				Appearance::Light => 1,
@@ -817,15 +749,24 @@ pub fn encode_binary_into(
 		}
 	}
 	if let Some(s) = devtools_source {
+		present |= F_DEVTOOLS_SOURCE;
 		put_str(out, s);
 	}
 	if let Some(s) = devtools_component {
+		present |= F_DEVTOOLS_COMPONENT;
 		put_str(out, s);
 	}
 	if let Some(style) = packed {
+		present |= F_PACKED_STYLE;
 		let written = style.write_packed(out);
 		debug_assert!(written, "a style without grid properties packs");
 	}
+	if rest {
+		present |= F_REST_JSON;
+	}
+
+	out[header + 1..header + 5].copy_from_slice(&present.to_le_bytes());
+
 	if rest {
 		let tail = RestWireNode {
 			rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
