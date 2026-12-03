@@ -425,6 +425,12 @@ impl Frame {
 		self.queue_draw();
 	}
 
+	/// The props this frame last drew with.
+	#[cfg(test)]
+	pub(crate) fn props(&self) -> NativeProps {
+		self.imp().props.borrow().clone()
+	}
+
 	/// The size last given to [`Self::set_extent`].
 	pub fn extent(&self) -> Option<(i32, i32)> {
 		self.imp().extent.get()

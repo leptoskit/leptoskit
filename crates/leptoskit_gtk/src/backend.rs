@@ -209,6 +209,86 @@ pub struct GtkBackend {
 	/// Deleted nodes whose frames stay in their deleted parents' until GTK
 	/// drops the subtree they are in.
 	left_in_parent: HashSet<NodeId, Ids>,
+	pool: Pool,
+}
+
+/// At most this many text frames, and as many view frames, wait for new
+/// nodes.
+const POOL_LIMIT: usize = 4096;
+
+/// Text and view frames from deleted nodes, kept for new ones.
+///
+/// GTK spends about 50,000 instructions making a widget and dropping it
+/// again, and a list that replaces its rows, or scrolls through them, does
+/// both all the time. A frame comes here only when nothing it was given
+/// outlasts the props its next node sets: no explicit accessible role or
+/// other accessibility property, no stylesheet of its own, and no children.
+#[derive(Default)]
+struct Pool {
+	texts: Vec<crate::text::Text>,
+	views: Vec<Frame>,
+	/// The frames of the nodes the batch being applied deletes. A subtree
+	/// comes down children first, and a child's frame may stay in its
+	/// deleted parent's until the batch is in, when the whole subtree is off
+	/// the screen and taking frames apart costs GTK little.
+	pending: Vec<(NativeKind, Frame)>,
+}
+
+impl Pool {
+	/// A frame for a new node of `kind`, from the pool when one is there.
+	fn frame(&mut self, kind: NativeKind, props: &NativeProps) -> Frame {
+		match kind {
+			NativeKind::Text | NativeKind::TextRun => self
+				.texts
+				.pop()
+				.map_or_else(|| crate::text::Text::new().upcast(), Cast::upcast),
+			// GTK takes an accessible role only before it first shows the
+			// widget, so a view with one gets a new frame.
+			NativeKind::View if props.aria().role.is_none() => self.views.pop().unwrap_or_default(),
+			_ => Frame::new(),
+		}
+	}
+
+	/// Whether `widget`'s frame can serve another node once it is deleted.
+	fn takes(widget: &Widget) -> bool {
+		let plain = match widget.kind {
+			NativeKind::Text | NativeKind::TextRun => widget.content.get().is_none(),
+			NativeKind::View => widget.children.is_empty(),
+			_ => false,
+		};
+
+		plain && widget.overlay.is_none() && !widget.styled.get() && widget.props.aria().is_empty()
+	}
+
+	/// Takes the batch's deleted frames out of the frames that still hold
+	/// them and keeps them for new nodes.
+	fn settle(&mut self) {
+		// Children first, as they were deleted, so a parent is empty by the
+		// time its turn comes.
+		for (kind, frame) in std::mem::take(&mut self.pending) {
+			if let Some(parent) = frame.parent() {
+				match parent.downcast::<Frame>() {
+					Ok(parent) => parent.remove(&frame),
+					Err(_) => frame.unparent(),
+				}
+			}
+
+			// A frame still holding a child it could not give back goes.
+			if frame.first_child().is_some() {
+				continue;
+			}
+
+			match kind {
+				NativeKind::Text | NativeKind::TextRun if self.texts.len() < POOL_LIMIT => {
+					if let Ok(text) = frame.downcast::<crate::text::Text>() {
+						self.texts.push(text);
+					}
+				}
+				NativeKind::View if self.views.len() < POOL_LIMIT => self.views.push(frame),
+				_ => {}
+			}
+		}
+	}
 }
 
 impl std::fmt::Debug for GtkBackend {
@@ -240,6 +320,7 @@ impl GtkBackend {
 			applying: false,
 			doomed: HashSet::default(),
 			left_in_parent: HashSet::default(),
+			pool: Pool::default(),
 		}
 	}
 
@@ -891,6 +972,7 @@ impl NativeBackend for GtkBackend {
 		self.applying = false;
 		self.doomed.clear();
 		self.left_in_parent.clear();
+		self.pool.settle();
 		update_scroll_extents(&self.state.borrow());
 		let scrolled = scroll_to_offsets(&mut self.state.borrow_mut());
 		sync_hosts(&mut self.state.borrow_mut());
@@ -901,7 +983,7 @@ impl NativeBackend for GtkBackend {
 	}
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
-		let frame = frame_for(kind);
+		let frame = self.pool.frame(kind, props);
 		let content = OnceCell::new();
 
 		let control: gtk::Widget = match kind {
@@ -1244,10 +1326,17 @@ impl NativeBackend for GtkBackend {
 
 		if let Some(mut widget) = removed {
 			stop(&mut widget);
+			let left_in_parent = self.left_in_parent.remove(&id);
 
+			if Pool::takes(&widget) {
+				self.pool.pending.push((widget.kind, widget.frame.clone()));
+
+				if !self.applying {
+					self.pool.settle();
+				}
 			// A frame still in a tree would draw and take input until GTK
 			// dropped it; one out of every tree does neither.
-			if !self.left_in_parent.remove(&id) && widget.frame.parent().is_some() {
+			} else if !left_in_parent && widget.frame.parent().is_some() {
 				widget.frame.set_sensitive(false);
 				widget.frame.set_visible(false);
 			}
@@ -1836,17 +1925,6 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	}
 
 	crate::accessibility::apply(&widget.control, props, widget.kind);
-}
-
-/// The frame for a node of `kind`. A view's or a text's frame draws its
-/// background and border, then its children or its text, so the node is one
-/// widget rather than a frame around another.
-fn frame_for(kind: NativeKind) -> Frame {
-	if matches!(kind, NativeKind::Text | NativeKind::TextRun) {
-		crate::text::Text::new().upcast()
-	} else {
-		Frame::new()
-	}
 }
 
 /// Whether a control needs its own stylesheet. Text sets its font and color
@@ -2695,5 +2773,169 @@ mod phase_tests {
 		assert_eq!(phase_of(EventType::TouchCancel), Some(PointerPhase::Cancel));
 		assert_eq!(phase_of(EventType::GrabBroken), Some(PointerPhase::Cancel));
 		assert_eq!(phase_of(EventType::Delete), None);
+	}
+}
+
+#[cfg(test)]
+mod pool_tests {
+	use gtk::prelude::*;
+	use leptoskit_native::Color;
+	use leptoskit_native::Mutation;
+	use leptoskit_native::MutationList;
+	use leptoskit_native::NativeBackend;
+	use leptoskit_native::NativeKind;
+	use leptoskit_native::NativeProps;
+	use leptoskit_yoga::NodeId;
+	use leptoskit_yoga::Yoga;
+
+	use super::GtkBackend;
+	use crate::frame::Frame;
+
+	fn batch(backend: &mut GtkBackend, mutations: impl IntoIterator<Item = Mutation>) {
+		let mut list = MutationList::new();
+
+		for mutation in mutations {
+			list.push(mutation);
+		}
+
+		backend.apply(&list);
+	}
+
+	fn create(id: NodeId, kind: NativeKind, props: NativeProps) -> Mutation {
+		Mutation::Create {
+			id,
+			kind,
+			props: Box::new(props),
+		}
+	}
+
+	/// Takes `id`, `parent`'s child, down the way the surface does: off its
+	/// parent, then deleted.
+	fn remove(parent: NodeId, id: NodeId) -> [Mutation; 2] {
+		[
+			Mutation::RemoveChild { parent, child: id },
+			Mutation::Delete { id },
+		]
+	}
+
+	/// The frame a deleted node left behind serves the next node of its
+	/// kind, which shows nothing of what the first one set; a frame still
+	/// holding a child it could not give back is not reused.
+	#[test]
+	fn a_reused_frame_keeps_nothing_of_its_last_node() {
+		// GTK needs a display, which a plain `cargo test` may not have.
+		if gtk::init().is_err() {
+			return;
+		}
+
+		let mut yoga = Yoga::new();
+		let [root, card, first, second, button, other] =
+			std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let styled = NativeProps {
+			text: Some("First".into()),
+			opacity: Some(0.5),
+			hidden: Some(true),
+			enabled: Some(false),
+			corner_radius: Some(4.0),
+			background: Some(Color(0xff00_00ff)),
+			..NativeProps::default()
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(card, NativeKind::View, NativeProps::default()),
+				create(first, NativeKind::Text, styled),
+				Mutation::InsertChild {
+					parent: root,
+					child: card,
+					index: 0,
+				},
+				Mutation::InsertChild {
+					parent: card,
+					child: first,
+					index: 0,
+				},
+			],
+		);
+		let card_frame = backend.view(card).expect("the card has a frame");
+		let text_frame = backend.view(first).expect("the text has a frame");
+
+		// The card and its text come down together, children first.
+		let mut down = remove(card, first).to_vec();
+		down.extend(remove(root, card));
+		batch(&mut backend, down);
+		assert!(text_frame.parent().is_none(), "a kept frame is in no tree");
+		assert!(card_frame.first_child().is_none(), "a kept view is empty");
+
+		batch(
+			&mut backend,
+			[
+				create(card, NativeKind::View, NativeProps::default()),
+				create(
+					second,
+					NativeKind::Text,
+					NativeProps {
+						text: Some("Second".into()),
+						..NativeProps::default()
+					},
+				),
+				Mutation::InsertChild {
+					parent: root,
+					child: card,
+					index: 0,
+				},
+				Mutation::InsertChild {
+					parent: card,
+					child: second,
+					index: 0,
+				},
+			],
+		);
+		assert_eq!(backend.view(card), Some(card_frame.clone()));
+		let reused = backend.view(second).expect("the second text has a frame");
+		assert_eq!(
+			reused, text_frame,
+			"the second text reuses the first one's frame"
+		);
+		assert_eq!(reused.parent(), Some(card_frame.clone()));
+		assert!((reused.opacity() - 1.0).abs() < f64::EPSILON);
+		assert!(reused.is_visible());
+		assert!(reused.is_sensitive());
+		assert!(
+			!reused
+				.css_classes()
+				.iter()
+				.any(|class| class.starts_with("leptoskit-corner")),
+			"the first text's corners went with it"
+		);
+		let frame = reused
+			.downcast_ref::<Frame>()
+			.expect("a text frame is a frame");
+		assert_eq!(frame.props().text.as_deref(), Some("Second"));
+		assert_eq!(frame.props().background, None);
+
+		// A button's frame is not kept, so the card holding it is not either.
+		batch(
+			&mut backend,
+			[
+				create(button, NativeKind::Button, NativeProps::default()),
+				Mutation::InsertChild {
+					parent: card,
+					child: button,
+					index: 1,
+				},
+			],
+		);
+		let mut down = remove(card, second).to_vec();
+		down.extend(remove(card, button));
+		down.extend(remove(root, card));
+		batch(&mut backend, down);
+		batch(
+			&mut backend,
+			[create(other, NativeKind::View, NativeProps::default())],
+		);
+		assert_ne!(backend.view(other), Some(card_frame));
 	}
 }
