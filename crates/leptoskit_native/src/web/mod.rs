@@ -1199,7 +1199,11 @@ fn rive_canvas(props: NativeProps, attrs: impl Attribute + 'static) -> AnyView {
 		html::canvas()
 			.add_any_attr(attrs)
 			.add_any_attr(rive::Binding {
-				content: *props.rare.into_props().rive.expect("validated Rive content"),
+				content: *props
+					.rare
+					.into_props()
+					.rive
+					.expect("validated Rive content"),
 				running,
 			})
 			.into_any()
