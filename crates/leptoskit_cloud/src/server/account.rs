@@ -665,7 +665,8 @@ pub(crate) async fn accept_invitation(
 		));
 	}
 
-	// Someone already in keeps their role.
+	// Someone already in keeps their role. An acceptance racing this one to
+	// the membership retries, and answers as accepting again does.
 	let role = if let Some(existing) = membership_of(cx.tx(), organization.id, account).await? {
 		existing.role
 	} else {
@@ -675,7 +676,8 @@ pub(crate) async fn accept_invitation(
 			role: invitation.role,
 		}
 		.insert(cx.tx())
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		invitation.role
 	};
 

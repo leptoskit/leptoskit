@@ -445,3 +445,10 @@ async fn concurrent_joins_and_admissions_retry_unique_races() {
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
 	waitlist::concurrent_joins_and_admissions_retry_unique_races(&app).await;
 }
+
+#[tokio::test]
+async fn concurrent_acceptances_of_an_invitation_answer_alike() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
+}

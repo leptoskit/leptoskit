@@ -4,7 +4,9 @@
 
 use leptoskit_auth::Account;
 use leptoskit_cloud::tables::AuditEvent;
+use leptoskit_cloud::tables::Invitation;
 use leptoskit_cloud::tables::NewCloudGrant;
+use leptoskit_cloud::tables::NewMembership;
 use leptoskit_cloud::tables::NewWaitlistEntry;
 use leptoskit_db::Id;
 use serde_json::Value;
@@ -62,6 +64,21 @@ fn admissions_mailed(app: &App, email: &str) -> usize {
 		.iter()
 		.filter(|mail| mail.to == email && mail.subject == "You're in: LeptosKit Cloud")
 		.count()
+}
+
+/// Waits for `email`'s admission mail, which goes once the admission has
+/// committed and so may land after the call answers, then checks exactly
+/// one went. Gives up after five seconds.
+async fn mailed_once(app: &App, email: &str) {
+	let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+	while admissions_mailed(app, email) == 0 && tokio::time::Instant::now() < deadline {
+		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+	}
+	assert_eq!(
+		admissions_mailed(app, email),
+		1,
+		"admission mails to {email}"
+	);
 }
 
 /// How many audit entries `action` has.
@@ -189,6 +206,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 		.json();
 	assert!(admitted["admitted_at"].is_string(), "{admitted}");
 	assert_eq!(admitted["admitted_by"], operator.as_str(), "{admitted}");
+	mailed_once(app, "frank@example.com").await;
 	let mail = app.mailbox.latest_to("frank@example.com").expect("a mail");
 	assert_eq!(mail.subject, "You're in: LeptosKit Cloud");
 	assert!(mail.text.contains("team plan"), "{}", mail.text);
@@ -213,11 +231,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 	let daves_plan = personal_plan(app, As::Session(&dave)).await;
 	assert_eq!(daves_plan["plan"], "pro", "{daves_plan}");
 	assert_eq!(daves_plan["grant"]["trial"], true, "{daves_plan}");
-	assert!(
-		app.mailbox
-			.latest_to("dave@example.com")
-			.is_some_and(|mail| mail.subject == "You're in: LeptosKit Cloud")
-	);
+	mailed_once(app, "dave@example.com").await;
 	// Joining once in is a plain yes, and keeps when they joined.
 	let in_already = app
 		.call("join_waitlist", json!({}), As::Session(&dave))
@@ -507,6 +521,94 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 	for answer in answers.iter().filter(|answer| answer.status != 200) {
 		answer.refused(409, "already_admitted");
 	}
-	assert_eq!(admissions_mailed(app, "lena@example.com"), 1);
+	mailed_once(app, "lena@example.com").await;
 	assert_eq!(personal_plan(app, As::Session(&lena)).await["plan"], "team");
+}
+
+/// Accepting one invitation several times at once lets the person in once:
+/// an acceptance that loses the race on their membership retries against
+/// what committed, and answers as accepting again does.
+pub async fn concurrent_acceptances_of_an_invitation_answer_alike(app: &App) {
+	let ops = shipping::operator(app).await;
+	let team = app.personal(As::Session(&ops)).await;
+
+	// On Postgres, hold an uncommitted acceptance by the same person while
+	// `accept_invitation` reads none and blocks on its own membership.
+	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
+		let mia = app.sign_in("mia@example.com").await;
+		let account = Id::<Account>::from_uuid(
+			app.account(As::Session(&mia))
+				.await
+				.parse()
+				.expect("an account"),
+		);
+		let token = app
+			.invite(As::Session(&ops), &team, "mia@example.com", "developer")
+			.await;
+		let invitation = Invitation::query()
+			.filter(|row| row.email.eq("mia@example.com"))
+			.one(&app.system())
+			.await
+			.expect("the invitation");
+		let blocker = app.system().begin().await.expect("begin the blocker");
+		NewMembership {
+			organization_id: invitation.organization_id,
+			account_id: account,
+			role: invitation.role,
+		}
+		.insert(&blocker)
+		.await
+		.expect("the blocker's membership");
+		Invitation::update()
+			.filter(|row| row.id.eq(invitation.id))
+			.set(|row| row.accepted_at, Some(leptoskit_db::now()))
+			.set(|row| row.accepted_by, Some(account))
+			.run(&blocker)
+			.await
+			.expect("the blocker's acceptance");
+		let accept = app.call(
+			"accept_invitation",
+			json!({ "token": token }),
+			As::Session(&mia),
+		);
+		let commit = async {
+			tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+			blocker.commit().await.expect("commit the blocker");
+		};
+		let (answer, ()) = tokio::join!(accept, commit);
+		let accepted = answer.expect(200).json();
+		let again = app
+			.call(
+				"accept_invitation",
+				json!({ "token": token }),
+				As::Session(&mia),
+			)
+			.await
+			.expect(200)
+			.json();
+		assert_eq!(accepted, again);
+	}
+
+	// Several acceptances at once answer alike, and one of them accepts.
+	let noor = app.sign_in("noor@example.com").await;
+	let token = app
+		.invite(As::Session(&ops), &team, "noor@example.com", "developer")
+		.await;
+	let acceptances = (0..6).map(|_| {
+		app.call(
+			"accept_invitation",
+			json!({ "token": token }),
+			As::Session(&noor),
+		)
+	});
+	let answers: Vec<Value> = futures::future::join_all(acceptances)
+		.await
+		.iter()
+		.map(|answer| answer.expect(200).json())
+		.collect();
+	assert!(
+		answers.iter().all(|answer| answer == &answers[0]),
+		"{answers:?}"
+	);
+	assert_eq!(audited(app, "invitation.accept").await, 1);
 }

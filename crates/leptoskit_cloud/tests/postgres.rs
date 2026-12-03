@@ -1697,4 +1697,13 @@ mod waitlist {
 			waitlist::concurrent_joins_and_admissions_retry_unique_races(&app).await;
 		}
 	}
+
+	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+	async fn concurrent_acceptances_of_an_invitation_answer_alike() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
+		}
+	}
 }

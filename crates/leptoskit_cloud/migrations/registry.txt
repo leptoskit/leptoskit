@@ -21,4 +21,4 @@
 20261130T191014_solana_settlement_terms
 20261130T201119_rate_limit_windows
 20261203T012817_plan_grants
-20261202T215520_waitlist
+20261203T002707_waitlist
