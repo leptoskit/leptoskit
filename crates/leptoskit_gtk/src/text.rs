@@ -4,10 +4,10 @@
 //! width lays the text out at zero width, one shaped line per character,
 //! and GTK asks for it before every height-for-width query. Yoga has
 //! already measured the text, so this widget asks GTK for no size of its
-//! own and shapes its text once, at the width it is allocated. It draws
-//! the way `GtkLabel` does: the same layout from the widget's Pango
-//! context, placed with the label's alignment rules, in the CSS color of a
-//! `label` node.
+//! own and draws the layout the measurer shaped, or shapes the text once
+//! itself at the width it is allocated. It draws the way `GtkLabel` does:
+//! the same layout GTK's Pango context makes, placed with the label's
+//! alignment rules, in the CSS color of a `label` node.
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -67,7 +67,11 @@ mod imp {
 		}
 
 		fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
-			if let Some(layout) = self.layout.borrow().as_ref() {
+			// Setting a new width shapes the text again, so a layout keeps
+			// its width while its lines stay the same.
+			if let Some(layout) = self.layout.borrow().as_ref()
+				&& !crate::measure::fits(layout, width)
+			{
 				layout.set_width(width * pango::SCALE);
 			}
 		}
@@ -100,8 +104,7 @@ mod imp {
 				xalign = 1.0 - xalign;
 			}
 
-			let (_, logical) = layout.pixel_extents();
-			let x = (xalign * (obj.width() - logical.width()) as f32 - logical.x() as f32).floor();
+			let x = origin(&layout, obj.width(), xalign);
 			#[allow(deprecated)]
 			let color = color.unwrap_or_else(|| obj.style_context().color());
 
@@ -126,30 +129,82 @@ mod imp {
 				.filter(|content| !content.text.is_empty())?;
 			let obj = self.obj();
 			let rtl = obj.direction() == gtk::TextDirection::Rtl;
-			let layout = obj.create_pango_layout(Some(&content.text));
-			layout.set_auto_dir(false);
+			let alignment = alignment(content.align, rtl);
+			// The measurer keeps no layout for text with a line height,
+			// which it measures a line at a time.
+			let measured = content
+				.line_height
+				.is_none()
+				.then(|| {
+					crate::measure::take_measured(&content.text, &content.font, rtl, obj.width())
+				})
+				.flatten();
+			let layout = measured.unwrap_or_else(|| {
+				let layout = obj.create_pango_layout(Some(&content.text));
+				layout.set_auto_dir(false);
 
-			let attrs = pango::AttrList::new();
+				let attrs = pango::AttrList::new();
 
-			if let Some(line_height) = content.line_height {
-				attrs.insert(pango::AttrInt::new_line_height_absolute(
-					(f64::from(line_height) * f64::from(pango::SCALE)) as i32,
-				));
+				if let Some(line_height) = content.line_height {
+					attrs.insert(pango::AttrInt::new_line_height_absolute(
+						(f64::from(line_height) * f64::from(pango::SCALE)) as i32,
+					));
+				}
+
+				attrs.insert(pango::AttrFontDesc::new(&content.font));
+				layout.set_attributes(Some(&attrs));
+				layout.set_wrap(pango::WrapMode::WordChar);
+				layout.set_width(obj.width() * pango::SCALE);
+				layout
+			});
+
+			if layout.alignment() != alignment {
+				layout.set_alignment(alignment);
 			}
 
-			attrs.insert(pango::AttrFontDesc::new(&content.font));
-			layout.set_attributes(Some(&attrs));
-			layout.set_alignment(match (content.align, rtl) {
-				(TextAlign::Start, false) | (TextAlign::End, true) => pango::Alignment::Left,
-				(TextAlign::Start, true) | (TextAlign::End, false) => pango::Alignment::Right,
-				(TextAlign::Center, _) => pango::Alignment::Center,
-			});
-			layout.set_wrap(pango::WrapMode::WordChar);
-			layout.set_width(obj.width() * pango::SCALE);
+			if !crate::measure::fits(&layout, obj.width()) {
+				layout.set_width(obj.width() * pango::SCALE);
+			}
+
 			self.rtl.set(rtl);
 			self.layout.replace(Some(layout.clone()));
 			Some(layout)
 		}
+	}
+}
+
+/// Where to draw `layout`, placed in `width` pixels the way `GtkLabel`
+/// places its layout, with its lines where a layout `width` pixels wide
+/// puts them. A layout kept at another width has the same lines; a line
+/// Pango centers or aligns right sits elsewhere in it, so this works out
+/// where Pango would put a single line in `width`.
+fn origin(layout: &pango::Layout, width: i32, xalign: f32) -> f32 {
+	let wrap = width * pango::SCALE;
+	let (_, logical) = layout.extents();
+	let offset = match layout.alignment() {
+		_ if layout.width() == wrap => logical.x(),
+		pango::Alignment::Right => wrap - logical.width(),
+		// Pango centers to whole pixels when both widths are whole pixels.
+		pango::Alignment::Center if (wrap | logical.width()) & (pango::SCALE - 1) == 0 => {
+			((wrap - logical.width()) / 2 + pango::SCALE / 2) & !(pango::SCALE - 1)
+		}
+		pango::Alignment::Center => (wrap - logical.width()) / 2,
+		_ => logical.x(),
+	};
+	// `GtkLabel` places the logical extents rounded out to whole pixels.
+	let left = offset.div_euclid(pango::SCALE);
+	let right = (offset + logical.width() + pango::SCALE - 1).div_euclid(pango::SCALE);
+	let x = (xalign * (width - (right - left)) as f32 - left as f32).floor();
+
+	x + (offset - logical.x()) as f32 / pango::SCALE as f32
+}
+
+/// Pango's alignment for text aligned to `align` in `rtl` text.
+pub(crate) const fn alignment(align: TextAlign, rtl: bool) -> pango::Alignment {
+	match (align, rtl) {
+		(TextAlign::Start, false) | (TextAlign::End, true) => pango::Alignment::Left,
+		(TextAlign::Start, true) | (TextAlign::End, false) => pango::Alignment::Right,
+		(TextAlign::Center, _) => pango::Alignment::Center,
 	}
 }
 

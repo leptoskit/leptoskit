@@ -865,6 +865,7 @@ impl NativeBackend for GtkBackend {
 	fn apply(&mut self, mutations: &MutationList) {
 		let guard = Suppression::new(&self.state);
 		self.applying = true;
+		crate::measure::forget_old_layouts();
 
 		for mutation in mutations.mutations() {
 			self.apply_one(mutation);
