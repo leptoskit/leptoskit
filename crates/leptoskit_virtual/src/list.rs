@@ -93,11 +93,22 @@ pub fn VirtualList(
 	let content = content_sized(virtualizer.total_size()?, axis)
 		.recycle_children()
 		.children(items.iter().map(|virtual_item| {
-			placed(virtual_item, axis)
-				.key(virtual_item.index)
-				.aria_pos_in_set(aria_count(virtual_item.index + 1))
-				.aria_set_size(set_size)
-				.child(item(virtual_item))
+			// A memoized item keeps its row too while the row stays where it
+			// was, so a scroll neither builds nor compares the rows it keeps.
+			let deps = (
+				axis == Axis::Vertical,
+				virtual_item.index,
+				virtual_item.start.to_bits(),
+				virtual_item.size.to_bits(),
+				set_size,
+			);
+			Element::memo_around(deps, item(virtual_item), |item| {
+				placed(virtual_item, axis)
+					.key(virtual_item.index)
+					.aria_pos_in_set(aria_count(virtual_item.index + 1))
+					.aria_set_size(set_size)
+					.child(item)
+			})
 		}));
 
 	let list = ScrollView()
