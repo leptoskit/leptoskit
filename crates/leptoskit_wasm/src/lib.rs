@@ -350,6 +350,10 @@ struct HostState {
 	/// The regions a patch plan found, and whether each is a subtree, kept
 	/// for its capacity.
 	planned_regions: Vec<(i64, bool)>,
+	/// A node's props as `node_set_props` decodes them, before they are
+	/// swapped into the node, which leaves its old props here until the
+	/// next decode.
+	decoded: WireNode,
 	/// The last applied patches' lists, empty and kept for their capacity:
 	/// a list of elements as long as a screen's rows is a large allocation.
 	patch_lists: incremental::WirePatches,

@@ -1,16 +1,18 @@
 //! Rendering imports preserve the versioned guest ABI and tree invariants.
 
+use std::collections::hash_map::Entry;
+
 use leptoskit_log::Excerpt;
 use leptoskit_native::NativeKind;
 
 use super::Access;
+use super::HostNode;
 use super::HostState;
 use super::HostTrap;
 use super::MAX_NODE_PROPERTY_BYTES;
 use super::MAX_RENDER_PROPERTY_BYTES;
 use super::MAX_TREE_DEPTH;
 use super::PendingCommit;
-use super::WireNode;
 use super::host_trap;
 
 /// `node_create(id, kind)`: makes node `id` a widget of `kind`.
@@ -72,7 +74,10 @@ pub(crate) fn node_set_props(
 			.reject("render retained property limit exceeded; reload the guest"));
 	}
 
-	let mut wire = WireNode::from_wire(bytes).map_err(|error| {
+	// Decoded in place into the host's spare node, then swapped into the
+	// tree: a node is large, and decoding one by value moved it several
+	// times on its way there.
+	state.decoded.read_wire(bytes).map_err(|error| {
 		props_error(
 			id,
 			state.nodes.get(&id).and_then(|node| node.kind),
@@ -80,6 +85,7 @@ pub(crate) fn node_set_props(
 			&error,
 		)
 	})?;
+	let wire = &mut state.decoded;
 	let mut rive_bytes = if wire.props.rive.is_some() { len } else { 0 };
 	let mut retained_bytes = len;
 
@@ -119,7 +125,13 @@ pub(crate) fn node_set_props(
 		wire.props.rive = Some(content);
 	}
 
-	let node = state.ensure_node(id);
+	let node = match state.nodes.entry(id) {
+		Entry::Occupied(entry) => entry.into_mut(),
+		Entry::Vacant(entry) => {
+			state.roots.insert(id);
+			entry.insert(HostNode::default())
+		}
+	};
 	// A `DevTools` guest names where a node was created only when it renders
 	// the node in full; a bound value changing in place sends no source, so
 	// the node keeps the one it had.
@@ -128,7 +140,9 @@ pub(crate) fn node_set_props(
 		wire.component = node.wire.component.take();
 	}
 
-	node.wire = wire;
+	// The spare keeps the node's old props until the next decode replaces
+	// them.
+	std::mem::swap(&mut node.wire, wire);
 	node.property_bytes = retained_bytes;
 	node.rive_bytes = rive_bytes;
 

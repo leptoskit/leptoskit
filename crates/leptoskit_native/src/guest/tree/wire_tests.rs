@@ -390,6 +390,46 @@ fn every_prop_crosses_from_guest_to_host() {
 }
 
 #[test]
+fn a_node_read_in_place_reads_as_a_new_one_and_forgets_the_last() {
+	let props = every_prop();
+	let style = leptoskit_yoga::Style {
+		flex_grow: 1.5,
+		..leptoskit_yoga::Style::default()
+	};
+	let bare = encode(
+		&NativeProps::default(),
+		&leptoskit_yoga::Style::default(),
+		"",
+	);
+
+	for (label, bytes) in [
+		("binary", encode(&props, &style, "p-2 rounded-lg")),
+		("json", encode_json(&props, &style, "p-2 rounded-lg")),
+	] {
+		let same = |read: &WireNode, new: &WireNode| {
+			assert_eq!(read.props, new.props, "{label}");
+			assert_eq!(read.style, new.style, "{label}");
+			assert_eq!(read.class, new.class, "{label}");
+			assert_eq!(read.source, new.source, "{label}");
+			assert_eq!(read.component, new.component, "{label}");
+			assert_eq!(
+				read.rive_inputs.is_none(),
+				new.rive_inputs.is_none(),
+				"{label}"
+			);
+		};
+		let mut node = WireNode::default();
+		node.read_wire(&bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		same(&node, &WireNode::from_wire(&bytes).expect("a node"));
+
+		// Nothing of the full node outlives reading a bare one over it.
+		node.read_wire(&bare).expect("a bare node");
+		same(&node, &WireNode::from_wire(&bare).expect("a bare node"));
+	}
+}
+
+#[test]
 fn a_style_sends_only_its_changed_fields() {
 	use leptoskit_yoga::Dimension;
 	use leptoskit_yoga::FlexDirection;

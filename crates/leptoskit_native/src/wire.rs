@@ -1001,27 +1001,47 @@ impl WireNode {
 	/// malformed binary payloads.
 	pub fn from_wire(bytes: &[u8]) -> serde_json::Result<Self> {
 		if matches!(bytes.first(), Some(&(BINARY_MAGIC | BINARY_MAGIC_EXTENDED))) {
-			Self::from_binary(bytes).map_err(serde::de::Error::custom)
+			let mut node = Self::default();
+			node.read_binary(bytes).map_err(serde::de::Error::custom)?;
+			Ok(node)
 		} else {
 			Self::from_json(bytes)
 		}
 	}
 
-	/// Reads a `LKW1` binary-encoded node.
+	/// Reads a node the guest sent into this one, replacing everything it
+	/// held, as [`Self::from_wire`] reads a new node. Nodes are large: a host
+	/// that decodes one per changed node every frame decodes them in place
+	/// rather than moving each into place.
+	///
+	/// # Errors
+	///
+	/// As [`Self::from_wire`]. The node then holds a partly read node.
+	pub fn read_wire(&mut self, bytes: &[u8]) -> serde_json::Result<()> {
+		if matches!(bytes.first(), Some(&(BINARY_MAGIC | BINARY_MAGIC_EXTENDED))) {
+			*self = Self::default();
+			self.read_binary(bytes).map_err(serde::de::Error::custom)
+		} else {
+			*self = Self::from_json(bytes)?;
+			Ok(())
+		}
+	}
+
+	/// Reads a `LKW1` binary-encoded node into `node`, which is new.
 	#[expect(
 		clippy::too_many_lines,
 		clippy::cognitive_complexity,
 		reason = "flat binary wire decoder reads every hot NativeProps field sequentially without \
 		          serde overhead"
 	)]
-	fn from_binary(bytes: &[u8]) -> Result<Self, String> {
+	fn read_binary(&mut self, bytes: &[u8]) -> Result<(), String> {
+		let node = self;
 		let mut cursor = Cursor::new(bytes);
 		let magic = cursor.u8()?;
 		if magic != BINARY_MAGIC && magic != BINARY_MAGIC_EXTENDED {
 			return Err(format!("unexpected binary wire magic {magic}"));
 		}
 		let present = cursor.u32()?;
-		let mut node = Self::default();
 
 		if present & F_CLASS != 0 {
 			node.class = cursor.string()?;
@@ -1218,7 +1238,7 @@ impl WireNode {
 			node.style = style;
 		}
 
-		Ok(node)
+		Ok(())
 	}
 
 	/// Reads a node the guest sent as JSON in a single pass.
