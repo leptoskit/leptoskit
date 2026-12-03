@@ -2037,6 +2037,125 @@ fn refused(args: &[&str]) -> String {
 		.to_string()
 }
 
+/// `lk cloud waitlist join` and `lk cloud operator waitlist list|admit`
+/// send what they say and print the answer.
+#[test]
+fn cloud_waitlist_is_joined_and_operators_let_people_in() {
+	let entry_id = uuid::Uuid::now_v7();
+	let entry = move |admitted_at: Value| {
+		json!({
+			"id": entry_id,
+			"account": uuid::Uuid::nil(),
+			"email": "dave@example.com",
+			"joined_at": "2026-12-01T00:00:00Z",
+			"admitted_at": admitted_at,
+			"admitted_by": null,
+		})
+	};
+	let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+	let seen_clone = Arc::clone(&seen);
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone.lock().unwrap().push(path.to_owned());
+		match path {
+			"/rpc/join_waitlist" => {
+				assert_eq!(parsed, json!({}));
+				json_response(json!({ "admitted": false, "joined_at": "2026-12-01T00:00:00Z" }))
+			}
+			"/rpc/waitlist" => json_response(json!([entry(Value::Null)])),
+			"/rpc/admit_from_waitlist" => {
+				assert_eq!(
+					parsed,
+					json!({ "entry": entry_id, "plan": "pro", "days": 30 })
+				);
+				json_response(entry(json!("2026-12-02T00:00:00Z")))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	let join_args = parsed(&["waitlist", "join"]);
+	let joined = execute(&join_args, &ctx).unwrap();
+	assert_eq!(
+		format_human(&join_args.command, &joined),
+		"You're on the waitlist, since 2026-12-01T00:00:00Z. You'll get a mail at your verified \
+		 address when an operator lets you in."
+	);
+	assert_eq!(
+		format_human(
+			&join_args.command,
+			&json!({ "admitted": true, "joined_at": null })
+		),
+		"You're in already: there is nothing to wait for."
+	);
+
+	let list_args = parsed(&["operator", "waitlist", "list"]);
+	let listed = execute(&list_args, &ctx).unwrap();
+	let entry_arg = entry_id.to_string();
+	let row = [
+		entry_arg.as_str(),
+		"dave@example.com",
+		"2026-12-01T00:00:00Z",
+		"waiting",
+	];
+	assert_eq!(
+		format_human(&list_args.command, &listed),
+		format!("ID\tEMAIL\tJOINED\tADMITTED\n{}", row.join("\t"))
+	);
+	assert_eq!(
+		format_human(&list_args.command, &json!([])),
+		"Nobody is on the waitlist."
+	);
+
+	let admit_args = parsed(&[
+		"operator", "waitlist", "admit", &entry_arg, "--plan", "pro", "--days", "30",
+	]);
+	let admitted = execute(&admit_args, &ctx).unwrap();
+	assert_eq!(
+		format_human(&admit_args.command, &admitted),
+		"Let dave@example.com in on pro for 30 days, and mailed them."
+	);
+	let plain_args = parsed(&["operator", "waitlist", "admit", &entry_arg]);
+	assert_eq!(
+		format_human(&plain_args.command, &admitted),
+		"Let dave@example.com in, and mailed them."
+	);
+	// What admitting left undone is said instead.
+	let mut already_in = admitted.clone();
+	already_in["skipped"] = json!({ "reason": "already_in" });
+	assert_eq!(
+		format_human(&admit_args.command, &already_in),
+		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
+		 mailed nobody."
+	);
+	let mut plan_kept = admitted.clone();
+	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
+	assert_eq!(
+		format_human(&admit_args.command, &plan_kept),
+		"Let dave@example.com in, and mailed them. Their organisation keeps its team plan, so pro \
+		 wasn't granted."
+	);
+	// The documented JSON carries it only when something was left undone.
+	assert!(admitted.get("skipped").is_none(), "{admitted}");
+
+	// Days without a plan are refused before anything is sent.
+	let error = refused(&["operator", "waitlist", "admit", &entry_arg, "--days", "30"]);
+	assert!(error.contains("--plan"), "{error}");
+	assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
 struct SolanaCollectFixture {
 	_dir: tempfile::TempDir,
 	_rpc_server: Server,

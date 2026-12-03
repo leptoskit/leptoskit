@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "5eeb3fb6d0f0467133030f44dcc0d4da0bf3a119828cf6793a5eac7f95da2fcf",
+  "admin_schema_json": "338eaa7a2dd1f8f4b57ac488da7f8be1ad35567fdd0cf3c959ef71d719800383",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -170,6 +170,7 @@ expression: snapshot
       "usage_totals_organization_id_project_id_period_meter_key",
       "variables_environment_id_name_key",
       "vault_data_keys_organization_id_key",
+      "waitlist_entries_account_id_key",
       "wakes_person_key",
       "worker_pairings_code_hash_key",
       "workers_prefix_key",
@@ -272,6 +273,7 @@ expression: snapshot
       "usage_totals",
       "variables",
       "vault_data_keys",
+      "waitlist_entries",
       "wakes",
       "worker_pairings",
       "workers",
@@ -315,8 +317,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 308,
-    "sql_sha256": "3fa8df64d570eba218d3ec8ba14f91ec8edab5257f8f7788dcd2fad8833c1d67"
+    "objects": 310,
+    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -397,8 +399,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "035bbda8d4a4b11de6ea321aa0180addf04ab91a34b20d27d91b765ecf63b4ca",
-  "format": 7,
+  "fingerprint": "bcff940716e43fffb4eaa1b365dea10d5f8b4ef94666d514a73cf6cff87a446e",
+  "format": 8,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -565,6 +567,7 @@ expression: snapshot
       "usage_totals_organization_id_project_id_period_meter_key",
       "variables_environment_id_name_key",
       "vault_data_keys_organization_id_key",
+      "waitlist_entries_account_id_key",
       "wakes_person_key",
       "worker_pairings_code_hash_key",
       "workers_prefix_key",
@@ -667,6 +670,7 @@ expression: snapshot
       "usage_totals",
       "variables",
       "vault_data_keys",
+      "waitlist_entries",
       "wakes",
       "worker_pairings",
       "workers",
@@ -710,7 +714,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 308,
-    "sql_sha256": "3fa8df64d570eba218d3ec8ba14f91ec8edab5257f8f7788dcd2fad8833c1d67"
+    "objects": 310,
+    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
   }
 }

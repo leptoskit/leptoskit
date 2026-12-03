@@ -1051,6 +1051,28 @@ pub struct CloudInviteRedemption {
 	pub created_at: Timestamp,
 }
 
+/// A signed-in person without an invite who asked to be let in to an
+/// invite-only cloud. One per account. Kept once they are in, with when and
+/// by which operator, so the list shows who came in this way.
+#[table(name = "waitlist_entries")]
+pub struct WaitlistEntry {
+	pub id: Id<Self>,
+	#[db(unique, no_foreign_key)]
+	pub account_id: Id<Account>,
+	/// The verified address they joined with, where the admission is
+	/// mailed.
+	#[db(max_len = 320)]
+	pub email: String,
+	#[db(created_at)]
+	pub joined_at: Timestamp,
+	/// When they were let in; `None` while they wait.
+	pub admitted_at: Option<Timestamp>,
+	/// The operator who let them in; `None` while they wait, or when they
+	/// came in another way, by an invite or an organisation's invitation.
+	#[db(no_foreign_key)]
+	pub admitted_by: Option<Id<Account>>,
+}
+
 /// An organisation put on a named plan without payment, until
 /// `expires_at` or until it is revoked: by an operator, by a redeemed
 /// invite that carries a plan, or as the trial a new personal organisation

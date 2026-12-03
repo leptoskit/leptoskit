@@ -253,6 +253,82 @@ pub fn organization_invitation_mail(
 	}
 }
 
+/// Renders the email someone gets when an operator lets them in from the
+/// waitlist: their personal organisation and its plan (HTML + plain text
+/// fallback).
+#[must_use]
+pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origin: &str) -> Mail {
+	let subject = "You're in: LeptosKit Cloud".to_owned();
+	let text = format!(
+		"You're off the LeptosKit Cloud waitlist: your account is in, and your organisation \
+		 {organization} is ready on the {plan} plan.\n\nSign in with this address at {origin}, or \
+		 run `lk cloud login`.\n"
+	);
+	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
+
+	let details_sheet = Section()
+		.class(
+			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			 rounded-xl my-6 px-5 py-4",
+		)
+		.style("border-left", "3px solid #14bf9b")
+		.child(detail_row(
+			"Organization",
+			Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Plan",
+			Badge(plan.to_ascii_uppercase())
+				.class("bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2]"),
+		));
+
+	let cta = Section()
+		.class("mb-6")
+		.child(Button("Sign in", origin).class(
+			"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-6 py-3 \
+			 rounded-lg text-sm font-semibold",
+		));
+
+	let note = Text(
+		"Sign in with this email address, or run lk cloud login in a terminal. You joined the \
+		 waitlist with this address; if you didn't, you can ignore this email.",
+	)
+	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+
+	let document = cloud_shell(
+		&subject,
+		&preheader,
+		"WELCOME",
+		StampTone::Mint,
+		Some(origin),
+		&to,
+		Fragment([
+			Heading("You're in")
+				.class(
+					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
+					 dark:text-[#f4efe8]",
+				)
+				.into_node(),
+			Text("You're off the LeptosKit Cloud waitlist. Your account is in, and ")
+				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
+				.child(Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(" is ready.")
+				.into_node(),
+			details_sheet.into_node(),
+			cta.into_node(),
+			note.into_node(),
+		]),
+	);
+
+	Mail {
+		to,
+		subject,
+		text,
+		html: Some(render_html(&document)),
+	}
+}
+
 /// Renders an account security notification email for `LeptosKit` Cloud (HTML +
 /// plain text fallback).
 #[must_use]
@@ -668,6 +744,23 @@ mod tests {
 		assert!(html.contains("https://cloud.leptoskit.dev/invitations/abc123"));
 		assert!(html.contains("Acme Corp"));
 		assert!(html.contains("DEVELOPER"));
+	}
+
+	#[test]
+	fn waitlist_admission_email_renders_html_and_plain_text() {
+		let mail = waitlist_admission_mail(
+			"dave@example.com".to_owned(),
+			"dave",
+			"pro",
+			"https://cloud.leptoskit.dev",
+		);
+		assert_eq!(mail.subject, "You're in: LeptosKit Cloud");
+		assert!(mail.text.contains("dave is ready on the pro plan"));
+		assert!(mail.text.contains("https://cloud.leptoskit.dev"));
+		let html = mail.html.expect("HTML version");
+		assert!(html.contains("WELCOME"));
+		assert!(html.contains("PRO"));
+		assert!(html.contains("dave@example.com"));
 	}
 
 	#[test]

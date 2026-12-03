@@ -106,6 +106,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		}
 		_ => true,
 	};
+	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -113,6 +114,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		via: caller.via(),
 		operator,
 		admitted,
+		waitlisted,
 		organizations,
 		token,
 	})
@@ -663,7 +665,8 @@ pub(crate) async fn accept_invitation(
 		));
 	}
 
-	// Someone already in keeps their role.
+	// Someone already in keeps their role. An acceptance racing this one to
+	// the membership retries, and answers as accepting again does.
 	let role = if let Some(existing) = membership_of(cx.tx(), organization.id, account).await? {
 		existing.role
 	} else {
@@ -673,7 +676,8 @@ pub(crate) async fn accept_invitation(
 			role: invitation.role,
 		}
 		.insert(cx.tx())
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		invitation.role
 	};
 
@@ -698,6 +702,7 @@ pub(crate) async fn accept_invitation(
 		.insert(cx.tx())
 		.await
 		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(cx.tx(), account).await?;
 	}
 
 	audit::record(
@@ -822,7 +827,7 @@ pub(crate) async fn redeem_cloud_invite(
 			super::plans::OfferOutcome::Applied { woke } => (true, woke),
 			super::plans::OfferOutcome::KeptExisting {
 				current_plan,
-				invite_plan,
+				offered_plan: invite_plan,
 			} if already_admitted => {
 				return Err(rpc::Error::conflict(format!(
 					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
@@ -843,6 +848,7 @@ pub(crate) async fn redeem_cloud_invite(
 		.insert(tx)
 		.await
 		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(tx, account).await?;
 	}
 
 	// An invite is used and permanently recorded as redeemed only when it

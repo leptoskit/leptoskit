@@ -143,6 +143,11 @@ pub enum CloudCommand {
 		#[command(subcommand)]
 		command: InviteCommand,
 	},
+	/// Waits for a place on an invite-only cloud without an invite code.
+	Waitlist {
+		#[command(subcommand)]
+		command: WaitlistCommand,
+	},
 	/// Manages organizations and membership.
 	Org {
 		#[command(subcommand)]
@@ -250,6 +255,14 @@ pub enum InviteCommand {
 	/// Redeems an invite code (`lki_...`) to admit your account and create
 	/// your personal organization.
 	Redeem { code: String },
+}
+
+/// Waitlist commands. Requires a person signed in.
+#[derive(Debug, Subcommand)]
+pub enum WaitlistCommand {
+	/// Joins the waitlist with your verified email address. An operator lets
+	/// people in oldest first, and you get a mail when they let you in.
+	Join,
 }
 
 /// Organization operations. Membership changes require a person signed in.
@@ -600,6 +613,9 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
+		CloudCommand::Waitlist {
+			command: WaitlistCommand::Join,
+		} => waitlist_text(result),
 		_ => human(result),
 	}
 }
@@ -607,7 +623,7 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let client = &context.client;
 	let requirement = match &args.command {
-		CloudCommand::Invite { .. } => Requirement::Person,
+		CloudCommand::Invite { .. } | CloudCommand::Waitlist { .. } => Requirement::Person,
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
@@ -706,6 +722,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		}
 		CloudCommand::Whoami => value(client.whoami(account::Whoami {})?),
 		CloudCommand::Invite { command } => invite(command, client),
+		CloudCommand::Waitlist {
+			command: WaitlistCommand::Join,
+		} => value(client.join_waitlist(account::JoinWaitlist {})?),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -755,6 +774,20 @@ fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
 			value(client.redeem_cloud_invite(&account::RedeemCloudInvite { code: code.clone() })?)
 		}
 	}
+}
+
+/// What `lk cloud waitlist join` says: in already, or waiting since when.
+fn waitlist_text(result: &Value) -> String {
+	if result["admitted"].as_bool().unwrap_or(false) {
+		return "You're in already: there is nothing to wait for.".to_owned();
+	}
+
+	let since = result["joined_at"].as_str().unwrap_or("?");
+	format!(
+		"You're on the waitlist, since {}. You'll get a mail at your verified address when an \
+		 operator lets you in.",
+		printable(since)
+	)
 }
 
 fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {

@@ -17,6 +17,7 @@ Commands:
   logout         Revokes your login and removes the local credentials
   whoami         Shows who is signed in and which organizations they can see
   invite         Redeems an invite code for an invite-only cloud
+  waitlist       Waits for a place on an invite-only cloud without an invite code
   org            Manages organizations and membership
   project        Manages projects and their production environment
   env            Manages a project's environments

@@ -87,6 +87,10 @@ pub struct WhoAmI {
 	/// organisation invitation.
 	#[serde(default = "default_true", skip_serializing_if = "is_true")]
 	pub admitted: bool,
+	/// Whether the caller is on the waitlist and not yet let in. Only ever
+	/// `true` for a signed-in person who isn't admitted.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub waitlisted: bool,
 	/// The organisations the caller can see, with their role in each.
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
@@ -266,6 +270,33 @@ pub async fn redeem_cloud_invite(
 	code: String,
 ) -> rpc::Result<OrganizationSummary> {
 	crate::server::account::redeem_cloud_invite(cx, code).await
+}
+
+/// Where the caller stands on an invite-only cloud's waitlist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitlistPlace {
+	/// Whether they are in: an operator let them in, they redeemed an
+	/// invite, or they joined an organisation. Once in, there is nothing to
+	/// wait for.
+	pub admitted: bool,
+	/// When they joined the waitlist; `None` for someone who is in without
+	/// having joined it.
+	pub joined_at: Option<Timestamp>,
+}
+
+/// Puts the signed-in person on an invite-only cloud's waitlist, for an
+/// operator to let them in. Joining again answers the same place, and a
+/// person who is in already is told so.
+///
+/// # Errors
+///
+/// `Conflict` (`waitlist_closed`) when the cloud isn't invite-only;
+/// `Forbidden` (`email_required`) without a verified email address, where
+/// they hear they're in; `Forbidden` (`person_required`) for an API token.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation]
+pub async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistPlace> {
+	crate::server::waitlist::join_waitlist(cx).await
 }
 
 /// The invitations waiting for an answer.

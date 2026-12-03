@@ -795,6 +795,69 @@ pub async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantSummary>
 	crate::server::plans::plan_grants(cx).await
 }
 
+/// Someone on the waitlist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitlistEntrySummary {
+	pub id: Uuid,
+	pub account: Uuid,
+	/// The verified address they joined with, where the admission is
+	/// mailed.
+	pub email: String,
+	pub joined_at: Timestamp,
+	/// When they were let in; `None` while they wait.
+	pub admitted_at: Option<Timestamp>,
+	/// The operator who let them in; `None` while they wait, or when they
+	/// came in another way, by an invite or an organisation's invitation.
+	pub admitted_by: Option<Uuid>,
+	/// In `admit_from_waitlist`'s answer only: what letting them in left
+	/// undone. `None` when it did everything asked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub skipped: Option<AdmissionSkipped>,
+}
+
+/// What letting someone in from the waitlist left undone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum AdmissionSkipped {
+	/// They were in already, another way: the entry is marked, nothing is
+	/// granted, and nobody is mailed.
+	AlreadyIn,
+	/// They are let in and mailed, but their organisation keeps
+	/// `current_plan`, from a live grant or a running subscription, instead
+	/// of the plan named.
+	PlanKept { current_plan: String },
+}
+
+/// Everyone on the waitlist, oldest first, those let in included.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn waitlist(cx: &rpc::QueryCx) -> rpc::Result<Vec<WaitlistEntrySummary>> {
+	crate::server::waitlist::waitlist(cx).await
+}
+
+/// Lets someone on the waitlist in: admits their account, makes their
+/// personal organisation on `plan` for `days` (or until revoked) when one
+/// is named, else on the trial, and mails them. Someone in already, another
+/// way, has their entry marked and nothing else; a named plan never
+/// replaces a live grant from an operator or an invite, or a running
+/// subscription. The answer's `skipped` says when either happened.
+///
+/// # Errors
+///
+/// `NotFound` (`entry_not_found`, `plan_not_found`); `Conflict`
+/// (`already_admitted`, or `unpriced` without a catalogue); `Invalid`
+/// (`invalid_days`, also for `days` without a `plan`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn admit_from_waitlist(
+	cx: &rpc::MutationCx,
+	entry: Uuid,
+	plan: Option<String>,
+	days: Option<u32>,
+) -> rpc::Result<WaitlistEntrySummary> {
+	crate::server::waitlist::admit_from_waitlist(cx, entry, plan, days).await
+}
+
 /// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due
 /// for a recurring pull or has pending metered overage minor units.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

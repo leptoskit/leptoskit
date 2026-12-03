@@ -84,6 +84,7 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | `lk cloud login [--no-browser]`                                                                        | Signs in via OAuth device flow; stores credentials in your user config directory (`0600`)                      |
 | `lk cloud invite redeem <code>`                                                                        | Redeems an invite code on an invite-only cloud and creates your personal organization                          |
+| `lk cloud waitlist join`                                                                               | Joins an invite-only cloud's waitlist when you have no invite code; you get a mail when you're let in          |
 | `lk cloud launch [--name ...] [--region ...] [-y] [--detach]`                                          | Creates and links a cloud project if needed, previews cost, and ships the first deployment                     |
 | `lk cloud deploy [--detach]` (or `lk deploy`)                                                          | Packs the project (honouring `.gitignore` and `.leptoskitignore`), uploads once, builds, and rolls out         |
 | `lk cloud estimate`                                                                                    | Shows the resolved release plan and estimated monthly cost without deploying                                   |
@@ -202,6 +203,14 @@ lk cloud invite redeem lki_01234567_89abcdef0123456789abcdef01234567
 ```
 
 Redeeming admits your account and creates your personal organization immediately. You can also enter the code in the web console at `/invitations`. If an organization owner invites you with `lk cloud org invite`, accepting that invitation admits your account automatically without a separate cloud invite code.
+
+No code yet? Join the waitlist with the email address you verified when you signed in:
+
+```sh
+lk cloud waitlist join
+```
+
+The operator lets people in oldest first. When they let you in, your personal organization is made, sometimes on a paid plan for a while, and you get a mail at that address; `lk cloud whoami` says whether you're still waiting. Joining again keeps your place.
 
 Some invites come with a plan for a while, such as a month of `pro`, and some clouds start every new personal organization on a trial. `lk cloud billing status` shows the plan you are on, whether it was granted or is a trial, and when it ends; when it ends, your organization moves to the plan your subscription pays for, or back to `hobby`, and keeps its projects and data. While nothing pays for the plan, usage beyond what it includes stops instead of being charged: deploys are refused, running environments sleep, and hosted pushes pause until next month or until you subscribe. On a plan that includes no pushes, they stay paused from the start of each month.
 

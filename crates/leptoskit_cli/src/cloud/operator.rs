@@ -1,6 +1,6 @@
 //! Operator-only `lk cloud operator` CLI commands: cloud invite
-//! administration, plan grants, and local-keypair Solana Subscriptions pull
-//! collection.
+//! administration, plan grants, the waitlist, and local-keypair Solana
+//! Subscriptions pull collection.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -55,6 +55,11 @@ pub enum OperatorCommand {
 	Plan {
 		#[command(subcommand)]
 		command: OperatorPlanCommand,
+	},
+	/// Lets people in from an invite-only cloud's waitlist.
+	Waitlist {
+		#[command(subcommand)]
+		command: OperatorWaitlistCommand,
 	},
 	/// Operates on-chain Solana Subscriptions collection.
 	Solana {
@@ -125,6 +130,27 @@ pub enum OperatorPlanCommand {
 	List,
 }
 
+/// Operator waitlist commands.
+#[derive(Debug, Subcommand)]
+pub enum OperatorWaitlistCommand {
+	/// Lists everyone on the waitlist, oldest first, those let in included.
+	List,
+	/// Lets someone in: admits their account, makes their personal
+	/// organisation on `--plan` (or the trial when none is named), and mails
+	/// them.
+	Admit {
+		/// The entry's ID, from `lk cloud operator waitlist list`.
+		entry: uuid::Uuid,
+		/// A plan their organisation is granted, such as `pro`, in place of
+		/// the trial.
+		#[arg(long)]
+		plan: Option<String>,
+		/// Days the granted plan lasts; without it, until revoked.
+		#[arg(long, requires = "plan")]
+		days: Option<u32>,
+	},
+}
+
 /// Operator Solana Subscriptions commands.
 #[derive(Debug, Subcommand)]
 pub enum OperatorSolanaCommand {
@@ -152,6 +178,7 @@ pub(super) fn run(command: &OperatorCommand, args: &CloudArgs, context: &Context
 	match command {
 		OperatorCommand::Invite { command } => run_invite(command, context),
 		OperatorCommand::Plan { command } => run_plan(command, context),
+		OperatorCommand::Waitlist { command } => run_waitlist(command, context),
 		OperatorCommand::Solana { command } => run_solana(command, args, context),
 	}
 }
@@ -181,6 +208,23 @@ fn run_plan(command: &OperatorPlanCommand, context: &Context) -> Result<Value> {
 			)
 		}
 		OperatorPlanCommand::List => value(context.client.plan_grants(operator::PlanGrants {})?),
+	}
+}
+
+fn run_waitlist(command: &OperatorWaitlistCommand, context: &Context) -> Result<Value> {
+	match command {
+		OperatorWaitlistCommand::List => value(context.client.waitlist(operator::Waitlist {})?),
+		OperatorWaitlistCommand::Admit { entry, plan, days } => {
+			value(
+				context
+					.client
+					.admit_from_waitlist(operator::AdmitFromWaitlist {
+						entry: *entry,
+						plan: plan.clone(),
+						days: *days,
+					})?,
+			)
+		}
 	}
 }
 
@@ -833,6 +877,7 @@ pub(super) fn format_output(command: &OperatorCommand, value: &Value) -> String 
 	match command {
 		OperatorCommand::Invite { command } => format_invite(command, value),
 		OperatorCommand::Plan { command } => format_plan(command, value),
+		OperatorCommand::Waitlist { command } => format_waitlist(command, value),
 		OperatorCommand::Solana {
 			command: OperatorSolanaCommand::Collect { .. },
 		} => format_collect(value),
@@ -975,6 +1020,66 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 			}
 
 			out
+		}
+	}
+}
+
+fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {
+	match command {
+		OperatorWaitlistCommand::List => {
+			let Some(entries) = value.as_array().filter(|entries| !entries.is_empty()) else {
+				return "Nobody is on the waitlist.".to_owned();
+			};
+			let mut out = String::from("ID\tEMAIL\tJOINED\tADMITTED");
+
+			for entry in entries {
+				let admitted = entry["admitted_at"].as_str().unwrap_or("waiting");
+				let _ = write!(
+					out,
+					"\n{}\t{}\t{}\t{}",
+					printable(entry["id"].as_str().unwrap_or("?")),
+					printable(entry["email"].as_str().unwrap_or("?")),
+					printable(entry["joined_at"].as_str().unwrap_or("?")),
+					printable(admitted)
+				);
+			}
+
+			out
+		}
+		OperatorWaitlistCommand::Admit { plan, days, .. } => {
+			let email = printable(value["email"].as_str().unwrap_or("?"));
+
+			match value["skipped"]["reason"].as_str() {
+				Some("already_in") => {
+					return format!(
+						"{email} was in already, another way: marked their entry, granted \
+						 nothing, and mailed nobody."
+					);
+				}
+				Some("plan_kept") => {
+					let current =
+						printable(value["skipped"]["current_plan"].as_str().unwrap_or("?"));
+					let named = plan
+						.as_deref()
+						.map_or("the named plan".to_owned(), printable);
+					return format!(
+						"Let {email} in, and mailed them. Their organisation keeps its {current} \
+						 plan, so {named} wasn't granted."
+					);
+				}
+				_ => {}
+			}
+
+			match plan {
+				Some(plan) => {
+					let days = days.map_or(Value::Null, Value::from);
+					format!(
+						"Let {email} in on {}, and mailed them.",
+						granted_for(plan, &days)
+					)
+				}
+				None => format!("Let {email} in, and mailed them."),
+			}
 		}
 	}
 }

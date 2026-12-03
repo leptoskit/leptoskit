@@ -1615,3 +1615,95 @@ mod grants {
 		}
 	}
 }
+
+/// The waitlist of an invite-only cloud (`support/waitlist.rs`), on
+/// Postgres.
+mod waitlist {
+	use super::postgres;
+	use super::support;
+	use super::support::grants;
+	use super::support::subscriptions::Till;
+	use super::support::waitlist;
+
+	async fn db() -> Option<(postgres::Postgres, leptoskit_db::Db)> {
+		let server = postgres::Postgres::start()?;
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		Some((server, db))
+	}
+
+	#[tokio::test]
+	async fn the_waitlist_is_closed_unless_invite_only() {
+		if let Some((_postgres, db)) = db().await {
+			let app = support::app_on(db).await;
+			waitlist::the_waitlist_is_closed_unless_invite_only(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn people_wait_until_an_operator_lets_them_in() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::people_wait_until_an_operator_lets_them_in(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_invite_lets_a_waiting_person_in_too() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::an_invite_lets_a_waiting_person_in_too(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn admitting_someone_already_in_changes_nothing() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::admitting_someone_already_in_changes_nothing(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_organisation_invitation_lets_a_waiting_person_in() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::an_organisation_invitation_lets_a_waiting_person_in(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn joining_answers_who_is_in_and_refuses_tokens() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::joining_answers_who_is_in_and_refuses_tokens(&app).await;
+		}
+	}
+
+	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+	async fn concurrent_joins_and_admissions_retry_unique_races() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::concurrent_joins_and_admissions_retry_unique_races(&app).await;
+		}
+	}
+
+	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+	async fn concurrent_acceptances_of_an_invitation_answer_alike() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
+		}
+	}
+}
