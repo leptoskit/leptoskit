@@ -1,11 +1,21 @@
 // Shared types, paths, and helpers for the benchmark scripts. No external
 // imports: the scripts run offline in CI from the repository alone.
 
+/**
+ * A `file:` URL as a path this system opens. A URL's pathname keeps its
+ * percent escapes and, on Windows, a slash before the drive (`/D:/a`), which
+ * Windows rejects.
+ */
+export function filePath(url: URL): string {
+	const path = decodeURIComponent(url.pathname);
+	return Deno.build.os === "windows"
+		? path.replace(/^\/([A-Za-z]:)/, "$1")
+		: path;
+}
+
 /** `benchmarks/` — the parent of this scripts directory. */
-export const BENCHMARKS_ROOT = new URL("..", import.meta.url).pathname.replace(
-	/\/$/,
-	"",
-);
+export const BENCHMARKS_ROOT = filePath(new URL("..", import.meta.url))
+	.replace(/\/$/, "");
 export const REPO_ROOT = BENCHMARKS_ROOT.replace(/\/benchmarks$/, "");
 export const RUNTIME_APPS_ROOT = `${BENCHMARKS_ROOT}/apps/runtime`;
 export const SHARED_BENCH_JS = `${RUNTIME_APPS_ROOT}/shared/bench.js`;
