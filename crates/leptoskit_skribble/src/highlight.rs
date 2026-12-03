@@ -22,14 +22,17 @@ use crate::ink::with_class;
 /// use leptoskit_skribble::HighlightKind;
 /// use leptoskit_skribble::WiredHighlight;
 ///
-/// let title = view! {
-/// 	<View class="flex-row items-center gap-1">
-/// 		<Text>"Draw it"</Text>
-/// 		<WiredHighlight kind=HighlightKind::Circle seed=5>
-/// 			<Text>"differently"</Text>
-/// 		</WiredHighlight>
-/// 	</View>
-/// };
+/// let title = View()
+/// 	.class("flex-row items-center gap-1")
+/// 	.child(Text("Draw it"))
+/// 	.child(
+/// 		WiredHighlight::builder()
+/// 			.kind(HighlightKind::Circle)
+/// 			.seed(5)
+/// 			.children(Fragment::new().with(Text("differently")))
+/// 			.build()
+/// 			.into_view(),
+/// 	);
 /// assert_eq!(title.text_content(), "Draw it differently");
 /// ```
 #[component]

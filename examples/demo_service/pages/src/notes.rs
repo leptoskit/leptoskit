@@ -565,7 +565,7 @@ fn admin_card(welcome: &Welcome) -> Element {
 	};
 
 	View()
-		.class(format!("{} gap-3.5 p-5", CARD))
+		.class(format!("{CARD} gap-3.5 p-5"))
 		.role(Role::Region)
 		.aria_labelled_by(["admin-title"])
 		.test_id("admin-card")
@@ -831,7 +831,7 @@ fn notebook(page: &Page) -> Element {
 	};
 
 	View()
-		.class(format!("{} gap-4 p-5", CARD))
+		.class(format!("{CARD} gap-4 p-5"))
 		.role(Role::Region)
 		.aria_labelled_by(["notebook-title"])
 		.test_id("notebook")

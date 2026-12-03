@@ -1206,13 +1206,8 @@ mod tests {
 	use super::*;
 
 	/// Builds the code a sample shows, once it is checked to be the code the
-	/// page shows, token for token. Markup the page shows without its
-	/// `view!` is passed in one.
+	/// page shows, token for token.
 	macro_rules! shown {
-		($shown:expr, Fragment::new().with("$($tree:tt)*")) => {{
-			same_code($shown, stringify!($($tree)*));
-			Fragment::new().with("$($tree)*")
-		}};
 		($shown:expr, $($code:tt)*) => {{
 			same_code($shown, stringify!($($code)*));
 			{ $($code)* }
@@ -1228,25 +1223,20 @@ mod tests {
 		assert_eq!(tokens(shown), tokens(built), "the page shows other code");
 	}
 
+	// `view!` markup no longer builds, so only the builder samples are
+	// checked against code that compiles.
 	#[test]
-	fn the_tree_builds_the_same_in_either_style() {
+	fn the_tree_the_page_shows_builds() {
 		Owner::new().with(|| {
 			let shipped = "3 ideas shipped";
-			let markup = shown!(
-				&tree_markup(),
-				View()
-					.child(Heading(3, "Little wins"))
-					.child(Text(shipped))
-					.child(Button("One more idea"))
-			);
-			let builder = shown!(
+			let tree = shown!(
 				&tree_builder(),
 				View()
 					.child(Heading(3, "Little wins"))
 					.child(Text(shipped))
 					.child(Button("One more idea"))
 			);
-			assert_eq!(format!("{markup:?}"), format!("{builder:?}"));
+			assert_eq!(tree.children.len(), 3);
 		});
 	}
 
@@ -1263,21 +1253,8 @@ mod tests {
 	}
 
 	#[test]
-	fn the_live_example_builds_the_same_in_either_style() {
+	fn the_live_example_the_page_shows_builds() {
 		Owner::new().with(|| {
-			let markup = shown!(
-				SOURCE_MARKUP,
-				let count = RwSignal::new(0);
-				let shipped = count.get();
-				let pop = Motion::enter(Pose::new().scale(1.35))
-					.spring(Spring::BOUNCY)
-					.key(shipped);
-
-				View()
-					.child(Heading(3, "Little wins"))
-					.child(Text(format!("{shipped} ideas shipped")).motion(pop))
-					.child(Button("One more idea").on_press(move || count.update(|n| *n += 1)))
-			);
 			let builder = shown!(
 				SOURCE_BUILDER,
 				let count = RwSignal::new(0);
@@ -1297,7 +1274,7 @@ mod tests {
 							.on_press(move || count.update(|n| *n += 1)),
 					)
 			);
-			assert_eq!(format!("{markup:?}"), format!("{builder:?}"));
+			assert_eq!(builder.children.len(), 3);
 		});
 	}
 

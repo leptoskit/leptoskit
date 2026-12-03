@@ -8,9 +8,10 @@ use std::process::Output;
 
 use tempfile::TempDir;
 
-/// A builder tree, which the default rules warn about.
-const BUILDER_TREE: &str =
-	"fn screen() -> Element {\n\tView().class(\"p-4\").child(Text(\"Hi\"))\n}\n";
+/// A tree in legacy `view!` markup, which the default rules warn about:
+/// projects write component trees with builder calls.
+const MARKUP_TREE: &str =
+	"fn screen() -> Element {\n\tview! { <View class=\"p-4\"><Text>\"Hi\"</Text></View> }\n}\n";
 
 /// A project with `config` as its `leptoskit.toml` and `source` as
 /// `src/lib.rs`.
@@ -53,7 +54,7 @@ fn clean_projects_pass_and_say_clippy_was_skipped() {
 
 #[test]
 fn the_configuration_can_turn_clippy_off() {
-	let project = project("[lint]\nclippy = false\n", BUILDER_TREE);
+	let project = project("[lint]\nclippy = false\n", MARKUP_TREE);
 	let output = lint(project.path(), &[], Path::new("cargo-is-not-run"));
 	let stdout = text(&output.stdout);
 	assert!(output.status.success(), "{stdout}");
@@ -70,7 +71,7 @@ fn the_configuration_can_turn_clippy_off() {
 
 #[test]
 fn paths_narrow_the_rules_and_unparsed_files_are_counted() {
-	let project = project("", BUILDER_TREE);
+	let project = project("", MARKUP_TREE);
 	std::fs::write(project.path().join("src/broken.rs"), "fn broken( {").expect("write source");
 	let output = lint(
 		project.path(),
@@ -87,7 +88,7 @@ fn paths_narrow_the_rules_and_unparsed_files_are_counted() {
 
 #[test]
 fn rule_errors_fail_the_run() {
-	let project = project("[lint.rules]\nmarkup_style = \"deny\"\n", BUILDER_TREE);
+	let project = project("[lint.rules]\nmarkup_style = \"deny\"\n", MARKUP_TREE);
 	let output = lint(
 		project.path(),
 		&["--no-clippy"],
@@ -108,7 +109,7 @@ fn rule_errors_fail_the_run() {
 
 #[test]
 fn an_invalid_lint_table_fails_before_anything_runs() {
-	let project = project("[lint]\nmarkup = \"html\"\n", BUILDER_TREE);
+	let project = project("[lint]\nmarkup = \"html\"\n", MARKUP_TREE);
 	let output = lint(
 		project.path(),
 		&["--no-clippy"],
@@ -124,7 +125,7 @@ fn an_invalid_lint_table_fails_before_anything_runs() {
 
 #[test]
 fn a_cargo_that_cannot_start_is_reported() {
-	let project = project("", BUILDER_TREE);
+	let project = project("", MARKUP_TREE);
 	let output = lint(project.path(), &[], &project.path().join("no-such-cargo"));
 	let stderr = text(&output.stderr);
 	assert!(!output.status.success(), "{stderr}");
@@ -139,7 +140,7 @@ mod clippy {
 	use std::path::Path;
 	use std::path::PathBuf;
 
-	use super::BUILDER_TREE;
+	use super::MARKUP_TREE;
 	use super::lint;
 	use super::project;
 	use super::text;
@@ -175,7 +176,7 @@ mod clippy {
 
 	#[test]
 	fn rule_findings_and_clippy_diagnostics_are_reported_together() {
-		let project = project("", BUILDER_TREE);
+		let project = project("", MARKUP_TREE);
 		let stand_in = tempfile::tempdir().expect("cargo directory");
 		let cargo = cargo(
 			stand_in.path(),

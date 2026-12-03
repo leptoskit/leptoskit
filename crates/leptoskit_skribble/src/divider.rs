@@ -19,13 +19,11 @@ use crate::ink::with_class;
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredDivider;
 ///
-/// let section = view! {
-/// 	<View class="gap-4">
-/// 		<Text>"Above"</Text>
-/// 		<WiredDivider seed=3 />
-/// 		<Text>"Below"</Text>
-/// 	</View>
-/// };
+/// let section = View()
+/// 	.class("gap-4")
+/// 	.child(Text("Above"))
+/// 	.child(WiredDivider::builder().seed(3).build().into_view())
+/// 	.child(Text("Below"));
 /// assert_eq!(section.children.len(), 3);
 /// ```
 #[component]

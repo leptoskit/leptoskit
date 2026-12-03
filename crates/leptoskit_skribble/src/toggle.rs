@@ -50,9 +50,11 @@ fn toggle_row(
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredCheckbox;
 ///
-/// let row = view! {
-/// 	<WiredCheckbox label="Email me updates" checked=true on_toggle=|on: bool| println!("{on}") />
-/// };
+/// let row = WiredCheckbox::builder()
+/// 	.label("Email me updates")
+/// 	.checked(true)
+/// 	.on_toggle(|on: bool| println!("{on}"))
+/// 	.build();
 /// assert_eq!(row.text_content(), "Email me updates");
 /// ```
 #[component]
@@ -105,12 +107,27 @@ pub fn WiredCheckbox(
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredRadio;
 ///
-/// let options = view! {
-/// 	<View role=Role::RadioGroup aria_label="Tool" class="gap-2">
-/// 		<WiredRadio label="Pencil" selected=true on_select=|| {} />
-/// 		<WiredRadio label="Brush" seed=2 selected=false on_select=|| {} />
-/// 	</View>
-/// };
+/// let options = View()
+/// 	.role(Role::RadioGroup)
+/// 	.aria_label("Tool")
+/// 	.class("gap-2")
+/// 	.child(
+/// 		WiredRadio::builder()
+/// 			.label("Pencil")
+/// 			.selected(true)
+/// 			.on_select(|| {})
+/// 			.build()
+/// 			.into_view(),
+/// 	)
+/// 	.child(
+/// 		WiredRadio::builder()
+/// 			.label("Brush")
+/// 			.seed(2)
+/// 			.selected(false)
+/// 			.on_select(|| {})
+/// 			.build()
+/// 			.into_view(),
+/// 	);
 /// assert_eq!(options.children.len(), 2);
 /// ```
 #[component]
@@ -159,9 +176,11 @@ pub fn WiredRadio(
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredSwitch;
 ///
-/// let row = view! {
-/// 	<WiredSwitch label="Dark paper" on=false on_toggle=|on: bool| println!("{on}") />
-/// };
+/// let row = WiredSwitch::builder()
+/// 	.label("Dark paper")
+/// 	.on(false)
+/// 	.on_toggle(|on: bool| println!("{on}"))
+/// 	.build();
 /// assert_eq!(row.text_content(), "Dark paper");
 /// ```
 #[component]

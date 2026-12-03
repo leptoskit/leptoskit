@@ -1236,10 +1236,6 @@ mod tests {
 	}
 
 	#[test]
-	#[expect(
-		clippy::clone_on_copy,
-		reason = "the column's Clone impl is what is tested"
-	)]
 	fn columns_are_copy_but_have_no_value_of_their_own() {
 		let column = Row::columns().number;
 		let copy = Clone::clone(&column);

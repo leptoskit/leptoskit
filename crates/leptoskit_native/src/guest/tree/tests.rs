@@ -704,7 +704,7 @@ fn a_recycling_parent_hands_the_rows_that_left_to_the_rows_that_arrived() {
 fn render_phases() {
 	use std::time::Instant;
 	let cards = |marked: bool| {
-		Element::new(NativeKind::View).children((0..1000).map(|number| {
+		Element::new(NativeKind::View).children((0..1000_u32).map(|number| {
 			let title = if marked && number.is_multiple_of(10) {
 				format!("Card {number} !")
 			} else {

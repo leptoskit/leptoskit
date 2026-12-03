@@ -9,6 +9,7 @@
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
+use leptoskit::Fragment;
 use leptoskit::components::Text;
 use leptoskit::components::View;
 use leptoskit_agent_ui::AgentUi;

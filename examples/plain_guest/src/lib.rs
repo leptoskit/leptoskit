@@ -11,7 +11,6 @@
 use std::cell::Cell;
 
 use leptoskit::prelude::*;
-use leptoskit::view;
 
 thread_local! {
 	/// The count the screen shows, outside any signal.
@@ -31,31 +30,25 @@ pub extern "C" fn leptoskit_main() {
 /// Four buttons and the count.
 fn screen() -> Element {
 	let count = COUNT.get();
-	view! {
-		<View class="flex-col gap-2 p-4">
-			<Button on:press=move || add(1)>"Add"</Button>
-			<Button on:press={move || {
-				// Each render inside a handler waits for the end of its turn,
-				// which builds the screen once, with both additions.
-				add(1);
+	View()
+		.class("flex-col gap-2 p-4")
+		.child(Button("Add").on_press(move || add(1)))
+		.child(Button("Add twice, rendering").on_press(move || {
+			// Each render inside a handler waits for the end of its turn,
+			// which builds the screen once, with both additions.
+			add(1);
+			leptoskit::guest::render();
+			add(1);
+			leptoskit::guest::render();
+		}))
+		.child(Button("Nothing").on_press(leptoskit::guest::unchanged))
+		.child(Button("Add ten later").on_press(move || {
+			leptoskit::guest::spawn(async {
+				add(10);
 				leptoskit::guest::render();
-				add(1);
-				leptoskit::guest::render();
-			}}>
-				"Add twice, rendering"
-			</Button>
-			<Button on:press=leptoskit::guest::unchanged>"Nothing"</Button>
-			<Button on:press=move || {
-				leptoskit::guest::spawn(async {
-					add(10);
-					leptoskit::guest::render();
-				});
-			}>
-				"Add ten later"
-			</Button>
-			<Text>"Count: " {count}</Text>
-		</View>
-	}
+			});
+		}))
+		.child(Text(format!("Count: {count}")))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.

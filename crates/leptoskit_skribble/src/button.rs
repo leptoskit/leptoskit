@@ -21,12 +21,24 @@ use crate::ink::with_class;
 /// use leptoskit_skribble::ButtonVariant;
 /// use leptoskit_skribble::WiredButton;
 ///
-/// let actions = view! {
-/// 	<View class="flex-row gap-3">
-/// 		<WiredButton label="Save" on_press=|| println!("saved") />
-/// 		<WiredButton label="Cancel" seed=2 variant=ButtonVariant::Secondary on_press=|| {} />
-/// 	</View>
-/// };
+/// let actions = View()
+/// 	.class("flex-row gap-3")
+/// 	.child(
+/// 		WiredButton::builder()
+/// 			.label("Save")
+/// 			.on_press(|| println!("saved"))
+/// 			.build()
+/// 			.into_view(),
+/// 	)
+/// 	.child(
+/// 		WiredButton::builder()
+/// 			.label("Cancel")
+/// 			.seed(2)
+/// 			.variant(ButtonVariant::Secondary)
+/// 			.on_press(|| {})
+/// 			.build()
+/// 			.into_view(),
+/// 	);
 /// assert_eq!(actions.children.len(), 2);
 /// ```
 #[component]

@@ -913,15 +913,14 @@ async fn insights_and_dashboards_round_trip() {
 	let listed = harness.as_app(query::Insights {}).await.unwrap();
 	assert_eq!(listed.len(), 1);
 
-	let updated = harness
-		.as_app(query::UpdateInsight {
-			id: saved.id,
-			name: Some("Sign-ups".into()),
-			description: None,
-			query: None,
-		})
-		.await
-		.expect("the insight updates");
+	let updated = Box::pin(harness.as_app(query::UpdateInsight {
+		id: saved.id,
+		name: Some("Sign-ups".into()),
+		description: None,
+		query: None,
+	}))
+	.await
+	.expect("the insight updates");
 	assert_eq!(updated.name, "Sign-ups");
 	assert_eq!(updated.description, "Who joined this week");
 
