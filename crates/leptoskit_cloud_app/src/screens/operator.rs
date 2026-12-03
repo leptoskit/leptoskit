@@ -13,9 +13,12 @@ use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
 use leptoskit::rpc::FnError;
+use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::billing::Plans;
 use leptoskit_cloud::operator::AdmissionSkipped;
 use leptoskit_cloud::operator::AdmitFromWaitlist;
 use leptoskit_cloud::operator::CloudInviteSummary;
+use leptoskit_cloud::operator::CloudInvites;
 use leptoskit_cloud::operator::GrantPlan;
 use leptoskit_cloud::operator::IssueCloudInvite;
 use leptoskit_cloud::operator::IssuedCloudInvite;
@@ -24,8 +27,10 @@ use leptoskit_cloud::operator::MAX_INVITE_DAYS;
 use leptoskit_cloud::operator::MAX_INVITE_NOTE_LEN;
 use leptoskit_cloud::operator::MAX_INVITE_USES;
 use leptoskit_cloud::operator::PlanGrantSummary;
+use leptoskit_cloud::operator::PlanGrants;
 use leptoskit_cloud::operator::RevokeCloudInvite;
 use leptoskit_cloud::operator::RevokePlanGrant;
+use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
 
 use super::account::date;
@@ -35,6 +40,7 @@ use crate::components::IconTone;
 use crate::components::Kind;
 use crate::components::OnceValue;
 use crate::components::PlanChoice;
+use crate::components::RowQuestion;
 use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
@@ -88,7 +94,16 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 	View()
 		.class("flex-col gap-6 w-full max-w-[720px]")
 		.test_id("operator")
-		.child(Heading(1, "Operator").class(style::PAGE_TITLE))
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3 w-full")
+				.child(
+					Heading(1, "Operator")
+						.class(style::PAGE_TITLE)
+						.class("flex-1"),
+				)
+				.child(refresh(console)),
+		)
 		.child(
 			Text("Who gets into this cloud while it's invite-only, and on which plan.")
 				.class(style::SECONDARY),
@@ -108,6 +123,27 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 			"operator-grants",
 			grants(console, &catalogue, now),
 		))
+}
+
+/// Asks again for every list on the page. The lists are asked for again on
+/// their own when the tab comes back into view, but nothing tells the page
+/// when someone joins the waitlist or redeems an invite elsewhere while it
+/// stays in view, as beside another window.
+fn refresh(console: &Console) -> Element {
+	let state = console.operator;
+	let button = plain_button(Kind::Quiet, "Refresh", None, move || {
+		let Some(client) = state.invites.client() else {
+			return;
+		};
+
+		drop(client.invalidate_scope(&query_scope::<CloudInvites>()));
+		drop(client.invalidate_scope(&query_scope::<Waitlist>()));
+		drop(client.invalidate_scope(&query_scope::<PlanGrants>()));
+		drop(client.invalidate_scope(&query_scope::<Plans>()));
+	})
+	.accessibility_label("Refresh the invites, waitlist and plan grants");
+
+	focus_ring(console.focus, "operator-refresh", button)
 }
 
 fn card(title: &str, id: &str, body: Vec<Element>) -> Element {
@@ -880,18 +916,19 @@ fn invite_row(
 			}
 		};
 
+		let question = RowQuestion {
+			id: &format!("operator-invite-revoke-{id}"),
+			asked: format!("Revoke the invite for {called}?"),
+			consequence: "Its code stops working now.",
+			answer: "Revoke",
+			busy_answer: "Revoking…",
+			busy,
+			cancel_focus: state.row_focus,
+		};
+
 		return row(
 			&row_id,
-			question(
-				console,
-				&format!("operator-invite-revoke-{id}"),
-				&format!("Revoke the invite for {called}?"),
-				"Its code stops working now.",
-				("Revoke", "Revoking…"),
-				busy,
-				confirm,
-				cancel.clone(),
-			),
+			vec![question.build(console.focus, confirm, move || cancel())],
 			problem_text,
 		);
 	}
@@ -937,43 +974,6 @@ fn invite_row(
 	}
 
 	row(&row_id, line, None)
-}
-
-/// The question a bin asks in its row before doing anything: what will
-/// happen, the button that does it, and Cancel, which takes focus so a stray
-/// Enter does nothing.
-#[allow(clippy::too_many_arguments)]
-fn question(
-	console: &Console,
-	id: &str,
-	asked: &str,
-	consequence: &str,
-	(answer, busy_answer): (&str, &str),
-	busy: bool,
-	confirm: impl Fn() + Send + Sync + 'static,
-	cancel: Action,
-) -> Vec<Element> {
-	let state = console.operator;
-
-	vec![
-		View()
-			.class("flex-1 flex-col min-w-[200px]")
-			.child(Text(asked).class(style::BODY))
-			.child(Text(consequence).class(style::MUTED)),
-		View()
-			.class("flex-row items-center gap-2")
-			.child(focus_ring(
-				console.focus,
-				&format!("{id}-confirm"),
-				plain_button(Kind::Danger, answer, busy.then_some(busy_answer), confirm),
-			))
-			.child(focus_ring(
-				console.focus,
-				&format!("{id}-cancel"),
-				plain_button(Kind::Quiet, "Cancel", None, move || cancel())
-					.focus_on(state.row_focus),
-			)),
-	]
 }
 
 // The waitlist.
@@ -1505,19 +1505,20 @@ fn grant_row(
 			}
 		};
 
+		let question = RowQuestion {
+			id: &format!("operator-grant-revoke-{organization}"),
+			asked: format!("Take away {organization}'s {plan} plan?"),
+			consequence: "They go back to the plan a subscription pays for, or to the plan \
+			              everyone starts on.",
+			answer: "Take it away",
+			busy_answer: "Taking it away…",
+			busy,
+			cancel_focus: state.row_focus,
+		};
+
 		return row(
 			&row_id,
-			question(
-				console,
-				&format!("operator-grant-revoke-{organization}"),
-				&format!("Take away {organization}'s {plan} plan?"),
-				"They go back to the plan a subscription pays for, or to the plan everyone starts \
-				 on.",
-				("Take it away", "Taking it away…"),
-				busy,
-				confirm,
-				cancel.clone(),
-			),
+			vec![question.build(console.focus, confirm, move || cancel())],
 			problem_text,
 		);
 	}

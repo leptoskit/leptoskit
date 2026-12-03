@@ -13,6 +13,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Billing"                                    #4d4558 on #fffdf8  8.95
 "Operator"                                   #16111f on #f3ede4 15.91
 "Operator"                                   #16111f on #faf6f0 17.20
+"Refresh"                                    #16111f on #faf6f0 17.20
 "Who gets into this cloud while it's invi"   #4d4558 on #faf6f0  8.45
 "Invites"                                    #16111f on #fffdf8 18.22
 "What it's for"                              #4d4558 on #fffdf8  8.95

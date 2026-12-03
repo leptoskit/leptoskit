@@ -17,6 +17,7 @@ navigation "Console"
   button "Operator" [current=page]
 main
   heading(1) "Operator"
+  button "Refresh the invites, waitlist and plan grants"
   text "Who gets into this cloud while it's invite-only, and on which plan."
   region "Invites"
     heading(2) "Invites"

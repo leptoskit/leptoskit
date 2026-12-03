@@ -26,6 +26,7 @@ use leptoskit::native::KeyPress;
 use leptoskit::native::NativeKind;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
+use leptoskit::query::QueryFilter;
 use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -3079,4 +3080,317 @@ fn granting_a_plan_says_why_the_server_refused() {
 		screen.tester.get_by_text(shown).expect(shown);
 	}
 	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
+}
+
+// Follow-ups after the operator screen.
+
+/// Asserts an in-row question spans its row, with `confirm` and then
+/// "Cancel" together on one line under what it says will happen.
+fn question_over_its_buttons(screen: &Screen, asked: &str, consequence: &str, confirm: &str) {
+	let find = |finder: Finder, what: &str| {
+		screen
+			.tester
+			.find(&finder)
+			.unwrap_or_else(|error| panic!("{what}: {error}"))
+			.frame
+	};
+	let asked = find(Finder::text(asked), asked);
+	let consequence = find(Finder::text(consequence), consequence);
+	let confirm = find(Finder::label(confirm), confirm);
+	let cancel = find(Finder::label("Cancel"), "Cancel");
+
+	assert!(
+		consequence.y >= asked.y + asked.height - 0.5,
+		"{consequence:?} under {asked:?}"
+	);
+	assert!(
+		confirm.y >= consequence.y + consequence.height,
+		"{confirm:?} under what happens {consequence:?}"
+	);
+	assert!(
+		(confirm.y - cancel.y).abs() < 0.5,
+		"{confirm:?} and {cancel:?} on one line"
+	);
+	assert!(confirm.x < cancel.x, "{confirm:?} before {cancel:?}");
+	assert!(
+		asked.x + asked.width >= cancel.x + cancel.width - 0.5,
+		"the question {asked:?} spans the row, past {cancel:?}"
+	);
+}
+
+#[test]
+fn a_passkey_s_question_spans_its_row_with_its_buttons_under_it_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = with_passkeys(width);
+		screen
+			.tester
+			.tap(&Finder::label("Remove Work laptop"))
+			.expect("pressing the bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Remove Work laptop?",
+			"It won't sign you in any more.",
+			"Remove",
+		);
+
+		// Escape cancels, and focus goes back to the bin.
+		screen
+			.tester
+			.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+			.expect("Escape");
+		let account = screen.console.account;
+		assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+		assert_eq!(
+			account.passkey_return.get_untracked(),
+			Some(leptoskit_cloud_app::console::PasskeyControl::Remove(
+				work_laptop()
+			)),
+			"focus goes back to the bin"
+		);
+		assert!(account.remove_passkey.variables().is_none());
+	}
+}
+
+#[test]
+fn the_operator_s_questions_span_their_rows_with_their_buttons_under_them_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		screen
+			.tester
+			.tap(&Finder::label("Revoke the invite for Beta group"))
+			.expect("the invite's bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Revoke the invite for Beta group?",
+			"Its code stops working now.",
+			"Revoke",
+		);
+		screen
+			.tester
+			.tap(&Finder::label("Cancel"))
+			.expect("cancelling");
+
+		screen
+			.tester
+			.tap(&Finder::label("Take away fjord's Pro plan"))
+			.expect("the grant's bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Take away fjord's Pro plan?",
+			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
+			"Take it away",
+		);
+	}
+}
+
+#[test]
+fn the_code_sheet_says_another_code_only_after_a_resend() {
+	let route = SignInEmail {
+		to: Some("ana@example.com".to_owned()),
+		next: None,
+	};
+	let mut screen = Screen::open(route, &World::signed_out(), DESKTOP);
+	let flow = screen.console.sign_in;
+	// The first code went out from the sign-in sheet.
+	flow.sent_to.set(Some("ana@example.com".to_owned()));
+	flow.resend_in.set(30);
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("We sent a code to ana@example.com.")
+		.expect("where the first code went");
+	assert!(
+		!screen.semantics().contains("another code to"),
+		"one code, not another: {}",
+		screen.semantics()
+	);
+
+	// Another, from this sheet.
+	flow.resent.set(true);
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("We sent another code to ana@example.com.")
+		.expect("another code, once one was asked for");
+}
+
+#[test]
+fn the_operator_screen_asks_again_for_its_lists_when_refreshed() {
+	use leptoskit_cloud::operator::CloudInvites;
+	use leptoskit_cloud::operator::PlanGrants;
+	use leptoskit_cloud::operator::Waitlist;
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		let client = screen.console.whoami.client().expect("a client");
+		let asked_again = || {
+			let invalidated =
+				|meta: Option<leptoskit::query::QueryMeta>| meta.expect("cached").is_invalidated;
+			[
+				invalidated(
+					client
+						.get_query_state(
+							&query_scope::<CloudInvites>(),
+							&Args::new(CloudInvites {}),
+						)
+						.map(|state| state.meta),
+				),
+				invalidated(
+					client
+						.get_query_state(&query_scope::<Waitlist>(), &Args::new(Waitlist {}))
+						.map(|state| state.meta),
+				),
+				invalidated(
+					client
+						.get_query_state(&query_scope::<PlanGrants>(), &Args::new(PlanGrants {}))
+						.map(|state| state.meta),
+				),
+			]
+		};
+		assert_eq!(asked_again(), [false; 3]);
+		reachable(
+			&screen,
+			width,
+			&["Refresh the invites, waitlist and plan grants"],
+		);
+		screen
+			.tester
+			.tap(&Finder::label(
+				"Refresh the invites, waitlist and plan grants",
+			))
+			.expect("refreshing");
+		assert_eq!(asked_again(), [true; 3], "every list is asked for again");
+	}
+}
+
+#[test]
+fn changing_a_plan_asks_again_for_the_plan_the_top_bar_and_billing_show() {
+	use leptoskit_cloud::billing::Subscription;
+	use leptoskit_cloud::billing::SubscriptionSummary;
+
+	let screen = operator_screen(&operator_world(), DESKTOP);
+	let client = screen.console.whoami.client().expect("a client");
+	let ana = Args::new(Subscription {
+		organization: "ana".to_owned(),
+	});
+	client.set_query_data(
+		&query_scope::<Subscription>(),
+		ana.clone(),
+		serde_json::from_value::<SubscriptionSummary>(json!({
+			"plan": "hobby",
+			"payments": true,
+			"sold": ["pro"],
+			"status": null,
+			"period_end": null,
+			"cancel_at_period_end": false,
+		}))
+		.expect("a subscription"),
+	);
+	let me = || {
+		client
+			.get_query_state(&query_scope::<Whoami>(), &Args::new(Whoami {}))
+			.expect("cached")
+			.meta
+			.is_invalidated
+	};
+	assert!(!me());
+
+	drop(leptoskit_cloud_app::console::plans_changed(&client));
+
+	assert!(
+		me(),
+		"the top bar's and the rail's plans are asked for again"
+	);
+	assert!(
+		client
+			.get_query_state(&query_scope::<Subscription>(), &ana)
+			.expect("cached")
+			.meta
+			.is_invalidated,
+		"billing asks again when it's next shown"
+	);
+}
+
+#[test]
+fn a_new_username_leaves_nothing_asking_for_the_old_one() {
+	use leptoskit_cloud::billing;
+
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		billing: acme_on_pro("owner", json!({}))
+			.billing
+			.map(|(_, subscription, plans, _)| {
+				(
+					"ana".to_owned(),
+					subscription,
+					plans,
+					json!({
+						"period": "2026-12",
+						"plan": "hobby",
+						"quantities": [],
+						"cost": {"kind": "unpriced", "reason": "this cloud has no price catalogue."},
+						"projects": [],
+					}),
+				)
+			}),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Account, &world, DESKTOP);
+	let console = screen.console;
+	let client = console.projects.client().expect("a client");
+	let projects = |slug: &str| {
+		Args::new(Projects {
+			organization: slug.to_owned(),
+		})
+	};
+	assert!(client.query_exists(&query_scope::<Projects>(), &projects("ana")));
+
+	leptoskit_cloud_app::console::organization_renamed(
+		&client,
+		"ana",
+		&organization("newbie", "newbie", true, "owner"),
+		console.billing.owner,
+	);
+
+	let named_ana = |args: &Args<Projects>| args.get().organization == "ana";
+	assert_eq!(
+		client.fetching_count_matching(QueryFilter::keys_where(
+			&query_scope::<Projects>(),
+			named_ana
+		)),
+		0,
+		"nothing asks for the old slug's projects"
+	);
+	assert!(
+		!client.query_exists(&query_scope::<Projects>(), &projects("ana")),
+		"the old slug's projects are dropped"
+	);
+	assert!(
+		!client.query_exists(
+			&query_scope::<billing::Subscription>(),
+			&Args::new(billing::Subscription {
+				organization: "ana".to_owned(),
+			})
+		),
+		"and its billing"
+	);
+	assert!(!client.query_exists(
+		&query_scope::<billing::Usage>(),
+		&Args::new(billing::Usage {
+			organization: "ana".to_owned(),
+			period: None,
+		})
+	));
+	assert_eq!(
+		client
+			.get_query_data(&query_scope::<Whoami>(), &Args::new(Whoami {}))
+			.map(|me| me.organizations[0].slug.clone()),
+		Some("newbie".to_owned()),
+		"the person's organisation has its new slug at once"
+	);
 }

@@ -34,6 +34,8 @@ use leptoskit::leptos::prelude::provide_context;
 use leptoskit::leptos::prelude::use_context;
 use leptoskit::prelude::*;
 use leptoskit::query::MutationHandle;
+use leptoskit::query::QueryClient;
+use leptoskit::query::QueryFilter;
 use leptoskit::query::QueryHandle;
 use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::use_mutation;
@@ -156,6 +158,9 @@ pub struct SignInFlow {
 	pub factor_code: RwSignal<String>,
 	/// The address the last code went to.
 	pub sent_to: RwSignal<Option<String>>,
+	/// Whether the last code to `sent_to` was another one, sent from the
+	/// code sheet, rather than the first.
+	pub resent: RwSignal<bool>,
 	/// Whether the account asked for a second step.
 	pub second_step: RwSignal<bool>,
 	/// What's wrong with what was typed, found before anything is sent.
@@ -604,35 +609,25 @@ impl OperatorState {
 			invite_notice: RwSignal::new(None),
 			admit: use_mutation(mutation_scope::<AdmitFromWaitlist>().with_on_success_async(
 				|args| {
+					let waitlist = args.client.invalidate_scope(&query_scope::<Waitlist>());
+					let grants = plans_changed(&args.client);
 					async move {
-						args.client
-							.invalidate_scope(&query_scope::<Waitlist>())
-							.await;
-						args.client
-							.invalidate_scope(&query_scope::<PlanGrants>())
-							.await;
+						waitlist.await;
+						grants.await;
 					}
 				},
 			)),
 			waitlist_notice: RwSignal::new(None),
 			grant_form: RwSignal::new(GrantForm::default()),
 			grant_problem: RwSignal::new(None),
-			grant: use_mutation(mutation_scope::<GrantPlan>().with_on_success_async(|args| {
-				async move {
-					args.client
-						.invalidate_scope(&query_scope::<PlanGrants>())
-						.await;
-				}
-			})),
-			revoke_grant: use_mutation(mutation_scope::<RevokePlanGrant>().with_on_success_async(
-				|args| {
-					async move {
-						args.client
-							.invalidate_scope(&query_scope::<PlanGrants>())
-							.await;
-					}
-				},
-			)),
+			grant: use_mutation(
+				mutation_scope::<GrantPlan>()
+					.with_on_success_async(|args| plans_changed(&args.client)),
+			),
+			revoke_grant: use_mutation(
+				mutation_scope::<RevokePlanGrant>()
+					.with_on_success_async(|args| plans_changed(&args.client)),
+			),
 			grant_notice: RwSignal::new(None),
 			edit: RwSignal::new(OperatorEdit::Idle),
 			row_problem: RwSignal::new(None),
@@ -642,6 +637,24 @@ impl OperatorState {
 	}
 }
 
+/// What granting a plan, taking one away or letting someone in on one
+/// changes, asked again. The organisation may be the operator's own, so
+/// besides the grants the operator screen lists, the person and their
+/// organisations (whose plans the top bar and the rail show) and every
+/// organisation's billing are asked for again, without waiting. The returned
+/// future finishes when the grants are back, so the button stays busy until
+/// then.
+pub fn plans_changed(client: &QueryClient) -> impl Future<Output = ()> + Send + use<> {
+	drop(client.invalidate_scope(&query_scope::<Whoami>()));
+	drop(client.invalidate_scope(&query_scope::<Organizations>()));
+	drop(client.invalidate_scope(&query_scope::<Subscription>()));
+	drop(client.invalidate_scope(&query_scope::<Usage>()));
+
+	client
+		.invalidate_scope(&query_scope::<PlanGrants>())
+		.into_future()
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -649,6 +662,7 @@ impl SignInFlow {
 			code: RwSignal::new(String::new()),
 			factor_code: RwSignal::new(String::new()),
 			sent_to: RwSignal::new(None),
+			resent: RwSignal::new(false),
 			second_step: RwSignal::new(false),
 			problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
@@ -747,11 +761,8 @@ impl NewOrganization {
 }
 
 impl UsernameState {
-	/// A save puts the renamed organisation in place of the old one in what
-	/// the console holds, so the rail, its links and the projects it asks
-	/// for name the new slug at once, and a billing page's typed state that
-	/// belonged to the old slug moves with it. Then it asks again for the
-	/// person, their organisations and the projects, without waiting.
+	/// A save changes what the console holds as [`organization_renamed`]
+	/// says.
 	fn new(billing_owner: RwSignal<Option<String>>) -> Self {
 		Self {
 			editing: RwSignal::new(false),
@@ -759,51 +770,90 @@ impl UsernameState {
 			problem: RwSignal::new(None),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {
-					let old = args.variables.organization.as_str();
-					let renamed = &args.data;
-					let replace = |organizations: &mut Vec<OrganizationSummary>| {
-						for organization in organizations.iter_mut() {
-							if organization.id == renamed.id {
-								organization.clone_from(renamed);
-							}
-						}
-					};
-
-					args.client.update_query_data(
-						&query_scope::<Whoami>(),
-						Args::new(Whoami {}),
-						|me| {
-							me.map(|mut me: WhoAmI| {
-								replace(&mut me.organizations);
-								me
-							})
-						},
+					organization_renamed(
+						&args.client,
+						&args.variables.organization,
+						&args.data,
+						billing_owner,
 					);
-					args.client.update_query_data(
-						&query_scope::<Organizations>(),
-						Args::new(Organizations {}),
-						|organizations| {
-							organizations.map(|mut organizations| {
-								replace(&mut organizations);
-								organizations
-							})
-						},
-					);
-
-					if billing_owner.get_untracked().as_deref() == Some(old) {
-						billing_owner.set(Some(renamed.slug.clone()));
-					}
-
-					drop(args.client.invalidate_scope(&query_scope::<Whoami>()));
-					drop(
-						args.client
-							.invalidate_scope(&query_scope::<Organizations>()),
-					);
-					drop(args.client.invalidate_scope(&query_scope::<Projects>()));
 				},
 			)),
 		}
 	}
+}
+
+/// What a saved username changes in what the console holds: the renamed
+/// organisation (`renamed`, formerly `old`) takes the old one's place in
+/// `whoami` and the organisations at once, so the rail, its links and the
+/// projects it asks for name the new slug, and a billing page's typed state
+/// that belonged to the old slug moves with it (`billing_owner`). What the
+/// console holds under the old slug (projects and billing) is dropped, and
+/// any fetch of it stopped, so no request names the old slug again. Then it
+/// asks again for the person, their organisations and the projects, without
+/// waiting.
+pub fn organization_renamed(
+	client: &QueryClient,
+	old: &str,
+	renamed: &OrganizationSummary,
+	billing_owner: RwSignal<Option<String>>,
+) {
+	let replace = |organizations: &mut Vec<OrganizationSummary>| {
+		for organization in organizations.iter_mut() {
+			if organization.id == renamed.id {
+				organization.clone_from(renamed);
+			}
+		}
+	};
+
+	client.update_query_data(&query_scope::<Whoami>(), Args::new(Whoami {}), |me| {
+		me.map(|mut me: WhoAmI| {
+			replace(&mut me.organizations);
+			me
+		})
+	});
+	client.update_query_data(
+		&query_scope::<Organizations>(),
+		Args::new(Organizations {}),
+		|organizations| {
+			organizations.map(|mut organizations| {
+				replace(&mut organizations);
+				organizations
+			})
+		},
+	);
+
+	if billing_owner.get_untracked().as_deref() == Some(old) {
+		billing_owner.set(Some(renamed.slug.clone()));
+	}
+
+	// Nothing may ask for the old slug again: the server answers it with
+	// "not found", and a query still watched under it would be asked for, and
+	// retried, before the screens move to the new one. So every query keyed
+	// by it stops and is dropped first; whatever watched one moves to the
+	// new slug's when it next looks.
+	let forget = [
+		QueryFilter::keys_where(&query_scope::<Projects>(), {
+			let old = old.to_owned();
+			move |args: &Args<Projects>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<Subscription>(), {
+			let old = old.to_owned();
+			move |args: &Args<Subscription>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<Usage>(), {
+			let old = old.to_owned();
+			move |args: &Args<Usage>| args.get().organization == old
+		}),
+	];
+
+	for filter in forget {
+		client.cancel_queries(filter.clone());
+		client.remove_queries(filter);
+	}
+
+	drop(client.invalidate_scope(&query_scope::<Whoami>()));
+	drop(client.invalidate_scope(&query_scope::<Organizations>()));
+	drop(client.invalidate_scope(&query_scope::<Projects>()));
 }
 
 impl AccountState {

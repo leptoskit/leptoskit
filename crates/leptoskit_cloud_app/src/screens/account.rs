@@ -17,6 +17,7 @@ use crate::components::ICON_BIN;
 use crate::components::ICON_PENCIL;
 use crate::components::IconTone;
 use crate::components::Kind;
+use crate::components::RowQuestion;
 use crate::components::Tone;
 use crate::components::field;
 use crate::components::field_with_buttons;
@@ -334,11 +335,23 @@ fn passkeys(console: &Console, page: &AccountPage) -> Vec<Element> {
 			);
 		}
 		Load::Ready(passkeys) => {
+			let opened = *console;
 			rows.push(
 				View()
 					.class("flex-col gap-2")
 					.role(Role::List)
 					.accessibility_label("Passkeys")
+					// Escape in the question before removing a passkey keeps
+					// it. The list hears the key, since it stays the same
+					// element while the row changes (`RowQuestion`), and
+					// reads what's open when the key comes.
+					.on_key(move |key| {
+						if key.is("Escape", false, false, false) && keep_passkey(&opened) {
+							return EventOutcome::Handled;
+						}
+
+						EventOutcome::Unhandled
+					})
 					.children(
 						passkeys
 							.iter()
@@ -381,7 +394,7 @@ fn passkey_row(console: &Console, passkey: &PasskeyInfo, edit: &PasskeyEdit) -> 
 		PasskeyEdit::Renaming { id, name } if *id == passkey.id => {
 			row.child(renaming(console, passkey, name))
 		}
-		PasskeyEdit::Removing(id) if *id == passkey.id => row.children(removing(console, passkey)),
+		PasskeyEdit::Removing(id) if *id == passkey.id => row.child(removing(console, passkey)),
 		_ => row.children(passkey_summary(console, passkey, edit)),
 	}
 }
@@ -664,12 +677,25 @@ fn renaming(console: &Console, passkey: &PasskeyInfo, typed: &str) -> Element {
 	)
 }
 
+/// Closes the question before removing a passkey, as its Cancel does, and
+/// says whether one was open.
+fn keep_passkey(console: &Console) -> bool {
+	let account = console.account;
+	let PasskeyEdit::Removing(id) = account.passkey_edit.get_untracked() else {
+		return false;
+	};
+
+	account.remove_passkey.reset();
+	edit_passkeys(console, PasskeyEdit::Idle, Some(PasskeyControl::Remove(id)));
+	true
+}
+
 /// The question before removing `passkey`: removing a way to sign in can't
-/// be undone, and an icon is easy to press by mistake.
-fn removing(console: &Console, passkey: &PasskeyInfo) -> Vec<Element> {
+/// be undone, and an icon is easy to press by mistake. Escape (heard by the
+/// list) or Cancel keeps it, and focus goes back to its bin.
+fn removing(console: &Console, passkey: &PasskeyInfo) -> Element {
 	let account = console.account;
 	let id = passkey.id;
-	let busy = account.remove_passkey.is_pending();
 	let confirm = {
 		let console = *console;
 		move || {
@@ -684,32 +710,20 @@ fn removing(console: &Console, passkey: &PasskeyInfo) -> Vec<Element> {
 	let cancel = {
 		let console = *console;
 		move || {
-			account.remove_passkey.reset();
-			edit_passkeys(
-				&console,
-				PasskeyEdit::Idle,
-				Some(PasskeyControl::Remove(id)),
-			);
+			keep_passkey(&console);
 		}
 	};
 
-	vec![
-		View()
-			.class("flex-1 flex-col")
-			.child(Text(format!("Remove {}?", passkey.name)).class(style::BODY))
-			.child(Text("It won't sign you in any more.").class(style::MUTED)),
-		focus_ring(
-			console.focus,
-			&format!("account-passkey-confirm-remove-{id}"),
-			plain_button(Kind::Danger, "Remove", busy.then_some("Removing…"), confirm),
-		),
-		focus_ring(
-			console.focus,
-			&format!("account-passkey-keep-{id}"),
-			// The safe answer takes focus, so a stray Enter keeps the passkey.
-			plain_button(Kind::Quiet, "Cancel", None, cancel).focus_on(account.passkey_focus),
-		),
-	]
+	RowQuestion {
+		id: &format!("account-passkey-question-{id}"),
+		asked: format!("Remove {}?", passkey.name),
+		consequence: "It won't sign you in any more.",
+		answer: "Remove",
+		busy_answer: "Removing…",
+		busy: account.remove_passkey.is_pending(),
+		cancel_focus: account.passkey_focus,
+	}
+	.build(console.focus, confirm, cancel)
 }
 
 fn method_row(name: &str, detail: Option<String>, action: Option<Element>) -> Element {
