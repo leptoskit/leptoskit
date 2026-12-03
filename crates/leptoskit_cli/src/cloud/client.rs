@@ -419,6 +419,7 @@ operations! {
 	whoami: account::Whoami => account::WhoAmI,
 	organizations: account::Organizations => Vec<account::OrganizationSummary>,
 	create_organization: account::CreateOrganization => account::OrganizationSummary,
+	rename_organization: account::RenameOrganization => account::OrganizationSummary,
 	members: account::Members => Vec<account::Member>,
 	invite_member: account::InviteMember => account::PendingInvitation,
 	invitations: account::Invitations => Vec<account::PendingInvitation>,

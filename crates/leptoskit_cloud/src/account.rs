@@ -164,6 +164,39 @@ pub async fn create_organization(
 	crate::server::account::create_organization(cx, slug, name).await
 }
 
+/// Changes an organisation's slug, its name, or both. For a personal
+/// organisation the slug is the person's username. Giving what it has
+/// already changes nothing.
+///
+/// The old slug is free for anyone at once, and nothing redirects from it:
+/// console addresses, `--org` and `[cloud] organization` must use the new
+/// one. Environments already placed keep their hostnames.
+///
+/// # Arguments
+///
+/// - `organization`: its slug now.
+/// - `slug`: the new slug, by [`create_organization`]'s rules.
+/// - `name`: the new name. At least one of the two is given.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation;
+/// `Invalid` for a slug or name that breaks the rules or is reserved, or
+/// neither given (`nothing_to_change`); `Conflict` (`slug_taken`) when the
+/// slug is in use, and (`deployment_in_flight`) while one of its
+/// deployments is queued, building, or rolling out and the slug would
+/// change.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation]
+pub async fn rename_organization(
+	cx: &rpc::MutationCx,
+	organization: String,
+	#[serde(default)] slug: Option<String>,
+	#[serde(default)] name: Option<String>,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::account::rename_organization(cx, &organization, slug, name).await
+}
+
 /// Everyone in an organisation, with their role.
 ///
 /// # Errors

@@ -127,6 +127,11 @@ async fn a_members_tokens_follow_their_role() {
 	scenarios::a_members_tokens_follow_their_role(&support::app().await).await;
 }
 
+#[tokio::test]
+async fn an_owner_renames_an_organisation() {
+	scenarios::an_owner_renames_an_organisation(&support::app().await).await;
+}
+
 async fn invite_only_app() -> support::App {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	support::app_with(db, |config| config.invite_only = true).await

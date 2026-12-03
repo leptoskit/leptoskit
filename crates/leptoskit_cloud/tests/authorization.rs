@@ -625,6 +625,8 @@ impl Fixture {
 			"remove_member" => {
 				json!({ "organization": organization, "account": self.extra_account })
 			}
+			// Only the name, so the slug the other rows name stays.
+			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"create_token" => {
 				json!({ "organization": organization, "name": "new", "scopes": ["read"] })
 			}

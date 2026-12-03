@@ -193,7 +193,7 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ViewOrganization => "see this organisation",
 		Permission::ViewProjects => "see its projects",
 		Permission::ManageMembers => "manage its members or invitations",
-		Permission::ManageOwners => "give, change, or take away the owner role",
+		Permission::ManageOwners => "give, change, or take away the owner role, or rename it",
 		Permission::ManageTokens => "manage its API tokens",
 		Permission::CreateProject => "create projects",
 		Permission::ManageEnvironments => "create or change environments",

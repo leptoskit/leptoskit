@@ -87,6 +87,11 @@ async fn a_build_is_named_by_ids_whatever_its_slug_becomes() {
 }
 
 #[tokio::test]
+async fn a_rename_waits_for_deployments_and_keeps_hostnames() {
+	shipping::a_rename_waits_for_deployments_and_keeps_hostnames(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_lapsed_release_waits_for_reconciliation() {
 	shipping::a_lapsed_release_waits_for_reconciliation(&support::app().await).await;
 }
