@@ -61,6 +61,16 @@ Keep the lease for as long as the menu should stay installed; dropping it restor
 
 The [`home-widgets`](plugin-inventory.md) plugin works on macOS the same way as on iOS: it publishes a snapshot and asks WidgetKit to reload timelines. Your app still owns the Widget extension and needs an App Group for a shared suite. macOS Notification Center widgets are not generated for you.
 
+## Receive dropped files
+
+Let someone drag a statement, receipt, or other file directly onto a generated Mac app window. Enable the native `document-picker` plugin and wait for `leptoskit_plugin_document_picker::file_drop::next().await` in a guest task.
+
+- `Entered` reports the file names and available MIME types so the app can show a drop hint. `Left` clears the hint. Text, links, and drags without files are ignored.
+- `Dropped` contains the regular files in source order, with their sizes. Read each one with `file.read(options).await`. The result is the same `Document` returned by the picker, so both sources can share an import handler. Use `Options::new(max_bytes)` to cap a read at up to 4 MiB.
+- `set_accepting(false)` refuses a copy while still reporting enter and leave. This lets a signed-out screen explain what to do.
+
+The window accepts up to 32 files per drag. Read them in sequence before the next drop replaces their handles. File paths and persistent grants stay out of the guest. A sandboxed app uses the User Selected File read-only entitlement. Generated iOS, Android, Linux, and Windows hosts do not expose drop events yet.
+
 ## See more screens
 
 The [examples](../examples.md) page shows seven screens rendered with AppKit. To open them yourself, clone the leptoskit repository and run the gallery:

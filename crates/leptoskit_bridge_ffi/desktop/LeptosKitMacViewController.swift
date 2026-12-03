@@ -31,7 +31,7 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     isolated deinit { close() }
 
     public override func loadView() {
-        view = FlippedView()
+        view = NativeFileDropView()
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         installRenderer()

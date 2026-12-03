@@ -13,13 +13,24 @@ private enum Wire {
 
     /// The only method: present the picker and read one document.
     static let open: UInt32 = 0
+
+    #if os(macOS)
+    static let nextDrop: UInt32 = 1
+    static let readDrop: UInt32 = 2
+    static let setDropAcceptance: UInt32 = 3
+    #endif
 }
 
 /// Imports one document, retaining no bookmark and requesting no storage permission.
 @MainActor
 public final class DocumentPickerPlugin: NSObject, NativePlugin {
     public let name = "document-picker"
+    #if os(macOS)
+    public let methods: [UInt32] = [Wire.open, Wire.nextDrop, Wire.readDrop, Wire.setDropAcceptance]
+    private let drops = DocumentDrops()
+    #else
     public let methods: [UInt32] = [Wire.open]
+    #endif
     private let context: NativePluginContext
     private var closed = false
     private var busy = false
@@ -39,11 +50,18 @@ public final class DocumentPickerPlugin: NSObject, NativePlugin {
         closed = true
         cancelSelection()
         reader?.cancel()
+        #if os(macOS)
+        drops.close()
+        #endif
     }
 
     /// Chooses one document, then reads it within the caller's byte limit.
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
+        #if os(macOS)
+        if method != Wire.open { return try await invokeDrop(method: method, payload: payload) }
+        #endif
 
         guard method == Wire.open else { throw PluginError.unavailable }
 
@@ -229,6 +247,42 @@ extension DocumentPickerPlugin: UIDocumentPickerDelegate, UIAdaptivePresentation
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         guard presentationController.presentedViewController === picker else { return }
         finish(.failure(PluginError.cancelled))
+    }
+}
+#endif
+
+#if os(macOS)
+extension DocumentPickerPlugin {
+    private func invokeDrop(method: UInt32, payload: NativeBuffer) async throws -> Data {
+        try drops.attach(to: context)
+        switch method {
+        case Wire.nextDrop:
+            guard payload.count == 0 else { throw PluginError.invalidArgument }
+
+            return try await drops.next()
+        case Wire.readDrop:
+            let words = try dropWords(payload, count: 3)
+            return try await drops.read(batch: words[0], index: words[1], limit: words[2])
+        case Wire.setDropAcceptance:
+            let words = try dropWords(payload, count: 1)
+            guard words[0] <= 1 else { throw PluginError.invalidArgument }
+
+            drops.setAccepting(words[0] == 1)
+            return Data()
+        default:
+            throw PluginError.unavailable
+        }
+    }
+
+    private func dropWords(_ payload: NativeBuffer, count: Int) throws -> [UInt32] {
+        try payload.withUnsafeBytes { bytes in
+
+            guard bytes.count == count * 4 else { throw PluginError.invalidArgument }
+
+            return (0..<count).map {
+                UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self))
+            }
+        }
     }
 }
 #endif

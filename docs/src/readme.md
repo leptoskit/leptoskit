@@ -119,6 +119,8 @@ Native filesystem, SQLite, and secure-store plugins enforce aggregate storage bu
 
 The web pipeline: cached builds, `wasm-opt`, server rendering, islands, and Axum serving. The layout engine and the renderer. Native backends for macOS, iOS, Android, Linux, Windows, and the terminal that draw every built-in component, checked in CI on a real Mac, an iOS simulator, an Android emulator, a Linux desktop, a Windows desktop, and headless terminal sessions. Generated apps for all of those platforms. The Wasm runtime and code push, from a signed release to a verified, staged update on iOS and Android, optionally gated on independent source approvals. File routes, server functions, queries, translations, and the testing tools.
 
+[Generated Mac apps](platforms/macos.md#receive-dropped-files) can accept files dropped on their window through the native document picker.
+
 [Generated iOS apps](platforms/ios.md) lay out the main screen above the docked keyboard and scroll the focused editor into view when the viewport shrinks.
 
 </Callout>
