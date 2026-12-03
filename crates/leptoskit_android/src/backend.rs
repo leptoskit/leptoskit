@@ -204,7 +204,7 @@ impl AndroidBackend {
 
 		match mutation {
 			Mutation::Create { id, props, .. } | Mutation::UpdateProps { id, props } => {
-				nodes.insert(id.index(), (*id, props.clone()));
+				nodes.insert(id.index(), (*id, props.as_ref().clone()));
 			}
 			Mutation::Delete { id } => {
 				nodes.remove(&id.index());
@@ -307,7 +307,7 @@ impl NativeBackend for AndroidBackend {
 		let mutation = Mutation::Create {
 			id,
 			kind,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		};
 		self.record(&mutation);
 		self.send(&[mutation]);
@@ -316,7 +316,7 @@ impl NativeBackend for AndroidBackend {
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
 		let mutation = Mutation::UpdateProps {
 			id,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		};
 		self.record(&mutation);
 		self.send(&[mutation]);
