@@ -351,10 +351,10 @@ impl NativeBackend for HeadlessBackend {
 	#[cfg(feature = "serde")]
 	fn limit_mutation_log(&mut self, bytes: usize) {
 		if let Some(budget) = &mut self.log_budget {
-			budget.restrict(bytes);
+			budget.restrict(bytes, &self.log);
 		} else {
 			let mut budget = limits::LogBudget::new(bytes);
-			budget.admit(&self.log);
+			budget.admit(&[], &self.log);
 			self.log_budget = Some(budget);
 		}
 	}
@@ -375,7 +375,7 @@ impl NativeBackend for HeadlessBackend {
 	fn apply(&mut self, mutations: &MutationList) {
 		#[cfg(feature = "serde")]
 		if let Some(budget) = &mut self.log_budget
-			&& !budget.admit(mutations.mutations())
+			&& !budget.admit(&self.log, mutations.mutations())
 		{
 			return;
 		}
@@ -390,7 +390,7 @@ impl NativeBackend for HeadlessBackend {
 	fn apply_owned(&mut self, mutations: MutationList) {
 		#[cfg(feature = "serde")]
 		if let Some(budget) = &mut self.log_budget
-			&& !budget.admit(mutations.mutations())
+			&& !budget.admit(&self.log, mutations.mutations())
 		{
 			return;
 		}
