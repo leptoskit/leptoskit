@@ -417,6 +417,359 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	}
 }
 
+/// How a tracked control-plane environment variable changed relative to the
+/// previous recorded startup snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentVariableChangeKind {
+	/// The variable was not present previously and is now set.
+	Added,
+	/// The variable's value changed.
+	Changed,
+	/// The variable was present previously and is no longer set.
+	Removed,
+}
+
+impl EnvironmentVariableChangeKind {
+	const fn badge_label(self) -> &'static str {
+		match self {
+			Self::Added => "ADDED",
+			Self::Changed => "CHANGED",
+			Self::Removed => "REMOVED",
+		}
+	}
+
+	const fn plain_label(self) -> &'static str {
+		match self {
+			Self::Added => "added",
+			Self::Changed => "changed",
+			Self::Removed => "removed",
+		}
+	}
+}
+
+/// One control-plane environment variable change. Carries only the variable's
+/// name and change kind, never its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvironmentVariableChange {
+	/// Variable name, such as `LEPTOSKIT_CLOUD_MAIL_FROM`.
+	pub name: String,
+	/// Whether the variable was added, changed, or removed.
+	pub kind: EnvironmentVariableChangeKind,
+}
+
+/// Inputs for [`environment_variables_changed_mail`].
+#[derive(Clone, Copy, Debug)]
+pub struct EnvironmentVariablesChangedEmail<'a> {
+	/// Admin (operator) email address receiving this alert.
+	pub to: &'a str,
+	/// Control plane public origin, such as `https://cloud.leptoskit.com`.
+	pub origin: &'a str,
+	/// UTC timestamp when the change was detected.
+	pub detected_at: leptoskit_db::Timestamp,
+	/// Changed variables (non-empty). Never contains values.
+	pub changes: &'a [EnvironmentVariableChange],
+	/// True when the previous vault fingerprint key was retired without being
+	/// retained in the key ring, so other variable values could not be
+	/// cryptographically re-verified.
+	pub key_rotated_without_previous_key: bool,
+}
+
+/// Renders the `LeptosKit` Cloud system alert email sent to all cloud admins
+/// (operators) whenever control-plane environment variables change (HTML +
+/// plain-text fallback).
+///
+/// Never includes variable values. Includes a prominent warning in case the
+/// deployment was not expecting the change.
+#[must_use]
+pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmail<'_>) -> Mail {
+	let detected = info
+		.detected_at
+		.format("%-d %B %Y, %H:%M:%S UTC")
+		.to_string();
+	let origin_display = info
+		.origin
+		.trim_start_matches("https://")
+		.trim_start_matches("http://")
+		.trim_end_matches('/');
+
+	let count = info.changes.len();
+	let subject = if count == 1 {
+		let only = &info.changes[0];
+		format!(
+			"LeptosKit Cloud: Environment variable {} ({})",
+			only.kind.plain_label(),
+			only.name
+		)
+	} else {
+		format!("LeptosKit Cloud: {count} environment variables changed")
+	};
+
+	let heading = if count == 1 {
+		"An environment variable changed"
+	} else {
+		"Environment variables changed"
+	};
+
+	let preheader = if count == 1 {
+		let only = &info.changes[0];
+		format!(
+			"{} was {} on {origin_display}. Review immediately if you weren't expecting this \
+			 change.",
+			only.name,
+			only.kind.plain_label()
+		)
+	} else {
+		format!(
+			"{count} environment variables changed on {origin_display}. Review immediately if you \
+			 weren't expecting this change."
+		)
+	};
+
+	let summary_counts = summarize_change_counts(info.changes);
+	let text = format_env_changes_plain_text(info, &detected, &summary_counts);
+
+	let meta_sheet = Section()
+		.class(
+			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			 rounded-xl mt-6 mb-5 px-5 py-4",
+		)
+		.style("border-left", "3px solid #e5304f")
+		.child(detail_row(
+			"Deployment",
+			Span(origin_display).class("font-mono text-xs text-[#16111f] dark:text-[#f4efe8]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Detected at",
+			Span(&detected).class("font-mono text-xs text-[#4d4558] dark:text-[#c9c0d0]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Changes",
+			Strong(&summary_counts).class("text-[#16111f] dark:text-[#f4efe8]"),
+		));
+
+	let vars_sheet = render_env_changes_sheet(info.changes);
+
+	let key_rotation_note = info.key_rotated_without_previous_key.then(|| {
+		Section()
+			.class(
+				"bg-[#f3ede4] dark:bg-[#251e30] border border-[#e8e0d4] dark:border-[#30283c] \
+				 rounded-lg px-4 py-3 mb-5",
+			)
+			.style("border-left", "3px solid #ff7a45")
+			.child(Text("VAULT KEY RETIRED").class(
+				"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] text-[#9a4d06] \
+				 dark:text-[#ffb76b]",
+			))
+			.child(
+				Text(
+					"The previous vault key used to fingerprint environment variables is no \
+					 longer present in the active key ring, so other variable values could not be \
+					 re-verified against the prior snapshot.",
+				)
+				.class("m-0 text-xs leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]"),
+			)
+	});
+
+	let warning_box = Section()
+		.class(
+			"bg-[#fdecef] dark:bg-[#331822] border border-[#f5c2cc] dark:border-[#5c2636] \
+			 rounded-lg px-4 py-3 my-5",
+		)
+		.style("border-left", "3px solid #e5304f")
+		.child(Text("WASN'T EXPECTING THIS CHANGE?").class(
+			"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] text-[#b8233f] \
+			 dark:text-[#ff8a9e]",
+		))
+		.child(
+			Text(
+				"If your team or deployment pipeline did not expect this change, treat it as \
+				 unauthorized. Inspect your cluster's Kubernetes Secrets, Deployment spec, and \
+				 1Password or CI audit logs immediately, verify the active configuration, and \
+				 rotate any affected credentials.",
+			)
+			.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]"),
+		);
+
+	let console_cta =
+		Section()
+			.class("pt-1 pb-2")
+			.child(Button("Open cloud console", info.origin).class(
+				"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-5 py-3 \
+				 rounded-lg text-sm font-semibold",
+			));
+
+	let privacy_note = Text(
+		"Variable values are never included in this email or stored in the control-plane database.",
+	)
+	.class("m-0 pt-3 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+
+	let document = cloud_shell(
+		&subject,
+		&preheader,
+		"CONFIG ALERT",
+		StampTone::Alert,
+		Some(info.origin),
+		info.to,
+		Fragment([
+			Heading(heading)
+				.class(
+					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
+					 dark:text-[#f4efe8]",
+				)
+				.into_node(),
+			Text(
+				"The LeptosKit Cloud control plane detected changes to its runtime environment \
+				 variables on startup. All cloud administrators are notified whenever deployment \
+				 environment variables change.",
+			)
+			.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
+			.into_node(),
+			meta_sheet.into_node(),
+			vars_sheet.into_node(),
+			key_rotation_note.into_node(),
+			warning_box.into_node(),
+			console_cta.into_node(),
+			privacy_note.into_node(),
+		]),
+	);
+
+	Mail {
+		to: info.to.to_owned(),
+		subject,
+		text,
+		html: Some(render_html(&document)),
+	}
+}
+
+fn format_env_changes_plain_text(
+	info: &EnvironmentVariablesChangedEmail<'_>,
+	detected: &str,
+	summary_counts: &str,
+) -> String {
+	use std::fmt::Write as _;
+
+	let mut text = String::new();
+	let _ = writeln!(
+		text,
+		"LeptosKit Cloud detected changes to its deployment environment variables on startup."
+	);
+	let _ = writeln!(text);
+	let _ = writeln!(text, "Deployment:  {}", info.origin);
+	let _ = writeln!(text, "Detected at: {detected}");
+	let _ = writeln!(text, "Summary:     {summary_counts}");
+	let _ = writeln!(text);
+	let _ = writeln!(
+		text,
+		"Affected environment variables (names only, no values):"
+	);
+	for change in info.changes {
+		let _ = writeln!(text, "  - [{}] {}", change.kind.badge_label(), change.name);
+	}
+	if info.key_rotated_without_previous_key {
+		let _ = writeln!(text);
+		let _ = writeln!(
+			text,
+			"Note: The previous vault key used to fingerprint environment variables is no longer \
+			 present in the active key ring, so unchanged variable values could not be \
+			 cryptographically re-verified."
+		);
+	}
+	let _ = writeln!(text);
+	let _ = writeln!(text, "WARNING — WASN'T EXPECTING THIS CHANGE?");
+	let _ = writeln!(
+		text,
+		"If your team or deployment pipeline did not expect this change, treat it as \
+		 unauthorized. Inspect your cluster's Kubernetes Secrets, Deployment manifest, and \
+		 1Password or CI audit logs immediately, verify the active configuration, and rotate any \
+		 affected credentials."
+	);
+	text
+}
+
+fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
+	let mut vars_sheet = Section()
+		.class(
+			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			 rounded-xl mb-5 px-5 py-4",
+		)
+		.child(Text("AFFECTED ENVIRONMENT VARIABLES").class(
+			"m-0 mb-3 text-[11px] font-semibold tracking-[0.08em] text-[#6e6578] \
+			 dark:text-[#9d93a8]",
+		));
+
+	for (index, change) in changes.iter().enumerate() {
+		if index > 0 {
+			vars_sheet = vars_sheet.child(detail_divider());
+		}
+		let badge_classes = match change.kind {
+			EnvironmentVariableChangeKind::Added => {
+				"bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2] border \
+				 border-[#bfead8] dark:border-[#1c4b41]"
+			}
+			EnvironmentVariableChangeKind::Changed => {
+				"bg-[#fff3e0] dark:bg-[#332614] text-[#9a4d06] dark:text-[#ffb76b] border \
+				 border-[#f5d5a8] dark:border-[#5c431f]"
+			}
+			EnvironmentVariableChangeKind::Removed => {
+				"bg-[#fdecef] dark:bg-[#331822] text-[#b8233f] dark:text-[#ff8a9e] border \
+				 border-[#f5c2cc] dark:border-[#5c2636]"
+			}
+		};
+		vars_sheet = vars_sheet.child(
+			Row()
+				.class("py-2")
+				.child(
+					Column()
+						.stack_on_mobile()
+						.width("74%")
+						.valign("middle")
+						.class("pr-2 max-sm:pr-0 max-sm:pb-1")
+						.child(Span(&change.name).class(
+							"font-mono text-xs font-semibold break-all text-[#16111f] \
+							 dark:text-[#f4efe8]",
+						)),
+				)
+				.child(
+					Column()
+						.stack_on_mobile()
+						.width("26%")
+						.valign("middle")
+						.align("right")
+						.class("max-sm:text-left")
+						.child(Badge(change.kind.badge_label()).class(badge_classes)),
+				),
+		);
+	}
+
+	vars_sheet
+}
+
+fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
+	let mut added = 0usize;
+	let mut modified = 0usize;
+	let mut removed = 0usize;
+	for change in changes {
+		match change.kind {
+			EnvironmentVariableChangeKind::Added => added += 1,
+			EnvironmentVariableChangeKind::Changed => modified += 1,
+			EnvironmentVariableChangeKind::Removed => removed += 1,
+		}
+	}
+	let mut parts = Vec::new();
+	if added > 0 {
+		parts.push(format!("{added} added"));
+	}
+	if modified > 0 {
+		parts.push(format!("{modified} changed"));
+	}
+	if removed > 0 {
+		parts.push(format!("{removed} removed"));
+	}
+	parts.join(", ")
+}
+
 fn cloud_shell(
 	title: &str,
 	preheader: &str,
@@ -868,6 +1221,27 @@ mod tests {
 			          19:45 UTC. That needed access to your first sign-in method, so secure it.",
 		});
 
+		let env_changed = environment_variables_changed_mail(&EnvironmentVariablesChangedEmail {
+			to: "ops@acme.dev",
+			origin,
+			detected_at: expires,
+			changes: &[
+				EnvironmentVariableChange {
+					name: "LEPTOSKIT_CLOUD_INVITE_ONLY".to_owned(),
+					kind: EnvironmentVariableChangeKind::Added,
+				},
+				EnvironmentVariableChange {
+					name: "LEPTOSKIT_CLOUD_MAIL_FROM".to_owned(),
+					kind: EnvironmentVariableChangeKind::Changed,
+				},
+				EnvironmentVariableChange {
+					name: "LEPTOSKIT_CLOUD_STRIPE_TEST_MODE".to_owned(),
+					kind: EnvironmentVariableChangeKind::Removed,
+				},
+			],
+			key_rotated_without_previous_key: false,
+		});
+
 		let samples: &[(&str, &str, Option<&str>)] = &[
 			("01_sign_in_code", &sign_in.text, sign_in.html.as_deref()),
 			(
@@ -905,6 +1279,11 @@ mod tests {
 				&signin_locked.text,
 				signin_locked.html.as_deref(),
 			),
+			(
+				"09_environment_variables_changed",
+				&env_changed.text,
+				env_changed.html.as_deref(),
+			),
 		];
 
 		let export_dir = std::env::var_os("LEPTOSKIT_EMAIL_PREVIEW_DIR");
@@ -922,5 +1301,64 @@ mod tests {
 				std::fs::write(path.join(format!("{name}.txt")), text).unwrap();
 			}
 		}
+	}
+
+	#[test]
+	fn environment_variables_changed_email_renders_warning_html_and_plain_text() {
+		let detected_at = chrono::DateTime::parse_from_rfc3339("2026-12-02T12:30:00Z")
+			.unwrap()
+			.to_utc();
+		let single = environment_variables_changed_mail(&EnvironmentVariablesChangedEmail {
+			to: "admin@leptoskit.com",
+			origin: "https://cloud.leptoskit.com",
+			detected_at,
+			changes: &[EnvironmentVariableChange {
+				name: "LEPTOSKIT_CLOUD_MAIL_FROM".to_owned(),
+				kind: EnvironmentVariableChangeKind::Changed,
+			}],
+			key_rotated_without_previous_key: false,
+		});
+		assert_eq!(
+			single.subject,
+			"LeptosKit Cloud: Environment variable changed (LEPTOSKIT_CLOUD_MAIL_FROM)"
+		);
+		assert!(single.text.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(single.text.contains("WARNING"));
+		let html = single.html.expect("HTML version");
+		assert!(html.starts_with("<!DOCTYPE html"));
+		assert!(html.contains("CONFIG ALERT"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(html.contains("CHANGED"));
+		assert!(
+			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
+				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
+		);
+		assert!(html.contains("@media (prefers-color-scheme: dark)"));
+
+		let rotated = environment_variables_changed_mail(&EnvironmentVariablesChangedEmail {
+			to: "admin@leptoskit.com",
+			origin: "https://cloud.leptoskit.com",
+			detected_at,
+			changes: &[
+				EnvironmentVariableChange {
+					name: "LEPTOSKIT_CLOUD_VAULT_KEYS".to_owned(),
+					kind: EnvironmentVariableChangeKind::Changed,
+				},
+				EnvironmentVariableChange {
+					name: "HTTPS_PROXY".to_owned(),
+					kind: EnvironmentVariableChangeKind::Added,
+				},
+			],
+			key_rotated_without_previous_key: true,
+		});
+		assert_eq!(
+			rotated.subject,
+			"LeptosKit Cloud: 2 environment variables changed"
+		);
+		assert!(rotated.text.contains("previous vault key"));
+		let rotated_html = rotated.html.expect("HTML version");
+		assert!(rotated_html.contains("VAULT KEY RETIRED"));
+		assert!(rotated_html.contains("HTTPS_PROXY"));
+		assert!(rotated_html.contains("ADDED"));
 	}
 }

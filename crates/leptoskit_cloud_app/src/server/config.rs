@@ -17,6 +17,7 @@ use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
 use leptoskit_cloud::server::DevMode;
 use leptoskit_cloud::server::DnsOverHttps;
+use leptoskit_cloud::server::EnvironmentSnapshot;
 use leptoskit_cloud::server::HttpSolanaRpc;
 use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::PaymentsConfig;
@@ -221,6 +222,93 @@ pub const TRIAL_DAYS: &str = "LEPTOSKIT_CLOUD_TRIAL_DAYS";
 /// on loopback, instead of an S3 store.
 pub const STORAGE_DIR: &str = "LEPTOSKIT_CLOUD_STORAGE_DIR";
 
+/// Every `LEPTOSKIT_CLOUD_*` environment variable recognized by
+/// `leptoskit-cloud-control`, tracked for unexpected changes across restarts.
+pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
+	ORIGIN,
+	DATABASE_URL,
+	AUTH_KEYS,
+	VAULT_KEYS,
+	DNS_RESOLVER,
+	SMTP_URL,
+	MAIL_FROM,
+	GITHUB_CLIENT_ID,
+	GITHUB_CLIENT_SECRET,
+	GOOGLE_CLIENT_ID,
+	GOOGLE_CLIENT_SECRET,
+	BIND,
+	SITE,
+	DEFAULT_REGION_VAR,
+	APPS_DOMAIN,
+	REGISTRY,
+	PRICE_CATALOGUE,
+	CLIENT_IP_HEADER,
+	STRIPE_KEY,
+	STRIPE_WEBHOOK_SECRET,
+	STRIPE_PRICES,
+	STRIPE_METER_EVENTS,
+	STRIPE_AUTOMATIC_TAX,
+	STRIPE_TEST_MODE,
+	SOLANA_RPC_URL,
+	SOLANA_CLUSTER,
+	SOLANA_PROGRAM_ID,
+	SOLANA_MERCHANT,
+	SOLANA_MINT,
+	SOLANA_TOKEN_PROGRAM,
+	SOLANA_PLANS,
+	SOLANA_OVERAGES,
+	SOLANA_COLLECTION_RATE,
+	S3_ENDPOINT,
+	S3_REGION,
+	S3_SOURCES_BUCKET,
+	S3_LOGS_BUCKET,
+	S3_ACCESS_KEY_ID,
+	S3_SECRET_ACCESS_KEY,
+	S3_PATH_STYLE,
+	S3_CHECKSUM_HEADERS,
+	SWEEPER,
+	BOOTSTRAP_OPERATOR_EMAIL,
+	BACKUP_CAP_BYTES,
+	RUNTIME_LOG_CAP_BYTES,
+	DB_MAX_CONNECTIONS,
+	RATE_LIMIT_PERSON,
+	RATE_LIMIT_TOKEN,
+	RATE_LIMIT_ORG_TOKENS,
+	RATE_LIMIT_WORKER,
+	RATE_LIMIT_ANONYMOUS,
+	RATE_LIMIT_PAYMENT_PAGES,
+	DISTRIBUTED_THROTTLE,
+	SWEEP_BATCH,
+	SWEEP_INTERVAL_SECONDS,
+	MAX_CLUSTER_WORKER_CONCURRENCY,
+	HIBERNATION_AFTER_DAYS,
+	INVITE_ONLY,
+	TRIAL_PLAN,
+	TRIAL_DAYS,
+	STORAGE_DIR,
+];
+
+/// Security-sensitive process environment variables (TLS roots, HTTP proxies,
+/// dynamic loader hooks, and logging filters) also tracked alongside
+/// `LEPTOSKIT_CLOUD_*` variables so unexpected tampering triggers an admin
+/// alert.
+pub const TRACKED_RUNTIME_ENV_VARS: &[&str] = &[
+	"RUST_LOG",
+	"RUST_BACKTRACE",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"ALL_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"all_proxy",
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+];
+
 /// `--dev`'s apps domain, unless [`APPS_DOMAIN`] says otherwise.
 pub const DEV_APPS_DOMAIN: &str = "apps.localhost";
 /// `--dev`'s registry, unless [`REGISTRY`] says otherwise.
@@ -384,6 +472,17 @@ pub fn bootstrap_operator_email(vars: Vars<'_>) -> Result<Option<String>, Config
 }
 
 impl ServeConfig {
+	/// Merges additional `(name, value)` entries (such as unknown
+	/// `LEPTOSKIT_CLOUD_*` variables discovered from the process environment)
+	/// into the startup change-monitoring snapshot.
+	#[must_use]
+	pub fn with_extra_env(mut self, extra_env: &[(String, String)]) -> Self {
+		for (name, value) in extra_env {
+			self.control.environment_variables.insert(name, value);
+		}
+		self
+	}
+
 	/// The control plane's configuration, once the server listens on
 	/// `address`.
 	#[must_use]
@@ -460,6 +559,7 @@ impl ServeConfig {
 		let invite_only = bool_var(vars, INVITE_ONLY, false)?;
 		let trial = trial(vars)?;
 		let bootstrap_operator_email = bootstrap_operator_email(vars)?;
+		let environment_variables = snapshot_from_vars(vars);
 		let (mailer, mailbox) = if dev {
 			let mailbox = Mailbox::new();
 			(SharedMailer::new(mailbox.clone()), Some(mailbox))
@@ -498,6 +598,7 @@ impl ServeConfig {
 				shipping,
 				invite_only,
 				trial,
+				environment_variables,
 				dev: mailbox.map(|mailbox| DevMode { mailbox }),
 			},
 			site: read(vars, SITE).map(std::path::PathBuf::from),
@@ -530,6 +631,19 @@ fn trial(vars: Vars<'_>) -> Result<Option<Trial>, ConfigError> {
 			Ok(Some(Trial { plan, days }))
 		}
 	}
+}
+
+fn snapshot_from_vars(vars: Vars<'_>) -> EnvironmentSnapshot {
+	let mut snapshot = EnvironmentSnapshot::default();
+	for &name in TRACKED_CLOUD_ENV_VARS
+		.iter()
+		.chain(TRACKED_RUNTIME_ENV_VARS.iter())
+	{
+		if let Some(value) = read(vars, name) {
+			snapshot.insert(name, value);
+		}
+	}
+	snapshot
 }
 
 fn bool_var(vars: Vars<'_>, name: &'static str, default: bool) -> Result<bool, ConfigError> {
@@ -1953,5 +2067,34 @@ mod tests {
 			orphan_overages.starts_with(SOLANA_OVERAGES),
 			"{orphan_overages}"
 		);
+	}
+
+	#[tokio::test]
+	async fn environment_snapshot_captures_cloud_and_runtime_vars_without_leaking_values() {
+		let mut env = production();
+		env.extend([
+			(INVITE_ONLY, "true"),
+			("HTTPS_PROXY", "http://proxy.internal:8080"),
+			("RUST_LOG", "info"),
+		]);
+		let cfg = ServeConfig::from_vars(&vars(&env), false)
+			.expect("valid production config")
+			.with_extra_env(&[(
+				"LEPTOSKIT_CLOUD_CUSTOM_FLAG".to_owned(),
+				"secret-custom-val".to_owned(),
+			)]);
+		let snapshot = &cfg.control.environment_variables;
+		assert!(snapshot.contains(ORIGIN));
+		assert!(snapshot.contains(MAIL_FROM));
+		assert!(snapshot.contains(SMTP_URL));
+		assert!(snapshot.contains(AUTH_KEYS));
+		assert!(snapshot.contains(VAULT_KEYS));
+		assert!(snapshot.contains(INVITE_ONLY));
+		assert!(snapshot.contains("HTTPS_PROXY"));
+		assert!(snapshot.contains("RUST_LOG"));
+		assert!(snapshot.contains("LEPTOSKIT_CLOUD_CUSTOM_FLAG"));
+		let debug = format!("{cfg:?}");
+		assert!(!debug.contains("secret-custom-val"));
+		assert!(!debug.contains("proxy.internal:8080"));
 	}
 }
