@@ -1614,6 +1614,42 @@ mod grants {
 			grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn the_usage_report_charges_only_what_is_paid() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::the_usage_report_charges_only_what_is_paid(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_grant_put_while_a_reservation_waits_makes_its_quote_stale() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let solana = SolanaTestCluster::new();
+			let held = grants::HeldRpc::new(&solana);
+			let app = support::app_with(
+				db,
+				grants::metered_granting_and_held_solana(&till, &solana, &held),
+			)
+			.await;
+			grants::a_grant_put_while_a_reservation_waits_makes_its_quote_stale(
+				&app, &solana, &held,
+			)
+			.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_sweep_records_only_grants_made_by_the_time_it_read() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting(&till)).await;
+			grants::a_sweep_records_only_grants_made_by_the_time_it_read(&app).await;
+		}
+	}
 }
 
 /// The waitlist of an invite-only cloud (`support/waitlist.rs`), on

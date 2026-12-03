@@ -4,18 +4,27 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use leptoskit_cloud::billing::SubscriptionStatus;
+use leptoskit_cloud::operator::CollectibleSolanaSubscription;
 use leptoskit_cloud::pricing::Catalogue;
 use leptoskit_cloud::server::ControlConfig;
+use leptoskit_cloud::server::FakeSolanaRpc;
 use leptoskit_cloud::server::PaymentsConfig;
+use leptoskit_cloud::server::RpcAccount;
+use leptoskit_cloud::server::SolanaRpc;
 use leptoskit_cloud::server::Trial;
+use leptoskit_cloud::server::solana_payments::Call;
+use leptoskit_cloud::server::solana_payments::FinalizedTransaction;
 use leptoskit_cloud::solana::SolanaAddress;
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::BillingAccount;
 use leptoskit_cloud::tables::CloudGrant;
 use leptoskit_cloud::tables::CloudInvite;
 use leptoskit_cloud::tables::CloudInviteRedemption;
+use leptoskit_cloud::tables::CollectionAttempt;
 use leptoskit_cloud::tables::GrantMonth;
 use leptoskit_cloud::tables::Organization;
 use leptoskit_cloud::tables::Placement;
@@ -3076,4 +3085,365 @@ pub async fn an_admission_by_an_earlier_release_is_a_redemption(app: &App) {
 	let summary = subscription(app, &erins, As::Session(&erin)).await;
 	assert_eq!(summary["plan"], "pro", "{summary}");
 	assert_eq!(summary["grant"]["trial"], true, "{summary}");
+}
+
+/// What the usage report says about `organization`, as `person` asks:
+/// its plan, the plan's charge, the total, and usage beyond the plan.
+async fn charged(app: &App, person: &str, organization: &str) -> Value {
+	let report = app
+		.call(
+			"usage",
+			json!({ "organization": organization }),
+			As::Session(person),
+		)
+		.await
+		.expect(200)
+		.json();
+	let cost = &report["cost"];
+	json!([
+		report["plan"],
+		cost["plan_price"],
+		cost["total"],
+		cost["over"]
+	])
+}
+
+/// Has `person` check out `plan` for `organization`, and the provider say
+/// `id`, of `customer`, is active on `price`, as the event `event`.
+async fn subscribes(
+	app: &App,
+	till: &Till,
+	(person, organization): (&str, &str),
+	plan: &str,
+	event: &str,
+	ids: (&str, &str),
+	price: &str,
+) {
+	app.call(
+		"checkout",
+		json!({ "organization": organization, "plan": plan }),
+		As::Session(person),
+	)
+	.await
+	.expect(200);
+	provider_says(app, till, event, ids, SubscriptionStatus::Active, price).await;
+}
+
+/// For [`the_usage_report_charges_only_what_is_paid`]: an ordinary
+/// subscriber and an ordinary `hobby` organisation, with no grant, are
+/// reported as they always were.
+async fn ordinary_ones_are_reported_as_before(app: &App, till: &Till) {
+	// Bob pays for `pro`, with no grant: `pro`'s price, and ten beyond what
+	// it includes.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	subscribes(
+		app,
+		till,
+		(&bob, &bob_org),
+		"pro",
+		"evt_charged_3",
+		("sub_paying", "cus_2"),
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	built_this_month(app, &bob, &bob_org, 3).await;
+	assert_eq!(
+		charged(app, &bob, &bob_org).await,
+		json!(["pro", 2000, 2010, 10])
+	);
+
+	// Cy is on `hobby`: free, with two minutes allowed, so one is billed.
+	let cy = app.sign_in("cy@example.com").await;
+	let cy_org = app.personal(As::Session(&cy)).await;
+	built_this_month(app, &cy, &cy_org, 3).await;
+	assert_eq!(
+		charged(app, &cy, &cy_org).await,
+		json!(["hobby", 0, 10, 10])
+	);
+}
+
+/// The usage report's plan charge is the one in force. On a granted priced
+/// plan nothing pays for, the plan costs nothing; on a plan granted by
+/// agreement, it has no price. With a subscription beside a grant of
+/// another plan, the plan the subscription pays for is charged (R1). An
+/// ordinary subscriber and an ordinary `hobby` organisation are reported
+/// as they always were. Usage beyond the plan is priced as it always was:
+/// `total` is the plan's charge plus `over`.
+pub async fn the_usage_report_charges_only_what_is_paid(app: &App, till: &Till) {
+	let ops = shipping::operator(app).await;
+	let grant = async |organization: &str, plan: &str| {
+		app.call(
+			"grant_plan",
+			json!({ "organization": organization, "plan": plan }),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200);
+	};
+
+	// Ana is granted `pro`, and nothing pays. Three Linux build minutes at
+	// ten each: thirty, ten past the twenty `pro` includes.
+	let ana = app.sign_in("ana@example.com").await;
+	let ana_org = app.personal(As::Session(&ana)).await;
+	grant(&ana_org, "pro").await;
+	built_this_month(app, &ana, &ana_org, 3).await;
+	assert_eq!(
+		charged(app, &ana, &ana_org).await,
+		json!(["pro", 0, 10, 10])
+	);
+
+	// Ana subscribes to `team` while the grant of `pro` lasts: `team`'s
+	// price is charged.
+	let charged_ids = ("sub_charged", "cus_1");
+	subscribes(
+		app,
+		till,
+		(&ana, &ana_org),
+		"team",
+		"evt_charged_1",
+		charged_ids,
+		subscriptions::TEAM_PRICE,
+	)
+	.await;
+	assert_eq!(
+		charged(app, &ana, &ana_org).await,
+		json!(["pro", 5000, 5010, 10])
+	);
+
+	// The subscription ends, and Ana is granted `staff`, priced by
+	// agreement: no plan price, and thirty beyond the nothing it includes.
+	provider_says(
+		app,
+		till,
+		"evt_charged_2",
+		charged_ids,
+		SubscriptionStatus::Canceled,
+		subscriptions::TEAM_PRICE,
+	)
+	.await;
+	grant(&ana_org, "staff").await;
+	assert_eq!(
+		charged(app, &ana, &ana_org).await,
+		json!(["staff", null, 30, 30])
+	);
+
+	ordinary_ones_are_reported_as_before(app, till).await;
+}
+
+/// [`SolanaTestCluster`]'s cluster, holding the next check of a blockhash
+/// once [`HeldRpc::hold`] is called until [`HeldRpc::release`]: a
+/// reservation waiting on the chain while something else happens.
+#[derive(Debug)]
+pub struct HeldRpc {
+	cluster: Arc<FakeSolanaRpc>,
+	holding: AtomicBool,
+	reached: tokio::sync::Notify,
+	released: tokio::sync::Notify,
+}
+
+impl HeldRpc {
+	pub fn new(solana: &SolanaTestCluster) -> Arc<Self> {
+		Arc::new(Self {
+			cluster: Arc::clone(&solana.rpc),
+			holding: AtomicBool::new(false),
+			reached: tokio::sync::Notify::new(),
+			released: tokio::sync::Notify::new(),
+		})
+	}
+
+	/// Holds the next check of a blockhash.
+	fn hold(&self) {
+		self.holding.store(true, Ordering::SeqCst);
+	}
+
+	/// Once a check is held.
+	async fn reached(&self) {
+		self.reached.notified().await;
+	}
+
+	/// Lets the held check go on.
+	fn release(&self) {
+		self.released.notify_one();
+	}
+}
+
+impl SolanaRpc for HeldRpc {
+	fn finalized_blockhash<'a>(&'a self, hash: &'a str, min_slot: u64) -> Call<'a, (bool, u64)> {
+		Box::pin(async move {
+			if self.holding.swap(false, Ordering::SeqCst) {
+				self.reached.notify_one();
+				self.released.notified().await;
+			}
+
+			self.cluster.finalized_blockhash(hash, min_slot).await
+		})
+	}
+
+	fn signature_absent_since<'a>(
+		&'a self,
+		signature: &'a str,
+		first_slot: u64,
+		expired_slot: u64,
+	) -> Call<'a, bool> {
+		self.cluster
+			.signature_absent_since(signature, first_slot, expired_slot)
+	}
+
+	fn get_finalized_transaction<'a>(
+		&'a self,
+		signature: &'a str,
+	) -> Call<'a, Option<FinalizedTransaction>> {
+		self.cluster.get_finalized_transaction(signature)
+	}
+
+	fn get_account<'a>(&'a self, address: &'a SolanaAddress) -> Call<'a, Option<RpcAccount>> {
+		self.cluster.get_account(address)
+	}
+
+	fn get_multiple_accounts<'a>(
+		&'a self,
+		addresses: &'a [SolanaAddress],
+	) -> Call<'a, Vec<Option<RpcAccount>>> {
+		self.cluster.get_multiple_accounts(addresses)
+	}
+
+	fn get_latest_blockhash(&self) -> Call<'_, String> {
+		self.cluster.get_latest_blockhash()
+	}
+
+	fn send_transaction<'a>(&'a self, tx_base64: &'a str) -> Call<'a, String> {
+		self.cluster.send_transaction(tx_base64)
+	}
+}
+
+/// [`metered_granting_and_solana`], reaching the Solana cluster through
+/// `held`.
+pub fn metered_granting_and_held_solana(
+	till: &Till,
+	solana: &SolanaTestCluster,
+	held: &Arc<HeldRpc>,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let metered = metered_granting_and_solana(till, solana);
+	let held = Arc::clone(held);
+	move |config| {
+		metered(config);
+		if let Some(solana) = config.solana_payments.as_mut() {
+			solana.rpc = held;
+		}
+	}
+}
+
+/// A Solana collection reserved from a quote with overage in it. While the
+/// reservation waits on the chain, the delegation lapses, a sync records
+/// it, and an operator grants the organisation a plan: the month now has a
+/// grant in it, so no overage is owed for it (R2). The reservation is
+/// refused as a stale quote is, and nothing is reserved. Run with
+/// [`metered_granting_and_held_solana`].
+pub async fn a_grant_put_while_a_reservation_waits_makes_its_quote_stale(
+	app: &App,
+	solana: &SolanaTestCluster,
+	held: &HeldRpc,
+) {
+	let ops = shipping::operator(app).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	subscribe_on_solana(app, solana, &ana, &org, 81).await;
+	// Five Linux build minutes, three past the two `pro` allows: thirty,
+	// ten past the twenty it includes.
+	built_this_month(app, &ana, &org, 5).await;
+	let quoted = quote(app, As::Session(&ops), &org).await;
+	assert_eq!(quoted["overage_amount_minor"], 10, "{quoted}");
+	let fingerprint = serde_json::from_value::<CollectibleSolanaSubscription>(quoted.clone())
+		.expect("a quote")
+		.fingerprint()
+		.expect("its fingerprint");
+	let reservation = json!({
+		"organization_id": quoted["organization_id"],
+		"quote_fingerprint": fingerprint,
+		"attempt": {
+			"billing_period": quoted["billing_period"],
+			"tx_signature": leptoskit_db::base58::encode(&[82; 64]),
+			"blockhash": SolanaAddress::from_bytes([7; 32]).to_string(),
+			"amount_atomic": quoted["total_due_atomic"],
+			"overage_minor": quoted["overage_amount_minor"],
+		},
+	});
+
+	held.hold();
+	let (reserved, ()) = tokio::join!(
+		app.call("reserve_solana_collection", reservation, As::Session(&ops)),
+		async {
+			tokio::time::timeout(std::time::Duration::from_secs(60), held.reached())
+				.await
+				.expect("the reservation waits on the chain");
+			// The delegation lapsed, and a sync recorded it: nothing pays.
+			let id = organization(app, &org).await.id;
+			BillingAccount::update()
+				.filter(|row| row.organization_id.eq(id))
+				.set(
+					|row| row.status,
+					Some(SubscriptionStatus::Canceled.code().to_owned()),
+				)
+				.run(&app.system())
+				.await
+				.expect("the lapse recorded");
+			app.call(
+				"grant_plan",
+				json!({ "organization": org, "plan": "staff" }),
+				As::Session(&ops),
+			)
+			.await
+			.expect(200);
+			held.release();
+		},
+	);
+	reserved.refused(409, "stale_collection_quote");
+	assert_eq!(
+		CollectionAttempt::query()
+			.count(&app.system())
+			.await
+			.expect("reservations"),
+		0
+	);
+}
+
+/// Every sweep records the month that is running for each live grant made
+/// by the time it read: one whose row was made after that, as a grant put
+/// just after midnight is to a sweep that read the time just before, isn't
+/// counted for that month. Once made by then, it is.
+pub async fn a_sweep_records_only_grants_made_by_the_time_it_read(app: &App) {
+	let ops = shipping::operator(app).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let this_month = leptoskit_db::now().format("%Y-%m").to_string();
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "team", "days": 30 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	let id = organization(app, &org).await.id;
+	GrantMonth::query()
+		.filter(|row| row.organization_id.eq(id))
+		.delete(&app.system())
+		.await
+		.expect("the put's month forgotten");
+	let made = async |at: leptoskit_db::Timestamp| {
+		PlanGrant::update()
+			.filter(|row| row.organization_id.eq(id))
+			.set(|row| row.created_at, at)
+			.run(&app.system())
+			.await
+			.expect("when the grant was made");
+	};
+
+	made(leptoskit_db::now() + chrono::TimeDelta::hours(1)).await;
+	app.control.sweep().await.expect("a sweep");
+	assert_eq!(months_of(app, &org).await, Vec::<String>::new());
+
+	made(leptoskit_db::now() - chrono::TimeDelta::minutes(1)).await;
+	app.control.sweep().await.expect("a sweep");
+	assert_eq!(months_of(app, &org).await, [this_month]);
 }

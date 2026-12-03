@@ -361,6 +361,33 @@ async fn an_admission_by_an_earlier_release_is_a_redemption() {
 	grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
 }
 
+#[tokio::test]
+async fn the_usage_report_charges_only_what_is_paid() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_usage_report_charges_only_what_is_paid(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_put_while_a_reservation_waits_makes_its_quote_stale() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let held = grants::HeldRpc::new(&solana);
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_held_solana(&till, &solana, &held),
+	)
+	.await;
+	grants::a_grant_put_while_a_reservation_waits_makes_its_quote_stale(&app, &solana, &held).await;
+}
+
+#[tokio::test]
+async fn a_sweep_records_only_grants_made_by_the_time_it_read() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_sweep_records_only_grants_made_by_the_time_it_read(&app).await;
+}
+
 /// The control plane refuses to start with a trial of a plan its catalogue
 /// doesn't have, or of no length.
 #[tokio::test]

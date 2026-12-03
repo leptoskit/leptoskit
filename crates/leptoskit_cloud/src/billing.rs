@@ -105,14 +105,18 @@ pub struct ProjectUsage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UsageBill {
 	pub currency: String,
-	/// The plan's monthly price, or `None` when it is priced by agreement.
+	/// The plan charge in force: the monthly price of the plan a running
+	/// subscription pays for, which can differ from the report's `plan`
+	/// while a grant lasts; zero while a grant lasts and nothing pays; else
+	/// the plan's own; or `None` when the plan is priced by agreement.
 	pub plan_price: Option<u64>,
 	pub lines: Vec<CostLine>,
 	/// The lines' amounts added up.
 	pub usage: u64,
 	/// The part of `usage` the plan's price already pays for.
 	pub included: u64,
-	/// The plan's price, plus usage beyond what it includes.
+	/// `plan_price`, plus usage beyond what the plan includes (`over`). Not
+	/// a record of what was charged (issue #1158).
 	pub total: u64,
 	/// Usage beyond what the plan includes: what the spend cap limits.
 	pub over: u64,
@@ -375,7 +379,10 @@ pub async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 }
 
 /// What `organization` used in `period`, a month as `2026-11`, or in this
-/// month without one, and what it costs on the plan it is on now.
+/// month without one, priced on the plan it is on now, with the plan
+/// charge in force: nothing for a granted plan nobody pays for. Usage
+/// beyond the plan is priced as a recomputation, not read from the charges
+/// recorded (issue #1158).
 ///
 /// # Errors
 ///

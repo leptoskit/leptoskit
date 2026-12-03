@@ -304,6 +304,41 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -
 	}
 }
 
+/// Puts into `bill`, priced on the plan `organization` is on now, the
+/// plan's charge in force: the monthly price of the plan a running
+/// subscription pays for, whatever a grant puts the organisation on (R1);
+/// nothing while a grant lasts and nothing pays; else the plan's own.
+/// `total` is that plus usage beyond what the plan includes (`over`),
+/// which is priced as it always was. As the report's plan is, the plan's
+/// charge is what is in force now, also for an earlier month.
+async fn charge(
+	db: &impl leptoskit_db::Read,
+	catalogue: &Catalogue,
+	organization: Id<Organization>,
+	bill: &mut UsageBill,
+) -> leptoskit_db::Result<()> {
+	let paying = BillingAccount::query()
+		.filter(|row| row.organization_id.eq(organization))
+		.first(db)
+		.await?
+		.filter(super::plans::pays);
+	let granted = super::plans::live_grant(db, organization).await?.is_some();
+	let plan_price = match &paying {
+		Some(account) => {
+			account
+				.subscribed_plan
+				.as_deref()
+				.and_then(|plan| catalogue.plan(plan))
+				.map_or(bill.plan_price, |plan| plan.monthly)
+		}
+		None if granted => bill.plan_price.map(|_| 0),
+		None => bill.plan_price,
+	};
+	bill.plan_price = plan_price;
+	bill.total = plan_price.unwrap_or_default().saturating_add(bill.over);
+	Ok(())
+}
+
 pub(crate) async fn usage(
 	cx: &rpc::QueryCx,
 	organization: &str,
@@ -357,12 +392,14 @@ pub(crate) async fn usage(
 	super::plans::current(cx.db(), [&mut organization]).await?;
 	let cost = match priced(services.shipping(), &organization) {
 		Ok((catalogue, plan)) => {
-			UsageCost::Bill(bill(
+			let mut bill = bill(
 				catalogue,
 				plan,
 				total.clone(),
 				cap_basis(cx.db(), organization_id).await?,
-			))
+			);
+			charge(cx.db(), catalogue, organization_id, &mut bill).await?;
+			UsageCost::Bill(bill)
 		}
 		Err(reason) => UsageCost::Unpriced { reason },
 	};

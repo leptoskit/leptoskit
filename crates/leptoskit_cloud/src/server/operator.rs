@@ -1475,6 +1475,19 @@ pub(crate) async fn reserve_collection(
 			if last.map(|r| r.id.uuid()) != previous_receipt {
 				return Err(rpc::Error::conflict("stale_collection_quote"));
 			}
+			// No overage is charged for a month in which the organisation
+			// held a grant at any moment. One put since the quote was made,
+			// while the chain was being asked above (the delegation lapsed,
+			// a sync recorded it, and an operator granted a plan), makes the
+			// quote's overage wrong, so it is stale.
+			let period = &reserved.intent.billing_period;
+			if reserved.intent.overage_minor > 0
+				&& super::plans::held_grant(tx, &[org_id], period)
+					.await?
+					.contains(&org_id)
+			{
+				return Err(rpc::Error::conflict("stale_collection_quote"));
+			}
 			if let Some(existing) = crate::tables::CollectionAttempt::query()
 				.filter(|row| row.organization_id.eq(org_id))
 				.first(tx)
