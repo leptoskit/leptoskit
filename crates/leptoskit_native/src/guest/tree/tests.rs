@@ -8,6 +8,7 @@ use super::Host;
 use super::Tree;
 use super::decode_event;
 use super::invoke;
+use super::plain_f32;
 use crate::Element;
 use crate::EventOutcome;
 use crate::NativeEvent;
@@ -456,6 +457,46 @@ fn scroll_payloads_read_the_same_with_or_without_the_json_parser() {
 		br#"{"x":0}"#,
 	] {
 		assert_eq!(decode_event(5, payload), None);
+	}
+}
+
+#[test]
+fn plain_offsets_read_as_the_full_parser_reads_them() {
+	// Offsets as hosts write them: every step of a fine scroll, and the
+	// shortest text of values spread across the range.
+	let mut texts: Vec<String> = (0..20_000)
+		.map(|step| format!("{}", step as f32 * 0.1))
+		.collect();
+	texts.extend((0..2_000).map(|step| format!("{}", -(step as f32) * 37.37)));
+	texts.extend(
+		[
+			"1234.5678",
+			"16777216",
+			"16777217",
+			"0.0000000001",
+			"-0",
+			"007",
+		]
+		.map(String::from),
+	);
+
+	for text in &texts {
+		let full = text.parse::<f32>().unwrap();
+		if let Some(plain) = plain_f32(text.as_bytes()) {
+			assert_eq!(plain.to_bits(), full.to_bits(), "{text}");
+		}
+	}
+
+	assert_eq!(plain_f32(b"25"), Some(25.0));
+	assert_eq!(plain_f32(b"-104729.5"), Some(-104_729.5));
+	// Past the fast path, the full parser reads it.
+	assert_eq!(plain_f32(b"16777217"), None);
+	assert_eq!(plain_f32(b"1e3"), None);
+	assert_eq!(plain_f32(b"0.00000000001"), None);
+
+	// Not plain numbers.
+	for text in ["", "-", "1.", ".5", "1.2.3", "+1", "1 "] {
+		assert_eq!(plain_f32(text.as_bytes()), None, "{text}");
 	}
 }
 

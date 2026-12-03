@@ -1047,8 +1047,52 @@ fn scroll_offsets(payload: &[u8]) -> Option<(f32, f32)> {
 	let split = rest.iter().position(|&byte| byte == b',')?;
 	let (x, y) = rest.split_at(split);
 	let y = y.strip_prefix(b",\"y\":")?;
-	let number = |bytes: &[u8]| std::str::from_utf8(bytes).ok()?.parse::<f32>().ok();
+	let number = |bytes: &[u8]| {
+		plain_f32(bytes).or_else(|| std::str::from_utf8(bytes).ok()?.parse::<f32>().ok())
+	};
 	Some((number(x)?, number(y)?))
+}
+
+/// A number written as plain digits with an optional sign and fraction,
+/// `-?[0-9]+(\.[0-9]+)?`, when one division converts it exactly: its digits
+/// read as an integer fit an `f32`'s mantissa, and its scale is a power of
+/// ten an `f32` holds, so the quotient is the correctly rounded value, as
+/// the full parser would find it (Clinger's fast path). Scroll offsets are
+/// written this way; anything else is `None`, for the full parser.
+fn plain_f32(bytes: &[u8]) -> Option<f32> {
+	/// The powers of ten an `f32` holds exactly.
+	const SCALES: [f32; 11] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
+
+	let (negative, digits) = match bytes.split_first()? {
+		(b'-', rest) => (true, rest),
+		_ => (false, bytes),
+	};
+	let (whole, fraction) = match digits.iter().position(|&byte| byte == b'.') {
+		Some(point) => (&digits[..point], &digits[point + 1..]),
+		None => (digits, &[][..]),
+	};
+
+	if whole.is_empty() || (fraction.is_empty() && whole.len() < digits.len()) {
+		return None;
+	}
+
+	let mut mantissa = 0u32;
+
+	for &byte in whole.iter().chain(fraction) {
+		if !byte.is_ascii_digit() {
+			return None;
+		}
+
+		mantissa = mantissa * 10 + u32::from(byte - b'0');
+
+		if mantissa > 1 << f32::MANTISSA_DIGITS {
+			return None;
+		}
+	}
+
+	#[expect(clippy::cast_precision_loss, reason = "the mantissa fits in 24 bits")]
+	let value = mantissa as f32 / *SCALES.get(fraction.len())?;
+	Some(if negative { -value } else { value })
 }
 
 pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
