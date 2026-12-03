@@ -470,7 +470,7 @@ pub struct GridStyle {
 /// Defaults follow the React Native convention: `flex_direction: Column`,
 /// `align_items: Stretch`, and `flex_shrink: 0`, which is what a native app
 /// expects out of the box.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(default))]
 pub struct Style {
 	/// Box generation mode.
@@ -685,6 +685,84 @@ pub(crate) const DEFAULT: Style = {
 	}
 };
 
+impl PartialEq for Style {
+	/// Compares field by field, as a derived comparison would, with each
+	/// rectangle's edges compared in place: a renderer compares the styles
+	/// of each element it keeps, and a call for every rectangle cost more
+	/// than its four comparisons inside the native guest's interpreter.
+	fn eq(&self, other: &Self) -> bool {
+		// Destructured in full, so a new field cannot be left out.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+
+		*display == other.display
+			&& *position == other.position
+			&& *direction == other.direction
+			&& *flex_direction == other.flex_direction
+			&& *justify_content == other.justify_content
+			&& *align_items == other.align_items
+			&& *align_self == other.align_self
+			&& *align_content == other.align_content
+			&& *flex_wrap == other.flex_wrap
+			&& *overflow == other.overflow
+			&& *box_sizing == other.box_sizing
+			&& *flex_grow == other.flex_grow
+			&& *flex_shrink == other.flex_shrink
+			&& *flex_basis == other.flex_basis
+			&& same_edges(gap, &other.gap)
+			&& *width == other.width
+			&& *height == other.height
+			&& *min_width == other.min_width
+			&& *max_width == other.max_width
+			&& *min_height == other.min_height
+			&& *max_height == other.max_height
+			&& *aspect_ratio == other.aspect_ratio
+			&& same_edges(inset, &other.inset)
+			&& same_edges(margin, &other.margin)
+			&& same_edges(padding, &other.padding)
+			&& same_edges(border, &other.border)
+			&& *grid == other.grid
+	}
+}
+
+/// Whether two rectangles have the same edges.
+#[inline(always)]
+#[expect(
+	clippy::inline_always,
+	reason = "a style comparison checks five rectangles, and a call for each cost more than its \
+	          four comparisons"
+)]
+fn same_edges<T: PartialEq>(a: &Rect<T>, b: &Rect<T>) -> bool {
+	a.top == b.top && a.right == b.right && a.bottom == b.bottom && a.left == b.left
+}
+
 impl Style {
 	/// A style with `flex_direction: Row`, matching the CSS default.
 	pub fn row() -> Self {
@@ -831,6 +909,43 @@ mod tests {
 				!style.is_default(),
 				"change {field} still reads as the default"
 			);
+		}
+	}
+
+	#[test]
+	fn a_change_to_any_edge_makes_styles_differ() {
+		let edges: [fn(&mut Rect<Dimension>); 4] = [
+			|rect| rect.top = Dimension::Points(1.0),
+			|rect| rect.right = Dimension::Points(1.0),
+			|rect| rect.bottom = Dimension::Points(1.0),
+			|rect| rect.left = Dimension::Points(1.0),
+		];
+		let rects: [fn(&mut Style) -> &mut Rect<Dimension>; 4] = [
+			|style| &mut style.gap,
+			|style| &mut style.inset,
+			|style| &mut style.margin,
+			|style| &mut style.padding,
+		];
+
+		for (rect, field) in rects.iter().enumerate() {
+			for (edge, change) in edges.iter().enumerate() {
+				let mut style = Style::default();
+				change(field(&mut style));
+				assert_ne!(style, Style::default(), "rect {rect}, edge {edge}");
+				assert_eq!(style, style.clone(), "rect {rect}, edge {edge}");
+			}
+		}
+
+		for edge in 0..4 {
+			let mut style = Style::default();
+			let border = [
+				&mut style.border.top,
+				&mut style.border.right,
+				&mut style.border.bottom,
+				&mut style.border.left,
+			];
+			*border.into_iter().nth(edge).expect("four edges") = 1.0;
+			assert_ne!(style, Style::default(), "border edge {edge}");
 		}
 	}
 
