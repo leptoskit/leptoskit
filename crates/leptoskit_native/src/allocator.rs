@@ -173,7 +173,14 @@ impl<B: GlobalAlloc> Allocator<B> {
 // returned, or comes from `B` with the caller's layout; a block is returned
 // to wherever its layout says it came from.
 unsafe impl<B: GlobalAlloc> GlobalAlloc for Allocator<B> {
-	#[inline]
+	// Every allocation of the guest comes through the global allocator's
+	// shim, which called this as a function of its own, and in the
+	// interpreter a call costs as much as taking a block.
+	#[expect(
+		clippy::inline_always,
+		reason = "the shim is this function's only caller on the hot path"
+	)]
+	#[inline(always)]
 	unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
 		if is_small(layout) {
 			// SAFETY: the guest is single-threaded, so nothing else is in
@@ -185,7 +192,11 @@ unsafe impl<B: GlobalAlloc> GlobalAlloc for Allocator<B> {
 		}
 	}
 
-	#[inline]
+	#[expect(
+		clippy::inline_always,
+		reason = "the shim is this function's only caller on the hot path"
+	)]
+	#[inline(always)]
 	unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
 		if is_small(layout) {
 			// SAFETY: a small layout's block came from its class, and the
