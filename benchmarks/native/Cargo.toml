@@ -30,9 +30,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # The screen layer also measures its guest compiled for the target, on
-# Wasmtime, where apps would ship it: Android follows once its own check
-# passes, and iOS forbids the executable memory compiled code needs.
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+# Wasmtime, everywhere apps could ship it: iOS forbids the executable memory
+# compiled code needs.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 leptoskit_wasm = { workspace = true, features = ["precompile"] }
 
 # rquickjs ships pregenerated QuickJS bindings for desktop targets only; on

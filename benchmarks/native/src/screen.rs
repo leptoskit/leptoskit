@@ -38,7 +38,7 @@ const INTERPRETED: Engine = Engine {
 };
 
 /// Wasmtime, running the guest compiled when the app is built.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_os = "ios"))]
 const COMPILED: Engine = Engine {
 	prefix: "screen-compiled",
 	fuel: "compiled-engine fuel",
@@ -60,7 +60,7 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		Host::headless(bytes).expect("the embedded screen guest instantiates")
 	});
 
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(not(target_os = "ios"))]
 	{
 		let compiled = leptoskit_wasm::precompile(bytes, env!("LEPTOSKIT_BENCH_TARGET"))
 			.expect("the screen guest compiles for this target");
