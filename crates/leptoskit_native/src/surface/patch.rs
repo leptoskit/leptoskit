@@ -50,6 +50,12 @@ impl SourcePatch {
 	fn is_subtree(&self) -> bool {
 		matches!(self, Self::Subtree { .. })
 	}
+
+	fn element_mut(&mut self) -> &mut Element {
+		match self {
+			Self::Node { element, .. } | Self::Subtree { element, .. } => element,
+		}
+	}
 }
 
 impl<B: NativeBackend> NativeSurface<B> {
@@ -70,97 +76,98 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// [`Self::try_set_root`] rejects an invalid tree.
 	pub fn try_patch(
 		&mut self,
-		patches: Vec<SourcePatch>,
+		mut patches: Vec<SourcePatch>,
 	) -> Result<Option<Vec<NodeId>>, ControlTreeError> {
 		if self.source.is_none() || self.root.is_none() || self.relationships {
 			return Ok(None);
 		}
 
-		let mut planned = Vec::with_capacity(patches.len());
+		let mut paths = Vec::with_capacity(patches.len());
 
-		for patch in patches {
+		for patch in &patches {
 			let node = patch.node();
 
 			if !self.is_committed(node) {
 				return Ok(None);
 			}
 
-			planned.push((self.path_to(node), patch));
+			paths.push(self.path_to(node));
 		}
 
-		// Patches apply in tree order, but answer in the order given: a caller
-		// pairs each answer with the patch it sent.
-		let given: Vec<Vec<usize>> = planned.iter().map(|(path, _)| path.clone()).collect();
+		// Patches apply in tree order, ancestors first, so a parent's
+		// resolved props are settled before a patch below it resolves
+		// against them; they answer in the order given, since a caller pairs
+		// each answer with the patch it sent. Elements are large, so the
+		// patches stay where they are and only their indices sort.
+		let mut order: Vec<usize> = (0..patches.len()).collect();
+		order.sort_by(|&left, &right| paths[left].cmp(&paths[right]));
 
-		// Ancestors first, so a parent's resolved props are settled before a
-		// patch below it resolves against them.
-		planned.sort_by(|(left, _), (right, _)| left.cmp(right));
-
-		if planned.windows(2).any(|pair| {
-			let (outer, patch) = &pair[0];
-			patch.is_subtree() && pair[1].0.starts_with(outer)
+		if order.windows(2).any(|pair| {
+			patches[pair[0]].is_subtree() && paths[pair[1]].starts_with(&paths[pair[0]])
 		}) {
 			return Ok(None);
 		}
 
 		let source = self.source.as_ref().expect("checked above");
-		let mut checked = Vec::with_capacity(planned.len());
-		// Each checked subtree patch that holds kept children, and the
-		// committed node it replaces.
+		// Whether each patch, in tree order, replaces its node's children.
+		let mut replaces = Vec::with_capacity(order.len());
+		// Each subtree patch that holds kept children, by its place in
+		// `order`, and the committed node it replaces.
 		let mut splices: Vec<(usize, NodeId)> = Vec::new();
 
-		for (path, patch) in planned {
-			let current = source_at(source, &path);
+		for (at, &index) in order.iter().enumerate() {
+			let path = &paths[index];
+			let current = source_at(source, path);
 
 			// A stand-in must name a child its committed parent holds.
-			if let SourcePatch::Subtree { element, .. } = &patch
+			if let SourcePatch::Subtree { element, .. } = &patches[index]
 				&& holds_kept(element)
 			{
 				if !keeps_committed(current, element) {
 					return Ok(None);
 				}
 
-				splices.push((checked.len(), self.node_at(&path)));
+				splices.push((at, self.node_at(path)));
 			}
 
-			let patch = match patch {
+			let (subtree, element) = match &mut patches[index] {
 				// A different kind changes what its children may be, so the
 				// node is replaced along with them.
 				SourcePatch::Node { element, .. } if element.kind != current.kind => {
-					let mut element = element;
 					element.children.clone_from(&current.children);
 					(true, element)
 				}
 
-				SourcePatch::Node { mut element, .. } => {
+				SourcePatch::Node { element, .. } => {
 					element.children = Vec::new();
 					(false, element)
 				}
 				SourcePatch::Subtree { element, .. } => (true, element),
 			};
 
-			if !patch.1.is_self_contained() {
+			if !element.is_self_contained() {
 				return Ok(None);
 			}
 
-			patch.1.validate_within(button_ancestor(source, &path))?;
-			checked.push((path, patch));
+			element.validate_within(button_ancestor(source, path))?;
+			replaces.push(subtree);
 		}
 
 		let source = self.source.as_mut().expect("checked above");
 
-		for (index, (path, (subtree, element))) in checked.iter_mut().enumerate() {
-			let target = source_at_mut(source, path);
+		for (at, &index) in order.iter().enumerate() {
+			let target = source_at_mut(source, &paths[index]);
+			let element = patches[index].element_mut();
 
-			if *subtree {
-				let previous =
-					std::mem::replace(target, std::mem::replace(element, Element::view()));
+			if replaces[at] {
+				// The patch keeps what it replaced.
+				std::mem::swap(target, element);
 
-				if let Some(&(_, node)) = splices.iter().find(|(at, _)| *at == index) {
-					splice_kept(previous, target, node, &self.shadows, &mut self.kept);
+				if let Some(&(_, node)) = splices.iter().find(|(spliced, _)| *spliced == at) {
+					splice_kept(element, target, node, &self.shadows, &mut self.kept);
 				}
 			} else {
-				target.replace_own(std::mem::replace(element, Element::view()));
+				target.replace_own(element);
 			}
 		}
 
@@ -171,11 +178,16 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.kept.clear();
 			self.commit_source();
 		} else {
-			self.reconcile_patches(checked.iter().map(|(path, (subtree, _))| (path, *subtree)));
+			self.reconcile_patches(
+				order
+					.iter()
+					.zip(&replaces)
+					.map(|(&index, &subtree)| (&paths[index], subtree)),
+			);
 			self.kept.clear();
 		}
 
-		Ok(Some(given.iter().map(|path| self.node_at(path)).collect()))
+		Ok(Some(paths.iter().map(|path| self.node_at(path)).collect()))
 	}
 
 	/// Resolves and reconciles each patched position of the updated source.
@@ -308,13 +320,13 @@ fn keeps_committed(previous: &Element, next: &Element) -> bool {
 /// and records the committed nodes of those children in `kept`.
 /// [`keeps_committed`] checked that each stand-in names a child.
 fn splice_kept(
-	mut previous: Element,
+	previous: &mut Element,
 	next: &mut Element,
 	node: NodeId,
 	shadows: &[ShadowNode],
 	kept: &mut std::collections::HashSet<NodeId, crate::hash::FastHash>,
 ) {
-	let mut pending = vec![(&mut previous, next, node)];
+	let mut pending = vec![(previous, next, node)];
 
 	while let Some((previous, next, node)) = pending.pop() {
 		if next.children.is_empty() || previous.children.is_empty() {

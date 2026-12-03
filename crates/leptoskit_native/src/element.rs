@@ -379,9 +379,12 @@ impl Element {
 	/// validation or resolution: no ids, id references, radio options, or
 	/// live regions.
 	pub fn is_self_contained(&self) -> bool {
-		let mut pending = vec![self];
+		// Most patches are one node: the stack holds its children only, so a
+		// node without any allocates nothing.
+		let mut pending = Vec::new();
+		let mut next = Some(self);
 
-		while let Some(element) = pending.pop() {
+		while let Some(element) = next {
 			if element.declares_relationships()
 				|| element
 					.props
@@ -393,6 +396,7 @@ impl Element {
 			}
 
 			pending.extend(&element.children);
+			next = pending.pop();
 		}
 
 		true
@@ -403,12 +407,15 @@ impl Element {
 		button_ancestor: Option<NativeKind>,
 		collect_ids: bool,
 	) -> Result<(), crate::controls::ControlTreeError> {
-		let mut pending = vec![(self, button_ancestor)];
+		// The stack holds children only, so checking one node allocates
+		// nothing.
+		let mut pending = Vec::new();
+		let mut next = Some((self, button_ancestor));
 		let mut ids: HashSet<&str, FastHash> = HashSet::default();
 		let mut id_refs: Vec<(&'static str, &str)> = Vec::new();
 		let mut selected_groups: HashSet<&str, FastHash> = HashSet::default();
 
-		while let Some((element, button_ancestor)) = pending.pop() {
+		while let Some((element, button_ancestor)) = next.take().or_else(|| pending.pop()) {
 			// A stand-in's element was checked when it was built.
 			if element.is_kept() {
 				continue;
@@ -1357,10 +1364,12 @@ impl Element {
 			|| (previous.hidden == Some(true)) != (next.hidden == Some(true))
 	}
 
-	/// Replaces everything about this element but its children.
-	pub(crate) fn replace_own(&mut self, mut next: Self) {
-		next.children = std::mem::take(&mut self.children);
-		*self = next;
+	/// Replaces everything about this element but its children with
+	/// `next`'s, leaving `next` what this element was, without its children.
+	/// Elements are large, so the two swap in place.
+	pub(crate) fn replace_own(&mut self, next: &mut Self) {
+		std::mem::swap(&mut self.children, &mut next.children);
+		std::mem::swap(self, next);
 	}
 
 	/// Folds relationships, radio set positions, and live-region text into

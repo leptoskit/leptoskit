@@ -296,7 +296,7 @@ enum PendingCommit {
 		structure: incremental::Structure,
 	},
 	/// Only the regions changed since the last commit.
-	Patch(Vec<incremental::WirePatch>),
+	Patch(incremental::WirePatches),
 }
 
 #[derive(Debug, Default)]
@@ -1668,7 +1668,7 @@ impl<B: NativeBackend> WasmHost<B> {
 
 		let pending = match pending {
 			PendingCommit::Patch(patches) => {
-				let nodes = patches.iter().map(incremental::WirePatch::nodes).sum();
+				let nodes = patches.nodes();
 
 				if !self.allow_render(nodes) {
 					return Err(

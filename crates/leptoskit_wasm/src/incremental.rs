@@ -74,11 +74,23 @@ impl Committed {
 /// Every node of an assembled subtree and its children, in pre-order.
 pub(super) type Structure = Vec<(i64, Vec<i64>)>;
 
-/// A changed region of the wire tree, assembled when the guest committed.
+/// The regions of the wire tree changed since the last commit, assembled
+/// when the guest committed.
+///
+/// Each region's element sits in the surface's patch from the start, so it
+/// is not moved again on its way there: elements are large.
+#[derive(Debug, Default)]
+pub(super) struct WirePatches {
+	/// Each region's patch, in the order planned.
+	pub sources: Vec<SourcePatch>,
+	/// Each region's wire identity and structure, in the same order.
+	pub regions: Vec<WireRegion>,
+}
+
+/// A changed region of the wire tree.
 #[derive(Debug)]
-pub(super) struct WirePatch {
+pub(super) struct WireRegion {
 	pub wire: i64,
-	pub element: Element,
 	/// For a subtree patch, every assembled node and its children in
 	/// pre-order; `None` for a patch of the node alone.
 	pub structure: Option<Structure>,
@@ -87,10 +99,13 @@ pub(super) struct WirePatch {
 	pub kept: Vec<i64>,
 }
 
-impl WirePatch {
-	/// The number of wire nodes the patch renders.
+impl WirePatches {
+	/// The number of wire nodes the patches render.
 	pub fn nodes(&self) -> usize {
-		self.structure.as_ref().map_or(1, Vec::len)
+		self.regions
+			.iter()
+			.map(|region| region.structure.as_ref().map_or(1, Vec::len))
+			.sum()
 	}
 }
 
@@ -124,7 +139,7 @@ impl HostState {
 	/// must assemble the whole tree: nothing is committed yet, the root
 	/// changed, or the tree declares accessibility relationships, which
 	/// resolve across every node.
-	pub fn plan_patches(&mut self, root: i64) -> Result<Option<Vec<WirePatch>>, wasmi::Error> {
+	pub fn plan_patches(&mut self, root: i64) -> Result<Option<WirePatches>, wasmi::Error> {
 		if self.committed.root != Some(root) || self.relationships {
 			return Ok(None);
 		}
@@ -163,7 +178,10 @@ impl HostState {
 			}
 		}
 
-		let mut patches = Vec::with_capacity(regions.len());
+		let mut patches = WirePatches {
+			sources: Vec::with_capacity(regions.len()),
+			regions: Vec::with_capacity(regions.len()),
+		};
 		// A changed child list keeps the children that did not change, with
 		// nothing changed below them, rather than assembling them again.
 		let mut changed_below = std::mem::take(&mut self.changed_below);
@@ -173,36 +191,46 @@ impl HostState {
 		}
 
 		for (id, subtree) in regions {
-			let patch = if subtree {
-				let (element, structure, kept) =
-					self.assemble_subtree(id, true, Some(&changed_below))?;
-				WirePatch {
-					wire: id,
-					element,
-					structure: Some(structure),
-					kept,
-				}
-			} else {
-				self.charge_node(id)?;
-				WirePatch {
-					wire: id,
-					element: self.element_for(id)?,
-					structure: None,
-					kept: Vec::new(),
-				}
+			// A patchable node is committed. The surface's node is looked up
+			// again when the patches apply.
+			let Some(&node) = self.committed.node_by_wire.get(&id) else {
+				return Ok(None);
 			};
 
-			if !patch.element.is_self_contained() {
+			if subtree {
+				let (element, structure, kept) =
+					self.assemble_subtree(id, true, Some(&changed_below))?;
+				patches.sources.push(SourcePatch::Subtree { node, element });
+				patches.regions.push(WireRegion {
+					wire: id,
+					structure: Some(structure),
+					kept,
+				});
+			} else {
+				self.charge_node(id)?;
+				patches.sources.push(SourcePatch::Node {
+					node,
+					element: self.element_for(id)?,
+				});
+				patches.regions.push(WireRegion {
+					wire: id,
+					structure: None,
+					kept: Vec::new(),
+				});
+			}
+
+			let (SourcePatch::Node { element, .. } | SourcePatch::Subtree { element, .. }) =
+				patches.sources.last().expect("a patch was just planned");
+
+			if !element.is_self_contained() {
 				return Ok(None);
 			}
 
 			// An invalid region traps the commit, as an invalid tree does,
 			// before any widget changes.
-			patch
-				.element
+			element
 				.validate_within(self.button_ancestor(id))
 				.map_err(|error| host_trap(error.to_string()))?;
-			patches.push(patch);
 		}
 
 		changed_below.clear();
@@ -430,28 +458,21 @@ impl HostState {
 pub(super) fn apply<B: NativeBackend>(
 	surface: &mut NativeSurface<B>,
 	state: &mut HostState,
-	patches: Vec<WirePatch>,
+	patches: WirePatches,
 ) -> Result<bool, wasmi::Error> {
-	let mut planned = Vec::with_capacity(patches.len());
-	let mut sources = Vec::with_capacity(patches.len());
+	let WirePatches {
+		mut sources,
+		regions,
+	} = patches;
+	let mut planned = Vec::with_capacity(regions.len());
 
-	for patch in patches {
-		let Some(&node) = state.committed.node_by_wire.get(&patch.wire) else {
+	for (source, region) in sources.iter_mut().zip(&regions) {
+		let Some(&committed) = state.committed.node_by_wire.get(&region.wire) else {
 			return Ok(false);
 		};
-		sources.push(if patch.structure.is_some() {
-			SourcePatch::Subtree {
-				node,
-				element: patch.element,
-			}
-		} else {
-			SourcePatch::Node {
-				node,
-				element: patch.element,
-			}
-		});
-
-		planned.push((patch.wire, node, patch.structure, patch.kept));
+		let (SourcePatch::Node { node, .. } | SourcePatch::Subtree { node, .. }) = source;
+		*node = committed;
+		planned.push(committed);
 	}
 
 	let held = surface.pressed().is_some();
@@ -462,7 +483,13 @@ pub(super) fn apply<B: NativeBackend>(
 		return Ok(false);
 	};
 
-	for ((wire, before, structure, kept), after) in planned.into_iter().zip(replaced) {
+	for ((region, before), after) in regions.into_iter().zip(planned).zip(replaced) {
+		let WireRegion {
+			wire,
+			structure,
+			kept,
+		} = region;
+
 		match structure {
 			Some(structure) if !kept.is_empty() => {
 				remap_patched(surface, state, wire, after, structure, &kept);
