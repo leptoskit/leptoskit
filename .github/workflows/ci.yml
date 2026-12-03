@@ -164,6 +164,7 @@ jobs:
             --package leptoskit_plugin_health
           cargo test --locked --all-features --lib --tests \
             --package leptoskit_reactive \
+            --package leptoskit_web \
             --package leptoskit_macros \
             --package leptoskit_codepush \
             --package leptoskit_wasm \

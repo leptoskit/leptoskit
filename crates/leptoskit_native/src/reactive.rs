@@ -81,11 +81,8 @@ thread_local! {
 /// Renderers that evaluate `element.region` themselves (the native guest tree
 /// and the web renderer) wrap tree construction in this scope so each region
 /// builds its children once instead of twice.
-#[cfg_attr(
-	not(feature = "web"),
-	allow(dead_code, reason = "only the web renderer calls this directly")
-)]
-pub(crate) fn defer_regions_scope<T>(build: impl FnOnce() -> T) -> T {
+#[doc(hidden)]
+pub fn defer_regions_scope<T>(build: impl FnOnce() -> T) -> T {
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_add(1)));
 	let value = build();
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_sub(1)));

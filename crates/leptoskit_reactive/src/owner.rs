@@ -338,6 +338,7 @@ pub struct MemorySharedContext {
 	next_id: Mutex<u64>,
 	next_task: Mutex<u64>,
 	pending_tasks: Mutex<Vec<u64>>,
+	idle_wakers: Mutex<Vec<std::task::Waker>>,
 	data: Mutex<HashMap<u64, String>>,
 }
 
@@ -351,6 +352,7 @@ impl MemorySharedContext {
 			next_id: Mutex::new(0),
 			next_task: Mutex::new(0),
 			pending_tasks: Mutex::new(Vec::new()),
+			idle_wakers: Mutex::new(Vec::new()),
 			data: Mutex::new(HashMap::new()),
 		})
 	}
@@ -365,8 +367,34 @@ impl MemorySharedContext {
 			next_id: Mutex::new(0),
 			next_task: Mutex::new(0),
 			pending_tasks: Mutex::new(Vec::new()),
+			idle_wakers: Mutex::new(Vec::new()),
 			data: Mutex::new(initial_data),
 		})
+	}
+
+	/// Resolves once every pending async task registered on this context has
+	/// completed.
+	pub async fn wait_idle(&self) {
+		struct WaitIdle<'a>(&'a MemorySharedContext);
+
+		impl Future for WaitIdle<'_> {
+			type Output = ();
+
+			fn poll(
+				self: std::pin::Pin<&mut Self>,
+				cx: &mut std::task::Context<'_>,
+			) -> std::task::Poll<()> {
+				let pending = self.0.pending_tasks.lock();
+				if pending.is_empty() {
+					return std::task::Poll::Ready(());
+				}
+				self.0.idle_wakers.lock().push(cx.waker().clone());
+				drop(pending);
+				std::task::Poll::Pending
+			}
+		}
+
+		WaitIdle(self).await;
 	}
 }
 
@@ -407,7 +435,17 @@ impl SharedContext for MemorySharedContext {
 	}
 
 	fn complete_async_task(&self, task_id: u64) {
-		self.pending_tasks.lock().retain(|&id| id != task_id);
+		let became_idle = {
+			let mut pending = self.pending_tasks.lock();
+			pending.retain(|&id| id != task_id);
+			pending.is_empty()
+		};
+		if became_idle {
+			let wakers = std::mem::take(&mut *self.idle_wakers.lock());
+			for waker in wakers {
+				waker.wake();
+			}
+		}
 	}
 
 	fn pending_async_tasks(&self) -> usize {
