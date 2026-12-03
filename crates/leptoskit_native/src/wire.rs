@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use aria::read_packed_aria;
+use aria::write_packed_aria;
 use leptoskit_yoga::Direction;
 
 use crate::Appearance;
@@ -33,6 +35,8 @@ use crate::aria::Aria;
 use crate::props::PropValue;
 use crate::vector::Drawing;
 
+mod aria;
+
 /// Leading magic byte of a compact binary [`WireNode`] payload (`LKW1`).
 ///
 /// JSON objects begin with `{` (or ASCII whitespace), never `0x01`, so the
@@ -45,6 +49,18 @@ pub const BINARY_MAGIC: u8 = 0x01;
 /// instead of in the binary format's JSON tail.
 pub const WIRE_PACKED_STYLE: u64 = 1 << 0;
 
+/// A wire feature: a node's ARIA properties travel as packed bytes, behind
+/// [`BINARY_MAGIC_EXTENDED`], instead of in the binary format's JSON tail.
+/// Virtual list rows set a role and their place in the set, so this keeps
+/// a scrolled list's rows out of JSON altogether.
+pub const WIRE_PACKED_ARIA: u64 = 1 << 1;
+
+/// Leading magic byte of a binary node with a second presence word, for the
+/// fields the [`READ_FEATURES`] add beyond the first word's 32. The word and
+/// its fields follow the first word's fields and come before the JSON tail. A
+/// guest sends it only to a host that offered one of those fields.
+pub const BINARY_MAGIC_EXTENDED: u8 = 0x02;
+
 /// The wire features [`WireNode::from_wire`] reads, beyond the formats every
 /// host reads.
 ///
@@ -52,7 +68,7 @@ pub const WIRE_PACKED_STYLE: u64 = 1 << 0;
 /// export before any other entry point. A guest sends a feature only once its
 /// host has offered it, so a guest delivered by code push to a host that
 /// predates the feature, or the export, sends what that host reads.
-pub const READ_FEATURES: u64 = WIRE_PACKED_STYLE;
+pub const READ_FEATURES: u64 = WIRE_PACKED_STYLE | WIRE_PACKED_ARIA;
 
 thread_local! {
 	/// The wire features the host offered, which this guest also reads.
@@ -450,10 +466,28 @@ const F_DEVTOOLS_COMPONENT: u32 = 1 << 29;
 const F_PACKED_STYLE: u32 = 1 << 30;
 const F_REST_JSON: u32 = 1 << 31;
 
+/// The ARIA properties as packed bytes ([`WIRE_PACKED_ARIA`]), in the second
+/// presence word.
+const X_ARIA: u32 = 1 << 0;
+
+/// Marks the node that starts at `header` as [`BINARY_MAGIC_EXTENDED`] and
+/// appends the second presence word and the fields it marks: for now,
+/// `aria` packed.
+///
+/// Kept out of line, so the node encoder costs no more for the many nodes
+/// without these fields inside the native guest's interpreter.
+#[inline(never)]
+fn write_extended(out: &mut Vec<u8>, header: usize, aria: &Aria) {
+	out[header] = BINARY_MAGIC_EXTENDED;
+	out.extend_from_slice(&X_ARIA.to_le_bytes());
+	write_packed_aria(out, aria);
+}
+
 /// Returns `true` when any field outside the compact binary fast-path is set.
 #[inline]
 fn has_rest_fields(
 	props: &NativeProps,
+	packed_aria: bool,
 	style: Option<&leptoskit_yoga::Style>,
 	omit_rive: bool,
 	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
@@ -484,7 +518,11 @@ fn has_rest_fields(
 		rare,
 	} = props;
 
-	if style.is_some() || rive_inputs.is_some() || aria.is_some() || font_family.is_some() {
+	if style.is_some()
+		|| rive_inputs.is_some()
+		|| (aria.is_some() && !packed_aria)
+		|| font_family.is_some()
+	{
 		return true;
 	}
 	// Most widgets set no rarely set prop: one check covers them all.
@@ -588,7 +626,8 @@ pub fn encode_binary_into(
 	// sets only its place then does without.
 	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
 	let style = if packed.is_some() { None } else { style };
-	let rest = has_rest_fields(props, style, omit_rive, rive_inputs);
+	let aria = props.aria.as_deref().filter(|_| offered(WIRE_PACKED_ARIA));
+	let rest = has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
 	let rare = props.rare.get_if_set();
 	// One pass writes each set field and its bit together, then fills in the
 	// header: a second pass over every field to find which are set first
@@ -761,6 +800,9 @@ pub fn encode_binary_into(
 		let written = style.write_packed(out);
 		debug_assert!(written, "a style without grid properties packs");
 	}
+	if let Some(aria) = aria {
+		write_extended(out, header, aria);
+	}
 	if rest {
 		present |= F_REST_JSON;
 	}
@@ -787,7 +829,11 @@ pub fn encode_binary_into(
 			slider: props.slider,
 			progress: props.progress,
 			drawing: props.drawing.as_ref(),
-			aria: props.aria.as_deref(),
+			aria: if aria.is_some() {
+				None
+			} else {
+				props.aria.as_deref()
+			},
 			border_widths: props.border_widths,
 			transform: props.transform,
 			animation: props.animation.as_deref(),
@@ -861,6 +907,27 @@ impl<'a> Cursor<'a> {
 	}
 
 	#[inline]
+	fn f64(&mut self) -> Result<f64, String> {
+		Ok(f64::from_bits(self.u64()?))
+	}
+
+	fn strings(&mut self) -> Result<Vec<String>, String> {
+		let len = self.u32()? as usize;
+		// Each string takes at least its length's four bytes.
+		if len > self.rest().len() / 4 {
+			return Err("binary wire payload truncated".to_owned());
+		}
+		(0..len).map(|_| self.string()).collect()
+	}
+
+	#[inline]
+	fn str(&mut self) -> Result<&'a str, String> {
+		let len = self.u32()? as usize;
+		std::str::from_utf8(self.take(len)?)
+			.map_err(|error| format!("invalid UTF-8 in binary wire string: {error}"))
+	}
+
+	#[inline]
 	fn string(&mut self) -> Result<String, String> {
 		let len = self.u32()? as usize;
 		let slice = self.take(len)?;
@@ -884,7 +951,7 @@ impl WireNode {
 	/// Returns a JSON error for malformed JSON payloads or a custom error for
 	/// malformed binary payloads.
 	pub fn from_wire(bytes: &[u8]) -> serde_json::Result<Self> {
-		if bytes.first() == Some(&BINARY_MAGIC) {
+		if matches!(bytes.first(), Some(&(BINARY_MAGIC | BINARY_MAGIC_EXTENDED))) {
 			Self::from_binary(bytes).map_err(serde::de::Error::custom)
 		} else {
 			Self::from_json(bytes)
@@ -901,7 +968,7 @@ impl WireNode {
 	fn from_binary(bytes: &[u8]) -> Result<Self, String> {
 		let mut cursor = Cursor::new(bytes);
 		let magic = cursor.u8()?;
-		if magic != BINARY_MAGIC {
+		if magic != BINARY_MAGIC && magic != BINARY_MAGIC_EXTENDED {
 			return Err(format!("unexpected binary wire magic {magic}"));
 		}
 		let present = cursor.u32()?;
@@ -1039,6 +1106,15 @@ impl WireNode {
 		} else {
 			None
 		};
+		if magic == BINARY_MAGIC_EXTENDED {
+			let extended = cursor.u32()?;
+			if extended & !X_ARIA != 0 {
+				return Err(format!("unknown extended wire fields {extended:#x}"));
+			}
+			if extended & X_ARIA != 0 {
+				node.props.aria = Some(Box::new(read_packed_aria(&mut cursor)?));
+			}
+		}
 		if present & F_REST_JSON != 0 {
 			let rest: RestWireNodeOwned = serde_json::from_slice(cursor.rest())
 				.map_err(|error| format!("invalid binary wire tail JSON: {error}"))?;
@@ -1077,7 +1153,9 @@ impl WireNode {
 				reveal,
 				overlay,
 			);
-			node.props.aria = rest.aria;
+			if rest.aria.is_some() {
+				node.props.aria = rest.aria;
+			}
 			node.props.font_family = rest.font_family;
 			if !rest.extra.is_empty() {
 				node.props.extra = rest.extra;

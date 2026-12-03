@@ -361,8 +361,13 @@ fn every_prop_crosses_from_guest_to_host() {
 		..leptoskit_yoga::Style::default()
 	};
 
+	wire::offer_features(wire::READ_FEATURES);
+	let packed = encode(&props, &style, "p-2 rounded-lg");
+	wire::offer_features(0);
+
 	for (label, bytes) in [
 		("binary", encode(&props, &style, "p-2 rounded-lg")),
+		("binary, packed where the host reads it", packed),
 		("json", encode_json(&props, &style, "p-2 rounded-lg")),
 	] {
 		let node = WireNode::from_wire(&bytes)
@@ -663,11 +668,7 @@ fn a_host_that_offers_packed_styles_reads_them_packed() {
 		..style.clone()
 	};
 	let labelled = NativeProps {
-		aria: Some(Box::new(Aria {
-			pos_in_set: Some(3),
-			set_size: Some(40),
-			..Aria::default()
-		})),
+		font_family: Some(crate::FontFamily::Declared(2)),
 		..NativeProps::default()
 	};
 	let plain = encode(&NativeProps::default(), &style, "row");
@@ -713,9 +714,65 @@ fn a_host_that_offers_packed_styles_reads_them_packed() {
 			"the style changed on the way ({label})"
 		);
 		assert_eq!(
-			node.props.aria, props.aria,
+			node.props.font_family, props.font_family,
 			"the tail changed on the way ({label})"
 		);
 		assert_eq!(node.class, "row");
 	}
+}
+
+#[test]
+fn a_host_that_offers_packed_aria_reads_it_packed() {
+	let row = NativeProps {
+		text: Some("Row 12".into()),
+		aria: Some(Box::new(Aria {
+			role: Some(Role::ListItem),
+			pos_in_set: Some(13),
+			set_size: Some(10_000),
+			..Aria::default()
+		})),
+		..NativeProps::default()
+	};
+	let every = NativeProps {
+		aria: every_prop().aria,
+		..NativeProps::default()
+	};
+	let style = leptoskit_yoga::Style::default();
+
+	wire::offer_features(wire::READ_FEATURES);
+	let packed_row = encode(&row, &style, "row");
+	let packed_every = encode(&every, &style, "");
+	wire::offer_features(wire::WIRE_PACKED_STYLE);
+	let withdrawn = encode(&row, &style, "row");
+	wire::offer_features(0);
+	let plain = encode(&row, &style, "row");
+
+	assert_eq!(packed_row[0], wire::BINARY_MAGIC_EXTENDED);
+	assert!(
+		!packed_row.contains(&b'{'),
+		"packed ARIA leaves a row no JSON tail"
+	);
+	assert!(packed_row.len() < plain.len());
+	assert_eq!(withdrawn, plain, "without the offer ARIA is JSON again");
+	assert_eq!(plain[0], wire::BINARY_MAGIC);
+
+	for (label, bytes, props) in [
+		("packed row", &packed_row, &row),
+		("packed, every field", &packed_every, &every),
+		("plain row", &plain, &row),
+	] {
+		let node = WireNode::from_wire(bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(node.props, *props, "the props changed on the way ({label})");
+	}
+
+	// A field the second presence word does not define is refused, and so is
+	// packed ARIA cut short.
+	let mut unknown = packed_row.clone();
+	// The row ends with the second word, the ARIA mask, the role, and two
+	// numbers.
+	let word = unknown.len() - (4 + 4 + 4 + Role::ListItem.wire_name().len() + 4 + 4);
+	unknown[word] |= 1 << 1;
+	assert!(WireNode::from_wire(&unknown).is_err());
+	assert!(WireNode::from_wire(&packed_every[..packed_every.len() - 1]).is_err());
 }
