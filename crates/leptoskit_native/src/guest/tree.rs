@@ -1024,6 +1024,21 @@ pub(super) fn invoke(event: &NativeEvent, handlers: &[Vec<HandlerEntry>]) -> Eve
 }
 
 /// Interprets only the payload schema belonging to the selected ABI event.
+/// The offsets of a scroll payload in the exact shape hosts send,
+/// `{"x":<number>,"y":<number>}`, read without a JSON parser: a scroll step
+/// sends one, and the general parser costs several times the reading inside
+/// the native guest's interpreter. Any other shape returns `None`, for the
+/// caller to parse as JSON.
+fn scroll_offsets(payload: &[u8]) -> Option<(f32, f32)> {
+	let rest = payload.strip_prefix(b"{\"x\":")?;
+	let rest = rest.strip_suffix(b"}")?;
+	let split = rest.iter().position(|&byte| byte == b',')?;
+	let (x, y) = rest.split_at(split);
+	let y = y.strip_prefix(b",\"y\":")?;
+	let number = |bytes: &[u8]| std::str::from_utf8(bytes).ok()?.parse::<f32>().ok();
+	Some((number(x)?, number(y)?))
+}
+
 pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	#[derive(Deserialize)]
 	struct Text {
@@ -1060,7 +1075,10 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 		3 => Some(NativeEvent::Focus),
 		4 => Some(NativeEvent::Blur),
 		5 => {
-			let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+			let (x, y) = scroll_offsets(payload).or_else(|| {
+				let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+				Some((x, y))
+			})?;
 
 			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
 				offset_x: x,

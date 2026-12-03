@@ -432,6 +432,34 @@ fn event_payloads_decode_unicode_controls_and_reject_malformed_values() {
 }
 
 #[test]
+fn scroll_payloads_read_the_same_with_or_without_the_json_parser() {
+	let scroll = |offset_x, offset_y| Some(NativeEvent::Scroll { offset_x, offset_y });
+
+	// The shape hosts send, read without the JSON parser.
+	assert_eq!(decode_event(5, br#"{"x":0,"y":25}"#), scroll(0.0, 25.0));
+	assert_eq!(
+		decode_event(5, br#"{"x":-0.1,"y":104729.5}"#),
+		scroll(-0.1, 104_729.5)
+	);
+	assert_eq!(decode_event(5, br#"{"x":1e3,"y":2}"#), scroll(1000.0, 2.0));
+
+	// Any other JSON shape still reads.
+	assert_eq!(decode_event(5, br#"{"y":1,"x":2}"#), scroll(2.0, 1.0));
+	assert_eq!(decode_event(5, br#"{ "x": 3, "y": 4 }"#), scroll(3.0, 4.0));
+
+	// Offsets that are not finite numbers are dropped either way.
+	for payload in [
+		br#"{"x":inf,"y":0}"#.as_slice(),
+		br#"{"x":NaN,"y":0}"#,
+		br#"{"x":0,"y":1e999}"#,
+		br#"{"x":,"y":0}"#,
+		br#"{"x":0}"#,
+	] {
+		assert_eq!(decode_event(5, payload), None);
+	}
+}
+
+#[test]
 fn invalid_control_trees_fail_before_host_mutation() {
 	let mut tree = Tree::default();
 	let mut host = RecordedHost::default();
