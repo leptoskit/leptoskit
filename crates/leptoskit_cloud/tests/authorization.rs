@@ -550,6 +550,18 @@ impl Fixture {
 		}
 	}
 
+	/// The organisation's ID, as an operator's quote names it.
+	async fn organization_id(&self) -> uuid::Uuid {
+		let slug = self.organization.as_str();
+		leptoskit_cloud::tables::Organization::query()
+			.filter(|row| row.slug.eq(slug))
+			.one(&self.app.system())
+			.await
+			.expect("the organisation")
+			.id
+			.uuid()
+	}
+
 	/// Valid arguments for `operation`, so an allowed call succeeds.
 	#[expect(
 		clippy::too_many_lines,
@@ -811,11 +823,11 @@ impl Fixture {
 			"issue_cloud_invite" => json!({ "note": "matrix" }),
 			"revoke_cloud_invite" => json!({ "invite": nothing }),
 			"reserve_solana_collection" => {
-				json!({"organization":organization,"quote_fingerprint":"matrix","attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
+				json!({"organization_id":self.organization_id().await,"quote_fingerprint":"matrix","attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
 			}
 			"record_solana_collection" => {
 				json!({
-					"organization": organization,
+					"organization_id": self.organization_id().await,
 					"billing_period": "2026-11",
 					"tx_signature": leptoskit_db::base58::encode(&[1u8; 64]),
 					"amount_atomic": 1000,

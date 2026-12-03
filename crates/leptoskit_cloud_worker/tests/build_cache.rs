@@ -31,6 +31,7 @@ use leptoskit_cloud::workers::BuildOutcome;
 use leptoskit_cloud::workers::BuildServerInput;
 use leptoskit_cloud::workers::DeploymentRef;
 use leptoskit_cloud::workers::Download;
+use leptoskit_cloud::workers::Tenant;
 use leptoskit_cloud_worker::BuildJob;
 use leptoskit_cloud_worker::Builder as _;
 use leptoskit_cloud_worker::CommandBuilder;
@@ -49,6 +50,18 @@ const KEEP_MIB: u64 = 32;
 /// MiB: `ana`'s export is within it, so only its going stale takes it off
 /// the volume.
 const KEEPS_LARGE_MIB: u64 = 64;
+
+/// Ana's organisation and her `notes` project, by ID.
+const ANA: Tenant = Tenant {
+	organization: uuid::Uuid::from_u128(0xa1),
+	project: uuid::Uuid::from_u128(0xa2),
+};
+
+/// Bob's organisation and his `site` project, by ID.
+const BOB: Tenant = Tenant {
+	organization: uuid::Uuid::from_u128(0xb1),
+	project: uuid::Uuid::from_u128(0xb2),
+};
 
 /// What `ana`'s Dockerfile asks for, in MiB.
 const LARGE: u32 = 56;
@@ -197,7 +210,7 @@ impl Shared {
 	}
 }
 
-fn input(organization: &str, project: &str) -> BuildServerInput {
+fn input(organization: &str, project: &str, tenant: Option<Tenant>) -> BuildServerInput {
 	BuildServerInput {
 		deployment: DeploymentRef {
 			organization: organization.to_owned(),
@@ -205,6 +218,7 @@ fn input(organization: &str, project: &str) -> BuildServerInput {
 			environment: "production".to_owned(),
 			number: 3,
 		},
+		tenant,
 		archive: Download {
 			url: "https://store.example.test/source".to_owned(),
 			expires_at: "2026-11-19T00:00:00Z".parse().expect("a time"),
@@ -218,13 +232,22 @@ fn input(organization: &str, project: &str) -> BuildServerInput {
 	}
 }
 
+/// Where the worker keeps `tenant`'s caches on the shared volume.
+fn cache_of(shared: &Shared, tenant: &Tenant) -> std::path::PathBuf {
+	shared
+		.path()
+		.join("tenants")
+		.join(format!("org_{}", tenant.organization.simple()))
+		.join(format!("project_{}", tenant.project.simple()))
+}
+
 /// One organisation's build of one project through the worker's own
-/// builder, on the shared volume: its outcome and its log. `bounds` sets
-/// what the worker may do to the cache.
+/// builder, on the shared volume: its outcome and its log. The job names it
+/// by `organization`'s and `project`'s slugs, and by `tenant`'s IDs when it
+/// has them. `bounds` sets what the worker may do to the cache.
 async fn build(
 	shared: &Shared,
-	organization: &str,
-	project: &str,
+	(organization, project, tenant): (&str, &str, Option<Tenant>),
 	layer: u32,
 	bounds: impl FnOnce(CommandBuilder) -> CommandBuilder,
 ) -> (BuildOutcome, Vec<String>) {
@@ -238,7 +261,7 @@ async fn build(
 		format!("FROM scratch\nRUN head -c {layer}M /dev/urandom > /big\n"),
 	)
 	.expect("the tenant's Dockerfile");
-	let input = input(organization, project);
+	let input = input(organization, project, tenant);
 	let (log, mut lines) = LogSink::collecting();
 	let outcome = bounds(shared.builder())
 		.build(BuildJob {
@@ -307,7 +330,13 @@ async fn an_oversized_export_is_not_left_to_decide_whether_another_organisation_
 	let shared = Shared::new();
 
 	// Bob's build fits an empty volume.
-	let (outcome, log) = build(&shared, "bob", "site", SMALL, within_the_maximum).await;
+	let (outcome, log) = build(
+		&shared,
+		("bob", "site", Some(BOB)),
+		SMALL,
+		within_the_maximum,
+	)
+	.await;
 	assert!(
 		matches!(outcome, BuildOutcome::Succeeded(_)),
 		"control: {outcome:?} {log:?}"
@@ -316,8 +345,14 @@ async fn an_oversized_export_is_not_left_to_decide_whether_another_organisation_
 
 	// Ana's build, with a layer larger than any project may keep. The build
 	// itself succeeds as ever.
-	let (outcome, log) = build(&shared, "ana", "notes", LARGE, within_the_maximum).await;
-	let ana = shared.path().join("tenants/ana");
+	let (outcome, log) = build(
+		&shared,
+		("ana", "notes", Some(ANA)),
+		LARGE,
+		within_the_maximum,
+	)
+	.await;
+	let ana = cache_of(&shared, &ANA);
 
 	assert!(
 		matches!(outcome, BuildOutcome::Succeeded(_)),
@@ -330,7 +365,13 @@ async fn an_oversized_export_is_not_left_to_decide_whether_another_organisation_
 	);
 
 	// Bob's build again, on the volume as ana's build left it.
-	let (outcome, log) = build(&shared, "bob", "site", SMALL, within_the_maximum).await;
+	let (outcome, log) = build(
+		&shared,
+		("bob", "site", Some(BOB)),
+		SMALL,
+		within_the_maximum,
+	)
+	.await;
 
 	assert!(
 		matches!(outcome, BuildOutcome::Succeeded(_)),
@@ -350,13 +391,13 @@ async fn a_stale_cache_of_another_project_makes_room_and_the_building_projects_o
 
 	// Ana's build: its export is kept, as any within the maximum is. Her
 	// project then goes a month without a build.
-	let (outcome, log) = build(&shared, "ana", "notes", LARGE, keeps_it).await;
+	let (outcome, log) = build(&shared, ("ana", "notes", Some(ANA)), LARGE, keeps_it).await;
 
 	assert!(
 		matches!(outcome, BuildOutcome::Succeeded(_)),
 		"ana: {outcome:?} {log:?}"
 	);
-	let ana = shared.path().join("tenants/ana/notes");
+	let ana = cache_of(&shared, &ANA);
 	assert!(
 		ana.join("buildkit/index.json").is_file(),
 		"ana's export, within the maximum, wasn't kept"
@@ -364,13 +405,13 @@ async fn a_stale_cache_of_another_project_makes_room_and_the_building_projects_o
 	last_used(&ana, 30 * day);
 
 	// Bob's project has a cache of its own from before, just as old.
-	let bob = shared.path().join("tenants/bob/site");
+	let bob = cache_of(&shared, &BOB);
 	std::fs::create_dir_all(bob.join("cargo")).expect("bob's cache");
 	std::fs::write(bob.join("cargo/kept"), b"from an earlier build").expect("a file");
 	last_used(&bob, 30 * day);
 
 	// A build of bob's, told that a cache unused for a day is stale.
-	let (outcome, log) = build(&shared, "bob", "site", SMALL, |builder| {
+	let (outcome, log) = build(&shared, ("bob", "site", Some(BOB)), SMALL, |builder| {
 		keeps_it(builder).cache_idle(day)
 	})
 	.await;
@@ -384,4 +425,90 @@ async fn a_stale_cache_of_another_project_makes_room_and_the_building_projects_o
 		bob.join("cargo/kept").is_file(),
 		"bob's own cache was removed"
 	);
+}
+
+/// Ana's organisation changes its slug from `ana` to `ana-lee`. Her next
+/// build, named by the same IDs, uses the cache her last one left, and the
+/// worker makes nothing named by either slug.
+#[tokio::test]
+async fn a_build_after_a_slug_change_uses_the_same_cache() {
+	let shared = Shared::new();
+	let keeps_it = |builder: CommandBuilder| builder.cache_max_mib(KEEP_MIB).cache_max_used(100);
+
+	let (outcome, log) = build(&shared, ("ana", "notes", Some(ANA)), SMALL, keeps_it).await;
+	assert!(
+		matches!(outcome, BuildOutcome::Succeeded(_)),
+		"ana: {outcome:?} {log:?}"
+	);
+	let ana = cache_of(&shared, &ANA);
+	std::fs::write(ana.join("cargo/kept"), b"from the build before").expect("a file");
+
+	let (outcome, log) = build(&shared, ("ana-lee", "notes", Some(ANA)), SMALL, keeps_it).await;
+	assert!(
+		matches!(outcome, BuildOutcome::Succeeded(_)),
+		"ana-lee: {outcome:?} {log:?}"
+	);
+	assert!(
+		ana.join("cargo/kept").is_file(),
+		"the build after the slug change lost the cache"
+	);
+	assert!(ana.join("buildkit/index.json").is_file());
+	assert!(!shared.path().join("tenants/ana").exists());
+	assert!(!shared.path().join("tenants/ana-lee").exists());
+}
+
+/// Ana gives up the slug `ana`, and Cid's organisation takes it, with a
+/// project also called `notes`. Cid's build gets a cache of its own, and
+/// nothing of Ana's.
+#[tokio::test]
+async fn an_organisation_that_takes_a_freed_slug_never_gets_the_last_holders_cache() {
+	let shared = Shared::new();
+	let keeps_it = |builder: CommandBuilder| builder.cache_max_mib(KEEP_MIB).cache_max_used(100);
+	let cid = Tenant {
+		organization: uuid::Uuid::from_u128(0xc1),
+		project: uuid::Uuid::from_u128(0xc2),
+	};
+
+	let (outcome, log) = build(&shared, ("ana", "notes", Some(ANA)), SMALL, keeps_it).await;
+	assert!(
+		matches!(outcome, BuildOutcome::Succeeded(_)),
+		"ana: {outcome:?} {log:?}"
+	);
+	let ana = cache_of(&shared, &ANA);
+	std::fs::write(ana.join("cargo/private"), b"ana's checkout").expect("a file");
+
+	let (outcome, log) = build(&shared, ("ana", "notes", Some(cid)), SMALL, keeps_it).await;
+	assert!(
+		matches!(outcome, BuildOutcome::Succeeded(_)),
+		"cid: {outcome:?} {log:?}"
+	);
+	let theirs = cache_of(&shared, &cid);
+	assert_ne!(theirs, ana);
+	assert!(theirs.join("buildkit/index.json").is_file());
+	assert!(!theirs.join("cargo/private").exists());
+	assert!(
+		ana.join("cargo/private").is_file(),
+		"ana's cache was touched"
+	);
+}
+
+/// A job from a control plane that sends no IDs still builds, with a cache
+/// named by its slugs as before, apart from any job's that has IDs.
+#[tokio::test]
+async fn a_job_without_ids_still_builds_with_a_cache_named_by_its_slugs() {
+	let shared = Shared::new();
+	let keeps_it = |builder: CommandBuilder| builder.cache_max_mib(KEEP_MIB).cache_max_used(100);
+
+	let (outcome, log) = build(&shared, ("ana", "notes", None), SMALL, keeps_it).await;
+	assert!(
+		matches!(outcome, BuildOutcome::Succeeded(_)),
+		"without IDs: {outcome:?} {log:?}"
+	);
+	assert!(
+		shared
+			.path()
+			.join("tenants/ana/notes/buildkit/index.json")
+			.is_file()
+	);
+	assert!(!cache_of(&shared, &ANA).exists());
 }

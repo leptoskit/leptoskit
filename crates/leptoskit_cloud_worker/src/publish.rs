@@ -43,6 +43,7 @@ use leptoskit_cloud::workers::LeasedSecrets;
 use leptoskit_cloud::workers::PublishInput;
 use leptoskit_cloud::workers::PublishOutcome;
 use leptoskit_cloud::workers::PublishReport;
+use leptoskit_cloud::workers::Tenant;
 use leptoskit_cloud::workers::is_publish_credential;
 use serde::Deserialize;
 use serde::Serialize;
@@ -63,6 +64,11 @@ pub struct PublishRequest {
 	pub organization: String,
 	pub project: String,
 	pub environment: String,
+	/// Whose publish it is, by ID: what a program that keeps anything from
+	/// one publish to the next names it by, never by a slug. `None` only for
+	/// a job from a control plane that sends no IDs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive's SHA-256.
 	pub digest: Digest,
 	pub toolchain: String,
@@ -76,6 +82,7 @@ impl From<&PublishInput> for PublishRequest {
 			organization: input.organization.clone(),
 			project: input.project.clone(),
 			environment: input.environment.clone(),
+			tenant: input.tenant,
 			digest: input.digest.clone(),
 			toolchain: input.toolchain.clone(),
 			stores: input.stores.clone(),
@@ -294,6 +301,7 @@ mod tests {
 			organization: "ana".to_owned(),
 			project: "notes".to_owned(),
 			environment: "production".to_owned(),
+			tenant: None,
 			archive: Download {
 				url: "https://store.example.test/secret-address".to_owned(),
 				expires_at: "2026-11-19T00:00:00Z".parse().expect("a time"),

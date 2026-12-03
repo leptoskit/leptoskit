@@ -39,6 +39,7 @@ use leptoskit_cloud::workers::BuildOutcome;
 use leptoskit_cloud::workers::BuildServerInput;
 use leptoskit_cloud::workers::DeploymentRef;
 use leptoskit_cloud::workers::MAX_LOG_LINE_BYTES;
+use leptoskit_cloud::workers::Tenant;
 use serde::Deserialize;
 use serde::Serialize;
 use tokio::io::AsyncBufReadExt as _;
@@ -83,6 +84,10 @@ pub(crate) fn days(days: u64) -> Duration {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildRequest {
 	pub deployment: DeploymentRef,
+	/// Whose build it is, by ID: what its caches are named by. `None` only
+	/// for a job from a control plane that sends no IDs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive's SHA-256.
 	pub digest: Digest,
 	pub toolchain: String,
@@ -96,6 +101,7 @@ impl From<&BuildServerInput> for BuildRequest {
 	fn from(input: &BuildServerInput) -> Self {
 		Self {
 			deployment: input.deployment.clone(),
+			tenant: input.tenant,
 			digest: input.digest.clone(),
 			toolchain: input.toolchain.clone(),
 			targets: input.targets.clone(),
@@ -477,14 +483,29 @@ pub(crate) enum Exit {
 	Unstarted,
 }
 
-/// Derives an isolated cache subdirectory for one `(organization, project)`
-/// pair so writable Cargo / sccache / `BuildKit` caches are never shared across
-/// tenants on a multi-tenant build worker.
-fn scoped_cache_root(base: &Path, organization: &str, project: &str) -> PathBuf {
+/// The directory under `base` that holds one project's writable Cargo,
+/// sccache and `BuildKit` caches, so no two projects on a multi-tenant build
+/// worker share them.
+///
+/// It is named by `tenant`, the organisation's and project's IDs: a slug can
+/// be given up and taken by another organisation, and a cache named by it
+/// would hand the next holder the last one's compiled output and private
+/// checkouts. Only a job from a control plane that sends no IDs is named by
+/// `deployment`'s slugs, as every job was before. The two never meet: an
+/// ID's directory is `org_…` and `project_…`, and a slug's has no `_`.
+fn scoped_cache_root(base: &Path, deployment: &DeploymentRef, tenant: Option<&Tenant>) -> PathBuf {
+	let tenants = base.join("tenants");
+
+	if let Some(tenant) = tenant {
+		return tenants
+			.join(format!("org_{}", tenant.organization.simple()))
+			.join(format!("project_{}", tenant.project.simple()));
+	}
+
 	let sanitize = |segment: &str| -> String {
 		let cleaned: String = segment
 			.chars()
-			.filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+			.filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
 			.take(64)
 			.collect();
 		if cleaned.is_empty() {
@@ -493,9 +514,9 @@ fn scoped_cache_root(base: &Path, organization: &str, project: &str) -> PathBuf 
 			cleaned
 		}
 	};
-	base.join("tenants")
-		.join(sanitize(organization))
-		.join(sanitize(project))
+	tenants
+		.join(sanitize(&deployment.organization))
+		.join(sanitize(&deployment.project))
 }
 
 /// The directories under `directory`, when `directory` is one itself: a
@@ -803,11 +824,7 @@ impl CommandBuilder {
 			("TMPDIR".to_owned(), temporary.into()),
 		];
 		if let Some(cache_root) = &self.cache_dir {
-			let scoped = scoped_cache_root(
-				cache_root,
-				&input.deployment.organization,
-				&input.deployment.project,
-			);
+			let scoped = scoped_cache_root(cache_root, &input.deployment, input.tenant.as_ref());
 			// What may not stay on the volume goes before the build adds to
 			// it: on a full one, making this project's directories is what
 			// fails first.
@@ -922,6 +939,12 @@ mod tests {
 
 	const REPOSITORY: &str = "registry.example.test/leptoskit/ana/notes";
 
+	/// Ana's organisation and her `notes` project, by ID.
+	const ANA: Tenant = Tenant {
+		organization: uuid::Uuid::from_u128(0x0193_0000_0000_7000_8000_0000_0000_00a1),
+		project: uuid::Uuid::from_u128(0x0193_0000_0000_7000_8000_0000_0000_00b1),
+	};
+
 	fn input() -> BuildServerInput {
 		BuildServerInput {
 			deployment: DeploymentRef {
@@ -930,6 +953,7 @@ mod tests {
 				environment: "production".to_owned(),
 				number: 3,
 			},
+			tenant: Some(ANA),
 			archive: Download {
 				url: "https://store.example.test/secret-address".to_owned(),
 				expires_at: "2026-11-19T00:00:00Z".parse().expect("a time"),
@@ -1269,20 +1293,79 @@ mod tests {
 			matches!(outcome, BuildOutcome::Succeeded(_)),
 			"{outcome:?} {log:?}"
 		);
-		assert!(cache_path.join("tenants/ana/notes/cargo/marker").is_file());
-		assert!(cache_path.join("tenants/ana/notes/buildkit").is_dir());
+		let ana = cache_path
+			.join("tenants/org_019300000000700080000000000000a1")
+			.join("project_019300000000700080000000000000b1");
+		assert!(ana.join("cargo/marker").is_file());
+		assert!(ana.join("buildkit").is_dir());
+		assert!(
+			!cache_path.join("tenants/ana").exists(),
+			"a build with IDs wrote a cache named by its slug"
+		);
 	}
 
+	fn named(organization: &str, project: &str) -> DeploymentRef {
+		DeploymentRef {
+			organization: organization.to_owned(),
+			project: project.to_owned(),
+			environment: "production".to_owned(),
+			number: 1,
+		}
+	}
+
+	/// A build's cache is named by its organisation's and project's IDs:
+	/// an organisation that changes its slug keeps its cache, and one that
+	/// takes a slug another gave up never gets that one's.
 	#[test]
-	fn scoped_cache_root_isolates_tenants_and_sanitizes_segments() {
+	fn a_cache_is_named_by_ids_and_never_by_a_slug_that_can_change_hands() {
 		let base = Path::new("/var/cache/leptoskit");
-		let ana = scoped_cache_root(base, "ana", "notes");
-		let bob = scoped_cache_root(base, "bob", "notes");
+		let before = scoped_cache_root(base, &named("ana", "notes"), Some(&ANA));
+		let renamed = scoped_cache_root(base, &named("ana-lee", "notes"), Some(&ANA));
+		assert_eq!(before, renamed, "a slug change moved the cache");
+		assert_eq!(
+			before,
+			base.join("tenants/org_019300000000700080000000000000a1")
+				.join("project_019300000000700080000000000000b1")
+		);
+
+		let next_holder = Tenant {
+			organization: uuid::Uuid::from_u128(0xc1),
+			project: uuid::Uuid::from_u128(0xc2),
+		};
+		let taken = scoped_cache_root(base, &named("ana", "notes"), Some(&next_holder));
+		assert_ne!(before, taken, "the slug's next holder shares the cache");
+		assert_ne!(
+			scoped_cache_root(base, &named("ana", "notes"), None),
+			taken,
+			"the slug's next holder shares a pre-upgrade job's cache"
+		);
+	}
+
+	/// Only a job from a control plane that sends no IDs is named by its
+	/// slugs, made safe as a path, and never as an ID's directory is.
+	#[test]
+	fn a_job_without_ids_is_named_by_its_slugs_apart_from_any_ids() {
+		let base = Path::new("/var/cache/leptoskit");
+		let ana = scoped_cache_root(base, &named("ana", "notes"), None);
+		let bob = scoped_cache_root(base, &named("bob", "notes"), None);
 		assert_ne!(ana, bob);
 		assert_eq!(ana, base.join("tenants/ana/notes"));
 
-		let escaped = scoped_cache_root(base, "../etc", "///");
+		let escaped = scoped_cache_root(base, &named("../etc", "///"), None);
 		assert_eq!(escaped, base.join("tenants/etc/default"));
+
+		let lookalike = scoped_cache_root(
+			base,
+			&named(
+				"org_019300000000700080000000000000a1",
+				"project_019300000000700080000000000000b1",
+			),
+			None,
+		);
+		assert_ne!(
+			lookalike,
+			scoped_cache_root(base, &named("x", "y"), Some(&ANA))
+		);
 	}
 
 	/// A project's cache of `bytes` under `tenants`, last used `ago`.
@@ -1463,7 +1546,15 @@ mod tests {
 		// Another project's cache, last used a month ago; the building
 		// project's own, just as old; and a third project's, used today.
 		let stale = a_cache(&tenants, &["bob", "site"], 10, 30 * day);
-		let own = a_cache(&tenants, &["ana", "notes"], 10, 30 * day);
+		let own = a_cache(
+			&tenants,
+			&[
+				"org_019300000000700080000000000000a1",
+				"project_019300000000700080000000000000b1",
+			],
+			10,
+			30 * day,
+		);
 		let recent = a_cache(&tenants, &["cid", "wiki"], 10, Duration::ZERO);
 
 		// Nothing is removed for the volume being full: that is this

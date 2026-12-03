@@ -375,10 +375,24 @@ pub struct DeploymentRef {
 	pub number: u64,
 }
 
+/// Whose a build or a publish is, by ID. A worker names whatever it keeps
+/// from one job to the next by these, never by a slug: a slug can be given
+/// up and taken by another organisation, and an ID never changes hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct Tenant {
+	pub organization: Uuid,
+	pub project: Uuid,
+}
+
 /// `build_server`'s input: one archive to build into one image.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BuildServerInput {
 	pub deployment: DeploymentRef,
+	/// Whose build it is: the worker keys its build caches by this. A
+	/// control plane older than this field sends none, and a worker then
+	/// keys them by `deployment`'s slugs, as it did before.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive, to fetch and unpack with
 	/// `leptoskit_cloud::archive`.
 	pub archive: Download,
@@ -667,6 +681,10 @@ pub struct PublishInput {
 	pub organization: String,
 	pub project: String,
 	pub environment: String,
+	/// Whose publish it is, by ID. A control plane older than this field
+	/// sends none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive, to fetch and unpack with
 	/// `leptoskit_cloud::archive`.
 	pub archive: Download,

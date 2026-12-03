@@ -2154,11 +2154,21 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 					"last_pulled_at": null,
 				}]))
 			}
-			"/rpc/reserve_solana_collection" | "/rpc/reconcile_solana_collections" => {
+			"/rpc/reserve_solana_collection" => {
+				assert_eq!(parsed["organization_id"], json!(org_id));
+				assert!(
+					parsed.get("organization").is_none(),
+					"a reservation named by its slug"
+				);
 				json_response(json!(null))
 			}
+			"/rpc/reconcile_solana_collections" => json_response(json!(null)),
 			"/rpc/record_solana_collection" => {
-				assert_eq!(parsed["organization"], "acme");
+				assert_eq!(parsed["organization_id"], json!(org_id));
+				assert!(
+					parsed.get("organization").is_none(),
+					"a collection named by its slug"
+				);
 				assert_eq!(parsed["billing_period"], "2026-11");
 				let expected_sig = leptoskit_db::base58::encode(&signed.lock().unwrap()[0][1..65]);
 				assert_eq!(parsed["tx_signature"], expected_sig);

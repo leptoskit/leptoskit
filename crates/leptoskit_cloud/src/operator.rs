@@ -796,20 +796,24 @@ pub struct SolanaCollectionAttempt {
 	pub overage_minor: u64,
 }
 
-/// Reserves the sole in-flight transfer for this organization.
+/// Reserves the sole in-flight transfer for this organization, named by the
+/// `organization_id` of the quote the operator signed for: the collection
+/// is reserved and recorded against that ID, never a slug looked up again.
 ///
 /// # Errors
 ///
-/// Returns a conflict for an outstanding attempt or superseded quote.
+/// `NotFound` (`organization_not_found`); a conflict for an outstanding
+/// attempt or superseded quote.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::action]
 pub async fn reserve_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization_id: Uuid,
 	attempt: SolanaCollectionAttempt,
 	quote_fingerprint: String,
 ) -> rpc::Result<()> {
-	crate::server::operator::reserve_collection(cx, organization, attempt, quote_fingerprint).await
+	crate::server::operator::reserve_collection(cx, organization_id, attempt, quote_fingerprint)
+		.await
 }
 
 /// Reconciles previous attempts before an operator signs another transfer.
@@ -861,11 +865,16 @@ pub async fn solana_collectible_subscriptions(
 	cx: &rpc::ActionCx,
 	#[serde(default)] organization: Option<String>,
 ) -> rpc::Result<Vec<CollectibleSolanaSubscription>> {
+	let organization = match organization {
+		Some(slug) => crate::server::operator::Collectible::Slug(slug),
+		None => crate::server::operator::Collectible::All,
+	};
 	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
 }
 
 /// Verifies the finalized transfer and token balance changes. Each signature
-/// settles one organization, month and allocation. An exact replay returns
+/// settles one organization, named by the `organization_id` it was reserved
+/// for, month and allocation. An exact replay returns
 /// its original receipt. A new collection updates usage exports and the audit
 /// log before synchronizing the subscription with the chain.
 ///
@@ -878,7 +887,7 @@ pub async fn solana_collectible_subscriptions(
 #[rpc::action]
 pub async fn record_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization_id: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -886,7 +895,7 @@ pub async fn record_solana_collection(
 ) -> rpc::Result<RecordedSolanaCollection> {
 	crate::server::operator::record_solana_collection(
 		cx,
-		organization,
+		organization_id,
 		billing_period,
 		tx_signature,
 		amount_atomic,

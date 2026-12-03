@@ -206,6 +206,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_build_is_named_by_ids_whatever_its_slug_becomes() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_build_is_named_by_ids_whatever_its_slug_becomes(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_lapsed_release_waits_for_reconciliation() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::a_lapsed_release_waits_for_reconciliation(&app).await;
@@ -888,6 +895,29 @@ mod subscriptions {
 		)
 		.await;
 		subscriptions::solana_collector_and_metered_overages_with_spend_cap_enforcement(
+			&app, &solana,
+		)
+		.await;
+	}
+
+	#[tokio::test]
+	async fn a_collection_records_to_its_organisation_after_the_slug_changes_hands() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let solana = subscriptions::SolanaTestCluster::new();
+		let app = support::app_with(
+			db,
+			subscriptions::taking_solana_payments_with_overages(&solana),
+		)
+		.await;
+		subscriptions::a_collection_records_to_its_organisation_after_the_slug_changes_hands(
 			&app, &solana,
 		)
 		.await;
