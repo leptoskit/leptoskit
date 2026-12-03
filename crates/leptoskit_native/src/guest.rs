@@ -39,6 +39,8 @@ pub use runtime::set_viewport;
 #[cfg(target_arch = "wasm32")]
 pub use runtime::spawn;
 #[cfg(target_arch = "wasm32")]
+pub use runtime::unchanged;
+#[cfg(target_arch = "wasm32")]
 pub use runtime::viewport;
 
 /// The native UI ABI implemented by this guest adapter.

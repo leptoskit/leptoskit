@@ -38,6 +38,7 @@ members = [
 	"examples/notifications_guest",
 	"examples/observatory",
 	"examples/opencode",
+	"examples/plain_guest",
 	"examples/platform_probe",
 	"examples/plugin_guest",
 	"examples/plugin_replies",
