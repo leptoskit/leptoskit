@@ -380,7 +380,7 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The device's own setting, as the host last reported it.
 	system_dark: bool,
 	/// The app's choice, from [`Self::set_appearance`] or the root's
-	/// [`NativeProps::appearance`](crate::NativeProps::appearance).
+	/// [`RareProps::appearance`](crate::RareProps::appearance).
 	appearance: crate::Appearance,
 	safe_area: Rect<f32>,
 	/// The control the user is holding down, resolved with its `active:`
@@ -400,6 +400,9 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// from the scroll events dispatched through it, and from the offsets it
 	/// has sent.
 	scrolled: RefCell<std::collections::HashMap<NodeId, (f32, f32)>>,
+	/// The committed nodes that the patch being reconciled keeps as they are
+	/// ([`Element::kept`]), with everything below them. Empty outside a patch.
+	kept: std::collections::HashSet<NodeId, crate::hash::FastHash>,
 	#[cfg(feature = "devtools")]
 	devtools: Devtools,
 }
@@ -437,6 +440,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			reveal_answered: 0,
 			reveals: Vec::new(),
 			scrolled: RefCell::default(),
+			kept: std::collections::HashSet::default(),
 			#[cfg(feature = "devtools")]
 			devtools: Devtools::default(),
 		}

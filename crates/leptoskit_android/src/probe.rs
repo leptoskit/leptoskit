@@ -776,11 +776,15 @@ pub extern "system" fn Java_dev_leptoskit_widgets_ProbeActivity_nativeContractSt
 
 fn overlay_props(open: bool, anchor: Option<&str>) -> NativeProps {
 	NativeProps {
-		overlay: Some(leptoskit_native::Overlay {
-			open,
-			anchor: anchor.map(str::to_owned),
-			..leptoskit_native::Overlay::default()
-		}),
+		rare: leptoskit_native::RareProps {
+			overlay: Some(leptoskit_native::Overlay {
+				open,
+				anchor: anchor.map(str::to_owned),
+				..leptoskit_native::Overlay::default()
+			}),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	}
 }

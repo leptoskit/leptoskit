@@ -62,10 +62,12 @@
 mod flexbox;
 mod grid;
 mod layout_unit;
+mod packed;
 mod style;
 
 use std::sync::Arc;
 
+pub use packed::PackedStyleError;
 pub use style::Align;
 pub use style::AvailableSpace;
 pub use style::BoxSizing;

@@ -64,7 +64,11 @@ fn the_map_is_an_image_to_assistive_technology() {
 	assert_eq!(NativeKind::Map.wire_name(), "map");
 	assert!(is_layout_only(NativeKind::View, &NativeProps::default()));
 	let props = NativeProps {
-		map: Some(1),
+		rare: leptoskit_native::RareProps {
+			map: Some(1),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	assert!(!is_layout_only(NativeKind::View, &props));

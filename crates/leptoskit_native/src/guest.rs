@@ -18,6 +18,8 @@ mod track;
 mod tree;
 
 #[cfg(target_arch = "wasm32")]
+mod features;
+#[cfg(target_arch = "wasm32")]
 mod runtime;
 
 #[cfg(target_arch = "wasm32")]

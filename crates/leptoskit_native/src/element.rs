@@ -144,10 +144,6 @@ impl Memo {
 	}
 
 	/// Whether the element stands in for the one the screen already shows.
-	#[cfg_attr(
-		not(all(feature = "guest", any(target_arch = "wasm32", test))),
-		allow(dead_code, reason = "only the wasm guest runtime skips elements")
-	)]
 	pub(crate) fn skipped(self) -> bool {
 		self.0.get() & Self::SKIPPED != 0
 	}
@@ -258,6 +254,15 @@ impl NativeEventSlot {
 /// keeps. Strong enough to read through a quick tap, light enough not to
 /// flash; the web adapter emits the same factor as an `opacity()` filter.
 pub(crate) const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
+
+/// A memo call site, as the address of its `Location`: each call site has
+/// one, at an address that stays put while the program runs, and memo hashes
+/// never leave it. Hashing the file name instead took a pass over its bytes
+/// on every `memo` call inside the native guest's interpreter.
+#[inline]
+fn memo_site(location: &'static std::panic::Location<'static>) -> usize {
+	std::ptr::from_ref(location).addr()
+}
 
 /// Fails [`Element::class`], out of line so the panic's formatting stays
 /// out of every call.
@@ -383,9 +388,12 @@ impl Element {
 	/// validation or resolution: no ids, id references, radio options, or
 	/// live regions.
 	pub fn is_self_contained(&self) -> bool {
-		let mut pending = vec![self];
+		// Most patches are one node: the stack holds its children only, so a
+		// node without any allocates nothing.
+		let mut pending = Vec::new();
+		let mut next = Some(self);
 
-		while let Some(element) = pending.pop() {
+		while let Some(element) = next {
 			if element.declares_relationships()
 				|| element
 					.props
@@ -397,6 +405,7 @@ impl Element {
 			}
 
 			pending.extend(&element.children);
+			next = pending.pop();
 		}
 
 		true
@@ -407,12 +416,15 @@ impl Element {
 		button_ancestor: Option<NativeKind>,
 		collect_ids: bool,
 	) -> Result<(), crate::controls::ControlTreeError> {
-		let mut pending = vec![(self, button_ancestor)];
+		// The stack holds children only, so checking one node allocates
+		// nothing.
+		let mut pending = Vec::new();
+		let mut next = (!self.is_kept()).then_some((self, button_ancestor));
 		let mut ids: HashSet<&str, FastHash> = HashSet::default();
 		let mut id_refs: Vec<(&'static str, &str)> = Vec::new();
 		let mut selected_groups: HashSet<&str, FastHash> = HashSet::default();
 
-		while let Some((element, button_ancestor)) = pending.pop() {
+		while let Some((element, button_ancestor)) = next.take().or_else(|| pending.pop()) {
 			if collect_ids
 				&& let Some(id) = element.props.id.as_deref()
 				&& !ids.insert(id)
@@ -429,10 +441,13 @@ impl Element {
 					button_ancestor
 				};
 
+			// A stand-in's element was checked when it was built, and a
+			// scrolled list's children are nearly all stand-ins.
 			pending.extend(
 				element
 					.children
 					.iter()
+					.filter(|child| !child.is_kept())
 					.map(|child| (child, button_ancestor)),
 			);
 		}
@@ -476,19 +491,21 @@ impl Element {
 			});
 		}
 
-		if has_own_rules(self.kind) || self.props.has_media() {
+		// Most elements set no rarely set prop, and one check covers them.
+		let rare = self.props.rare.get_if_set();
+
+		if has_own_rules(self.kind) || rare.is_some_and(|_| self.props.has_media()) {
 			self.check_kind()?;
 		}
 
-		if self
-			.props
-			.scroll_offset
+		if rare
+			.and_then(|rare| rare.scroll_offset)
 			.is_some_and(|offset| !offset.is_finite())
 		{
 			return Err(ControlTreeError::InvalidScrollOffset);
 		}
 
-		if self.props.aria.is_some() || self.props.overlay.is_some() {
+		if self.props.aria.is_some() || rare.is_some_and(|rare| rare.overlay.is_some()) {
 			self.validate_aria(id_refs)?;
 		}
 
@@ -1257,8 +1274,13 @@ impl Element {
 		// Native backends paint fixed colors; `currentColor` becomes the text
 		// color this element inherited or set, else CSS's initial black. The
 		// web keeps the keyword and lets CSS resolve it.
-		if let Some(drawing) = &mut props.drawing {
-			drawing.resolve_current_color(props.color.unwrap_or(Color::rgba(0, 0, 0, 255)));
+		let current_color = props.color.unwrap_or(Color::rgba(0, 0, 0, 255));
+		if let Some(drawing) = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.drawing.as_mut())
+		{
+			drawing.resolve_current_color(current_color);
 		}
 
 		if let Some(overlay) = &props.overlay {
@@ -1356,10 +1378,12 @@ impl Element {
 			|| (previous.hidden == Some(true)) != (next.hidden == Some(true))
 	}
 
-	/// Replaces everything about this element but its children.
-	pub(crate) fn replace_own(&mut self, mut next: Self) {
-		next.children = std::mem::take(&mut self.children);
-		*self = next;
+	/// Replaces everything about this element but its children with
+	/// `next`'s, leaving `next` what this element was, without its children.
+	/// Elements are large, so the two swap in place.
+	pub(crate) fn replace_own(&mut self, next: &mut Self) {
+		std::mem::swap(&mut self.children, &mut next.children);
+		std::mem::swap(self, next);
 	}
 
 	/// Folds relationships, radio set positions, and live-region text into
@@ -1700,9 +1724,7 @@ impl Element {
 	/// ```
 	#[track_caller]
 	pub fn memo(deps: impl std::hash::Hash, build: impl FnOnce() -> Self) -> Self {
-		let location = std::panic::Location::caller();
-		let hash =
-			crate::reactive::hash_key(&(location.file(), location.line(), location.column(), deps));
+		let hash = crate::reactive::hash_key(&(memo_site(std::panic::Location::caller()), deps));
 		Self::memo_hashed(hash, build)
 	}
 
@@ -1740,15 +1762,225 @@ impl Element {
 		let Some(inner) = child.memo else {
 			return wrap(child);
 		};
-		let location = std::panic::Location::caller();
 		let hash = crate::reactive::hash_key(&(
-			location.file(),
-			location.line(),
-			location.column(),
+			memo_site(std::panic::Location::caller()),
 			deps,
 			inner.hash(),
 		));
+
+		// A kept child is a bare stand-in: on a hit, it becomes the
+		// wrapper's stand-in instead of being dropped for a new one.
+		if inner.skipped()
+			&& let Some(node) = crate::memo::skip(Memo::new(hash, false).hash())
+		{
+			let mut kept = child;
+			kept.kind = node.kind;
+			kept.keying = node.keying;
+			kept.memo = Some(Memo::new(hash, true));
+			return kept;
+		}
+
 		Self::memo_hashed(hash, || wrap(child))
+	}
+
+	/// An element that stands for the committed child with the same key and
+	/// kind, unchanged, inside a [`SourcePatch::Subtree`].
+	///
+	/// A host that patches a committed tree, such as the native shell running
+	/// a wasm guest, puts one in place of each child of a changed list that
+	/// did not change itself: the surface keeps that child's widgets, and
+	/// everything below them, as they are, instead of rebuilding and comparing
+	/// them.
+	///
+	/// [`SourcePatch::Subtree`]: crate::SourcePatch::Subtree
+	pub fn kept(kind: NativeKind, key: impl std::hash::Hash) -> Self {
+		let mut element = Self::new(kind).key(key);
+		element.memo = Some(Memo::new(0, true));
+		element
+	}
+
+	/// Drops the element, skipping its drop glue when it owns nothing on the
+	/// heap, as a stand-in [`memo`](Self::memo) returns does not.
+	///
+	/// A scrolled list drops a stand-in for each row it keeps, every frame.
+	/// Inside the native guest's interpreter the drop glue checked every
+	/// field and called out for the grid style and the children, which cost
+	/// more than these checks; an element that owns nothing has nothing to
+	/// free, so forgetting it is the same as dropping it.
+	#[cfg(any(target_arch = "wasm32", test))]
+	pub(crate) fn release(self) {
+		if self.owns_nothing() {
+			std::mem::forget(self);
+		}
+	}
+
+	/// Whether nothing the element holds is on the heap.
+	///
+	/// Destructured in full, so a new field cannot be left out, and each
+	/// field taken as owning nothing is checked to have no drop glue.
+	#[cfg(any(target_arch = "wasm32", test))]
+	fn owns_nothing(&self) -> bool {
+		/// Holds at compile time that each field's type frees nothing when
+		/// dropped.
+		macro_rules! frees_nothing {
+			($($field:expr),* $(,)?) => {
+				$(frees_nothing($field);)*
+			};
+		}
+
+		const fn frees_nothing<T>(_: &T) {
+			const { assert!(!std::mem::needs_drop::<T>()) }
+		}
+
+		let Self {
+			kind,
+			style,
+			props,
+			children,
+			#[cfg(feature = "devtools")]
+			source,
+			#[cfg(feature = "devtools")]
+			component,
+			#[cfg(feature = "devtools")]
+			applied,
+			classes,
+			handlers,
+			gesture,
+			bindings,
+			region,
+			keying,
+			memo,
+		} = self;
+		let Style {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = style;
+		let NativeProps {
+			text,
+			source: media_source,
+			color,
+			background,
+			enabled,
+			accessibility_label,
+			aria,
+			id,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			direction: text_direction,
+			rare,
+		} = props;
+
+		frees_nothing!(
+			kind,
+			keying,
+			memo,
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			color,
+			background,
+			enabled,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			text_direction
+		);
+		#[cfg(feature = "devtools")]
+		frees_nothing!(source, component);
+
+		#[cfg(feature = "devtools")]
+		let applied = applied.owns_nothing();
+		#[cfg(not(feature = "devtools"))]
+		let applied = true;
+
+		grid.is_none()
+			&& text.is_none()
+			&& media_source.is_none()
+			&& accessibility_label.is_none()
+			&& aria.is_none()
+			&& id.is_none()
+			&& rare.get_if_set().is_none()
+			&& children.capacity() == 0
+			&& classes.owns_nothing()
+			&& handlers.capacity() == 0
+			&& gesture.is_none()
+			&& bindings.is_none()
+			&& region.is_none()
+			&& applied
+	}
+
+	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
+	/// returns, rather than describing an element in full.
+	#[must_use]
+	pub fn is_kept(&self) -> bool {
+		self.memo.is_some_and(Memo::skipped)
 	}
 
 	/// A stand-in for the committed element `hash` names, or the element
@@ -2844,6 +3076,30 @@ impl Element {
 /// without cloning `NativeProps` or constructing `NativeProps::default()`.
 fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	let NativeProps {
+		text: _,
+		source,
+		color,
+		background,
+		enabled,
+		accessibility_label,
+		aria,
+		id,
+		corner_radius,
+		border_width,
+		border_color,
+		opacity,
+		hidden,
+		clip,
+		font_size,
+		font_weight,
+		line_height,
+		italic,
+		font_family,
+		text_align,
+		direction,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -2851,8 +3107,6 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		map,
 		live_photo,
 		canvist_editor,
-		text: _,
-		source,
 		placeholder,
 		autocomplete,
 		keyboard,
@@ -2868,29 +3122,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		progress,
 		running,
 		drawing,
-		color,
-		background,
-		enabled,
-		accessibility_label,
-		aria,
-		id,
-		corner_radius,
-		border_width,
 		border_widths,
-		border_color,
-		opacity,
 		transform,
 		animation,
-		hidden,
-		clip,
-		font_size,
-		font_weight,
-		line_height,
-		italic,
-		font_family,
 		spans,
-		text_align,
-		direction,
 		focused,
 		focus_request,
 		reveal,
@@ -2899,7 +3134,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		motion,
 		appearance,
 		extra,
-	} = props;
+	} = rare.get();
 
 	rive.is_none()
 		&& scene3d.is_none()

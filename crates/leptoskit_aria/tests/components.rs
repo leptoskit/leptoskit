@@ -578,6 +578,7 @@ fn a_modal_dialog_is_a_named_modal() {
 			.modal(false)
 			.props
 			.overlay
+			.as_ref()
 			.map(|overlay| overlay.open),
 		Some(false)
 	);

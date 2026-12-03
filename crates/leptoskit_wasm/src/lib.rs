@@ -46,6 +46,12 @@
 //! - `leptoskit_viewport(width: f32, height: f32)` — *optional*. When present,
 //!   the host reports the viewport in layout units before `leptoskit_main` and
 //!   again whenever it changes, for applications that decide by size;
+//! - `leptoskit_wire_features(features: i64)` — *optional*. When present, the
+//!   host calls it on load, before any other entry point, with the
+//!   [`wire::READ_FEATURES`](leptoskit_native::wire::READ_FEATURES) it reads
+//!   beyond the formats every host reads. A module sends a feature only once
+//!   offered it, so a bundle delivered by code push still renders on an older
+//!   host. `leptoskit_native`'s `guest` feature exports it;
 //! - `leptoskit_abi_version() -> i32` — *optional*. When present, the host
 //!   calls it on load and refuses a module whose answer differs from
 //!   [`ABI_VERSION`]. Modules that omit it are assumed to speak the current
@@ -290,7 +296,7 @@ enum PendingCommit {
 		structure: incremental::Structure,
 	},
 	/// Only the regions changed since the last commit.
-	Patch(Vec<incremental::WirePatch>),
+	Patch(incremental::WirePatches),
 }
 
 #[derive(Debug, Default)]
@@ -341,6 +347,9 @@ struct HostState {
 	/// Dense wire id table indexed by committed `NodeId::index()`, resynced
 	/// after commits and environment changes.
 	wire_by_node: Vec<Option<i64>>,
+	/// The incremental planner's record of the committed nodes with a change
+	/// below them, empty between commits and kept for its capacity.
+	changed_below: HashSet<i64, FastHash>,
 }
 
 impl HostState {
@@ -442,7 +451,7 @@ impl HostState {
 
 	/// Assembles and validates the whole tree under `root`.
 	fn assemble(&mut self, root: i64) -> Result<PendingCommit, wasmi::Error> {
-		let (tree, structure) = self.assemble_subtree(root, false)?;
+		let (tree, structure, _) = self.assemble_subtree(root, false, None)?;
 		tree.validate()
 			.map_err(|error| host_trap(error.to_string()))?;
 		Ok(PendingCommit::Full {
@@ -743,6 +752,7 @@ impl Guest {
 			.and_then(Extern::into_memory);
 
 		validate_abi(instance, &mut store)?;
+		offer_wire_features(instance, &mut store)?;
 
 		Ok(Self {
 			store,
@@ -1658,7 +1668,7 @@ impl<B: NativeBackend> WasmHost<B> {
 
 		let pending = match pending {
 			PendingCommit::Patch(patches) => {
-				let nodes = patches.iter().map(incremental::WirePatch::nodes).sum();
+				let nodes = patches.nodes();
 
 				if !self.allow_render(nodes) {
 					return Err(
@@ -1826,6 +1836,29 @@ fn serialize_value(value: &str) -> String {
 		r#"{{"value":{}}}"#,
 		serde_json::Value::String(value.to_owned())
 	)
+}
+
+/// Offers a module that exports `leptoskit_wire_features` the wire formats
+/// this host reads beyond those every host reads, before any other entry
+/// point. A module without the export sends only what every host reads.
+fn offer_wire_features(
+	instance: wasmi::Instance,
+	store: &mut Store<HostState>,
+) -> Result<(), WasmError> {
+	let Some(function) = instance
+		.get_export(&*store, "leptoskit_wire_features")
+		.and_then(Extern::into_func)
+	else {
+		return Ok(());
+	};
+	let function = function.typed::<i64, ()>(&*store).map_err(|_| {
+		WasmError::Compile("leptoskit_wire_features must take an i64 and return nothing".to_owned())
+	})?;
+	function.call(
+		&mut *store,
+		leptoskit_native::wire::READ_FEATURES.cast_signed(),
+	)?;
+	Ok(())
 }
 
 fn validate_abi(instance: wasmi::Instance, store: &mut Store<HostState>) -> Result<(), WasmError> {

@@ -261,6 +261,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		let child_inherited = InheritedProps::from_props(&resolved.props);
+		// A patch's kept children stay as they are while what they inherit
+		// does; otherwise they are resolved again from the committed source.
+		let keeps = !self.kept.is_empty()
+			&& !Element::inherited_differs(&self.shadows[id.index()].props, &resolved.props);
 		self.update_own_resolved(id, resolved, source, out);
 
 		if let Some(plan) = self.keyed_plan(id, &source.children, source.keying.recycles()) {
@@ -268,6 +272,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 			for (index, child) in source.children.iter().enumerate() {
 				match reused[index] {
+					Some((child_id, _)) if keeps && self.kept.contains(&child_id) => {}
 					Some((child_id, previous)) => {
 						let child_held = match held {
 							Some([first, rest @ ..]) if *first == previous => Some(rest),
@@ -304,6 +309,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		for index in 0..common {
 			let child_id = self.shadows[id.index()].children[index];
+
+			if keeps && self.kept.contains(&child_id) {
+				continue;
+			}
+
 			let child_held = match held {
 				Some([first, rest @ ..]) if *first == index => Some(rest),
 				_ => None,
@@ -546,13 +556,16 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// knows where the widget is, by scrolling the scroll view that holds it.
 	fn props_to_send(&mut self, id: NodeId, props: &NativeProps) -> NativeProps {
 		let mut props = props.clone();
+		let Some(rare) = props.rare.get_mut_if_set() else {
+			return props;
+		};
 
-		match props.focus_request {
+		match rare.focus_request {
 			Some(serial) if serial > self.focus_answered => self.focus_answered = serial,
-			_ => props.focus_request = None,
+			_ => rare.focus_request = None,
 		}
 
-		if let Some(reveal) = props.reveal.take()
+		if let Some(reveal) = rare.reveal.take()
 			&& reveal.serial > self.reveal_answered
 		{
 			self.reveals.push((id, reveal));

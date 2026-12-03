@@ -152,9 +152,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 			}
 
 			let mut props = self.shadows[view.index()].props.clone();
-			props.focus_request = None;
-			props.reveal = None;
-			props.scroll_offset = None;
+			if let Some(rare) = props.rare.get_mut_if_set() {
+				rare.focus_request = None;
+				rare.reveal = None;
+				rare.scroll_offset = None;
+			}
 			out.push(Mutation::UpdateProps {
 				id: view,
 				props: Box::new(props.clone()),

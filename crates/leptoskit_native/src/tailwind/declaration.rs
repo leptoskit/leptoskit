@@ -450,7 +450,11 @@ impl Declaration {
 				let width = value.points(context);
 				style.border = Rect::new(|| width);
 				props.border_width = Some(width);
-				if let Some(widths) = props.border_widths.as_mut() {
+				if let Some(widths) = props
+					.rare
+					.get_mut_if_set()
+					.and_then(|rare| rare.border_widths.as_mut())
+				{
 					*widths = crate::props::BorderWidths::uniform(width);
 				}
 			}

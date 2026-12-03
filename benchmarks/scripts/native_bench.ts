@@ -183,6 +183,19 @@ function findNdk(explicit: string | undefined): string {
 	return `${sdk}/ndk/${versions[versions.length - 1]}`;
 }
 
+/**
+ * How the guests are compiled: the way `lk` builds an app's native guest for
+ * release (fat LTO, one codegen unit), so the interpreter runs the code an
+ * app ships. Cargo's default sixteen units also move a guest's instruction
+ * counts by a percent or two whenever an edit repartitions them.
+ */
+const GUEST_PROFILE = [
+	"--config",
+	"profile.release.lto=true",
+	"--config",
+	"profile.release.codegen-units=1",
+];
+
 /** Builds the guest and the bench in `repo`; returns the bench binary path. */
 function build(repo: string, target: Target, targetDir: string): string {
 	const cargoEnv = {
@@ -206,6 +219,7 @@ function build(repo: string, target: Target, targetDir: string): string {
 			"--release",
 			"--target",
 			"wasm32-unknown-unknown",
+			...GUEST_PROFILE,
 			...guests,
 		],
 		{ cwd: repo, env: cargoEnv },

@@ -8,6 +8,7 @@ use super::Host;
 use super::Tree;
 use super::decode_event;
 use super::invoke;
+use super::plain_f32;
 use crate::Element;
 use crate::EventOutcome;
 use crate::NativeEvent;
@@ -429,6 +430,74 @@ fn event_payloads_decode_unicode_controls_and_reject_malformed_values() {
 	}
 
 	assert_eq!(decode_event(9, b""), Some(NativeEvent::Dismiss));
+}
+
+#[test]
+fn scroll_payloads_read_the_same_with_or_without_the_json_parser() {
+	let scroll = |offset_x, offset_y| Some(NativeEvent::Scroll { offset_x, offset_y });
+
+	// The shape hosts send, read without the JSON parser.
+	assert_eq!(decode_event(5, br#"{"x":0,"y":25}"#), scroll(0.0, 25.0));
+	assert_eq!(
+		decode_event(5, br#"{"x":-0.1,"y":104729.5}"#),
+		scroll(-0.1, 104_729.5)
+	);
+	assert_eq!(decode_event(5, br#"{"x":1e3,"y":2}"#), scroll(1000.0, 2.0));
+
+	// Any other JSON shape still reads.
+	assert_eq!(decode_event(5, br#"{"y":1,"x":2}"#), scroll(2.0, 1.0));
+	assert_eq!(decode_event(5, br#"{ "x": 3, "y": 4 }"#), scroll(3.0, 4.0));
+
+	// Offsets that are not finite numbers are dropped either way.
+	for payload in [
+		br#"{"x":inf,"y":0}"#.as_slice(),
+		br#"{"x":NaN,"y":0}"#,
+		br#"{"x":0,"y":1e999}"#,
+		br#"{"x":,"y":0}"#,
+		br#"{"x":0}"#,
+	] {
+		assert_eq!(decode_event(5, payload), None);
+	}
+}
+
+#[test]
+fn plain_offsets_read_as_the_full_parser_reads_them() {
+	// Offsets as hosts write them: every step of a fine scroll, and the
+	// shortest text of values spread across the range.
+	let mut texts: Vec<String> = (0..20_000)
+		.map(|step| format!("{}", step as f32 * 0.1))
+		.collect();
+	texts.extend((0..2_000).map(|step| format!("{}", -(step as f32) * 37.37)));
+	texts.extend(
+		[
+			"1234.5678",
+			"16777216",
+			"16777217",
+			"0.0000000001",
+			"-0",
+			"007",
+		]
+		.map(String::from),
+	);
+
+	for text in &texts {
+		let full = text.parse::<f32>().unwrap();
+		if let Some(plain) = plain_f32(text.as_bytes()) {
+			assert_eq!(plain.to_bits(), full.to_bits(), "{text}");
+		}
+	}
+
+	assert_eq!(plain_f32(b"25"), Some(25.0));
+	assert_eq!(plain_f32(b"-104729.5"), Some(-104_729.5));
+	// Past the fast path, the full parser reads it.
+	assert_eq!(plain_f32(b"16777217"), None);
+	assert_eq!(plain_f32(b"1e3"), None);
+	assert_eq!(plain_f32(b"0.00000000001"), None);
+
+	// Not plain numbers.
+	for text in ["", "-", "1.", ".5", "1.2.3", "+1", "1 "] {
+		assert_eq!(plain_f32(text.as_bytes()), None, "{text}");
+	}
 }
 
 #[test]
@@ -1213,6 +1282,37 @@ fn a_row_around_a_kept_item_is_kept_with_it() {
 	let mut shown = texts(&host);
 	shown.sort();
 	assert_eq!(shown, ["1. b", "2. C", "3. d", "4. e"]);
+}
+
+#[test]
+fn a_kept_row_stands_in_as_the_row_around_its_item() {
+	let window = || {
+		Element::view()
+			.recycle_children()
+			.children((0..2_u32).map(|row| {
+				let item = Element::memo(row, move || Element::text(format!("Row {row}")));
+				Element::memo_around(row, item, move |item| Element::view().key(row).child(item))
+			}))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, window);
+
+	// The item's stand-in becomes the row's: the row's kind and key, so the
+	// keyed plan pairs it with the row it keeps.
+	crate::memo::begin(tree.take_memos());
+	let element = window();
+	tree.restore_memos(crate::memo::close());
+	for (row, child) in (0..2_u32).zip(&element.children) {
+		assert!(child.is_kept());
+		assert_eq!(child.kind, NativeKind::View);
+		assert_eq!(child.keying.key(), Element::view().key(row).keying.key());
+	}
+	tree.update(element, &mut host);
+	crate::memo::end();
+	let mut shown = texts(&host);
+	shown.sort();
+	assert_eq!(shown, ["Row 0", "Row 1"]);
 }
 
 #[test]

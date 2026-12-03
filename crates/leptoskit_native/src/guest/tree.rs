@@ -33,6 +33,17 @@ struct Node {
 	/// [`For`](crate::reactive::For) or [`Show`](crate::reactive::Show)
 	/// gave it. `None` for a node matched by position.
 	key: Option<crate::keyed::Key>,
+	/// Whether the element's style is the default, so the host was sent none.
+	default_style: bool,
+}
+
+impl Node {
+	/// Makes `element`, whose style `default_style` says is the default or
+	/// not, the one this node shows.
+	fn show(&mut self, element: Element, default_style: bool) {
+		self.element = element;
+		self.default_style = default_style;
+	}
 }
 
 /// Staged host mutation metadata recorded in build order so `publish`/`splice`
@@ -96,11 +107,20 @@ fn moved(previous: &Element, element: &Element) -> bool {
 }
 
 /// The style to send: none at all when it is the default.
-fn sent_style(style: &leptoskit_yoga::Style) -> Option<&leptoskit_yoga::Style> {
-	thread_local! {
-		static DEFAULT: leptoskit_yoga::Style = leptoskit_yoga::Style::default();
+fn sent_style(style: &leptoskit_yoga::Style, default: bool) -> Option<&leptoskit_yoga::Style> {
+	(!default).then_some(style)
+}
+
+/// Whether a rebuilt element's style matches its node's, given whether each
+/// is the default. Most styles are, since classes carry an element's look:
+/// the new one's check against the default, which encoding reuses, then
+/// stands in for a field-by-field comparison with the old one.
+fn same_style(node: &Node, style: &leptoskit_yoga::Style, default: bool) -> bool {
+	if node.default_style || default {
+		node.default_style == default
+	} else {
+		node.element.style == *style
 	}
-	DEFAULT.with(|default| style != default).then_some(style)
 }
 
 /// Encodes one node's wire payload into `wire_arena` and returns its byte
@@ -108,6 +128,7 @@ fn sent_style(style: &leptoskit_yoga::Style) -> Option<&leptoskit_yoga::Style> {
 fn encode_node_wire(
 	wire_arena: &mut Vec<u8>,
 	element: &Element,
+	default_style: bool,
 	prev_rive: Option<&leptoskit_rive::Playback>,
 ) -> (u32, u32) {
 	// Reuse only this node's previously transmitted scene. The host
@@ -139,7 +160,7 @@ fn encode_node_wire(
 	crate::wire::encode_binary_into(
 		wire_arena,
 		&element.props,
-		sent_style(&element.style),
+		sent_style(&element.style, default_style),
 		element.classes().classes(),
 		retained.is_some(),
 		rive_inputs,
@@ -379,7 +400,9 @@ impl Tree {
 			return;
 		};
 
-		if forget_memo(&mut self.memos, id, memo.hash()) && crate::memo::claimed(memo.hash()) {
+		if forget_memo(&mut self.memos, id, memo.hash())
+			.is_some_and(|kept| crate::memo::claimed(&kept))
+		{
 			let mut element = node.element.clone();
 			element.children = node
 				.children
@@ -398,7 +421,7 @@ impl Tree {
 	/// usual path probes the memo map alone.
 	#[inline(never)]
 	fn release_memo(&mut self, id: i64, hash: u64, children: &[i64]) {
-		if forget_memo(&mut self.memos, id, hash) && crate::memo::claimed(hash) {
+		if forget_memo(&mut self.memos, id, hash).is_some_and(|kept| crate::memo::claimed(&kept)) {
 			let mut element = self.nodes[&id].element.clone();
 			element.children = children
 				.iter()
@@ -485,6 +508,7 @@ impl Tree {
 					self.enlist_bound(id);
 				}
 
+				element.release();
 				return id;
 			}
 
@@ -510,15 +534,25 @@ impl Tree {
 		// Only a subtree without regions can be kept: a region subscribes
 		// as it builds.
 		if self.regions.len() == regions {
-			self.memos.insert(
-				memo.hash(),
-				crate::memo::Kept {
-					id,
-					kind,
-					keying,
-					bound: self.bound.len() > bound,
-				},
-			);
+			let kept = crate::memo::Kept {
+				id,
+				kind,
+				keying,
+				bound: self.bound.len() > bound,
+				claimed: 0,
+			};
+
+			// An entry this render claimed stays claimed when its element is
+			// built again elsewhere.
+			match self.memos.entry(memo.hash()) {
+				std::collections::hash_map::Entry::Occupied(mut entry) => {
+					let claimed = entry.get().claimed;
+					entry.insert(crate::memo::Kept { claimed, ..kept });
+				}
+				std::collections::hash_map::Entry::Vacant(entry) => {
+					entry.insert(kept);
+				}
+			}
 		}
 
 		id
@@ -602,7 +636,7 @@ impl Tree {
 			crate::wire::encode_binary_into(
 				&mut self.wire_arena,
 				&node.element.props,
-				sent_style(&node.element.style),
+				sent_style(&node.element.style, node.default_style),
 				node.element.classes().classes(),
 				false,
 				None,
@@ -653,14 +687,16 @@ impl Tree {
 				self.bound.push(prev_id);
 			}
 
+			let default_style = element.style.is_default();
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element);
 
 			if changed {
 				let prev_rive = node.element.props.rive.as_deref();
-				let wire = encode_node_wire(&mut self.wire_arena, &element, prev_rive);
+				let wire =
+					encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive);
 				self.build_ops.push(BuildOp {
 					id: prev_id,
 					kind,
@@ -674,7 +710,7 @@ impl Tree {
 				release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
 			}
 
-			node.element = element;
+			node.show(element, default_style);
 			return prev_id;
 		}
 
@@ -770,10 +806,12 @@ impl Tree {
 			children_changed = false;
 		}
 
+		let default_style = element.style.is_default();
+
 		if is_new {
-			let wire = Some(encode_node_wire(&mut self.wire_arena, &element, None));
+			let wire = encode_node_wire(&mut self.wire_arena, &element, default_style, None);
 			self.build_ops[op_index].children_changed = children_changed;
-			self.build_ops[op_index].wire = wire;
+			self.build_ops[op_index].wire = Some(wire);
 			let key = element.keying.key();
 			self.nodes.insert(
 				id,
@@ -782,22 +820,23 @@ impl Tree {
 					parent,
 					children,
 					key,
+					default_style,
 				},
 			);
 		} else {
 			let node = self.nodes.get_mut(&id).expect("reused node exists");
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element);
 			let wire = changed.then(|| {
 				let prev_rive = node.element.props.rive.as_deref();
-				encode_node_wire(&mut self.wire_arena, &element, prev_rive)
+				encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
 			});
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
 			node.key = element.keying.key();
-			node.element = element;
+			node.show(element, default_style);
 			node.parent = parent;
 			node.children = children;
 		}
@@ -934,15 +973,16 @@ impl Tree {
 			previous.is_none_or(|(_, node)| node.children != children) && !children.is_empty();
 
 		// Comparing shared drawings avoids serializing unchanged paths.
+		let default_style = element.style.is_default();
 		let changed = previous.is_none_or(|(_, node)| {
 			!node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element)
 		});
 		let wire = changed.then(|| {
 			let prev_rive = previous.and_then(|(_, node)| node.element.props.rive.as_deref());
-			encode_node_wire(&mut self.wire_arena, &element, prev_rive)
+			encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
 		});
 		self.build_ops[op_index].children_changed = children_changed;
 		self.build_ops[op_index].wire = wire;
@@ -954,6 +994,7 @@ impl Tree {
 				parent,
 				children,
 				key,
+				default_style,
 			},
 		);
 		id
@@ -1027,6 +1068,65 @@ pub(super) fn invoke(event: &NativeEvent, handlers: &[Vec<HandlerEntry>]) -> Eve
 }
 
 /// Interprets only the payload schema belonging to the selected ABI event.
+/// The offsets of a scroll payload in the exact shape hosts send,
+/// `{"x":<number>,"y":<number>}`, read without a JSON parser: a scroll step
+/// sends one, and the general parser costs several times the reading inside
+/// the native guest's interpreter. Any other shape returns `None`, for the
+/// caller to parse as JSON.
+fn scroll_offsets(payload: &[u8]) -> Option<(f32, f32)> {
+	let rest = payload.strip_prefix(b"{\"x\":")?;
+	let rest = rest.strip_suffix(b"}")?;
+	let split = rest.iter().position(|&byte| byte == b',')?;
+	let (x, y) = rest.split_at(split);
+	let y = y.strip_prefix(b",\"y\":")?;
+	let number = |bytes: &[u8]| {
+		plain_f32(bytes).or_else(|| std::str::from_utf8(bytes).ok()?.parse::<f32>().ok())
+	};
+	Some((number(x)?, number(y)?))
+}
+
+/// A number written as plain digits with an optional sign and fraction,
+/// `-?[0-9]+(\.[0-9]+)?`, when one division converts it exactly: its digits
+/// read as an integer fit an `f32`'s mantissa, and its scale is a power of
+/// ten an `f32` holds, so the quotient is the correctly rounded value, as
+/// the full parser would find it (Clinger's fast path). Scroll offsets are
+/// written this way; anything else is `None`, for the full parser.
+fn plain_f32(bytes: &[u8]) -> Option<f32> {
+	/// The powers of ten an `f32` holds exactly.
+	const SCALES: [f32; 11] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
+
+	let (negative, digits) = match bytes.split_first()? {
+		(b'-', rest) => (true, rest),
+		_ => (false, bytes),
+	};
+	let (whole, fraction) = match digits.iter().position(|&byte| byte == b'.') {
+		Some(point) => (&digits[..point], &digits[point + 1..]),
+		None => (digits, &[][..]),
+	};
+
+	if whole.is_empty() || (fraction.is_empty() && whole.len() < digits.len()) {
+		return None;
+	}
+
+	let mut mantissa = 0u32;
+
+	for &byte in whole.iter().chain(fraction) {
+		if !byte.is_ascii_digit() {
+			return None;
+		}
+
+		mantissa = mantissa * 10 + u32::from(byte - b'0');
+
+		if mantissa > 1 << f32::MANTISSA_DIGITS {
+			return None;
+		}
+	}
+
+	#[expect(clippy::cast_precision_loss, reason = "the mantissa fits in 24 bits")]
+	let value = mantissa as f32 / *SCALES.get(fraction.len())?;
+	Some(if negative { -value } else { value })
+}
+
 pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	#[derive(Deserialize)]
 	struct Text {
@@ -1063,7 +1163,10 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 		3 => Some(NativeEvent::Focus),
 		4 => Some(NativeEvent::Blur),
 		5 => {
-			let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+			let (x, y) = scroll_offsets(payload).or_else(|| {
+				let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+				Some((x, y))
+			})?;
 
 			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
 				offset_x: x,
@@ -1124,25 +1227,24 @@ fn release_leaf_memo(
 	committed: &Element,
 ) {
 	if let Some(memo) = committed.memo
-		&& forget_memo(memos, id, memo.hash())
-		&& crate::memo::claimed(memo.hash())
+		&& forget_memo(memos, id, memo.hash()).is_some_and(|kept| crate::memo::claimed(&kept))
 	{
 		rescued.insert(memo.hash(), committed.clone());
 	}
 }
 
 /// Drops the memo entry `hash` when it names the node `id`, which committed
-/// that memo element. Returns whether it did.
-fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> bool {
+/// that memo element. Returns the entry it dropped.
+fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> Option<crate::memo::Kept> {
 	// One probe for the usual case, the entry naming `id`; `entry` would
 	// also reserve room for an insert this never makes.
 	match memos.remove(&hash) {
-		Some(kept) if kept.id == id => true,
+		Some(kept) if kept.id == id => Some(kept),
 		Some(other) => {
 			memos.insert(hash, other);
-			false
+			None
 		}
-		None => false,
+		None => None,
 	}
 }
 
@@ -1194,6 +1296,7 @@ fn depth_of(tree: &Tree, id: i64) -> usize {
 }
 
 /// The codes of the native UI ABI, independent of enum declaration order.
+#[inline]
 fn kind_code(kind: NativeKind) -> i32 {
 	crate::wire::kind_code(kind)
 		.unwrap_or_else(|| panic!("custom widget `{kind}` has no native guest ABI code"))

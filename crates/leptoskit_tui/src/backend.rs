@@ -810,7 +810,11 @@ mod tests {
 			unreachable!();
 		};
 		let props = NativeProps {
-			value: Some("hello".into()),
+			rare: leptoskit_native::RareProps {
+				value: Some("hello".into()),
+				..leptoskit_native::RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
 		};
 

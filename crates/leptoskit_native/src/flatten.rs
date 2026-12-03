@@ -58,6 +58,31 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 	// listed — including a newly added field — disqualifies flattening,
 	// which is the safe default.
 	let NativeProps {
+		text,
+		source,
+		// Inherited to descendants, so a container draws none of them.
+		color: _,
+		background,
+		enabled: _,
+		accessibility_label,
+		aria,
+		id,
+		corner_radius,
+		border_width,
+		border_color,
+		opacity,
+		hidden,
+		clip,
+		font_size: _,
+		font_weight: _,
+		line_height: _,
+		italic,
+		font_family: _,
+		text_align: _,
+		direction: _,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -65,8 +90,6 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		map,
 		live_photo,
 		canvist_editor,
-		text,
-		source,
 		placeholder,
 		autocomplete,
 		keyboard,
@@ -82,30 +105,10 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		progress,
 		running,
 		drawing,
-		// Inherited to descendants, so a container draws none of them.
-		color: _,
-		background,
-		enabled: _,
-		accessibility_label,
-		aria,
-		id,
-		corner_radius,
-		border_width,
 		border_widths,
-		border_color,
-		opacity,
 		transform,
 		animation,
-		hidden,
-		clip,
-		font_size: _,
-		font_weight: _,
-		line_height: _,
-		italic,
-		font_family: _,
 		spans,
-		text_align: _,
-		direction: _,
 		focused,
 		focus_request,
 		reveal,
@@ -118,7 +121,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		// Read from the root by the surface; it draws nothing.
 		appearance: _,
 		extra,
-	} = props;
+	} = rare.get();
 
 	rive.is_none()
 		&& scene3d.is_none()

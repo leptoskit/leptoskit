@@ -14,7 +14,7 @@ The browser benchmarks in the parent directory cover the web. A native app is di
 
 ## Run it
 
-The harness builds the guests and embeds them (`build.rs` reads `LEPTOSKIT_BENCH_GUEST_WASM`, `LEPTOSKIT_BENCH_COUNTER_WASM`, and `LEPTOSKIT_BENCH_SCREEN_WASM`, so the binary carries its workload onto a device), then runs the binary and writes one `BenchmarkRun` JSON:
+The harness builds the guests the way `lk` builds an app's native guest for release, with fat LTO and one codegen unit, and embeds them (`build.rs` reads `LEPTOSKIT_BENCH_GUEST_WASM`, `LEPTOSKIT_BENCH_COUNTER_WASM`, and `LEPTOSKIT_BENCH_SCREEN_WASM`, so the binary carries its workload onto a device), then runs the binary and writes one `BenchmarkRun` JSON:
 
 ```sh
 devenv shell benchmark:native               # this host, into benchmarks/results/native-host.json

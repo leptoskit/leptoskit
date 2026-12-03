@@ -334,6 +334,112 @@ impl From<Color> for PropValue {
 	serde(default)
 )]
 pub struct NativeProps {
+	/// The text content of `Text`, `TextRun`, `TextInput`, and `Button`.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub text: Option<String>,
+	/// The image or content source URI.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub source: Option<String>,
+	/// The foreground color.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub color: Option<Color>,
+	/// The background color.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub background: Option<Color>,
+	/// Whether the widget accepts interaction.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub enabled: Option<bool>,
+	/// An accessibility label read by screen readers; the accessible name
+	/// when visible text does not name the widget.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub accessibility_label: Option<String>,
+	/// The ARIA properties beyond the name: roles, states, values, live
+	/// region, and relationships. Serialized as one nested `aria` object and
+	/// omitted entirely while unset, so traffic without accessibility stays
+	/// byte-for-byte what it was. Boxed, because the recursive tree passes
+	/// keep whole elements on their stacks and a deep tree must render inside
+	/// a default thread stack.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub aria: Option<Box<Aria>>,
+	/// A stable identifier unique within the tree, for ARIA relationships and
+	/// the DOM `id` attribute.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub id: Option<String>,
+	/// The radius of the widget's rounded corners, in layout units.
+	///
+	/// Content is clipped to the rounded shape, so an image inside a rounded
+	/// view gets rounded corners too.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub corner_radius: Option<f32>,
+	/// The width of the border stroke drawn inside the widget's bounds.
+	///
+	/// This is purely visual: the layout border lives in the yoga
+	/// [`Style`](leptoskit_yoga::Style) and is set separately when the stroke
+	/// should take space.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub border_width: Option<f32>,
+	/// The color of the border stroke.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub border_color: Option<Color>,
+	/// The widget's opacity, from `0.0` (transparent) to `1.0` (opaque),
+	/// applied to the widget and everything inside it.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub opacity: Option<f32>,
+	/// Whether the widget and its descendants are hidden. Unset means visible.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub hidden: Option<bool>,
+	/// Whether content is clipped to the widget's bounds. Rounded corners
+	/// also clip content, even when this is unset or `false`.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub clip: Option<bool>,
+	/// The font size of `Text`, `TextInput`, and `Button`, in layout units.
+	///
+	/// Unset means [`TextStyle::DEFAULT_FONT_SIZE`].
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_size: Option<f32>,
+	/// The font weight of `Text`, `TextInput`, and `Button`.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_weight: Option<FontWeight>,
+	/// The height of each line of a `Text` or `Button` label. Unset keeps
+	/// the font's own line height. Native text fields keep their platform's
+	/// single-line height.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub line_height: Option<LineHeight>,
+	/// Whether text draws in the font's italic style. Unset means upright.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub italic: Option<bool>,
+	/// The family text draws in, set by the `font-*` family utilities and
+	/// inherited like the other font properties. Unset means the system
+	/// font.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_family: Option<FontFamily>,
+	/// The horizontal alignment of text within the widget.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub text_align: Option<TextAlign>,
+	/// The resolved writing direction for native text. The renderer derives
+	/// this from the element's layout direction before committing props.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub direction: Option<Direction>,
+	/// The props few widgets set: media sessions, text input options,
+	/// controls, drawings, motion, requests, overlays, and `extra`. They are
+	/// kept behind one pointer that stays unset until one is set, so the
+	/// common widget stays small and cheap to compare, copy, and drop.
+	/// [`NativeProps`] reaches each by its own name, as `props.checked`,
+	/// through `Deref`.
+	#[cfg_attr(feature = "serde", serde(flatten))]
+	pub rare: Rare,
+}
+
+/// The props few widgets set, which [`NativeProps`] keeps in [`Rare`] and
+/// reaches by name through `Deref`: `props.checked` reads
+/// `props.rare.checked`.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(default)
+)]
+pub struct RareProps {
 	/// Rive content and controlled input updates. Rendering stays in the host.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub rive: Option<Box<leptoskit_rive::Playback>>,
@@ -363,19 +469,13 @@ pub struct NativeProps {
 	/// document never travels through props.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub canvist_editor: Option<u32>,
-	/// The text content of `Text`, `TextRun`, `TextInput`, and `Button`.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub text: Option<String>,
-	/// The image or content source URI.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub source: Option<String>,
 	/// The placeholder for `TextInput`.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub placeholder: Option<String>,
 	/// What a browser may suggest for `TextInput`, as HTML's `autocomplete`,
 	/// such as `email`, or `username webauthn`, which offers saved
 	/// passkeys. Native platforms read the account and password tokens
-	/// through [`text_content`](Self::text_content).
+	/// through [`text_content`](NativeProps::text_content).
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub autocomplete: Option<String>,
 	/// Which keyboard a `TextInput` asks its platform for, set by
@@ -430,60 +530,15 @@ pub struct NativeProps {
 	/// cloning and diffing props never copies its paths.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub drawing: Option<Drawing>,
-	/// The foreground color.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub color: Option<Color>,
-	/// The background color.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub background: Option<Color>,
-	/// Whether the widget accepts interaction.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub enabled: Option<bool>,
-	/// An accessibility label read by screen readers; the accessible name
-	/// when visible text does not name the widget.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub accessibility_label: Option<String>,
-	/// The ARIA properties beyond the name: roles, states, values, live
-	/// region, and relationships. Serialized as one nested `aria` object and
-	/// omitted entirely while unset, so traffic without accessibility stays
-	/// byte-for-byte what it was. Boxed, because the recursive tree passes
-	/// keep whole elements on their stacks and a deep tree must render inside
-	/// a default thread stack.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub aria: Option<Box<Aria>>,
-	/// A stable identifier unique within the tree, for ARIA relationships and
-	/// the DOM `id` attribute.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub id: Option<String>,
-	/// The radius of the widget's rounded corners, in layout units.
-	///
-	/// Content is clipped to the rounded shape, so an image inside a rounded
-	/// view gets rounded corners too.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub corner_radius: Option<f32>,
-	/// The width of the border stroke drawn inside the widget's bounds.
-	///
-	/// This is purely visual: the layout border lives in the yoga
-	/// [`Style`](leptoskit_yoga::Style) and is set separately when the stroke
-	/// should take space.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub border_width: Option<f32>,
 	/// Per-edge border widths, set by the edge utilities (`border-l-2`,
 	/// `border-t`, …). Unset means every edge uses
-	/// [`border_width`](Self::border_width); read both through
-	/// [`border_edges`](Self::border_edges).
+	/// [`border_width`](NativeProps::border_width); read both through
+	/// [`border_edges`](NativeProps::border_edges).
 	///
 	/// Backends without per-edge strokes leave a per-edge border undrawn
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
-	/// The color of the border stroke.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub border_color: Option<Color>,
-	/// The widget's opacity, from `0.0` (transparent) to `1.0` (opaque),
-	/// applied to the widget and everything inside it.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub opacity: Option<f32>,
 	/// Moves, scales, and rotates the widget's drawing around its center,
 	/// without changing its layout. Platforms apply it on their compositor.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -491,53 +546,18 @@ pub struct NativeProps {
 	/// How the widget animates: transitions between property values,
 	/// keyframes, entering and exiting, and layout changes. The platform
 	/// runs every animation itself, so the guest does no work per frame.
-	/// Boxed, like [`aria`](Self::aria), so widgets without animation stay
-	/// small.
+	/// Boxed, like [`aria`](NativeProps::aria), so widgets without animation
+	/// stay small.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub animation: Option<Box<crate::Animation>>,
-	/// Whether the widget and its descendants are hidden. Unset means visible.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub hidden: Option<bool>,
-	/// Whether content is clipped to the widget's bounds. Rounded corners
-	/// also clip content, even when this is unset or `false`.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub clip: Option<bool>,
-	/// The font size of `Text`, `TextInput`, and `Button`, in layout units.
-	///
-	/// Unset means [`TextStyle::DEFAULT_FONT_SIZE`].
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub font_size: Option<f32>,
-	/// The font weight of `Text`, `TextInput`, and `Button`.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub font_weight: Option<FontWeight>,
-	/// The height of each line of a `Text` or `Button` label. Unset keeps
-	/// the font's own line height. Native text fields keep their platform's
-	/// single-line height.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub line_height: Option<LineHeight>,
-	/// Whether text draws in the font's italic style. Unset means upright.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub italic: Option<bool>,
-	/// The family text draws in, set by the `font-*` family utilities and
-	/// inherited like the other font properties. Unset means the system
-	/// font.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub font_family: Option<FontFamily>,
 	/// Styled runs of a `Text`, in reading order, set by
 	/// [`Element::spans`](crate::Element::spans).
 	///
-	/// [`text`](Self::text) always holds the runs joined together, so
+	/// [`text`](NativeProps::text) always holds the runs joined together, so
 	/// measurement, accessibility, and backends that draw one style per label
 	/// see the same characters the styled runs paint.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub spans: Option<Vec<TextSpan>>,
-	/// The horizontal alignment of text within the widget.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub text_align: Option<TextAlign>,
-	/// The resolved writing direction for native text. The renderer derives
-	/// this from the element's layout direction before committing props.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub direction: Option<Direction>,
 	/// Whether the widget should hold keyboard focus, set by
 	/// [`Element::focused`](crate::Element::focused). While this is `true`,
 	/// a backend that owns focus moves it here after each commit, the way a
@@ -577,8 +597,8 @@ pub struct NativeProps {
 	/// [`Element::timeline`](crate::Element::timeline), and
 	/// [`Element::stagger`](crate::Element::stagger). Motion is a web feature
 	/// today: native hosts show the resting pose, so it is never serialized
-	/// for them. Boxed, as [`aria`](Self::aria) is, so trees without motion
-	/// stay small.
+	/// for them. Boxed, as [`aria`](NativeProps::aria) is, so trees without
+	/// motion stay small.
 	#[cfg_attr(feature = "serde", serde(skip))]
 	pub motion: Option<Box<crate::motion::MotionProps>>,
 	/// The app's light or dark choice, which overrides the device's for the
@@ -591,6 +611,152 @@ pub struct NativeProps {
 	/// Platform-specific properties, keyed by name.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeMap::is_empty"))]
 	pub extra: BTreeMap<String, PropValue>,
+}
+
+impl RareProps {
+	/// Every rare prop unset.
+	pub const EMPTY: Self = Self {
+		rive: None,
+		scene3d: None,
+		video: None,
+		camera: None,
+		map: None,
+		live_photo: None,
+		canvist_editor: None,
+		placeholder: None,
+		autocomplete: None,
+		keyboard: None,
+		read_only: None,
+		max_length: None,
+		capitalize: None,
+		autocorrect: None,
+		submit_label: None,
+		value: None,
+		checked: None,
+		radio_group: None,
+		slider: None,
+		progress: None,
+		running: None,
+		drawing: None,
+		border_widths: None,
+		transform: None,
+		animation: None,
+		spans: None,
+		focused: None,
+		focus_request: None,
+		reveal: None,
+		scroll_offset: None,
+		overlay: None,
+		motion: None,
+		appearance: None,
+		extra: BTreeMap::new(),
+	};
+}
+
+/// The shared all-unset rare props, so an unset [`Rare`] needs no
+/// allocation to read.
+static EMPTY_RARE: RareProps = RareProps::EMPTY;
+
+/// Where [`NativeProps`] keeps its [`RareProps`]: unset, allocating nothing,
+/// until one is set. An unset slot and one holding only unset props are
+/// equal.
+#[derive(Clone, Default)]
+pub struct Rare(Option<Box<RareProps>>);
+
+impl Rare {
+	/// The rare props, all unset when none was ever set.
+	#[must_use]
+	pub fn get(&self) -> &RareProps {
+		self.0.as_deref().unwrap_or(&EMPTY_RARE)
+	}
+
+	/// The rare props to change, allocated on first use.
+	pub fn get_mut(&mut self) -> &mut RareProps {
+		self.0.get_or_insert_with(Box::default)
+	}
+
+	/// The rare props, only when some were set: code that reads several
+	/// of them checks once for widgets that set none.
+	#[must_use]
+	pub fn get_if_set(&self) -> Option<&RareProps> {
+		self.0.as_deref()
+	}
+
+	/// The rare props to change, only when some were set: changes that
+	/// clear props have nothing to clear in an unset slot.
+	pub fn get_mut_if_set(&mut self) -> Option<&mut RareProps> {
+		self.0.as_deref_mut()
+	}
+
+	/// The rare props, taken out of their box: what code that owns the
+	/// props reads once it has read everything else.
+	#[must_use]
+	pub fn into_props(self) -> RareProps {
+		self.0.map(|props| *props).unwrap_or_default()
+	}
+
+	/// Whether no rare prop was ever set here. A set slot may still hold
+	/// only unset props.
+	#[must_use]
+	pub fn is_unset(&self) -> bool {
+		self.0.is_none()
+	}
+}
+
+impl From<RareProps> for Rare {
+	/// Keeps `props`, or nothing when every prop is unset.
+	fn from(props: RareProps) -> Self {
+		if props == RareProps::EMPTY {
+			Self(None)
+		} else {
+			Self(Some(Box::new(props)))
+		}
+	}
+}
+
+impl PartialEq for Rare {
+	fn eq(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(None, None) => true,
+			_ => self.get() == other.get(),
+		}
+	}
+}
+
+impl fmt::Debug for Rare {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.get().fmt(formatter)
+	}
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for Rare {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		self.get().serialize(serializer)
+	}
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Rare {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		RareProps::deserialize(deserializer).map(Self::from)
+	}
+}
+
+impl std::ops::Deref for NativeProps {
+	type Target = RareProps;
+
+	fn deref(&self) -> &RareProps {
+		self.rare.get()
+	}
+}
+
+impl std::ops::DerefMut for NativeProps {
+	/// Allocates the rare props on first use, so code that may only clear
+	/// one should check [`Rare::get_mut_if_set`] first.
+	fn deref_mut(&mut self) -> &mut RareProps {
+		self.rare.get_mut()
+	}
 }
 
 /// The shared all-unset ARIA group, so `None` needs no allocation. A static
@@ -646,7 +812,7 @@ pub enum LinkTarget {
 }
 
 impl LinkTarget {
-	/// The name stored in [`NativeProps::extra`].
+	/// The name stored in [`RareProps::extra`].
 	const fn wire_name(self) -> &'static str {
 		match self {
 			Self::SameTab => "same_tab",
@@ -656,20 +822,20 @@ impl LinkTarget {
 }
 
 impl NativeProps {
-	/// The key in [`extra`](Self::extra) that holds the file name of a
+	/// The key in [`extra`](RareProps::extra) that holds the file name of a
 	/// download link.
 	pub const DOWNLOAD: &'static str = "download";
-	/// The key in [`extra`](Self::extra) that holds a link target.
+	/// The key in [`extra`](RareProps::extra) that holds a link target.
 	pub const HREF: &'static str = "href";
-	/// The key in [`extra`](Self::extra) that holds where a link opens.
+	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
-	/// The key in [`extra`](Self::extra) that holds a date or time field's
+	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
 	/// latest value, set by [`Element::max`](crate::Element::max).
 	pub const MAX: &'static str = "max";
-	/// The key in [`extra`](Self::extra) that holds a date or time field's
+	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
 	/// earliest value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
-	/// The key in [`extra`](Self::extra) that holds a test identifier.
+	/// The key in [`extra`](RareProps::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
 
 	/// The widget's animation, created empty if it has none.
@@ -681,14 +847,17 @@ impl NativeProps {
 	/// run: finite values, bounded durations, and a capped keyframe count.
 	/// An animation that animates nothing is dropped.
 	pub(crate) fn sanitize_motion(&mut self) {
-		self.transform = self
+		let Some(rare) = self.rare.get_mut_if_set() else {
+			return;
+		};
+		rare.transform = rare
 			.transform
 			.map(|transform| transform.sanitized())
 			.filter(|transform| !transform.is_identity());
 
-		if let Some(animation) = self.animation.as_deref() {
+		if let Some(animation) = rare.animation.as_deref() {
 			let animation = animation.sanitized();
-			self.animation = (!animation.is_empty()).then(|| Box::new(animation));
+			rare.animation = (!animation.is_empty()).then(|| Box::new(animation));
 		}
 	}
 
@@ -704,8 +873,8 @@ impl NativeProps {
 	/// The link target set by [`Element::href`](crate::Element::href), when
 	/// it is a relative reference or uses HTTP(S), mailto, tel, or sms.
 	/// Empty targets, whitespace, controls, backslashes, and other schemes
-	/// return `None`, including when supplied through [`extra`](Self::extra)
-	/// or deserialization.
+	/// return `None`, including when supplied through
+	/// [`extra`](RareProps::extra) or deserialization.
 	#[must_use]
 	pub fn href(&self) -> Option<&str> {
 		match self.extra.get(Self::HREF) {
@@ -716,7 +885,7 @@ impl NativeProps {
 
 	/// Where the link opens, as set by
 	/// [`Element::target`](crate::Element::target). Anything else in
-	/// [`extra`](Self::extra) reads as [`LinkTarget::SameTab`].
+	/// [`extra`](RareProps::extra) reads as [`LinkTarget::SameTab`].
 	#[must_use]
 	pub fn link_target(&self) -> LinkTarget {
 		match self.extra.get(Self::LINK_TARGET) {
@@ -753,9 +922,9 @@ impl NativeProps {
 
 	/// The earliest value of a date or time field, set by
 	/// [`Element::min`](crate::Element::min), when its
-	/// [`keyboard`](Self::keyboard) is a date or time kind and the bound has
-	/// that kind's shape. Anything else is no bound, as a browser ignores a
-	/// `min` it can't read.
+	/// [`keyboard`](RareProps::keyboard) is a date or time kind and the bound
+	/// has that kind's shape. Anything else is no bound, as a browser
+	/// ignores a `min` it can't read.
 	#[must_use]
 	pub fn min(&self) -> Option<&str> {
 		self.date_time_bound(Self::MIN)
@@ -823,7 +992,7 @@ impl NativeProps {
 	}
 
 	/// What a text field holds, read from the first
-	/// [`autocomplete`](Self::autocomplete) token a password manager
+	/// [`autocomplete`](RareProps::autocomplete) token a password manager
 	/// understands on every platform, so a native field can say what to fill.
 	#[must_use]
 	pub fn text_content(&self) -> Option<TextContent> {
