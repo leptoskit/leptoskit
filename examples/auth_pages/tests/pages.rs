@@ -927,7 +927,7 @@ fn status(password: bool) -> MfaStatus {
 /// A field's kind and `autocomplete` hint, found by its accessible name.
 fn field(shown: &Shown, label: &str) -> (NativeKind, Option<String>) {
 	let widget = shown.tester.find(&Finder::label(label)).unwrap();
-	(widget.kind, widget.props.autocomplete)
+	(widget.kind, widget.props.autocomplete.clone())
 }
 
 #[tokio::test]
