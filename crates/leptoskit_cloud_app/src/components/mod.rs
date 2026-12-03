@@ -8,6 +8,7 @@
 
 mod chips;
 mod command_block;
+mod icons;
 mod mark;
 mod qr;
 mod sheet;
@@ -23,6 +24,10 @@ pub use chips::ShippingChip;
 pub use chips::env_pill;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
+pub use icons::ICON_BIN;
+pub use icons::ICON_PENCIL;
+pub use icons::IconTone;
+pub use icons::icon_button;
 use leptoskit::native::Live;
 use leptoskit::prelude::*;
 pub use mark::ICON_ACCOUNT;
@@ -310,4 +315,15 @@ pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Elem
 		.child(Text(label).class(style::LABEL).aria_hidden(true))
 		.child(input)
 		.children(error.map(|error| problem(error).id(error_id)))
+}
+
+/// A field being edited with its buttons on one line under it, Save first,
+/// at every width. The label and field take the row's full width, and the
+/// error [`field`] puts under the field sits between it and the buttons.
+pub fn field_with_buttons(field: Element, buttons: impl IntoIterator<Item = Element>) -> Element {
+	View().class("flex-col gap-3 w-full").child(field).child(
+		View()
+			.class("flex-row items-center gap-2")
+			.children(buttons),
+	)
 }

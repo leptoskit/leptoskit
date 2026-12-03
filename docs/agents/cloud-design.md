@@ -1412,7 +1412,7 @@ Sep 2026   $23.40   Paid    PDF ↗
 ### 14.5 Account: `/account`
 
 - **You**: name and email.
-- **Sign-in methods**: GitHub, Google and email, each linked or **Link**; passkeys as a list (device name, added, last used, **Remove**) with **Add a passkey** (`add_passkey`); Solana wallets linked (`link_wallet`), shown by short address.
+- **Sign-in methods**: GitHub, Google and email, each linked or **Link**; passkeys as a list (name, added, last used), each with a pencil button that renames it in place (`rename_passkey`) and a bin button that asks "Remove …?" in the row before removing it (`remove_passkey`), and **Add a passkey**, which asks for the new passkey's name, starting from the one the server would give it, before the browser asks for the passkey (`add_passkey`); Solana wallets linked (`link_wallet`), shown by short address.
 - **Signed in on**: sessions and CLI devices from `devices` ("ana-mbp · lk cloud 0.9.0 · used 2 minutes ago", **Sign out**), so a lost laptop's CLI can be cut off here.
 - **Sign out** at the bottom.
 

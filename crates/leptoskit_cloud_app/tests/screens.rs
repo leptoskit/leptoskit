@@ -15,12 +15,14 @@ use leptoskit::auth::IdentityInfo;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::RenamePasskey;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::leptos::prelude::Owner;
 use leptoskit::leptos::prelude::untrack;
 use leptoskit::native::Color;
+use leptoskit::native::KeyPress;
 use leptoskit::native::NativeKind;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
@@ -40,6 +42,7 @@ use leptoskit_cloud_app::components::QrCode;
 use leptoskit_cloud_app::components::ShippingChip;
 use leptoskit_cloud_app::components::Turned;
 use leptoskit_cloud_app::console::Console;
+use leptoskit_cloud_app::console::PasskeyEdit;
 use leptoskit_cloud_app::console::Services;
 use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
@@ -51,6 +54,7 @@ use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
+use leptoskit_cloud_app::screens::account;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
@@ -339,6 +343,17 @@ impl Screen {
 		width: f32,
 		view: impl Fn(&Console, &Navigation) -> Element + 'static,
 	) -> Self {
+		Self::view_on(Route::Home, world, width, view)
+	}
+
+	/// Draws with `view` in place of `route`'s page, with the queries `route`
+	/// asks for, such as the account page's with what only a browser offers.
+	fn view_on(
+		route: Route,
+		world: &World,
+		width: f32,
+		view: impl Fn(&Console, &Navigation) -> Element + 'static,
+	) -> Self {
 		still();
 		style::install(Appearance::Light);
 		let owner = Owner::new();
@@ -346,7 +361,7 @@ impl Screen {
 			let client = QueryClient::new();
 			client.provide();
 			world.fill(&client);
-			let navigation = Navigation::new(Route::Home);
+			let navigation = Navigation::new(route);
 			let console = Console::new(
 				&navigation,
 				Services::default(),
@@ -1519,4 +1534,313 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 		.tester
 		.get_by_text("Manage on chain with the CLI: lk cloud billing solana resume --org acme")
 		.expect("keeps CLI resume fallback");
+}
+
+fn passkey(id: &str, name: &str) -> PasskeyInfo {
+	serde_json::from_value(json!({
+		"id": id,
+		"name": name,
+		"backed_up": true,
+		"created_at": "2026-11-18T09:00:00Z",
+		"last_used_at": "2026-11-20T09:00:00Z",
+	}))
+	.expect("a passkey")
+}
+
+/// Ana's account page with two passkeys, in a browser that can add one.
+fn with_passkeys(width: f32) -> Screen {
+	let current: leptoskit::auth::Device = serde_json::from_value(json!({
+		"id": "00000000-0000-4000-8000-000000000001",
+		"account_id": "00000000-0000-4000-8000-000000000002",
+		"aal": "aal2",
+		"authenticated_at": "2026-11-18T09:00:00Z",
+		"mfa_at": "2026-11-18T09:00:00Z",
+		"last_seen_at": "2026-11-18T09:00:00Z",
+		"idle_expires_at": "2026-12-18T09:00:00Z",
+		"expires_at": "2027-02-18T09:00:00Z",
+		"device": "Firefox on macOS",
+		"revoked_at": null,
+		"created_at": "2026-11-18T09:00:00Z",
+		"current": true,
+	}))
+	.expect("a device");
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(vec![
+			passkey("00000000-0000-4000-8000-0000000000a1", "Work laptop"),
+			passkey("00000000-0000-4000-8000-0000000000a2", "Phone"),
+		]),
+		devices: Some(vec![current]),
+		..World::ana(Vec::new())
+	};
+	Screen::view_on(Route::Account, &world, width, |console, navigation| {
+		let mut page = account::AccountPage::read(console);
+		// Adding needs a browser; the tests draw headless.
+		page.can_add_passkey = true;
+		account::view(console, navigation, &page)
+	})
+}
+
+fn work_laptop() -> leptoskit::db::Id<leptoskit::auth::Passkey> {
+	passkey("00000000-0000-4000-8000-0000000000a1", "Work laptop").id
+}
+
+#[test]
+fn passkeys_have_rename_and_remove_icons_and_a_name_before_adding() {
+	snapshot_screen("account_passkeys", with_passkeys);
+
+	let mut screen = with_passkeys(DESKTOP);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Rename Work laptop"));
+	assert!(semantics.contains("Remove Work laptop"));
+
+	let states = [
+		(
+			"account_passkey_naming",
+			PasskeyEdit::Naming("Passkey on Firefox on macOS".to_owned()),
+		),
+		(
+			"account_passkey_renaming",
+			PasskeyEdit::Renaming {
+				id: work_laptop(),
+				name: "Work laptop".to_owned(),
+			},
+		),
+		(
+			"account_passkey_removing",
+			PasskeyEdit::Removing(work_laptop()),
+		),
+	];
+
+	for (name, edit) in states {
+		screen.console.account.passkey_edit.set(edit);
+		screen.tester.pump();
+		assert_snapshot!(format!("{name}_semantics"), screen.semantics());
+		readable(screen.palette(Appearance::Light));
+		readable(screen.palette(Appearance::Dark));
+	}
+}
+
+/// Asserts a field being edited takes its row's full width, with `save` and
+/// then "Cancel" on one line under it.
+fn buttons_sit_under(screen: &Screen, field: &str, save: &str) {
+	let find = |label: &str| {
+		screen
+			.tester
+			.find(&Finder::label(label))
+			.unwrap_or_else(|error| panic!("{label}: {error}"))
+			.frame
+	};
+	let (field, save, cancel) = (find(field), find(save), find("Cancel"));
+
+	assert!(
+		save.y >= field.y + field.height,
+		"{save:?} under the field {field:?}"
+	);
+	assert!(
+		(save.y - cancel.y).abs() < 0.5,
+		"{save:?} and {cancel:?} on one line"
+	);
+	assert!(save.x < cancel.x, "{save:?} before {cancel:?}");
+	assert!(
+		field.width > save.width + cancel.width,
+		"the field {field:?} spans the row"
+	);
+}
+
+#[test]
+fn a_passkey_name_field_has_save_and_cancel_under_it_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = with_passkeys(width);
+		let account = screen.console.account;
+		account.passkey_edit.set(PasskeyEdit::Naming(
+			"Passkey on Firefox on macOS".to_owned(),
+		));
+		screen.tester.pump();
+		buttons_sit_under(&screen, "Name for the new passkey", "Create passkey");
+
+		account.passkey_edit.set(PasskeyEdit::Renaming {
+			id: work_laptop(),
+			name: "Work laptop".to_owned(),
+		});
+		screen.tester.pump();
+		buttons_sit_under(&screen, "New name for Work laptop", "Save");
+	}
+}
+
+#[test]
+fn a_new_passkey_is_named_before_the_browser_asks_for_it() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Add a passkey"))
+		.expect("pressing");
+	// The name the server would give it, which the person can keep.
+	assert_eq!(
+		account.passkey_edit.get_untracked(),
+		PasskeyEdit::Naming("Passkey on Firefox on macOS".to_owned())
+	);
+	assert!(
+		account.add_passkey.variables().is_none(),
+		"nothing asked yet"
+	);
+
+	// Escape closes the field without adding anything.
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Name for the new passkey"),
+			KeyPress::new("Escape"),
+		)
+		.expect("Escape");
+	assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+	assert!(account.add_passkey.variables().is_none());
+
+	screen
+		.tester
+		.tap(&Finder::label("Add a passkey"))
+		.expect("pressing");
+	screen
+		.tester
+		.enter_text(&Finder::label("Name for the new passkey"), "  ")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::label("Create passkey"))
+		.expect("pressing");
+	screen
+		.tester
+		.get_by_text("✕ Give the passkey a name.")
+		.expect("an empty name is refused");
+	assert!(account.add_passkey.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Name for the new passkey"), "  Desk key  ")
+		.expect("typing");
+	assert!(
+		screen
+			.tester
+			.get_by_text("✕ Give the passkey a name.")
+			.is_err(),
+		"typing clears the problem"
+	);
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Name for the new passkey"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter");
+	assert_eq!(
+		account.add_passkey.variables(),
+		Some(Some("Desk key".to_owned()))
+	);
+}
+
+#[test]
+fn a_passkey_is_renamed_in_place_by_the_servers_rules() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Rename Work laptop"))
+		.expect("pressing");
+	screen
+		.tester
+		.find(&Finder::label("New name for Work laptop"))
+		.expect("the field opens in the row");
+
+	// Over the server's 100 characters is refused before anything is sent.
+	assert_eq!(
+		account::passkey_name(&"L".repeat(101)),
+		Err("A passkey's name can be at most 100 characters.".to_owned())
+	);
+	assert_eq!(account::passkey_name(&"L".repeat(100)), Ok("L".repeat(100)));
+	screen
+		.tester
+		.enter_text(&Finder::label("New name for Work laptop"), "")
+		.expect("typing");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("New name for Work laptop"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter");
+	screen
+		.tester
+		.get_by_text("✕ Give the passkey a name.")
+		.expect("the page's problem banner says why");
+	assert!(account.rename_passkey.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("New name for Work laptop"),
+			" Laptop at home ",
+		)
+		.expect("typing");
+	screen.tester.tap(&Finder::label("Save")).expect("saving");
+	assert_eq!(
+		account.rename_passkey.variables(),
+		Some(RenamePasskey {
+			id: work_laptop(),
+			name: "Laptop at home".to_owned(),
+		})
+	);
+
+	// Cancelling leaves the name alone and puts the row back.
+	screen
+		.tester
+		.tap(&Finder::label("Rename Phone"))
+		.expect("pressing");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("New name for Phone"),
+			KeyPress::new("Escape"),
+		)
+		.expect("Escape");
+	assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+	screen
+		.tester
+		.find(&Finder::label("Rename Phone"))
+		.expect("the row is back");
+}
+
+#[test]
+fn removing_a_passkey_asks_first() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Remove Work laptop"))
+		.expect("pressing the bin");
+	screen
+		.tester
+		.get_by_text("Remove Work laptop?")
+		.expect("the row asks");
+	assert!(account.remove_passkey.variables().is_none(), "not yet");
+
+	screen
+		.tester
+		.tap(&Finder::label("Cancel"))
+		.expect("keeping it");
+	assert!(account.remove_passkey.variables().is_none());
+	screen
+		.tester
+		.find(&Finder::label("Remove Work laptop"))
+		.expect("the row is back");
+
+	screen
+		.tester
+		.tap(&Finder::label("Remove Work laptop"))
+		.expect("pressing the bin");
+	screen
+		.tester
+		.tap(&Finder::label("Remove"))
+		.expect("confirming");
+	assert_eq!(account.remove_passkey.variables(), Some(work_laptop()));
 }

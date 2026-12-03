@@ -15,6 +15,7 @@ use leptoskit::auth::Passkey;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::RenamePasskey;
 use leptoskit::auth::Session;
 use leptoskit::auth::StartProvider;
 use leptoskit::auth::WalletSettings;
@@ -207,14 +208,58 @@ pub struct AccountState {
 	pub devices: QueryHandle<Vec<leptoskit::auth::Device>, ErrorResponse>,
 	/// Adding a passkey.
 	pub add_passkey: MutationHandle<Option<String>, PasskeyAdded, ErrorResponse>,
+	/// Renaming one.
+	pub rename_passkey: MutationHandle<RenamePasskey, (), ErrorResponse>,
 	/// Removing one.
 	pub remove_passkey: MutationHandle<Id<Passkey>, (), ErrorResponse>,
+	/// What the passkey list is in the middle of: naming a new passkey,
+	/// renaming one, or asking before removing one.
+	pub passkey_edit: RwSignal<PasskeyEdit>,
+	/// What's wrong with a typed passkey name, found before anything is sent.
+	pub passkey_problem: RwSignal<Option<String>>,
+	/// The control keyboard focus goes back to when a passkey field or
+	/// question closes.
+	pub passkey_return: RwSignal<Option<PasskeyControl>>,
+	/// Moves keyboard focus into a passkey field when it opens, and back to
+	/// `passkey_return` when it closes.
+	pub passkey_focus: FocusRequest,
 	/// Signing another device out.
 	pub revoke_device: MutationHandle<Id<Session>, bool, ErrorResponse>,
 	/// Connecting GitHub or Google.
 	pub link_provider: MutationHandle<StartProvider, (), ErrorResponse>,
 	/// Signing out of this device.
 	pub sign_out: MutationHandle<(), (), ErrorResponse>,
+}
+
+/// What the account page's passkey list is in the middle of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PasskeyEdit {
+	/// Nothing: the list and the "Add a passkey" button.
+	#[default]
+	Idle,
+	/// Naming a new passkey before the browser asks for it: the name as
+	/// typed.
+	Naming(String),
+	/// Renaming `id`: the name as typed.
+	Renaming {
+		/// The passkey.
+		id: Id<Passkey>,
+		/// Its new name, as typed.
+		name: String,
+	},
+	/// Asking before removing this passkey.
+	Removing(Id<Passkey>),
+}
+
+/// A passkey control keyboard focus can go back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasskeyControl {
+	/// "Add a passkey".
+	Add,
+	/// A passkey's rename button.
+	Rename(Id<Passkey>),
+	/// A passkey's remove button.
+	Remove(Id<Passkey>),
 }
 
 /// The billing page's reads and actions.
@@ -440,7 +485,12 @@ impl AccountState {
 				QueryObserverOptions::default(),
 			),
 			add_passkey: use_mutation(leptoskit::auth::client::add_passkey()),
+			rename_passkey: use_mutation(leptoskit::auth::client::rename_passkey()),
 			remove_passkey: use_mutation(leptoskit::auth::client::remove_passkey()),
+			passkey_edit: RwSignal::new(PasskeyEdit::Idle),
+			passkey_problem: RwSignal::new(None),
+			passkey_return: RwSignal::new(None),
+			passkey_focus: FocusRequest::new(),
 			revoke_device: use_mutation(leptoskit::auth::client::revoke_device()),
 			link_provider: use_mutation(leptoskit::auth::client::link_provider()),
 			sign_out: use_mutation(leptoskit::auth::client::sign_out_mutation()),
