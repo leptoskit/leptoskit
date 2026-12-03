@@ -66,17 +66,33 @@ fn admissions_mailed(app: &App, email: &str) -> usize {
 		.count()
 }
 
-/// Waits for `email`'s admission mail, which goes once the admission has
-/// committed and so may land after the call answers, then checks exactly
-/// one went. Gives up after five seconds.
+/// How long admission mail is given to land before a test counts it. It is
+/// sent once the admission has committed, so it can land after the call
+/// answers: a mail that is never sent, or never sent twice, is only known
+/// once this has passed.
+const MAIL_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Waits for `email`'s admission mail, giving up after five seconds, then
+/// waits [`MAIL_SETTLE`] more and checks exactly one went.
 async fn mailed_once(app: &App, email: &str) {
 	let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
 	while admissions_mailed(app, email) == 0 && tokio::time::Instant::now() < deadline {
 		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 	}
+	tokio::time::sleep(MAIL_SETTLE).await;
 	assert_eq!(
 		admissions_mailed(app, email),
 		1,
+		"admission mails to {email}"
+	);
+}
+
+/// Waits [`MAIL_SETTLE`], then checks no admission mail went to `email`.
+async fn mailed_none(app: &App, email: &str) {
+	tokio::time::sleep(MAIL_SETTLE).await;
+	assert_eq!(
+		admissions_mailed(app, email),
+		0,
 		"admission mails to {email}"
 	);
 }
@@ -333,7 +349,7 @@ pub async fn admitting_someone_already_in_changes_nothing(app: &App) {
 	let plan = personal_plan(app, As::Session(&hugo)).await;
 	assert_eq!(plan["plan"], "team", "{plan}");
 	assert_eq!(plan["grant"]["trial"], false, "{plan}");
-	assert_eq!(admissions_mailed(app, "hugo@example.com"), 0);
+	mailed_none(app, "hugo@example.com").await;
 	assert_eq!(audited(app, "waitlist.admit").await, 1);
 	assert_eq!(audited(app, "plan_grant.grant").await, 1);
 	app.call(
@@ -489,7 +505,7 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 		let (answer, ()) = tokio::join!(admit, commit);
 		let admitted = answer.expect(200).json();
 		assert_eq!(admitted["skipped"]["reason"], "already_in", "{admitted}");
-		assert_eq!(admissions_mailed(app, "kim@example.com"), 0);
+		mailed_none(app, "kim@example.com").await;
 	}
 
 	// Several joins at once keep one place.

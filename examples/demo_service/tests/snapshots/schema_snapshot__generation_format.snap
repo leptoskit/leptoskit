@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "9af7714335765990417ad8f1636c9791a27cc56e863b8a1deb261754dc59371c",
+  "admin_schema_json": "338eaa7a2dd1f8f4b57ac488da7f8be1ad35567fdd0cf3c959ef71d719800383",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -74,7 +74,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
-      "grant_months_organization_id_key",
+      "grant_months_organization_id_month_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -318,7 +318,7 @@ expression: snapshot
       "live_wakes_update"
     ],
     "objects": 310,
-    "sql_sha256": "fdfab154dac3c02f81f918c2d5b8ff9fbf4cb375ee45ac9f7953560c6629f39f"
+    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -399,7 +399,7 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "5663e192eff66af49c09d458c1916bb25519f695bfe96312659790d096ac227e",
+  "fingerprint": "bcff940716e43fffb4eaa1b365dea10d5f8b4ef94666d514a73cf6cff87a446e",
   "format": 8,
   "site_sqlite_master": {
     "names": [
@@ -471,7 +471,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
-      "grant_months_organization_id_key",
+      "grant_months_organization_id_month_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -715,6 +715,6 @@ expression: snapshot
       "live_wakes_update"
     ],
     "objects": 310,
-    "sql_sha256": "fdfab154dac3c02f81f918c2d5b8ff9fbf4cb375ee45ac9f7953560c6629f39f"
+    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
   }
 }
