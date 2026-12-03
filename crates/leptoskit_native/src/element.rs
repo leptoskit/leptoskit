@@ -419,17 +419,12 @@ impl Element {
 		// The stack holds children only, so checking one node allocates
 		// nothing.
 		let mut pending = Vec::new();
-		let mut next = Some((self, button_ancestor));
+		let mut next = (!self.is_kept()).then_some((self, button_ancestor));
 		let mut ids: HashSet<&str, FastHash> = HashSet::default();
 		let mut id_refs: Vec<(&'static str, &str)> = Vec::new();
 		let mut selected_groups: HashSet<&str, FastHash> = HashSet::default();
 
 		while let Some((element, button_ancestor)) = next.take().or_else(|| pending.pop()) {
-			// A stand-in's element was checked when it was built.
-			if element.is_kept() {
-				continue;
-			}
-
 			if collect_ids
 				&& let Some(id) = element.props.id.as_deref()
 				&& !ids.insert(id)
@@ -446,10 +441,13 @@ impl Element {
 					button_ancestor
 				};
 
+			// A stand-in's element was checked when it was built, and a
+			// scrolled list's children are nearly all stand-ins.
 			pending.extend(
 				element
 					.children
 					.iter()
+					.filter(|child| !child.is_kept())
 					.map(|child| (child, button_ancestor)),
 			);
 		}
