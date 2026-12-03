@@ -88,7 +88,9 @@ leptoskit_plugin_router = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_rpc_codegen = { workspace = true, features = ["generators"] }
 leptoskit_testing = { workspace = true, features = ["native-ui", "schema"] }
-leptoskit_wasm = { workspace = true }
+# `precompile`: release builds of the desktop runners package their guest
+# compiled to machine code.
+leptoskit_wasm = { workspace = true, features = ["precompile"] }
 # The checksum App Store Connect asks for with each uploaded screenshot.
 md-5 = "0.11"
 notify = { workspace = true }

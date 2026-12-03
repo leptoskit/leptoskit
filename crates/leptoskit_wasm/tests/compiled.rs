@@ -9,6 +9,7 @@ use leptoskit_wasm::Engine;
 use leptoskit_wasm::EventKind;
 use leptoskit_wasm::WasmError;
 use leptoskit_wasm::WasmHost;
+use leptoskit_wasm::package;
 use leptoskit_wasm::precompile;
 
 /// A guest that commits one labelled view and counts its presses.
@@ -102,6 +103,45 @@ fn a_guest_compiled_for_another_target_is_refused() {
 #[test]
 fn an_interpreted_host_says_so() {
 	let host = WasmHost::headless(GUEST.as_bytes()).expect("interpret");
+	let expected =
+		if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
+			Engine::Compiled
+		} else {
+			Engine::Interpreted
+		};
+	assert_eq!(host.engine(), expected);
+}
+
+#[test]
+fn a_packaged_guest_runs_its_machine_code() {
+	let package = package(GUEST.as_bytes(), &host_target()).expect("package");
+	// SAFETY: `package` produced these bytes from this wasm.
+	let host = unsafe {
+		WasmHost::packaged(
+			leptoskit_native::HeadlessBackend::new(),
+			GUEST.as_bytes(),
+			Some(&package),
+		)
+	}
+	.expect("load the packaged guest");
+	assert_eq!(host.engine(), Engine::Compiled);
+}
+
+#[test]
+fn a_package_from_another_guest_is_skipped() {
+	// Code push replaced the guest the app shipped: the machine code packaged
+	// with the app came from the old one, so the new one is interpreted.
+	let shipped = format!("{GUEST}\n;; the build the app shipped");
+	let package = package(shipped.as_bytes(), &host_target()).expect("package");
+	// SAFETY: `package` produced these bytes in this process.
+	let host = unsafe {
+		WasmHost::packaged(
+			leptoskit_native::HeadlessBackend::new(),
+			GUEST.as_bytes(),
+			Some(&package),
+		)
+	}
+	.expect("interpret the pushed guest");
 	let expected =
 		if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
 			Engine::Compiled

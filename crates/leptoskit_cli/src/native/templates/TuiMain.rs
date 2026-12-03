@@ -91,7 +91,7 @@ mod application {
 		let (cols, rows) = terminal.size()?;
 
 		let wasm = runtime::guest("tui")?;
-		let mut host = WasmHost::new(TuiBackend::new(), &wasm)?;
+		let mut host = runtime::host(TuiBackend::new(), &wasm)?;
 
 		if let Err(error) = host.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");

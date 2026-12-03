@@ -44,7 +44,7 @@ mod application {
 		let mut backend = WindowsBackend::new()?;
 		backend.set_dpi(window.dpi());
 		let wasm = runtime::guest("windows")?;
-		let mut app = WasmHost::new(backend, &wasm)?;
+		let mut app = runtime::host(backend, &wasm)?;
 
 		if let Err(error) = app.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");
