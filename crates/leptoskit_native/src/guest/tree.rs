@@ -1264,6 +1264,7 @@ fn depth_of(tree: &Tree, id: i64) -> usize {
 }
 
 /// The codes of the native UI ABI, independent of enum declaration order.
+#[inline]
 fn kind_code(kind: NativeKind) -> i32 {
 	crate::wire::kind_code(kind)
 		.unwrap_or_else(|| panic!("custom widget `{kind}` has no native guest ABI code"))

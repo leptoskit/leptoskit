@@ -120,12 +120,42 @@ pub const KINDS: [NativeKind; 26] = [
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
+///
+/// The code is the kind's index in [`KINDS`], which a test holds this match
+/// to: a match instead of a search through the list, since a guest asks it
+/// of every element it builds.
 #[must_use]
+#[inline]
 pub fn kind_code(kind: NativeKind) -> Option<i32> {
-	KINDS
-		.iter()
-		.position(|known| *known == kind)
-		.and_then(|index| i32::try_from(index).ok())
+	Some(match kind {
+		NativeKind::View => 0,
+		NativeKind::Text => 1,
+		NativeKind::TextRun => 2,
+		NativeKind::Image => 3,
+		NativeKind::ScrollView => 4,
+		NativeKind::TextInput => 5,
+		NativeKind::Button => 6,
+		NativeKind::Switch => 7,
+		NativeKind::Checkbox => 8,
+		NativeKind::Radio => 9,
+		NativeKind::Slider => 10,
+		NativeKind::LinearProgressIndicator => 11,
+		NativeKind::ActivityIndicator => 12,
+		NativeKind::PasswordInput => 13,
+		NativeKind::Pressable => 14,
+		NativeKind::Vector => 15,
+		NativeKind::Rive => 16,
+		NativeKind::Scene3d => 17,
+		NativeKind::Video => 18,
+		NativeKind::Camera => 19,
+		NativeKind::Map => 20,
+		NativeKind::LivePhoto => 21,
+		NativeKind::TextArea => 22,
+		NativeKind::Modal => 23,
+		NativeKind::Popover => 24,
+		NativeKind::CanvistEditor => 25,
+		NativeKind::Custom(_) => return None,
+	})
 }
 
 /// The kind an ABI code names, or `None` for a code this host does not
