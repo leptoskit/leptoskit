@@ -149,7 +149,9 @@ impl Style {
 			return false;
 		}
 
-		let default = Self::default();
+		// A reference to the constant, not a copy of it: each comparison
+		// below then folds into one against a known value.
+		let default = &crate::style::DEFAULT;
 		let mask_at = out.len();
 		out.extend_from_slice(&[0; 4]);
 		let mut mask = 0;
@@ -357,11 +359,15 @@ fn put_dimension(out: &mut Vec<u8>, dimension: Dimension) {
 }
 
 /// Writes a mask of the edges that differ from `default`, then those edges.
+///
+/// `put` is generic rather than a function pointer, so each edge's write is a
+/// direct call: the native guest's interpreter runs a call through a pointer
+/// as an indirect call.
 fn put_rect<T: PartialEq + Copy>(
 	out: &mut Vec<u8>,
 	rect: &Rect<T>,
 	default: &Rect<T>,
-	put: fn(&mut Vec<u8>, T),
+	put: impl Fn(&mut Vec<u8>, T),
 ) {
 	let edges = [
 		(rect.top, default.top),

@@ -634,7 +634,7 @@ impl Default for Style {
 }
 
 /// [`Style::default`].
-const DEFAULT: Style = {
+pub(crate) const DEFAULT: Style = {
 	const AUTO: Rect<Dimension> = Rect {
 		top: Dimension::Auto,
 		right: Dimension::Auto,
