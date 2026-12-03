@@ -438,6 +438,30 @@ export function mergeResults(
 	};
 }
 
+/**
+ * The one-minute load average once it is at most `cpus`, polled every five
+ * seconds for up to `waitMs`; the last reading if it never gets there.
+ */
+async function settledLoad(cpus: number, waitMs: number): Promise<number> {
+	const deadline = Date.now() + waitMs;
+	let [load] = Deno.loadavg();
+
+	if (load > cpus) {
+		log(
+			`the load average is ${
+				load.toFixed(1)
+			} on ${cpus} cores; waiting for it to settle`,
+		);
+	}
+
+	while (load > cpus && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
+		[load] = Deno.loadavg();
+	}
+
+	return load;
+}
+
 async function main(): Promise<void> {
 	const args = parseArguments(Deno.args);
 	const platforms = list(optionalString(args, "platforms"), PLATFORMS);
@@ -453,12 +477,16 @@ async function main(): Promise<void> {
 	const record = args.flags.get("no-record") !== true;
 
 	// A loaded machine inflates every number, and unevenly: refuse to measure
-	// on one unless told to, and record the load either way.
-	const [load] = Deno.loadavg();
+	// on one unless told to, and record the load either way. Right after a
+	// build the one-minute average is still falling, so give it a few minutes.
 	const cpus = navigator.hardwareConcurrency ?? 1;
 	const measuring = args.flags.get("build-only") !== true;
+	const allowBusy = args.flags.get("allow-busy") === true;
+	const load = measuring && !allowBusy
+		? await settledLoad(cpus, 180_000)
+		: Deno.loadavg()[0];
 
-	if (measuring && load > cpus && args.flags.get("allow-busy") !== true) {
+	if (measuring && load > cpus && !allowBusy) {
 		fail(
 			`the load average is ${
 				load.toFixed(0)
