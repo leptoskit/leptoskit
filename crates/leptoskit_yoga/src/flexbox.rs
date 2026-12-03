@@ -547,15 +547,18 @@ impl Yoga {
 		inner_available: Size<AvailableSpace>,
 		external: &mut crate::ExternalMeasure<'_>,
 	) -> Size<f32> {
-		let measured = self.measure(node, inner_available, external);
-		let size = metrics.clamp(Size::new(
-			definite_border
-				.width
-				.unwrap_or(measured.width + inner_padding.horizontal()),
-			definite_border
-				.height
-				.unwrap_or(measured.height + inner_padding.vertical()),
-		));
+		// A box whose width and height are both decided takes them whatever
+		// its content measures, so it is not measured.
+		let size = metrics.clamp(match (definite_border.width, definite_border.height) {
+			(Some(width), Some(height)) => Size::new(width, height),
+			(width, height) => {
+				let measured = self.measure(node, inner_available, external);
+				Size::new(
+					width.unwrap_or(measured.width + inner_padding.horizontal()),
+					height.unwrap_or(measured.height + inner_padding.vertical()),
+				)
+			}
+		});
 		let layout = &mut self.nodes[node.0].layout;
 		layout.width = size.width;
 		layout.height = size.height;
