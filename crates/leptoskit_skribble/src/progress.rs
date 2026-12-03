@@ -19,7 +19,7 @@ use crate::ink::with_class;
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredProgress;
 ///
-/// let upload = view! { <WiredProgress label="Uploading" value=0.4 /> };
+/// let upload = WiredProgress::builder().label("Uploading").value(0.4).build();
 /// assert_eq!(upload.children.len(), 2);
 /// ```
 #[component]

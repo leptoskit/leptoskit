@@ -184,6 +184,7 @@ fn fills() -> Element {
 					.fill_style(style)
 					.fill(wash)
 					.class("w-[104px] h-[64px]")
+					.children(Fragment::new())
 					.build()
 					.into_view(),
 			)

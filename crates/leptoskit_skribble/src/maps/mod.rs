@@ -19,19 +19,19 @@
 //! pub fn city_walk(on_pin: impl Fn() + Send + Sync + 'static) -> Element {
 //! 	let start = LatLng::new(51.5074, -0.1278);
 //! 	let end = LatLng::new(51.5160, -0.1100);
-//! 	view! {
-//! 		<WiredMap
-//! 			camera=Camera::new(start, 14.0)
-//! 			width=360.0
-//! 			height=240.0
-//! 			features=vec![MapFeature::route(vec![start, end])]
-//! 			pins=vec![
-//! 				MapPin::new(start, "Start").with_category(PinCategory::Coffee).with_on_press(on_pin),
-//! 				MapPin::new(end, "Finish"),
-//! 			]
-//! 			label="A sketched walking route"
-//! 		/>
-//! 	}
+//! 	WiredMap::builder()
+//! 		.camera(Camera::new(start, 14.0))
+//! 		.width(360.0)
+//! 		.height(240.0)
+//! 		.features(vec![MapFeature::route(vec![start, end])])
+//! 		.pins(vec![
+//! 			MapPin::new(start, "Start")
+//! 				.with_category(PinCategory::Coffee)
+//! 				.with_on_press(on_pin),
+//! 			MapPin::new(end, "Finish"),
+//! 		])
+//! 		.label("A sketched walking route")
+//! 		.build()
 //! }
 //! # let _ = city_walk(|| {});
 //! ```

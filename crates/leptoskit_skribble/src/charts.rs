@@ -62,16 +62,14 @@ use crate::ink::with_class;
 /// 	Candle::new(1, 10.0, 12.0, 9.0, 11.0, 100.0),
 /// 	Candle::new(2, 11.0, 13.0, 10.0, 12.0, 120.0),
 /// ];
-/// let chart = view! {
-/// 	<WiredCandlestickChart
-/// 		candles=candles
-/// 		width=320.0
-/// 		height=200.0
-/// 		overlays=vec![Overlay::Sma(2)]
-/// 		show_volume=true
-/// 		label="Price in US dollars"
-/// 	/>
-/// };
+/// let chart = WiredCandlestickChart::builder()
+/// 	.candles(candles)
+/// 	.width(320.0)
+/// 	.height(200.0)
+/// 	.overlays(vec![Overlay::Sma(2)])
+/// 	.show_volume(true)
+/// 	.label("Price in US dollars")
+/// 	.build();
 /// assert!(chart.validate().is_ok());
 /// ```
 #[component]
@@ -142,9 +140,12 @@ pub fn WiredCandlestickChart(
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::charts::WiredLineChart;
 ///
-/// let chart = view! {
-/// 	<WiredLineChart series=vec![1.0, 3.0, 2.0, 5.0] width=240.0 height=120.0 label="Revenue" />
-/// };
+/// let chart = WiredLineChart::builder()
+/// 	.series(vec![1.0, 3.0, 2.0, 5.0])
+/// 	.width(240.0)
+/// 	.height(120.0)
+/// 	.label("Revenue")
+/// 	.build();
 /// assert!(chart.validate().is_ok());
 /// ```
 #[component]
@@ -203,14 +204,12 @@ pub fn WiredLineChart(
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::charts::WiredBarChart;
 ///
-/// let chart = view! {
-/// 	<WiredBarChart
-/// 		bars=vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)]
-/// 		width=240.0
-/// 		height=140.0
-/// 		label="Weekday change"
-/// 	/>
-/// };
+/// let chart = WiredBarChart::builder()
+/// 	.bars(vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)])
+/// 	.width(240.0)
+/// 	.height(140.0)
+/// 	.label("Weekday change")
+/// 	.build();
 /// assert!(chart.validate().is_ok());
 /// ```
 #[component]

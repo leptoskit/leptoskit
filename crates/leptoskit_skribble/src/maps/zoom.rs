@@ -25,9 +25,10 @@ use crate::ink::with_class;
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::maps::WiredMapZoomControls;
 ///
-/// let controls = view! {
-/// 	<WiredMapZoomControls zoom=12.0 on_zoom=|next: f64| println!("zoom to {next}") />
-/// };
+/// let controls = WiredMapZoomControls::builder()
+/// 	.zoom(12.0)
+/// 	.on_zoom(|next: f64| println!("zoom to {next}"))
+/// 	.build();
 /// assert_eq!(controls.children.len(), 2);
 /// ```
 ///

@@ -20,9 +20,12 @@ use crate::ink::with_class;
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::WiredInput;
 ///
-/// let field = view! {
-/// 	<WiredInput label="Name" value="Ada" placeholder="Your name" on_change=|name: &str| println!("{name}") />
-/// };
+/// let field = WiredInput::builder()
+/// 	.label("Name")
+/// 	.value("Ada")
+/// 	.placeholder("Your name")
+/// 	.on_change(|name: &str| println!("{name}"))
+/// 	.build();
 /// assert_eq!(field.children.len(), 2);
 /// ```
 #[component]

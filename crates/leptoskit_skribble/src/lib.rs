@@ -19,19 +19,34 @@
 //! use leptoskit_skribble::*;
 //!
 //! pub fn welcome(on_start: impl Fn() + Send + Sync + 'static) -> Element {
-//! 	view! {
-//! 		<SkribblePage class="items-center gap-6 p-6">
-//! 			<WiredCard seed=3 class="gap-4">
-//! 				<View class="flex-row items-center gap-1">
-//! 					<Text class="text-2xl font-bold">"Draw it"</Text>
-//! 					<WiredHighlight kind=HighlightKind::Circle seed=5>
-//! 						<Text class="text-2xl font-bold">"differently"</Text>
-//! 					</WiredHighlight>
-//! 				</View>
-//! 				<WiredButton label="Start sketching" on_press=on_start />
-//! 			</WiredCard>
-//! 		</SkribblePage>
-//! 	}
+//! 	let title = View()
+//! 		.class("flex-row items-center gap-1")
+//! 		.child(Text("Draw it").class("text-2xl font-bold"))
+//! 		.child(
+//! 			WiredHighlight::builder()
+//! 				.kind(HighlightKind::Circle)
+//! 				.seed(5)
+//! 				.children(Fragment::new().with(Text("differently").class("text-2xl font-bold")))
+//! 				.build()
+//! 				.into_view(),
+//! 		);
+//! 	let card = WiredCard::builder()
+//! 		.seed(3)
+//! 		.class("gap-4")
+//! 		.children(
+//! 			Fragment::new().with(title).with(
+//! 				WiredButton::builder()
+//! 					.label("Start sketching")
+//! 					.on_press(on_start)
+//! 					.build(),
+//! 			),
+//! 		)
+//! 		.build();
+//!
+//! 	SkribblePage::builder()
+//! 		.class("items-center gap-6 p-6")
+//! 		.children(Fragment::new().with(card))
+//! 		.build()
 //! }
 //! # let _ = welcome(|| {});
 //! ```
