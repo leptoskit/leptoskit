@@ -16,35 +16,19 @@ use leptoskit_bridge::CallId;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::PluginId;
-use wasmi::Caller;
-use wasmi::Linker;
-use wasmi::Memory;
-use wasmi::TrapCode;
 
-use crate::HostState;
-use crate::caller_memory;
+use crate::Access;
+use crate::Fault;
 use crate::host_trap;
 
-const MODULE: &str = "leptoskit_plugins_v1";
+/// The import module the plugin functions link under.
+pub(crate) const MODULE: &str = "leptoskit_plugins_v1";
 
 /// Fuel charged for each host call that copies guest or reply bytes.
 const COPY_CALL_FUEL: u64 = 64;
 /// Bytes a host copy may move per unit of fuel, roughly matching what one
 /// interpreted instruction costs in time.
 const BYTES_PER_FUEL: u64 = 8;
-
-pub(super) fn link(linker: &mut Linker<HostState>) -> Result<(), wasmi::errors::LinkerError> {
-	linker.func_wrap(MODULE, "version", || leptoskit_bridge::VERSION as i32)?;
-	linker.func_wrap(MODULE, "resolve", resolve)?;
-	linker.func_wrap(MODULE, "submit", submit)?;
-	linker.func_wrap(MODULE, "result_len", result_len)?;
-	linker.func_wrap(MODULE, "take_result", take_result)?;
-	linker.func_wrap(MODULE, "cancel", cancel)?;
-	linker.func_wrap(MODULE, "event_info", event_info)?;
-	linker.func_wrap(MODULE, "take_event", take_event)?;
-
-	Ok(())
-}
 
 fn status(error: Error) -> i64 {
 	-i64::from(error as i32) - 1
@@ -54,75 +38,69 @@ fn status(error: Error) -> i64 {
 /// meters guest instructions, so without this a guest looping over `submit`
 /// and `cancel` could copy megabytes per instruction until the budget ran
 /// out, hanging the thread it runs on.
-fn charge_copy(caller: &mut Caller<'_, HostState>, bytes: usize) -> Result<(), wasmi::Error> {
-	let cost = COPY_CALL_FUEL.saturating_add(bytes as u64 / BYTES_PER_FUEL);
-	let fuel = caller.get_fuel()?;
-	let remaining = fuel
-		.checked_sub(cost)
-		.ok_or_else(|| wasmi::Error::from(TrapCode::OutOfFuel))?;
-	caller.set_fuel(remaining)
+fn charge_copy(access: &mut impl Access, bytes: usize) -> Result<(), Fault> {
+	access.charge_fuel(COPY_CALL_FUEL.saturating_add(bytes as u64 / BYTES_PER_FUEL))
 }
 
-fn memory(caller: &mut Caller<'_, HostState>) -> Result<Memory, wasmi::Error> {
-	caller_memory(caller).ok_or_else(|| host_trap("plugin guest must export memory"))
+/// The guest's memory, which every plugin call that copies needs.
+fn memory(memory: Option<&mut [u8]>) -> Result<&mut [u8], Fault> {
+	memory.ok_or_else(|| host_trap("plugin guest must export memory").into())
 }
 
-fn resolve(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Result<i64, wasmi::Error> {
+/// `resolve(ptr, len)`.
+pub(crate) fn resolve(access: &mut impl Access, ptr: i32, len: i32) -> Result<i64, Fault> {
 	// Plugin names are setup metadata; limit work even for a hostile guest.
 	if len as u32 > 256 {
 		return Ok(status(Error::TooLarge));
 	}
 
-	let memory = memory(&mut caller)?;
+	let (memory_bytes, state) = access.split();
 	let start = ptr as u32 as usize;
-	let bytes = memory
-		.data(&caller)
+	let bytes = memory(memory_bytes)?
 		.get(start..start.saturating_add(len as u32 as usize))
 		.ok_or_else(|| host_trap("plugin name outside guest memory"))?;
 	let Ok(name) = std::str::from_utf8(bytes) else {
 		return Ok(status(Error::InvalidArgument));
 	};
-	Ok(caller
-		.data()
+	Ok(state
 		.plugins
 		.resolve(name)
 		.map_or_else(|| status(Error::Unavailable), |id| i64::from(id.0)))
 }
 
-fn submit(
-	mut caller: Caller<'_, HostState>,
+/// `submit(plugin, method, ptr, len)`.
+pub(crate) fn submit(
+	access: &mut impl Access,
 	plugin: i32,
 	method: i32,
 	ptr: i32,
 	len: i32,
-) -> Result<i64, wasmi::Error> {
+) -> Result<i64, Fault> {
 	let plugin = PluginId(plugin as u32);
 	let method = MethodId(method as u32);
 	let len = len as u32 as usize;
 
-	if let Err(error) = caller.data().plugins.check_call(plugin, method, len) {
+	if let Err(error) = access.state().plugins.check_call(plugin, method, len) {
 		return Ok(status(error));
 	}
 
-	charge_copy(&mut caller, len)?;
-	let memory = memory(&mut caller)?;
+	charge_copy(access, len)?;
+	let (memory_bytes, state) = access.split();
 	let start = ptr as u32 as usize;
-	let input = memory
-		.data(&caller)
+	let input = memory(memory_bytes)?
 		.get(start..start.saturating_add(len))
 		.ok_or_else(|| host_trap("plugin payload outside guest memory"))?;
 	// The sole guest -> host payload copy. Ownership then moves to native code.
 	let payload = Bytes::copy_from_slice(input);
-	Ok(caller
-		.data_mut()
+	Ok(state
 		.plugins
 		.submit(plugin, method, payload)
 		.map_or_else(status, |id| id.0 as i64))
 }
 
-#[allow(clippy::needless_pass_by_value)] // wasmi imports own their Caller.
-fn result_len(caller: Caller<'_, HostState>, id: i64) -> i64 {
-	match caller.data().plugins.result(CallId(id as u64)) {
+/// `result_len(id)`.
+pub(crate) fn result_len(access: &impl Access, id: i64) -> i64 {
+	match access.state().plugins.result(CallId(id as u64)) {
 		Ok(Some(Ok(bytes))) => bytes.len() as i64,
 		Ok(None) => -1,
 		Ok(Some(Err(error))) => status(*error),
@@ -130,24 +108,25 @@ fn result_len(caller: Caller<'_, HostState>, id: i64) -> i64 {
 	}
 }
 
-fn take_result(
-	mut caller: Caller<'_, HostState>,
+/// `take_result(id, ptr, capacity)`.
+pub(crate) fn take_result(
+	access: &mut impl Access,
 	id: i64,
 	ptr: i32,
 	capacity: i32,
-) -> Result<i64, wasmi::Error> {
+) -> Result<i64, Fault> {
 	let id = CallId(id as u64);
 
-	let reply = match caller.data().plugins.result(id) {
+	let reply = match access.state().plugins.result(id) {
 		Ok(Some(Ok(bytes))) if bytes.len() <= capacity as u32 as usize => bytes.len(),
 		_ => 0,
 	};
 
-	charge_copy(&mut caller, reply)?;
-	let memory = memory(&mut caller)?;
-	// Split the interpreter's memory and host state so output can borrow the
+	charge_copy(access, reply)?;
+	// Split the guest's memory and host state so output can borrow the
 	// original Bytes without cloning a handle or promoting its shared owner.
-	let (memory, state) = memory.data_and_store_mut(&mut caller);
+	let (memory_bytes, state) = access.split();
+	let memory = memory(memory_bytes)?;
 
 	let bytes = match state.plugins.result(id) {
 		Ok(Some(Ok(bytes))) => bytes,
@@ -177,43 +156,45 @@ fn take_result(
 	Ok(len as i64)
 }
 
-fn cancel(mut caller: Caller<'_, HostState>, id: i64) -> i32 {
-	caller
-		.data_mut()
+/// `cancel(id)`.
+pub(crate) fn cancel(access: &mut impl Access, id: i64) -> i32 {
+	access
+		.state_mut()
 		.plugins
 		.cancel(CallId(id as u64))
 		.map_or_else(|error| status(error) as i32, |()| 0)
 }
 
-fn event_info(mut caller: Caller<'_, HostState>, ptr: i32) -> Result<i32, wasmi::Error> {
-	let Some(event) = caller.data().plugins.event() else {
+/// `event_info(ptr)`.
+pub(crate) fn event_info(access: &mut impl Access, ptr: i32) -> Result<i32, Fault> {
+	let Some(event) = access.state().plugins.event() else {
 		return Ok(0);
 	};
 	let mut info = [0_u8; 12];
 	info[..4].copy_from_slice(&event.plugin.0.to_le_bytes());
 	info[4..8].copy_from_slice(&event.kind.to_le_bytes());
 	info[8..].copy_from_slice(&(event.payload.len() as u32).to_le_bytes());
-	let memory = memory(&mut caller)?;
-	memory.write(&mut caller, ptr as u32 as usize, &info)?;
+	let start = ptr as u32 as usize;
+	memory(access.split().0)?
+		.get_mut(start..start.saturating_add(info.len()))
+		.ok_or_else(|| host_trap("plugin event info destination outside guest memory"))?
+		.copy_from_slice(&info);
 
 	Ok(1)
 }
 
-fn take_event(
-	mut caller: Caller<'_, HostState>,
-	ptr: i32,
-	capacity: i32,
-) -> Result<i64, wasmi::Error> {
-	let pending = caller
-		.data()
+/// `take_event(ptr, capacity)`.
+pub(crate) fn take_event(access: &mut impl Access, ptr: i32, capacity: i32) -> Result<i64, Fault> {
+	let pending = access
+		.state()
 		.plugins
 		.event()
 		.map(|event| event.payload.len())
 		.filter(|len| *len <= capacity as u32 as usize)
 		.unwrap_or(0);
-	charge_copy(&mut caller, pending)?;
-	let memory = memory(&mut caller)?;
-	let (memory, state) = memory.data_and_store_mut(&mut caller);
+	charge_copy(access, pending)?;
+	let (memory_bytes, state) = access.split();
+	let memory = memory(memory_bytes)?;
 	let Some(event) = state.plugins.event() else {
 		return Ok(-1);
 	};

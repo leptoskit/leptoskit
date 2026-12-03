@@ -2,66 +2,19 @@
 
 use leptoskit_log::Excerpt;
 use leptoskit_native::NativeKind;
-use wasmi::Caller;
-use wasmi::Linker;
 
+use super::Access;
 use super::HostState;
+use super::HostTrap;
 use super::MAX_NODE_PROPERTY_BYTES;
 use super::MAX_RENDER_PROPERTY_BYTES;
 use super::MAX_TREE_DEPTH;
 use super::PendingCommit;
 use super::WireNode;
-use super::caller_memory;
 use super::host_trap;
-use super::in_import;
 
-/// Links the rendering imports. Each names itself in front of its traps, so
-/// a failure reads `node_set_props: …` rather than only what went wrong.
-pub(super) fn link(linker: &mut Linker<HostState>) -> Result<(), wasmi::errors::LinkerError> {
-	linker.func_wrap(
-		"leptoskit",
-		"node_create",
-		|caller: Caller<'_, HostState>, id: i64, kind: i32| {
-			node_create(caller, id, kind).map_err(|error| in_import("node_create", error))
-		},
-	)?;
-	linker.func_wrap(
-		"leptoskit",
-		"node_set_props",
-		|caller: Caller<'_, HostState>, id: i64, ptr: i32, len: i32| {
-			node_set_props(caller, id, ptr, len).map_err(|error| in_import("node_set_props", error))
-		},
-	)?;
-	linker.func_wrap(
-		"leptoskit",
-		"node_insert",
-		|caller: Caller<'_, HostState>, parent: i64, child: i64, index: i32| {
-			node_insert(caller, parent, child, index)
-				.map_err(|error| in_import("node_insert", error))
-		},
-	)?;
-	linker.func_wrap(
-		"leptoskit",
-		"node_remove",
-		|caller: Caller<'_, HostState>, parent: i64, child: i64| {
-			node_remove(caller, parent, child).map_err(|error| in_import("node_remove", error))
-		},
-	)?;
-	linker.func_wrap(
-		"leptoskit",
-		"node_delete",
-		|caller: Caller<'_, HostState>, id: i64| {
-			node_delete(caller, id).map_err(|error| in_import("node_delete", error))
-		},
-	)?;
-	linker.func_wrap("leptoskit", "commit", |caller: Caller<'_, HostState>| {
-		commit(caller).map_err(|error| in_import("commit", error))
-	})?;
-	Ok(())
-}
-
-fn node_create(mut caller: Caller<'_, HostState>, id: i64, kind: i32) -> Result<(), wasmi::Error> {
-	let state = caller.data_mut();
+/// `node_create(id, kind)`: makes node `id` a widget of `kind`.
+pub(crate) fn node_create(state: &mut HostState, id: i64, kind: i32) -> Result<(), HostTrap> {
 	state.budget.charge(256)?;
 	state.check_nodes(usize::from(!state.nodes.contains_key(&id)))?;
 	let kind = leptoskit_native::wire::kind(kind).unwrap_or(NativeKind::View);
@@ -79,30 +32,25 @@ fn node_create(mut caller: Caller<'_, HostState>, id: i64, kind: i32) -> Result<
 	Ok(())
 }
 
-fn node_set_props(
-	mut caller: Caller<'_, HostState>,
+/// `node_set_props(id, ptr, len)`: replaces node `id`'s props with the
+/// `len` wire bytes at `ptr` in the guest's memory.
+pub(crate) fn node_set_props(
+	access: &mut impl Access,
 	id: i64,
 	ptr: i32,
 	len: i32,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), HostTrap> {
 	let len = len as u32 as usize;
 	let start = ptr as u32 as usize;
-	let memory = caller_memory(&mut caller);
-
-	if len != 0 {
-		let memory = memory.ok_or_else(|| host_trap("the module does not export memory"))?;
-
-		if start
-			.checked_add(len)
-			.is_none_or(|end| end > memory.data(&caller).len())
-		{
-			return Err(host_trap(format!(
-				"props range {start}+{len} is out of bounds"
-			)));
-		}
-	}
-
-	let state = caller.data_mut();
+	let (memory, state) = access.split();
+	let bytes: &[u8] = if len == 0 {
+		&[]
+	} else {
+		memory
+			.ok_or_else(|| host_trap("the module does not export memory"))?
+			.get(start..start.saturating_add(len))
+			.ok_or_else(|| host_trap(format!("props range {start}+{len} is out of bounds")))?
+	};
 
 	if len > MAX_NODE_PROPERTY_BYTES {
 		return Err(state
@@ -124,20 +72,10 @@ fn node_set_props(
 			.reject("render retained property limit exceeded; reload the guest"));
 	}
 
-	let bytes = if len == 0 {
-		&[][..]
-	} else {
-		memory
-			.ok_or_else(|| host_trap("the module does not export memory"))?
-			.data(&caller)
-			.get(start..start.saturating_add(len))
-			.ok_or_else(|| host_trap(format!("props range {start}+{len} is out of bounds")))?
-	};
-
 	let mut wire = WireNode::from_wire(bytes).map_err(|error| {
 		props_error(
 			id,
-			caller.data().nodes.get(&id).and_then(|node| node.kind),
+			state.nodes.get(&id).and_then(|node| node.kind),
 			bytes,
 			&error,
 		)
@@ -146,7 +84,7 @@ fn node_set_props(
 	let mut retained_bytes = len;
 
 	if let Some(inputs) = wire.rive_inputs.take() {
-		let previous_kind = caller.data().nodes.get(&id).and_then(|node| node.kind);
+		let previous_kind = state.nodes.get(&id).and_then(|node| node.kind);
 
 		if wire.props.rive.is_some() || previous_kind != Some(NativeKind::Rive) {
 			return Err(host_trap(
@@ -154,21 +92,20 @@ fn node_set_props(
 			));
 		}
 
-		let previous = caller.data().nodes.get(&id).ok_or_else(|| {
+		let previous = state.nodes.get(&id).ok_or_else(|| {
 			host_trap("rive_inputs has no previously installed asset on this node")
 		})?;
 		rive_bytes = previous.rive_bytes;
 		retained_bytes += rive_bytes;
 
 		if retained_bytes > MAX_NODE_PROPERTY_BYTES {
-			return Err(caller.data_mut().budget.reject(
+			return Err(state.budget.reject(
 				"render property limit exceeded by retained Rive scene; reload the guest",
 			));
 		}
 
 		if property_bytes + rive_bytes > MAX_RENDER_PROPERTY_BYTES {
-			return Err(caller
-				.data_mut()
+			return Err(state
 				.budget
 				.reject("render retained property limit exceeded; reload the guest"));
 		}
@@ -182,7 +119,6 @@ fn node_set_props(
 		wire.props.rive = Some(content);
 	}
 
-	let state = caller.data_mut();
 	let node = state.ensure_node(id);
 	// A `DevTools` guest names where a node was created only when it renders
 	// the node in full; a bound value changing in place sends no source, so
@@ -205,13 +141,14 @@ fn node_set_props(
 	Ok(())
 }
 
-fn node_insert(
-	mut caller: Caller<'_, HostState>,
+/// `node_insert(parent, child, index)`: moves `child` under `parent` at
+/// `index`.
+pub(crate) fn node_insert(
+	state: &mut HostState,
 	parent: i64,
 	child: i64,
 	index: i32,
-) -> Result<(), wasmi::Error> {
-	let state = caller.data_mut();
+) -> Result<(), HostTrap> {
 	let shifted = state
 		.nodes
 		.get(&parent)
@@ -276,12 +213,8 @@ fn node_insert(
 	Ok(())
 }
 
-fn node_remove(
-	mut caller: Caller<'_, HostState>,
-	parent: i64,
-	child: i64,
-) -> Result<(), wasmi::Error> {
-	let state = caller.data_mut();
+/// `node_remove(parent, child)`: detaches `child` from `parent`.
+pub(crate) fn node_remove(state: &mut HostState, parent: i64, child: i64) -> Result<(), HostTrap> {
 	state.budget.charge(256 + 8 * state.sibling_count(child))?;
 
 	if state.nodes.get(&child).and_then(|node| node.parent) == Some(parent) {
@@ -291,8 +224,8 @@ fn node_remove(
 	Ok(())
 }
 
-fn node_delete(mut caller: Caller<'_, HostState>, id: i64) -> Result<(), wasmi::Error> {
-	let state = caller.data_mut();
+/// `node_delete(id)`: forgets node `id`, leaving its children parentless.
+pub(crate) fn node_delete(state: &mut HostState, id: i64) -> Result<(), HostTrap> {
 	let child_count = state.nodes.get(&id).map_or(0, |node| node.children.len());
 	state
 		.budget
@@ -315,8 +248,8 @@ fn node_delete(mut caller: Caller<'_, HostState>, id: i64) -> Result<(), wasmi::
 	Ok(())
 }
 
-fn commit(mut caller: Caller<'_, HostState>) -> Result<(), wasmi::Error> {
-	let state = caller.data_mut();
+/// `commit()`: readies the tree under the only root for the host loop.
+pub(crate) fn commit(state: &mut HostState) -> Result<(), HostTrap> {
 	state.budget.charge(256)?;
 
 	let root = match state.roots.len() {
@@ -358,7 +291,7 @@ fn props_error(
 	kind: Option<NativeKind>,
 	bytes: &[u8],
 	error: &serde_json::Error,
-) -> wasmi::Error {
+) -> HostTrap {
 	let field = failing_field(bytes);
 	let excerpt = if error.line() > 0 {
 		Excerpt::at_line_column(bytes, error.line(), error.column())
@@ -405,7 +338,7 @@ fn field_offset(bytes: &[u8], field: &str) -> Option<usize> {
 		.map(|at| at + key.len())
 }
 
-fn excess_roots(roots: &[i64], count: usize) -> wasmi::Error {
+fn excess_roots(roots: &[i64], count: usize) -> HostTrap {
 	let shown: Vec<String> = roots.iter().take(8).map(i64::to_string).collect();
 	let more = if count > shown.len() { ", …" } else { "" };
 

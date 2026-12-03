@@ -152,8 +152,17 @@ fn a_launch_checks_only_the_functions_it_calls() {
 	let invalid =
 		counter("Count").replace("\n)\n", "\n  (func $never (result i32) (i64.const 0))\n)\n");
 
-	let mut host = WasmHost::headless(invalid.as_bytes())
-		.expect("a launch does not check a function it never calls");
+	let launched = WasmHost::headless(invalid.as_bytes());
+
+	// The compiled engine checks every function when it compiles a guest,
+	// before the app ships, so the build refuses this one instead.
+	if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
+		let error = launched.err().expect("compiling checks every function");
+		assert!(matches!(error, WasmError::Compile(_)), "{error:?}");
+		return;
+	}
+
+	let mut host = launched.expect("a launch does not check a function it never calls");
 	host.start(VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
 		.expect("start the counter");
 
