@@ -336,7 +336,7 @@ impl Yoga {
 			return Size::new(0.0, 0.0);
 		}
 
-		let metrics = BoxMetrics::new(&style, ctx.percent_basis);
+		let metrics = BoxMetrics::of(&style, ctx.percent_basis);
 
 		match style.display {
 			Display::Grid => self.layout_grid(node, &style, ctx, &metrics, mode, external),
@@ -599,7 +599,7 @@ impl Yoga {
 		let is_row = axes.is_row;
 		let child_basis = container.child_basis;
 		let child_style = self.shared_style(child);
-		let metrics = BoxMetrics::new(&child_style, child_basis);
+		let metrics = BoxMetrics::of(&child_style, child_basis);
 		let margins = resolve_margins(&child_style.margin, child_basis.width);
 		let flex_basis = if !child_style.flex_basis.is_auto() {
 			child_style.flex_basis
@@ -773,7 +773,7 @@ impl Yoga {
 		let child_basis = container.child_basis;
 		let inner_main = item.inner_main;
 		let child_style = self.shared_style(item.node);
-		let metrics = BoxMetrics::new(&child_style, child_basis);
+		let metrics = BoxMetrics::of(&child_style, child_basis);
 		let (style_cross, cross_basis) = if is_row {
 			(child_style.height, child_basis.height)
 		} else {
@@ -972,7 +972,7 @@ impl Yoga {
 			(parent_box.height - border.vertical()).max(0.0),
 		);
 		let basis = padding_box.map(Some);
-		let metrics = BoxMetrics::new(&style, basis);
+		let metrics = BoxMetrics::of(&style, basis);
 		let margins = resolve_margins(&style.margin, Some(padding_box.width));
 
 		let left = resolve_signed(style.inset.left, Some(padding_box.width));

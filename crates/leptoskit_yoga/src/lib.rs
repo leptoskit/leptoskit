@@ -133,10 +133,35 @@ pub struct Layout {
 pub type MeasureFunc = Arc<dyn Fn(Size<AvailableSpace>) -> Size<f32> + Send + Sync>;
 
 /// The default style every new node shares until it is given its own.
-fn default_style() -> Arc<Style> {
-	static DEFAULT: std::sync::LazyLock<Arc<Style>> =
-		std::sync::LazyLock::new(|| Arc::new(Style::default()));
+fn default_style() -> Arc<NodeStyle> {
+	static DEFAULT: std::sync::LazyLock<Arc<NodeStyle>> =
+		std::sync::LazyLock::new(|| Arc::new(NodeStyle::new(Style::default())));
 	Arc::clone(&DEFAULT)
+}
+
+/// A node's style, with its [`BoxMetrics`] when they do not depend on the
+/// containing block: none of its paddings, sizes, or size limits is a
+/// percentage, which holds for nearly every node. Layout reads a node's
+/// metrics several times a pass, as an item of its parent and as a box of
+/// its own, so these are resolved once, when the style is set.
+pub(crate) struct NodeStyle {
+	style: Style,
+	metrics: Option<BoxMetrics>,
+}
+
+impl NodeStyle {
+	fn new(style: Style) -> Self {
+		let metrics = BoxMetrics::fixed(&style);
+		Self { style, metrics }
+	}
+}
+
+impl std::ops::Deref for NodeStyle {
+	type Target = Style;
+
+	fn deref(&self) -> &Style {
+		&self.style
+	}
 }
 
 /// A node's recent measurements, by the space each was offered.
@@ -178,7 +203,7 @@ pub(crate) type ExternalMeasure<'a> =
 pub(crate) struct Node {
 	/// Shared so a layout pass can hold a node's style while it mutates the
 	/// tree, without copying it: layout reads every style on every pass.
-	pub(crate) style: Arc<Style>,
+	pub(crate) style: Arc<NodeStyle>,
 	pub(crate) layout: Layout,
 	pub(crate) parent: Option<NodeId>,
 	pub(crate) children: Vec<NodeId>,
@@ -407,7 +432,7 @@ impl SizingCtx {
 	/// Available space is ignored on an axis whose border-box size is already
 	/// definite, and the percentage basis only feeds the node's own
 	/// percentage lengths and aspect ratio.
-	pub(crate) fn normalized(mut self, style: &Style) -> Self {
+	pub(crate) fn normalized(mut self, style: &NodeStyle) -> Self {
 		let definite = definite_border_box(style, &self);
 
 		if let Some(width) = definite.width {
@@ -491,15 +516,15 @@ impl Yoga {
 		let sanitized = sanitize_style(style);
 		let entry = &mut self.nodes[node.0];
 
-		if *entry.style != sanitized {
-			entry.style = Arc::new(sanitized);
+		if entry.style.style != sanitized {
+			entry.style = Arc::new(NodeStyle::new(sanitized));
 			self.mark_dirty(node);
 		}
 	}
 
 	/// The style of a node, shared rather than copied, for layout code that
 	/// keeps it while mutating the tree.
-	pub(crate) fn shared_style(&self, node: NodeId) -> Arc<Style> {
+	pub(crate) fn shared_style(&self, node: NodeId) -> Arc<NodeStyle> {
 		Arc::clone(&self.nodes[node.0].style)
 	}
 
@@ -942,6 +967,7 @@ pub(crate) fn resolve_signed(dimension: Dimension, basis: Option<f32>) -> Option
 ///
 /// Style lengths are converted exactly once to border-box units. Sizes forced
 /// by a parent algorithm are already border-box sizes and only need clamping.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct BoxMetrics {
 	pub(crate) inner_padding: Edges,
 	pub(crate) border: Edges,
@@ -952,6 +978,37 @@ pub(crate) struct BoxMetrics {
 }
 
 impl BoxMetrics {
+	/// A node's metrics against its containing block, `basis`, which only
+	/// its percentages read: without any, they were resolved with the style.
+	pub(crate) fn of(style: &NodeStyle, basis: Size<Option<f32>>) -> Self {
+		match style.metrics {
+			Some(metrics) => metrics,
+			None => Self::new(style, basis),
+		}
+	}
+
+	/// The metrics of `style` when no containing block can change them.
+	fn fixed(style: &Style) -> Option<Self> {
+		let padding = &style.padding;
+		let lengths = [
+			padding.top,
+			padding.right,
+			padding.bottom,
+			padding.left,
+			style.width,
+			style.height,
+			style.min_width,
+			style.min_height,
+			style.max_width,
+			style.max_height,
+		];
+
+		(!lengths
+			.into_iter()
+			.any(|length| matches!(length, Dimension::Percent(_))))
+		.then(|| Self::new(style, Size::new(None, None)))
+	}
+
 	/// Resolves the node's own style against its containing block.
 	pub(crate) fn new(style: &Style, basis: Size<Option<f32>>) -> Self {
 		let padding = resolve_edges(&style.padding, basis.width);
@@ -1091,8 +1148,8 @@ impl BoxMetrics {
 /// The node's border-box size on each axis where it is already definite:
 /// imposed by the parent algorithm, or a style length that resolves against
 /// the containing block. Content-sized axes are `None`.
-pub(crate) fn definite_border_box(style: &Style, ctx: &SizingCtx) -> Size<Option<f32>> {
-	let metrics = BoxMetrics::new(style, ctx.percent_basis);
+pub(crate) fn definite_border_box(style: &NodeStyle, ctx: &SizingCtx) -> Size<Option<f32>> {
+	let metrics = BoxMetrics::of(style, ctx.percent_basis);
 	definite_border_box_with_metrics(style, ctx, &metrics)
 }
 
@@ -1563,5 +1620,53 @@ mod boundary_tests {
 			with_boundaries > 150,
 			"only {with_boundaries} of 2000 trees stopped at a boundary"
 		);
+	}
+
+	#[test]
+	fn box_metrics_resolved_with_a_style_match_those_resolved_each_pass() {
+		let points = Style {
+			padding: Rect {
+				top: Dimension::Points(4.0),
+				right: Dimension::Points(8.0),
+				bottom: Dimension::Points(4.0),
+				left: Dimension::Points(8.0),
+			},
+			border: Rect {
+				top: 1.0,
+				right: 1.0,
+				bottom: 1.0,
+				left: 1.0,
+			},
+			width: Dimension::Points(120.0),
+			min_height: Dimension::Points(30.0),
+			max_width: Dimension::Points(100.0),
+			box_sizing: BoxSizing::ContentBox,
+			..Style::default()
+		};
+		let percent = Style {
+			width: Dimension::Percent(0.5),
+			..points.clone()
+		};
+		let bases = [
+			Size::new(None, None),
+			Size::new(Some(300.0), None),
+			Size::new(Some(300.0), Some(200.0)),
+		];
+
+		let fixed = NodeStyle::new(points.clone());
+		assert!(fixed.metrics.is_some());
+		let resolved = NodeStyle::new(percent.clone());
+		assert!(resolved.metrics.is_none());
+
+		for basis in bases {
+			assert_eq!(
+				BoxMetrics::of(&fixed, basis),
+				BoxMetrics::new(&points, basis)
+			);
+			assert_eq!(
+				BoxMetrics::of(&resolved, basis),
+				BoxMetrics::new(&percent, basis)
+			);
+		}
 	}
 }

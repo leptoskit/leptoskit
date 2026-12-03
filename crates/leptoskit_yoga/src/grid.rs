@@ -403,18 +403,19 @@ impl Yoga {
 				continue;
 			}
 
-			let contribution = BoxMetrics::new(self.style(item.node), Size::new(None, None))
-				.size
-				.width
-				.unwrap_or_else(|| {
-					self.content_size(
-						item.node,
-						Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-						Size::new(None, None),
-						external,
-					)
+			let contribution =
+				BoxMetrics::of(&self.nodes[item.node.0].style, Size::new(None, None))
+					.size
 					.width
-				}) + item.margins.horizontal();
+					.unwrap_or_else(|| {
+						self.content_size(
+							item.node,
+							Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+							Size::new(None, None),
+							external,
+						)
+						.width
+					}) + item.margins.horizontal();
 			columns.contribute(item.col_start, item.col_span, contribution, gap);
 		}
 	}
@@ -436,20 +437,22 @@ impl Yoga {
 			}
 
 			let area_width = spanned_size(column_bases, item.col_start, item.col_span, column_gap);
-			let contribution =
-				BoxMetrics::new(self.style(item.node), Size::new(Some(area_width), None))
-					.size
-					.height
-					.unwrap_or_else(|| {
-						let width = (area_width - item.margins.horizontal()).max(0.0);
-						self.content_size(
-							item.node,
-							Size::new(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
-							Size::new(Some(area_width), None),
-							external,
-						)
-						.height
-					}) + item.margins.vertical();
+			let contribution = BoxMetrics::of(
+				&self.nodes[item.node.0].style,
+				Size::new(Some(area_width), None),
+			)
+			.size
+			.height
+			.unwrap_or_else(|| {
+				let width = (area_width - item.margins.horizontal()).max(0.0);
+				self.content_size(
+					item.node,
+					Size::new(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+					Size::new(Some(area_width), None),
+					external,
+				)
+				.height
+			}) + item.margins.vertical();
 			rows.contribute(item.row_start, item.row_span, contribution, row_gap);
 		}
 	}
@@ -480,7 +483,7 @@ impl Yoga {
 		);
 		let area_y = rows.offsets.get(item.row_start).copied().unwrap_or(0.0);
 		let area_height = spanned_size(&rows.bases, item.row_start, item.row_span, sized.row_gap);
-		let metrics = BoxMetrics::new(&child_style, Size::new(Some(area_width), Some(area_height)));
+		let metrics = BoxMetrics::of(&child_style, Size::new(Some(area_width), Some(area_height)));
 
 		let margins = resolve_margins(&child_style.margin, Some(area_width));
 
@@ -632,7 +635,7 @@ impl Yoga {
 		let width = (bounds.width.end - bounds.width.start).max(0.0);
 		let height = (bounds.height.end - bounds.height.start).max(0.0);
 		let basis = Size::new(Some(width), Some(height));
-		let metrics = BoxMetrics::new(&style, basis);
+		let metrics = BoxMetrics::of(&style, basis);
 		let margins = resolve_margins(&style.margin, Some(width));
 		let justify = style
 			.grid
