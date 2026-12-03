@@ -674,4 +674,153 @@ impl Style {
 			..Self::default()
 		}
 	}
+
+	/// Whether this is [`Style::default`], bit for bit.
+	///
+	/// Faster than `*self == Style::default()`: it compares each field with
+	/// a constant, without stopping early and without building a default,
+	/// and a renderer asks it of each element it sends. A length of `-0.0`
+	/// where the default has `0.0` is not the default here, so a caller that
+	/// skips default styles sends that one, which lays out the same.
+	#[must_use]
+	#[expect(
+		clippy::needless_bitwise_bool,
+		reason = "every field is checked without branching, which is faster than stopping at the \
+		          first difference when most styles are the default"
+	)]
+	pub fn is_default(&self) -> bool {
+		// Destructured in full, so a new field cannot be left out. The
+		// values match `Default`, which a test holds them to.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+		let auto = |dimension: &Dimension| matches!(dimension, Dimension::Auto);
+		let all_auto = |rect: &Rect<Dimension>| {
+			auto(&rect.top) & auto(&rect.right) & auto(&rect.bottom) & auto(&rect.left)
+		};
+		let zero_points = |dimension: &Dimension| matches!(dimension, Dimension::Points(points) if points.to_bits() == 0);
+
+		(*display == Display::Flex)
+			& (*position == PositionType::Relative)
+			& (*direction == Direction::Ltr)
+			& (*flex_direction == FlexDirection::Column)
+			& (*justify_content == JustifyContent::FlexStart)
+			& (*align_items == Align::Stretch)
+			& (*align_self == Align::Auto)
+			& (*align_content == Align::Auto)
+			& (*flex_wrap == FlexWrap::NoWrap)
+			& (*overflow == Overflow::Visible)
+			& (*box_sizing == BoxSizing::BorderBox)
+			& ((flex_grow.to_bits() | flex_shrink.to_bits()) == 0)
+			& auto(flex_basis)
+			& all_auto(gap)
+			& auto(width)
+			& auto(height)
+			& auto(min_width)
+			& auto(max_width)
+			& auto(min_height)
+			& auto(max_height)
+			& aspect_ratio.is_none()
+			& all_auto(inset)
+			& zero_points(&margin.top)
+			& zero_points(&margin.right)
+			& zero_points(&margin.bottom)
+			& zero_points(&margin.left)
+			& all_auto(padding)
+			& ((border.top.to_bits()
+				| border.right.to_bits()
+				| border.bottom.to_bits()
+				| border.left.to_bits())
+				== 0)
+			& grid.is_none()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_default_style_is_default() {
+		assert!(Style::default().is_default());
+		assert!(!Style::row().is_default());
+	}
+
+	/// One change to each field.
+	const CHANGES: [fn(&mut Style); 27] = [
+		|style| style.display = Display::None,
+		|style| style.position = PositionType::Absolute,
+		|style| style.direction = Direction::Rtl,
+		|style| style.flex_direction = FlexDirection::Row,
+		|style| style.justify_content = JustifyContent::Center,
+		|style| style.align_items = Align::Center,
+		|style| style.align_self = Align::Center,
+		|style| style.align_content = Align::Center,
+		|style| style.flex_wrap = FlexWrap::Wrap,
+		|style| style.overflow = Overflow::Hidden,
+		|style| style.box_sizing = BoxSizing::ContentBox,
+		|style| style.flex_grow = 1.0,
+		|style| style.flex_shrink = 1.0,
+		|style| style.flex_basis = Dimension::Points(0.0),
+		|style| style.gap.left = Dimension::Points(0.0),
+		|style| style.width = Dimension::Percent(1.0),
+		|style| style.height = Dimension::Points(0.0),
+		|style| style.min_width = Dimension::Points(0.0),
+		|style| style.max_width = Dimension::Points(0.0),
+		|style| style.min_height = Dimension::Points(0.0),
+		|style| style.max_height = Dimension::Points(0.0),
+		|style| style.aspect_ratio = Some(1.0),
+		|style| style.inset.bottom = Dimension::Points(0.0),
+		|style| style.margin.right = Dimension::Auto,
+		|style| style.padding.top = Dimension::Points(0.0),
+		|style| style.border.left = 1.0,
+		|style| style.grid = Some(Box::default()),
+	];
+
+	#[test]
+	fn a_change_to_any_field_is_not_default() {
+		for (field, change) in CHANGES.iter().enumerate() {
+			let mut style = Style::default();
+			change(&mut style);
+			assert_ne!(style, Style::default(), "change {field} changes nothing");
+			assert!(
+				!style.is_default(),
+				"change {field} still reads as the default"
+			);
+		}
+	}
+
+	#[test]
+	fn negative_zero_lengths_are_not_the_default() {
+		let mut style = Style::default();
+		style.margin.top = Dimension::Points(-0.0);
+		assert_eq!(style, Style::default());
+		assert!(!style.is_default());
+	}
 }

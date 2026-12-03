@@ -675,6 +675,13 @@ impl Rare {
 		self.0.get_or_insert_with(Box::default)
 	}
 
+	/// The rare props, only when some were set: code that reads several
+	/// of them checks once for widgets that set none.
+	#[must_use]
+	pub fn get_if_set(&self) -> Option<&RareProps> {
+		self.0.as_deref()
+	}
+
 	/// The rare props to change, only when some were set: changes that
 	/// clear props have nothing to clear in an unset slot.
 	pub fn get_mut_if_set(&mut self) -> Option<&mut RareProps> {

@@ -483,6 +483,14 @@ fn has_rest_fields(
 		direction: _,
 		rare,
 	} = props;
+
+	if style.is_some() || rive_inputs.is_some() || aria.is_some() || font_family.is_some() {
+		return true;
+	}
+	// Most widgets set no rarely set prop: one check covers them all.
+	let Some(rare) = rare.get_if_set() else {
+		return false;
+	};
 	let crate::props::RareProps {
 		rive,
 		scene3d,
@@ -518,11 +526,9 @@ fn has_rest_fields(
 		motion: _,
 		appearance: _,
 		extra,
-	} = rare.get();
+	} = rare;
 
-	style.is_some()
-		|| rive_inputs.is_some()
-		|| (!omit_rive && rive.is_some())
+	(!omit_rive && rive.is_some())
 		|| scene3d.is_some()
 		|| video.is_some()
 		|| camera.is_some()
@@ -540,11 +546,9 @@ fn has_rest_fields(
 		|| slider.is_some()
 		|| progress.is_some()
 		|| drawing.is_some()
-		|| aria.is_some()
 		|| border_widths.is_some()
 		|| transform.is_some()
 		|| animation.is_some()
-		|| font_family.is_some()
 		|| spans.is_some()
 		|| reveal.is_some()
 		|| overlay.is_some()
@@ -585,6 +589,7 @@ pub fn encode_binary_into(
 	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
 	let style = if packed.is_some() { None } else { style };
 	let rest = has_rest_fields(props, style, omit_rive, rive_inputs);
+	let rare = props.rare.get_if_set();
 	let mut present: u32 = 0;
 
 	if !class.is_empty() {
@@ -595,12 +600,6 @@ pub fn encode_binary_into(
 	}
 	if props.source.is_some() {
 		present |= F_SOURCE;
-	}
-	if props.placeholder.is_some() {
-		present |= F_PLACEHOLDER;
-	}
-	if props.value.is_some() {
-		present |= F_VALUE;
 	}
 	if props.accessibility_label.is_some() {
 		present |= F_ACCESSIBILITY_LABEL;
@@ -629,15 +628,6 @@ pub fn encode_binary_into(
 	if props.italic.is_some() {
 		present |= F_ITALIC;
 	}
-	if props.focused.is_some() {
-		present |= F_FOCUSED;
-	}
-	if props.checked.is_some() {
-		present |= F_CHECKED;
-	}
-	if props.running.is_some() {
-		present |= F_RUNNING;
-	}
 	if props.corner_radius.is_some() {
 		present |= F_CORNER_RADIUS;
 	}
@@ -662,14 +652,31 @@ pub fn encode_binary_into(
 	if props.line_height.is_some() {
 		present |= F_LINE_HEIGHT;
 	}
-	if props.scroll_offset.is_some() {
-		present |= F_SCROLL_OFFSET;
-	}
-	if props.focus_request.is_some() {
-		present |= F_FOCUS_REQUEST;
-	}
-	if props.appearance.is_some() {
-		present |= F_APPEARANCE;
+	if let Some(rare) = rare {
+		if rare.placeholder.is_some() {
+			present |= F_PLACEHOLDER;
+		}
+		if rare.value.is_some() {
+			present |= F_VALUE;
+		}
+		if rare.focused.is_some() {
+			present |= F_FOCUSED;
+		}
+		if rare.checked.is_some() {
+			present |= F_CHECKED;
+		}
+		if rare.running.is_some() {
+			present |= F_RUNNING;
+		}
+		if rare.scroll_offset.is_some() {
+			present |= F_SCROLL_OFFSET;
+		}
+		if rare.focus_request.is_some() {
+			present |= F_FOCUS_REQUEST;
+		}
+		if rare.appearance.is_some() {
+			present |= F_APPEARANCE;
+		}
 	}
 	if devtools_source.is_some() {
 		present |= F_DEVTOOLS_SOURCE;
@@ -696,11 +703,13 @@ pub fn encode_binary_into(
 	if let Some(s) = props.source.as_deref() {
 		put_str(out, s);
 	}
-	if let Some(s) = props.placeholder.as_deref() {
-		put_str(out, s);
-	}
-	if let Some(s) = props.value.as_deref() {
-		put_str(out, s);
+	if let Some(rare) = rare {
+		if let Some(s) = rare.placeholder.as_deref() {
+			put_str(out, s);
+		}
+		if let Some(s) = rare.value.as_deref() {
+			put_str(out, s);
+		}
 	}
 	if let Some(s) = props.accessibility_label.as_deref() {
 		put_str(out, s);
@@ -729,14 +738,16 @@ pub fn encode_binary_into(
 	if let Some(b) = props.italic {
 		out.push(u8::from(b));
 	}
-	if let Some(b) = props.focused {
-		out.push(u8::from(b));
-	}
-	if let Some(b) = props.checked {
-		out.push(u8::from(b));
-	}
-	if let Some(b) = props.running {
-		out.push(u8::from(b));
+	if let Some(rare) = rare {
+		if let Some(b) = rare.focused {
+			out.push(u8::from(b));
+		}
+		if let Some(b) = rare.checked {
+			out.push(u8::from(b));
+		}
+		if let Some(b) = rare.running {
+			out.push(u8::from(b));
+		}
 	}
 	if let Some(v) = props.corner_radius {
 		out.extend_from_slice(&v.to_le_bytes());
@@ -788,20 +799,22 @@ pub fn encode_binary_into(
 			}
 		}
 	}
-	if let Some(so) = props.scroll_offset {
-		out.extend_from_slice(&so.x.to_le_bytes());
-		out.extend_from_slice(&so.y.to_le_bytes());
-		out.push(u8::from(so.animated));
-	}
-	if let Some(fr) = props.focus_request {
-		out.extend_from_slice(&fr.to_le_bytes());
-	}
-	if let Some(ap) = props.appearance {
-		out.push(match ap {
-			Appearance::System => 0,
-			Appearance::Light => 1,
-			Appearance::Dark => 2,
-		});
+	if let Some(rare) = rare {
+		if let Some(so) = rare.scroll_offset {
+			out.extend_from_slice(&so.x.to_le_bytes());
+			out.extend_from_slice(&so.y.to_le_bytes());
+			out.push(u8::from(so.animated));
+		}
+		if let Some(fr) = rare.focus_request {
+			out.extend_from_slice(&fr.to_le_bytes());
+		}
+		if let Some(ap) = rare.appearance {
+			out.push(match ap {
+				Appearance::System => 0,
+				Appearance::Light => 1,
+				Appearance::Dark => 2,
+			});
+		}
 	}
 	if let Some(s) = devtools_source {
 		put_str(out, s);

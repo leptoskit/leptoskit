@@ -97,10 +97,7 @@ fn moved(previous: &Element, element: &Element) -> bool {
 
 /// The style to send: none at all when it is the default.
 fn sent_style(style: &leptoskit_yoga::Style) -> Option<&leptoskit_yoga::Style> {
-	thread_local! {
-		static DEFAULT: leptoskit_yoga::Style = leptoskit_yoga::Style::default();
-	}
-	DEFAULT.with(|default| style != default).then_some(style)
+	(!style.is_default()).then_some(style)
 }
 
 /// Encodes one node's wire payload into `wire_arena` and returns its byte
