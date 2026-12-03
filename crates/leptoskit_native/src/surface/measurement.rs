@@ -19,6 +19,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// metrics: changing its results behind the layout cache is unsupported.
 	pub fn refresh_text_measurer(&mut self) {
 		self.measurer = self.backend.text_measurer();
+		self.text_sizes.clear();
 		let mut pending: Vec<_> = self.root.into_iter().collect();
 
 		while let Some(id) = pending.pop() {

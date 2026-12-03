@@ -31,6 +31,7 @@ mod patch;
 mod reconcile;
 #[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 mod rive;
+mod text_sizes;
 
 #[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 pub use rive::RiveEnvironment;
@@ -374,6 +375,8 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// Cached backend text-metric snapshot, refreshed in
 	/// `refresh_text_measurer`.
 	measurer: SharedTextMeasurer,
+	/// What `measurer` measured, shared by every label.
+	text_sizes: text_sizes::TextSizes,
 	root: Option<NodeId>,
 	viewport: Size<f32>,
 	frames: Vec<Option<Frame>>,
@@ -443,6 +446,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			shadows: Vec::new(),
 			backend,
 			measurer,
+			text_sizes: text_sizes::TextSizes::default(),
 			root: None,
 			viewport: Size::new(0.0, 0.0),
 			frames: Vec::new(),
