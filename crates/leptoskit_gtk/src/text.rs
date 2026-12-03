@@ -177,6 +177,7 @@ mod imp {
 			// apply as they did to `GtkLabel`.
 			klass.set_css_name("label");
 			klass.set_accessible_role(gtk::AccessibleRole::Label);
+			crate::frame::skip_unwatched_notify::<Self>(klass);
 		}
 	}
 

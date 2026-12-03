@@ -2278,22 +2278,9 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 	let restyle = state.borrow().restyle.clone();
 	let weak_map = weak.clone();
 	let flag_map = flag.clone();
-	let restyle_map = restyle.clone();
-	widget.frame.connect_map(move |_| {
-		// A widget mapped while a batch applies is configured once the
-		// batch refreshes.
-		restyle_map.borrow_mut().insert(id);
-
-		if flag_map.get() {
-			return;
-		}
-		if let Some(state) = weak_map.upgrade() {
-			GtkBackend::refresh_state(&state);
-		}
-	});
-	let weak_map = weak.clone();
-	let flag_map = flag.clone();
-	widget.frame.connect_unmap(move |_| {
+	widget.frame.set_map_listener(move |_| {
+		// A widget mapped or unmapped while a batch applies is configured
+		// once the batch refreshes.
 		restyle.borrow_mut().insert(id);
 
 		if flag_map.get() {

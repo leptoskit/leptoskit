@@ -14,6 +14,7 @@ use leptoskit_native::Color;
 use leptoskit_native::NativeProps;
 
 type ResizeListener = Rc<dyn Fn(i32, i32)>;
+type MapListener = Rc<dyn Fn(bool)>;
 
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -36,6 +37,10 @@ mod imp {
 		/// a frame without corners goes without.
 		pub(super) css: OnceCell<gtk::CssProvider>,
 		pub(super) resize: RefCell<Option<ResizeListener>>,
+		/// Told when GTK maps the frame, with `true`, or unmaps it. Signal
+		/// handlers would do, but each costs a few thousand instructions to
+		/// connect and to drop again, for every node.
+		pub(super) map: RefCell<Option<MapListener>>,
 		pub(super) last_size: Cell<(i32, i32)>,
 		/// Popovers hanging from this frame. GTK leaves presenting them to
 		/// the widget they hang from.
@@ -50,6 +55,20 @@ mod imp {
 		type Type = super::Frame;
 
 		const NAME: &'static str = "LeptoskitYogaFrame";
+
+		fn class_init(klass: &mut Self::Class) {
+			skip_unwatched_notify::<Self>(klass);
+		}
+	}
+
+	impl Frame {
+		fn mapped(&self, mapped: bool) {
+			let listener = self.map.borrow().clone();
+
+			if let Some(listener) = listener {
+				listener(mapped);
+			}
+		}
 	}
 
 	impl ObjectImpl for Frame {
@@ -65,6 +84,16 @@ mod imp {
 	}
 
 	impl WidgetImpl for Frame {
+		fn map(&self) {
+			self.parent_map();
+			self.mapped(true);
+		}
+
+		fn unmap(&self) {
+			self.parent_unmap();
+			self.mapped(false);
+		}
+
 		fn direction_changed(&self, previous: gtk::TextDirection) {
 			self.parent_direction_changed(previous);
 
@@ -225,6 +254,30 @@ glib::wrapper! {
 		@extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// Skips notifying a change to a property nobody watches.
+///
+/// Subclassing in Rust gives every class `notify` and
+/// `dispatch_properties_changed` hooks of its own, and with them the object
+/// system emits `notify` for each change even when nothing listens. GTK
+/// changes a widget's parent, root and state several times while showing
+/// it, and each change cost a few thousand instructions. Neither hook is
+/// overridden here, so the class takes its parent's back.
+#[allow(unsafe_code)]
+pub(crate) fn skip_unwatched_notify<T: ObjectSubclass>(klass: &mut T::Class) {
+	// SAFETY: a class struct begins with its parent's and so with
+	// `GObjectClass`. GLib initializes a parent class before its subclass,
+	// and glib records it in `type_data` before calling `class_init`.
+	unsafe {
+		let parent = &*T::type_data()
+			.as_ref()
+			.parent_class()
+			.cast::<glib::gobject_ffi::GObjectClass>();
+		let class = &mut *std::ptr::from_mut(klass).cast::<glib::gobject_ffi::GObjectClass>();
+		class.notify = parent.notify;
+		class.dispatch_properties_changed = parent.dispatch_properties_changed;
+	}
+}
+
 /// Lets a widget be a [`Frame`] with a role and CSS name of its own.
 pub(crate) trait FrameImpl: WidgetImpl {}
 
@@ -247,6 +300,12 @@ impl Frame {
 
 	pub fn set_resize_listener(&self, listener: impl Fn(i32, i32) + 'static) {
 		self.imp().resize.replace(Some(Rc::new(listener)));
+	}
+
+	/// Calls `listener` with `true` each time GTK maps this frame, and with
+	/// `false` each time it unmaps it.
+	pub(crate) fn set_map_listener(&self, listener: impl Fn(bool) + 'static) {
+		self.imp().map.replace(Some(Rc::new(listener)));
 	}
 
 	pub fn new() -> Self {
