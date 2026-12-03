@@ -57,6 +57,7 @@ async fn session() -> (
 		joined: HashMap::new(),
 		streams: stream::StreamSet::new(super::super::OUTGOING),
 		last_sent: 0,
+		told: false,
 		pending: None,
 		pending_progress: tokio::time::Instant::now(),
 		full_next: false,

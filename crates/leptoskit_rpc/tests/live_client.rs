@@ -69,6 +69,20 @@ pub async fn client_add(cx: &rpc::MutationCx, body: String) -> rpc::Result<()> {
 	Ok(())
 }
 
+/// A draft, which no live query reads.
+#[table(name = "client_drafts")]
+pub struct Draft {
+	pub id: Id<Self>,
+	pub body: String,
+}
+
+/// Writes a draft: a commit that changes no live result.
+#[rpc::mutation]
+pub async fn client_draft(cx: &rpc::MutationCx, body: String) -> rpc::Result<String> {
+	NewDraft { body: body.clone() }.insert(cx.tx()).await?;
+	Ok(body)
+}
+
 /// Where a resumable stream reached.
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 pub struct Tick {
@@ -770,6 +784,91 @@ async fn a_transition_error_reaches_its_subscriber() {
 			};
 
 			assert_eq!(error.status, 403, "{error:?}");
+		})
+		.await;
+}
+
+/// Opens a connection that starts past version 0: another client watches
+/// a note written first, so the hub has applied a commit before it opens.
+async fn connect_after_a_commit(db: &Db, clients: &LiveClients) -> rpc::client::LiveClient {
+	let watcher = clients.client(&ClientConfig::new());
+	wait_for("the watcher's connection", || watcher.status().is_live()).await;
+	let (_, mut updates) = watcher.subscribe("client_bodies", json!({}));
+	next_update(&mut updates).await;
+	NewNote {
+		body: "earlier".into(),
+	}
+	.insert(db)
+	.await
+	.unwrap();
+	while !next_update(&mut updates)
+		.await
+		.as_array()
+		.is_some_and(|bodies| bodies.contains(&json!("earlier")))
+	{}
+
+	let client = clients.client(&ClientConfig::new());
+	wait_for("the connection", || client.status().is_live()).await;
+	client
+}
+
+/// A mutation whose commit changes no live result resolves, on a
+/// connection that opened after other commits and holds no subscription,
+/// so it has never been sent a transition.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mutation_that_changes_no_live_result_resolves() {
+	start();
+	let db = leptoskit_db::testing::sqlite().await;
+	let live = live(db.clone());
+	let clients = LiveClients::new(&live);
+
+	LocalSet::new()
+		.run_until(async {
+			let client = connect_after_a_commit(&db, &clients).await;
+			let answer = tokio::time::timeout(
+				Duration::from_secs(10),
+				client.mutate(
+					"client_draft",
+					json!({ "body": "kept" }),
+					Some("draft".into()),
+				),
+			)
+			.await
+			.expect("the mutation resolves")
+			.unwrap();
+
+			assert_eq!(answer, json!("kept"));
+		})
+		.await;
+}
+
+/// A mutation sent again with its idempotency key, answered from its
+/// receipt on a new connection that has never been sent a transition,
+/// resolves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_mutation_resolves_on_a_new_connection() {
+	start();
+	let db = leptoskit_db::testing::sqlite().await;
+	let live = live(db.clone());
+	let clients = LiveClients::new(&live);
+
+	LocalSet::new()
+		.run_until(async {
+			let first = clients.client(&ClientConfig::new());
+			wait_for("the connection", || first.status().is_live()).await;
+			first
+				.mutate("client_add", json!({ "body": "once" }), Some("once".into()))
+				.await
+				.unwrap();
+
+			let client = connect_after_a_commit(&db, &clients).await;
+			tokio::time::timeout(
+				Duration::from_secs(10),
+				client.mutate("client_add", json!({ "body": "once" }), Some("once".into())),
+			)
+			.await
+			.expect("the repeated mutation resolves")
+			.unwrap();
 		})
 		.await;
 }
