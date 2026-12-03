@@ -81,7 +81,7 @@ impl CommandBlock {
 /// refuses, the button keeps its label rather than claim a copy, and the
 /// command stays on screen to select by hand.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-fn copy(text: &str, copied: RwSignal<Option<String>>) {
+pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 	let text = text.to_owned();
 	leptos::task::spawn_local(async move {
 		if leptoskit_plugin_clipboard::web::write_text(&text)
@@ -112,6 +112,6 @@ fn copy(text: &str, copied: RwSignal<Option<String>>) {
 /// Off the browser there's no clipboard to write to: the press only marks
 /// the block copied, which the component tests read.
 #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
-fn copy(text: &str, copied: RwSignal<Option<String>>) {
+pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 	copied.set(Some(text.to_owned()));
 }

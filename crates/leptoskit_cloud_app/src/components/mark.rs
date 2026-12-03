@@ -47,6 +47,8 @@ pub const ICON_PLUS: &str = "M12 5v14|M5 12h14";
 pub const ICON_SWITCH: &str = "M7 7h12l-3-3|M17 17H5l3 3";
 /// Billing: a card.
 pub const ICON_BILLING: &str = "M3 6h18v12H3z|M3 10h18|M7 15h4";
+/// Operator: the controls of the cloud, three sliders.
+pub const ICON_OPERATOR: &str = "M6 4v16|M12 4v16|M18 4v16|M4 15h4|M10 8h4|M16 13h4";
 
 /// Every icon, for the test that checks each one parses.
 #[cfg(test)]
@@ -58,6 +60,7 @@ const ICONS: &[&str] = &[
 	ICON_SEARCH,
 	ICON_PLUS,
 	ICON_SWITCH,
+	ICON_OPERATOR,
 ];
 
 /// The leptoskit mark: two ember boxes and the mint piece that arrives over

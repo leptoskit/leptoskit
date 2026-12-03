@@ -8,6 +8,8 @@ pub mod console {
 	pub mod account;
 	#[path = "_layout.rs"]
 	pub mod layout;
+	#[path = "operator.rs"]
+	pub mod operator;
 	#[path = "[org]"]
 	pub mod org {
 		#[path = "index.rs"]
@@ -63,6 +65,8 @@ pub enum Route {
 	Device(Device),
 	/// `/invitations`
 	Invitations(Invitations),
+	/// `/operator`
+	Operator,
 	/// `/organizations`
 	Organizations,
 	/// `/sign-in`
@@ -125,11 +129,12 @@ const _: () = ::leptoskit_router::__private::require_field(
 );
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 11] = [
+const PATTERNS: [::leptoskit_router::Pattern; 12] = [
 	::leptoskit_router::Pattern::new(&[]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("account")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("invitations")]),
+	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("operator")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("welcome")]),
@@ -151,7 +156,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 11] = [
 const ROUTES: [(
 	::leptoskit_router::__private::Shape,
 	::leptoskit_router::__private::ReadRoute<Route>,
-); 11] = [
+); 12] = [
 	(
 		::leptoskit_router::__private::Shape::new(&[], &[]),
 		|_, _| ::core::option::Option::Some(Route::Home),
@@ -184,6 +189,13 @@ const ROUTES: [(
 				.ok()
 				.map(Route::Invitations)
 		},
+	),
+	(
+		::leptoskit_router::__private::Shape::new(
+			&[::leptoskit_router::Segment::Static("operator")],
+			&[],
+		),
+		|_, _| ::core::option::Option::Some(Route::Operator),
 	),
 	(
 		::leptoskit_router::__private::Shape::new(
@@ -278,13 +290,14 @@ impl ::leptoskit_router::Routable for Route {
 			Self::Account => PATTERNS[1].static_href(),
 			Self::Device(route) => PATTERNS[2].href(route),
 			Self::Invitations(route) => PATTERNS[3].href(route),
-			Self::Organizations => PATTERNS[4].static_href(),
-			Self::SignIn(route) => PATTERNS[5].href(route),
-			Self::Welcome => PATTERNS[6].static_href(),
-			Self::SignInEmail(route) => PATTERNS[7].href(route),
-			Self::Org(route) => PATTERNS[8].href(route),
-			Self::OrgBilling(route) => PATTERNS[9].href(route),
-			Self::NotFound(route) => PATTERNS[10].href(route),
+			Self::Operator => PATTERNS[4].static_href(),
+			Self::Organizations => PATTERNS[5].static_href(),
+			Self::SignIn(route) => PATTERNS[6].href(route),
+			Self::Welcome => PATTERNS[7].static_href(),
+			Self::SignInEmail(route) => PATTERNS[8].href(route),
+			Self::Org(route) => PATTERNS[9].href(route),
+			Self::OrgBilling(route) => PATTERNS[10].href(route),
+			Self::NotFound(route) => PATTERNS[11].href(route),
 		}
 	}
 }
@@ -301,6 +314,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("invitations")])
+			.axum_path(),
+		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("operator")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")])
 			.axum_path(),
@@ -357,6 +372,16 @@ impl ::leptoskit_router::Render for Route {
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
+				))
+			}
+			Self::Operator => {
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					console::operator::Page(navigation),
+				);
+				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
+					::leptoskit_router::__private::Fragment::new().with(view),
+					self,
+					navigation,
 				))
 			}
 			Self::Organizations => {

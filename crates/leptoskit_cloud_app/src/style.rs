@@ -242,6 +242,17 @@ pub const UNDERSIDE_TEXT: &str = "text-[15px] leading-normal text-[#f4efe8]";
 pub const UNDERSIDE_LABEL: &str = "text-[13px] leading-snug text-[#c9c0b6]";
 /// A title on the back of a card.
 pub const UNDERSIDE_TITLE: &str = "text-lg leading-snug text-[#f4efe8]";
+/// A button on the back of a card: light text on ink, with a boundary
+/// that reads against it.
+pub const UNDERSIDE_BUTTON: &str = "min-h-11 flex-row items-center justify-center gap-2 \
+                                    rounded-lg border border-[#827591] px-4 py-2 text-[15px] \
+                                    text-[#f4efe8] cursor-pointer hover:bg-[#251e30]";
+/// A row in a list after the first: a hairline above it.
+pub const ROW_RULE: &str = "border-t border-[var(--cloud-line)] pt-3";
+/// A value in the mono face on the back of a card, such as a code shown
+/// once.
+pub const UNDERSIDE_CODE: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-relaxed text-[#f4efe8]";
 /// A code block on the back of a card.
 pub const CODE_BLOCK: &str = "relative flex-col rounded-[10px] border \
                               border-[var(--cloud-underside-line)] bg-[#0b0811] py-2.5 \

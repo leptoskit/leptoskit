@@ -30,6 +30,8 @@ pkg-fmt = "tgz"
 bin-dir = "{ bin }{ binary-ext }"
 
 [dependencies]
+# The time now, to say which invites have expired on the operator screen.
+chrono = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 getrandom = { workspace = true, optional = true }
 # The console's renderer and leptos adapter. Pages are server-rendered only
@@ -47,6 +49,8 @@ leptoskit_router = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 url = { workspace = true, optional = true }
+# Invite, waitlist entry and grant IDs, as the operator operations name them.
+uuid = { workspace = true }
 
 # The browser's side of `hydrate`: the wasm entry point, the task executor,
 # panics in the console, and the clipboard.

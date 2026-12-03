@@ -18,6 +18,7 @@ use crate::components::CostMeter;
 use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
+use crate::components::ICON_OPERATOR;
 use crate::components::ICON_PLUS;
 use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
@@ -84,6 +85,9 @@ pub enum Frame {
 		/// Whether they're on the waitlist.
 		waitlisted: bool,
 	},
+	/// A page this person can't see, such as `/operator` for someone who
+	/// doesn't run the cloud: the console's ordinary not-found page.
+	NotFound,
 	/// Signed in.
 	SignedIn(Box<Chrome>),
 }
@@ -126,6 +130,13 @@ impl Frame {
 					};
 				}
 
+				if let Load::Ready(ref who) = me
+					&& *route == Route::Operator
+					&& !who.operator
+				{
+					return Self::NotFound;
+				}
+
 				let organization = match &me {
 					Load::Ready(me) => current_organization(route, me).cloned(),
 					_ => None,
@@ -154,7 +165,7 @@ pub fn console(children: Children, route: &Route, navigation: &Navigation) -> El
 		Frame::InviteRequired { .. } => {
 			screens::redirect(navigation, "/invitations");
 		}
-		Frame::Checking | Frame::SessionFailed(_) | Frame::SignedIn(_) => {}
+		Frame::Checking | Frame::SessionFailed(_) | Frame::NotFound | Frame::SignedIn(_) => {}
 	}
 
 	build(&console, navigation, frame, children)
@@ -182,6 +193,7 @@ pub fn build(
 			let sheet = screens::invite::InviteSheet::read(console, None, email, waitlisted);
 			desk(Fragment::new().with(screens::invite::view(console, navigation, &sheet)))
 		}
+		Frame::NotFound => screens::not_found(),
 		Frame::SignedIn(chrome) => signed_in(console, &chrome, children),
 	}
 }
@@ -346,6 +358,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		Load::Ready(me) => me.organizations.len(),
 		_ => 0,
 	};
+	let operator = operator_item(console, chrome);
 	let Some(organization) = &chrome.organization else {
 		return View()
 			.class(style::RAIL)
@@ -356,7 +369,8 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 					"Loading your organisations",
 					&["h-11 w-full", "h-11 w-full"],
 				)
-			}));
+			}))
+			.children(operator);
 	};
 	let projects_href = format!("/{}", organization.slug);
 	let on_projects = matches!(&chrome.route, Route::Org(route) if route.org == organization.slug);
@@ -426,6 +440,28 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&format!("/{}/settings/billing", organization.slug),
 			matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
 		))
+		.children(operator)
+}
+
+/// Whether the person runs the cloud, so the console offers the operator
+/// screen.
+fn runs_the_cloud(chrome: &Chrome) -> bool {
+	matches!(&chrome.me, Load::Ready(me) if me.operator)
+}
+
+/// The rail's way to the operator screen, for operators only.
+fn operator_item(console: &Console, chrome: &Chrome) -> Option<Element> {
+	runs_the_cloud(chrome).then(|| {
+		rail_item(
+			console.focus,
+			"rail-operator",
+			"Operator",
+			"Operator",
+			ICON_OPERATOR,
+			"/operator",
+			chrome.route == Route::Operator,
+		)
+	})
 }
 
 fn filter(console: &Console) -> Element {
@@ -581,6 +617,14 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		.role(Role::Navigation)
 		.accessibility_label("Sections")
 		.child(tab("Apps", ICON_APPS, &apps, on_apps))
+		.children(runs_the_cloud(chrome).then(|| {
+			tab(
+				"Operator",
+				ICON_OPERATOR,
+				"/operator",
+				chrome.route == Route::Operator,
+			)
+		}))
 		.child(tab("You", ICON_ACCOUNT, "/account", on_you))
 }
 

@@ -9,6 +9,7 @@ pub mod account;
 pub mod billing;
 pub mod device;
 pub mod invite;
+pub mod operator;
 pub mod organizations;
 pub mod projects;
 pub mod sign_in;
