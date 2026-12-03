@@ -197,6 +197,19 @@ pub(crate) fn fits(layout: &pango::Layout, width: i32) -> bool {
 			&& (layout.alignment() == pango::Alignment::Left || layout.line_count() == 1)
 }
 
+/// Whether `text` probably fits in `width` pixels on one line, judged by
+/// its length: half an em a character is about the average Latin advance.
+fn looks_short(text: &str, font_size: f32, width: f32) -> bool {
+	text.chars().count() as f32 * font_size * 0.5 <= width
+}
+
+/// Whether the unwrapped `layout` breaks its text into the lines a layout
+/// `wrap` Pango units wide would, and places them the same way.
+fn fits_unwrapped(layout: &pango::Layout, wrap: i32) -> bool {
+	layout.size().0 <= wrap
+		&& (layout.alignment() == pango::Alignment::Left || layout.line_count() == 1)
+}
+
 /// The system Sans face for `style`, optionally in the italic slant so
 /// measurement and drawing agree when a node sets `italic`.
 pub(crate) fn font_with_italic(style: TextStyle, italic: bool) -> pango::FontDescription {
@@ -243,7 +256,15 @@ impl TextMeasurer for GtkTextMeasurer {
 
 		match available.width {
 			AvailableSpace::Definite(width) => {
-				layout.set_width((width.max(0.0) * pango::SCALE as f32) as i32);
+				let wrap = (width.max(0.0) * pango::SCALE as f32) as i32;
+
+				// Pango shapes every run twice when it wraps a line, once to
+				// find the breaks and once to place it, so text that looks
+				// short enough for one line is laid out unwrapped first. Its
+				// lines are the ones a layout `width` wide makes when it fits.
+				if !looks_short(text, style.font_size, width) || !fits_unwrapped(&layout, wrap) {
+					layout.set_width(wrap);
+				}
 			}
 			AvailableSpace::MinContent => {
 				let width = text
