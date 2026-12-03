@@ -457,7 +457,7 @@ async fn the_reads_that_grew_use_their_indexes(db: &Db) {
 /// An import reads two things for each of its entries, and each comes
 /// from an index however many endpoints the service holds: who holds a
 /// token, through the unique fingerprint, and how many live endpoints a
-/// person has, through the person index. 6,000 endpoints of 600 people
+/// person has, through an index on `person`. 6,000 endpoints of 600 people
 /// stand in for the table.
 async fn an_imports_reads_use_their_indexes(db: &Db) {
 	let sql = Sql(db.dialect());
@@ -482,7 +482,7 @@ async fn an_imports_reads_use_their_indexes(db: &Db) {
 	.await;
 	run(db, "ANALYZE").await;
 
-	for (what, statement, index, counted) in [
+	for (what, statement, indexes, counted) in [
 		(
 			"who holds an imported token",
 			Statement::new(
@@ -492,10 +492,14 @@ async fn an_imports_reads_use_their_indexes(db: &Db) {
 				),
 				vec![Value::Text(format!("{:064}", 4_321))],
 			),
-			"push_endpoints_fingerprint_key",
+			&["push_endpoints_fingerprint_key"][..],
 			1,
 		),
 		(
+			// Two indexes cover the person: `(person)` seeks the person's
+			// rows alone, and `(platform, invalidated_at, person)` has both
+			// the person and the live rows in its condition. The planner
+			// weighs the costs and may take either; both are seeks.
 			"how many live endpoints a person has",
 			Statement::new(
 				numbered(
@@ -505,14 +509,22 @@ async fn an_imports_reads_use_their_indexes(db: &Db) {
 				),
 				vec![Value::Uuid(person(321))],
 			),
-			"push_endpoints_person_idx",
+			&[
+				"push_endpoints_person_idx",
+				"push_endpoints_platform_invalidated_at_person_idx",
+			][..],
 			10,
 		),
 	] {
 		let plan = explain(db, &statement).await;
 		assert!(
-			plan.contains(index),
-			"{what} should read through {index}:\n{plan}"
+			indexes.iter().any(|index| plan.contains(index)),
+			"{what} should read through one of {}:\n{plan}",
+			indexes.join(" or ")
+		);
+		assert!(
+			!plan.contains("Seq Scan"),
+			"{what} should not walk the table:\n{plan}"
 		);
 		assert_eq!(
 			db.fetch(statement).await.expect("a count")[0][0],
