@@ -1239,7 +1239,7 @@ pub unsafe extern "C" fn leptoskit_app_create_with_context(
             context,
             error,
             |",
-			)
+			);
 		}
 	}
 
