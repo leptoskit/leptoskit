@@ -233,6 +233,7 @@ packages = [
 	"leptoskit_cli",
 	"leptoskit_fmt",
 	"leptoskit_lint",
+	"solana_kit_leptoskit",
 	"leptoskit",
 ]
 tag = true
@@ -297,11 +298,6 @@ type = "cargo"
 # pinned to a git revision; declared so changesets can name it.
 [package.leptoskit_canvist]
 path = "crates/leptoskit_canvist"
-type = "cargo"
-
-# Publish with the release group once the SDK includes its Kotlin on crates.io.
-[package.solana_kit_leptoskit]
-path = "crates/solana_kit_leptoskit"
 type = "cargo"
 
 [package.leptoskit_game]
@@ -879,6 +875,10 @@ type = "cargo"
 
 [package.leptoskit_lint]
 path = "crates/leptoskit_lint"
+type = "cargo"
+
+[package.solana_kit_leptoskit]
+path = "crates/solana_kit_leptoskit"
 type = "cargo"
 
 [package.leptoskit]
