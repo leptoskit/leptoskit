@@ -12,7 +12,10 @@ features = []
 # Panic locations and Debug text are unique per crate and survive brotli.
 # `remember_keyed` tells call sites apart by those locations, and this app
 # does not call it. The flags apply to every wasm client, including the
-# iOS and Android guests.
+# iOS and Android guests. They are unstable, so stable rustc accepts them
+# only with RUSTC_BOOTSTRAP=1, which the site packager (`leptoskit-site`)
+# sets for this app's build. Set it yourself for a plain `lk build` or
+# `lk dev` here.
 rustflags = ["-Zlocation-detail=none", "-Zfmt-debug=none"]
 [bundle]
 optimize = "smallest"
