@@ -13,20 +13,15 @@ use leptoskit::rive::Input;
 use leptoskit::rive::Name;
 use leptoskit::rive::Playback;
 use leptoskit::rive::Scene;
-use leptoskit::view;
 
 fn upload_status(asset: &Asset, progress: f64) -> Result<Element, Error> {
 	let mut playback =
 		Playback::new(asset.clone()).scene(Scene::StateMachine(Name::new("Status")?));
 	playback.set_input(Name::new("progress")?, Input::Number(progress), 0)?;
-	Ok(view! {
-		<Rive
-			rive_playback=playback
-			class="w-40 h-40"
-			aria_label="Upload progress"
-			running=true
-		/>
-	})
+	Ok(Rive(playback)
+		.class("w-40 h-40")
+		.aria_label("Upload progress")
+		.running(true))
 }
 ```
 

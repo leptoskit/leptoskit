@@ -90,11 +90,8 @@ pub fn BreakingNews() -> impl IntoView {
         });
     };
 
-    view! {
-        <Button on_press=toggle>
-            {move || if following() { "Stop following" } else { "Follow breaking news" }}
-        </Button>
-    }
+    Button(move || if following() { "Stop following" } else { "Follow breaking news" })
+        .on_press(toggle)
 }
 ```
 

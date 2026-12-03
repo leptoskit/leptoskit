@@ -1209,9 +1209,9 @@ mod tests {
 	/// page shows, token for token. Markup the page shows without its
 	/// `view!` is passed in one.
 	macro_rules! shown {
-		($shown:expr, view! { $($tree:tt)* }) => {{
+		($shown:expr, Fragment::new().with("$($tree:tt)*")) => {{
 			same_code($shown, stringify!($($tree)*));
-			view! { $($tree)* }
+			Fragment::new().with("$($tree)*")
 		}};
 		($shown:expr, $($code:tt)*) => {{
 			same_code($shown, stringify!($($code)*));
@@ -1234,13 +1234,10 @@ mod tests {
 			let shipped = "3 ideas shipped";
 			let markup = shown!(
 				&tree_markup(),
-				view! {
-					<View>
-						<Heading aria_level=3>"Little wins"</Heading>
-						<Text>{shipped}</Text>
-						<Button>"One more idea"</Button>
-					</View>
-				}
+				View()
+					.child(Heading(3, "Little wins"))
+					.child(Text(shipped))
+					.child(Button("One more idea"))
 			);
 			let builder = shown!(
 				&tree_builder(),
@@ -1276,13 +1273,10 @@ mod tests {
 					.spring(Spring::BOUNCY)
 					.key(shipped);
 
-				view! {
-					<View>
-						<Heading aria_level=3>"Little wins"</Heading>
-						<Text motion=pop>{format!("{shipped} ideas shipped")}</Text>
-						<Button on:press=move || count.update(|n| *n += 1)>"One more idea"</Button>
-					</View>
-				}
+				View()
+					.child(Heading(3, "Little wins"))
+					.child(Text(format!("{shipped} ideas shipped")).motion(pop))
+					.child(Button("One more idea").on_press(move || count.update(|n| *n += 1)))
 			);
 			let builder = shown!(
 				SOURCE_BUILDER,

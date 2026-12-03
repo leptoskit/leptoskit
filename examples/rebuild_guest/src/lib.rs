@@ -11,7 +11,6 @@
 
 use leptoskit::component;
 use leptoskit::prelude::*;
-use leptoskit::view;
 
 /// Mounts the counter, with a signal that says which screen is showing.
 #[unsafe(no_mangle)]
@@ -19,9 +18,9 @@ pub extern "C" fn leptoskit_main() {
 	let counting = RwSignal::new(true);
 	leptoskit::guest::mount(move || {
 		if counting.get() {
-			view! { <Counter counting=counting /> }
+			Counter(counting)
 		} else {
-			view! { <Elsewhere counting=counting /> }
+			Elsewhere(counting)
 		}
 	});
 }
@@ -35,24 +34,20 @@ fn Counter(counting: RwSignal<bool>) -> Element {
 		remembered.update(|count| *count += 1);
 		fresh.update(|count| *count += 1);
 	};
-	view! {
-		<View class="flex-col gap-2 p-4">
-			<Button on:press=tap>"Tap"</Button>
-			<Text>"Remembered: " {remembered.get()}</Text>
-			<Text>"Fresh: " {fresh.get()}</Text>
-			<Button on:press=move || counting.set(false)>"Leave"</Button>
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 p-4")
+		.child(Button("Tap").on_press(tap))
+		.child(Text(format!("Remembered: {}", remembered.get())))
+		.child(Text(format!("Fresh: {}", fresh.get())))
+		.child(Button("Leave").on_press(move || counting.set(false)))
 }
 
 /// Another route, which remembers nothing.
 #[component]
 fn Elsewhere(counting: RwSignal<bool>) -> Element {
-	view! {
-		<View class="flex-col gap-2 p-4">
-			<Button on:press=move || counting.set(true)>"Back"</Button>
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 p-4")
+		.child(Button("Back").on_press(move || counting.set(true)))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.

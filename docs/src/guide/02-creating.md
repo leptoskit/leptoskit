@@ -84,31 +84,25 @@ pub fn Page() -> Element {
 	let filled = glasses.clamp(0, GOAL) as f32 / GOAL as f32;
 	let counter = state.clone();
 
-	view! {
-		<View class="min-h-screen items-center justify-center gap-6 p-6 bg-sky-950 text-white">
-			<Text class="text-3xl font-bold">"Water today"</Text>
-			<Text class="text-xl">{format!("{glasses} of {GOAL} glasses")}</Text>
-			{
-				// A progress bar made of two boxes: the inner one is a
-				// fraction of the outer one's width.
-				view! {
-					<View class="h-3 w-64 rounded-[6px] bg-sky-800">
-						<View
-							class="h-full rounded-[6px] bg-sky-400"
-							with_style=move |style| style.width = Dimension::Percent(filled)
-						/>
-					</View>
-				}
-			}
-			<Button
-				class="rounded-lg bg-sky-400 px-6 py-3 font-semibold text-sky-950"
-				on:press=move || counter.increment()
-			>
-				"Drink a glass"
-			</Button>
-			<Text class="text-sm text-sky-200">{format!("Drawn with {}", toolkit())}</Text>
-		</View>
-	}
+	View()
+		.class("min-h-screen items-center justify-center gap-6 p-6 bg-sky-950 text-white")
+		.child(Text("Water today").class("text-3xl font-bold"))
+		.child(Text(format!("{glasses} of {GOAL} glasses")).class("text-xl"))
+		// A progress bar made of two boxes: the inner one is a
+		// fraction of the outer one's width.
+		.child(
+			View().class("h-3 w-64 rounded-[6px] bg-sky-800").child(
+				View()
+					.class("h-full rounded-[6px] bg-sky-400")
+					.with_style(move |style| style.width = Dimension::Percent(filled)),
+			),
+		)
+		.child(
+			Button("Drink a glass")
+				.class("rounded-lg bg-sky-400 px-6 py-3 font-semibold text-sky-950")
+				.on_press(move || counter.increment()),
+		)
+		.child(Text(format!("Drawn with {}", toolkit())).class("text-sm text-sky-200"))
 }
 
 /// The toolkit that draws this build. Each build turns on exactly one

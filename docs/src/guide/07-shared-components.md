@@ -7,42 +7,51 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Counter(count: usize, on_increment: impl Fn() + Send + Sync + 'static) -> Element {
-	view! {
-		<View class="w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950">
-			<Text class="text-3xl font-bold text-indigo-500">{format!("Count: {count}")}</Text>
-			<Button class="rounded-lg bg-indigo-500 px-4 py-2 text-white" on:press=on_increment>
-				"Increment"
-			</Button>
-		</View>
-	}
+	View()
+		.class("w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950")
+		.child(Text(format!("Count: {count}")).class("text-3xl font-bold text-indigo-500"))
+		.child(
+			Button("Increment")
+				.class("rounded-lg bg-indigo-500 px-4 py-2 text-white")
+				.on_press(on_increment),
+		)
 }
 ```
 
-Use `view!` markup for shared screens and `#[component]` with PascalCase names for reusable components. The macros build the same `Element` tree on web and native platforms. Builder calls remain useful for fallible class validation, helpers without tag support, and direct tree manipulation.
+Use builder calls for shared screens and `#[component]` with PascalCase names and `#[derive(Props)]` for reusable components. Every tree is plain Rust checked directly by the compiler, producing the same `Element` tree on web and native platforms.
 
-## Write the screen as markup
+## Define reusable components with `#[derive(Props)]`
 
-`leptoskit::prelude` also exports a `view!` macro and a `#[component]` attribute. `view!` parses [rstml](https://github.com/rs-tml/rstml) markup, the syntax leptos uses, and expands it into the same builder calls. The markup renders on the web and on every native backend:
+`leptoskit::prelude` exports `#[component]`, `#[derive(Props)]`, and `#[slot]`. Annotate an explicit props struct with `#[derive(Props)]` and pass it to an uppercase `#[component]` function so callers can construct it directly or via its compile-time-checked builder:
 
 ```rust
 use leptoskit::prelude::*;
 
-#[component]
-pub fn Counter(count: usize, on_increment: impl Fn() + Send + Sync + 'static) -> impl IntoView {
-	view! {
-		<View class="w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950">
-			<Text class="text-3xl font-bold text-indigo-500">"Count: " {count}</Text>
-			<Button class="rounded-lg bg-indigo-500 px-4 py-2 text-white" on:press=on_increment>
-				"Increment"
-			</Button>
-		</View>
-	}
+#[derive(Props)]
+pub struct CounterProps<F> {
+	pub count: usize,
+	pub on_increment: F,
 }
 
-let screen = view! { <Counter count=0 on_increment=|| println!("increment") /> };
+#[component]
+pub fn Counter<F: Fn() + Send + Sync + 'static>(props: CounterProps<F>) -> Element {
+	View()
+		.class("w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950")
+		.child(Text(format!("Count: {}", props.count)).class("text-3xl font-bold text-indigo-500"))
+		.child(
+			Button("Increment")
+				.class("rounded-lg bg-indigo-500 px-4 py-2 text-white")
+				.on_press(props.on_increment),
+		)
+}
+
+let screen = Counter::builder()
+	.count(0)
+	.on_increment(|| println!("increment"))
+	.build();
 ```
 
-Each tag calls a component, each attribute calls the builder method of the same name, and `on:press` calls `on_press`. `#[component]` keeps the function's signature, so `Counter(0, handler)` still works in builder code. The [`view!` and `#[component]` reference](../reference/view.md) covers props, children, fragments, and errors.
+Both `Counter(CounterProps { .. })` and `Counter::builder()...build()` work out of the box, and positional `#[component]` functions remain supported too. The [components, props, and slots reference](../reference/view.md) covers props, slots, children, fragments, and islands.
 
 Flutter-inspired compositions remain optional. Import them from `leptoskit::components::helpers` when useful; the default prelude keeps their functions out of your primary component vocabulary. A row can be `View().class("flex-row")`, and layered content can use a relative `View` with absolute children.
 
@@ -61,7 +70,12 @@ use leptoskit::prelude::*;
 let mut surface = NativeSurface::new(HeadlessBackend::new());
 surface.set_viewport(390.0, 844.0);
 surface
-	.set_root(&leptoskit::view! { <Counter count=0 on_increment=|| println!("increment") /> });
+	.set_root(
+		&Counter::builder()
+			.count(0)
+			.on_increment(|| println!("increment"))
+			.build(),
+	);
 ```
 
 `HeadlessBackend` lays the screen out without drawing it, which is useful in tests. A real host uses a platform backend instead, such as `AppKitBackend` on macOS or `UIKitBackend` on iOS. The apps `leptoskit new` generates do all of this for you; you only need a surface when you write your own host. Rebuild and commit the screen when your application state changes: native event callbacks update your state, and the host decides when to call `set_root` again.
@@ -88,9 +102,12 @@ use leptos::prelude::Update;
 pub fn BrowserRoot() -> impl IntoView {
 	let count = RwSignal::new(0usize);
 	move || {
-		leptoskit::web::render(leptoskit::view! {
-			<Counter count=count.get() on_increment=move || count.update(|count| *count += 1) />
-		})
+		leptoskit::web::render(
+			Counter::builder()
+				.count(count.get())
+				.on_increment(move || count.update(|count| *count += 1))
+				.build(),
+		)
 	}
 }
 ```
@@ -111,7 +128,7 @@ leptoskit::guest::mount(move || {
 	let _scope = &owner;
 	let toggle = switch.toggle.clone();
 	let label = if switch.value.get() { "On" } else { "Off" };
-	view! { <Button on:press=move || toggle()>{label}</Button> }
+	Button(label).on_press(move || toggle())
 });
 ```
 
@@ -124,12 +141,10 @@ use leptoskit::prelude::*;
 
 let count = RwSignal::new(0);
 
-view! {
-	<View class="flex-col gap-2 p-4">
-		<Text>{move || format!("Count: {}", count.get())}</Text>
-		<Text>"A row that does not change"</Text>
-	</View>
-};
+View()
+	.class("flex-col gap-2 p-4")
+	.child(Text(move || format!("Count: {}", count.get())))
+	.child(Text("A row that does not change"));
 ```
 
 `Text` takes a string or a closure. A closure is a binding: `Text` reads it while it builds the element, so the first frame is right, and the native host then reads it again after every turn — a press, the poll that runs your tasks, a plugin reply. Writing `count.set(…)` is the whole change; nothing else to call, and the same code works on every platform. `background`, and the other value props that take a closure, do the same.
@@ -144,16 +159,13 @@ use leptoskit::prelude::*;
 let items = RwSignal::new(vec!["Ada".to_owned(), "Grace".to_owned()]);
 let show_count = RwSignal::new(true);
 
-view! {
-	<View>
-		{Show(move || show_count.get(), || view! { <Text>"People"</Text> })}
-		{For(
-			move || items.get(),
-			|name| name.clone(),
-			|name| view! { <Text>{name}</Text> },
-		)}
-	</View>
-}
+View()
+	.child(Show(move || show_count.get(), || Text("People")))
+	.child(For(
+		move || items.get(),
+		|name| name.clone(),
+		|name| Text(name),
+	))
 ```
 
 `items.set(…)` replaces the rows. `show_count.set(false)` removes the heading. A press handler can do either, and the view function does not run again to make it so.
@@ -177,12 +189,10 @@ pub fn Tasks() -> Element {
 	let open_only = remember(|| false);
 	let toggle = move || open_only.update(|open| *open = !*open);
 	let label = if open_only.get() { "Open tasks" } else { "All tasks" };
-	view! {
-		<View class="flex-col gap-2 p-4">
-			<Text class="text-xl font-bold">{label}</Text>
-			<Button on:press=move || toggle()>"Switch"</Button>
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 p-4")
+		.child(Text(label).class("text-xl font-bold"))
+		.child(Button("Switch").on_press(move || toggle()))
 }
 ```
 
@@ -212,11 +222,8 @@ fn CopyButton(text: String) -> impl IntoView {
 	let clear = use_timeout_fn(clock, move || copied.set(false), Duration::from_millis(1200));
 	(clear.stop)();
 
-	view! {
-		<Button on:press=move || { copy(&text); copied.set(true); (clear.start)(); }>
-			{move || if copied.get() { "Copied" } else { "Copy" }}
-		</Button>
-	}
+	Button(move || if copied.get() { "Copied" } else { "Copy" })
+		.on_press(move || { copy(&text); copied.set(true); (clear.start)(); })
 }
 ```
 
@@ -226,7 +233,7 @@ The argument is how often the clock moves. A countdown shown in seconds wants on
 let clock = use_clock(Duration::from_secs(1));
 let left = move || seconds_to_midnight(started_at + clock.get());
 
-view! { <Text>{move || format!("Resets in {} s", left())}</Text> }
+Text(move || format!("Resets in {} s", left()))
 ```
 
 The value is measured, not counted. A browser tab that was asleep for ten minutes wakes to a clock ten minutes on, in one step, and timers built on the clock fire once for what they missed.
@@ -259,12 +266,10 @@ struct Library {
 let library = ArcStore::new(Library::default());
 let open = library.clone().open();
 
-view! {
-	<View class="gap-2">
-		<Text>{move || library.clone().title().get()}</Text>
-		<Button on:press=move || open.update(|open| *open = !*open)>"Toggle"</Button>
-	</View>
-};
+View()
+	.class("gap-2")
+	.child(Text(move || library.clone().title().get()))
+	.child(Button("Toggle").on_press(move || open.update(|open| *open = !*open)));
 ```
 
 The generated getters take the store by value, so an `ArcStore` is cloned for each field — a reference bump — or kept as the field handle `open` is above. Writing a field notifies the readers of that field, and of the fields that contain it, but never of its siblings: a screen that shows the title does not rebuild because the library opened. The same code runs on every platform — web, iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS (experimental) — because a field is a signal like any other: on native a binding over it rewrites its own node, and on the web the render closure runs again when the field it read changes.
@@ -340,13 +345,10 @@ Use typed styles for values that come from application data. Classes override th
 ```rust
 use leptoskit::prelude::*;
 
-let card = view! {
-	<View
-		class="w-20 p-4"
-		with_style=|style| style.width = Dimension::Points(200.0)
-		class="rounded-lg bg-white"
-	/>
-};
+let card = View()
+	.class("w-20 p-4")
+	.with_style(|style| style.width = Dimension::Points(200.0))
+	.class("rounded-lg bg-white");
 ```
 
 The rendered width is 80 logical pixels. Each `.class(...)` call appends utilities. Duplicate tokens are removed. Class string order does not determine precedence. Broad spacing utilities precede axes and individual edges, responsive rules override base rules, and important utilities win. Avoid competing utilities for the same property and variant. Equal-rank conflicts use deterministic lexical order, which is not an upstream Tailwind compatibility guarantee.
@@ -360,7 +362,7 @@ Keep the source tree when you need responsive behavior. `NativeSurface` retains 
 Use the default `sm`, `md`, `lg`, `xl`, and `2xl` variants. `max-*` variants select widths below a breakpoint. Variants can be combined into a range:
 
 ```rust
-let panel = view! { <View class="p-4 md:max-xl:p-8 xl:flex-row dark:bg-slate-950" /> };
+let panel = View().class("p-4 md:max-xl:p-8 xl:flex-row dark:bg-slate-950");
 
 surface.set_root(&panel);
 surface.set_viewport(900.0, 600.0);
@@ -379,13 +381,11 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn AppearancePicker() -> Element {
-	view! {
-		<View class="flex-row gap-2">
-			<Button on:press=move || appearance::set(Appearance::Light)>"Light"</Button>
-			<Button on:press=move || appearance::set(Appearance::Dark)>"Dark"</Button>
-			<Button on:press=move || appearance::set(Appearance::System)>"Match device"</Button>
-		</View>
-	}
+	View()
+		.class("flex-row gap-2")
+		.child(Button("Light").on_press(move || appearance::set(Appearance::Light)))
+		.child(Button("Dark").on_press(move || appearance::set(Appearance::Dark)))
+		.child(Button("Match device").on_press(move || appearance::set(Appearance::System)))
 }
 ```
 
@@ -407,14 +407,9 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn AddButton(increment: impl Fn() + Send + Sync + 'static) -> Element {
-	view! {
-		<Button
-			class="rounded-lg bg-indigo-500 px-6 py-3 text-white active:bg-indigo-700"
-			on:press=increment
-		>
-			"Add one"
-		</Button>
-	}
+	Button("Add one")
+		.class("rounded-lg bg-indigo-500 px-6 py-3 text-white active:bg-indigo-700")
+		.on_press(increment)
 }
 ```
 
@@ -431,11 +426,9 @@ Controls without `active:` utilities still respond. Every `Pressable`, and every
 Phones draw system UI over the edges of the screen. Padding utilities with a `safe` value pad by the inset the host reports for each edge, and `safe-offset-*` adds a spacing value to that inset. The names follow the `tailwindcss-safe-area` plugin:
 
 ```rust
-let screen = view! {
-	<ScrollView class="w-full h-full bg-white">
-		<View class="min-h-full px-6 pt-safe-offset-4 pb-safe-offset-4 gap-6" />
-	</ScrollView>
-};
+let screen = ScrollView()
+	.class("w-full h-full bg-white")
+	.child(View().class("min-h-full px-6 pt-safe-offset-4 pb-safe-offset-4 gap-6"));
 ```
 
 `p`, `px`, `py`, `pt`, `pr`, `pb`, and `pl` accept both forms. `UIKitHost` reads the controller view's `safeAreaInsets`. Other native hosts call `NativeSurface::set_safe_area` with the edges covered by system UI, in logical pixels; on Android, those are the window insets for system bars and display cutouts. Desktop windows report no insets, so the padding is just the offset. In a browser, the utilities emit `env(safe-area-inset-*)`, which needs `viewport-fit=cover` in the page's viewport meta tag.
@@ -462,17 +455,16 @@ The compiler validates inactive variants too. An unsupported `2xl:shadow-lg` ret
 Set text input values and accessible names with the shared builders; see the [accessibility guide](15-accessibility.md) for the full ARIA vocabulary:
 
 ```rust
-let form = view! {
-	<View class="gap-3 p-4">
-		<TextInput
-			value="Ada"
-			placeholder="Your name"
-			aria_label="Name"
-			class="border border-slate-300 rounded-md p-2"
-		/>
-		<Button enabled=true on:press=|| println!("save")>"Save"</Button>
-	</View>
-};
+let form = View()
+	.class("gap-3 p-4")
+	.child(
+		TextInput()
+			.value("Ada")
+			.placeholder("Your name")
+			.aria_label("Name")
+			.class("border border-slate-300 rounded-md p-2"),
+	)
+	.child(Button("Save").enabled(true).on_press(|| println!("save")));
 ```
 
 Register text changes with `.on_change(handler)`. The handler receives the proposed `&str`. `PasswordInput()` has the same single-line API with masked display.
@@ -482,17 +474,22 @@ Register text changes with `.on_change(handler)`. The handler receives the propo
 A password manager can only fill or save a password when it knows which field holds the account name and which holds the password. Say so with `autocomplete`, using the same words as HTML: `username` or `email` for the account, `current-password` to sign in, and `new-password` when the person picks a password, so the manager can suggest a strong one and save it.
 
 ```rust
-view! {
-	<View class="gap-3">
-		<TextInput value=email autocomplete="username" aria_label="Email" on:change=set_email />
-		<PasswordInput
-			value=password
-			autocomplete="current-password"
-			aria_label="Password"
-			on:change=set_password
-		/>
-	</View>
-}
+View()
+	.class("gap-3")
+	.child(
+		TextInput()
+			.value(email)
+			.autocomplete("username")
+			.aria_label("Email")
+			.on_change(set_email),
+	)
+	.child(
+		PasswordInput()
+			.value(password)
+			.autocomplete("current-password")
+			.aria_label("Password")
+			.on_change(set_password),
+	)
 ```
 
 The web gets an `<input type="password" autocomplete="current-password">`. macOS and iOS set the field's content type, Android its autofill hint, and HarmonyOS its input type, which each system's password manager reads. Windows and Linux mask the field, but have no hint to pass on. Everywhere, a `PasswordInput` turns off autocorrection and suggestions.
@@ -502,23 +499,23 @@ The web gets an `<input type="password" autocomplete="current-password">`. macOS
 A text field can ask its platform for the keyboard, capitalization, correction, and return key that fit what it holds, instead of hand-written JavaScript:
 
 ```rust
-view! {
-    <View class="gap-3">
-        <TextInput
-            keyboard=Keyboard::Email
-            capitalize=Capitalize::None
-            autocorrect=false
-            max_length=64
-            submit_label=SubmitLabel::Send
-            aria_label="Email"
-        />
-        <TextInput
-            keyboard=Keyboard::Number
-            read_only=true
-            aria_label="Account number"
-        />
-    </View>
-}
+View()
+    .class("gap-3")
+    .child(
+        TextInput()
+            .keyboard(Keyboard::Email)
+            .capitalize(Capitalize::None)
+            .autocorrect(false)
+            .max_length(64)
+            .submit_label(SubmitLabel::Send)
+            .aria_label("Email"),
+    )
+    .child(
+        TextInput()
+            .keyboard(Keyboard::Number)
+            .read_only(true)
+            .aria_label("Account number"),
+    )
 ```
 
 `Keyboard` offers `Text`, `Email`, `Number`, `Decimal`, `Phone`, `Url`, and `Search`. `Capitalize` offers `None`, `Words`, `Sentences`, and `Characters`. `SubmitLabel` offers `Done`, `Go`, `Next`, `Search`, and `Send`. `read_only` refuses edits but keeps the field selectable and copyable, and is announced as `aria-readonly`.
@@ -550,15 +547,12 @@ Text the application sets is never rewritten by capitalization or correction; th
 let (send_at, set_send_at) = signal(String::new());
 let earliest = "2026-12-02T09:00";
 
-view! {
-    <TextInput
-        keyboard=Keyboard::DateTime
-        min=earliest
-        value=send_at
-        aria_label="Send at"
-        on:change=set_send_at
-    />
-}
+TextInput()
+    .keyboard(Keyboard::DateTime)
+    .min(earliest)
+    .value(send_at)
+    .aria_label("Send at")
+    .on_change(set_send_at)
 ```
 
 Before you save, check the value the same way the field does:
@@ -586,19 +580,18 @@ What each platform shows:
 A `TextInput` holds one line: Enter submits it, and long text scrolls sideways. For a note, a comment, or a message, use `TextArea`. Enter adds a line, long lines wrap, and the field scrolls its own content once the text is taller than the field.
 
 ```rust
-view! {
-	<View class="gap-3 p-4">
-		<TextArea
-			value=draft
-			placeholder="Write a note"
-			aria_label="Note"
-			max_length=2000
-			class="w-full h-32"
-			on:change=set_draft
-		/>
-		<Button on:press=save>"Save"</Button>
-	</View>
-}
+View()
+	.class("gap-3 p-4")
+	.child(
+		TextArea()
+			.value(draft)
+			.placeholder("Write a note")
+			.aria_label("Note")
+			.max_length(2000)
+			.class("w-full h-32")
+			.on_change(set_draft),
+	)
+	.child(Button("Save").on_press(save))
 ```
 
 It is controlled the same way as `TextInput`: `on:change` receives the proposed text, lines separated by `\n` on every platform, and the field shows the `value` you render next. `placeholder`, `read_only`, `max_length`, `capitalize`, `autocorrect`, and `autocomplete` work as they do on a `TextInput`. Because Enter adds a line, a `TextArea` never raises a `Submit` event; give the form a button, or handle a key chord with `on:key` where the platform delivers key presses.
@@ -626,18 +619,18 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Preferences(checked: bool, update: impl Fn(bool) + Send + Sync + 'static) -> Element {
-	view! {
-		<Card class="gap-4">
-			<Text class="text-xl font-semibold">"Preferences"</Text>
-			{ListTile(
-				None,
-				view! { <Text>"Notifications"</Text> },
-				Some(view! {
-					<Switch checked=checked aria_label="Notifications" on:toggle=update />
-				}),
-			)}
-		</Card>
-	}
+	Card()
+		.class("gap-4")
+		.child(Text("Preferences").class("text-xl font-semibold"))
+		.child(ListTile(
+			None,
+			Text("Notifications"),
+			Some(
+				Switch(checked)
+					.aria_label("Notifications")
+					.on_toggle(update),
+			),
+		))
 }
 ```
 
@@ -658,13 +651,11 @@ Create a `Reveal`, give it to the element with `reveal_on`, and call `request()`
 fn Settings() -> impl IntoView {
 	let to_notice = Reveal::new();
 
-	view! {
-		<ScrollView class="h-full">
-			<Text reveal_on=(to_notice, ScrollAlign::Nearest)>"Saved."</Text>
-			<SettingsForm />
-			<Button on:press=move || { save(); to_notice.request(); }>"Save"</Button>
-		</ScrollView>
-	}
+	ScrollView()
+		.class("h-full")
+		.child(Text("Saved.").reveal_on(to_notice, ScrollAlign::Nearest))
+		.child(SettingsForm::builder().build().into_view())
+		.child(Button("Save").on_press(move || { save(); to_notice.request(); }))
 }
 ```
 
@@ -686,11 +677,11 @@ Use `ListView()` or `GridView(columns)` for eager collections that fill the rema
 Add `overflow-hidden` when children must clip to a rounded container on both renderers:
 
 ```rust
-let photo = view! {
-	<View class="size-24 rounded-lg overflow-hidden">
-		<Image source="avatar.jpg" class="size-24" aria_label="Ada's avatar" />
-	</View>
-};
+let photo = View().class("size-24 rounded-lg overflow-hidden").child(
+	Image("avatar.jpg")
+		.class("size-24")
+		.aria_label("Ada's avatar"),
+);
 ```
 
 Native platforms load images from local files only: a path or a `file://` URL, plus `resource://` names with the iOS backend and `android.resource://` URIs on Android. In the browser, the source is a URL. Give each platform a source it can load.
@@ -704,24 +695,20 @@ A link to your admin, your status page or an exported file leaves the screen the
 ```rust
 use leptoskit::prelude::*;
 
-let links = view! {
-	<View class="gap-3">
-		<Pressable
-			accessibility_label="Open the admin"
-			href="https://admin.example.com/"
-			target={LinkTarget::NewTab}
-		>
-			<Text>"Open the admin ↗"</Text>
-		</Pressable>
-		<Pressable
-			accessibility_label="Export this person"
-			href="/people/7/export"
-			download="person-7.json"
-		>
-			<Text>"Export"</Text>
-		</Pressable>
-	</View>
-};
+let links = View()
+	.class("gap-3")
+	.child(
+		Pressable("Open the admin")
+			.href("https://admin.example.com/")
+			.target(LinkTarget::NewTab)
+			.child(Text("Open the admin ↗")),
+	)
+	.child(
+		Pressable("Export this person")
+			.href("/people/7/export")
+			.download("person-7.json")
+			.child(Text("Export")),
+	);
 ```
 
 - `target={LinkTarget::NewTab}` opens the link in a new tab and leaves the page as it is.
@@ -759,23 +746,30 @@ A confirmation, a "new item" form and an account menu all sit above the rest of 
 Use `Modal` for something the person must answer before going on, and `Popover` for something that hangs from a control and leaves the rest of the screen usable.
 
 ```rust
-view! {
-	<View class="gap-3 p-4">
-		<Button id="delete" on:press=move || set_confirming(true)>"Delete note"</Button>
-		<Modal
-			open=confirming
-			aria_label="Delete the note?"
-			initial_focus="keep"
-			on:dismiss=move || set_confirming(false)
-		>
-			<View class="w-80 gap-3 rounded-xl bg-white p-4">
-				<Text>"Delete the note? This cannot be undone."</Text>
-				<Button on:press=delete>"Delete"</Button>
-				<Button id="keep" on:press=move || set_confirming(false)>"Keep it"</Button>
-			</View>
-		</Modal>
-	</View>
-}
+View()
+	.class("gap-3 p-4")
+	.child(
+		Button("Delete note")
+			.id("delete")
+			.on_press(move || set_confirming(true)),
+	)
+	.child(
+		Modal(confirming)
+			.aria_label("Delete the note?")
+			.initial_focus("keep")
+			.on_dismiss(move || set_confirming(false))
+			.child(
+				View()
+					.class("w-80 gap-3 rounded-xl bg-white p-4")
+					.child(Text("Delete the note? This cannot be undone."))
+					.child(Button("Delete").on_press(delete))
+					.child(
+						Button("Keep it")
+							.id("keep")
+							.on_press(move || set_confirming(false)),
+					),
+			),
+	)
 ```
 
 Both stay in the tree while closed and show nothing. Your state says whether one is open. A dismissal is a request: `on:dismiss` runs when the person presses Escape or presses outside, and the overlay closes when you render it with `open` false. Leave the state alone to refuse, for example while a form inside is saving. Without an `on:dismiss` handler, only something inside the overlay can close it.
@@ -785,22 +779,24 @@ A `Modal` covers the whole screen, and what it holds sits in the middle. The `Mo
 A `Popover` names the element it hangs from by `id`, and `placement` picks the side:
 
 ```rust
-view! {
-	<View class="items-end p-4">
-		<Button id="me" on:press=move || set_menu_open(!menu_open)>"Account"</Button>
-		<Popover
-			anchor="me"
-			open=menu_open
-			placement=Placement::BelowEnd
-			on:dismiss=move || set_menu_open(false)
-		>
-			<View class="w-48 rounded-lg bg-white p-2">
-				<Button on:press=open_profile>"Profile"</Button>
-				<Button on:press=sign_out>"Sign out"</Button>
-			</View>
-		</Popover>
-	</View>
-}
+View()
+	.class("items-end p-4")
+	.child(
+		Button("Account")
+			.id("me")
+			.on_press(move || set_menu_open(!menu_open)),
+	)
+	.child(
+		Popover("me", menu_open)
+			.placement(Placement::BelowEnd)
+			.on_dismiss(move || set_menu_open(false))
+			.child(
+				View()
+					.class("w-48 rounded-lg bg-white p-2")
+					.child(Button("Profile").on_press(open_profile))
+					.child(Button("Sign out").on_press(sign_out)),
+			),
+	)
 ```
 
 The placements are `BelowStart` (the default), `Below`, `BelowEnd`, `AboveStart`, `Above` and `AboveEnd`. Start and end follow the reading direction. A popover with no room on its side opens on the other side, and one that would leave the screen is moved back inside it. A press on the anchor of an open popover is left to the anchor's own handler, so a button that toggles its menu closes it once. A popover is as large as what it holds, and it has no role of its own: give its content the role that fits, such as `menu`.

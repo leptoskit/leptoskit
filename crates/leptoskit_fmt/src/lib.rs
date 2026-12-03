@@ -1,32 +1,20 @@
 //! <!-- {=fmtSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! rustfmt leaves `view!` markup alone, so this fills the gap without a second
-//! Rust formatter. It runs in editor integrations, pre-commit, and CI, and
-//! agrees with the lint rules.
+//! Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations,
+//! pre-commit, and CI with the project's own `rustfmt.toml`.
 //!
 //! <!-- {/fmtSummary} -->
-//!
-//! Rust is formatted by rustfmt, stable by default, with the project's own
-//! `rustfmt.toml`. The markup inside `view!` macros, which rustfmt leaves
-//! alone, is parsed with rstml and laid out by this crate at the width and
-//! indentation rustfmt uses, and the Rust expressions inside that markup go
-//! back through rustfmt at the columns they sit in.
 //!
 //! ```no_run
 //! use leptoskit_fmt::Rustfmt;
 //! use leptoskit_fmt::Settings;
 //!
 //! let rustfmt = Rustfmt::locate("stable")?;
-//! let source = "fn app() -> impl IntoView { view! { <p>\"hi\"</p> } }";
+//! let source = "fn app() -> Element { Text(\"hi\") }";
 //! let output = leptoskit_fmt::format_source(source, &Settings::default(), &rustfmt)?;
 //! print!("{}", output.text);
 //! # Ok::<(), leptoskit_fmt::FormatError>(())
 //! ```
-//!
-//! Formatting is idempotent, keeps every comment, and never changes what the
-//! markup means: text and literals are copied exactly, braces are only
-//! removed where the parser reads the value the same without them, and markup
-//! that does not parse is left exactly as written with a [`Diagnostic`].
 #![doc(
 	html_logo_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/icon.svg"
 )]
@@ -35,14 +23,8 @@
 )]
 
 mod config;
-mod doc;
 mod engine;
 mod error;
-mod expr;
-mod layout;
-mod lexer;
-mod markup;
-
 mod rustfmt;
 pub mod workspace;
 
@@ -63,7 +45,7 @@ pub use error::FormatError;
 pub use rustfmt::RUSTFMT_ENV;
 pub use rustfmt::Rustfmt;
 
-/// Markup the formatter left as written, and why.
+/// A non-fatal formatting diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
 	/// The 1-based line in the formatted text's input.

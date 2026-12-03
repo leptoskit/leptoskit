@@ -13,15 +13,28 @@ pub fn Hello() -> Element {
 	let taps = remember(|| 0_u32);
 	let count = taps.get();
 	let tap = move || taps.update(|value| *value += 1);
-	view! {
-		<Frame title="Hello">
-			<Note text="One tree of components, the same screen Exact's starter opens." />
-			<Card>
-				<Text class="text-base text-slate-900">{format!("Taps: {count}")}</Text>
-				<Choice label="Say hello" on_press=tap />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Hello")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("One tree of components, the same screen Exact's starter opens.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(Text(format!("Taps: {count}")).class("text-base text-slate-900"))
+						.child(
+							Choice::builder()
+								.label("Say hello")
+								.on_press(tap)
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 /// The todo from Exact's guide: add, finish, and delete stay in one list.
@@ -36,28 +49,34 @@ pub fn Todo() -> Element {
 		next.set(id + 1);
 		items.update(|tasks| tasks.push(Task::new(id, "Write a postcard")));
 	};
-	view! {
-		<Frame title="Todo">
-			<Text class="text-base font-semibold text-slate-900">{format!("{left} left")}</Text>
-			<Choice label="Add" on_press=add />
-			{tasks
-				.into_iter()
-				.map(|task| {
-					let toggle = move || {
-						items.update(|tasks| {
-							if let Some(found) = tasks.iter_mut().find(|item| item.id == task.id) {
-								found.done = !found.done;
-							}
-						});
-					};
-					let remove = move || {
-						items.update(|tasks| tasks.retain(|item| item.id != task.id));
-					};
-					view! { <TaskRow task=task on_toggle=toggle on_remove=remove /> }
-				})
-				.collect::<Fragment>()}
-		</Frame>
-	}
+	Frame::builder()
+		.title("Todo")
+		.children(
+			Fragment::new()
+				.with(Text(format!("{left} left")).class("text-base font-semibold text-slate-900"))
+				.with(Choice::builder().label("Add").on_press(add).build())
+				.with(
+					tasks
+						.into_iter()
+						.map(|task| {
+							let toggle = move || {
+								items.update(|tasks| {
+									if let Some(found) =
+										tasks.iter_mut().find(|item| item.id == task.id)
+									{
+										found.done = !found.done;
+									}
+								});
+							};
+							let remove = move || {
+								items.update(|tasks| tasks.retain(|item| item.id != task.id));
+							};
+							TaskRow(task, toggle, remove)
+						})
+						.collect::<Fragment>(),
+				),
+		)
+		.build()
 }
 
 /// A recipe shelf that leaves colour and type to the platform frame.
@@ -70,20 +89,49 @@ pub fn Shelf() -> Element {
 		("Citrus salad", "Orange, fennel, olive oil"),
 		("Night broth", "Ginger, scallion, pepper"),
 	];
-	view! {
-		<Frame title="Shelf">
-			<Note text="Recipes, with no colour and no font size of their own." />
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="Tomato noodles" on_press=move || picked.set(0) />
-				<Choice label="Citrus salad" on_press=move || picked.set(1) />
-				<Choice label="Night broth" on_press=move || picked.set(2) />
-			</View>
-			<Card>
-				<Text class="text-base font-semibold text-slate-900">{recipes[index].0}</Text>
-				<Text class="text-sm text-slate-600">{recipes[index].1}</Text>
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Shelf")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Recipes, with no colour and no font size of their own.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("Tomato noodles")
+								.on_press(move || picked.set(0))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Citrus salad")
+								.on_press(move || picked.set(1))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Night broth")
+								.on_press(move || picked.set(2))
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					Card()
+						.child(
+							Text(recipes[index].0).class("text-base font-semibold text-slate-900"),
+						)
+						.child(Text(recipes[index].1).class("text-sm text-slate-600")),
+				),
+		)
+		.build()
 }
 
 #[derive(Clone, Copy)]
@@ -110,13 +158,24 @@ fn TaskRow(
 	on_remove: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	let mark = if task.done { "Done" } else { "Open" };
-	view! {
-		<Card>
-			<Text class="text-sm text-slate-900">{task.title}</Text>
-			<View class="flex-row gap-2">
-				<Choice label=mark on_press=on_toggle />
-				<Choice label="Delete" on_press=on_remove />
-			</View>
-		</Card>
-	}
+	Card()
+		.child(Text(task.title).class("text-sm text-slate-900"))
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(
+					Choice::builder()
+						.label(mark)
+						.on_press(on_toggle)
+						.build()
+						.into_view(),
+				)
+				.child(
+					Choice::builder()
+						.label("Delete")
+						.on_press(on_remove)
+						.build()
+						.into_view(),
+				),
+		)
 }

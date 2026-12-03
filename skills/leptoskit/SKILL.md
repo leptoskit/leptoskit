@@ -100,19 +100,17 @@ Use `lk infra` when the owner explicitly wants to host on their own Hetzner, Dig
 - `lk infra apm` returns read-only JSON evidence from one running instance. Read the release/instance identity, time coverage, collection loss and limitations before drawing conclusions. Browser reports are untrusted; HTTP latency alone does not establish host or database saturation. Request correlation is not a complete distributed trace, and snapshots reset on restart.
 - Use static operation/route names. Never include raw URLs, SQL, request bodies, exception messages or user identifiers. The APM read key stays out of browser code, source control, logs and agent reports. APM findings never authorize provider writes; propose changes with their evidence and cost.
 
-## Agents write builder calls
+## Write builder calls
 
-When you write leptoskit code, write builder calls, not `view!` markup:
+Write leptoskit component trees with builder calls:
 
 - **The compiler sees them directly.** Errors point at the call that is wrong, rust-analyzer completes every method, and there is no macro expansion between your code and the diagnostic.
-- **They build faster.** There is no proc macro to run over every tree.
+- **They build faster.** There is no `rstml` or `view!` proc macro to run over every tree.
 - **They are just Rust.** Loops, conditionals, and helper functions compose the way any Rust does: `.children(items.iter().map(row))`, `.children(error.map(Alert))`.
-
-`view!` exists for people reading code, which is why leptoskit's own examples and docs use it. Apps you build or change as an agent use builders.
 
 ### Enforce it in the projects you work on
 
-`leptoskit lint` checks the markup style from `leptoskit.toml`. `leptoskit new` already writes builder lint for new apps (the starter file-router screens are builders, with `#[component]` on each `Page` / `Layout`):
+`leptoskit lint` defaults to builder style (`markup = "builder"` in `[lint]` of `leptoskit.toml`). `leptoskit new` writes builder lint explicitly for new apps (the starter file-router screens are builders, with `#[component]` on each `Page` / `Layout`):
 
 ```toml
 [lint]
@@ -123,7 +121,7 @@ markup_style = "deny"
 component_attribute = "deny"
 ```
 
-In a project you create that somehow lacks that table, or one whose owner asks you to work this way, add it. Rewrite any leptoskit component `view!` the lint reports. The SSR document `shell` in `*_app/src/lib.rs` stays as `leptos::view!` HTML (`<!DOCTYPE html>`, `<html>`, `<head>`, `<body>`, hydration scripts)—that is not a leptoskit component tree, and builder-mode lint does not ask you to rewrite it. Keep `leptoskit lint --deny-warnings` passing. Don't change an existing project's `markup` without the owner's say-so: a project that chose `"view"` or `"any"` keeps it.
+Rewrite any legacy leptoskit component `view!` the lint reports. Keep `leptoskit lint --deny-warnings` passing.
 
 ### Match the CLI to the crates
 
@@ -133,23 +131,36 @@ In a project you create that somehow lacks that table, or one whose owner asks y
 
 ## Components
 
-A component is a capitalized function that returns a view, marked `#[component]`. The attribute keeps the function callable positionally from builder code and gives it named props for `view!`, and `leptoskit lint` asks for it (`component_attribute`):
+A component is a capitalized function that returns a view, marked `#[component]`. Pass an explicit `#[derive(Props)]` struct (with optional `#[slot]` structs for structured children) or positional parameters; `#[component]` keeps the function callable directly and generates `Component::builder()`, and `leptoskit lint` checks for it (`component_attribute`):
 
 ```rust
 use leptoskit::prelude::*;
 
-#[component]
-pub fn SettingRow(#[prop(into)] title: String, children: Children) -> Element {
-	View()
-		.class("flex-row items-center gap-3 px-4 h-12")
-		.child(Text(title).class("flex-1 text-base"))
-		.children(children)
+#[derive(Props)]
+pub struct SettingRowProps {
+	#[prop(into)]
+	pub title: String,
+	#[prop(default)]
+	pub children: Children,
 }
 
-View().child(SettingRow("Wi-Fi".into(), Fragment::new().with(Switch(true))));
+#[component]
+pub fn SettingRow(props: SettingRowProps) -> Element {
+	View()
+		.class("flex-row items-center gap-3 px-4 h-12")
+		.child(Text(props.title).class("flex-1 text-base"))
+		.children(props.children)
+}
+
+View().child(
+	SettingRow::builder()
+		.title("Wi-Fi")
+		.children(Fragment::new().with(Switch(true)))
+		.build(),
+);
 ```
 
-Return `Element` when the caller will pass the component into `.child(…)`. `impl IntoView` is fine for `view!` trees and fragments; `.child` on a leptoskit `View` needs an `Element`.
+Return `Element` when the caller will pass the component into `.child(…)`. `impl IntoView` is fine for fragments; `.child` on a leptoskit `View` needs an `Element`.
 
 - `View`, `ScrollView`, `Row`, `Column`, `Card`, … take no arguments; `Text(content)`, `Button(label)`, `Image(source)`, `Switch(checked)`, `Status(text)`, and `Alert(text)` take their content.
 - Style with Tailwind through `.class("…")`; it compiles to native layout and styles on every platform.

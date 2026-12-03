@@ -240,9 +240,7 @@ let save = move |title: String| async move {
 	}
 };
 
-view! {
-	<Text role=Role::Status>{move || notice.get()}</Text>
-}
+Text(move || notice.get()).role(Role::Status)
 ```
 
 `error.code()` and `error.retry_after()` read the same two values without a `match`.

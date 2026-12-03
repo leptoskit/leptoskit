@@ -53,6 +53,6 @@ impl PostcardApp {
 	/// The screen for the current language and trip.
 	pub fn render(&self) -> Element {
 		let trip = self.trip;
-		self.owner.with(|| view! { <Screen trip=trip /> })
+		self.owner.with(|| Screen::builder().trip(trip).build())
 	}
 }

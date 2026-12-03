@@ -6,7 +6,7 @@ The primary API has 19 primitive builders, including optional `Rive`, `Video`, a
 
 `View()` is a column container, `Text(content)` displays inherited system-font text, `Image(source)` displays a host-resolvable image, `Vector(view_box)` draws filled and stroked paths, and `ScrollView()` contains scrolling children. The controls section lists the other primitives.
 
-Write screens with PascalCase tags in `view!`, and mark reusable UI functions with `#[component]`. The tables below list the underlying builder signatures as an API reference; the [markup reference](view.md) shows their tag syntax.
+Write screens with these uppercase builder functions, and mark reusable UI functions with `#[component]` and `#[derive(Props)]`. See the [components, props, and slots reference](view.md) for reusable components and slots.
 
 ## Optional layout and presentation helpers
 
@@ -112,16 +112,12 @@ fn Underline() -> Element {
 	let stroke = Stroke::new(ink, 3.0).expect("a positive width").round();
 	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6").expect("valid path data");
 
-	view! {
-		<View class="w-[180px] h-[12px]">
-			<Vector
-				view_box=ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size")
-				scaling=VectorScaling::Stretch
-				path=VectorPath::new(wave).stroke(stroke)
-				class="absolute inset-0"
-			/>
-		</View>
-	}
+	View().class("w-[180px] h-[12px]").child(
+		Vector(ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size"))
+			.scaling(VectorScaling::Stretch)
+			.path(VectorPath::new(wave).stroke(stroke))
+			.class("absolute inset-0"),
+	)
 }
 ```
 
@@ -161,7 +157,9 @@ static CHECK: LazyLock<Drawing> =
 
 #[component]
 fn Check() -> Element {
-	view! { <Vector drawing=CHECK.clone() class="size-6 text-emerald-600" /> }
+	Vector(ViewBox::UNIT)
+		.drawing(CHECK.clone())
+		.class("size-6 text-emerald-600")
 }
 ```
 

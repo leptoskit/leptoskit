@@ -23,14 +23,18 @@ pub fn Layout(children: Children, navigation: &Navigation) -> Element {
 	};
 
 	let palette = open.map(|open| {
-		view! { <palette::PaletteView palette=&open rows=store.size().get().1 store=&store /> }
+		palette::PaletteView::builder()
+			.palette(&open)
+			.rows(store.size().get().1)
+			.store(&store)
+			.build()
 	});
 
-	view! {
-		<View class="w-full h-full bg-[#0a0a0a] text-[#eeeeee]" on:key=keys>
-			{children} {palette}
-		</View>
-	}
+	View()
+		.class("w-full h-full bg-[#0a0a0a] text-[#eeeeee]")
+		.on_key(keys)
+		.children(children)
+		.children(Fragment::new().with(palette))
 }
 
 /// What a key does before the focused field sees it: ctrl+p toggles the

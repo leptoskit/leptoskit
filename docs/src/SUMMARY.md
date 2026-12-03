@@ -104,7 +104,7 @@
 # Reference
 
 - [Component catalog](reference/components.md)
-- [`view!` and `#[component]`](reference/view.md)
+- [`#[component]`, `#[derive(Props)]`, and `#[slot]`](reference/view.md)
 - [CSS and Tailwind coverage](reference/css-coverage.md)
 - [Nightly feature](reference/nightly.md)
 - [RPC wire](rpc/wire.md)

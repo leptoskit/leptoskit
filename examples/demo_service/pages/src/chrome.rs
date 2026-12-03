@@ -42,31 +42,34 @@ pub(crate) const LABEL: &str = "text-xs font-semibold text-[var(--admin-ink-2)]"
 pub(crate) fn mark(size: f32) -> Element {
 	let unit = size / 28.0;
 	let px = |value: f32| format!("{:.1}px", value * unit);
-	view! {
-		<View class=format!("relative shrink-0 h-[{}] w-[{}]", px(28.0), px(28.0)) aria_hidden=true>
-			<View class=format!(
-				"absolute rounded-[3px] bg-[var(--admin-ember)] left-0 top-[{}] h-[{}] w-[{}]",
-				px(4.0),
-				px(24.0),
-				px(11.0)
-			) />
-			<View class=format!(
-				"absolute rounded-[3px] bg-[var(--admin-ember-warm)] left-[{}] top-[{}] h-[{}] \
-				 w-[{}]",
-				px(14.0),
-				px(17.0),
-				px(11.0),
-				px(11.0)
-			) />
-			<View class=format!(
-				"absolute rounded-[3px] bg-[var(--admin-mint)] -rotate-12 left-[{}] top-0 h-[{}] \
-				 w-[{}]",
-				px(15.0),
-				px(11.0),
-				px(11.0)
-			) />
-		</View>
-	}
+	View()
+		.class(format!(
+			"relative shrink-0 h-[{}] w-[{}]",
+			px(28.0),
+			px(28.0)
+		))
+		.aria_hidden(true)
+		.child(View().class(format!(
+			"absolute rounded-[3px] bg-[var(--admin-ember)] left-0 top-[{}] h-[{}] w-[{}]",
+			px(4.0),
+			px(24.0),
+			px(11.0)
+		)))
+		.child(View().class(format!(
+			"absolute rounded-[3px] bg-[var(--admin-ember-warm)] left-[{}] top-[{}] h-[{}] \
+			 w-[{}]",
+			px(14.0),
+			px(17.0),
+			px(11.0),
+			px(11.0)
+		)))
+		.child(View().class(format!(
+			"absolute rounded-[3px] bg-[var(--admin-mint)] -rotate-12 left-[{}] top-0 h-[{}] \
+			 w-[{}]",
+			px(15.0),
+			px(11.0),
+			px(11.0)
+		)))
 }
 
 /// One paragraph of text in which some runs are bold.
@@ -81,14 +84,14 @@ pub(crate) fn rich(class: &str, parts: &[(&str, bool)]) -> Element {
 			}
 		})
 		.collect::<Vec<_>>();
-	view! { <Text class=class spans=spans /> }
+	Text("").class(class).spans(spans)
 }
 
 /// The tilted mint piece: the machinery's mark.
 pub(crate) fn piece() -> Element {
-	view! {
-		<View class="h-3 w-3 shrink-0 rounded-[3px] bg-[#5ef2c2] -rotate-12" aria_hidden=true />
-	}
+	View()
+		.class("h-3 w-3 shrink-0 rounded-[3px] bg-[#5ef2c2] -rotate-12")
+		.aria_hidden(true)
 }
 
 /// A button on its hard ember-warm offset block.
@@ -98,16 +101,17 @@ pub(crate) fn raised(button: Element, full: bool) -> Element {
 	} else {
 		"relative self-start"
 	};
-	view! {
-		<View class=width>
-			<View
-				class="absolute inset-0 translate-x-1 translate-y-1 rounded-lg \
-				       bg-[var(--admin-ember-warm)]"
-				aria_hidden=true
-			/>
-			{button}
-		</View>
-	}
+	View()
+		.class(width)
+		.child(
+			View()
+				.class(
+					"absolute inset-0 translate-x-1 translate-y-1 rounded-lg \
+					       bg-[var(--admin-ember-warm)]",
+				)
+				.aria_hidden(true),
+		)
+		.children(Fragment::new().with(button))
 }
 
 /// How serious a status message is.
@@ -163,34 +167,34 @@ pub(crate) fn status(
 	} else {
 		Role::Status
 	};
-	view! {
-		<View
-			class=format!(
-				"flex-row items-start gap-2.5 rounded-[10px] border px-3 py-2.5 {}",
-				tone.classes()
-			)
-			role=role
-			test_id=test_id.to_owned()
-		>
-			<Text
-				class="w-4 shrink-0 text-center text-sm font-extrabold"
-				aria_hidden=true
-				test_id="status-glyph"
-			>
-				{tone.glyph()}
-			</Text>
-			<View class="min-w-0 flex-1 flex-col gap-1.5">
-				<Text
-					class="text-sm font-semibold leading-normal text-[var(--admin-ink)]"
-					test_id="status-title"
-				>
-					{title.to_owned()}
-				</Text>
-				<Text class=SECONDARY test_id="status-body">{body.to_owned()}</Text>
-				{children}
-			</View>
-		</View>
-	}
+	View()
+		.class(format!(
+			"flex-row items-start gap-2.5 rounded-[10px] border px-3 py-2.5 {}",
+			tone.classes()
+		))
+		.role(role)
+		.test_id(test_id.to_owned())
+		.child(
+			Text(tone.glyph())
+				.class("w-4 shrink-0 text-center text-sm font-extrabold")
+				.aria_hidden(true)
+				.test_id("status-glyph"),
+		)
+		.child(
+			View()
+				.class("min-w-0 flex-1 flex-col gap-1.5")
+				.child(
+					Text(title.to_owned())
+						.class("text-sm font-semibold leading-normal text-[var(--admin-ink)]")
+						.test_id("status-title"),
+				)
+				.child(
+					Text(body.to_owned())
+						.class(SECONDARY)
+						.test_id("status-body"),
+				)
+				.children(children),
+		)
 }
 
 /// The thin ink band on every page: the demo says what it is, when it
@@ -230,42 +234,54 @@ pub(crate) fn band(shell: &Shell) -> Element {
 		"hidden w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:flex-row \
 		 md:gap-6"
 	};
-	view! {
-		<View
-			class="w-full flex-col border-b border-[var(--admin-underside-line)] \
-			       bg-[var(--admin-underside)] text-[#f4efe8]"
-			role=Role::Region
-			aria_label="About this demo"
-			test_id="band"
-		>
-			<View class="w-full max-w-[1120px] self-center flex-row flex-wrap items-center gap-x-2.5 \
-				       gap-y-1 px-4 py-2 text-[13px]">
-				{piece()} <Text class="font-semibold text-[#f4efe8]">"Public demo"</Text>
-				<Text class="text-[#9d93a8]" aria_hidden=true>"·"</Text>
-				<Text class=countdown_class test_id="band-reset">{countdown}</Text>
-				<Text class="text-[#c9c0d0]" test_id="band-late">
-					{if late {
+	View()
+		.class(
+			"w-full flex-col border-b border-[var(--admin-underside-line)] \
+			       bg-[var(--admin-underside)] text-[#f4efe8]",
+		)
+		.role(Role::Region)
+		.aria_label("About this demo")
+		.test_id("band")
+		.child(
+			View()
+				.class(
+					"w-full max-w-[1120px] self-center flex-row flex-wrap items-center gap-x-2.5 \
+						       gap-y-1 px-4 py-2 text-[13px]",
+				)
+				.child(piece())
+				.child(Text("Public demo").class("font-semibold text-[#f4efe8]"))
+				.child(Text("·").class("text-[#9d93a8]").aria_hidden(true))
+				.child(Text(countdown).class(countdown_class).test_id("band-reset"))
+				.child(
+					Text(if late {
 						"· anything you do now is cleared then"
 					} else {
 						""
-					}}
-				</Text>
-				<Text class="max-md:hidden text-[#c9c0d0]">"· Shared with everyone today"</Text>
-				<Text class="max-md:hidden text-[#c9c0d0]">"· Infrastructure is simulated"</Text>
-				<Button
-					class="ml-auto min-h-[28px] flex-row items-center rounded-full border \
-					       border-[#5ef2c2]/50 px-3 py-0.5 text-[12.5px] font-semibold \
-					       text-[#5ef2c2] cursor-pointer"
-					test_id="band-toggle"
-					aria_expanded=open
-					aria_controls=["band-panel"]
-					on:press=move || band_open.update(|open| *open = !*open)
-				>
-					"What's real?"
-				</Button>
-			</View>
-			<View id="band-panel" test_id="band-panel" class=panel_class>
-				{band_section(
+					})
+					.class("text-[#c9c0d0]")
+					.test_id("band-late"),
+				)
+				.child(Text("· Shared with everyone today").class("max-md:hidden text-[#c9c0d0]"))
+				.child(Text("· Infrastructure is simulated").class("max-md:hidden text-[#c9c0d0]"))
+				.child(
+					Button("What's real?")
+						.class(
+							"ml-auto min-h-[28px] flex-row items-center rounded-full border \
+							       border-[#5ef2c2]/50 px-3 py-0.5 text-[12.5px] font-semibold \
+							       text-[#5ef2c2] cursor-pointer",
+						)
+						.test_id("band-toggle")
+						.aria_expanded(open)
+						.aria_controls(["band-panel"])
+						.on_press(move || band_open.update(|open| *open = !*open)),
+				),
+		)
+		.child(
+			View()
+				.id("band-panel")
+				.test_id("band-panel")
+				.class(panel_class)
+				.child(band_section(
 					"Real",
 					"real",
 					&[
@@ -274,8 +290,8 @@ pub(crate) fn band(shell: &Shell) -> Element {
 						("Roles", ": Ada has admin, Grace doesn't"),
 						("Analytics", ": the queries behind every chart"),
 					],
-				)}
-				{band_section(
+				))
+				.child(band_section(
 					"Simulated",
 					"pretend",
 					&[
@@ -289,8 +305,8 @@ pub(crate) fn band(shell: &Shell) -> Element {
 						),
 						("Cloud operations", ": no provider is contacted"),
 					],
-				)}
-				{band_section(
+				))
+				.child(band_section(
 					"Shared, and wiped daily",
 					"shared",
 					&[
@@ -301,10 +317,8 @@ pub(crate) fn band(shell: &Shell) -> Element {
 						("Don't type anything personal", "."),
 						("Everything resets", " at 00:00 UTC"),
 					],
-				)}
-			</View>
-		</View>
-	}
+				)),
+		)
 }
 
 fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
@@ -316,70 +330,66 @@ fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
 	let rows = items
 		.iter()
 		.map(|(strong, rest)| {
-			view! {
-				<View class="flex-row items-start gap-2.5 py-0.5">
-					<View
-						class=format!("mt-[7px] h-1.5 w-1.5 shrink-0 rounded-sm {dot}")
-						aria_hidden=true
-					/>
-					{rich(
-						"flex-1 text-[13.5px] leading-normal text-[#c9c0d0]",
-						&[(strong, true), (rest, false)],
-					)}
-				</View>
-			}
+			View()
+				.class("flex-row items-start gap-2.5 py-0.5")
+				.child(
+					View()
+						.class(format!("mt-[7px] h-1.5 w-1.5 shrink-0 rounded-sm {dot}"))
+						.aria_hidden(true),
+				)
+				.child(rich(
+					"flex-1 text-[13.5px] leading-normal text-[#c9c0d0]",
+					&[(strong, true), (rest, false)],
+				))
 		})
 		.collect::<Vec<_>>();
 
-	view! {
-		<View class="flex-1 flex-col gap-1.5" role=Role::Group aria_label=title.to_owned()>
-			<Text class="text-xs font-semibold tracking-wider text-[#9d93a8]" aria_hidden=true>
-				{title.to_uppercase()}
-			</Text>
-			{rows}
-		</View>
-	}
+	View()
+		.class("flex-1 flex-col gap-1.5")
+		.role(Role::Group)
+		.aria_label(title.to_owned())
+		.child(
+			Text(title.to_uppercase())
+				.class("text-xs font-semibold tracking-wider text-[#9d93a8]")
+				.aria_hidden(true),
+		)
+		.children(Fragment::new().with(rows))
 }
 
 /// The app bar every page has: the Notes mark, then whatever the page
 /// puts on its right.
 pub(crate) fn app_bar(right: Vec<Element>) -> Element {
-	view! {
-		<View
-			class="w-full border-b border-[var(--admin-line)] bg-[var(--admin-surface)]"
-			role=Role::Banner
-		>
-			<View class="w-full max-w-[1120px] self-center h-14 flex-row items-center gap-3 px-4">
-				<Pressable
-					href="/"
-					class="min-h-[44px] flex-row items-center gap-2 text-[15px] font-semibold cursor-pointer"
-					aria_label="Notes, the demo's front door"
-				>
-					<View
-						class="h-6 w-6 shrink-0 rounded-md bg-[var(--admin-ember)]"
-						aria_hidden=true
-					/>
-					<Text>"Notes"</Text>
-				</Pressable>
-				<View class="flex-1" />
-				{right}
-			</View>
-		</View>
-	}
+	View()
+		.class("w-full border-b border-[var(--admin-line)] bg-[var(--admin-surface)]")
+		.role(Role::Banner)
+		.child(
+			View()
+				.class("w-full max-w-[1120px] self-center h-14 flex-row items-center gap-3 px-4")
+				.child(
+					Pressable("Notes, the demo's front door")
+						.href("/")
+						.class(
+							"min-h-[44px] flex-row items-center gap-2 text-[15px] font-semibold cursor-pointer",
+						)
+						.child(
+							View()
+								.class("h-6 w-6 shrink-0 rounded-md bg-[var(--admin-ember)]")
+								.aria_hidden(true),
+						)
+						.child(Text("Notes")),
+				)
+				.child(View().class("flex-1"))
+				.children(Fragment::new().with(right)),
+		)
 }
 
 /// The link that jumps past the chrome, visible only on focus.
 pub(crate) fn skip_link() -> Element {
-	view! {
-		<Pressable
-			href="#main"
-			test_id="skip"
-			aria_label="Skip to the page"
-			class="px-3 py-2 text-sm font-semibold"
-		>
-			<Text>"Skip to the page"</Text>
-		</Pressable>
-	}
+	Pressable("Skip to the page")
+		.href("#main")
+		.test_id("skip")
+		.class("px-3 py-2 text-sm font-semibold")
+		.child(Text("Skip to the page"))
 }
 
 /// The polite region that tells a screen reader what just happened without
@@ -387,11 +397,11 @@ pub(crate) fn skip_link() -> Element {
 /// `assets/demo.css`, which the class compiler has no utility for.
 pub(crate) fn announcer(shell: &Shell) -> Element {
 	let announcement = shell.announcement;
-	view! {
-		<View role=Role::Status aria_live=Live::Polite test_id="announcer">
-			<Text>{move || announcement.get()}</Text>
-		</View>
-	}
+	View()
+		.role(Role::Status)
+		.aria_live(Live::Polite)
+		.test_id("announcer")
+		.child(Text(move || announcement.get()))
 }
 
 /// The alert dialog that opens when the demo has reset under an open
@@ -399,63 +409,68 @@ pub(crate) fn announcer(shell: &Shell) -> Element {
 /// names a different day than the one the page was made for.
 pub(crate) fn reset_dialog(shell: &Shell) -> Element {
 	let reset_open = shell.reset_open;
-	view! {
-		<Modal
-			open=reset_open.get()
-			test_id="reset-dialog"
-			role=Role::AlertDialog
-			aria_labelled_by=["reset-title"]
-			aria_described_by=["reset-text"]
-			initial_focus="reset-title"
-			class="items-center justify-center bg-[#0f0b16]/60 px-4 py-16"
-			on:dismiss=move || reset_open.set(false)
-		>
-			<View class="relative w-full max-w-[440px]">
-				<View
-					class="absolute inset-0 translate-x-2 translate-y-2 rounded-2xl \
-					       bg-[var(--admin-ink)]"
-					aria_hidden=true
-				/>
-				<View class="relative flex-col gap-3.5 rounded-2xl border border-[var(--admin-line)] \
-					       bg-[var(--admin-surface)] p-5 md:p-7">
-					<View class="flex-row items-center gap-2">
-						{piece()} <Text class=LABEL>"00:00 UTC"</Text>
-					</View>
-					<Heading
-						aria_level=2
-						id="reset-title"
-						test_id="reset-title"
-						tab_index=-1
-						class="text-2xl font-semibold leading-tight text-[var(--admin-ink)]"
-					>
-						"The demo just reset."
-					</Heading>
-					<Text id="reset-text" class=SECONDARY>
-						"It's a new day. Yesterday's people and everything saved in the demo were \
-						 cleared. This page is from before the reset, so nothing on it works any more."
-					</Text>
-					{raised(
-						view! {
-							<Pressable
-								href="/"
-								test_id="reset-start"
-								aria_label="Start again"
-								class=format!("{BUTTON_PRIMARY} w-full text-base")
-							>
-								<Text>"Start again"</Text>
-							</Pressable>
-						},
-						true,
-					)}
-					<Button
-						class=BUTTON_QUIET
-						test_id="reset-keep"
-						on:press=move || reset_open.set(false)
-					>
-						"Keep looking at this page"
-					</Button>
-				</View>
-			</View>
-		</Modal>
-	}
+	Modal(reset_open.get())
+		.test_id("reset-dialog")
+		.role(Role::AlertDialog)
+		.aria_labelled_by(["reset-title"])
+		.aria_described_by(["reset-text"])
+		.initial_focus("reset-title")
+		.class("items-center justify-center bg-[#0f0b16]/60 px-4 py-16")
+		.on_dismiss(move || reset_open.set(false))
+		.child(
+			View()
+				.class("relative w-full max-w-[440px]")
+				.child(
+					View()
+						.class(
+							"absolute inset-0 translate-x-2 translate-y-2 rounded-2xl \
+							       bg-[var(--admin-ink)]",
+						)
+						.aria_hidden(true),
+				)
+				.child(
+					View()
+						.class(
+							"relative flex-col gap-3.5 rounded-2xl border border-[var(--admin-line)] \
+								       bg-[var(--admin-surface)] p-5 md:p-7",
+						)
+						.child(
+							View()
+								.class("flex-row items-center gap-2")
+								.child(piece())
+								.child(Text("00:00 UTC").class(LABEL)),
+						)
+						.child(
+							Heading(2, "The demo just reset.")
+								.id("reset-title")
+								.test_id("reset-title")
+								.tab_index(-1)
+								.class(
+									"text-2xl font-semibold leading-tight text-[var(--admin-ink)]",
+								),
+						)
+						.child(
+							Text(
+								"It's a new day. Yesterday's people and everything saved in the demo were \
+														 cleared. This page is from before the reset, so nothing on it works any more.",
+							)
+							.id("reset-text")
+							.class(SECONDARY),
+						)
+						.child(raised(
+							Pressable("Start again")
+								.href("/")
+								.test_id("reset-start")
+								.class(format!("{BUTTON_PRIMARY} w-full text-base"))
+								.child(Text("Start again")),
+							true,
+						))
+						.child(
+							Button("Keep looking at this page")
+								.class(BUTTON_QUIET)
+								.test_id("reset-keep")
+								.on_press(move || reset_open.set(false)),
+						),
+				),
+		)
 }

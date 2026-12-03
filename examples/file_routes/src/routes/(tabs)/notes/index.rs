@@ -18,12 +18,10 @@ pub fn Page(navigation: &Navigation) -> Element {
 				format!("Open note {note}"),
 			)
 			.class("p-4")
-			.child(view! { <Text>{format!("Note {note}")}</Text> })
+			.child(Text(format!("Note {note}")))
 	});
-	view! {
-		<View class="gap-2 p-6">
-			<Text class="text-3xl font-bold">"Notes"</Text>
-			{notes.into_iter().collect::<Fragment>()}
-		</View>
-	}
+	View()
+		.class("gap-2 p-6")
+		.child(Text("Notes").class("text-3xl font-bold"))
+		.children(notes.into_iter().collect::<Fragment>())
 }

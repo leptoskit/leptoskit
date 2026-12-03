@@ -262,18 +262,16 @@ pub async fn router(config: Config) -> anyhow::Result<Router> {
 		for source in [
 			starter.to_owned(),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<TextInput placeholder=\"Your next idea\" />",
+				"Text(\"A small idea starts here\")",
+				"TextInput().placeholder(\"Your next idea\")",
 			),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<View>{[\"Sketch\", \"Build\", \"Ship\"].map(|item| view! { <Text>{item}</Text> \
-				 })}</View>",
+				"Text(\"A small idea starts here\")",
+				"View().children([\"Sketch\", \"Build\", \"Ship\"].map(Text))",
 			),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<Text motion=Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY)>\"\
-				 Hello, motion\"</Text>",
+				"Text(\"A small idea starts here\")",
+				"Text(\"Hello, motion\").motion(Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY))",
 			),
 			starter.replace("\"p-8 gap-4 flex-col\"", "\"p-8 gap-4 flex-row flex-wrap\""),
 		]

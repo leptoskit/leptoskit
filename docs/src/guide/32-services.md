@@ -277,12 +277,12 @@ pub fn Signups() -> impl IntoView {
 		});
 	};
 
-	view! {
-		<View class="flex-col gap-2 p-4">
-			<Text>{move || format!("{} events this week", summary.data().map_or(0, |s| s.total))}</Text>
-			<Button on_press=sign_up>"Sign up"</Button>
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 p-4")
+		.child(Text(
+			move || format!("{} events this week", summary.data().map_or(0, |s| s.total)),
+		))
+		.child(Button("Sign up").on_press(sign_up))
 }
 ```
 

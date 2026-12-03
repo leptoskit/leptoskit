@@ -25,64 +25,140 @@ fn Section(
 	#[prop(into)] title: String,
 	#[prop(default = 1)] seed: i64,
 ) -> Element {
-	view! {
-		<View class="flex-row items-center gap-3">
-			<WiredCircle seed=seed class="size-11 px-0 py-0">
-				<Text class="text-base font-bold">{number}</Text>
-			</WiredCircle>
-			<Heading aria_level=2 class="text-xl font-bold">{title}</Heading>
-		</View>
-	}
+	View()
+		.class("flex-row items-center gap-3")
+		.child(
+			WiredCircle::builder()
+				.seed(seed)
+				.class("size-11 px-0 py-0")
+				.children(Fragment::new().with(Text(number).class("text-base font-bold")))
+				.build()
+				.into_view(),
+		)
+		.child(Heading(2, title).class("text-xl font-bold"))
 }
 
 fn header() -> Element {
-	view! {
-		<View class="gap-3">
-			<View class="flex-row flex-wrap items-center gap-2">
-				<Heading aria_level=1 class="text-4xl font-bold">"skribble"</Heading>
-				<WiredHighlight kind=HighlightKind::Marker seed=2>
-					<Text class="text-4xl font-bold">"for leptoskit"</Text>
-				</WiredHighlight>
-			</View>
-			<View class="flex-row flex-wrap items-center gap-1">
-				<Text class="text-lg">"One interface, written once, drawn by"</Text>
-				<WiredHighlight kind=HighlightKind::Underline seed=7>
-					<Text class="text-lg">"hand"</Text>
-				</WiredHighlight>
-				<Text class="text-lg">"on the web and every native platform."</Text>
-			</View>
-		</View>
-	}
+	View()
+		.class("gap-3")
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-2")
+				.child(Heading(1, "skribble").class("text-4xl font-bold"))
+				.child(
+					WiredHighlight::builder()
+						.kind(HighlightKind::Marker)
+						.seed(2)
+						.children(
+							Fragment::new().with(Text("for leptoskit").class("text-4xl font-bold")),
+						)
+						.build()
+						.into_view(),
+				),
+		)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-1")
+				.child(Text("One interface, written once, drawn by").class("text-lg"))
+				.child(
+					WiredHighlight::builder()
+						.kind(HighlightKind::Underline)
+						.seed(7)
+						.children(Fragment::new().with(Text("hand").class("text-lg")))
+						.build()
+						.into_view(),
+				)
+				.child(Text("on the web and every native platform.").class("text-lg")),
+		)
 }
 
 fn sign_up() -> Element {
-	view! {
-		<WiredCard seed=11 class="flex-1 min-w-[300px]">
-			<Section number="1" title="Controls" seed=12 />
-			<WiredInput label="Name" value="Ada Lovelace" on_change=|_: &str| {} seed=13 />
-			<WiredInput label="Password" value="analytical" secret on_change=|_: &str| {} seed=14 />
-			<WiredCheckbox
-				label="Email me new sketches"
-				checked=true
-				on_toggle=|_: bool| {}
-				seed=15
-			/>
-			<WiredSwitch label="Dark paper" on=true on_toggle=|_: bool| {} seed=16 />
-			<View role=Role::RadioGroup aria_label="Tool" class="flex-row flex-wrap gap-4">
-				<WiredRadio label="Pencil" selected=true on_select=|| {} seed=17 />
-				<WiredRadio label="Brush" selected=false on_select=|| {} seed=18 />
-			</View>
-			<View class="flex-row flex-wrap gap-3 pt-2">
-				<WiredButton label="Start sketching" on_press=|| {} seed=19 />
-				<WiredButton
-					label="Later"
-					variant=ButtonVariant::Secondary
-					on_press=|| {}
-					seed=20
-				/>
-			</View>
-		</WiredCard>
-	}
+	WiredCard::builder()
+		.seed(11)
+		.class("flex-1 min-w-[300px]")
+		.children(
+			Fragment::new()
+				.with(Section("1", "Controls".into(), 12))
+				.with(
+					WiredInput::builder()
+						.label("Name")
+						.value("Ada Lovelace")
+						.on_change(|_: &str| {})
+						.seed(13)
+						.build(),
+				)
+				.with(
+					WiredInput::builder()
+						.label("Password")
+						.value("analytical")
+						.secret(true)
+						.on_change(|_: &str| {})
+						.seed(14)
+						.build(),
+				)
+				.with(
+					WiredCheckbox::builder()
+						.label("Email me new sketches")
+						.checked(true)
+						.on_toggle(|_: bool| {})
+						.seed(15)
+						.build(),
+				)
+				.with(
+					WiredSwitch::builder()
+						.label("Dark paper")
+						.on(true)
+						.on_toggle(|_: bool| {})
+						.seed(16)
+						.build(),
+				)
+				.with(
+					View()
+						.role(Role::RadioGroup)
+						.aria_label("Tool")
+						.class("flex-row flex-wrap gap-4")
+						.child(
+							WiredRadio::builder()
+								.label("Pencil")
+								.selected(true)
+								.on_select(|| {})
+								.seed(17)
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredRadio::builder()
+								.label("Brush")
+								.selected(false)
+								.on_select(|| {})
+								.seed(18)
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-3 pt-2")
+						.child(
+							WiredButton::builder()
+								.label("Start sketching")
+								.on_press(|| {})
+								.seed(19)
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredButton::builder()
+								.label("Later")
+								.variant(ButtonVariant::Secondary)
+								.on_press(|| {})
+								.seed(20)
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 fn fills() -> Element {
@@ -100,39 +176,76 @@ fn fills() -> Element {
 	.map(|(index, ((style, name), seed))| {
 		// Colour-code the swatches: six boxes, six washes.
 		let wash = Theme::SKRIBBLE.accent_at(index);
-		view! {
-			<View class="items-center gap-1">
-				<WiredBox seed=seed fill_style=style fill=wash class="w-[104px] h-[64px]">
-					<></>
-				</WiredBox>
-				<Text class="text-sm">{name}</Text>
-			</View>
-		}
+		View()
+			.class("items-center gap-1")
+			.child(
+				WiredBox::builder()
+					.seed(seed)
+					.fill_style(style)
+					.fill(wash)
+					.class("w-[104px] h-[64px]")
+					.build()
+					.into_view(),
+			)
+			.child(Text(name).class("text-sm"))
 	});
 
-	view! {
-		<WiredCard seed=21 class="flex-1 min-w-[300px]">
-			<Section number="2" title="Fills and marks" seed=22 />
-			<View class="flex-row flex-wrap gap-3">{swatches.collect::<Fragment>()}</View>
-			<View class="flex-row flex-wrap items-center gap-3 pt-2">
-				<WiredHighlight kind=HighlightKind::Circle seed=40>
-					<Text>"circled"</Text>
-				</WiredHighlight>
-				<WiredHighlight kind=HighlightKind::Box seed=41>
-					<Text>"boxed"</Text>
-				</WiredHighlight>
-				<WiredHighlight kind=HighlightKind::Strikethrough seed=42>
-					<Text>"struck"</Text>
-				</WiredHighlight>
-				<WiredBadge seed=43>
-					<Text>"New"</Text>
-				</WiredBadge>
-				<WiredBadge seed=44 fill_style=FillStyle::None>
-					<Text>"Beta"</Text>
-				</WiredBadge>
-			</View>
-		</WiredCard>
-	}
+	WiredCard::builder()
+		.seed(21)
+		.class("flex-1 min-w-[300px]")
+		.children(
+			Fragment::new()
+				.with(Section("2", "Fills and marks".into(), 22))
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-3")
+						.children(swatches.collect::<Fragment>()),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap items-center gap-3 pt-2")
+						.child(
+							WiredHighlight::builder()
+								.kind(HighlightKind::Circle)
+								.seed(40)
+								.children(Fragment::new().with(Text("circled")))
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredHighlight::builder()
+								.kind(HighlightKind::Box)
+								.seed(41)
+								.children(Fragment::new().with(Text("boxed")))
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredHighlight::builder()
+								.kind(HighlightKind::Strikethrough)
+								.seed(42)
+								.children(Fragment::new().with(Text("struck")))
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredBadge::builder()
+								.seed(43)
+								.children(Fragment::new().with(Text("New")))
+								.build()
+								.into_view(),
+						)
+						.child(
+							WiredBadge::builder()
+								.seed(44)
+								.fill_style(FillStyle::None)
+								.children(Fragment::new().with(Text("Beta")))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 fn progress_and_doodles() -> Element {
@@ -155,56 +268,90 @@ fn progress_and_doodles() -> Element {
 		.to_vec(),
 	};
 
-	view! {
-		<WiredCard seed=51 class="w-full">
-			<Section number="3" title="Progress and doodles" seed=52 />
-			<View class="gap-3">
-				<View class="flex-row justify-between">
-					<Text>"Inking the sketchbook"</Text>
-					<Text class="font-semibold">"64%"</Text>
-				</View>
-				<WiredProgress label="Inking the sketchbook" value=0.64 seed=53 />
-			</View>
-			<WiredDivider seed=54 class="my-2" />
-			<View class="flex-row flex-wrap items-center gap-6">
-				<Sketch
-					width=190.0
-					height=80.0
-					shapes=vec![arrow]
-					seed=55
-					label="An arrow pointing right"
-				/>
-				<Sketch
-					width=80.0
-					height=80.0
-					shapes=vec![star]
-					seed=56
-					fill_style=FillStyle::Hachure
-					label="A star"
-				/>
-				<Sketch
-					width=120.0
-					height=80.0
-					shapes=vec![Shape::ellipse(60.0, 40.0, 110.0, 64.0)]
-					seed=57
-					pen=RoughPen::BRUSH
-					fill_style=FillStyle::CrossHatch
-					label="A brush-drawn ellipse"
-				/>
-			</View>
-		</WiredCard>
-	}
+	WiredCard::builder()
+		.seed(51)
+		.class("w-full")
+		.children(
+			Fragment::new()
+				.with(Section("3", "Progress and doodles".into(), 52))
+				.with(
+					View()
+						.class("gap-3")
+						.child(
+							View()
+								.class("flex-row justify-between")
+								.child(Text("Inking the sketchbook"))
+								.child(Text("64%").class("font-semibold")),
+						)
+						.child(
+							WiredProgress::builder()
+								.label("Inking the sketchbook")
+								.value(0.64)
+								.seed(53)
+								.build()
+								.into_view(),
+						),
+				)
+				.with(WiredDivider::builder().seed(54).class("my-2").build())
+				.with(
+					View()
+						.class("flex-row flex-wrap items-center gap-6")
+						.child(
+							Sketch::builder()
+								.width(190.0)
+								.height(80.0)
+								.shapes(vec![arrow])
+								.seed(55)
+								.label("An arrow pointing right")
+								.build()
+								.into_view(),
+						)
+						.child(
+							Sketch::builder()
+								.width(80.0)
+								.height(80.0)
+								.shapes(vec![star])
+								.seed(56)
+								.fill_style(FillStyle::Hachure)
+								.label("A star")
+								.build()
+								.into_view(),
+						)
+						.child(
+							Sketch::builder()
+								.width(120.0)
+								.height(80.0)
+								.shapes(vec![Shape::ellipse(60.0, 40.0, 110.0, 64.0)])
+								.seed(57)
+								.pen(RoughPen::BRUSH)
+								.fill_style(FillStyle::CrossHatch)
+								.label("A brush-drawn ellipse")
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 fn notebook() -> Element {
-	view! {
-		<SkribblePage class="items-center px-4 py-10">
-			<View class="w-full max-w-[960px] gap-8">
-				{header()} <View class="flex-row flex-wrap gap-6">{sign_up()}{fills()}</View>
-				{progress_and_doodles()}
-			</View>
-		</SkribblePage>
-	}
+	SkribblePage::builder()
+		.class("items-center px-4 py-10")
+		.children(
+			Fragment::new().with(
+				View()
+					.class("w-full max-w-[960px] gap-8")
+					.child(header())
+					.child(
+						View()
+							.class("flex-row flex-wrap gap-6")
+							.child(sign_up())
+							.child(fills()),
+					)
+					.child(progress_and_doodles()),
+			),
+		)
+		.build()
 }
 
 /// skribble's lettering, Skribble Noto Sketch, from this repository.

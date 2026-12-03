@@ -4,7 +4,6 @@
 use std::future::Future;
 
 use leptoskit::remember::ScreenState;
-use leptoskit::view;
 use leptoskit_canvist::Format;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
@@ -44,7 +43,7 @@ fn mount(notebook: Notebook) -> WidgetTester {
 	let state = owner.with(ScreenState::new);
 	owner.with(|| state.provide());
 	WidgetTester::new(
-		move || owner.with(|| state.build(|| view! { <Sketchnote notebook=notebook /> })),
+		move || owner.with(|| state.build(|| Sketchnote::builder().notebook(notebook).build())),
 		800.0,
 		900.0,
 	)

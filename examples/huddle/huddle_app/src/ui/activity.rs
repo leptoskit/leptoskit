@@ -12,8 +12,8 @@ use huddle_api::TipView;
 use leptoskit::leptos::prelude::Get;
 use leptoskit::leptos::prelude::GetUntracked;
 use leptoskit::leptos::prelude::Set;
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use leptoskit::view;
 
 use crate::huddle::Huddle;
 
@@ -21,27 +21,24 @@ const BUTTON: &str = "rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold";
 
 #[component]
 fn Section(title: &'static str, body: Element) -> Element {
-	view! {
-		<View class="gap-2 rounded-xl bg-slate-900 p-4" accessibility_label=title>
-			<Text class="text-sm font-semibold text-slate-300">{title}</Text>
-			{body}
-		</View>
-	}
+	View()
+		.class("gap-2 rounded-xl bg-slate-900 p-4")
+		.accessibility_label(title)
+		.child(Text(title).class("text-sm font-semibold text-slate-300"))
+		.children(Fragment::new().with(body))
 }
 
 #[component]
 pub fn Panel(huddle: &Huddle) -> Element {
 	let huddle = *huddle;
-	view! {
-		<ScrollView class="flex-1">
-			<View class="gap-3">
-				<Section title="Invite by email" body=view! { <Invites huddle=&huddle /> } />
-				<Section title="Remind me" body=view! { <Reminder huddle=&huddle /> } />
-				<Section title="Tip a teammate" body=view! { <Tips huddle=&huddle /> } />
-				<Section title="People in this channel" body=view! { <People huddle=&huddle /> } />
-			</View>
-		</ScrollView>
-	}
+	ScrollView().class("flex-1").child(
+		View()
+			.class("gap-3")
+			.child(Section("Invite by email", Invites(&huddle)))
+			.child(Section("Remind me", Reminder(&huddle)))
+			.child(Section("Tip a teammate", Tips(&huddle)))
+			.child(Section("People in this channel", People(&huddle))),
+	)
 }
 
 #[component]
@@ -60,48 +57,49 @@ fn Invites(huddle: &Huddle) -> Element {
 				_ => "Couldn't send",
 			};
 
-			view! {
-				<View class="flex-row gap-2 items-center">
-					<Text class="flex-1 text-sm">{invite.email}</Text>
-					<Status>
-						<Text class="text-sm text-slate-300">{status}</Text>
-					</Status>
-				</View>
-			}
+			View()
+				.class("flex-row gap-2 items-center")
+				.child(Text(invite.email).class("flex-1 text-sm"))
+				.child(
+					View()
+						.role(Role::Status)
+						.child(Text(status).class("text-sm text-slate-300")),
+				)
 		})
 		.collect();
 
-	view! {
-		<View class="gap-2">
-			<View class="flex-row gap-2">
-				<TextInput
-					class="flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base"
-					value=email.clone()
-					placeholder="name@example.com"
-					accessibility_label="Email address to invite"
-					on:change=move |text: &str| huddle.invite_email.set(text.to_owned())
-				/>
-				<Button
-					class=BUTTON
-					enabled=email.contains('@')
-					on:press=move || {
-						let email = huddle.invite_email.get_untracked();
-						huddle.invite_email.set(String::new());
-						huddle.run(huddle_api::Invite {
-							channel: huddle.selected.get_untracked(),
-							email,
-						});
-					}
-				>
-					"Invite"
-				</Button>
-			</View>
-			{rows}
-			<Text class="text-xs text-slate-400">
-				"In development the email lands at /_leptoskit/mail on the server."
-			</Text>
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(
+					TextInput()
+						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.value(email.clone())
+						.placeholder("name@example.com")
+						.accessibility_label("Email address to invite")
+						.on_change(move |text: &str| huddle.invite_email.set(text.to_owned())),
+				)
+				.child(
+					Button("Invite")
+						.class(BUTTON)
+						.enabled(email.contains('@'))
+						.on_press(move || {
+							let email = huddle.invite_email.get_untracked();
+							huddle.invite_email.set(String::new());
+							huddle.run(huddle_api::Invite {
+								channel: huddle.selected.get_untracked(),
+								email,
+							});
+						}),
+				),
+		)
+		.children(Fragment::new().with(rows))
+		.child(
+			Text("In development the email lands at /_leptoskit/mail on the server.")
+				.class("text-xs text-slate-400"),
+		)
 }
 
 #[component]
@@ -117,25 +115,25 @@ fn Reminder(huddle: &Huddle) -> Element {
 		"A notice about this channel, in 10 minutes."
 	};
 
-	view! {
-		<View class="flex-row gap-2 items-center">
-			<Button
-				class=BUTTON
-				enabled=!pending
-				on:press=move || {
+	View()
+		.class("flex-row gap-2 items-center")
+		.child(
+			Button("Remind me in 10 minutes")
+				.class(BUTTON)
+				.enabled(!pending)
+				.on_press(move || {
 					huddle.reminder.mutate(huddle_api::RemindMe {
 						channel: huddle.selected.get_untracked(),
 						minutes: 10,
 					});
-				}
-			>
-				"Remind me in 10 minutes"
-			</Button>
-			<Status class="flex-1">
-				<Text class="text-sm text-slate-300">{status}</Text>
-			</Status>
-		</View>
-	}
+				}),
+		)
+		.child(
+			View()
+				.role(Role::Status)
+				.class("flex-1")
+				.child(Text(status).class("text-sm text-slate-300")),
+		)
 }
 
 fn tip_status(tip: &TipView) -> String {
@@ -161,16 +159,11 @@ fn Tips(huddle: &Huddle) -> Element {
 		.filter(|person| Some(person.id) != me)
 		.map(|person| {
 			let to = person.id;
-			view! {
-				<Button
-					class=BUTTON
-					enabled=(1..=1000).contains(&coins)
-					accessibility_label=format!("Tip {} {coins} coins", person.name)
-					on:press=move || huddle.run(huddle_api::SendTip { to, amount: coins })
-				>
-					{format!("Tip {}", person.name)}
-				</Button>
-			}
+			Button(format!("Tip {}", person.name))
+				.class(BUTTON)
+				.enabled((1..=1000).contains(&coins))
+				.accessibility_label(format!("Tip {} {coins} coins", person.name))
+				.on_press(move || huddle.run(huddle_api::SendTip { to, amount: coins }))
 		})
 		.collect();
 	let rows: Fragment = huddle
@@ -188,45 +181,42 @@ fn Tips(huddle: &Huddle) -> Element {
 
 			let id = tip.id;
 			let retry = (sent && tip.status == "failed").then(|| {
-				view! {
-					<Button
-						class=BUTTON
-						accessibility_label=format!("Retry the tip to {}", tip.to)
-						on:press=move || huddle.run(huddle_api::RetryTip { tip: id })
-					>
-						"Retry"
-					</Button>
-				}
+				Button("Retry")
+					.class(BUTTON)
+					.accessibility_label(format!("Retry the tip to {}", tip.to))
+					.on_press(move || huddle.run(huddle_api::RetryTip { tip: id }))
 			});
-			view! {
-				<View class="flex-row gap-2 items-center flex-wrap">
-					<Text class="flex-1 text-sm">{line}</Text>
-					<Status>
-						<Text class="text-sm text-slate-300">{tip_status(&tip)}</Text>
-					</Status>
-					{retry}
-				</View>
-			}
+			View()
+				.class("flex-row gap-2 items-center flex-wrap")
+				.child(Text(line).class("flex-1 text-sm"))
+				.child(
+					View()
+						.role(Role::Status)
+						.child(Text(tip_status(&tip)).class("text-sm text-slate-300")),
+				)
+				.children(Fragment::new().with(retry))
 		})
 		.collect();
 
-	view! {
-		<View class="gap-2">
-			<Text class="text-xs text-slate-400">
-				"Coins are pretend, and settle through a simulated service inside the server: it takes a couple of seconds and declines some tips, so you can see each state."
-			</Text>
-			<View class="flex-row gap-2 items-center flex-wrap">
-				<TextInput
-					class="w-16 rounded-lg bg-slate-800 px-3 py-2 text-base"
-					value=amount.clone()
-					accessibility_label="Coins to tip"
-					on:change=move |text: &str| huddle.tip_amount.set(text.to_owned())
-				/>
-				{teammates}
-			</View>
-			{rows}
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(
+			Text("Coins are pretend, and settle through a simulated service inside the server: it takes a couple of seconds and declines some tips, so you can see each state.")
+				.class("text-xs text-slate-400"),
+		)
+		.child(
+			View()
+				.class("flex-row gap-2 items-center flex-wrap")
+				.child(
+					TextInput()
+						.class("w-16 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.value(amount.clone())
+						.accessibility_label("Coins to tip")
+						.on_change(move |text: &str| huddle.tip_amount.set(text.to_owned())),
+				)
+				.children(Fragment::new().with(teammates)),
+		)
+		.children(Fragment::new().with(rows))
 }
 
 #[component]
@@ -249,69 +239,52 @@ fn People(huddle: &Huddle) -> Element {
 			let mine = Some(user) == my_id;
 			let membership = (owned && !mine).then(|| {
 				if member {
-					view! {
-						<Button
-							class=BUTTON
-							accessibility_label=format!("Remove {} from this channel", person.name)
-							on:press=move || huddle.run(huddle_api::RemoveMember { channel, user })
-						>
-							"Remove"
-						</Button>
-					}
+					Button("Remove")
+						.class(BUTTON)
+						.accessibility_label(format!("Remove {} from this channel", person.name))
+						.on_press(move || huddle.run(huddle_api::RemoveMember { channel, user }))
 				} else {
-					view! {
-						<Button
-							class=BUTTON
-							accessibility_label=format!("Add {} to this channel", person.name)
-							on:press=move || huddle.run(huddle_api::AddMember { channel, user })
-						>
-							"Add"
-						</Button>
-					}
+					Button("Add")
+						.class(BUTTON)
+						.accessibility_label(format!("Add {} to this channel", person.name))
+						.on_press(move || huddle.run(huddle_api::AddMember { channel, user }))
 				}
 			});
 			let sign_out = (admin && !mine).then(|| {
-				view! {
-					<Button
-						class="rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold"
-						accessibility_label=format!("Sign {} out everywhere", person.name)
-						on:press=move || {
-							huddle
-								.sign_out_everywhere
-								.mutate(huddle_api::SignOutEverywhere { user });
-						}
-					>
-						"Sign out everywhere"
-					</Button>
-				}
+				Button("Sign out everywhere")
+					.class("rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold")
+					.accessibility_label(format!("Sign {} out everywhere", person.name))
+					.on_press(move || {
+						huddle
+							.sign_out_everywhere
+							.mutate(huddle_api::SignOutEverywhere { user });
+					})
 			});
-			view! {
-				<View class="flex-row gap-2 items-center flex-wrap">
-					<crate::ui::Avatar name=&person.name />
-					<Text class="flex-1 text-sm">
-						{if member {
-							person.name.clone()
-						} else {
-							format!("{} (not in this channel)", person.name)
-						}}
-					</Text>
-					{membership}
-					{sign_out}
-				</View>
-			}
+			View()
+				.class("flex-row gap-2 items-center flex-wrap")
+				.child(
+					crate::ui::Avatar::builder()
+						.name(&person.name)
+						.build()
+						.into_view(),
+				)
+				.child(
+					Text(if member {
+						person.name.clone()
+					} else {
+						format!("{} (not in this channel)", person.name)
+					})
+					.class("flex-1 text-sm"),
+				)
+				.children(Fragment::new().with(membership).with(sign_out))
 		})
 		.collect();
 
-	view! {
-		<View class="gap-2">
-			{owned.then(|| {
-				view! {
-					<Text class="text-xs text-slate-400">
-						"You made this channel, so you decide who's in it. Someone you add sees it in their sidebar at once; someone you remove stops seeing it."
-					</Text>
-				}
-			})}
-			{rows}
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.children(owned.then(|| {
+			Text("You made this channel, so you decide who's in it. Someone you add sees it in their sidebar at once; someone you remove stops seeing it.")
+				.class("text-xs text-slate-400")
+		}))
+		.children(Fragment::new().with(rows))
 }

@@ -16,7 +16,6 @@ use leptoskit::hooks::use_not;
 use leptoskit::hooks::use_toggle;
 use leptoskit::hooks::watch_with_options;
 use leptoskit::native::Element;
-use leptoskit::view;
 use reactive_graph::computed::Memo;
 use reactive_graph::owner::Owner;
 use reactive_graph::prelude::*;
@@ -51,19 +50,16 @@ pub extern "C" fn leptoskit_main() {
 	leptoskit::guest::mount(move || {
 		let _scope = &owner;
 		let toggle = switch.toggle.clone();
-		view! {
-			<View>
-				<Button on:press=move || toggle()>{label.get()}</Button>
-				<ChangeCount count=changes.get() />
-			</View>
-		}
+		View()
+			.child(Button(label.get()).on_press(move || toggle()))
+			.child(ChangeCount(changes.get()))
 	});
 }
 
 /// The change count, as a component, so `DevTools` names it on every platform.
 #[component]
 fn ChangeCount(count: u32) -> Element {
-	view! { <Text>"Changes: " {count}</Text> }
+	Text(format!("Changes: {count}"))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.

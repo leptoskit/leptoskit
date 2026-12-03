@@ -34,7 +34,6 @@ use leptoskit::query::QueryDefaults;
 use leptoskit::query::RefetchOn;
 use leptoskit::query::RetryPolicy;
 use leptoskit::query::StaleTime;
-use leptoskit::view;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
 use reactive_graph::owner::Owner;
@@ -385,7 +384,7 @@ async fn connected_apps_are_listed_and_can_be_disconnected() {
 					);
 				},
 				true,
-				|screens| screens.gate(|| view! { <Text>"Home"</Text> }),
+				|screens| screens.gate(|| Text("Home")),
 			)
 			.await;
 			assert!(shown.has("Home"), "{}", shown.text());
@@ -1215,7 +1214,7 @@ async fn the_account_bar_opens_each_section_and_signs_out() {
 					cache.set_query_data(&client::connected_apps(), (), Vec::new());
 				},
 				true,
-				|screens| screens.gate(|| view! { <Text>"Home"</Text> }),
+				|screens| screens.gate(|| Text("Home")),
 			)
 			.await;
 			assert!(shown.has("Home"), "{}", shown.text());

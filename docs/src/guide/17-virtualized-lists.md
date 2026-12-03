@@ -21,7 +21,6 @@ The virtualizer is pure windowing math; the screen owns the loop around it:
 
 ```rust,ignore
 use leptoskit::component;
-use leptoskit::view;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_virtual::Axis;
@@ -39,11 +38,7 @@ fn Contacts(
 	virtualizer.scroll_to(offset);
 
 	VirtualList(&virtualizer, Axis::Vertical, on_scroll, |item| {
-		view! {
-			<View>
-				<Text>{format!("Contact {}", item.index)}</Text>
-			</View>
-		}
+		View().child(Text(format!("Contact {}", item.index)))
 	})
 	.expect("a fixed estimate is valid")
 }

@@ -35,12 +35,10 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Card() -> Element {
-	view! {
-		<View class="gap-3 rounded-xl bg-slate-100 p-4 md:flex-row">
-			<Text class="text-xl font-semibold">"Built once"</Text>
-			<Button class="rounded-lg bg-indigo-500 px-4 py-2 text-white">"Continue"</Button>
-		</View>
-	}
+	View()
+		.class("gap-3 rounded-xl bg-slate-100 p-4 md:flex-row")
+		.child(Text("Built once").class("text-xl font-semibold"))
+		.child(Button("Continue").class("rounded-lg bg-indigo-500 px-4 py-2 text-white"))
 }
 ```
 
