@@ -13,6 +13,7 @@ use leptoskit_bridge_ffi::Buffer;
 use leptoskit_bridge_ffi::app::AppleOwnerKind;
 use leptoskit_bridge_ffi::app::NativeAppContext;
 use leptoskit_bridge_ffi::app::PlatformContext;
+use leptoskit_bridge_ffi::app::create_packaged_with_context;
 use leptoskit_bridge_ffi::app::create_with_context;
 
 // The minimal module is enough to load a host; these tests do not start a
@@ -60,6 +61,41 @@ fn validates_host_directories_before_installing_plugins() {
 
 	// SAFETY: The create call returned the unique app handle.
 	unsafe { leptoskit_bridge_ffi::app::lk_app_destroy(app) };
+}
+
+/// Machine code the app can't run, such as a package compiled from the
+/// guest the store build shipped before code push replaced it, leaves the
+/// guest interpreted rather than failing the launch.
+#[test]
+fn a_package_the_app_cannot_run_falls_back_to_the_wasm() {
+	let directory = std::env::temp_dir();
+	let path = directory.to_str().unwrap().as_bytes();
+	let context = NativeAppContext::from_dirs(path.as_ptr(), path.len(), path.as_ptr(), path.len());
+
+	for package in [&b""[..], b"LKGUEST1 compiled from another guest"] {
+		let mut error = empty_buffer();
+		let mut called = false;
+		// SAFETY: Paths/module/output remain alive and exclusively borrowed,
+		// and no package here passes the header check.
+		let app = unsafe {
+			create_packaged_with_context(
+				WASM.as_ptr(),
+				WASM.len(),
+				package,
+				&raw const context,
+				&raw mut error,
+				|_, _| {
+					called = true;
+					Ok(())
+				},
+			)
+		};
+		assert!(called);
+		assert!(!app.is_null());
+
+		// SAFETY: The create call returned the unique app handle.
+		unsafe { leptoskit_bridge_ffi::app::lk_app_destroy(app) };
+	}
 }
 
 /// A plugin reads the lifecycle the host writes through its app, not a copy.

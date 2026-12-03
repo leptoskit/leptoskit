@@ -56,6 +56,24 @@ fn registers_selected_direct_dependencies_using_their_cargo_alias() {
 	assert!(resolve_metadata(metadata("Plugin"), &config).is_err());
 }
 
+/// Only a bridge that has the `compiled` feature runs machine code, so a
+/// build against an older one leaves it out; the feature goes under the
+/// app's own key for the bridge.
+#[test]
+fn only_a_bridge_with_the_compiled_feature_runs_machine_code() {
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	let registry = resolve_metadata(metadata("Plugin"), &config).unwrap();
+	assert_eq!(registry.compiled_feature, None);
+
+	let mut value = metadata("Plugin");
+	value.packages[1]
+		.features
+		.insert("compiled".into(), vec!["app".into()]);
+	let registry = resolve_metadata(value, &config).unwrap();
+	assert_eq!(registry.compiled_feature.as_deref(), Some("ffi/compiled"));
+}
+
 /// The test app, depending on `leptoskit_3d` built with `features`.
 fn scene_metadata(features: &[&str]) -> Metadata {
 	let mut metadata = metadata("Plugin");
@@ -679,6 +697,7 @@ fn pod_registry(plugins: Vec<Plugin>) -> Registry {
 		target: PathBuf::from("/target"),
 		host_features: Vec::new(),
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}

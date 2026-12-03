@@ -75,6 +75,7 @@ pub(super) fn service_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}

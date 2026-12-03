@@ -40,6 +40,11 @@ app = [
 	"leptoskit_wasm/rive",
 ]
 async-host = ["app", "leptoskit_bridge/async-host", "dep:tokio", "dep:futures"]
+# Runs the guest as the machine code a release build packaged
+# (`app::create_packaged_with_context`) on Wasmtime's runtime, rather than
+# interpreting its wasm. `leptoskit build --release` turns it on for
+# Android.
+compiled = ["app", "leptoskit_wasm/compiled"]
 # Shows 3D scenes (`leptoskit_3d`) in native surfaces: the
 # `leptoskit.scene3d` plugin and the `lk_scene3d_*` functions the Swift and
 # Kotlin renderers call. Without it those functions exist but attach

@@ -327,6 +327,10 @@ pub struct Registry {
 	/// `leptoskit dev` turns on: the app's `leptoskit_bridge_ffi`
 	/// dependency's `devtools`, under the key its manifest gives it.
 	pub devtools_feature: Option<String>,
+	/// The host feature that runs the guest as the machine code a release
+	/// build packages: the app's `leptoskit_bridge_ffi` dependency's
+	/// `compiled`, when that version of the bridge has it.
+	pub compiled_feature: Option<String>,
 	/// Selected plugins this destination leaves out, and why.
 	pub missing: Vec<MissingPlugin>,
 	/// Whether the app shows 3D scenes: it builds `leptoskit_3d` with more
@@ -562,6 +566,13 @@ fn resolve_for_target(
 	}
 
 	let devtools_feature = bridge_feature(app, node, &packages, "devtools").ok();
+	let compiled_feature = packages
+		.values()
+		.any(|package| {
+			package.name == "leptoskit_bridge_ffi" && package.features.contains_key("compiled")
+		})
+		.then(|| bridge_feature(app, node, &packages, "compiled").ok())
+		.flatten();
 	Ok(Registry {
 		package: app.name.clone(),
 		plugins,
@@ -570,6 +581,7 @@ fn resolve_for_target(
 		target: metadata.target_directory,
 		host_features,
 		devtools_feature,
+		compiled_feature,
 		missing,
 		scene3d,
 	})

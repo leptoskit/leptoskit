@@ -35,6 +35,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 For an x86-64 emulator, build `leptoskit native build android-x86_64` instead. Add `--release` for a release APK, and an App Bundle beside it for Google Play, both signed with your upload key from the `LEPTOSKIT_ANDROID_KEYSTORE` (or `LEPTOSKIT_ANDROID_KEYSTORE_BASE64`), `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS`, and `LEPTOSKIT_ANDROID_KEY_PASSWORD` variables, and copied to `.leptoskit/release/android/`. Without them, a release build stops and names what is missing; `--unsigned` builds one unsigned on purpose. See [Signing a release](../guide/24-signing.md). `leptoskit publish play` uploads to Google Play; see [Publishing to the stores](../guide/24-publishing.md#google-play).
 
+A release build also compiles your app to machine code for the phone, and the app runs that instead of interpreting its wasm. In the native benchmark on an Android emulator, scrolling steps take 64 to 76% less time and updates about 56% less. The machine code makes the APK a few megabytes larger: the compiled screens, and the runtime that loads them. Debug builds always interpret. A [code push](#ship-an-update-without-the-play-store) release ships wasm without machine code, so the app interprets a pushed release until the next Play Store build compiles it again.
+
 You can also open the `android/` folder in Android Studio and run it from there. Build once with the CLI first, and again after you change your app or its plugins: `leptoskit native prepare android` regenerates the Rust inputs without running Gradle.
 
 The `android/` folder is yours: the activity, the manifest, the Gradle files, and `Cargo.toml` for native Rust dependencies such as [runtime plugins](plugins.md). The CLI keeps its generated files in `.leptoskit/android/`, including the R8 keep rules that release builds need for the native library; put rules for your own code in `android/app/proguard-rules.pro`.
@@ -233,7 +235,7 @@ These Android APIs do not have a built-in leptoskit runtime plugin yet (`Capabil
 
 ## Ship an update without the Play Store
 
-The Play Store build carries the Kotlin activity, the interpreter, and a copy of your screens. To change the screens afterwards, publish a code push release for Android:
+The Play Store build carries the Kotlin activity, the interpreter, and a copy of your screens, compiled to machine code in a release build. To change the screens afterwards, publish a code push release for Android:
 
 ```bash
 leptoskit native bundle --target android --out dist/android

@@ -32,7 +32,7 @@ fn async_factories_require_host_options_and_select_host_features() {
 	let options: serde_json::Value =
 		serde_json::from_str(registry.plugins[0].options_json.as_ref().unwrap()).unwrap();
 	assert_eq!(options["origins"][0], "https://example.com");
-	let source = crate::native::project::rust_registrant(&registry, Target::Android).unwrap();
+	let source = crate::native::project::rust_registrant(&registry, Target::Android, None).unwrap();
 	assert!(source.contains(
 		"app.register(\"echo\", |app| {\n                    \
 		 app.install_async(std::sync::Arc::new(renamed_echo::from_config("
