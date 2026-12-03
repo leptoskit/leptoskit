@@ -1216,6 +1216,37 @@ fn a_row_around_a_kept_item_is_kept_with_it() {
 }
 
 #[test]
+fn a_kept_row_stands_in_as_the_row_around_its_item() {
+	let window = || {
+		Element::view()
+			.recycle_children()
+			.children((0..2_u32).map(|row| {
+				let item = Element::memo(row, move || Element::text(format!("Row {row}")));
+				Element::memo_around(row, item, move |item| Element::view().key(row).child(item))
+			}))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, window);
+
+	// The item's stand-in becomes the row's: the row's kind and key, so the
+	// keyed plan pairs it with the row it keeps.
+	crate::memo::begin(tree.take_memos());
+	let element = window();
+	tree.restore_memos(crate::memo::close());
+	for (row, child) in (0..2_u32).zip(&element.children) {
+		assert!(child.is_kept());
+		assert_eq!(child.kind, NativeKind::View);
+		assert_eq!(child.keying.key(), Element::view().key(row).keying.key());
+	}
+	tree.update(element, &mut host);
+	crate::memo::end();
+	let mut shown = texts(&host);
+	shown.sort();
+	assert_eq!(shown, ["Row 0", "Row 1"]);
+}
+
+#[test]
 fn a_row_around_an_item_that_is_not_memoized_is_always_built() {
 	let wraps = Arc::new(AtomicI32::new(0));
 	let screen = {

@@ -1763,6 +1763,19 @@ impl Element {
 			deps,
 			inner.hash(),
 		));
+
+		// A kept child is a bare stand-in: on a hit, it becomes the
+		// wrapper's stand-in instead of being dropped for a new one.
+		if inner.skipped()
+			&& let Some(node) = crate::memo::skip(Memo::new(hash, false).hash())
+		{
+			let mut kept = child;
+			kept.kind = node.kind;
+			kept.keying = node.keying;
+			kept.memo = Some(Memo::new(hash, true));
+			return kept;
+		}
+
 		Self::memo_hashed(hash, || wrap(child))
 	}
 
