@@ -2,16 +2,15 @@
 //! format` runs.
 
 use std::io::Write as _;
-use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
 use std::process::Stdio;
 
 const UNFORMATTED: &str =
-	"fn app() -> impl IntoView {\nview! {   <p class=\"a\">\"hi\"{count+1}</p>   }\n}\n";
+	"fn app() -> Element {\nView().class(\"a\").child(Text(format!(\"{}\", count+1)))\n}\n";
 const FORMATTED: &str =
-	"fn app() -> impl IntoView {\n\tview! { <p class=\"a\">\"hi\"{count + 1}</p> }\n}\n";
+	"fn app() -> Element {\n\tView().class(\"a\").child(Text(format!(\"{}\", count + 1)))\n}\n";
 
 /// A scratch project with its own `rustfmt.toml` and cache directory.
 struct Project {
@@ -80,11 +79,11 @@ fn check_reports_a_diff_and_fails_without_writing() {
 	assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
 	let stdout = text(&output.stdout);
 	assert!(
-		stdout.contains("-view! {   <p class=\"a\">\"hi\"{count+1}</p>   }"),
+		stdout.contains("-View().class(\"a\").child(Text(format!(\"{}\", count+1)))"),
 		"{stdout}"
 	);
 	assert!(
-		stdout.contains("+\tview! { <p class=\"a\">\"hi\"{count + 1}</p> }"),
+		stdout.contains("+\tView().class(\"a\").child(Text(format!(\"{}\", count + 1)))"),
 		"{stdout}"
 	);
 	assert!(
@@ -209,23 +208,6 @@ fn failures_exit_with_two() {
 
 	let output = project.run(&["--exclude", "[", "src"]);
 	assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
-}
-
-#[test]
-fn markup_that_does_not_parse_is_a_warning() {
-	let project = Project::new("warning");
-	let source = "fn app() {\n\tview! { <div> };\n}\n";
-	project.write("src/lib.rs", source);
-	let output = project.run(&["--check"]);
-	assert!(output.status.success(), "{}", text(&output.stderr));
-	let stderr = text(&output.stderr);
-	let reported = Path::new(".").join("src").join("lib.rs");
-	assert!(
-		stderr.contains(&format!("warning: {}:2:", reported.display())),
-		"{stderr}"
-	);
-
-	assert!(stderr.contains("markup left as written"), "{stderr}");
 }
 
 #[test]

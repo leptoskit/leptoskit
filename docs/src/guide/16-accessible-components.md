@@ -17,7 +17,6 @@ The renderer's validation enforces the wiring these components declare. A field 
 
 ```rust,ignore
 use leptoskit::component;
-use leptoskit::view;
 use leptoskit_aria::DisclosureButton;
 use leptoskit_aria::DisclosurePanel;
 use leptoskit_native::components::Text;
@@ -25,14 +24,14 @@ use leptoskit_native::components::View;
 
 #[component]
 fn Faq(open: bool, toggle: impl Fn(bool) + Send + Sync + 'static) -> leptoskit_native::Element {
-	view! {
-		<View>
-			{DisclosureButton("faq", "Frequently asked questions", open, toggle)}
-			{DisclosurePanel("faq", open).child(view! {
-				<Text>"Only visible once expanded"</Text>
-			})}
-		</View>
-	}
+	View()
+		.child(DisclosureButton(
+			"faq",
+			"Frequently asked questions",
+			open,
+			toggle,
+		))
+		.child(DisclosurePanel("faq", open).child(Text("Only visible once expanded")))
 }
 ```
 
@@ -69,17 +68,16 @@ fn Settings() -> impl IntoView {
 	let selected = remember(|| 0_usize);
 	let tabs = Tabs::new("settings", 2, selected.get());
 
-	view! {
-		<View class="gap-4">
-			{tabs
-				.list(move |index| selected.set(index))
+	View()
+		.class("gap-4")
+		.child(
+			tabs.list(move |index| selected.set(index))
 				.class("flex-row gap-2")
 				.child(tabs.tab(0, "General"))
-				.child(tabs.tab(1, "Notifications"))}
-			{tabs.panel(0).child(view! { <Text>"General settings"</Text> })}
-			{tabs.panel(1).child(view! { <Text>"Notification choices"</Text> })}
-		</View>
-	}
+				.child(tabs.tab(1, "Notifications")),
+		)
+		.child(tabs.panel(0).child(Text("General settings")))
+		.child(tabs.panel(1).child(Text("Notification choices")))
 }
 ```
 
@@ -101,16 +99,20 @@ The native `Radio` is a small circle next to a label. A plan picker or a persona
 fn Persona() -> impl IntoView {
 	let chosen = remember(|| None::<usize>);
 	let group = RadioGroup::new("persona", ["Ada", "Grace"], chosen.get())
-		.option(0, view! { <Card><Text>"Ada"</Text><Text>"Writes the engine"</Text></Card> })
-		.option(1, view! { <Card><Text>"Grace"</Text><Text>"Writes the compiler"</Text></Card> })
+		.option(0, Card().child(Text("Ada")).child(Text("Writes the engine")))
+		.option(1, Card()
+			.child(Text("Grace"))
+			.child(Text("Writes the compiler")))
 		.on_change(move |index| chosen.set(Some(index)));
 
-	view! {
-		<View class="gap-2">
-			<Text id="persona-label">"Who are you today?"</Text>
-			{Element::from(group).class("flex-row gap-3").aria_labelled_by(["persona-label"])}
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(Text("Who are you today?").id("persona-label"))
+		.child(
+			Element::from(group)
+				.class("flex-row gap-3")
+				.aria_labelled_by(["persona-label"]),
+		)
 }
 ```
 
@@ -139,23 +141,26 @@ fn Draft() -> impl IntoView {
 	let asking = remember(|| false);
 	let dialog = Dialog::new("discard", "Discard draft?").description("This cannot be undone.");
 
-	view! {
-		<View>
-			<Button on:press=move || asking.set(true)>"Discard"</Button>
-			{dialog
+	View()
+		.child(Button("Discard").on_press(move || asking.set(true)))
+		.child(
+			dialog
 				.modal(asking.get())
 				.on_dismiss(move || asking.set(false))
 				.initial_focus("keep")
-				.child(view! {
-					<View class="gap-3 rounded-xl bg-white p-6">
-						{dialog.title_element(2)}
-						{dialog.description_element()}
-						<Button id="keep" on:press=move || asking.set(false)>"Keep writing"</Button>
-						<Button on:press=discard>"Discard"</Button>
-					</View>
-				})}
-		</View>
-	}
+				.child(
+					View()
+						.class("gap-3 rounded-xl bg-white p-6")
+						.child(dialog.title_element(2))
+						.child(dialog.description_element())
+						.child(
+							Button("Keep writing")
+								.id("keep")
+								.on_press(move || asking.set(false)),
+						)
+						.child(Button("Discard").on_press(discard)),
+				),
+		)
 }
 ```
 
@@ -184,13 +189,13 @@ An account menu is a button that opens a short list of actions. The keyboard con
 fn Account() -> impl IntoView {
 	let open = remember(|| false);
 	let menu = Menu::new("account", open.get())
-		.button(view! { <Button>"Account"</Button> })
+		.button(Button("Account"))
 		.item("Profile", open_profile)
 		.item("Sign out", sign_out)
 		.placement(Placement::BelowEnd)
 		.on_toggle(move |next| open.set(next));
 
-	view! { <View class="items-end p-4">{Element::from(menu)}</View> }
+	View().class("items-end p-4").child(Element::from(menu))
 }
 ```
 
@@ -237,12 +242,10 @@ fn CategoryPicker() -> impl IntoView {
 		.on_change(move |next| state.set(next))
 		.on_pick(choose_category);
 
-	view! {
-		<View class="gap-1 p-4">
-			{field.label_element()}
-			{Element::from(combobox)}
-		</View>
-	}
+	View()
+		.class("gap-1 p-4")
+		.child(field.label_element())
+		.child(Element::from(combobox))
 }
 ```
 

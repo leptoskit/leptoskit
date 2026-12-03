@@ -67,17 +67,13 @@ It owns behavior, not pixels: app code styles the pieces with Tailwind and gets 
 ## Use it
 
 ```rust
-use leptoskit::view;
 use leptoskit_aria::DisclosureButton;
 use leptoskit_aria::DisclosurePanel;
 use leptoskit_native::components::View;
 
-let screen = view! {
-	<View>
-		{DisclosureButton("faq", "Frequently asked questions", false, |_| ())}
-		{DisclosurePanel("faq", false)}
-	</View>
-};
+let screen = View()
+	.child(DisclosureButton("faq", "Frequently asked questions", false, |_| ()))
+	.child(DisclosurePanel("faq", false));
 ```
 
 ## Learn more

@@ -2453,7 +2453,7 @@ fn codepush_pull_lets_a_runner_with_an_empty_store_release_the_next_build() {
 #[test]
 fn format_checks_then_writes() {
 	let scratch = Scratch::new("format");
-	let unformatted = "fn app() -> impl IntoView {\nview! {   <p>\"hi\"</p>   }\n}\n";
+	let unformatted = "fn app() -> Element {\nText(   \"hi\"   )\n}\n";
 	std::fs::write(
 		scratch.path.join("rustfmt.toml"),
 		"edition = \"2024\"\nhard_tabs = true\n",
@@ -2475,7 +2475,7 @@ fn format_checks_then_writes() {
 	assert!(write.status.success(), "{}", stderr(&write));
 	assert_eq!(
 		std::fs::read_to_string(scratch.path.join("lib.rs")).expect("read"),
-		"fn app() -> impl IntoView {\n\tview! { <p>\"hi\"</p> }\n}\n"
+		"fn app() -> Element {\n\tText(\"hi\")\n}\n"
 	);
 
 	let failed = leptoskit_with_env(&scratch.path, &["format", "--no-cache", "missing.rs"], &env);

@@ -12,9 +12,5 @@ pub fn NoteCard(note: NoteId, highlight: Option<u32>) -> Element {
 		None => format!("Note {note}"),
 	};
 
-	view! {
-		<View class="gap-2 p-4 rounded-xl">
-			<Text>{title}</Text>
-		</View>
-	}
+	View().class("gap-2 p-4 rounded-xl").child(Text(title))
 }

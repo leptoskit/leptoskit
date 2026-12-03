@@ -239,9 +239,8 @@ removed when their handle drops.
 
 <!-- {@fmtSummary} -->
 
-rustfmt leaves `view!` markup alone, so this fills the gap without a second Rust
-formatter. It runs in editor integrations, pre-commit, and CI, and agrees with the lint
-rules.
+Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations,
+pre-commit, and CI with the project's own `rustfmt.toml`.
 
 <!-- {/fmtSummary} -->
 

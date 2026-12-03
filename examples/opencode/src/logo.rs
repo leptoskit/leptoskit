@@ -31,10 +31,10 @@ pub fn Logo() -> Element {
 		let mut spans = half(OPEN[row], theme::MUTED, theme::LOGO_OPEN_SHADE, false);
 		spans.push(TextSpan::new(NBSP.to_string()));
 		spans.extend(half(CODE[row], theme::TEXT, theme::LOGO_CODE_SHADE, true));
-		view! { <Text spans=spans /> }
+		Text("").spans(spans)
 	});
 
-	view! { <View>{rows.collect::<Fragment>()}</View> }
+	View().children(rows.collect::<Fragment>())
 }
 
 /// One half's row as runs, merging neighbours that share a style.

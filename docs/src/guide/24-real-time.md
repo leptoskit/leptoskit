@@ -86,17 +86,15 @@ pub fn Channel(channel: ChannelId) -> impl IntoView {
 		}
 	});
 
-	view! {
-		<View class="flex-col gap-2 p-4">
-			{move || {
-				messages
-					.data()
-					.unwrap_or_default()
-					.into_iter()
-					.map(MessageRow)
-			}}
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 p-4")
+		.children(Fragment::new().with(move || {
+			messages
+				.data()
+				.unwrap_or_default()
+				.into_iter()
+				.map(MessageRow)
+		}))
 }
 ```
 
@@ -178,13 +176,9 @@ let history = use_live_paginated(move |page| History { channel, page }, 50);
 let rows = move || history.items();
 let older = move || {
 	history.has_more().then(|| {
-		view! {
-			<Button on_press=move || {
-				history.load_more();
-			}>
-				"Older messages"
-			</Button>
-		}
+		Button("Older messages").on_press(move || {
+			history.load_more();
+		})
 	})
 };
 ```
@@ -290,11 +284,7 @@ A screen reads it exactly as before, and it does not know which kind of server a
 ```rust
 let progress = use_stream(move || DeployProgress { id: id.get() });
 
-view! {
-	<Text>
-		{move || progress.items().get().last().map(|step| step.label.clone())}
-	</Text>
-}
+Text(move || progress.items().get().last().map(|step| step.label.clone()))
 ```
 
 `StreamCx` has `get::<T>()`, `require::<T>()`, `signed_in()`, and `identity()`, the same as a query's context without `db()`. `identify` takes the same `rpc::Identify` the other servers take, so an API-key check or `leptoskit_auth` decides who is calling.

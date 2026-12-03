@@ -16,22 +16,50 @@ use crate::frame::Note;
 pub fn Calendar() -> Element {
 	let day = remember(|| 16_u32);
 	let selected = day.get();
-	view! {
-		<Frame title="Calendar">
-			<Note text="September 2026. Pick a day. Dragging lives in the full app." />
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="16" on_press=move || day.set(16) />
-				<Choice label="17" on_press=move || day.set(17) />
-				<Choice label="18" on_press=move || day.set(18) />
-			</View>
-			<Card>
-				<Text class="text-sm font-semibold text-slate-900">
-					{format!("{selected} September")}
-				</Text>
-				<Text class="text-sm text-slate-600">"Design review · 10:00"</Text>
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Calendar")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("September 2026. Pick a day. Dragging lives in the full app.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("16")
+								.on_press(move || day.set(16))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("17")
+								.on_press(move || day.set(17))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("18")
+								.on_press(move || day.set(18))
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					Card()
+						.child(
+							Text(format!("{selected} September"))
+								.class("text-sm font-semibold text-slate-900"),
+						)
+						.child(Text("Design review · 10:00").class("text-sm text-slate-600")),
+				),
+		)
+		.build()
 }
 
 /// Twenty-five thousand cards, with only the visible window built.
@@ -51,22 +79,35 @@ pub fn Carousel() -> Element {
 	)
 	.expect("a fixed card width is a valid estimate");
 	let advance = move || offset.set((at + 168.0).min(168.0 * 24_990.0));
-	view! {
-		<Frame title="Carousel">
-			<Note text="25,000 cards in a horizontal list. Only the window is built." />
-			<View class="h-[120px]">{list}</View>
-			<Choice label="Next cards" on_press=advance />
-		</Frame>
-	}
+	Frame::builder()
+		.title("Carousel")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("25,000 cards in a horizontal list. Only the window is built.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("h-[120px]")
+						.children(Fragment::new().with(list)),
+				)
+				.with(
+					Choice::builder()
+						.label("Next cards")
+						.on_press(advance)
+						.build(),
+				),
+		)
+		.build()
 }
 
 fn card(index: usize) -> Element {
 	let label = format!("Card {}", index + 1);
-	view! {
-		<View class="w-[160px] h-[96px] m-1 justify-center rounded-xl bg-white px-3">
-			<Text class="text-sm font-semibold text-slate-900">{label}</Text>
-		</View>
-	}
+	View()
+		.class("w-[160px] h-[96px] m-1 justify-center rounded-xl bg-white px-3")
+		.child(Text(label).class("text-sm font-semibold text-slate-900"))
 }
 
 const RECORDS: [&str; 3] = ["North", "Harbour", "Studio"];
@@ -83,24 +124,32 @@ pub fn Still() -> Element {
 			}
 		});
 	};
-	view! {
-		<Frame title="Still">
-			<Note text="Reorder, then a sheet of records. This list has three of them." />
-			<Choice label="Move first down" on_press=lift />
-			{ids
-				.into_iter()
-				.map(|id| {
-					let name = RECORDS[id];
-					view! {
-						<Card>
-							<Text class="text-sm text-slate-900">{name}</Text>
-						</Card>
-					}
-				})
-				.collect::<Fragment>()}
-			<Text class="text-xs text-slate-500">"100 records in the full sheet"</Text>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Still")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Reorder, then a sheet of records. This list has three of them.")
+						.build(),
+				)
+				.with(
+					Choice::builder()
+						.label("Move first down")
+						.on_press(lift)
+						.build(),
+				)
+				.with(
+					ids.into_iter()
+						.map(|id| {
+							let name = RECORDS[id];
+							Card().child(Text(name).class("text-sm text-slate-900"))
+						})
+						.collect::<Fragment>(),
+				)
+				.with(Text("100 records in the full sheet").class("text-xs text-slate-500")),
+		)
+		.build()
 }
 
 /// A generation counter for a live replacement.
@@ -108,13 +157,28 @@ pub fn Still() -> Element {
 pub fn UpdateLab() -> Element {
 	let generation = remember(|| 1_u32);
 	let current = generation.get();
-	view! {
-		<Frame title="Update lab">
-			<Note text="Replace the running screen. The generation is the proof." />
-			<Card>
-				<Text class="text-sm text-slate-900">{format!("Generation {current}")}</Text>
-				<Choice label="Replace" on_press=move || generation.update(|value| *value += 1) />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Update lab")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Replace the running screen. The generation is the proof.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(
+							Text(format!("Generation {current}")).class("text-sm text-slate-900"),
+						)
+						.child(
+							Choice::builder()
+								.label("Replace")
+								.on_press(move || generation.update(|value| *value += 1))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }

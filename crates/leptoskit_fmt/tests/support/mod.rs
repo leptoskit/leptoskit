@@ -13,16 +13,11 @@ use leptoskit_fmt::Rustfmt;
 use leptoskit_fmt::Settings;
 
 pub static SETTINGS: LazyLock<Settings> = LazyLock::new(|| {
-	Settings::for_path(&fixtures_dir().join("fixture.rs")).expect("fixture settings")
+	Settings::for_path(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+		.expect("crate settings")
 });
 
 pub static RUSTFMT: LazyLock<Rustfmt> = LazyLock::new(|| Rustfmt::locate("").expect("rustfmt"));
-
-pub fn fixtures_dir() -> PathBuf {
-	PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.join("tests")
-		.join("fixtures")
-}
 
 pub fn format(source: &str) -> Output {
 	format_with(source, &SETTINGS)

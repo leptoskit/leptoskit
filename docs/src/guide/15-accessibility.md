@@ -48,20 +48,23 @@ Every element carries the same builder methods:
 The first rule of ARIA is to prefer native HTML, and the web renderer does: structural roles upgrade the element instead of adding a redundant `role` attribute.
 
 ```rust,ignore
-view! { <Text role=Role::Heading aria_level=2>"Profile"</Text> } // <h2>Profile</h2>
-view! { <Heading aria_level=2>"Profile"</Heading> } // the same, as a component
-view! { <View role=Role::List /> } // <ul>
-view! { <View role=Role::Navigation /> } // <nav>
-view! { <View role=Role::Banner /> } // <header>
-view! { <View role=Role::Main /> } // <main>
-view! { <View role=Role::Separator /> } // <hr> without children
-view! { <Divider /> } // a separator with orientation
+Text("Profile").role(Role::Heading).aria_level(2) // <h2>Profile</h2>
+Heading(2, "Profile") // the same, as a component
+View().role(Role::List) // <ul>
+View().role(Role::Navigation) // <nav>
+View().role(Role::Banner) // <header>
+View().role(Role::Main) // <main>
+View().role(Role::Separator) // <hr> without children
+Divider() // a separator with orientation
 ```
 
 Every `NativeKind` implies a role — a `Button` is a `button`, a `TextInput` a `textbox`, a `Switch` a `switch` — and an explicit `role` overrides it. A container that declares a control role joins the tab order and activates from Enter and Space, because no native element does it for it:
 
 ```rust,ignore
-view! { <View role=Role::Button aria_label="Archive order" on:press=archive /> }
+View()
+	.role(Role::Button)
+	.aria_label("Archive order")
+	.on_press(archive)
 ```
 
 On native platforms, the same declarations map onto VoiceOver traits, TalkBack class names, NSAccessibility roles, UIA control types, and GTK accessible roles. Unmapped roles read as a group with the ARIA name as the role description.
@@ -84,16 +87,26 @@ Some contracts are checked before any tree commits, like radio groups and pressa
 On a web page, people expect a click on a field's label to put the caret in the field, and a click on "Remember me" to tick its checkbox. That needs no handler and no script. Give the field an `id`, give the `Text` beside it an `id`, and name the field after the text:
 
 ```rust
-view! {
-	<View class="gap-2">
-		<Text id="email-label">"Email"</Text>
-		<TextInput id="email" aria_labelled_by=["email-label"] on:change=set_email />
-		<View class="flex-row gap-2">
-			<Checkbox id="remember" checked=remember aria_labelled_by=["remember-label"] on:toggle=set_remember />
-			<Text id="remember-label">"Remember me"</Text>
-		</View>
-	</View>
-}
+View()
+	.class("gap-2")
+	.child(Text("Email").id("email-label"))
+	.child(
+		TextInput()
+			.id("email")
+			.aria_labelled_by(["email-label"])
+			.on_change(set_email),
+	)
+	.child(
+		View()
+			.class("flex-row gap-2")
+			.child(
+				Checkbox(remember)
+					.id("remember")
+					.aria_labelled_by(["remember-label"])
+					.on_toggle(set_remember),
+			)
+			.child(Text("Remember me").id("remember-label")),
+	)
 ```
 
 The [`Field`](16-accessible-components.md#field) helper and `leptoskit::form` already build this shape, so their labels work the same way.
@@ -115,12 +128,10 @@ Create a `FocusRequest`, give it to the widget with `focus_on`, and call `reques
 fn SignIn() -> impl IntoView {
 	let to_code = FocusRequest::new();
 
-	view! {
-		<View class="gap-2">
-			<Button on:press=move || { send_code(); to_code.request(); }>"Send code"</Button>
-			<TextInput aria_label="Code" focus_on=to_code />
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(Button("Send code").on_press(move || { send_code(); to_code.request(); }))
+		.child(TextInput().aria_label("Code").focus_on(to_code))
 }
 ```
 
@@ -152,9 +163,7 @@ fn Notes() -> impl IntoView {
 	use_shortcut(Shortcut::key("w").unless_typing(), move || drawer.update(|open| *open = !*open));
 	use_shortcut(Shortcut::key("w").shift().unless_typing(), move || drawer.set(false));
 
-	view! {
-		<TextInput aria_label="Search" focus_on=search />
-	}
+	TextInput().aria_label("Search").focus_on(search)
 }
 ```
 
@@ -168,11 +177,7 @@ A shortcut lasts as long as the component that made it, and the latest `run` rep
 A plain container with a `role` or an `aria_label` becomes one accessibility element, merging its content the way React Native's `accessible` does — VoiceOver and TalkBack read the card below as a single item:
 
 ```rust,ignore
-view! {
-	<View aria_label="Order card">
-		<Text>"Order #42"</Text>
-	</View>
-}
+View().aria_label("Order card").child(Text("Order #42"))
 ```
 
 ## Live regions
@@ -180,8 +185,8 @@ view! {
 Live regions announce their changing text: politely once the reader is idle, assertively by interrupting.
 
 ```rust,ignore
-view! { <Status>"3 items in your cart"</Status> } // role=status: polite, atomic
-view! { <Alert>"Connection lost"</Alert> } // role=alert: assertive
+Status("3 items in your cart") // role=status: polite, atomic
+Alert("Connection lost") // role=alert: assertive
 ```
 
 The web emits the attributes and the browser announces changes. Android uses its native live region. iOS, macOS, and Windows announce when the resolved region text changes, at high priority for assertive regions. GTK exposes the text through the label; announcements need GTK 4.14, above this crate's current 4.6 minimum.

@@ -59,7 +59,6 @@ It mounts through the web renderer and shares finders with `leptoskit_testing`, 
 ```rust,ignore
 use leptos::prelude::{Get, RwSignal, Update};
 use leptoskit::prelude::{Button, Element, Text, View, component};
-use leptoskit::view;
 use leptoskit_testing_library::{Finder, Queries, Role, TestError, render};
 use wasm_bindgen_test::*;
 
@@ -67,18 +66,15 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[component]
 fn Counter(count: RwSignal<u32>) -> Element {
-	view! {
-		<View>
-			<Text>{format!("Count: {}", count.get())}</Text>
-			<Button on:press=move || count.update(|count| *count += 1)>"Increment"</Button>
-		</View>
-	}
+	View()
+		.child(Text(format!("Count: {}", count.get())))
+		.child(Button("Increment").on_press(move || count.update(|count| *count += 1)))
 }
 
 #[wasm_bindgen_test]
 async fn increments() -> Result<(), TestError> {
 	let count = RwSignal::new(0);
-	let screen = render(move || view! { <Counter count=count /> });
+	let screen = render(move || Counter(count));
 
 	screen.get_by_text("Count: 0")?;
 	screen.tap(&Finder::aria_role(Role::Button, "Increment")).await?;

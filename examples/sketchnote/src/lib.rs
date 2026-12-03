@@ -238,92 +238,87 @@ pub fn Sketchnote(notebook: Notebook) -> Element {
 		.iter()
 		.enumerate()
 		.map(|(index, choice)| {
-			view! {
-				<View class="items-center gap-1">
-					<Button
-						aria_label=format!("{} pen", choice.name)
-						class=format!("w-9 h-9 rounded-full {}", choice.swatch)
-						on:press=move || {
+			View()
+				.class("items-center gap-1")
+				.child(
+					Button("")
+						.aria_label(format!("{} pen", choice.name))
+						.class(format!("w-9 h-9 rounded-full {}", choice.swatch))
+						.on_press(move || {
 							colour.set(index);
 							note.set_pen(pen(index, nib.get_untracked()));
-						}
-					/>
-					<View
-						class="w-5 h-1 rounded-full"
-						background=move || mark(colour.get() == index)
-					/>
-				</View>
-			}
+						}),
+				)
+				.child(
+					View()
+						.class("w-5 h-1 rounded-full")
+						.background(move || mark(colour.get() == index)),
+				)
 		})
 		.collect::<Fragment>();
 	let nibs = NIBS
 		.iter()
 		.enumerate()
 		.map(|(index, (name, _))| {
-			view! {
-				<View class="items-center gap-1">
-					<Button
-						class="px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900"
-						on:press=move || {
+			View()
+				.class("items-center gap-1")
+				.child(
+					Button(*name)
+						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
+						.on_press(move || {
 							nib.set(index);
 							note.set_pen(pen(colour.get_untracked(), index));
-						}
-					>
-						{*name}
-					</Button>
-					<View
-						class="w-5 h-1 rounded-full"
-						background=move || mark(nib.get() == index)
-					/>
-				</View>
-			}
+						}),
+				)
+				.child(
+					View()
+						.class("w-5 h-1 rounded-full")
+						.background(move || mark(nib.get() == index)),
+				)
 		})
 		.collect::<Fragment>();
 
-	view! {
-		<View class="flex-col gap-4 p-6 w-full max-w-3xl mx-auto">
-			<Heading aria_level=1 class="text-3xl font-bold text-stone-900">"Sketchnote"</Heading>
-			<Text class="text-base text-stone-600">
-				"Write what happened, and draw the part that words are slow at. Sketches sit between the paragraphs and are saved with them."
-			</Text>
-			<View class="flex-row flex-wrap items-start gap-3">
-				<Button
-					class="px-4 h-9 rounded-lg text-sm font-semibold bg-stone-900 text-white"
-					on:press={move || {
-						// The sketch goes in at the caret. `Ok(false)` means it
-						// could not go there, and there is nothing to report.
-						let _ = note.insert_drawing();
-					}}
-				>
-					"Add a sketch"
-				</Button>
-				{colours}
-				{nibs}
-				<Button
-					class="px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900"
-					on:press=move || {
-						note.undo();
-					}
-				>
-					"Undo"
-				</Button>
-				<Button
-					class="px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900"
-					on:press=move || {
-						note.redo();
-					}
-				>
-					"Redo"
-				</Button>
-			</View>
-			<CanvistEditor
-				editor=note.id()
-				aria_label="Notebook page"
-				class="w-full min-h-96 p-5 rounded-xl bg-white text-lg text-stone-900"
-			/>
-			<Text class="text-sm text-stone-500">{move || notebook.summary.get().to_string()}</Text>
-		</View>
-	}
+	View()
+		.class("flex-col gap-4 p-6 w-full max-w-3xl mx-auto")
+		.child(Heading(1, "Sketchnote").class("text-3xl font-bold text-stone-900"))
+		.child(
+			Text("Write what happened, and draw the part that words are slow at. Sketches sit between the paragraphs and are saved with them.")
+				.class("text-base text-stone-600"),
+		)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-start gap-3")
+				.child(
+					Button("Add a sketch")
+						.class("px-4 h-9 rounded-lg text-sm font-semibold bg-stone-900 text-white")
+						.on_press(move || {
+							// The sketch goes in at the caret. `Ok(false)` means it
+							// could not go there, and there is nothing to report.
+							let _ = note.insert_drawing();
+						}),
+				)
+				.children(Fragment::new().with(colours).with(nibs))
+				.child(
+					Button("Undo")
+						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
+						.on_press(move || {
+							note.undo();
+						}),
+				)
+				.child(
+					Button("Redo")
+						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
+						.on_press(move || {
+							note.redo();
+						}),
+				),
+		)
+		.child(
+			CanvistEditor(note.id())
+				.aria_label("Notebook page")
+				.class("w-full min-h-96 p-5 rounded-xl bg-white text-lg text-stone-900"),
+		)
+		.child(Text(move || notebook.summary.get().to_string()).class("text-sm text-stone-500"))
 }
 
 /// The bar under a pen or nib: dark under the chosen one, and the colour of
@@ -348,9 +343,7 @@ pub fn mount() -> Notebook {
 			wasm_bindgen_futures::spawn_local(notebook.recount());
 		}
 	});
-	leptos::mount::mount_to_body(move || {
-		leptoskit::web::screen(move || view! { <Sketchnote notebook=notebook /> })
-	});
+	leptos::mount::mount_to_body(move || leptoskit::web::screen(move || Sketchnote(notebook)));
 
 	notebook
 }

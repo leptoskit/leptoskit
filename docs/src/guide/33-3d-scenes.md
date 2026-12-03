@@ -19,16 +19,14 @@ const TURNTABLE: SceneId = SceneId(1);
 
 #[component]
 fn Turntable() -> Element {
-	view! {
-		<View class="flex-col gap-4 p-6 w-full h-full">
-			<Text class="text-2xl font-bold">"Turntable"</Text>
-			<Scene3d
-				scene=TURNTABLE
-				aria_label="A character turning on a stand"
-				class="w-full flex-1 rounded-2xl"
-			/>
-		</View>
-	}
+	View()
+		.class("flex-col gap-4 p-6 w-full h-full")
+		.child(Text("Turntable").class("text-2xl font-bold"))
+		.child(
+			Scene3d(TURNTABLE)
+				.aria_label("A character turning on a stand")
+				.class("w-full flex-1 rounded-2xl"),
+		)
 }
 
 async fn start_turntable() -> Result<(), leptoskit::scene3d::client::ClientError> {

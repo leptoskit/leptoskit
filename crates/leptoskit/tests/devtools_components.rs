@@ -19,11 +19,7 @@ fn ClipCard(quote: &'static str) -> Element {
 
 #[component]
 fn Library() -> Element {
-	view! {
-		<View>
-			<ClipCard quote="Asphalt stores the day's heat" />
-		</View>
-	}
+	View().child(ClipCard("Asphalt stores the day's heat"))
 }
 
 #[test]

@@ -24,18 +24,26 @@ pub fn Page() -> Element {
 	};
 
 	store.with(|state| {
-		view! {
-			<View class="flex-1">
-				{view! { <session::Tabs state=state /> }}
-				<View class="flex-1 flex-row">
-					<View class="flex-1 px-4 pb-4">
-						{view! { <session::Conversation state=state /> }}
-						{view! { <Prompt store=&store placeholder="" submit=reply /> }}
-						{view! { <session::Footer state=state /> }}
-					</View>
-					{view! { <session::Sidebar state=state /> }}
-				</View>
-			</View>
-		}
+		View()
+			.class("flex-1")
+			.child(session::Tabs::builder().state(state).build())
+			.child(
+				View()
+					.class("flex-1 flex-row")
+					.child(
+						View()
+							.class("flex-1 px-4 pb-4")
+							.child(session::Conversation::builder().state(state).build())
+							.child(
+								Prompt::builder()
+									.store(&store)
+									.placeholder("")
+									.submit(reply)
+									.build(),
+							)
+							.child(session::Footer::builder().state(state).build()),
+					)
+					.child(session::Sidebar::builder().state(state).build()),
+			)
 	})
 }

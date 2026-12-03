@@ -46,24 +46,19 @@ fn picker() -> leptoskit::prelude::Element {
 		.iter()
 		.enumerate()
 		.map(|(item, example)| {
-			view! {
-				<Button
-					class="px-3 py-2 rounded-lg text-sm font-semibold bg-white text-slate-900"
-					on:press=move || selected.set(item)
-				>
-					{example.title}
-				</Button>
-			}
+			Button(example.title)
+				.class("px-3 py-2 rounded-lg text-sm font-semibold bg-white text-slate-900")
+				.on_press(move || selected.set(item))
 		})
 		.collect::<Fragment>();
 	let screen = (example.render)();
-	view! {
-		<View class="gap-4 p-4 bg-slate-50">
-			<Heading aria_level=1 class="text-2xl font-bold text-slate-900">
-				"Exact examples"
-			</Heading>
-			<View class="flex-row flex-wrap gap-2">{buttons}</View>
-			{screen}
-		</View>
-	}
+	View()
+		.class("gap-4 p-4 bg-slate-50")
+		.child(Heading(1, "Exact examples").class("text-2xl font-bold text-slate-900"))
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-2")
+				.children(Fragment::new().with(buttons)),
+		)
+		.children(Fragment::new().with(screen))
 }

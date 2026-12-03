@@ -11,9 +11,9 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Portrait() -> impl IntoView {
-	view! {
-		<Image source="asset://portraits/ada.webp" class="w-24 h-24 rounded-lg" accessibility_label="Ada Lovelace" />
-	}
+	Image("asset://portraits/ada.webp")
+		.class("w-24 h-24 rounded-lg")
+		.accessibility_label("Ada Lovelace")
 }
 ```
 

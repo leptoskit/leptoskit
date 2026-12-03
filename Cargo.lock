@@ -4998,7 +4998,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
 dependencies = [
  "console",
- "globset",
  "once_cell",
  "pest",
  "pest_derive",
@@ -5007,7 +5006,6 @@ dependencies = [
  "similar",
  "strip-ansi-escapes",
  "tempfile",
- "walkdir",
 ]
 
 [[package]]
@@ -6774,12 +6772,8 @@ dependencies = [
  "leptos",
  "markdown",
  "notify",
- "proc-macro2",
- "quote",
- "rstml",
  "serde",
  "serde_json",
- "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "walkdir",
@@ -6793,7 +6787,6 @@ dependencies = [
  "leptos",
  "leptoskit_docs",
  "skribble_rough",
- "syn 3.0.10",
  "tempfile",
 ]
 
@@ -6827,20 +6820,13 @@ name = "leptoskit_fmt"
 version = "0.4.0"
 dependencies = [
  "clap",
- "divan",
  "ignore",
- "insta",
  "leptoskit_config",
- "proc-macro2",
- "proc-macro2-diagnostics",
  "rayon",
- "rstml",
  "serde",
  "similar",
- "syn 3.0.10",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
- "unicode-width",
 ]
 
 [[package]]
@@ -6951,7 +6937,6 @@ dependencies = [
  "leptoskit_config",
  "proc-macro2",
  "rayon",
- "rstml",
  "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
@@ -6974,9 +6959,7 @@ dependencies = [
  "insta",
  "prettyplease 0.3.0",
  "proc-macro2",
- "proc-macro2-diagnostics",
  "quote",
- "rstml",
  "syn 3.0.10",
  "tempfile",
 ]

@@ -18,7 +18,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	let _ = navigation;
 
 	if !browser::IN_EXTENSION {
-		return view! { <ui::ExtensionOnly /> };
+		return ui::ExtensionOnly::builder().build();
 	}
 
 	let store = Store::current();
@@ -42,42 +42,52 @@ pub fn Page(navigation: &Navigation) -> Element {
 		)
 	});
 
-	view! {
-		<View class="gap-4">
-			<ui::Title text="Commonplace settings" />
-			{view! { <ui::PanelCard /> }
-				.child(view! { <ui::Section text="Clip into" /> })
-				.child(view! {
-					<Text class=ui::QUIET>"The project the clipper picks first."</Text>
-				})
-				.child(view! {
-					<ui::ProjectPicker
-						projects=&projects
-						chosen=chosen
-						on_pick=|project| {
+	View()
+		.class("gap-4")
+		.child(
+			ui::Title::builder()
+				.text("Commonplace settings")
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::PanelCard::builder()
+				.build()
+				.child(ui::Section::builder().text("Clip into").build())
+				.child(Text("The project the clipper picks first.").class(ui::QUIET))
+				.child(
+					ui::ProjectPicker::builder()
+						.projects(&projects)
+						.chosen(chosen)
+						.on_pick(|project| {
 							Store::current()
 								.extension()
 								.update(|extension| extension.project = Some(project));
 							crate::tasks::spawn(browser::keep_project(project));
-						}
-					/>
-				})}
-			{view! { <ui::PanelCard /> }
-				.child(view! { <ui::Section text="Highlights" /> })
-				.child(view! {
-					<Text class=ui::QUIET>
+						})
+						.build(),
+				),
+		)
+		.child(
+			ui::PanelCard::builder()
+				.build()
+				.child(ui::Section::builder().text("Highlights").build())
+				.child(
+					Text(
 						"Commonplace highlights what you've clipped on the sites you choose. Each \
-						 site asks for your permission once."
-					</Text>
-				})
+											 site asks for your permission once.",
+					)
+					.class(ui::QUIET),
+				)
 				.children(sites.iter().map(|pattern| {
 					let remove = pattern.clone();
-					view! {
-						<View class="flex-row items-center justify-between gap-2">
-							<Text>{pattern.clone()}</Text>
-							<ui::Secondary
-								label=&format!("Stop highlighting {pattern}")
-								on_press=move || {
+					View()
+						.class("flex-row items-center justify-between gap-2")
+						.child(Text(pattern.clone()))
+						.child(
+							ui::Secondary::builder()
+								.label(&format!("Stop highlighting {pattern}"))
+								.on_press(move || {
 									let pattern = remove.clone();
 									crate::tasks::spawn(async move {
 										let sites = highlights::remove(&pattern).await;
@@ -85,28 +95,28 @@ pub fn Page(navigation: &Navigation) -> Element {
 											.extension()
 											.update(|extension| extension.sites = sites);
 									});
-								}
-							/>
-						</View>
-					}
+								})
+								.build()
+								.into_view(),
+						)
 				}))
-				.child(view! {
-					<ui::Field
-						label="Site address"
-						value=&site
-						placeholder="https://www.theguardian.com"
-						on_change=|value| {
+				.child(
+					ui::Field::builder()
+						.label("Site address")
+						.value(&site)
+						.placeholder("https://www.theguardian.com")
+						.on_change(|value| {
 							Store::current()
 								.extension()
 								.update(|extension| extension.site = value.to_owned());
-						}
-					/>
-				})
-				.child(view! {
-					<ui::Primary
-						label="Highlight on this site"
-						enabled=!site.trim().is_empty()
-						on_press=|| {
+						})
+						.build(),
+				)
+				.child(
+					ui::Primary::builder()
+						.label("Highlight on this site")
+						.enabled(!site.trim().is_empty())
+						.on_press(|| {
 							let site = Store::current().peek(|state| state.extension.site.clone());
 							crate::tasks::spawn(async move {
 								let result = highlights::add(&site).await;
@@ -121,17 +131,14 @@ pub fn Page(navigation: &Navigation) -> Element {
 										Err(message) => extension.status = Some(message),
 									});
 							});
-						}
-					/>
-				})
+						})
+						.build(),
+				)
 				.child(match status {
-					Some(status) => {
-						view! { <Status class="text-sm">{status}</Status> }
-					}
-					None => view! { <View /> },
-				})}
-		</View>
-	}
+					Some(status) => Status(status).class("text-sm"),
+					None => View(),
+				}),
+		)
 }
 
 /// The `highlights` content script's sites: asking for each one's

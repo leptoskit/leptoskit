@@ -17,5 +17,5 @@ pub fn Page(route: &About) -> Element {
 		_ => "About Field",
 	};
 
-	view! { <Text class="p-6">{greeting}</Text> }
+	Text(greeting).class("p-6")
 }

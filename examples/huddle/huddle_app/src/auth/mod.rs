@@ -10,26 +10,28 @@
 mod sign_in;
 
 use leptoskit::prelude::*;
-use leptoskit::view;
 pub use sign_in::SignIn;
 
 /// The sign-in screen, centred, with the development shortcuts under it.
 #[component]
 pub fn Screen(sign_in: SignIn) -> Element {
-	view! {
-		<ScrollView class="min-h-screen bg-slate-950 text-white">
-			<View class="items-center gap-6 p-6">
-				<View class="items-center gap-1 pt-8">
-					<Text class="text-3xl font-bold">"Huddle"</Text>
-					<Text class="text-sm text-slate-300">
-						"A team chat and task board, live on every device."
-					</Text>
-				</View>
-				{sign_in.screen()}
-				{dev_sign_in()}
-			</View>
-		</ScrollView>
-	}
+	ScrollView()
+		.class("min-h-screen bg-slate-950 text-white")
+		.child(
+			View()
+				.class("items-center gap-6 p-6")
+				.child(
+					View()
+						.class("items-center gap-1 pt-8")
+						.child(Text("Huddle").class("text-3xl font-bold"))
+						.child(
+							Text("A team chat and task board, live on every device.")
+								.class("text-sm text-slate-300"),
+						),
+				)
+				.child(sign_in.screen())
+				.children(dev_sign_in()),
+		)
 }
 
 /// Buttons that sign in as a teammate without a code: debug builds, in the
@@ -66,37 +68,39 @@ fn dev_sign_in() -> Option<Element> {
 		}
 	};
 
-	Some(view! {
-		<View class="items-center gap-2 p-4 rounded-xl bg-slate-900 w-full max-w-[420px]">
-			<Text class="text-sm font-semibold">"Development"</Text>
-			<Text class="text-xs text-slate-400 text-center">
-				"Sign in as a teammate without a code. Open a second window to be two people."
-			</Text>
-			<View class="flex-row flex-wrap gap-2 justify-center">
-				<Button
-					class="rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold"
-					test_id="dev-ada"
-					on:press=as_teammate("ada@huddle.dev")
-				>
-					"Ada"
-				</Button>
-				<Button
-					class="rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold"
-					test_id="dev-grace"
-					on:press=as_teammate("grace.hopper@huddle.dev")
-				>
-					"Grace"
-				</Button>
-				<Button
-					class="rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold"
-					test_id="dev-lin"
-					on:press=as_teammate("lin@huddle.dev")
-				>
-					"Lin"
-				</Button>
-			</View>
-		</View>
-	})
+	Some(
+		View()
+			.class("items-center gap-2 p-4 rounded-xl bg-slate-900 w-full max-w-[420px]")
+			.child(Text("Development").class("text-sm font-semibold"))
+			.child(
+				Text(
+					"Sign in as a teammate without a code. Open a second window to be two people.",
+				)
+				.class("text-xs text-slate-400 text-center"),
+			)
+			.child(
+				View()
+					.class("flex-row flex-wrap gap-2 justify-center")
+					.child(
+						Button("Ada")
+							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.test_id("dev-ada")
+							.on_press(as_teammate("ada@huddle.dev")),
+					)
+					.child(
+						Button("Grace")
+							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.test_id("dev-grace")
+							.on_press(as_teammate("grace.hopper@huddle.dev")),
+					)
+					.child(
+						Button("Lin")
+							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.test_id("dev-lin")
+							.on_press(as_teammate("lin@huddle.dev")),
+					),
+			),
+	)
 }
 
 /// Native apps sign in with the emailed code: dev sign-in sets a browser

@@ -490,8 +490,7 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::workspace::WorkspaceCommand,
 	},
-	/// Formats Rust, and the markup in `view!` macros, with the project's
-	/// `rustfmt.toml`.
+	/// Formats Rust sources with the project's `rustfmt.toml`.
 	Format(leptoskit_fmt::cli::FormatArgs),
 	/// Checks the project with the leptoskit rules and clippy, side by side.
 	///

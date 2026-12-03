@@ -30,10 +30,8 @@ pub fn Layout(children: Children, route: &Route) -> Element {
 		_ => "Settings".to_owned(),
 	};
 
-	view! {
-		<View class="flex-1">
-			<Text class="p-6 text-2xl font-semibold">{heading}</Text>
-			<View class="flex-1">{children}</View>
-		</View>
-	}
+	View()
+		.class("flex-1")
+		.child(Text(heading).class("p-6 text-2xl font-semibold"))
+		.child(View().class("flex-1").children(children))
 }

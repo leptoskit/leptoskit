@@ -42,16 +42,15 @@ fn ink_layers(tester: &WidgetTester) -> usize {
 #[test]
 fn a_labelled_chart_is_an_image_at_its_size() {
 	let tester = mount(|| {
-		view! {
-			<View class="items-start">
-				<WiredCandlestickChart
-					candles=rising()
-					width=320.0
-					height=200.0
-					label="Price in US dollars"
-				/>
-			</View>
-		}
+		View().class("items-start").child(
+			WiredCandlestickChart::builder()
+				.candles(rising())
+				.width(320.0)
+				.height(200.0)
+				.label("Price in US dollars")
+				.build()
+				.into_view(),
+		)
 	});
 	let chart = tester
 		.find(&Finder::aria_role(Role::Img, "Price in US dollars"))
@@ -62,7 +61,11 @@ fn a_labelled_chart_is_an_image_at_its_size() {
 #[test]
 fn an_unlabelled_chart_is_decorative() {
 	let tester = mount(|| {
-		view! { <WiredCandlestickChart candles=rising() width=200.0 height=120.0 /> }
+		WiredCandlestickChart::builder()
+			.candles(rising())
+			.width(200.0)
+			.height(120.0)
+			.build()
 	});
 	let surface = tester.surface();
 	let root = surface.root().expect("a committed root");
@@ -78,7 +81,12 @@ fn a_chart_rebuilds_with_new_data() {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.clone();
-		view! { <WiredCandlestickChart candles=candles width=240.0 height=160.0 label="Price" /> }
+		WiredCandlestickChart::builder()
+			.candles(candles)
+			.width(240.0)
+			.height(160.0)
+			.label("Price")
+			.build()
 	});
 	let before = ink_layers(&tester);
 
@@ -94,7 +102,12 @@ fn a_chart_rebuilds_with_new_data() {
 #[test]
 fn an_empty_chart_still_reserves_its_size() {
 	let tester = mount(|| {
-		view! { <WiredCandlestickChart candles=vec![] width=300.0 height=180.0 label="No data" /> }
+		WiredCandlestickChart::builder()
+			.candles(vec![])
+			.width(300.0)
+			.height(180.0)
+			.label("No data")
+			.build()
 	});
 	let chart = tester
 		.find(&Finder::aria_role(Role::Img, "No data"))
@@ -112,14 +125,12 @@ fn one_candle_and_flat_prices_render() {
 		],
 	] {
 		let tester = mount(move || {
-			view! {
-				<WiredCandlestickChart
-					candles=candles.clone()
-					width=200.0
-					height=120.0
-					label="Flat"
-				/>
-			}
+			WiredCandlestickChart::builder()
+				.candles(candles.clone())
+				.width(200.0)
+				.height(120.0)
+				.label("Flat")
+				.build()
 		});
 		tester
 			.find(&Finder::aria_role(Role::Img, "Flat"))
@@ -136,24 +147,22 @@ fn every_series_kind_and_overlay_renders() {
 		SeriesKind::Area,
 	] {
 		let tester = mount(move || {
-			view! {
-				<WiredCandlestickChart
-					candles=rising()
-					width=260.0
-					height=180.0
-					kind=kind
-					overlays=vec![
-						Overlay::Sma(2),
-						Overlay::Ema(2),
-						Overlay::Bollinger {
-							period: 2,
-							deviations: 2.0,
-						},
-					]
-					show_volume=true
-					label="Everything"
-				/>
-			}
+			WiredCandlestickChart::builder()
+				.candles(rising())
+				.width(260.0)
+				.height(180.0)
+				.kind(kind)
+				.overlays(vec![
+					Overlay::Sma(2),
+					Overlay::Ema(2),
+					Overlay::Bollinger {
+						period: 2,
+						deviations: 2.0,
+					},
+				])
+				.show_volume(true)
+				.label("Everything")
+				.build()
 		});
 		tester
 			.find(&Finder::aria_role(Role::Img, "Everything"))
@@ -164,28 +173,35 @@ fn every_series_kind_and_overlay_renders() {
 #[test]
 fn line_and_bar_charts_keep_their_promised_sizes() {
 	let tester = mount(|| {
-		view! {
-			<View class="items-start gap-4">
-				<WiredLineChart
-					series=vec![1.0, 3.0, 2.0, 5.0]
-					width=240.0
-					height=120.0
-					label="Revenue"
-				/>
-				<WiredLineChart
-					series=vec![(0.0, 1.0), (1.0, 4.0), (2.0, 2.0)]
-					width=240.0
-					height=120.0
-					label="Points"
-				/>
-				<WiredBarChart
-					bars=vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)]
-					width=240.0
-					height=140.0
-					label="Weekday change"
-				/>
-			</View>
-		}
+		View()
+			.class("items-start gap-4")
+			.child(
+				WiredLineChart::builder()
+					.series(vec![1.0, 3.0, 2.0, 5.0])
+					.width(240.0)
+					.height(120.0)
+					.label("Revenue")
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredLineChart::builder()
+					.series(vec![(0.0, 1.0), (1.0, 4.0), (2.0, 2.0)])
+					.width(240.0)
+					.height(120.0)
+					.label("Points")
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredBarChart::builder()
+					.bars(vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)])
+					.width(240.0)
+					.height(140.0)
+					.label("Weekday change")
+					.build()
+					.into_view(),
+			)
 	});
 	let line = tester
 		.find(&Finder::aria_role(Role::Img, "Revenue"))
@@ -219,15 +235,13 @@ fn line_and_bar_charts_keep_their_promised_sizes() {
 fn tiny_and_large_charts_do_not_overflow() {
 	for (width, height) in [(1.0, 1.0), (4000.0, 2400.0)] {
 		let tester = mount(move || {
-			view! {
-				<WiredCandlestickChart
-					candles=rising()
-					width=width
-					height=height
-					show_volume=true
-					label="Size"
-				/>
-			}
+			WiredCandlestickChart::builder()
+				.candles(rising())
+				.width(width)
+				.height(height)
+				.show_volume(true)
+				.label("Size")
+				.build()
 		});
 		let chart = tester
 			.find(&Finder::aria_role(Role::Img, "Size"))
@@ -239,5 +253,9 @@ fn tiny_and_large_charts_do_not_overflow() {
 #[test]
 #[should_panic(expected = "a chart needs a positive, finite size")]
 fn a_chart_rejects_a_size_it_cannot_draw_at() {
-	let _ = view! { <WiredCandlestickChart candles=rising() width=f32::NAN height=120.0 /> };
+	let _ = WiredCandlestickChart::builder()
+		.candles(rising())
+		.width(f32::NAN)
+		.height(120.0)
+		.build();
 }

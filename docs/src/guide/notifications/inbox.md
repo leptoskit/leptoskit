@@ -18,13 +18,9 @@ let inbox = use_live_paginated(
 let items = move || inbox.items();
 let older = move || {
 	inbox.has_more().then(|| {
-		view! {
-			<Button on_press=move || {
-				inbox.load_more();
-			}>
-				"Load more"
-			</Button>
-		}
+		Button("Load more").on_press(move || {
+			inbox.load_more();
+		})
 	})
 };
 ```

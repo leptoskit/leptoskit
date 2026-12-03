@@ -38,14 +38,14 @@ pub fn start() {
 	leptos::mount::mount_to_body(|| {
 		let observatory = Observatory::new();
 		move || {
-			leptoskit::web::render(view! {
-				<View with_style=|style| {
-					style.width = Dimension::Points(VIEWPORT.0);
-					style.height = Dimension::Points(VIEWPORT.1);
-				}>
-					{observatory.render()}
-				</View>
-			})
+			leptoskit::web::render(
+				View()
+					.with_style(|style| {
+						style.width = Dimension::Points(VIEWPORT.0);
+						style.height = Dimension::Points(VIEWPORT.1);
+					})
+					.child(observatory.render()),
+			)
 		}
 	});
 }

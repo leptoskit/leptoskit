@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Formats Rust, and the markup in `view!` macros, with the project's `rustfmt.toml`
+Formats Rust sources with the project's `rustfmt.toml`
 
 Usage: leptoskit format [OPTIONS] [PATHS]...
 

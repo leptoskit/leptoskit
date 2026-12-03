@@ -10,5 +10,5 @@ pub struct Today;
 /// The first tab.
 #[component]
 pub fn Page() -> Element {
-	view! { <Text class="p-6 text-3xl font-bold">"Today"</Text> }
+	Text("Today").class("p-6 text-3xl font-bold")
 }

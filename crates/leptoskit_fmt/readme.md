@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>leptoskit_fmt</strong> is the formatter behind `leptoskit format`: rustfmt for Rust and a layout engine for the markup inside `view!`.
+  <strong>leptoskit_fmt</strong> is the formatter behind `leptoskit format`: parallel, content-cached `rustfmt` for builder-based leptoskit projects.
 </p>
 
 <br>
@@ -37,38 +37,26 @@
 
 ## Overview
 
-rustfmt leaves `view!` markup alone. This crate parses that markup with [rstml](https://crates.io/crates/rstml), lays it out at the width and indentation in the project's `rustfmt.toml`, and sends every Rust expression inside it back through rustfmt at the column it sits in, all in a single rustfmt run per file.
+leptoskit trees are ordinary Rust builder expressions, so `rustfmt` formats every file directly with your project's `rustfmt.toml`. `leptoskit_fmt` wraps `rustfmt` with parallel file walks, content-hash caching, `--check` diffs, and stdin formatting.
 
-```rust
-view! {
-	<button on:click=move |_| set_count.update(|count| *count += 1)>"Clicks: "{count}</button>
-	<For each=move || todos.get() key=|todo| todo.id let:todo>
-		<TodoItem todo=todo />
-	</For>
-}
-```
-
-- **rustfmt does the Rust.** Stable rustfmt by default; `--toolchain` or `rustfmt_toolchain` selects another installed rustup toolchain when desired. Width, tabs, and indentation come from the same `rustfmt.toml`.
-- **Idempotent and safe.** Text, string literals, and unquoted text are copied byte for byte. Braces are removed from attribute values only where the parser reads them the same without. Comments stay put. Markup that does not parse is left exactly as written, with a warning.
-- **Fast.** One rustfmt run per file however much markup it holds, files formatted in parallel, and files a previous run left formatted skipped by content hash.
+- **rustfmt does the Rust.** Stable `rustfmt` by default; `--toolchain` or `rustfmt_toolchain` selects another installed rustup toolchain when desired. Width, tabs, and indentation come from `rustfmt.toml`.
+- **Fast.** Files are formatted in parallel, and files a previous run left formatted are skipped by content hash.
 
 Settings live in the `[format]` table of `leptoskit.toml`:
 
 ```toml
 [format]
-macros = ["view", "leptos::view", "leptoskit::view"]
-attribute_braces = "when_required" # "always", "always_unless_literal", or "preserve"
-closing_tags = "self_closing" # "explicit" or "preserve"
 rustfmt_toolchain = "stable"
 ```
 
-See the [formatter guide](https://leptoskit.dev/docs/guide/12-formatting.html) for the full style and the benchmarks.
+See the [formatter guide](https://leptoskit.dev/docs/guide/12-formatting.html) for configuration options.
 
 ## How it fits
 
 <!-- {=fmtSummary} -->
 
-rustfmt leaves `view!` markup alone, so this fills the gap without a second Rust formatter. It runs in editor integrations, pre-commit, and CI, and agrees with the lint rules.
+Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations,
+pre-commit, and CI with the project's own `rustfmt.toml`.
 
 <!-- {/fmtSummary} -->
 

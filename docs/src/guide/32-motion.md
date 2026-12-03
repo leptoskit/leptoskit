@@ -13,13 +13,12 @@ use leptoskit::prelude::*;
 pub fn WhatsNew() -> Element {
 	let rise = Motion::enter(Pose::new().y(24.0).opacity(0.0)).spring(Spring::GENTLE);
 
-	view! {
-		<View class="gap-3 p-6" stagger={Duration::from_millis(80)}>
-			<Heading aria_level=2 motion={rise.clone()}>"What's new"</Heading>
-			<Text motion={rise.clone()}>"Drafts save while you're offline."</Text>
-			<Text motion={rise}>"Sync finishes twice as fast."</Text>
-		</View>
-	}
+	View()
+		.class("gap-3 p-6")
+		.stagger(Duration::from_millis(80))
+		.child(Heading(2, "What's new").motion(rise.clone()))
+		.child(Text("Drafts save while you're offline.").motion(rise.clone()))
+		.child(Text("Sync finishes twice as fast.").motion(rise))
 }
 ```
 
@@ -53,7 +52,10 @@ These are the properties that can change without moving anything else, so a moti
 ```rust,ignore
 let arrive = Motion::enter(Pose::new().y(48.0).rotate(-2.0)).in_view(ViewRange::entry());
 
-view! { <View class="rounded-xl p-6" motion={arrive}>"Pinned notes"</View> }
+View()
+	.class("rounded-xl p-6")
+	.motion(arrive)
+	.child(Text("Pinned notes"))
 ```
 
 `ViewRange::entry()` is the time between the element's top edge entering the viewport and the whole element being inside it. `ViewRange::exit()`, `cover()`, and `contain()` cover the other phases, and `ViewRange::during(phase, from, to)` picks part of one.
@@ -70,11 +72,10 @@ let fade_through = Motion::keyframes([
 .easing(Easing::Linear)
 .follow("tour", ViewRange::contain());
 
-view! {
-	<View class="gap-24 py-24" timeline="tour">
-		<Text class="text-4xl" motion={fade_through}>"Every screen"</Text>
-	</View>
-}
+View()
+	.class("gap-24 py-24")
+	.timeline("tour")
+	.child(Text("Every screen").class("text-4xl").motion(fade_through))
 ```
 
 `Motion::keyframes` takes any number of poses at points from `0.0` to `1.0`. Points outside that range are clamped, and poses with values that aren't finite numbers are dropped.

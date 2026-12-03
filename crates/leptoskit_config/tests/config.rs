@@ -956,7 +956,7 @@ fn format_table_loads_without_the_rest_of_the_file() {
 fn lint_table_sets_markup_rules_and_exclusions() {
 	let config = load("lint-defaults", "").expect("parse");
 	assert_eq!(config.lint, LintConfig::default());
-	assert_eq!(config.lint.markup, MarkupStyle::View);
+	assert_eq!(config.lint.markup, MarkupStyle::Builder);
 	assert!(config.lint.clippy);
 	assert!(
 		!config

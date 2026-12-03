@@ -50,99 +50,103 @@ fn bars() -> Vec<(String, f64)> {
 }
 
 fn card(title: &'static str, seed: i64, chart: Element) -> Element {
-	view! {
-		<WiredCard seed=seed class="gap-3">
-			<Heading aria_level=2 class="text-xl font-bold">{title}</Heading>
-			{chart}
-		</WiredCard>
-	}
+	WiredCard::builder()
+		.seed(seed)
+		.class("gap-3")
+		.children(
+			Fragment::new()
+				.with(Heading(2, title).class("text-xl font-bold"))
+				.with(chart),
+		)
+		.build()
 }
 
 fn page() -> Element {
-	view! {
-		<SkribblePage class="items-center px-4 py-10">
-			<View class="w-full max-w-[980px] gap-6">
-				<View class="gap-2">
-					<Heading aria_level=1 class="text-4xl font-bold">"skribble charts"</Heading>
-					<Text class="text-lg">"Hand-drawn financial charts for leptoskit."</Text>
-				</View>
-				{card(
-					"Candles, volume, and overlays",
-					3,
-					view! {
-						<WiredCandlestickChart
-							candles=candles()
-							width=900.0
-							height=320.0
-							overlays=vec![
+	SkribblePage::builder()
+		.class("items-center px-4 py-10")
+		.children(
+			Fragment::new().with(
+				View()
+					.class("w-full max-w-[980px] gap-6")
+					.child(
+						View()
+							.class("gap-2")
+							.child(Heading(1, "skribble charts").class("text-4xl font-bold"))
+							.child(
+								Text("Hand-drawn financial charts for leptoskit.").class("text-lg"),
+							),
+					)
+					.child(card(
+						"Candles, volume, and overlays",
+						3,
+						WiredCandlestickChart::builder()
+							.candles(candles())
+							.width(900.0)
+							.height(320.0)
+							.overlays(vec![
 								Overlay::Sma(5),
 								Overlay::Bollinger {
 									period: 12,
 									deviations: 2.0,
 								},
-							]
-							show_volume=true
-							label="Illustrative price with volume and Bollinger Bands"
-						/>
-					},
-				)}
-				<View class="flex-row flex-wrap gap-6">
-					{card(
-						"OHLC bars",
-						5,
-						view! {
-							<WiredCandlestickChart
-								candles=candles()
-								width=440.0
-								height=240.0
-								kind=SeriesKind::Ohlc
-								label="Illustrative OHLC bars"
-							/>
-						},
-					)}
-					{card(
-						"Area",
-						7,
-						view! {
-							<WiredCandlestickChart
-								candles=candles()
-								width=440.0
-								height=240.0
-								kind=SeriesKind::Area
-								label="Illustrative area chart"
-							/>
-						},
-					)}
-				</View>
-				<View class="flex-row flex-wrap gap-6">
-					{card(
-						"Line",
-						9,
-						view! {
-							<WiredLineChart
-								series=values()
-								width=440.0
-								height=200.0
-								label="Illustrative line chart"
-							/>
-						},
-					)}
-					{card(
-						"Bars",
-						11,
-						view! {
-							<WiredBarChart
-								bars=bars()
-								width=440.0
-								height=200.0
-								label="Illustrative weekday change"
-							/>
-						},
-					)}
-				</View>
-			</View>
-		</SkribblePage>
-	}
+							])
+							.show_volume(true)
+							.label("Illustrative price with volume and Bollinger Bands")
+							.build(),
+					))
+					.child(
+						View()
+							.class("flex-row flex-wrap gap-6")
+							.child(card(
+								"OHLC bars",
+								5,
+								WiredCandlestickChart::builder()
+									.candles(candles())
+									.width(440.0)
+									.height(240.0)
+									.kind(SeriesKind::Ohlc)
+									.label("Illustrative OHLC bars")
+									.build(),
+							))
+							.child(card(
+								"Area",
+								7,
+								WiredCandlestickChart::builder()
+									.candles(candles())
+									.width(440.0)
+									.height(240.0)
+									.kind(SeriesKind::Area)
+									.label("Illustrative area chart")
+									.build(),
+							)),
+					)
+					.child(
+						View()
+							.class("flex-row flex-wrap gap-6")
+							.child(card(
+								"Line",
+								9,
+								WiredLineChart::builder()
+									.series(values())
+									.width(440.0)
+									.height(200.0)
+									.label("Illustrative line chart")
+									.build(),
+							))
+							.child(card(
+								"Bars",
+								11,
+								WiredBarChart::builder()
+									.bars(bars())
+									.width(440.0)
+									.height(200.0)
+									.label("Illustrative weekday change")
+									.build(),
+							)),
+					),
+			),
+		)
+		.build()
 }
 
 /// skribble's lettering, Skribble Noto Sketch, from this repository.

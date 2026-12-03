@@ -24,16 +24,18 @@ const SPLIT_DIFF: &str = "min-[1336px]";
 /// The session's tab and the new-tab button.
 #[component]
 pub fn Tabs(state: &Opencode) -> Element {
-	view! {
-		<View class="flex-row">
-			<View class="bg-[#1e1e1e] pl-6 pr-2">
-				<Text class="font-bold">{state.session.title.clone()}</Text>
-			</View>
-			<View class="px-2">
-				<Text class="text-[#808080]">"+"</Text>
-			</View>
-		</View>
-	}
+	View()
+		.class("flex-row")
+		.child(
+			View()
+				.class("bg-[#1e1e1e] pl-6 pr-2")
+				.child(Text(state.session.title.clone()).class("font-bold")),
+		)
+		.child(
+			View()
+				.class("px-2")
+				.child(Text("+").class("text-[#808080]")),
+		)
 }
 
 /// The messages, pinned to the bottom once they outgrow the space, the way
@@ -45,11 +47,11 @@ pub fn Conversation(state: &Opencode) -> Element {
 	for message in &state.session.messages {
 		match message {
 			Message::User(text) => {
-				items.push(view! {
-					<View class="bg-[#141414] border-l-2 border-[#5c9cf5] py-4 pl-6">
-						<Text>{text.clone()}</Text>
-					</View>
-				});
+				items.push(
+					View()
+						.class("bg-[#141414] border-l-2 border-[#5c9cf5] py-4 pl-6")
+						.child(Text(text.clone())),
+				);
 			}
 			Message::Assistant {
 				parts,
@@ -57,24 +59,22 @@ pub fn Conversation(state: &Opencode) -> Element {
 				timing,
 			} => {
 				items.extend(parts.iter().flat_map(part));
-				items.push(view! {
-					<Prose content=view! {
-						<Text spans=[
-							TextSpan::new(agent.name()).color(agent.color()),
-							TextSpan::new(format!(" · {} · {timing}", state.model.name))
-								.color(theme::MUTED),
-						] />
-					} />
-				});
+				items.push(Prose(
+					Text("").spans([
+						TextSpan::new(agent.name()).color(agent.color()),
+						TextSpan::new(format!(" · {} · {timing}", state.model.name))
+							.color(theme::MUTED),
+					]),
+				));
 			}
 		}
 	}
 
-	view! {
-		<View class="flex-1 overflow-hidden justify-end">
-			<View class="min-h-full shrink-0 pt-4 pb-4 gap-4">{items}</View>
-		</View>
-	}
+	View().class("flex-1 overflow-hidden justify-end").child(
+		View()
+			.class("min-h-full shrink-0 pt-4 pb-4 gap-4")
+			.children(Fragment::new().with(items)),
+	)
 }
 
 /// One step of an agent's turn, as one or more blocks.
@@ -82,36 +82,26 @@ fn part(part: &Part) -> Vec<Element> {
 	match part {
 		Part::Text(source) => markdown::blocks(source)
 			.into_iter()
-			.map(|lines| view! { <Prose content=view! { <View>{lines}</View> } /> })
+			.map(|lines| Prose(View().children(Fragment::new().with(lines))))
 			.collect(),
 		Part::Explored(summary) => {
-			vec![view! {
-				<Prose content=view! {
-					<Text class="text-[#808080]">{format!("→ {summary}")}</Text>
-				} />
-			}]
+			vec![Prose(Text(format!("→ {summary}")).class("text-[#808080]"))]
 		}
 		Part::Edit { file, lines } => {
-			vec![view! {
-				<Tool
-					title=view! {
-						<Text spans=[
-							TextSpan::new("← Edit").color(theme::MUTED),
-							TextSpan::new(" "),
-							TextSpan::new(file.clone()).color(theme::MUTED),
-						] />
-					}
-					body=view! { <Diff lines=lines /> }
-				/>
-			}]
+			vec![Tool(
+				Text("").spans([
+					TextSpan::new("← Edit").color(theme::MUTED),
+					TextSpan::new(" "),
+					TextSpan::new(file.clone()).color(theme::MUTED),
+				]),
+				Diff(lines),
+			)]
 		}
 		Part::Shell { command, output } => {
-			vec![view! {
-				<Tool
-					title=view! { <Text>{format!("$ {command}")}</Text> }
-					body=view! { <Text class="text-[#808080]">{output.clone()}</Text> }
-				/>
-			}]
+			vec![Tool(
+				Text(format!("$ {command}")),
+				Text(output.clone()).class("text-[#808080]"),
+			)]
 		}
 	}
 }
@@ -119,16 +109,16 @@ fn part(part: &Part) -> Vec<Element> {
 /// Agent prose, indented past the message bars.
 #[component]
 fn Prose(content: Element) -> Element {
-	view! { <View class="pl-6">{content}</View> }
+	View().class("pl-6").children(Fragment::new().with(content))
 }
 
 /// A tool call's panel. Its left border is the page color, which reads as a
 /// thin notch in the terminal.
 #[component]
 fn Tool(title: Element, body: Element) -> Element {
-	view! {
-		<View class="bg-[#141414] border-l-2 border-[#0a0a0a] py-4 pl-6 gap-4">{title} {body}</View>
-	}
+	View()
+		.class("bg-[#141414] border-l-2 border-[#0a0a0a] py-4 pl-6 gap-4")
+		.children(Fragment::new().with(title).with(body))
 }
 
 /// A diff: a gutter of line numbers and signs, then highlighted code, with
@@ -145,32 +135,38 @@ fn Diff(lines: &[DiffLine]) -> Element {
 
 	let unified = lines
 		.iter()
-		.map(|line| view! { <View class="flex-row">{diff_line(line, digits)}</View> });
+		.map(|line| View().class("flex-row").children(diff_line(line, digits)));
 	let split = split_rows(lines).into_iter().map(|(old, new)| {
-		view! {
-			<View class="flex-row">
-				<View class="flex-1 flex-row">
-					{old
-						.into_iter()
+		View()
+			.class("flex-row")
+			.child(
+				View().class("flex-1 flex-row").children(
+					old.into_iter()
 						.flat_map(|line| diff_line(line, digits))
-						.collect::<Fragment>()}
-				</View>
-				<View class="flex-1 flex-row">
-					{new
-						.into_iter()
+						.collect::<Fragment>(),
+				),
+			)
+			.child(
+				View().class("flex-1 flex-row").children(
+					new.into_iter()
 						.flat_map(|line| diff_line(line, digits))
-						.collect::<Fragment>()}
-				</View>
-			</View>
-		}
+						.collect::<Fragment>(),
+				),
+			)
 	});
 
-	view! {
-		<View class="ml-2">
-			<View class=format!("{SPLIT_DIFF}:hidden")>{unified.collect::<Fragment>()}</View>
-			<View class=format!("hidden {SPLIT_DIFF}:flex")>{split.collect::<Fragment>()}</View>
-		</View>
-	}
+	View()
+		.class("ml-2")
+		.child(
+			View()
+				.class(format!("{SPLIT_DIFF}:hidden"))
+				.children(unified.collect::<Fragment>()),
+		)
+		.child(
+			View()
+				.class(format!("hidden {SPLIT_DIFF}:flex"))
+				.children(split.collect::<Fragment>()),
+		)
 }
 
 /// The gutter and the code of one diff line.
@@ -187,20 +183,16 @@ fn diff_line(line: &DiffLine, digits: usize) -> [Element; 2] {
 	};
 
 	[
-		view! {
-			<View class=format!("{gutter} shrink-0")>
-				<Text spans=[
-					TextSpan::new(no_break(&format!(" {:>digits$}", line.number)))
-						.color(theme::DIFF_LINE_NUMBER),
-					TextSpan::new(no_break(&format!(" {sign} "))).color(sign_color),
-				] />
-			</View>
-		},
-		view! {
-			<View class=format!("{code} flex-1")>
-				<Text spans=highlight::rust(&line.code) />
-			</View>
-		},
+		View().class(format!("{gutter} shrink-0")).child(
+			Text("").spans([
+				TextSpan::new(no_break(&format!(" {:>digits$}", line.number)))
+					.color(theme::DIFF_LINE_NUMBER),
+				TextSpan::new(no_break(&format!(" {sign} "))).color(sign_color),
+			]),
+		),
+		View()
+			.class(format!("{code} flex-1"))
+			.child(Text("").spans(highlight::rust(&line.code))),
 	]
 }
 
@@ -239,15 +231,15 @@ fn split_rows(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)>
 /// The path on the left; context use and the palette hint on the right.
 #[component]
 pub fn Footer(state: &Opencode) -> Element {
-	view! {
-		<View class="mt-2 flex-row justify-between">
-			<Text class="text-[#808080]">{state.directory.clone()}</Text>
-			<View class="flex-row gap-4">
-				<Text class="text-[#808080]">{context_summary(state)}</Text>
-				{view! { <Hints pairs=&[("ctrl+p", "commands")] /> }}
-			</View>
-		</View>
-	}
+	View()
+		.class("mt-2 flex-row justify-between")
+		.child(Text(state.directory.clone()).class("text-[#808080]"))
+		.child(
+			View()
+				.class("flex-row gap-4")
+				.child(Text(context_summary(state)).class("text-[#808080]"))
+				.child(Hints::builder().pairs(&[("ctrl+p", "commands")]).build()),
+		)
 }
 
 /// `19.3K (10%)`: the tokens in context and the share of the window.
@@ -266,45 +258,57 @@ pub fn Sidebar(state: &Opencode) -> Element {
 	let tokens = state.session.tokens;
 	let used = f64::from(tokens) / f64::from(state.model.context) * 100.0;
 
-	view! {
-		<View class=format!("hidden {WITH_SIDEBAR}:flex w-[336px] shrink-0 bg-[#141414] pt-4 px-4 pb-4",)>
-			<Text class="font-bold">{state.session.title.clone()}</Text>
-			<View class="mt-4">
-				<Text class="font-bold">"Context"</Text>
-				<Text class="text-[#808080]">{format!("{} tokens", thousands(tokens))}</Text>
-				<Text class="text-[#808080]">{format!("{used:.0}% used")}</Text>
-			</View>
-			<View class="grow" />
-			<GettingStarted />
-			<Text class="mt-4 text-[#808080]">{state.directory.clone()}</Text>
-		</View>
-	}
+	View()
+		.class(format!(
+			"hidden {WITH_SIDEBAR}:flex w-[336px] shrink-0 bg-[#141414] pt-4 px-4 pb-4",
+		))
+		.child(Text(state.session.title.clone()).class("font-bold"))
+		.child(
+			View()
+				.class("mt-4")
+				.child(Text("Context").class("font-bold"))
+				.child(Text(format!("{} tokens", thousands(tokens))).class("text-[#808080]"))
+				.child(Text(format!("{used:.0}% used")).class("text-[#808080]")),
+		)
+		.child(View().class("grow"))
+		.child(GettingStarted())
+		.child(Text(state.directory.clone()).class("mt-4 text-[#808080]"))
 }
 
 /// The card that points a new user at more models.
 #[component]
 fn GettingStarted() -> Element {
-	view! {
-		<View class="bg-[#1e1e1e] p-4 gap-4">
-			<View class="flex-row justify-between">
-				<Text spans=[TextSpan::new("⬖ "), TextSpan::new("Getting started").bold()] />
-				<Text class="text-[#808080]">"✕"</Text>
-			</View>
-			<View class="pl-4 gap-4">
-				<Text class="text-[#808080]">
-					"OpenCode includes free models so you can start immediately."
-				</Text>
-				<Text class="text-[#808080]">
-					"Connect from 75+ providers to use other models, including Claude, GPT, \
-					 Gemini etc"
-				</Text>
-				<View class="flex-row justify-between">
-					<Text>"Connect provider"</Text>
-					<Text class="text-[#808080]">"/connect"</Text>
-				</View>
-			</View>
-		</View>
-	}
+	View()
+		.class("bg-[#1e1e1e] p-4 gap-4")
+		.child(
+			View()
+				.class("flex-row justify-between")
+				.child(
+					Text("").spans([TextSpan::new("⬖ "), TextSpan::new("Getting started").bold()]),
+				)
+				.child(Text("✕").class("text-[#808080]")),
+		)
+		.child(
+			View()
+				.class("pl-4 gap-4")
+				.child(
+					Text("OpenCode includes free models so you can start immediately.")
+						.class("text-[#808080]"),
+				)
+				.child(
+					Text(
+						"Connect from 75+ providers to use other models, including Claude, GPT, \
+											 Gemini etc",
+					)
+					.class("text-[#808080]"),
+				)
+				.child(
+					View()
+						.class("flex-row justify-between")
+						.child(Text("Connect provider"))
+						.child(Text("/connect").class("text-[#808080]")),
+				),
+		)
 }
 
 /// `19254` as `19,254`.

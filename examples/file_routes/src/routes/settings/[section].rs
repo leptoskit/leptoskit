@@ -13,5 +13,5 @@ pub struct Section {
 /// keep the name; the router passes it a clone.
 #[component]
 pub fn Page(route: Section) -> Element {
-	view! { <Text class="px-6">{route.section}</Text> }
+	Text(route.section).class("px-6")
 }

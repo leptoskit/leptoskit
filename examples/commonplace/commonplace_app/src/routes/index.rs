@@ -26,104 +26,100 @@ pub fn Page(navigation: &Navigation) -> Element {
 	});
 
 	let projects = match library {
-		Load::Idle | Load::Loading => view! { <ui::Loading what="your projects" /> },
-		Load::Failed(message) => view! { <ui::Problem message=&message /> },
+		Load::Idle | Load::Loading => ui::Loading::builder().what("your projects").build(),
+		Load::Failed(message) => ui::Problem::builder().message(&message).build(),
 
-		Load::Ready(projects) if projects.is_empty() => {
-			view! {
-				<Text class=ui::QUIET>
-					"No projects yet. Start one below, then clip quotes into it from anything you \
-				 read."
-				</Text>
-			}
-		}
+		Load::Ready(projects) if projects.is_empty() => Text(
+			"No projects yet. Start one below, then clip quotes into it from anything you \
+								 read.",
+		)
+		.class(ui::QUIET),
 
-		Load::Ready(projects) => {
-			view! {
-				<View class="gap-3">
-					{projects
-						.into_iter()
-						.map(|summary| {
-							let counts =
-								format!("{} sources · {} clips", summary.sources, summary.clips);
-							navigation
-								.link(
-									Project {
-										project: summary.project.id,
-									},
-									summary.project.title.clone(),
-								)
-								.child(
-									view! { <ui::PanelCard /> }
-										.child(view! {
-											<Text class="text-lg font-semibold">
-												{summary.project.title}
-											</Text>
-										})
-										.child(match summary.project.question {
-											Some(question) => {
-												view! { <Text>{question}</Text> }
-											}
-											None => view! { <View /> },
-										})
-										.child(view! { <Text class=ui::QUIET>{counts}</Text> }),
-								)
-						})
-						.collect::<Fragment>()}
-				</View>
-			}
-		}
+		Load::Ready(projects) => View().class("gap-3").children(
+			projects
+				.into_iter()
+				.map(|summary| {
+					let counts = format!("{} sources · {} clips", summary.sources, summary.clips);
+					navigation
+						.link(
+							Project {
+								project: summary.project.id,
+							},
+							summary.project.title.clone(),
+						)
+						.child(
+							ui::PanelCard::builder()
+								.build()
+								.child(Text(summary.project.title).class("text-lg font-semibold"))
+								.child(match summary.project.question {
+									Some(question) => Text(question),
+									None => View(),
+								})
+								.child(Text(counts).class(ui::QUIET)),
+						)
+				})
+				.collect::<Fragment>(),
+		),
 	};
 
 	let navigation = navigation.clone();
-	view! {
-		<View class="gap-4">
-			<ui::Title text="Your projects" />
-
-			{match crate::browser::SAFARI {
-				Some(steps) => view! { <ui::PanelCard /> }
-					.child(view! { <Text class=ui::QUIET>{steps}</Text> }),
-				None => view! { <View /> },
-			}}
-			{projects}
-			{view! { <ui::PanelCard /> }
-				.child(view! { <ui::Section text="Start a project" /> })
-				.child(view! {
-					<ui::Field
-						label="Title"
-						value=&title
-						placeholder="Urban heat islands"
-						on_change=|value| {
+	View()
+		.class("gap-4")
+		.child(
+			ui::Title::builder()
+				.text("Your projects")
+				.build()
+				.into_view(),
+		)
+		.children(
+			Fragment::new()
+				.with(match crate::browser::SAFARI {
+					Some(steps) => ui::PanelCard::builder()
+						.build()
+						.child(Text(steps).class(ui::QUIET)),
+					None => View(),
+				})
+				.with(projects),
+		)
+		.child(
+			ui::PanelCard::builder()
+				.build()
+				.child(ui::Section::builder().text("Start a project").build())
+				.child(
+					ui::Field::builder()
+						.label("Title")
+						.value(&title)
+						.placeholder("Urban heat islands")
+						.on_change(|value| {
 							Store::current()
 								.new_project()
 								.update(|form| form.title = value.to_owned())
-						}
-					/>
-				})
-				.child(view! {
-					<ui::Field
-						label="Question"
-						value=&question
-						placeholder="Why are cities hotter than the country around them?"
-						on_change=|value| {
+						})
+						.build(),
+				)
+				.child(
+					ui::Field::builder()
+						.label("Question")
+						.value(&question)
+						.placeholder("Why are cities hotter than the country around them?")
+						.on_change(|value| {
 							Store::current()
 								.new_project()
 								.update(|form| form.question = Some(value.to_owned()));
-						}
-					/>
-				})
-				.child(view! {
-					<ui::Primary
-						label="Create project"
-						enabled=!busy
-						on_press=move || {
+						})
+						.build(),
+				)
+				.child(
+					ui::Primary::builder()
+						.label("Create project")
+						.enabled(!busy)
+						.on_press(move || {
 							let navigation = navigation.clone();
 							Store::current().create_project(move |project| {
 								navigation.navigate(Project { project })
 							});
-						}
-					/>
-				})}
-		</View>
-	}
+						})
+						.build(),
+				),
+		)
 }

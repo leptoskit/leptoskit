@@ -11,7 +11,6 @@
 
 use leptoskit::components::Text;
 use leptoskit::components::View;
-use leptoskit::view;
 use leptoskit_agent_ui::AgentUi;
 use reactive_graph::owner::Owner;
 use reactive_graph::prelude::*;
@@ -53,12 +52,9 @@ pub extern "C" fn leptoskit_main() {
 	leptoskit::guest::mount(move || {
 		let _scope = &owner;
 		let document = ui.view(move || answer.get());
-		view! {
-			<View>
-				<Text>{applied.get()}</Text>
-				{document}
-			</View>
-		}
+		View()
+			.child(Text(applied.get()))
+			.children(Fragment::new().with(document))
 	});
 }
 

@@ -55,32 +55,41 @@
 //!   `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`,
 //!   `updater`, or the `mobile-surfaces` / `desktop-extras` bundles).
 //!
-//! Screens are written as markup with [`view!`] and [`component`], or with
-//! the builder functions they expand to. Both produce the same element tree,
-//! which renders on the web and on every native backend:
+//! Screens are written with uppercase builder components and [`component`] /
+//! [`Props`] / [`slot`], which the compiler checks directly and renders on the
+//! web and on every native backend:
 //!
 //! ```
 //! use leptoskit::prelude::*;
 //!
-//! #[component]
-//! pub fn Counter(count: usize, on_increment: impl Fn() + Send + Sync + 'static) -> impl IntoView {
-//! 	view! {
-//! 		<View class="gap-4 p-6">
-//! 			<Text class="text-3xl font-bold">"Count: " {count}</Text>
-//! 			<Button class="rounded-lg px-4 py-2" on:press=on_increment>
-//! 				"Increment"
-//! 			</Button>
-//! 		</View>
-//! 	}
+//! #[derive(Props)]
+//! pub struct CounterProps<F> {
+//! 	pub count: usize,
+//! 	pub on_increment: F,
 //! }
 //!
-//! let screen = view! { <Counter count=3 on_increment=|| println!("increment") /> };
-//! let builders = View()
-//! 	.class("gap-4 p-6")
-//! 	.child(Text("Count: 3").class("text-3xl font-bold"))
-//! 	.child(Button("Increment").class("rounded-lg px-4 py-2"));
-//! assert_eq!(screen.children[0].props, builders.children[0].props);
-//! assert_eq!(screen.children[1].props, builders.children[1].props);
+//! #[component]
+//! pub fn Counter<F: Fn() + Send + Sync + 'static>(props: CounterProps<F>) -> Element {
+//! 	View()
+//! 		.class("gap-4 p-6")
+//! 		.child(Text(format!("Count: {}", props.count)).class("text-3xl font-bold"))
+//! 		.child(
+//! 			Button("Increment")
+//! 				.class("rounded-lg px-4 py-2")
+//! 				.on_press(props.on_increment),
+//! 		)
+//! }
+//!
+//! let screen = Counter::builder()
+//! 	.count(3)
+//! 	.on_increment(|| println!("increment"))
+//! 	.build();
+//! let direct = Counter(CounterProps {
+//! 	count: 3,
+//! 	on_increment: || println!("increment"),
+//! });
+//! assert_eq!(screen.children[0].props, direct.children[0].props);
+//! assert_eq!(screen.children[1].props, direct.children[1].props);
 //! ```
 //!
 //! ```no_run
@@ -105,7 +114,6 @@ pub use leptoskit_macros::island;
 pub use leptoskit_macros::lazy;
 pub use leptoskit_macros::platform_module;
 pub use leptoskit_macros::slot;
-pub use leptoskit_macros::view;
 pub use leptoskit_native::view::Children;
 pub use leptoskit_native::view::Fragment;
 pub use leptoskit_native::view::IntoChildren;
@@ -127,7 +135,7 @@ pub mod split {
 }
 
 /// Support for code that `#[component]`, `#[derive(Props)]`, `#[slot]`,
-/// `#[derive(Store, Patch)]`, `#[lazy]`, and `view!` generate. Not public API.
+/// `#[derive(Store, Patch)]`, and `#[lazy]` generate. Not public API.
 #[doc(hidden)]
 pub mod __private {
 	pub use leptoskit_native::Element;
@@ -669,14 +677,8 @@ pub mod platform {
 	}
 }
 
-/// The everything-import for apps: markup macros, components, layout
-/// styles, elements, and configuration types in one glob.
-///
-/// leptos's prelude also exports `view` and `component`. In a file that
-/// glob-imports both, import the macros you mean by name, such as
-/// `use leptoskit::view;`, because a named import takes precedence over a
-/// glob. leptoskit's `view!` renders shared components everywhere; leptos's
-/// renders HTML on the web.
+/// The everything-import for apps: component macros, uppercase components,
+/// layout styles, elements, and configuration types in one glob.
 pub mod prelude {
 	pub use leptoskit_config::LeptoskitConfig;
 	pub use leptoskit_config::Platform;
@@ -686,7 +688,6 @@ pub mod prelude {
 	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
 	pub use leptoskit_macros::slot;
-	pub use leptoskit_macros::view;
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::EventOutcome;

@@ -1218,7 +1218,7 @@ pub enum ClosingTags {
 ///
 /// ```toml
 /// [lint]
-/// markup = "view"
+/// markup = "builder"
 /// exclude = ["tests/fixtures/**"]
 ///
 /// [lint.rules]
@@ -1280,10 +1280,10 @@ impl LintConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MarkupStyle {
-	/// Markup in `view!`: `view! { <Text class="p-4">"Hi"</Text> }`.
-	#[default]
+	/// Legacy markup in `view!` (kept for backwards-compatible config parsing).
 	View,
 	/// Builder calls: `Text("Hi").class("p-4")`.
+	#[default]
 	Builder,
 	/// Either, mixed freely.
 	Any,

@@ -46,21 +46,17 @@ fn Tile(color: Color, glyph: Glyph) -> Element {
 	let white = hex("#ffffff");
 
 	let mark = match glyph {
-		Glyph::Dot => view! { <Circle diameter=12.0 color=white /> },
-		Glyph::Ring => view! { <View class="w-3.5 h-3.5 rounded-[7px]" border=(2.5, white) /> },
-		Glyph::Bar => view! { <View class="w-3.5 h-1 rounded-[2px]" background=white /> },
-		Glyph::Square => view! { <View class="w-3 h-3 rounded-[3px]" background=white /> },
+		Glyph::Dot => Circle::builder().diameter(12.0).color(white).build(),
+		Glyph::Ring => View().class("w-3.5 h-3.5 rounded-[7px]").border(2.5, white),
+		Glyph::Bar => View().class("w-3.5 h-1 rounded-[2px]").background(white),
+		Glyph::Square => View().class("w-3 h-3 rounded-[3px]").background(white),
 	};
 
-	view! {
-		<View
-			class="w-[30px] h-[30px]"
-			background=color
-			class="justify-center items-center rounded-[7px]"
-		>
-			{mark}
-		</View>
-	}
+	View()
+		.class("w-[30px] h-[30px]")
+		.background(color)
+		.class("justify-center items-center rounded-[7px]")
+		.children(Fragment::new().with(mark))
 }
 
 /// The white shapes standing in for SF Symbols.
@@ -74,7 +70,9 @@ enum Glyph {
 
 #[component]
 fn Chevron(colors: &Palette) -> Element {
-	view! { <Text class="font-normal text-[22px]" color=colors.chevron>"›"</Text> }
+	Text("›")
+		.class("font-normal text-[22px]")
+		.color(colors.chevron)
 }
 
 /// One settings row.
@@ -87,34 +85,38 @@ fn Row(
 	colors: &Palette,
 ) -> Element {
 	let trailing = match accessory {
-		Accessory::Value(value) => {
-			view! {
-				<View class="flex-row gap-2 items-center">
-					<Label style=type_scale::BODY color=colors.muted>{value}</Label>
-					<Chevron colors=colors />
-				</View>
-			}
-		}
-		Accessory::Disclosure => view! { <Chevron colors=colors /> },
+		Accessory::Value(value) => View()
+			.class("flex-row gap-2 items-center")
+			.child(
+				Label::builder()
+					.style(type_scale::BODY)
+					.color(colors.muted)
+					.children(Fragment::new().with(value))
+					.build()
+					.into_view(),
+			)
+			.child(Chevron(colors)),
+		Accessory::Disclosure => Chevron(colors),
 		// A controlled switch whose value remains owned by the shared screen
 		// state.
-		Accessory::Switch(name) => {
-			view! {
-				<Switch
-					checked=state.is_on(name)
-					accessibility_label=name
-					on:toggle=state.set_switch(name)
-				/>
-			}
-		}
+		Accessory::Switch(name) => Switch(state.is_on(name))
+			.accessibility_label(name)
+			.on_toggle(state.set_switch(name)),
 	};
 
-	view! {
-		<View class="flex-row gap-3 items-center py-0 px-4 h-[46px]">
-			{icon} <Label style=type_scale::BODY color=colors.ink class="flex-1">{title}</Label>
-			{trailing}
-		</View>
-	}
+	View()
+		.class("flex-row gap-3 items-center py-0 px-4 h-[46px]")
+		.children(Fragment::new().with(icon))
+		.child(
+			Label::builder()
+				.style(type_scale::BODY)
+				.color(colors.ink)
+				.class("flex-1")
+				.children(Fragment::new().with(title))
+				.build()
+				.into_view(),
+		)
+		.children(Fragment::new().with(trailing))
 }
 
 /// A white, rounded group of rows with inset separators between them.
@@ -126,26 +128,35 @@ fn Group(colors: &Palette, children: Children) -> Element {
 		.enumerate()
 		.map(|(index, row)| {
 			// Separators start where the titles do, past the icon tiles.
-			let separator = (index + 1 < count)
-				.then(|| view! { <View background=colors.separator class="h-[1px] ml-[58px]" /> });
-			view! { <>{row}{separator}</> }
+			let separator = (index + 1 < count).then(|| {
+				View()
+					.background(colors.separator)
+					.class("h-[1px] ml-[58px]")
+			});
+			Fragment::new().with(row).with(separator)
 		})
 		.collect::<Fragment>();
 
-	view! { <View class="flex-col" background=colors.group class="rounded-[12px]">{rows}</View> }
+	View()
+		.class("flex-col")
+		.background(colors.group)
+		.class("rounded-[12px]")
+		.children(Fragment::new().with(rows))
 }
 
 /// A group with a small explanatory caption below it.
 #[component]
 fn WithFootnote(text: &'static str, colors: &Palette, children: Children) -> Element {
-	view! {
-		<View class="flex-col gap-2">
-			{children}
-			<View class="py-0 px-4">
-				<Label style=type_scale::FOOTNOTE color=colors.muted>{text}</Label>
-			</View>
-		</View>
-	}
+	View().class("flex-col gap-2").children(children).child(
+		View().class("py-0 px-4").child(
+			Label::builder()
+				.style(type_scale::FOOTNOTE)
+				.color(colors.muted)
+				.children(Fragment::new().with(text))
+				.build()
+				.into_view(),
+		),
+	)
 }
 
 /// The settings screen.
@@ -153,117 +164,148 @@ fn WithFootnote(text: &'static str, colors: &Palette, children: Children) -> Ele
 pub fn Screen(state: &ScreenState) -> Element {
 	let colors = &palette();
 
-	view! {
-		<ScrollView class="w-full h-full" background=colors.canvas>
-			<View class="flex-col gap-6 px-4 pt-safe-offset-4 pb-safe-offset-6">
-				<View class="flex-col gap-3">
-					<Label style=type_scale::LARGE_TITLE color=colors.ink>"Settings"</Label>
-					<View
-						class="flex-row gap-2 items-center py-0 px-3 h-9"
-						class="bg-[#e3e3e8]"
-						class="rounded-[10px]"
-					>
-						<View
-							class="w-[13px] h-[13px] rounded-[6.5px]"
-							border=(2.0, colors.muted)
-						/>
-						<TextInput
-							value=state.draft("Search settings")
-							placeholder="Search"
-							accessibility_label="Search settings"
-							on:change=state.set_draft("Search settings")
-							font=(type_scale::BODY.size, type_scale::BODY.weight)
-							color=colors.ink
-							class="bg-[#00000000]"
-							class="flex-1 h-5"
-						/>
-					</View>
-				</View>
-				<View
-					class="flex-row gap-3 items-center py-3 px-4"
-					background=colors.group
-					class="rounded-[12px]"
-				>
-					<Image
-						source=state.assets.avatar(2)
-						aria_hidden=true
-						class="rounded-[30px] w-[60px] h-[60px]"
-					/>
-					<View class="flex-col flex-1 gap-0.5">
-						<Label style=type_scale::TITLE color=colors.ink>"Tolu Bankole"</Label>
-						<Label style=type_scale::FOOTNOTE color=colors.muted>
-							"Account, backups, and purchases"
-						</Label>
-					</View>
-					<Chevron colors=colors />
-				</View>
-				<Group colors=colors>
-					<Row
-						state=state
-						icon=view! { <Tile color=hex("#ff9500") glyph=Glyph::Square /> }
-						title="Airplane Mode"
-						accessory=Accessory::Switch("Airplane Mode")
-						colors=colors
-					/>
-					<Row
-						state=state
-						icon=view! { <Tile color=hex("#007aff") glyph=Glyph::Ring /> }
-						title="Wi-Fi"
-						accessory=Accessory::Value("Home 5G")
-						colors=colors
-					/>
-					<Row
-						state=state
-						icon=view! { <Tile color=hex("#007aff") glyph=Glyph::Dot /> }
-						title="Bluetooth"
-						accessory=Accessory::Value("On")
-						colors=colors
-					/>
-					<Row
-						state=state
-						icon=view! { <Tile color=hex("#34c759") glyph=Glyph::Bar /> }
-						title="Mobile Data"
-						accessory=Accessory::Disclosure
-						colors=colors
-					/>
-				</Group>
-				<WithFootnote
-					text="Low Power Mode reduces background activity like downloads and mail fetch until \
-					you charge your phone."
-					colors=colors
-				>
-					<Group colors=colors>
-						<Row
-							state=state
-							icon=view! { <Tile color=hex("#ff3b30") glyph=Glyph::Dot /> }
-							title="Notifications"
-							accessory=Accessory::Disclosure
-							colors=colors
-						/>
-						<Row
-							state=state
-							icon=view! { <Tile color=hex("#5856d6") glyph=Glyph::Ring /> }
-							title="Focus"
-							accessory=Accessory::Value("Off")
-							colors=colors
-						/>
-						<Row
-							state=state
-							icon=view! { <Tile color=hex("#ff2d55") glyph=Glyph::Bar /> }
-							title="Haptics"
-							accessory=Accessory::Switch("Haptics")
-							colors=colors
-						/>
-						<Row
-							state=state
-							icon=view! { <Tile color=hex("#ffcc00") glyph=Glyph::Square /> }
-							title="Low Power Mode"
-							accessory=Accessory::Switch("Low Power Mode")
-							colors=colors
-						/>
-					</Group>
-				</WithFootnote>
-			</View>
-		</ScrollView>
-	}
+	ScrollView()
+		.class("w-full h-full")
+		.background(colors.canvas)
+		.child(
+			View()
+				.class("flex-col gap-6 px-4 pt-safe-offset-4 pb-safe-offset-6")
+				.child(
+					View()
+						.class("flex-col gap-3")
+						.child(
+							Label::builder()
+								.style(type_scale::LARGE_TITLE)
+								.color(colors.ink)
+								.children(Fragment::new().with("Settings"))
+								.build()
+								.into_view(),
+						)
+						.child(
+							View()
+								.class("flex-row gap-2 items-center py-0 px-3 h-9")
+								.class("bg-[#e3e3e8]")
+								.class("rounded-[10px]")
+								.child(
+									View()
+										.class("w-[13px] h-[13px] rounded-[6.5px]")
+										.border(2.0, colors.muted),
+								)
+								.child(
+									TextInput()
+										.value(state.draft("Search settings"))
+										.placeholder("Search")
+										.accessibility_label("Search settings")
+										.on_change(state.set_draft("Search settings"))
+										.font(type_scale::BODY.size, type_scale::BODY.weight)
+										.color(colors.ink)
+										.class("bg-[#00000000]")
+										.class("flex-1 h-5"),
+								),
+						),
+				)
+				.child(
+					View()
+						.class("flex-row gap-3 items-center py-3 px-4")
+						.background(colors.group)
+						.class("rounded-[12px]")
+						.child(
+							Image(state.assets.avatar(2))
+								.aria_hidden(true)
+								.class("rounded-[30px] w-[60px] h-[60px]"),
+						)
+						.child(
+							View()
+								.class("flex-col flex-1 gap-0.5")
+								.child(
+									Label::builder()
+										.style(type_scale::TITLE)
+										.color(colors.ink)
+										.children(Fragment::new().with("Tolu Bankole"))
+										.build()
+										.into_view(),
+								)
+								.child(
+									Label::builder()
+										.style(type_scale::FOOTNOTE)
+										.color(colors.muted)
+										.children(
+											Fragment::new().with("Account, backups, and purchases"),
+										)
+										.build()
+										.into_view(),
+								),
+						)
+						.child(Chevron(colors)),
+				)
+				.child(Group(
+					colors,
+					Fragment::new()
+						.with(Row(
+							state,
+							Tile(hex("#ff9500"), Glyph::Square),
+							"Airplane Mode",
+							Accessory::Switch("Airplane Mode"),
+							colors,
+						))
+						.with(Row(
+							state,
+							Tile(hex("#007aff"), Glyph::Ring),
+							"Wi-Fi",
+							Accessory::Value("Home 5G"),
+							colors,
+						))
+						.with(Row(
+							state,
+							Tile(hex("#007aff"), Glyph::Dot),
+							"Bluetooth",
+							Accessory::Value("On"),
+							colors,
+						))
+						.with(Row(
+							state,
+							Tile(hex("#34c759"), Glyph::Bar),
+							"Mobile Data",
+							Accessory::Disclosure,
+							colors,
+						)),
+				))
+				.child(WithFootnote(
+					"Low Power Mode reduces background activity like downloads and mail fetch until \
+					you charge your phone.",
+					colors,
+					Fragment::new().with(Group(
+						colors,
+						Fragment::new()
+							.with(Row(
+								state,
+								Tile(hex("#ff3b30"), Glyph::Dot),
+								"Notifications",
+								Accessory::Disclosure,
+								colors,
+							))
+							.with(Row(
+								state,
+								Tile(hex("#5856d6"), Glyph::Ring),
+								"Focus",
+								Accessory::Value("Off"),
+								colors,
+							))
+							.with(Row(
+								state,
+								Tile(hex("#ff2d55"), Glyph::Bar),
+								"Haptics",
+								Accessory::Switch("Haptics"),
+								colors,
+							))
+							.with(Row(
+								state,
+								Tile(hex("#ffcc00"), Glyph::Square),
+								"Low Power Mode",
+								Accessory::Switch("Low Power Mode"),
+								colors,
+							)),
+					)),
+				)),
+		)
 }

@@ -224,10 +224,7 @@ impl Checker<'_> {
 			signature.ident.span(),
 			format!("`{name}` returns a view but is not marked `#[component]`"),
 			"a capitalized function that returns a view is a component",
-			format!(
-				"add `#[component]` above it, so `view!` can call it as `<{name} … />` with named \
-				 props"
-			),
+			format!("add `#[component]` above it for DevTools scoping and `{name}::builder()`"),
 		);
 	}
 
@@ -469,16 +466,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 	}
 
 	fn visit_macro(&mut self, mac: &'ast Macro) {
-		if is_view_macro(mac) {
-			let trees = Tree::from_markup(mac.tokens.clone());
-
-			if let Some(first) = trees.first() {
-				self.check_markup_style(first);
-			}
-
-			for tree in &trees {
-				self.check_tree(tree);
-			}
+		if is_view_macro(mac)
+			&& let Some(root) = Tree::first_markup_root(mac.tokens.clone())
+		{
+			self.check_markup_style(&root);
 		}
 
 		syn::visit::visit_macro(self, mac);

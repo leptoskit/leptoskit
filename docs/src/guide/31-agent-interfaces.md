@@ -42,11 +42,9 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Assistant(ui: AgentUi, answer: RwSignal<String>) -> Element {
-	view! {
-		<ScrollView class="p-4">
-			{ui.view(move || answer.get())}
-		</ScrollView>
-	}
+	ScrollView()
+		.class("p-4")
+		.child(ui.view(move || answer.get()))
 }
 
 let ui = AgentUi::new()
@@ -103,7 +101,11 @@ let ui = AgentUi::new().component(
 			let name = props.text("name")?;
 			let spent = props.number("spent")?;
 			let limit = props.number("limit")?;
-			Ok(view! { <EnvelopeCard name=name spent=spent limit=limit /> })
+			Ok(EnvelopeCard::builder()
+				.name(name)
+				.spent(spent)
+				.limit(limit)
+				.build())
 		},
 	)
 	.prop(Prop::text("name", "The category.").required())
