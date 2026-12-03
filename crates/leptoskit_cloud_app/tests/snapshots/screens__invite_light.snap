@@ -11,4 +11,6 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "$"                                          #6e6578 on #f3ede4  4.75
 "lk cloud invite redeem <code>"              #16111f on #f3ede4 15.91
 "Copy"                                       #16111f on #f3ede4 15.91
+"No code? Join the waitlist, and we'll wr"   #4d4558 on #fffaf0  8.75
+"Join the waitlist"                          #16111f on #fffdf8 18.22
 "Sign out"                                   #16111f on #fffaf0 17.80

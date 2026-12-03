@@ -44,10 +44,12 @@ use leptoskit::rpc::client::action_scope;
 use leptoskit::rpc::client::mutation_scope;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::CreateOrganization;
+use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::RedeemCloudInvite;
 use leptoskit_cloud::account::RenameOrganization;
+use leptoskit_cloud::account::WaitlistPlace;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::billing::BillingLink;
@@ -183,6 +185,12 @@ pub struct InviteFlow {
 	pub problem: RwSignal<Option<String>>,
 	/// Redeeming the invite code.
 	pub redeem: MutationHandle<RedeemCloudInvite, OrganizationSummary, FnError>,
+	/// Joining the waitlist, or, for someone on it already, asking when they
+	/// joined: joining again changes nothing and answers the same place.
+	pub join: MutationHandle<JoinWaitlist, WaitlistPlace, FnError>,
+	/// Whether the page has asked when a waiting person joined, so it asks
+	/// once.
+	pub asked_place: RwSignal<bool>,
 }
 
 /// The organisations page's form.
@@ -444,6 +452,16 @@ impl InviteFlow {
 					}
 				},
 			)),
+			// Whoever joins is told so by `whoami` too (`waitlisted`), and
+			// whoever turns out to be in already is let into the console.
+			join: use_mutation(
+				mutation_scope::<JoinWaitlist>().with_on_success_async(|args| {
+					async move {
+						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+					}
+				}),
+			),
+			asked_place: RwSignal::new(false),
 		}
 	}
 }

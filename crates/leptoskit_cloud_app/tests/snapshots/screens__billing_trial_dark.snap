@@ -1,0 +1,39 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"Acme"                                       #f4efe8 on #1d1726 15.26
+"Pro"                                        #c9c0d0 on #1d1726  9.92
+"A"                                          #f4efe8 on #251e30 14.05
+"Acme"                                       #f4efe8 on #1d1726 15.26
+"Switch"                                     #c9c0d0 on #1d1726  9.92
+"Filter projects"                            #c9c0d0 on #1d1726  9.92
+"/"                                          #9d93a8 on #1d1726  5.96
+"Projects"                                   #c9c0d0 on #1d1726  9.92
+"PROJECTS"                                   #9d93a8 on #1d1726  5.96
+"N"                                          #c9c0d0 on #251e30  9.13
+"notes"                                      #c9c0d0 on #1d1726  9.92
+"New project"                                #c9c0d0 on #1d1726  9.92
+"Billing"                                    #f4efe8 on #251e30 14.05
+"Billing"                                    #f4efe8 on #16111f 16.19
+"Plan"                                       #f4efe8 on #1d1726 15.26
+"GRANTED"                                    #9d93a8 on #251e30  5.49
+"Pro"                                        #f4efe8 on #251e30 14.05
+"TRIAL"                                      #c9c0d0 on #251e30  9.13
+"Until 3 Jan 2027"                           #c9c0d0 on #251e30  9.13
+"Usage stops at what Pro includes, and no"   #c9c0d0 on #251e30  9.13
+"$20.00 of usage included"                   #c9c0d0 on #1d1726  9.92
+"When the trial ends on 3 Jan 2027, the o"   #c9c0d0 on #1d1726  9.92
+"Subscribe to Pro"                           #16111f on #f4efe8 16.19
+"Move to Scale"                              #f4efe8 on #1d1726 15.26
+"Spend cap"                                  #f4efe8 on #1d1726 15.26
+"$0.00 of usage a month beyond the plan, "   #f4efe8 on #1d1726 15.26
+"New cap, in USD"                            #c9c0d0 on #1d1726  9.92
+"Set cap"                                    #f4efe8 on #1d1726 15.26
+"December 2026 so far"                       #f4efe8 on #1d1726 15.26
+"Usage"                                      #f4efe8 on #1d1726 15.26
+"$0.00"                                      #f4efe8 on #1d1726 15.26
+"Plan"                                       #f4efe8 on #1d1726 15.26
+"$20.00"                                     #f4efe8 on #1d1726 15.26
+"So far"                                     #f4efe8 on #1d1726 15.26
+"$20.00"                                     #f4efe8 on #1d1726 15.26

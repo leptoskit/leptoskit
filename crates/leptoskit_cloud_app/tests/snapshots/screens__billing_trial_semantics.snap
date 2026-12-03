@@ -1,0 +1,53 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "Acme: projects"
+  status "Plan: Pro. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "Acme"
+  button "Switch organisation"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes"
+  button "New project"
+  button "Billing" [current=page]
+main
+  heading(1) "Billing"
+  region "Plan"
+    heading(2) "Plan"
+    group "Granted plan"
+      text "Pro"
+      img "Trial"
+      text "Until 3 Jan 2027"
+      text "Usage stops at what Pro includes, and nothing is charged."
+    text "$20.00 of usage included"
+    text "When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone starts on. To stay on Pro, subscribe now; the subscription is charged from today."
+    button "Subscribe to Pro"
+    button "Move to Scale"
+  region "Spend cap"
+    heading(2) "Spend cap"
+    text "$0.00 of usage a month beyond the plan, the plan's cap."
+    textbox "New cap, in USD"
+    button "Set cap" [disabled]
+  region "Usage"
+    heading(2) "December 2026 so far"
+    list "Usage by meter"
+      listitem
+        text "Usage"
+        text "$0.00"
+      listitem
+        text "Plan"
+        text "$20.00"
+      listitem
+        text "So far"
+        text "$20.00"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

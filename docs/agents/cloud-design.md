@@ -92,6 +92,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/device`, `/device?user_code=WDJB-MJHT`                       | Approve a terminal (`lk cloud login`)                                                       | §7.4    |
 | `/welcome`                                                     | The first thirty seconds, once                                                              | §7.3    |
 | `/invitations/<token>`                                         | Accept an invitation                                                                        | §14.2   |
+| `/invitations`, `?code=lki_…`                                  | Redeem a cloud invite, or join the waitlist (invite-only clouds)                            | §7.5    |
 | `/todo`                                                        | Everything waiting on you, across organisations                                             | §13.5   |
 | `/account`                                                     | Your sign-in methods, passkeys, wallets, sessions                                           | §14.5   |
 | `/organizations`                                               | Your organisations; create one                                                              | §14.1   |
@@ -516,6 +517,32 @@ People who arrived from `lk cloud login` skip `/welcome`: they go straight to `/
 - **Denied**: "Denied. Your terminal will say so. If you didn't start this, someone may have sent you the link; you don't need to do anything else."
 - **Expired or used**: "This code has expired. Run `lk cloud login` again for a new one." / "This code was already used."
 - **On a phone**: the CLI can print `verification_uri_complete` as a QR code in the terminal; scanning it opens this page in the cloud app (a universal link), where approving is one press.
+
+### 7.5 Invite-only: `/invitations`
+
+On a cloud that runs invite-only, a signed-in person who isn't admitted yet (`whoami.admitted == false`) is sent here from every console page, and sees nothing else of the console. The sheet has two ways in, the stronger first:
+
+```text
+┌ sheet ─────────────────────────────────────────────────┐   ┌ sheet, once joined ──────────────────────────────────┐
+│ ◰ LeptosKit Cloud                                      │   │ ◰ LeptosKit Cloud                                    │
+│ Enter your invite code.                                │   │ You're on the waitlist.                              │
+│ This cloud is invite-only. Signed in as ana@… — enter  │   │ You joined on 1 Dec 2026. We'll write to             │
+│ your invite code to create your workspace.             │   │ ana@example.com when you're in.                      │
+│ Invite code  [ lki_…                              ]    │   │ ╱WAITING╱                                            │
+│ [ Redeem invite                                   ]▌   │   │ ──────────────────────────────────────────────────── │
+│ Or redeem from your terminal: $ lk cloud invite …      │   │ Have an invite code? It lets you in now.             │
+│ ────────────────────────────────────────────────────── │   │ Invite code  [ lki_…                            ]    │
+│ No code? Join the waitlist, and we'll write to         │   │ [ Redeem invite                                 ]▌   │
+│ ana@example.com when you're in.                        │   │ Sign out                                             │
+│ [ Join the waitlist ]                                  │   └──────────────────────────────────────────────────────┘
+│ Sign out                                               │
+└────────────────────────────────────────────────────────┘
+```
+
+- **Redeem** (`redeem_cloud_invite`): Enter submits. An empty field says "Enter your invite code." under it. A code that's unknown, used, revoked or expired, or issued for another address, says so in plain words under the field (✕).
+- **A plan that can't be applied** (`plan_not_applied`, when the organisation already has a plan of its own) isn't an error: a polite note under the field names both plans and says "The code wasn't used up."
+- **Join the waitlist** (`join_waitlist`): a secondary button under a rule, with the address the "you're in" mail goes to in the sentence above it, so people know where to look. Joining again keeps the place. If the answer says they're in already, the console opens. `email_required` and `waitlist_closed` are said in plain words under the button.
+- **Waiting** (`whoami.waitlisted`, or the join's answer): the heading says so, the sentence says since when (`joined_at`, in the console's `1 Dec 2026` form) and where the mail goes, and an info-toned `WAITING` stamp (label "Waiting since 1 Dec 2026") marks the sheet. The invite code stays, because an invite still lets them in; nothing else is offered. `whoami` says only that they wait, not since when, so the live page asks once by joining again, which changes nothing for someone on the list and answers the date; until then the sentence leaves the date out.
 
 ## 8. New project: `/<org>/new`
 
@@ -1400,6 +1427,7 @@ Sep 2026   $23.40   Paid    PDF ↗
 - **One chart**: spend so far this month as a line, the forecast as a dashed continuation, the included $20 and the cap as horizontal rules with their amounts, the admin's `line_chart` (`Vector` paths). Its `accessibility_label` is the sentence under it: "Forecast $14 by 30 November; that fits your $50 cap."
 - **Plan**: Hobby, Pro or Scale with its price and what's included. **Change plan** goes to `billing::checkout` (Stripe Checkout) on the web; **Payment and invoices ↗** goes to `billing::portal`. In the iOS and Android apps, the page shows the plan, usage and cap and sends plan changes to the web ("Change your plan at cloud.leptoskit.dev"), which keeps the apps clear of store purchase rules.
 - **Invoices**: the contract has none; until §20's `invoices` lands, the list is replaced by **Payment and invoices ↗**.
+- **A granted plan** (`subscription.grant`: an operator's grant, an invite's plan, or the trial): the top of the plan card is a sunken well labelled `GRANTED` with the plan's name, a `TRIAL` stamp (info) when it's the trial, and "Until 3 Jan 2027" or "Until it is taken away". The plan's price line is left out, since a granted plan isn't charged. With `unbilled`: "Usage stops at what Pro includes, and nothing is charged." Beside a running subscription: "The subscription is still charged its price each month. No usage beyond the plan is billed for a month with a grant in it." On a grant nothing pays for, with an end, the card says what happens then ("When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone starts on. To stay on Pro, subscribe now; the subscription is charged from today."), and checkout offers the granted plan first as **Subscribe to Pro**, primary on a trial, beside **Move to …** for the others. The summary doesn't name the plan a running subscription pays for, so the card says "the subscription" rather than its plan.
 - **States**:
   - Hobby: quota bars instead of the receipt ("Build minutes 38 of 100 · resets 1 December", "Database 212 MB of 500 MB"), and **Move to Pro** with Pro's three most useful differences;
   - forecast over cap: the forecast line and the cap word are warn: "! At this rate you'll reach your $50 cap around 26 November. Then new releases wait and what can sleep sleeps.";
