@@ -6,8 +6,7 @@ use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
 use leptoskit::prelude::component;
 use leptoskit::virtual_list::Axis;
-use leptoskit::virtual_list::VirtualItem;
-use leptoskit::virtual_list::VirtualList;
+use leptoskit::virtual_list::MemoVirtualList;
 use leptoskit::virtual_list::VirtualOptions;
 use leptoskit::virtual_list::Virtualizer;
 
@@ -35,11 +34,14 @@ pub fn FeedList(arena: &Arena, feed: &Feed) -> Element {
 	virtualizer.set_viewport(VIEWPORT_HEIGHT);
 	virtualizer.scroll_to(feed.offset);
 	let arena = arena.clone();
-	let list = VirtualList(
+	// Each row shows nothing but its index, as the React Native app keeps its
+	// rows with `memo`, so a scroll that keeps the window skips it whole.
+	let list = MemoVirtualList(
 		&virtualizer,
 		Axis::Vertical,
 		move |offset| scrolled(&arena, offset),
-		item,
+		|item| item.index,
+		|item| row(item.index),
 	)
 	.expect("a fixed estimate is valid")
 	.aria_label("Feed");
@@ -70,13 +72,6 @@ fn scrolled(arena: &Arena, offset: f64) {
 			}
 		});
 	}
-}
-
-/// Item `i`, kept as it is while it stays in the window, as the React Native
-/// app keeps its rows with `memo`.
-fn item(item: &VirtualItem) -> Element {
-	let index = item.index;
-	Element::memo(index, || row(index))
 }
 
 /// Item `i`: a 40 pt square in `hsl(i * 37 % 360, 60%, 50%)`, its title, and

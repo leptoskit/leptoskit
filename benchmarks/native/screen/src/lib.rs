@@ -33,8 +33,7 @@ use leptoskit_native::Element;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_virtual::Axis;
-use leptoskit_virtual::VirtualItem;
-use leptoskit_virtual::VirtualList;
+use leptoskit_virtual::MemoVirtualList;
 use leptoskit_virtual::VirtualOptions;
 use leptoskit_virtual::Virtualizer;
 
@@ -147,11 +146,19 @@ fn feed_viewport() -> f64 {
 
 /// The feed's window where it scrolled to.
 fn feed(virtualizer: &Virtualizer) -> Element {
-	VirtualList(virtualizer, Axis::Vertical, scrolled, feed_item)
-		.expect("a fixed estimate is valid")
-		.class("flex-1")
-		.aria_label("Feed")
-		.test_id("feed")
+	// Each row shows nothing but its index, so the index is all it depends
+	// on: a scroll that keeps the window skips the rows entirely.
+	MemoVirtualList(
+		virtualizer,
+		Axis::Vertical,
+		scrolled,
+		|item| item.index,
+		|item| feed_row(item.index),
+	)
+	.expect("a fixed estimate is valid")
+	.class("flex-1")
+	.aria_label("Feed")
+	.test_id("feed")
 }
 
 /// Records where the feed scrolled and renders the window there. A report
@@ -258,13 +265,6 @@ pub fn apply(step: Step) -> bool {
 
 		true
 	})
-}
-
-/// Item `i`, built once while it stays in the window: it shows nothing but
-/// its index, so the index is all its `memo` depends on.
-fn feed_item(item: &VirtualItem) -> Element {
-	let index = item.index;
-	Element::memo(index, || feed_row(index))
 }
 
 /// Item `i`: a 40 pt swatch, its title, and its body twice.

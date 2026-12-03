@@ -55,6 +55,27 @@ The list grows to fill a bounded parent, like `ListView`. Beside other content, 
 
 Each item sits in a slot sized to its size along the axis and stretched across it, so what the math expects is what the layout draws. The list is a `list` — name it with `aria_label` — and each slot a `listitem` that carries its place in the whole list, so a screen reader announces "4,001 of 10,000" rather than the size of the window. To lay the items out yourself, read `items` and `total_size` and build your own container.
 
+## Rows that did not change
+
+A scroll rebuilds the screen, and `VirtualList` calls the item builder for every item in the window. On the native guest, an item wrapped in `Element::memo` keeps its row while its dependencies and its place stay the same, so the rows a scroll keeps are neither built nor compared again, and a scroll that keeps every row keeps the whole window.
+
+When each item is a pure function of a few values, such as an index into data the screen holds still, or an id and a version, `MemoVirtualList` goes further: it takes those values as `deps` and skips the window without calling the item builder at all.
+
+```rust,ignore
+use leptoskit_virtual::MemoVirtualList;
+
+MemoVirtualList(
+	&virtualizer,
+	Axis::Vertical,
+	on_scroll,
+	|item| contacts[item.index].id,
+	|item| contact_row(&contacts[item.index]),
+)
+.expect("a fixed estimate is valid")
+```
+
+`deps` must name everything the row shows: like a stale dependency list in React's `useMemo`, a missing one shows a stale row. Renderers other than the native guest build every item every time, so the choice changes how much work a frame does, never what it shows.
+
 ## Sizes
 
 Sizes start from an `Estimate`: one fixed number for uniform rows, or a function of the index for mixed content. The window resolves against estimates until a real size arrives through `measure`, and a changed measurement shifts every item after it, so estimated windows settle as the renderer measures. Only the items after a change resolve again, so measuring near the end of a long list stays cheap. An estimate that returns anything but a finite positive size is an error naming the index — never a silently clamped offset.

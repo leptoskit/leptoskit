@@ -19,6 +19,7 @@ use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
 use leptoskit_virtual::Axis;
 use leptoskit_virtual::Estimate;
+use leptoskit_virtual::MemoVirtualList;
 use leptoskit_virtual::VirtualList;
 use leptoskit_virtual::VirtualOptions;
 use leptoskit_virtual::Virtualizer;
@@ -32,6 +33,19 @@ fn screen(
 	label: &'static str,
 	class: &'static str,
 ) -> (Arc<RwLock<f64>>, impl FnMut() -> Element + 'static) {
+	list_screen(false, options, viewport, axis, label, class)
+}
+
+/// [`screen`] built with [`VirtualList`], or with [`MemoVirtualList`] when
+/// `memo` is set, its items depending on nothing but their index.
+fn list_screen(
+	memo: bool,
+	options: VirtualOptions,
+	viewport: f64,
+	axis: Axis,
+	label: &'static str,
+	class: &'static str,
+) -> (Arc<RwLock<f64>>, impl FnMut() -> Element + 'static) {
 	let offset = Arc::new(RwLock::new(0.0_f64));
 	let render = {
 		let offset = Arc::clone(&offset);
@@ -39,25 +53,34 @@ fn screen(
 			let mut virtualizer = Virtualizer::new(options.clone());
 			virtualizer.set_viewport(viewport);
 			virtualizer.scroll_to(*offset.read().expect("uncontended"));
+			let on_scroll = {
+				let offset = Arc::clone(&offset);
+				move |next| *offset.write().expect("uncontended") = next
+			};
+			// The item fills its slot, so its frame is the slot's.
+			let item = |index: usize| {
+				View()
+					.class("flex-1")
+					.aria_label(format!("{label} {index}"))
+					.child(Text(format!("{label} {index}")))
+			};
+			let list = if memo {
+				MemoVirtualList(
+					&virtualizer,
+					axis,
+					on_scroll,
+					|virtual_item| virtual_item.index,
+					|virtual_item| item(virtual_item.index),
+				)
+			} else {
+				VirtualList(&virtualizer, axis, on_scroll, |virtual_item| {
+					item(virtual_item.index)
+				})
+			};
 
-			VirtualList(
-				&virtualizer,
-				axis,
-				{
-					let offset = Arc::clone(&offset);
-					move |next| *offset.write().expect("uncontended") = next
-				},
-				|item| {
-					// The item fills its slot, so its frame is the slot's.
-					View()
-						.class("flex-1")
-						.aria_label(format!("{label} {}", item.index))
-						.child(Text(format!("{label} {}", item.index)))
-				},
-			)
-			.expect("the estimate is valid")
-			.aria_label(label)
-			.class(class)
+			list.expect("the estimate is valid")
+				.aria_label(label)
+				.class(class)
 		}
 	};
 	(offset, render)
@@ -365,4 +388,76 @@ fn a_named_list_keeps_its_items_reachable() -> Result<(), TestError> {
 	assert!(semantics.contains("listitem"), "{semantics}");
 	assert!(semantics.contains("\"Contact 0\""), "{semantics}");
 	Ok(())
+}
+
+#[test]
+fn a_memo_list_shows_and_sends_what_a_plain_list_does() -> Result<(), TestError> {
+	let tester = |memo| {
+		let (_, render) = list_screen(
+			memo,
+			VirtualOptions::fixed(10_000, 56.0),
+			644.0,
+			Axis::Vertical,
+			"Contact",
+			"w-[390px] h-[644px]",
+		);
+		WidgetTester::new(render, 390.0, 844.0)
+	};
+	let mut plain = tester(false)?;
+	let mut memo = tester(true)?;
+
+	// The mount, a scroll that swaps two rows, one within a row that keeps
+	// the window, and a jump that replaces it: every frame, the same rows in
+	// the same places, sent with the same mutations.
+	for delta in [0.0, 112.0, 10.0, 280_000.0] {
+		if delta > 0.0 {
+			plain.scroll(&Finder::label("Contact"), 0.0, delta)?;
+			memo.scroll(&Finder::label("Contact"), 0.0, delta)?;
+		}
+
+		assert_eq!(committed(&memo, "Contact"), committed(&plain, "Contact"));
+		assert_eq!(memo.tree(), plain.tree());
+		assert_eq!(memo.semantics(), plain.semantics());
+		assert_eq!(
+			memo.surface().backend().log(),
+			plain.surface().backend().log()
+		);
+	}
+
+	Ok(())
+}
+
+#[test]
+fn a_memo_list_places_its_items_like_a_plain_list() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10_000, 50.0));
+	virtualizer.set_viewport(100.0);
+	virtualizer.scroll_to(200_000.0);
+	let item = |index: usize| View().child(Text(format!("Row {index}")));
+
+	let plain = VirtualList(
+		&virtualizer,
+		Axis::Horizontal,
+		|_| (),
+		|virtual_item| item(virtual_item.index),
+	)
+	.expect("a fixed estimate is valid");
+	let memo = MemoVirtualList(
+		&virtualizer,
+		Axis::Horizontal,
+		|_| (),
+		|virtual_item| virtual_item.index,
+		|virtual_item| item(virtual_item.index),
+	)
+	.expect("a fixed estimate is valid");
+
+	assert_eq!(memo.kind, plain.kind);
+	assert_eq!(memo.props.aria().role, Some(Role::List));
+	let (memo_content, plain_content) = (&memo.children[0], &plain.children[0]);
+	assert_eq!(memo_content.style, plain_content.style);
+	assert_eq!(memo_content.children.len(), plain_content.children.len());
+
+	for (memo_row, plain_row) in memo_content.children.iter().zip(&plain_content.children) {
+		assert_eq!(memo_row.style, plain_row.style);
+		assert_eq!(memo_row.props.aria(), plain_row.props.aria());
+	}
 }
