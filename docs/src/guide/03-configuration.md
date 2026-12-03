@@ -108,14 +108,14 @@ For a graph frontend or service, `serve.address-env` names the variable its Linu
 
 What a release build ships: how hard the wasm client is optimized, how the output is compressed, and how much it may weigh. The [small bundles guide](09-small-bundles.md#release-builds) explains each setting.
 
-| Key             | Default  | Meaning                                                                                                                                                                                    |
-| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `optimize`      | `"fast"` | How hard release builds optimize the client: `"fast"` (your `release` profile, then `wasm-opt`) or `"smallest"` (adds fat LTO and one codegen unit). Override per build with `--optimize`. |
-| `cargo_profile` | none     | A cargo profile from your `Cargo.toml` to compile the release client with, in place of the one `optimize` picks.                                                                           |
-| `split`         | `true`   | Split web `#[lazy]` code, lazy routes, and `#[island(lazy)]` into wasm chunks that load on demand. Clients without lazy code skip splitting.                                               |
-| `wasm_opt`      | `true`   | Whether release builds run `wasm-opt -Oz` over the wasm bundle.                                                                                                                            |
-| `precompress`   | `true`   | Whether release web builds write brotli (`.br`) and gzip (`.gz`) copies next to every compressible file.                                                                                   |
-| `budget_kib`    | none     | The most the initial load may weigh, in KiB, brotli-compressed. Release builds over it fail.                                                                                               |
+| Key             | Default  | Meaning                                                                                                                                                                                                                                    |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `optimize`      | `"fast"` | How hard release builds optimize the client: `"fast"` (your `release` profile, then `wasm-opt`) or `"smallest"` (adds fat LTO and one codegen unit). Override per build with `--optimize`. A native app's guest always compiles for speed. |
+| `cargo_profile` | none     | A cargo profile from your `Cargo.toml` to compile the release client with, in place of the one `optimize` picks.                                                                                                                           |
+| `split`         | `true`   | Split web `#[lazy]` code, lazy routes, and `#[island(lazy)]` into wasm chunks that load on demand. Clients without lazy code skip splitting.                                                                                               |
+| `wasm_opt`      | `true`   | Whether release builds run `wasm-opt -Oz` over the wasm bundle.                                                                                                                                                                            |
+| `precompress`   | `true`   | Whether release web builds write brotli (`.br`) and gzip (`.gz`) copies next to every compressible file.                                                                                                                                   |
+| `budget_kib`    | none     | The most the initial load may weigh, in KiB, brotli-compressed. Release builds over it fail.                                                                                                                                               |
 
 ## `[theme]`
 

@@ -76,6 +76,30 @@ pub fn smallest_profile_config() -> Vec<String> {
 	.collect()
 }
 
+/// The cargo profile release builds compile a native app's guest with,
+/// whatever `bundle.optimize` says: `release` with fat LTO and one codegen
+/// unit, at `opt-level = 3`. The guest runs under an interpreter, which
+/// executes size-optimized code far slower. On leptoskit's screen
+/// benchmark, after `wasm-opt`, this profile made scrolling a list 5% to 7%
+/// cheaper and the module 5% smaller than plain `release`, while
+/// [`SMALLEST_PROFILE`]'s `opt-level = "z"` made the same scrolling 56% to
+/// 59% more expensive and a jump through the list twice as expensive.
+pub const GUEST_PROFILE: &str = "leptoskit-guest";
+
+/// The `--config` entries that define [`GUEST_PROFILE`].
+#[must_use]
+pub fn guest_profile_config() -> Vec<String> {
+	[
+		"inherits = \"release\"",
+		"opt-level = 3",
+		"lto = true",
+		"codegen-units = 1",
+	]
+	.into_iter()
+	.map(|setting| format!("profile.{GUEST_PROFILE}.{setting}"))
+	.collect()
+}
+
 /// The cargo profile `bundle.optimize = "smallest"` compiles native host
 /// libraries with: everything [`SMALLEST_PROFILE`] does except
 /// `panic = "abort"`, which the host cannot take — the bridge turns plugin

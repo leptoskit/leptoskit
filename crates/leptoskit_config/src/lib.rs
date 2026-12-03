@@ -1415,7 +1415,9 @@ pub struct BuildConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct BundleConfig {
-	/// How hard release builds optimize the wasm client for size.
+	/// How hard release builds optimize the wasm client for size. A native
+	/// app's guest compiles for speed whatever this says, because the
+	/// interpreter that runs it executes size-optimized code far slower.
 	pub optimize: Optimize,
 	/// The cargo profile release builds compile the wasm client with, in
 	/// place of the one [`optimize`](Self::optimize) picks: the escape hatch

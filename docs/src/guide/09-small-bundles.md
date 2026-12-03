@@ -136,7 +136,9 @@ application size (macos/App.app):
   total                                  3183.0 KiB
 ```
 
-`bundle.optimize = "smallest"` reaches native builds too. The guest compiles with the same profile as the web client; the host library with a matching one that keeps unwinding, because the bridge turns plugin panics into native errors through `catch_unwind`, and `panic = "abort"` would take the whole app down instead. As on the web, the trade for the last kilobytes is runtime speed and rebuild time.
+`bundle.optimize = "smallest"` shrinks the host library too, with a profile like the web client's that keeps unwinding, because the bridge turns plugin panics into native errors through `catch_unwind`, and `panic = "abort"` would take the whole app down instead. As on the web, the trade for the last kilobytes is runtime speed and rebuild time.
+
+The guest is the exception. wasmi interprets it, and an interpreter runs size-optimized code far slower, so a release build compiles the guest with `opt-level = 3`, fat LTO, and one codegen unit whatever `bundle.optimize` says. On leptoskit's screen benchmark, `opt-level = "z"` made scrolling a list 56% to 59% more expensive than plain `release`, while the guest profile made it 5% to 7% cheaper and the module 5% smaller. `bundle.cargo_profile` still picks your own profile for both the guest and the host.
 
 iOS and Android apps carry the guest once, gzipped inside the `app.lkb` code push baseline that updates are diffed against; macOS carries it as the raw `app.wasm`. [The size benchmark](../benchmarks.md#app-size) tracks the total for a minimal app on every platform.
 
