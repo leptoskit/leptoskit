@@ -484,19 +484,21 @@ impl Element {
 			});
 		}
 
-		if has_own_rules(self.kind) || self.props.has_media() {
+		// Most elements set no rarely set prop, and one check covers them.
+		let rare = self.props.rare.get_if_set();
+
+		if has_own_rules(self.kind) || rare.is_some_and(|_| self.props.has_media()) {
 			self.check_kind()?;
 		}
 
-		if self
-			.props
-			.scroll_offset
+		if rare
+			.and_then(|rare| rare.scroll_offset)
 			.is_some_and(|offset| !offset.is_finite())
 		{
 			return Err(ControlTreeError::InvalidScrollOffset);
 		}
 
-		if self.props.aria.is_some() || self.props.overlay.is_some() {
+		if self.props.aria.is_some() || rare.is_some_and(|rare| rare.overlay.is_some()) {
 			self.validate_aria(id_refs)?;
 		}
 
