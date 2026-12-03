@@ -13,6 +13,12 @@
 //! [`wasmi`] — a pure interpreter that needs no JIT compilation — and drives a
 //! [`NativeSurface`] through a versioned ABI.
 //!
+//! With the `compiled` feature, a host can instead run the guest the app
+//! shipped with as machine code compiled when the app was built
+//! (`WasmHost::from_precompiled`, on Wasmtime), which costs roughly half the
+//! work. A guest fetched over the air, and every guest on iOS, stays on the
+//! interpreter.
+//!
 //! # The ABI
 //!
 //! The module imports host functions from the `leptoskit` module. Ids are
@@ -134,23 +140,9 @@ use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeSurface;
 use leptoskit_yoga::NodeId;
-use wasmi::Caller;
-use wasmi::Config;
-use wasmi::Engine;
-use wasmi::Extern;
-use wasmi::Linker;
-use wasmi::Memory;
-use wasmi::Module;
-use wasmi::Store;
-use wasmi::TrapCode;
-use wasmi::TypedFunc;
-use wasmi::Val;
-use wasmi::errors::ErrorKind;
-use wasmi::errors::InstantiationError;
-use wasmi::errors::MemoryError;
-use wasmi::errors::TableError;
 
 mod budget;
+mod engine;
 mod imports;
 mod incremental;
 mod plugins;
@@ -164,7 +156,6 @@ pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_WORK;
-use resource_limits::ResourceLimits;
 
 /// Fast non-cryptographic hasher for internal wire-id maps.
 #[derive(Default)]
@@ -318,9 +309,7 @@ struct HostNode {
 /// one parent and no node is its own ancestor.
 #[derive(Debug, Default)]
 struct HostState {
-	limits: ResourceLimits,
 	plugins: leptoskit_bridge::Bridge,
-	memory: Option<Memory>,
 	nodes: HashMap<i64, HostNode, FastHash>,
 	budget: budget::RenderBudget,
 	/// Every node without a parent; a commit renders the only one.
@@ -415,7 +404,7 @@ impl HostState {
 		}
 	}
 
-	fn check_nodes(&mut self, additional: usize) -> Result<(), wasmi::Error> {
+	fn check_nodes(&mut self, additional: usize) -> Result<(), HostTrap> {
 		if additional > MAX_RENDER_NODES - self.nodes.len() {
 			return Err(self
 				.budget
@@ -434,7 +423,7 @@ impl HostState {
 	}
 
 	/// [`Self::assemble`] with the same budget a guest's `commit` pays.
-	fn assemble_checked(&mut self, root: i64) -> Result<PendingCommit, wasmi::Error> {
+	fn assemble_checked(&mut self, root: i64) -> Result<PendingCommit, HostTrap> {
 		self.budget
 			.charge(self.nodes.len() * 256 + self.budget.property_bytes)?;
 		let pending = self.assemble(root)?;
@@ -450,7 +439,7 @@ impl HostState {
 	}
 
 	/// Assembles and validates the whole tree under `root`.
-	fn assemble(&mut self, root: i64) -> Result<PendingCommit, wasmi::Error> {
+	fn assemble(&mut self, root: i64) -> Result<PendingCommit, HostTrap> {
 		let (tree, structure, _) = self.assemble_subtree(root, false, None)?;
 		tree.validate()
 			.map_err(|error| host_trap(error.to_string()))?;
@@ -490,64 +479,86 @@ pub enum WasmError {
 	ResourceLimitExceeded,
 }
 
-impl From<wasmi::Error> for WasmError {
-	fn from(error: wasmi::Error) -> Self {
-		if error.as_trap_code() == Some(TrapCode::OutOfFuel) {
-			return Self::OutOfFuel;
-		}
-
-		match error.kind() {
-			ErrorKind::TrapCode(TrapCode::GrowthOperationLimited)
-			| ErrorKind::Memory(MemoryError::ResourceLimiterDeniedAllocation)
-			| ErrorKind::Table(TableError::ResourceLimiterDeniedAllocation)
-			| ErrorKind::Instantiation(
-				InstantiationError::TooManyInstances
-				| InstantiationError::TooManyTables
-				| InstantiationError::TooManyMemories
-				| InstantiationError::FailedToInstantiateMemory(
-					MemoryError::ResourceLimiterDeniedAllocation,
-				)
-				| InstantiationError::FailedToInstantiateTable(
-					TableError::ResourceLimiterDeniedAllocation,
-				),
-			) => Self::ResourceLimitExceeded,
-			_ => Self::Trap(error.to_string()),
-		}
-	}
+/// Which engine runs a host's guest; see [`WasmHost::engine`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Engine {
+	/// The wasmi interpreter, which runs any wasm module on every platform.
+	Interpreted,
+	/// Machine code compiled before the app shipped, run by Wasmtime; see
+	/// [`WasmHost::from_precompiled`].
+	Compiled,
 }
 
-/// A host-side trap, for errors raised inside imported functions.
+/// Compiles a guest's wasm to the machine code
+/// [`WasmHost::from_precompiled`] loads, for the Rust target triple `target`,
+/// such as `x86_64-unknown-linux-gnu`.
+///
+/// The code uses only the features every CPU of that target has, so it runs
+/// on any of them; only the same version of this crate, built with the same
+/// target, can load it.
+#[cfg(feature = "precompile")]
+pub fn precompile(wasm: &[u8], target: &str) -> Result<Vec<u8>, WasmError> {
+	engine::precompile(wasm, target)
+}
+
+/// A host-side trap, for errors raised inside imported functions. The host's
+/// own bookkeeping raises it without naming an engine; each engine turns it
+/// into its own error where an import returns.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct HostTrap(String);
 
-impl wasmi::errors::HostError for HostTrap {}
-
-impl From<wasmi::errors::LinkerError> for WasmError {
-	fn from(error: wasmi::errors::LinkerError) -> Self {
-		Self::Trap(error.to_string())
+impl From<HostTrap> for WasmError {
+	fn from(trap: HostTrap) -> Self {
+		Self::Trap(trap.0)
 	}
 }
 
-fn host_trap(message: impl Into<String>) -> wasmi::Error {
-	wasmi::Error::host(HostTrap(message.into()))
+/// Why a host import stops the guest: a trap with a message, or the entry
+/// point's fuel running out while the host charged for a copy.
+#[derive(Debug)]
+enum Fault {
+	Trap(HostTrap),
+	OutOfFuel,
 }
 
-/// Puts the import a host trap came from in front of its message. Other
-/// errors, such as running out of fuel, keep their kind.
-fn in_import(import: &str, error: wasmi::Error) -> wasmi::Error {
-	match error.downcast_ref::<HostTrap>() {
-		Some(HostTrap(message)) => host_trap(format!("{import}: {message}")),
-		None => error,
+impl From<HostTrap> for Fault {
+	fn from(trap: HostTrap) -> Self {
+		Self::Trap(trap)
 	}
+}
+
+/// What a host import reaches of the guest that called it, whichever engine
+/// runs it.
+trait Access {
+	/// The host's state.
+	fn state(&self) -> &HostState;
+	/// The host's state, to change.
+	fn state_mut(&mut self) -> &mut HostState;
+	/// The guest's exported memory, `None` when it exports none, beside the
+	/// host's state.
+	fn split(&mut self) -> (Option<&mut [u8]>, &mut HostState);
+	/// Takes `fuel` from what the entry point has left, failing with
+	/// [`Fault::OutOfFuel`] when that is not enough.
+	fn charge_fuel(&mut self, fuel: u64) -> Result<(), Fault>;
+}
+
+fn host_trap(message: impl Into<String>) -> HostTrap {
+	HostTrap(message.into())
+}
+
+/// Puts the import a host trap came from in front of its message.
+fn in_import(import: &str, trap: &HostTrap) -> HostTrap {
+	host_trap(format!("{import}: {}", trap.0))
 }
 
 /// What a failed call into the guest's `export` becomes: a trap names the
 /// export in front of its message, so it reads `leptoskit_event:
 /// node_set_props: …`. The other kinds say nothing of where they happened, so
 /// that is logged.
-fn in_export(export: &str, error: wasmi::Error) -> WasmError {
-	match WasmError::from(error) {
+fn in_export(export: &str, error: WasmError) -> WasmError {
+	match error {
 		WasmError::Trap(message) => WasmError::Trap(format!("{export}: {message}")),
 		other => {
 			log::error!(target: leptoskit_log::target::WASM, "{export}: {other}");
@@ -556,29 +567,12 @@ fn in_export(export: &str, error: wasmi::Error) -> WasmError {
 	}
 }
 
-/// Cached typed export for `leptoskit_event`, falling back to untyped `Func`
-/// when a guest declares a mismatched signature.
-type EventExport = Result<TypedFunc<(i64, i32, i32, i32), i32>, wasmi::Func>;
-
 /// Runs one wasm app against a native backend.
 pub struct WasmHost<B: NativeBackend> {
 	identity: HostIdentity,
 	surface: NativeSurface<B>,
-	store: Store<HostState>,
-	main_fn: Result<TypedFunc<(), ()>, wasmi::Func>,
-	event_fn: EventExport,
-	alloc_fn: Option<Result<TypedFunc<i32, i32>, wasmi::Func>>,
-	// Keep signature errors until wake: non-plugin modules need not export
-	// callbacks, and optional poll errors must follow the readiness callback.
-	plugins_ready: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	plugins_poll: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	/// Settles bound values after a turn. Optional, so guests built before it
-	/// keep working.
-	flush: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	viewport_fn: Option<TypedFunc<(f32, f32), ()>>,
-	clock_fn: Option<TypedFunc<i64, ()>>,
-	/// Takes the platform's Back; see [`Self::system_back`].
-	system_back_fn: Option<TypedFunc<(), i32>>,
+	/// The guest and the engine that runs it.
+	runtime: engine::Runtime,
 	/// The reserved timer plugin, registered only when the host offers real
 	/// sleeps; see [`Self::enable_timers`].
 	timer_plugin: Option<leptoskit_bridge::PluginId>,
@@ -633,142 +627,6 @@ impl WasmHost<HeadlessBackend> {
 	}
 }
 
-/// When the engine checks a guest's function bodies.
-#[derive(Clone, Copy)]
-enum Validation {
-	/// Each function when it is first called. Starting an app then skips
-	/// checking the many functions its first frames never run, which was
-	/// most of the cost of loading a guest. A body that is not valid traps
-	/// when called instead of failing the load; at launch there is no
-	/// earlier guest to keep either way.
-	OnFirstCall,
-	/// Every function before the module loads, so a replacement that would
-	/// fail later is refused while the running guest keeps working.
-	UpFront,
-}
-
-/// One instantiated module and the entry points the host calls.
-struct Guest {
-	store: Store<HostState>,
-	main_fn: Result<TypedFunc<(), ()>, wasmi::Func>,
-	event_fn: EventExport,
-	alloc_fn: Option<Result<TypedFunc<i32, i32>, wasmi::Func>>,
-	plugins_ready: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	plugins_poll: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	/// Settles bound values after a turn. Optional, so guests built before it
-	/// keep working.
-	flush: Option<Result<TypedFunc<(), ()>, wasmi::Error>>,
-	viewport_fn: Option<TypedFunc<(f32, f32), ()>>,
-	clock_fn: Option<TypedFunc<i64, ()>>,
-	system_back_fn: Option<TypedFunc<(), i32>>,
-}
-
-impl Guest {
-	/// Compiles the module, links the host functions, and checks the module's
-	/// declared ABI version when it exports one.
-	fn instantiate(wasm: &[u8], validation: Validation) -> Result<Self, WasmError> {
-		let mut config = Config::default();
-		config.consume_fuel(true);
-		config.compilation_mode(match validation {
-			Validation::OnFirstCall => wasmi::CompilationMode::Lazy,
-			Validation::UpFront => wasmi::CompilationMode::LazyTranslation,
-		});
-		let engine = Engine::new(&config);
-		let module =
-			Module::new(&engine, wasm).map_err(|error| WasmError::Compile(error.to_string()))?;
-		// Bundle byte limits and fuel do not bound runtime allocations. Install
-		// both size and count limits before any guest allocation or start call.
-		let mut store = Store::new(&engine, HostState::default());
-		store.limiter(|state| &mut state.limits);
-		store
-			.set_fuel(DEFAULT_FUEL_BUDGET)
-			.map_err(WasmError::from)?;
-
-		let mut linker: Linker<HostState> = Linker::new(&engine);
-		imports::link(&mut linker)?;
-		plugins::link(&mut linker)?;
-		shims::link(&mut linker, &module)?;
-
-		let instance = linker
-			.instantiate_and_start(&mut store, &module)
-			.map_err(|error| {
-				match WasmError::from(error) {
-					WasmError::Trap(message) => WasmError::Compile(message),
-					other => other,
-				}
-			})?;
-
-		let main_raw = export_func(instance, &store, "leptoskit_main")?;
-		let main_fn = main_raw.typed(&store).map_err(|_| main_raw);
-		let event_raw = export_func(instance, &store, "leptoskit_event")?;
-		let event_fn = event_raw.typed(&store).map_err(|_| event_raw);
-		let alloc_fn = instance
-			.get_export(&store, "leptoskit_alloc")
-			.and_then(Extern::into_func)
-			.map(|func| func.typed(&store).map_err(|_| func));
-		let plugins_ready = instance
-			.get_export(&store, "leptoskit_plugins_ready")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store));
-		let plugins_poll = instance
-			.get_export(&store, "leptoskit_poll")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store));
-		let flush = instance
-			.get_export(&store, "leptoskit_flush")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store));
-		let viewport_fn = instance
-			.get_export(&store, "leptoskit_viewport")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store))
-			.transpose()
-			.map_err(|_| {
-				WasmError::Compile(
-					"leptoskit_viewport must take (f32, f32) and return nothing".to_owned(),
-				)
-			})?;
-		let clock_fn = instance
-			.get_export(&store, "leptoskit_clock")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store))
-			.transpose()
-			.map_err(|_| {
-				WasmError::Compile("leptoskit_clock must take an i64 and return nothing".to_owned())
-			})?;
-		let system_back_fn = instance
-			.get_export(&store, "leptoskit_system_back")
-			.and_then(Extern::into_func)
-			.map(|function| function.typed(&store))
-			.transpose()
-			.map_err(|_| {
-				WasmError::Compile(
-					"leptoskit_system_back must take nothing and return an i32".to_owned(),
-				)
-			})?;
-
-		store.data_mut().memory = instance
-			.get_export(&store, "memory")
-			.and_then(Extern::into_memory);
-
-		validate_abi(instance, &mut store)?;
-		offer_wire_features(instance, &mut store)?;
-
-		Ok(Self {
-			store,
-			main_fn,
-			event_fn,
-			alloc_fn,
-			plugins_ready,
-			plugins_poll,
-			flush,
-			viewport_fn,
-			clock_fn,
-			system_back_fn,
-		})
-	}
-}
-
 impl<B: NativeBackend> WasmHost<B> {
 	/// Compiles the module, links the host functions, and checks the module's
 	/// declared ABI version when it exports one.
@@ -777,23 +635,40 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`MAX_MEMORY_BYTES`], and two tables of at most [`MAX_TABLE_ELEMENTS`]
 	/// each. Budget violations return
 	/// [`WasmError::ResourceLimitExceeded`].
-	pub fn new(mut backend: B, wasm: &[u8]) -> Result<Self, WasmError> {
-		backend.limit_mutation_log(MAX_RENDER_MUTATION_BYTES);
-		let guest = Guest::instantiate(wasm, Validation::OnFirstCall)?;
+	pub fn new(backend: B, wasm: &[u8]) -> Result<Self, WasmError> {
+		let runtime = engine::Runtime::load(wasm, engine::Validation::OnFirstCall)?;
+		Ok(Self::with_runtime(backend, runtime))
+	}
 
-		Ok(Self {
+	/// Loads a guest compiled to machine code by [`precompile`], to run on
+	/// Wasmtime rather than the interpreter, under the same imports, limits,
+	/// and fuel as one from [`Self::new`].
+	///
+	/// Wasmtime refuses a guest compiled by another version, with other
+	/// settings, or for CPU features this machine lacks, with
+	/// [`WasmError::Compile`]; fall back to the guest's wasm with
+	/// [`Self::new`] then.
+	///
+	/// # Safety
+	///
+	/// `bytes` must be exactly what [`precompile`] produced, packaged with
+	/// the app. Machine code runs as it is, so bytes from anywhere else, such
+	/// as a code-push download, can do anything the app can.
+	#[cfg(feature = "compiled")]
+	#[allow(unsafe_code)]
+	pub unsafe fn from_precompiled(backend: B, bytes: &[u8]) -> Result<Self, WasmError> {
+		// SAFETY: the caller upholds the same contract.
+		let runtime = unsafe { engine::Runtime::load_precompiled(bytes) }?;
+		Ok(Self::with_runtime(backend, runtime))
+	}
+
+	fn with_runtime(mut backend: B, runtime: engine::Runtime) -> Self {
+		backend.limit_mutation_log(MAX_RENDER_MUTATION_BYTES);
+
+		Self {
 			identity: HostIdentity(std::sync::Arc::new(())),
 			surface: NativeSurface::new(backend),
-			store: guest.store,
-			main_fn: guest.main_fn,
-			event_fn: guest.event_fn,
-			alloc_fn: guest.alloc_fn,
-			plugins_ready: guest.plugins_ready,
-			plugins_poll: guest.plugins_poll,
-			flush: guest.flush,
-			viewport_fn: guest.viewport_fn,
-			clock_fn: guest.clock_fn,
-			system_back_fn: guest.system_back_fn,
+			runtime,
 			timer_plugin: None,
 			timer: None,
 			routed_replies_pending: false,
@@ -803,7 +678,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			routed_cancelled: VecDeque::new(),
 			deferred: None,
 			fuel_budget: DEFAULT_FUEL_BUDGET,
-		})
+		}
 	}
 
 	/// Replaces the running guest with another module, keeping the surface
@@ -819,7 +694,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// untouched. The new guest runs under the same resource limits as one
 	/// from [`Self::new`].
 	pub fn replace_guest(&mut self, wasm: &[u8]) -> Result<(), WasmError> {
-		let guest = Guest::instantiate(wasm, Validation::UpFront)?;
+		let runtime = engine::Runtime::load(wasm, engine::Validation::UpFront)?;
 		let timers = self.timer_plugin.is_some();
 
 		if let Some(timer) = self.timer.take() {
@@ -832,18 +707,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.routed_requests.clear();
 		self.routed_cancelled.clear();
 		self.identity = HostIdentity(std::sync::Arc::new(()));
-		self.store = guest.store;
-		self.main_fn = guest.main_fn;
-
-		self.event_fn = guest.event_fn;
-		self.alloc_fn = guest.alloc_fn;
-		self.plugins_ready = guest.plugins_ready;
-
-		self.plugins_poll = guest.plugins_poll;
-		self.flush = guest.flush;
-		self.viewport_fn = guest.viewport_fn;
-		self.clock_fn = guest.clock_fn;
-		self.system_back_fn = guest.system_back_fn;
+		self.runtime = runtime;
 		self.deferred = None;
 
 		if timers {
@@ -851,6 +715,11 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		Ok(())
+	}
+
+	/// Which engine runs the guest.
+	pub fn engine(&self) -> Engine {
+		self.runtime.engine()
 	}
 
 	/// Identifies this interpreter without retaining its guest state or a
@@ -874,8 +743,8 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// set; guest entry points also return the error. Reload the host to
 	/// recover.
 	pub fn render_error(&self) -> Option<&'static str> {
-		self.store
-			.data()
+		self.runtime
+			.state()
 			.budget
 			.error()
 			.or_else(|| self.surface.backend().render_error())
@@ -952,12 +821,13 @@ impl<B: NativeBackend> WasmHost<B> {
 	}
 
 	fn report_viewport(&mut self, width: f32, height: f32) -> Result<(), WasmError> {
-		let Some(viewport) = self.viewport_fn else {
+		if !self.runtime.has_viewport() {
 			return Ok(());
-		};
+		}
+
 		self.refuel()?;
-		viewport
-			.call(&mut self.store, (width, height))
+		self.runtime
+			.viewport(width, height)
 			.map_err(|error| in_export("leptoskit_viewport", error))?;
 		self.drain_commit()
 	}
@@ -1006,7 +876,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// thread. Call [`Self::wake_plugins`] to let the guest consume responses
 	/// and events, avoiding an idle polling loop.
 	pub fn plugins(&mut self) -> &mut leptoskit_bridge::Bridge {
-		&mut self.store.data_mut().plugins
+		&mut self.runtime.state_mut().plugins
 	}
 
 	/// Offers the guest the timer clock: a real, cancellable sleep that wakes
@@ -1032,7 +902,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		let timers = leptoskit_bridge::timer::host::TimerScheduler::new()
 			.map_err(|error| WasmError::Trap(error.to_string()))?;
 		let id = {
-			let bridge = &mut self.store.data_mut().plugins;
+			let bridge = &mut self.runtime.state_mut().plugins;
 			let id = bridge
 				.register(TIMER_PLUGIN, [SLEEP])
 				.map_err(|error| WasmError::Trap(error.to_string()))?;
@@ -1095,7 +965,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// timers, so a timer never reaches the platform.
 	pub fn next_host_request(&mut self) -> Option<leptoskit_bridge::Request> {
 		loop {
-			let request = self.store.data_mut().plugins.next_request()?;
+			let request = self.runtime.state_mut().plugins.next_request()?;
 
 			if !self.serve(&request) {
 				return Some(request);
@@ -1159,7 +1029,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			// Otherwise a full scheduler can reject work with reusable
 			// capacity.
 			while moved < TIMER_TURN {
-				let Some(id) = self.store.data_mut().plugins.next_cancelled() else {
+				let Some(id) = self.runtime.state_mut().plugins.next_cancelled() else {
 					break;
 				};
 
@@ -1172,7 +1042,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			}
 
 			while moved < TIMER_TURN {
-				let Some(request) = self.store.data_mut().plugins.next_request() else {
+				let Some(request) = self.runtime.state_mut().plugins.next_request() else {
 					break;
 				};
 
@@ -1228,8 +1098,8 @@ impl<B: NativeBackend> WasmHost<B> {
 
 		for id in due {
 			match self
-				.store
-				.data_mut()
+				.runtime
+				.state_mut()
 				.plugins
 				.complete(id, Ok(leptoskit_bridge::Bytes::new()))
 			{
@@ -1240,7 +1110,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			}
 		}
 
-		if delivered && self.plugins_ready.is_some() {
+		if delivered && self.runtime.has_plugins_ready() {
 			self.wake_plugins()?;
 
 			return Ok(true);
@@ -1257,8 +1127,8 @@ impl<B: NativeBackend> WasmHost<B> {
 		error: leptoskit_bridge::Error,
 	) {
 		if self
-			.store
-			.data_mut()
+			.runtime
+			.state_mut()
 			.plugins
 			.complete(id, Err(error))
 			.is_ok()
@@ -1296,24 +1166,10 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Plugin-aware guests export `leptoskit_plugins_ready()`. The callback
 	/// is fuel-metered and can update the UI through the usual rendering ABI.
 	pub fn wake_plugins(&mut self) -> Result<(), WasmError> {
-		let callback = *self
-			.plugins_ready
-			.as_ref()
-			.ok_or_else(|| WasmError::MissingExport("leptoskit_plugins_ready".to_owned()))?
-			.as_ref()
-			.map_err(|error| WasmError::Trap(error.to_string()))?;
+		self.runtime.check_plugins_ready()?;
 		self.refuel()?;
-		callback
-			.call(&mut self.store, ())
-			.map_err(|error| in_export("leptoskit_plugins_ready", error))?;
-
-		if let Some(poll) = &self.plugins_poll {
-			poll.as_ref()
-				.map_err(|error| WasmError::Trap(error.to_string()))?
-				.call(&mut self.store, ())
-				.map_err(|error| in_export("leptoskit_poll", error))?;
-		}
-
+		self.runtime.plugins_ready()?;
+		self.runtime.poll()?;
 		self.settle()
 	}
 
@@ -1330,16 +1186,16 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		let Some(system_back) = self.system_back_fn else {
+		if !self.runtime.has_system_back() {
 			return Ok(EventOutcome::Unhandled);
-		};
+		}
 
 		if !self.allow_render(self.committed_nodes()) {
 			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
 		}
 
 		self.refuel()?;
-		let went_back = system_back.call(&mut self.store, ())?;
+		let went_back = self.runtime.system_back()?;
 		self.settle()?;
 		Ok(if went_back == 1 {
 			EventOutcome::Handled
@@ -1353,20 +1209,13 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// settles them before the commit is drained, so an application never has
 	/// to flush them itself.
 	fn settle(&mut self) -> Result<(), WasmError> {
-		if let Some(flush) = &self.flush {
-			flush
-				.as_ref()
-				.map_err(|error| WasmError::Trap(error.to_string()))?
-				.call(&mut self.store, ())
-				.map_err(|error| in_export("leptoskit_flush", error))?;
-		}
-
+		self.runtime.flush()?;
 		self.drain_commit()
 	}
 
 	/// The number of commits the module has made.
 	pub fn commits(&self) -> u32 {
-		self.store.data().commits
+		self.runtime.state().commits
 	}
 
 	/// What the guest last sent for a committed node: its classes and, from
@@ -1374,7 +1223,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// the guest did not build, such as one inherited from a replaced guest
 	/// that has not committed yet.
 	pub fn wire_node(&self, node: NodeId) -> Option<&WireNode> {
-		let state = self.store.data();
+		let state = self.runtime.state();
 		let wire = state.wire_for_node(node.index())?;
 		state.nodes.get(&wire).map(|node| &node.wire)
 	}
@@ -1385,8 +1234,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// work is compared across builds: sum it over the entry points a frame
 	/// runs, and a build's total is its cost in interpreter work.
 	pub fn last_fuel_used(&self) -> u64 {
-		self.fuel_budget
-			.saturating_sub(self.store.get_fuel().unwrap_or(0))
+		self.fuel_budget.saturating_sub(self.runtime.fuel_left())
 	}
 
 	/// Sets the fuel granted to each later entry-point call, replacing
@@ -1404,11 +1252,9 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		self.refuel()?;
-		match self.main_fn {
-			Ok(typed) => typed.call(&mut self.store, ()),
-			Err(func) => func.call(&mut self.store, &[], &mut []),
-		}
-		.map_err(|error| in_export("leptoskit_main", error))?;
+		self.runtime
+			.main()
+			.map_err(|error| in_export("leptoskit_main", error))?;
 		self.drain_commit()?;
 		Ok(())
 	}
@@ -1452,7 +1298,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			_ => {}
 		}
 
-		let Some(wire_id) = self.store.data().wire_for_node(target.index()) else {
+		let Some(wire_id) = self.runtime.state().wire_for_node(target.index()) else {
 			return Ok(EventOutcome::Unhandled);
 		};
 		let mut ancestor = Some(target);
@@ -1495,34 +1341,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		};
 
 		self.refuel()?;
-		let result = match self.event_fn {
-			Ok(typed) => {
-				typed
-					.call(
-						&mut self.store,
-						(wire_id, kind.code(), ptr as i32, len as i32),
-					)
-					.map_err(|error| in_export("leptoskit_event", error))?
-			}
-			Err(func) => {
-				let mut results = [Val::I32(0)];
-				func.call(
-					&mut self.store,
-					&[
-						Val::I64(wire_id),
-						Val::I32(kind.code()),
-						Val::I32(ptr as i32),
-						Val::I32(len as i32),
-					],
-					&mut results,
-				)
-				.map_err(|error| in_export("leptoskit_event", error))?;
-				match results[0] {
-					Val::I32(value) => value,
-					_ => 0,
-				}
-			}
-		};
+		let result = self
+			.runtime
+			.event(wire_id, kind.code(), ptr as i32, len as i32)
+			.map_err(|error| in_export("leptoskit_event", error))?;
 		self.drain_commit()?;
 		Ok(if result == 1 {
 			EventOutcome::Handled
@@ -1600,69 +1422,45 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// that exports `leptoskit_clock` what time it is.
 	fn refuel(&mut self) -> Result<(), WasmError> {
 		self.check_backend()?;
-		self.store.data_mut().budget.refuel()?;
-		self.store
-			.set_fuel(self.fuel_budget)
-			.map_err(WasmError::from)?;
-
-		if let Some(clock) = self.clock_fn {
-			clock
-				.call(&mut self.store, unix_ms())
-				.map_err(|error| in_export("leptoskit_clock", error))?;
-		}
-
-		Ok(())
+		self.runtime.state_mut().budget.refuel()?;
+		self.runtime.set_fuel(self.fuel_budget)?;
+		self.runtime
+			.clock(unix_ms())
+			.map_err(|error| in_export("leptoskit_clock", error))
 	}
 
 	/// Writes bytes into the module's memory through its allocator, returning
 	/// the guest pointer and length.
 	fn write_into_wasm(&mut self, bytes: &[u8]) -> Result<(u32, u32), WasmError> {
-		let alloc = self
-			.alloc_fn
-			.ok_or_else(|| WasmError::MissingExport("leptoskit_alloc".to_owned()))?;
+		if !self.runtime.has_alloc() {
+			return Err(WasmError::MissingExport("leptoskit_alloc".to_owned()));
+		}
+
 		let len = u32::try_from(bytes.len())
 			.map_err(|_| WasmError::Trap("event payload exceeds 4 GiB".to_owned()))?;
 		self.refuel()?;
-		let ptr = match alloc {
-			Ok(typed) => {
-				typed
-					.call(&mut self.store, len as i32)
-					.map_err(|error| in_export("leptoskit_alloc", error))? as u32
-			}
-			Err(func) => {
-				let mut pointer = [Val::I32(0)];
-				func.call(&mut self.store, &[Val::I32(len as i32)], &mut pointer)
-					.map_err(|error| in_export("leptoskit_alloc", error))?;
-				let Val::I32(ptr) = pointer[0] else {
-					return Err(WasmError::Trap("allocator returned no pointer".to_owned()));
-				};
-				ptr as u32
-			}
-		};
+		let ptr = self
+			.runtime
+			.alloc(len)
+			.map_err(|error| in_export("leptoskit_alloc", error))?
+			.ok_or_else(|| WasmError::Trap("allocator returned no pointer".to_owned()))?;
 
 		if ptr == 0 {
 			return Err(WasmError::Trap("allocator refused the request".to_owned()));
 		}
 
-		let memory = self
-			.store
-			.data()
-			.memory
-			.ok_or_else(|| WasmError::MissingExport("memory".to_owned()))?;
-		memory
-			.write(&mut self.store, ptr as usize, bytes)
-			.map_err(|error| WasmError::Trap(error.to_string()))?;
+		self.runtime.write(ptr, bytes)?;
 		Ok((ptr, len))
 	}
 
 	/// The number of wire nodes in the committed tree.
 	fn committed_nodes(&self) -> usize {
-		self.store.data().committed.node_by_wire.len()
+		self.runtime.state().committed.node_by_wire.len()
 	}
 
 	/// Hands a pending commit to the surface and resyncs the id map.
 	fn drain_commit(&mut self) -> Result<(), WasmError> {
-		let Some(pending) = self.store.data_mut().pending.take() else {
+		let Some(pending) = self.runtime.state_mut().pending.take() else {
 			return Ok(());
 		};
 
@@ -1676,7 +1474,7 @@ impl<B: NativeBackend> WasmHost<B> {
 					);
 				}
 
-				let state = self.store.data_mut();
+				let state = self.runtime.state_mut();
 
 				match incremental::apply(&mut self.surface, state, patches) {
 					Ok(true) => {
@@ -1713,7 +1511,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		self.surface.set_owned_root(*tree);
-		let state = self.store.data_mut();
+		let state = self.runtime.state_mut();
 		state.committed.reset(root, structure);
 		state.relationships = self.surface.resolves_relationships();
 		self.resync_map();
@@ -1722,8 +1520,8 @@ impl<B: NativeBackend> WasmHost<B> {
 
 	/// Forgets the committed tree after a rejected patch, so the next commit
 	/// renders every node again instead of losing the rejected changes.
-	fn reject_patch(&mut self, error: wasmi::Error) -> WasmError {
-		self.store.data_mut().committed.root = None;
+	fn reject_patch(&mut self, error: HostTrap) -> WasmError {
+		self.runtime.state_mut().committed.root = None;
 		error.into()
 	}
 
@@ -1738,8 +1536,8 @@ impl<B: NativeBackend> WasmHost<B> {
 			.saturating_add(nodes.saturating_mul(2))
 			> MAX_RENDER_ALLOCATED_NODES
 		{
-			self.store
-				.data_mut()
+			self.runtime
+				.state_mut()
 				.budget
 				.stop("render allocation limit exceeded; reload the guest");
 
@@ -1751,7 +1549,7 @@ impl<B: NativeBackend> WasmHost<B> {
 
 	fn check_backend(&mut self) -> Result<(), WasmError> {
 		if let Some(error) = self.surface.backend().render_error() {
-			return Err(self.store.data_mut().budget.reject(error).into());
+			return Err(self.runtime.state_mut().budget.reject(error).into());
 		}
 
 		Ok(())
@@ -1760,7 +1558,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Pairs the committed surface nodes with the wire ids they were built
 	/// from, after a change that may have rebuilt widgets anywhere.
 	fn resync_map(&mut self) {
-		resync(&self.surface, self.store.data_mut());
+		resync(&self.surface, self.runtime.state_mut());
 	}
 }
 
@@ -1798,29 +1596,6 @@ fn resync<B: NativeBackend>(surface: &NativeSurface<B>, state: &mut HostState) {
 	debug_assert!(wire_ids.next().is_none(), "surface and wire tree diverged");
 }
 
-fn export_func(
-	instance: wasmi::Instance,
-	store: &Store<HostState>,
-	name: &str,
-) -> Result<wasmi::Func, WasmError> {
-	instance
-		.get_export(store, name)
-		.and_then(Extern::into_func)
-		.ok_or_else(|| WasmError::MissingExport(name.to_owned()))
-}
-
-fn caller_memory(caller: &mut Caller<'_, HostState>) -> Option<Memory> {
-	if let Some(memory) = caller.data().memory {
-		return Some(memory);
-	}
-
-	// A module's start function can call imports before instantiation returns.
-	// Cache its stable memory handle then, never a pointer invalidated by grow.
-	let memory = caller.get_export("memory").and_then(Extern::into_memory)?;
-	caller.data_mut().memory = Some(memory);
-	Some(memory)
-}
-
 /// The wall clock, in milliseconds since the Unix epoch, or zero when the
 /// system clock is before it.
 fn unix_ms() -> i64 {
@@ -1836,51 +1611,4 @@ fn serialize_value(value: &str) -> String {
 		r#"{{"value":{}}}"#,
 		serde_json::Value::String(value.to_owned())
 	)
-}
-
-/// Offers a module that exports `leptoskit_wire_features` the wire formats
-/// this host reads beyond those every host reads, before any other entry
-/// point. A module without the export sends only what every host reads.
-fn offer_wire_features(
-	instance: wasmi::Instance,
-	store: &mut Store<HostState>,
-) -> Result<(), WasmError> {
-	let Some(function) = instance
-		.get_export(&*store, "leptoskit_wire_features")
-		.and_then(Extern::into_func)
-	else {
-		return Ok(());
-	};
-	let function = function.typed::<i64, ()>(&*store).map_err(|_| {
-		WasmError::Compile("leptoskit_wire_features must take an i64 and return nothing".to_owned())
-	})?;
-	function.call(
-		&mut *store,
-		leptoskit_native::wire::READ_FEATURES.cast_signed(),
-	)?;
-	Ok(())
-}
-
-fn validate_abi(instance: wasmi::Instance, store: &mut Store<HostState>) -> Result<(), WasmError> {
-	if let Some(version_fn) = instance
-		.get_export(&*store, "leptoskit_abi_version")
-		.and_then(Extern::into_func)
-	{
-		let mut result = [Val::I32(0)];
-		version_fn.call(&mut *store, &[], &mut result)?;
-		let Val::I32(found) = result[0] else {
-			return Err(WasmError::Trap(
-				"leptoskit_abi_version must return an i32".to_owned(),
-			));
-		};
-		let found = found as u32;
-
-		if found != ABI_VERSION {
-			return Err(WasmError::AbiMismatch {
-				expected: ABI_VERSION,
-				found,
-			});
-		}
-	}
-	Ok(())
 }

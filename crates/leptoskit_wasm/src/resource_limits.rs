@@ -1,54 +1,31 @@
 //! Fixed per-host budgets for initial allocations and subsequent guest growth.
-
-use wasmi::ResourceLimiter;
-use wasmi_core::LimiterError;
+//!
+//! Each engine applies them through its own resource limiter, denying a
+//! growth past them with the error that engine reports as a refused
+//! allocation.
 
 use crate::MAX_MEMORY_BYTES;
 use crate::MAX_TABLE_ELEMENTS;
 
 /// A fresh host always carries the same bounds, including unexported resources.
 #[derive(Debug, Default)]
-pub(super) struct ResourceLimits;
+pub(crate) struct ResourceLimits;
 
-impl ResourceLimiter for ResourceLimits {
-	fn memory_growing(
-		&mut self,
-		_current: usize,
-		desired: usize,
-		_maximum: Option<usize>,
-	) -> Result<bool, LimiterError> {
-		if desired > MAX_MEMORY_BYTES {
-			return Err(LimiterError::ResourceLimiterDeniedAllocation);
-		}
+impl ResourceLimits {
+	/// Instances a host may create.
+	pub(crate) const INSTANCES: usize = 1;
+	/// Memories a host may create.
+	pub(crate) const MEMORIES: usize = 1;
+	/// Tables a host may create.
+	pub(crate) const TABLES: usize = 2;
 
-		Ok(true)
+	/// Whether a memory may grow to `desired` bytes.
+	pub(crate) const fn memory_allowed(desired: usize) -> bool {
+		desired <= MAX_MEMORY_BYTES
 	}
 
-	fn table_growing(
-		&mut self,
-		_current: usize,
-		desired: usize,
-		_maximum: Option<usize>,
-	) -> Result<bool, LimiterError> {
-		if desired > MAX_TABLE_ELEMENTS {
-			return Err(LimiterError::ResourceLimiterDeniedAllocation);
-		}
-
-		Ok(true)
-	}
-
-	// Keep the trait's default grow-failure callbacks: converting every failure
-	// into a limiter trap would hide OutOfFuel and change guest-declared
-	// maxima.
-	fn instances(&self) -> usize {
-		1
-	}
-
-	fn tables(&self) -> usize {
-		2
-	}
-
-	fn memories(&self) -> usize {
-		1
+	/// Whether a table may grow to `desired` elements.
+	pub(crate) const fn table_allowed(desired: usize) -> bool {
+		desired <= MAX_TABLE_ELEMENTS
 	}
 }

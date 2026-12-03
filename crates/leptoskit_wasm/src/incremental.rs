@@ -25,6 +25,7 @@ use leptoskit_yoga::NodeId;
 use super::FastHash;
 use super::HostNode;
 use super::HostState;
+use super::HostTrap;
 use super::MAX_TREE_DEPTH;
 use super::host_trap;
 
@@ -139,7 +140,7 @@ impl HostState {
 	/// must assemble the whole tree: nothing is committed yet, the root
 	/// changed, or the tree declares accessibility relationships, which
 	/// resolve across every node.
-	pub fn plan_patches(&mut self, root: i64) -> Result<Option<WirePatches>, wasmi::Error> {
+	pub fn plan_patches(&mut self, root: i64) -> Result<Option<WirePatches>, HostTrap> {
 		if self.committed.root != Some(root) || self.relationships {
 			return Ok(None);
 		}
@@ -241,7 +242,7 @@ impl HostState {
 	/// Whether a changed node is both committed and still in the tree under
 	/// `root`. Nodes outside either are covered by a changed ancestor's
 	/// child list, or are not shown at all.
-	fn is_patchable(&mut self, id: i64, root: i64) -> Result<bool, wasmi::Error> {
+	fn is_patchable(&mut self, id: i64, root: i64) -> Result<bool, HostTrap> {
 		if !self.committed.node_by_wire.contains_key(&id) || !self.nodes.contains_key(&id) {
 			return Ok(false);
 		}
@@ -333,20 +334,20 @@ impl HostState {
 		false
 	}
 
-	fn charge_node(&mut self, id: i64) -> Result<(), wasmi::Error> {
+	fn charge_node(&mut self, id: i64) -> Result<(), HostTrap> {
 		let bytes = self.nodes.get(&id).map_or(0, |node| node.property_bytes);
 		self.budget.charge(256 + bytes)
 	}
 
 	/// The element for one wire node, without children.
-	pub fn element_for(&self, id: i64) -> Result<Element, wasmi::Error> {
+	pub fn element_for(&self, id: i64) -> Result<Element, HostTrap> {
 		let Some(node) = self.nodes.get(&id) else {
 			return Ok(Element::new(NativeKind::View));
 		};
 		Self::element_from_node(id, node)
 	}
 
-	fn element_from_node(id: i64, node: &HostNode) -> Result<Element, wasmi::Error> {
+	fn element_from_node(id: i64, node: &HostNode) -> Result<Element, HostTrap> {
 		// The wire id is the guest node's identity: keyed by it, a child the
 		// guest moved keeps its widget instead of rebinding its neighbour's.
 		let mut element = Element::new(node.kind.unwrap_or(NativeKind::View)).key(id);
@@ -380,7 +381,7 @@ impl HostState {
 		root: i64,
 		charge: bool,
 		changed_below: Option<&HashSet<i64, FastHash>>,
-	) -> Result<(Element, Structure, Vec<i64>), wasmi::Error> {
+	) -> Result<(Element, Structure, Vec<i64>), HostTrap> {
 		let mut structure: Structure = Vec::new();
 		let mut kept = Vec::new();
 		// The path from the root to the node being built: each element still
@@ -459,7 +460,7 @@ pub(super) fn apply<B: NativeBackend>(
 	surface: &mut NativeSurface<B>,
 	state: &mut HostState,
 	patches: WirePatches,
-) -> Result<bool, wasmi::Error> {
+) -> Result<bool, HostTrap> {
 	let WirePatches {
 		mut sources,
 		regions,

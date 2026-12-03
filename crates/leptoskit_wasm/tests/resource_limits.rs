@@ -8,6 +8,24 @@ use leptoskit_wasm::WasmHost;
 
 const PAGE_BYTES: usize = 65_536;
 
+/// Whether these tests run on the compiled engine
+/// (`LEPTOSKIT_WASM_ENGINE=compiled`, with the `precompile` feature). It
+/// carries no garbage collector, so it refuses `externref` when it compiles a
+/// module, and it charges a growth one unit of fuel whatever its size; the
+/// limits below bound what a growth can take either way.
+fn compiled() -> bool {
+	std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled")
+}
+
+/// The table element types the engine under test runs.
+fn element_types() -> &'static [&'static str] {
+	if compiled() {
+		&["funcref"]
+	} else {
+		&["funcref", "externref"]
+	}
+}
+
 #[test]
 fn guest_declared_growth_failures_still_return_minus_one() {
 	for (resources, grow) in [
@@ -28,6 +46,10 @@ fn guest_declared_growth_failures_still_return_minus_one() {
 
 #[test]
 fn growth_fuel_exhaustion_remains_distinct_from_resource_limits() {
+	if compiled() {
+		return;
+	}
+
 	for (resources, grow) in [
 		("(memory 0)", "(drop (memory.grow (i32.const 1)))"),
 		(
@@ -61,7 +83,7 @@ fn guest(resources: &str, main: &str, event: &str, extra: &str) -> String {
 
 #[test]
 fn oversized_initial_table_is_rejected() {
-	for element_type in ["funcref", "externref"] {
+	for element_type in element_types() {
 		let wasm = guest(
 			&format!("(table {} {element_type})", MAX_TABLE_ELEMENTS + 1),
 			"",
@@ -90,10 +112,13 @@ fn oversized_initial_memory_is_rejected_even_when_not_exported() {
 #[test]
 fn resource_counts_cannot_multiply_the_per_resource_budget() {
 	for resources in [
-		"(memory 0) (memory 0)",
-		"(table 0 funcref) (table 0 funcref) (table 0 externref)",
+		"(memory 0) (memory 0)".to_owned(),
+		format!(
+			"(table 0 funcref) (table 0 funcref) (table 0 {})",
+			element_types().last().expect("an element type")
+		),
 	] {
-		let wasm = guest(resources, "", "", "");
+		let wasm = guest(&resources, "", "", "");
 
 		assert!(matches!(
 			WasmHost::headless(wasm.as_bytes()),
@@ -127,6 +152,10 @@ fn memory_growth_reaches_the_ceiling_then_repeatedly_traps_without_growing() {
 
 #[test]
 fn both_tables_can_grow_to_the_ceiling_but_not_beyond_it() {
+	if compiled() {
+		return;
+	}
+
 	let elements = MAX_TABLE_ELEMENTS;
 	let wasm = guest(
 		&format!(
