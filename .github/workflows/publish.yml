@@ -9,6 +9,10 @@ name: publish
 # because a registry that accepted some crates and then failed needs a way to finish rather than a
 # new release.
 #
+# A one-time dispatch mode (`adapter_backfill_revision` with `tag: v0.4.0` on `main`) rehearses and
+# publishes `solana_kit_leptoskit` 0.4.0 alone via trusted publishing without running any
+# full-release job; remove it after the 0.5.0 release.
+#
 # # Authentication
 #
 # Publishing prefers trusted publishing and falls back to a long-lived token. The registry is asked
@@ -41,6 +45,11 @@ on:
         required: false
         type: boolean
         default: false
+      adapter_backfill_revision:
+        description: "Full 40-character commit SHA on main to publish solana_kit_leptoskit from"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -58,6 +67,7 @@ jobs:
   # fails in seconds rather than after a full build.
   validate:
     name: validate
+    if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -178,6 +188,7 @@ jobs:
   sdk-acceptance:
     name: verify generated SDKs before publication
     needs: validate
+    if: (inputs.adapter_backfill_revision || '') == ''
     uses: ./.github/workflows/sdk-acceptance.yml
     with:
       revision: ${{ needs.validate.outputs.revision }}
@@ -185,6 +196,7 @@ jobs:
   project-acceptance:
     name: verify generated projects before publication
     needs: validate
+    if: (inputs.adapter_backfill_revision || '') == ''
     uses: ./.github/workflows/project-acceptance.yml
     with:
       revision: ${{ needs.validate.outputs.revision }}
@@ -199,6 +211,7 @@ jobs:
   devtools-ui:
     name: build the DevTools interface
     needs: [validate, sdk-acceptance, project-acceptance]
+    if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     # The admin pages' client builds here too.
     timeout-minutes: 60
@@ -319,6 +332,7 @@ jobs:
   upload-assets:
     name: build ${{ matrix.target }}
     needs: [validate, devtools-ui]
+    if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ${{ matrix.os }}
     # Five dist-profile (full LTO) binaries built sequentially take ~75-100 minutes on Windows and macOS runners.
     timeout-minutes: 150
@@ -579,7 +593,7 @@ jobs:
   attest-assets:
     name: attest release assets
     needs: [validate, upload-assets]
-    if: inputs.dry_run != true
+    if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -649,6 +663,7 @@ jobs:
   validate-crates:
     name: validate packaged crates and consumers
     needs: [validate, devtools-ui]
+    if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -752,7 +767,7 @@ jobs:
   publish-crates:
     name: publish crates
     needs: [validate, attest-assets, devtools-ui, validate-crates]
-    if: inputs.dry_run != true
+    if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: publisher
@@ -893,7 +908,7 @@ jobs:
   cloud-images:
     name: build cloud release images
     needs: [validate, finalize-release]
-    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true'
+    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true' && (inputs.adapter_backfill_revision || '') == ''
     permissions:
       contents: read
       packages: write
@@ -909,7 +924,7 @@ jobs:
   deploy-cloud-release:
     name: dispatch the cloud production rollout
     needs: [validate, finalize-release, cloud-images]
-    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true'
+    if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true' && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-24.04
     # The protected workflow can wait behind one live rollout (about 107
     # minutes) and then take about 107 minutes of its own; the script stops at
@@ -945,7 +960,7 @@ jobs:
   finalize-release:
     name: publish the github release
     needs: [validate, upload-assets, attest-assets, publish-crates]
-    if: inputs.dry_run != true
+    if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1000,7 +1015,7 @@ jobs:
   deploy-website:
     name: deploy the website
     needs: [validate, finalize-release]
-    if: inputs.dry_run != true
+    if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -1110,3 +1125,439 @@ jobs:
             exit 1
           fi
           echo "Website deployment for ${RELEASE_TAG}: ${url}" >> "$GITHUB_STEP_SUMMARY"
+
+  # One-time backfill for `solana_kit_leptoskit` 0.4.0.
+  # LeptosKit `v0.4.0` was tagged and published before the adapter joined the lockstep release
+  # group; this two-job dispatch mode rehearses and publishes `solana_kit_leptoskit` 0.4.0 alone
+  # from a reviewed commit on `main` using crates.io trusted publishing, without re-running any
+  # full-release job or touching `v0.4.0`. Remove both jobs and the `adapter_backfill_revision`
+  # input after the 0.5.0 release.
+  adapter-backfill-rehearsal:
+    name: rehearse solana_kit_leptoskit 0.4.0 backfill
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.adapter_backfill_revision || '') != '' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.guard.outputs.revision }}
+      already_published: ${{ steps.index-check.outputs.already_published }}
+      crate_sha256: ${{ steps.rehearse.outputs.crate_sha256 }}
+    steps:
+      - name: validate backfill inputs
+        id: guard
+        shell: bash
+        env:
+          BACKFILL_TAG: ${{ inputs.tag }}
+          BACKFILL_REVISION: ${{ inputs.adapter_backfill_revision }}
+        run: |
+          set -euo pipefail
+          if [ "$BACKFILL_TAG" != "v0.4.0" ]; then
+            echo "::error::Adapter backfill only supports tag v0.4.0 (got '${BACKFILL_TAG}')."
+            exit 1
+          fi
+          if ! [[ "$BACKFILL_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::adapter_backfill_revision must be a full 40-character lowercase hex SHA (got '${BACKFILL_REVISION}')."
+            exit 1
+          fi
+          echo "revision=${BACKFILL_REVISION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.guard.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: verify revision ancestry on main
+        shell: bash
+        env:
+          BACKFILL_REVISION: ${{ steps.guard.outputs.revision }}
+        run: |
+          set -euo pipefail
+          head_commit="$(git rev-parse HEAD)"
+          if [ "$head_commit" != "$BACKFILL_REVISION" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match requested revision ${BACKFILL_REVISION}."
+            exit 1
+          fi
+          if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+            echo "::error::refs/remotes/origin/main is missing from the checkout."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$head_commit" refs/remotes/origin/main; then
+            echo "::error::Revision ${head_commit} is not an ancestor of origin/main."
+            exit 1
+          fi
+          if ! git rev-parse --verify "refs/tags/v0.4.0^{commit}" >/dev/null 2>&1; then
+            echo "::error::refs/tags/v0.4.0 is missing from the checkout."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "refs/tags/v0.4.0^{commit}" "$head_commit"; then
+            echo "::error::Tag refs/tags/v0.4.0 is not an ancestor of revision ${head_commit}."
+            exit 1
+          fi
+          echo "Verified: ${head_commit} is on origin/main and descends from refs/tags/v0.4.0."
+
+      - name: verify adapter version and publishability
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="$(cargo metadata --no-deps --format-version 1 \
+            | jq -ce '.packages[] | select(.name == "solana_kit_leptoskit")')"
+          version="$(jq -r '.version' <<<"$pkg")"
+          if [ "$version" != "0.4.0" ]; then
+            echo "::error::solana_kit_leptoskit version is '${version}', expected '0.4.0'."
+            exit 1
+          fi
+          if ! jq -e '.publish != []' <<<"$pkg" >/dev/null; then
+            echo "::error::solana_kit_leptoskit is marked publish = false."
+            exit 1
+          fi
+          echo "Verified: solana_kit_leptoskit is version ${version} and publishable."
+
+      - name: check whether 0.4.0 is already published
+        id: index-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          index_file="$RUNNER_TEMP/solana_kit_leptoskit.index"
+          status="$(curl -sSL --retry 3 -H 'Cache-Control: no-cache' -o "$index_file" -w '%{http_code}' \
+            "https://index.crates.io/so/la/solana_kit_leptoskit")"
+          if [ "$status" = "200" ]; then
+            if jq -se 'any(.[]; .vers == "0.4.0")' "$index_file" >/dev/null; then
+              echo "solana_kit_leptoskit 0.4.0 is already published on crates.io; nothing to do."
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
+              echo "solana_kit_leptoskit 0.4.0 is already published on crates.io; skipped backfill." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          elif [ "$status" != "404" ]; then
+            echo "::error::Failed to query crates.io sparse index (HTTP ${status})."
+            exit 1
+          fi
+          echo "already_published=false" >> "$GITHUB_OUTPUT"
+          echo "solana_kit_leptoskit 0.4.0 is not yet present in the crates.io sparse index."
+
+      - name: install rust
+        if: steps.index-check.outputs.already_published != 'true'
+        uses: ./.github/actions/rust
+
+      - name: install the libraries the crates link
+        if: steps.index-check.outputs.already_published != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libasound2-dev pkg-config
+
+      - name: package and inspect solana_kit_leptoskit against crates.io
+        id: rehearse
+        if: steps.index-check.outputs.already_published != 'true'
+        shell: bash
+        env:
+          BACKFILL_REVISION: ${{ steps.guard.outputs.revision }}
+        run: |
+          set -euo pipefail
+          cargo package -p solana_kit_leptoskit --locked --all-features
+
+          target_dir="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)"
+          crate_path="${target_dir}/package/solana_kit_leptoskit-0.4.0.crate"
+          if [ ! -f "$crate_path" ]; then
+            echo "::error::Expected packaged archive at ${crate_path}."
+            exit 1
+          fi
+
+          out_dir="$RUNNER_TEMP/adapter-backfill"
+          mkdir -p "$out_dir"
+          cp "$crate_path" "$out_dir/solana_kit_leptoskit-0.4.0.crate"
+          (cd "$out_dir" && sha256sum "solana_kit_leptoskit-0.4.0.crate" > "solana_kit_leptoskit-0.4.0.crate.sha256")
+
+          CRATE_PATH="$crate_path" python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import tarfile
+          import tomllib
+
+          REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+          crate_path = Path(os.environ["CRATE_PATH"])
+          revision = os.environ["BACKFILL_REVISION"]
+          root = "solana_kit_leptoskit-0.4.0"
+
+          with crate_path.open("rb") as stream:
+              archive_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+
+          with tarfile.open(crate_path, "r:gz") as bundle:
+              members = {}
+              for member in bundle.getmembers():
+                  path = PurePosixPath(member.name)
+                  if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] != root:
+                      raise SystemExit(f"unexpected archive member: {member.name}")
+                  members[member.name] = member
+
+              def read_text(rel_path):
+                  full = f"{root}/{rel_path}"
+                  member = members.get(full)
+                  if member is None or not member.isfile():
+                      raise SystemExit(f"missing required archive file: {full}")
+                  with bundle.extractfile(member) as stream:
+                      return stream.read().decode("utf-8")
+
+              manifest = tomllib.loads(read_text("Cargo.toml"))
+              vcs = json.loads(read_text(".cargo_vcs_info.json"))
+              lock = tomllib.loads(read_text("Cargo.lock"))
+
+              # (d) Android Kotlin source file and runtime metadata
+              if f"{root}/android/MwaPlatform.kt" not in members or not members[f"{root}/android/MwaPlatform.kt"].isfile():
+                  raise SystemExit("archive is missing android/MwaPlatform.kt")
+
+          pkg = manifest.get("package", {})
+          if pkg.get("name") != "solana_kit_leptoskit" or pkg.get("version") != "0.4.0":
+              raise SystemExit(f"unexpected package identity: {pkg.get('name')} {pkg.get('version')}")
+
+          if vcs.get("git", {}).get("sha1") != revision:
+              raise SystemExit(f".cargo_vcs_info.json revision {vcs.get('git', {}).get('sha1')} != {revision}")
+
+          runtime_meta = pkg.get("metadata", {}).get("leptoskit", {}).get("runtime", {})
+          android_deps = runtime_meta.get("android-source-dependencies")
+          if android_deps != ["solana_kit_native"]:
+              raise SystemExit(f"unexpected android-source-dependencies: {android_deps!r}")
+
+          if "patch" in manifest or "replace" in manifest:
+              raise SystemExit("normalized Cargo.toml must not contain [patch] or [replace]")
+
+          dep_tables = []
+          for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+              if section in manifest:
+                  dep_tables.append((section, manifest[section]))
+          for cfg, target_table in manifest.get("target", {}).items():
+              for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+                  if section in target_table:
+                      dep_tables.append((f"target.{cfg}.{section}", target_table[section]))
+
+          leptoskit_deps = set()
+          solana_kit_deps = set()
+          for section, table in dep_tables:
+              for key, spec in table.items():
+                  if isinstance(spec, str):
+                      crate_name = key
+                      req = spec
+                  elif isinstance(spec, dict):
+                      for forbidden in ("path", "git", "branch", "tag", "rev"):
+                          if forbidden in spec:
+                              raise SystemExit(f"{section}.{key} has forbidden '{forbidden}' field")
+                      crate_name = spec.get("package", key)
+                      req = spec.get("version")
+                  else:
+                      raise SystemExit(f"{section}.{key} has unexpected spec type: {type(spec).__name__}")
+
+                  if crate_name.startswith("leptoskit"):
+                      if req != "0.4.0":
+                          raise SystemExit(f"{section}.{key} ({crate_name}) has requirement {req!r}, expected '0.4.0'")
+                      leptoskit_deps.add(crate_name)
+                  elif crate_name.startswith("solana_kit_"):
+                      solana_kit_deps.add(crate_name)
+
+          if not leptoskit_deps:
+              raise SystemExit("no leptoskit* dependencies found in normalized Cargo.toml")
+          if not solana_kit_deps:
+              raise SystemExit("no solana_kit_* dependencies found in normalized Cargo.toml")
+
+          locked_by_name = {}
+          for entry in lock.get("package", []):
+              locked_by_name.setdefault(entry["name"], []).append(entry)
+
+          self_entries = locked_by_name.get("solana_kit_leptoskit", [])
+          if len(self_entries) != 1 or self_entries[0].get("version") != "0.4.0" or self_entries[0].get("source") is not None:
+              raise SystemExit(f"unexpected root entry in packaged Cargo.lock: {self_entries!r}")
+
+          resolved_leptoskit = {}
+          resolved_solana = {}
+
+          for dep in sorted(leptoskit_deps):
+              if dep not in locked_by_name:
+                  raise SystemExit(f"direct dependency {dep} missing from packaged Cargo.lock")
+          for dep in sorted(solana_kit_deps):
+              if dep not in locked_by_name:
+                  raise SystemExit(f"direct dependency {dep} missing from packaged Cargo.lock")
+
+          for name, entries in sorted(locked_by_name.items()):
+              if name.startswith("leptoskit"):
+                  for entry in entries:
+                      if entry.get("version") != "0.4.0" or entry.get("source") != REGISTRY:
+                          raise SystemExit(
+                              f"packaged Cargo.lock resolved {name} to version={entry.get('version')!r} source={entry.get('source')!r}"
+                          )
+                  resolved_leptoskit[name] = sorted({entry["version"] for entry in entries})
+              elif name.startswith("solana_kit_") and name != "solana_kit_leptoskit":
+                  for entry in entries:
+                      if entry.get("source") != REGISTRY:
+                          raise SystemExit(
+                              f"packaged Cargo.lock resolved {name} from non-registry source={entry.get('source')!r}"
+                          )
+                  resolved_solana[name] = sorted({entry["version"] for entry in entries})
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              output.write(f"crate_sha256={archive_sha256}\n")
+
+          summary_lines = [
+              "### solana_kit_leptoskit 0.4.0 backfill rehearsal",
+              "",
+              f"- **Version:** `0.4.0`",
+              f"- **Revision:** `{revision}`",
+              f"- **Archive:** `solana_kit_leptoskit-0.4.0.crate`",
+              f"- **SHA-256:** `{archive_sha256}`",
+              "",
+              "#### Resolved `leptoskit*` crates (crates.io)",
+              *[f"- `{name}`: {', '.join(versions)}" for name, versions in resolved_leptoskit.items()],
+              "",
+              "#### Resolved `solana_kit_*` crates (crates.io)",
+              *[f"- `{name}`: {', '.join(versions)}" for name, versions in resolved_solana.items()],
+              "",
+          ]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write("\n".join(summary_lines))
+
+          print(f"Verified solana_kit_leptoskit-0.4.0.crate (sha256: {archive_sha256})")
+          PY
+
+      - name: upload rehearsed adapter archive
+        if: steps.index-check.outputs.already_published != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solana-kit-leptoskit-0.4.0-crate
+          path: ${{ runner.temp }}/adapter-backfill
+          if-no-files-found: error
+
+  publish-adapter-backfill:
+    name: publish solana_kit_leptoskit 0.4.0 backfill
+    needs: adapter-backfill-rehearsal
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.adapter_backfill_revision || '') != '' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.dry_run != true &&
+      needs.adapter-backfill-rehearsal.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: publisher
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.adapter-backfill-rehearsal.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: verify revision ancestry and rehearsed checksum
+        shell: bash
+        env:
+          BACKFILL_TAG: ${{ inputs.tag }}
+          BACKFILL_REVISION: ${{ inputs.adapter_backfill_revision }}
+          REHEARSED_REVISION: ${{ needs.adapter-backfill-rehearsal.outputs.revision }}
+          EXPECTED_SHA256: ${{ needs.adapter-backfill-rehearsal.outputs.crate_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ "$BACKFILL_TAG" != "v0.4.0" ]; then
+            echo "::error::Adapter backfill only supports tag v0.4.0 (got '${BACKFILL_TAG}')."
+            exit 1
+          fi
+          if ! [[ "$BACKFILL_REVISION" =~ ^[0-9a-f]{40}$ ]] || [ "$BACKFILL_REVISION" != "$REHEARSED_REVISION" ]; then
+            echo "::error::Revision mismatch between input '${BACKFILL_REVISION}' and rehearsal '${REHEARSED_REVISION}'."
+            exit 1
+          fi
+          if ! [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing or malformed rehearsed archive SHA-256 '${EXPECTED_SHA256}'."
+            exit 1
+          fi
+          head_commit="$(git rev-parse HEAD)"
+          if [ "$head_commit" != "$BACKFILL_REVISION" ]; then
+            echo "::error::Checked-out commit ${head_commit} does not match requested revision ${BACKFILL_REVISION}."
+            exit 1
+          fi
+          if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+            echo "::error::refs/remotes/origin/main is missing from the checkout."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$head_commit" refs/remotes/origin/main; then
+            echo "::error::Revision ${head_commit} is not an ancestor of origin/main."
+            exit 1
+          fi
+          if ! git rev-parse --verify "refs/tags/v0.4.0^{commit}" >/dev/null 2>&1; then
+            echo "::error::refs/tags/v0.4.0 is missing from the checkout."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "refs/tags/v0.4.0^{commit}" "$head_commit"; then
+            echo "::error::Tag refs/tags/v0.4.0 is not an ancestor of revision ${head_commit}."
+            exit 1
+          fi
+          echo "Verified: ${head_commit} is on origin/main and descends from refs/tags/v0.4.0."
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: require the exact rehearsed package archive
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.adapter-backfill-rehearsal.outputs.crate_sha256 }}
+        run: |
+          set -euo pipefail
+          cargo package -p solana_kit_leptoskit --locked --no-verify
+          target_dir="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)"
+          crate_path="${target_dir}/package/solana_kit_leptoskit-0.4.0.crate"
+          actual_sha256="$(sha256sum "$crate_path" | awk '{print $1}')"
+          if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Repackaged archive SHA-256 (${actual_sha256}) differs from rehearsed SHA-256 (${EXPECTED_SHA256})."
+            exit 1
+          fi
+          echo "Repackaged archive matches rehearsed SHA-256: ${actual_sha256}"
+
+      - name: request a crates.io credential via OIDC
+        id: oidc
+        uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+
+      - name: publish solana_kit_leptoskit 0.4.0 via trusted publishing
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.oidc.outputs.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::crates.io OIDC exchange returned an empty credential."
+            exit 1
+          fi
+          cargo publish -p solana_kit_leptoskit --locked --no-verify
+
+      - name: verify published checksum in crates.io sparse index
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.adapter-backfill-rehearsal.outputs.crate_sha256 }}
+        run: |
+          set -euo pipefail
+          index_file="$RUNNER_TEMP/solana_kit_leptoskit-published.index"
+          for attempt in $(seq 1 30); do
+            status="$(curl -sSL --retry 3 -H 'Cache-Control: no-cache' -o "$index_file" -w '%{http_code}' \
+              "https://index.crates.io/so/la/solana_kit_leptoskit")"
+            if [ "$status" = "200" ]; then
+              cksum="$(jq -r 'select(.vers == "0.4.0") | .cksum' "$index_file" | tail -n 1)"
+              if [ -n "$cksum" ]; then
+                if [ "$cksum" != "$EXPECTED_SHA256" ]; then
+                  echo "::error::crates.io index cksum for solana_kit_leptoskit 0.4.0 (${cksum}) does not match rehearsed SHA-256 (${EXPECTED_SHA256})."
+                  exit 1
+                fi
+                echo "Verified crates.io sparse index entry for solana_kit_leptoskit 0.4.0 (cksum: ${cksum})."
+                echo "Published \`solana_kit_leptoskit\` 0.4.0 to crates.io (cksum: \`${cksum}\`)." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            elif [ "$status" != "404" ]; then
+              echo "::warning::crates.io sparse index returned HTTP ${status} on attempt ${attempt}/30."
+            fi
+            echo "Waiting for solana_kit_leptoskit 0.4.0 in crates.io sparse index (attempt ${attempt}/30)..."
+            sleep 10
+          done
+          echo "::error::Timed out waiting for solana_kit_leptoskit 0.4.0 to appear in crates.io sparse index."
+          exit 1
