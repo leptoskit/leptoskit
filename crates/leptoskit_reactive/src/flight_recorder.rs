@@ -186,6 +186,7 @@ impl RingBuffer {
 }
 
 thread_local! {
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static RECORDER: RefCell<RingBuffer> = const { RefCell::new(RingBuffer::new()) };
 }
 

@@ -14,8 +14,10 @@ use crate::Color;
 use crate::hash::FastHash;
 
 thread_local! {
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static COLORS: RefCell<HashMap<Box<str>, Color, FastHash>> =
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static LENGTHS: RefCell<HashMap<Box<str>, ThemeLength, FastHash>> =
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 }
