@@ -86,11 +86,12 @@ pub fn VirtualList(
 	item: impl Fn(&VirtualItem) -> Element,
 ) -> Result<Element, InvalidEstimate> {
 	let items = virtualizer.items()?;
+	let total_size = virtualizer.total_size()?;
 	let set_size = aria_count(virtualizer.count());
 	// The rows go in with one `children` call, which reserves the list once
 	// and writes each row straight into it, instead of moving the content
 	// element through a `child` call per row.
-	let content = content_sized(virtualizer.total_size()?, axis)
+	let content = content_sized(total_size, axis)
 		.recycle_children()
 		.children(items.iter().map(|virtual_item| {
 			// A memoized item keeps its row too while the row stays where it
@@ -109,7 +110,11 @@ pub fn VirtualList(
 					.aria_set_size(set_size)
 					.child(item)
 			})
-		}));
+		}))
+		// A scroll within the window keeps every row, and with them the
+		// content: the guest skips the whole window instead of matching a
+		// stand-in per row.
+		.memo_children((axis == Axis::Vertical, total_size.to_bits()));
 
 	let list = ScrollView()
 		.role(Role::List)
