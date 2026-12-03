@@ -35,7 +35,7 @@ precompress = true
 
 # Screens use view! markup, matching the other examples and public guides.
 [lint]
-markup = "view"
+markup = "builder"
 
 # The file router: `leptoskit dev`, `build`, and `native` regenerate
 # `commonplace_app/src/routes.rs` from `commonplace_app/src/routes/`.

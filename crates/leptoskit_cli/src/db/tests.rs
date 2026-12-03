@@ -1071,19 +1071,17 @@ fn postgres_live_check_reports_changed_and_missing_catalog_objects() {
 		"plpgsql",
 		"BEGIN RETURN NEW; END;",
 	);
-	let trigger = |table: TableName, name: &str| {
-		Trigger {
-			name: name.into(),
-			table,
-			timing: TriggerTiming::After,
-			events: vec![TriggerEvent::Insert],
-			deferred: false,
-			columns: vec!["id".into()],
-			action: TriggerAction::Function {
-				function: function.name.clone(),
-				arguments: Vec::new(),
-			},
-		}
+	let trigger = |table: TableName, name: &str| Trigger {
+		name: name.into(),
+		table,
+		timing: TriggerTiming::After,
+		events: vec![TriggerEvent::Insert],
+		deferred: false,
+		columns: vec!["id".into()],
+		action: TriggerAction::Function {
+			function: function.name.clone(),
+			arguments: Vec::new(),
+		},
 	};
 	let mut schema = users(Dialect::Postgres, Vec::new()).with_routines(
 		vec![Sequence::new(TableName::namespaced(
@@ -1481,68 +1479,52 @@ esac
 
 		let command = match command.as_str() {
 			"migrate" => DbCommand::Migrate { url: url() },
-			"rollback" => {
-				DbCommand::Rollback {
-					url: url(),
-					steps: std::env::var("LEPTOSKIT_TEST_DB_STEPS")
-						.ok()
-						.and_then(|steps| steps.parse().ok())
-						.unwrap_or(1),
-					yes,
-				}
-			}
+			"rollback" => DbCommand::Rollback {
+				url: url(),
+				steps: std::env::var("LEPTOSKIT_TEST_DB_STEPS")
+					.ok()
+					.and_then(|steps| steps.parse().ok())
+					.unwrap_or(1),
+				yes,
+			},
 			"reset" => DbCommand::Reset { url: url(), yes },
 			"status" => DbCommand::Status { url: url() },
-			"check" => {
-				DbCommand::Check {
-					live: std::env::var("LEPTOSKIT_TEST_DB_LIVE").as_deref() == Ok("1"),
-					url: url(),
-				}
-			}
-			"push" => {
-				DbCommand::Push {
-					url: url(),
+			"check" => DbCommand::Check {
+				live: std::env::var("LEPTOSKIT_TEST_DB_LIVE").as_deref() == Ok("1"),
+				url: url(),
+			},
+			"push" => DbCommand::Push {
+				url: url(),
+				allow_destructive: yes,
+				drop_packs: Vec::new(),
+			},
+			"create" => DbCommand::Migration {
+				command: MigrationCommand::Create {
+					name: std::env::var("LEPTOSKIT_TEST_DB_NAME")
+						.unwrap_or_else(|_| "add column".into()),
 					allow_destructive: yes,
+					no_renames: std::env::var("LEPTOSKIT_TEST_DB_NO_RENAMES").as_deref() == Ok("1"),
+					empty: std::env::var("LEPTOSKIT_TEST_DB_EMPTY").as_deref() == Ok("1"),
 					drop_packs: Vec::new(),
-				}
-			}
-			"create" => {
-				DbCommand::Migration {
-					command: MigrationCommand::Create {
-						name: std::env::var("LEPTOSKIT_TEST_DB_NAME")
-							.unwrap_or_else(|_| "add column".into()),
-						allow_destructive: yes,
-						no_renames: std::env::var("LEPTOSKIT_TEST_DB_NO_RENAMES").as_deref()
-							== Ok("1"),
-						empty: std::env::var("LEPTOSKIT_TEST_DB_EMPTY").as_deref() == Ok("1"),
-						drop_packs: Vec::new(),
-					},
-				}
-			}
-			"consolidate" => {
-				DbCommand::Migration {
-					command: MigrationCommand::Consolidate {
-						keep: Vec::new(),
-						no_renames: std::env::var("LEPTOSKIT_TEST_DB_NO_RENAMES").as_deref()
-							== Ok("1"),
-						drop_packs: Vec::new(),
-					},
-				}
-			}
-			"branch" => {
-				DbCommand::Branch {
-					command: BranchCommand::List,
-				}
-			}
-			"release" => {
-				DbCommand::Release {
-					command: ReleaseCommand::Record {
-						version: std::env::var("LEPTOSKIT_TEST_DB_VERSION")
-							.unwrap_or_else(|_| "1.4.0".into()),
-						id: std::env::var("LEPTOSKIT_TEST_DB_RELEASE_ID").ok(),
-					},
-				}
-			}
+				},
+			},
+			"consolidate" => DbCommand::Migration {
+				command: MigrationCommand::Consolidate {
+					keep: Vec::new(),
+					no_renames: std::env::var("LEPTOSKIT_TEST_DB_NO_RENAMES").as_deref() == Ok("1"),
+					drop_packs: Vec::new(),
+				},
+			},
+			"branch" => DbCommand::Branch {
+				command: BranchCommand::List,
+			},
+			"release" => DbCommand::Release {
+				command: ReleaseCommand::Record {
+					version: std::env::var("LEPTOSKIT_TEST_DB_VERSION")
+						.unwrap_or_else(|_| "1.4.0".into()),
+					id: std::env::var("LEPTOSKIT_TEST_DB_RELEASE_ID").ok(),
+				},
+			},
 			other => panic!("unknown command {other}"),
 		};
 
@@ -2474,27 +2456,25 @@ fn live_checks_name_the_tables_and_columns_they_warn_about() {
 		],
 		vec!["id".into()],
 	);
-	let trigger = |name: &str, columns: Vec<String>, capture: bool| {
-		Trigger {
-			name: name.into(),
-			table: table.clone(),
-			timing: TriggerTiming::After,
-			events: vec![TriggerEvent::Insert],
-			deferred: false,
-			columns,
+	let trigger = |name: &str, columns: Vec<String>, capture: bool| Trigger {
+		name: name.into(),
+		table: table.clone(),
+		timing: TriggerTiming::After,
+		events: vec![TriggerEvent::Insert],
+		deferred: false,
+		columns,
 
-			action: if capture {
-				TriggerAction::Function {
-					function: leptoskit_db_schema::live::capture_function(),
-					arguments: Vec::new(),
-				}
-			} else {
-				TriggerAction::Statements {
-					when: None,
-					sql: "SELECT 1;".into(),
-				}
-			},
-		}
+		action: if capture {
+			TriggerAction::Function {
+				function: leptoskit_db_schema::live::capture_function(),
+				arguments: Vec::new(),
+			}
+		} else {
+			TriggerAction::Statements {
+				when: None,
+				sql: "SELECT 1;".into(),
+			}
+		},
 	};
 	let schema = Schema::new(Dialect::Sqlite, vec![notes]).with_routines(
 		Vec::new(),
@@ -3402,22 +3382,16 @@ fn pushes_refuse_a_missing_pack_and_keep_its_pushed_state() {
 
 		// The SQLite connection holds a row, so a refused push must leave it
 		// exactly where the successful one left it.
-		let count = || {
-			match dialect {
-				Dialect::Sqlite => {
-					scalar(
-						&url,
-						"SELECT count(*) FROM pragma_table_info('users') WHERE name = 'bio'",
-					)
-				}
-				Dialect::Postgres => {
-					scalar(
-						&url,
-						"SELECT count(*) FROM information_schema.columns WHERE table_name = \
+		let count = || match dialect {
+			Dialect::Sqlite => scalar(
+				&url,
+				"SELECT count(*) FROM pragma_table_info('users') WHERE name = 'bio'",
+			),
+			Dialect::Postgres => scalar(
+				&url,
+				"SELECT count(*) FROM information_schema.columns WHERE table_name = \
 						 'users' AND column_name = 'bio'",
-					)
-				}
-			}
+			),
 		};
 		assert_eq!(count(), 1);
 

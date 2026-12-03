@@ -71,11 +71,9 @@ impl Tokens {
 	/// Tokens as they were kept: the pair as JSON, or a single token kept
 	/// before access tokens expired, which works until it does.
 	fn parse(kept: &str) -> Self {
-		serde_json::from_str(kept).unwrap_or_else(|_| {
-			Self {
-				access_token: kept.to_owned(),
-				refresh_token: None,
-			}
+		serde_json::from_str(kept).unwrap_or_else(|_| Self {
+			access_token: kept.to_owned(),
+			refresh_token: None,
 		})
 	}
 
@@ -196,11 +194,9 @@ impl Api {
 				bearer: self.bearer(),
 			})
 			.await
-			.map_err(|message| {
-				Problem {
-					unreachable: true,
-					..Problem::new(message)
-				}
+			.map_err(|message| Problem {
+				unreachable: true,
+				..Problem::new(message)
 			})
 	}
 

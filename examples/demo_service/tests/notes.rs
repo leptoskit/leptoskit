@@ -936,7 +936,7 @@ async fn the_cap_holds_across_two_handles_racing() -> Result<()> {
 
 	let answers = join_all((0..30).map(|index| {
 		let mut browser = ada.clone();
-		let router = if index % 2 == 0 {
+		let router = if index.is_multiple_of(2) {
 			harness.site.clone()
 		} else {
 			second.clone()

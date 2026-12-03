@@ -565,12 +565,10 @@ impl Session {
 		}
 
 		match frame {
-			ClientFrame::Hello { resume } => {
-				match resume {
-					Some(resume) => self.resume(resume).await,
-					None => true,
-				}
-			}
+			ClientFrame::Hello { resume } => match resume {
+				Some(resume) => self.resume(resume).await,
+				None => true,
+			},
 			ClientFrame::Unknown => true,
 			ClientFrame::Ping => self.send(ServerFrame::Pong).await,
 			ClientFrame::Sub { id, query, args } => self.subscribe(id, query, args).await,
@@ -1356,19 +1354,19 @@ impl Session {
 			let mut updates: Vec<_> = self
 				.subscriptions
 				.iter()
-				.map(|(id, subscription)| {
-					SubscriptionUpdate {
-						id: *id,
-						update: subscription.full_update(),
-					}
+				.map(|(id, subscription)| SubscriptionUpdate {
+					id: *id,
+					update: subscription.full_update(),
 				})
 				.collect();
-			updates.extend(self.extra_errors.drain().map(|(id, error)| {
-				SubscriptionUpdate {
-					id,
-					update: Update::Err(error),
-				}
-			}));
+			updates.extend(
+				self.extra_errors
+					.drain()
+					.map(|(id, error)| SubscriptionUpdate {
+						id,
+						update: Update::Err(error),
+					}),
+			);
 			self.pending = Some(PendingTransition::new(
 				self.last_sent,
 				updates,

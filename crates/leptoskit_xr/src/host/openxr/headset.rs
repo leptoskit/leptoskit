@@ -173,20 +173,16 @@ impl Input {
 			.thumbstick
 			.state(session, path)
 			.map_or(xr::Vector2f::default(), |state| state.current_state);
-		let analog = |value: f32| {
-			Button {
-				pressed: value > 0.5,
-				touched: value > 0.0,
-				value,
-			}
+		let analog = |value: f32| Button {
+			pressed: value > 0.5,
+			touched: value > 0.0,
+			value,
 		};
-		let digital = |pressed: bool| {
-			Button {
-				pressed,
-				touched: pressed,
+		let digital = |pressed: bool| Button {
+			pressed,
+			touched: pressed,
 
-				value: if pressed { 1.0 } else { 0.0 },
-			}
+			value: if pressed { 1.0 } else { 0.0 },
 		};
 
 		Some(InputSource {
@@ -337,15 +333,16 @@ impl<G: xr::Graphics> HeadsetSession<G> {
 			.views(views);
 		// `openxr` keeps its passthrough layer builder private, so the layer
 		// is written out; its header is what `xrEndFrame` reads.
-		let passthrough = self.passthrough.as_ref().map(|(_, layer)| {
-			xr::sys::CompositionLayerPassthroughFB {
-				ty: xr::sys::CompositionLayerPassthroughFB::TYPE,
-				next: std::ptr::null(),
-				flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
-				space: xr::sys::Space::from_raw(0),
-				layer_handle: *layer.inner(),
-			}
-		});
+		let passthrough =
+			self.passthrough
+				.as_ref()
+				.map(|(_, layer)| xr::sys::CompositionLayerPassthroughFB {
+					ty: xr::sys::CompositionLayerPassthroughFB::TYPE,
+					next: std::ptr::null(),
+					flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+					space: xr::sys::Space::from_raw(0),
+					layer_handle: *layer.inner(),
+				});
 		let time = state.predicted_display_time;
 
 		let result = match &passthrough {
@@ -429,16 +426,14 @@ impl<G: xr::Graphics> HeadsetSession<G> {
 			viewer: viewer.map_or(Pose::IDENTITY, |location| pose(location.pose)),
 			views: views
 				.iter()
-				.map(|view| {
-					View {
-						pose: pose(view.pose),
-						projection: Projection::Fov(Fov {
-							left: view.fov.angle_left,
-							right: view.fov.angle_right,
-							up: view.fov.angle_up,
-							down: view.fov.angle_down,
-						}),
-					}
+				.map(|view| View {
+					pose: pose(view.pose),
+					projection: Projection::Fov(Fov {
+						left: view.fov.angle_left,
+						right: view.fov.angle_right,
+						up: view.fov.angle_up,
+						down: view.fov.angle_down,
+					}),
 				})
 				.collect(),
 			inputs,

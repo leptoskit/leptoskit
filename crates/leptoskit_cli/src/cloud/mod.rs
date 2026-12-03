@@ -627,27 +627,19 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
-		CloudCommand::Billing { command } => {
-			match command {
-				billing::BillingCommand::Status => {
-					Requirement::Organization(Permission::ViewBilling)
-				}
-				billing::BillingCommand::Solana { .. } => {
-					Requirement::Organization(Permission::ManageCryptoBilling)
-				}
+		CloudCommand::Billing { command } => match command {
+			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
+			billing::BillingCommand::Solana { .. } => {
+				Requirement::Organization(Permission::ManageCryptoBilling)
 			}
-		}
-		CloudCommand::Org { command } => {
-			match command {
-				OrgCommand::List => Requirement::SignedIn,
-				OrgCommand::Create { .. } => Requirement::Person,
-				OrgCommand::Rename { .. } => Requirement::Organization(Permission::ManageOwners),
-				OrgCommand::Members { .. } => {
-					Requirement::Organization(Permission::ViewOrganization)
-				}
-				_ => Requirement::Organization(Permission::ManageMembers),
-			}
-		}
+		},
+		CloudCommand::Org { command } => match command {
+			OrgCommand::List => Requirement::SignedIn,
+			OrgCommand::Create { .. } => Requirement::Person,
+			OrgCommand::Rename { .. } => Requirement::Organization(Permission::ManageOwners),
+			OrgCommand::Members { .. } => Requirement::Organization(Permission::ViewOrganization),
+			_ => Requirement::Organization(Permission::ManageMembers),
+		},
 		_ => Requirement::SignedIn,
 	};
 	let person_only = match requirement {
@@ -667,16 +659,14 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			region,
 			yes,
 			detach,
-		} => {
-			deploy::launch(
-				args,
-				context,
-				name.as_deref(),
-				region.as_deref(),
-				*yes,
-				*detach,
-			)
-		}
+		} => deploy::launch(
+			args,
+			context,
+			name.as_deref(),
+			region.as_deref(),
+			*yes,
+			*detach,
+		),
 		CloudCommand::Deploy { detach } => deploy::deploy(args, context, *detach),
 		CloudCommand::Status => deploy::status(args, context),
 		CloudCommand::Logs {
@@ -685,17 +675,15 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			since_minutes,
 			contains,
 			limit,
-		} => {
-			deploy::logs(
-				args,
-				context,
-				*follow,
-				process.clone(),
-				*since_minutes,
-				contains.clone(),
-				*limit,
-			)
-		}
+		} => deploy::logs(
+			args,
+			context,
+			*follow,
+			process.clone(),
+			*since_minutes,
+			contains.clone(),
+			*limit,
+		),
 		CloudCommand::Estimate => deploy::estimate(args, context),
 		CloudCommand::Open { print } => deploy::open(args, context, *print),
 		CloudCommand::Login { no_browser } => {
@@ -796,39 +784,31 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 		OrgCommand::Create {
 			name,
 			slug: requested,
-		} => {
-			value(client.create_organization(account::CreateOrganization {
-				name: name.clone(),
-				slug: requested.clone().unwrap_or_else(|| slug(name)),
-			})?)
-		}
+		} => value(client.create_organization(account::CreateOrganization {
+			name: name.clone(),
+			slug: requested.clone().unwrap_or_else(|| slug(name)),
+		})?),
 		OrgCommand::Rename {
 			organization,
 			slug,
 			name,
-		} => {
-			value(client.rename_organization(account::RenameOrganization {
-				organization: organization.clone(),
-				slug: slug.clone(),
-				name: name.clone(),
-			})?)
-		}
-		OrgCommand::Members { organization } => {
-			value(client.members(account::Members {
-				organization: organization.clone(),
-			})?)
-		}
+		} => value(client.rename_organization(account::RenameOrganization {
+			organization: organization.clone(),
+			slug: slug.clone(),
+			name: name.clone(),
+		})?),
+		OrgCommand::Members { organization } => value(client.members(account::Members {
+			organization: organization.clone(),
+		})?),
 		OrgCommand::Invite {
 			organization,
 			email,
 			role,
-		} => {
-			value(client.invite_member(account::InviteMember {
-				organization: organization.clone(),
-				email: email.clone(),
-				role: *role,
-			})?)
-		}
+		} => value(client.invite_member(account::InviteMember {
+			organization: organization.clone(),
+			email: email.clone(),
+			role: *role,
+		})?),
 		OrgCommand::Invitations { organization } => {
 			value(client.invitations(account::Invitations {
 				organization: organization.clone(),
@@ -887,12 +867,10 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 				detected: projects::Detected::default(),
 			})?)
 		}
-		ProjectCommand::Show => {
-			value(client.project(projects::Project {
-				organization,
-				slug: context.project(args)?,
-			})?)
-		}
+		ProjectCommand::Show => value(client.project(projects::Project {
+			organization,
+			slug: context.project(args)?,
+		})?),
 		ProjectCommand::Delete {
 			slug,
 			confirm: confirmation,
@@ -913,12 +891,10 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 	let project = context.project(args)?;
 	let client = &context.client;
 	match command {
-		EnvCommand::List => {
-			value(client.environments(projects::Environments {
-				organization,
-				project,
-			})?)
-		}
+		EnvCommand::List => value(client.environments(projects::Environments {
+			organization,
+			project,
+		})?),
 		EnvCommand::Create { name, kind } => {
 			value(client.create_environment(projects::CreateEnvironment {
 				organization,
@@ -1165,13 +1141,11 @@ fn human(value: &Value) -> String {
 		Value::Null => "Done.".into(),
 		Value::Array(values) if values.is_empty() => "None.".into(),
 		Value::Array(values) => values.iter().map(human).collect::<Vec<_>>().join("\n\n"),
-		Value::Object(fields) => {
-			fields
-				.iter()
-				.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
-				.collect::<Vec<_>>()
-				.join("\n")
-		}
+		Value::Object(fields) => fields
+			.iter()
+			.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
+			.collect::<Vec<_>>()
+			.join("\n"),
 		Value::String(value) => printable(value),
 		other => printable(&other.to_string()),
 	}

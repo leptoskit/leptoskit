@@ -70,18 +70,14 @@ pub(crate) fn behavior(module: &str, name: &str) -> Option<Behavior> {
 
 		_ if name.starts_with("__wbg_warn_") => Some(Behavior::Report),
 
-		_ if name.starts_with("__wbg___wbindgen_throw") => {
-			Some(Behavior::Trap(
-				"the guest threw through wasm-bindgen; the panic message is in the browser-only \
+		_ if name.starts_with("__wbg___wbindgen_throw") => Some(Behavior::Trap(
+			"the guest threw through wasm-bindgen; the panic message is in the browser-only \
 				 ABI",
-			))
-		}
+		)),
 
-		_ if name.starts_with("__wbg___wbindgen_jspi_spawn_poll") => {
-			Some(Behavior::Trap(
-				"wasm-bindgen JSPI futures are unavailable in the native runtime",
-			))
-		}
+		_ if name.starts_with("__wbg___wbindgen_jspi_spawn_poll") => Some(Behavior::Trap(
+			"wasm-bindgen JSPI futures are unavailable in the native runtime",
+		)),
 
 		_ => Some(Behavior::Trap(BROWSER_WORK)),
 	}

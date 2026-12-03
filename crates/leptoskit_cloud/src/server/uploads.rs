@@ -273,12 +273,10 @@ pub(crate) async fn complete_upload(
 				Completed::Check { .. } => Err(rpc::Error::server("the upload wasn't recorded")),
 			}
 		}
-		Verification::Missing => {
-			Err(rpc::Error::not_found(format!(
-				"upload_missing: nothing was uploaded for {digest}; PUT the archive to the \
+		Verification::Missing => Err(rpc::Error::not_found(format!(
+			"upload_missing: nothing was uploaded for {digest}; PUT the archive to the \
 				 ticket's address first"
-			)))
-		}
+		))),
 		Verification::Mismatch(why) => {
 			store.delete(Bucket::Sources, &key).await?;
 			cx.mutate(Completing {
@@ -375,13 +373,11 @@ async fn complete(cx: &rpc::MutationCx, args: Completing) -> rpc::Result<Complet
 	};
 
 	match args.step {
-		Step::Find => {
-			Ok(Completed::Check {
-				organization: organization.uuid(),
-				archive: archive.id.uuid(),
-				size: u64::try_from(archive.size).unwrap_or_default(),
-			})
-		}
+		Step::Find => Ok(Completed::Check {
+			organization: organization.uuid(),
+			archive: archive.id.uuid(),
+			size: u64::try_from(archive.size).unwrap_or_default(),
+		}),
 		Step::Verified { archive: id, size } => {
 			// The row changed while the store was checked: what was checked
 			// isn't what this row promises, so it is checked again.

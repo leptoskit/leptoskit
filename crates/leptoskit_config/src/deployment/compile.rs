@@ -358,11 +358,9 @@ fn unit_reference(value: &str) -> Result<Unit, String> {
 			Ok(Unit::Service(name.into()))
 		}
 
-		_ => {
-			Err(format!(
-				"unit reference {value:?} must be frontends.<name> or services.<name>"
-			))
-		}
+		_ => Err(format!(
+			"unit reference {value:?} must be frontends.<name> or services.<name>"
+		)),
 	}
 }
 
@@ -372,16 +370,14 @@ fn relative(path: &Path) -> bool {
 			!value.is_empty()
 				&& value.split('/').all(|part| {
 					!part.is_empty()
-						&& part != "."
-						&& part != ".."
+						&& part != "." && part != ".."
 						&& !part
 							.bytes()
 							.any(|byte| byte.is_ascii_control() || byte == b'\\')
 				})
-		})
-		&& path
-			.components()
-			.all(|part| matches!(part, Component::Normal(_)))
+		}) && path
+		.components()
+		.all(|part| matches!(part, Component::Normal(_)))
 }
 
 // These legacy fields describe a colocated root application. Reject them

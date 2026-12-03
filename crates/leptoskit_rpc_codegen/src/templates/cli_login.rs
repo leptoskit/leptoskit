@@ -107,11 +107,9 @@ fn load() -> Result<Option<Credentials>, String> {
 	let path = credentials_path()?;
 
 	match std::fs::read(&path) {
-		Ok(bytes) => {
-			serde_json::from_slice(&bytes)
-				.map(Some)
-				.map_err(|_| format!("{} is damaged; run `{APP} logout`", path.display()))
-		}
+		Ok(bytes) => serde_json::from_slice(&bytes)
+			.map(Some)
+			.map_err(|_| format!("{} is damaged; run `{APP} logout`", path.display())),
 
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 		Err(error) => Err(format!("couldn't read {}: {error}", path.display())),

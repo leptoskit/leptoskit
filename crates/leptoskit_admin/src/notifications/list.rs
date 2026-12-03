@@ -151,15 +151,13 @@ pub(crate) async fn list(
 	let more = if walk.complete { "" } else { "+" };
 	let tabs = [Tab::Drafts, Tab::Scheduled, Tab::Sent, Tab::Server]
 		.into_iter()
-		.map(|each| {
-			TabLink {
-				tab: each,
-				href: href(each, None),
-				count: Some(match each {
-					Tab::Server => super::count(server),
-					_ => format!("{}{more}", super::thousands(in_tab(each).len() as u64)),
-				}),
-			}
+		.map(|each| TabLink {
+			tab: each,
+			href: href(each, None),
+			count: Some(match each {
+				Tab::Server => super::count(server),
+				_ => format!("{}{more}", super::thousands(in_tab(each).len() as u64)),
+			}),
 		})
 		.collect();
 
@@ -249,13 +247,11 @@ fn campaign_status(
 		CampaignState::Cancelled => word(Tone::Warn, "Cancelled"),
 		CampaignState::Archived => word(Tone::Info, "Archived"),
 		CampaignState::Launched if ahead(campaign, now) => word(Tone::Info, "Scheduled"),
-		CampaignState::Launched => {
-			match counts.map(|counts| counts.progress.state) {
-				Some(SendState::FanningOut) => word(Tone::Info, "Sending"),
-				Some(SendState::Cancelled) => word(Tone::Warn, "Cancelled"),
-				_ => word(Tone::Good, "Sent"),
-			}
-		}
+		CampaignState::Launched => match counts.map(|counts| counts.progress.state) {
+			Some(SendState::FanningOut) => word(Tone::Info, "Sending"),
+			Some(SendState::Cancelled) => word(Tone::Warn, "Cancelled"),
+			_ => word(Tone::Good, "Sent"),
+		},
 	}
 }
 
@@ -279,12 +275,10 @@ fn campaign_row(
 	};
 	let by = match campaign.state {
 		CampaignState::Draft => campaign.updated_by.clone(),
-		_ => {
-			campaign
-				.launched_by
-				.clone()
-				.unwrap_or_else(|| campaign.updated_by.clone())
-		}
+		_ => campaign
+			.launched_by
+			.clone()
+			.unwrap_or_else(|| campaign.updated_by.clone()),
 	};
 	let (delivered, read) = numbers(counts, shows.is_some_and(|at| at > now));
 

@@ -206,12 +206,10 @@ impl XrFrame {
 		let depth = self.depth.as_ref()?;
 
 		match (&self.depth_view, self.views.first()) {
-			(Some(seen), Some(view)) => {
-				Some(compose_affine(
-					&depth.display_transform,
-					&hit_test::view_to_view(view, seen)?,
-				))
-			}
+			(Some(seen), Some(view)) => Some(compose_affine(
+				&depth.display_transform,
+				&hit_test::view_to_view(view, seen)?,
+			)),
 			(Some(_), None) => None,
 			(None, _) => Some(depth.display_transform),
 		}

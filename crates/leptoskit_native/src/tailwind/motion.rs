@@ -237,12 +237,10 @@ fn transform(body: &str, negative: bool) -> Option<Parsed> {
 /// `95` is 95%; `[1.15]` is a factor and `[115%]` a percentage.
 fn scale(value: &str) -> Result<f32, String> {
 	match arbitrary(value) {
-		Some(value) => {
-			value.strip_suffix('%').map_or_else(
-				|| finite(value),
-				|percent| finite(percent).map(|percent| percent / 100.0),
-			)
-		}
+		Some(value) => value.strip_suffix('%').map_or_else(
+			|| finite(value),
+			|percent| finite(percent).map(|percent| percent / 100.0),
+		),
 		None => finite(value).map(|percent| percent / 100.0),
 	}
 	.and_then(|scale| {

@@ -121,12 +121,10 @@ pub(crate) fn reach_of(
 	let devices = match estimate.reach.as_slice() {
 		_ if nobody => None,
 		[] => Some("Nobody with a device".to_owned()),
-		[one] => {
-			Some(format!(
-				"{} with a device",
-				super::thousands(u64::from(one.people))
-			))
-		}
+		[one] => Some(format!(
+			"{} with a device",
+			super::thousands(u64::from(one.people))
+		)),
 		_ => None,
 	};
 
@@ -175,12 +173,10 @@ pub(crate) async fn offered(connection: &Connection) -> Offered {
 		.map(|page| {
 			page.items
 				.into_iter()
-				.map(|topic| {
-					Choice {
-						targetable: leptoskit_notifications::check_topic(&topic.topic).is_ok(),
-						detail: counted(topic.subscribers, "subscriber", "subscribers"),
-						label: topic.topic,
-					}
+				.map(|topic| Choice {
+					targetable: leptoskit_notifications::check_topic(&topic.topic).is_ok(),
+					detail: counted(topic.subscribers, "subscriber", "subscribers"),
+					label: topic.topic,
 				})
 				.collect()
 		})
@@ -191,12 +187,10 @@ pub(crate) async fn offered(connection: &Connection) -> Offered {
 		.map(|page| {
 			page.items
 				.into_iter()
-				.map(|key| {
-					Choice {
-						targetable: leptoskit_notifications::check_attribute_key(&key.key).is_ok(),
-						detail: counted(key.people, "person", "people"),
-						label: key.key,
-					}
+				.map(|key| Choice {
+					targetable: leptoskit_notifications::check_attribute_key(&key.key).is_ok(),
+					detail: counted(key.people, "person", "people"),
+					label: key.key,
 				})
 				.collect()
 		})
@@ -213,11 +207,9 @@ pub(crate) async fn choices(
 ) -> rpc::Result<Vec<Choice>> {
 	let page = PageArgs::first(leptoskit_notifications::catalogue::MAX_CATALOGUE_PAGE);
 	let prefix = (!prefix.is_empty()).then_some(prefix);
-	let failed = |error: FnError| {
-		match error {
-			FnError::Invalid(message) => rpc::Error::invalid(message),
-			error => rpc::Error::server(connection.explain(&error).0),
-		}
+	let failed = |error: FnError| match error {
+		FnError::Invalid(message) => rpc::Error::invalid(message),
+		error => rpc::Error::server(connection.explain(&error).0),
 	};
 
 	match of {
@@ -230,12 +222,10 @@ pub(crate) async fn choices(
 			Ok(page
 				.items
 				.into_iter()
-				.map(|topic| {
-					Choice {
-						targetable: leptoskit_notifications::check_topic(&topic.topic).is_ok(),
-						detail: counted(topic.subscribers, "subscriber", "subscribers"),
-						label: topic.topic,
-					}
+				.map(|topic| Choice {
+					targetable: leptoskit_notifications::check_topic(&topic.topic).is_ok(),
+					detail: counted(topic.subscribers, "subscriber", "subscribers"),
+					label: topic.topic,
 				})
 				.collect())
 		}
@@ -249,13 +239,11 @@ pub(crate) async fn choices(
 			Ok(page
 				.items
 				.into_iter()
-				.map(|value| {
-					Choice {
-						targetable: leptoskit_notifications::check_attribute_value(&value.value)
-							.is_ok(),
-						detail: counted(value.people, "person", "people"),
-						label: value.value,
-					}
+				.map(|value| Choice {
+					targetable: leptoskit_notifications::check_attribute_value(&value.value)
+						.is_ok(),
+					detail: counted(value.people, "person", "people"),
+					label: value.value,
 				})
 				.collect())
 		}
@@ -291,11 +279,9 @@ pub(crate) async fn estimate(
 			category: (!category.is_empty()).then(|| category.to_owned()),
 		})
 		.await
-		.map_err(|error| {
-			match error {
-				FnError::Invalid(message) => refused(&message),
-				error => rpc::Error::server(connection.explain(&error).0),
-			}
+		.map_err(|error| match error {
+			FnError::Invalid(message) => refused(&message),
+			error => rpc::Error::server(connection.explain(&error).0),
 		})?;
 
 	Ok(reach_of(&estimate, everyone, category, broadcasting))

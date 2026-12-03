@@ -84,11 +84,9 @@ async fn apply(
 	transaction: &deadpool_postgres::Transaction<'_>,
 	migration: &Migration,
 ) -> Result<(), MigrationError> {
-	let failed = |source| {
-		MigrationError::Failed {
-			name: migration.name.to_string(),
-			source: error(source),
-		}
+	let failed = |source| MigrationError::Failed {
+		name: migration.name.to_string(),
+		source: error(source),
 	};
 	transaction
 		.batch_execute(&migration.sql)

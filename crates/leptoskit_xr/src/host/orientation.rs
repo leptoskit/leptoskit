@@ -127,19 +127,17 @@ impl<S: OrientationSource> OrientationBackend<S> {
 		let held = held || self.reopen_at.take().is_some();
 
 		match self.camera.as_mut() {
-			Some(camera) if wanted && !self.filming => {
-				match camera.start() {
-					Ok(()) => self.filming = true,
-					Err(error) if held && error != Error::PermissionDenied => {
-						log::warn!(target: &target(), "cannot open the camera yet: {error:?}");
-						self.reopen_at = Some(f64::NEG_INFINITY);
-					}
-					Err(error) if config.required.contains(Features::CAMERA_IMAGE) => {
-						return Err(error);
-					}
-					Err(_) => features = features.difference(Features::CAMERA_IMAGE),
+			Some(camera) if wanted && !self.filming => match camera.start() {
+				Ok(()) => self.filming = true,
+				Err(error) if held && error != Error::PermissionDenied => {
+					log::warn!(target: &target(), "cannot open the camera yet: {error:?}");
+					self.reopen_at = Some(f64::NEG_INFINITY);
 				}
-			}
+				Err(error) if config.required.contains(Features::CAMERA_IMAGE) => {
+					return Err(error);
+				}
+				Err(_) => features = features.difference(Features::CAMERA_IMAGE),
+			},
 			Some(camera) if !wanted && self.filming => {
 				camera.stop();
 				self.filming = false;

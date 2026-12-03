@@ -171,14 +171,12 @@ async fn text_rows(db: &Db, sql: &str) -> Vec<Vec<String>> {
 		.iter()
 		.map(|row| {
 			row.iter()
-				.map(|value| {
-					match value {
-						leptoskit_db::Value::Text(text) => text.clone(),
-						leptoskit_db::Value::Int(int) => int.to_string(),
-						leptoskit_db::Value::Bool(bool) => bool.to_string(),
-						leptoskit_db::Value::Null => "NULL".to_owned(),
-						other => format!("{other:?}"),
-					}
+				.map(|value| match value {
+					leptoskit_db::Value::Text(text) => text.clone(),
+					leptoskit_db::Value::Int(int) => int.to_string(),
+					leptoskit_db::Value::Bool(bool) => bool.to_string(),
+					leptoskit_db::Value::Null => "NULL".to_owned(),
+					other => format!("{other:?}"),
 				})
 				.collect()
 		})

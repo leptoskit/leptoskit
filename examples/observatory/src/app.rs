@@ -106,32 +106,35 @@ impl Observatory {
 			move |event| observatory.log_event(event)
 		};
 
-		view! {
-			<View class="flex-col gap-4 p-6 w-full h-full bg-slate-950">
-				<Header />
-				// Top-aligned, so the catalogue keeps its own height beside
-				// the taller log.
-				<View class="flex-row items-start gap-6">
-					<catalogue::Catalogue state=&state.catalogue on_change=on_catalogue />
-					<SkyLogView log=&state.log on_event=on_log />
-				</View>
-			</View>
-		}
+		View()
+			.class("flex-col gap-4 p-6 w-full h-full bg-slate-950")
+			.child(Header())
+			// Top-aligned, so the catalogue keeps its own height beside
+			// the taller log.
+			.child(
+				View()
+					.class("flex-row items-start gap-6")
+					.child(
+						catalogue::Catalogue::builder()
+							.state(&state.catalogue)
+							.on_change(on_catalogue)
+							.build()
+							.into_view(),
+					)
+					.child(SkyLogView(&state.log, on_log)),
+			)
 	}
 }
 
 #[component]
 fn Header() -> Element {
-	view! {
-		<View class="gap-1">
-			<Heading aria_level=1 class="text-[34px] font-bold text-slate-100">
-				"Observatory"
-			</Heading>
-			<Text class="text-slate-400">
-				"Forty-four bright stars, and every look at them in a year of nights."
-			</Text>
-		</View>
-	}
+	View()
+		.class("gap-1")
+		.child(Heading(1, "Observatory").class("text-[34px] font-bold text-slate-100"))
+		.child(
+			Text("Forty-four bright stars, and every look at them in a year of nights.")
+				.class("text-slate-400"),
+		)
 }
 
 /// The log section: where the log is, the ribbon of nights, the log, and
@@ -162,19 +165,23 @@ fn SkyLogView(
 		move || on_event(LogEvent::Record)
 	};
 
-	view! {
-		<View class="gap-3 w-[560px]">
-			<Heading aria_level=2 class="text-2xl font-bold text-slate-100">"Sky log"</Heading>
-			<View class="flex-row gap-3 items-center">
-				<Text class="flex-1 text-slate-300">{showing}</Text>
-				<Button enabled=log.night().is_some() on:press=select_all>"All nights"</Button>
-				<Button on:press=record>"Record an observation"</Button>
-			</View>
-			{log::ribbon(log, on_event.clone()).expect("night cards have a fixed size")}
-			<Text class="text-sm text-slate-400">{position}</Text>
-			{log::log_list(log, on_event).expect("row sizes are fixed and positive")}
-		</View>
-	}
+	View()
+		.class("gap-3 w-[560px]")
+		.child(Heading(2, "Sky log").class("text-2xl font-bold text-slate-100"))
+		.child(
+			View()
+				.class("flex-row gap-3 items-center")
+				.child(Text(showing).class("flex-1 text-slate-300"))
+				.child(
+					Button("All nights")
+						.enabled(log.night().is_some())
+						.on_press(select_all),
+				)
+				.child(Button("Record an observation").on_press(record)),
+		)
+		.child(log::ribbon(log, on_event.clone()).expect("night cards have a fixed size"))
+		.child(Text(position).class("text-sm text-slate-400"))
+		.child(log::log_list(log, on_event).expect("row sizes are fixed and positive"))
 }
 
 /// A count with thousands separated, as `20,151`.
@@ -183,7 +190,7 @@ pub fn grouped(count: usize) -> String {
 	let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
 
 	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index) % 3 == 0 {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			grouped.push(',');
 		}
 

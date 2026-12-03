@@ -974,11 +974,9 @@ fn checked_methods(
 /// wallets too.
 pub fn context(signed_in: Option<SignedIn>) -> Context {
 	match signed_in {
-		Some(signed_in) => {
-			Context::new()
-				.with(leptoskit_db::Actor::of(signed_in.account))
-				.with(signed_in)
-		}
+		Some(signed_in) => Context::new()
+			.with(leptoskit_db::Actor::of(signed_in.account))
+			.with(signed_in),
 		None => Context::new(),
 	}
 }

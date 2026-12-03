@@ -30,15 +30,13 @@ impl Inputs {
 	) -> Result<Self> {
 		let (package, source, outside) = match &service.code {
 			Code::Workspace { package, manifest } => (package, manifest, None),
-			Code::External { package, manifest } => {
-				(
-					package,
-					manifest,
-					Some(crate::wasm::cargo_metadata(
-						manifest.parent().context("manifest parent missing")?,
-					)?),
-				)
-			}
+			Code::External { package, manifest } => (
+				package,
+				manifest,
+				Some(crate::wasm::cargo_metadata(
+					manifest.parent().context("manifest parent missing")?,
+				)?),
+			),
 			Code::Remote => anyhow::bail!("remote services have no executable evidence"),
 		};
 		let metadata = outside.as_ref().unwrap_or(metadata);

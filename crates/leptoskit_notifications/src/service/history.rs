@@ -235,34 +235,26 @@ pub(crate) fn target_of(send: &AppSend) -> TargetSummary {
 		.and_then(|stored| crate::SendTarget::from_stored(stored).ok());
 
 	match stored {
-		Some(crate::SendTarget::Topic(topic)) => {
-			TargetSummary {
-				kind: TargetKind::Topic,
-				text: Some(topic),
-				recipients: 0,
-			}
-		}
-		Some(crate::SendTarget::Condition(condition)) => {
-			TargetSummary {
-				kind: TargetKind::Condition,
-				text: Some(condition),
-				recipients: 0,
-			}
-		}
-		Some(crate::SendTarget::Everyone) => {
-			TargetSummary {
-				kind: TargetKind::Everyone,
-				text: None,
-				recipients: 0,
-			}
-		}
-		Some(crate::SendTarget::Recipients(_)) | None => {
-			TargetSummary {
-				kind: TargetKind::Recipients,
-				text: None,
-				recipients: u32::try_from(send.targeted).unwrap_or(u32::MAX),
-			}
-		}
+		Some(crate::SendTarget::Topic(topic)) => TargetSummary {
+			kind: TargetKind::Topic,
+			text: Some(topic),
+			recipients: 0,
+		},
+		Some(crate::SendTarget::Condition(condition)) => TargetSummary {
+			kind: TargetKind::Condition,
+			text: Some(condition),
+			recipients: 0,
+		},
+		Some(crate::SendTarget::Everyone) => TargetSummary {
+			kind: TargetKind::Everyone,
+			text: None,
+			recipients: 0,
+		},
+		Some(crate::SendTarget::Recipients(_)) | None => TargetSummary {
+			kind: TargetKind::Recipients,
+			text: None,
+			recipients: u32::try_from(send.targeted).unwrap_or(u32::MAX),
+		},
 	}
 }
 

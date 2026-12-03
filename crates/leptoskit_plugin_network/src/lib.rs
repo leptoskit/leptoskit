@@ -800,8 +800,8 @@ mod tests {
 				connected: [None, Some(false), Some(true)][index % 3],
 				internet_validated: [Some(true), None, Some(false)][index % 3],
 				expensive: [Some(false), Some(true), None][index % 3],
-				data_saver: Some(index % 2 == 0),
-				downlink_kbps: (index % 2 == 0).then_some(DOWNLINK_KBPS),
+				data_saver: Some(index.is_multiple_of(2)),
+				downlink_kbps: index.is_multiple_of(2).then_some(DOWNLINK_KBPS),
 				round_trip_ms: (index % 2 == 1).then_some(ROUND_TRIP_MS),
 				effective_type: estimates[index % estimates.len()],
 				..Snapshot::connection(connection, None)

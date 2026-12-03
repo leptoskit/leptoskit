@@ -256,14 +256,12 @@ mod tests {
 
 	#[test]
 	fn a_hit_without_a_rank_is_worst() {
-		let hit = |text_rank, vector_rank| {
-			HybridHit::<()> {
-				row: (),
-				score: 0.0,
-				text_rank,
-				vector_rank,
-				distance: None,
-			}
+		let hit = |text_rank, vector_rank| HybridHit::<()> {
+			row: (),
+			score: 0.0,
+			text_rank,
+			vector_rank,
+			distance: None,
 		};
 
 		assert_eq!(best(&hit(Some(3), Some(1))), 1);

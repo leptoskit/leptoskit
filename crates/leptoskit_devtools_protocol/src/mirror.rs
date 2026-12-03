@@ -84,12 +84,10 @@ impl SessionView {
 			Event::StateChanged { name, value } => {
 				self.state.insert(name.clone(), value.clone());
 			}
-			Event::Call { call } => {
-				match self.calls.iter_mut().find(|item| item.id == call.id) {
-					Some(item) => *item = call.clone(),
-					None => push(&mut self.calls, call.clone()),
-				}
-			}
+			Event::Call { call } => match self.calls.iter_mut().find(|item| item.id == call.id) {
+				Some(item) => *item = call.clone(),
+				None => push(&mut self.calls, call.clone()),
+			},
 			Event::RpcAttempt { attempt } => {
 				match self.rpc.iter_mut().find(|item| item.id == attempt.id) {
 					Some(item) => *item = attempt.clone(),
@@ -429,22 +427,20 @@ mod tests {
 	#[test]
 	fn calls_update_in_place_and_history_is_bounded() {
 		let mut view = SessionView::default();
-		let call = |id, status| {
-			Event::Call {
-				call: CallRecord {
-					id,
-					plugin: "p".into(),
-					method: "m".into(),
-					started_ms: 0,
-					running_ms: None,
-					finished_ms: None,
-					taken_ms: None,
-					completed_late_ms: None,
-					status,
-					request_bytes: None,
-					response_bytes: None,
-				},
-			}
+		let call = |id, status| Event::Call {
+			call: CallRecord {
+				id,
+				plugin: "p".into(),
+				method: "m".into(),
+				started_ms: 0,
+				running_ms: None,
+				finished_ms: None,
+				taken_ms: None,
+				completed_late_ms: None,
+				status,
+				request_bytes: None,
+				response_bytes: None,
+			},
 		};
 		view.apply(&call(1, CallStatus::Pending));
 		view.apply(&call(1, CallStatus::Ok));

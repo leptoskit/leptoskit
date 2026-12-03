@@ -557,24 +557,18 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 		}
 
 		let body = match head & KIND_MASK {
-			0 => {
-				Body::Event {
-					name: reader.name()?,
-					properties: reader.map(0)?,
-				}
-			}
-			1 => {
-				Body::Identify {
-					anon_distinct_id: reader.string_ref()?,
-					set: reader.map(0)?,
-					set_once: reader.map(0)?,
-				}
-			}
-			2 => {
-				Body::Alias {
-					alias: reader.string_ref()?,
-				}
-			}
+			0 => Body::Event {
+				name: reader.name()?,
+				properties: reader.map(0)?,
+			},
+			1 => Body::Identify {
+				anon_distinct_id: reader.string_ref()?,
+				set: reader.map(0)?,
+				set_once: reader.map(0)?,
+			},
+			2 => Body::Alias {
+				alias: reader.string_ref()?,
+			},
 			3 => {
 				let set = reader.map(0)?;
 				let set_once = reader.map(0)?;
@@ -589,13 +583,11 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 					unset,
 				}
 			}
-			4 => {
-				Body::GroupIdentify {
-					group_type: reader.name()?,
-					group_key: reader.string_ref()?,
-					set: reader.map(0)?,
-				}
-			}
+			4 => Body::GroupIdentify {
+				group_type: reader.name()?,
+				group_key: reader.string_ref()?,
+				set: reader.map(0)?,
+			},
 			#[cfg(feature = "typed")]
 			5 => {
 				let name = reader.name()?;
@@ -741,7 +733,7 @@ impl<'a> Reader<'a> {
 
 	fn name(&mut self) -> Result<String, DecodeError> {
 		let code = self.uvarint()?;
-		if code % 2 == 0 {
+		if code.is_multiple_of(2) {
 			let name = RESERVED
 				.get(usize::try_from(code / 2).unwrap_or(usize::MAX))
 				.ok_or_else(|| self.error("a reserved name this service doesn't know"))?;
@@ -770,11 +762,9 @@ impl<'a> Reader<'a> {
 			TAG_FALSE => Value::Bool(false),
 			TAG_TRUE => Value::Bool(true),
 			TAG_INT => Value::Int(self.ivarint()?),
-			TAG_FLOAT => {
-				Value::Float(f64::from_le_bytes(
-					self.take(8)?.try_into().expect("8 bytes"),
-				))
-			}
+			TAG_FLOAT => Value::Float(f64::from_le_bytes(
+				self.take(8)?.try_into().expect("8 bytes"),
+			)),
 			TAG_TEXT => Value::Text(self.text()?),
 			TAG_TIME => Value::Time(self.ivarint()?),
 			TAG_LIST | TAG_MAP if depth >= self.limits.depth => {

@@ -145,13 +145,11 @@ impl<T: Table, V: Column> Col<T, V> {
 		}
 
 		match value.into_value() {
-			Ok(value) => {
-				Expr::Compare {
-					column: self.name,
-					comparison,
-					value,
-				}
-			}
+			Ok(value) => Expr::Compare {
+				column: self.name,
+				comparison,
+				value,
+			},
 			Err(error) => Expr::Invalid(error.to_string()),
 		}
 	}

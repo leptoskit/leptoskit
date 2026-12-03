@@ -124,12 +124,10 @@ fn render(schema: &Value, names: &HashMap<String, String>) -> String {
 	let analyzed = analyze(schema);
 
 	let base = match analyzed.shape {
-		Shape::Ref(name) => {
-			names
-				.get(name)
-				.cloned()
-				.unwrap_or_else(|| "unknown".to_owned())
-		}
+		Shape::Ref(name) => names
+			.get(name)
+			.cloned()
+			.unwrap_or_else(|| "unknown".to_owned()),
 		Shape::Any => "unknown".to_owned(),
 		Shape::Null => "null".to_owned(),
 		Shape::Boolean => "boolean".to_owned(),
@@ -137,13 +135,11 @@ fn render(schema: &Value, names: &HashMap<String, String>) -> String {
 		Shape::String {
 			values: Some(values),
 			..
-		} => {
-			values
-				.iter()
-				.map(|value| ts_string(value))
-				.collect::<Vec<_>>()
-				.join(" | ")
-		}
+		} => values
+			.iter()
+			.map(|value| ts_string(value))
+			.collect::<Vec<_>>()
+			.join(" | "),
 		Shape::String {
 			constant: Some(constant),
 			..

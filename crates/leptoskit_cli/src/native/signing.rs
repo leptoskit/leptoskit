@@ -147,10 +147,8 @@ pub(crate) fn resolve(
 			AndroidSigning::resolve(root, env, &PLAY_KEYSTORE)
 				.map(|signing| Some(Signing::Android(signing)))
 		}
-		Target::Ios => {
-			IosSigning::resolve(root, config, options, env)
-				.map(|signing| Some(Signing::Ios(signing)))
-		}
+		Target::Ios => IosSigning::resolve(root, config, options, env)
+			.map(|signing| Some(Signing::Ios(signing))),
 		_ => Ok(None),
 	}
 }
@@ -655,12 +653,10 @@ impl IosSigning {
 			"the Apple team ID must be 10 uppercase letters or digits, such as ABCDE12345"
 		);
 		let style = match env(IOS_SIGNING_STYLE) {
-			Some(style) => {
-				style
-					.trim()
-					.parse::<SigningStyle>()
-					.with_context(|| format!("{IOS_SIGNING_STYLE} isn't automatic or manual"))?
-			}
+			Some(style) => style
+				.trim()
+				.parse::<SigningStyle>()
+				.with_context(|| format!("{IOS_SIGNING_STYLE} isn't automatic or manual"))?,
 			None => config.native.ios.signing_style,
 		};
 		let method = options
@@ -703,11 +699,9 @@ impl IosSigning {
 					profile: profile.unwrap_or_default().trim().to_owned(),
 				}
 			}
-			SigningStyle::Automatic => {
-				IosStyle::Automatic {
-					key: api_key(root, env)?,
-				}
-			}
+			SigningStyle::Automatic => IosStyle::Automatic {
+				key: api_key(root, env)?,
+			},
 		};
 
 		Ok(Self {

@@ -648,8 +648,7 @@ fn selected_plugins(
 		plugins
 			.iter()
 			.filter(|plugin| plugin.rust_service_factory.is_some())
-			.count()
-			<= 1,
+			.count() <= 1,
 		"native.plugins selects multiple rust-service-factory registrations; compose them into \
 		 one AppService"
 	);

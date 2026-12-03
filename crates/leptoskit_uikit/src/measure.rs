@@ -131,8 +131,7 @@ impl UIKitTextMeasurer {
 			let lines = framesetter
 				.frame(CFRange::new(0, 0), &path, None)
 				.lines()
-				.count()
-				+ trailing_break;
+				.count() + trailing_break;
 			// A line height sets every line, as the label's paragraph style
 			// does when it draws.
 			let height = style.line_height.map_or_else(
@@ -182,11 +181,10 @@ impl TextMeasurer for UIKitTextMeasurer {
 		let width = match available.width {
 			AvailableSpace::Definite(width) => f64::from(width),
 			AvailableSpace::MaxContent => 1.0e7,
-			AvailableSpace::MinContent => {
-				text.split_whitespace()
-					.map(|word| Self::size(word, style, 1.0e7).width)
-					.fold(0.0, f64::max)
-			}
+			AvailableSpace::MinContent => text
+				.split_whitespace()
+				.map(|word| Self::size(word, style, 1.0e7).width)
+				.fold(0.0, f64::max),
 		};
 
 		let size = Self::size(text, style, width);

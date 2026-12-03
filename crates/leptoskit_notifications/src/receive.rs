@@ -182,33 +182,27 @@ pub fn from_host(source: Source, action: &str, local: &str, payload: &str) -> Op
 	let alert = object.get("aps").and_then(|aps| aps.get("alert")).is_some();
 
 	match source {
-		Source::Opened => {
-			Some(Received::Opened(Opened {
+		Source::Opened => Some(Received::Opened(Opened {
+			notification,
+			link: object.get("lklink").and_then(Value::as_str).and_then(link),
+			action: (!action.is_empty()).then(|| action.to_owned()),
+			data: data(&object),
+			local: (!local.is_empty()).then(|| local.to_owned()),
+			launched: false,
+		})),
+		Source::Message if !alert => readable.then(|| {
+			Received::Data(DataMessage {
 				notification,
-				link: object.get("lklink").and_then(Value::as_str).and_then(link),
-				action: (!action.is_empty()).then(|| action.to_owned()),
+				badge: badge(object.get("lkbadge")),
 				data: data(&object),
-				local: (!local.is_empty()).then(|| local.to_owned()),
-				launched: false,
-			}))
-		}
-		Source::Message if !alert => {
-			readable.then(|| {
-				Received::Data(DataMessage {
-					notification,
-					badge: badge(object.get("lkbadge")),
-					data: data(&object),
-				})
 			})
-		}
-		Source::Presented | Source::Message => {
-			readable.then(|| {
-				Received::Shown(Shown {
-					notification,
-					data: data(&object),
-				})
+		}),
+		Source::Presented | Source::Message => readable.then(|| {
+			Received::Shown(Shown {
+				notification,
+				data: data(&object),
 			})
-		}
+		}),
 	}
 }
 
@@ -368,13 +362,11 @@ pub fn from_worker(message: &Value) -> Option<(Received, Option<String>)> {
 			})
 		}
 		"shown" => Received::Shown(Shown { notification, data }),
-		"data" => {
-			Received::Data(DataMessage {
-				notification,
-				data,
-				badge: badge(event.get("badge")),
-			})
-		}
+		"data" => Received::Data(DataMessage {
+			notification,
+			data,
+			badge: badge(event.get("badge")),
+		}),
 		_ => return None,
 	};
 
@@ -524,16 +516,14 @@ mod tests {
 
 	#[test]
 	fn a_link_is_a_path_on_the_app_or_an_https_url_and_nothing_else() {
-		let linked = |link: &str| {
-			match from_host(
-				Source::Opened,
-				"",
-				"",
-				&json!({ "lklink": link }).to_string(),
-			) {
-				Some(Received::Opened(opened)) => opened.link,
-				other => panic!("{other:?}"),
-			}
+		let linked = |link: &str| match from_host(
+			Source::Opened,
+			"",
+			"",
+			&json!({ "lklink": link }).to_string(),
+		) {
+			Some(Received::Opened(opened)) => opened.link,
+			other => panic!("{other:?}"),
 		};
 
 		assert_eq!(linked("/a?b=1#c").as_deref(), Some("/a?b=1#c"));

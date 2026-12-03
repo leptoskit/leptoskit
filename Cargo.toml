@@ -171,7 +171,6 @@ postgresql_embedded = { version = "0.22", default-features = false, features = [
 prettyplease = "0.3"
 proc-macro-crate = "3"
 proc-macro2 = "1"
-proc-macro2-diagnostics = { version = "0.11", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 qrcode = { version = "0.14", default-features = false }
 quote = "1"
@@ -184,7 +183,6 @@ ring = "0.17"
 roxmltree = "0.21"
 rquickjs = "0.14"
 rstest = "0.25"
-rstml = "0.13"
 rusqlite = { version = "0.42", default-features = false }
 rustix = "1"
 rustls = { version = "0.23", default-features = false }
@@ -280,7 +278,7 @@ leptoskit_build = { path = "crates/leptoskit_build", version = "0.4.0" }
 leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0" }
 leptoskit_canvist = { path = "crates/leptoskit_canvist", version = "0.3.1" }
 leptoskit_cli = { path = "crates/leptoskit_cli", version = "0.4.0" }
-leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0" }
+leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0", default-features = false }
 leptoskit_cloud_notifications = { path = "crates/leptoskit_cloud_notifications", version = "0.4.0" }
 leptoskit_cloud_runtime = { path = "crates/leptoskit_cloud_runtime", version = "0.4.0" }
 leptoskit_cloud_worker = { path = "crates/leptoskit_cloud_worker", version = "0.4.0" }
@@ -485,12 +483,6 @@ unused_lifetimes = "warn"
 unused_macro_rules = "warn"
 unused_qualifications = "warn"
 variant_size_differences = "warn"
-
-# Every publishable crate is declared in `[workspace.dependencies]`, so members
-# name internal crates with `workspace = true`, whether or not a member uses
-# one yet.
-[workspace.lints.cargo]
-unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 # Group lints

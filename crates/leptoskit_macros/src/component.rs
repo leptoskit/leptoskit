@@ -427,18 +427,14 @@ impl PropOptions {
 
 		match optional_kinds.iter().filter(|set| **set).count() {
 			0 => Ok(PropKind::Required),
-			1 => {
-				Ok(PropKind::Optional {
-					default: self.default.take(),
-					strip: self.optional && option_inner(ty).is_some(),
-				})
-			}
-			_ => {
-				Err(
-					"choose one of `optional`, `optional_no_strip`, and `default = …`; each makes \
+			1 => Ok(PropKind::Optional {
+				default: self.default.take(),
+				strip: self.optional && option_inner(ty).is_some(),
+			}),
+			_ => Err(
+				"choose one of `optional`, `optional_no_strip`, and `default = …`; each makes \
 					 the prop optional",
-				)
-			}
+			),
 		}
 	}
 }
@@ -599,12 +595,10 @@ fn setter_argument(prop: &Prop) -> (TokenStream, TokenStream) {
 			}
 		}
 
-		(_, true) => {
-			(
-				quote!(impl ::core::convert::Into<#ty>),
-				quote!(value.into()),
-			)
-		}
+		(_, true) => (
+			quote!(impl ::core::convert::Into<#ty>),
+			quote!(value.into()),
+		),
 
 		(_, false) => (ty.to_token_stream(), quote!(value)),
 	}

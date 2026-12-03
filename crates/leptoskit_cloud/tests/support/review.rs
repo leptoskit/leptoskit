@@ -540,18 +540,16 @@ pub async fn a_swept_archive_never_takes_its_replacement(app: &App) {
 		.next()
 		.expect("a path")
 		.to_owned();
-	let expire = || {
-		async {
-			SourceArchive::update()
-				.filter(|archive| archive.digest.eq(digest_of(bytes)))
-				.set(
-					|archive| archive.expires_at,
-					leptoskit_db::now() - chrono::TimeDelta::seconds(1),
-				)
-				.run(&app.system())
-				.await
-				.expect("expire it");
-		}
+	let expire = || async {
+		SourceArchive::update()
+			.filter(|archive| archive.digest.eq(digest_of(bytes)))
+			.set(
+				|archive| archive.expires_at,
+				leptoskit_db::now() - chrono::TimeDelta::seconds(1),
+			)
+			.run(&app.system())
+			.await
+			.expect("expire it");
 	};
 	expire().await;
 	assert_eq!(shop.sweep().await.archives, 1);

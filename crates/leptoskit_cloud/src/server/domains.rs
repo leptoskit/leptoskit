@@ -496,13 +496,13 @@ pub(crate) async fn verify_domain(
 		.take(MAX_RECORDS)
 		.filter(|record| record.len() <= MAX_RECORD_LEN)
 		.collect();
-	cx.mutate(Verify {
+	Box::pin(cx.mutate(Verify {
 		organization: args.organization,
 		project: args.project,
 		environment: args.environment,
 		hostname: args.hostname,
 		records,
-	})
+	}))
 	.await
 }
 

@@ -38,13 +38,11 @@ pub(crate) struct Message {
 /// read are reported and left out.
 pub(crate) fn read_dir(dir: &Path, diagnostics: &mut Vec<Diagnostic>) -> Vec<ArbFile> {
 	let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
-		Ok(entries) => {
-			entries
-				.filter_map(Result::ok)
-				.map(|entry| entry.path())
-				.filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "arb"))
-				.collect()
-		}
+		Ok(entries) => entries
+			.filter_map(Result::ok)
+			.map(|entry| entry.path())
+			.filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "arb"))
+			.collect(),
 		Err(error) => {
 			diagnostics.push(Diagnostic::new(
 				dir,

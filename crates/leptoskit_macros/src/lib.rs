@@ -1,47 +1,24 @@
 //! <!-- {=macrosSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Use them through `leptoskit::prelude`. The macro parses rstml markup and
-//! emits builder calls, so markup and builder code produce one element tree and
-//! neither is a second-class path.
+//! Use them through `leptoskit::prelude`. Components use typed builder calls
+//! (`#[component]`, `#[derive(Props)]`, `#[slot]`) so the compiler checks
+//! every tree directly with no template macro layer.
 //!
 //! <!-- {/macrosSummary} -->
 //!
 //! Use these through `leptoskit::prelude`, which also exports the traits the
 //! expansions name. See the `leptoskit` crate for the guide.
 //!
-//! - [`view!`](macro@view) parses [rstml](https://github.com/rs-tml/rstml)
-//!   markup and expands it into the same builder calls you would write by hand,
-//!   so it renders on the web and on every native backend.
-//! - [`#[component]`](macro@component) gives a function a props builder, so
-//!   `view!` can call it with named props, while builder code keeps calling it
-//!   positionally.
+//! - [`#[component]`](macro@component) gives an uppercase function `DevTools`
+//!   scoping and a typed props builder.
+//! - [`#[derive(Props)]`](macro@derive_props) and [`#[slot]`](macro@slot)
+//!   generate compile-time-checked builders for explicit prop and slot structs.
 
 mod component;
 mod lazy;
 mod platform_module;
 mod props;
 mod store;
-mod view;
-
-/// Builds a view from markup.
-///
-/// Every tag is a component: a built-in such as `<View>` or `<Text>`, or a
-/// function marked `#[component]`.
-///
-/// - `name=value` calls the builder method `name`, so `class="p-4"` applies
-///   Tailwind and `<Image source=url/>` sets a built-in's prop. A bare `name`
-///   passes `true`, and a tuple spreads into several arguments: `border=(1.0,
-///   color)`. Wrap a tuple in braces to pass it whole.
-/// - `on:press=handler` calls `on_press`; any `on:event` calls `on_event`.
-/// - Children are text in quotes, `{expressions}`, and nested tags. `Text` and
-///   `Button` take text children as their content.
-/// - `<>…</>`, or more than one root, makes a `Fragment`.
-///
-/// One root tag evaluates to an `Element`.
-#[proc_macro]
-pub fn view(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
-	view::expand(tokens.into()).into()
-}
 
 /// Makes an uppercase function a component with `DevTools` scoping and a typed
 /// builder.

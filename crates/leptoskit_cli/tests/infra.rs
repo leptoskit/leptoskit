@@ -1195,8 +1195,7 @@ async fn a_paired_outbound_worker_executes_a_hosted_plan_with_private_state_bind
 		fs::metadata(data.join("worker.json"))
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o077,
+			.mode() & 0o077,
 		0
 	);
 	let status = cli(
@@ -2714,8 +2713,8 @@ fn backend_approvals_gate_release_reuse_rollback_and_recovery() {
 		.join("remote/state/notes-production/control/releases.json");
 	let mut history: serde_json::Value =
 		serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
-	history.as_array_mut().unwrap().last_mut().unwrap()["authorization"]["approvals"][0]
-		["signature"] = serde_json::json!("00".repeat(64));
+	history.as_array_mut().unwrap().last_mut().unwrap()["authorization"]["approvals"][0]["signature"] =
+		serde_json::json!("00".repeat(64));
 	fs::write(&history_path, serde_json::to_vec(&history).unwrap()).unwrap();
 	fs::write(root.path().join("remote/ssh-calls"), "").unwrap();
 	fails_with(

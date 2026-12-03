@@ -456,8 +456,7 @@ mod tests {
 			spec.functions[0].output_schema
 		);
 		assert_eq!(
-			operation["responses"]["default"]["content"]["text/plain"]
-				["x-leptoskit-error-encoding"],
+			operation["responses"]["default"]["content"]["text/plain"]["x-leptoskit-error-encoding"],
 			json!("kind-pipe-message")
 		);
 	}
@@ -572,8 +571,7 @@ mod tests {
 				.is_some_and(|text| text.contains("application/cbor"))
 		);
 		assert_eq!(
-			operation["responses"]["default"]["content"]["application/json"]
-				["x-leptoskit-error-encoding"],
+			operation["responses"]["default"]["content"]["application/json"]["x-leptoskit-error-encoding"],
 			"custom"
 		);
 		assert!(spec.to_openapi_yaml().contains("\"openapi\": \"3.1.0\""));

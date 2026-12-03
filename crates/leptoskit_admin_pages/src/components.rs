@@ -152,11 +152,9 @@ impl Card {
 		}
 
 		let open = self.workings.as_ref().is_some_and(|(drawer, _)| {
-			crate::workings::Workings::current().is_some_and(|workings| {
-				match &self.station {
-					Some(station) => workings.is_open_at(drawer, station),
-					None => workings.is_open(drawer),
-				}
+			crate::workings::Workings::current().is_some_and(|workings| match &self.station {
+				Some(station) => workings.is_open_at(drawer, station),
+				None => workings.is_open(drawer),
 			})
 		});
 		let mut card = View()
@@ -403,25 +401,19 @@ pub fn margin_note(id: &str, text: impl Into<String>) -> Element {
 /// The environment pill: the one place ember fills outside data.
 pub fn env_pill(environment: crate::Environment) -> Element {
 	let (label, class) = match environment {
-		crate::Environment::Production => {
-			(
-				"production",
-				"bg-[var(--admin-ember)] text-white border border-[var(--admin-ember)]",
-			)
-		}
-		crate::Environment::Staging => {
-			(
-				"staging",
-				"border border-[var(--admin-ember)] text-[var(--admin-ember)]",
-			)
-		}
-		crate::Environment::Development => {
-			(
-				"development",
-				"border border-[var(--admin-ink-3)] bg-[var(--admin-sunken)] \
+		crate::Environment::Production => (
+			"production",
+			"bg-[var(--admin-ember)] text-white border border-[var(--admin-ember)]",
+		),
+		crate::Environment::Staging => (
+			"staging",
+			"border border-[var(--admin-ember)] text-[var(--admin-ember)]",
+		),
+		crate::Environment::Development => (
+			"development",
+			"border border-[var(--admin-ink-3)] bg-[var(--admin-sunken)] \
 				 text-[var(--admin-ink-2)]",
-			)
-		}
+		),
 	};
 	Text(label)
 		.class("rounded-full px-2.5 py-0.5 text-xs font-semibold")
@@ -790,7 +782,7 @@ fn copy_button(button: Element, text: String) -> Element {
 /// confirm sheet shows them.
 pub fn prose(text: &str) -> Element {
 	Text("").spans(text.split('`').enumerate().map(|(index, part)| {
-		if index % 2 == 0 {
+		if index.is_multiple_of(2) {
 			TextSpan::new(part)
 		} else {
 			TextSpan::new(part).weight(leptoskit::native::FontWeight::Semibold)

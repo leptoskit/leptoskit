@@ -1210,14 +1210,12 @@ fn default_fits(default: &DefaultValue, column: &Column) -> bool {
 					ColumnType::Float32 | ColumnType::Float64 | ColumnType::Decimal { .. }
 				)
 		}
-		DefaultValue::Text(value) => {
-			match column.ty {
-				ColumnType::Text { max_len } => {
-					max_len.is_none_or(|max| value.chars().count() <= max as usize)
-				}
-				_ => false,
+		DefaultValue::Text(value) => match column.ty {
+			ColumnType::Text { max_len } => {
+				max_len.is_none_or(|max| value.chars().count() <= max as usize)
 			}
-		}
+			_ => false,
+		},
 		DefaultValue::Now => column.ty == ColumnType::Timestamp,
 		DefaultValue::Sql(_) => true,
 	}
@@ -1370,7 +1368,7 @@ fn validate_vector_column(
 		);
 	}
 
-	if kind == VectorElement::Bit && dimensions % 8 != 0 {
+	if kind == VectorElement::Bit && !dimensions.is_multiple_of(8) {
 		problems.push(
 			location,
 			format!("a bit vector's dimensions are a multiple of 8, not {dimensions}"),
@@ -1719,26 +1717,25 @@ fn validate_check(table: &Table, check: &Check, problems: &mut Problems) {
 		return;
 	};
 
-	let fits = match &check.rule {
-		CheckRule::Range { min, max, .. } => {
-			min.is_none_or(f64::is_finite)
-				&& max.is_none_or(f64::is_finite)
-				&& matches!(
-					column.ty,
-					ColumnType::Int16
-						| ColumnType::Int32
-						| ColumnType::Int64
-						| ColumnType::Float32
-						| ColumnType::Float64
-						| ColumnType::Decimal { .. }
-				)
-		}
-		CheckRule::Length { .. } | CheckRule::OneOf { .. } | CheckRule::Regex { .. } => {
-			matches!(column.ty, ColumnType::Text { .. })
-		}
-		CheckRule::ValidGeometry { .. } => column.ty.geo().is_some(),
-		CheckRule::Sql { .. } => true,
-	};
+	let fits =
+		match &check.rule {
+			CheckRule::Range { min, max, .. } => {
+				min.is_none_or(f64::is_finite)
+					&& max.is_none_or(f64::is_finite)
+					&& matches!(
+						column.ty,
+						ColumnType::Int16
+							| ColumnType::Int32 | ColumnType::Int64
+							| ColumnType::Float32 | ColumnType::Float64
+							| ColumnType::Decimal { .. }
+					)
+			}
+			CheckRule::Length { .. } | CheckRule::OneOf { .. } | CheckRule::Regex { .. } => {
+				matches!(column.ty, ColumnType::Text { .. })
+			}
+			CheckRule::ValidGeometry { .. } => column.ty.geo().is_some(),
+			CheckRule::Sql { .. } => true,
+		};
 
 	if !fits {
 		problems.push(

@@ -52,17 +52,13 @@ fn palette() -> Palette {
 /// A white card with a hairline border.
 #[component]
 fn Panel(colors: &Palette, #[prop(into)] class: String, children: Children) -> Element {
-	view! {
-		<View
-			class="flex-col p-5"
-			background=colors.card
-			border=(1.0, colors.line)
-			class="rounded-[14px]"
-			class=class
-		>
-			{children}
-		</View>
-	}
+	View()
+		.class("flex-col p-5")
+		.background(colors.card)
+		.border(1.0, colors.line)
+		.class("rounded-[14px]")
+		.class(class)
+		.children(children)
 }
 
 #[component]
@@ -79,83 +75,117 @@ fn NavItem(title: &'static str, #[prop(optional)] selected: bool, colors: &Palet
 		FontWeight::Medium
 	};
 
-	view! {
-		<View
-			class="flex-row gap-3 items-center py-0 px-3 h-9"
-			background=background
-			class="rounded-[8px]"
-		>
-			<View
-				class="w-4 h-4 rounded-[4px]"
-				border=(2.0, if selected { colors.accent } else { tint })
-			/>
-			<Text font=(14.0, weight) color=tint>{title}</Text>
-		</View>
-	}
+	View()
+		.class("flex-row gap-3 items-center py-0 px-3 h-9")
+		.background(background)
+		.class("rounded-[8px]")
+		.child(
+			View()
+				.class("w-4 h-4 rounded-[4px]")
+				.border(2.0, if selected { colors.accent } else { tint }),
+		)
+		.child(Text(title).font(14.0, weight).color(tint))
 }
 
 #[component]
 fn Section(colors: &Palette, children: Children) -> Element {
-	view! {
-		<View class="px-3 pt-4 pb-2">
-			<Label style=type_scale::EYEBROW color=alpha(colors.sidebar_text, 0.7)>
-				{children}
-			</Label>
-		</View>
-	}
+	View().class("px-3 pt-4 pb-2").child(
+		Label::builder()
+			.style(type_scale::EYEBROW)
+			.color(alpha(colors.sidebar_text, 0.7))
+			.children(Fragment::new().with(children))
+			.build()
+			.into_view(),
+	)
 }
 
 #[component]
 fn Sidebar(state: &ScreenState, colors: &Palette) -> Element {
 	let white = hex("#ffffff");
-	view! {
-		<View
-			class="hidden flex-col gap-0.5 px-3 lg:flex w-[236px] pt-safe-offset-6 pb-safe-offset-6"
-			background=colors.sidebar
-		>
-			<View class="flex-row gap-3 items-center px-3 pb-3">
-				<View
-					class="w-7 h-7 rounded-[8px]"
-					background=colors.accent
-					class="justify-center items-center"
-				>
-					<Text class="font-bold text-[15px]" color=white>"H"</Text>
-				</View>
-				<Text class="font-bold text-[17px]" color=white>"Harmattan"</Text>
-			</View>
-			<Section colors=colors>"STORE"</Section>
-			<NavItem title="Overview" selected colors=colors />
-			<NavItem title="Orders" colors=colors />
-			<NavItem title="Products" colors=colors />
-			<NavItem title="Customers" colors=colors />
-			<Section colors=colors>"INSIGHTS"</Section>
-			<NavItem title="Analytics" colors=colors />
-			<NavItem title="Reports" colors=colors />
-			<View class="flex-1" />
-			<View class="flex-col gap-2 p-4" background=alpha(white, 0.06) class="rounded-[12px]">
-				<Text font=(14.0, FontWeight::Semibold) color=white>"Free plan"</Text>
-				<Label style=type_scale::FOOTNOTE color=colors.sidebar_text>
-					"2,400 of 3,000 orders used this month."
-				</Label>
-				<View class="h-1.5" background=alpha(white, 0.12) class="rounded-[3px]">
-					<View background=colors.accent class="h-full rounded-[3px] w-[80%]" />
-				</View>
-			</View>
-			<View class="flex-row gap-3 items-center px-2 pt-4">
-				<Image
-					source=state.assets.avatar(3)
-					aria_hidden=true
-					class="w-[34px] h-[34px] rounded-[17px]"
-				/>
-				<View class="flex-col gap-0.5">
-					<Text font=(14.0, FontWeight::Semibold) color=white>"Efua Mensah"</Text>
-					<Label style=type_scale::CAPTION color=colors.sidebar_text>
-						"efua@harmattan.example"
-					</Label>
-				</View>
-			</View>
-		</View>
-	}
+	View()
+		.class("hidden flex-col gap-0.5 px-3 lg:flex w-[236px] pt-safe-offset-6 pb-safe-offset-6")
+		.background(colors.sidebar)
+		.child(
+			View()
+				.class("flex-row gap-3 items-center px-3 pb-3")
+				.child(
+					View()
+						.class("w-7 h-7 rounded-[8px]")
+						.background(colors.accent)
+						.class("justify-center items-center")
+						.child(Text("H").class("font-bold text-[15px]").color(white)),
+				)
+				.child(
+					Text("Harmattan")
+						.class("font-bold text-[17px]")
+						.color(white),
+				),
+		)
+		.child(Section(colors, Fragment::new().with("STORE")))
+		.child(NavItem("Overview", true, colors))
+		.child(NavItem("Orders", false, colors))
+		.child(NavItem("Products", false, colors))
+		.child(NavItem("Customers", false, colors))
+		.child(Section(colors, Fragment::new().with("INSIGHTS")))
+		.child(NavItem("Analytics", false, colors))
+		.child(NavItem("Reports", false, colors))
+		.child(View().class("flex-1"))
+		.child(
+			View()
+				.class("flex-col gap-2 p-4")
+				.background(alpha(white, 0.06))
+				.class("rounded-[12px]")
+				.child(
+					Text("Free plan")
+						.font(14.0, FontWeight::Semibold)
+						.color(white),
+				)
+				.child(
+					Label::builder()
+						.style(type_scale::FOOTNOTE)
+						.color(colors.sidebar_text)
+						.children(Fragment::new().with("2,400 of 3,000 orders used this month."))
+						.build()
+						.into_view(),
+				)
+				.child(
+					View()
+						.class("h-1.5")
+						.background(alpha(white, 0.12))
+						.class("rounded-[3px]")
+						.child(
+							View()
+								.background(colors.accent)
+								.class("h-full rounded-[3px] w-[80%]"),
+						),
+				),
+		)
+		.child(
+			View()
+				.class("flex-row gap-3 items-center px-2 pt-4")
+				.child(
+					Image(state.assets.avatar(3))
+						.aria_hidden(true)
+						.class("w-[34px] h-[34px] rounded-[17px]"),
+				)
+				.child(
+					View()
+						.class("flex-col gap-0.5")
+						.child(
+							Text("Efua Mensah")
+								.font(14.0, FontWeight::Semibold)
+								.color(white),
+						)
+						.child(
+							Label::builder()
+								.style(type_scale::CAPTION)
+								.color(colors.sidebar_text)
+								.children(Fragment::new().with("efua@harmattan.example"))
+								.build()
+								.into_view(),
+						),
+				),
+		)
 }
 
 /// A delta pill: green for growth, red for decline.
@@ -167,11 +197,16 @@ fn Delta(#[prop(optional)] up: bool, colors: &Palette, children: Children) -> El
 		(colors.down, colors.down_soft)
 	};
 
-	view! {
-		<View class="py-0.5 px-2" background=background class="rounded-[10px]">
-			<Text class="font-semibold text-[12px]" color=tint>{children}</Text>
-		</View>
-	}
+	View()
+		.class("py-0.5 px-2")
+		.background(background)
+		.class("rounded-[10px]")
+		.child(
+			Text("")
+				.class("font-semibold text-[12px]")
+				.color(tint)
+				.children(children),
+		)
 }
 
 #[component]
@@ -182,16 +217,32 @@ fn StatCard(
 	#[prop(optional)] up: bool,
 	colors: &Palette,
 ) -> Element {
-	view! {
-		<Panel colors=colors class="gap-2">
-			<Label style=type_scale::FOOTNOTE color=colors.muted>{title}</Label>
-			<Text class="font-bold text-[28px]" color=colors.ink>{value}</Text>
-			<View class="flex-row flex-wrap gap-2 items-center">
-				<Delta up=up colors=colors>{change}</Delta>
-				<Label style=type_scale::CAPTION color=colors.muted>"vs last week"</Label>
-			</View>
-		</Panel>
-	}
+	Panel(
+		colors,
+		"gap-2".into(),
+		Fragment::new()
+			.with(
+				Label::builder()
+					.style(type_scale::FOOTNOTE)
+					.color(colors.muted)
+					.children(Fragment::new().with(title))
+					.build(),
+			)
+			.with(Text(value).class("font-bold text-[28px]").color(colors.ink))
+			.with(
+				View()
+					.class("flex-row flex-wrap gap-2 items-center")
+					.child(Delta(up, colors, Fragment::new().with(change)))
+					.child(
+						Label::builder()
+							.style(type_scale::CAPTION)
+							.color(colors.muted)
+							.children(Fragment::new().with("vs last week"))
+							.build()
+							.into_view(),
+					),
+			),
+	)
 }
 
 /// Daily revenue over the last week, in thousands.
@@ -271,12 +322,23 @@ fn initial(label: &str) -> String {
 
 #[component]
 fn Legend(color: Color, colors: &Palette, children: Children) -> Element {
-	view! {
-		<View class="flex-row gap-1.5 items-center">
-			<Circle diameter=8.0 color=color />
-			<Label style=type_scale::CAPTION color=colors.muted>{children}</Label>
-		</View>
-	}
+	View()
+		.class("flex-row gap-1.5 items-center")
+		.child(
+			Circle::builder()
+				.diameter(8.0)
+				.color(color)
+				.build()
+				.into_view(),
+		)
+		.child(
+			Label::builder()
+				.style(type_scale::CAPTION)
+				.color(colors.muted)
+				.children(Fragment::new().with(children))
+				.build()
+				.into_view(),
+		)
 }
 
 #[component]
@@ -296,49 +358,92 @@ fn RevenueChart(range: usize, colors: &Palette) -> Element {
 		.map(|(index, (month, value))| {
 			let current = index == last;
 			let tint = if current { colors.ink } else { colors.muted };
-			view! {
-				<View class="flex-col flex-1 gap-2 items-center">
-					<View class="flex-col flex-1 justify-end w-full">
-						<View
-							with_style=|style| style.height = Dimension::Percent(value / top)
-							class="rounded-[6px]"
-							background=if current {
+			View()
+				.class("flex-col flex-1 gap-2 items-center")
+				.child(
+					View().class("flex-col flex-1 justify-end w-full").child(
+						View()
+							.with_style(|style| style.height = Dimension::Percent(value / top))
+							.class("rounded-[6px]")
+							.background(if current {
 								colors.accent
 							} else {
 								colors.accent_soft
-							}
-						/>
-					</View>
-					// Phone-width bars fit only an initial.
-					<Label style=type_scale::CAPTION color=tint class="lg:hidden">
-						{initial(month)}
-					</Label>
-					<Label style=type_scale::CAPTION color=tint class="hidden lg:flex">
-						{*month}
-					</Label>
-				</View>
-			}
+							}),
+					),
+				)
+				// Phone-width bars fit only an initial.
+				.child(
+					Label::builder()
+						.style(type_scale::CAPTION)
+						.color(tint)
+						.class("lg:hidden")
+						.children(Fragment::new().with(initial(month)))
+						.build()
+						.into_view(),
+				)
+				.child(
+					Label::builder()
+						.style(type_scale::CAPTION)
+						.color(tint)
+						.class("hidden lg:flex")
+						.children(Fragment::new().with(*month))
+						.build()
+						.into_view(),
+				)
 		})
 		.collect::<Fragment>();
 
-	view! {
-		<Panel colors=colors class="gap-6 h-80 lg:flex-1 lg:h-auto">
-			<View class="flex-row flex-wrap gap-3 items-start">
-				<View class="flex-col gap-1 min-w-0 grow shrink basis-48">
-					<Label style=type_scale::HEADLINE color=colors.ink>"Revenue"</Label>
-					<View class="flex-row flex-wrap gap-2 items-center">
-						<Text class="font-bold text-[22px]" color=colors.ink>{total}</Text>
-						<Delta up colors=colors>"+18.2%"</Delta>
-					</View>
-				</View>
-				<View class="flex-row gap-4 items-center">
-					<Legend color=colors.accent colors=colors>"This month"</Legend>
-					<Legend color=colors.accent_soft colors=colors>"Previous"</Legend>
-				</View>
-			</View>
-			<View class="flex-row flex-1 gap-1 items-stretch lg:gap-2">{bars}</View>
-		</Panel>
-	}
+	Panel(
+		colors,
+		"gap-6 h-80 lg:flex-1 lg:h-auto".into(),
+		Fragment::new()
+			.with(
+				View()
+					.class("flex-row flex-wrap gap-3 items-start")
+					.child(
+						View()
+							.class("flex-col gap-1 min-w-0 grow shrink basis-48")
+							.child(
+								Label::builder()
+									.style(type_scale::HEADLINE)
+									.color(colors.ink)
+									.children(Fragment::new().with("Revenue"))
+									.build()
+									.into_view(),
+							)
+							.child(
+								View()
+									.class("flex-row flex-wrap gap-2 items-center")
+									.child(
+										Text(total)
+											.class("font-bold text-[22px]")
+											.color(colors.ink),
+									)
+									.child(Delta(true, colors, Fragment::new().with("+18.2%"))),
+							),
+					)
+					.child(
+						View()
+							.class("flex-row gap-4 items-center")
+							.child(Legend(
+								colors.accent,
+								colors,
+								Fragment::new().with("This month"),
+							))
+							.child(Legend(
+								colors.accent_soft,
+								colors,
+								Fragment::new().with("Previous"),
+							)),
+					),
+			)
+			.with(
+				View()
+					.class("flex-row flex-1 gap-1 items-stretch lg:gap-2")
+					.children(Fragment::new().with(bars)),
+			),
+	)
 }
 
 #[component]
@@ -350,90 +455,121 @@ fn ProductRow(
 	amount: &'static str,
 	colors: &Palette,
 ) -> Element {
-	view! {
-		<View class="flex-row gap-3 items-center">
-			<Image
-				source=state.assets.photo(photo)
-				aria_hidden=true
-				class="w-10 h-10 rounded-[8px]"
-			/>
-			<View class="flex-col flex-1 gap-0.5">
-				<Text font=(14.0, FontWeight::Semibold) color=colors.ink>{name}</Text>
-				<Label style=type_scale::CAPTION color=colors.muted>{category}</Label>
-			</View>
-			<Text font=(14.0, FontWeight::Semibold) color=colors.ink class="text-end">
-				{amount}
-			</Text>
-		</View>
-	}
+	View()
+		.class("flex-row gap-3 items-center")
+		.child(
+			Image(state.assets.photo(photo))
+				.aria_hidden(true)
+				.class("w-10 h-10 rounded-[8px]"),
+		)
+		.child(
+			View()
+				.class("flex-col flex-1 gap-0.5")
+				.child(
+					Text(name)
+						.font(14.0, FontWeight::Semibold)
+						.color(colors.ink),
+				)
+				.child(
+					Label::builder()
+						.style(type_scale::CAPTION)
+						.color(colors.muted)
+						.children(Fragment::new().with(category))
+						.build()
+						.into_view(),
+				),
+		)
+		.child(
+			Text(amount)
+				.font(14.0, FontWeight::Semibold)
+				.color(colors.ink)
+				.class("text-end"),
+		)
 }
 
 #[component]
 fn TopProducts(state: &ScreenState, colors: &Palette) -> Element {
-	view! {
-		<Panel colors=colors class="gap-4 w-full lg:w-80">
-			<View class="flex-row justify-between items-center">
-				<Label style=type_scale::HEADLINE color=colors.ink>"Top products"</Label>
-				<Label style=type_scale::FOOTNOTE color=colors.accent>"View all"</Label>
-			</View>
-			<ProductRow
-				state=state
-				photo=1
-				name="Linen field jacket"
-				category="Outerwear"
-				amount="$48,210"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=3
-				name="Clay pour-over set"
-				category="Kitchen"
-				amount="$36,940"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=6
-				name="Kente weekender"
-				category="Bags"
-				amount="$29,115"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=4
-				name="Shea wax candle"
-				category="Home"
-				amount="$21,780"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=10
-				name="Indigo throw"
-				category="Home"
-				amount="$18,402"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=8
-				name="Brass desk lamp"
-				category="Lighting"
-				amount="$15,960"
-				colors=colors
-			/>
-			<ProductRow
-				state=state
-				photo=12
-				name="Raffia market tote"
-				category="Bags"
-				amount="$12,337"
-				colors=colors
-			/>
-		</Panel>
-	}
+	Panel(
+		colors,
+		"gap-4 w-full lg:w-80".into(),
+		Fragment::new()
+			.with(
+				View()
+					.class("flex-row justify-between items-center")
+					.child(
+						Label::builder()
+							.style(type_scale::HEADLINE)
+							.color(colors.ink)
+							.children(Fragment::new().with("Top products"))
+							.build()
+							.into_view(),
+					)
+					.child(
+						Label::builder()
+							.style(type_scale::FOOTNOTE)
+							.color(colors.accent)
+							.children(Fragment::new().with("View all"))
+							.build()
+							.into_view(),
+					),
+			)
+			.with(ProductRow(
+				state,
+				1,
+				"Linen field jacket",
+				"Outerwear",
+				"$48,210",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				3,
+				"Clay pour-over set",
+				"Kitchen",
+				"$36,940",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				6,
+				"Kente weekender",
+				"Bags",
+				"$29,115",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				4,
+				"Shea wax candle",
+				"Home",
+				"$21,780",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				10,
+				"Indigo throw",
+				"Home",
+				"$18,402",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				8,
+				"Brass desk lamp",
+				"Lighting",
+				"$15,960",
+				colors,
+			))
+			.with(ProductRow(
+				state,
+				12,
+				"Raffia market tote",
+				"Bags",
+				"$12,337",
+				colors,
+			)),
+	)
 }
 
 /// A segmented range picker that chooses what the chart covers.
@@ -450,16 +586,11 @@ fn RangePicker(state: &ScreenState, colors: &Palette) -> Element {
 				FontWeight::Medium
 			};
 
-			let button = view! {
-				<Button
-					font=(13.0, weight)
-					color=if selected { colors.ink } else { colors.muted }
-					class="py-0 px-3 rounded-[7px] h-[30px]"
-					on:press=state.select_range(index)
-				>
-					{range.name}
-				</Button>
-			};
+			let button = Button(range.name)
+				.font(13.0, weight)
+				.color(if selected { colors.ink } else { colors.muted })
+				.class("py-0 px-3 rounded-[7px] h-[30px]")
+				.on_press(state.select_range(index));
 			if selected {
 				button.background(colors.canvas)
 			} else {
@@ -468,16 +599,12 @@ fn RangePicker(state: &ScreenState, colors: &Palette) -> Element {
 		})
 		.collect::<Fragment>();
 
-	view! {
-		<View
-			class="flex-row items-center p-0.5"
-			background=colors.card
-			border=(1.0, colors.line)
-			class="rounded-[9px]"
-		>
-			{ranges}
-		</View>
-	}
+	View()
+		.class("flex-row items-center p-0.5")
+		.background(colors.card)
+		.border(1.0, colors.line)
+		.class("rounded-[9px]")
+		.children(Fragment::new().with(ranges))
 }
 
 /// The dashboard screen.
@@ -485,47 +612,58 @@ fn RangePicker(state: &ScreenState, colors: &Palette) -> Element {
 pub fn Screen(state: &ScreenState) -> Element {
 	let colors = &palette();
 
-	view! {
-		<View
-			class="overflow-scroll w-full h-full lg:overflow-hidden lg:flex-row lg:items-stretch"
-			background=colors.canvas
-		>
-			<Sidebar state=state colors=colors />
-			<View class="flex-col gap-6 px-4 lg:flex-1 lg:px-10 pt-safe-offset-4 pb-safe-offset-6 lg:pt-safe-offset-8 lg:pb-safe-offset-8">
-				<View class="flex-row flex-wrap gap-3 items-center">
-					<View class="flex-col gap-1 min-w-0 grow shrink basis-64">
-						<Text class="font-bold text-[28px]" color=colors.ink>"Overview"</Text>
-						<Label style=type_scale::BODY color=colors.muted>
-							"Tuesday, 20 October · Store performance across every channel"
-						</Label>
-					</View>
-					<RangePicker state=state colors=colors />
-					<Button
-						font=(13.0, FontWeight::Semibold)
-						color=colors.card
-						background=colors.ink
-						class="py-0 px-4 h-9 rounded-[9px]"
-					>
-						"Export"
-					</Button>
-				</View>
-				<View class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-					<StatCard title="Revenue" value="$92,418" change="+12.4%" up colors=colors />
-					<StatCard title="Orders" value="1,864" change="+8.1%" up colors=colors />
-					<StatCard
-						title="Average order"
-						value="$49.58"
-						change="+3.9%"
-						up
-						colors=colors
-					/>
-					<StatCard title="Refund rate" value="2.1%" change="−0.6%" colors=colors />
-				</View>
-				<View class="flex-col gap-4 items-stretch lg:flex-row lg:flex-1">
-					<RevenueChart range=state.range() colors=colors />
-					<TopProducts state=state colors=colors />
-				</View>
-			</View>
-		</View>
-	}
+	View()
+		.class("overflow-scroll w-full h-full lg:overflow-hidden lg:flex-row lg:items-stretch")
+		.background(colors.canvas)
+		.child(Sidebar(state, colors))
+		.child(
+			View()
+				.class("flex-col gap-6 px-4 lg:flex-1 lg:px-10 pt-safe-offset-4 pb-safe-offset-6 lg:pt-safe-offset-8 lg:pb-safe-offset-8")
+				.child(
+					View()
+						.class("flex-row flex-wrap gap-3 items-center")
+						.child(
+							View()
+								.class("flex-col gap-1 min-w-0 grow shrink basis-64")
+								.child(
+									Text("Overview")
+										.class("font-bold text-[28px]")
+										.color(colors.ink),
+								)
+								.child(
+									Label::builder()
+										.style(type_scale::BODY)
+										.color(colors.muted)
+										.children(
+											Fragment::new()
+												.with("Tuesday, 20 October · Store performance across every channel"),
+										)
+										.build()
+										.into_view(),
+								),
+						)
+						.child(RangePicker(state, colors))
+						.child(
+							Button("Export")
+								.font(13.0, FontWeight::Semibold)
+								.color(colors.card)
+								.background(colors.ink)
+								.class("py-0 px-4 h-9 rounded-[9px]"),
+						),
+				)
+				.child(
+					View()
+						.class("grid grid-cols-2 gap-4 lg:grid-cols-4")
+						.child(StatCard("Revenue", "$92,418", "+12.4%", true, colors))
+						.child(StatCard("Orders", "1,864", "+8.1%", true, colors))
+						.child(StatCard("Average order", "$49.58", "+3.9%", true, colors))
+						.child(StatCard("Refund rate", "2.1%", "−0.6%", false, colors)),
+				)
+				.child(
+					View()
+						.class("flex-col gap-4 items-stretch lg:flex-row lg:flex-1")
+						.child(RevenueChart(state.range(), colors))
+						.child(TopProducts(state, colors)),
+				),
+		)
 }

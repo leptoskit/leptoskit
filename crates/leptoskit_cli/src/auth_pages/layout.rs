@@ -131,12 +131,11 @@ impl Metadata {
 				.collect();
 			match candidates.as_slice() {
 				[package] => package,
-				[] => {
-					self.packages
-						.iter()
-						.find(|package| package.name == app)
-						.context("set build.client_package to the app's Cargo package")?
-				}
+				[] => self
+					.packages
+					.iter()
+					.find(|package| package.name == app)
+					.context("set build.client_package to the app's Cargo package")?,
 				_ => {
 					anyhow::bail!(
 						"several packages have client libraries; set build.client_package before \

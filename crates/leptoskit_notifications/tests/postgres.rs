@@ -732,8 +732,7 @@ async fn concurrent_enrollments_of_one_credential_land_on_one_endpoint() {
 		fn post(
 			&self,
 			_request: WireRequest,
-		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>>
-		{
+		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>> {
 			Box::pin(async { Err(WireError::Unreachable) })
 		}
 	}
@@ -978,21 +977,19 @@ async fn the_device_details_migration_reverses_and_reapplies_on_postgres() {
 	db.migrate(through).await.expect("migrations apply");
 	let last: &str = &through[position].name;
 
-	let columns = |db: Db| {
-		async move {
-			db.fetch(Statement {
-				sql: "SELECT column_name FROM information_schema.columns WHERE table_name = \
+	let columns = |db: Db| async move {
+		db.fetch(Statement {
+			sql: "SELECT column_name FROM information_schema.columns WHERE table_name = \
 				      'push_endpoints' AND column_name IN ('locale', 'time_zone', 'app_version') \
 				      ORDER BY column_name"
-					.into(),
-				args: Vec::new(),
-			})
-			.await
-			.expect("a read")
-			.iter()
-			.map(|row| text(&row[0]))
-			.collect::<Vec<_>>()
-		}
+				.into(),
+			args: Vec::new(),
+		})
+		.await
+		.expect("a read")
+		.iter()
+		.map(|row| text(&row[0]))
+		.collect::<Vec<_>>()
 	};
 	let endpoint = Uuid::from_u128(0xE0E0);
 	db.execute(Statement {
@@ -1054,8 +1051,7 @@ async fn apns_service(db: Db) -> Service {
 		fn post(
 			&self,
 			_request: WireRequest,
-		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>>
-		{
+		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>> {
 			Box::pin(async { Err(WireError::Unreachable) })
 		}
 	}

@@ -191,46 +191,41 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 		);
 
 	let up_next = match &learn.up_next {
-		Some(next) => {
-			components::card("Up next")
-				.aside(format!("{} min · {}", next.minutes, next.track))
-				.test_id("up-next")
-				.child(
-					Heading(2, next.title.clone())
-						.class("text-2xl text-[var(--admin-ink)] font-[var(--admin-font-note)]"),
-				)
-				.child(
-					Text(next.body.clone())
-						.class(style::BODY)
-						.class("text-base"),
-				)
-				.child(components::status_word(Tone::Info, next.check.clone()))
-				.child(
-					View()
-						.class("flex-row flex-wrap items-center gap-4 pt-1")
-						.child(components::raised(
-							Pressable(next.label.clone())
-								.href(next.target.clone())
-								.class(style::BUTTON_PRIMARY)
-								.child(Text(next.label.clone())),
-						))
-						.child(components::link("Read it here instead", next.href.clone())),
-				)
-				.child(
-					Text("This lesson ticks itself once it's true of your data.")
-						.class(style::MUTED),
-				)
-				.build()
-		}
-		None => {
-			components::card("All done")
-				.test_id("up-next")
-				.child(
-					Text("Every lesson the admin can check holds for your projects and your data.")
-						.class(style::SECONDARY),
-				)
-				.build()
-		}
+		Some(next) => components::card("Up next")
+			.aside(format!("{} min · {}", next.minutes, next.track))
+			.test_id("up-next")
+			.child(
+				Heading(2, next.title.clone())
+					.class("text-2xl text-[var(--admin-ink)] font-[var(--admin-font-note)]"),
+			)
+			.child(
+				Text(next.body.clone())
+					.class(style::BODY)
+					.class("text-base"),
+			)
+			.child(components::status_word(Tone::Info, next.check.clone()))
+			.child(
+				View()
+					.class("flex-row flex-wrap items-center gap-4 pt-1")
+					.child(components::raised(
+						Pressable(next.label.clone())
+							.href(next.target.clone())
+							.class(style::BUTTON_PRIMARY)
+							.child(Text(next.label.clone())),
+					))
+					.child(components::link("Read it here instead", next.href.clone())),
+			)
+			.child(
+				Text("This lesson ticks itself once it's true of your data.").class(style::MUTED),
+			)
+			.build(),
+		None => components::card("All done")
+			.test_id("up-next")
+			.child(
+				Text("Every lesson the admin can check holds for your projects and your data.")
+					.class(style::SECONDARY),
+			)
+			.build(),
 	};
 
 	let header = View()
@@ -342,12 +337,10 @@ pub(crate) fn lesson(lesson: &Lesson) -> Element {
 				.test_id("outcome")
 				.child(match &lesson.evidence {
 					Some(evidence) => components::status_word(Tone::Good, evidence.clone()),
-					None => {
-						components::status_word(
-							Tone::Info,
-							"Not yet. This ticks itself once it's true of your data.",
-						)
-					}
+					None => components::status_word(
+						Tone::Info,
+						"Not yet. This ticks itself once it's true of your data.",
+					),
 				})
 				.build(),
 		)

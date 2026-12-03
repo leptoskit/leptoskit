@@ -81,17 +81,14 @@ Every native backend implements `NativeBackend` and consumes the mutations this 
 ## Use it
 
 ```rust
-use leptoskit::view;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
-let screen = view! {
-	<View class="gap-4 p-6 md:flex-row">
-		<Text class="text-2xl font-bold">"Hello, leptoskit"</Text>
-		<Button class="rounded-lg bg-indigo-500 px-4 py-2 text-white">"Continue"</Button>
-	</View>
-};
+let screen = View()
+	.class("gap-4 p-6 md:flex-row")
+	.child(Text("Hello, leptoskit").class("text-2xl font-bold"))
+	.child(Button("Continue").class("rounded-lg bg-indigo-500 px-4 py-2 text-white"));
 ```
 
 ## Learn more

@@ -97,13 +97,11 @@ impl Walk {
 			Some(SendTarget::Recipients(people)) => Self::Named(people.len()),
 			Some(SendTarget::Topic(_)) => Self::Topics,
 			Some(SendTarget::Everyone) => Self::Registry,
-			Some(SendTarget::Condition(text)) => {
-				match Condition::parse(text) {
-					Ok(condition) if condition.topic_anchored() => Self::Topics,
-					Ok(_) => Self::Registry,
-					Err(error) => Self::Refused(error.to_string()),
-				}
-			}
+			Some(SendTarget::Condition(text)) => match Condition::parse(text) {
+				Ok(condition) if condition.topic_anchored() => Self::Topics,
+				Ok(_) => Self::Registry,
+				Err(error) => Self::Refused(error.to_string()),
+			},
 		}
 	}
 
@@ -198,26 +196,22 @@ fn address(bench: &Bench<'_>) -> Station {
 	};
 
 	match bench.target {
-		Some(target) => {
-			Station::new(
-				"Address",
-				"SendTarget",
-				why,
-				code(send_code::target_lines(target)),
-			)
-		}
-		None => {
-			Station::new(
-				"Address",
-				"SendTarget",
-				"Who it goes to.",
-				Body::Missing(if drafting(bench) {
-					"No audience yet: choose who it goes to in card 2.".to_owned()
-				} else {
-					"The service's report keeps how many people a send named, not who.".to_owned()
-				}),
-			)
-		}
+		Some(target) => Station::new(
+			"Address",
+			"SendTarget",
+			why,
+			code(send_code::target_lines(target)),
+		),
+		None => Station::new(
+			"Address",
+			"SendTarget",
+			"Who it goes to.",
+			Body::Missing(if drafting(bench) {
+				"No audience yet: choose who it goes to in card 2.".to_owned()
+			} else {
+				"The service's report keeps how many people a send named, not who.".to_owned()
+			}),
+		),
 	}
 }
 
@@ -237,14 +231,12 @@ fn checks(bench: &Bench<'_>) -> Vec<(Tone, String)> {
 
 	match bench.target {
 		None => checks.push((Tone::Warn, "`check_target`: no audience yet".to_owned())),
-		Some(target) => {
-			match leptoskit_notifications::check_target(target) {
-				Ok(()) => {
-					checks.push((Tone::Good, "`check_target`: the audience is one".to_owned()));
-				}
-				Err(why) => checks.push((Tone::Bad, format!("`check_target`: {why}"))),
+		Some(target) => match leptoskit_notifications::check_target(target) {
+			Ok(()) => {
+				checks.push((Tone::Good, "`check_target`: the audience is one".to_owned()));
 			}
-		}
+			Err(why) => checks.push((Tone::Bad, format!("`check_target`: {why}"))),
+		},
 	}
 
 	if let Some(proofs) = bench.proofs {
@@ -265,21 +257,17 @@ fn checks(bench: &Bench<'_>) -> Vec<(Tone, String)> {
 			checks.push(
 				match (&meter.skipped, meter.fits, meter.trimmed.is_empty()) {
 					(Some(why), ..) => (Tone::Info, format!("{name}: not sent: {why}")),
-					(None, false, _) => {
-						(
-							Tone::Bad,
-							format!("{name}: {bytes}, too big even trimmed: nothing goes to it"),
-						)
-					}
-					(None, true, false) => {
-						(
-							Tone::Warn,
-							format!(
-								"{name}: {bytes}, once {} trimmed",
-								meter.trimmed.join(", then ")
-							),
-						)
-					}
+					(None, false, _) => (
+						Tone::Bad,
+						format!("{name}: {bytes}, too big even trimmed: nothing goes to it"),
+					),
+					(None, true, false) => (
+						Tone::Warn,
+						format!(
+							"{name}: {bytes}, once {} trimmed",
+							meter.trimmed.join(", then ")
+						),
+					),
 					(None, true, true) => (Tone::Good, format!("{name}: {bytes}")),
 				},
 			);
@@ -503,18 +491,16 @@ fn deliver(bench: &Bench<'_>) -> Station {
 						code(text.lines().map(str::to_owned).collect()),
 					)
 				}
-				None => {
-					Station::new(
-						"Deliver",
-						"Send",
-						why,
-						Body::Missing(
-							"The service's report doesn't keep who a send to named people \
+				None => Station::new(
+					"Deliver",
+					"Send",
+					why,
+					Body::Missing(
+						"The service's report doesn't keep who a send to named people \
 							 reached, so the call can't be written whole."
-								.to_owned(),
-						),
-					)
-				}
+							.to_owned(),
+					),
+				),
 			}
 		}
 	}

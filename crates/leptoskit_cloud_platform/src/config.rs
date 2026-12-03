@@ -1273,8 +1273,7 @@ impl Cluster {
 					)?;
 					require(
 						slug(server_type)
-							&& slug(location)
-							&& !ssh_key_ids.is_empty()
+							&& slug(location) && !ssh_key_ids.is_empty()
 							&& ssh_key_ids.iter().all(|id| *id > 0),
 						"cloud nodes require server_type, location and SSH key IDs",
 					)?;
@@ -1315,17 +1314,15 @@ fn overlaps(a: (IpAddr, u8), b: (IpAddr, u8)) -> bool {
 
 fn validate_strings(value: &serde_json::Value) -> Result<(), PlatformError> {
 	match value {
-		serde_json::Value::String(s) => {
-			require(
-				!s.is_empty()
-					&& s.len() <= 256
-					&& !s.chars().any(char::is_control)
-					&& !s.contains("${")
-					&& !s.contains("%{"),
-				"configuration strings must be nonempty, bounded literals without control \
+		serde_json::Value::String(s) => require(
+			!s.is_empty()
+				&& s.len() <= 256
+				&& !s.chars().any(char::is_control)
+				&& !s.contains("${")
+				&& !s.contains("%{"),
+			"configuration strings must be nonempty, bounded literals without control \
 				 characters or template expressions",
-			)
-		}
+		),
 		serde_json::Value::Object(map) => {
 			for value in map.values() {
 				validate_strings(value)?;
@@ -1347,29 +1344,25 @@ fn validate_credentials(reference: &CredentialRef) -> Result<(), PlatformError> 
 		CredentialRef::Environment {
 			access_key,
 			secret_key,
-		} => {
-			require(
-				[access_key, secret_key].iter().all(|s| {
-					s.bytes()
-						.all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
-						&& !s.starts_with(|c: char| c.is_ascii_digit())
-				}),
-				"credentials must name environment variables, never values",
-			)
-		}
+		} => require(
+			[access_key, secret_key].iter().all(|s| {
+				s.bytes()
+					.all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+					&& !s.starts_with(|c: char| c.is_ascii_digit())
+			}),
+			"credentials must name environment variables, never values",
+		),
 		CredentialRef::KubernetesSecret {
 			name,
 			access_key,
 			secret_key,
-		} => {
-			require(
-				slug(name)
-					&& [access_key, secret_key].iter().all(|s| {
-						s.bytes()
-							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-					}),
-				"credentials must reference a Kubernetes secret and data keys",
-			)
-		}
+		} => require(
+			slug(name)
+				&& [access_key, secret_key].iter().all(|s| {
+					s.bytes()
+						.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+				}),
+			"credentials must reference a Kubernetes secret and data keys",
+		),
 	}
 }

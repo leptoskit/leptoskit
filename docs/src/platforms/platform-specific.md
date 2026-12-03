@@ -39,19 +39,18 @@ pub fn WorkspaceHeader() -> Element {
 	let desktop_hint = on_desktop(|| "Tray & always-on-top ready");
 	let ios_hint = on_ios(|| "Menu bar & Live Activities ready");
 
-	view! {
-		<View class="gap-2 p-4">
-			<Text class="text-lg font-bold">"Workspace"</Text>
-			<Text class="text-sm">{subtitle}</Text>
-			<Text class="text-xs">
-				{format!(
-					"Live status: {has_live_status} · desktop: {} · ios: {}",
-					desktop_hint.unwrap_or("no"),
-					ios_hint.unwrap_or("no"),
-				)}
-			</Text>
-		</View>
-	}
+	View()
+		.class("gap-2 p-4")
+		.child(Text("Workspace").class("text-lg font-bold"))
+		.child(Text(subtitle).class("text-sm"))
+		.child(
+			Text(format!(
+				"Live status: {has_live_status} · desktop: {} · ios: {}",
+				desktop_hint.unwrap_or("no"),
+				ios_hint.unwrap_or("no"),
+			))
+			.class("text-xs"),
+		)
 }
 ```
 

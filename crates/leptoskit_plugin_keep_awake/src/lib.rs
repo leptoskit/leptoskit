@@ -123,15 +123,13 @@ pub mod desktop {
 				"Inhibit",
 				(application, reason),
 			)
-			.map_err(|error| {
-				match error.name() {
-					Some("org.freedesktop.DBus.Error.AccessDenied") => Error::PermissionDenied,
-					Some(
-						"org.freedesktop.DBus.Error.ServiceUnknown"
-						| "org.freedesktop.DBus.Error.UnknownMethod",
-					) => Error::Unavailable,
-					_ => Error::Native,
-				}
+			.map_err(|error| match error.name() {
+				Some("org.freedesktop.DBus.Error.AccessDenied") => Error::PermissionDenied,
+				Some(
+					"org.freedesktop.DBus.Error.ServiceUnknown"
+					| "org.freedesktop.DBus.Error.UnknownMethod",
+				) => Error::Unavailable,
+				_ => Error::Native,
 			})?;
 		// The idle-inhibit specification releases every inhibitor owned by a
 		// caller when its private bus connection closes. Holding that

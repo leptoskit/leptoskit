@@ -110,11 +110,9 @@ where
 {
 	activations
 		.into_iter()
-		.filter_map(|activation| {
-			match activation {
-				ActivationRef::Url(url) => Some(navigation.open_url_with(url, mode)),
-				ActivationRef::File(_) => None,
-			}
+		.filter_map(|activation| match activation {
+			ActivationRef::Url(url) => Some(navigation.open_url_with(url, mode)),
+			ActivationRef::File(_) => None,
 		})
 		.collect()
 }

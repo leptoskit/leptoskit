@@ -500,21 +500,19 @@ async fn details_are_stored_and_replaced_without_a_credential_rotation() {
 	)
 	.await;
 	assert_eq!(status, 200, "{body}");
-	let queued = |db: Db| {
-		async move {
-			rows(
-				&db,
-				&format!(
-					"SELECT generation, state, next_attempt_at, attempts FROM push_deliveries \
+	let queued = |db: Db| async move {
+		rows(
+			&db,
+			&format!(
+				"SELECT generation, state, next_attempt_at, attempts FROM push_deliveries \
 					 WHERE endpoint = {}",
-					blob(endpoint)
-				),
-			)
-			.await
-			.into_iter()
-			.map(|row| row.iter().map(text).collect::<Vec<_>>())
-			.collect::<Vec<_>>()
-		}
+				blob(endpoint)
+			),
+		)
+		.await
+		.into_iter()
+		.map(|row| row.iter().map(text).collect::<Vec<_>>())
+		.collect::<Vec<_>>()
 	};
 	let before = queued(service.db.clone()).await;
 	assert_eq!(before.len(), 1, "{before:?}");
@@ -1095,17 +1093,15 @@ async fn the_device_details_migration_reverses_and_reapplies() {
 	.await
 	.expect("an endpoint with details");
 
-	let columns = |db: Db| {
-		async move {
-			rows(
-				&db,
-				"SELECT name FROM pragma_table_info('push_endpoints') ORDER BY cid",
-			)
-			.await
-			.iter()
-			.map(|row| text(&row[0]))
-			.collect::<Vec<_>>()
-		}
+	let columns = |db: Db| async move {
+		rows(
+			&db,
+			"SELECT name FROM pragma_table_info('push_endpoints') ORDER BY cid",
+		)
+		.await
+		.iter()
+		.map(|row| text(&row[0]))
+		.collect::<Vec<_>>()
 	};
 	let up = columns(db.clone()).await;
 	println!("up: {up:?}");

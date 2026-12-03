@@ -44,14 +44,12 @@ impl Game for Lantern {
 
 fn hud(world: &World) -> Element {
 	let x = world.number("x").unwrap_or(0.0);
-	view! {
-		<View class="w-full h-full">
-			<View class="absolute bottom-0 left-0 right-0 h-14 flex-row items-center justify-between px-4 bg-black">
-				<Text class="text-white text-base">{format!("x {x:.1}")}</Text>
-				<Button on_press=|| post("restart")>"Restart"</Button>
-			</View>
-		</View>
-	}
+	View().class("w-full h-full").child(
+		View()
+			.class("absolute bottom-0 left-0 right-0 h-14 flex-row items-center justify-between px-4 bg-black")
+			.child(Text(format!("x {x:.1}")).class("text-white text-base"))
+			.child(Button("Restart").on_press(|| post("restart"))),
+	)
 }
 ```
 

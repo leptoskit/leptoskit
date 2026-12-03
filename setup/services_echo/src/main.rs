@@ -71,12 +71,10 @@ async fn note(volume: PathBuf) -> (StatusCode, String) {
 
 	match (written, read) {
 		(Ok(()), Ok(text)) => (StatusCode::OK, text),
-		(Err(error), _) | (_, Err(error)) => {
-			(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				format!("{}: {error}\n", file.display()),
-			)
-		}
+		(Err(error), _) | (_, Err(error)) => (
+			StatusCode::INTERNAL_SERVER_ERROR,
+			format!("{}: {error}\n", file.display()),
+		),
 	}
 }
 

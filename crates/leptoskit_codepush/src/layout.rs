@@ -182,15 +182,13 @@ impl ObjectKey {
 		build: u64,
 		base_hash: &str,
 	) -> Option<Self> {
-		is_sha256_hex(base_hash).then(|| {
-			Self {
-				path: format!(
-					"{}/{DELTAS_DIR}/{}",
-					release_path(app, channel, version, build),
-					delta_file_name(base_hash)
-				),
-				kind: ObjectKind::Delta,
-			}
+		is_sha256_hex(base_hash).then(|| Self {
+			path: format!(
+				"{}/{DELTAS_DIR}/{}",
+				release_path(app, channel, version, build),
+				delta_file_name(base_hash)
+			),
+			kind: ObjectKind::Delta,
 		})
 	}
 
@@ -206,15 +204,13 @@ impl ObjectKey {
 		build: u64,
 		bundle_hash: &str,
 	) -> Option<Self> {
-		is_sha256_hex(bundle_hash).then(|| {
-			Self {
-				path: format!(
-					"{}/{APPROVALS_DIR}/{}",
-					release_path(app, channel, version, build),
-					approvals_file_name(bundle_hash)
-				),
-				kind: ObjectKind::Approvals,
-			}
+		is_sha256_hex(bundle_hash).then(|| Self {
+			path: format!(
+				"{}/{APPROVALS_DIR}/{}",
+				release_path(app, channel, version, build),
+				approvals_file_name(bundle_hash)
+			),
+			kind: ObjectKind::Approvals,
 		})
 	}
 

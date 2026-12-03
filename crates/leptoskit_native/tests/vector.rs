@@ -254,15 +254,13 @@ fn surfaces_lay_out_drawings_from_classes() {
 		.backend()
 		.log()
 		.iter()
-		.find_map(|mutation| {
-			match mutation {
-				Mutation::Create {
-					id,
-					kind: NativeKind::Vector,
-					props,
-				} => Some((*id, props.drawing.clone())),
-				_ => None,
-			}
+		.find_map(|mutation| match mutation {
+			Mutation::Create {
+				id,
+				kind: NativeKind::Vector,
+				props,
+			} => Some((*id, props.drawing.clone())),
+			_ => None,
 		})
 		.expect("the vector is created");
 	assert_eq!(

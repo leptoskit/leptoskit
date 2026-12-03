@@ -252,14 +252,12 @@ fn project_nodes(
 					ksni::MenuItem::Separator
 				}
 
-				_ => {
-					ksni::menu::StandardItem {
-						label: "Unsupported menu item".into(),
-						enabled: false,
-						..Default::default()
-					}
-					.into()
+				_ => ksni::menu::StandardItem {
+					label: "Unsupported menu item".into(),
+					enabled: false,
+					..Default::default()
 				}
+				.into(),
 			}
 		})
 		.collect()

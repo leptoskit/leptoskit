@@ -221,70 +221,52 @@ pub(crate) fn parse_value(ty: &ColumnType, text: &str) -> std::result::Result<Va
 	};
 
 	match ty {
-		ColumnType::Bool => {
-			match text.trim() {
-				"true" => Ok(Value::Bool(true)),
-				"false" => Ok(Value::Bool(false)),
-				other => Err(format!("`{other}` isn't `true` or `false`")),
-			}
-		}
+		ColumnType::Bool => match text.trim() {
+			"true" => Ok(Value::Bool(true)),
+			"false" => Ok(Value::Bool(false)),
+			other => Err(format!("`{other}` isn't `true` or `false`")),
+		},
 		ColumnType::Int16 => integer(i16::MIN.into(), i16::MAX.into()),
 		ColumnType::Int32 => integer(i32::MIN.into(), i32::MAX.into()),
 		ColumnType::Int64 | ColumnType::Sequence => integer(i64::MIN, i64::MAX),
-		ColumnType::Float32 | ColumnType::Float64 => {
-			text.trim()
-				.parse::<f64>()
-				.map(Value::Float)
-				.map_err(|error| format!("`{text}` isn't a number: {error}"))
-		}
+		ColumnType::Float32 | ColumnType::Float64 => text
+			.trim()
+			.parse::<f64>()
+			.map(Value::Float)
+			.map_err(|error| format!("`{text}` isn't a number: {error}")),
 		ColumnType::Text { .. } => Ok(Value::Text(text.to_string())),
-		ColumnType::Uuid => {
-			uuid::Uuid::parse_str(text.trim())
-				.map(Value::Uuid)
-				.map_err(|error| format!("`{text}` isn't a UUID: {error}"))
-		}
-		ColumnType::Timestamp => {
-			chrono::DateTime::parse_from_rfc3339(text.trim())
-				.map(|instant| Value::Timestamp(instant.to_utc()))
-				.map_err(|error| format!("`{text}` isn't an RFC 3339 instant: {error}"))
-		}
-		ColumnType::Date => {
-			text.trim()
-				.parse()
-				.map(Value::Date)
-				.map_err(|error| format!("`{text}` isn't a date, such as 2026-10-30: {error}"))
-		}
-		ColumnType::LocalTimestamp => {
-			text.trim()
-				.parse()
-				.map(Value::LocalTimestamp)
-				.map_err(|error| format!("`{text}` isn't a local datetime: {error}"))
-		}
-		ColumnType::LocalTime => {
-			text.trim()
-				.parse()
-				.map(Value::LocalTime)
-				.map_err(|error| format!("`{text}` isn't a time of day: {error}"))
-		}
-		ColumnType::Duration => {
-			<chrono::Duration as leptoskit_db::Column>::from_value(Value::Text(
-				text.trim().to_owned(),
-			))
-			.map(Value::Duration)
-			.map_err(|error| {
-				format!("`{text}` isn't ISO 8601 duration text, such as PT90M: {error}")
-			})
-		}
-		ColumnType::Json => {
-			serde_json::from_str(text)
-				.map(Value::Json)
-				.map_err(|error| format!("that isn't JSON: {error}"))
-		}
-		other => {
-			Err(format!(
-				"the studio can't read or write `{other:?}` values yet"
-			))
-		}
+		ColumnType::Uuid => uuid::Uuid::parse_str(text.trim())
+			.map(Value::Uuid)
+			.map_err(|error| format!("`{text}` isn't a UUID: {error}")),
+		ColumnType::Timestamp => chrono::DateTime::parse_from_rfc3339(text.trim())
+			.map(|instant| Value::Timestamp(instant.to_utc()))
+			.map_err(|error| format!("`{text}` isn't an RFC 3339 instant: {error}")),
+		ColumnType::Date => text
+			.trim()
+			.parse()
+			.map(Value::Date)
+			.map_err(|error| format!("`{text}` isn't a date, such as 2026-10-30: {error}")),
+		ColumnType::LocalTimestamp => text
+			.trim()
+			.parse()
+			.map(Value::LocalTimestamp)
+			.map_err(|error| format!("`{text}` isn't a local datetime: {error}")),
+		ColumnType::LocalTime => text
+			.trim()
+			.parse()
+			.map(Value::LocalTime)
+			.map_err(|error| format!("`{text}` isn't a time of day: {error}")),
+		ColumnType::Duration => <chrono::Duration as leptoskit_db::Column>::from_value(
+			Value::Text(text.trim().to_owned()),
+		)
+		.map(Value::Duration)
+		.map_err(|error| format!("`{text}` isn't ISO 8601 duration text, such as PT90M: {error}")),
+		ColumnType::Json => serde_json::from_str(text)
+			.map(Value::Json)
+			.map_err(|error| format!("that isn't JSON: {error}")),
+		other => Err(format!(
+			"the studio can't read or write `{other:?}` values yet"
+		)),
 	}
 }
 
@@ -304,22 +286,18 @@ pub(crate) fn display_as(ty: Option<&ColumnType>, value: &Value) -> Cell {
 
 	let first: Vec<String> = match element {
 		leptoskit_db_schema::VectorElement::Float32
-		| leptoskit_db_schema::VectorElement::Float16 => {
-			bytes
-				.as_chunks::<4>()
-				.0
-				.iter()
-				.take(3)
-				.map(|chunk| f32::from_le_bytes(*chunk).to_string())
-				.collect()
-		}
-		leptoskit_db_schema::VectorElement::Bit => {
-			bytes
-				.iter()
-				.take(2)
-				.map(|byte| format!("{:08b}", byte.reverse_bits()))
-				.collect()
-		}
+		| leptoskit_db_schema::VectorElement::Float16 => bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.take(3)
+			.map(|chunk| f32::from_le_bytes(*chunk).to_string())
+			.collect(),
+		leptoskit_db_schema::VectorElement::Bit => bytes
+			.iter()
+			.take(2)
+			.map(|byte| format!("{:08b}", byte.reverse_bits()))
+			.collect(),
 		leptoskit_db_schema::VectorElement::Sparse => Vec::new(),
 	};
 	let more = if first.is_empty() { "…" } else { ", …" };

@@ -262,7 +262,7 @@ impl Schedule {
 }
 
 fn whole_millis(duration: Duration) -> bool {
-	duration.subsec_nanos() % 1_000_000 == 0
+	duration.subsec_nanos().is_multiple_of(1_000_000)
 }
 
 fn millis(duration: Duration) -> Result<i64, Error> {
@@ -362,13 +362,11 @@ impl Request {
 		let (kind, time, interval) = match self.schedule {
 			Schedule::After(delay) => (Schedule::AFTER, millis(delay)?, 0),
 			Schedule::At(at) => (Schedule::AT, at.get(), 0),
-			Schedule::Periodic { interval, start } => {
-				(
-					Schedule::PERIODIC,
-					start.map_or(FROM_NOW, UnixMillis::get),
-					millis(interval)?,
-				)
-			}
+			Schedule::Periodic { interval, start } => (
+				Schedule::PERIODIC,
+				start.map_or(FROM_NOW, UnixMillis::get),
+				millis(interval)?,
+			),
 		};
 		let mut output = Writer::with_capacity(SCHEDULE_HEADER_BYTES + self.params.len());
 		output.i32(self.id);
@@ -397,16 +395,14 @@ impl Request {
 		let schedule = match kind {
 			Schedule::AFTER if interval == 0 => Schedule::After(duration(time)?),
 			Schedule::AT if interval == 0 => Schedule::At(UnixMillis::new(time)?),
-			Schedule::PERIODIC => {
-				Schedule::Periodic {
-					interval: duration(interval)?,
-					start: if time == FROM_NOW {
-						None
-					} else {
-						Some(UnixMillis::new(time)?)
-					},
-				}
-			}
+			Schedule::PERIODIC => Schedule::Periodic {
+				interval: duration(interval)?,
+				start: if time == FROM_NOW {
+					None
+				} else {
+					Some(UnixMillis::new(time)?)
+				},
+			},
 			_ => return Err(Error::InvalidArgument),
 		};
 		let request = Self {

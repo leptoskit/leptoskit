@@ -68,15 +68,13 @@ pub(crate) async fn tokens(
 /// A token as managers see it, with its project's slug.
 async fn summary(db: &impl leptoskit_db::Read, row: &ApiToken) -> rpc::Result<TokenSummary> {
 	let project = match row.project_id {
-		Some(project) => {
-			Some(
-				Project::query()
-					.filter(|row| row.id.eq(project))
-					.one(db)
-					.await?
-					.slug,
-			)
-		}
+		Some(project) => Some(
+			Project::query()
+				.filter(|row| row.id.eq(project))
+				.one(db)
+				.await?
+				.slug,
+		),
 		None => None,
 	};
 

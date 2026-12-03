@@ -256,12 +256,10 @@ impl Auth {
 			.await?;
 		Ok(wallets
 			.into_iter()
-			.map(|wallet| {
-				PublicWallet {
-					chain: wallet.chain,
-					address: wallet.address,
-					label: wallet.label,
-				}
+			.map(|wallet| PublicWallet {
+				chain: wallet.chain,
+				address: wallet.address,
+				label: wallet.label,
 			})
 			.collect())
 	}

@@ -248,24 +248,18 @@ impl rpc::server::Identify for Lease {
 		_identity: &'a Identity,
 	) -> Pin<Box<dyn Future<Output = rpc::Result<IdentityLease>> + Send + 'a>> {
 		let lease = match self {
-			Self::Refreshing => {
-				Ok(IdentityLease {
-					refresh_at: Some(SystemTime::now() + Duration::from_millis(80)),
-					..IdentityLease::default()
-				})
-			}
-			Self::Expiring => {
-				Ok(IdentityLease {
-					expires_at: Some(SystemTime::now() + Duration::from_millis(250)),
-					..IdentityLease::default()
-				})
-			}
-			Self::Expired => {
-				Ok(IdentityLease {
-					expires_at: Some(SystemTime::now() - Duration::from_secs(1)),
-					..IdentityLease::default()
-				})
-			}
+			Self::Refreshing => Ok(IdentityLease {
+				refresh_at: Some(SystemTime::now() + Duration::from_millis(80)),
+				..IdentityLease::default()
+			}),
+			Self::Expiring => Ok(IdentityLease {
+				expires_at: Some(SystemTime::now() + Duration::from_millis(250)),
+				..IdentityLease::default()
+			}),
+			Self::Expired => Ok(IdentityLease {
+				expires_at: Some(SystemTime::now() - Duration::from_secs(1)),
+				..IdentityLease::default()
+			}),
 			Self::Refused => Err(rpc::Error::unauthorized("signed out")),
 			Self::Broken => Err(rpc::Error::retry("the database is down")),
 			Self::Slow => {
@@ -469,12 +463,10 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 	still_open(&mut socket).await;
 
 	let queries: Vec<ResumeQuery> = (1..=u32::try_from(rpc::live::MAX_SUBSCRIPTIONS + 1).unwrap())
-		.map(|id| {
-			ResumeQuery {
-				id,
-				query: "session_bodies".into(),
-				args: json!({}),
-			}
+		.map(|id| ResumeQuery {
+			id,
+			query: "session_bodies".into(),
+			args: json!({}),
 		})
 		.collect();
 	send(
@@ -503,11 +495,9 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 	let refused = transition
 		.updates
 		.iter()
-		.filter_map(|update| {
-			match &update.update {
-				Update::Err(error) => Some(error.message.as_str()),
-				_ => None,
-			}
+		.filter_map(|update| match &update.update {
+			Update::Err(error) => Some(error.message.as_str()),
+			_ => None,
 		})
 		.collect::<Vec<_>>();
 	assert_eq!(refused.len(), 1);
@@ -987,12 +977,10 @@ async fn disconnecting_between_transition_chunks_does_not_skip_results() {
 			resume: Some(Resume {
 				version: first.to,
 				queries: (1..=3)
-					.map(|id| {
-						ResumeQuery {
-							id,
-							query: "session_doc".to_owned(),
-							args: json!({}),
-						}
+					.map(|id| ResumeQuery {
+						id,
+						query: "session_doc".to_owned(),
+						args: json!({}),
 					})
 					.collect(),
 			}),
@@ -1162,11 +1150,9 @@ async fn a_resume_catches_a_commit_that_lands_while_it_runs() {
 		.updates
 		.iter()
 		.find(|update| update.id == 1)
-		.and_then(|update| {
-			match &update.update {
-				Update::Ok(value) => Some(value.clone()),
-				_ => None,
-			}
+		.and_then(|update| match &update.update {
+			Update::Ok(value) => Some(value.clone()),
+			_ => None,
 		})
 		.expect("the resumed value");
 	assert_eq!(value, json!(["before", "during"]));

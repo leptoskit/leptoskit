@@ -1,11 +1,9 @@
-FROM rustlang/rust:nightly-2026-10-21 AS build
-ENV RUSTUP_TOOLCHAIN=nightly-2026-10-21
+FROM rust:1.98.0-trixie AS build
 WORKDIR /repo
 COPY . .
 RUN CARGO_BUILD_JOBS=4 cargo build --locked --release -p leptoskit_playground_server --bin playground-worker
 
-FROM rustlang/rust:nightly-2026-10-21
-ENV RUSTUP_TOOLCHAIN=nightly-2026-10-21
+FROM rust:1.98.0-trixie
 RUN rustup target add wasm32-unknown-unknown && cargo install --locked wasm-bindgen-cli --version 0.2.129
 COPY . /repo
 COPY crates/leptoskit_playground_server/image/harness /harness

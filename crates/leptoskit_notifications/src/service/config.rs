@@ -194,10 +194,8 @@ impl PushConfig {
 			"fcm",
 			&[("FCM_SERVICE_ACCOUNT", take("FCM_SERVICE_ACCOUNT"))],
 		)?
-		.map(|values| {
-			FcmConfig {
-				service_account_json: values["FCM_SERVICE_ACCOUNT"].clone(),
-			}
+		.map(|values| FcmConfig {
+			service_account_json: values["FCM_SERVICE_ACCOUNT"].clone(),
 		});
 
 		let vapid = [

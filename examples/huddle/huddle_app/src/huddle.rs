@@ -115,12 +115,10 @@ impl Huddle {
 			me,
 			people: use_live(|| huddle_api::People {}),
 			channels: use_live(|| huddle_api::Channels {}),
-			messages: use_live(move || {
-				huddle_api::Messages {
-					channel: channel(),
-					limit: huddle_api::PAGE,
-					before: None,
-				}
+			messages: use_live(move || huddle_api::Messages {
+				channel: channel(),
+				limit: huddle_api::PAGE,
+				before: None,
 			}),
 			members: use_live(move || huddle_api::Members { channel: channel() }),
 			board: use_live(move || huddle_api::Board { channel: channel() }),

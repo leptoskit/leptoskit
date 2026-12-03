@@ -504,12 +504,10 @@ async fn insert<J: Job>(
 		Visibility::Owner => (JobVisibility::Owner, String::new()),
 		Visibility::SignedIn => (JobVisibility::SignedIn, String::new()),
 		Visibility::Everyone => (JobVisibility::Everyone, String::new()),
-		Visibility::Argument(field) => {
-			(
-				JobVisibility::Owner,
-				argument_text(&arguments, field).unwrap_or_default(),
-			)
-		}
+		Visibility::Argument(field) => (
+			JobVisibility::Owner,
+			argument_text(&arguments, field).unwrap_or_default(),
+		),
 	};
 
 	let row = NewJobRow {
@@ -562,11 +560,9 @@ async fn insert<J: Job>(
 				// exists; this caller just can't see it, because a key is
 				// unique across every owner. Say the name is taken rather
 				// than that nothing was found.
-				Err(_) => {
-					Err(Error::conflict(
-						"that key is already in use by a job you can't see",
-					))
-				}
+				Err(_) => Err(Error::conflict(
+					"that key is already in use by a job you can't see",
+				)),
 			}
 		}
 
@@ -713,12 +709,10 @@ pub async fn retry(db: &Db, id: Id<JobRow>) -> Result<()> {
 		.await?
 	{
 		None => Err(Error::not_found("no such job")),
-		Some(row) => {
-			Err(Error::conflict(format!(
-				"only failed or cancelled jobs can be retried; this one is {}",
-				row.state.as_str()
-			)))
-		}
+		Some(row) => Err(Error::conflict(format!(
+			"only failed or cancelled jobs can be retried; this one is {}",
+			row.state.as_str()
+		))),
 	}
 }
 

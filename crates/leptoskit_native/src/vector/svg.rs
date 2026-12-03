@@ -211,13 +211,11 @@ fn aspect_ratio(value: &str) -> Result<(VectorScaling, VectorAlignment), SvgErro
 		return Ok((VectorScaling::Stretch, VectorAlignment::CENTER));
 	}
 
-	let axis = |text: &str| {
-		match text {
-			"Min" => Some(VectorAlign::Start),
-			"Mid" => Some(VectorAlign::Center),
-			"Max" => Some(VectorAlign::End),
-			_ => None,
-		}
+	let axis = |text: &str| match text {
+		"Min" => Some(VectorAlign::Start),
+		"Mid" => Some(VectorAlign::Center),
+		"Max" => Some(VectorAlign::End),
+		_ => None,
 	};
 	let alignment = align
 		.strip_prefix('x')
@@ -503,12 +501,10 @@ fn shape(
 
 			PathData::ellipse(size("cx", width)?, size("cy", height)?, rx, ry)?
 		}
-		"line" => {
-			PathData::line(
-				Point::new(size("x1", width)?, size("y1", height)?),
-				Point::new(size("x2", width)?, size("y2", height)?),
-			)?
-		}
+		"line" => PathData::line(
+			Point::new(size("x1", width)?, size("y1", height)?),
+			Point::new(size("x2", width)?, size("y2", height)?),
+		)?,
 		polygon @ ("polyline" | "polygon") => {
 			let value = node.attribute("points").unwrap_or_default();
 			let numbers = numbers("points", value)?;
@@ -599,12 +595,10 @@ fn paint(name: &str, value: &str, color: Option<Color>) -> Result<Option<Paint>,
 			Ok(Some(color.map_or(Paint::CurrentColor, Paint::Color)))
 		}
 
-		_ if value.starts_with("url(") => {
-			Err(SvgError::Unsupported {
-				name: name.to_owned(),
-				value: value.to_owned(),
-			})
-		}
+		_ if value.starts_with("url(") => Err(SvgError::Unsupported {
+			name: name.to_owned(),
+			value: value.to_owned(),
+		}),
 
 		_ => Ok(Some(Paint::Color(self::color(name, value)?))),
 	}

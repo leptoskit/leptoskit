@@ -46,13 +46,11 @@ fn website() -> Plan {
 	compiler.container_runtime = Some(ContainerRuntime::RootlessPodman);
 	placements.push(compiler);
 	let mut routes = [("site", "/"), ("docs", "/docs/"), ("play", "/play/")]
-		.map(|(name, mount)| {
-			Route {
-				unit: frontend(name),
-				host: "web".into(),
-				domain: "leptoskit.dev".into(),
-				mount: mount.into(),
-			}
+		.map(|(name, mount)| Route {
+			unit: frontend(name),
+			host: "web".into(),
+			domain: "leptoskit.dev".into(),
+			mount: mount.into(),
 		})
 		.to_vec();
 	routes.push(Route {
@@ -62,12 +60,10 @@ fn website() -> Plan {
 		mount: "/".into(),
 	});
 	let trees = [("site", "."), ("docs", "docs"), ("play", "play")]
-		.map(|(name, directory)| {
-			Tree {
-				unit: frontend(name),
-				artifact: "public-site".into(),
-				directory: directory.into(),
-			}
+		.map(|(name, directory)| Tree {
+			unit: frontend(name),
+			artifact: "public-site".into(),
+			directory: directory.into(),
 		})
 		.to_vec();
 	Plan::new(

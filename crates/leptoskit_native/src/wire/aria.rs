@@ -123,11 +123,9 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		out,
 		&mut mask,
 		ORIENTATION,
-		orientation.map(|value| {
-			match value {
-				Orientation::Horizontal => 0,
-				Orientation::Vertical => 1,
-			}
+		orientation.map(|value| match value {
+			Orientation::Horizontal => 0,
+			Orientation::Vertical => 1,
 		}),
 	);
 	put_code(out, &mut mask, HIDDEN, hidden.map(u8::from));
@@ -140,16 +138,14 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		out,
 		&mut mask,
 		CURRENT,
-		current.map(|value| {
-			match value {
-				Current::False => 0,
-				Current::True => 1,
-				Current::Page => 2,
-				Current::Step => 3,
-				Current::Location => 4,
-				Current::Date => 5,
-				Current::Time => 6,
-			}
+		current.map(|value| match value {
+			Current::False => 0,
+			Current::True => 1,
+			Current::Page => 2,
+			Current::Step => 3,
+			Current::Location => 4,
+			Current::Date => 5,
+			Current::Time => 6,
 		}),
 	);
 	put_code(out, &mut mask, MODAL, modal.map(u8::from));
@@ -158,13 +154,11 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		out,
 		&mut mask,
 		INVALID,
-		invalid.map(|value| {
-			match value {
-				Invalid::False => 0,
-				Invalid::True => 1,
-				Invalid::Grammar => 2,
-				Invalid::Spelling => 3,
-			}
+		invalid.map(|value| match value {
+			Invalid::False => 0,
+			Invalid::True => 1,
+			Invalid::Grammar => 2,
+			Invalid::Spelling => 3,
 		}),
 	);
 	put_code(out, &mut mask, READ_ONLY, read_only.map(u8::from));
@@ -173,16 +167,14 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		out,
 		&mut mask,
 		HAS_POPUP,
-		has_popup.map(|value| {
-			match value {
-				HasPopup::False => 0,
-				HasPopup::True => 1,
-				HasPopup::Menu => 2,
-				HasPopup::ListBox => 3,
-				HasPopup::Tree => 4,
-				HasPopup::Grid => 5,
-				HasPopup::Dialog => 6,
-			}
+		has_popup.map(|value| match value {
+			HasPopup::False => 0,
+			HasPopup::True => 1,
+			HasPopup::Menu => 2,
+			HasPopup::ListBox => 3,
+			HasPopup::Tree => 4,
+			HasPopup::Grid => 5,
+			HasPopup::Dialog => 6,
 		}),
 	);
 
@@ -202,12 +194,10 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		out,
 		&mut mask,
 		LIVE,
-		live.map(|value| {
-			match value {
-				Live::Off => 0,
-				Live::Polite => 1,
-				Live::Assertive => 2,
-			}
+		live.map(|value| match value {
+			Live::Off => 0,
+			Live::Polite => 1,
+			Live::Assertive => 2,
 		}),
 	);
 	put_code(out, &mut mask, ATOMIC, atomic.map(u8::from));

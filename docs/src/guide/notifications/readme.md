@@ -107,13 +107,13 @@ pub fn InboxScreen() -> impl IntoView {
         let rows = inbox
             .items()
             .into_iter()
-            .map(|item| view! { <Text>{item.title}</Text> })
+            .map(|item| Text(item.title))
             .collect::<Fragment>();
 
-        view! { <View>{rows}</View> }
+        View().children(Fragment::new().with(rows))
     };
 
-    view! { <ScrollView>{list}</ScrollView> }
+    ScrollView().children(Fragment::new().with(list))
 }
 ```
 

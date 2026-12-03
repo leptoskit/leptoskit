@@ -248,12 +248,10 @@ pub(crate) async fn messaging(admin: &Admin, gate: &Gate) -> learn::Messaging {
 			Some(connection) => {
 				match crate::notifications::compose::recorded_as(admin, gate.account).await {
 					Err(error) => MessagingState::Unreadable(error.to_string()),
-					Ok((_, who)) => {
-						match connection.learn_facts(&who).await {
-							Ok(facts) => MessagingState::Read(Box::new(facts)),
-							Err(failure) => MessagingState::Unreadable(failure.0),
-						}
-					}
+					Ok((_, who)) => match connection.learn_facts(&who).await {
+						Ok(facts) => MessagingState::Read(Box::new(facts)),
+						Err(failure) => MessagingState::Unreadable(failure.0),
+					},
 				}
 			}
 		}
@@ -298,13 +296,11 @@ async fn home(Extension(admin): Extension<Admin>, me: Option<SignedIn>) -> Respo
 
 	let states = states(&admin).await.unwrap_or_default();
 	match states.as_slice() {
-		[only] => {
-			Redirect::to(&format!(
-				"{BASE}/infra/projects/{}/overview",
-				only.project.id
-			))
-			.into_response()
-		}
+		[only] => Redirect::to(&format!(
+			"{BASE}/infra/projects/{}/overview",
+			only.project.id
+		))
+		.into_response(),
 		_ => Redirect::to(&format!("{BASE}/infra/projects")).into_response(),
 	}
 }
@@ -335,14 +331,12 @@ async fn sign_in(
 
 	let outcome = match query.auth_error.as_deref() {
 		Some("not_allowed") => signin::Outcome::Refused(None),
-		Some(code) => {
-			signin::Outcome::Failed(
-				code.chars()
-					.filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-					.take(64)
-					.collect(),
-			)
-		}
+		Some(code) => signin::Outcome::Failed(
+			code.chars()
+				.filter(|character| character.is_ascii_alphanumeric() || *character == '_')
+				.take(64)
+				.collect(),
+		),
 		None => signin::Outcome::Ready,
 	};
 	signin::render(&admin, outcome, &headers).await
@@ -529,40 +523,30 @@ impl ActionRequest {
 
 		Ok(match self.kind.as_str() {
 			"plan" => Action::Plan,
-			"apply" => {
-				Action::Apply {
-					plan_id: self
-						.plan_id
-						.clone()
-						.ok_or("Apply needs the plan to apply.")?,
-				}
-			}
-			"deploy" => {
-				Action::Deploy {
-					version: version()?,
-					setup: false,
-					maintenance: false,
-				}
-			}
-			"first_release" => {
-				Action::Deploy {
-					version: version()?,
-					setup: true,
-					maintenance: false,
-				}
-			}
-			"maintenance" => {
-				Action::Deploy {
-					version: version()?,
-					setup: false,
-					maintenance: true,
-				}
-			}
-			"rollback" => {
-				Action::Rollback {
-					version: version()?,
-				}
-			}
+			"apply" => Action::Apply {
+				plan_id: self
+					.plan_id
+					.clone()
+					.ok_or("Apply needs the plan to apply.")?,
+			},
+			"deploy" => Action::Deploy {
+				version: version()?,
+				setup: false,
+				maintenance: false,
+			},
+			"first_release" => Action::Deploy {
+				version: version()?,
+				setup: true,
+				maintenance: false,
+			},
+			"maintenance" => Action::Deploy {
+				version: version()?,
+				setup: false,
+				maintenance: true,
+			},
+			"rollback" => Action::Rollback {
+				version: version()?,
+			},
 			"status" => Action::Status,
 			"backup" => Action::Backup,
 			other => return Err(format!("`{other}` isn't an action the admin knows.")),
@@ -640,27 +624,21 @@ pub(crate) fn enqueue(
 
 	match service.enqueue(&owner, project, &intent) {
 		Ok(operation) => Ok(operation.id),
-		Err(EnqueueError::Forbidden) => {
-			Err(problem(
-				StatusCode::FORBIDDEN,
-				"forbidden",
-				"The control service refused this action.",
-			))
-		}
-		Err(EnqueueError::Rejected(rejection)) => {
-			Err(problem(
-				StatusCode::CONFLICT,
-				rejection.code(),
-				explain(rejection),
-			))
-		}
-		Err(EnqueueError::Storage(error)) => {
-			Err(problem(
-				StatusCode::SERVICE_UNAVAILABLE,
-				"storage",
-				&error.to_string(),
-			))
-		}
+		Err(EnqueueError::Forbidden) => Err(problem(
+			StatusCode::FORBIDDEN,
+			"forbidden",
+			"The control service refused this action.",
+		)),
+		Err(EnqueueError::Rejected(rejection)) => Err(problem(
+			StatusCode::CONFLICT,
+			rejection.code(),
+			explain(rejection),
+		)),
+		Err(EnqueueError::Storage(error)) => Err(problem(
+			StatusCode::SERVICE_UNAVAILABLE,
+			"storage",
+			&error.to_string(),
+		)),
 	}
 }
 
@@ -683,17 +661,13 @@ async fn action(
 	};
 
 	match enqueue(&service, &who, &project, &request) {
-		Ok(id) => {
-			no_store(
-				(
-					StatusCode::ACCEPTED,
-					Json(
-						json!({ "operation": id, "href": format!("{BASE}/infra/operations/{id}") }),
-					),
-				)
-					.into_response(),
+		Ok(id) => no_store(
+			(
+				StatusCode::ACCEPTED,
+				Json(json!({ "operation": id, "href": format!("{BASE}/infra/operations/{id}") })),
 			)
-		}
+				.into_response(),
+		),
 		Err(response) => response,
 	}
 }
@@ -709,29 +683,25 @@ async fn preferences(
 	};
 
 	match access::change(&admin.inner().db, me.account, change).await {
-		Ok(preferences) => {
-			no_store(
-				Json(json!({
-					"workings_mode": preferences.workings_mode,
-					"notes": preferences
-						.notes
-						.iter()
-						.map(|(id, state)| (id.clone(), state.showing()))
-						.collect::<HashMap<_, _>>(),
-				}))
-				.into_response(),
-			)
-		}
+		Ok(preferences) => no_store(
+			Json(json!({
+				"workings_mode": preferences.workings_mode,
+				"notes": preferences
+					.notes
+					.iter()
+					.map(|(id, state)| (id.clone(), state.showing()))
+					.collect::<HashMap<_, _>>(),
+			}))
+			.into_response(),
+		),
 		Err(crate::AdminError::Invalid(message)) => {
 			problem(StatusCode::BAD_REQUEST, "invalid", &message)
 		}
-		Err(error) => {
-			problem(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"database",
-				&error.to_string(),
-			)
-		}
+		Err(error) => problem(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"database",
+			&error.to_string(),
+		),
 	}
 }
 

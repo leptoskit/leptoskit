@@ -166,23 +166,19 @@ pub fn generate(dir: &Path, template: &str) -> Result<Generated, Diagnostics> {
 	let locales = catalog
 		.locales
 		.iter()
-		.map(|locale| {
-			LocaleEntry {
-				tag: locale.tag.clone(),
-				file: locale.file.clone(),
-				template: locale.tag == catalog.template().tag,
-				untranslated: locale.untranslated.clone(),
-			}
+		.map(|locale| LocaleEntry {
+			tag: locale.tag.clone(),
+			file: locale.file.clone(),
+			template: locale.tag == catalog.template().tag,
+			untranslated: locale.untranslated.clone(),
 		})
 		.collect();
 	let messages = catalog
 		.messages
 		.iter()
-		.map(|message| {
-			MessageEntry {
-				key: message.key.clone(),
-				signature: message.signature(),
-			}
+		.map(|message| MessageEntry {
+			key: message.key.clone(),
+			signature: message.signature(),
 		})
 		.collect();
 	Ok(Generated {
@@ -250,11 +246,9 @@ pub fn write(output: &Path, generated: &Generated) -> Result<bool, WriteError> {
 		return Ok(false);
 	}
 
-	std::fs::write(output, &generated.source).map_err(|source| {
-		WriteError::Io {
-			path: output.to_path_buf(),
-			source,
-		}
+	std::fs::write(output, &generated.source).map_err(|source| WriteError::Io {
+		path: output.to_path_buf(),
+		source,
 	})?;
 	Ok(true)
 }
@@ -345,21 +339,17 @@ impl Canonical {
 	fn tokens(tokens: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
 		tokens
 			.into_iter()
-			.map(|token| {
-				match token {
-					proc_macro2::TokenTree::Literal(literal) => {
-						proc_macro2::TokenTree::Literal(Self::literal(literal))
-					}
-					proc_macro2::TokenTree::Group(group) => {
-						let mut canonical = proc_macro2::Group::new(
-							group.delimiter(),
-							Self::tokens(group.stream()),
-						);
-						canonical.set_span(group.span());
-						proc_macro2::TokenTree::Group(canonical)
-					}
-					other => other,
+			.map(|token| match token {
+				proc_macro2::TokenTree::Literal(literal) => {
+					proc_macro2::TokenTree::Literal(Self::literal(literal))
 				}
+				proc_macro2::TokenTree::Group(group) => {
+					let mut canonical =
+						proc_macro2::Group::new(group.delimiter(), Self::tokens(group.stream()));
+					canonical.set_span(group.span());
+					proc_macro2::TokenTree::Group(canonical)
+				}
+				other => other,
 			})
 			.collect()
 	}

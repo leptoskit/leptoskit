@@ -335,21 +335,17 @@ impl Transport for WebPush {
 				Ok(request) if shaped.fits && request.body.len() <= BODY_LIMIT => {
 					self.post(request, pinned).await
 				}
-				Ok(_) => {
-					Outcome::Ended {
-						reason: DeliveryReason::Oversized,
-						invalidate: false,
-					}
-				}
+				Ok(_) => Outcome::Ended {
+					reason: DeliveryReason::Oversized,
+					invalidate: false,
+				},
 				// A `p256dh` that isn't a point on the curve fails
 				// whatever the payload: saying `oversized` would send the
 				// operator to the message.
-				Err(BuildFailure::Keys) => {
-					Outcome::Ended {
-						reason: DeliveryReason::SubscriptionUnusable,
-						invalidate: false,
-					}
-				}
+				Err(BuildFailure::Keys) => Outcome::Ended {
+					reason: DeliveryReason::SubscriptionUnusable,
+					invalidate: false,
+				},
 				// The system RNG refused: it comes back.
 				Err(BuildFailure::Random) => Outcome::Transient { after: None },
 			}
@@ -687,36 +683,26 @@ fn envelope(message: &Message, include: Include) -> Vec<u8> {
 fn classify(response: &WireResponse) -> Outcome {
 	match response.status {
 		200..=299 => Outcome::Accepted,
-		401 | 403 => {
-			Outcome::Ended {
-				reason: DeliveryReason::OperatorConfiguration,
-				invalidate: false,
-			}
-		}
-		404 | 410 => {
-			Outcome::Ended {
-				reason: DeliveryReason::Unregistered,
-				invalidate: true,
-			}
-		}
-		413 => {
-			Outcome::Ended {
-				reason: DeliveryReason::Oversized,
-				invalidate: false,
-			}
-		}
-		429 => {
-			Outcome::Transient {
-				after: retry_after(response),
-			}
-		}
+		401 | 403 => Outcome::Ended {
+			reason: DeliveryReason::OperatorConfiguration,
+			invalidate: false,
+		},
+		404 | 410 => Outcome::Ended {
+			reason: DeliveryReason::Unregistered,
+			invalidate: true,
+		},
+		413 => Outcome::Ended {
+			reason: DeliveryReason::Oversized,
+			invalidate: false,
+		},
+		429 => Outcome::Transient {
+			after: retry_after(response),
+		},
 		500..=599 => Outcome::Transient { after: None },
-		_ => {
-			Outcome::Ended {
-				reason: DeliveryReason::ProviderRejected,
-				invalidate: false,
-			}
-		}
+		_ => Outcome::Ended {
+			reason: DeliveryReason::ProviderRejected,
+			invalidate: false,
+		},
 	}
 }
 
@@ -777,9 +763,10 @@ mod tests {
 	#[test]
 	fn appendix_a_encrypts_byte_for_byte() {
 		let shared = base64_url("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs").unwrap();
-		let sender_public =
-			base64_url("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")
-				.unwrap();
+		let sender_public = base64_url(
+			"BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+		)
+		.unwrap();
 		let ua_public = base64_url(
 			"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
 		)

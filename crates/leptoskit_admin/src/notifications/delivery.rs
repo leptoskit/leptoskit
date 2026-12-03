@@ -198,11 +198,9 @@ pub(crate) fn schedule(
 /// What the delivery card holds for `spec`, on the wall of `zone_name`,
 /// or of the zone a local time names.
 pub(crate) fn fields_of(spec: &SendSpec, zone_name: &str) -> DeliveryFields {
-	let shown = |at: Option<DateTime<Utc>>, zone_name: &str| {
-		match (at, zone(zone_name)) {
-			(Some(at), Ok(zone)) => wall_of(at, &zone),
-			_ => String::new(),
-		}
+	let shown = |at: Option<DateTime<Utc>>, zone_name: &str| match (at, zone(zone_name)) {
+		(Some(at), Ok(zone)) => wall_of(at, &zone),
+		_ => String::new(),
 	};
 
 	if let Some(local) = &spec.local_time {
@@ -231,18 +229,16 @@ pub(crate) fn fields_of(spec: &SendSpec, zone_name: &str) -> DeliveryFields {
 /// When `spec` goes, in words, on the wall of `zone_name`.
 pub(crate) fn words(spec: &SendSpec, zone_name: &str) -> String {
 	let goes = match (&spec.local_time, spec.visible_at) {
-		(Some(local), _) => {
-			match wall(&local.at.chars().take(16).collect::<String>()) {
-				Ok(wall) => {
-					format!(
-						"{} on each person's own clock ({} for people with no time zone)",
-						spoken(wall),
-						local.default_zone()
-					)
-				}
-				Err(_) => local.at.clone(),
+		(Some(local), _) => match wall(&local.at.chars().take(16).collect::<String>()) {
+			Ok(wall) => {
+				format!(
+					"{} on each person's own clock ({} for people with no time zone)",
+					spoken(wall),
+					local.default_zone()
+				)
 			}
-		}
+			Err(_) => local.at.clone(),
+		},
 		(None, Some(at)) => spoken_in(at, zone_name),
 		(None, None) => "Now".to_owned(),
 	};

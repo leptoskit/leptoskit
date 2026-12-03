@@ -140,8 +140,7 @@ fn owners_can_reject_boolean_and_slider_proposals() {
 			.slider
 			.unwrap()
 			.value()
-			.abs()
-			< f64::EPSILON
+			.abs() < f64::EPSILON
 	);
 }
 

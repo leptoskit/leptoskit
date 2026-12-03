@@ -464,12 +464,10 @@ fn from_sqlite(value: ValueRef<'_>) -> Result<Value> {
 		ValueRef::Null => Value::Null,
 		ValueRef::Integer(value) => Value::Int(value),
 		ValueRef::Real(value) => Value::Float(value),
-		ValueRef::Text(text) => {
-			Value::Text(
-				String::from_utf8(text.to_vec())
-					.map_err(|error| DbError::Decode(DecodeError::custom(error)))?,
-			)
-		}
+		ValueRef::Text(text) => Value::Text(
+			String::from_utf8(text.to_vec())
+				.map_err(|error| DbError::Decode(DecodeError::custom(error)))?,
+		),
 		ValueRef::Blob(bytes) => Value::Bytes(bytes.to_vec()),
 	})
 }
@@ -503,20 +501,16 @@ fn error(failure: rusqlite::Error) -> DbError {
 				source: Box::new(failure),
 			}
 		}
-		rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => {
-			DbError::ForeignKey {
-				table,
-				constraint: None,
-				source: Box::new(failure),
-			}
-		}
-		rusqlite::ffi::SQLITE_CONSTRAINT_CHECK => {
-			DbError::Check {
-				table,
-				constraint: detail,
-				source: Box::new(failure),
-			}
-		}
+		rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => DbError::ForeignKey {
+			table,
+			constraint: None,
+			source: Box::new(failure),
+		},
+		rusqlite::ffi::SQLITE_CONSTRAINT_CHECK => DbError::Check {
+			table,
+			constraint: detail,
+			source: Box::new(failure),
+		},
 		_ => DbError::query(failure),
 	}
 }
@@ -724,11 +718,9 @@ fn apply_migration(
 	foreign_keys_off: bool,
 	record: &Record<'_>,
 ) -> std::result::Result<bool, MigrationError> {
-	let failed = |source: DbError| {
-		MigrationError::Failed {
-			name: migration.name.to_string(),
-			source,
-		}
+	let failed = |source: DbError| MigrationError::Failed {
+		name: migration.name.to_string(),
+		source,
 	};
 	let transaction = connection
 		.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

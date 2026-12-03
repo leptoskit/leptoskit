@@ -475,12 +475,10 @@ impl<'a> Document<'a> {
 			// whole stride.
 			let end = match accessor.count {
 				0 => 0,
-				count => {
-					accessor
-						.byte_offset
-						.checked_add(stride * (count - 1) + element)
-						.ok_or_else(|| malformed("an accessor overflows"))?
-				}
+				count => accessor
+					.byte_offset
+					.checked_add(stride * (count - 1) + element)
+					.ok_or_else(|| malformed("an accessor overflows"))?,
 			};
 
 			if end > bytes.len() {
@@ -682,13 +680,11 @@ fn load_nodes(document: &Document<'_>, asset: &mut Asset) -> Result<(), LoadErro
 	for (index, node) in root.nodes.iter().enumerate() {
 		let (scale, rotation, translation) = match node.matrix {
 			Some(matrix) => Mat4::from_cols_array(&matrix).to_scale_rotation_translation(),
-			None => {
-				(
-					Vec3::from(node.scale.unwrap_or([1.0; 3])),
-					Quat::from_array(node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0])).normalize(),
-					Vec3::from(node.translation.unwrap_or([0.0; 3])),
-				)
-			}
+			None => (
+				Vec3::from(node.scale.unwrap_or([1.0; 3])),
+				Quat::from_array(node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0])).normalize(),
+				Vec3::from(node.translation.unwrap_or([0.0; 3])),
+			),
 		};
 
 		if node.mesh.is_some_and(|mesh| mesh >= root.meshes.len())
@@ -728,11 +724,9 @@ fn load_nodes(document: &Document<'_>, asset: &mut Asset) -> Result<(), LoadErro
 
 	asset.roots = match scene {
 		Some(scene) => scene.nodes.clone(),
-		None => {
-			(0..root.nodes.len())
-				.filter(|index| parents[*index].is_none())
-				.collect()
-		}
+		None => (0..root.nodes.len())
+			.filter(|index| parents[*index].is_none())
+			.collect(),
 	};
 
 	if asset
@@ -782,12 +776,10 @@ fn texture_ref(
 	let sampler = texture
 		.sampler
 		.and_then(|sampler| document.root.samplers.get(sampler));
-	let wrap = |mode: Option<u32>| {
-		match mode {
-			Some(CLAMP_TO_EDGE) => 0,
-			Some(MIRRORED_REPEAT) => 2,
-			_ => 1,
-		}
+	let wrap = |mode: Option<u32>| match mode {
+		Some(CLAMP_TO_EDGE) => 0,
+		Some(MIRRORED_REPEAT) => 2,
+		_ => 1,
 	};
 	Ok(Some(TextureRef {
 		image,
@@ -1020,7 +1012,7 @@ fn triangle_list(mode: u32, indices: Vec<u32>) -> Vec<u32> {
 	// A strip flips every other triangle's winding, which the list keeps by
 	// swapping that triangle's first two corners.
 	let strip = |index: usize| {
-		let [first, second] = if index % 2 == 0 {
+		let [first, second] = if index.is_multiple_of(2) {
 			[index, index + 1]
 		} else {
 			[index + 1, index]
@@ -1030,16 +1022,12 @@ fn triangle_list(mode: u32, indices: Vec<u32>) -> Vec<u32> {
 	};
 
 	match mode {
-		TRIANGLE_STRIP => {
-			(0..indices.len().saturating_sub(2))
-				.flat_map(strip)
-				.collect()
-		}
-		TRIANGLE_FAN => {
-			(1..indices.len().saturating_sub(1))
-				.flat_map(|index| [indices[0], indices[index], indices[index + 1]])
-				.collect()
-		}
+		TRIANGLE_STRIP => (0..indices.len().saturating_sub(2))
+			.flat_map(strip)
+			.collect(),
+		TRIANGLE_FAN => (1..indices.len().saturating_sub(1))
+			.flat_map(|index| [indices[0], indices[index], indices[index + 1]])
+			.collect(),
 		_ => {
 			let mut indices = indices;
 			indices.truncate(indices.len() / 3 * 3);
@@ -1612,8 +1600,7 @@ fn smooth_mesh_outline_normals(asset: &mut Asset, mesh_index: usize, rings: u8) 
 		std::mem::swap(&mut current, &mut next);
 	}
 
-	for offset in 0..local_count {
-		let g = group_of[offset];
+	for (offset, &g) in group_of.iter().enumerate().take(local_count) {
 		if group_valid[g] && current[g].length_squared() > 1.0e-6 {
 			asset.ink_vertices[first_vertex + offset].normal = snorm(current[g].normalize());
 		}
@@ -1899,15 +1886,13 @@ fn load_primitive(
 	}
 
 	let normals: Vec<Vec3> = match reader.attribute("NORMAL") {
-		Some(index) => {
-			reader
-				.read(index, 3)?
-				.as_chunks::<3>()
-				.0
-				.iter()
-				.map(|chunk| Vec3::from_slice(chunk).try_normalize().unwrap_or(Vec3::Y))
-				.collect()
-		}
+		Some(index) => reader
+			.read(index, 3)?
+			.as_chunks::<3>()
+			.0
+			.iter()
+			.map(|chunk| Vec3::from_slice(chunk).try_normalize().unwrap_or(Vec3::Y))
+			.collect(),
 		None => computed_normals(&positions, &indices),
 	};
 
@@ -2706,18 +2691,16 @@ mod tests {
 
 	#[test]
 	fn units_undo_the_rest_poses_scale() {
-		let node = |scale: f32, children: Vec<usize>, skin: Option<usize>| {
-			AssetNode {
-				name: String::new(),
-				parent: None,
-				children,
-				translation: Vec3::new(1.0, 2.0, 3.0),
-				rotation: Quat::from_rotation_y(0.7),
-				scale: Vec3::splat(scale),
-				mesh: None,
-				skin,
-				weights: None,
-			}
+		let node = |scale: f32, children: Vec<usize>, skin: Option<usize>| AssetNode {
+			name: String::new(),
+			parent: None,
+			children,
+			translation: Vec3::new(1.0, 2.0, 3.0),
+			rotation: Quat::from_rotation_y(0.7),
+			scale: Vec3::splat(scale),
+			mesh: None,
+			skin,
+			weights: None,
 		};
 		let asset = Asset {
 			nodes: vec![
@@ -2888,7 +2871,7 @@ mod tests {
 			bin.extend_from_slice(&i.to_le_bytes());
 		}
 		let idx_len = bin.len() - idx_off;
-		while bin.len() % 4 != 0 {
+		while !bin.len().is_multiple_of(4) {
 			bin.push(0);
 		}
 
@@ -2903,7 +2886,7 @@ mod tests {
 			bin.len()
 		);
 		let mut json_bytes = json.into_bytes();
-		while json_bytes.len() % 4 != 0 {
+		while !json_bytes.len().is_multiple_of(4) {
 			json_bytes.push(b' ');
 		}
 		let total = 12 + 8 + json_bytes.len() + 8 + bin.len();

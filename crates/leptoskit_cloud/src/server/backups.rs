@@ -126,18 +126,14 @@ fn restore_summary(job: &Job) -> Option<RestoreSummary> {
 	let (state, failure) = match job.state {
 		JobState::Queued | JobState::Leased => (RestoreState::Pending, None),
 		JobState::Unknown => (RestoreState::Unknown, None),
-		JobState::Done => {
-			match failed {
-				Some(reason) => (RestoreState::Failed, Some(reason)),
-				None => (RestoreState::Restored, None),
-			}
-		}
-		JobState::Abandoned => {
-			(
-				RestoreState::Failed,
-				Some("its cluster's worker didn't take it in time".to_owned()),
-			)
-		}
+		JobState::Done => match failed {
+			Some(reason) => (RestoreState::Failed, Some(reason)),
+			None => (RestoreState::Restored, None),
+		},
+		JobState::Abandoned => (
+			RestoreState::Failed,
+			Some("its cluster's worker didn't take it in time".to_owned()),
+		),
 	};
 	Some(RestoreSummary {
 		backup: input.backup,
@@ -963,11 +959,9 @@ mod tests {
 
 	#[test]
 	fn a_location_is_short_and_printable() {
-		let taken = |location: &str| {
-			BackupTaken {
-				location: location.to_owned(),
-				bytes: 1,
-			}
+		let taken = |location: &str| BackupTaken {
+			location: location.to_owned(),
+			bytes: 1,
 		};
 		assert!(keepable(&taken("s3://dumps/env_ab/0192.dump")));
 		assert!(!keepable(&taken("")));

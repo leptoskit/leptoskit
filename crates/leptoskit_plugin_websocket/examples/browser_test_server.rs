@@ -136,12 +136,10 @@ async fn greet(
 	path: &str,
 ) -> bool {
 	match path {
-		"/large" => {
-			socket
-				.send(tungstenite::Message::Binary(vec![0; 9].into()))
-				.await
-				.is_ok()
-		}
+		"/large" => socket
+			.send(tungstenite::Message::Binary(vec![0; 9].into()))
+			.await
+			.is_ok(),
 
 		"/flood" => {
 			for _ in 0..8 {

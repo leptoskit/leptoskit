@@ -173,12 +173,10 @@ pub fn try_lifetime_exclusive(dir: &Path) -> Result<Option<File>> {
 	match flock(&file, FlockOperation::NonBlockingLockExclusive) {
 		Ok(()) => Ok(Some(file)),
 		Err(error) if would_block(&error) => Ok(None),
-		Err(error) => {
-			Err(anyhow::Error::new(error).context(format!(
-				"taking {} exclusively",
-				lifetime_path(dir).display()
-			)))
-		}
+		Err(error) => Err(anyhow::Error::new(error).context(format!(
+			"taking {} exclusively",
+			lifetime_path(dir).display()
+		))),
 	}
 }
 

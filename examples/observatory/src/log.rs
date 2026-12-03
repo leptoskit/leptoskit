@@ -181,7 +181,9 @@ impl SkyLog {
 			minute,
 			star: self.observations.len() % crate::sky::STARS.len(),
 			seeing: 4,
-			note: (minute % 2 == 0).then_some("Logged live from the dome."),
+			note: minute
+				.is_multiple_of(2)
+				.then_some("Logged live from the dome."),
 		};
 		self.observations.push(observation);
 		let index = self.observations.len() - 1;
@@ -269,23 +271,18 @@ pub fn ribbon(
 				"flex-1 m-1 items-center justify-center rounded-lg bg-slate-800 text-slate-300"
 			};
 
-			view! {
-				<Pressable
-					accessibility_label=format!("Night {night}")
-					aria_pressed=chosen
-					on:press=move || {
-						on_event(LogEvent::SelectNight(if chosen {
-							None
-						} else {
-							Some(night)
-						}));
-					}
-					class=class
-				>
-					<Text aria_hidden=true>{moon_phase(night).to_string()}</Text>
-					<Text class="text-xs">{night.to_string()}</Text>
-				</Pressable>
-			}
+			Pressable(format!("Night {night}"))
+				.aria_pressed(chosen)
+				.on_press(move || {
+					on_event(LogEvent::SelectNight(if chosen {
+						None
+					} else {
+						Some(night)
+					}));
+				})
+				.class(class)
+				.child(Text(moon_phase(night).to_string()).aria_hidden(true))
+				.child(Text(night.to_string()).class("text-xs"))
 		},
 	)
 	.map(|list| {
@@ -311,13 +308,7 @@ pub fn log_list(
 			let observation = &log.observations[index];
 			let open = log.opened.contains(&index);
 			let on_event = on_event.clone();
-			view! {
-				<Row
-					observation=observation
-					open=open
-					on_press=move || on_event(LogEvent::Toggle(index))
-				/>
-			}
+			Row(observation, open, move || on_event(LogEvent::Toggle(index)))
 		},
 	)
 	.map(|list| {
@@ -344,34 +335,30 @@ fn Row(
 		observation.seeing
 	);
 
-	view! {
-		<Pressable
-			accessibility_label=label
-			aria_expanded=open
-			on:press=on_press
-			class="flex-1 gap-1 px-4 py-2 text-slate-100"
-		>
-			<View class="flex-row gap-3 items-center">
-				<Text class="w-[48px] text-slate-400">{observation.time()}</Text>
-				<Text class="flex-1 font-semibold">{star.name}</Text>
-				<Text class="text-amber-300">{observation.seeing_stars()}</Text>
-			</View>
-			{observation
+	Pressable(label)
+		.aria_expanded(open)
+		.on_press(on_press)
+		.class("flex-1 gap-1 px-4 py-2 text-slate-100")
+		.child(
+			View()
+				.class("flex-row gap-3 items-center")
+				.child(Text(observation.time()).class("w-[48px] text-slate-400"))
+				.child(Text(star.name).class("flex-1 font-semibold"))
+				.child(Text(observation.seeing_stars()).class("text-amber-300")),
+		)
+		.children(
+			observation
 				.note
-				.map(|note| view! { <Text class="text-sm text-slate-400">{note}</Text> })}
-			{open.then(|| {
-				view! {
-					<Text class="text-sm text-indigo-300">
-						{format!(
-							"{} · class {} · {} · magnitude {}",
-							star.constellation,
-							star.class,
-							distance_text(star.distance),
-							magnitude_text(star.magnitude)
-						)}
-					</Text>
-				}
-			})}
-		</Pressable>
-	}
+				.map(|note| Text(note).class("text-sm text-slate-400")),
+		)
+		.children(open.then(|| {
+			Text(format!(
+				"{} · class {} · {} · magnitude {}",
+				star.constellation,
+				star.class,
+				distance_text(star.distance),
+				magnitude_text(star.magnitude)
+			))
+			.class("text-sm text-indigo-300")
+		}))
 }

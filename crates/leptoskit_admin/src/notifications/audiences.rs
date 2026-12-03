@@ -135,15 +135,13 @@ pub(crate) async fn catalogue(
 		"categories",
 		&categories,
 		cursors.categories.as_ref(),
-		|category| {
-			CategoryRow {
-				category: category.category.clone(),
-				opted_out: super::count(category.opted_out),
-				last_sent: category.last_sent.map_or_else(
-					|| "nothing sent in it that's still remembered".to_owned(),
-					|at| format!("last sent {}", super::ago(at, now)),
-				),
-			}
+		|category| CategoryRow {
+			category: category.category.clone(),
+			opted_out: super::count(category.opted_out),
+			last_sent: category.last_sent.map_or_else(
+				|| "nothing sent in it that's still remembered".to_owned(),
+				|at| format!("last sent {}", super::ago(at, now)),
+			),
 		},
 	);
 

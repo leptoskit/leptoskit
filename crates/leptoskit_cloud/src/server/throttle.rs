@@ -771,11 +771,9 @@ async fn increment_window(
 		.await?;
 	match rows.first().and_then(|row| row.first()) {
 		Some(Value::Int(hits)) => Ok(*hits),
-		_ => {
-			Err(rpc::Error::server(
-				"rate_limit_windows upsert returned no hit count",
-			))
-		}
+		_ => Err(rpc::Error::server(
+			"rate_limit_windows upsert returned no hit count",
+		)),
 	}
 }
 
@@ -1196,16 +1194,14 @@ mod tests {
 			.expect_err("5th hit refused");
 		assert!(matches!(err, rpc::Error::TooMany(_)), "{err:?}");
 
-		let read_hits = || {
-			async {
-				let rows = crate::tables::RateLimitWindow::query()
-					.filter(|row| row.bucket_key.eq("person:shared"))
-					.all(&db)
-					.await
-					.expect("query");
-				assert_eq!(rows.len(), 1);
-				rows[0].hits
-			}
+		let read_hits = || async {
+			let rows = crate::tables::RateLimitWindow::query()
+				.filter(|row| row.bucket_key.eq("person:shared"))
+				.all(&db)
+				.await
+				.expect("query");
+			assert_eq!(rows.len(), 1);
+			rows[0].hits
 		};
 		assert_eq!(read_hits().await, 5);
 

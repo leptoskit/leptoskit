@@ -751,12 +751,10 @@ fn setter_argument(field: &PropField) -> (TokenStream, TokenStream) {
 				quote!(::core::option::Option::Some(value)),
 			)
 		}
-		(_, true) => {
-			(
-				quote!(impl ::core::convert::Into<#ty>),
-				quote!(value.into()),
-			)
-		}
+		(_, true) => (
+			quote!(impl ::core::convert::Into<#ty>),
+			quote!(value.into()),
+		),
 		(_, false) => (ty.to_token_stream(), quote!(value)),
 	}
 }

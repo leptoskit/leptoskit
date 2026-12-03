@@ -112,23 +112,19 @@ pub(crate) async fn summary(
 	worker: &Worker,
 ) -> rpc::Result<WorkerSummary> {
 	let organization = match worker.organization_id {
-		Some(id) => {
-			crate::tables::Organization::query()
-				.filter(|row| row.id.eq(id))
-				.first(db)
-				.await?
-				.map(|row| row.slug)
-		}
+		Some(id) => crate::tables::Organization::query()
+			.filter(|row| row.id.eq(id))
+			.first(db)
+			.await?
+			.map(|row| row.slug),
 		None => None,
 	};
 	let cluster = match worker.cluster_id {
-		Some(id) => {
-			crate::tables::Cluster::query()
-				.filter(|row| row.id.eq(id))
-				.first(db)
-				.await?
-				.map(|row| row.name)
-		}
+		Some(id) => crate::tables::Cluster::query()
+			.filter(|row| row.id.eq(id))
+			.first(db)
+			.await?
+			.map(|row| row.name),
 		None => None,
 	};
 	Ok(WorkerSummary {
@@ -618,13 +614,11 @@ pub(crate) async fn append_log(
 	let cut: Vec<&str> = cut.iter().map(String::as_str).collect();
 	let stored: Vec<StoredLine> = logs::redact_lines(&cut, secrets)
 		.into_iter()
-		.map(|text| {
-			StoredLine {
-				at: now,
-				process: None,
-				pod: None,
-				text,
-			}
+		.map(|text| StoredLine {
+			at: now,
+			process: None,
+			pod: None,
+			text,
 		})
 		.collect();
 	let bytes = serde_json::to_vec(&stored)
@@ -1010,8 +1004,7 @@ pub(crate) async fn finish(
 			Some(JobOutcome::DestroyEnvironment(
 				DestroyOutcome::Failed { .. }
 			))
-		)
-		&& outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
+		) && outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
 
 	if let Some(recorded) = row.outcome.0.as_ref().filter(|_| !retried_removal) {
 		return if *recorded == outcome {
@@ -1064,7 +1057,7 @@ pub(crate) async fn finish(
 	match &outcome {
 		JobOutcome::BuildServer(outcome) => {
 			super::metering::build_ended(tx, &row, leptoskit_db::now()).await?;
-			super::deployments::build_finished(tx, &row, outcome).await?;
+			Box::pin(super::deployments::build_finished(tx, &row, outcome)).await?;
 		}
 		JobOutcome::Release(outcome) => {
 			super::deployments::release_finished(tx, &row, outcome).await?;
@@ -1219,12 +1212,10 @@ pub(crate) async fn report_status(
 			observed: observed.0,
 			chunks: groups
 				.iter()
-				.map(|(group, bytes)| {
-					ReportedChunk {
-						lines: u32::try_from(group.len()).unwrap_or(u32::MAX),
-						bytes: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-						digest: logs::chunk_digest(group.iter().map(|line| line.text.as_str())),
-					}
+				.map(|(group, bytes)| ReportedChunk {
+					lines: u32::try_from(group.len()).unwrap_or(u32::MAX),
+					bytes: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+					digest: logs::chunk_digest(group.iter().map(|line| line.text.as_str())),
 				})
 				.collect(),
 		})
@@ -1298,12 +1289,10 @@ pub(crate) async fn report_status_batch(
 		let groups = status_chunks(&lines)?;
 		let chunks: Vec<ReportedChunk> = groups
 			.iter()
-			.map(|(group, bytes)| {
-				ReportedChunk {
-					lines: u32::try_from(group.len()).unwrap_or(u32::MAX),
-					bytes: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-					digest: logs::chunk_digest(group.iter().map(|line| line.text.as_str())),
-				}
+			.map(|(group, bytes)| ReportedChunk {
+				lines: u32::try_from(group.len()).unwrap_or(u32::MAX),
+				bytes: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+				digest: logs::chunk_digest(group.iter().map(|line| line.text.as_str())),
 			})
 			.collect();
 		item_bytes.push(groups.into_iter().map(|(_, bytes)| bytes).collect());

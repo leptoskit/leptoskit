@@ -316,11 +316,9 @@ async fn a_funnel_counts_order_windows_and_time_to_convert() {
 			test_accounts: None,
 		})
 	};
-	let fold = |answer: Answer| {
-		match answer.result {
-			QueryResult::Funnels(funnels) => funnels,
-			other => panic!("expected funnels, got {}", other.kind()),
-		}
+	let fold = |answer: Answer| match answer.result {
+		QueryResult::Funnels(funnels) => funnels,
+		other => panic!("expected funnels, got {}", other.kind()),
 	};
 	let ordered = fold(
 		harness
@@ -426,11 +424,9 @@ async fn retention_builds_the_cohort_grid() {
 			test_accounts: None,
 		})
 	};
-	let fold = |answer: Answer| {
-		match answer.result {
-			QueryResult::Retention(retention) => retention,
-			other => panic!("expected retention, got {}", other.kind()),
-		}
+	let fold = |answer: Answer| match answer.result {
+		QueryResult::Retention(retention) => retention,
+		other => panic!("expected retention, got {}", other.kind()),
 	};
 	let first_time = fold(
 		harness

@@ -473,11 +473,9 @@ async fn mutation_scopes_keep_callbacks_across_a_new_context() {
 #[tokio::test]
 async fn the_mutation_cache_from_components() {
 	let client = quiet_client();
-	let scope = MutationScope::new(|value: u32| {
-		async move {
-			tokio::time::sleep(Duration::from_millis(5)).await;
-			Ok::<_, Boom>(value)
-		}
+	let scope = MutationScope::new(|value: u32| async move {
+		tokio::time::sleep(Duration::from_millis(5)).await;
+		Ok::<_, Boom>(value)
 	})
 	.with_name("from_components")
 	.with_gc_time(GcTime::Never);
@@ -631,12 +629,10 @@ async fn sleeping_without_a_runtime_uses_the_timer_thread() {
 			let mut abandoned = sleep(Duration::from_secs(3_600));
 			assert!(futures::poll!(&mut abandoned).is_pending());
 			drop(abandoned);
-			let waits = (1..=40_u64).rev().map(|millis| {
-				async move {
-					let start = std::time::Instant::now();
-					sleep(Duration::from_millis(millis)).await;
-					(millis, start.elapsed())
-				}
+			let waits = (1..=40_u64).rev().map(|millis| async move {
+				let start = std::time::Instant::now();
+				sleep(Duration::from_millis(millis)).await;
+				(millis, start.elapsed())
 			});
 			for (millis, elapsed) in futures::future::join_all(waits).await {
 				assert!(

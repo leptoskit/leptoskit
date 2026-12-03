@@ -120,47 +120,14 @@ impl Layout {
 	/// Returns [`FormatError::Config`] when the file cannot be read or is not
 	/// valid TOML.
 	pub fn from_rustfmt_toml(path: &Path) -> Result<Self, FormatError> {
-		let raw = std::fs::read_to_string(path).map_err(|error| {
-			FormatError::Config {
-				path: path.to_owned(),
-				message: error.to_string(),
-			}
+		let raw = std::fs::read_to_string(path).map_err(|error| FormatError::Config {
+			path: path.to_owned(),
+			message: error.to_string(),
 		})?;
-		toml::from_str(&raw).map_err(|error| {
-			FormatError::Config {
-				path: path.to_owned(),
-				message: error.to_string(),
-			}
+		toml::from_str(&raw).map_err(|error| FormatError::Config {
+			path: path.to_owned(),
+			message: error.to_string(),
 		})
-	}
-
-	/// One level of indentation.
-	pub(crate) fn indent_unit(&self) -> String {
-		if self.hard_tabs {
-			"\t".to_owned()
-		} else {
-			" ".repeat(self.tab_spaces)
-		}
-	}
-
-	/// The display width of `text`, counting a tab as `tab_spaces` columns as
-	/// rustfmt does.
-	pub(crate) fn width(&self, text: &str) -> usize {
-		if text.is_ascii() {
-			let tabs = text.bytes().filter(|byte| *byte == b'\t').count();
-
-			return text.len() + tabs * self.tab_spaces.saturating_sub(1);
-		}
-
-		text.chars()
-			.map(|character| {
-				if character == '\t' {
-					self.tab_spaces
-				} else {
-					unicode_width::UnicodeWidthChar::width(character).unwrap_or(0)
-				}
-			})
-			.sum()
 	}
 }
 
@@ -182,11 +149,9 @@ impl NewlineStyle {
 	/// Whether to write `\r\n`, given the input text.
 	pub(crate) fn use_crlf(self, input: &str) -> bool {
 		match self {
-			Self::Auto => {
-				input
-					.find('\n')
-					.is_some_and(|index| index > 0 && input.as_bytes()[index - 1] == b'\r')
-			}
+			Self::Auto => input
+				.find('\n')
+				.is_some_and(|index| index > 0 && input.as_bytes()[index - 1] == b'\r'),
 			Self::Native => cfg!(windows),
 			Self::Unix => false,
 			Self::Windows => true,
@@ -232,11 +197,9 @@ fn load_markup_config(dir: &Path) -> Result<FormatConfig, FormatError> {
 	else {
 		return Ok(FormatConfig::default());
 	};
-	FormatConfig::load_from_file(&path).map_err(|error| {
-		FormatError::Config {
-			path,
-			message: error.to_string(),
-		}
+	FormatConfig::load_from_file(&path).map_err(|error| FormatError::Config {
+		path,
+		message: error.to_string(),
 	})
 }
 
@@ -310,14 +273,6 @@ mod tests {
 		assert!(layout.hard_tabs);
 		assert_eq!(layout.max_width, 80);
 		assert_eq!(layout.tab_spaces, 4);
-		assert_eq!(layout.indent_unit(), "\t");
-	}
-
-	#[test]
-	fn measures_tabs_and_wide_characters() {
-		let layout = Layout::default();
-		assert_eq!(layout.width("\tab"), 6);
-		assert_eq!(layout.width("日本"), 4);
 	}
 
 	#[test]
@@ -388,7 +343,6 @@ mod tests {
 	fn resolves_every_newline_style() {
 		assert_eq!(NewlineStyle::Native.use_crlf("a\nb"), cfg!(windows));
 		assert!(!NewlineStyle::Unix.use_crlf("a\r\nb"));
-		assert_eq!(Layout::default().width("\t日"), 6);
 	}
 
 	#[test]

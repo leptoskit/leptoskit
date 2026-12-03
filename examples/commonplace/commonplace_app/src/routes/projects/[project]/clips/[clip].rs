@@ -23,29 +23,25 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 	let store = Store::current();
 	let (project, clip_id) = (route.project, route.clip);
 	store.open_project(project);
-	let loaded = store.with(|state| {
-		match &state.project {
-			Some((open, load)) if *open == project => load.clone(),
-			_ => Load::Loading,
-		}
+	let loaded = store.with(|state| match &state.project {
+		Some((open, load)) if *open == project => load.clone(),
+		_ => Load::Loading,
 	});
 
 	let detail = match loaded {
 		Load::Ready(detail) => detail,
-		Load::Failed(message) => return view! { <ui::Problem message=&message /> },
-		Load::Idle | Load::Loading => return view! { <ui::Loading what="the clip" /> },
+		Load::Failed(message) => return ui::Problem::builder().message(&message).build(),
+		Load::Idle | Load::Loading => return ui::Loading::builder().what("the clip").build(),
 	};
 
 	let back = navigation
 		.link(Project { project }, "Back to the project")
-		.child(view! { <Text class="text-amber-700">"Back to the project"</Text> });
+		.child(Text("Back to the project").class("text-amber-700"));
 	let Some(clip) = detail.clips.iter().find(|clip| clip.id == clip_id) else {
-		return view! {
-			<View class="gap-3">
-				<Text>"This clip was deleted."</Text>
-				{back}
-			</View>
-		};
+		return View()
+			.class("gap-3")
+			.child(Text("This clip was deleted."))
+			.children(Fragment::new().with(back));
 	};
 
 	let source = detail.source_of(clip);
@@ -59,88 +55,83 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 	);
 
 	let note = match editing {
-		Some((_, text)) => {
-			view! {
-				<View class="gap-2">
-					{view! {
-						<ui::Field
-							label="Note"
-							value=&text
-							placeholder="What this quote shows"
-							on_change=|value| {
-								Store::current().editing().update(|editing| {
-									if let Some((_, text)) = editing {
-										*text = value.to_owned();
-									}
-								});
+		Some((_, text)) => View()
+			.class("gap-2")
+			.child(
+				ui::Field::builder()
+					.label("Note")
+					.value(&text)
+					.placeholder("What this quote shows")
+					.on_change(|value| {
+						Store::current().editing().update(|editing| {
+							if let Some((_, text)) = editing {
+								*text = value.to_owned();
 							}
-						/>
-					}}
-					{view! {
-						<ui::Primary
-							label="Save note"
-							enabled=true
-							on_press=move || Store::current().save_clip_note(project)
-						/>
-					}}
-				</View>
-			}
-		}
+						});
+					})
+					.build(),
+			)
+			.child(
+				ui::Primary::builder()
+					.label("Save note")
+					.enabled(true)
+					.on_press(move || Store::current().save_clip_note(project))
+					.build(),
+			),
 		None => {
 			let current = clip.note.clone().unwrap_or_default();
-			view! {
-				<View class="gap-2">
-					<Text>
-						{if current.is_empty() {
-							"No note yet.".to_owned()
-						} else {
-							current.clone()
-						}}
-					</Text>
-					<ui::Secondary
-						label="Edit note"
-						on_press=move || {
+			View()
+				.class("gap-2")
+				.child(Text(if current.is_empty() {
+					"No note yet.".to_owned()
+				} else {
+					current.clone()
+				}))
+				.child(
+					ui::Secondary::builder()
+						.label("Edit note")
+						.on_press(move || {
 							let current = current.clone();
 							Store::current().editing().set(Some((clip_id, current)));
-						}
-					/>
-				</View>
-			}
+						})
+						.build()
+						.into_view(),
+				)
 		}
 	};
 
 	let to_project = navigation.clone();
 
-	view! {
-		<View class="gap-4">
-			{back}
-			{view! { <ui::PanelCard /> }.child(view! {
-				<Text class="text-xl">{format!("\u{201c}{}\u{201d}", clip.quote)}</Text>
-			})}
-
-
-			{match source {
-				Some(source) => {
-					view! { <ui::PanelCard /> }
-						.child(view! { <Text class="font-semibold">{source.title.clone()}</Text> })
-						.child(view! { <Text class=ui::QUIET>{source.url.clone()}</Text> })
-						.child(view! { <Text class="italic">{context}</Text> })
-				}
-				None => view! { <View /> },
-			}}
-
-
-			<ui::Section text="Your note" />
-			{note}
-			<ui::Secondary
-				label="Delete clip"
-				on_press=move || {
+	View()
+		.class("gap-4")
+		.children(Fragment::new().with(back))
+		.child(
+			ui::PanelCard::builder()
+				.build()
+				.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)).class("text-xl")),
+		)
+		.children(
+			Fragment::new().with(match source {
+				Some(source) => ui::PanelCard::builder()
+					.build()
+					.child(Text(source.title.clone()).class("font-semibold"))
+					.child(Text(source.url.clone()).class(ui::QUIET))
+					.child(Text(context).class("italic")),
+				None => View(),
+			}),
+		)
+		.child(ui::Section::builder().text("Your note").build().into_view())
+		.children(Fragment::new().with(note))
+		.child(
+			ui::Secondary::builder()
+				.label("Delete clip")
+				.on_press(move || {
 					let navigation = to_project.clone();
 					Store::current().delete_clip(project, clip_id, move || {
 						navigation.navigate(Project { project })
 					});
-				}
-			/>
-		</View>
-	}
+				})
+				.build()
+				.into_view(),
+		)
 }

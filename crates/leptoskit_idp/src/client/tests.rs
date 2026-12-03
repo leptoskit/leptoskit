@@ -399,22 +399,20 @@ async fn server_rendering_reads_the_requests_session() {
 	use super::server::Server as Rendering;
 
 	let server = Server::new().await;
-	let render = get(|request: axum::extract::Request| {
-		async move {
-			let (parts, _) = request.into_parts();
-			let owner = Owner::new();
-			let reads = owner.with(|| {
-				provide_context(parts);
-				ScopedFuture::new(async {
-					let apps = Rendering.connected_apps().await.map(|apps| apps.len());
-					let mine = Rendering.my_apps().await.map(|apps| apps.len());
-					let consent = Rendering.consent("unknown".into()).await.map(|_| ());
-					let device = Rendering.device("BCDF-GHJK".into()).await.map(|_| ());
-					(apps, mine, consent, device)
-				})
-			});
-			Json(reads.await)
-		}
+	let render = get(|request: axum::extract::Request| async move {
+		let (parts, _) = request.into_parts();
+		let owner = Owner::new();
+		let reads = owner.with(|| {
+			provide_context(parts);
+			ScopedFuture::new(async {
+				let apps = Rendering.connected_apps().await.map(|apps| apps.len());
+				let mine = Rendering.my_apps().await.map(|apps| apps.len());
+				let consent = Rendering.consent("unknown".into()).await.map(|_| ());
+				let device = Rendering.device("BCDF-GHJK".into()).await.map(|_| ());
+				(apps, mine, consent, device)
+			})
+		});
+		Json(reads.await)
 	});
 	let rendering = Router::new()
 		.route("/render", render)

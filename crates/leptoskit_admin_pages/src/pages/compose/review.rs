@@ -307,10 +307,8 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 				.child(Text("The send launching makes, as the app's Rust").class(style::LABEL))
 				.child(match &rust {
 					Some(rust) => components::paper_code(rust, "Rust"),
-					None => {
-						Text("Choose who it goes to first: the call needs an audience.")
-							.class(style::MUTED)
-					}
+					None => Text("Choose who it goes to first: the call needs an audience.")
+						.class(style::MUTED),
 				})
 				.child(
 					Text(

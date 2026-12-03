@@ -53,11 +53,9 @@ impl Executor for CommandRunner {
 					)
 					.await
 				}
-				Err(error) => {
-					Err(anyhow::anyhow!(
-						"could not prepare the selected source: {error}"
-					))
-				}
+				Err(error) => Err(anyhow::anyhow!(
+					"could not prepare the selected source: {error}"
+				)),
 			};
 
 			let workspace = data.join("workspaces").join(&operation.id);
@@ -72,16 +70,14 @@ impl Executor for CommandRunner {
 			}
 			match result {
 				Ok(result) => result,
-				Err(_) => {
-					RunResult {
-						succeeded: false,
-						message: "Worker failed before completing the operation. Inspect its \
+				Err(_) => RunResult {
+					succeeded: false,
+					message: "Worker failed before completing the operation. Inspect its \
 						          private run log and reconcile the app's shared operation status \
 						          before retrying."
-							.into(),
-						details: serde_json::json!({"code":"worker_failed"}),
-					}
-				}
+						.into(),
+					details: serde_json::json!({"code":"worker_failed"}),
+				},
 			}
 		})
 	}

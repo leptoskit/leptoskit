@@ -124,11 +124,11 @@ impl<S: Shape> Shaped<S> {
 
 	/// The first matching row's shape, or [`DbError::NotFound`].
 	pub async fn one(self, connection: &impl Read) -> Result<S> {
-		self.first(connection).await?.ok_or_else(|| {
-			DbError::NotFound {
+		self.first(connection)
+			.await?
+			.ok_or_else(|| DbError::NotFound {
 				table: <S::From as Table>::flat_name(),
-			}
-		})
+			})
 	}
 
 	/// The statement the query runs on `connection`, for tests and for
@@ -782,13 +782,11 @@ fn record_related(
 	entries: &mut Vec<ReadEntry>,
 ) {
 	let target = &related.definition.target;
-	let joined = |column, table: &TableName, other| {
-		Expr::Correlated {
-			column,
-			comparison: Comparison::Equal,
-			table: table.clone(),
-			other,
-		}
+	let joined = |column, table: &TableName, other| Expr::Correlated {
+		column,
+		comparison: Comparison::Equal,
+		table: table.clone(),
+		other,
 	};
 
 	let correlation = match &related.definition.kind {
@@ -878,10 +876,8 @@ pub fn decode_one<S: Shape>(
 	shape: &str,
 	field: &str,
 ) -> Result<S> {
-	decode_optional(values, shape, field)?.ok_or_else(|| {
-		DbError::NotFound {
-			table: <S::From as Table>::flat_name(),
-		}
+	decode_optional(values, shape, field)?.ok_or_else(|| DbError::NotFound {
+		table: <S::From as Table>::flat_name(),
 	})
 }
 
@@ -912,13 +908,11 @@ pub fn decode_many<S: Shape>(
 				.map(|row| nested::<S>(row, &kinds, shape, field))
 				.collect()
 		}
-		other => {
-			Err(located(
-				format!("expected an array, found {other}"),
-				shape,
-				field,
-			))
-		}
+		other => Err(located(
+			format!("expected an array, found {other}"),
+			shape,
+			field,
+		)),
 	}
 }
 
@@ -940,11 +934,9 @@ fn json(value: Value, shape: &str, field: &str) -> Result<serde_json::Value> {
 			serde_json::from_str(&text).map_err(|error| located(error, shape, field))
 		}
 		Value::Null => Ok(serde_json::Value::Null),
-		other => {
-			Err(DbError::Decode(
-				DecodeError::unexpected("json", &other).at(shape, field),
-			))
-		}
+		other => Err(DbError::Decode(
+			DecodeError::unexpected("json", &other).at(shape, field),
+		)),
 	}
 }
 
@@ -1003,20 +995,16 @@ fn from_json(kind: &Kind, json: serde_json::Value) -> std::result::Result<Value,
 		(
 			ColumnType::Bool | ColumnType::Int16 | ColumnType::Int32 | ColumnType::Int64,
 			Json::Number(number),
-		) => {
-			Value::Int(
-				number
-					.as_i64()
-					.ok_or_else(|| mismatch(&Json::Number(number)))?,
-			)
-		}
-		(ColumnType::Float32 | ColumnType::Float64, Json::Number(number)) => {
-			Value::Float(
-				number
-					.as_f64()
-					.ok_or_else(|| mismatch(&Json::Number(number)))?,
-			)
-		}
+		) => Value::Int(
+			number
+				.as_i64()
+				.ok_or_else(|| mismatch(&Json::Number(number)))?,
+		),
+		(ColumnType::Float32 | ColumnType::Float64, Json::Number(number)) => Value::Float(
+			number
+				.as_f64()
+				.ok_or_else(|| mismatch(&Json::Number(number)))?,
+		),
 		// Postgres writes the floats JSON has no numbers for as text.
 		(ColumnType::Float32 | ColumnType::Float64, Json::String(text)) => {
 			Value::Float(text.parse().map_err(|_| mismatch(&Json::String(text)))?)
@@ -1056,7 +1044,7 @@ fn from_hex(text: &str) -> std::result::Result<Vec<u8>, DecodeError> {
 			.ok_or_else(|| DecodeError::custom(format!("`{text}` isn't hexadecimal")))
 	};
 
-	if text.len() % 2 != 0 {
+	if !text.len().is_multiple_of(2) {
 		return Err(DecodeError::custom(format!("`{text}` isn't hexadecimal")));
 	}
 

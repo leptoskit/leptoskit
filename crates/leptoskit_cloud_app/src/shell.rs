@@ -57,11 +57,10 @@ pub fn desk(children: Children) -> Element {
 pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a OrganizationSummary> {
 	match route {
 		Route::Org(crate::routes::Org { org })
-		| Route::OrgBilling(crate::routes::OrgBilling { org }) => {
-			me.organizations
-				.iter()
-				.find(|organization| &organization.slug == org)
-		}
+		| Route::OrgBilling(crate::routes::OrgBilling { org }) => me
+			.organizations
+			.iter()
+			.find(|organization| &organization.slug == org),
 		_ => first_organization(me),
 	}
 }
@@ -113,11 +112,9 @@ impl Frame {
 	pub fn of(console: &Console, route: &Route) -> Self {
 		match console.who() {
 			Who::Checking => Self::Checking,
-			Who::SignedOut => {
-				Self::SignedOut {
-					here: route.href().to_string(),
-				}
-			}
+			Who::SignedOut => Self::SignedOut {
+				here: route.href().to_string(),
+			},
 			Who::Unknown(error) => Self::SessionFailed(error),
 			Who::SignedIn(_) => {
 				let me = console.me();
@@ -179,12 +176,10 @@ pub fn build(
 	children: Children,
 ) -> Element {
 	match frame {
-		Frame::Checking => {
-			desk(Fragment::new().with(screens::loading(
-				"Loading your session",
-				&["h-64 w-full max-w-md"],
-			)))
-		}
+		Frame::Checking => desk(Fragment::new().with(screens::loading(
+			"Loading your session",
+			&["h-64 w-full max-w-md"],
+		))),
 		Frame::SignedOut { here } => desk(Fragment::new().with(screens::signed_out(&here))),
 		Frame::SessionFailed(error) => {
 			desk(Fragment::new().with(screens::session_failed(*console, &error)))
@@ -509,19 +504,15 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 		.accessibility_label("Projects");
 
 	match &chrome.projects {
-		Load::Loading => {
-			list.child(screens::loading(
-				"Loading projects",
-				&["h-11 w-full", "h-11 w-full"],
-			))
-		}
-		Load::Failed(error) => {
-			list.child(
-				Text(format!("✕ Projects didn't load: {error}"))
-					.class(style::FIELD_ERROR)
-					.class("hidden lg:flex px-3"),
-			)
-		}
+		Load::Loading => list.child(screens::loading(
+			"Loading projects",
+			&["h-11 w-full", "h-11 w-full"],
+		)),
+		Load::Failed(error) => list.child(
+			Text(format!("✕ Projects didn't load: {error}"))
+				.class(style::FIELD_ERROR)
+				.class("hidden lg:flex px-3"),
+		),
 		Load::Ready(projects) => {
 			let needle = chrome.filter.trim().to_lowercase();
 			let shown: Vec<&ProjectSummary> = projects

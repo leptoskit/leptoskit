@@ -1074,20 +1074,16 @@ impl FieldArgs {
 		let vector = self.vector.is_some() || is_vector_type(ty);
 
 		match (self.public, vector) {
-			(Some(span), false) => {
-				Err(syn::Error::new(
-					span,
-					"`public` is for vector columns, which are private by default; other columns \
+			(Some(span), false) => Err(syn::Error::new(
+				span,
+				"`public` is for vector columns, which are private by default; other columns \
 					 are public unless they're `private` or `secret`",
-				))
-			}
+			)),
 
-			(Some(span), true) if self.visibility != Visibility::Public => {
-				Err(syn::Error::new(
-					span,
-					"a column is `public`, `private`, or `secret`, not more than one",
-				))
-			}
+			(Some(span), true) if self.visibility != Visibility::Public => Err(syn::Error::new(
+				span,
+				"a column is `public`, `private`, or `secret`, not more than one",
+			)),
 
 			(None, true) if self.visibility == Visibility::Public => {
 				self.visibility = Visibility::Private;
@@ -1109,19 +1105,15 @@ pub(crate) fn doc_comment(attrs: &[Attribute]) -> Option<String> {
 	let lines: Vec<String> = attrs
 		.iter()
 		.filter(|attr| attr.path().is_ident("doc"))
-		.filter_map(|attr| {
-			match &attr.meta {
-				syn::Meta::NameValue(pair) => {
-					match &pair.value {
-						Expr::Lit(syn::ExprLit {
-							lit: Lit::Str(text),
-							..
-						}) => Some(text.value().trim().to_string()),
-						_ => None,
-					}
-				}
+		.filter_map(|attr| match &attr.meta {
+			syn::Meta::NameValue(pair) => match &pair.value {
+				Expr::Lit(syn::ExprLit {
+					lit: Lit::Str(text),
+					..
+				}) => Some(text.value().trim().to_string()),
 				_ => None,
-			}
+			},
+			_ => None,
 		})
 		.collect();
 
@@ -1192,12 +1184,10 @@ fn default(meta: &ParseNestedMeta<'_>) -> syn::Result<DefaultSpec> {
 
 	match lit {
 		Lit::Str(_) | Lit::Int(_) | Lit::Float(_) | Lit::Bool(_) => Ok(DefaultSpec::Lit(lit)),
-		other => {
-			Err(syn::Error::new(
-				other.span(),
-				"a default is a string, number, or boolean literal",
-			))
-		}
+		other => Err(syn::Error::new(
+			other.span(),
+			"a default is a string, number, or boolean literal",
+		)),
 	}
 }
 
@@ -1228,12 +1218,10 @@ fn dialect_sql(meta: &ParseNestedMeta<'_>, option: &str) -> syn::Result<(LitStr,
 
 	match (postgres, sqlite) {
 		(Some(postgres), Some(sqlite)) => Ok((postgres, sqlite)),
-		_ => {
-			Err(meta.error(format!(
-				"`{option}(...)` needs both `postgres = \"…\"` and `sqlite = \"…\"`; for one \
+		_ => Err(meta.error(format!(
+			"`{option}(...)` needs both `postgres = \"…\"` and `sqlite = \"…\"`; for one \
 				 expression on both, write `{option} = \"…\"`"
-			)))
-		}
+		))),
 	}
 }
 

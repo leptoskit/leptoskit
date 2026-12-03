@@ -182,13 +182,11 @@ impl Ord for SemVer {
 	fn cmp(&self, other: &Self) -> Ordering {
 		(self.major, self.minor, self.patch)
 			.cmp(&(other.major, other.minor, other.patch))
-			.then_with(|| {
-				match (&self.pre, &other.pre) {
-					(None, None) => Ordering::Equal,
-					(None, Some(_)) => Ordering::Greater,
-					(Some(_), None) => Ordering::Less,
-					(Some(left), Some(right)) => left.cmp(right),
-				}
+			.then_with(|| match (&self.pre, &other.pre) {
+				(None, None) => Ordering::Equal,
+				(None, Some(_)) => Ordering::Greater,
+				(Some(_), None) => Ordering::Less,
+				(Some(left), Some(right)) => left.cmp(right),
 			})
 	}
 }

@@ -129,13 +129,11 @@ impl AbsoluteAxis {
 			(Some(start), None) => return containing_start + start + self.margin_start,
 			(None, Some(end)) => return self.bounds.end - end - size - self.margin_end,
 			(None, None) => (self.bounds.start, self.bounds.end, self.static_alignment),
-			(Some(start), Some(end)) => {
-				(
-					containing_start + start,
-					self.bounds.end - end,
-					self.alignment,
-				)
-			}
+			(Some(start), Some(end)) => (
+				containing_start + start,
+				self.bounds.end - end,
+				self.alignment,
+			),
 		};
 
 		let free = end - start - self.margin_start - self.margin_end - size;
@@ -283,15 +281,13 @@ impl Yoga {
 		let (flow, absolute) = self.layout_children(node);
 		let mut items: Vec<GridItem> = flow
 			.into_iter()
-			.map(|child| {
-				GridItem {
-					node: child,
-					col_start: 0,
-					col_span: 1,
-					row_start: 0,
-					row_span: 1,
-					margins: resolve_margins(&self.style(child).margin, child_basis.width),
-				}
+			.map(|child| GridItem {
+				node: child,
+				col_start: 0,
+				col_span: 1,
+				row_start: 0,
+				row_span: 1,
+				margins: resolve_margins(&self.style(child).margin, child_basis.width),
 			})
 			.collect();
 		self.place_grid_items(&mut items, &grid);
@@ -418,8 +414,7 @@ impl Yoga {
 						external,
 					)
 					.width
-				})
-				+ item.margins.horizontal();
+				}) + item.margins.horizontal();
 			columns.contribute(item.col_start, item.col_span, contribution, gap);
 		}
 	}
@@ -454,8 +449,7 @@ impl Yoga {
 							external,
 						)
 						.height
-					})
-					+ item.margins.vertical();
+					}) + item.margins.vertical();
 			rows.contribute(item.row_start, item.row_span, contribution, row_gap);
 		}
 	}
@@ -553,16 +547,12 @@ impl Yoga {
 			sized.style.direction,
 		);
 		let x = inner_padding.left
-			+ area_x
-			+ sized.offset.width
-			+ lead_x
-			+ margins.left
+			+ area_x + sized.offset.width
+			+ lead_x + margins.left
 			+ relative.width;
 		let y = inner_padding.top
-			+ area_y
-			+ sized.offset.height
-			+ lead_y
-			+ margins.top
+			+ area_y + sized.offset.height
+			+ lead_y + margins.top
 			+ relative.height;
 		let layout = &mut self.nodes[item.node.0].layout;
 		layout.order = index as u32;
@@ -908,12 +898,10 @@ impl AxisTracks {
 				self.intrinsic[index] =
 					matches!(inner.min, TrackSizing::Auto) || container.is_none();
 			}
-			_ => {
-				match inner.max.resolve_base(container) {
-					Some(max) => self.limits[index] = Some(max.max(base)),
-					None => self.intrinsic[index] = true,
-				}
-			}
+			_ => match inner.max.resolve_base(container) {
+				Some(max) => self.limits[index] = Some(max.max(base)),
+				None => self.intrinsic[index] = true,
+			},
 		}
 
 		if matches!(inner.min, TrackSizing::Auto)
@@ -1171,13 +1159,9 @@ fn contains_percentage(track: &TrackSizing) -> bool {
 /// A bounded available size does not make an intrinsic grid axis definite.
 fn intrinsic_available(definite: Option<f32>, available: AvailableSpace) -> AvailableSpace {
 	definite.map_or_else(
-		|| {
-			match available {
-				AvailableSpace::MinContent => AvailableSpace::MinContent,
-				AvailableSpace::Definite(_) | AvailableSpace::MaxContent => {
-					AvailableSpace::MaxContent
-				}
-			}
+		|| match available {
+			AvailableSpace::MinContent => AvailableSpace::MinContent,
+			AvailableSpace::Definite(_) | AvailableSpace::MaxContent => AvailableSpace::MaxContent,
 		},
 		AvailableSpace::Definite,
 	)
@@ -1193,24 +1177,20 @@ fn absolute_lines(
 	explicit: usize,
 	tracks: usize,
 ) -> (Option<usize>, Option<usize>) {
-	let line = |value: GridLine| {
-		match value {
-			GridLine::Line(0) | GridLine::Auto | GridLine::Span(_) => None,
-			GridLine::Line(number) => {
-				let number = i64::from(number).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
-				Some(if number < 0 {
-					explicit as i64 + 1 + number
-				} else {
-					number - 1
-				})
-			}
+	let line = |value: GridLine| match value {
+		GridLine::Line(0) | GridLine::Auto | GridLine::Span(_) => None,
+		GridLine::Line(number) => {
+			let number = i64::from(number).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
+			Some(if number < 0 {
+				explicit as i64 + 1 + number
+			} else {
+				number - 1
+			})
 		}
 	};
-	let span = |value: GridLine| {
-		match value {
-			GridLine::Span(count) => Some(i64::from(count).clamp(1, MAX_GRID_LINE)),
-			GridLine::Line(_) | GridLine::Auto => None,
-		}
+	let span = |value: GridLine| match value {
+		GridLine::Span(count) => Some(i64::from(count).clamp(1, MAX_GRID_LINE)),
+		GridLine::Line(_) | GridLine::Auto => None,
 	};
 
 	let (start, end) = match (line(placement.start), line(placement.end)) {

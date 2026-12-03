@@ -402,16 +402,14 @@ fn boot_infers_kinds_from_the_inventory() {
 fn commands_resolve_against_a_given_inventory() {
 	use leptoskit_cli::device::document_with;
 	use leptoskit_testing::control::inventory;
-	let devices = |kind| {
-		inventory::Inventory {
-			schema_version: 1,
-			devices: vec![inventory::Device {
-				id: "KNOWN".to_owned(),
-				name: "known".to_owned(),
-				kind,
-				state: "available".to_owned(),
-			}],
-		}
+	let devices = |kind| inventory::Inventory {
+		schema_version: 1,
+		devices: vec![inventory::Device {
+			id: "KNOWN".to_owned(),
+			name: "known".to_owned(),
+			kind,
+			state: "available".to_owned(),
+		}],
 	};
 	// --device alone resolves through the inventory.
 	let resolved = TargetArgs {

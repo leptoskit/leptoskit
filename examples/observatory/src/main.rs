@@ -19,17 +19,13 @@ fn main() -> ExitCode {
 	let result = match args.next().as_deref() {
 		None => show(),
 		Some("summary") => print_summary(),
-		Some("snapshot") => {
-			match args.next() {
-				Some(path) => snapshot(path.as_ref()),
-				None => Err("snapshot needs a path for the PNG".to_owned()),
-			}
-		}
-		Some(other) => {
-			Err(format!(
-				"unknown command `{other}`; try summary or snapshot <path>"
-			))
-		}
+		Some("snapshot") => match args.next() {
+			Some(path) => snapshot(path.as_ref()),
+			None => Err("snapshot needs a path for the PNG".to_owned()),
+		},
+		Some(other) => Err(format!(
+			"unknown command `{other}`; try summary or snapshot <path>"
+		)),
 	};
 
 	match result {

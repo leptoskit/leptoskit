@@ -301,11 +301,9 @@ impl Auth {
 
 		Ok(sessions
 			.into_iter()
-			.map(|session| {
-				Device {
-					current: session.id == me.session,
-					session: PublicSession::from(session),
-				}
+			.map(|session| Device {
+				current: session.id == me.session,
+				session: PublicSession::from(session),
 			})
 			.collect())
 	}
@@ -434,12 +432,10 @@ impl Auth {
 
 		let (refresh, access_expires_at) = match request.transport {
 			Transport::Cookie => (None, None),
-			Transport::Bearer => {
-				(
-					Some(SessionToken::generate()?),
-					Some((now + self.access()?).min(expires_at)),
-				)
-			}
+			Transport::Bearer => (
+				Some(SessionToken::generate()?),
+				Some((now + self.access()?).min(expires_at)),
+			),
 		};
 
 		let session = NewSession {

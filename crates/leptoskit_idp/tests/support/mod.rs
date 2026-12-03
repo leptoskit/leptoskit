@@ -493,18 +493,14 @@ impl App {
 		condition: &str,
 	) {
 		let (table, value) = match self.db.dialect() {
-			leptoskit_db::Dialect::Postgres => {
-				(
-					format!("idp.{table}"),
-					format!("'{}'::timestamptz", at.to_rfc3339()),
-				)
-			}
-			leptoskit_db::Dialect::Sqlite => {
-				(
-					format!("idp_{table}"),
-					format!("'{}'", at.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
-				)
-			}
+			leptoskit_db::Dialect::Postgres => (
+				format!("idp.{table}"),
+				format!("'{}'::timestamptz", at.to_rfc3339()),
+			),
+			leptoskit_db::Dialect::Sqlite => (
+				format!("idp_{table}"),
+				format!("'{}'", at.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+			),
 		};
 
 		self.db

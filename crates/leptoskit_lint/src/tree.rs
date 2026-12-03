@@ -1,26 +1,17 @@
-//! Component trees, read the same way from builder calls and from `view!`
-//! markup, so a rule about trees is written once and holds for both styles.
-//!
-//! `View().class("p-4").child(Text("Hi"))` and
-//! `view! { <View class="p-4"><Text>"Hi"</Text></View> }` both read as a
-//! `View` tree with a `class` attribute and one `Text` child.
+//! Component trees read from builder calls (`View().class("p-4").child(Text("Hi"))`),
+//! plus lightweight detection of legacy `view!` macro invocations without `rstml`.
 
 use proc_macro2::Span;
 use proc_macro2::TokenStream;
-use rstml::node::KeyedAttribute;
-use rstml::node::Node;
-use rstml::node::NodeAttribute;
-use rstml::node::NodeElement;
-use rstml::node::NodeName;
+use proc_macro2::TokenTree;
 use syn::Expr;
 use syn::ExprCall;
 use syn::ExprMethodCall;
 use syn::Lit;
-use syn::spanned::Spanned;
 
 use crate::check::ComponentNames;
 
-/// One component in a tree: the tag or the function the tree starts from.
+/// One component in a tree: the function the tree starts from.
 #[derive(Debug)]
 pub struct Tree {
 	/// The component's name, such as `View`.
@@ -38,14 +29,14 @@ pub struct Tree {
 pub enum Written {
 	/// Builder calls.
 	Builder,
-	/// `view!` markup.
+	/// Legacy `view!` markup.
 	Markup,
 }
 
 /// One step in building a tree.
 #[derive(Debug)]
 pub enum Call {
-	/// A property: a builder method, or a markup attribute.
+	/// A property: a builder method.
 	Attribute(Attribute),
 	/// A child.
 	Child(Child),
@@ -54,7 +45,7 @@ pub enum Call {
 /// A property set on a tree.
 #[derive(Debug)]
 pub struct Attribute {
-	/// The method or attribute name, such as `class` or `on:press`.
+	/// The method name, such as `class` or `on_press`.
 	pub name: String,
 	/// Where the name is written.
 	pub span: Span,
@@ -109,19 +100,17 @@ impl Tree {
 						.map_or(Child::Other, |argument| child(argument, components));
 					calls.push(Call::Child(child));
 				}
-				"children" => {
-					match method.args.first() {
-						Some(Expr::Array(array)) => {
-							calls.extend(
-								array
-									.elems
-									.iter()
-									.map(|element| Call::Child(child(element, components))),
-							);
-						}
-						_ => calls.push(Call::Child(Child::Other)),
+				"children" => match method.args.first() {
+					Some(Expr::Array(array)) => {
+						calls.extend(
+							array
+								.elems
+								.iter()
+								.map(|element| Call::Child(child(element, components))),
+						);
 					}
-				}
+					_ => calls.push(Call::Child(Child::Other)),
+				},
 				_ => {
 					calls.push(Call::Attribute(Attribute {
 						name,
@@ -141,33 +130,80 @@ impl Tree {
 		})
 	}
 
-	/// The trees a `view!` macro's markup builds. Markup that does not
-	/// parse yields the trees that did; the compiler reports the rest.
-	pub fn from_markup(tokens: TokenStream) -> Vec<Self> {
-		let parser = rstml::Parser::new(rstml::ParserConfig::new().recover_block(true));
-		let (nodes, _diagnostics) = parser.parse_recoverable(tokens).split();
-		let mut trees = Vec::new();
-		collect_markup(&nodes.unwrap_or_default(), &mut trees);
-		trees
+	/// Extracts the root tag name of a `view!` invocation without `rstml`, so
+	/// `markup_style` can flag legacy leptoskit component tags while ignoring
+	/// HTML document shells (`<html>`, `<!DOCTYPE html>`).
+	pub fn first_markup_root(tokens: TokenStream) -> Option<Self> {
+		let mut iter = tokens.into_iter().peekable();
+
+		while let Some(tree) = iter.next() {
+			let TokenTree::Punct(punct) = tree else {
+				continue;
+			};
+
+			if punct.as_char() != '<' {
+				continue;
+			}
+
+			// Skip `<!DOCTYPE ...>` and fragments `<>` / `</>`.
+			match iter.peek() {
+				Some(TokenTree::Punct(next)) if matches!(next.as_char(), '!' | '/' | '>') => {
+					let _ = iter.next();
+					continue;
+				}
+				Some(TokenTree::Ident(_)) => {}
+				_ => continue,
+			}
+
+			// Read path segments separated by `::`, taking the last identifier.
+			let mut last_ident = None;
+
+			while let Some(TokenTree::Ident(ident)) = iter.next() {
+				last_ident = Some(ident);
+				let has_colon_colon = matches!(
+					iter.peek(),
+					Some(TokenTree::Punct(p)) if p.as_char() == ':'
+				);
+
+				if !has_colon_colon {
+					break;
+				}
+
+				let _ = iter.next();
+
+				if matches!(iter.peek(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
+					let _ = iter.next();
+				} else {
+					break;
+				}
+			}
+
+			if let Some(ident) = last_ident {
+				return Some(Self {
+					name: ident.to_string(),
+					span: ident.span(),
+					calls: Vec::new(),
+					written: Written::Markup,
+				});
+			}
+		}
+
+		None
 	}
 
 	/// The attributes, in the order they are written.
 	pub fn attributes(&self) -> impl Iterator<Item = &Attribute> {
-		self.calls.iter().filter_map(|call| {
-			match call {
-				Call::Attribute(attribute) => Some(attribute),
-				Call::Child(_) => None,
-			}
+		self.calls.iter().filter_map(|call| match call {
+			Call::Attribute(attribute) => Some(attribute),
+			Call::Child(_) => None,
 		})
 	}
 
 	/// The children, in the order they are written.
 	pub fn children(&self) -> impl Iterator<Item = &Child> {
-		self.calls.iter().filter_map(|call| {
-			match call {
-				Call::Child(child) => Some(child),
-				Call::Attribute(_) => None,
-			}
+		self.calls.iter().filter_map(|call| match call {
+			Call::Child(child) => Some(child),
+			Call::Attribute(_) => None,
 		})
 	}
 
@@ -218,15 +254,6 @@ fn child(expr: &Expr, components: &ComponentNames) -> Child {
 
 	match expr {
 		Expr::Lit(literal) if matches!(literal.lit, Lit::Str(_)) => Child::Text,
-
-		Expr::Macro(mac) if is_view_macro(&mac.mac) => {
-			let mut trees = Tree::from_markup(mac.mac.tokens.clone());
-			match (trees.pop(), trees.is_empty()) {
-				(Some(tree), true) => Child::Tree(tree),
-				_ => Child::Other,
-			}
-		}
-
 		_ => Child::Other,
 	}
 }
@@ -241,19 +268,15 @@ pub fn is_view_macro(mac: &syn::Macro) -> bool {
 
 fn string_literal(expr: &Expr) -> Option<String> {
 	match expr {
-		Expr::Lit(literal) => {
-			match &literal.lit {
-				Lit::Str(text) => Some(text.value()),
-				_ => None,
-			}
-		}
+		Expr::Lit(literal) => match &literal.lit {
+			Lit::Str(text) => Some(text.value()),
+			_ => None,
+		},
 		Expr::Paren(inner) => string_literal(&inner.expr),
-		Expr::Block(block) => {
-			match block.block.stmts.as_slice() {
-				[syn::Stmt::Expr(inner, None)] => string_literal(inner),
-				_ => None,
-			}
-		}
+		Expr::Block(block) => match block.block.stmts.as_slice() {
+			[syn::Stmt::Expr(inner, None)] => string_literal(inner),
+			_ => None,
+		},
 		_ => None,
 	}
 }
@@ -279,70 +302,4 @@ fn is_color_literal(expr: &Expr) -> bool {
 			.args
 			.iter()
 			.all(|argument| matches!(argument, Expr::Lit(_)))
-}
-
-fn collect_markup(nodes: &[Node], trees: &mut Vec<Tree>) {
-	for node in nodes {
-		match node {
-			Node::Element(element) => trees.push(markup_tree(element)),
-			Node::Fragment(fragment) => collect_markup(&fragment.children, trees),
-			_ => {}
-		}
-	}
-}
-
-fn markup_tree(element: &NodeElement<rstml::Infallible>) -> Tree {
-	let name = element.name();
-	let mut calls: Vec<Call> = element
-		.attributes()
-		.iter()
-		.filter_map(|attribute| {
-			match attribute {
-				NodeAttribute::Attribute(attribute) => {
-					Some(Call::Attribute(markup_attribute(attribute)))
-				}
-				NodeAttribute::Block(_) => None,
-			}
-		})
-		.collect();
-
-	for node in element.children() {
-		let child = match node {
-			Node::Element(element) => Child::Tree(markup_tree(element)),
-			Node::Text(_) | Node::RawText(_) => Child::Text,
-			Node::Comment(_) => continue,
-			_ => Child::Other,
-		};
-
-		calls.push(Call::Child(child));
-	}
-
-	Tree {
-		name: last_segment(name),
-		span: name.span(),
-		calls,
-		written: Written::Markup,
-	}
-}
-
-fn markup_attribute(attribute: &KeyedAttribute) -> Attribute {
-	let value = attribute.value();
-	Attribute {
-		name: attribute.key.to_string(),
-		span: attribute.key.span(),
-		text: value.and_then(string_literal),
-		color_literal: value.is_some_and(is_color_literal),
-	}
-}
-
-fn last_segment(name: &NodeName) -> String {
-	match name {
-		NodeName::Path(path) => {
-			path.path
-				.segments
-				.last()
-				.map_or_else(|| name.to_string(), |segment| segment.ident.to_string())
-		}
-		_ => name.to_string(),
-	}
 }

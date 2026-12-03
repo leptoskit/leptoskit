@@ -589,35 +589,31 @@ fn source_files(root: &Path) -> Vec<String> {
 		.filter(|output| output.status.success());
 
 	let mut files: Vec<String> = match listed {
-		Some(output) => {
-			output
-				.stdout
-				.split(|byte| *byte == 0)
-				.filter(|name| !name.is_empty() && inside(name))
-				.map(|name| String::from_utf8_lossy(name).into_owned())
-				.collect()
-		}
-		None => {
-			walkdir::WalkDir::new(root)
-				.into_iter()
-				.filter_entry(|entry| {
-					let name = entry.file_name().to_string_lossy();
-					!matches!(
-						name.as_ref(),
-						"target" | ".leptoskit" | "dist" | "node_modules" | ".git"
-					)
-				})
-				.filter_map(Result::ok)
-				.filter(|entry| entry.file_type().is_file())
-				.filter_map(|entry| {
-					entry
-						.path()
-						.strip_prefix(root)
-						.ok()
-						.map(|path| path.to_string_lossy().replace('\\', "/"))
-				})
-				.collect()
-		}
+		Some(output) => output
+			.stdout
+			.split(|byte| *byte == 0)
+			.filter(|name| !name.is_empty() && inside(name))
+			.map(|name| String::from_utf8_lossy(name).into_owned())
+			.collect(),
+		None => walkdir::WalkDir::new(root)
+			.into_iter()
+			.filter_entry(|entry| {
+				let name = entry.file_name().to_string_lossy();
+				!matches!(
+					name.as_ref(),
+					"target" | ".leptoskit" | "dist" | "node_modules" | ".git"
+				)
+			})
+			.filter_map(Result::ok)
+			.filter(|entry| entry.file_type().is_file())
+			.filter_map(|entry| {
+				entry
+					.path()
+					.strip_prefix(root)
+					.ok()
+					.map(|path| path.to_string_lossy().replace('\\', "/"))
+			})
+			.collect(),
 	};
 
 	// Secrets never go to a store, whatever git tracks.

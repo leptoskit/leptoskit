@@ -1192,11 +1192,9 @@ impl FromStr for TargetPlatform {
 			"tui" | "terminal" => Ok(Self::Tui),
 			"server" => Ok(Self::Server),
 			"shared" => Ok(Self::Shared),
-			_ => {
-				Err(ParsePlatformError {
-					input: input.to_owned(),
-				})
-			}
+			_ => Err(ParsePlatformError {
+				input: input.to_owned(),
+			}),
 		}
 	}
 }

@@ -280,12 +280,10 @@ impl Keyframes {
 			.frames
 			.iter()
 			.take(MAX_KEYFRAMES)
-			.map(|frame| {
-				Keyframe {
-					offset: finite(frame.offset, 0.0).clamp(0.0, 1.0),
-					visual: frame.visual.sanitized(),
-					easing: frame.easing.map(Easing::sanitized),
-				}
+			.map(|frame| Keyframe {
+				offset: finite(frame.offset, 0.0).clamp(0.0, 1.0),
+				visual: frame.visual.sanitized(),
+				easing: frame.easing.map(Easing::sanitized),
 			})
 			.collect();
 		frames.sort_by(|left, right| left.offset.total_cmp(&right.offset));

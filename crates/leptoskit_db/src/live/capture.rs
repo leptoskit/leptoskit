@@ -1122,12 +1122,10 @@ fn image(
 			let value = match datum {
 				Datum::Null => serde_json::Value::Null,
 				Datum::Text(text) => pgoutput::json(column.type_oid, text),
-				Datum::Unchanged => {
-					before
-						.and_then(|before| before.get(&column.name))
-						.cloned()
-						.unwrap_or_default()
-				}
+				Datum::Unchanged => before
+					.and_then(|before| before.get(&column.name))
+					.cloned()
+					.unwrap_or_default(),
 			};
 
 			(column.name.clone(), value)

@@ -175,13 +175,11 @@ fn header(site: &Site, root: &str) -> impl IntoView {
 	let at = |path: &str| format!("{root}{path}");
 
 	let brand = match &site.logo {
-		Some((light, dark)) => {
-			view! {
-				<img class="lk-logo lk-logo-light" src=at(light) alt=site.title.clone() />
-				<img class="lk-logo lk-logo-dark" src=at(dark) alt=site.title.clone() />
-			}
-			.into_any()
+		Some((light, dark)) => view! {
+			<img class="lk-logo lk-logo-light" src=at(light) alt=site.title.clone() />
+			<img class="lk-logo lk-logo-dark" src=at(dark) alt=site.title.clone() />
 		}
+		.into_any(),
 		None => view! { <span class="lk-brand-name">{site.title.clone()}</span> }.into_any(),
 	};
 

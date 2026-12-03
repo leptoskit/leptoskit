@@ -9,15 +9,14 @@ use leptoskit::prelude::*;
 
 #[component]
 fn Drawer(open: bool, loading: bool) -> Element {
-	view! {
-		<View
-			class="p-4 rounded-xl bg-white transition duration-300 ease-out"
-			class=if open { "opacity-100 translate-y-0" } else { "opacity-0 translate-y-4" }
-		>
-			{loading.then(|| view! { <View class="w-6 h-6 rounded-full border-2 border-sky-500 animate-spin" /> })}
-			<Text>"Recent files"</Text>
-		</View>
-	}
+	View()
+		.class("p-4 rounded-xl bg-white transition duration-300 ease-out")
+		.class(if open { "opacity-100 translate-y-0" } else { "opacity-0 translate-y-4" })
+		.children(loading.then(
+			|| View()
+				.class("w-6 h-6 rounded-full border-2 border-sky-500 animate-spin"),
+		))
+		.child(Text("Recent files"))
 }
 ```
 
@@ -51,17 +50,13 @@ use leptoskit::prelude::*;
 
 #[component]
 fn Banner(message: String) -> Element {
-	view! {
-		<View
-			class="px-4 py-3 rounded-lg bg-slate-900"
-			entering=Presence::fade().slide_by(0.0, 16.0).spring(Spring::SNAPPY)
-			exiting=Presence::slide(Edge::Right).duration(200.0)
-			transition=Transition::spring(Spring::GENTLE)
-			layout_transition=Curve::spring(Spring::DEFAULT)
-		>
-			<Text class="text-white">{message}</Text>
-		</View>
-	}
+	View()
+		.class("px-4 py-3 rounded-lg bg-slate-900")
+		.entering(Presence::fade().slide_by(0.0, 16.0).spring(Spring::SNAPPY))
+		.exiting(Presence::slide(Edge::Right).duration(200.0))
+		.transition(Transition::spring(Spring::GENTLE))
+		.layout_transition(Curve::spring(Spring::DEFAULT))
+		.child(Text(message).class("text-white"))
 }
 ```
 

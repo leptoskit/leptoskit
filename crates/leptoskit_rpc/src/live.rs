@@ -410,14 +410,12 @@ impl EndReason {
 			("done", None) => Self::Done,
 			("interrupted", None) => Self::Interrupted,
 			(_, Some(error)) => Self::Failed(error),
-			(other, None) => {
-				Self::Failed(WireError {
-					status: 500,
-					message: format!("the stream ended: {other}"),
-					code: None,
-					retry_after: None,
-				})
-			}
+			(other, None) => Self::Failed(WireError {
+				status: 500,
+				message: format!("the stream ended: {other}"),
+				code: None,
+				retry_after: None,
+			}),
 		}
 	}
 }
@@ -684,11 +682,9 @@ fn diff(before: &[(String, Value)], after: &[(String, Value)]) -> Option<Patch> 
 		.iter()
 		.enumerate()
 		.filter(|(_, (id, row))| previous.get(id.as_str()) != Some(&row))
-		.map(|(at, (_, row))| {
-			Upsert {
-				at,
-				value: row.clone(),
-			}
+		.map(|(at, (_, row))| Upsert {
+			at,
+			value: row.clone(),
 		})
 		.collect();
 

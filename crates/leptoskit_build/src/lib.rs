@@ -58,11 +58,9 @@ pub fn platforms() -> Result<(), Error> {
 		.map(PathBuf::from)
 		.ok_or(Error::MissingManifestDirectory)?;
 	let source = manifest.join("src");
-	let metadata = std::fs::metadata(&source).map_err(|source_error| {
-		Error::SourceDirectory {
-			path: source.clone(),
-			source: source_error,
-		}
+	let metadata = std::fs::metadata(&source).map_err(|source_error| Error::SourceDirectory {
+		path: source.clone(),
+		source: source_error,
 	})?;
 	let enabled = PLATFORMS
 		.iter()
@@ -111,12 +109,10 @@ pub enum Error {
 impl fmt::Display for Error {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::MissingManifestDirectory => {
-				formatter.write_str(
-					"leptoskit_build::platforms() must run from the application's Cargo build \
+			Self::MissingManifestDirectory => formatter.write_str(
+				"leptoskit_build::platforms() must run from the application's Cargo build \
 					 script",
-				)
-			}
+			),
 			Self::SourceDirectory { path, source } => {
 				write!(formatter, "could not read {}: {source}", path.display())
 			}

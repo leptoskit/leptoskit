@@ -217,7 +217,7 @@ fn AddPanel() -> Element {
 		let _ = leptoskit::extension::devtools::create_panel("Inspector", "assets/icon-32.png")
 			.await;
 	});
-	view! { <View /> }
+	View()
 }
 ```
 

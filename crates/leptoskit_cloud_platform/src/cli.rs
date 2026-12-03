@@ -292,8 +292,7 @@ fn summary(config: &PlatformConfig) -> Result<String, PlatformError> {
 			if machines
 				.iter()
 				.filter(|m| m.node.role() == Role::Server)
-				.count()
-				== 1
+				.count() == 1
 			{
 				writeln!(
 					output,

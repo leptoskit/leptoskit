@@ -2,9 +2,8 @@
 
 FROM moby/buildkit:v0.19.0-rootless AS buildkit
 
-FROM rustlang/rust:nightly-2026-10-21 AS worker-builder
-ENV RUSTUP_TOOLCHAIN=nightly-2026-10-21 \
-	CARGO_NET_RETRY=10
+FROM rust:1.98.0-trixie AS worker-builder
+ENV CARGO_NET_RETRY=10
 WORKDIR /src
 
 RUN apt-get update \

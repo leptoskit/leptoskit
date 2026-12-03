@@ -273,12 +273,10 @@ pub fn passkey_name(typed: &str) -> Result<String, String> {
 /// after the browser it's added in, such as "Passkey on Firefox on macOS".
 fn default_passkey_name(devices: &Load<Vec<Device>>) -> String {
 	match devices {
-		Load::Ready(devices) => {
-			devices.iter().find(|device| device.current).map_or_else(
-				|| "Passkey".to_owned(),
-				|device| format!("Passkey on {}", device.session.device),
-			)
-		}
+		Load::Ready(devices) => devices.iter().find(|device| device.current).map_or_else(
+			|| "Passkey".to_owned(),
+			|device| format!("Passkey on {}", device.session.device),
+		),
 		_ => "Passkey".to_owned(),
 	}
 }
@@ -481,13 +479,11 @@ fn name_field(
 		.focus_on(account.passkey_focus)
 		.on_change(move |text: &str| {
 			account.passkey_problem.set(None);
-			account.passkey_edit.update(|edit| {
-				match edit {
-					PasskeyEdit::Naming(name) | PasskeyEdit::Renaming { name, .. } => {
-						text.clone_into(name);
-					}
-					PasskeyEdit::Idle | PasskeyEdit::Removing(_) => {}
+			account.passkey_edit.update(|edit| match edit {
+				PasskeyEdit::Naming(name) | PasskeyEdit::Renaming { name, .. } => {
+					text.clone_into(name);
 				}
+				PasskeyEdit::Idle | PasskeyEdit::Removing(_) => {}
 			});
 		})
 		.on_key(move |key| {

@@ -194,13 +194,11 @@ async fn direction_flags_track_the_fetch_in_flight() {
 async fn a_failing_page_reports_its_direction() {
 	let client = quiet_client();
 	let scope: InfiniteQueryScope<(), u32, u32, Boom> = InfiniteQueryScope::new(
-		|ctx| {
-			async move {
-				if ctx.page_param == 0 {
-					Ok(0)
-				} else {
-					Err(Boom("boundary"))
-				}
+		|ctx| async move {
+			if ctx.page_param == 0 {
+				Ok(0)
+			} else {
+				Err(Boom("boundary"))
 			}
 		},
 		0,

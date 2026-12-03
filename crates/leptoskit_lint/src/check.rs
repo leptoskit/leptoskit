@@ -224,10 +224,7 @@ impl Checker<'_> {
 			signature.ident.span(),
 			format!("`{name}` returns a view but is not marked `#[component]`"),
 			"a capitalized function that returns a view is a component",
-			format!(
-				"add `#[component]` above it, so `view!` can call it as `<{name} … />` with named \
-				 props"
-			),
+			format!("add `#[component]` above it for DevTools scoping and `{name}::builder()`"),
 		);
 	}
 
@@ -373,11 +370,9 @@ impl Checker<'_> {
 			.iter()
 			.position(|call| matches!(call, Call::Child(_)));
 		let late = first_child.and_then(|first| {
-			tree.calls[first..].iter().find_map(|call| {
-				match call {
-					Call::Attribute(attribute) => Some(attribute),
-					Call::Child(_) => None,
-				}
+			tree.calls[first..].iter().find_map(|call| match call {
+				Call::Attribute(attribute) => Some(attribute),
+				Call::Child(_) => None,
 			})
 		});
 		let Some(attribute) = late else {
@@ -471,16 +466,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 	}
 
 	fn visit_macro(&mut self, mac: &'ast Macro) {
-		if is_view_macro(mac) {
-			let trees = Tree::from_markup(mac.tokens.clone());
-
-			if let Some(first) = trees.first() {
-				self.check_markup_style(first);
-			}
-
-			for tree in &trees {
-				self.check_tree(tree);
-			}
+		if is_view_macro(mac)
+			&& let Some(root) = Tree::first_markup_root(mac.tokens.clone())
+		{
+			self.check_markup_style(&root);
 		}
 
 		syn::visit::visit_macro(self, mac);
@@ -526,12 +515,10 @@ fn returns_view(output: &ReturnType) -> bool {
 	};
 
 	match &**ty {
-		Type::ImplTrait(implementation) => {
-			implementation.bounds.iter().any(|bound| {
-				matches!(bound, TypeParamBound::Trait(bound)
+		Type::ImplTrait(implementation) => implementation.bounds.iter().any(|bound| {
+			matches!(bound, TypeParamBound::Trait(bound)
 					if bound.path.segments.last().is_some_and(|segment| segment.ident == "IntoView"))
-			})
-		}
+		}),
 		Type::Path(path) => {
 			path.qself.is_none()
 				&& path

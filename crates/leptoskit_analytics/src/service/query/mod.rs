@@ -261,10 +261,8 @@ pub async fn update_insight(
 		name: name.unwrap_or(row.name),
 		description: description.unwrap_or(row.description),
 		query: match query {
-			Some(query) => {
-				serde_json::to_string(&query)
-					.map_err(|error| rpc::Error::server(error.to_string()))?
-			}
+			Some(query) => serde_json::to_string(&query)
+				.map_err(|error| rpc::Error::server(error.to_string()))?,
 			None => row.query,
 		},
 		created_by: row.created_by,
@@ -401,10 +399,8 @@ pub async fn update_dashboard(
 		id: row.id,
 		name: name.unwrap_or(row.name),
 		tiles: match tiles {
-			Some(tiles) => {
-				serde_json::to_string(&tiles)
-					.map_err(|error| rpc::Error::server(error.to_string()))?
-			}
+			Some(tiles) => serde_json::to_string(&tiles)
+				.map_err(|error| rpc::Error::server(error.to_string()))?,
 			None => row.tiles,
 		},
 		created_at: row.created_at,
@@ -525,14 +521,12 @@ pub fn web_overview_insights() -> Vec<(&'static str, crate::query::Query)> {
 #[must_use]
 pub fn web_overview_tiles(insights: &[Uuid]) -> Vec<Tile> {
 	let place = |index: usize, x: u16, y: u16, w: u16, h: u16| {
-		insights.get(index).map(|insight| {
-			Tile {
-				insight: *insight,
-				x,
-				y,
-				w,
-				h,
-			}
+		insights.get(index).map(|insight| Tile {
+			insight: *insight,
+			x,
+			y,
+			w,
+			h,
 		})
 	};
 	[
@@ -607,11 +601,9 @@ pub async fn live_events(
 								.as_deref()
 								.is_none_or(|id| tail_event.distinct_id == id)
 					})
-					.map(|tail_event| {
-						TailItem {
-							event: tail_event,
-							rate,
-						}
+					.map(|tail_event| TailItem {
+						event: tail_event,
+						rate,
 					})
 					.collect();
 				// An empty batch flattens to nothing and the poll continues.

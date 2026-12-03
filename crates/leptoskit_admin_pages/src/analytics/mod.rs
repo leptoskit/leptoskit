@@ -258,10 +258,8 @@ pub fn stat(stat: Stat<'_>) -> Element {
 
 	card = card.child(match stat.spark {
 		Some(values) if values.len() > 1 => draw::sparkline(&values, "h-7 w-32"),
-		_ => {
-			Text("No daily series yet")
-				.class("h-7 truncate text-xs leading-7 text-[var(--admin-ink-3)]")
-		}
+		_ => Text("No daily series yet")
+			.class("h-7 truncate text-xs leading-7 text-[var(--admin-ink-3)]"),
 	});
 
 	card.child(

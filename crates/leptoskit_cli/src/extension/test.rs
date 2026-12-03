@@ -40,16 +40,14 @@ fn serve_fixture(runtime: &tokio::runtime::Runtime) -> Result<String> {
 		let _guard = runtime.enter();
 		tokio::net::TcpListener::from_std(listener)?
 	};
-	let router = axum::Router::new().fallback(|| {
-		async {
-			(
-				[
-					(axum::http::header::CONTENT_TYPE, "text/html"),
-					(axum::http::header::CONTENT_SECURITY_POLICY, FIXTURE_POLICY),
-				],
-				FIXTURE,
-			)
-		}
+	let router = axum::Router::new().fallback(|| async {
+		(
+			[
+				(axum::http::header::CONTENT_TYPE, "text/html"),
+				(axum::http::header::CONTENT_SECURITY_POLICY, FIXTURE_POLICY),
+			],
+			FIXTURE,
+		)
 	});
 	runtime.spawn(async move {
 		let _ = axum::serve(listener, router).await;
@@ -100,13 +98,11 @@ pub fn run(browser: ExtensionBrowser) -> Result<()> {
 	let driver = Driver::launch(browser, &dir, profile.path(), true)?;
 	let base = driver.extension_base.clone();
 	let mut failures = Vec::new();
-	let mut check = |name: String, result: Result<()>| {
-		match result {
-			Ok(()) => println!("ok    {name}"),
-			Err(error) => {
-				println!("FAIL  {name}: {error:#}");
-				failures.push(name);
-			}
+	let mut check = |name: String, result: Result<()>| match result {
+		Ok(()) => println!("ok    {name}"),
+		Err(error) => {
+			println!("FAIL  {name}: {error:#}");
+			failures.push(name);
 		}
 	};
 

@@ -422,11 +422,9 @@ async fn reading_the_log_fails_closed() {
 				.unwrap(),
 			2
 		);
-		let own = AuditReader::matching(|entry, cx| {
-			match cx.actor() {
-				Some(actor) => entry.actor.eq(actor.uuid()),
-				None => Expr::never(),
-			}
+		let own = AuditReader::matching(|entry, cx| match cx.actor() {
+			Some(actor) => entry.actor.eq(actor.uuid()),
+			None => Expr::never(),
 		});
 		let as_ada_reader = reading(Context::new().with(Actor::from_uuid(ada)).with(own));
 		let mine = AuditEntry::query().all(&as_ada_reader).await.unwrap();
@@ -721,11 +719,9 @@ impl History<'_> {
 			.collect();
 		prop_assert_eq!(&found, &expected);
 
-		let own = AuditReader::matching(|entry, cx| {
-			match cx.actor() {
-				Some(actor) => entry.actor.eq(actor.uuid()),
-				None => Expr::never(),
-			}
+		let own = AuditReader::matching(|entry, cx| match cx.actor() {
+			Some(actor) => entry.actor.eq(actor.uuid()),
+			None => Expr::never(),
 		});
 
 		for actor in &self.actors {

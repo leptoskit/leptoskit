@@ -401,12 +401,9 @@ impl Auth {
 		let subject = std::sync::OnceLock::new();
 		self.complete_second_step(
 			token,
-			|challenge| {
-				Proof::Passkey {
-					credential,
-					subject: subject
-						.get_or_init(|| crate::passkeys::second_factor_subject(challenge)),
-				}
+			|challenge| Proof::Passkey {
+				credential,
+				subject: subject.get_or_init(|| crate::passkeys::second_factor_subject(challenge)),
 			},
 			request,
 		)
@@ -1053,12 +1050,10 @@ impl Auth {
 
 		let (refresh, access_expires_at) = match request.transport {
 			Transport::Cookie => (None, None),
-			Transport::Bearer => {
-				(
-					Some(SessionToken::generate()?),
-					Some((now + self.access()?).min(session.expires_at)),
-				)
-			}
+			Transport::Bearer => (
+				Some(SessionToken::generate()?),
+				Some((now + self.access()?).min(session.expires_at)),
+			),
 		};
 
 		let changed = Session::update()
@@ -1485,14 +1480,12 @@ mod tests {
 	#[test]
 	fn step_up_needs_a_recent_second_factor() {
 		let now = leptoskit_db::now();
-		let me = |aal, minutes: Option<i64>| {
-			SignedIn {
-				account: Id::new(),
-				session: Id::new(),
-				aal,
-				authenticated_at: now,
-				mfa_at: minutes.map(|minutes| now - TimeDelta::minutes(minutes)),
-			}
+		let me = |aal, minutes: Option<i64>| SignedIn {
+			account: Id::new(),
+			session: Id::new(),
+			aal,
+			authenticated_at: now,
+			mfa_at: minutes.map(|minutes| now - TimeDelta::minutes(minutes)),
 		};
 
 		assert!(me(Aal::Two, Some(1)).stepped_up_within(STEP_UP_WINDOW));

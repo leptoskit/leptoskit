@@ -64,13 +64,11 @@ pub async fn count(db: &Db, after: Option<Cursor>, until: Cursor) -> Result<u64,
 		.instant()
 		.ok_or_else(|| "the count ends at no instant".to_owned())?;
 	let after = match after {
-		Some(after) => {
-			Some(
-				after
-					.instant()
-					.ok_or_else(|| "the count starts at no instant".to_owned())?,
-			)
-		}
+		Some(after) => Some(
+			after
+				.instant()
+				.ok_or_else(|| "the count starts at no instant".to_owned())?,
+		),
 		None => None,
 	};
 	let db = db.system("the hub counts a tenant's accepted pushes");

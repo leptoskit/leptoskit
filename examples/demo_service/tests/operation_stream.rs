@@ -51,37 +51,31 @@ fn stand_in() -> Router {
 			if id == "denied" {
 				return StatusCode::UNAUTHORIZED.into_response();
 			}
-			let stream = futures::stream::unfold(0_u32, |tick| {
-				async move {
-					tokio::time::sleep(Duration::from_millis(50)).await;
-					Some((
-						Ok::<_, std::convert::Infallible>(
-							Event::default()
-								.event("progress")
-								.data(format!(r#"{{"tick":{tick}}}"#)),
-						),
-						tick + 1,
-					))
-				}
+			let stream = futures::stream::unfold(0_u32, |tick| async move {
+				tokio::time::sleep(Duration::from_millis(50)).await;
+				Some((
+					Ok::<_, std::convert::Infallible>(
+						Event::default()
+							.event("progress")
+							.data(format!(r#"{{"tick":{tick}}}"#)),
+					),
+					tick + 1,
+				))
 			});
 			Sse::new(stream).into_response()
 		}
 	});
 	// A 200 whose body never ends, and is not an event stream: the
 	// wrapper must leave it alone.
-	let endless_plain = get(|| {
-		async {
-			let stream = futures::stream::unfold(0_u32, |tick| {
-				async move {
-					tokio::time::sleep(Duration::from_millis(50)).await;
-					Some((
-						Ok::<_, std::convert::Infallible>(axum::body::Bytes::from("chunk")),
-						tick + 1,
-					))
-				}
-			});
-			axum::response::Response::new(Body::from_stream(stream))
-		}
+	let endless_plain = get(|| async {
+		let stream = futures::stream::unfold(0_u32, |tick| async move {
+			tokio::time::sleep(Duration::from_millis(50)).await;
+			Some((
+				Ok::<_, std::convert::Infallible>(axum::body::Bytes::from("chunk")),
+				tick + 1,
+			))
+		});
+		axum::response::Response::new(Body::from_stream(stream))
 	});
 
 	let base = leptoskit_admin::BASE;

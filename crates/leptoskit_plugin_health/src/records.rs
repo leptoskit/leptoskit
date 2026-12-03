@@ -238,63 +238,41 @@ impl Value {
 		Ok(match data_type {
 			DataType::HeartRate => Self::HeartRate(heart_rate(reader)?),
 			DataType::RestingHeartRate => Self::RestingHeartRate { bpm: reader.f64()? },
-			DataType::HeartRateVariabilityRmssd => {
-				Self::HeartRateVariabilityRmssd {
-					milliseconds: reader.f64()?,
-				}
-			}
-			DataType::HeartRateVariabilitySdnn => {
-				Self::HeartRateVariabilitySdnn {
-					milliseconds: reader.f64()?,
-				}
-			}
-			DataType::Steps => {
-				Self::Steps {
-					count: u64::try_from(reader.i64()?).map_err(|_| Error::InvalidArgument)?,
-				}
-			}
-			DataType::Sleep => {
-				Self::Sleep {
-					stages: sleep(reader)?,
-				}
-			}
-			DataType::OxygenSaturation => {
-				Self::OxygenSaturation {
-					percent: reader.f64()?,
-				}
-			}
-			DataType::RespiratoryRate => {
-				Self::RespiratoryRate {
-					breaths_per_minute: reader.f64()?,
-				}
-			}
-			DataType::Exercise => {
-				Self::Exercise {
-					activity: Activity::decode(reader.u32()?)?,
-					platform_code: reader.u32()?.cast_signed(),
-					title: reader.optional()?.map(str::to_owned),
-				}
-			}
-			DataType::SkinTemperature => {
-				Self::SkinTemperature {
-					celsius: reader.f64()?,
-				}
-			}
-			DataType::ActiveCalories => {
-				Self::ActiveCalories {
-					kilocalories: reader.f64()?,
-				}
-			}
-			DataType::Distance => {
-				Self::Distance {
-					meters: reader.f64()?,
-				}
-			}
-			DataType::FloorsClimbed => {
-				Self::FloorsClimbed {
-					floors: reader.f64()?,
-				}
-			}
+			DataType::HeartRateVariabilityRmssd => Self::HeartRateVariabilityRmssd {
+				milliseconds: reader.f64()?,
+			},
+			DataType::HeartRateVariabilitySdnn => Self::HeartRateVariabilitySdnn {
+				milliseconds: reader.f64()?,
+			},
+			DataType::Steps => Self::Steps {
+				count: u64::try_from(reader.i64()?).map_err(|_| Error::InvalidArgument)?,
+			},
+			DataType::Sleep => Self::Sleep {
+				stages: sleep(reader)?,
+			},
+			DataType::OxygenSaturation => Self::OxygenSaturation {
+				percent: reader.f64()?,
+			},
+			DataType::RespiratoryRate => Self::RespiratoryRate {
+				breaths_per_minute: reader.f64()?,
+			},
+			DataType::Exercise => Self::Exercise {
+				activity: Activity::decode(reader.u32()?)?,
+				platform_code: reader.u32()?.cast_signed(),
+				title: reader.optional()?.map(str::to_owned),
+			},
+			DataType::SkinTemperature => Self::SkinTemperature {
+				celsius: reader.f64()?,
+			},
+			DataType::ActiveCalories => Self::ActiveCalories {
+				kilocalories: reader.f64()?,
+			},
+			DataType::Distance => Self::Distance {
+				meters: reader.f64()?,
+			},
+			DataType::FloorsClimbed => Self::FloorsClimbed {
+				floors: reader.f64()?,
+			},
 		})
 	}
 }

@@ -184,15 +184,13 @@ pub fn account_data(schema: &Schema, accounts: &TableName) -> AccountData {
 						foreign_key.columns == [key.clone()]
 							&& targets.contains(&foreign_key.references)
 					})
-					.map(|foreign_key| {
-						KeyedTable {
-							table: table.name.clone(),
-							column: key.clone(),
-							references: foreign_key.references.clone(),
-							strategy: table
-								.on_account_merge
-								.unwrap_or(MergeStrategy::KeepSurvivor),
-						}
+					.map(|foreign_key| KeyedTable {
+						table: table.name.clone(),
+						column: key.clone(),
+						references: foreign_key.references.clone(),
+						strategy: table
+							.on_account_merge
+							.unwrap_or(MergeStrategy::KeepSurvivor),
 					})
 			});
 		let Some(keyed) = found else {

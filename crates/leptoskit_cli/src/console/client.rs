@@ -151,10 +151,8 @@ fn loopback(url: &url::Url) -> bool {
 fn credential_path(url: &str, project: &str) -> Result<PathBuf> {
 	let root = match std::env::var_os("XDG_CONFIG_HOME") {
 		Some(root) => PathBuf::from(root),
-		None => {
-			PathBuf::from(std::env::var_os("HOME").context("set HOME or XDG_CONFIG_HOME")?)
-				.join(".config")
-		}
+		None => PathBuf::from(std::env::var_os("HOME").context("set HOME or XDG_CONFIG_HOME")?)
+			.join(".config"),
 	};
 
 	Ok(root.join("leptoskit/control").join(format!(

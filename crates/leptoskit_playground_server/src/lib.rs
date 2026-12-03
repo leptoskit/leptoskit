@@ -170,13 +170,11 @@ pub fn diagnostics(text: &str) -> Vec<Diagnostic> {
 							.as_str()
 							.is_some_and(|name| name.ends_with("user.rs"))
 				})
-				.map(|span| {
-					Diagnostic {
-						line: span["line_start"].as_u64().unwrap_or(1),
-						column: span["column_start"].as_u64().unwrap_or(1),
-						message: message.clone(),
-						raw: raw.clone(),
-					}
+				.map(|span| Diagnostic {
+					line: span["line_start"].as_u64().unwrap_or(1),
+					column: span["column_start"].as_u64().unwrap_or(1),
+					message: message.clone(),
+					raw: raw.clone(),
 				})
 				.collect::<Vec<_>>()
 		})
@@ -264,18 +262,16 @@ pub async fn router(config: Config) -> anyhow::Result<Router> {
 		for source in [
 			starter.to_owned(),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<TextInput placeholder=\"Your next idea\" />",
+				"Text(\"A small idea starts here\")",
+				"TextInput().placeholder(\"Your next idea\")",
 			),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<View>{[\"Sketch\", \"Build\", \"Ship\"].map(|item| view! { <Text>{item}</Text> \
-				 })}</View>",
+				"Text(\"A small idea starts here\")",
+				"View().children([\"Sketch\", \"Build\", \"Ship\"].map(Text))",
 			),
 			starter.replace(
-				"<Text>\"A small idea starts here\"</Text>",
-				"<Text motion=Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY)>\"\
-				 Hello, motion\"</Text>",
+				"Text(\"A small idea starts here\")",
+				"Text(\"Hello, motion\").motion(Motion::enter(Pose::new().scale(0.3)).spring(Spring::BOUNCY))",
 			),
 			starter.replace("\"p-8 gap-4 flex-col\"", "\"p-8 gap-4 flex-row flex-wrap\""),
 		]
@@ -325,7 +321,7 @@ fn routes(state: Arc<Service>) -> Router {
 
 async fn version(State(s): State<Arc<Service>>) -> Json<serde_json::Value> {
 	Json(serde_json::json!({
-		"toolchain": "nightly-2026-10-21",
+		"toolchain": "1.98.0",
 		"leptoskit": env!("CARGO_PKG_VERSION"),
 		"image_digest": s.digest,
 	}))

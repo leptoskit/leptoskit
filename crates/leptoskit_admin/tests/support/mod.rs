@@ -768,16 +768,16 @@ impl AnalyticsFixture {
 	pub async fn register(&self, schemas: &[(&str, &[(&str, &str)])]) {
 		let schemas = schemas
 			.iter()
-			.map(|(name, fields)| {
-				leptoskit_analytics::service::catalogue::SchemaInput {
+			.map(
+				|(name, fields)| leptoskit_analytics::service::catalogue::SchemaInput {
 					schema_id: leptoskit_analytics::schema_id(name, fields),
 					name: (*name).to_owned(),
 					fields: fields
 						.iter()
 						.map(|(field, kind)| ((*field).to_owned(), (*kind).to_owned()))
 						.collect(),
-				}
-			})
+				},
+			)
 			.collect();
 		self.app()
 			.call(leptoskit_analytics::service::RegisterEvents { schemas })
@@ -1081,19 +1081,17 @@ impl NotificationsFixture {
 		// Alan left `news` before any of it was sent, so a campaign in it
 		// that matches him skips him.
 		self.opt_out("alan", "news").await;
-		let draft = |name: &str, title: &str, target: SendTarget, visible_at| {
-			CampaignDraft {
-				name: name.into(),
-				spec: SendSpec {
-					category: "news".into(),
-					title: title.into(),
-					body: "From the admin's tests.".into(),
-					visible_at,
-					..SendSpec::default()
-				},
-				target: Some(target),
-				note: None,
-			}
+		let draft = |name: &str, title: &str, target: SendTarget, visible_at| CampaignDraft {
+			name: name.into(),
+			spec: SendSpec {
+				category: "news".into(),
+				title: title.into(),
+				body: "From the admin's tests.".into(),
+				visible_at,
+				..SendSpec::default()
+			},
+			target: Some(target),
+			note: None,
 		};
 		let mut ids = Vec::new();
 

@@ -6,9 +6,7 @@ leptoskit handles this the way Flutter's `gen_l10n` does. Your messages live in 
 
 ```rust
 let l10n = use_l10n();
-view! {
-	<Text>{move || l10n.cart_items(count.get())}</Text>
-}
+Text(move || l10n.cart_items(count.get()))
 ```
 
 A message that does not exist, a placeholder that is missing, or a number passed where a name belongs is a compile error, not a blank label in production. The module is ordinary Rust, so the same code runs on web, iOS, Android, macOS, Windows, Linux, and HarmonyOS (experimental); only where the user's preferred locales come from differs per platform, and that is covered below.
@@ -124,7 +122,7 @@ use crate::l10n::L10n;
 #[component]
 pub fn App(preferred: Vec<Locale>) -> impl IntoView {
 	L10n::new(&preferred).provide();
-	view! { <Home /> }
+	Home::builder().build()
 }
 ```
 
@@ -189,13 +187,11 @@ use crate::l10n::use_l10n;
 #[component]
 pub fn Cart(count: RwSignal<i64>) -> impl IntoView {
 	let l10n = use_l10n();
-	view! {
-		<View class="gap-2 p-4">
-			<Text class="text-2xl font-bold">{move || l10n.app_title()}</Text>
-			<Text>{move || l10n.greeting("Ana")}</Text>
-			<Text>{move || l10n.cart_items(count.get())}</Text>
-		</View>
-	}
+	View()
+		.class("gap-2 p-4")
+		.child(Text(move || l10n.app_title()).class("text-2xl font-bold"))
+		.child(Text(move || l10n.greeting("Ana")))
+		.child(Text(move || l10n.cart_items(count.get())))
 }
 ```
 
@@ -215,21 +211,16 @@ use crate::l10n::use_l10n;
 #[component]
 pub fn LanguageMenu() -> impl IntoView {
 	let l10n = use_l10n();
-	view! {
-		<View class="flex-row gap-2">
-			{l10n
-				.supported_locales()
-				.iter()
-				.map(|locale| {
-					let tag = locale.to_string();
-					let choice = locale.clone();
-					view! {
-						<Button on:press=move || l10n.set_locale(&choice)>{tag}</Button>
-					}
-				})
-				.collect::<Vec<_>>()}
-		</View>
-	}
+	View().class("flex-row gap-2").children(
+		l10n.supported_locales()
+			.iter()
+			.map(|locale| {
+				let tag = locale.to_string();
+				let choice = locale.clone();
+				Button(tag).on_press(move || l10n.set_locale(&choice))
+			})
+			.collect::<Vec<_>>(),
+	)
 }
 ```
 

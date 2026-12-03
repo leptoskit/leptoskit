@@ -53,19 +53,18 @@ pub fn build(scene: &Scene) -> NodeId {
 /// The turntable screen: a title, the scene, and a caption.
 #[component]
 pub fn Turntable() -> Element {
-	view! {
-		<View class="flex-col gap-4 p-6 w-full h-full bg-stone-100">
-			<Text class="text-2xl font-bold text-stone-900">"Turntable"</Text>
-			<Scene3d
-				scene=SCENE
-				aria_label="A character swaying as it turns on a stand"
-				class="w-full flex-1 rounded-2xl bg-stone-200"
-			/>
-			<Text class="text-sm text-stone-600">
-				"The host animates the character; this screen never re-renders to move it."
-			</Text>
-		</View>
-	}
+	View()
+		.class("flex-col gap-4 p-6 w-full h-full bg-stone-100")
+		.child(Text("Turntable").class("text-2xl font-bold text-stone-900"))
+		.child(
+			Scene3d(SCENE)
+				.aria_label("A character swaying as it turns on a stand")
+				.class("w-full flex-1 rounded-2xl bg-stone-200"),
+		)
+		.child(
+			Text("The host animates the character; this screen never re-renders to move it.")
+				.class("text-sm text-stone-600"),
+		)
 }
 
 /// Mounts the turntable when the browser loads the Wasm module, then sends
@@ -74,7 +73,7 @@ pub fn Turntable() -> Element {
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(|| leptoskit::web::render(view! { <Turntable /> }));
+	leptos::mount::mount_to_body(|| leptoskit::web::render(Turntable()));
 	wasm_bindgen_futures::spawn_local(async {
 		let scene = Scene::new(SCENE);
 		build(&scene);

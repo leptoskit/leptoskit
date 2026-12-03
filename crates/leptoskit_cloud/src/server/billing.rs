@@ -91,11 +91,9 @@ fn limits(shipping: &Shipping, organization: &Organization) -> Option<Limits> {
 fn quantities(usage: &Usage) -> Vec<MeterQuantity> {
 	usage
 		.iter()
-		.map(|(meter, quantity)| {
-			MeterQuantity {
-				meter: meter.to_string(),
-				quantity,
-			}
+		.map(|(meter, quantity)| MeterQuantity {
+			meter: meter.to_string(),
+			quantity,
 		})
 		.collect()
 }
@@ -109,11 +107,9 @@ fn plan_summary(plan: &Plan) -> PlanSummary {
 		allowances: plan
 			.allowances
 			.iter()
-			.map(|(meter, quantity)| {
-				MeterQuantity {
-					meter: meter.to_string(),
-					quantity: *quantity,
-				}
+			.map(|(meter, quantity)| MeterQuantity {
+				meter: meter.to_string(),
+				quantity: *quantity,
 			})
 			.collect(),
 		limits: PlanLimits {
@@ -147,12 +143,10 @@ pub(crate) async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 		plans: catalogue.plans().iter().map(plan_summary).collect(),
 		prices: catalogue
 			.prices()
-			.map(|(meter, price)| {
-				MeterPrice {
-					meter: meter.to_string(),
-					minor: price.minor(),
-					per: price.per(),
-				}
+			.map(|(meter, price)| MeterPrice {
+				meter: meter.to_string(),
+				minor: price.minor(),
+				per: price.per(),
 			})
 			.collect(),
 	})
@@ -281,14 +275,12 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -
 		lines: estimate
 			.lines
 			.iter()
-			.map(|line| {
-				CostLine {
-					meter: line.meter.to_string(),
-					quantity: line.quantity,
-					allowance: line.allowance,
-					billable: line.billable,
-					amount: line.amount,
-				}
+			.map(|line| CostLine {
+				meter: line.meter.to_string(),
+				quantity: line.quantity,
+				allowance: line.allowance,
+				billable: line.billable,
+				amount: line.amount,
 			})
 			.collect(),
 		usage: estimate.usage,
@@ -324,13 +316,11 @@ async fn charge(
 		.filter(super::plans::pays);
 	let granted = super::plans::live_grant(db, organization).await?.is_some();
 	let plan_price = match &paying {
-		Some(account) => {
-			account
-				.subscribed_plan
-				.as_deref()
-				.and_then(|plan| catalogue.plan(plan))
-				.map_or(bill.plan_price, |plan| plan.monthly)
-		}
+		Some(account) => account
+			.subscribed_plan
+			.as_deref()
+			.and_then(|plan| catalogue.plan(plan))
+			.map_or(bill.plan_price, |plan| plan.monthly),
 		None if granted => bill.plan_price.map(|_| 0),
 		None => bill.plan_price,
 	};
@@ -503,11 +493,9 @@ pub(crate) async fn set_spend_cap(
 	}
 
 	let stored = match cap {
-		Some(cap) => {
-			Some(i64::try_from(cap).map_err(|_| {
-				rpc::Error::invalid("invalid_cap: that is more than a spend cap can be")
-			})?)
-		}
+		Some(cap) => Some(i64::try_from(cap).map_err(|_| {
+			rpc::Error::invalid("invalid_cap: that is more than a spend cap can be")
+		})?),
 		None => None,
 	};
 
@@ -1686,8 +1674,7 @@ async fn update_suspended_reason(
 			if let Some(mut row) = Placement::query()
 				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
 				.first(tx)
-				.await?
-				&& row.suspended_reason.is_some()
+				.await? && row.suspended_reason.is_some()
 			{
 				row.suspended_reason = Some(target.to_owned());
 				row.save(tx).await?;
@@ -2023,8 +2010,7 @@ async fn try_hibernate_placement(
 			if let Some(status) = crate::tables::StatusReport::query()
 				.filter(|row| row.environment_id.eq(env_id))
 				.first(tx)
-				.await?
-				&& status_has_running_replicas(&status)
+				.await? && status_has_running_replicas(&status)
 			{
 				return Ok(false);
 			}

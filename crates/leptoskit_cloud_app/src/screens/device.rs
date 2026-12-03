@@ -127,15 +127,13 @@ impl DeviceSheet {
 			}
 
 			let (organization, has_projects) = match console.me() {
-				Load::Ready(me) => {
-					(
-						first_organization(&me).map(|org| org.slug.clone()),
-						console
-							.projects
-							.data()
-							.is_some_and(|projects| !projects.is_empty()),
-					)
-				}
+				Load::Ready(me) => (
+					first_organization(&me).map(|org| org.slug.clone()),
+					console
+						.projects
+						.data()
+						.is_some_and(|projects| !projects.is_empty()),
+				),
 				_ => (None, false),
 			};
 
@@ -179,12 +177,10 @@ impl DeviceSheet {
 				}))
 			}
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
-			(None, Some(error)) => {
-				Self::Failed {
-					code,
-					error: device_problem(&error),
-				}
-			}
+			(None, Some(error)) => Self::Failed {
+				code,
+				error: device_problem(&error),
+			},
 			(None, None) => Self::Loading,
 		}
 	}

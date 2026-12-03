@@ -200,13 +200,11 @@ fn selected_platforms(all: bool, config: Option<&LeptoskitConfig>) -> Vec<Platfo
 
 		return ORDER
 			.into_iter()
-			.filter(|platform| {
-				match platform {
-					Platform::Ios | Platform::Macos => apple,
-					Platform::Linux => linux,
-					Platform::Harmonyos => false,
-					_ => true,
-				}
+			.filter(|platform| match platform {
+				Platform::Ios | Platform::Macos => apple,
+				Platform::Linux => linux,
+				Platform::Harmonyos => false,
+				_ => true,
 			})
 			.collect();
 	}
@@ -422,12 +420,10 @@ fn android_platform() -> Result<String, String> {
 
 	match platform {
 		Some(path) if path.is_dir() => Ok(ANDROID_PLATFORM.to_owned()),
-		_ => {
-			Err(format!(
-				"missing {ANDROID_PLATFORM}; install it with `sdkmanager \
+		_ => Err(format!(
+			"missing {ANDROID_PLATFORM}; install it with `sdkmanager \
 				 \"platforms;{ANDROID_PLATFORM}\"`"
-			))
-		}
+		)),
 	}
 }
 
@@ -550,13 +546,11 @@ fn wasm_opt_check() -> Result<String, String> {
 		crate::wasm::Binaryen::TooOld(release) => {
 			Err(crate::wasm::unsupported_binaryen_message(release))
 		}
-		crate::wasm::Binaryen::Unreadable => {
-			Ok(format!(
-				"{line} (no release number; leptoskit needs binaryen {} or newer and builds \
+		crate::wasm::Binaryen::Unreadable => Ok(format!(
+			"{line} (no release number; leptoskit needs binaryen {} or newer and builds \
 				 without checking this)",
-				crate::wasm::BINARYEN_MIN_VERSION
-			))
-		}
+			crate::wasm::BINARYEN_MIN_VERSION
+		)),
 	}
 }
 
@@ -655,12 +649,10 @@ fn project_check() -> Option<Check> {
 	let outcome = match LeptoskitConfig::load() {
 		Err(ConfigError::NotFound) => return None,
 		Err(error) => Err(format!("{:#}", anyhow::Error::from(error))),
-		Ok((_, root)) => {
-			match find_lockfile(&root) {
-				None => Ok("no Cargo.lock yet; `leptoskit build` creates one".to_owned()),
-				Some(lockfile) => lockfile_compatibility(&lockfile),
-			}
-		}
+		Ok((_, root)) => match find_lockfile(&root) {
+			None => Ok("no Cargo.lock yet; `leptoskit build` creates one".to_owned()),
+			Some(lockfile) => lockfile_compatibility(&lockfile),
+		},
 	};
 
 	Some(Check {
@@ -676,12 +668,10 @@ fn lockfile_compatibility(lockfile: &Path) -> Result<String, String> {
 
 	match crate::wasm::wasm_bindgen_compatibility(&contents) {
 		Ok(BindgenCompatibility::NotLocked) => Ok("no wasm-bindgen in Cargo.lock".to_owned()),
-		Ok(BindgenCompatibility::Compatible) => {
-			Ok(format!(
-				"binds with the embedded wasm-bindgen {}",
-				crate::wasm::embedded_wasm_bindgen()
-			))
-		}
+		Ok(BindgenCompatibility::Compatible) => Ok(format!(
+			"binds with the embedded wasm-bindgen {}",
+			crate::wasm::embedded_wasm_bindgen()
+		)),
 		Ok(BindgenCompatibility::Mismatch { locked }) => {
 			Err(crate::wasm::mismatch_message(&locked))
 		}

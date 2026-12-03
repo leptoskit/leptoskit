@@ -56,11 +56,9 @@ mod imp {
 	/// Resolves a thenable to a JavaScript value.
 	pub(crate) async fn await_js(value: JsValue) -> Result<JsValue, Error> {
 		match value.dyn_into::<Promise>() {
-			Ok(promise) => {
-				JsFuture::from(promise)
-					.await
-					.map_err(|error| Error::Browser(message(&error)))
-			}
+			Ok(promise) => JsFuture::from(promise)
+				.await
+				.map_err(|error| Error::Browser(message(&error))),
 			Err(value) => Ok(value),
 		}
 	}

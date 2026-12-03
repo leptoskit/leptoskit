@@ -72,42 +72,36 @@ impl WatchCapabilities {
 	#[must_use]
 	pub const fn for_kind(kind: WatchKind) -> Self {
 		match kind {
-			WatchKind::WatchOs => {
-				Self {
-					digital_crown: true,
-					always_on_display: true,
-					workouts: true,
-					companion_sync: true,
-					complications: true,
-					tiles: false,
-					glances: true,
-					double_tap: true,
-				}
-			}
-			WatchKind::WearOs => {
-				Self {
-					digital_crown: true,
-					always_on_display: true,
-					workouts: true,
-					companion_sync: true,
-					complications: true,
-					tiles: true,
-					glances: false,
-					double_tap: true,
-				}
-			}
-			WatchKind::HarmonyOs => {
-				Self {
-					digital_crown: true,
-					always_on_display: true,
-					workouts: true,
-					companion_sync: true,
-					complications: true,
-					tiles: true,
-					glances: false,
-					double_tap: false,
-				}
-			}
+			WatchKind::WatchOs => Self {
+				digital_crown: true,
+				always_on_display: true,
+				workouts: true,
+				companion_sync: true,
+				complications: true,
+				tiles: false,
+				glances: true,
+				double_tap: true,
+			},
+			WatchKind::WearOs => Self {
+				digital_crown: true,
+				always_on_display: true,
+				workouts: true,
+				companion_sync: true,
+				complications: true,
+				tiles: true,
+				glances: false,
+				double_tap: true,
+			},
+			WatchKind::HarmonyOs => Self {
+				digital_crown: true,
+				always_on_display: true,
+				workouts: true,
+				companion_sync: true,
+				complications: true,
+				tiles: true,
+				glances: false,
+				double_tap: false,
+			},
 		}
 	}
 }

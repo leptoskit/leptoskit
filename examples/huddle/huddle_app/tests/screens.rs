@@ -213,7 +213,10 @@ fn tester(owner: &Owner, shell: &Shell, width: f32, height: f32) -> WidgetTester
 		move || {
 			owner.with(|| {
 				let huddle = shell.huddle.get_untracked().expect("signed in");
-				leptoskit::view! { <huddle_app::ui::Screen shell=&shell huddle=&huddle /> }
+				huddle_app::ui::Screen::builder()
+					.shell(&shell)
+					.huddle(&huddle)
+					.build()
 			})
 		},
 		width,

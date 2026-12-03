@@ -191,20 +191,16 @@ impl SignIn {
 
 		let step = match session {
 			Some(Some(_)) => self.signed_in(),
-			Some(None) => {
-				match (self.second.get(), self.sent_to.get(), self.outcome.get()) {
-					(Some(prompt), ..) => self.second_step(&prompt),
-					(None, Some(email), _) => self.code_step(&email),
-					(None, None, Some(ProviderOutcome::EmailInUse)) => self.email_in_use(),
-					(None, None, _) => self.email_step(),
-				}
-			}
-			None => {
-				match self.session.error().filter(|_| self.mounted.get()) {
-					Some(error) => self.unreachable(&error),
-					None => Status("Checking whether you're signed in…").class("text-slate-300"),
-				}
-			}
+			Some(None) => match (self.second.get(), self.sent_to.get(), self.outcome.get()) {
+				(Some(prompt), ..) => self.second_step(&prompt),
+				(None, Some(email), _) => self.code_step(&email),
+				(None, None, Some(ProviderOutcome::EmailInUse)) => self.email_in_use(),
+				(None, None, _) => self.email_step(),
+			},
+			None => match self.session.error().filter(|_| self.mounted.get()) {
+				Some(error) => self.unreachable(&error),
+				None => Status("Checking whether you're signed in…").class("text-slate-300"),
+			},
 		};
 
 		View()

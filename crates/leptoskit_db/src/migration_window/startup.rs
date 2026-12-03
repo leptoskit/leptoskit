@@ -217,11 +217,9 @@ fn write_contract(path: &Path, contract: &MigrationContract) -> Result<(), Migra
 		file.write_all(contract.to_json().as_bytes())?;
 		file.sync_all()
 	})();
-	result.map_err(|source| {
-		MigrationError::ContractExport {
-			path: path.to_owned(),
-			source,
-		}
+	result.map_err(|source| MigrationError::ContractExport {
+		path: path.to_owned(),
+		source,
 	})
 }
 
@@ -276,11 +274,9 @@ fn read_window(path: &Path, pin: &str) -> Result<MigrationWindow, MigrationError
 			.read_to_string(&mut json)?;
 		Ok(json)
 	};
-	let json = read().map_err(|source| {
-		MigrationError::Read {
-			path: path.to_owned(),
-			source,
-		}
+	let json = read().map_err(|source| MigrationError::Read {
+		path: path.to_owned(),
+		source,
 	})?;
 	Ok(MigrationWindow::from_json_pinned(&json, pin)?)
 }

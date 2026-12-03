@@ -217,11 +217,9 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 		let result = match notifications::seed(NOTIFICATIONS, NOTIFICATIONS_TOKEN).await {
 			Ok(()) if seed => {
 				match notifications::seed_sends(NOTIFICATIONS, NOTIFICATIONS_TOKEN).await {
-					Ok(sends) => {
-						notifications::seed_campaigns(NOTIFICATIONS, NOTIFICATIONS_TOKEN)
-							.await
-							.map(|campaigns| Some((sends, campaigns)))
-					}
+					Ok(sends) => notifications::seed_campaigns(NOTIFICATIONS, NOTIFICATIONS_TOKEN)
+						.await
+						.map(|campaigns| Some((sends, campaigns))),
 					Err(error) => Err(error),
 				}
 			}

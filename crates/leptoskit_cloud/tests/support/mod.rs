@@ -198,11 +198,9 @@ impl<'a> Needle<'a> {
 	fn is_in(&self, value: &leptoskit_db::Value) -> bool {
 		match value {
 			leptoskit_db::Value::Text(text) => text.contains(self.text) || text.contains(&self.hex),
-			leptoskit_db::Value::Bytes(bytes) => {
-				bytes
-					.windows(self.text.len())
-					.any(|window| window == self.text.as_bytes())
-			}
+			leptoskit_db::Value::Bytes(bytes) => bytes
+				.windows(self.text.len())
+				.any(|window| window == self.text.as_bytes()),
 			leptoskit_db::Value::Json(json) => json.to_string().contains(self.text),
 			_ => false,
 		}

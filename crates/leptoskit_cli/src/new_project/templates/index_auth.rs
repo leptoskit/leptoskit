@@ -20,10 +20,8 @@ pub fn Page() -> Element {
 		.expect("the app entry provides Shell before rendering routes");
 	match shell.notes() {
 		Some(notes) => notes.screen(),
-		None => {
-			View()
-				.class("w-full max-w-[640px] p-6 bg-slate-950 text-white")
-				.child(Text("Loading your notes…").class("text-slate-300"))
-		}
+		None => View()
+			.class("w-full max-w-[640px] p-6 bg-slate-950 text-white")
+			.child(Text("Loading your notes…").class("text-slate-300")),
 	}
 }

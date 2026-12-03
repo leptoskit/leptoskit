@@ -170,11 +170,9 @@ impl Audio {
 			Request::Configure(session) => self.configure(session),
 			Request::Unload(sound) => self.unload(sound),
 			Request::SetVolume(target, volume, ramp) => self.set_volume(target, volume, ramp),
-			Request::Stop(target, fade) => {
-				self.send_timed(target, fade, |target, frames| {
-					Command::Stop { target, frames }
-				})
-			}
+			Request::Stop(target, fade) => self.send_timed(target, fade, |target, frames| {
+				Command::Stop { target, frames }
+			}),
 			Request::Pause(target, paused, fade) => self.pause(target, paused, fade),
 			Request::SetFilter(target, slot, filter, glide) => {
 				self.set_filter(target, slot as usize, filter, glide)
@@ -197,12 +195,10 @@ impl Audio {
 			self.master.volume = volume;
 		}
 
-		self.send_timed(target, ramp, |target, frames| {
-			Command::Volume {
-				target,
-				volume,
-				frames,
-			}
+		self.send_timed(target, ramp, |target, frames| Command::Volume {
+			target,
+			volume,
+			frames,
 		})
 	}
 
@@ -217,13 +213,11 @@ impl Audio {
 			self.master.filters[slot] = filter;
 		}
 
-		self.send_timed(target, glide, |target, frames| {
-			Command::Filter {
-				target,
-				slot,
-				filter,
-				frames,
-			}
+		self.send_timed(target, glide, |target, frames| Command::Filter {
+			target,
+			slot,
+			filter,
+			frames,
 		})
 	}
 
@@ -396,12 +390,10 @@ impl Audio {
 			self.hold_output(paused, fade);
 		}
 
-		self.send_timed(target, fade, |target, frames| {
-			Command::Pause {
-				target,
-				paused,
-				frames,
-			}
+		self.send_timed(target, fade, |target, frames| Command::Pause {
+			target,
+			paused,
+			frames,
 		})
 	}
 
@@ -448,13 +440,11 @@ impl Audio {
 
 	fn send(&mut self, command: Command) -> Result<(), Error> {
 		match &mut self.engine {
-			Some(engine) => {
-				engine
-					.handle
-					.commands
-					.push(command)
-					.map_err(|_| Error::Busy)
-			}
+			Some(engine) => engine
+				.handle
+				.commands
+				.push(command)
+				.map_err(|_| Error::Busy),
 			None => Ok(()),
 		}
 	}

@@ -487,11 +487,9 @@ mod tests {
 			.route(
 				"/v1/billing_portal/sessions",
 				post(
-					|axum::Form(form): axum::Form<std::collections::HashMap<String, String>>| {
-						async move {
-							assert_eq!(form["return_url"], "http://localhost:4701/console/");
-							Json(serde_json::json!({"url":"https://billing.stripe.com/p/test"}))
-						}
+					|axum::Form(form): axum::Form<std::collections::HashMap<String, String>>| async move {
+						assert_eq!(form["return_url"], "http://localhost:4701/console/");
+						Json(serde_json::json!({"url":"https://billing.stripe.com/p/test"}))
 					},
 				),
 			);
@@ -558,13 +556,11 @@ mod tests {
 		let app = Router::new()
 			.route(
 				"/v1/checkout/sessions",
-				post(|| {
-					async {
-						Json(
-							serde_json::json!({"url":"https://checkout.stripe.com/c/rejoin",
+				post(|| async {
+					Json(
+						serde_json::json!({"url":"https://checkout.stripe.com/c/rejoin",
 					"expires_at":sql_now()+3600}),
-						)
-					}
+					)
 				}),
 			)
 			.route(

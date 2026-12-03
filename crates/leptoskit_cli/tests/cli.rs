@@ -305,7 +305,7 @@ fn scaffolds_a_project_with_config_and_source() {
 	let toolchain =
 		std::fs::read_to_string(project.join("rust-toolchain.toml")).expect("rust-toolchain");
 	assert!(
-		toolchain.contains("channel = \"nightly-2026-10-21\""),
+		toolchain.contains("channel = \"1.98.0\""),
 		"new apps pin the SDK channel so edition 2024 builds: {toolchain}"
 	);
 	assert!(
@@ -2154,12 +2154,10 @@ async fn mock_s3_request(
 	let path = percent_decode(parts.uri.path());
 
 	match parts.method.as_str() {
-		"GET" => {
-			match state.objects.get(&path) {
-				Some((bytes, ..)) => bytes.clone().into_response(),
-				None => StatusCode::NOT_FOUND.into_response(),
-			}
-		}
+		"GET" => match state.objects.get(&path) {
+			Some((bytes, ..)) => bytes.clone().into_response(),
+			None => StatusCode::NOT_FOUND.into_response(),
+		},
 		"PUT" => {
 			let object = (
 				body.to_vec(),
@@ -2455,7 +2453,7 @@ fn codepush_pull_lets_a_runner_with_an_empty_store_release_the_next_build() {
 #[test]
 fn format_checks_then_writes() {
 	let scratch = Scratch::new("format");
-	let unformatted = "fn app() -> impl IntoView {\nview! {   <p>\"hi\"</p>   }\n}\n";
+	let unformatted = "fn app() -> Element {\nText(   \"hi\"   )\n}\n";
 	std::fs::write(
 		scratch.path.join("rustfmt.toml"),
 		"edition = \"2024\"\nhard_tabs = true\n",
@@ -2477,7 +2475,7 @@ fn format_checks_then_writes() {
 	assert!(write.status.success(), "{}", stderr(&write));
 	assert_eq!(
 		std::fs::read_to_string(scratch.path.join("lib.rs")).expect("read"),
-		"fn app() -> impl IntoView {\n\tview! { <p>\"hi\"</p> }\n}\n"
+		"fn app() -> Element {\n\tText(\"hi\")\n}\n"
 	);
 
 	let failed = leptoskit_with_env(&scratch.path, &["format", "--no-cache", "missing.rs"], &env);

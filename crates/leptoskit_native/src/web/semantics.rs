@@ -99,12 +99,10 @@ pub(super) fn tag(kind: NativeKind, aria: &Aria, named: bool, leaf: bool) -> Tag
 
 		(true, Some(Role::Separator)) if leaf => Tag::Rule,
 		(true, _) => Tag::Div,
-		(false, Some(Role::Heading)) => {
-			match aria.level {
-				Some(level @ 1..=6) => Tag::Heading(level as u8),
-				_ => Tag::Span,
-			}
-		}
+		(false, Some(Role::Heading)) => match aria.level {
+			Some(level @ 1..=6) => Tag::Heading(level as u8),
+			_ => Tag::Span,
+		},
 		(false, _) => Tag::Span,
 	}
 }
@@ -166,8 +164,7 @@ pub(super) fn attributes(
 						| NativeKind::Scene3d
 						| NativeKind::Video
 						| NativeKind::Camera
-						| NativeKind::Map
-						| NativeKind::LivePhoto
+						| NativeKind::Map | NativeKind::LivePhoto
 				)
 				.then_some(Role::Img)
 			})

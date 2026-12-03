@@ -118,15 +118,13 @@ pub fn range(params: &Params) -> DateRange {
 
 	match (date("from"), date("to")) {
 		(Some(from), Some(to)) if from < to => DateRange::between(from, to),
-		_ => {
-			DateRange::last_days(
-				params
-					.get("days")
-					.and_then(|days| days.parse().ok())
-					.filter(|days| (1..=366).contains(days))
-					.unwrap_or(30),
-			)
-		}
+		_ => DateRange::last_days(
+			params
+				.get("days")
+				.and_then(|days| days.parse().ok())
+				.filter(|days| (1..=366).contains(days))
+				.unwrap_or(30),
+		),
 	}
 }
 
@@ -362,18 +360,12 @@ pub fn has_query(params: &Params) -> bool {
 			|| matches!(
 				key.as_str(),
 				"math"
-					| "interval"
-					| "by"
-					| "compare"
-					| "window"
-					| "order"
-					| "start"
-					| "return"
-					| "kind"
-					| "period"
-					| "periods"
-					| "days"
-					| "from"
+					| "interval" | "by"
+					| "compare" | "window"
+					| "order" | "start"
+					| "return" | "kind"
+					| "period" | "periods"
+					| "days" | "from"
 					| "to"
 			)
 	})

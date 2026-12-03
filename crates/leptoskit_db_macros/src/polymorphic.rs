@@ -672,13 +672,11 @@ fn public_path(ty: &Type) -> TokenStream {
 			quote!(#path)
 		}
 
-		other => {
-			syn::Error::new_spanned(
-				other,
-				"a public polymorphic table's variants are named by path, such as `User`",
-			)
-			.to_compile_error()
-		}
+		other => syn::Error::new_spanned(
+			other,
+			"a public polymorphic table's variants are named by path, such as `User`",
+		)
+		.to_compile_error(),
 	}
 }
 

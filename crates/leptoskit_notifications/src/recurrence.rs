@@ -274,11 +274,9 @@ impl RecurrenceRule {
 	/// A message naming what's wrong with it.
 	pub fn last_date(&self) -> Result<Option<chrono::NaiveDate>, String> {
 		match &self.ends {
-			Some(RecurrenceEnd::On(text)) => {
-				date(text)
-					.map(Some)
-					.ok_or_else(|| "`ends.on` is a date as `YYYY-MM-DD`".to_owned())
-			}
+			Some(RecurrenceEnd::On(text)) => date(text)
+				.map(Some)
+				.ok_or_else(|| "`ends.on` is a date as `YYYY-MM-DD`".to_owned()),
 			_ => Ok(None),
 		}
 	}

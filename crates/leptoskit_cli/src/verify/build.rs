@@ -614,11 +614,10 @@ pub(crate) fn export_tree(
 		};
 
 		let relative = match prefix {
-			Some(prefix) => {
-				path.strip_prefix(prefix)
-					.and_then(|rest| rest.strip_prefix('/'))
-					.with_context(|| format!("{prefix} must be a directory in the commit"))?
-			}
+			Some(prefix) => path
+				.strip_prefix(prefix)
+				.and_then(|rest| rest.strip_prefix('/'))
+				.with_context(|| format!("{prefix} must be a directory in the commit"))?,
 			None => path,
 		};
 
@@ -731,14 +730,12 @@ fn export_sources(repository: &Path, recipe: &BuildRecipe, bundle: &Path) -> Res
 	export_tree(repository, &recipe.commit, None, &bundle.join("source"))?;
 
 	match &recipe.infra {
-		Some(infra) => {
-			export_tree(
-				repository,
-				&recipe.commit,
-				Some(infra),
-				&bundle.join("infra"),
-			)
-		}
+		Some(infra) => export_tree(
+			repository,
+			&recipe.commit,
+			Some(infra),
+			&bundle.join("infra"),
+		),
 		None => Ok(fs::create_dir(bundle.join("infra"))?),
 	}
 }
@@ -948,8 +945,7 @@ fn freeze(args: &ReproduceArgs) -> Result<tempfile::TempDir> {
 						&dest,
 						fs::metadata(args.bundle.join(&relative))?
 							.permissions()
-							.mode()
-							& 0o7777,
+							.mode() & 0o7777,
 					)?;
 				}
 			}

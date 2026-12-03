@@ -755,13 +755,11 @@ pub(crate) async fn revoke(tx: &leptoskit_db::Tx, me: Uuid, endpoint: Uuid) -> r
 		.filter(|row| row.id.eq(endpoint) & row.person.eq(me))
 		.delete(tx)
 		.await
-		.map_err(|error| {
-			match error {
-				leptoskit_db::DbError::NotFound { .. } => {
-					rpc::Error::not_found("no endpoint with this id is yours")
-				}
-				other => other.into(),
+		.map_err(|error| match error {
+			leptoskit_db::DbError::NotFound { .. } => {
+				rpc::Error::not_found("no endpoint with this id is yours")
 			}
+			other => other.into(),
 		})?;
 
 	if removed == 0 {
@@ -819,21 +817,19 @@ pub(crate) async fn status_page(
 	let items = page_of_rows
 		.items
 		.iter()
-		.map(|row| {
-			DeliveryStatus {
-				notification: row.notification,
-				endpoint: row.endpoint,
-				person: row.person,
-				platform: PushPlatform::from_str_value(&row.platform).unwrap_or(PushPlatform::Apns),
-				state: DeliveryState::from_str_value(&row.state).unwrap_or_default(),
-				reason: row
-					.reason
-					.as_deref()
-					.and_then(DeliveryReason::from_str_value),
-				attempts: u32::try_from(row.attempts).unwrap_or(u32::MAX),
-				attempted_at: row.attempted_at,
-				finished_at: row.finished_at,
-			}
+		.map(|row| DeliveryStatus {
+			notification: row.notification,
+			endpoint: row.endpoint,
+			person: row.person,
+			platform: PushPlatform::from_str_value(&row.platform).unwrap_or(PushPlatform::Apns),
+			state: DeliveryState::from_str_value(&row.state).unwrap_or_default(),
+			reason: row
+				.reason
+				.as_deref()
+				.and_then(DeliveryReason::from_str_value),
+			attempts: u32::try_from(row.attempts).unwrap_or(u32::MAX),
+			attempted_at: row.attempted_at,
+			finished_at: row.finished_at,
 		})
 		.collect();
 
@@ -1330,8 +1326,7 @@ async fn defer(db: &Db, (id, attempts, generation): (Uuid, i64, i64)) {
 				& row.state.in_list([
 					DeliveryState::Enqueued.as_str(),
 					DeliveryState::Retrying.as_str(),
-				])
-				& row.attempts.eq(attempts)
+				]) & row.attempts.eq(attempts)
 				& row.generation.eq(generation)
 		})
 		.set(|row| row.next_attempt_at, Some(later))
@@ -1715,8 +1710,7 @@ async fn apply_outcome(
 			& row.state.in_list([
 				DeliveryState::Enqueued.as_str(),
 				DeliveryState::Retrying.as_str(),
-			])
-			& row.attempts.eq(delivery.attempts)
+			]) & row.attempts.eq(delivery.attempts)
 			& row.generation.eq(delivery.generation)
 	};
 
@@ -1777,14 +1771,12 @@ async fn apply_outcome(
 				)
 			};
 			let (state, reason, next, finished) = match plan {
-				Ok(at) => {
-					(
-						DeliveryState::Retrying,
-						stalled.then_some(DeliveryReason::OperatorConfiguration),
-						Some(at),
-						None,
-					)
-				}
+				Ok(at) => (
+					DeliveryState::Retrying,
+					stalled.then_some(DeliveryReason::OperatorConfiguration),
+					Some(at),
+					None,
+				),
 				Err(reason) => (DeliveryState::Rejected, Some(reason), None, Some(now)),
 			};
 			PushDelivery::update()
@@ -1891,8 +1883,7 @@ async fn end_gone(
 				& row.state.in_list([
 					DeliveryState::Enqueued.as_str(),
 					DeliveryState::Retrying.as_str(),
-				])
-				& row.attempts.eq(delivery.attempts)
+				]) & row.attempts.eq(delivery.attempts)
 				& row.generation.eq(delivery.generation)
 		})
 		.set(|row| row.state, DeliveryState::Skipped.as_str())

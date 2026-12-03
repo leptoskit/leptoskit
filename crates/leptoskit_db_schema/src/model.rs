@@ -844,13 +844,11 @@ impl ColumnType {
 					srid: to,
 				},
 			) => from == to,
-			(Self::Text { max_len: from }, Self::Text { max_len: to }) => {
-				match (from, to) {
-					(_, None) => true,
-					(None, Some(_)) => false,
-					(Some(from), Some(to)) => from <= to,
-				}
-			}
+			(Self::Text { max_len: from }, Self::Text { max_len: to }) => match (from, to) {
+				(_, None) => true,
+				(None, Some(_)) => false,
+				(Some(from), Some(to)) => from <= to,
+			},
 			_ => false,
 		}
 	}
@@ -865,13 +863,11 @@ impl fmt::Display for ColumnType {
 			Self::Int64 => f.write_str("int64"),
 			Self::Float32 => f.write_str("float32"),
 			Self::Float64 => f.write_str("float64"),
-			Self::Decimal { precision, scale } => {
-				match (precision, scale) {
-					(Some(precision), Some(scale)) => write!(f, "decimal({precision}, {scale})"),
-					(Some(precision), None) => write!(f, "decimal({precision})"),
-					_ => f.write_str("decimal"),
-				}
-			}
+			Self::Decimal { precision, scale } => match (precision, scale) {
+				(Some(precision), Some(scale)) => write!(f, "decimal({precision}, {scale})"),
+				(Some(precision), None) => write!(f, "decimal({precision})"),
+				_ => f.write_str("decimal"),
+			},
 			Self::Text { max_len: Some(max) } => write!(f, "text({max})"),
 			Self::Text { max_len: None } => f.write_str("text"),
 			Self::Bytes => f.write_str("bytes"),

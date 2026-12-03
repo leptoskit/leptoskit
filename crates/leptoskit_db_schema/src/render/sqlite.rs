@@ -454,8 +454,7 @@ fn copied_values(
 				}
 
 				if from.nullable
-					&& !to.nullable
-					&& let Some(default) = &to.default
+					&& !to.nullable && let Some(default) = &to.default
 				{
 					value = format!("COALESCE({value}, {})", default_expression(default));
 				}
@@ -515,18 +514,16 @@ fn recreate_vector_triggers(table: &Table, plan: &Plan, statements: &mut Vec<Str
 	// in the table itself.
 	for vector in &table.vectors {
 		let recreated = |indexing: bool| {
-			plan.steps.iter().any(|step| {
-				match step {
-					Step::CreateVectorIndex {
-						table: indexed,
-						vector: created,
-					} => indexing && indexed == &table.name && created.column == vector.column,
-					Step::CreateVectorSource {
-						table: indexed,
-						vector: created,
-					} => !indexing && indexed == &table.name && created.column == vector.column,
-					_ => false,
-				}
+			plan.steps.iter().any(|step| match step {
+				Step::CreateVectorIndex {
+					table: indexed,
+					vector: created,
+				} => indexing && indexed == &table.name && created.column == vector.column,
+				Step::CreateVectorSource {
+					table: indexed,
+					vector: created,
+				} => !indexing && indexed == &table.name && created.column == vector.column,
+				_ => false,
 			})
 		};
 
@@ -1316,11 +1313,9 @@ fn drop_tables(plan: &Plan) -> (Vec<String>, bool) {
 	let mut remaining: Vec<&Table> = plan
 		.steps
 		.iter()
-		.filter_map(|step| {
-			match step {
-				Step::DropTable(table) => Some(table),
-				_ => None,
-			}
+		.filter_map(|step| match step {
+			Step::DropTable(table) => Some(table),
+			_ => None,
 		})
 		.collect();
 	let mut statements = Vec::new();
@@ -1483,28 +1478,22 @@ fn type_check(column: &Column) -> Option<String> {
 		// A GeoPackage geometry of the declared shape and coordinate system,
 		// with an accurate bounding box (which spatial indexes read), and
 		// coordinates in range for geography.
-		ColumnType::Geometry { shape, srid } => {
-			Some(format!(
-				"lk_geo_check({name}, {}, {srid}, 0)",
-				literal(shape.name())
-			))
-		}
-		ColumnType::Geography { shape } => {
-			Some(format!(
-				"lk_geo_check({name}, {}, {}, 1)",
-				literal(shape.name()),
-				crate::WGS84
-			))
-		}
+		ColumnType::Geometry { shape, srid } => Some(format!(
+			"lk_geo_check({name}, {}, {srid}, 0)",
+			literal(shape.name())
+		)),
+		ColumnType::Geography { shape } => Some(format!(
+			"lk_geo_check({name}, {}, {}, 1)",
+			literal(shape.name()),
+			crate::WGS84
+		)),
 		// sqlite-vec's layout: four bytes a float, one byte eight bits.
 		ColumnType::Vector {
 			element,
 			dimensions,
-		} => {
-			element
-				.sqlite_bytes(*dimensions)
-				.map(|bytes| format!("length({name}) = {bytes}"))
-		}
+		} => element
+			.sqlite_bytes(*dimensions)
+			.map(|bytes| format!("length({name}) = {bytes}")),
 		_ => None,
 	}
 }

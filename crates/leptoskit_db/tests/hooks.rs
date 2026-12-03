@@ -609,11 +609,9 @@ async fn required_actor_columns_need_someone_acting() {
 #[tokio::test]
 async fn slugs_are_unique_and_kept() {
 	on_both(async |db| {
-		let article = |code: &str, title: &str| {
-			NewArticle {
-				code: code.into(),
-				title: title.into(),
-			}
+		let article = |code: &str, title: &str| NewArticle {
+			code: code.into(),
+			title: title.into(),
 		};
 
 		let first = article("a", "Hello, World!").insert(&db).await.unwrap();

@@ -561,19 +561,17 @@ fn encode_bounded(bitmap: &Bitmap, output: Output, limit: usize) -> Result<Encod
 	};
 
 	let result = match output {
-		Output::Png => {
-			image::codecs::png::PngEncoder::new_with_quality(
-				&mut writer,
-				image::codecs::png::CompressionType::Fast,
-				image::codecs::png::FilterType::Adaptive,
-			)
-			.write_image(
-				&bitmap.rgba,
-				bitmap.width,
-				bitmap.height,
-				ExtendedColorType::Rgba8,
-			)
-		}
+		Output::Png => image::codecs::png::PngEncoder::new_with_quality(
+			&mut writer,
+			image::codecs::png::CompressionType::Fast,
+			image::codecs::png::FilterType::Adaptive,
+		)
+		.write_image(
+			&bitmap.rgba,
+			bitmap.width,
+			bitmap.height,
+			ExtendedColorType::Rgba8,
+		),
 		Output::Jpeg {
 			quality,
 			background,

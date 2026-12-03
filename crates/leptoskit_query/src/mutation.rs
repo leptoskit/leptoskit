@@ -615,11 +615,10 @@ where
 {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self.inner() {
-			Some(inner) => {
-				f.debug_struct("MutationHandle")
-					.field("scope", &inner.scope)
-					.finish()
-			}
+			Some(inner) => f
+				.debug_struct("MutationHandle")
+				.field("scope", &inner.scope)
+				.finish(),
 			None => f.write_str("MutationHandle(disposed)"),
 		}
 	}
@@ -836,17 +835,15 @@ where
 	pub fn get(&self) -> MutationState<V, T, E> {
 		self.with_current(|mutation| {
 			mutation.map_or_else(
-				|| {
-					MutationState {
-						status: MutationStatus::Idle,
-						data: None,
-						error: None,
-						variables: None,
-						failure_count: 0,
-						failure_reason: None,
-						is_paused: false,
-						submitted_at: None,
-					}
+				|| MutationState {
+					status: MutationStatus::Idle,
+					data: None,
+					error: None,
+					variables: None,
+					failure_count: 0,
+					failure_reason: None,
+					is_paused: false,
+					submitted_at: None,
 				},
 				|mutation| mutation.state(),
 			)

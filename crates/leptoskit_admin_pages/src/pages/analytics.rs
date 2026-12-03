@@ -50,11 +50,9 @@ fn card(card: &Card) -> Element {
 		Ok(QueryResult::Funnels(result)) => {
 			insights::funnel_view(&card.query, result, &card.href, "h-40").0
 		}
-		Ok(QueryResult::Retention(result)) => {
-			View()
-				.class("max-h-80 overflow-scroll")
-				.child(insights::retention_view(&card.query, result, &card.href).0)
-		}
+		Ok(QueryResult::Retention(result)) => View()
+			.class("max-h-80 overflow-scroll")
+			.child(insights::retention_view(&card.query, result, &card.href).0),
 		Ok(QueryResult::WebOverview(result)) => {
 			let figure = |label: &str, value: String| {
 				View()
@@ -206,55 +204,51 @@ pub(crate) fn notice(notice: &Notice) -> Element {
 	let title = Heading(1, notice.title.clone()).class(style::PAGE_TITLE);
 
 	match &notice.why {
-		Why::NotConfigured => {
-			View()
-				.class("flex-col gap-5")
-				.test_id("analytics-not-configured")
-				.child(title)
-				.child(components::empty_state(
-					"Connect the admin to your analytics",
-					"The admin is its own app, so it reads your site's analytics the way your \
+		Why::NotConfigured => View()
+			.class("flex-col gap-5")
+			.test_id("analytics-not-configured")
+			.child(title)
+			.child(components::empty_state(
+				"Connect the admin to your analytics",
+				"The admin is its own app, so it reads your site's analytics the way your \
 					 site's server does: from the analytics service, signed with the service's \
 					 token. It hasn't been given either yet. Set both where the admin runs, then \
 					 reload:",
-					Some((CONNECT, "shell")),
-					"The token is the app's: with it the admin can read every event, so keep it \
+				Some((CONNECT, "shell")),
+				"The token is the app's: with it the admin can read every event, so keep it \
 					 in the admin's environment, never in a page. AdminBuilder::analytics does \
 					 the same from Rust.",
-				))
-				.child(
-					components::card("Then, from your app")
-						.aside("once the service runs")
-						.child(
-							Text(
-								"Your app sends events with a Rust type for each, so a misspelled \
+			))
+			.child(
+				components::card("Then, from your app")
+					.aside("once the service runs")
+					.child(
+						Text(
+							"Your app sends events with a Rust type for each, so a misspelled \
 								 property fails when it compiles rather than in a chart:",
-							)
-							.class(style::SECONDARY),
 						)
-						.child(components::paper_code(FIRST_EVENT, "Rust"))
-						.build(),
-				)
-		}
-		Why::Unreachable(failure) => {
-			View()
-				.class("flex-col gap-5")
-				.test_id("analytics-unreachable")
-				.child(title)
-				.child(
-					components::card("The analytics service didn't answer")
-						.child(components::status_word(Tone::Bad, "Not connected"))
-						.child(Text(failure.clone()).class(style::BODY))
-						.child(
-							Text(
-								"Nothing on this page is guessed, so it shows nothing until the \
+						.class(style::SECONDARY),
+					)
+					.child(components::paper_code(FIRST_EVENT, "Rust"))
+					.build(),
+			),
+		Why::Unreachable(failure) => View()
+			.class("flex-col gap-5")
+			.test_id("analytics-unreachable")
+			.child(title)
+			.child(
+				components::card("The analytics service didn't answer")
+					.child(components::status_word(Tone::Bad, "Not connected"))
+					.child(Text(failure.clone()).class(style::BODY))
+					.child(
+						Text(
+							"Nothing on this page is guessed, so it shows nothing until the \
 								 service answers. Reload once it's back.",
-							)
-							.class(style::MUTED),
 						)
-						.build(),
-				)
-		}
+						.class(style::MUTED),
+					)
+					.build(),
+			),
 		Why::Listening { shows } => {
 			let check = |done: bool, text: &str| {
 				View()

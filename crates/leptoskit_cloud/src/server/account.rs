@@ -60,28 +60,24 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 	let organizations = visible_organizations(cx.db(), caller).await?;
 
 	let (email, operator, token) = match caller {
-		Caller::Person { .. } => {
-			(
-				super::primary_email(services.db(), account).await?,
-				super::is_operator(cx.db(), account).await?,
-				None,
-			)
-		}
+		Caller::Person { .. } => (
+			super::primary_email(services.db(), account).await?,
+			super::is_operator(cx.db(), account).await?,
+			None,
+		),
 		Caller::Token(token) => {
 			let organization = Organization::query()
 				.filter(|row| row.id.eq(token.organization))
 				.one(cx.db())
 				.await?;
 			let project = match token.project {
-				Some(project) => {
-					Some(
-						Project::query()
-							.filter(|row| row.id.eq(project))
-							.one(cx.db())
-							.await?
-							.slug,
-					)
-				}
+				Some(project) => Some(
+					Project::query()
+						.filter(|row| row.id.eq(project))
+						.one(cx.db())
+						.await?
+						.slug,
+				),
 				None => None,
 			};
 			(

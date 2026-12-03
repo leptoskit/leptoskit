@@ -207,14 +207,12 @@ fn player(
 	ended: &Closure<dyn FnMut()>,
 ) -> Result<Player, Error> {
 	match kind {
-		Kind::Buffer(buffer) => {
-			Ok(Player::Buffer {
-				node: start_buffer(context, buffer, into, looping, 0.0, ended)?,
-				buffer: buffer.clone(),
-				started: context.current_time(),
-				offset: 0.0,
-			})
-		}
+		Kind::Buffer(buffer) => Ok(Player::Buffer {
+			node: start_buffer(context, buffer, into, looping, 0.0, ended)?,
+			buffer: buffer.clone(),
+			started: context.current_time(),
+			offset: 0.0,
+		}),
 		Kind::Stream(url) => {
 			let element = HtmlAudioElement::new_with_src(url).map_err(native)?;
 			element.set_loop(looping);

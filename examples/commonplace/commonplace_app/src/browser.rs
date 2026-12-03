@@ -48,12 +48,10 @@ pub async fn active_tab() -> Option<(i64, Option<i64>, Option<PageInput>)> {
 		let page = tab
 			.url
 			.filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-			.map(|url| {
-				PageInput {
-					title: tab.title.clone().unwrap_or_else(|| url.clone()),
-					url,
-					..PageInput::default()
-				}
+			.map(|url| PageInput {
+				title: tab.title.clone().unwrap_or_else(|| url.clone()),
+				url,
+				..PageInput::default()
 			});
 
 		return Some((tab.id?, tab.window_id, page));

@@ -215,12 +215,11 @@ impl Fake {
 			.find(|spec| &spec.environment == environment);
 		let processes = match last {
 			None => Vec::new(),
-			Some(spec) => {
-				spec.processes
-					.iter()
-					.map(|process| Self::observed_process(process, script, sleeping))
-					.collect()
-			}
+			Some(spec) => spec
+				.processes
+				.iter()
+				.map(|process| Self::observed_process(process, script, sleeping))
+				.collect(),
 		};
 		Ok(Observed {
 			environment: environment.clone(),

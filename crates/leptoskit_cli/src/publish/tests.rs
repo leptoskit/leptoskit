@@ -149,18 +149,16 @@ fn rsa_key() -> String {
 #[test]
 fn chrome_signs_in_uploads_and_submits() {
 	let key = rsa_key();
-	let (base, seen) = store(Box::new(|request, _| {
-		match request.path.as_str() {
-			"/token" => json(serde_json::json!({ "access_token": "token-1", "expires_in": 3600 })),
-			path if path.ends_with(":upload") => {
-				json(serde_json::json!({ "uploadState": "SUCCEEDED", "crxVersion": "1.4.0" }))
-			}
-			path if path.ends_with(":publish") => {
-				json(serde_json::json!({ "state": "PENDING_REVIEW" }))
-			}
-
-			_ => StatusCode::NOT_FOUND.into_response(),
+	let (base, seen) = store(Box::new(|request, _| match request.path.as_str() {
+		"/token" => json(serde_json::json!({ "access_token": "token-1", "expires_in": 3600 })),
+		path if path.ends_with(":upload") => {
+			json(serde_json::json!({ "uploadState": "SUCCEEDED", "crxVersion": "1.4.0" }))
 		}
+		path if path.ends_with(":publish") => {
+			json(serde_json::json!({ "state": "PENDING_REVIEW" }))
+		}
+
+		_ => StatusCode::NOT_FOUND.into_response(),
 	}));
 	let account = Secret::new(serde_json::json!({ "client_email": "ci@project.iam.gserviceaccount.com", "private_key": key }).to_string());
 	let http = Http::default();
@@ -202,11 +200,9 @@ fn chrome_signs_in_uploads_and_submits() {
 #[test]
 fn chrome_reports_a_refused_package() {
 	let key = rsa_key();
-	let (base, _server) = store(Box::new(|request, _| {
-		match request.path.as_str() {
-			"/token" => json(serde_json::json!({ "access_token": "t" })),
-			_ => (StatusCode::BAD_REQUEST, "manifest version must be newer").into_response(),
-		}
+	let (base, _server) = store(Box::new(|request, _| match request.path.as_str() {
+		"/token" => json(serde_json::json!({ "access_token": "t" })),
+		_ => (StatusCode::BAD_REQUEST, "manifest version must be newer").into_response(),
 	}));
 	let account =
 		Secret::new(serde_json::json!({ "client_email": "a@b", "private_key": key }).to_string());
@@ -345,12 +341,10 @@ fn firefox_reports_failed_validation_and_a_missing_add_on() {
 	let (base, _server) = store(Box::new(|request, _| {
 		match (request.method.as_str(), request.path.as_str()) {
 			("POST", "/addons/upload/") => json(serde_json::json!({ "uuid": "u-2" })),
-			("GET", "/addons/upload/u-2/") => {
-				json(serde_json::json!({
-					"processed": true, "valid": false,
-					"validation": { "messages": [{ "type": "error", "message": "manifest.json is invalid" }] }
-				}))
-			}
+			("GET", "/addons/upload/u-2/") => json(serde_json::json!({
+				"processed": true, "valid": false,
+				"validation": { "messages": [{ "type": "error", "message": "manifest.json is invalid" }] }
+			})),
 			_ => StatusCode::NOT_FOUND.into_response(),
 		}
 	}));
@@ -414,16 +408,12 @@ fn app_store_numbers_the_next_build_and_waits_for_processing() {
 				// Not listed yet, then processing, then done.
 				match count {
 					1 => json(serde_json::json!({ "data": [] })),
-					2 => {
-						json(serde_json::json!({ "data": [
-							{ "id": "b4", "attributes": { "processingState": "PROCESSING" } },
-						]}))
-					}
-					_ => {
-						json(serde_json::json!({ "data": [
-							{ "id": "b4", "attributes": { "processingState": "VALID" } },
-						]}))
-					}
+					2 => json(serde_json::json!({ "data": [
+						{ "id": "b4", "attributes": { "processingState": "PROCESSING" } },
+					]})),
+					_ => json(serde_json::json!({ "data": [
+						{ "id": "b4", "attributes": { "processingState": "VALID" } },
+					]})),
 				}
 			}
 			_ => StatusCode::NOT_FOUND.into_response(),
@@ -474,13 +464,11 @@ fn app_store_adds_builds_to_testflight_groups() {
 	let Some(key) = apple_key() else { return };
 	let (base, seen) = store(Box::new(|request, _| {
 		match (request.method.as_str(), request.path.as_str()) {
-			("GET", "/v1/apps/123/betaGroups") => {
-				json(serde_json::json!({ "data": [
-					{ "id": "g1", "attributes": { "name": "Team", "isInternalGroup": true, "hasAccessToAllBuilds": true } },
-					{ "id": "g2", "attributes": { "name": "QA", "isInternalGroup": true, "hasAccessToAllBuilds": false } },
-					{ "id": "g3", "attributes": { "name": "Beta", "isInternalGroup": false } },
-				]}))
-			}
+			("GET", "/v1/apps/123/betaGroups") => json(serde_json::json!({ "data": [
+				{ "id": "g1", "attributes": { "name": "Team", "isInternalGroup": true, "hasAccessToAllBuilds": true } },
+				{ "id": "g2", "attributes": { "name": "QA", "isInternalGroup": true, "hasAccessToAllBuilds": false } },
+				{ "id": "g3", "attributes": { "name": "Beta", "isInternalGroup": false } },
+			]})),
 			("POST", "/v1/builds/b4/relationships/betaGroups") => {
 				StatusCode::NO_CONTENT.into_response()
 			}
@@ -526,12 +514,10 @@ fn app_store_submits_a_version_for_review() {
 	let Some(key) = apple_key() else { return };
 	let (base, seen) = store(Box::new(|request, _| {
 		match (request.method.as_str(), request.path.as_str()) {
-			("GET", "/v1/apps/123/appStoreVersions") => {
-				json(serde_json::json!({ "data": [
-					{ "id": "v1", "attributes": { "versionString": "1.0.0", "appStoreState": "READY_FOR_SALE" } },
-					{ "id": "v2", "attributes": { "versionString": "1.1.0", "appStoreState": "PREPARE_FOR_SUBMISSION" } },
-				]}))
-			}
+			("GET", "/v1/apps/123/appStoreVersions") => json(serde_json::json!({ "data": [
+				{ "id": "v1", "attributes": { "versionString": "1.0.0", "appStoreState": "READY_FOR_SALE" } },
+				{ "id": "v2", "attributes": { "versionString": "1.1.0", "appStoreState": "PREPARE_FOR_SUBMISSION" } },
+			]})),
 			("PATCH", "/v1/appStoreVersions/v2") => {
 				json(serde_json::json!({ "data": { "id": "v2" } }))
 			}
@@ -548,18 +534,14 @@ fn app_store_submits_a_version_for_review() {
 			("POST", "/v1/reviewSubmissions") => {
 				json(serde_json::json!({ "data": { "id": "s1" } }))
 			}
-			("POST", "/v1/reviewSubmissionItems") => {
-				(
-					StatusCode::CREATED,
-					axum::Json(serde_json::json!({ "data": { "id": "i1" } })),
-				)
-					.into_response()
-			}
-			("PATCH", "/v1/reviewSubmissions/s1") => {
-				json(
-					serde_json::json!({ "data": { "id": "s1", "attributes": { "state": "WAITING_FOR_REVIEW" } } }),
-				)
-			}
+			("POST", "/v1/reviewSubmissionItems") => (
+				StatusCode::CREATED,
+				axum::Json(serde_json::json!({ "data": { "id": "i1" } })),
+			)
+				.into_response(),
+			("PATCH", "/v1/reviewSubmissions/s1") => json(
+				serde_json::json!({ "data": { "id": "s1", "attributes": { "state": "WAITING_FOR_REVIEW" } } }),
+			),
 			_ => StatusCode::NOT_FOUND.into_response(),
 		}
 	}));
@@ -620,11 +602,9 @@ fn app_store_creates_a_first_version_and_refuses_a_released_one() {
 		match (request.method.as_str(), request.path.as_str()) {
 			("GET", "/v1/apps/1/appStoreVersions") => json(serde_json::json!({ "data": [] })),
 			("POST", "/v1/appStoreVersions") => json(serde_json::json!({ "data": { "id": "v9" } })),
-			("GET", "/v1/apps/2/appStoreVersions") => {
-				json(serde_json::json!({ "data": [
-					{ "id": "v1", "attributes": { "versionString": "1.0.0", "appStoreState": "READY_FOR_SALE" } },
-				]}))
-			}
+			("GET", "/v1/apps/2/appStoreVersions") => json(serde_json::json!({ "data": [
+				{ "id": "v1", "attributes": { "versionString": "1.0.0", "appStoreState": "READY_FOR_SALE" } },
+			]})),
 			_ => StatusCode::NOT_FOUND.into_response(),
 		}
 	}));
@@ -812,12 +792,10 @@ fn commonplace(
 		out.join("android/app/build.gradle.kts"),
 	)
 	.unwrap();
-	let package = |browser: Browser| {
-		crate::extension::Package {
-			browser,
-			dir: out.join(browser.name()),
-			zip: Some(out.join(format!("{}.zip", browser.name()))),
-		}
+	let package = |browser: Browser| crate::extension::Package {
+		browser,
+		dir: out.join(browser.name()),
+		zip: Some(out.join(format!("{}.zip", browser.name()))),
 	};
 	let extension = super::Extension {
 		built: crate::extension::Built {
@@ -896,12 +874,10 @@ fn play_numbers_uploads_and_releases_through_an_edit() {
 			("POST", path) if path == format!("{app}/edits") => {
 				json(serde_json::json!({ "id": format!("edit-{count}") }))
 			}
-			("GET", path) if path.ends_with("/tracks") => {
-				json(serde_json::json!({ "tracks": [
-					{ "track": "internal", "releases": [{ "versionCodes": ["40", "41"] }] },
-					{ "track": "production", "releases": [{ "versionCodes": ["39"] }] },
-				]}))
-			}
+			("GET", path) if path.ends_with("/tracks") => json(serde_json::json!({ "tracks": [
+				{ "track": "internal", "releases": [{ "versionCodes": ["40", "41"] }] },
+				{ "track": "production", "releases": [{ "versionCodes": ["39"] }] },
+			]})),
 			("GET", path) if path.ends_with("/bundles") => {
 				json(serde_json::json!({ "bundles": [{ "versionCode": 38 }] }))
 			}
@@ -981,12 +957,10 @@ fn play_numbers_uploads_and_releases_through_an_edit() {
 #[test]
 fn play_reports_a_missing_app_and_a_service_account_without_access() {
 	let account = google_account();
-	let (base, _server) = store(Box::new(|request, _| {
-		match request.path.as_str() {
-			"/token" => json(serde_json::json!({ "access_token": "t" })),
-			path if path.contains("com.example.new") => StatusCode::NOT_FOUND.into_response(),
-			_ => StatusCode::FORBIDDEN.into_response(),
-		}
+	let (base, _server) = store(Box::new(|request, _| match request.path.as_str() {
+		"/token" => json(serde_json::json!({ "access_token": "t" })),
+		path if path.contains("com.example.new") => StatusCode::NOT_FOUND.into_response(),
+		_ => StatusCode::FORBIDDEN.into_response(),
 	}));
 	let http = Http::default();
 	let connect = |package: &str| {
@@ -1007,12 +981,10 @@ fn app_store_sets_the_privacy_policy_on_app_information() {
 	let Some(key) = apple_key() else { return };
 	let (base, seen) = store(Box::new(|request, _| {
 		match (request.method.as_str(), request.path.as_str()) {
-			("GET", "/v1/apps/123/appInfos") => {
-				json(serde_json::json!({ "data": [
-					{ "id": "live", "attributes": { "appStoreState": "READY_FOR_SALE" } },
-					{ "id": "next", "attributes": { "appStoreState": "PREPARE_FOR_SUBMISSION" } },
-				]}))
-			}
+			("GET", "/v1/apps/123/appInfos") => json(serde_json::json!({ "data": [
+				{ "id": "live", "attributes": { "appStoreState": "READY_FOR_SALE" } },
+				{ "id": "next", "attributes": { "appStoreState": "PREPARE_FOR_SUBMISSION" } },
+			]})),
 			("GET", "/v1/appInfos/next/appInfoLocalizations") => {
 				json(serde_json::json!({ "data": [
 					{ "id": "fr", "attributes": { "locale": "fr-FR" } },
@@ -1183,14 +1155,12 @@ fn the_release_workflow_passes_every_credential() {
 fn shots(width: u32, height: u32) -> Vec<super::images::Image> {
 	["01-projects.png", "02-reading.png"]
 		.into_iter()
-		.map(|name| {
-			super::images::Image {
-				name: name.to_owned(),
-				bytes: super::images::tests::png(width, height, 255),
-				width,
-				height,
-				content_type: "image/png",
-			}
+		.map(|name| super::images::Image {
+			name: name.to_owned(),
+			bytes: super::images::tests::png(width, height, 255),
+			width,
+			height,
+			content_type: "image/png",
 		})
 		.collect()
 }
@@ -1211,13 +1181,11 @@ fn app_store_replaces_a_screenshot_set_in_parts() {
 					{ "id": "set-ipad", "attributes": { "screenshotDisplayType": "APP_IPAD_PRO_3GEN_129" } },
 				]}))
 			}
-			("POST", "/v1/appScreenshotSets") => {
-				(
-					StatusCode::CREATED,
-					axum::Json(serde_json::json!({ "data": { "id": "set-1" } })),
-				)
-					.into_response()
-			}
+			("POST", "/v1/appScreenshotSets") => (
+				StatusCode::CREATED,
+				axum::Json(serde_json::json!({ "data": { "id": "set-1" } })),
+			)
+				.into_response(),
 			("GET", "/v1/appScreenshotSets/set-1/appScreenshots") => {
 				json(serde_json::json!({ "data": [{ "id": "old-1" }, { "id": "old-2" }] }))
 			}
@@ -1246,7 +1214,7 @@ fn app_store_replaces_a_screenshot_set_in_parts() {
 			}
 			("GET", path) if path.starts_with("/v1/appScreenshots/shot-") => {
 				// Processing once, then done.
-				let state = if count % 2 == 0 {
+				let state = if count.is_multiple_of(2) {
 					"UPLOAD_COMPLETE"
 				} else {
 					"COMPLETE"
@@ -1357,20 +1325,16 @@ fn app_store_reports_a_screenshot_apple_could_not_process() {
 			("GET", "/v1/appScreenshotSets/set-1/appScreenshots") => {
 				json(serde_json::json!({ "data": [] }))
 			}
-			("POST", "/v1/appScreenshots") => {
-				json(
-					serde_json::json!({ "data": { "id": "shot-1", "attributes": { "uploadOperations": [] } } }),
-				)
-			}
+			("POST", "/v1/appScreenshots") => json(
+				serde_json::json!({ "data": { "id": "shot-1", "attributes": { "uploadOperations": [] } } }),
+			),
 			("PATCH", "/v1/appScreenshots/shot-1") => json(serde_json::json!({})),
-			("GET", "/v1/appScreenshots/shot-1") => {
-				json(
-					serde_json::json!({ "data": { "attributes": { "assetDeliveryState": {
-						"state": "FAILED",
-						"errors": [{ "code": "IMAGE_INCORRECT_DIMENSIONS", "description": "The dimensions of one or more screenshots are wrong." }],
-					}}}}),
-				)
-			}
+			("GET", "/v1/appScreenshots/shot-1") => json(
+				serde_json::json!({ "data": { "attributes": { "assetDeliveryState": {
+					"state": "FAILED",
+					"errors": [{ "code": "IMAGE_INCORRECT_DIMENSIONS", "description": "The dimensions of one or more screenshots are wrong." }],
+				}}}}),
+			),
 			_ => StatusCode::NOT_FOUND.into_response(),
 		}
 	}));
@@ -1451,13 +1415,11 @@ fn firefox_replaces_the_listing_screenshots() {
 				StatusCode::NO_CONTENT.into_response()
 			}
 
-			("POST", "/addons/addon/notes@example.com/previews/") => {
-				(
-					StatusCode::CREATED,
-					axum::Json(serde_json::json!({ "id": 13 })),
-				)
-					.into_response()
-			}
+			("POST", "/addons/addon/notes@example.com/previews/") => (
+				StatusCode::CREATED,
+				axum::Json(serde_json::json!({ "id": 13 })),
+			)
+				.into_response(),
 			_ => StatusCode::NOT_FOUND.into_response(),
 		}
 	}));
@@ -1703,8 +1665,8 @@ fn firefox_session(scenario: &str, answer: Answer) -> Vec<Seen> {
 /// The server answers addons.mozilla.org's happy path, through the upload's
 /// validation to a submitted version.
 fn firefox_success() -> Answer {
-	Box::new(|request, count| {
-		match (request.method.as_str(), request.path.as_str()) {
+	Box::new(
+		|request, count| match (request.method.as_str(), request.path.as_str()) {
 			("POST", "/addons/upload/") => {
 				json(serde_json::json!({ "uuid": "u-1", "processed": false }))
 			}
@@ -1717,16 +1679,14 @@ fn firefox_success() -> Answer {
 			("GET", "/addons/addon/notes@example.com/") => {
 				json(serde_json::json!({ "id": 9, "previews": [] }))
 			}
-			("POST", "/addons/addon/notes@example.com/previews/") => {
-				(
-					StatusCode::CREATED,
-					axum::Json(serde_json::json!({ "id": 13 })),
-				)
-					.into_response()
-			}
+			("POST", "/addons/addon/notes@example.com/previews/") => (
+				StatusCode::CREATED,
+				axum::Json(serde_json::json!({ "id": 13 })),
+			)
+				.into_response(),
 			_ => StatusCode::NOT_FOUND.into_response(),
-		}
-	})
+		},
+	)
 }
 
 /// Edge Add-ons answers `202 Accepted` with a `Location` header, so these
@@ -1748,14 +1708,12 @@ fn accepted(location: &str) -> Response {
 }
 
 fn edge_answer(submit: bool) -> Answer {
-	Box::new(move |request, count| {
-		match (request.method.as_str(), request.path.as_str()) {
+	Box::new(
+		move |request, count| match (request.method.as_str(), request.path.as_str()) {
 			("POST", "/v1/products/prod-1/submissions/draft/package") => accepted("op-upload"),
-			("GET", "/v1/products/prod-1/submissions/draft/package/operations/op-upload") => {
-				json(
-					serde_json::json!({ "status": if count < 2 { "InProgress" } else { "Succeeded" } }),
-				)
-			}
+			("GET", "/v1/products/prod-1/submissions/draft/package/operations/op-upload") => json(
+				serde_json::json!({ "status": if count < 2 { "InProgress" } else { "Succeeded" } }),
+			),
 			("POST", "/v1/products/prod-1/submissions") if submit => {
 				accepted("/v1/products/prod-1/submissions/operations/op-submit")
 			}
@@ -1764,8 +1722,8 @@ fn edge_answer(submit: bool) -> Answer {
 			}
 
 			_ => StatusCode::NOT_FOUND.into_response(),
-		}
-	})
+		},
+	)
 }
 
 fn project(config: &str) -> tempfile::TempDir {
@@ -1782,20 +1740,16 @@ fn run_scenario(scenario: &str, root: &std::path::Path, environment: &[(String, 
 fn chrome_session_uploads_a_draft_and_submits_only_when_asked() {
 	let account = google_account();
 	let answer = || {
-		Box::new(|request: &Seen, _: usize| {
-			match request.path.as_str() {
-				"/token" => {
-					json(serde_json::json!({ "access_token": "token-1", "expires_in": 3600 }))
-				}
-				path if path.ends_with(":upload") => {
-					json(serde_json::json!({ "uploadState": "SUCCEEDED", "crxVersion": "1.4.0" }))
-				}
-				path if path.ends_with(":publish") => {
-					json(serde_json::json!({ "state": "PENDING_REVIEW" }))
-				}
-
-				_ => StatusCode::NOT_FOUND.into_response(),
+		Box::new(|request: &Seen, _: usize| match request.path.as_str() {
+			"/token" => json(serde_json::json!({ "access_token": "token-1", "expires_in": 3600 })),
+			path if path.ends_with(":upload") => {
+				json(serde_json::json!({ "uploadState": "SUCCEEDED", "crxVersion": "1.4.0" }))
 			}
+			path if path.ends_with(":publish") => {
+				json(serde_json::json!({ "state": "PENDING_REVIEW" }))
+			}
+
+			_ => StatusCode::NOT_FOUND.into_response(),
 		})
 	};
 
@@ -1824,11 +1778,9 @@ fn chrome_session_reports_a_refused_package() {
 	let account = google_account();
 	let requests = chrome_session(
 		"chrome-error",
-		Box::new(|request, _| {
-			match request.path.as_str() {
-				"/token" => json(serde_json::json!({ "access_token": "token-1" })),
-				_ => (StatusCode::BAD_REQUEST, "manifest version must be newer").into_response(),
-			}
+		Box::new(|request, _| match request.path.as_str() {
+			"/token" => json(serde_json::json!({ "access_token": "token-1" })),
+			_ => (StatusCode::BAD_REQUEST, "manifest version must be newer").into_response(),
 		}),
 		&account,
 	);
@@ -1878,11 +1830,9 @@ fn firefox_session_validates_a_draft_and_submits_the_source_only_when_asked() {
 				("POST", "/addons/upload/") => {
 					json(serde_json::json!({ "uuid": "u-1", "processed": false }))
 				}
-				("GET", "/addons/upload/u-1/") => {
-					json(
-						serde_json::json!({ "uuid": "u-1", "processed": count > 1, "valid": true }),
-					)
-				}
+				("GET", "/addons/upload/u-1/") => json(
+					serde_json::json!({ "uuid": "u-1", "processed": count > 1, "valid": true }),
+				),
 				("POST", "/addons/addon/notes@example.com/versions/") => {
 					json(serde_json::json!({ "id": 7, "version": "1.4.0" }))
 				}
@@ -1920,21 +1870,19 @@ fn firefox_session_validates_a_draft_and_submits_the_source_only_when_asked() {
 fn firefox_session_reports_failed_validation() {
 	let requests = firefox_session(
 		"firefox-error",
-		Box::new(|request, _| {
-			match (request.method.as_str(), request.path.as_str()) {
+		Box::new(
+			|request, _| match (request.method.as_str(), request.path.as_str()) {
 				("POST", "/addons/upload/") => json(serde_json::json!({ "uuid": "u-1" })),
-				("GET", "/addons/upload/u-1/") => {
-					json(serde_json::json!({
-						"processed": true,
-						"valid": false,
-						"validation": {
-							"messages": [{ "type": "error", "message": "manifest.json is invalid" }]
-						}
-					}))
-				}
+				("GET", "/addons/upload/u-1/") => json(serde_json::json!({
+					"processed": true,
+					"valid": false,
+					"validation": {
+						"messages": [{ "type": "error", "message": "manifest.json is invalid" }]
+					}
+				})),
 				_ => StatusCode::NOT_FOUND.into_response(),
-			}
-		}),
+			},
+		),
 	);
 	assert_eq!(requests.len(), 2);
 	assert_eq!(requests[1].path, "/addons/upload/u-1/");
@@ -1954,8 +1902,8 @@ fn firefox_session_reports_the_first_submission_and_other_refusals() {
 	// of: the run asks for its first submission on the site.
 	let requests = firefox_session(
 		"firefox-first",
-		Box::new(|request, _| {
-			match (request.method.as_str(), request.path.as_str()) {
+		Box::new(
+			|request, _| match (request.method.as_str(), request.path.as_str()) {
 				("POST", "/addons/upload/") => {
 					json(serde_json::json!({ "uuid": "u-1", "processed": false }))
 				}
@@ -1963,8 +1911,8 @@ fn firefox_session_reports_the_first_submission_and_other_refusals() {
 					json(serde_json::json!({ "uuid": "u-1", "processed": true, "valid": true }))
 				}
 				_ => StatusCode::NOT_FOUND.into_response(),
-			}
-		}),
+			},
+		),
 	);
 	assert!(
 		requests
@@ -1976,8 +1924,8 @@ fn firefox_session_reports_the_first_submission_and_other_refusals() {
 	// A version addons.mozilla.org refuses for another reason fails the run.
 	let requests = firefox_session(
 		"firefox-submit-refused",
-		Box::new(|request, _| {
-			match (request.method.as_str(), request.path.as_str()) {
+		Box::new(
+			|request, _| match (request.method.as_str(), request.path.as_str()) {
 				("POST", "/addons/upload/") => {
 					json(serde_json::json!({ "uuid": "u-1", "processed": false }))
 				}
@@ -1988,8 +1936,8 @@ fn firefox_session_reports_the_first_submission_and_other_refusals() {
 					(StatusCode::BAD_REQUEST, "the version is not newer").into_response()
 				}
 				_ => StatusCode::NOT_FOUND.into_response(),
-			}
-		}),
+			},
+		),
 	);
 	assert_eq!(
 		requests.last().unwrap().path,
@@ -2101,12 +2049,10 @@ fn session_child(scenario: &str) {
 	let credentials = super::Credentials::default();
 	let http = Http::default();
 	let runner = super::tools::Recorder::default();
-	let package = |browser: leptoskit_config::Browser, zip: &str| {
-		crate::extension::Package {
-			browser,
-			dir: root.path().join(browser.name()),
-			zip: Some(root.path().join(zip)),
-		}
+	let package = |browser: leptoskit_config::Browser, zip: &str| crate::extension::Package {
+		browser,
+		dir: root.path().join(browser.name()),
+		zip: Some(root.path().join(zip)),
 	};
 	let mut packages = vec![package(leptoskit_config::Browser::Chromium, "chromium.zip")];
 
@@ -2243,17 +2189,15 @@ fn run_child(scenario: &str) {
 		return;
 	}
 
-	let args = |stores: Vec<String>, credentials: Option<std::path::PathBuf>| {
-		super::PublishArgs {
-			stores,
-			dry_run: false,
-			submit: false,
-			staged: false,
-			yes: true,
-			json: false,
-			credentials,
-			build_number: super::BuildNumber::Auto,
-		}
+	let args = |stores: Vec<String>, credentials: Option<std::path::PathBuf>| super::PublishArgs {
+		stores,
+		dry_run: false,
+		submit: false,
+		staged: false,
+		yes: true,
+		json: false,
+		credentials,
+		build_number: super::BuildNumber::Auto,
 	};
 
 	let error = match scenario {
@@ -2360,17 +2304,15 @@ fn names_fall_back_from_the_extension_to_the_app() {
 
 #[test]
 fn confirm_skips_its_question_when_answered_up_front() {
-	let args = |yes: bool| {
-		super::PublishArgs {
-			stores: vec!["chrome".to_owned()],
-			dry_run: false,
-			submit: true,
-			staged: false,
-			yes,
-			json: false,
-			credentials: None,
-			build_number: super::BuildNumber::Auto,
-		}
+	let args = |yes: bool| super::PublishArgs {
+		stores: vec!["chrome".to_owned()],
+		dry_run: false,
+		submit: true,
+		staged: false,
+		yes,
+		json: false,
+		credentials: None,
+		build_number: super::BuildNumber::Auto,
 	};
 	assert!(super::confirm(&args(true), "Notes", "1.4.0", &["chrome"]).unwrap());
 }
@@ -2785,14 +2727,12 @@ fn app_store_steps_report_what_is_still_left() {
 fn sets(folders: &[&str]) -> Vec<super::images::Set> {
 	folders
 		.iter()
-		.map(|folder| {
-			super::images::Set {
-				target: super::images::TARGETS
-					.iter()
-					.find(|target| target.folder == *folder)
-					.unwrap(),
-				images: Vec::new(),
-			}
+		.map(|folder| super::images::Set {
+			target: super::images::TARGETS
+				.iter()
+				.find(|target| target.folder == *folder)
+				.unwrap(),
+			images: Vec::new(),
 		})
 		.collect()
 }

@@ -195,11 +195,9 @@ impl Analytics {
 			series: state
 				.series
 				.iter()
-				.map(|(key, windows)| {
-					Series {
-						key: key.clone(),
-						windows: windows.iter().cloned().collect(),
-					}
+				.map(|(key, windows)| Series {
+					key: key.clone(),
+					windows: windows.iter().cloned().collect(),
 				})
 				.collect(),
 			recent: state.recent.iter().cloned().collect(),
@@ -260,17 +258,15 @@ impl Analytics {
 			.filter(|(_, (samples, failures))| {
 				*samples >= 100 && *failures >= samples.div_ceil(100)
 			})
-			.map(|(route, (samples, failures))| {
-				Finding {
-					code: "backend_error_rate".into(),
-					operation: route.into(),
-					samples,
-					failures,
-					recommendation: "Investigate the failing release and dependencies. Collect \
+			.map(|(route, (samples, failures))| Finding {
+				code: "backend_error_rate".into(),
+				operation: route.into(),
+				samples,
+				failures,
+				recommendation: "Investigate the failing release and dependencies. Collect \
 					                 host and database saturation evidence before proposing \
 					                 capacity changes."
-						.into(),
-				}
+					.into(),
 			})
 			.collect();
 		Evidence {

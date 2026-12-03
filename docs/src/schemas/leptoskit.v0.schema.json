@@ -2381,9 +2381,9 @@
 					}
 				},
 				"rustfmt_toolchain": {
-					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`nightly` by default, so unstable `rustfmt.toml` options apply,\n`stable`, or any installed rustup toolchain name.",
+					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`stable` by default, or any installed rustup toolchain name.",
 					"type": "string",
-					"default": "nightly"
+					"default": "stable"
 				}
 			},
 			"additionalProperties": false
@@ -3247,7 +3247,7 @@
 			"additionalProperties": false
 		},
 		"LintConfig": {
-			"description": "What `leptoskit lint` checks, from the `[lint]` table.\n\n```toml\n[lint]\nmarkup = \"view\"\nexclude = [\"tests/fixtures/**\"]\n\n[lint.rules]\ncomponent_attribute = \"deny\"\n```",
+			"description": "What `leptoskit lint` checks, from the `[lint]` table.\n\n```toml\n[lint]\nmarkup = \"builder\"\nexclude = [\"tests/fixtures/**\"]\n\n[lint.rules]\ncomponent_attribute = \"deny\"\n```",
 			"type": "object",
 			"properties": {
 				"clippy": {
@@ -3266,7 +3266,7 @@
 				"markup": {
 					"description": "How the project writes component trees.",
 					"$ref": "#/$defs/MarkupStyle",
-					"default": "view"
+					"default": "builder"
 				},
 				"rules": {
 					"description": "The level each rule reports at.",
@@ -3628,7 +3628,7 @@
 			"description": "How a project writes its component trees.",
 			"oneOf": [
 				{
-					"description": "Markup in `view!`: `view! { <Text class=\"p-4\">\"Hi\"</Text> }`.",
+					"description": "Legacy markup in `view!` (kept for backwards-compatible config parsing).",
 					"type": "string",
 					"const": "view"
 				},

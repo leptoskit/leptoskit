@@ -410,11 +410,9 @@ impl ServiceEnv {
 		let app = router.merge(self.readiness.routes());
 		let listener = tokio::net::TcpListener::bind(self.address)
 			.await
-			.map_err(|source| {
-				ServeError::Bind {
-					address: self.address,
-					source,
-				}
+			.map_err(|source| ServeError::Bind {
+				address: self.address,
+				source,
 			})?;
 		let address = listener.local_addr().unwrap_or(self.address);
 		println!(

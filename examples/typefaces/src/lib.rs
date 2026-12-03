@@ -25,49 +25,56 @@ pub const LINE: &str = "Reap the dead market";
 #[component]
 pub fn Page() -> Element {
 	// The backdrop is on a view: macOS draws no scroll view background.
-	view! {
-		<View class="flex-1 bg-stone-50">
-			<ScrollView class="flex-1">
-				<View class="flex-col gap-6 p-6">
-					<Heading aria_level=1 class="font-[var(--hand)] text-4xl text-stone-900">
-						"Typefaces"
-					</Heading>
-					<Text class="text-base text-stone-600">
-						"The same line in the system font and in the two families leptoskit.toml bundles."
-					</Text>
-					<View class="flex-col gap-2">
-						<Text class="text-xs font-semibold text-stone-500">"SYSTEM FONT"</Text>
-						<Text class="text-2xl text-stone-900">{LINE}</Text>
-						<Text class="text-2xl font-black text-stone-900">{LINE}</Text>
-					</View>
-					<View class="flex-col gap-2 font-[var(--hand)] text-stone-900">
-						<Text class="font-sans text-xs font-semibold text-stone-500">
-							"--HAND · SKRIBBLE NOTO SKETCH"
-						</Text>
-						<Text class="text-2xl">{LINE}</Text>
-						<Button class="self-start px-4 py-2 rounded-lg bg-stone-900 text-white text-lg">
-							"A button takes the family too"
-						</Button>
-					</View>
-					<View class="flex-col gap-2 font-[var(--gentle)] text-stone-900">
-						<Text class="font-sans text-xs font-semibold text-stone-500">
-							"--GENTLE · SKRIBBLE GENTLE, 300 TO 900"
-						</Text>
-						<Text class="text-2xl font-light">{LINE}</Text>
-						<Text class="text-2xl">{LINE}</Text>
-						<Text class="text-2xl font-black">{LINE}</Text>
-					</View>
-				</View>
-			</ScrollView>
-		</View>
-	}
+	View().class("flex-1 bg-stone-50").child(
+		ScrollView().class("flex-1").child(
+			View()
+				.class("flex-col gap-6 p-6")
+				.child(Heading(1, "Typefaces").class("font-[var(--hand)] text-4xl text-stone-900"))
+				.child(
+					Text(
+						"The same line in the system font and in the two families leptoskit.toml bundles.",
+					)
+					.class("text-base text-stone-600"),
+				)
+				.child(
+					View()
+						.class("flex-col gap-2")
+						.child(Text("SYSTEM FONT").class("text-xs font-semibold text-stone-500"))
+						.child(Text(LINE).class("text-2xl text-stone-900"))
+						.child(Text(LINE).class("text-2xl font-black text-stone-900")),
+				)
+				.child(
+					View()
+						.class("flex-col gap-2 font-[var(--hand)] text-stone-900")
+						.child(
+							Text("--HAND · SKRIBBLE NOTO SKETCH")
+								.class("font-sans text-xs font-semibold text-stone-500"),
+						)
+						.child(Text(LINE).class("text-2xl"))
+						.child(Button("A button takes the family too").class(
+							"self-start px-4 py-2 rounded-lg bg-stone-900 text-white text-lg",
+						)),
+				)
+				.child(
+					View()
+						.class("flex-col gap-2 font-[var(--gentle)] text-stone-900")
+						.child(
+							Text("--GENTLE · SKRIBBLE GENTLE, 300 TO 900")
+								.class("font-sans text-xs font-semibold text-stone-500"),
+						)
+						.child(Text(LINE).class("text-2xl font-light"))
+						.child(Text(LINE).class("text-2xl"))
+						.child(Text(LINE).class("text-2xl font-black")),
+				),
+		),
+	)
 }
 
 /// Mounts the page when the browser loads the Wasm module.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(|| leptoskit::web::render(view! { <Page /> }));
+	leptos::mount::mount_to_body(|| leptoskit::web::render(Page()));
 }
 
 /// Mounts the same page in the native Wasm runtime.

@@ -122,9 +122,9 @@ const ROOM: SceneId = SceneId(1);
 
 #[component]
 fn Hunt() -> Element {
-	view! {
-		<Scene3d scene=ROOM aria_label="Your room, with the creature in it" class="w-full h-full" />
-	}
+	Scene3d(ROOM)
+		.aria_label("Your room, with the creature in it")
+		.class("w-full h-full")
 }
 
 fn hunt_config(mode: Mode) -> SessionConfig {

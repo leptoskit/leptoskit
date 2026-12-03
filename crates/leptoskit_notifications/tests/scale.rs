@@ -76,11 +76,9 @@ async fn texts(db: &Db, sql: &str) -> Vec<String> {
 	let mut texts: Vec<String> = run(db, sql)
 		.await
 		.into_iter()
-		.map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(text)) => text,
-				other => panic!("expected text from {sql}, found {other:?}"),
-			}
+		.map(|row| match row.into_iter().next() {
+			Some(Value::Text(text)) => text,
+			other => panic!("expected text from {sql}, found {other:?}"),
 		})
 		.collect();
 	texts.sort();
@@ -157,11 +155,9 @@ async fn explain(db: &Db, statement: &Statement) -> String {
 	rows.iter()
 		.map(|row| {
 			row.iter()
-				.filter_map(|value| {
-					match value {
-						Value::Text(text) => Some(text.as_str()),
-						_ => None,
-					}
+				.filter_map(|value| match value {
+					Value::Text(text) => Some(text.as_str()),
+					_ => None,
 				})
 				.collect::<Vec<_>>()
 				.join(" ")
@@ -563,9 +559,9 @@ async fn a_send_report_counts_only_the_sends_own_rows(db: &Db) {
 			"({}, '{key}', {}, 'news', 't', '', '{{}}', {stamp}, {}, {}, {}, {stamp})",
 			sql.uuid(id_at(base, 50_000 + n)),
 			sql.uuid(who),
-			set(!mine || index % 2 == 0),
-			set(!mine || index % 3 == 0),
-			set(mine && index % 10 == 0),
+			set(!mine || index.is_multiple_of(2)),
+			set(!mine || index.is_multiple_of(3)),
+			set(mine && index.is_multiple_of(10)),
 		));
 	}
 

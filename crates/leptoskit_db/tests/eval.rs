@@ -198,49 +198,35 @@ fn documents() -> Vec<serde_json::Value> {
 /// A value for a column of `kind`, as a condition would compare it with.
 fn literal(kind: Kind) -> BoxedStrategy<Value> {
 	match kind {
-		Kind::Int => {
-			prop_oneof![(-3_i64..=3), Just(i64::MIN), Just(i64::MAX)]
-				.prop_map(Value::Int)
-				.boxed()
-		}
-		Kind::Float => {
-			prop::sample::select(FLOATS.to_vec())
-				.prop_map(Value::Float)
-				.boxed()
-		}
+		Kind::Int => prop_oneof![(-3_i64..=3), Just(i64::MIN), Just(i64::MAX)]
+			.prop_map(Value::Int)
+			.boxed(),
+		Kind::Float => prop::sample::select(FLOATS.to_vec())
+			.prop_map(Value::Float)
+			.boxed(),
 		// Postgres binds a value compared with a `real` column as an `f32`:
 		// `0.1` then equals `0.1_f32`, which as an `f64` it doesn't.
-		Kind::Small => {
-			prop_oneof![
-				prop::sample::select(SMALL.to_vec()).prop_map(f64::from),
-				prop::sample::select(vec![0.1, 0.5, 2.5, 1e300, f64::NAN]),
-			]
-			.prop_map(Value::Float)
-			.boxed()
-		}
-		Kind::Text => {
-			prop::sample::select(TEXTS.to_vec())
-				.prop_map(|text| Value::Text(text.into()))
-				.boxed()
-		}
+		Kind::Small => prop_oneof![
+			prop::sample::select(SMALL.to_vec()).prop_map(f64::from),
+			prop::sample::select(vec![0.1, 0.5, 2.5, 1e300, f64::NAN]),
+		]
+		.prop_map(Value::Float)
+		.boxed(),
+		Kind::Text => prop::sample::select(TEXTS.to_vec())
+			.prop_map(|text| Value::Text(text.into()))
+			.boxed(),
 		Kind::Flag => any::<bool>().prop_map(Value::Bool).boxed(),
 		Kind::Uuid => prop::sample::select(uuids()).prop_map(Value::Uuid).boxed(),
-		Kind::At => {
-			prop::sample::select(instants())
-				.prop_map(Value::Timestamp)
-				.boxed()
-		}
+		Kind::At => prop::sample::select(instants())
+			.prop_map(Value::Timestamp)
+			.boxed(),
 		Kind::Day => prop::sample::select(days()).prop_map(Value::Date).boxed(),
-		Kind::Bytes => {
-			prop::sample::select(vec![vec![], vec![0], vec![0, 1], vec![1], vec![255]])
-				.prop_map(Value::Bytes)
-				.boxed()
-		}
-		Kind::Doc => {
-			prop::sample::select(documents())
-				.prop_map(Value::Json)
-				.boxed()
-		}
+		Kind::Bytes => prop::sample::select(vec![vec![], vec![0], vec![0, 1], vec![1], vec![255]])
+			.prop_map(Value::Bytes)
+			.boxed(),
+		Kind::Doc => prop::sample::select(documents())
+			.prop_map(Value::Json)
+			.boxed(),
 	}
 }
 
@@ -281,12 +267,10 @@ fn table() -> TableName {
 fn leaf() -> impl Strategy<Value = Expr> {
 	let compare = (column(), comparison())
 		.prop_flat_map(|((column, kind), comparison)| {
-			operand(kind).prop_map(move |value| {
-				Expr::Compare {
-					column,
-					comparison,
-					value,
-				}
+			operand(kind).prop_map(move |value| Expr::Compare {
+				column,
+				comparison,
+				value,
 			})
 		})
 		.boxed();
@@ -300,13 +284,11 @@ fn leaf() -> impl Strategy<Value = Expr> {
 		.prop_map(|((column, _), negated)| Expr::Null { column, negated })
 		.boxed();
 	let columns = (prop::sample::select(PAIRS.to_vec()), comparison())
-		.prop_map(|((column, other), comparison)| {
-			Expr::CompareColumn {
-				column,
-				comparison,
-				table: table(),
-				other,
-			}
+		.prop_map(|((column, other), comparison)| Expr::CompareColumn {
+			column,
+			comparison,
+			table: table(),
+			other,
 		})
 		.boxed();
 	let text = (
@@ -389,17 +371,14 @@ fn leaf() -> impl Strategy<Value = Expr> {
 			let spot = Sample::columns().spot;
 			let corner = coord! { x: f64::from(x), y: f64::from(y) };
 			match kind {
-				0 => {
-					spot.intersects(&Geo::<Rect, Grid>::new(Rect::new(
-						corner,
-						coord! { x: corner.x + 1.0, y: corner.y + 1.0 },
-					)))
-				}
+				0 => spot.intersects(&Geo::<Rect, Grid>::new(Rect::new(
+					corner,
+					coord! { x: corner.x + 1.0, y: corner.y + 1.0 },
+				))),
 				1 => spot.within_distance(&Geo::<Point, Grid>::new(Point::from(corner)), 1.5),
-				_ => {
-					spot.distance_to(&Geo::<Point, Grid>::new(Point::from(corner)))
-						.lt(2.0)
-				}
+				_ => spot
+					.distance_to(&Geo::<Point, Grid>::new(Point::from(corner)))
+					.lt(2.0),
 			}
 		})
 		.boxed();

@@ -110,15 +110,13 @@ pub fn resolve(
 		let source = table.source(name).map_err(anyhow::Error::msg)?;
 
 		let (code, manifest) = match fetched.get(name) {
-			Some((package, manifest_path, manifest)) => {
-				(
-					Code::External {
-						package: package.clone(),
-						manifest: manifest_path.clone(),
-					},
-					manifest.clone(),
-				)
-			}
+			Some((package, manifest_path, manifest)) => (
+				Code::External {
+					package: package.clone(),
+					manifest: manifest_path.clone(),
+				},
+				manifest.clone(),
+			),
 			None => locate(name, &source, root, metadata)?,
 		};
 
@@ -363,16 +361,14 @@ fn dependency_of(source: &ServiceSource) -> Result<(String, String)> {
 	let quote = |value: &str| toml::Value::String(value.to_owned()).to_string();
 
 	match source {
-		ServiceSource::Crate { name, version } => {
-			Ok((
-				name.clone(),
-				format!(
-					"{{ package = {}, version = {} }}",
-					quote(name),
-					quote(version.as_deref().unwrap_or("*"))
-				),
-			))
-		}
+		ServiceSource::Crate { name, version } => Ok((
+			name.clone(),
+			format!(
+				"{{ package = {}, version = {} }}",
+				quote(name),
+				quote(version.as_deref().unwrap_or("*"))
+			),
+		)),
 
 		ServiceSource::Git {
 			url,
@@ -504,22 +500,19 @@ pub fn build(
 
 	if app.is_some() || !workspace.is_empty() {
 		let base = app.map_or_else(
-			|| {
-				CargoOptions {
-					release,
-					..CargoOptions::default()
-				}
+			|| CargoOptions {
+				release,
+				..CargoOptions::default()
 			},
 			|app| app.options.clone(),
 		);
 
 		let mut features: Vec<String> = match app {
-			Some(app) => {
-				base.features
-					.iter()
-					.map(|feature| qualify(app.package, feature))
-					.collect()
-			}
+			Some(app) => base
+				.features
+				.iter()
+				.map(|feature| qualify(app.package, feature))
+				.collect(),
 			None => Vec::new(),
 		};
 
@@ -581,22 +574,18 @@ pub fn build(
 	for service in services {
 		let binary = match &service.code {
 			Code::Remote => None,
-			Code::Workspace { package, manifest } => {
-				Some(pick(
-					service,
-					package,
-					binaries
-						.iter()
-						.filter(|binary| same_file(manifest, &binary.manifest_path))
-						.cloned()
-						.collect(),
-				)?)
-			}
-			Code::External { package, manifest } => {
-				Some(build_external(
-					service, package, manifest, metadata, release,
-				)?)
-			}
+			Code::Workspace { package, manifest } => Some(pick(
+				service,
+				package,
+				binaries
+					.iter()
+					.filter(|binary| same_file(manifest, &binary.manifest_path))
+					.cloned()
+					.collect(),
+			)?),
+			Code::External { package, manifest } => Some(build_external(
+				service, package, manifest, metadata, release,
+			)?),
 		};
 
 		built.services.push(BuiltService {
@@ -659,21 +648,17 @@ fn pick(
 	let name = service.name();
 
 	let binary = match &service.settings.bin {
-		Some(bin) => {
+		Some(bin) => binaries
+			.into_iter()
+			.find(|binary| &binary.target == bin)
+			.map(|binary| binary.executable),
+		None => crate::server::pick_server(
+			package,
 			binaries
 				.into_iter()
-				.find(|binary| &binary.target == bin)
-				.map(|binary| binary.executable)
-		}
-		None => {
-			crate::server::pick_server(
-				package,
-				binaries
-					.into_iter()
-					.map(|binary| (binary.target, binary.executable))
-					.collect(),
-			)
-		}
+				.map(|binary| (binary.target, binary.executable))
+				.collect(),
+		),
 	};
 
 	binary.with_context(|| {
@@ -1040,35 +1025,27 @@ pub fn listing(services: &[Service], config: &LeptoskitConfig, root: &Path) -> L
 				ServiceSource::Remote { url } => url.clone(),
 			};
 
-			let database = settings.database.then(|| {
-				match dialect(config) {
-					DbDialect::Postgres => {
-						EntryDatabase {
-							engine: "postgres",
-							location: format!(
-								"{} on the app's server",
-								postgres_database("<app database>", &name)
-							),
-							pool: settings.pool,
-						}
-					}
-					DbDialect::Sqlite => {
-						EntryDatabase {
-							engine: "sqlite",
-							location: relative(sqlite_path(root, &name)),
-							pool: settings.pool,
-						}
-					}
-				}
+			let database = settings.database.then(|| match dialect(config) {
+				DbDialect::Postgres => EntryDatabase {
+					engine: "postgres",
+					location: format!(
+						"{} on the app's server",
+						postgres_database("<app database>", &name)
+					),
+					pool: settings.pool,
+				},
+				DbDialect::Sqlite => EntryDatabase {
+					engine: "sqlite",
+					location: relative(sqlite_path(root, &name)),
+					pool: settings.pool,
+				},
 			});
 			let volumes = settings
 				.volumes
 				.iter()
-				.map(|volume| {
-					EntryVolume {
-						name: volume.clone(),
-						path: relative(dev_dir(root, &name).join(volume)),
-					}
+				.map(|volume| EntryVolume {
+					name: volume.clone(),
+					path: relative(dev_dir(root, &name).join(volume)),
 				})
 				.collect();
 			let bindings = [env::url(&name), env::token(&name)]

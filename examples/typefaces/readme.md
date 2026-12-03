@@ -19,11 +19,9 @@ faces = [
 and chosen with a class, which every text inside the element inherits:
 
 ```rust,ignore
-view! {
-	<View class="font-[var(--hand)]">
-		<Text class="text-2xl">"Reap the dead market"</Text>
-	</View>
-}
+View()
+	.class("font-[var(--hand)]")
+	.child(Text("Reap the dead market").class("text-2xl"))
 ```
 
 The example is a standalone workspace in the shape `leptoskit new` produces, with runner projects for iOS, Android, and macOS:

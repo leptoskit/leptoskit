@@ -276,19 +276,16 @@ impl GpuAsset {
 
 		let mut textures: HashMap<usize, wgpu::TextureView> = HashMap::new();
 		let mut samplers: HashMap<SamplerDesc, wgpu::Sampler> = HashMap::new();
-		let mut view = |slot: Option<TextureRef>,
-		                fallback: &wgpu::TextureView|
-		 -> wgpu::TextureView {
-			match slot {
-				Some(slot) => {
-					textures
+		let mut view =
+			|slot: Option<TextureRef>, fallback: &wgpu::TextureView| -> wgpu::TextureView {
+				match slot {
+					Some(slot) => textures
 						.entry(slot.image)
 						.or_insert_with(|| upload_image(device, queue, &asset.images[slot.image]))
-						.clone()
+						.clone(),
+					None => fallback.clone(),
 				}
-				None => fallback.clone(),
-			}
-		};
+			};
 		let mut materials = Vec::with_capacity(asset.materials.len());
 
 		for material in &asset.materials {

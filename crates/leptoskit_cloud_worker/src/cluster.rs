@@ -206,13 +206,11 @@ impl Place for Kubernetes {
 					)
 					.await?
 				}
-				None => {
-					leptoskit_cloud_runtime::Cluster::in_cluster(
-						self.profile.clone(),
-						secrets,
-						self.deadline,
-					)?
-				}
+				None => leptoskit_cloud_runtime::Cluster::in_cluster(
+					self.profile.clone(),
+					secrets,
+					self.deadline,
+				)?,
 			};
 			if let Some(url) = &self.egress_metrics_url {
 				cluster = cluster.with_egress_metrics_url(url.clone());
@@ -263,12 +261,9 @@ impl Bounds {
 			{
 				Ok(())
 			}
-			(Some(_), _) => {
-				Err(
-					"it opens its network to a database server that isn't this cluster's"
-						.to_owned(),
-				)
-			}
+			(Some(_), _) => Err(
+				"it opens its network to a database server that isn't this cluster's".to_owned(),
+			),
 		}
 	}
 
@@ -283,12 +278,10 @@ impl Bounds {
 			.iter()
 			.find(|service| self.notifications.as_ref() != Some(*service))
 		{
-			Some(service) => {
-				Err(format!(
-					"it reaches a platform service, `{}`, that isn't this cluster's",
-					service.name
-				))
-			}
+			Some(service) => Err(format!(
+				"it reaches a platform service, `{}`, that isn't this cluster's",
+				service.name
+			)),
 			None => Ok(()),
 		}
 	}
@@ -381,13 +374,11 @@ struct PodCursor {
 impl EnvLogCursor {
 	fn since_seconds(&self) -> u64 {
 		match self.last_scrape {
-			Some(previous) => {
-				previous
-					.elapsed()
-					.as_secs()
-					.saturating_add(15)
-					.clamp(30, 3600)
-			}
+			Some(previous) => previous
+				.elapsed()
+				.as_secs()
+				.saturating_add(15)
+				.clamp(30, 3600),
 			None => 300,
 		}
 	}
@@ -616,16 +607,13 @@ impl ClusterRole {
 
 	fn databases_for(&self, shard: Option<&str>) -> Result<&Arc<dyn Databases>, String> {
 		match shard {
-			None => {
-				self.databases
-					.as_ref()
-					.ok_or_else(|| "this cluster's worker has no database server".to_owned())
-			}
-			Some(name) => {
-				self.database_shards.get(name).ok_or_else(|| {
-					format!("this cluster's worker has no Postgres shard named `{name}`")
-				})
-			}
+			None => self
+				.databases
+				.as_ref()
+				.ok_or_else(|| "this cluster's worker has no database server".to_owned()),
+			Some(name) => self.database_shards.get(name).ok_or_else(|| {
+				format!("this cluster's worker has no Postgres shard named `{name}`")
+			}),
 		}
 	}
 
@@ -916,8 +904,8 @@ impl ClusterRole {
 
 			let batch_items: Vec<leptoskit_cloud::workers::StatusBatchItem> = chunk
 				.iter()
-				.map(|(env_id, observed, log_lines)| {
-					leptoskit_cloud::workers::StatusBatchItem {
+				.map(
+					|(env_id, observed, log_lines)| leptoskit_cloud::workers::StatusBatchItem {
 						environment: *env_id,
 						observed: leptoskit_cloud::workers::RuntimeValue(observed.clone()),
 						logs: log_lines
@@ -925,8 +913,8 @@ impl ClusterRole {
 							.cloned()
 							.map(leptoskit_cloud::workers::RuntimeValue)
 							.collect(),
-					}
-				})
+					},
+				)
 				.collect();
 
 			match control.report_status_batch(batch_items).await {
@@ -1085,11 +1073,9 @@ impl ClusterRole {
 			.processes
 			.first()
 			.map_or_else(|| "app".to_owned(), |process| process.name.clone());
-		let not_ready = |reason: String| {
-			ReleaseOutcome::NotReady {
-				process: first.clone(),
-				reason,
-			}
+		let not_ready = |reason: String| ReleaseOutcome::NotReady {
+			process: first.clone(),
+			reason,
 		};
 
 		if let Err(reason) = self
@@ -1593,12 +1579,10 @@ mod tests {
 				pods: 2,
 				storage_gib: 1,
 			},
-			database: database.map(|(namespace, port)| {
-				DatabaseAccess {
-					namespace: namespace.to_owned(),
-					port,
-					pooler_port: None,
-				}
+			database: database.map(|(namespace, port)| DatabaseAccess {
+				namespace: namespace.to_owned(),
+				port,
+				pooler_port: None,
 			}),
 		}
 	}
@@ -1689,11 +1673,9 @@ mod tests {
 	#[test]
 	fn a_database_is_named_for_its_environment() {
 		let id = Uuid::parse_str("0193a5b0-7c1d-7e2f-8a9b-0c1d2e3f4a5b").expect("an ID");
-		let named = |id| {
-			NamedRef {
-				slug: "x".to_owned(),
-				id,
-			}
+		let named = |id| NamedRef {
+			slug: "x".to_owned(),
+			id,
 		};
 		let environment = EnvironmentRef {
 			organization: named(Uuid::nil()),
@@ -1865,11 +1847,9 @@ mod tests {
 	}
 
 	fn environment() -> EnvironmentRef {
-		let named = |slug: &str, id| {
-			NamedRef {
-				slug: slug.to_owned(),
-				id: Uuid::from_u128(id),
-			}
+		let named = |slug: &str, id| NamedRef {
+			slug: slug.to_owned(),
+			id: Uuid::from_u128(id),
 		};
 		EnvironmentRef {
 			organization: named("acme", 1),
@@ -2272,13 +2252,11 @@ mod tests {
 
 	#[test]
 	fn env_log_cursor_deduplicates_per_pod_and_preserves_same_ms_bursts() {
-		let line = |at_millis: i64, pod: &str, message: &str| {
-			leptoskit_cloud_runtime::LogLine {
-				at_millis,
-				process: "app".to_owned(),
-				pod: Some(pod.to_owned()),
-				message: message.to_owned(),
-			}
+		let line = |at_millis: i64, pod: &str, message: &str| leptoskit_cloud_runtime::LogLine {
+			at_millis,
+			process: "app".to_owned(),
+			pod: Some(pod.to_owned()),
+			message: message.to_owned(),
 		};
 		let mut cursor = EnvLogCursor::default();
 		assert_eq!(cursor.since_seconds(), 300);

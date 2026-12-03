@@ -383,23 +383,21 @@ pub(crate) fn follow(connection: super::Connection, events: bool) -> BoxStream<'
 		typed: None,
 	};
 
-	futures::stream::unfold(state, move |mut state| {
-		async move {
-			loop {
-				tokio::select! {
-					_ = state.tick.tick() => {
-						let pulse = Live::Pulse(state.hub.pulse().shown());
-						return Some((pulse, state));
-					}
-					item = state.receiver.recv(), if events => match item {
-						Ok(item) => {
-							let typed = state.typed(&item.event.name).await;
-							return Some((Live::Event(arrival(&item, typed)), state));
-						}
-						Err(RecvError::Lagged(_)) => {}
-						Err(RecvError::Closed) => return None,
-					},
+	futures::stream::unfold(state, move |mut state| async move {
+		loop {
+			tokio::select! {
+				_ = state.tick.tick() => {
+					let pulse = Live::Pulse(state.hub.pulse().shown());
+					return Some((pulse, state));
 				}
+				item = state.receiver.recv(), if events => match item {
+					Ok(item) => {
+						let typed = state.typed(&item.event.name).await;
+						return Some((Live::Event(arrival(&item, typed)), state));
+					}
+					Err(RecvError::Lagged(_)) => {}
+					Err(RecvError::Closed) => return None,
+				},
 			}
 		}
 	})

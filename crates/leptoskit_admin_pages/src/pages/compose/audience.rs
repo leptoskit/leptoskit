@@ -456,18 +456,14 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 	);
 
 	card = match fields.kind {
-		None => {
-			card.child(
-				Text("Choose who it goes to. Nothing is sent from here yet.").class(style::MUTED),
-			)
-		}
-		Some(AudienceKind::Everyone) => {
-			card.child(
-				Text(EVERYONE)
-					.class(style::SECONDARY)
-					.test_id("everyone-note"),
-			)
-		}
+		None => card.child(
+			Text("Choose who it goes to. Nothing is sent from here yet.").class(style::MUTED),
+		),
+		Some(AudienceKind::Everyone) => card.child(
+			Text(EVERYONE)
+				.class(style::SECONDARY)
+				.test_id("everyone-note"),
+		),
 		Some(AudienceKind::Topic) => card.child(topic(writing, &fields)),
 		Some(AudienceKind::Matching) => card.children(matching(writing, &fields)),
 		Some(AudienceKind::People) => card.child(people(writing, draft, &fields)),
@@ -602,12 +598,10 @@ impl Picker {
 			.audience()
 			.boxes
 			.with(|boxes| boxes.get(&self.id).cloned())
-			.unwrap_or_else(|| {
-				ComboBoxState {
-					text: self.value.clone(),
-					open: false,
-					active: None,
-				}
+			.unwrap_or_else(|| ComboBoxState {
+				text: self.value.clone(),
+				open: false,
+				active: None,
 			});
 		let labels: Vec<(String, bool)> = self
 			.options
@@ -643,8 +637,7 @@ impl Picker {
 					.with_untracked(|lists| !lists.contains_key(&id));
 
 				if opened
-					&& unasked
-					&& let Some(of) = fetch.clone()
+					&& unasked && let Some(of) = fetch.clone()
 				{
 					writing.fetch(id.clone(), of, String::new());
 				}
@@ -670,15 +663,13 @@ impl Picker {
 				}
 			}
 		};
-		let picked = move |picked: ComboBoxPick| {
-			match picked {
-				ComboBoxPick::Option(index) => {
-					if let Some((label, _)) = labels.get(index) {
-						pick(label.clone());
-					}
+		let picked = move |picked: ComboBoxPick| match picked {
+			ComboBoxPick::Option(index) => {
+				if let Some((label, _)) = labels.get(index) {
+					pick(label.clone());
 				}
-				ComboBoxPick::Custom(text) => pick(text),
 			}
+			ComboBoxPick::Custom(text) => pick(text),
 		};
 
 		ComboBox::new(id, state)
@@ -1071,23 +1062,21 @@ fn clause_row(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 			.class("rounded-md px-1.5 text-sm text-[var(--admin-ink-3)] cursor-pointer")
 			.test_id("remove-clause")
 			.on_press(move || {
-				writing.reshape(|sentence| {
-					match slot {
-						Slot::Part(part, at) => {
-							if let Some(clauses) = sentence.parts.get_mut(part) {
-								if at < clauses.len() {
-									clauses.remove(at);
-								}
+				writing.reshape(|sentence| match slot {
+					Slot::Part(part, at) => {
+						if let Some(clauses) = sentence.parts.get_mut(part) {
+							if at < clauses.len() {
+								clauses.remove(at);
+							}
 
-								if clauses.is_empty() {
-									sentence.parts.remove(part);
-								}
+							if clauses.is_empty() {
+								sentence.parts.remove(part);
 							}
 						}
-						Slot::Unless(at) => {
-							if at < sentence.unless.len() {
-								sentence.unless.remove(at);
-							}
+					}
+					Slot::Unless(at) => {
+						if at < sentence.unless.len() {
+							sentence.unless.remove(at);
 						}
 					}
 				});
@@ -1102,12 +1091,10 @@ fn predicate(writing: Writing, slot: Slot, clause: &Clause) -> Vec<Element> {
 	let keys: Vec<Choice> = if device {
 		audience::device_keys()
 			.into_iter()
-			.map(|key| {
-				Choice {
-					label: key.to_owned(),
-					detail: String::new(),
-					targetable: true,
-				}
+			.map(|key| Choice {
+				label: key.to_owned(),
+				detail: String::new(),
+				targetable: true,
 			})
 			.collect()
 	} else {
@@ -1140,12 +1127,10 @@ fn predicate(writing: Writing, slot: Slot, clause: &Clause) -> Vec<Element> {
 	});
 	let ops: Vec<Choice> = Op::ALL
 		.iter()
-		.map(|op| {
-			Choice {
-				label: op.words().to_owned(),
-				detail: String::new(),
-				targetable: true,
-			}
+		.map(|op| Choice {
+			label: op.words().to_owned(),
+			detail: String::new(),
+			targetable: true,
 		})
 		.collect();
 	let mut op = Picker::new(slot.id("op"), "Comparison", clause.op.words(), ops);
@@ -1215,12 +1200,10 @@ fn value_picker(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 		let options = if platform {
 			audience::platforms()
 				.into_iter()
-				.map(|name| {
-					Choice {
-						label: name.to_owned(),
-						detail: String::new(),
-						targetable: true,
-					}
+				.map(|name| Choice {
+					label: name.to_owned(),
+					detail: String::new(),
+					targetable: true,
 				})
 				.collect()
 		} else {
@@ -1245,10 +1228,8 @@ fn value_picker(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 		picker.filter = false;
 		picker.typed = Typed::Custom;
 		picker.empty = "No one holds a value like this yet";
-		picker.fetch = (!clause.key.is_empty()).then(|| {
-			ChoicesOf::Values {
-				key: clause.key.clone(),
-			}
+		picker.fetch = (!clause.key.is_empty()).then(|| ChoicesOf::Values {
+			key: clause.key.clone(),
 		});
 		picker
 	};
@@ -1391,21 +1372,19 @@ fn people(writing: Writing, draft: &Draft, fields: &AudienceFields) -> Element {
 	}
 
 	match (checked, field.error_element()) {
-		(Ok(people), _) => {
-			column.child(
-				Text(match people.len() {
-					1 => "1 person named.".to_owned(),
-					n => {
-						format!(
-							"{} people named.",
-							crate::analytics::format::thousands(n as u64)
-						)
-					}
-				})
-				.class(style::LABEL)
-				.test_id("people-count"),
-			)
-		}
+		(Ok(people), _) => column.child(
+			Text(match people.len() {
+				1 => "1 person named.".to_owned(),
+				n => {
+					format!(
+						"{} people named.",
+						crate::analytics::format::thousands(n as u64)
+					)
+				}
+			})
+			.class(style::LABEL)
+			.test_id("people-count"),
+		),
 		(Err(_), Some(error)) => {
 			column.child(error.class("text-xs font-semibold").class(Tone::Bad.text()))
 		}

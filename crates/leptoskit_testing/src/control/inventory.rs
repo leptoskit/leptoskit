@@ -78,13 +78,11 @@ impl DeviceKind {
 			Self::AndroidDevice | Self::AndroidEmulator => Some(TargetKind::Android),
 			// Boot the AVD first; then target its emulator-PORT serial.
 			Self::AndroidAvd => None,
-			Self::Host => {
-				Some(match std::env::consts::OS {
-					"macos" => TargetKind::Macos,
-					"windows" => TargetKind::Windows,
-					_ => TargetKind::Linux,
-				})
-			}
+			Self::Host => Some(match std::env::consts::OS {
+				"macos" => TargetKind::Macos,
+				"windows" => TargetKind::Windows,
+				_ => TargetKind::Linux,
+			}),
 			Self::WebBrowser => Some(TargetKind::Web),
 		}
 	}
@@ -225,13 +223,11 @@ pub fn parse_simulators(output: &str) -> Vec<Device> {
 			devices
 				.into_iter()
 				.filter(|device| device.available)
-				.map(move |device| {
-					Device {
-						id: device.udid,
-						name: format!("{} (iOS {version})", device.name),
-						kind: DeviceKind::IosSimulator,
-						state: device.state,
-					}
+				.map(move |device| Device {
+					id: device.udid,
+					name: format!("{} (iOS {version})", device.name),
+					kind: DeviceKind::IosSimulator,
+					state: device.state,
 				})
 		})
 		.collect()
@@ -423,13 +419,11 @@ pub fn parse_avds(output: &str) -> Vec<Device> {
 		.lines()
 		.map(str::trim)
 		.filter(|name| !name.is_empty())
-		.map(|name| {
-			Device {
-				id: name.to_owned(),
-				name: name.to_owned(),
-				kind: DeviceKind::AndroidAvd,
-				state: "shutdown".to_owned(),
-			}
+		.map(|name| Device {
+			id: name.to_owned(),
+			name: name.to_owned(),
+			kind: DeviceKind::AndroidAvd,
+			state: "shutdown".to_owned(),
 		})
 		.collect()
 }

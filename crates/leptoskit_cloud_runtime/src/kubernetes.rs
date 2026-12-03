@@ -84,18 +84,16 @@ pub fn worker_rbac(
 	namespace: &str,
 	service_account: &str,
 ) -> (rbac::ClusterRole, rbac::ClusterRoleBinding) {
-	let rule = |group: &str, resources: &[&str], verbs: &[&str]| {
-		rbac::PolicyRule {
-			api_groups: Some(vec![group.to_owned()]),
-			resources: Some(
-				resources
-					.iter()
-					.map(|resource| (*resource).to_owned())
-					.collect(),
-			),
-			verbs: verbs.iter().map(|verb| (*verb).to_owned()).collect(),
-			..Default::default()
-		}
+	let rule = |group: &str, resources: &[&str], verbs: &[&str]| rbac::PolicyRule {
+		api_groups: Some(vec![group.to_owned()]),
+		resources: Some(
+			resources
+				.iter()
+				.map(|resource| (*resource).to_owned())
+				.collect(),
+		),
+		verbs: verbs.iter().map(|verb| (*verb).to_owned()).collect(),
+		..Default::default()
 	};
 	let name = "leptoskit-cloud-runtime";
 	let permissions = rbac::ClusterRole {
@@ -1189,13 +1187,13 @@ pub fn manifests(
 		if !process.secret_env.is_empty() {
 			let mut checksum = Sha256::new();
 			for key in process.secret_env.values() {
-				let value = secrets.get(key).ok_or_else(|| {
-					ManifestError::MissingSecret {
+				let value = secrets
+					.get(key)
+					.ok_or_else(|| ManifestError::MissingSecret {
 						process: process.name.clone(),
 						key: key.clone(),
 						variable: String::new(),
-					}
-				})?;
+					})?;
 				checksum.update((key.len() as u64).to_be_bytes());
 				checksum.update(key);
 				checksum.update((value.len() as u64).to_be_bytes());
@@ -1541,11 +1539,9 @@ fn ingress_policy_for(
 					.as_ref()
 					.map_or("", |addon| addon.namespace.as_str()),
 			);
-			peer.pod_selector = cluster.keda_http.as_ref().map(|addon| {
-				meta::LabelSelector {
-					match_labels: Some(addon.interceptor_labels.clone()),
-					match_expressions: None,
-				}
+			peer.pod_selector = cluster.keda_http.as_ref().map(|addon| meta::LabelSelector {
+				match_labels: Some(addon.interceptor_labels.clone()),
+				match_expressions: None,
 			});
 			peer
 		} else {
@@ -1783,13 +1779,13 @@ fn secret_objects(
 		}
 		let mut data = BTreeMap::new();
 		for (variable, key) in &process.secret_env {
-			let value = secrets.get(key).ok_or_else(|| {
-				ManifestError::MissingSecret {
+			let value = secrets
+				.get(key)
+				.ok_or_else(|| ManifestError::MissingSecret {
 					process: process.name.clone(),
 					variable: variable.clone(),
 					key: key.clone(),
-				}
-			})?;
+				})?;
 			// ByteString serializes as base64, the one form a secret value
 			// ever takes outside the vault.
 			data.insert(key.clone(), ByteString(value.as_bytes().to_vec()));
@@ -1803,13 +1799,13 @@ fn secret_objects(
 		}));
 	}
 	if let Some(db) = &spec.database {
-		let password = secrets.get(&db.secret_key).ok_or_else(|| {
-			ManifestError::MissingSecret {
+		let password = secrets
+			.get(&db.secret_key)
+			.ok_or_else(|| ManifestError::MissingSecret {
 				process: "db".to_owned(),
 				variable: "password".to_owned(),
 				key: db.secret_key.clone(),
-			}
-		})?;
+			})?;
 		let data = BTreeMap::from([
 			(
 				"username".to_owned(),
@@ -1879,14 +1875,12 @@ fn cluster_tolerations(cluster: &ClusterProfile) -> Option<Vec<core::Toleration>
 		cluster
 			.tenant_tolerations
 			.iter()
-			.map(|toleration| {
-				core::Toleration {
-					key: Some(toleration.key.clone()),
-					operator: Some(toleration.operator.clone()),
-					value: toleration.value.clone(),
-					effect: Some(toleration.effect.clone()),
-					toleration_seconds: None,
-				}
+			.map(|toleration| core::Toleration {
+				key: Some(toleration.key.clone()),
+				operator: Some(toleration.operator.clone()),
+				value: toleration.value.clone(),
+				effect: Some(toleration.effect.clone()),
+				toleration_seconds: None,
 			})
 			.collect()
 	})
@@ -1909,16 +1903,17 @@ fn dedicated_cnpg_cluster(
 				node_selector,
 				tolerations,
 			});
-	let backup = db.backup_bucket.as_ref().map(|destination_path| {
-		CnpgBackup {
+	let backup = db
+		.backup_bucket
+		.as_ref()
+		.map(|destination_path| CnpgBackup {
 			barman_object_store: CnpgBarmanObjectStore {
 				destination_path: destination_path.clone(),
 				wal: CnpgWalConfig {
 					compression: "gzip",
 				},
 			},
-		}
-	});
+		});
 	let resources = core::ResourceRequirements {
 		limits: Some(BTreeMap::from([
 			("cpu".to_owned(), cpu_millis(db.cpu_millis)),
@@ -2116,14 +2111,12 @@ fn pod_spec(policy: &Policy, cluster: &ClusterProfile, process: &Process) -> cor
 		cluster
 			.tenant_tolerations
 			.iter()
-			.map(|toleration| {
-				core::Toleration {
-					key: Some(toleration.key.clone()),
-					operator: Some(toleration.operator.clone()),
-					value: toleration.value.clone(),
-					effect: Some(toleration.effect.clone()),
-					toleration_seconds: None,
-				}
+			.map(|toleration| core::Toleration {
+				key: Some(toleration.key.clone()),
+				operator: Some(toleration.operator.clone()),
+				value: toleration.value.clone(),
+				effect: Some(toleration.effect.clone()),
+				toleration_seconds: None,
 			})
 			.collect()
 	});
@@ -2216,12 +2209,10 @@ fn container_env(process: &Process) -> Vec<core::EnvVar> {
 	process
 		.env
 		.iter()
-		.map(|(name, value)| {
-			core::EnvVar {
-				name: name.clone(),
-				value: Some(value.clone()),
-				value_from: None,
-			}
+		.map(|(name, value)| core::EnvVar {
+			name: name.clone(),
+			value: Some(value.clone()),
+			value_from: None,
 		})
 		.collect()
 }
@@ -2291,12 +2282,10 @@ fn container_mounts(process: &Process) -> Vec<core::VolumeMount> {
 			..Default::default()
 		});
 	}
-	mounts.extend(process.volumes.iter().map(|volume| {
-		core::VolumeMount {
-			name: volume.name.clone(),
-			mount_path: volume.mount_path.clone(),
-			..Default::default()
-		}
+	mounts.extend(process.volumes.iter().map(|volume| core::VolumeMount {
+		name: volume.name.clone(),
+		mount_path: volume.mount_path.clone(),
+		..Default::default()
 	}));
 	mounts
 }
@@ -2313,15 +2302,13 @@ fn pod_volumes(process: &Process, cluster: &ClusterProfile) -> Vec<core::Volume>
 			..Default::default()
 		});
 	}
-	volumes.extend(process.volumes.iter().map(|volume| {
-		core::Volume {
-			name: volume.name.clone(),
-			persistent_volume_claim: Some(core::PersistentVolumeClaimVolumeSource {
-				claim_name: claim_name(process, volume),
-				read_only: None,
-			}),
-			..Default::default()
-		}
+	volumes.extend(process.volumes.iter().map(|volume| core::Volume {
+		name: volume.name.clone(),
+		persistent_volume_claim: Some(core::PersistentVolumeClaimVolumeSource {
+			claim_name: claim_name(process, volume),
+			read_only: None,
+		}),
+		..Default::default()
 	}));
 	volumes
 }
@@ -2453,13 +2440,11 @@ fn keda_objects(
 	// product.
 	let rules = routes
 		.iter()
-		.map(|route| {
-			HttpRule {
-				hosts: vec![route.hostname.clone()],
-				paths: vec![HttpPath {
-					value: route.path_prefix.clone(),
-				}],
-			}
+		.map(|route| HttpRule {
+			hosts: vec![route.hostname.clone()],
+			paths: vec![HttpPath {
+				value: route.path_prefix.clone(),
+			}],
 		})
 		.collect();
 	// ScaledObject and external-push metadata, at this exact add-on version:
@@ -2718,11 +2703,13 @@ fn host_tls(
 					None,
 				));
 			}
-			let issuer = cluster.cluster_issuer.as_ref().ok_or_else(|| {
-				ManifestError::NoIssuer {
-					hostname: hostname.to_owned(),
-				}
-			})?;
+			let issuer =
+				cluster
+					.cluster_issuer
+					.as_ref()
+					.ok_or_else(|| ManifestError::NoIssuer {
+						hostname: hostname.to_owned(),
+					})?;
 			Ok((
 				Some(networking::IngressTLS {
 					hosts: Some(vec![hostname.to_owned()]),

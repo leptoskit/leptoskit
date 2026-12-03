@@ -23,5 +23,7 @@ pub fn navigator() -> Stack<Route> {
 /// Wraps the matched route in the app's frame.
 #[component]
 pub fn Layout(children: Children) -> Element {
-	view! { <View class="flex-1 bg-white dark:bg-slate-950">{children}</View> }
+	View()
+		.class("flex-1 bg-white dark:bg-slate-950")
+		.children(children)
 }

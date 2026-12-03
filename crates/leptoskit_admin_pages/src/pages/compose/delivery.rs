@@ -352,12 +352,10 @@ fn wall_field(
 	}
 
 	match writing.filter(|_| editable) {
-		Some(writing) => {
-			input.on_change(move |text| {
-				let text = text.to_owned();
-				writing.edit_delivery(move |fields| set(fields, text));
-			})
-		}
+		Some(writing) => input.on_change(move |text| {
+			let text = text.to_owned();
+			writing.edit_delivery(move |fields| set(fields, text));
+		}),
 		None => input,
 	}
 }

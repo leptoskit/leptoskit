@@ -12,7 +12,7 @@ client_package = "exact_examples"
 features = ["csr"]
 
 [lint]
-markup = "view"
+markup = "builder"
 
 [lint.rules]
 markup_style = "deny"

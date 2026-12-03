@@ -649,8 +649,7 @@ impl FakeIdp {
 			serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
 		UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public)
 			.verify(signed.as_bytes(), &signature)
-			.is_ok()
-			&& claims["sub"] == grant.client_id
+			.is_ok() && claims["sub"] == grant.client_id
 			&& claims["aud"] == "https://appleid.apple.com"
 	}
 
@@ -681,18 +680,16 @@ impl FakeIdp {
 		}
 
 		match request.method {
-			"GET" if request.url == "https://sso.example/.well-known/openid-configuration" => {
-				(
-					200,
-					json!({
-						"issuer": ISSUER,
-						"authorization_endpoint": "https://sso.example/authorize",
-						"token_endpoint": "https://sso.example/token",
-						"jwks_uri": "https://sso.example/jwks",
-						"revocation_endpoint": "https://sso.example/revoke",
-					}),
-				)
-			}
+			"GET" if request.url == "https://sso.example/.well-known/openid-configuration" => (
+				200,
+				json!({
+					"issuer": ISSUER,
+					"authorization_endpoint": "https://sso.example/authorize",
+					"token_endpoint": "https://sso.example/token",
+					"jwks_uri": "https://sso.example/jwks",
+					"revocation_endpoint": "https://sso.example/revoke",
+				}),
+			),
 
 			"GET" if KEY_SETS.contains(&request.url.as_str()) => (200, self.jwks()),
 			"GET" if host == "login.microsoftonline.com" => (200, self.jwks()),
@@ -777,12 +774,10 @@ fn client_credentials(
 ) -> (Option<String>, Option<String>) {
 	match basic {
 		Some((id, secret)) => (Some(id.clone()), Some(secret.clone())),
-		None => {
-			(
-				form.get(grant.spec.client_param).cloned(),
-				form.get("client_secret").cloned(),
-			)
-		}
+		None => (
+			form.get(grant.spec.client_param).cloned(),
+			form.get("client_secret").cloned(),
+		),
 	}
 }
 

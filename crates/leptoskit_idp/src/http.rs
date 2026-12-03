@@ -587,11 +587,9 @@ fn redirect(to: &str) -> Response {
 		Ok(location) => {
 			no_store((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response())
 		}
-		Err(_) => {
-			error_page(&IdpError::invalid_request(
-				"the redirect isn't a valid address",
-			))
-		}
+		Err(_) => error_page(&IdpError::invalid_request(
+			"the redirect isn't a valid address",
+		)),
 	}
 }
 
@@ -1019,14 +1017,12 @@ async fn userinfo(State(idp): State<Idp>, method: Method, headers: HeaderMap) ->
 	match idp.userinfo(&access).await {
 		Ok(claims) => no_store(Json(claims).into_response()),
 
-		Err(error) if error.code() == "insufficient_scope" => {
-			challenge(
-				scheme,
-				StatusCode::FORBIDDEN,
-				"insufficient_scope",
-				Some("openid"),
-			)
-		}
+		Err(error) if error.code() == "insufficient_scope" => challenge(
+			scheme,
+			StatusCode::FORBIDDEN,
+			"insufficient_scope",
+			Some("openid"),
+		),
 
 		Err(error) => json_error(&error),
 	}

@@ -276,11 +276,9 @@ impl Idp {
 			.client(client_id)
 			.await?
 			.ok_or_else(IdpError::invalid_client)?;
-		let secret_matches = |secret: Option<&String>| {
-			match (secret, &client.secret_hash) {
-				(Some(secret), Some(hash)) => secrets::matches(secret, hash),
-				_ => false,
-			}
+		let secret_matches = |secret: Option<&String>| match (secret, &client.secret_hash) {
+			(Some(secret), Some(hash)) => secrets::matches(secret, hash),
+			_ => false,
 		};
 
 		let authenticated = match client.auth_method {
@@ -468,11 +466,9 @@ pub(crate) fn check_authentication(
 		(ClientAuth::PrivateKeyJwt, Some(jwks)) => {
 			crate::assertions::check_jwks(jwks).map_err(metadata)
 		}
-		(ClientAuth::PrivateKeyJwt, None) => {
-			Err(metadata(
-				"a private_key_jwt app must register its public keys",
-			))
-		}
+		(ClientAuth::PrivateKeyJwt, None) => Err(metadata(
+			"a private_key_jwt app must register its public keys",
+		)),
 		(_, Some(_)) => Err(metadata("only a private_key_jwt app registers keys")),
 		(_, None) => Ok(()),
 	}

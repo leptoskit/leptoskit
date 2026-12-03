@@ -459,12 +459,10 @@ pub(crate) fn inherited<T: Table>(access: &Access, action: Action) -> Option<Exp
 
 	let rule = match action {
 		Action::Select => rule,
-		_ => {
-			match (supertype.condition)(access, Action::Select) {
-				Some(select) => select & rule,
-				None => rule,
-			}
-		}
+		_ => match (supertype.condition)(access, Action::Select) {
+			Some(select) => select & rule,
+			None => rule,
+		},
 	};
 
 	Some(supertype.within(T::KEY[0], rule))

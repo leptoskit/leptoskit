@@ -40,11 +40,11 @@ pub struct FormatArgs {
 	/// `'**/fixtures/**'`. Repeatable.
 	#[arg(long, value_name = "GLOB")]
 	pub exclude: Vec<String>,
-	/// Use stable rustfmt instead of nightly.
+	/// Use stable rustfmt explicitly.
 	#[arg(long, conflicts_with = "toolchain")]
 	pub stable: bool,
 	/// The rustup toolchain whose rustfmt to use, instead of the configured
-	/// `rustfmt_toolchain` (nightly by default).
+	/// `rustfmt_toolchain` (stable by default).
 	#[arg(long, value_name = "TOOLCHAIN")]
 	pub toolchain: Option<String>,
 	/// Format every file, ignoring the record of files already formatted.
@@ -111,19 +111,15 @@ fn run_stdin(args: &FormatArgs) -> Result<Outcome, FormatError> {
 	let mut source = String::new();
 	std::io::stdin()
 		.read_to_string(&mut source)
-		.map_err(|source| {
-			FormatError::Io {
-				path: PathBuf::from("<stdin>"),
-				source,
-			}
+		.map_err(|source| FormatError::Io {
+			path: PathBuf::from("<stdin>"),
+			source,
 		})?;
 
 	let path = match &args.stdin_filepath {
 		Some(path) => path.clone(),
-		None => {
-			std::env::current_dir()
-				.map_or_else(|_| PathBuf::from("stdin.rs"), |dir| dir.join("stdin.rs"))
-		}
+		None => std::env::current_dir()
+			.map_or_else(|_| PathBuf::from("stdin.rs"), |dir| dir.join("stdin.rs")),
 	};
 
 	let settings = Settings::for_path(&path)?;
@@ -162,11 +158,9 @@ fn run_stdin(args: &FormatArgs) -> Result<Outcome, FormatError> {
 
 	std::io::stdout()
 		.write_all(output.text.as_bytes())
-		.map_err(|source| {
-			FormatError::Io {
-				path: PathBuf::from("<stdout>"),
-				source,
-			}
+		.map_err(|source| FormatError::Io {
+			path: PathBuf::from("<stdout>"),
+			source,
 		})?;
 	Ok(Outcome::Formatted)
 }

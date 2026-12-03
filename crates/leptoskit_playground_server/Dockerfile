@@ -1,5 +1,4 @@
-FROM rustlang/rust:nightly-2026-10-21 AS build
-ENV RUSTUP_TOOLCHAIN=nightly-2026-10-21
+FROM rust:1.98.0-trixie AS build
 WORKDIR /repo
 COPY . .
 RUN CARGO_BUILD_JOBS=4 cargo build --locked --release -p leptoskit_playground_server --bins

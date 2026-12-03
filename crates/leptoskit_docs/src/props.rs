@@ -39,30 +39,26 @@ impl<'a> Props<'a> {
 	) -> Result<Self, PropError> {
 		let attributes = attributes
 			.iter()
-			.map(|attribute| {
-				match attribute {
-					AttributeContent::Property(property) => {
-						let value = match &property.value {
-							None => "true".to_owned(),
-							Some(AttributeValue::Literal(value)) => value.clone(),
-							Some(AttributeValue::Expression(expression)) => {
-								expression.value.trim().to_owned()
-							}
-						};
+			.map(|attribute| match attribute {
+				AttributeContent::Property(property) => {
+					let value = match &property.value {
+						None => "true".to_owned(),
+						Some(AttributeValue::Literal(value)) => value.clone(),
+						Some(AttributeValue::Expression(expression)) => {
+							expression.value.trim().to_owned()
+						}
+					};
 
-						Ok(Attribute {
-							name: property.name.clone(),
-							value,
-							read: Cell::new(false),
-						})
-					}
-					AttributeContent::Expression(expression) => {
-						Err(PropError::new(format!(
-							"spread attributes such as `{{{}}}` are not supported",
-							expression.value.trim()
-						)))
-					}
+					Ok(Attribute {
+						name: property.name.clone(),
+						value,
+						read: Cell::new(false),
+					})
 				}
+				AttributeContent::Expression(expression) => Err(PropError::new(format!(
+					"spread attributes such as `{{{}}}` are not supported",
+					expression.value.trim()
+				))),
 			})
 			.collect::<Result<_, _>>()?;
 

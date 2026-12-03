@@ -60,15 +60,13 @@ impl Backend for Composite {
 			.iter()
 			.fold(Capabilities::NONE, |capabilities, &mode| {
 				match self.owner(mode) {
-					Some(index) => {
-						capabilities.with(
-							mode,
-							self.backends[index]
-								.capabilities()
-								.features(mode)
-								.unwrap_or_default(),
-						)
-					}
+					Some(index) => capabilities.with(
+						mode,
+						self.backends[index]
+							.capabilities()
+							.features(mode)
+							.unwrap_or_default(),
+					),
 					None => capabilities,
 				}
 			})

@@ -376,13 +376,11 @@ async fn client(
 				for update in transition.updates {
 					let rows = match update.update {
 						Update::Ok(value) => value.as_array().cloned().unwrap_or_default(),
-						Update::Patch(patch) => {
-							patch
-								.upsert
-								.into_iter()
-								.map(|upsert| upsert.value)
-								.collect()
-						}
+						Update::Patch(patch) => patch
+							.upsert
+							.into_iter()
+							.map(|upsert| upsert.value)
+							.collect(),
 						Update::Err(error) => {
 							totals.error(format!("update: {error}"));
 							Vec::new()

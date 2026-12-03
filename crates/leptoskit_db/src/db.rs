@@ -253,12 +253,10 @@ impl Db {
 	pub async fn begin_serializable(&self) -> Result<Tx> {
 		let inner = match &*self.pool {
 			#[cfg(feature = "postgres")]
-			Pool::Postgres(pool) => {
-				TxInner::Postgres(
-					pool.begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
-						.await?,
-				)
-			}
+			Pool::Postgres(pool) => TxInner::Postgres(
+				pool.begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
+					.await?,
+			),
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(pool) => TxInner::Sqlite(pool.begin().await?),
 		};
@@ -416,12 +414,12 @@ impl Db {
 			})
 			.await?;
 
-		Ok(rows.into_iter().find_map(|row| {
-			match row.into_iter().next() {
+		Ok(rows
+			.into_iter()
+			.find_map(|row| match row.into_iter().next() {
 				Some(Value::Text(schema)) => Some(schema),
 				_ => None,
-			}
-		}))
+			}))
 	}
 
 	/// Whether the database has a table named `name`, outside any
@@ -466,11 +464,9 @@ impl Db {
 
 		Ok(rows
 			.into_iter()
-			.filter_map(|row| {
-				match row.into_iter().next() {
-					Some(Value::Text(name)) => Some(name),
-					_ => None,
-				}
+			.filter_map(|row| match row.into_iter().next() {
+				Some(Value::Text(name)) => Some(name),
+				_ => None,
 			})
 			.collect())
 	}
@@ -543,15 +539,11 @@ impl Db {
 	pub async fn try_advisory_lock(&self, key: i64) -> Result<Option<AdvisoryLock>> {
 		match &*self.pool {
 			#[cfg(feature = "postgres")]
-			Pool::Postgres(pool) => {
-				Ok(crate::postgres::try_advisory_lock(pool.url(), key)
-					.await?
-					.map(|client| {
-						AdvisoryLock {
-							inner: AdvisoryLockInner::Postgres(client),
-						}
-					}))
-			}
+			Pool::Postgres(pool) => Ok(crate::postgres::try_advisory_lock(pool.url(), key)
+				.await?
+				.map(|client| AdvisoryLock {
+					inner: AdvisoryLockInner::Postgres(client),
+				})),
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(_) => {
 				let _ = key;
@@ -774,12 +766,10 @@ impl Read for Db {
 
 		match &*self.pool {
 			#[cfg(feature = "postgres")]
-			Pool::Postgres(pool) => {
-				match self.row_settings()? {
-					Some(settings) => pool.fetch_secured(&settings, statement).await,
-					None => pool.fetch(statement).await,
-				}
-			}
+			Pool::Postgres(pool) => match self.row_settings()? {
+				Some(settings) => pool.fetch_secured(&settings, statement).await,
+				None => pool.fetch(statement).await,
+			},
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(pool) => pool.fetch(statement).await,
 		}
@@ -790,12 +780,10 @@ impl Connection for Db {
 	async fn execute(&self, statement: Statement) -> Result<u64> {
 		match &*self.pool {
 			#[cfg(feature = "postgres")]
-			Pool::Postgres(pool) => {
-				match self.row_settings()? {
-					Some(settings) => pool.execute_secured(&settings, statement).await,
-					None => pool.execute(statement).await,
-				}
-			}
+			Pool::Postgres(pool) => match self.row_settings()? {
+				Some(settings) => pool.execute_secured(&settings, statement).await,
+				None => pool.execute(statement).await,
+			},
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(pool) => pool.execute(statement).await,
 		}

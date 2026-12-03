@@ -588,25 +588,21 @@ fn attaching_refuses_cycles_and_removing_takes_the_subtree() {
 fn scenes_hold_a_bounded_number_of_nodes_and_events() {
 	let mut world = World::new();
 	let spawns: Vec<Op> = (0..MAX_NODES as u32 + 10)
-		.map(|id| {
-			Op::Spawn {
-				node: NodeId(id),
-				asset: None,
-				parent: None,
-			}
+		.map(|id| Op::Spawn {
+			node: NodeId(id),
+			asset: None,
+			parent: None,
 		})
 		.collect();
 	world.apply(spawns);
 	assert_eq!(world.node_count(), MAX_NODES);
 
 	let raycasts: Vec<Op> = (0..MAX_PENDING_EVENTS as u32 + 5)
-		.map(|request| {
-			Op::Raycast {
-				request: RequestId(request),
-				origin: [0.0; 3],
-				direction: [0.0, 0.0, -1.0],
-				max_distance: 1.0,
-			}
+		.map(|request| Op::Raycast {
+			request: RequestId(request),
+			origin: [0.0; 3],
+			direction: [0.0, 0.0, -1.0],
+			max_distance: 1.0,
 		})
 		.collect();
 	world.apply(raycasts);

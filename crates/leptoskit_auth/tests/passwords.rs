@@ -615,11 +615,9 @@ async fn the_routes_sign_in_with_a_cookie_and_name_what_went_wrong() {
 			.clone()
 			.oneshot(request.body(Body::from(body.to_string())).unwrap())
 	};
-	let json = |response: axum::response::Response| {
-		async move {
-			let bytes = response.into_body().collect().await.unwrap().to_bytes();
-			serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default()
-		}
+	let json = |response: axum::response::Response| async move {
+		let bytes = response.into_body().collect().await.unwrap().to_bytes();
+		serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default()
 	};
 
 	let settings = json(

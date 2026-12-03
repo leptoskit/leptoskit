@@ -24,18 +24,22 @@ pub fn Page(route: &Note, navigation: &Navigation) -> Element {
 	let reply = Compose {
 		reply_to: Some(route.note),
 	};
-	view! {
-		<View class="gap-4 p-4">
-			<NoteCard note=route.note highlight=route.highlight />
-			{navigation
+	View()
+		.class("gap-4 p-4")
+		.child(
+			NoteCard::builder()
+				.note(route.note)
+				.highlight(route.highlight)
+				.build()
+				.into_view(),
+		)
+		.child(
+			navigation
 				.link(reply, "Reply")
 				.class("p-3")
-				.child(view! { <Text>"Reply"</Text> })}
-			<Button on:press=move || {
-				back.back();
-			}>
-				"Back"
-			</Button>
-		</View>
-	}
+				.child(Text("Reply")),
+		)
+		.child(Button("Back").on_press(move || {
+			back.back();
+		}))
 }

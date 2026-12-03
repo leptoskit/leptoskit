@@ -515,11 +515,9 @@ pub struct Target {
 /// Every place search knows: the rail's screens, then the Learn pages.
 #[must_use]
 pub fn search_targets(viewer: &Viewer) -> Vec<Target> {
-	let target = |label: &str, path: &str| {
-		Target {
-			label: label.to_owned(),
-			href: format!("{BASE}{path}"),
-		}
+	let target = |label: &str, path: &str| Target {
+		label: label.to_owned(),
+		href: format!("{BASE}{path}"),
 	};
 	let mut targets = vec![
 		target("Overview", "/analytics/overview"),
@@ -751,10 +749,8 @@ impl Shell {
 						matches!(
 							page,
 							Page::Project(_)
-								| Page::Person(_)
-								| Page::Insight(_)
-								| Page::Notifications(_)
-								| Page::NotificationResults(_)
+								| Page::Person(_) | Page::Insight(_)
+								| Page::Notifications(_) | Page::NotificationResults(_)
 								| Page::Composer(_)
 						)
 					})

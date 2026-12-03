@@ -233,14 +233,12 @@ fn entry() -> impl Strategy<Value = Entry> {
 		"[a-z$_]{1,12}",
 		prop::collection::vec(("[a-z$_]{1,8}", value()), 0..5),
 	)
-		.prop_map(|(uuid, distinct_id, session_id, name, properties)| {
-			Entry {
-				uuid,
-				distinct_id,
-				session_id,
-				context: 0,
-				body: Body::Event { name, properties },
-			}
+		.prop_map(|(uuid, distinct_id, session_id, name, properties)| Entry {
+			uuid,
+			distinct_id,
+			session_id,
+			context: 0,
+			body: Body::Event { name, properties },
 		})
 }
 
@@ -408,12 +406,10 @@ fn a_typed_event_sends_values_without_names_and_round_trips() {
 		},
 		..typed.clone()
 	};
-	let batch = |entry: &Entry| {
-		Batch {
-			sent_at: SENT_AT,
-			contexts: vec![],
-			entries: vec![entry.clone()],
-		}
+	let batch = |entry: &Entry| Batch {
+		sent_at: SENT_AT,
+		contexts: vec![],
+		entries: vec![entry.clone()],
 	};
 	let bytes = wire::encode(&batch(&typed));
 	assert_eq!(

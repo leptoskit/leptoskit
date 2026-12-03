@@ -48,19 +48,17 @@ impl DatabaseError {
 				Error::PermissionDenied
 			}
 
-			Self::Sql(rusqlite::Error::SqliteFailure(error, _)) => {
-				match error.code {
-					rusqlite::ErrorCode::AuthorizationForStatementDenied
-					| rusqlite::ErrorCode::PermissionDenied => Error::PermissionDenied,
-					rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked => {
-						Error::Busy
-					}
-					rusqlite::ErrorCode::TooBig
-					| rusqlite::ErrorCode::OperationInterrupted
-					| rusqlite::ErrorCode::DiskFull => Error::TooLarge,
-					_ => Error::Native,
+			Self::Sql(rusqlite::Error::SqliteFailure(error, _)) => match error.code {
+				rusqlite::ErrorCode::AuthorizationForStatementDenied
+				| rusqlite::ErrorCode::PermissionDenied => Error::PermissionDenied,
+				rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked => {
+					Error::Busy
 				}
-			}
+				rusqlite::ErrorCode::TooBig
+				| rusqlite::ErrorCode::OperationInterrupted
+				| rusqlite::ErrorCode::DiskFull => Error::TooLarge,
+				_ => Error::Native,
+			},
 			_ => Error::Native,
 		}
 	}
@@ -193,13 +191,11 @@ impl Database {
 					ValueRef::Integer(value) => Value::Integer(value),
 					ValueRef::Real(value) if value.is_finite() => Value::Real(value),
 					ValueRef::Real(_) => return Err(Error::InvalidArgument.into()),
-					ValueRef::Text(value) => {
-						Value::Text(
-							std::str::from_utf8(value)
-								.map_err(|_| Error::InvalidArgument)?
-								.to_owned(),
-						)
-					}
+					ValueRef::Text(value) => Value::Text(
+						std::str::from_utf8(value)
+							.map_err(|_| Error::InvalidArgument)?
+							.to_owned(),
+					),
 					ValueRef::Blob(value) => Value::Blob(value.to_vec()),
 				});
 			}
@@ -581,16 +577,14 @@ impl Plugin for Database {
 		check_size(payload.len())?;
 
 		match method {
-			EXECUTE => {
-				self.execute(&Statement::decode(&payload)?)
-					.map(ExecuteResult::encode)
-					.map_err(|error| error.bridge_error())
-			}
-			QUERY => {
-				self.query(&Statement::decode(&payload)?)
-					.map_err(|error| error.bridge_error())?
-					.encode()
-			}
+			EXECUTE => self
+				.execute(&Statement::decode(&payload)?)
+				.map(ExecuteResult::encode)
+				.map_err(|error| error.bridge_error()),
+			QUERY => self
+				.query(&Statement::decode(&payload)?)
+				.map_err(|error| error.bridge_error())?
+				.encode(),
 			TRANSACTION => {
 				let mut decoder = Decoder::new(&payload);
 				let count = read_count(&mut decoder, MAX_STATEMENTS)?;

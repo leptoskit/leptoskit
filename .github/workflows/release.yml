@@ -105,7 +105,8 @@ jobs:
       - name: install monochange
         run: |
           set -euo pipefail
-          cargo install --locked --git https://github.com/monochange/monochange \
+          # monochange_classification uses `#![feature(coverage_attribute)]` upstream.
+          RUSTC_BOOTSTRAP=1 cargo install --locked --git https://github.com/monochange/monochange \
             --rev 4a1f2e77f28b817f04296590e9059990e6144c85 monochange
 
       - name: validate the release configuration
@@ -199,10 +200,12 @@ jobs:
           tool: cargo-binstall
 
       - name: install monochange
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cargo binstall --no-confirm --disable-strategies compile monochange@0.21.0 \
-            || cargo install --locked --version 0.21.0 monochange
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.21.0 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -328,10 +331,12 @@ jobs:
           tool: cargo-binstall
 
       - name: install monochange
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cargo binstall --no-confirm --disable-strategies compile monochange@0.21.0 \
-            || cargo install --locked --version 0.21.0 monochange
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.21.0 monochange
 
       - name: confirm the commit is a release commit
         id: record

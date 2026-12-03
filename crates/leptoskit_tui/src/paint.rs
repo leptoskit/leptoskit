@@ -527,11 +527,9 @@ impl Painter<'_> {
 				let bg = span.background.map_or(bg, TuiColor::from_packed);
 
 				let mut attrs = match span.font_weight {
-					Some(weight) => {
-						attrs
-							.without(Attributes::BOLD)
-							.union(Attributes::for_weight(weight))
-					}
+					Some(weight) => attrs
+						.without(Attributes::BOLD)
+						.union(Attributes::for_weight(weight)),
 					None => attrs,
 				};
 

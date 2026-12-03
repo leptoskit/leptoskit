@@ -1020,11 +1020,9 @@ pub(crate) fn catalogued(services: &Services, plan: &str) -> rpc::Result<String>
 /// `Invalid` (`invalid_days`) outside `1..=MAX_GRANT_DAYS`.
 pub(crate) fn check_days(days: Option<u32>) -> rpc::Result<()> {
 	match days {
-		Some(days) if !(1..=MAX_GRANT_DAYS).contains(&days) => {
-			Err(rpc::Error::invalid(format!(
-				"invalid_days: a grant runs between 1 and {MAX_GRANT_DAYS} days"
-			)))
-		}
+		Some(days) if !(1..=MAX_GRANT_DAYS).contains(&days) => Err(rpc::Error::invalid(format!(
+			"invalid_days: a grant runs between 1 and {MAX_GRANT_DAYS} days"
+		))),
 		_ => Ok(()),
 	}
 }

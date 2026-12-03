@@ -144,27 +144,23 @@ fn run(serve: Serve) -> Result<()> {
 	}
 
 	let analytics = match configured(analytics_url, "LEPTOSKIT_SERVICE_ANALYTICS_URL") {
-		Some(url) => {
-			Some(leptoskit_admin::AnalyticsService::new(
-				url,
-				std::env::var("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN").context(
-					"set LEPTOSKIT_SERVICE_ANALYTICS_TOKEN to the analytics service's token, the \
+		Some(url) => Some(leptoskit_admin::AnalyticsService::new(
+			url,
+			std::env::var("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN").context(
+				"set LEPTOSKIT_SERVICE_ANALYTICS_TOKEN to the analytics service's token, the \
 					 one the main site's server uses",
-				)?,
-			))
-		}
+			)?,
+		)),
 		None => None,
 	};
 	let notifications = match configured(notifications_url, "LEPTOSKIT_SERVICE_NOTIFICATIONS_URL") {
-		Some(url) => {
-			Some(leptoskit_admin::NotificationsService::new(
-				url,
-				std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN").context(
-					"set LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN to the notifications service's \
+		Some(url) => Some(leptoskit_admin::NotificationsService::new(
+			url,
+			std::env::var("LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN").context(
+				"set LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN to the notifications service's \
 					 token, the one the main site's server uses",
-				)?,
-			))
-		}
+			)?,
+		)),
 		None => None,
 	};
 	let client_dir = client_dir.or_else(|| {

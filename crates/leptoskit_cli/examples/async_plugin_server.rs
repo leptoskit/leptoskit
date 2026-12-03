@@ -31,22 +31,18 @@ async fn main() -> Result<()> {
 		.route("/large", get(|| async { vec![0_u8; 8193] }))
 		.route(
 			"/redirect",
-			get(|| {
-				async {
-					(
-						StatusCode::FOUND,
-						[(header::LOCATION, "http://denied.invalid/bytes")],
-					)
-				}
+			get(|| async {
+				(
+					StatusCode::FOUND,
+					[(header::LOCATION, "http://denied.invalid/bytes")],
+				)
 			}),
 		)
 		.route(
 			"/slow",
-			get(|| {
-				async {
-					tokio::time::sleep(Duration::from_secs(5)).await;
-					"late"
-				}
+			get(|| async {
+				tokio::time::sleep(Duration::from_secs(5)).await;
+				"late"
 			}),
 		)
 		.route("/echo", get(echo));
@@ -55,8 +51,9 @@ async fn main() -> Result<()> {
 }
 
 async fn echo(upgrade: WebSocketUpgrade) -> impl IntoResponse {
-	upgrade.max_message_size(8192).on_upgrade(|mut socket| {
-		async move {
+	upgrade
+		.max_message_size(8192)
+		.on_upgrade(|mut socket| async move {
 			while let Some(message) = socket.recv().await {
 				match message {
 					Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
@@ -75,6 +72,5 @@ async fn echo(upgrade: WebSocketUpgrade) -> impl IntoResponse {
 					Ok(_) => {}
 				}
 			}
-		}
-	})
+		})
 }

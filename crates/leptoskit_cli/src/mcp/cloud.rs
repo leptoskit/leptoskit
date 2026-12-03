@@ -355,20 +355,16 @@ fn call_solana_billing(name: &str, arguments: &Value) -> Value {
 				tx: str_arg(arguments, "tx_signature"),
 			}
 		}
-		"cloud_billing_solana_cancel_prepare" => {
-			SolanaBillingCommand::Cancel {
-				keypair: None,
-				submit: false,
-				rpc_url: None,
-			}
-		}
-		"cloud_billing_solana_resume_prepare" => {
-			SolanaBillingCommand::Resume {
-				keypair: None,
-				submit: false,
-				rpc_url: None,
-			}
-		}
+		"cloud_billing_solana_cancel_prepare" => SolanaBillingCommand::Cancel {
+			keypair: None,
+			submit: false,
+			rpc_url: None,
+		},
+		"cloud_billing_solana_resume_prepare" => SolanaBillingCommand::Resume {
+			keypair: None,
+			submit: false,
+			rpc_url: None,
+		},
 		other => return err_text(&format!("unknown cloud MCP tool: {other}")),
 	};
 	run_cloud(
@@ -405,26 +401,22 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 			run_cloud(arguments, CloudCommand::Deploy { detach })
 		}
 		"cloud_status" => run_cloud(arguments, CloudCommand::Status),
-		"cloud_logs" => {
-			run_cloud(
-				arguments,
-				CloudCommand::Logs {
-					follow: false,
-					process: str_arg(arguments, "process"),
-					since_minutes: u32_arg(arguments, "since_minutes"),
-					contains: str_arg(arguments, "contains"),
-					limit: u32_arg(arguments, "limit"),
-				},
-			)
-		}
-		"cloud_secrets_list" => {
-			run_cloud(
-				arguments,
-				CloudCommand::Secret {
-					command: SecretCommand::List,
-				},
-			)
-		}
+		"cloud_logs" => run_cloud(
+			arguments,
+			CloudCommand::Logs {
+				follow: false,
+				process: str_arg(arguments, "process"),
+				since_minutes: u32_arg(arguments, "since_minutes"),
+				contains: str_arg(arguments, "contains"),
+				limit: u32_arg(arguments, "limit"),
+			},
+		),
+		"cloud_secrets_list" => run_cloud(
+			arguments,
+			CloudCommand::Secret {
+				command: SecretCommand::List,
+			},
+		),
 		"cloud_invite_redeem" => {
 			let Some(code) = str_arg(arguments, "code") else {
 				return err_text("cloud_invite_redeem requires a non-empty `code` argument.");
@@ -445,14 +437,12 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 				},
 			)
 		}
-		"cloud_billing_status" => {
-			run_cloud(
-				arguments,
-				CloudCommand::Billing {
-					command: BillingCommand::Status,
-				},
-			)
-		}
+		"cloud_billing_status" => run_cloud(
+			arguments,
+			CloudCommand::Billing {
+				command: BillingCommand::Status,
+			},
+		),
 		"cloud_billing_solana_prepare"
 		| "cloud_billing_solana_verify"
 		| "cloud_billing_solana_cancel_prepare"

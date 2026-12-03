@@ -124,15 +124,11 @@ impl Devtools {
 		}
 
 		let drawn = flattener.translate(mutations);
-		changes.extend(drawn.iter().filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { id, .. } => {
-					Some(Change::Drawn {
-						id: id.index() as u64,
-					})
-				}
-				_ => None,
-			}
+		changes.extend(drawn.iter().filter_map(|mutation| match mutation {
+			Mutation::Create { id, .. } => Some(Change::Drawn {
+				id: id.index() as u64,
+			}),
+			_ => None,
 		}));
 		self.send(host, changes);
 		drawn
@@ -187,12 +183,10 @@ impl Devtools {
 			stack.extend_from_slice(surface.children(node));
 			let described = host
 				.wire_node(node)
-				.map_or_else(Described::default, |wire| {
-					Described {
-						classes: wire.class.clone(),
-						source: wire.source.clone(),
-						component: wire.component.clone(),
-					}
+				.map_or_else(Described::default, |wire| Described {
+					classes: wire.class.clone(),
+					source: wire.source.clone(),
+					component: wire.component.clone(),
 				});
 
 			if self.details.get(&node.index()) == Some(&described) {

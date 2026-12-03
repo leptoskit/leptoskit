@@ -156,18 +156,14 @@ fn shape(sentence: &Sentence) -> (Join, Vec<Vec<&Clause>>) {
 		.collect();
 
 	match parts.as_slice() {
-		[group] if group.len() > 1 => {
-			(
-				sentence.join.other(),
-				group.iter().map(|clause| vec![clause]).collect(),
-			)
-		}
-		_ => {
-			(
-				sentence.join,
-				parts.iter().map(|part| part.iter().collect()).collect(),
-			)
-		}
+		[group] if group.len() > 1 => (
+			sentence.join.other(),
+			group.iter().map(|clause| vec![clause]).collect(),
+		),
+		_ => (
+			sentence.join,
+			parts.iter().map(|part| part.iter().collect()).collect(),
+		),
 	}
 }
 
@@ -243,21 +239,17 @@ pub fn write(sentence: &Sentence) -> Written {
 	}
 
 	match Condition::parse(&text) {
-		Ok(condition) => {
-			Written {
-				text: condition.to_string(),
-				problem: None,
-			}
-		}
-		Err(error) => {
-			Written {
-				text,
-				problem: Some(Problem {
-					message: error.message,
-					offset: Some(error.offset),
-				}),
-			}
-		}
+		Ok(condition) => Written {
+			text: condition.to_string(),
+			problem: None,
+		},
+		Err(error) => Written {
+			text,
+			problem: Some(Problem {
+				message: error.message,
+				offset: Some(error.offset),
+			}),
+		},
 	}
 }
 
@@ -278,11 +270,9 @@ pub fn check(text: &str) -> Result<String, Problem> {
 
 	Condition::parse(text)
 		.map(|condition| condition.to_string())
-		.map_err(|error| {
-			Problem {
-				message: error.message,
-				offset: Some(error.offset),
-			}
+		.map_err(|error| Problem {
+			message: error.message,
+			offset: Some(error.offset),
 		})
 }
 
@@ -311,13 +301,11 @@ fn clause_of(condition: &Condition) -> Option<Clause> {
 		Condition::Device { key, test } => (Subject::Device, key.as_str().to_owned(), test),
 		_ => return None,
 	};
-	let ordering = |op: NumericOp| {
-		match op {
-			NumericOp::Less => Op::Less,
-			NumericOp::LessEq => Op::AtMost,
-			NumericOp::Greater => Op::More,
-			NumericOp::GreaterEq => Op::AtLeast,
-		}
+	let ordering = |op: NumericOp| match op {
+		NumericOp::Less => Op::Less,
+		NumericOp::LessEq => Op::AtMost,
+		NumericOp::Greater => Op::More,
+		NumericOp::GreaterEq => Op::AtLeast,
 	};
 	let (op, values) = match test {
 		Test::Equals(value) => (Op::Is, vec![value.clone()]),
@@ -379,12 +367,10 @@ fn join_of(condition: &Condition) -> Option<Join> {
 #[must_use]
 pub fn sentence_of(condition: &Condition) -> Option<Sentence> {
 	let (main, unless) = match condition {
-		Condition::And(left, right) => {
-			match right.as_ref() {
-				Condition::Not(inner) => (left.as_ref(), Some(inner.as_ref())),
-				_ => (condition, None),
-			}
-		}
+		Condition::And(left, right) => match right.as_ref() {
+			Condition::Not(inner) => (left.as_ref(), Some(inner.as_ref())),
+			_ => (condition, None),
+		},
 		_ => (condition, None),
 	};
 	let unless = match unless {
@@ -395,12 +381,10 @@ pub fn sentence_of(condition: &Condition) -> Option<Sentence> {
 	let join = join_of(main).unwrap_or_default();
 	let parts = chain(main, join)
 		.into_iter()
-		.map(|operand| {
-			match join_of(operand) {
-				Some(inner) if inner != join => clauses_of(operand, inner),
-				Some(_) => None,
-				None => clause_of(operand).map(|clause| vec![clause]),
-			}
+		.map(|operand| match join_of(operand) {
+			Some(inner) if inner != join => clauses_of(operand, inner),
+			Some(_) => None,
+			None => clause_of(operand).map(|clause| vec![clause]),
 		})
 		.collect::<Option<Vec<_>>>()?;
 
@@ -533,19 +517,15 @@ pub fn fields_of(target: Option<&SendTarget>) -> AudienceFields {
 	};
 
 	match target {
-		SendTarget::Everyone => {
-			AudienceFields {
-				kind: Some(AudienceKind::Everyone),
-				..AudienceFields::default()
-			}
-		}
-		SendTarget::Topic(topic) => {
-			AudienceFields {
-				kind: Some(AudienceKind::Topic),
-				topic: topic.clone(),
-				..AudienceFields::default()
-			}
-		}
+		SendTarget::Everyone => AudienceFields {
+			kind: Some(AudienceKind::Everyone),
+			..AudienceFields::default()
+		},
+		SendTarget::Topic(topic) => AudienceFields {
+			kind: Some(AudienceKind::Topic),
+			topic: topic.clone(),
+			..AudienceFields::default()
+		},
 		SendTarget::Condition(text) => {
 			let sentence = Condition::parse(text)
 				.ok()
@@ -559,17 +539,15 @@ pub fn fields_of(target: Option<&SendTarget>) -> AudienceFields {
 				..AudienceFields::default()
 			}
 		}
-		SendTarget::Recipients(people) => {
-			AudienceFields {
-				kind: Some(AudienceKind::People),
-				people: people
-					.iter()
-					.map(ToString::to_string)
-					.collect::<Vec<_>>()
-					.join("\n"),
-				..AudienceFields::default()
-			}
-		}
+		SendTarget::Recipients(people) => AudienceFields {
+			kind: Some(AudienceKind::People),
+			people: people
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join("\n"),
+			..AudienceFields::default()
+		},
 	}
 }
 

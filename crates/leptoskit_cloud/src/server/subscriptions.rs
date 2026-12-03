@@ -438,13 +438,12 @@ pub(crate) async fn checkout(
 	plan: String,
 ) -> rpc::Result<BillingLink> {
 	let services = services(cx.context())?;
-	let mut started = cx
-		.mutate(StartCheckout {
-			organization: organization.clone(),
-			plan: plan.clone(),
-			made: None,
-		})
-		.await?;
+	let mut started = Box::pin(cx.mutate(StartCheckout {
+		organization: organization.clone(),
+		plan: plan.clone(),
+		made: None,
+	}))
+	.await?;
 	let Some(config) = &services.shipping().payments else {
 		return Err(unavailable());
 	};
@@ -457,13 +456,12 @@ pub(crate) async fn checkout(
 			})
 			.await
 			.map_err(unreachable_provider)?;
-		started = cx
-			.mutate(StartCheckout {
-				organization,
-				plan,
-				made: Some(made),
-			})
-			.await?;
+		started = Box::pin(cx.mutate(StartCheckout {
+			organization,
+			plan,
+			made: Some(made),
+		}))
+		.await?;
 	}
 
 	let Some(customer) = &started.customer else {
@@ -588,30 +586,22 @@ fn reason(event: &Event) -> Reason {
 		"checkout.session.completed" | "checkout.session.async_payment_succeeded" => {
 			subscription(payments::reference(&object["subscription"]))
 		}
-		"invoice.paid" | "invoice.payment_failed" => {
-			subscription(
-				payments::reference(&object["parent"]["subscription_details"]["subscription"])
-					.or_else(|| payments::reference(&object["subscription"])),
-			)
-		}
-		"charge.refunded" => {
-			Reason::Risk {
-				action: "billing.refund",
-				charge: payments::reference(&object["id"]),
-			}
-		}
-		"charge.dispute.created" => {
-			Reason::Risk {
-				action: "billing.dispute",
-				charge: payments::reference(&object["charge"]),
-			}
-		}
-		"radar.early_fraud_warning.created" => {
-			Reason::Risk {
-				action: "billing.fraud_warning",
-				charge: payments::reference(&object["charge"]),
-			}
-		}
+		"invoice.paid" | "invoice.payment_failed" => subscription(
+			payments::reference(&object["parent"]["subscription_details"]["subscription"])
+				.or_else(|| payments::reference(&object["subscription"])),
+		),
+		"charge.refunded" => Reason::Risk {
+			action: "billing.refund",
+			charge: payments::reference(&object["id"]),
+		},
+		"charge.dispute.created" => Reason::Risk {
+			action: "billing.dispute",
+			charge: payments::reference(&object["charge"]),
+		},
+		"radar.early_fraud_warning.created" => Reason::Risk {
+			action: "billing.fraud_warning",
+			charge: payments::reference(&object["charge"]),
+		},
 		_ => Reason::Nothing,
 	}
 }
@@ -946,14 +936,12 @@ const RECONCILE_AT_ONCE: usize = 8;
 pub(crate) async fn reconcile_at_start(services: &Services) {
 	services
 		.reconciled_at_start()
-		.get_or_init(|| {
-			async {
-				if let Err(error) = reconcile_running(services).await {
-					eprintln!(
-						"leptoskit-cloud: couldn't ask the payment provider about every running \
+		.get_or_init(|| async {
+			if let Err(error) = reconcile_running(services).await {
+				eprintln!(
+					"leptoskit-cloud: couldn't ask the payment provider about every running \
 						 subscription at start: {error}"
-					);
-				}
+				);
 			}
 		})
 		.await;
@@ -996,10 +984,8 @@ async fn reconcile_running(services: &Services) -> rpc::Result<u64> {
 			.collect();
 		asked += u64::try_from(ids.len()).unwrap_or(u64::MAX);
 		futures::stream::iter(ids)
-			.for_each_concurrent(RECONCILE_AT_ONCE, |id| {
-				async move {
-					follow(services, config, &id, None).await;
-				}
+			.for_each_concurrent(RECONCILE_AT_ONCE, |id| async move {
+				follow(services, config, &id, None).await;
 			})
 			.await;
 
@@ -1371,14 +1357,12 @@ async fn deal_with(services: &Services, config: &PaymentsConfig, event: &Event) 
 			// event's. A note that can't be placed isn't asked for again:
 			// it changes nothing, and the provider keeps its own record.
 			let customer = match charge {
-				Some(charge) => {
-					config
-						.provider
-						.charge_customer(&charge)
-						.await
-						.ok()
-						.flatten()
-				}
+				Some(charge) => config
+					.provider
+					.charge_customer(&charge)
+					.await
+					.ok()
+					.flatten(),
 				None => None,
 			};
 			customer.map_or(Write::Nothing, |customer| Write::Note { action, customer })
@@ -1479,44 +1463,32 @@ pub(crate) fn map_solana_error(error: SolanaBillingError) -> rpc::Error {
 		SolanaBillingError::Rpc(SolanaRpcError::RpcError { code, message }) => {
 			rpc::Error::conflict(format!("solana_rpc_error: Solana RPC ({code}): {message}"))
 		}
-		SolanaBillingError::PlanNotConfigured(plan) => {
-			rpc::Error::conflict(format!(
-				"plan_not_sold: the `{plan}` plan isn't available for Solana subscriptions"
-			))
-		}
-		SolanaBillingError::SubscriptionAlreadyExists(_) => {
-			rpc::Error::conflict(
-				"already_subscribed: that wallet already has an on-chain subscription to this \
+		SolanaBillingError::PlanNotConfigured(plan) => rpc::Error::conflict(format!(
+			"plan_not_sold: the `{plan}` plan isn't available for Solana subscriptions"
+		)),
+		SolanaBillingError::SubscriptionAlreadyExists(_) => rpc::Error::conflict(
+			"already_subscribed: that wallet already has an on-chain subscription to this \
 				 plan; verify it instead",
-			)
-		}
-		SolanaBillingError::SubscriptionAlreadyCancelled => {
-			rpc::Error::conflict(
-				"already_cancelled: this Solana subscription is already scheduled to end at \
+		),
+		SolanaBillingError::SubscriptionAlreadyCancelled => rpc::Error::conflict(
+			"already_cancelled: this Solana subscription is already scheduled to end at \
 				 period end",
-			)
-		}
+		),
 		SolanaBillingError::SubscriptionNotCancelled => {
 			rpc::Error::conflict("not_cancelled: this Solana subscription is not cancelled")
 		}
 		SolanaBillingError::SubscriptionNotFoundOnChain(_)
-		| SolanaBillingError::AuthorityNotFoundOnChain(_) => {
-			rpc::Error::conflict(
-				"solana_subscription_not_found: no on-chain subscription delegation was found for \
+		| SolanaBillingError::AuthorityNotFoundOnChain(_) => rpc::Error::conflict(
+			"solana_subscription_not_found: no on-chain subscription delegation was found for \
 				 that wallet and plan",
-			)
-		}
-		SolanaBillingError::SubscriptionExpired => {
-			rpc::Error::conflict(
-				"solana_subscription_expired: that on-chain subscription has expired",
-			)
-		}
-		SolanaBillingError::SubscriptionStaleAuthority => {
-			rpc::Error::conflict(
-				"solana_authority_stale: the wallet's subscription authority was closed or \
+		),
+		SolanaBillingError::SubscriptionExpired => rpc::Error::conflict(
+			"solana_subscription_expired: that on-chain subscription has expired",
+		),
+		SolanaBillingError::SubscriptionStaleAuthority => rpc::Error::conflict(
+			"solana_authority_stale: the wallet's subscription authority was closed or \
 				 re-initialized",
-			)
-		}
+		),
 		SolanaBillingError::TokenAccountNotFound(_)
 		| SolanaBillingError::TokenAccountInvalidOwner
 		| SolanaBillingError::TokenAccountNotInitialized

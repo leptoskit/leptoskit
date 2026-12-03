@@ -159,12 +159,10 @@ fn special(name: &str, inner: &str, is_dir: bool) -> Result<Name, String> {
 		("not-found", false) => Ok(Name::NotFound),
 		("html", false) => Ok(Name::Html),
 		(_, true) => Err(format!("`{name}/`: names starting with `+` are files")),
-		_ => {
-			Err(format!(
-				"`{name}.rs` is not a route file leptoskit knows; the `+` files are \
+		_ => Err(format!(
+			"`{name}.rs` is not a route file leptoskit knows; the `+` files are \
 				 `+not-found.rs` and `+html.rs`"
-			))
-		}
+		)),
 	}
 }
 

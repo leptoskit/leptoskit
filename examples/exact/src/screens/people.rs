@@ -15,15 +15,28 @@ pub fn Spark() -> Element {
 	let top = remember(|| 0_usize);
 	let index = top.get() % CARDS.len();
 	let title = CARDS[index];
-	view! {
-		<Frame title="Spark">
-			<Note text="Throw a card. It leaves, and the next one is already there." />
-			<Card>
-				<Text class="text-base font-semibold text-slate-900">{title}</Text>
-				<Choice label="Throw" on_press=move || top.update(|value| *value += 1) />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Spark")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Throw a card. It leaves, and the next one is already there.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(Text(title).class("text-base font-semibold text-slate-900"))
+						.child(
+							Choice::builder()
+								.label("Throw")
+								.on_press(move || top.update(|value| *value += 1))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 /// A small phone: lock screen, then home.
@@ -31,26 +44,32 @@ pub fn Spark() -> Element {
 pub fn Expose() -> Element {
 	let unlocked = remember(|| false);
 	let open = unlocked.get();
-	view! {
-		<Frame title="Expose">
-			<Note text="Lock screen, then home: Messages and Reader." />
-			{if open {
-				view! {
-					<Card>
-						<Text class="text-sm font-semibold text-slate-900">"Messages"</Text>
-						<Text class="text-sm text-slate-600">"Reader"</Text>
-					</Card>
-				}
-			} else {
-				view! {
-					<Card>
-						<Text class="text-2xl font-bold text-slate-900">"9:41"</Text>
-						<Choice label="Unlock" on_press=move || unlocked.set(true) />
-					</Card>
-				}
-			}}
-		</Frame>
-	}
+	Frame::builder()
+		.title("Expose")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Lock screen, then home: Messages and Reader.")
+						.build(),
+				)
+				.with(if open {
+					Card()
+						.child(Text("Messages").class("text-sm font-semibold text-slate-900"))
+						.child(Text("Reader").class("text-sm text-slate-600"))
+				} else {
+					Card()
+						.child(Text("9:41").class("text-2xl font-bold text-slate-900"))
+						.child(
+							Choice::builder()
+								.label("Unlock")
+								.on_press(move || unlocked.set(true))
+								.build()
+								.into_view(),
+						)
+				}),
+		)
+		.build()
 }
 
 /// A short chat thread and one scripted reply.
@@ -58,18 +77,32 @@ pub fn Expose() -> Element {
 pub fn Messages() -> Element {
 	let sent = remember(|| false);
 	let replied = sent.get();
-	view! {
-		<Frame title="Messages">
-			<Note text="A chat. The reply is scripted, so it runs offline." />
-			<Card>
-				<Text class="text-sm text-slate-900">"Are you on the 5:40?"</Text>
-				{replied.then(|| {
-					view! { <Text class="text-sm text-indigo-600">"Yes — last car."</Text> }
-				})}
-				<Choice label="Reply" on_press=move || sent.set(true) />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Messages")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("A chat. The reply is scripted, so it runs offline.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(Text("Are you on the 5:40?").class("text-sm text-slate-900"))
+						.children(
+							replied
+								.then(|| Text("Yes — last car.").class("text-sm text-indigo-600")),
+						)
+						.child(
+							Choice::builder()
+								.label("Reply")
+								.on_press(move || sent.set(true))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 const LIVE: [&str; 3] = ["Photo grid", "Crew chat", "Runbook"];
@@ -79,50 +112,82 @@ const LIVE: [&str; 3] = ["Photo grid", "Crew chat", "Runbook"];
 pub fn ExactLive() -> Element {
 	let tab = remember(|| 0_usize);
 	let index = tab.get();
-	view! {
-		<Frame title="Exact Live">
-			<Note text="Reorder photos, talk to the crew, read the runbook." />
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="Photos" on_press=move || tab.set(0) />
-				<Choice label="Crew" on_press=move || tab.set(1) />
-				<Choice label="Runbook" on_press=move || tab.set(2) />
-			</View>
-			<Card>
-				<Text class="text-sm font-semibold text-slate-900">{LIVE[index]}</Text>
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Exact Live")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Reorder photos, talk to the crew, read the runbook.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("Photos")
+								.on_press(move || tab.set(0))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Crew")
+								.on_press(move || tab.set(1))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Runbook")
+								.on_press(move || tab.set(2))
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					Card().child(Text(LIVE[index]).class("text-sm font-semibold text-slate-900")),
+				),
+		)
+		.build()
 }
 
 /// A short market list. The benchmark draws the long one.
 #[component]
 pub fn Sparkline() -> Element {
-	view! {
-		<Frame title="Sparkline">
-			<Note text="A market list. Each row is a name, a price, and a chart." />
-			<Coin name="Ada" price="0.42" />
-			<Coin name="Sol" price="148" />
-			<Coin name="Dot" price="4.10" />
-		</Frame>
-	}
+	Frame::builder()
+		.title("Sparkline")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("A market list. Each row is a name, a price, and a chart.")
+						.build(),
+				)
+				.with(Coin("Ada", "0.42"))
+				.with(Coin("Sol", "148"))
+				.with(Coin("Dot", "4.10")),
+		)
+		.build()
 }
 
 #[component]
 fn Coin(name: &'static str, price: &'static str) -> Element {
-	view! {
-		<Card>
-			<View class="flex-row items-center gap-3">
-				<Text class="flex-1 text-sm font-semibold text-slate-900">{name}</Text>
-				<Text class="text-sm text-slate-700">{price}</Text>
-				<View class="flex-row items-end gap-px h-6">
-					<View class="w-1 h-2 bg-indigo-500" />
-					<View class="w-1 h-4 bg-indigo-500" />
-					<View class="w-1 h-3 bg-indigo-500" />
-					<View class="w-1 h-5 bg-indigo-500" />
-				</View>
-			</View>
-		</Card>
-	}
+	Card().child(
+		View()
+			.class("flex-row items-center gap-3")
+			.child(Text(name).class("flex-1 text-sm font-semibold text-slate-900"))
+			.child(Text(price).class("text-sm text-slate-700"))
+			.child(
+				View()
+					.class("flex-row items-end gap-px h-6")
+					.child(View().class("w-1 h-2 bg-indigo-500"))
+					.child(View().class("w-1 h-4 bg-indigo-500"))
+					.child(View().class("w-1 h-3 bg-indigo-500"))
+					.child(View().class("w-1 h-5 bg-indigo-500")),
+			),
+	)
 }
 
 /// A small magazine: a feed, then one article.
@@ -130,26 +195,33 @@ fn Coin(name: &'static str, price: &'static str) -> Element {
 pub fn Conduit() -> Element {
 	let article = remember(|| false);
 	let open = article.get();
-	view! {
-		<Frame title="Conduit">
-			<Note text="The RealWorld feed, against sample posts." />
-			{if open {
-				view! {
-					<Card>
-						<Text class="text-base font-semibold text-slate-900">
-							"How the board stays fast"
-						</Text>
-						<Text class="text-sm text-slate-600">"Draw the rows you can see."</Text>
-					</Card>
-				}
-			} else {
-				view! {
-					<Card>
-						<Text class="text-sm font-semibold text-slate-900">"Global feed"</Text>
-						<Choice label="Open article" on_press=move || article.set(true) />
-					</Card>
-				}
-			}}
-		</Frame>
-	}
+	Frame::builder()
+		.title("Conduit")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("The RealWorld feed, against sample posts.")
+						.build(),
+				)
+				.with(if open {
+					Card()
+						.child(
+							Text("How the board stays fast")
+								.class("text-base font-semibold text-slate-900"),
+						)
+						.child(Text("Draw the rows you can see.").class("text-sm text-slate-600"))
+				} else {
+					Card()
+						.child(Text("Global feed").class("text-sm font-semibold text-slate-900"))
+						.child(
+							Choice::builder()
+								.label("Open article")
+								.on_press(move || article.set(true))
+								.build()
+								.into_view(),
+						)
+				}),
+		)
+		.build()
 }

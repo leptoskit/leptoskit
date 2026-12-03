@@ -199,8 +199,7 @@ pub const CODE: &str =
 
 /// The primary button: ink fill, paper text. Sits on
 /// [`BUTTON_PRIMARY_BLOCK`].
-pub const BUTTON_PRIMARY: &str =
-	"relative min-h-11 flex-row items-center justify-center gap-2 rounded-lg border \
+pub const BUTTON_PRIMARY: &str = "relative min-h-11 flex-row items-center justify-center gap-2 rounded-lg border \
 	 border-[var(--cloud-button)] bg-[var(--cloud-button)] px-4 py-2 text-[15px] \
 	 text-[var(--cloud-button-text)] cursor-pointer transition-transform duration-75 \
 	 active:translate-x-1 active:translate-y-1";
@@ -208,8 +207,7 @@ pub const BUTTON_PRIMARY: &str =
 pub const BUTTON_PRIMARY_BLOCK: &str =
 	"absolute inset-0 translate-x-1 translate-y-1 rounded-lg bg-[var(--cloud-ember-warm)]";
 /// A secondary button: surface with a control-contrast hairline.
-pub const BUTTON_SECONDARY: &str =
-	"min-h-11 flex-row items-center justify-center gap-2 rounded-lg border \
+pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg border \
 	 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 py-2 text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer hover:bg-[var(--cloud-sunken)]";
 /// A quiet button: text only, in ink, so it reads as an action beside

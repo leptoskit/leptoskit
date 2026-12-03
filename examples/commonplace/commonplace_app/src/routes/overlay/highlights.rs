@@ -18,7 +18,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	let _ = navigation;
 
 	if !browser::IN_EXTENSION {
-		return view! { <ui::ExtensionOnly /> };
+		return ui::ExtensionOnly::builder().build();
 	}
 
 	if !CONNECTED.swap(true, Ordering::Relaxed) {
@@ -27,24 +27,24 @@ pub fn Page(navigation: &Navigation) -> Element {
 
 	let pressed = Store::current().with(|state| state.extension.pressed.clone());
 	let Some(pressed) = pressed else {
-		return view! { <View /> };
+		return View();
 	};
 
-	view! {
-		<View class="gap-2 p-3 bg-white dark:bg-stone-900">
-			<Text class=ui::QUIET>{format!("From {}", pressed.project.title)}</Text>
-			<Text class="italic">{format!("\u{201c}{}\u{201d}", pressed.clip.quote)}</Text>
-
-			{match pressed.clip.note {
-				Some(note) => {
-					view! { <Text>{note}</Text> }
-				}
-				None => view! { <View /> },
-			}}
-
-			<ui::Secondary label="Close" on_press=|| crate::tasks::spawn(frame::hide()) />
-		</View>
-	}
+	View()
+		.class("gap-2 p-3 bg-white dark:bg-stone-900")
+		.child(Text(format!("From {}", pressed.project.title)).class(ui::QUIET))
+		.child(Text(format!("\u{201c}{}\u{201d}", pressed.clip.quote)).class("italic"))
+		.children(Fragment::new().with(match pressed.clip.note {
+			Some(note) => Text(note),
+			None => View(),
+		}))
+		.child(
+			ui::Secondary::builder()
+				.label("Close")
+				.on_press(|| crate::tasks::spawn(frame::hide()))
+				.build()
+				.into_view(),
+		)
 }
 
 mod frame {
@@ -85,13 +85,11 @@ mod frame {
 			};
 			let quotes: Vec<Quote> = clips
 				.iter()
-				.map(|on_page| {
-					Quote {
-						id: on_page.clip.id.to_string(),
-						exact: on_page.clip.quote.clone(),
-						prefix: on_page.clip.prefix.clone(),
-						suffix: on_page.clip.suffix.clone(),
-					}
+				.map(|on_page| Quote {
+					id: on_page.clip.id.to_string(),
+					exact: on_page.clip.quote.clone(),
+					prefix: on_page.clip.prefix.clone(),
+					suffix: on_page.clip.suffix.clone(),
 				})
 				.collect();
 

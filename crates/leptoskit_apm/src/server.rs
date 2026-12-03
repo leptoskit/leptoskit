@@ -143,12 +143,10 @@ pub fn mount(router: Router, config: ServerConfig) -> Result<(Router, Analytics)
 /// # Errors
 /// Reports only setting names, never values or bearer credentials.
 pub fn from_env() -> Result<Option<ServerConfig>, ServerError> {
-	from_settings(&|name| {
-		match std::env::var(name) {
-			Ok(value) => Ok(Some(value)),
-			Err(std::env::VarError::NotPresent) => Ok(None),
-			Err(_) => Err(ServerError::Environment(name)),
-		}
+	from_settings(&|name| match std::env::var(name) {
+		Ok(value) => Ok(Some(value)),
+		Err(std::env::VarError::NotPresent) => Ok(None),
+		Err(_) => Err(ServerError::Environment(name)),
 	})
 }
 
@@ -244,12 +242,10 @@ fn export_config(optional: Lookup<'_>) -> Result<Option<export::Config>, ServerE
 		let url = optional("LEPTOSKIT_SERVICE_ANALYTICS_URL")?.filter(|url| !url.trim().is_empty());
 		let token =
 			optional("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN")?.filter(|token| !token.trim().is_empty());
-		return Ok(url.zip(token).map(|(url, token)| {
-			export::Config {
-				endpoint: format!("{}{SERVICE_METRICS}", url.trim_end_matches('/')),
-				key: Some(token),
-				protocol: export::Protocol::OtlpMetrics,
-			}
+		return Ok(url.zip(token).map(|(url, token)| export::Config {
+			endpoint: format!("{}{SERVICE_METRICS}", url.trim_end_matches('/')),
+			key: Some(token),
+			protocol: export::Protocol::OtlpMetrics,
 		}));
 	};
 

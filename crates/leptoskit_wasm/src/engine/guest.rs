@@ -86,12 +86,13 @@ impl Guest {
 		link_plugins(&mut linker).map_err(super::link_error)?;
 		link_shims(&mut linker, module).map_err(super::link_error)?;
 
-		let instance = super::instantiate(&linker, &mut store, module).map_err(|error| {
-			match super::wasm_error(error) {
-				WasmError::Trap(message) => WasmError::Compile(message),
-				other => other,
-			}
-		})?;
+		let instance =
+			super::instantiate(&linker, &mut store, module).map_err(
+				|error| match super::wasm_error(error) {
+					WasmError::Trap(message) => WasmError::Compile(message),
+					other => other,
+				},
+			)?;
 
 		let main_raw = export_func(instance, &mut store, "leptoskit_main")?;
 		let main = main_raw.typed(&store).map_err(|_| main_raw);
@@ -202,10 +203,9 @@ impl Guest {
 		match &self.plugins_poll {
 			None => Ok(()),
 			Some(Err(error)) => Err(WasmError::Trap(error.to_string())),
-			Some(Ok(poll)) => {
-				poll.call(&mut self.store, ())
-					.map_err(|error| in_export("leptoskit_poll", super::wasm_error(error)))
-			}
+			Some(Ok(poll)) => poll
+				.call(&mut self.store, ())
+				.map_err(|error| in_export("leptoskit_poll", super::wasm_error(error))),
 		}
 	}
 
@@ -228,11 +228,9 @@ impl Guest {
 		match &self.flush {
 			None => Ok(()),
 			Some(Err(error)) => Err(WasmError::Trap(error.to_string())),
-			Some(Ok(flush)) => {
-				flush
-					.call(&mut self.store, ())
-					.map_err(|error| in_export("leptoskit_flush", super::wasm_error(error)))
-			}
+			Some(Ok(flush)) => flush
+				.call(&mut self.store, ())
+				.map_err(|error| in_export("leptoskit_flush", super::wasm_error(error))),
 		}
 	}
 
@@ -262,11 +260,9 @@ impl Guest {
 		len: i32,
 	) -> Result<i32, WasmError> {
 		match &self.event {
-			Ok(typed) => {
-				typed
-					.call(&mut self.store, (wire_id, code, ptr, len))
-					.map_err(super::wasm_error)
-			}
+			Ok(typed) => typed
+				.call(&mut self.store, (wire_id, code, ptr, len))
+				.map_err(super::wasm_error),
 			Err(func) => {
 				let mut results = [Val::I32(0)];
 				func.call(
@@ -305,12 +301,10 @@ impl Guest {
 	pub(crate) fn alloc(&mut self, len: u32) -> Result<Option<u32>, WasmError> {
 		match &self.alloc {
 			None => Err(WasmError::MissingExport("leptoskit_alloc".to_owned())),
-			Some(Ok(typed)) => {
-				typed
-					.call(&mut self.store, len as i32)
-					.map(|ptr| Some(ptr as u32))
-					.map_err(super::wasm_error)
-			}
+			Some(Ok(typed)) => typed
+				.call(&mut self.store, len as i32)
+				.map(|ptr| Some(ptr as u32))
+				.map_err(super::wasm_error),
 			Some(Err(func)) => {
 				let mut pointer = [Val::I32(0)];
 				func.call(&mut self.store, &[Val::I32(len as i32)], &mut pointer)

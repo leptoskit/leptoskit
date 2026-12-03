@@ -305,13 +305,11 @@ fn resolve<'a>(reference: &str, root: &'a Value, spec: &'a ApiSpec) -> Option<&'
 
 	while let Some(character) = characters.next() {
 		decoded.push(match character {
-			'~' => {
-				match characters.next()? {
-					'0' => '~',
-					'1' => '/',
-					_ => return None,
-				}
-			}
+			'~' => match characters.next()? {
+				'0' => '~',
+				'1' => '/',
+				_ => return None,
+			},
 			_ => character,
 		});
 	}

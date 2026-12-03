@@ -532,23 +532,21 @@ fn common_props(kind: NativeKind) -> Element {
 
 	// What each kind shows, from the same values `every_prop` sends.
 	let all = every_prop();
-	element.with_props(|props| {
-		match kind {
-			NativeKind::Rive => props.rive = all.rive.clone(),
-			NativeKind::Radio => props.radio_group = all.radio_group.clone(),
-			NativeKind::Scene3d => props.scene3d = all.scene3d,
-			NativeKind::Video => props.video = all.video,
-			NativeKind::Camera => props.camera = all.camera,
-			NativeKind::Map => props.map = all.map,
-			NativeKind::LivePhoto => props.live_photo = all.live_photo,
-			NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
-			NativeKind::Image => props.source = all.source,
-			NativeKind::Vector => props.drawing = all.drawing.clone(),
-			NativeKind::Slider => props.slider = all.slider,
-			NativeKind::LinearProgressIndicator => props.progress = all.progress,
-			NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
-			_ => {}
-		}
+	element.with_props(|props| match kind {
+		NativeKind::Rive => props.rive = all.rive.clone(),
+		NativeKind::Radio => props.radio_group = all.radio_group.clone(),
+		NativeKind::Scene3d => props.scene3d = all.scene3d,
+		NativeKind::Video => props.video = all.video,
+		NativeKind::Camera => props.camera = all.camera,
+		NativeKind::Map => props.map = all.map,
+		NativeKind::LivePhoto => props.live_photo = all.live_photo,
+		NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
+		NativeKind::Image => props.source = all.source,
+		NativeKind::Vector => props.drawing = all.drawing.clone(),
+		NativeKind::Slider => props.slider = all.slider,
+		NativeKind::LinearProgressIndicator => props.progress = all.progress,
+		NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
+		_ => {}
 	})
 }
 

@@ -89,28 +89,28 @@ fs.inotify.max_user_watches=524288
 LEPTOSKIT_SYSCTL
 ";
 
-fn script(
-	config: &PlatformConfig,
+fn k3s_settings(
 	cluster: &Cluster,
 	machine: &Machine<'_>,
 	first: &Machine<'_>,
 	peers: &[Machine<'_>],
-) -> Result<String, PlatformError> {
+) -> Value {
 	let server = machine.node.role() == Role::Server;
-	let role = if server { "server" } else { "agent" };
 	let pool = match machine.node.pool() {
 		Pool::Tenant => "tenant",
 		Pool::Platform => "platform",
 		Pool::Build => "build",
 		Pool::Ingress => "ingress",
 	};
-	let effective_platform = machine.node.isolation_platform(config.isolation.platform);
-	let platform = match effective_platform {
-		GvisorPlatform::Systrap => "systrap",
-		GvisorPlatform::Kvm => "kvm",
-	};
 	let effect = pool_taint_effect(cluster, machine.node.pool());
-	let mut settings = json!({"node-name":machine.id,"node-ip":machine.private.as_ref().unwrap_or(&machine.public),"node-external-ip":machine.public,"token-file":"/etc/rancher/k3s/join-token","node-label":[format!("leptoskit.dev/pool={pool}")],"node-taint":[format!("leptoskit.dev/pool={pool}:{effect}")]});
+	let mut settings = json!({
+		"node-name": machine.id,
+		"node-ip": machine.private.as_ref().unwrap_or(&machine.public),
+		"node-external-ip": machine.public,
+		"token-file": "/etc/rancher/k3s/join-token",
+		"node-label": [format!("leptoskit.dev/pool={pool}")],
+		"node-taint": [format!("leptoskit.dev/pool={pool}:{effect}")],
+	});
 	let registration = cluster
 		.registration_address
 		.as_ref()
@@ -164,6 +164,27 @@ fn script(
 		};
 		settings["server"] = json!(format!("https://{target}:6443"));
 	}
+	settings
+}
+
+fn script(
+	config: &PlatformConfig,
+	cluster: &Cluster,
+	machine: &Machine<'_>,
+	first: &Machine<'_>,
+	peers: &[Machine<'_>],
+) -> Result<String, PlatformError> {
+	let role = if machine.node.role() == Role::Server {
+		"server"
+	} else {
+		"agent"
+	};
+	let effective_platform = machine.node.isolation_platform(config.isolation.platform);
+	let platform = match effective_platform {
+		GvisorPlatform::Systrap => "systrap",
+		GvisorPlatform::Kvm => "kvm",
+	};
+	let settings = k3s_settings(cluster, machine, first, peers);
 	let firewall = firewall(config, machine, peers)?;
 	let configuration = serde_json::to_string_pretty(&settings)?;
 	let runtime = "{{ template \"base\" . \
@@ -256,7 +277,10 @@ WantedBy=multi-user.target
 		 ssh\nsystemctl enable nftables\nsystemctl enable --now \
 		 unattended-upgrades\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncd \"$work\"\n",
 	);
-	write!(script,"curl -fLsS 'https://github.com/k3s-io/k3s/releases/download/{version}/k3s' -o k3s\nprintf '%s  k3s\\n' '{K3S_SHA256}' | sha256sum -c -\ninstall -m 755 k3s /usr/local/bin/k3s\ncurl -fLsS 'https://storage.googleapis.com/gvisor/releases/release/{release}/x86_64/gvisor.tar.zstd' -o gvisor.tar.zstd\nprintf '%s  gvisor.tar.zstd\\n' '{checksum}' | sha512sum -c -\ntar --zstd -xf gvisor.tar.zstd -C /usr/local/bin\nsystemctl daemon-reload\nsystemctl enable leptoskit-k3s\nsystemctl restart leptoskit-k3s\n")?;
+	write!(
+		script,
+		"curl -fLsS 'https://github.com/k3s-io/k3s/releases/download/{version}/k3s' -o k3s\nprintf '%s  k3s\\n' '{K3S_SHA256}' | sha256sum -c -\ninstall -m 755 k3s /usr/local/bin/k3s\ncurl -fLsS 'https://storage.googleapis.com/gvisor/releases/release/{release}/x86_64/gvisor.tar.zstd' -o gvisor.tar.zstd\nprintf '%s  gvisor.tar.zstd\\n' '{checksum}' | sha512sum -c -\ntar --zstd -xf gvisor.tar.zstd -C /usr/local/bin\nsystemctl daemon-reload\nsystemctl enable leptoskit-k3s\nsystemctl restart leptoskit-k3s\n"
+	)?;
 	Ok(script)
 }
 

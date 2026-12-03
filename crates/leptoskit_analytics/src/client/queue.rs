@@ -85,13 +85,11 @@ impl Outcome {
 			#[cfg(feature = "typed")]
 			400 => Self::BadRequest,
 			413 => Self::TooLarge,
-			408 | 429 | 500..=599 => {
-				Self::Retry {
-					after: retry_after
-						.and_then(|seconds| seconds.trim_ascii().parse::<i64>().ok())
-						.map(|seconds| seconds.saturating_mul(1_000)),
-				}
-			}
+			408 | 429 | 500..=599 => Self::Retry {
+				after: retry_after
+					.and_then(|seconds| seconds.trim_ascii().parse::<i64>().ok())
+					.map(|seconds| seconds.saturating_mul(1_000)),
+			},
 			_ => Self::Rejected,
 		}
 	}
@@ -712,8 +710,7 @@ fn size(entry: &Entry) -> usize {
 			..
 		} => {
 			name.len()
-				+ 8
-				+ values.iter().map(value_size).sum::<usize>()
+				+ 8 + values.iter().map(value_size).sum::<usize>()
 				+ properties_size(properties)
 		}
 		Body::Identify {
@@ -778,11 +775,9 @@ mod tests {
 			.unwrap()
 			.entries
 			.into_iter()
-			.map(|entry| {
-				match entry.body {
-					Body::Event { name, .. } => name,
-					_ => String::new(),
-				}
+			.map(|entry| match entry.body {
+				Body::Event { name, .. } => name,
+				_ => String::new(),
 			})
 			.collect()
 	}

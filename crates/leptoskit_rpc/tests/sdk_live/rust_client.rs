@@ -124,11 +124,9 @@ impl Person {
 		let statuses = self.statuses.lock().unwrap();
 		let mut connections: Vec<&str> = statuses
 			.iter()
-			.filter_map(|status| {
-				match status {
-					LiveStatus::Live { connection, .. } => Some(connection.as_str()),
-					_ => None,
-				}
+			.filter_map(|status| match status {
+				LiveStatus::Live { connection, .. } => Some(connection.as_str()),
+				_ => None,
 			})
 			.collect();
 		connections.dedup();
@@ -260,10 +258,8 @@ async fn scenario() -> Result<(), Failure> {
 	println!("ok resumed");
 
 	// Channels: presence from both, and Bob's signal reaches Ada.
-	let room = || {
-		SdkRoom {
-			room: prefix.clone(),
-		}
+	let room = || SdkRoom {
+		room: prefix.clone(),
 	};
 	let mut ada_room = ada.api.join_sdk_room(
 		room(),

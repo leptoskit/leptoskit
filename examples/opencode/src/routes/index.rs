@@ -35,17 +35,29 @@ pub fn Page(navigation: &Navigation) -> Element {
 		}
 	};
 
-	view! {
-		<View class="flex-1 items-center justify-center">
-			<crate::logo::Logo />
-			<View class=format!("mt-8 {PROMPT_WIDTH}")>
-				<Prompt store=&store placeholder=SUGGESTION submit=submit />
-			</View>
-			<View class=format!("mt-2 {PROMPT_WIDTH} flex-row justify-between")>
-				<Text class="text-[#808080]">{directory}</Text>
-				<Hints pairs=&[("shift+tab", "agents"), ("ctrl+p", "commands")] />
-			</View>
-			<Text class="absolute bottom-4 right-4 text-[#808080]">{VERSION}</Text>
-		</View>
-	}
+	View()
+		.class("flex-1 items-center justify-center")
+		.child(crate::logo::Logo::builder().build().into_view())
+		.child(
+			View().class(format!("mt-8 {PROMPT_WIDTH}")).child(
+				Prompt::builder()
+					.store(&store)
+					.placeholder(SUGGESTION)
+					.submit(submit)
+					.build()
+					.into_view(),
+			),
+		)
+		.child(
+			View()
+				.class(format!("mt-2 {PROMPT_WIDTH} flex-row justify-between"))
+				.child(Text(directory).class("text-[#808080]"))
+				.child(
+					Hints::builder()
+						.pairs(&[("shift+tab", "agents"), ("ctrl+p", "commands")])
+						.build()
+						.into_view(),
+				),
+		)
+		.child(Text(VERSION).class("absolute bottom-4 right-4 text-[#808080]"))
 }

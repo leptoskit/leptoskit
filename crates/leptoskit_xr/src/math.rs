@@ -539,11 +539,9 @@ impl Projection {
 	#[must_use]
 	pub fn is_finite(self) -> bool {
 		match self {
-			Self::Fov(fov) => {
-				[fov.left, fov.right, fov.up, fov.down]
-					.iter()
-					.all(|angle| angle.is_finite())
-			}
+			Self::Fov(fov) => [fov.left, fov.right, fov.up, fov.down]
+				.iter()
+				.all(|angle| angle.is_finite()),
 			Self::Matrix(matrix) => matrix.iter().all(|value| value.is_finite()),
 		}
 	}

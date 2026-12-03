@@ -270,18 +270,16 @@ fn content_sized(total_size: f64, axis: Axis) -> Element {
 	let total = Dimension::Points(total_size as f32);
 	let fill = Dimension::Percent(1.0);
 
-	View().with_style(|style| {
-		match axis {
-			Axis::Vertical => {
-				style.flex_direction = FlexDirection::Column;
-				style.height = total;
-				style.width = fill;
-			}
-			Axis::Horizontal => {
-				style.flex_direction = FlexDirection::Row;
-				style.width = total;
-				style.height = fill;
-			}
+	View().with_style(|style| match axis {
+		Axis::Vertical => {
+			style.flex_direction = FlexDirection::Column;
+			style.height = total;
+			style.width = fill;
+		}
+		Axis::Horizontal => {
+			style.flex_direction = FlexDirection::Row;
+			style.width = total;
+			style.height = fill;
 		}
 	})
 }

@@ -71,12 +71,10 @@ fn sqlite_migrations_match_fresh_schemas_and_keep_rows() {
 				|query| {
 					migrated
 						.query_row(query, [], |row| row.get::<_, rusqlite::types::Value>(0))
-						.map(|value| {
-							match value {
-								rusqlite::types::Value::Integer(number) => number.to_string(),
-								rusqlite::types::Value::Text(text) => text,
-								other => format!("{other:?}"),
-							}
+						.map(|value| match value {
+							rusqlite::types::Value::Integer(number) => number.to_string(),
+							rusqlite::types::Value::Text(text) => text,
+							other => format!("{other:?}"),
 						})
 						.unwrap()
 				},
@@ -308,11 +306,9 @@ fn assert_vectors(
 	let sources: Vec<Option<&str>> = vector
 		.sources
 		.iter()
-		.map(|name| {
-			match name.as_str() {
-				"title" => Some("Hello"),
-				_ => Some("First"),
-			}
+		.map(|name| match name.as_str() {
+			"title" => Some("Hello"),
+			_ => Some("First"),
 		})
 		.collect();
 	let fingerprint = || query(&format!("SELECT \"{source}\" FROM posts WHERE id = 20"));

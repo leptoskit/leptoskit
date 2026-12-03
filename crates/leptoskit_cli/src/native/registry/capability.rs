@@ -427,17 +427,15 @@ fn plugin_entry(
 	let (state, implementation, detail) =
 		if let Some(plugin) = plugins.iter().find(|plugin| plugin.name == name) {
 			match plugin.implementation(target, host) {
-				Ok(implementation) => {
-					(
-						if plugin.uses_experimental_rust(target) {
-							CapabilityState::Experimental
-						} else {
-							CapabilityState::Available
-						},
-						Some(implementation_id(&implementation)),
-						None,
-					)
-				}
+				Ok(implementation) => (
+					if plugin.uses_experimental_rust(target) {
+						CapabilityState::Experimental
+					} else {
+						CapabilityState::Available
+					},
+					Some(implementation_id(&implementation)),
+					None,
+				),
 				Err(reason) => unsupported(reason),
 			}
 		} else if let Some(missing) = missing.iter().find(|missing| missing.name == name) {
@@ -482,14 +480,12 @@ fn unsupported(reason: Missing) -> (CapabilityState, Option<String>, Option<Stri
 			"requires native.experimental-rust-plugins = true; the only implementation is \
 			 experimental"
 		}
-		Missing::HostCannotRun(capability) => {
-			match capability {
-				Capability::Sync => "the host does not run synchronous Rust plugins yet",
-				Capability::Worker => "the host does not run worker or main-thread plugins yet",
-				Capability::Async => "the host does not run async plugins yet",
-				Capability::Service => "the host does not run plugin services yet",
-			}
-		}
+		Missing::HostCannotRun(capability) => match capability {
+			Capability::Sync => "the host does not run synchronous Rust plugins yet",
+			Capability::Worker => "the host does not run worker or main-thread plugins yet",
+			Capability::Async => "the host does not run async plugins yet",
+			Capability::Service => "the host does not run plugin services yet",
+		},
 		Missing::Unavailable => "the plugin opts this destination out",
 	};
 
@@ -498,14 +494,12 @@ fn unsupported(reason: Missing) -> (CapabilityState, Option<String>, Option<Stri
 
 fn implementation_id(implementation: &Implementation<'_>) -> String {
 	match implementation {
-		Implementation::Rust(rust) => {
-			match rust.flavour {
-				Flavour::Sync => "rust.sync".into(),
-				Flavour::Worker => "rust.worker".into(),
-				Flavour::MainThread => "rust.main-thread".into(),
-				Flavour::Async => "rust.async".into(),
-			}
-		}
+		Implementation::Rust(rust) => match rust.flavour {
+			Flavour::Sync => "rust.sync".into(),
+			Flavour::Worker => "rust.worker".into(),
+			Flavour::MainThread => "rust.main-thread".into(),
+			Flavour::Async => "rust.async".into(),
+		},
 		Implementation::Apple { .. } => "native.apple".into(),
 		Implementation::Android { .. } => "native.android".into(),
 		Implementation::ArkTs { .. } => "native.arkts".into(),

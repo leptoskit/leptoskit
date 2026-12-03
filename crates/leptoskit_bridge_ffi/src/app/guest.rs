@@ -386,13 +386,11 @@ pub unsafe extern "C" fn lk_guest_spawn(app: *mut App, callbacks: GuestCallbacks
 		});
 
 	match thread {
-		Ok(thread) => {
-			Box::into_raw(Box::new(Guest {
-				shared,
-				thread,
-				lifecycle,
-			}))
-		}
+		Ok(thread) => Box::into_raw(Box::new(Guest {
+			shared,
+			thread,
+			lifecycle,
+		})),
 		Err(_) => ptr::null_mut(),
 	}
 }

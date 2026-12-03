@@ -181,12 +181,12 @@ impl Workings {
 	/// Notes drawer `id`'s mint tab, which gets focus back when the drawer
 	/// closes and nothing else opened it.
 	pub(crate) fn register_tab(&self, id: &str, tab: FocusRequest) {
-		self.tabs.update_value(|tabs| {
-			match tabs.iter_mut().find(|(known, _)| known == id) {
+		self.tabs.update_value(
+			|tabs| match tabs.iter_mut().find(|(known, _)| known == id) {
 				Some(known) => known.1 = tab,
 				None => tabs.push((id.to_owned(), tab)),
-			}
-		});
+			},
+		);
 	}
 
 	/// The page's drawers, when the page runs as this crate's.
@@ -538,24 +538,18 @@ pub fn panel(drawer: &Drawer) -> Element {
 	let count = drawer.stations.len();
 	let first = drawer.stations.first().map(|station| station.name.as_str());
 	let (guide, href) = match first {
-		Some("Emit") => {
-			(
-				"Open the product analytics guide",
-				"https://leptoskit.dev/docs/guide/40-product-analytics.html",
-			)
-		}
-		Some("Write") => {
-			(
-				"Open the notifications guide",
-				"https://leptoskit.dev/docs/guide/notifications/sending.html",
-			)
-		}
-		_ => {
-			(
-				"Open the infrastructure guide",
-				"https://leptoskit.dev/docs/guide/24-deploying.html",
-			)
-		}
+		Some("Emit") => (
+			"Open the product analytics guide",
+			"https://leptoskit.dev/docs/guide/40-product-analytics.html",
+		),
+		Some("Write") => (
+			"Open the notifications guide",
+			"https://leptoskit.dev/docs/guide/notifications/sending.html",
+		),
+		_ => (
+			"Open the infrastructure guide",
+			"https://leptoskit.dev/docs/guide/24-deploying.html",
+		),
 	};
 	let mut rail = View().class("flex-col px-5 pb-6 pt-1.5");
 
@@ -740,12 +734,10 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 			view.child(list)
 		}
 		Body::Tabs(tabs) => view.children(ask_tabs(drawer, station, tabs)),
-		Body::Missing(reason) => {
-			view.child(components::prose(reason).class(
-				"rounded-[10px] border border-[var(--admin-underside-line)] px-3 py-2 text-[13px] \
+		Body::Missing(reason) => view.child(components::prose(reason).class(
+			"rounded-[10px] border border-[var(--admin-underside-line)] px-3 py-2 text-[13px] \
 				 text-[#9d93a8]",
-			))
-		}
+		)),
 	}
 }
 
@@ -761,11 +753,9 @@ fn ask_tabs(drawer: &str, station: &Station, tabs: &[Tab]) -> [Element; 2] {
 		return live_ask_tabs(workings, drawer, station, tabs);
 	}
 
-	let selected = |index: usize, tab: &Tab| {
-		match workings {
-			Some(workings) => workings.ask.with(|ask| *ask == tab.name.to_lowercase()),
-			None => index == 0,
-		}
+	let selected = |index: usize, tab: &Tab| match workings {
+		Some(workings) => workings.ask.with(|ask| *ask == tab.name.to_lowercase()),
+		None => index == 0,
 	};
 	let mut row = View()
 		.class("flex-row gap-1.5")

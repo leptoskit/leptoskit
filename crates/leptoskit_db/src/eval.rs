@@ -157,12 +157,10 @@ impl Expr {
 				column,
 				comparison,
 				setting,
-			} => {
-				match (row.value(column), &setting.value) {
-					(Some(found), Some(value)) => compare(&found, *comparison, value),
-					_ => Tri::Unknown,
-				}
-			}
+			} => match (row.value(column), &setting.value) {
+				(Some(found), Some(value)) => compare(&found, *comparison, value),
+				_ => Tri::Unknown,
+			},
 
 			Self::In { values, .. } if values.is_empty() => Tri::False,
 			Self::In { column, values } => {
@@ -174,11 +172,9 @@ impl Expr {
 					any.or(compare(&found, Comparison::Equal, value))
 				})
 			}
-			Self::Null { column, negated } => {
-				row.value(column).map_or(Tri::Unknown, |found| {
-					Tri::from((*found == Value::Null) != *negated)
-				})
-			}
+			Self::Null { column, negated } => row.value(column).map_or(Tri::Unknown, |found| {
+				Tri::from((*found == Value::Null) != *negated)
+			}),
 			Self::And(left, right) => left.eval(row).and(right.eval(row)),
 			Self::Or(left, right) => left.eval(row).or(right.eval(row)),
 			Self::Not(inner) => !inner.eval(row),
@@ -188,12 +184,10 @@ impl Expr {
 			// A regular expression can be run by neither this matcher nor
 			// SQLite, and the linked row's own condition isn't at hand.
 			Self::Regex { .. } | Self::Exists { .. } => Tri::Unknown,
-			Self::SettingPresent { setting } => {
-				match &setting.value {
-					Some(_) => Tri::True,
-					None => Tri::False,
-				}
-			}
+			Self::SettingPresent { setting } => match &setting.value {
+				Some(_) => Tri::True,
+				None => Tri::False,
+			},
 			Self::InSetting { .. }
 			| Self::Contains { .. }
 			| Self::Like { .. }
@@ -266,14 +260,12 @@ fn compare(left: &Value, comparison: Comparison, right: &Value) -> Tri {
 		}
 		// Equal text is equal in every collation; anything else is ordered
 		// by the database's.
-		(Value::Text(left), Value::Text(right)) => {
-			match comparison {
-				_ if left == right => Ordering::Equal,
-				Comparison::Equal => return Tri::False,
-				Comparison::NotEqual => return Tri::True,
-				_ => return Tri::Unknown,
-			}
-		}
+		(Value::Text(left), Value::Text(right)) => match comparison {
+			_ if left == right => Ordering::Equal,
+			Comparison::Equal => return Tri::False,
+			Comparison::NotEqual => return Tri::True,
+			_ => return Tri::Unknown,
+		},
 		// `NULL`, JSON, which Postgres's `json` can't compare, and values of
 		// different kinds, which one database would convert and the other
 		// refuse.
@@ -306,7 +298,7 @@ fn compare_floats(left: f64, comparison: Comparison, right: f64) -> Tri {
 /// milliseconds, as fixed-width text that orders by time only between the
 /// years 0 and 9999.
 fn portable_instant(instant: &crate::Timestamp) -> bool {
-	instant.nanosecond() % 1_000_000 == 0 && portable_year(instant.year())
+	instant.nanosecond().is_multiple_of(1_000_000) && portable_year(instant.year())
 }
 
 /// Whether SQLite's text for a date in this year orders by time.
@@ -558,16 +550,14 @@ mod tests {
 	#[test]
 	fn settings_compare_as_their_value_and_never_match_without_one() {
 		let row = row(&[("owner", Value::Int(7))]);
-		let owner = |value: Option<Value>| {
-			Expr::CompareSetting {
-				column: "owner",
-				comparison: Comparison::Equal,
-				setting: crate::settings::SettingRef {
-					name: "owner",
-					ty: leptoskit_db_schema::ColumnType::Int64,
-					value,
-				},
-			}
+		let owner = |value: Option<Value>| Expr::CompareSetting {
+			column: "owner",
+			comparison: Comparison::Equal,
+			setting: crate::settings::SettingRef {
+				name: "owner",
+				ty: leptoskit_db_schema::ColumnType::Int64,
+				value,
+			},
 		};
 
 		assert_eq!(owner(Some(Value::Int(7))).eval(&row), Tri::True);

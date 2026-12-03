@@ -1633,54 +1633,52 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 		"cost": {"kind": "unpriced", "reason": "no prices"},
 		"projects": [],
 	});
-	let make_world = |cancel_at_period_end: bool| {
-		World {
-			signed_in: true,
-			providers: providers(),
-			wallet_apps: Some(vec![WalletApp {
-				name: "Phantom".to_owned(),
-				icon: String::new(),
-				sign_in: true,
-			}]),
-			me: Some(me(&[
-				organization("ana", "ana", true, "owner"),
-				acme.clone(),
-			])),
-			projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
-			billing: Some((
-				"acme".to_owned(),
-				json!({
+	let make_world = |cancel_at_period_end: bool| World {
+		signed_in: true,
+		providers: providers(),
+		wallet_apps: Some(vec![WalletApp {
+			name: "Phantom".to_owned(),
+			icon: String::new(),
+			sign_in: true,
+		}]),
+		me: Some(me(&[
+			organization("ana", "ana", true, "owner"),
+			acme.clone(),
+		])),
+		projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+		billing: Some((
+			"acme".to_owned(),
+			json!({
+				"plan": "pro",
+				"payments": true,
+				"sold": ["pro"],
+				"status": "active",
+				"period_end": "2026-12-01T00:00:00Z",
+				"cancel_at_period_end": cancel_at_period_end,
+				"provider": "solana",
+				"solana_payments": true,
+				"solana_sold": [{
 					"plan": "pro",
-					"payments": true,
-					"sold": ["pro"],
-					"status": "active",
-					"period_end": "2026-12-01T00:00:00Z",
-					"cancel_at_period_end": cancel_at_period_end,
-					"provider": "solana",
-					"solana_payments": true,
-					"solana_sold": [{
-						"plan": "pro",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"plan_id": 1,
-						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-						"amount": 29_000_000,
-						"period_hours": 720
-					}],
-					"solana": {
-						"cluster": "devnet",
-						"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
-						"subscriber": "11111111111111111111111111111111",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-						"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-					},
-				}),
-				plans.clone(),
-				usage.clone(),
-			)),
-			..World::default()
-		}
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					"amount": 29_000_000,
+					"period_hours": 720
+				}],
+				"solana": {
+					"cluster": "devnet",
+					"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
+					"subscriber": "11111111111111111111111111111111",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+				},
+			}),
+			plans.clone(),
+			usage.clone(),
+		)),
+		..World::default()
 	};
 
 	let active = Screen::open(billing_route(), &make_world(false), DESKTOP);
@@ -2916,12 +2914,10 @@ fn letting_someone_in_says_what_happened_even_when_nothing_did() {
 		}))
 		.expect("an entry")
 	};
-	let asked = |plan: Option<&str>, days: Option<u32>| {
-		AdmitFromWaitlist {
-			entry: EARLY_ENTRY.parse().expect("an id"),
-			plan: plan.map(str::to_owned),
-			days,
-		}
+	let asked = |plan: Option<&str>, days: Option<u32>| AdmitFromWaitlist {
+		entry: EARLY_ENTRY.parse().expect("an id"),
+		plan: plan.map(str::to_owned),
+		days,
 	};
 	let said = |skipped, plan, days| {
 		operator::admitted_sentence(&entry(skipped), &asked(plan, days), &plans)

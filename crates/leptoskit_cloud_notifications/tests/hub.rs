@@ -178,11 +178,9 @@ fn address(tenant: Uuid) -> String {
 }
 
 fn tenant(tenant: Uuid, version: i64, host: &str, settings: &[(&str, &str)]) -> TenantConfig {
-	let named = |slug: &str| {
-		NamedRef {
-			slug: slug.to_owned(),
-			id: Uuid::now_v7(),
-		}
+	let named = |slug: &str| NamedRef {
+		slug: slug.to_owned(),
+		id: Uuid::now_v7(),
 	};
 	TenantConfig {
 		tenant,
@@ -731,11 +729,9 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 	// password's sessions end (this server trusts every password, so the
 	// sessions are what can be seen), and the hub opens the database with
 	// the new one.
-	let session = |sql: &str| {
-		leptoskit_db::Statement {
-			sql: sql.into(),
-			args: Vec::new(),
-		}
+	let session = |sql: &str| leptoskit_db::Statement {
+		sql: sql.into(),
+		args: Vec::new(),
 	};
 	let pid = match &db
 		.fetch(session("SELECT pg_backend_pid()"))
@@ -817,14 +813,11 @@ async fn sharded_hubs_partition_tenants_deterministically_without_overlap() {
 			let owned: Vec<TenantConfig> = self
 				.tenants
 				.iter()
-				.filter(|config| {
-					match shard {
-						Some((index, count)) => {
-							shard_for_environment(config.environment.0.environment.id, count)
-								== index
-						}
-						None => true,
+				.filter(|config| match shard {
+					Some((index, count)) => {
+						shard_for_environment(config.environment.0.environment.id, count) == index
 					}
+					None => true,
 				})
 				.cloned()
 				.collect();

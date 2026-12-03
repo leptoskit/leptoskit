@@ -174,12 +174,10 @@ pub(crate) fn row_security() -> leptoskit_db_schema::RowSecurity {
 			<AuditReader as crate::Setting>::NAME
 		))
 	);
-	let policy = |command, using: Option<&str>, check: Option<&str>| {
-		RowPolicy {
-			command,
-			using: using.map(str::to_string),
-			check: check.map(str::to_string),
-		}
+	let policy = |command, using: Option<&str>, check: Option<&str>| RowPolicy {
+		command,
+		using: using.map(str::to_string),
+		check: check.map(str::to_string),
 	};
 
 	leptoskit_db_schema::RowSecurity {
@@ -378,18 +376,14 @@ pub(crate) fn json(value: &Value) -> serde_json::Value {
 		Value::Null => Json::Null,
 		Value::Bool(value) => Json::Bool(*value),
 		Value::Int(value) => Json::from(*value),
-		Value::Float(value) => {
-			serde_json::Number::from_f64(*value)
-				.map_or_else(|| Json::String(value.to_string()), Json::Number)
-		}
+		Value::Float(value) => serde_json::Number::from_f64(*value)
+			.map_or_else(|| Json::String(value.to_string()), Json::Number),
 		Value::Text(value) => Json::String(value.clone()),
-		Value::Bytes(bytes) => {
-			Json::String(bytes.iter().fold(String::new(), |mut hex, byte| {
-				use std::fmt::Write;
-				let _ = write!(hex, "{byte:02x}");
-				hex
-			}))
-		}
+		Value::Bytes(bytes) => Json::String(bytes.iter().fold(String::new(), |mut hex, byte| {
+			use std::fmt::Write;
+			let _ = write!(hex, "{byte:02x}");
+			hex
+		})),
 		Value::Uuid(uuid) => Json::String(uuid.to_string()),
 		Value::Timestamp(at) => {
 			Json::String(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))

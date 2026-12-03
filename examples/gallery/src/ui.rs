@@ -100,7 +100,11 @@ pub fn Label(
 	/// The text.
 	children: Children,
 ) -> Element {
-	view! { <Text font=(style.size, style.weight) color=color class=class>{children}</Text> }
+	Text("")
+		.font(style.size, style.weight)
+		.color(color)
+		.class(class)
+		.children(children)
 }
 
 /// A filled circle of the given diameter.
@@ -114,15 +118,12 @@ pub fn Circle(
 	#[prop(optional, into)]
 	class: String,
 ) -> Element {
-	view! {
-		<View
-			background=color
-			corner_radius=diameter / 2.0
-			with_style=|style| {
-				style.width = Dimension::Points(diameter);
-				style.height = Dimension::Points(diameter);
-			}
-			class=class
-		/>
-	}
+	View()
+		.background(color)
+		.corner_radius(diameter / 2.0)
+		.with_style(|style| {
+			style.width = Dimension::Points(diameter);
+			style.height = Dimension::Points(diameter);
+		})
+		.class(class)
 }

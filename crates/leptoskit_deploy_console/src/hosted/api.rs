@@ -67,21 +67,19 @@ pub(super) fn router(host: Hosted) -> Router {
 		.route("/api/v1/{*path}", any(proxy))
 		.layer(DefaultBodyLimit::max(8 * 1024 * 1024))
 		.layer(axum::middleware::from_fn(
-			|request: Request, next: axum::middleware::Next| {
-				async move {
-					let mut response = next.run(request).await;
-					response
-						.headers_mut()
-						.insert("cache-control", HeaderValue::from_static("no-store"));
-					response.headers_mut().insert(
-						"x-content-type-options",
-						HeaderValue::from_static("nosniff"),
-					);
-					response
-						.headers_mut()
-						.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-					response
-				}
+			|request: Request, next: axum::middleware::Next| async move {
+				let mut response = next.run(request).await;
+				response
+					.headers_mut()
+					.insert("cache-control", HeaderValue::from_static("no-store"));
+				response.headers_mut().insert(
+					"x-content-type-options",
+					HeaderValue::from_static("nosniff"),
+				);
+				response
+					.headers_mut()
+					.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+				response
 			},
 		))
 		.with_state(host)
@@ -347,12 +345,10 @@ async fn state(
 
 	let response = tokio::task::spawn_blocking(move || -> Result<Response> {
 		match method.as_str() {
-			"GET" => {
-				Ok(host.state_read(&account, &project)?.map_or_else(
-					|| StatusCode::NOT_FOUND.into_response(),
-					|body| ([("content-type", "application/json")], body).into_response(),
-				))
-			}
+			"GET" => Ok(host.state_read(&account, &project)?.map_or_else(
+				|| StatusCode::NOT_FOUND.into_response(),
+				|body| ([("content-type", "application/json")], body).into_response(),
+			)),
 			"LOCK" | "UNLOCK" => {
 				let lock: Value = serde_json::from_slice(&body)?;
 				Ok(host

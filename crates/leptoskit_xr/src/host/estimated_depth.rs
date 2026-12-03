@@ -178,18 +178,16 @@ pub(crate) fn load_in_background(
 ) {
 	let spawned = std::thread::Builder::new()
 		.name("leptoskit-xr-depth-model".into())
-		.spawn(move || {
-			match load(platform.as_ref(), &path) {
-				Ok(()) => {
-					super::bundle::info(&format!(
-						"estimating depth from the camera with assets/{path}"
-					));
-				}
-				Err(problem) => {
-					super::bundle::warn(&format!(
-						"depth-model: {problem}. Phones that measure no depth get none."
-					));
-				}
+		.spawn(move || match load(platform.as_ref(), &path) {
+			Ok(()) => {
+				super::bundle::info(&format!(
+					"estimating depth from the camera with assets/{path}"
+				));
+			}
+			Err(problem) => {
+				super::bundle::warn(&format!(
+					"depth-model: {problem}. Phones that measure no depth get none."
+				));
 			}
 		});
 

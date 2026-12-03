@@ -194,8 +194,7 @@ impl Target {
 		matches!(
 			self,
 			Self::Macos
-				| Self::Ios
-				| Self::IosSimulator
+				| Self::Ios | Self::IosSimulator
 				| Self::Android
 				| Self::AndroidX86_64
 				| Self::Quest
@@ -640,11 +639,9 @@ fn run_bundle(out: &str, target: Option<Target>) -> Result<()> {
 	config.ensure_application_root()?;
 	let target = target
 		.map_or_else(
-			|| {
-				match config.app.default_platform {
-					Platform::Native => Ok(legacy_target(&root, &config)),
-					platform => Target::from_platform(platform),
-				}
+			|| match config.app.default_platform {
+				Platform::Native => Ok(legacy_target(&root, &config)),
+				platform => Target::from_platform(platform),
 			},
 			Ok,
 		)
@@ -1294,11 +1291,9 @@ fn hidden(name: &std::ffi::OsStr) -> bool {
 fn assets_destination(root: &Path, target: Target) -> PathBuf {
 	match target {
 		Target::Linux | Target::Windows => generated_dir(root, target).join("app").join(ASSETS),
-		Target::Harmonyos | Target::HarmonyosX86_64 => {
-			harmonyos::harmonyos_host_dir(root, target)
-				.join("entry/src/main/resources/rawfile")
-				.join(ASSETS)
-		}
+		Target::Harmonyos | Target::HarmonyosX86_64 => harmonyos::harmonyos_host_dir(root, target)
+			.join("entry/src/main/resources/rawfile")
+			.join(ASSETS),
 		_ => generated_dir(root, target).join("mobile").join(ASSETS),
 	}
 }
@@ -1542,19 +1537,15 @@ fn release_arguments(config: &LeptoskitConfig, host: bool) -> (String, Vec<Strin
 	match &config.bundle.cargo_profile {
 		Some(profile) => (profile.clone(), vec!["--profile".into(), profile.clone()]),
 
-		None if config.bundle.optimize == Optimize::Smallest && host => {
-			(
-				crate::wasm::HOST_SMALLEST_PROFILE.into(),
-				profile_arguments(crate::wasm::HOST_SMALLEST_PROFILE),
-			)
-		}
+		None if config.bundle.optimize == Optimize::Smallest && host => (
+			crate::wasm::HOST_SMALLEST_PROFILE.into(),
+			profile_arguments(crate::wasm::HOST_SMALLEST_PROFILE),
+		),
 
-		None if config.bundle.optimize == Optimize::Smallest => {
-			(
-				crate::wasm::SMALLEST_PROFILE.into(),
-				profile_arguments(crate::wasm::SMALLEST_PROFILE),
-			)
-		}
+		None if config.bundle.optimize == Optimize::Smallest => (
+			crate::wasm::SMALLEST_PROFILE.into(),
+			profile_arguments(crate::wasm::SMALLEST_PROFILE),
+		),
 
 		_ => ("release".into(), vec!["--release".into()]),
 	}
@@ -2017,22 +2008,20 @@ mod tests {
 			Platform::Windows,
 			Platform::Ios,
 		];
-		let registry = |target: Target| {
-			registry::Registry {
-				package: format!("app_{}", target.platform()),
-				plugins: Vec::new(),
-				support: Vec::new(),
-				bridge: root.join("bridge"),
-				target: root.join("target"),
-				host_features: vec![
-					"leptoskit_bridge_ffi/async-host".into(),
-					format!("leptoskit_plugin_{}/async-host", target.platform()),
-				],
-				devtools_feature: None,
-				compiled_feature: None,
-				missing: Vec::new(),
-				scene3d: false,
-			}
+		let registry = |target: Target| registry::Registry {
+			package: format!("app_{}", target.platform()),
+			plugins: Vec::new(),
+			support: Vec::new(),
+			bridge: root.join("bridge"),
+			target: root.join("target"),
+			host_features: vec![
+				"leptoskit_bridge_ffi/async-host".into(),
+				format!("leptoskit_plugin_{}/async-host", target.platform()),
+			],
+			devtools_feature: None,
+			compiled_feature: None,
+			missing: Vec::new(),
+			scene3d: false,
 		};
 		// Windows has a host crate but doesn't build here, the terminal isn't
 		// enabled, and iOS has no host crate.

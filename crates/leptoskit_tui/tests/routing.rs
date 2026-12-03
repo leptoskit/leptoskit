@@ -185,10 +185,8 @@ fn scroll_keys_page_home_and_end() {
 			.backend()
 			.scroll(surface.backend().focused().unwrap())
 			.unwrap()
-			.y
-			- 48.0)
-			.abs()
-			< f32::EPSILON
+			.y - 48.0)
+			.abs() < f32::EPSILON
 	);
 
 	keys(&mut surface, &[key(KeyCode::Home)]);
@@ -198,8 +196,7 @@ fn scroll_keys_page_home_and_end() {
 			.scroll(surface.backend().focused().unwrap())
 			.unwrap()
 			.y)
-			.abs()
-			< f32::EPSILON
+			.abs() < f32::EPSILON
 	);
 
 	keys(&mut surface, &[key(KeyCode::End)]);
@@ -208,10 +205,8 @@ fn scroll_keys_page_home_and_end() {
 			.backend()
 			.scroll(surface.backend().focused().unwrap())
 			.unwrap()
-			.y
-			- 64.0)
-			.abs()
-			< f32::EPSILON
+			.y - 64.0)
+			.abs() < f32::EPSILON
 	);
 
 	// Horizontal keys clamp to zero on non-scrolling axes.
@@ -222,8 +217,7 @@ fn scroll_keys_page_home_and_end() {
 			.scroll(surface.backend().focused().unwrap())
 			.unwrap()
 			.x)
-			.abs()
-			< f32::EPSILON
+			.abs() < f32::EPSILON
 	);
 }
 

@@ -672,11 +672,9 @@ async fn ensure_query_data_fetches_again_after_an_error() {
 #[tokio::test]
 async fn cancel_restores_the_previous_state() {
 	let client = quiet_client();
-	let scope: QueryScope<u32, u32, Boom> = QueryScope::new(|key: u32| {
-		async move {
-			tokio::time::sleep(Duration::from_millis(200)).await;
-			Ok(key)
-		}
+	let scope: QueryScope<u32, u32, Boom> = QueryScope::new(|key: u32| async move {
+		tokio::time::sleep(Duration::from_millis(200)).await;
+		Ok(key)
 	})
 	.with_stale_time(Duration::from_secs(60));
 
@@ -1002,12 +1000,10 @@ async fn cache_events_are_observable() {
 	let subscription = {
 		let added = Arc::clone(&added);
 		let updated = Arc::clone(&updated);
-		client.subscribe(move |notification| {
-			match notification.event {
-				CacheEvent::Added => added.store(true, Ordering::SeqCst),
-				CacheEvent::Updated => updated.store(true, Ordering::SeqCst),
-				_ => {}
-			}
+		client.subscribe(move |notification| match notification.event {
+			CacheEvent::Added => added.store(true, Ordering::SeqCst),
+			CacheEvent::Updated => updated.store(true, Ordering::SeqCst),
+			_ => {}
 		})
 	};
 
@@ -1033,7 +1029,7 @@ async fn filters_narrow_by_key_predicate_and_status() {
 		assert_eq!(client.fetch_query(&scope, key).await, Ok(key * 2));
 	}
 
-	client.remove_queries(QueryFilter::keys_where(&scope, |key| key % 2 == 0));
+	client.remove_queries(QueryFilter::keys_where(&scope, |key| key.is_multiple_of(2)));
 	let mut remaining: Vec<u32> = client
 		.get_queries_data(&scope)
 		.into_iter()

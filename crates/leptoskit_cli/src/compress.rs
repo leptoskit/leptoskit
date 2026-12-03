@@ -46,16 +46,11 @@ pub fn is_compressible(path: &Path) -> bool {
 		path.extension().and_then(|extension| extension.to_str()),
 		Some(
 			"wasm"
-				| "js"
-				| "mjs"
-				| "css"
-				| "html"
-				| "svg"
-				| "json"
-				| "map"
-				| "txt"
-				| "xml"
-				| "webmanifest"
+				| "js" | "mjs"
+				| "css" | "html"
+				| "svg" | "json"
+				| "map" | "txt"
+				| "xml" | "webmanifest"
 		)
 	)
 }

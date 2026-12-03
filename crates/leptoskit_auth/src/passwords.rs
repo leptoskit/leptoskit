@@ -163,13 +163,11 @@ impl Auth {
 	/// Whether people may use passwords here, and the rules for new ones.
 	pub fn password_settings(&self) -> PasswordSettings {
 		match self.password_options() {
-			Ok(options) => {
-				PasswordSettings {
-					enabled: true,
-					min_length: options.min_length,
-					max_length: MAX_LENGTH,
-				}
-			}
+			Ok(options) => PasswordSettings {
+				enabled: true,
+				min_length: options.min_length,
+				max_length: MAX_LENGTH,
+			},
 			Err(_) => PasswordSettings::default(),
 		}
 	}
@@ -537,11 +535,9 @@ impl Auth {
 			.await?;
 
 		match pause {
-			Some(pause) => {
-				Err(AuthError::RateLimited {
-					retry_after: (pause.expires_at - now).to_std().unwrap_or_default(),
-				})
-			}
+			Some(pause) => Err(AuthError::RateLimited {
+				retry_after: (pause.expires_at - now).to_std().unwrap_or_default(),
+			}),
 			None => Ok(()),
 		}
 	}

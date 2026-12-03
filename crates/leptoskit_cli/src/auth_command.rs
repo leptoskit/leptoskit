@@ -169,7 +169,7 @@ pub(crate) fn doctor(
 
 			if ids.len() > 1 {
 				findings.push(ok(
-					"after rotating, `leptoskit auth rotate-keys` re-encrypts what's stored"
+					"after rotating, `leptoskit auth rotate-keys` re-encrypts what's stored",
 				));
 			}
 		}
@@ -467,10 +467,8 @@ fn rotate_keys(config: &LeptoskitConfig, url: Option<String>) -> Result<()> {
 
 	let url = match url {
 		Some(url) => url,
-		None => {
-			std::env::var(&db.url_env)
-				.with_context(|| format!("set {} to the database URL, or pass --url", db.url_env))?
-		}
+		None => std::env::var(&db.url_env)
+			.with_context(|| format!("set {} to the database URL, or pass --url", db.url_env))?,
 	};
 
 	let keys = leptoskit_auth::Keys::from_env(&auth.keys_env)?;
@@ -665,85 +663,69 @@ fn recipe(id: &str, issuer: Option<&str>, redirects: &str) -> Result<Recipe> {
 /// redirect URIs, and anything else its setup needs.
 fn setup(kind: &str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
 	Some(match kind {
-		"facebook" => {
-			(
-				"Open https://developers.facebook.com/apps and create an app with the \
+		"facebook" => (
+			"Open https://developers.facebook.com/apps and create an app with the \
 				 \"Authenticate and request data from users with Facebook Login\" use case.",
-				"Under Facebook Login's settings, add these Valid OAuth Redirect URIs:",
-				Some(
-					"`api_version` pins the Graph API version the app was set up with; Facebook \
+			"Under Facebook Login's settings, add these Valid OAuth Redirect URIs:",
+			Some(
+				"`api_version` pins the Graph API version the app was set up with; Facebook \
 					 retires each version about two years after the next ships.",
-				),
-			)
-		}
-		"x" => {
-			(
-				"Open https://developer.x.com/en/portal/dashboard, and in the app's User \
+			),
+		),
+		"x" => (
+			"Open https://developer.x.com/en/portal/dashboard, and in the app's User \
 				 authentication settings choose OAuth 2.0 with the type \"Web App, Automated App \
 				 or Bot\".",
-				"Add these Callback URIs:",
-				Some(
-					"Use the OAuth 2.0 Client ID and Client Secret, not the API key. X never \
+			"Add these Callback URIs:",
+			Some(
+				"Use the OAuth 2.0 Client ID and Client Secret, not the API key. X never \
 					 shares a verified email address, so accounts made with it start without one.",
-				),
-			)
-		}
-		"discord" => {
-			(
-				"Open https://discord.com/developers/applications, create an application, and \
+			),
+		),
+		"discord" => (
+			"Open https://discord.com/developers/applications, create an application, and \
 				 open its OAuth2 page.",
-				"Add these Redirects:",
-				None,
-			)
-		}
-		"linkedin" => {
-			(
-				"Open https://www.linkedin.com/developers/apps, create an app, and add the \"Sign \
+			"Add these Redirects:",
+			None,
+		),
+		"linkedin" => (
+			"Open https://www.linkedin.com/developers/apps, create an app, and add the \"Sign \
 				 In with LinkedIn using OpenID Connect\" product.",
-				"On its Auth tab, add these Authorized redirect URLs:",
-				None,
-			)
-		}
-		"slack" => {
-			(
-				"Open https://api.slack.com/apps, create an app, and under OAuth & Permissions \
+			"On its Auth tab, add these Authorized redirect URLs:",
+			None,
+		),
+		"slack" => (
+			"Open https://api.slack.com/apps, create an app, and under OAuth & Permissions \
 				 add the user scopes `openid`, `email`, and `profile`.",
-				"Add these Redirect URLs:",
-				Some(
-					"A Slack user belongs to one workspace: the same person in two workspaces \
+			"Add these Redirect URLs:",
+			Some(
+				"A Slack user belongs to one workspace: the same person in two workspaces \
 					 signs in as two connected accounts.",
-				),
-			)
-		}
-		"twitch" => {
-			(
-				"Open https://dev.twitch.tv/console/apps and register an application with the \
+			),
+		),
+		"twitch" => (
+			"Open https://dev.twitch.tv/console/apps and register an application with the \
 				 category \"Website Integration\" and the client type \"Confidential\".",
-				"Add these OAuth Redirect URLs:",
-				None,
-			)
-		}
-		"spotify" => {
-			(
-				"Open https://developer.spotify.com/dashboard, create an app, and tick Web API.",
-				"Add these Redirect URIs:",
-				Some(
-					"Spotify doesn't check email addresses, so accounts made with it start \
+			"Add these OAuth Redirect URLs:",
+			None,
+		),
+		"spotify" => (
+			"Open https://developer.spotify.com/dashboard, create an app, and tick Web API.",
+			"Add these Redirect URIs:",
+			Some(
+				"Spotify doesn't check email addresses, so accounts made with it start \
 					 without one.",
-				),
-			)
-		}
-		"reddit" => {
-			(
-				"Open https://www.reddit.com/prefs/apps and create an app of type \"web app\".",
-				"Set its redirect uri to one of these (Reddit takes one per app, so make a second \
+			),
+		),
+		"reddit" => (
+			"Open https://www.reddit.com/prefs/apps and create an app of type \"web app\".",
+			"Set its redirect uri to one of these (Reddit takes one per app, so make a second \
 				 app for development):",
-				Some(
-					"Reddit shares no email address, and asks each app to name itself: requests \
+			Some(
+				"Reddit shares no email address, and asks each app to name itself: requests \
 					 carry `User-Agent: web:<your app's name>:leptoskit-auth/…`.",
-				),
-			)
-		}
+			),
+		),
 		"amazon" => (
 			"Open https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html, \
 			 create a security profile, and open its Web Settings.",
@@ -753,63 +735,51 @@ fn setup(kind: &str) -> Option<(&'static str, &'static str, Option<&'static str>
 				 without one.",
 			),
 		),
-		"dropbox" => {
-			(
-				"Open https://www.dropbox.com/developers/apps, create an app with scoped access, \
+		"dropbox" => (
+			"Open https://www.dropbox.com/developers/apps, create an app with scoped access, \
 				 and on its Permissions tab turn on `openid`, `email`, and `profile`.",
-				"On its Settings tab, add these Redirect URIs:",
-				None,
-			)
-		}
-		"bitbucket" => {
-			(
-				"Open your Bitbucket workspace's settings, then OAuth consumers, and add a \
+			"On its Settings tab, add these Redirect URIs:",
+			None,
+		),
+		"bitbucket" => (
+			"Open your Bitbucket workspace's settings, then OAuth consumers, and add a \
 				 consumer with the Account: Email and Account: Read permissions.",
-				"Set its Callback URL to one of these (Bitbucket takes one per consumer, so add a \
+			"Set its Callback URL to one of these (Bitbucket takes one per consumer, so add a \
 				 second consumer for development):",
-				None,
-			)
-		}
-		"notion" => {
-			(
-				"Open https://www.notion.so/profile/integrations, create a public integration, \
+			None,
+		),
+		"notion" => (
+			"Open https://www.notion.so/profile/integrations, create a public integration, \
 				 and fill in its OAuth domain and URIs.",
-				"Add these Redirect URIs:",
-				Some(
-					"Notion's grants are per workspace; the person who connects one is the one \
+			"Add these Redirect URIs:",
+			Some(
+				"Notion's grants are per workspace; the person who connects one is the one \
 					 who signs in. Notion doesn't vouch for addresses, so accounts made with it \
 					 start without one.",
-				),
-			)
-		}
-		"zoom" => {
-			(
-				"Open https://marketplace.zoom.us/develop/create, create a General App with \
+			),
+		),
+		"zoom" => (
+			"Open https://marketplace.zoom.us/develop/create, create a General App with \
 				 user-managed OAuth, and add the scope `user:read:user`.",
-				"Add these OAuth Redirect URLs, and the same addresses to the OAuth Allow List:",
-				None,
-			)
-		}
-		"tiktok" => {
-			(
-				"Open https://developers.tiktok.com/apps, create an app, and add Login Kit for \
+			"Add these OAuth Redirect URLs, and the same addresses to the OAuth Allow List:",
+			None,
+		),
+		"tiktok" => (
+			"Open https://developers.tiktok.com/apps, create an app, and add Login Kit for \
 				 the web with the `user.info.basic` scope.",
-				"Add these Redirect URIs (TikTok accepts only https, so test with a tunnel or \
+			"Add these Redirect URIs (TikTok accepts only https, so test with a tunnel or \
 				 your deployed site):",
-				Some(
-					"TIKTOK_CLIENT_ID holds the app's client key. TikTok shares no email address, \
+			Some(
+				"TIKTOK_CLIENT_ID holds the app's client key. TikTok shares no email address, \
 					 so accounts made with it start without one.",
-				),
-			)
-		}
-		"yahoo" => {
-			(
-				"Open https://developer.yahoo.com/apps/create, create an app with OpenID Connect \
+			),
+		),
+		"yahoo" => (
+			"Open https://developer.yahoo.com/apps/create, create an app with OpenID Connect \
 				 permissions for Email and Profile.",
-				"Set its Redirect URI(s) to:",
-				None,
-			)
-		}
+			"Set its Redirect URI(s) to:",
+			None,
+		),
 		_ => return None,
 	})
 }
@@ -1022,8 +992,7 @@ mod tests {
 	#[test]
 	fn adding_a_provider_writes_its_table_and_says_how() {
 		let root = tempfile::tempdir().unwrap();
-		let original =
-			"# My app\n[app]\nname = \"notes\"\n\n[auth]\norigin = \"https://notes.example\" # \
+		let original = "# My app\n[app]\nname = \"notes\"\n\n[auth]\norigin = \"https://notes.example\" # \
 			 the site\n";
 		std::fs::write(root.path().join("leptoskit.toml"), original).unwrap();
 		let config = LeptoskitConfig::from_toml(original, root.path()).unwrap();

@@ -594,10 +594,8 @@ impl Identify for People {
 			.and_then(|value| value.to_str().ok())
 			.and_then(|value| uuid::Uuid::parse_str(value).ok());
 		Box::pin(std::future::ready(Ok(match person {
-			Some(person) => {
-				Identity::new(Context::new().with(Actor::from_uuid(person)))
-					.with_caller(format!("session-of-{person}"))
-			}
+			Some(person) => Identity::new(Context::new().with(Actor::from_uuid(person)))
+				.with_caller(format!("session-of-{person}")),
 			None => Identity::anonymous(),
 		})))
 	}

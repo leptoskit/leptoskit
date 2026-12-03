@@ -919,11 +919,9 @@ fn checked_prompt(request: &AuthorizeRequest) -> Result<Prompt> {
 		[] => Ok(Prompt::Default),
 		["none"] => Ok(Prompt::None),
 
-		prompts if prompts.contains(&"none") => {
-			Err(IdpError::invalid_request(
-				"prompt=none can't be combined with another prompt",
-			))
-		}
+		prompts if prompts.contains(&"none") => Err(IdpError::invalid_request(
+			"prompt=none can't be combined with another prompt",
+		)),
 
 		prompts if prompts.contains(&"login") => Ok(Prompt::Login),
 

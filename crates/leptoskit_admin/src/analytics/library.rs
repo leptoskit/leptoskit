@@ -56,33 +56,29 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 	let items = if dashboards_tab {
 		dashboards
 			.iter()
-			.map(|dashboard| {
-				Item {
-					title: dashboard.name.clone(),
-					detail: format!(
-						"{} card{} · updated {}",
-						dashboard.tiles.len(),
-						if dashboard.tiles.len() == 1 { "" } else { "s" },
-						when(&dashboard.updated_at)
-					),
-					href: dashboard_href(dashboard.id),
-				}
+			.map(|dashboard| Item {
+				title: dashboard.name.clone(),
+				detail: format!(
+					"{} card{} · updated {}",
+					dashboard.tiles.len(),
+					if dashboard.tiles.len() == 1 { "" } else { "s" },
+					when(&dashboard.updated_at)
+				),
+				href: dashboard_href(dashboard.id),
 			})
 			.collect()
 	} else {
 		insights
 			.iter()
-			.map(|insight| {
-				Item {
-					title: insight.name.clone(),
-					detail: format!(
-						"{} · by {} · updated {}",
-						kind_label(&insight.query),
-						insight.created_by,
-						when(&insight.updated_at)
-					),
-					href: insight_href(insight.id),
-				}
+			.map(|insight| Item {
+				title: insight.name.clone(),
+				detail: format!(
+					"{} · by {} · updated {}",
+					kind_label(&insight.query),
+					insight.created_by,
+					when(&insight.updated_at)
+				),
+				href: insight_href(insight.id),
 			})
 			.collect()
 	};
@@ -124,19 +120,17 @@ pub(crate) async fn dashboard(cx: &Context<'_>, id: Uuid) -> Option<Shown> {
 	let cards = pairs
 		.into_iter()
 		.zip(answers)
-		.map(|((insight, width), answer)| {
-			Card {
-				wide: width >= 12
-					|| matches!(insight.query, Query::WebOverview(_))
-					|| Kind::of(&insight.query).is_none(),
-				name: insight.name,
-				kind: kind_label(&insight.query).to_owned(),
-				href: insight_href(insight.id),
-				answer: answer
-					.map(|answer: Answer| answer.result)
-					.map_err(|failure| failure.0),
-				query: insight.query,
-			}
+		.map(|((insight, width), answer)| Card {
+			wide: width >= 12
+				|| matches!(insight.query, Query::WebOverview(_))
+				|| Kind::of(&insight.query).is_none(),
+			name: insight.name,
+			kind: kind_label(&insight.query).to_owned(),
+			href: insight_href(insight.id),
+			answer: answer
+				.map(|answer: Answer| answer.result)
+				.map_err(|failure| failure.0),
+			query: insight.query,
 		})
 		.collect();
 

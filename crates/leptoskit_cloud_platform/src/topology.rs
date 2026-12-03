@@ -31,12 +31,10 @@ pub(crate) fn machines<'a>(
 					public_address,
 					private_address,
 					..
-				} => {
-					(
-						public_address.to_string(),
-						private_address.map(|v| v.to_string()),
-					)
-				}
+				} => (
+					public_address.to_string(),
+					private_address.map(|v| v.to_string()),
+				),
 				Node::HetznerCloud { .. } => {
 					let public = if let Some(outputs) = outputs {
 						outputs.get(&id).cloned().ok_or_else(|| {

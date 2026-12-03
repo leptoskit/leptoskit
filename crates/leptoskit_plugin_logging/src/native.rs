@@ -191,11 +191,9 @@ impl FileSink {
 		#[cfg(target_os = "android")]
 		flock_exclusive(&lock)?;
 		#[cfg(not(target_os = "android"))]
-		lock.try_lock().map_err(|error| {
-			match error {
-				std::fs::TryLockError::WouldBlock => Error::Busy,
-				std::fs::TryLockError::Error(error) => failure(&error),
-			}
+		lock.try_lock().map_err(|error| match error {
+			std::fs::TryLockError::WouldBlock => Error::Busy,
+			std::fs::TryLockError::Error(error) => failure(&error),
 		})?;
 		Ok(lock)
 	}
@@ -461,12 +459,10 @@ impl Plugin for Logger {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		match method {
-			WRITE => {
-				Ok(u32::from(self.write(&Record::decode(&payload)?)?)
-					.to_le_bytes()
-					.to_vec()
-					.into())
-			}
+			WRITE => Ok(u32::from(self.write(&Record::decode(&payload)?)?)
+				.to_le_bytes()
+				.to_vec()
+				.into()),
 			FLUSH | CLOSE => {
 				if !payload.is_empty() {
 					return Err(Error::InvalidArgument);

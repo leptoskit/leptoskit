@@ -212,11 +212,9 @@ fn recent_set(classes: &str) -> usize {
 		(Some(head), Some(tail)) => {
 			u32::from_le_bytes(*head) ^ u32::from_le_bytes(*tail).rotate_left(16)
 		}
-		_ => {
-			bytes
-				.iter()
-				.fold(0, |word, &byte| word << 8 | u32::from(byte))
-		}
+		_ => bytes
+			.iter()
+			.fold(0, |word, &byte| word << 8 | u32::from(byte)),
 	};
 	// Class strings fit in `PARSED_MAX_BYTES` when cached, and a longer one
 	// only needs some set.
@@ -372,11 +370,9 @@ impl Tailwind {
 		let mut flags = 0u8;
 
 		for token in tokens {
-			let rule = Rule::parse(token).map_err(|reason| {
-				ClassError {
-					class: token.to_owned(),
-					reason,
-				}
+			let rule = Rule::parse(token).map_err(|reason| ClassError {
+				class: token.to_owned(),
+				reason,
 			})?;
 
 			if rule.conditions.active {
@@ -825,13 +821,12 @@ fn breakpoint(name: &str) -> Option<u16> {
 		"xl" => Some(1280),
 		"2xl" => Some(1536),
 		// An arbitrary width in pixels: `[968px]`.
-		_ => {
-			name.strip_prefix('[')?
-				.strip_suffix("px]")?
-				.parse()
-				.ok()
-				.filter(|width| *width > 0)
-		}
+		_ => name
+			.strip_prefix('[')?
+			.strip_suffix("px]")?
+			.parse()
+			.ok()
+			.filter(|width| *width > 0),
 	}
 }
 

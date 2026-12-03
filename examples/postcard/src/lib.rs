@@ -74,14 +74,14 @@ pub fn start() {
 	leptos::mount::mount_to_body(move || {
 		let app = PostcardApp::new(&preferred);
 		move || {
-			leptoskit::web::render(view! {
-				<View with_style=|style| {
-					style.width = Dimension::Points(VIEWPORT.0);
-					style.height = Dimension::Points(VIEWPORT.1);
-				}>
-					{app.render()}
-				</View>
-			})
+			leptoskit::web::render(
+				View()
+					.with_style(|style| {
+						style.width = Dimension::Points(VIEWPORT.0);
+						style.height = Dimension::Points(VIEWPORT.1);
+					})
+					.child(app.render()),
+			)
 		}
 	});
 }

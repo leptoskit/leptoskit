@@ -149,12 +149,10 @@ where
 	/// Whether [`back`](Self::back) has a route to return to.
 	pub fn can_go_back(&self) -> bool {
 		match &self.inner.history {
-			History::Memory(earlier) => {
-				!earlier
-					.lock()
-					.unwrap_or_else(PoisonError::into_inner)
-					.is_empty()
-			}
+			History::Memory(earlier) => !earlier
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.is_empty(),
 			#[cfg(all(feature = "web", target_arch = "wasm32"))]
 			History::Browser(browser) => browser.can_go_back(),
 		}
@@ -181,13 +179,11 @@ where
 	/// Memory history only; the browser session does not expose this.
 	pub fn previous(&self) -> Option<R> {
 		match &self.inner.history {
-			History::Memory(earlier) => {
-				earlier
-					.lock()
-					.unwrap_or_else(PoisonError::into_inner)
-					.last()
-					.cloned()
-			}
+			History::Memory(earlier) => earlier
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.last()
+				.cloned(),
 			#[cfg(all(feature = "web", target_arch = "wasm32"))]
 			History::Browser(_) => None,
 		}

@@ -660,13 +660,11 @@ fn mesh_vertex(device: Affine, position: lyon_tessellation::math::Point, paint: 
 
 /// The box around every point of a path, control points included.
 fn bounds(path: &Path) -> Option<(Point, Point)> {
-	let mut points = path.commands.iter().flat_map(|command| {
-		match *command {
-			PathCommand::MoveTo(p) | PathCommand::LineTo(p) => [Some(p), None, None],
-			PathCommand::QuadTo(c, p) => [Some(c), Some(p), None],
-			PathCommand::CubicTo(c1, c2, p) => [Some(c1), Some(c2), Some(p)],
-			PathCommand::Close => [None, None, None],
-		}
+	let mut points = path.commands.iter().flat_map(|command| match *command {
+		PathCommand::MoveTo(p) | PathCommand::LineTo(p) => [Some(p), None, None],
+		PathCommand::QuadTo(c, p) => [Some(c), Some(p), None],
+		PathCommand::CubicTo(c1, c2, p) => [Some(c1), Some(c2), Some(p)],
+		PathCommand::Close => [None, None, None],
 	});
 	let first = points.find_map(|point| point)?;
 	Some(points.flatten().fold((first, first), |(lo, hi), p| {
