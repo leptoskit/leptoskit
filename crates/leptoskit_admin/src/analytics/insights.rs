@@ -67,24 +67,18 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 	let notes = super::notes(cx.preferences);
 	let defaults = Defaults::from(&definitions);
 	let (path, query) = match &saved {
-		Some(saved) if !params::has_query(cx.params) => {
-			(
-				format!("{BASE}/analytics/insights/{}", saved.id),
-				saved.query.clone(),
-			)
-		}
-		Some(saved) => {
-			(
-				format!("{BASE}/analytics/insights/{}", saved.id),
-				kind.query(cx.params, &defaults),
-			)
-		}
-		None => {
-			(
-				format!("{BASE}/analytics/{}", kind.slug()),
-				kind.query(cx.params, &defaults),
-			)
-		}
+		Some(saved) if !params::has_query(cx.params) => (
+			format!("{BASE}/analytics/insights/{}", saved.id),
+			saved.query.clone(),
+		),
+		Some(saved) => (
+			format!("{BASE}/analytics/insights/{}", saved.id),
+			kind.query(cx.params, &defaults),
+		),
+		None => (
+			format!("{BASE}/analytics/{}", kind.slug()),
+			kind.query(cx.params, &defaults),
+		),
 	};
 	let here = params::href(&path, &params::of(&query));
 	let (answer, sample) = tokio::join!(
@@ -140,11 +134,9 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 		path,
 		address: cx.params.clone(),
 		query,
-		saved: saved.map(|saved| {
-			Saved {
-				id: saved.id.to_string(),
-				created_by: saved.created_by,
-			}
+		saved: saved.map(|saved| Saved {
+			id: saved.id.to_string(),
+			created_by: saved.created_by,
 		}),
 		name,
 		subtitle,
@@ -191,14 +183,12 @@ pub(crate) async fn actors(connection: &Connection, params: &Params) -> Option<S
 			return_period,
 		} => {
 			let unit = match &actors.query {
-				Query::Retention(retention) => {
-					match retention.period {
-						Interval::Hour => "Hour",
-						Interval::Day => "Day",
-						Interval::Week => "Week",
-						Interval::Month => "Month",
-					}
-				}
+				Query::Retention(retention) => match retention.period {
+					Interval::Hour => "Hour",
+					Interval::Day => "Day",
+					Interval::Week => "Week",
+					Interval::Month => "Month",
+				},
 				_ => "Period",
 			};
 			let back = match return_period {

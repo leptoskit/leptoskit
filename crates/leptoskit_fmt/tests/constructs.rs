@@ -396,8 +396,7 @@ fn delimiters_are_kept() {
 
 #[test]
 fn macros_in_statement_and_argument_positions() {
-	let source =
-		"fn f() {\n\tmount_to_body(|| view! { <App/> });\n\tlet rows = data.iter().map(|row| \
+	let source = "fn f() {\n\tmount_to_body(|| view! { <App/> });\n\tlet rows = data.iter().map(|row| \
 		 view! { <tr><td>{row.name.clone()}</td><td>{row.value}</td></tr> \
 		 }).collect_view();\n\tmatch state { State::A => view! { <A/> }.into_any(), State::B => \
 		 view! { <div class=\"long-class-name\"><B/></div> }.into_any() }\n}\n";

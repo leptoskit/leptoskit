@@ -138,12 +138,10 @@ fn the_trait_defaults_forward_each_mutation_and_report_no_error() {
 /// each one created its widget, and the focus request it carried.
 fn focus_requests(log: &[Mutation]) -> Vec<(bool, u64)> {
 	log.iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { props, .. } => Some((true, props.focus_request?)),
-				Mutation::UpdateProps { props, .. } => Some((false, props.focus_request?)),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { props, .. } => Some((true, props.focus_request?)),
+			Mutation::UpdateProps { props, .. } => Some((false, props.focus_request?)),
+			_ => None,
 		})
 		.collect()
 }
@@ -205,15 +203,13 @@ fn a_batch_names_the_last_widget_asked_to_take_focus() {
 		TextInput().aria_label("Code"),
 	]));
 	let fields: Vec<NodeId> = surface.children(surface.root().unwrap()).to_vec();
-	let asks = |id, request| {
-		Mutation::UpdateProps {
-			id,
-			props: Box::new(
-				TextInput()
-					.with_props(|props| props.focus_request = request)
-					.props,
-			),
-		}
+	let asks = |id, request| Mutation::UpdateProps {
+		id,
+		props: Box::new(
+			TextInput()
+				.with_props(|props| props.focus_request = request)
+				.props,
+		),
 	};
 
 	let mut batch = MutationList::new();

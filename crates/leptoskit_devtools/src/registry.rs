@@ -350,11 +350,9 @@ pub(crate) fn snapshot(tree: Tree) -> Snapshot {
 /// Puts `values` in the snapshot's route and value lists.
 pub(crate) fn fill(snapshot: &mut Snapshot, values: &BTreeMap<Slot, Reported>) {
 	for (slot, reported) in values {
-		let named = |name: &String, value: &Value| {
-			NamedValue {
-				name: name.clone(),
-				value: value.clone(),
-			}
+		let named = |name: &String, value: &Value| NamedValue {
+			name: name.clone(),
+			value: value.clone(),
 		};
 
 		match (slot, reported) {
@@ -518,35 +516,25 @@ impl Registry {
 /// The event that reports `value` in `slot`.
 pub(crate) fn event(slot: &Slot, value: &Reported) -> Option<Event> {
 	let event = match (slot, value) {
-		(Slot::Route, Reported::Route(route)) => {
-			Event::RouteChanged {
-				route: route.clone(),
-			}
-		}
-		(Slot::Query(key), Reported::Value(value)) => {
-			Event::QueryChanged {
-				key: key.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::Mutation(key), Reported::Value(value)) => {
-			Event::MutationChanged {
-				key: key.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::Form(name), Reported::Value(value)) => {
-			Event::FormChanged {
-				name: name.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::State(name), Reported::Value(value)) => {
-			Event::StateChanged {
-				name: name.clone(),
-				value: value.clone(),
-			}
-		}
+		(Slot::Route, Reported::Route(route)) => Event::RouteChanged {
+			route: route.clone(),
+		},
+		(Slot::Query(key), Reported::Value(value)) => Event::QueryChanged {
+			key: key.clone(),
+			value: value.clone(),
+		},
+		(Slot::Mutation(key), Reported::Value(value)) => Event::MutationChanged {
+			key: key.clone(),
+			value: value.clone(),
+		},
+		(Slot::Form(name), Reported::Value(value)) => Event::FormChanged {
+			name: name.clone(),
+			value: value.clone(),
+		},
+		(Slot::State(name), Reported::Value(value)) => Event::StateChanged {
+			name: name.clone(),
+			value: value.clone(),
+		},
 		_ => return None,
 	};
 

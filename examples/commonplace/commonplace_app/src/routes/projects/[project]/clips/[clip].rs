@@ -23,11 +23,9 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 	let store = Store::current();
 	let (project, clip_id) = (route.project, route.clip);
 	store.open_project(project);
-	let loaded = store.with(|state| {
-		match &state.project {
-			Some((open, load)) if *open == project => load.clone(),
-			_ => Load::Loading,
-		}
+	let loaded = store.with(|state| match &state.project {
+		Some((open, load)) if *open == project => load.clone(),
+		_ => Load::Loading,
 	});
 
 	let detail = match loaded {
@@ -120,12 +118,10 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 
 
 			{match source {
-				Some(source) => {
-					view! { <ui::PanelCard /> }
-						.child(view! { <Text class="font-semibold">{source.title.clone()}</Text> })
-						.child(view! { <Text class=ui::QUIET>{source.url.clone()}</Text> })
-						.child(view! { <Text class="italic">{context}</Text> })
-				}
+				Some(source) => view! { <ui::PanelCard /> }
+					.child(view! { <Text class="font-semibold">{source.title.clone()}</Text> })
+					.child(view! { <Text class=ui::QUIET>{source.url.clone()}</Text> })
+					.child(view! { <Text class="italic">{context}</Text> }),
 				None => view! { <View /> },
 			}}
 

@@ -622,8 +622,7 @@ mod ceremonies {
 				let had_codes = RecoveryCode::query()
 					.filter(|code| code.account_id.eq(me.account) & code.used_at.is_null())
 					.count(&tx)
-					.await?
-					> 0;
+					.await? > 0;
 				let name = name
 					.and_then(passkey_name)
 					.unwrap_or_else(|| format!("Passkey on {}", request.device()));

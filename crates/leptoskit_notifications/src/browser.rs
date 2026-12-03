@@ -432,16 +432,14 @@ pub async fn enroll(options: &EnrollOptions) -> Result<Enrollment, EnrollError> 
 		let (registration, held) = held_subscription(options).await?;
 		let subscription = match held {
 			Held::Subscription(existing) => existing,
-			Held::Absent => {
-				registration
-					.push_manager()
-					.map_err(|error| EnrollError::Unavailable(error.to_string()))?
-					.subscribe(&leptoskit_service_worker::PushOptions::new(
-						&options.vapid_public_key,
-					))
-					.await
-					.map_err(|error| EnrollError::Subscribe(error.to_string()))?
-			}
+			Held::Absent => registration
+				.push_manager()
+				.map_err(|error| EnrollError::Unavailable(error.to_string()))?
+				.subscribe(&leptoskit_service_worker::PushOptions::new(
+					&options.vapid_public_key,
+				))
+				.await
+				.map_err(|error| EnrollError::Subscribe(error.to_string()))?,
 		};
 
 		register_subscription(&subscription, options, None).await
@@ -676,12 +674,10 @@ async fn active_registration(scope: Option<&str>) -> Result<Registration, Enroll
 		|error: leptoskit_service_worker::Error| EnrollError::Unavailable(error.to_string());
 
 	let registration = match scope {
-		None => {
-			get_registration(None)
-				.await
-				.map_err(unavailable)?
-				.ok_or(EnrollError::NoWorker)?
-		}
+		None => get_registration(None)
+			.await
+			.map_err(unavailable)?
+			.ok_or(EnrollError::NoWorker)?,
 		Some(requested) => {
 			let found = get_registration(Some(requested))
 				.await

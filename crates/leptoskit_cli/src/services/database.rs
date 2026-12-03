@@ -248,11 +248,9 @@ fn lock_down(server: &str, names: &PostgresNames, app_database: &str) -> Result<
 	})?;
 	let mut databases: Vec<String> = rows
 		.into_iter()
-		.filter_map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(name)) => Some(name),
-				_ => None,
-			}
+		.filter_map(|row| match row.into_iter().next() {
+			Some(Value::Text(name)) => Some(name),
+			_ => None,
 		})
 		.collect();
 
@@ -315,12 +313,14 @@ fn create(
 				args: vec![Value::Text(names.database.clone())],
 			})
 			.await?;
-		anyhow::Ok(rows.into_iter().next().and_then(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(owner)) => Some(owner),
-				_ => None,
-			}
-		}))
+		anyhow::Ok(
+			rows.into_iter()
+				.next()
+				.and_then(|row| match row.into_iter().next() {
+					Some(Value::Text(owner)) => Some(owner),
+					_ => None,
+				}),
+		)
 	})?;
 
 	if let Some(found) = found {
@@ -670,11 +670,9 @@ mod tests {
 
 		// A branch's slug never holds `__`, so a branch named like another
 		// branch's service database gets a different database.
-		let on = |current: &str| {
-			branches::Branches {
-				current: Some(current.to_owned()),
-				main: "main".into(),
-			}
+		let on = |current: &str| branches::Branches {
+			current: Some(current.to_owned()),
+			main: "main".into(),
 		};
 		let lookalike = branches::database_for("app", &on("x-service-analytics"));
 		assert_eq!(lookalike, "app__x_service_analytics");

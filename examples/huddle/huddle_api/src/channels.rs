@@ -99,12 +99,10 @@ pub async fn members(cx: &rpc::QueryCx, channel: Id<Channel>) -> rpc::Result<Vec
 		.await?;
 	Ok(users
 		.into_iter()
-		.map(|user| {
-			Person {
-				id: user.id,
-				name: user.name,
-				is_admin: user.is_admin,
-			}
+		.map(|user| Person {
+			id: user.id,
+			name: user.name,
+			is_admin: user.is_admin,
 		})
 		.collect())
 }

@@ -2233,13 +2233,11 @@ mod tests {
 	fn role_codes(accounts: &[SolanaAccountMeta]) -> String {
 		accounts
 			.iter()
-			.map(|meta| {
-				match (meta.is_signer, meta.is_writable) {
-					(false, false) => 'r',
-					(false, true) => 'w',
-					(true, false) => 's',
-					(true, true) => 'S',
-				}
+			.map(|meta| match (meta.is_signer, meta.is_writable) {
+				(false, false) => 'r',
+				(false, true) => 'w',
+				(true, false) => 's',
+				(true, true) => 'S',
 			})
 			.collect()
 	}

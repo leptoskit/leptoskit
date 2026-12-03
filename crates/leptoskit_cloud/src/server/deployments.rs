@@ -532,20 +532,16 @@ async fn signer(
 	}
 
 	let by = match caller {
-		Caller::Person { account, .. } => {
-			SignedBy::Person {
-				account: account.uuid(),
-				email: primary_email(tx, *account).await?,
-			}
-		}
-		Caller::Token(token) => {
-			SignedBy::Token {
-				token: token.id.uuid(),
-				name: token.name.clone(),
-				prefix: token.prefix.clone(),
-				created_by: token.created_by.uuid(),
-			}
-		}
+		Caller::Person { account, .. } => SignedBy::Person {
+			account: account.uuid(),
+			email: primary_email(tx, *account).await?,
+		},
+		Caller::Token(token) => SignedBy::Token {
+			token: token.id.uuid(),
+			name: token.name.clone(),
+			prefix: token.prefix.clone(),
+			created_by: token.created_by.uuid(),
+		},
 	};
 	Ok(Signer { by, via, host })
 }
@@ -815,13 +811,11 @@ pub(crate) async fn release_secrets(
 
 			Ok(Ok(crate::workers::LeasedSecrets::new(values)))
 		}
-		Err(super::config::LeaseError::Missing(missing)) => {
-			Ok(Err(format!(
-				"`{}` no longer has {}",
-				environment.name,
-				missing.join(", ")
-			)))
-		}
+		Err(super::config::LeaseError::Missing(missing)) => Ok(Err(format!(
+			"`{}` no longer has {}",
+			environment.name,
+			missing.join(", ")
+		))),
 		Err(super::config::LeaseError::Unreadable) => {
 			Ok(Err("the vault couldn't open a secret this release starts \
 			        with; set it again, or ask the operator about the \
@@ -950,14 +944,12 @@ pub(crate) fn estimate(
 		lines: estimate
 			.lines
 			.iter()
-			.map(|line| {
-				CostLine {
-					meter: line.meter.to_string(),
-					quantity: line.quantity,
-					allowance: line.allowance,
-					billable: line.billable,
-					amount: line.amount,
-				}
+			.map(|line| CostLine {
+				meter: line.meter.to_string(),
+				quantity: line.quantity,
+				allowance: line.allowance,
+				billable: line.billable,
+				amount: line.amount,
 			})
 			.collect(),
 		usage: estimate.usage,
@@ -1092,7 +1084,7 @@ pub(crate) async fn deploy(
 		short(&archive.digest),
 		bytes(archive.size)
 	);
-	let row = lifecycle::create(
+	let row = Box::pin(lifecycle::create(
 		cx.tx(),
 		NewDeployment {
 			organization_id: organization.id,
@@ -1118,7 +1110,7 @@ pub(crate) async fn deploy(
 			superseded_by: None,
 		},
 		vec![EventKind::Created { signer }],
-	)
+	))
 	.await?;
 
 	// After the deployment's row, so of two first deployments at once the
@@ -1245,21 +1237,19 @@ pub(crate) async fn preview_release(
 
 	let config = match config {
 		Some(config) => config,
-		None => {
-			Deployment::query()
-				.filter(|row| row.environment_id.eq(environment_id))
-				.order_by(|row| row.number.desc())
-				.first(cx.db())
-				.await?
-				.map(|row| row.config.0)
-				.ok_or_else(|| {
-					rpc::Error::invalid(format!(
-						"invalid_config: `{}` has never been deployed: preview with the `config` \
+		None => Deployment::query()
+			.filter(|row| row.environment_id.eq(environment_id))
+			.order_by(|row| row.number.desc())
+			.first(cx.db())
+			.await?
+			.map(|row| row.config.0)
+			.ok_or_else(|| {
+				rpc::Error::invalid(format!(
+					"invalid_config: `{}` has never been deployed: preview with the `config` \
 						 the CLI read from `leptoskit.toml`",
-						environment.name
-					))
-				})?
-		}
+					environment.name
+				))
+			})?,
 	};
 	check_config(&config, organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
@@ -1612,7 +1602,7 @@ pub(crate) async fn rollback(
 	let signer = signer(cx.tx(), &access.caller, None).await?;
 	let mut fine_print = fine_print(&target.plan.0, placement.schema_uncertain);
 	fine_print.push(rollback_note(&target));
-	let row = lifecycle::create(
+	let row = Box::pin(lifecycle::create(
 		cx.tx(),
 		NewDeployment {
 			organization_id: organization.id,
@@ -1640,7 +1630,7 @@ pub(crate) async fn rollback(
 			superseded_by: None,
 		},
 		vec![EventKind::Created { signer }],
-	)
+	))
 	.await?;
 	let mut changing = Changing::new(row);
 	// Nothing to build; the schema check is the one above.
@@ -1696,14 +1686,13 @@ fn requested_scale(
 	resolved: &ResolvedEnvironment,
 	stored: Option<&crate::projects::EnvironmentScale>,
 ) -> crate::projects::EnvironmentScale {
-	let from_resolved = |process: leptoskit_config::cloud::ResolvedProcess| {
-		crate::projects::ProcessScale {
+	let from_resolved =
+		|process: leptoskit_config::cloud::ResolvedProcess| crate::projects::ProcessScale {
 			size: process.size,
 			min: process.scale.min(),
 			max: process.scale.max(),
 			sleep: process.sleep,
-		}
-	};
+		};
 	let app = stored.map_or_else(
 		|| from_resolved(resolved.app),
 		|override_scale| override_scale.app,
@@ -1753,25 +1742,19 @@ fn scale_lines(live: &Deployment) -> Vec<Line> {
 	live.lines
 		.0
 		.iter()
-		.map(|old| {
-			match &old.kind {
-				LineKind::Migrations => {
-					line(
-						old.kind.clone(),
-						old.title.clone(),
-						format!("no change: scaling {from} changes no schema"),
-						Stamp::Skipped,
-					)
-				}
-				_ => {
-					line(
-						old.kind.clone(),
-						old.title.clone(),
-						format!("re-applying {from}'s image with updated scale"),
-						Stamp::Built,
-					)
-				}
-			}
+		.map(|old| match &old.kind {
+			LineKind::Migrations => line(
+				old.kind.clone(),
+				old.title.clone(),
+				format!("no change: scaling {from} changes no schema"),
+				Stamp::Skipped,
+			),
+			_ => line(
+				old.kind.clone(),
+				old.title.clone(),
+				format!("re-applying {from}'s image with updated scale"),
+				Stamp::Built,
+			),
 		})
 		.collect()
 }
@@ -1957,7 +1940,7 @@ pub(crate) async fn apply_live_scale(
 
 	let signer = signer(cx.tx(), &access.caller, None).await?;
 	let lines = scale_lines(&live);
-	let row = lifecycle::create(
+	let row = Box::pin(lifecycle::create(
 		cx.tx(),
 		NewDeployment {
 			organization_id: access.organization.id,
@@ -1985,7 +1968,7 @@ pub(crate) async fn apply_live_scale(
 			superseded_by: None,
 		},
 		vec![EventKind::Created { signer }],
-	)
+	))
 	.await?;
 	let mut changing = Changing::new(row);
 	changing.advance(DeploymentState::Migrating)?;
@@ -2214,13 +2197,11 @@ pub(crate) async fn deployment_events(
 		.await?;
 	Ok(events
 		.into_iter()
-		.map(|event| {
-			DeploymentEvent {
-				id: event.id.uuid(),
-				seq: u32::try_from(event.seq).unwrap_or(u32::MAX),
-				at: event.created_at,
-				event: event.event.0,
-			}
+		.map(|event| DeploymentEvent {
+			id: event.id.uuid(),
+			seq: u32::try_from(event.seq).unwrap_or(u32::MAX),
+			at: event.created_at,
+			event: event.event.0,
 		})
 		.collect())
 }
@@ -3189,8 +3170,7 @@ pub(crate) async fn release_finished(
 				if let Some(mut env_row) = Environment::query()
 					.filter(|row| row.id.eq(environment_id))
 					.first(tx)
-					.await?
-					&& (env_row.scale_differs || env_row.scale.0 != deployed_scale)
+					.await? && (env_row.scale_differs || env_row.scale.0 != deployed_scale)
 				{
 					env_row.scale = Json(deployed_scale);
 					env_row.scale_differs = false;

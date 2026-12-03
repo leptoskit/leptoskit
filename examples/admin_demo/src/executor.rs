@@ -124,13 +124,11 @@ impl Executor for Simulated {
 			.await
 			{
 				Ok(result) => result,
-				Err(error) => {
-					RunResult {
-						succeeded: false,
-						message: format!("The demo couldn't rehearse this: {error:#}"),
-						details: json!({ "code": "demo_failed" }),
-					}
-				}
+				Err(error) => RunResult {
+					succeeded: false,
+					message: format!("The demo couldn't rehearse this: {error:#}"),
+					details: json!({ "code": "demo_failed" }),
+				},
 			}
 		})
 	}
@@ -446,16 +444,13 @@ fn compare(existing: &Value, wanted: &Value) -> Vec<Value> {
 				// Addresses as OpenTofu writes them: `web[0]` for `count`,
 				// `replica["1"]` for `for_each`.
 				let addresses: Vec<String> = match (count, each) {
-					(Some(count), _) => {
-						(0..count.as_u64().unwrap_or(1))
-							.map(|index| format!("{kind}.{name}[{index}]"))
-							.collect()
-					}
-					(None, Some(Value::Object(keys))) => {
-						keys.keys()
-							.map(|key| format!("{kind}.{name}[\"{key}\"]"))
-							.collect()
-					}
+					(Some(count), _) => (0..count.as_u64().unwrap_or(1))
+						.map(|index| format!("{kind}.{name}[{index}]"))
+						.collect(),
+					(None, Some(Value::Object(keys))) => keys
+						.keys()
+						.map(|key| format!("{kind}.{name}[\"{key}\"]"))
+						.collect(),
 					_ => vec![format!("{kind}.{name}")],
 				};
 

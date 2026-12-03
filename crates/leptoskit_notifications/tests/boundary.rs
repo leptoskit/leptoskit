@@ -108,8 +108,8 @@ async fn redirects_are_surfaced_never_followed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_endless_body_is_refused_at_the_bound() {
 	let address = local_server(move |_| {
-		let body = http_body_util::StreamBody::new(futures::stream::unfold(0_u32, |count| {
-			async move {
+		let body =
+			http_body_util::StreamBody::new(futures::stream::unfold(0_u32, |count| async move {
 				tokio::time::sleep(Duration::from_millis(2)).await;
 				Some((
 					Ok::<_, std::convert::Infallible>(hyper::body::Frame::data(Bytes::from(
@@ -117,8 +117,7 @@ async fn an_endless_body_is_refused_at_the_bound() {
 					))),
 					count + 1,
 				))
-			}
-		}));
+			}));
 
 		Response::builder().status(200).body(body.boxed()).unwrap()
 	})

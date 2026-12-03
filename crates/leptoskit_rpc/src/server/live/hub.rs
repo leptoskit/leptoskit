@@ -148,14 +148,12 @@ impl ShareKey {
 		};
 
 		match serde_json::to_string(args) {
-			Ok(args) => {
-				Self::Shared {
-					query: query.to_owned(),
-					args,
-					who,
-					revision: None,
-				}
-			}
+			Ok(args) => Self::Shared {
+				query: query.to_owned(),
+				args,
+				who,
+				revision: None,
+			},
 			Err(_) => Self::Alone { connection, id },
 		}
 	}
@@ -325,28 +323,24 @@ impl Hub {
 	/// Starts reading commits from the newest version, once.
 	pub(super) async fn start(&self) -> Result<(), WireError> {
 		self.started
-			.get_or_try_init(|| {
-				async {
-					let unreadable = |error: &dyn std::fmt::Display| {
-						WireError {
-							status: 503,
-							message: format!("the change log can't be read: {error}"),
-							code: None,
-							retry_after: None,
-						}
-					};
-					let source = self.source().await.map_err(|error| unreadable(&error))?;
-					let version = u64::try_from(source.version()).unwrap_or(0);
-					self.core.state().applied = version;
-					self.core.applied.send_replace(version);
-					tokio::spawn(read(
-						Arc::downgrade(&self.core),
-						source,
-						Arc::clone(&self.stop),
-						Arc::clone(&self.kick),
-					));
-					Ok(())
-				}
+			.get_or_try_init(|| async {
+				let unreadable = |error: &dyn std::fmt::Display| WireError {
+					status: 503,
+					message: format!("the change log can't be read: {error}"),
+					code: None,
+					retry_after: None,
+				};
+				let source = self.source().await.map_err(|error| unreadable(&error))?;
+				let version = u64::try_from(source.version()).unwrap_or(0);
+				self.core.state().applied = version;
+				self.core.applied.send_replace(version);
+				tokio::spawn(read(
+					Arc::downgrade(&self.core),
+					source,
+					Arc::clone(&self.stop),
+					Arc::clone(&self.kick),
+				));
+				Ok(())
 			})
 			.await
 			.map(drop)
@@ -699,11 +693,9 @@ impl Core {
 					self.replica_reruns
 						.fetch_add(jobs.len() as u64, Ordering::Relaxed);
 					jobs.into_iter()
-						.map(|job| {
-							Job {
-								db: job.db.reading_like(replica),
-								..job
-							}
+						.map(|job| Job {
+							db: job.db.reading_like(replica),
+							..job
 						})
 						.collect()
 				}
@@ -711,14 +703,11 @@ impl Core {
 			};
 
 			let ran: Vec<(u64, Outcome)> = futures::stream::iter(jobs)
-				.map(|job| {
-					async move {
-						(
-							job.group,
-							run_query(job.service, &job.query, job.args, job.db, job.identity)
-								.await,
-						)
-					}
+				.map(|job| async move {
+					(
+						job.group,
+						run_query(job.service, &job.query, job.args, job.db, job.identity).await,
+					)
 				})
 				.buffer_unordered(RERUNS)
 				.collect()
@@ -816,15 +805,13 @@ impl State {
 							.any(|change| read.could_change(change, dialect))
 					});
 
-				dirty.then(|| {
-					Job {
-						group: id,
-						service: group.service,
-						query: group.query.clone(),
-						args: group.args.clone(),
-						identity: group.identity.clone(),
-						db: group.db.clone(),
-					}
+				dirty.then(|| Job {
+					group: id,
+					service: group.service,
+					query: group.query.clone(),
+					args: group.args.clone(),
+					identity: group.identity.clone(),
+					db: group.db.clone(),
 				})
 			})
 			.collect()

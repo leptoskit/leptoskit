@@ -25,11 +25,9 @@ fn calls(state: &hub::State) -> Vec<CallRecord> {
 	state
 		.events
 		.iter()
-		.filter_map(|(_, event)| {
-			match event {
-				Event::Call { call } => Some(call.clone()),
-				_ => None,
-			}
+		.filter_map(|(_, event)| match event {
+			Event::Call { call } => Some(call.clone()),
+			_ => None,
 		})
 		.collect()
 }

@@ -201,11 +201,9 @@ fn two<R>(
 fn geodesic_distance(left: Geometry, right: Geometry) -> rusqlite::Result<f64> {
 	match (left, right) {
 		(Geometry::Point(left), Geometry::Point(right)) => Ok(Geodesic.distance(left, right)),
-		_ => {
-			Err(failure(
-				"distances on the globe are measured between points",
-			))
-		}
+		_ => Err(failure(
+			"distances on the globe are measured between points",
+		)),
 	}
 }
 
@@ -216,12 +214,10 @@ fn length(geometry: &Geometry, metric: &impl Length<f64>) -> f64 {
 		Geometry::Line(line) => metric.length(line),
 		Geometry::LineString(line) => metric.length(line),
 		Geometry::MultiLineString(lines) => metric.length(lines),
-		Geometry::GeometryCollection(collection) => {
-			collection
-				.iter()
-				.map(|geometry| length(geometry, metric))
-				.sum()
-		}
+		Geometry::GeometryCollection(collection) => collection
+			.iter()
+			.map(|geometry| length(geometry, metric))
+			.sum(),
 		_ => 0.0,
 	}
 }

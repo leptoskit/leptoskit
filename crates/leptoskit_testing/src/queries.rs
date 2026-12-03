@@ -91,12 +91,10 @@ pub trait Queries {
 	fn get(&self, finder: &Finder) -> Result<Self::Node, TestError> {
 		match <[Self::Node; 1]>::try_from(self.query_all(finder)) {
 			Ok([node]) => Ok(node),
-			Err(found) => {
-				Err(query_error(
-					self,
-					format!("expected one match for {finder:?}, found {}", found.len()),
-				))
-			}
+			Err(found) => Err(query_error(
+				self,
+				format!("expected one match for {finder:?}, found {}", found.len()),
+			)),
 		}
 	}
 

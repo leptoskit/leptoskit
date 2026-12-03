@@ -282,11 +282,9 @@ pub(crate) async fn resolve(
 			.get(person)
 			.into_iter()
 			.flatten()
-			.map(|endpoint| {
-				Seen {
-					locale: endpoint.locale.as_deref(),
-					time_zone: endpoint.time_zone.as_deref(),
-				}
+			.map(|endpoint| Seen {
+				locale: endpoint.locale.as_deref(),
+				time_zone: endpoint.time_zone.as_deref(),
 			})
 			.collect();
 		let attribute = |key: &str| attributes.and_then(|held| held.get(key).map(String::as_str));
@@ -328,11 +326,9 @@ pub(crate) async fn locale_for(
 		.get(&person)
 		.into_iter()
 		.flatten()
-		.map(|endpoint| {
-			Seen {
-				locale: endpoint.locale.as_deref(),
-				time_zone: None,
-			}
+		.map(|endpoint| Seen {
+			locale: endpoint.locale.as_deref(),
+			time_zone: None,
 		})
 		.collect();
 

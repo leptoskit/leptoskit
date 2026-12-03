@@ -154,11 +154,9 @@ pub(crate) fn logged_values(
 ) -> Result<Vec<Value>> {
 	columns
 		.iter()
-		.map(|name| {
-			match (definition.column(name), image.get(*name)) {
-				(Some(column), Some(json)) => logged_value(&column.ty, json, dialect),
-				_ => Ok(Value::Null),
-			}
+		.map(|name| match (definition.column(name), image.get(*name)) {
+			(Some(column), Some(json)) => logged_value(&column.ty, json, dialect),
+			_ => Ok(Value::Null),
 		})
 		.collect()
 }
@@ -174,11 +172,9 @@ pub(crate) fn logged_key(
 		.primary_key
 		.iter()
 		.zip(key)
-		.map(|(name, json)| {
-			match definition.column(name) {
-				Some(column) => logged_value(&column.ty, json, dialect),
-				None => Ok(Value::Null),
-			}
+		.map(|(name, json)| match definition.column(name) {
+			Some(column) => logged_value(&column.ty, json, dialect),
+			None => Ok(Value::Null),
 		})
 		.collect()
 }
@@ -235,11 +231,9 @@ fn logged_value(
 		(ColumnType::Timestamp, Json::String(text)) => {
 			Value::Timestamp(super::log::parse_timestamp(text).ok_or_else(mismatch)?)
 		}
-		(ColumnType::Date, Json::String(text)) => {
-			Value::Date(
-				chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| mismatch())?,
-			)
-		}
+		(ColumnType::Date, Json::String(text)) => Value::Date(
+			chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| mismatch())?,
+		),
 		(ColumnType::Bytes, Json::String(text)) => Value::Bytes(hex(text).ok_or_else(mismatch)?),
 		(ColumnType::Geometry { .. } | ColumnType::Geography { .. }, Json::String(text))
 			if dialect == Dialect::Sqlite =>
@@ -260,7 +254,7 @@ fn logged_value(
 fn hex(text: &str) -> Option<Vec<u8>> {
 	let text = text.strip_prefix("\\x").unwrap_or(text);
 
-	if text.len() % 2 != 0 {
+	if !text.len().is_multiple_of(2) {
 		return None;
 	}
 

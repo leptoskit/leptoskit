@@ -86,13 +86,11 @@ impl<V: Column> SettingValue<V> {
 		let value = match cx.setting_global::<G>() {
 			// Postgres can't tell an empty setting from a missing one, so
 			// neither can the database layer.
-			Some(global) => {
-				global
-					.value()
-					.to_value()
-					.map(|value| (value != Value::Text(String::new())).then_some(value))
-					.map_err(|error| error.to_string())
-			}
+			Some(global) => global
+				.value()
+				.to_value()
+				.map(|value| (value != Value::Text(String::new())).then_some(value))
+				.map_err(|error| error.to_string()),
 			None => Ok(None),
 		};
 
@@ -214,15 +212,13 @@ pub struct ListSettingRef {
 impl<V: Column> SettingList<V> {
 	pub(crate) fn of<G: ListSetting<Item = V>>(cx: &Context) -> Self {
 		let values = match cx.setting_global::<G>() {
-			Some(global) => {
-				global
-					.values()
-					.iter()
-					.map(Column::to_value)
-					.collect::<Result<Vec<_>, _>>()
-					.map(Some)
-					.map_err(|error| error.to_string())
-			}
+			Some(global) => global
+				.values()
+				.iter()
+				.map(Column::to_value)
+				.collect::<Result<Vec<_>, _>>()
+				.map(Some)
+				.map_err(|error| error.to_string()),
 			None => Ok(None),
 		};
 

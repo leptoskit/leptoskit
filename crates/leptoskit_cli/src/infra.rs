@@ -180,8 +180,7 @@ impl InfraCommand {
 		matches!(
 			self,
 			Self::Generate { .. }
-				| Self::Plan
-				| Self::Apply { .. }
+				| Self::Plan | Self::Apply { .. }
 				| Self::Output
 				| Self::Status
 				| Self::Unlock { .. }
@@ -982,12 +981,10 @@ fn service_schemas(
 		// A service that keeps its tables some other way has no migrations,
 		// and so an empty history.
 		let schema = match &service.migrations {
-			Some(directory) if directory.is_dir() => {
-				leptoskit_db::load_migrations(directory)?
-					.iter()
-					.map(|m| (m.name.to_string(), m.checksum.to_string()))
-					.collect()
-			}
+			Some(directory) if directory.is_dir() => leptoskit_db::load_migrations(directory)?
+				.iter()
+				.map(|m| (m.name.to_string(), m.checksum.to_string()))
+				.collect(),
 			_ => Vec::new(),
 		};
 		schemas.insert(service.name.clone(), ServiceSchema::of(schema)?);

@@ -264,11 +264,9 @@ async fn receive_batch(
 	let schema_ids: Vec<u64> = batch
 		.entries
 		.iter()
-		.filter_map(|entry| {
-			match &entry.body {
-				wire::Body::TypedEvent { schema_id, .. } => Some(*schema_id),
-				_ => None,
-			}
+		.filter_map(|entry| match &entry.body {
+			wire::Body::TypedEvent { schema_id, .. } => Some(*schema_id),
+			_ => None,
 		})
 		.collect();
 	if let Err(error) = state.catalogue.load(&schema_ids).await {
@@ -281,15 +279,13 @@ async fn receive_batch(
 	let accepted = accept::batch(batch, received_at, source, &state.catalogue);
 	let refused = accepted.refused.clone();
 	match state.ingest.submit(accepted, received_at).await {
-		Ok(committed) => {
-			axum::Json(CaptureResult {
-				stored: committed.stored,
-				duplicates: committed.duplicates,
-				rate_limited: committed.rate_limited,
-				refused,
-			})
-			.into_response()
-		}
+		Ok(committed) => axum::Json(CaptureResult {
+			stored: committed.stored,
+			duplicates: committed.duplicates,
+			rate_limited: committed.rate_limited,
+			refused,
+		})
+		.into_response(),
 		Err(error) => {
 			let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 			response
@@ -364,22 +360,18 @@ fn decompress(headers: &HeaderMap, body: &Bytes) -> Result<Vec<u8>, (StatusCode,
 				.take(MAX_DECOMPRESSED_BYTES + 1)
 				.read_to_end(&mut out);
 			match read {
-				Ok(_) if out.len() as u64 > MAX_DECOMPRESSED_BYTES => {
-					Err((
-						StatusCode::PAYLOAD_TOO_LARGE,
-						"the batch is too large once decompressed",
-					))
-				}
+				Ok(_) if out.len() as u64 > MAX_DECOMPRESSED_BYTES => Err((
+					StatusCode::PAYLOAD_TOO_LARGE,
+					"the batch is too large once decompressed",
+				)),
 				Ok(_) => Ok(out),
 				Err(_) => Err((StatusCode::BAD_REQUEST, "the body isn't valid gzip")),
 			}
 		}
-		_ => {
-			Err((
-				StatusCode::UNSUPPORTED_MEDIA_TYPE,
-				"only gzip and identity encodings are accepted",
-			))
-		}
+		_ => Err((
+			StatusCode::UNSUPPORTED_MEDIA_TYPE,
+			"only gzip and identity encodings are accepted",
+		)),
 	}
 }
 

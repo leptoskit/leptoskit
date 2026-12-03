@@ -2425,14 +2425,12 @@ pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_han
 	let bob_slug = app.personal(As::Session(&bob)).await;
 	let ops = super::shipping::operator(app).await;
 	let as_ops = As::Session(&ops);
-	let row = |slug: String| {
-		async move {
-			Organization::query()
-				.filter(|row| row.slug.eq(slug.as_str()))
-				.one(&app.system())
-				.await
-				.expect("an organisation")
-		}
+	let row = |slug: String| async move {
+		Organization::query()
+			.filter(|row| row.slug.eq(slug.as_str()))
+			.one(&app.system())
+			.await
+			.expect("an organisation")
 	};
 	let ana_id = row(slug.clone()).await.id;
 	let bob_id = row(bob_slug.clone()).await.id;

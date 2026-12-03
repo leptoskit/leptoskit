@@ -96,20 +96,16 @@ impl Messaging {
 	/// What the viewer lacks to do a lesson that needs `capability`.
 	fn lacks(&self, capability: Option<NotificationCapability>) -> Option<String> {
 		match capability? {
-			NotificationCapability::Compose if !self.may_compose => {
-				Some(
-					"Needs the role that writes notifications, which your account doesn't have. \
+			NotificationCapability::Compose if !self.may_compose => Some(
+				"Needs the role that writes notifications, which your account doesn't have. \
 					 The main site gives it."
-						.to_owned(),
-				)
-			}
-			NotificationCapability::Send if !self.may_send => {
-				Some(
-					"Needs the role that sends notifications, which your account doesn't have. \
+					.to_owned(),
+			),
+			NotificationCapability::Send if !self.may_send => Some(
+				"Needs the role that sends notifications, which your account doesn't have. \
 					 The main site gives it."
-						.to_owned(),
-				)
-			}
+					.to_owned(),
+			),
 			_ => None,
 		}
 	}
@@ -385,39 +381,33 @@ fn analytics_evidence(lesson: &Lesson, facts: &Facts, preferences: &Preferences)
 	};
 
 	match lesson.slug {
-		"first-typed-event" => {
-			facts
-				.definitions
-				.iter()
-				.find(|definition| definition.fields.is_some() && definition.volume > 0)
-				.map(|definition| {
-					format!(
-						"{} arrived {} times, typed",
-						crate::analytics::format::struct_name(&definition.name),
-						crate::analytics::format::thousands(
-							u64::try_from(definition.volume).unwrap_or(0)
-						)
+		"first-typed-event" => facts
+			.definitions
+			.iter()
+			.find(|definition| definition.fields.is_some() && definition.volume > 0)
+			.map(|definition| {
+				format!(
+					"{} arrived {} times, typed",
+					crate::analytics::format::struct_name(&definition.name),
+					crate::analytics::format::thousands(
+						u64::try_from(definition.volume).unwrap_or(0)
 					)
-				})
-		}
+				)
+			}),
 		"reading-a-trend" => saved(&|query| matches!(query, Query::Trends(_))),
 		"building-a-funnel" => {
 			saved(&|query| matches!(query, Query::Funnels(funnels) if funnels.steps.len() >= 3))
 		}
 		"retention-honestly" => saved(&|query| matches!(query, Query::Retention(_))),
-		"who-are-these-people" => {
-			facts
-				.merged_person
-				.as_ref()
-				.map(|(_, name)| format!("{name}'s anonymous visits and account are one person"))
-		}
-		"sql-when-you-need-it" => {
-			preferences
-				.notes
-				.get("ask-sql")
-				.filter(|note| note.uses > 0)
-				.map(|_| "You read a query's SQL in its Workings".to_owned())
-		}
+		"who-are-these-people" => facts
+			.merged_person
+			.as_ref()
+			.map(|(_, name)| format!("{name}'s anonymous visits and account are one person")),
+		"sql-when-you-need-it" => preferences
+			.notes
+			.get("ask-sql")
+			.filter(|note| note.uses > 0)
+			.map(|_| "You read a query's SQL in its Workings".to_owned()),
 		_ => None,
 	}
 }
@@ -437,40 +427,32 @@ fn notifications_evidence(lesson: &Lesson, proof: &Proof<'_>) -> Option<String> 
 	};
 
 	match lesson.slug {
-		"write-a-draft" => {
-			facts
-				.drafted
-				.as_ref()
-				.map(|draft| format!("You wrote “{}”", draft.name))
-		}
-		"address-it" => {
-			facts
-				.addressed
-				.as_ref()
-				.map(|(draft, audience)| format!("“{}” goes to {audience}", draft.name))
-		}
+		"write-a-draft" => facts
+			.drafted
+			.as_ref()
+			.map(|draft| format!("You wrote “{}”", draft.name)),
+		"address-it" => facts
+			.addressed
+			.as_ref()
+			.map(|(draft, audience)| format!("“{}” goes to {audience}", draft.name)),
 		"read-the-workings" => {
 			used(NOTIFICATION_WORKINGS).then(|| "You opened a notification's Workings".to_owned())
 		}
-		"test-on-your-device" => {
-			facts.tested.as_ref().map(|(draft, at)| {
-				format!(
-					"You sent a test of “{}” to your own devices {}",
-					draft.name,
-					crate::notifications::ago(*at, now)
-				)
-			})
-		}
-		"schedule-or-launch" => {
-			facts.launched.as_ref().map(|(draft, at, later)| {
-				format!(
-					"You {} “{}” {}",
-					if *later { "scheduled" } else { "launched" },
-					draft.name,
-					crate::notifications::ago(*at, now)
-				)
-			})
-		}
+		"test-on-your-device" => facts.tested.as_ref().map(|(draft, at)| {
+			format!(
+				"You sent a test of “{}” to your own devices {}",
+				draft.name,
+				crate::notifications::ago(*at, now)
+			)
+		}),
+		"schedule-or-launch" => facts.launched.as_ref().map(|(draft, at, later)| {
+			format!(
+				"You {} “{}” {}",
+				if *later { "scheduled" } else { "launched" },
+				draft.name,
+				crate::notifications::ago(*at, now)
+			)
+		}),
 		"read-the-results" => {
 			used(NOTIFICATION_RESULTS).then(|| "You read a send's results".to_owned())
 		}
@@ -507,17 +489,15 @@ fn evidence(lesson: &Lesson, proof: &Proof<'_>) -> Option<String> {
 	};
 
 	match lesson.slug {
-		"what-infra-describes" => {
-			states
-				.iter()
-				.find(|state| state.config.is_ok())
-				.map(|state| {
-					format!(
-						"{} declares its infrastructure in leptoskit.toml",
-						state.project.id
-					)
-				})
-		}
+		"what-infra-describes" => states
+			.iter()
+			.find(|state| state.config.is_ok())
+			.map(|state| {
+				format!(
+					"{} declares its infrastructure in leptoskit.toml",
+					state.project.id
+				)
+			}),
 		"plan-review-apply" => {
 			succeeded(&|action| matches!(action, Action::Apply { .. })).map(|(project, at)| {
 				format!(
@@ -597,21 +577,17 @@ fn lesson_target(lesson: &Lesson, proof: &Proof<'_>) -> (String, String) {
 	}
 
 	match proof.states {
-		[only] => {
-			(
-				format!(
-					"{BASE}/infra/projects/{}/{}",
-					only.project.id, lesson.action
-				),
-				format!("Continue in {}", only.project.id),
-			)
-		}
-		_ => {
-			(
-				format!("{BASE}/infra/projects"),
-				"Choose a project".to_owned(),
-			)
-		}
+		[only] => (
+			format!(
+				"{BASE}/infra/projects/{}/{}",
+				only.project.id, lesson.action
+			),
+			format!("Continue in {}", only.project.id),
+		),
+		_ => (
+			format!("{BASE}/infra/projects"),
+			"Choose a project".to_owned(),
+		),
 	}
 }
 
@@ -627,33 +603,23 @@ fn notifications_target(lesson: &Lesson, messaging: &Messaging) -> (String, Stri
 	};
 
 	match lesson.action {
-		"draft" => {
-			match facts.and_then(|facts| facts.draft) {
-				Some(id) => {
-					(
-						crate::notifications::compose::edit_href(id),
-						"Open your draft".to_owned(),
-					)
-				}
-				None => drafts(),
-			}
-		}
-		"results" => {
-			match facts.and_then(|facts| facts.launched.as_ref()) {
-				Some((sent, ..)) => {
-					(
-						crate::notifications::results_href(sent.id),
-						"Open its results".to_owned(),
-					)
-				}
-				None => {
-					(
-						crate::notifications::list::tab_href(Tab::Sent),
-						"Open Sent".to_owned(),
-					)
-				}
-			}
-		}
+		"draft" => match facts.and_then(|facts| facts.draft) {
+			Some(id) => (
+				crate::notifications::compose::edit_href(id),
+				"Open your draft".to_owned(),
+			),
+			None => drafts(),
+		},
+		"results" => match facts.and_then(|facts| facts.launched.as_ref()) {
+			Some((sent, ..)) => (
+				crate::notifications::results_href(sent.id),
+				"Open its results".to_owned(),
+			),
+			None => (
+				crate::notifications::list::tab_href(Tab::Sent),
+				"Open Sent".to_owned(),
+			),
+		},
 		_ => drafts(),
 	}
 }
@@ -667,16 +633,14 @@ fn rows(track: Track, proof: &Proof<'_>) -> Vec<LessonRow> {
 	LESSONS
 		.iter()
 		.filter(|lesson| lesson.track == track)
-		.map(|lesson| {
-			LessonRow {
-				slug: lesson.slug.to_owned(),
-				title: lesson.title.to_owned(),
-				minutes: lesson.minutes,
-				href: lesson_href(lesson),
-				evidence: evidence(lesson, proof),
-				check: check(lesson.outcome),
-				needs: proof.notifications.lacks(lesson.needs),
-			}
+		.map(|lesson| LessonRow {
+			slug: lesson.slug.to_owned(),
+			title: lesson.title.to_owned(),
+			minutes: lesson.minutes,
+			href: lesson_href(lesson),
+			evidence: evidence(lesson, proof),
+			check: check(lesson.outcome),
+			needs: proof.notifications.lacks(lesson.needs),
 		})
 		.collect()
 }
@@ -714,28 +678,22 @@ pub(crate) fn hub(proof: &Proof<'_>) -> Learn {
 		analytics: rows(Track::Analytics, proof),
 		infrastructure: rows(Track::Infrastructure, proof),
 		analytics_readable: proof.facts.is_some(),
-		notifications: proof.notifications.shown().then(|| {
-			NotificationsTrack {
-				rows: rows(Track::Notifications, proof),
-				unreadable: match &proof.notifications.state {
-					MessagingState::NotConfigured => {
-						Some(
-							"These lessons check your real notifications, and the admin isn't \
+		notifications: proof.notifications.shown().then(|| NotificationsTrack {
+			rows: rows(Track::Notifications, proof),
+			unreadable: match &proof.notifications.state {
+				MessagingState::NotConfigured => Some(
+					"These lessons check your real notifications, and the admin isn't \
 							 connected to a notifications service: set \
 							 LEPTOSKIT_SERVICE_NOTIFICATIONS_URL and \
 							 LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN where it runs."
-								.to_owned(),
-						)
-					}
-					MessagingState::Unreadable(why) => {
-						Some(format!(
-							"These lessons check your real notifications, which the admin can't \
+						.to_owned(),
+				),
+				MessagingState::Unreadable(why) => Some(format!(
+					"These lessons check your real notifications, which the admin can't \
 							 read now. {why}"
-						))
-					}
-					MessagingState::Hidden | MessagingState::Read(_) => None,
-				},
-			}
+				)),
+				MessagingState::Hidden | MessagingState::Read(_) => None,
+			},
 		}),
 		up_next,
 	}
@@ -755,11 +713,9 @@ pub(crate) fn lesson(track: &str, slug: &str, proof: &Proof<'_>) -> Option<model
 		outcome: lesson.outcome.to_owned(),
 		target,
 		evidence: evidence(lesson, proof),
-		look_for: lesson.look_for.map(|(words, test_id)| {
-			LookFor {
-				words: words.to_owned(),
-				test_id: test_id.to_owned(),
-			}
+		look_for: lesson.look_for.map(|(words, test_id)| LookFor {
+			words: words.to_owned(),
+			test_id: test_id.to_owned(),
 		}),
 		needs: proof.notifications.lacks(lesson.needs),
 	})

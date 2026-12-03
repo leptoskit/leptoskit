@@ -76,10 +76,8 @@ pub fn is_placeholder(distinct_id: &str) -> bool {
 		"" | "0"
 			| "anonymous"
 			| "distinct_id"
-			| "guest"
-			| "not_authenticated"
-			| "null"
-			| "undefined"
+			| "guest" | "not_authenticated"
+			| "null" | "undefined"
 			| "unknown"
 	)
 }
@@ -126,12 +124,10 @@ pub(crate) async fn process(
 		let person = match row.name.as_str() {
 			"$identify" => persons.identify(row, properties.as_ref()),
 			"$create_alias" => persons.alias(row, properties.as_ref()),
-			_ => {
-				persons.resolve(
-					&row.distinct_id,
-					creates_person(profiles, properties.as_ref()),
-				)
-			}
+			_ => persons.resolve(
+				&row.distinct_id,
+				creates_person(profiles, properties.as_ref()),
+			),
 		};
 		if let Some(person) = person {
 			persons.apply_changes(person, properties.as_ref(), row.timestamp);
@@ -699,11 +695,9 @@ impl Persons {
 pub(crate) fn timestamp_of(value: &Value) -> Option<Timestamp> {
 	match value {
 		Value::Timestamp(time) => Some(*time),
-		Value::Text(text) => {
-			chrono::DateTime::parse_from_rfc3339(text)
-				.ok()
-				.map(|time| time.to_utc())
-		}
+		Value::Text(text) => chrono::DateTime::parse_from_rfc3339(text)
+			.ok()
+			.map(|time| time.to_utc()),
 		_ => None,
 	}
 }

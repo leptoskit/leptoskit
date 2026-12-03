@@ -575,15 +575,13 @@ impl ToSql for Param {
 		match &self.0 {
 			Value::Null => Ok(IsNull::Yes),
 			Value::Bool(value) => value.to_sql_checked(ty, out),
-			Value::Int(value) => {
-				match *ty {
-					Type::INT2 => i16::try_from(*value)?.to_sql_checked(ty, out),
-					Type::INT4 => i32::try_from(*value)?.to_sql_checked(ty, out),
-					Type::FLOAT4 => (*value as f32).to_sql_checked(ty, out),
-					Type::FLOAT8 => (*value as f64).to_sql_checked(ty, out),
-					_ => value.to_sql_checked(ty, out),
-				}
-			}
+			Value::Int(value) => match *ty {
+				Type::INT2 => i16::try_from(*value)?.to_sql_checked(ty, out),
+				Type::INT4 => i32::try_from(*value)?.to_sql_checked(ty, out),
+				Type::FLOAT4 => (*value as f32).to_sql_checked(ty, out),
+				Type::FLOAT8 => (*value as f64).to_sql_checked(ty, out),
+				_ => value.to_sql_checked(ty, out),
+			},
 
 			Value::Float(value) if *ty == Type::FLOAT4 => (*value as f32).to_sql_checked(ty, out),
 			Value::Float(value) => value.to_sql_checked(ty, out),
@@ -644,32 +642,28 @@ fn decode_column(row: &Row, index: usize) -> Result<Value> {
 		Type::JSON | Type::JSONB => get::<serde_json::Value>(row, index)?.map(Value::Json),
 
 		#[cfg(feature = "vector")]
-		ref other if is_vector(other) => {
-			get::<Raw>(row, index)?
-				.map(|raw| crate::vector::from_postgres(other.name(), &raw.0).unwrap_or(Ok(raw.0)))
-				.transpose()
-				.map_err(|error| {
-					DbError::Decode(DecodeError::custom(format!(
-						"column `{}`: {error}",
-						row.columns()[index].name()
-					)))
-				})?
-				.map(Value::Bytes)
-		}
+		ref other if is_vector(other) => get::<Raw>(row, index)?
+			.map(|raw| crate::vector::from_postgres(other.name(), &raw.0).unwrap_or(Ok(raw.0)))
+			.transpose()
+			.map_err(|error| {
+				DbError::Decode(DecodeError::custom(format!(
+					"column `{}`: {error}",
+					row.columns()[index].name()
+				)))
+			})?
+			.map(Value::Bytes),
 
 		#[cfg(feature = "geo")]
-		ref other if is_geospatial(other) => {
-			get::<Raw>(row, index)?
-				.map(|raw| crate::geo::codec::ewkb_to_gpkg(&raw.0))
-				.transpose()
-				.map_err(|error| {
-					DbError::Decode(DecodeError::custom(format!(
-						"column `{}`: {error}",
-						row.columns()[index].name()
-					)))
-				})?
-				.map(Value::Bytes)
-		}
+		ref other if is_geospatial(other) => get::<Raw>(row, index)?
+			.map(|raw| crate::geo::codec::ewkb_to_gpkg(&raw.0))
+			.transpose()
+			.map_err(|error| {
+				DbError::Decode(DecodeError::custom(format!(
+					"column `{}`: {error}",
+					row.columns()[index].name()
+				)))
+			})?
+			.map(Value::Bytes),
 
 		ref other => {
 			return Err(DbError::Decode(DecodeError::custom(format!(
@@ -1054,11 +1048,9 @@ async fn apply_one(
 	migration: &Migration,
 	record: &Record<'_>,
 ) -> std::result::Result<(), MigrationError> {
-	let failed = |source| {
-		MigrationError::Failed {
-			name: migration.name.to_string(),
-			source,
-		}
+	let failed = |source| MigrationError::Failed {
+		name: migration.name.to_string(),
+		source,
 	};
 	let now = crate::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 	// Migrations change every row they mean to, whatever row-level

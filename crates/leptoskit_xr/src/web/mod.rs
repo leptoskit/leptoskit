@@ -63,12 +63,10 @@ impl Xr {
 			.iter()
 			.find(|(_, candidate)| *candidate == mode)
 			.map(|(name, _)| *name)
-			.filter(|_| {
-				match mode {
-					Mode::PhoneAr => !self.headset,
-					Mode::ImmersiveAr => self.headset,
-					_ => true,
-				}
+			.filter(|_| match mode {
+				Mode::PhoneAr => !self.headset,
+				Mode::ImmersiveAr => self.headset,
+				_ => true,
 			})
 	}
 

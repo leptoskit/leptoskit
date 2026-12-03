@@ -29,12 +29,10 @@ impl From<&Caller> for Actor {
 	fn from(caller: &Caller) -> Self {
 		match caller {
 			Caller::Person { account, .. } => Self::Person(*account),
-			Caller::Token(token) => {
-				Self::Token {
-					token: token.id,
-					account: token.created_by,
-				}
-			}
+			Caller::Token(token) => Self::Token {
+				token: token.id,
+				account: token.created_by,
+			},
 		}
 	}
 }

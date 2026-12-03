@@ -192,13 +192,11 @@ impl ArCoreBackend {
 			_ => (HitKind::Estimated, HitTargets::ESTIMATED),
 		};
 
-		targets.contains(wanted).then(|| {
-			Hit {
-				pose: scratch.read(),
-				distance,
-				kind,
-				plane: plane.filter(|_| kind == HitKind::Plane),
-			}
+		targets.contains(wanted).then(|| Hit {
+			pose: scratch.read(),
+			distance,
+			kind,
+			plane: plane.filter(|_| kind == HitKind::Plane),
 		})
 	}
 }
@@ -379,12 +377,10 @@ fn light(session: &Session) -> Option<LightEstimate> {
 		(api.ArLightEstimate_getPixelIntensity)(session.handle, session.light, &raw mut intensity);
 	}
 
-	(state == ffi::LIGHT_ESTIMATE_VALID).then(|| {
-		LightEstimate {
-			intensity: intensity / super::NEUTRAL_INTENSITY,
-			color_temperature: super::NEUTRAL_KELVIN,
-			main_light_direction: None,
-		}
+	(state == ffi::LIGHT_ESTIMATE_VALID).then(|| LightEstimate {
+		intensity: intensity / super::NEUTRAL_INTENSITY,
+		color_temperature: super::NEUTRAL_KELVIN,
+		main_light_direction: None,
 	})
 }
 

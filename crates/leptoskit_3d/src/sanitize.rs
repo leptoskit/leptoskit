@@ -198,12 +198,10 @@ impl MaterialOverride {
 				.emissive_strength
 				.map(|value| bounded(value, 0.0, MAX_INTENSITY)),
 			opacity: self.opacity.map(unit),
-			rim: self.rim.map(|rim| {
-				Rim {
-					color: color(rim.color),
-					strength: bounded(rim.strength, 0.0, MAX_INTENSITY),
-					power: bounded(rim.power, 0.0, MAX_RIM_POWER),
-				}
+			rim: self.rim.map(|rim| Rim {
+				color: color(rim.color),
+				strength: bounded(rim.strength, 0.0, MAX_INTENSITY),
+				power: bounded(rim.power, 0.0, MAX_RIM_POWER),
 			}),
 		}
 	}
@@ -294,27 +292,23 @@ impl Style {
 		Self {
 			shading: match self.shading {
 				Shading::Pbr => Shading::Pbr,
-				Shading::Toon(toon) => {
-					Shading::Toon(Toon {
-						bands: toon.bands.clamp(TOON_BANDS.0, TOON_BANDS.1),
-						softness: unit(toon.softness),
-						shade: color(toon.shade),
-						specular: bounded(toon.specular, 0.0, MAX_SPECULAR),
-						hatch: unit(toon.hatch),
-					})
-				}
+				Shading::Toon(toon) => Shading::Toon(Toon {
+					bands: toon.bands.clamp(TOON_BANDS.0, TOON_BANDS.1),
+					softness: unit(toon.softness),
+					shade: color(toon.shade),
+					specular: bounded(toon.specular, 0.0, MAX_SPECULAR),
+					hatch: unit(toon.hatch),
+				}),
 				Shading::Print(print) => Shading::Print(print.sanitized()),
 			},
-			ink: self.ink.map(|ink| {
-				Ink {
-					color: color(ink.color),
-					width: bounded(ink.width, 0.0, MAX_INK_WIDTH),
-					facing: unit(ink.facing),
-					shade_weight: bounded(ink.shade_weight, 0.0, MAX_SHADE_WEIGHT),
-					wobble: unit(ink.wobble),
-					boil: bounded(ink.boil, 0.0, MAX_BOIL),
-					seed: ink.seed,
-				}
+			ink: self.ink.map(|ink| Ink {
+				color: color(ink.color),
+				width: bounded(ink.width, 0.0, MAX_INK_WIDTH),
+				facing: unit(ink.facing),
+				shade_weight: bounded(ink.shade_weight, 0.0, MAX_SHADE_WEIGHT),
+				wobble: unit(ink.wobble),
+				boil: bounded(ink.boil, 0.0, MAX_BOIL),
+				seed: ink.seed,
 			}),
 		}
 	}
@@ -341,137 +335,111 @@ impl Op {
 	#[allow(clippy::too_many_lines)]
 	pub fn sanitized(self) -> Self {
 		match self {
-			Self::LoadAsset { asset, path } => {
-				Self::LoadAsset {
-					asset,
-					path: name(path, MAX_PATH_BYTES),
-				}
-			}
-			Self::SetTransform { node, transform } => {
-				Self::SetTransform {
-					node,
-					transform: transform.sanitized(),
-				}
-			}
+			Self::LoadAsset { asset, path } => Self::LoadAsset {
+				asset,
+				path: name(path, MAX_PATH_BYTES),
+			},
+			Self::SetTransform { node, transform } => Self::SetTransform {
+				node,
+				transform: transform.sanitized(),
+			},
 			Self::EaseTransform {
 				node,
 				transform,
 				seconds,
 				easing,
-			} => {
-				Self::EaseTransform {
-					node,
-					transform: transform.sanitized(),
-					seconds: bounded(seconds, 0.0, MAX_FADE),
-					easing,
-				}
-			}
+			} => Self::EaseTransform {
+				node,
+				transform: transform.sanitized(),
+				seconds: bounded(seconds, 0.0, MAX_FADE),
+				easing,
+			},
 			Self::SetPartVisible {
 				node,
 				part,
 				visible,
-			} => {
-				Self::SetPartVisible {
-					node,
-					part: name(part, MAX_NAME_BYTES),
-					visible,
-				}
-			}
+			} => Self::SetPartVisible {
+				node,
+				part: name(part, MAX_NAME_BYTES),
+				visible,
+			},
 			Self::SetPartOffset {
 				node,
 				part,
 				offset,
 				seconds,
-			} => {
-				Self::SetPartOffset {
-					node,
-					part: name(part, MAX_NAME_BYTES),
-					offset: offset.sanitized(),
-					seconds: bounded(seconds, 0.0, MAX_FADE),
-				}
-			}
-			Self::Play { node, play } => {
-				Self::Play {
-					node,
-					play: Play {
-						clip: name(play.clip, MAX_NAME_BYTES),
-						speed: bounded(play.speed, -MAX_SPEED, MAX_SPEED),
-						mode: play.mode,
-						fade: bounded(play.fade, 0.0, MAX_FADE),
-						fade_easing: play.fade_easing,
-						phase: play.phase.map(unit),
-					},
-				}
-			}
-			Self::Stop { node, fade } => {
-				Self::Stop {
-					node,
-					fade: bounded(fade, 0.0, MAX_FADE),
-				}
-			}
+			} => Self::SetPartOffset {
+				node,
+				part: name(part, MAX_NAME_BYTES),
+				offset: offset.sanitized(),
+				seconds: bounded(seconds, 0.0, MAX_FADE),
+			},
+			Self::Play { node, play } => Self::Play {
+				node,
+				play: Play {
+					clip: name(play.clip, MAX_NAME_BYTES),
+					speed: bounded(play.speed, -MAX_SPEED, MAX_SPEED),
+					mode: play.mode,
+					fade: bounded(play.fade, 0.0, MAX_FADE),
+					fade_easing: play.fade_easing,
+					phase: play.phase.map(unit),
+				},
+			},
+			Self::Stop { node, fade } => Self::Stop {
+				node,
+				fade: bounded(fade, 0.0, MAX_FADE),
+			},
 			Self::SetMorphWeight {
 				node,
 				part,
 				target,
 				weight,
-			} => {
-				Self::SetMorphWeight {
-					node,
-					part: part.map(|part| name(part, MAX_NAME_BYTES)),
-					target: name(target, MAX_NAME_BYTES),
-					weight: bounded(weight, -MAX_MORPH_WEIGHT, MAX_MORPH_WEIGHT),
-				}
-			}
-			Self::SetBlend { node, part, blend } => {
-				Self::SetBlend {
-					node,
-					part: part.map(|part| name(part, MAX_NAME_BYTES)),
-					blend,
-				}
-			}
+			} => Self::SetMorphWeight {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				target: name(target, MAX_NAME_BYTES),
+				weight: bounded(weight, -MAX_MORPH_WEIGHT, MAX_MORPH_WEIGHT),
+			},
+			Self::SetBlend { node, part, blend } => Self::SetBlend {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				blend,
+			},
 			Self::SetMaterial {
 				node,
 				part,
 				material,
-			} => {
-				Self::SetMaterial {
-					node,
-					part: part.map(|part| name(part, MAX_NAME_BYTES)),
-					material: material.sanitized(),
-				}
-			}
+			} => Self::SetMaterial {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				material: material.sanitized(),
+			},
 			Self::SetStyle(style) => Self::SetStyle(style.sanitized()),
-			Self::SetInk { node, part, ink } => {
-				Self::SetInk {
-					node,
-					part: part.map(|part| name(part, MAX_NAME_BYTES)),
-					ink: ink.sanitized(),
-				}
-			}
+			Self::SetInk { node, part, ink } => Self::SetInk {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				ink: ink.sanitized(),
+			},
 			Self::SetPrint {
 				node,
 				target,
 				print,
-			} => {
-				Self::SetPrint {
-					node,
-					target: match target {
-						PrintTarget::All => PrintTarget::All,
-						PrintTarget::Part(part) => PrintTarget::Part(name(part, MAX_NAME_BYTES)),
-						PrintTarget::Material(material) => {
-							PrintTarget::Material(name(material, MAX_NAME_BYTES))
-						}
-					},
-					print: print.sanitized(),
-				}
-			}
-			Self::Attach { node, target, bone } => {
-				Self::Attach {
-					node,
-					target,
-					bone: name(bone, MAX_NAME_BYTES),
-				}
-			}
+			} => Self::SetPrint {
+				node,
+				target: match target {
+					PrintTarget::All => PrintTarget::All,
+					PrintTarget::Part(part) => PrintTarget::Part(name(part, MAX_NAME_BYTES)),
+					PrintTarget::Material(material) => {
+						PrintTarget::Material(name(material, MAX_NAME_BYTES))
+					}
+				},
+				print: print.sanitized(),
+			},
+			Self::Attach { node, target, bone } => Self::Attach {
+				node,
+				target,
+				bone: name(bone, MAX_NAME_BYTES),
+			},
 			Self::SetCamera {
 				transform,
 				fov_y,
@@ -497,12 +465,10 @@ impl Op {
 					},
 				}
 			}
-			Self::SetCameraMatrices { view, projection } => {
-				Self::SetCameraMatrices {
-					view: matrix(view),
-					projection: matrix(projection),
-				}
-			}
+			Self::SetCameraMatrices { view, projection } => Self::SetCameraMatrices {
+				view: matrix(view),
+				projection: matrix(projection),
+			},
 			Self::SetLight(light) => Self::SetLight(light.sanitized()),
 			Self::SetBackdrop(Backdrop::Color(value)) => {
 				Self::SetBackdrop(Backdrop::Color(color(value)))
@@ -513,21 +479,17 @@ impl Op {
 				origin,
 				direction: towards,
 				max_distance,
-			} => {
-				Self::Raycast {
-					request,
-					origin: coordinates(origin),
-					direction: direction(towards, [0.0, 0.0, -1.0]),
-					max_distance: bounded(max_distance, 0.0, MAX_FAR),
-				}
-			}
-			Self::RaycastScreen { request, x, y } => {
-				Self::RaycastScreen {
-					request,
-					x: unit(x),
-					y: unit(y),
-				}
-			}
+			} => Self::Raycast {
+				request,
+				origin: coordinates(origin),
+				direction: direction(towards, [0.0, 0.0, -1.0]),
+				max_distance: bounded(max_distance, 0.0, MAX_FAR),
+			},
+			Self::RaycastScreen { request, x, y } => Self::RaycastScreen {
+				request,
+				x: unit(x),
+				y: unit(y),
+			},
 			op @ (Self::UnloadAsset { .. }
 			| Self::Spawn { .. }
 			| Self::Remove { .. }

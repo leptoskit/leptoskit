@@ -157,11 +157,9 @@ pub fn default_injector(kind: TargetKind) -> Result<Injector, Error> {
 		| TargetKind::IosDevice
 		| TargetKind::Macos
 		| TargetKind::Windows => Ok(Injector::Driver),
-		TargetKind::Web => {
-			Err(Error::Configuration(
-				"sanity drives a native target, not the web".to_owned(),
-			))
-		}
+		TargetKind::Web => Err(Error::Configuration(
+			"sanity drives a native target, not the web".to_owned(),
+		)),
 	}
 }
 
@@ -427,51 +425,41 @@ pub fn install_plan(kind: TargetKind, device: &str, path: &str) -> Result<ToolPl
 	}
 
 	match kind {
-		TargetKind::IosSimulator => {
-			Ok(ToolPlan::Command {
-				program: "xcrun".to_owned(),
-				args: vec![
-					"simctl".to_owned(),
-					"install".to_owned(),
-					device.to_owned(),
-					path.to_owned(),
-				],
-				detach: false,
-			})
-		}
-		TargetKind::IosDevice => {
-			Ok(ToolPlan::Command {
-				program: "xcrun".to_owned(),
-				args: vec![
-					"devicectl".to_owned(),
-					"device".to_owned(),
-					"install".to_owned(),
-					"app".to_owned(),
-					"--device".to_owned(),
-					device.to_owned(),
-					path.to_owned(),
-				],
-				detach: false,
-			})
-		}
-		TargetKind::Android => {
-			Ok(ToolPlan::Adb {
-				device: device.to_owned(),
-				args: vec!["install".to_owned(), "-r".to_owned(), path.to_owned()],
-				stdin: None,
-				stdin_then: None,
-			})
-		}
-		TargetKind::Macos | TargetKind::Linux | TargetKind::Windows => {
-			Err(Error::Configuration(
-				"desktop apps are installed at their path".to_owned(),
-			))
-		}
-		TargetKind::Web => {
-			Err(Error::Configuration(
-				"web targets have nothing to install".to_owned(),
-			))
-		}
+		TargetKind::IosSimulator => Ok(ToolPlan::Command {
+			program: "xcrun".to_owned(),
+			args: vec![
+				"simctl".to_owned(),
+				"install".to_owned(),
+				device.to_owned(),
+				path.to_owned(),
+			],
+			detach: false,
+		}),
+		TargetKind::IosDevice => Ok(ToolPlan::Command {
+			program: "xcrun".to_owned(),
+			args: vec![
+				"devicectl".to_owned(),
+				"device".to_owned(),
+				"install".to_owned(),
+				"app".to_owned(),
+				"--device".to_owned(),
+				device.to_owned(),
+				path.to_owned(),
+			],
+			detach: false,
+		}),
+		TargetKind::Android => Ok(ToolPlan::Adb {
+			device: device.to_owned(),
+			args: vec!["install".to_owned(), "-r".to_owned(), path.to_owned()],
+			stdin: None,
+			stdin_then: None,
+		}),
+		TargetKind::Macos | TargetKind::Linux | TargetKind::Windows => Err(Error::Configuration(
+			"desktop apps are installed at their path".to_owned(),
+		)),
+		TargetKind::Web => Err(Error::Configuration(
+			"web targets have nothing to install".to_owned(),
+		)),
 	}
 }
 
@@ -488,32 +476,24 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 	}
 
 	match kind {
-		TargetKind::Macos if identifier == "desktop" => {
-			Err(Error::Configuration(
-				"macOS opens an app path or a bundle id, not the desktop".to_owned(),
-			))
-		}
-		TargetKind::Macos if identifier.contains('/') => {
-			Ok(ToolPlan::Command {
-				program: "open".to_owned(),
-				args: vec!["-n".to_owned(), identifier.to_owned()],
-				detach: false,
-			})
-		}
-		TargetKind::Macos => {
-			Ok(ToolPlan::Command {
-				program: "open".to_owned(),
-				args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
-				detach: false,
-			})
-		}
-		TargetKind::Linux if identifier.contains('/') => {
-			Ok(ToolPlan::Command {
-				program: identifier.to_owned(),
-				args: Vec::new(),
-				detach: true,
-			})
-		}
+		TargetKind::Macos if identifier == "desktop" => Err(Error::Configuration(
+			"macOS opens an app path or a bundle id, not the desktop".to_owned(),
+		)),
+		TargetKind::Macos if identifier.contains('/') => Ok(ToolPlan::Command {
+			program: "open".to_owned(),
+			args: vec!["-n".to_owned(), identifier.to_owned()],
+			detach: false,
+		}),
+		TargetKind::Macos => Ok(ToolPlan::Command {
+			program: "open".to_owned(),
+			args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
+			detach: false,
+		}),
+		TargetKind::Linux if identifier.contains('/') => Ok(ToolPlan::Command {
+			program: identifier.to_owned(),
+			args: Vec::new(),
+			detach: true,
+		}),
 		TargetKind::Linux => Err(Error::Configuration("linux apps open by path".to_owned())),
 		TargetKind::Windows if identifier.contains('\\') || identifier.contains('/') => {
 			Ok(ToolPlan::Command {
@@ -529,11 +509,9 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 			})
 		}
 		TargetKind::Windows => Err(Error::Configuration("windows apps open by path".to_owned())),
-		_ => {
-			Err(Error::Configuration(
-				"mobile apps open with start_app".to_owned(),
-			))
-		}
+		_ => Err(Error::Configuration(
+			"mobile apps open with start_app".to_owned(),
+		)),
 	}
 }
 

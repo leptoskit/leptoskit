@@ -285,13 +285,13 @@ pub(crate) async fn set_secret(
 	name: String,
 	value: String,
 ) -> rpc::Result<SecretSummary> {
-	cx.mutate(StoreSecret {
+	Box::pin(cx.mutate(StoreSecret {
 		organization,
 		project,
 		environment,
 		name,
 		value,
-	})
+	}))
 	.await
 }
 

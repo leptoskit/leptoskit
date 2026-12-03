@@ -195,14 +195,12 @@ pub fn breakdown_options(definitions: &[Definition], event: &str) -> Vec<(String
 	if let Some(definition) = definition(definitions, event) {
 		let keys: Vec<String> = match &definition.fields {
 			Some(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
-			None => {
-				definition
-					.properties
-					.iter()
-					.filter(|(_, ty)| ty == "string" || ty == "boolean" || ty == "integer")
-					.map(|(key, _)| key.clone())
-					.collect()
-			}
+			None => definition
+				.properties
+				.iter()
+				.filter(|(_, ty)| ty == "string" || ty == "boolean" || ty == "integer")
+				.map(|(key, _)| key.clone())
+				.collect(),
 		};
 
 		for key in keys {
@@ -725,29 +723,27 @@ pub fn retention_view(query: &Query, result: &RetentionResult, here: &str) -> (E
 		.cohorts
 		.iter()
 		.enumerate()
-		.map(|(cohort_index, cohort)| {
-			draw::Cohort {
-				label: format::bucket_label(&cohort.start, false),
-				size: cohort.size,
-				returns: cohort.returns.clone(),
-				targets: cohort
-					.returns
-					.iter()
-					.enumerate()
-					.map(|(period, returned)| {
-						(*returned > 0).then(|| {
-							actors_href(
-								query,
-								ActorPoint::RetentionCell {
-									start_period: u32::try_from(cohort_index).unwrap_or(0),
-									return_period: u32::try_from(period).unwrap_or(0),
-								},
-								here,
-							)
-						})
+		.map(|(cohort_index, cohort)| draw::Cohort {
+			label: format::bucket_label(&cohort.start, false),
+			size: cohort.size,
+			returns: cohort.returns.clone(),
+			targets: cohort
+				.returns
+				.iter()
+				.enumerate()
+				.map(|(period, returned)| {
+					(*returned > 0).then(|| {
+						actors_href(
+							query,
+							ActorPoint::RetentionCell {
+								start_period: u32::try_from(cohort_index).unwrap_or(0),
+								return_period: u32::try_from(period).unwrap_or(0),
+							},
+							here,
+						)
 					})
-					.collect(),
-			}
+				})
+				.collect(),
 		})
 		.collect();
 	let periods = result
@@ -1207,14 +1203,12 @@ pub fn answered(
 		(QueryResult::Trends(result), Kind::Trends) => {
 			let view = trend_view(query, result, here, false, None);
 			let interval = match query {
-				Query::Trends(trends) => {
-					match trends.interval {
-						Interval::Hour => "hourly",
-						Interval::Week => "weekly",
-						Interval::Month => "monthly",
-						Interval::Day => "daily",
-					}
-				}
+				Query::Trends(trends) => match trends.interval {
+					Interval::Hour => "hourly",
+					Interval::Week => "weekly",
+					Interval::Month => "monthly",
+					Interval::Day => "daily",
+				},
 				_ => "",
 			};
 			(
@@ -1232,10 +1226,11 @@ pub fn answered(
 			let last = result.steps.last();
 			let within = match query {
 				Query::Funnels(funnel) => {
-					funnel.window_seconds.map_or_else(String::new, |seconds| {
-						match seconds {
+					funnel
+						.window_seconds
+						.map_or_else(String::new, |seconds| match seconds {
 							86_400 => " within a day".to_owned(),
-							seconds if seconds % 86_400 == 0 => {
+							seconds if seconds.is_multiple_of(86_400) => {
 								format!(" within {} days", seconds / 86_400)
 							}
 							#[expect(
@@ -1243,8 +1238,7 @@ pub fn answered(
 								reason = "a window in seconds, for display"
 							)]
 							seconds => format!(" within {}", format::duration(seconds as f64)),
-						}
-					})
+						})
 				}
 				_ => String::new(),
 			};
@@ -1294,33 +1288,29 @@ pub fn answered(
 			let (grid, drawn) = retention_view(query, result, here);
 			(grid, drawn, "% of each cohort".to_owned())
 		}
-		_ => {
-			(
-				components::status_word(
-					components::Tone::Bad,
-					"The service answered a different kind of query.",
-				),
-				Drawn {
-					sentence: String::new(),
-					rows: Vec::new(),
-				},
-				String::new(),
-			)
-		}
+		_ => (
+			components::status_word(
+				components::Tone::Bad,
+				"The service answered a different kind of query.",
+			),
+			Drawn {
+				sentence: String::new(),
+				rows: Vec::new(),
+			},
+			String::new(),
+		),
 	}
 }
 
 /// The chart card's title: `note_created vs $pageview`, `3 steps`.
 pub fn chart_title(query: &Query) -> String {
 	match query {
-		Query::Trends(trends) => {
-			trends
-				.series
-				.iter()
-				.map(|series| series.event.as_str())
-				.collect::<Vec<_>>()
-				.join(" vs ")
-		}
+		Query::Trends(trends) => trends
+			.series
+			.iter()
+			.map(|series| series.event.as_str())
+			.collect::<Vec<_>>()
+			.join(" vs "),
 		Query::Funnels(funnels) => format!("{} steps", funnels.steps.len()),
 		Query::Retention(retention) => {
 			format!("{} → {}", retention.start_event, retention.return_event)

@@ -1793,11 +1793,9 @@ pub async fn inbox(
 
 	query = match show {
 		InboxShow::Active => query.filter(|notification| notification.dismissed_at.is_null()),
-		InboxShow::Unread => {
-			query.filter(|notification| {
-				notification.dismissed_at.is_null() & notification.read_at.is_null()
-			})
-		}
+		InboxShow::Unread => query.filter(|notification| {
+			notification.dismissed_at.is_null() & notification.read_at.is_null()
+		}),
 		InboxShow::All => query,
 		InboxShow::Dismissed => {
 			query.filter(|notification| notification.dismissed_at.is_not_null())
@@ -2030,11 +2028,9 @@ pub async fn category_preferences(cx: &rpc::QueryCx) -> rpc::Result<Vec<Category
 
 	Ok(rows
 		.into_iter()
-		.map(|preference| {
-			CategoryPreference {
-				category: preference.category,
-				opted_out: preference.opted_out,
-			}
+		.map(|preference| CategoryPreference {
+			category: preference.category,
+			opted_out: preference.opted_out,
 		})
 		.collect())
 }

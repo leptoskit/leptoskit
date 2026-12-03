@@ -772,14 +772,12 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Map
 			| NativeKind::LivePhoto
 			| NativeKind::CanvistEditor => content.clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => {
-				gtk::Label::builder()
-					.wrap(true)
-					.wrap_mode(gtk::pango::WrapMode::WordChar)
-					.yalign(0.0)
-					.build()
-					.upcast()
-			}
+			NativeKind::Text | NativeKind::TextRun => gtk::Label::builder()
+				.wrap(true)
+				.wrap_mode(gtk::pango::WrapMode::WordChar)
+				.yalign(0.0)
+				.build()
+				.upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
@@ -1317,8 +1315,7 @@ fn top_overlay(state: &State, window: &gtk::Window) -> Option<NodeId> {
 			.get(id)
 			.and_then(|widget| widget.overlay.as_ref())
 			.and_then(Overlay::root)
-			.as_ref()
-			== Some(window)
+			.as_ref() == Some(window)
 	})
 }
 
@@ -1851,13 +1848,11 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 		gtk::pango::Direction::Rtl => true,
 		gtk::pango::Direction::Ltr => false,
 
-		_ if entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) => {
-			entry
-				.display()
-				.default_seat()
-				.and_then(|seat| seat.keyboard())
-				.is_some_and(|keyboard| keyboard.direction() == gtk::pango::Direction::Rtl)
-		}
+		_ if entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) => entry
+			.display()
+			.default_seat()
+			.and_then(|seat| seat.keyboard())
+			.is_some_and(|keyboard| keyboard.direction() == gtk::pango::Direction::Rtl),
 
 		_ => rtl,
 	};

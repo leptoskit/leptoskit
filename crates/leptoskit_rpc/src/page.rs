@@ -199,12 +199,10 @@ where
 	items.truncate(limit);
 
 	let end = match items.last() {
-		Some(row) => {
-			Some(
-				serde_json::to_string(&key(row))
-					.map_err(|_| crate::Error::server("a page's cursor didn't serialize"))?,
-			)
-		}
+		Some(row) => Some(
+			serde_json::to_string(&key(row))
+				.map_err(|_| crate::Error::server("a page's cursor didn't serialize"))?,
+		),
 		None => page.after.clone(),
 	};
 

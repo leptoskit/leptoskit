@@ -86,12 +86,10 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 			custom
 				.then_some(aria.checked)
 				.flatten()
-				.map(|checked| {
-					match checked {
-						Tristate::True => "1",
-						Tristate::False => "0",
-						Tristate::Mixed => "mixed",
-					}
+				.map(|checked| match checked {
+					Tristate::True => "1",
+					Tristate::False => "0",
+					Tristate::Mixed => "mixed",
 				})
 				.map(NSString::from_str)
 		});

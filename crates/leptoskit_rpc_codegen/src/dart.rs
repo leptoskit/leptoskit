@@ -1013,8 +1013,7 @@ fn to_json_value(ty: &DartType, expr: &str) -> String {
 }
 
 /// The constructor and fields every `Client` opens with.
-const CLIENT_FIELDS: &str =
-	"\t/// Creates a client for [serverUrl], an origin such as\n\t/// `https://api.example.com`; \
+const CLIENT_FIELDS: &str = "\t/// Creates a client for [serverUrl], an origin such as\n\t/// `https://api.example.com`; \
 	 defaults to [defaultServerUrl]. Pass\n\t/// [httpClient] to share connections, and [live] to \
 	 sign the live\n\t/// connection in or tune its reconnects.\n\tClient({String? serverUrl, \
 	 http.Client? httpClient, LiveOptions live = const LiveOptions()})\n\t\t : serverUrl = \
@@ -1352,8 +1351,7 @@ String toQueryString(Map<String, Object?> value) {
 ";
 
 /// The transport every generated method calls, closing the client class.
-const INVOKE: &str =
-	"\n\tFuture<Object?> _invoke(\n\t\tString method,\n\t\tString path,\n\t\tString \
+const INVOKE: &str = "\n\tFuture<Object?> _invoke(\n\t\tString method,\n\t\tString path,\n\t\tString \
 	 encoding,\n\t\tMap<String, Object?> payload, {\n\t\tString? idempotencyKey,\n\t}) async \
 	 {\n\t\tvar url = '${serverUrl ?? ''}$path';\n\t\tfinal headers = <String, String>{'Accept': \
 	 'application/json'};\n\t\t// A repeat with the same key and arguments returns the first \

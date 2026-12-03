@@ -79,20 +79,18 @@ mod tests {
 	fn tree(rows: &[(u64, Option<u64>, &str)]) -> Tree {
 		let mut nodes: Vec<Node> = rows
 			.iter()
-			.map(|(id, parent, text)| {
-				Node {
-					id: NodeRef::Native(*id),
-					key: MatchKey::new(format!("k{id}")),
-					parent: parent.map(NodeRef::Native),
-					kind: "View".into(),
-					source: None,
-					frame: None,
-					classes: Vec::new(),
-					text: Some((*text).to_owned()),
-					children: Vec::new(),
-					component: None,
-					styles: Vec::new(),
-				}
+			.map(|(id, parent, text)| Node {
+				id: NodeRef::Native(*id),
+				key: MatchKey::new(format!("k{id}")),
+				parent: parent.map(NodeRef::Native),
+				kind: "View".into(),
+				source: None,
+				frame: None,
+				classes: Vec::new(),
+				text: Some((*text).to_owned()),
+				children: Vec::new(),
+				component: None,
+				styles: Vec::new(),
 			})
 			.collect();
 

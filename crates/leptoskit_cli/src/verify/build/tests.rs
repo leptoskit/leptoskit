@@ -128,8 +128,7 @@ fn export_keeps_the_executable_bit_whatever_the_umask() {
 		fs::metadata(dest.path().join(name))
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o777
+			.mode() & 0o777
 	};
 	assert_eq!(mode("run.sh"), 0o755);
 	assert_eq!(mode("notes.txt"), 0o644);

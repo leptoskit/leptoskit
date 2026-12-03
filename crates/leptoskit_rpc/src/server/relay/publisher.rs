@@ -393,13 +393,11 @@ async fn publish(
 		.await
 		.map_err(RelayError::new)?
 		.await
-		.map_err(|error| {
-			match error.kind() {
-				PublishErrorKind::WrongLastSequence => {
-					RelayError::new("another server published first")
-				}
-				_ => RelayError::new(error),
+		.map_err(|error| match error.kind() {
+			PublishErrorKind::WrongLastSequence => {
+				RelayError::new("another server published first")
 			}
+			_ => RelayError::new(error),
 		})?;
 
 	if ack.duplicate {

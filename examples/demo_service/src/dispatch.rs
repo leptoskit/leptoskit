@@ -197,20 +197,18 @@ fn generation_stream(generation: &Generation) -> Response {
 			permit,
 			tokio::time::interval(tokio::time::Duration::from_secs(1)),
 		),
-		|(first, permit, mut interval)| {
-			async move {
-				if let Some(event) = first {
-					return Some((
-						Ok::<_, std::convert::Infallible>(event),
-						(None, permit, interval),
-					));
-				}
-				interval.tick().await;
-				Some((
-					Ok(axum::response::sse::Event::default().comment("keep-alive")),
+		|(first, permit, mut interval)| async move {
+			if let Some(event) = first {
+				return Some((
+					Ok::<_, std::convert::Infallible>(event),
 					(None, permit, interval),
-				))
+				));
 			}
+			interval.tick().await;
+			Some((
+				Ok(axum::response::sse::Event::default().comment("keep-alive")),
+				(None, permit, interval),
+			))
 		},
 	);
 

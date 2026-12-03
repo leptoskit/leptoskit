@@ -136,12 +136,10 @@ where
 	T: FromStr,
 	T::Err: Display,
 {
-	value.parse().map_err(|error: T::Err| {
-		ParamError::Invalid {
-			name,
-			value: value.to_owned(),
-			reason: error.to_string(),
-		}
+	value.parse().map_err(|error: T::Err| ParamError::Invalid {
+		name,
+		value: value.to_owned(),
+		reason: error.to_string(),
 	})
 }
 

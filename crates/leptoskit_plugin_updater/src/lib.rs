@@ -164,16 +164,12 @@ impl Status {
 
 				Self::Downloading { received, total }
 			}
-			4 => {
-				Self::Ready {
-					version: owned_text(input.string()?)?,
-				}
-			}
-			5 => {
-				Self::Failed {
-					message: owned_text(input.string()?)?,
-				}
-			}
+			4 => Self::Ready {
+				version: owned_text(input.string()?)?,
+			},
+			5 => Self::Failed {
+				message: owned_text(input.string()?)?,
+			},
 			_ => return Err(BridgeError::InvalidArgument),
 		};
 
@@ -284,12 +280,10 @@ impl Backend for MemoryBackend {
 	fn check(&mut self) -> Result<Status, Error> {
 		self.status = match &self.available {
 			None => Status::UpToDate,
-			Some((version, notes)) => {
-				Status::Available {
-					version: version.clone(),
-					notes: notes.clone(),
-				}
-			}
+			Some((version, notes)) => Status::Available {
+				version: version.clone(),
+				notes: notes.clone(),
+			},
 		};
 
 		Ok(self.status.clone())

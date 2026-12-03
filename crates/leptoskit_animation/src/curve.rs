@@ -45,14 +45,12 @@ impl Easing {
 	pub fn sanitized(self) -> Self {
 		match self {
 			Self::Linear => Self::Linear,
-			Self::CubicBezier([x1, y1, x2, y2]) => {
-				Self::CubicBezier([
-					finite(x1, 0.0).clamp(0.0, 1.0),
-					finite(y1, 0.0).clamp(-10.0, 10.0),
-					finite(x2, 1.0).clamp(0.0, 1.0),
-					finite(y2, 1.0).clamp(-10.0, 10.0),
-				])
-			}
+			Self::CubicBezier([x1, y1, x2, y2]) => Self::CubicBezier([
+				finite(x1, 0.0).clamp(0.0, 1.0),
+				finite(y1, 0.0).clamp(-10.0, 10.0),
+				finite(x2, 1.0).clamp(0.0, 1.0),
+				finite(y2, 1.0).clamp(-10.0, 10.0),
+			]),
 		}
 	}
 
@@ -360,12 +358,10 @@ impl Curve {
 			Self::Timing {
 				duration_ms,
 				easing,
-			} => {
-				Self::Timing {
-					duration_ms: sanitize_ms(duration_ms),
-					easing: easing.sanitized(),
-				}
-			}
+			} => Self::Timing {
+				duration_ms: sanitize_ms(duration_ms),
+				easing: easing.sanitized(),
+			},
 			Self::Spring(spring) => Self::Spring(spring.sanitized()),
 		}
 	}

@@ -349,31 +349,30 @@ fn timeline(person: &Person) -> Element {
 	match &person.events {
 		Ok(events) => {
 			for event in events {
-				timeline = timeline.child(
-					View()
-						.class(
-							"flex-row items-start gap-3 border-b border-[var(--admin-line)] py-2",
-						)
-						.test_id("timeline-event")
-						.child(
-							Text(event.when.clone()).class(
+				timeline =
+					timeline.child(
+						View()
+							.class(
+								"flex-row items-start gap-3 border-b border-[var(--admin-line)] py-2",
+							)
+							.test_id("timeline-event")
+							.child(Text(event.when.clone()).class(
 								"w-32 shrink-0 text-xs tabular-nums text-[var(--admin-ink-3)]",
-							),
-						)
-						.child(
-							View()
-								.class("min-w-0 flex-1 flex-col")
-								.child(name_row(&event.name, event.typed))
-								.child(
-									Text(event.detail.clone())
-										.class("truncate text-xs text-[var(--admin-ink-2)]"),
-								),
-						)
-						.child(Text(event.distinct_id.clone()).class(
-							"w-40 truncate text-end text-xs text-[var(--admin-ink-3)] \
+							))
+							.child(
+								View()
+									.class("min-w-0 flex-1 flex-col")
+									.child(name_row(&event.name, event.typed))
+									.child(
+										Text(event.detail.clone())
+											.class("truncate text-xs text-[var(--admin-ink-2)]"),
+									),
+							)
+							.child(Text(event.distinct_id.clone()).class(
+								"w-40 truncate text-end text-xs text-[var(--admin-ink-3)] \
 							 max-md:hidden",
-						)),
-				);
+							)),
+					);
 			}
 
 			if events.is_empty() {

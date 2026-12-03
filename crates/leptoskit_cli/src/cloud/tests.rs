@@ -113,21 +113,19 @@ fn cloud_origin_validation() {
 fn cloud_refresh_is_serialized_and_rotation_is_stored() {
 	let refreshes = Arc::new(Mutex::new(0));
 	let recorded = Arc::clone(&refreshes);
-	let server = server(move |path, authorization, body| {
-		match path {
-			"/identity/token" => {
-				assert!(body.contains("refresh_token=known-refresh"));
-				*recorded.lock().unwrap() += 1;
-				json_response(
-					json!({ "access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600 }),
-				)
-			}
-			"/rpc/organizations" => {
-				assert_eq!(authorization, "Bearer new-access");
-				json_response(json!([]))
-			}
-			_ => axum::http::StatusCode::NOT_FOUND.into_response(),
+	let server = server(move |path, authorization, body| match path {
+		"/identity/token" => {
+			assert!(body.contains("refresh_token=known-refresh"));
+			*recorded.lock().unwrap() += 1;
+			json_response(
+				json!({ "access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600 }),
+			)
 		}
+		"/rpc/organizations" => {
+			assert_eq!(authorization, "Bearer new-access");
+			json_response(json!([]))
+		}
+		_ => axum::http::StatusCode::NOT_FOUND.into_response(),
 	});
 	let directory = private_directory();
 	let store = Store::new(directory.path(), &server.url);
@@ -162,18 +160,14 @@ fn cloud_refreshes_once_after_unauthorized_and_ci_token_never_touches_storage() 
 			.unwrap()
 			.push((path.to_owned(), authorization.to_owned()));
 		match path {
-			"/identity/token" => {
-				json_response(
-					json!({"access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600}),
-				)
-			}
-			"/rpc/organizations" if authorization == "Bearer known-access" => {
-				(
-					axum::http::StatusCode::UNAUTHORIZED,
-					"ServerError|sign_in_required: denied",
-				)
-					.into_response()
-			}
+			"/identity/token" => json_response(
+				json!({"access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600}),
+			),
+			"/rpc/organizations" if authorization == "Bearer known-access" => (
+				axum::http::StatusCode::UNAUTHORIZED,
+				"ServerError|sign_in_required: denied",
+			)
+				.into_response(),
 			"/rpc/organizations" => json_response(json!([])),
 			_ => axum::http::StatusCode::NOT_FOUND.into_response(),
 		}
@@ -330,25 +324,19 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 					.into_response();
 			}
 			match *count {
-				1 => {
-					(
-						axum::http::StatusCode::BAD_REQUEST,
-						axum::Json(json!({ "error": "authorization_pending" })),
-					)
-						.into_response()
-				}
-				2 => {
-					(
-						axum::http::StatusCode::BAD_REQUEST,
-						axum::Json(json!({ "error": "slow_down" })),
-					)
-						.into_response()
-				}
-				_ => {
-					json_response(
-						json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
-					)
-				}
+				1 => (
+					axum::http::StatusCode::BAD_REQUEST,
+					axum::Json(json!({ "error": "authorization_pending" })),
+				)
+					.into_response(),
+				2 => (
+					axum::http::StatusCode::BAD_REQUEST,
+					axum::Json(json!({ "error": "slow_down" })),
+				)
+					.into_response(),
+				_ => json_response(
+					json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
+				),
 			}
 		});
 		*origin.lock().unwrap() = server.url.clone();
@@ -1033,11 +1021,9 @@ fn cloud_publish_uploads_the_project_once_follows_the_log_and_prints_the_report(
 					"expires_at": "2026-11-18T00:00:00Z",
 				}}))
 			}
-			"/rpc/complete_upload" => {
-				json_response(
-					json!({"digest": digest, "size": 1, "verified_at": "2026-11-18T00:00:00Z", "expires_at": "2026-11-18T00:00:00Z"}),
-				)
-			}
+			"/rpc/complete_upload" => json_response(
+				json!({"digest": digest, "size": 1, "verified_at": "2026-11-18T00:00:00Z", "expires_at": "2026-11-18T00:00:00Z"}),
+			),
 			"/rpc/publish" => {
 				assert_eq!(
 					body,
@@ -1461,25 +1447,23 @@ fn mock_solana_cloud_server(
 		assert_eq!(auth, "Bearer lkc_agent_billing_token");
 		let parsed: Value = serde_json::from_str(body).unwrap();
 		match path {
-			"/rpc/subscription" => {
-				json_response(json!({
-					"plan": "hobby",
-					"payments": false,
-					"sold": [],
-					"status": null,
-					"period_end": null,
-					"cancel_at_period_end": false,
-					"solana_payments": true,
-					"solana_sold": [{
-						"plan": "pro",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"plan_id": 1,
-						"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
-						"amount": 29_000_000,
-						"period_hours": 720
-					}]
-				}))
-			}
+			"/rpc/subscription" => json_response(json!({
+				"plan": "hobby",
+				"payments": false,
+				"sold": [],
+				"status": null,
+				"period_end": null,
+				"cancel_at_period_end": false,
+				"solana_payments": true,
+				"solana_sold": [{
+					"plan": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
+					"amount": 29_000_000,
+					"period_hours": 720
+				}]
+			})),
 			"/rpc/solana_subscription_prepare" => {
 				assert_eq!(parsed["subscriber"], wallet_expected);
 				assert_eq!(parsed["plan"], "pro");
@@ -1527,28 +1511,24 @@ fn mock_solana_cloud_server(
 					}
 				}))
 			}
-			"/rpc/solana_subscription_cancel_prepare" => {
-				json_response(json!({
-					"cluster": "devnet",
-					"rpc_url": rpc_url_reply,
-					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
-					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-					"recent_blockhash": blockhash_reply,
-					"instructions": [cancel_ix],
-				}))
-			}
-			"/rpc/solana_subscription_resume_prepare" => {
-				json_response(json!({
-					"cluster": "devnet",
-					"rpc_url": rpc_url_reply,
-					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
-					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-					"recent_blockhash": blockhash_reply,
-					"instructions": [resume_ix],
-				}))
-			}
+			"/rpc/solana_subscription_cancel_prepare" => json_response(json!({
+				"cluster": "devnet",
+				"rpc_url": rpc_url_reply,
+				"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+				"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+				"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+				"recent_blockhash": blockhash_reply,
+				"instructions": [cancel_ix],
+			})),
+			"/rpc/solana_subscription_resume_prepare" => json_response(json!({
+				"cluster": "devnet",
+				"rpc_url": rpc_url_reply,
+				"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+				"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+				"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+				"recent_blockhash": blockhash_reply,
+				"instructions": [resume_ix],
+			})),
 			other => panic!("unexpected path: {other}"),
 		}
 	})
@@ -1782,20 +1762,18 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 					"code": code_reply,
 				}))
 			}
-			"/rpc/cloud_invites" => {
-				json_response(json!([{
-					"id": invite_id,
-					"prefix": "0123abcd",
-					"email": null,
-					"note": "beta cohort",
-					"max_uses": 25,
-					"uses": 3,
-					"expires_at": "2026-12-14T00:00:00Z",
-					"revoked_at": null,
-					"issued_by": uuid::Uuid::nil(),
-					"created_at": "2026-11-30T00:00:00Z",
-				}]))
-			}
+			"/rpc/cloud_invites" => json_response(json!([{
+				"id": invite_id,
+				"prefix": "0123abcd",
+				"email": null,
+				"note": "beta cohort",
+				"max_uses": 25,
+				"uses": 3,
+				"expires_at": "2026-12-14T00:00:00Z",
+				"revoked_at": null,
+				"issued_by": uuid::Uuid::nil(),
+				"created_at": "2026-11-30T00:00:00Z",
+			}])),
 			"/rpc/revoke_cloud_invite" => {
 				assert_eq!(parsed["invite"], invite_id.to_string());
 				json_response(json!({
@@ -1918,19 +1896,17 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 				assert_eq!(parsed, json!({ "organization": "acme" }));
 				json_response(grant(json!("2026-12-31T00:00:00Z")))
 			}
-			"/rpc/plan_grants" => {
-				json_response(json!([grant(Value::Null), {
-					"id": uuid::Uuid::now_v7(),
-					"organization": "dan",
-					"plan": "pro",
-					"expires_at": "2026-12-31T00:00:00Z",
-					"trial": true,
-					"note": "",
-					"granted_by": null,
-					"invite": null,
-					"created_at": "2026-12-01T00:00:00Z",
-				}]))
-			}
+			"/rpc/plan_grants" => json_response(json!([grant(Value::Null), {
+				"id": uuid::Uuid::now_v7(),
+				"organization": "dan",
+				"plan": "pro",
+				"expires_at": "2026-12-31T00:00:00Z",
+				"trial": true,
+				"note": "",
+				"granted_by": null,
+				"invite": null,
+				"created_at": "2026-12-01T00:00:00Z",
+			}])),
 			"/rpc/issue_cloud_invite" => {
 				assert_eq!(parsed["plan"], "team");
 				assert_eq!(parsed["plan_days"], 30);
@@ -1965,11 +1941,9 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 		config: leptoskit_config::cloud::CloudConfig::default(),
 		file: None,
 	};
-	let text = |args: &CloudArgs, value: &Value| {
-		match &args.command {
-			CloudCommand::Operator { command } => operator::format_output(command, value),
-			_ => unreachable!("an operator command"),
-		}
+	let text = |args: &CloudArgs, value: &Value| match &args.command {
+		CloudCommand::Operator { command } => operator::format_output(command, value),
+		_ => unreachable!("an operator command"),
 	};
 
 	let grant_args = parsed(&[
@@ -2355,34 +2329,28 @@ fn start_mock_solana_rpc(
 				let keys = req["params"][0].as_array().unwrap();
 				let values: Vec<Value> = keys
 					.iter()
-					.map(|key| {
-						match account_map.get(key.as_str().unwrap()) {
-							Some((owner, data)) => {
-								json!({
-									"owner": owner,
-									"lamports": 2_000_000,
-									"executable": false,
-									"data": [BASE64.encode(data), "base64"],
-								})
-							}
-							None => Value::Null,
+					.map(|key| match account_map.get(key.as_str().unwrap()) {
+						Some((owner, data)) => {
+							json!({
+								"owner": owner,
+								"lamports": 2_000_000,
+								"executable": false,
+								"data": [BASE64.encode(data), "base64"],
+							})
 						}
+						None => Value::Null,
 					})
 					.collect();
 				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": { "value": values } }))
 			}
-			"getLatestBlockhash" => {
-				json_response(json!({
-					"jsonrpc": "2.0",
-					"id": 1,
-					"result": { "value": { "blockhash": blockhash } },
-				}))
-			}
-			"getSignatureStatuses" => {
-				json_response(
-					json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
-				)
-			}
+			"getLatestBlockhash" => json_response(json!({
+				"jsonrpc": "2.0",
+				"id": 1,
+				"result": { "value": { "blockhash": blockhash } },
+			})),
+			"getSignatureStatuses" => json_response(
+				json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
+			),
 			"sendTransaction" => {
 				let raw_tx = BASE64.decode(req["params"][0].as_str().unwrap()).unwrap();
 				assert_eq!(raw_tx[0], 1);
@@ -2440,34 +2408,32 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 		assert_eq!(auth, "Bearer known-access");
 		let parsed: Value = serde_json::from_str(body).unwrap();
 		match path {
-			"/rpc/solana_collectible_subscriptions" => {
-				json_response(json!([{
-					"organization_id": org_id,
-					"organization_slug": "acme",
-					"plan_slug": "pro",
-					"subscriber": accounts.subscriber.to_string(),
-					"plan_pda": accounts.plan_pda.to_string(),
-					"delegation_pda": accounts.delegation_pda.to_string(),
-					"authority_pda": accounts.authority_pda.to_string(),
-					"subscriber_ata": accounts.subscriber_ata.to_string(),
-					"mint": accounts.mint.to_string(),
-					"treasury": accounts.merchant.to_string(),
-					"treasury_ata": accounts.treasury_ata.to_string(),
-					"program_id": accounts.program_id.to_string(),
-					"token_program": accounts.token_program.to_string(),
-					"rpc_url": rpc_url_reply,
-					"cluster": "devnet",
-					"base_amount_atomic": 10_000,
-					"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
-					"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
-					"overage_amount_minor": 300,
-					"total_due_atomic": 13_000,
-					"spend_cap_minor": 5_000,
-					"next_pull_at": "2026-11-30T00:00:00Z",
-					"billing_period": "2026-11",
-					"last_pulled_at": null,
-				}]))
-			}
+			"/rpc/solana_collectible_subscriptions" => json_response(json!([{
+				"organization_id": org_id,
+				"organization_slug": "acme",
+				"plan_slug": "pro",
+				"subscriber": accounts.subscriber.to_string(),
+				"plan_pda": accounts.plan_pda.to_string(),
+				"delegation_pda": accounts.delegation_pda.to_string(),
+				"authority_pda": accounts.authority_pda.to_string(),
+				"subscriber_ata": accounts.subscriber_ata.to_string(),
+				"mint": accounts.mint.to_string(),
+				"treasury": accounts.merchant.to_string(),
+				"treasury_ata": accounts.treasury_ata.to_string(),
+				"program_id": accounts.program_id.to_string(),
+				"token_program": accounts.token_program.to_string(),
+				"rpc_url": rpc_url_reply,
+				"cluster": "devnet",
+				"base_amount_atomic": 10_000,
+				"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
+				"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
+				"overage_amount_minor": 300,
+				"total_due_atomic": 13_000,
+				"spend_cap_minor": 5_000,
+				"next_pull_at": "2026-11-30T00:00:00Z",
+				"billing_period": "2026-11",
+				"last_pulled_at": null,
+			}])),
 			"/rpc/reserve_solana_collection" => {
 				assert_eq!(parsed["organization_id"], json!(org_id));
 				assert!(

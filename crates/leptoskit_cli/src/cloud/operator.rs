@@ -190,23 +190,17 @@ fn run_plan(command: &OperatorPlanCommand, context: &Context) -> Result<Value> {
 			plan,
 			days,
 			note,
-		} => {
-			value(context.client.grant_plan(operator::GrantPlan {
+		} => value(context.client.grant_plan(operator::GrantPlan {
+			organization: organization.clone(),
+			plan: plan.clone(),
+			days: *days,
+			note: note.clone(),
+		})?),
+		OperatorPlanCommand::Revoke { organization } => value(context.client.revoke_plan_grant(
+			operator::RevokePlanGrant {
 				organization: organization.clone(),
-				plan: plan.clone(),
-				days: *days,
-				note: note.clone(),
-			})?)
-		}
-		OperatorPlanCommand::Revoke { organization } => {
-			value(
-				context
-					.client
-					.revoke_plan_grant(operator::RevokePlanGrant {
-						organization: organization.clone(),
-					})?,
-			)
-		}
+			},
+		)?),
 		OperatorPlanCommand::List => value(context.client.plan_grants(operator::PlanGrants {})?),
 	}
 }
@@ -214,17 +208,15 @@ fn run_plan(command: &OperatorPlanCommand, context: &Context) -> Result<Value> {
 fn run_waitlist(command: &OperatorWaitlistCommand, context: &Context) -> Result<Value> {
 	match command {
 		OperatorWaitlistCommand::List => value(context.client.waitlist(operator::Waitlist {})?),
-		OperatorWaitlistCommand::Admit { entry, plan, days } => {
-			value(
-				context
-					.client
-					.admit_from_waitlist(operator::AdmitFromWaitlist {
-						entry: *entry,
-						plan: plan.clone(),
-						days: *days,
-					})?,
-			)
-		}
+		OperatorWaitlistCommand::Admit { entry, plan, days } => value(
+			context
+				.client
+				.admit_from_waitlist(operator::AdmitFromWaitlist {
+					entry: *entry,
+					plan: plan.clone(),
+					days: *days,
+				})?,
+		),
 	}
 }
 
@@ -237,30 +229,26 @@ fn run_invite(command: &OperatorInviteCommand, context: &Context) -> Result<Valu
 			expires_in_days,
 			plan,
 			plan_days,
-		} => {
-			value(
-				context
-					.client
-					.issue_cloud_invite(operator::IssueCloudInvite {
-						email: email.clone(),
-						note: note.clone(),
-						max_uses: *max_uses,
-						expires_in_days: *expires_in_days,
-						plan: plan.clone(),
-						plan_days: *plan_days,
-					})?,
-			)
-		}
+		} => value(
+			context
+				.client
+				.issue_cloud_invite(operator::IssueCloudInvite {
+					email: email.clone(),
+					note: note.clone(),
+					max_uses: *max_uses,
+					expires_in_days: *expires_in_days,
+					plan: plan.clone(),
+					plan_days: *plan_days,
+				})?,
+		),
 		OperatorInviteCommand::List => {
 			value(context.client.cloud_invites(operator::CloudInvites {})?)
 		}
-		OperatorInviteCommand::Revoke { id } => {
-			value(
-				context
-					.client
-					.revoke_cloud_invite(operator::RevokeCloudInvite { invite: *id })?,
-			)
-		}
+		OperatorInviteCommand::Revoke { id } => value(
+			context
+				.client
+				.revoke_cloud_invite(operator::RevokeCloudInvite { invite: *id })?,
+		),
 	}
 }
 
@@ -274,15 +262,13 @@ fn run_solana(
 			keypair,
 			rpc,
 			dry_run,
-		} => {
-			collect_solana(
-				keypair,
-				rpc.as_deref(),
-				args.org.as_deref(),
-				*dry_run,
-				context,
-			)
-		}
+		} => collect_solana(
+			keypair,
+			rpc.as_deref(),
+			args.org.as_deref(),
+			*dry_run,
+			context,
+		),
 	}
 }
 

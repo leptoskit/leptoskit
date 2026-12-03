@@ -41,11 +41,9 @@ pub fn parse(diff: &str) -> Result<ChangedLines, ParseError> {
 	let mut body: u64 = 0;
 
 	for (index, line) in diff.lines().enumerate() {
-		let error = |message: String| {
-			ParseError {
-				line: index + 1,
-				message,
-			}
+		let error = |message: String| ParseError {
+			line: index + 1,
+			message,
 		};
 
 		if line.starts_with('\\') {

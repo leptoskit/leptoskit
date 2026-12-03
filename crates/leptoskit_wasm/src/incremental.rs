@@ -412,13 +412,11 @@ impl HostState {
 				}
 
 				let (bytes, mut element, children) = match self.nodes.get(&id) {
-					Some(node) => {
-						(
-							node.property_bytes,
-							Self::element_from_node(id, node)?,
-							node.children.clone(),
-						)
-					}
+					Some(node) => (
+						node.property_bytes,
+						Self::element_from_node(id, node)?,
+						node.children.clone(),
+					),
 					None => (0, Element::new(NativeKind::View), Vec::new()),
 				};
 

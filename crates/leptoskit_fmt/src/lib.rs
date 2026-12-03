@@ -6,7 +6,7 @@
 //!
 //! <!-- {/fmtSummary} -->
 //!
-//! Rust is formatted by rustfmt, nightly by default, with the project's own
+//! Rust is formatted by rustfmt, stable by default, with the project's own
 //! `rustfmt.toml`. The markup inside `view!` macros, which rustfmt leaves
 //! alone, is parsed with rstml and laid out by this crate at the width and
 //! indentation rustfmt uses, and the Rust expressions inside that markup go
@@ -16,7 +16,7 @@
 //! use leptoskit_fmt::Rustfmt;
 //! use leptoskit_fmt::Settings;
 //!
-//! let rustfmt = Rustfmt::locate("nightly")?;
+//! let rustfmt = Rustfmt::locate("stable")?;
 //! let source = "fn app() -> impl IntoView { view! { <p>\"hi\"</p> } }";
 //! let output = leptoskit_fmt::format_source(source, &Settings::default(), &rustfmt)?;
 //! print!("{}", output.text);

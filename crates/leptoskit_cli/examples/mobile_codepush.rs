@@ -141,17 +141,15 @@ async fn main() -> Result<()> {
 
 	let build_result = match args.platform {
 		Platform::Ios => ios(&cli, &app, &output, &args.device, package),
-		Platform::Android => {
-			android(
-				&cli,
-				&app,
-				&output,
-				&args.device,
-				package,
-				port,
-				&args.android_target,
-			)
-		}
+		Platform::Android => android(
+			&cli,
+			&app,
+			&output,
+			&args.device,
+			package,
+			port,
+			&args.android_target,
+		),
 	};
 
 	server.abort();

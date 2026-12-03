@@ -494,12 +494,10 @@ impl Hub {
 		let opening = open(self.open.as_ref(), config, reuse, paused);
 		let opened = match tokio::time::timeout(OPEN_WITHIN, opening).await {
 			Ok(opened) => opened,
-			Err(_) => {
-				Err(format!(
-					"it took more than {} seconds to open",
-					OPEN_WITHIN.as_secs()
-				))
-			}
+			Err(_) => Err(format!(
+				"it took more than {} seconds to open",
+				OPEN_WITHIN.as_secs()
+			)),
 		};
 
 		match opened {
@@ -565,21 +563,17 @@ impl Hub {
 			let states: Vec<TenantReport> = self
 				.serving_locked(&tenants)
 				.into_iter()
-				.map(|(tenant, version)| {
-					TenantReport {
-						tenant,
-						version,
-						state: HubState::Serving,
-					}
+				.map(|(tenant, version)| TenantReport {
+					tenant,
+					version,
+					state: HubState::Serving,
 				})
-				.chain(tenants.failed.iter().map(|(tenant, failed)| {
-					TenantReport {
-						tenant: *tenant,
-						version: failed.version,
-						state: HubState::Failed {
-							reason: failed.reason.clone(),
-						},
-					}
+				.chain(tenants.failed.iter().map(|(tenant, failed)| TenantReport {
+					tenant: *tenant,
+					version: failed.version,
+					state: HubState::Failed {
+						reason: failed.reason.clone(),
+					},
 				}))
 				.collect();
 			let counting: Vec<(Uuid, Arc<Mutex<Served>>)> = tenants
@@ -709,18 +703,14 @@ impl Hub {
 		};
 
 		match router {
-			Some(router) => {
-				match router.oneshot(request).await {
-					Ok(response) => response,
-					Err(never) => match never {},
-				}
-			}
-			None => {
-				Response::builder()
-					.status(StatusCode::NOT_FOUND)
-					.body(Body::from("no notifications are served here"))
-					.unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response())
-			}
+			Some(router) => match router.oneshot(request).await {
+				Ok(response) => response,
+				Err(never) => match never {},
+			},
+			None => Response::builder()
+				.status(StatusCode::NOT_FOUND)
+				.body(Body::from("no notifications are served here"))
+				.unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response()),
 		}
 	}
 }

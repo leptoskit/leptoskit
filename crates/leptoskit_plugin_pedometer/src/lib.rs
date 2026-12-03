@@ -109,20 +109,16 @@ impl Reading {
 		}
 
 		match scope {
-			0 if second >= first => {
-				Ok(Self::Interval {
-					start_ms: first,
-					end_ms: second,
-					reported_steps,
-				})
-			}
+			0 if second >= first => Ok(Self::Interval {
+				start_ms: first,
+				end_ms: second,
+				reported_steps,
+			}),
 
-			1 if second.to_bits() == 0 => {
-				Ok(Self::BootCounter {
-					timestamp: first,
-					reported_steps,
-				})
-			}
+			1 if second.to_bits() == 0 => Ok(Self::BootCounter {
+				timestamp: first,
+				reported_steps,
+			}),
 
 			_ => Err(Error::InvalidArgument),
 		}

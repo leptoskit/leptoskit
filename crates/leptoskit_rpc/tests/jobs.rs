@@ -95,22 +95,18 @@ fn seen(tag: &str) -> Vec<(String, String)> {
 #[rpc::job(queue = "chain", retries = 5)]
 pub async fn settle(cx: &rpc::JobCx, tag: String) -> rpc::Result<String> {
 	let signature = cx
-		.step("submit", || {
-			async {
-				outside(&tag, "submit", cx.key());
-				Ok(format!("sig-{tag}"))
-			}
+		.step("submit", || async {
+			outside(&tag, "submit", cx.key());
+			Ok(format!("sig-{tag}"))
 		})
 		.await?;
 	cx.mutate(Bump { name: tag.clone() }).await?;
 	cx.progress("Waiting for confirmation");
 	cx.progress_fraction(0.5);
 	let confirmed = cx
-		.step("confirm", || {
-			async {
-				outside(&tag, "confirm", cx.key());
-				Ok::<_, rpc::Error>(true)
-			}
+		.step("confirm", || async {
+			outside(&tag, "confirm", cx.key());
+			Ok::<_, rpc::Error>(true)
 		})
 		.await?;
 	cx.progress_fraction(2.0);
@@ -163,18 +159,14 @@ pub async fn sluggish(_cx: &rpc::JobCx) -> rpc::Result<()> {
 #[rpc::job]
 pub async fn quitter(cx: &rpc::JobCx, tag: String) -> rpc::Result<()> {
 	let id = cx.id().parse().unwrap();
-	cx.step("first", || {
-		async {
-			outside(&tag, "first", cx.key());
-			rpc::cancel(cx.db(), id).await
-		}
+	cx.step("first", || async {
+		outside(&tag, "first", cx.key());
+		rpc::cancel(cx.db(), id).await
 	})
 	.await?;
-	cx.step("second", || {
-		async {
-			outside(&tag, "second", cx.key());
-			Ok(())
-		}
+	cx.step("second", || async {
+		outside(&tag, "second", cx.key());
+		Ok(())
 	})
 	.await
 }

@@ -113,11 +113,11 @@ fn multi_cluster_edge_emits_unique_tunnels_and_dns_per_cluster() {
 		"us/us-1/main.tf.json",
 	] {
 		let doc: serde_json::Value = serde_json::from_str(&files[path]).unwrap();
-		let tunnel = doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared"]["platform"]
-			["name"]
-			.as_str()
-			.unwrap()
-			.to_owned();
+		let tunnel =
+			doc["resource"]["cloudflare_zero_trust_tunnel_cloudflared"]["platform"]["name"]
+				.as_str()
+				.unwrap()
+				.to_owned();
 		assert!(
 			tunnel_names.insert(tunnel.clone()),
 			"duplicate tunnel name {tunnel}"

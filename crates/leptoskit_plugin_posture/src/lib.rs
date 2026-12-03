@@ -313,13 +313,11 @@ impl Posture {
 
 		rows.iter()
 			.flat_map(|&(top, bottom)| {
-				columns.iter().map(move |&(left, right)| {
-					Region {
-						x: left,
-						y: top,
-						width: right - left,
-						height: bottom - top,
-					}
+				columns.iter().map(move |&(left, right)| Region {
+					x: left,
+					y: top,
+					width: right - left,
+					height: bottom - top,
 				})
 			})
 			.collect()

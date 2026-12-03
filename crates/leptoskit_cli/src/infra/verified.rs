@@ -464,17 +464,15 @@ pub(super) fn run(args: &Args) -> Result<()> {
 	fs::write(context.path().join("backend"), &backend)?;
 
 	let assets = match &bundle.recipe.website {
-		Some(website) => {
-			Assets::Reproduced {
-				profile: website.profile.clone(),
-				toolchain_sha256: website.toolchain_sha256.clone(),
-				entries: crate::verify::website::copy(
-					&bundle.root().join("artifacts/site"),
-					&context.path().join("site"),
-					&website.output_name,
-				)?,
-			}
-		}
+		Some(website) => Assets::Reproduced {
+			profile: website.profile.clone(),
+			toolchain_sha256: website.toolchain_sha256.clone(),
+			entries: crate::verify::website::copy(
+				&bundle.root().join("artifacts/site"),
+				&context.path().join("site"),
+				&website.output_name,
+			)?,
+		},
 		None => Assets::NotApplicable,
 	};
 	let website_copy = if bundle.recipe.website.is_some() {
@@ -693,8 +691,7 @@ impl Descriptor {
 					2
 				} else {
 					1
-				})
-				&& self.kind == "leptoskit-verified-backend-image"
+				}) && self.kind == "leptoskit-verified-backend-image"
 				&& self.services == CheckState::Unsupported
 				&& self.native_guest_compatibility == CheckState::NotApplicable
 				&& self.runtime_attestation == CheckState::Absent

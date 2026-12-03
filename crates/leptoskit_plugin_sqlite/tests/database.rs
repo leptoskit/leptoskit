@@ -72,8 +72,7 @@ fn page_quota_rolls_back_batches_survives_restart_and_reuses_deleted_space() {
 	assert!(
 		std::fs::metadata(root.path().join("sqlite/app.sqlite3"))
 			.unwrap()
-			.len()
-			<= quota
+			.len() <= quota
 	);
 	let mut smaller = Database::with_quota(root.path(), 4096).unwrap();
 

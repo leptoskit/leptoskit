@@ -84,12 +84,10 @@ pub fn render(plan: &Plan, previous: &Schema, target: &Schema) -> Migration {
 	let mut risks: Vec<String> = plan
 		.steps
 		.iter()
-		.filter_map(|step| {
-			match step.risk() {
-				Risk::Safe => None,
-				Risk::MayFail(reason) => Some(format!("may fail: {reason}")),
-				Risk::LosesData(reason) => Some(format!("loses data: {reason}")),
-			}
+		.filter_map(|step| match step.risk() {
+			Risk::Safe => None,
+			Risk::MayFail(reason) => Some(format!("may fail: {reason}")),
+			Risk::LosesData(reason) => Some(format!("loses data: {reason}")),
 		})
 		.collect();
 	risks.append(&mut migration.notes);
@@ -102,11 +100,9 @@ pub fn render(plan: &Plan, previous: &Schema, target: &Schema) -> Migration {
 fn names_before_renames(plan: &Plan) -> HashMap<TableName, TableName> {
 	plan.steps
 		.iter()
-		.filter_map(|step| {
-			match step {
-				Step::RenameTable { from, to } => Some((to.clone(), from.clone())),
-				_ => None,
-			}
+		.filter_map(|step| match step {
+			Step::RenameTable { from, to } => Some((to.clone(), from.clone())),
+			_ => None,
 		})
 		.collect()
 }

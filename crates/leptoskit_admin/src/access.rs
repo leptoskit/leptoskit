@@ -232,12 +232,10 @@ pub(crate) async fn main_site_account(
 		.await
 		.map_err(AdminError::database)?;
 
-	Ok(identity.map(|identity| {
-		crate::MainSiteAccount {
-			subject: identity.subject,
-			email: identity.email,
-			name: identity.name,
-		}
+	Ok(identity.map(|identity| crate::MainSiteAccount {
+		subject: identity.subject,
+		email: identity.email,
+		name: identity.name,
 	}))
 }
 
@@ -358,15 +356,13 @@ pub(crate) async fn migrate(db: &Db, snapshot: &Path) -> Result<(), AdminError> 
 		.map_err(|error| AdminError::Database(error.to_string()))?
 		.without_rename_hints();
 	let previous = match std::fs::read(snapshot) {
-		Ok(bytes) => {
-			serde_json::from_slice::<Schema>(&bytes).map_err(|error| {
-				AdminError::Database(format!(
-					"{} isn't a schema snapshot ({error}); move the admin's database and it aside \
+		Ok(bytes) => serde_json::from_slice::<Schema>(&bytes).map_err(|error| {
+			AdminError::Database(format!(
+				"{} isn't a schema snapshot ({error}); move the admin's database and it aside \
 					 to start again",
-					snapshot.display()
-				))
-			})?
-		}
+				snapshot.display()
+			))
+		})?,
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Schema::empty(dialect),
 		Err(error) => return Err(AdminError::Io(error.to_string())),
 	};

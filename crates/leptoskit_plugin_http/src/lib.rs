@@ -225,8 +225,7 @@ impl Config {
 				header.name.to_ascii_lowercase().as_str(),
 				"host"
 					| "content-length"
-					| "connection"
-					| "transfer-encoding"
+					| "connection" | "transfer-encoding"
 					| "proxy-authorization"
 					| "upgrade"
 			) {

@@ -270,12 +270,11 @@ pub enum ClientCommandOutput {
 impl std::fmt::Debug for ClientCommandOutput {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::Added { client, secret } => {
-				f.debug_struct("Added")
-					.field("client", client)
-					.field("secret", &secret.as_ref().map(|_| "…"))
-					.finish()
-			}
+			Self::Added { client, secret } => f
+				.debug_struct("Added")
+				.field("client", client)
+				.field("secret", &secret.as_ref().map(|_| "…"))
+				.finish(),
 			Self::Listed { clients } => f.debug_struct("Listed").field("clients", clients).finish(),
 			Self::Removed { removed } => {
 				f.debug_struct("Removed").field("removed", removed).finish()

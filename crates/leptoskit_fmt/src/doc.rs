@@ -117,11 +117,9 @@ fn propagate_breaks(doc: &mut Doc) -> bool {
 	match doc {
 		Doc::Text(..) => false,
 		Doc::Line(line) => matches!(line, Line::Hard | Line::Literal),
-		Doc::Concat(parts) | Doc::Fill(parts) => {
-			parts
-				.iter_mut()
-				.fold(false, |forced, part| propagate_breaks(part) | forced)
-		}
+		Doc::Concat(parts) | Doc::Fill(parts) => parts
+			.iter_mut()
+			.fold(false, |forced, part| propagate_breaks(part) | forced),
 		Doc::Group { broken, contents } => {
 			*broken |= propagate_breaks(contents);
 			*broken
@@ -310,12 +308,10 @@ impl Printer<'_> {
 			return;
 		};
 		let remaining = self.remaining();
-		let command = |mode, item| {
-			Command {
-				indent: Rc::clone(indent),
-				mode,
-				item,
-			}
+		let command = |mode, item| Command {
+			indent: Rc::clone(indent),
+			mode,
+			item,
 		};
 		let content_fits = Self::fits(vec![(Mode::Flat, Item::Doc(content))], &[], remaining, true);
 		let content_mode = if content_fits {

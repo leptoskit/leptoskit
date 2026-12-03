@@ -59,26 +59,22 @@ pub fn generate(
 		Target::Ios | Target::IosSimulator => ios::generate(root, config, registry),
 		Target::Android => android(root, config, registry, "arm64-v8a"),
 		Target::AndroidX86_64 => android(root, config, registry, "x86_64"),
-		Target::Quest => {
-			android_host(
-				root,
-				config,
-				registry,
-				"arm64-v8a",
-				Some(&config.native.quest),
-			)
-		}
-		Target::Wearos => {
-			android_host_for(
-				root,
-				config,
-				registry,
-				Target::Wearos,
-				"arm64-v8a",
-				None,
-				Some(&config.native.wearos),
-			)
-		}
+		Target::Quest => android_host(
+			root,
+			config,
+			registry,
+			"arm64-v8a",
+			Some(&config.native.quest),
+		),
+		Target::Wearos => android_host_for(
+			root,
+			config,
+			registry,
+			Target::Wearos,
+			"arm64-v8a",
+			None,
+			Some(&config.native.wearos),
+		),
 		Target::Harmonyos | Target::HarmonyosX86_64 => {
 			super::harmonyos::generate(root, config, registry, target)
 		}
@@ -526,10 +522,9 @@ fn android_host_for(
 		// notification icon only when the build will find it: generation
 		// wrote the drawable, and the app's script adds the generated
 		// resources to the build.
-		let icon = res
-			.join(format!("drawable-mdpi/{NOTIFICATION_ICON}.png"))
-			.is_file()
-			&& android_res_warning(root).is_none();
+		let icon =
+			res.join(format!("drawable-mdpi/{NOTIFICATION_ICON}.png"))
+				.is_file() && android_res_warning(root).is_none();
 
 		if !icon {
 			crate::ui::warning(
@@ -781,13 +776,11 @@ fn android_services(registry: &Registry) -> Vec<super::manifest::services::Servi
 		.plugins
 		.iter()
 		.flat_map(|plugin| &plugin.android_services)
-		.map(|service| {
-			super::manifest::services::ServiceComponent {
-				name: service.name.clone(),
-				foreground_service_type: service.foreground_service_type.clone(),
-				exported: service.exported,
-				actions: Vec::new(),
-			}
+		.map(|service| super::manifest::services::ServiceComponent {
+			name: service.name.clone(),
+			foreground_service_type: service.foreground_service_type.clone(),
+			exported: service.exported,
+			actions: Vec::new(),
 		})
 		.collect()
 }
@@ -797,12 +790,10 @@ fn android_receivers(registry: &Registry) -> Vec<super::manifest::services::Rece
 		.plugins
 		.iter()
 		.flat_map(|plugin| &plugin.android_receivers)
-		.map(|receiver| {
-			super::manifest::services::ReceiverComponent {
-				name: receiver.name.clone(),
-				exported: receiver.exported,
-				actions: receiver.actions.clone(),
-			}
+		.map(|receiver| super::manifest::services::ReceiverComponent {
+			name: receiver.name.clone(),
+			exported: receiver.exported,
+			actions: receiver.actions.clone(),
 		})
 		.collect()
 }
@@ -937,13 +928,12 @@ pub(crate) fn installs_only_named_plugins(registrant: &str) -> bool {
 			index > 0
 				&& lines[index - 1].starts_with("app.register(\"")
 				&& lines[index - 1].ends_with("\", |app| {")
-		})
-		&& !registrant.lines().any(|line| {
-			let line = line.trim();
-			(line.contains("app.install") || line.contains("app.defer_service"))
-				&& !line.starts_with("app.install")
-				&& !line.starts_with("app.defer_service")
-		})
+		}) && !registrant.lines().any(|line| {
+		let line = line.trim();
+		(line.contains("app.install") || line.contains("app.defer_service"))
+			&& !line.starts_with("app.install")
+			&& !line.starts_with("app.defer_service")
+	})
 }
 
 /// How a registrant spells the calls that install one plugin.

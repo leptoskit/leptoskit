@@ -1138,14 +1138,10 @@ pub(crate) fn bounded_by_max_with_metrics(
 	available: Size<AvailableSpace>,
 	metrics: &BoxMetrics,
 ) -> Size<AvailableSpace> {
-	let axis = |space: AvailableSpace, max: Option<f32>| {
-		match (space, max) {
-			(AvailableSpace::Definite(space), Some(max)) => {
-				AvailableSpace::Definite(space.min(max))
-			}
-			(AvailableSpace::MaxContent, Some(max)) => AvailableSpace::Definite(max),
-			(space, _) => space,
-		}
+	let axis = |space: AvailableSpace, max: Option<f32>| match (space, max) {
+		(AvailableSpace::Definite(space), Some(max)) => AvailableSpace::Definite(space.min(max)),
+		(AvailableSpace::MaxContent, Some(max)) => AvailableSpace::Definite(max),
+		(space, _) => space,
 	};
 
 	Size::new(
@@ -1167,14 +1163,12 @@ pub(crate) fn content_available(
 	available: Size<AvailableSpace>,
 	inner_padding: Edges,
 ) -> Size<AvailableSpace> {
-	let axis = |inner: Option<f32>, space: AvailableSpace, padding: f32| {
-		match (inner, space) {
-			(Some(inner), _) => AvailableSpace::Definite(inner),
-			(None, AvailableSpace::Definite(space)) => {
-				AvailableSpace::Definite((space - padding).max(0.0))
-			}
-			(None, other) => other,
+	let axis = |inner: Option<f32>, space: AvailableSpace, padding: f32| match (inner, space) {
+		(Some(inner), _) => AvailableSpace::Definite(inner),
+		(None, AvailableSpace::Definite(space)) => {
+			AvailableSpace::Definite((space - padding).max(0.0))
 		}
+		(None, other) => other,
 	};
 	Size::new(
 		axis(
@@ -1437,11 +1431,9 @@ mod boundary_tests {
 		/// A style with the fixed sizes and stretched children real screens
 		/// use, which are what make relayout boundaries.
 		fn random_style(random: &mut Random) -> Style {
-			let dimension = |random: &mut Random| {
-				match random.below(2) {
-					0 => Dimension::Points(20.0 + random.below(60) as f32),
-					_ => Dimension::Auto,
-				}
+			let dimension = |random: &mut Random| match random.below(2) {
+				0 => Dimension::Points(20.0 + random.below(60) as f32),
+				_ => Dimension::Auto,
 			};
 
 			Style {

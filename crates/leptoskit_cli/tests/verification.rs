@@ -356,8 +356,7 @@ fn a_commit_builds_reproducibly_and_tampering_fails_the_rebuild() {
 	let provenance: serde_json::Value =
 		serde_json::from_slice(&std::fs::read(release.join("provenance.json")).unwrap()).unwrap();
 	assert_eq!(
-		provenance["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]
-			["gitCommit"],
+		provenance["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]["gitCommit"],
 		commit
 	);
 

@@ -132,11 +132,9 @@ impl Site {
 		rebuild(&self, &out, &generation);
 
 		let (sender, events) = mpsc::channel();
-		let watch_error = |source| {
-			Error::Watch {
-				path: self.root.clone(),
-				source,
-			}
+		let watch_error = |source| Error::Watch {
+			path: self.root.clone(),
+			source,
 		};
 		let mut watcher = notify::recommended_watcher(sender).map_err(watch_error)?;
 		watcher

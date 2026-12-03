@@ -170,16 +170,12 @@ where
 		let column = View().class("flex-1").test_id("tabs-shell");
 
 		match self.placement {
-			TabPlacement::Bottom => {
-				column
-					.child(View().class("flex-1").child(children))
-					.child(bar)
-			}
-			TabPlacement::Top => {
-				column
-					.child(bar)
-					.child(View().class("flex-1").child(children))
-			}
+			TabPlacement::Bottom => column
+				.child(View().class("flex-1").child(children))
+				.child(bar),
+			TabPlacement::Top => column
+				.child(bar)
+				.child(View().class("flex-1").child(children)),
 		}
 	}
 }

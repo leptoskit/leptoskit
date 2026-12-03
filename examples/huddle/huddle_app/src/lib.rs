@@ -54,22 +54,20 @@ pub fn provide() -> Shell {
 	// follows the sign-in by itself: the auth client tells it, and it reads
 	// every query, channel and stream as the new person, without a reload.
 	let signed_in = StoredValue::new(None::<Owner>);
-	Effect::new(move |_| {
-		match shell.sign_in.known() {
-			Some(true) if shell.huddle.get_untracked().is_none() => {
-				let child = owner.child();
-				shell.huddle.set(Some(child.with(Huddle::new)));
-				signed_in.set_value(Some(child));
-			}
-
-			Some(false) => {
-				if let Some(child) = signed_in.try_update_value(Option::take).flatten() {
-					shell.huddle.set(None);
-					child.cleanup();
-				}
-			}
-			_ => {}
+	Effect::new(move |_| match shell.sign_in.known() {
+		Some(true) if shell.huddle.get_untracked().is_none() => {
+			let child = owner.child();
+			shell.huddle.set(Some(child.with(Huddle::new)));
+			signed_in.set_value(Some(child));
 		}
+
+		Some(false) => {
+			if let Some(child) = signed_in.try_update_value(Option::take).flatten() {
+				shell.huddle.set(None);
+				child.cleanup();
+			}
+		}
+		_ => {}
 	});
 
 	// A refused live session needs the auth query checked again. A network

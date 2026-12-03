@@ -70,8 +70,8 @@ pub fn bounded(router: Router) -> Router {
 		.layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
 		.layer(
 			ServiceBuilder::new()
-				.layer(HandleErrorLayer::new(|_: BoxError| {
-					async { StatusCode::SERVICE_UNAVAILABLE }
+				.layer(HandleErrorLayer::new(|_: BoxError| async {
+					StatusCode::SERVICE_UNAVAILABLE
 				}))
 				.load_shed()
 				.layer(GlobalConcurrencyLimitLayer::new(MAX_IN_FLIGHT)),

@@ -90,8 +90,7 @@ fn keeps_file_permissions() {
 		std::fs::metadata(&path)
 			.expect("metadata")
 			.permissions()
-			.mode()
-			& 0o777,
+			.mode() & 0o777,
 		0o640
 	);
 }

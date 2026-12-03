@@ -42,11 +42,9 @@ impl Idp {
 	pub(crate) async fn answer(&self, command: &str, out: &Path) -> std::io::Result<bool> {
 		let output = match serde_json::from_str::<ClientCommand>(command) {
 			Ok(command) => self.run_command(&command).await,
-			Err(error) => {
-				ClientCommandOutput::Failed {
-					message: format!("the command isn't one this server understands: {error}"),
-				}
-			}
+			Err(error) => ClientCommandOutput::Failed {
+				message: format!("the command isn't one this server understands: {error}"),
+			},
 		};
 
 		write_output(out, &output)?;
@@ -59,47 +57,37 @@ impl Idp {
 			ClientCommand::Add(spec) => {
 				self.register_client(spec.clone())
 					.await
-					.map(|(client, secret)| {
-						ClientCommandOutput::Added {
-							client,
-							secret: secret.map(|secret| secret.expose().to_owned()),
-						}
+					.map(|(client, secret)| ClientCommandOutput::Added {
+						client,
+						secret: secret.map(|secret| secret.expose().to_owned()),
 					})
 			}
-			ClientCommand::List => {
-				self.clients()
-					.await
-					.map(|clients| ClientCommandOutput::Listed { clients })
-			}
-			ClientCommand::Remove { client_id } => {
-				self.remove_client(client_id)
-					.await
-					.map(|removed| ClientCommandOutput::Removed { removed })
-			}
+			ClientCommand::List => self
+				.clients()
+				.await
+				.map(|clients| ClientCommandOutput::Listed { clients }),
+			ClientCommand::Remove { client_id } => self
+				.remove_client(client_id)
+				.await
+				.map(|removed| ClientCommandOutput::Removed { removed }),
 			ClientCommand::RotateSecret { client_id } => {
 				match self.rotate_secret(client_id).await {
-					Ok(Some(secret)) => {
-						Ok(ClientCommandOutput::Rotated {
-							secret: secret.expose().to_owned(),
-						})
-					}
-					Ok(None) => {
-						Ok(ClientCommandOutput::Failed {
-							message: "no app with a secret has that client ID".into(),
-						})
-					}
+					Ok(Some(secret)) => Ok(ClientCommandOutput::Rotated {
+						secret: secret.expose().to_owned(),
+					}),
+					Ok(None) => Ok(ClientCommandOutput::Failed {
+						message: "no app with a secret has that client ID".into(),
+					}),
 					Err(error) => Err(error),
 				}
 			}
 		};
 
-		result.unwrap_or_else(|error| {
-			ClientCommandOutput::Failed {
-				message: match &error {
-					crate::IdpError::OAuth { description, .. } => description.clone(),
-					_ => error.to_string(),
-				},
-			}
+		result.unwrap_or_else(|error| ClientCommandOutput::Failed {
+			message: match &error {
+				crate::IdpError::OAuth { description, .. } => description.clone(),
+				_ => error.to_string(),
+			},
 		})
 	}
 }

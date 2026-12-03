@@ -178,21 +178,17 @@ impl Room {
 		}
 
 		self.last_sent.set_value(now);
-		self.signal(|me| {
-			Signal::Typing {
-				user: me.id.to_string(),
-				name: me.name.clone(),
-			}
+		self.signal(|me| Signal::Typing {
+			user: me.id.to_string(),
+			name: me.name.clone(),
 		});
 	}
 
 	/// Tells the others this person stopped.
 	pub fn stopped_typing(&self) {
 		self.last_sent.set_value(0);
-		self.signal(|me| {
-			Signal::Stopped {
-				user: me.id.to_string(),
-			}
+		self.signal(|me| Signal::Stopped {
+			user: me.id.to_string(),
 		});
 	}
 

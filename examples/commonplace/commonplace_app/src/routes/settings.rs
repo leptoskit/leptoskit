@@ -110,16 +110,16 @@ pub fn Page(navigation: &Navigation) -> Element {
 							let site = Store::current().peek(|state| state.extension.site.clone());
 							crate::tasks::spawn(async move {
 								let result = highlights::add(&site).await;
-								Store::current().extension().update(|extension| {
-									match result {
+								Store::current()
+									.extension()
+									.update(|extension| match result {
 										Ok(sites) => {
 											extension.sites = sites;
 											extension.site.clear();
 											extension.status = None;
 										}
 										Err(message) => extension.status = Some(message),
-									}
-								});
+									});
 							});
 						}
 					/>

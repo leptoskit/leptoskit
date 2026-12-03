@@ -19,11 +19,9 @@ pub use catalog::screen_in_query;
 pub fn start() {
 	let named = web_sys_screen();
 	leptos::mount::mount_to_body(move || {
-		leptoskit::web::screen(move || {
-			match named {
-				Some(example) => (example.render)(),
-				None => picker(),
-			}
+		leptoskit::web::screen(move || match named {
+			Some(example) => (example.render)(),
+			None => picker(),
 		})
 	});
 }

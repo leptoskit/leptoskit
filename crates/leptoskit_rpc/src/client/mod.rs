@@ -500,13 +500,11 @@ pub fn call_as_app<O: Operation>(
 	};
 
 	let api = match O::SERVICE {
-		None => {
-			Err(FnError::Other(format!(
-				"`{}` is one of the app's own operations: `call_as_app` calls another service's; \
+		None => Err(FnError::Other(format!(
+			"`{}` is one of the app's own operations: `call_as_app` calls another service's; \
 				 use `call`",
-				O::NAME
-			)))
-		}
+			O::NAME
+		))),
 
 		Some(service) if serves_in_process(service) => Ok(api()),
 		Some(service) => Ok(services::as_app(service)),

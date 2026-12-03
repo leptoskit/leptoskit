@@ -812,15 +812,13 @@ async fn run_handler(registration: &'static JobRegistration, job: ClaimedJob<'_>
 	});
 
 	let result = match registration.options.timeout {
-		Some(timeout) => {
-			tokio::time::timeout(timeout, running)
-				.await
-				.unwrap_or_else(|_| {
-					Err(Error::retry(format!(
-						"the job ran longer than its timeout of {timeout:?}"
-					)))
-				})
-		}
+		Some(timeout) => tokio::time::timeout(timeout, running)
+			.await
+			.unwrap_or_else(|_| {
+				Err(Error::retry(format!(
+					"the job ran longer than its timeout of {timeout:?}"
+				)))
+			}),
 		None => running.await,
 	};
 
@@ -833,12 +831,10 @@ async fn run_handler(registration: &'static JobRegistration, job: ClaimedJob<'_>
 		Ok(value) => Outcome::Done(value),
 
 		Err(error) if job.state.is_cancelled() => Outcome::Cancelled(error.message().to_owned()),
-		Err(error) => {
-			Outcome::Failed {
-				permanent: error.is_permanent(),
-				error: error.message().to_owned(),
-			}
-		}
+		Err(error) => Outcome::Failed {
+			permanent: error.is_permanent(),
+			error: error.message().to_owned(),
+		},
 	}
 }
 
@@ -911,19 +907,15 @@ async fn record(
 
 	let update = match outcome {
 		Outcome::Abandoned => return Ok(()),
-		Outcome::Done(value) => {
-			update
-				.set(|job| job.state, JobState::Done)
-				.set(|job| job.result, Some(Json(value)))
-				.set(|job| job.error, None::<String>)
-				.set(|job| job.finished_at, now)
-		}
-		Outcome::Cancelled(error) => {
-			update
-				.set(|job| job.state, JobState::Cancelled)
-				.set(|job| job.error, truncate(error))
-				.set(|job| job.finished_at, now)
-		}
+		Outcome::Done(value) => update
+			.set(|job| job.state, JobState::Done)
+			.set(|job| job.result, Some(Json(value)))
+			.set(|job| job.error, None::<String>)
+			.set(|job| job.finished_at, now),
+		Outcome::Cancelled(error) => update
+			.set(|job| job.state, JobState::Cancelled)
+			.set(|job| job.error, truncate(error))
+			.set(|job| job.finished_at, now),
 		Outcome::Failed { error, permanent } => {
 			let backoff = settings
 				.job(&row.name)

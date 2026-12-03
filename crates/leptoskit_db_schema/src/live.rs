@@ -187,12 +187,10 @@ pub fn capture_of(schema: &Schema) -> Capture {
 pub fn slot_name(database: &str) -> String {
 	let cleaned: String = database
 		.chars()
-		.map(|character| {
-			match character {
-				'a'..='z' | '0'..='9' | '_' => character,
-				'A'..='Z' => character.to_ascii_lowercase(),
-				_ => '_',
-			}
+		.map(|character| match character {
+			'a'..='z' | '0'..='9' | '_' => character,
+			'A'..='Z' => character.to_ascii_lowercase(),
+			_ => '_',
 		})
 		.collect();
 	shorten_identifier(&format!("{SLOT_PREFIX}_{cleaned}")).to_ascii_lowercase()
@@ -288,16 +286,14 @@ pub fn capture(dialect: Dialect, table: &Table, columns: &[&str]) -> Vec<Trigger
 				},
 			}]
 		}
-		Dialect::Sqlite => {
-			[
-				TriggerEvent::Insert,
-				TriggerEvent::Update,
-				TriggerEvent::Delete,
-			]
-			.into_iter()
-			.map(|event| sqlite_trigger(table, &columns, event))
-			.collect()
-		}
+		Dialect::Sqlite => [
+			TriggerEvent::Insert,
+			TriggerEvent::Update,
+			TriggerEvent::Delete,
+		]
+		.into_iter()
+		.map(|event| sqlite_trigger(table, &columns, event))
+		.collect(),
 	}
 }
 

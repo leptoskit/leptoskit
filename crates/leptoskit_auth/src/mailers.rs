@@ -63,11 +63,9 @@ mod webhook {
 			from: Option<String>,
 		) -> Result<Self, AuthError> {
 			let secret = match secret.strip_prefix("whsec_") {
-				Some(encoded) => {
-					STANDARD.decode(encoded).map_err(|_| {
-						AuthError::Config("the webhook secret after `whsec_` isn't base64".into())
-					})?
-				}
+				Some(encoded) => STANDARD.decode(encoded).map_err(|_| {
+					AuthError::Config("the webhook secret after `whsec_` isn't base64".into())
+				})?,
 				None => secret.as_bytes().to_vec(),
 			};
 
@@ -229,16 +227,12 @@ mod smtp {
 				.to(to)
 				.subject(mail.subject);
 			match mail.html {
-				Some(html) => {
-					builder
-						.multipart(MultiPart::alternative_plain_html(mail.text, html))
-						.map_err(|error| MailError(error.to_string()))
-				}
-				None => {
-					builder
-						.body(mail.text)
-						.map_err(|error| MailError(error.to_string()))
-				}
+				Some(html) => builder
+					.multipart(MultiPart::alternative_plain_html(mail.text, html))
+					.map_err(|error| MailError(error.to_string())),
+				None => builder
+					.body(mail.text)
+					.map_err(|error| MailError(error.to_string())),
 			}
 		}
 

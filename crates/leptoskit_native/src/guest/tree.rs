@@ -878,11 +878,9 @@ impl Tree {
 			.collect();
 		let wanted: Vec<crate::keyed::Slot> = children
 			.iter()
-			.map(|child| {
-				crate::keyed::Slot {
-					key: child.keying.key(),
-					kind: child.kind,
-				}
+			.map(|child| crate::keyed::Slot {
+				key: child.keying.key(),
+				kind: child.kind,
 			})
 			.collect();
 		let plan = crate::keyed::plan(&slots, &wanted, recycle);
@@ -1210,13 +1208,11 @@ fn scroll_json(payload: &[u8]) -> Option<(f32, f32)> {
 /// Applies controlled-widget proposal rules before application handlers run.
 fn normalize_event(element: &Element, event: NativeEvent) -> Option<NativeEvent> {
 	match event {
-		NativeEvent::Toggle { checked } => {
-			(matches!(
-				element.kind,
-				NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio
-			) && (element.kind != NativeKind::Radio || checked))
-				.then_some(event)
-		}
+		NativeEvent::Toggle { checked } => (matches!(
+			element.kind,
+			NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio
+		) && (element.kind != NativeKind::Radio || checked))
+			.then_some(event),
 		NativeEvent::ValueChange { value } => {
 			if element.kind != NativeKind::Slider {
 				return None;

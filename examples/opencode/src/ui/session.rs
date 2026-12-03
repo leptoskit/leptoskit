@@ -80,12 +80,10 @@ pub fn Conversation(state: &Opencode) -> Element {
 /// One step of an agent's turn, as one or more blocks.
 fn part(part: &Part) -> Vec<Element> {
 	match part {
-		Part::Text(source) => {
-			markdown::blocks(source)
-				.into_iter()
-				.map(|lines| view! { <Prose content=view! { <View>{lines}</View> } /> })
-				.collect()
-		}
+		Part::Text(source) => markdown::blocks(source)
+			.into_iter()
+			.map(|lines| view! { <Prose content=view! { <View>{lines}</View> } /> })
+			.collect(),
 		Part::Explored(summary) => {
 			vec![view! {
 				<Prose content=view! {
@@ -180,14 +178,12 @@ fn diff_line(line: &DiffLine, digits: usize) -> [Element; 2] {
 	let (gutter, code, sign, sign_color) = match line.change {
 		Change::Kept => ("", "", ' ', theme::TEXT),
 		Change::Added => ("bg-[#1b2b34]", "bg-[#20303b]", '+', theme::DIFF_ADDED_SIGN),
-		Change::Removed => {
-			(
-				"bg-[#2d1f26]",
-				"bg-[#37222c]",
-				'-',
-				theme::DIFF_REMOVED_SIGN,
-			)
-		}
+		Change::Removed => (
+			"bg-[#2d1f26]",
+			"bg-[#37222c]",
+			'-',
+			theme::DIFF_REMOVED_SIGN,
+		),
 	};
 
 	[
@@ -317,7 +313,7 @@ fn thousands(value: u32) -> String {
 	let mut grouped = String::new();
 
 	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index) % 3 == 0 {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			grouped.push(',');
 		}
 

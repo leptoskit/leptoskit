@@ -23,8 +23,7 @@ pub const MIGRATIONS_TABLE: &str = "_leptoskit_migrations";
 
 /// The SQL that creates [`MIGRATIONS_TABLE`], valid in both dialects.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-pub(crate) const CREATE_MIGRATIONS_TABLE: &str =
-	"CREATE TABLE IF NOT EXISTS \"_leptoskit_migrations\" (\"name\" TEXT NOT NULL PRIMARY KEY, \
+pub(crate) const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS \"_leptoskit_migrations\" (\"name\" TEXT NOT NULL PRIMARY KEY, \
 	 \"checksum\" TEXT NOT NULL, \"applied_at\" TEXT NOT NULL)";
 
 /// The table that records the schema a development database was pushed to,
@@ -33,8 +32,7 @@ pub const PUSH_TABLE: &str = "_leptoskit_push";
 
 /// The SQL that creates [`PUSH_TABLE`], valid in both dialects.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-pub(crate) const CREATE_PUSH_TABLE: &str =
-	"CREATE TABLE IF NOT EXISTS \"_leptoskit_push\" (\"id\" INTEGER NOT NULL PRIMARY KEY CHECK \
+pub(crate) const CREATE_PUSH_TABLE: &str = "CREATE TABLE IF NOT EXISTS \"_leptoskit_push\" (\"id\" INTEGER NOT NULL PRIMARY KEY CHECK \
 	 (\"id\" = 1), \"schema\" TEXT NOT NULL, \"pushed_at\" TEXT NOT NULL)";
 
 /// What applying a migration records.
@@ -243,11 +241,9 @@ pub fn registry_releases(registry: &str) -> impl Iterator<Item = Release<'_>> {
 }
 
 fn read(path: &Path) -> Result<String, MigrationError> {
-	std::fs::read_to_string(path).map_err(|source| {
-		MigrationError::Read {
-			path: path.to_path_buf(),
-			source,
-		}
+	std::fs::read_to_string(path).map_err(|source| MigrationError::Read {
+		path: path.to_path_buf(),
+		source,
 	})
 }
 
@@ -363,10 +359,8 @@ pub(crate) fn reversing(
 							.lines()
 							.any(|line| line.trim() == "-- leptoskit: irreversible")
 				})
-				.ok_or_else(|| {
-					MigrationError::Irreversible {
-						name: migration.name.to_string(),
-					}
+				.ok_or_else(|| MigrationError::Irreversible {
+					name: migration.name.to_string(),
 				})?;
 			Ok(Migration::new(migration.name.to_string(), down))
 		})

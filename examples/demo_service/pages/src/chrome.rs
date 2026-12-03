@@ -17,15 +17,13 @@ pub(crate) const PAGE: &str =
 pub(crate) const COLUMN: &str = "w-full max-w-[1120px] self-center px-4 md:px-6";
 
 /// The primary button: ink fill, paper text. Sits on [`raised`]'s block.
-pub(crate) const BUTTON_PRIMARY: &str =
-	"relative min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
+pub(crate) const BUTTON_PRIMARY: &str = "relative min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
 	 border-[var(--admin-button)] bg-[var(--admin-button)] px-4 py-2.5 text-[15px] font-semibold \
 	 text-[var(--admin-button-text)] cursor-pointer transition-transform duration-75 \
 	 active:translate-x-1 active:translate-y-1";
 
 /// A secondary button: surface with a strong hairline.
-pub(crate) const BUTTON_SECONDARY: &str =
-	"min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
+pub(crate) const BUTTON_SECONDARY: &str = "min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
 	 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] px-4 py-2.5 text-[15px] \
 	 font-semibold text-[var(--admin-ink)] cursor-pointer hover:bg-[var(--admin-sunken)]";
 

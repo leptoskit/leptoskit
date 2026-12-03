@@ -109,18 +109,16 @@ fn app(db: &Db, sign_in: bool) -> App {
 		.unwrap();
 	let vaults = Router::new().route(
 		"/vaults",
-		get(|Extension(db): Extension<Db>| {
-			async move {
-				let names: Vec<String> = Vault::query()
-					.order_by(|vault| vault.name.asc())
-					.all(&db)
-					.await
-					.unwrap()
-					.into_iter()
-					.map(|vault| vault.name)
-					.collect();
-				Json(names)
-			}
+		get(|Extension(db): Extension<Db>| async move {
+			let names: Vec<String> = Vault::query()
+				.order_by(|vault| vault.name.asc())
+				.all(&db)
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|vault| vault.name)
+				.collect();
+			Json(names)
 		}),
 	);
 	let router = Router::new()

@@ -611,8 +611,7 @@ fn a_notifications_image_runs_the_clusters_hub_and_tells_its_worker() {
 	);
 	let dns = find("NetworkPolicy", "notifications-dns", "kube-system");
 	assert_eq!(
-		dns["spec"]["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"]
-			["kubernetes.io/metadata.name"],
+		dns["spec"]["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
 		"leptoskit-notifications"
 	);
 
@@ -1023,8 +1022,7 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		"RuntimeDefault"
 	);
 	assert_eq!(
-		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]
-			["allowPrivilegeEscalation"],
+		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]["allowPrivilegeEscalation"],
 		false
 	);
 	assert_eq!(
@@ -1128,13 +1126,13 @@ fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() 
 		.iter()
 		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "cluster-worker")
 		.expect("baseline cluster-worker");
-	let baseline_args: Vec<&str> = baseline_worker["spec"]["template"]["spec"]["containers"][0]
-		["args"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.map(|v| v.as_str().unwrap())
-		.collect();
+	let baseline_args: Vec<&str> =
+		baseline_worker["spec"]["template"]["spec"]["containers"][0]["args"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|v| v.as_str().unwrap())
+			.collect();
 	assert!(!baseline_args.contains(&"--postgres-shard"));
 
 	// Multi-shard (shards = 4) wires shared-2..shared-4 args, env vars, CA

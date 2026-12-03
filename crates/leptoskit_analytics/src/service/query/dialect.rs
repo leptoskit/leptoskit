@@ -196,48 +196,38 @@ impl DialectSql {
 		let sql = self;
 		let text = sql.property_text(column, name_at);
 		match operator {
-			Operator::Equals => {
-				Ok(format!(
-					"({}) = {}",
-					sql.property_value(column, name_at),
-					sql.equals_operand(value_at)
-				))
-			}
-			Operator::NotEquals => {
-				Ok(format!(
-					"({}) IS NOT {}",
-					sql.property_value(column, name_at),
-					sql.equals_operand(value_at)
-				))
-			}
-			Operator::Contains => {
-				Ok(match self.dialect {
-					Dialect::Postgres => {
-						format!(
-							"strpos(lower({text}), lower({})) > 0",
-							sql.placeholder(value_at),
-							text = text
-						)
-					}
-					Dialect::Sqlite => {
-						format!(
-							"instr(lower({text}), lower({})) > 0",
-							sql.placeholder(value_at),
-							text = text
-						)
-					}
-				})
-			}
-			Operator::Regex => {
-				match sql.dialect {
-					Dialect::Postgres => Ok(format!("({text}) ~ {}", sql.placeholder(value_at))),
-					Dialect::Sqlite => {
-						Err(PlanError::Unsupported(
-							"regular expressions need Postgres; SQLite has none to offer".into(),
-						))
-					}
+			Operator::Equals => Ok(format!(
+				"({}) = {}",
+				sql.property_value(column, name_at),
+				sql.equals_operand(value_at)
+			)),
+			Operator::NotEquals => Ok(format!(
+				"({}) IS NOT {}",
+				sql.property_value(column, name_at),
+				sql.equals_operand(value_at)
+			)),
+			Operator::Contains => Ok(match self.dialect {
+				Dialect::Postgres => {
+					format!(
+						"strpos(lower({text}), lower({})) > 0",
+						sql.placeholder(value_at),
+						text = text
+					)
 				}
-			}
+				Dialect::Sqlite => {
+					format!(
+						"instr(lower({text}), lower({})) > 0",
+						sql.placeholder(value_at),
+						text = text
+					)
+				}
+			}),
+			Operator::Regex => match sql.dialect {
+				Dialect::Postgres => Ok(format!("({text}) ~ {}", sql.placeholder(value_at))),
+				Dialect::Sqlite => Err(PlanError::Unsupported(
+					"regular expressions need Postgres; SQLite has none to offer".into(),
+				)),
+			},
 			Operator::GreaterThan | Operator::LessThan => {
 				let comparison = if operator == Operator::GreaterThan {
 					">"
@@ -308,28 +298,20 @@ impl DialectSql {
 					SessionColumn::Bool => format!("{at} {comparison} ({placeholder})"),
 				})
 			}
-			Operator::Contains => {
-				match kind {
-					SessionColumn::Text => {
-						Ok(format!("instr(lower({at}), lower({placeholder})) > 0"))
+			Operator::Contains => match kind {
+				SessionColumn::Text => Ok(format!("instr(lower({at}), lower({placeholder})) > 0")),
+				_ => Err(PlanError::Column(format!(
+					"`contains` filters a text column, and `{column}` holds {}",
+					match kind {
+						SessionColumn::Number => "a number",
+						SessionColumn::Bool => "a boolean",
+						SessionColumn::Text => "text",
 					}
-					_ => {
-						Err(PlanError::Column(format!(
-							"`contains` filters a text column, and `{column}` holds {}",
-							match kind {
-								SessionColumn::Number => "a number",
-								SessionColumn::Bool => "a boolean",
-								SessionColumn::Text => "text",
-							}
-						)))
-					}
-				}
-			}
-			Operator::Regex => {
-				Err(PlanError::Column(
-					"session columns don't take regular expressions; use `contains`".into(),
-				))
-			}
+				))),
+			},
+			Operator::Regex => Err(PlanError::Column(
+				"session columns don't take regular expressions; use `contains`".into(),
+			)),
 			Operator::GreaterThan | Operator::LessThan => {
 				let comparison = if operator == Operator::GreaterThan {
 					">"
@@ -339,11 +321,9 @@ impl DialectSql {
 				match kind {
 					SessionColumn::Number => Ok(format!("{at} {comparison} {placeholder}")),
 					SessionColumn::Bool => Ok(format!("{at} = ({placeholder})")),
-					SessionColumn::Text => {
-						Err(PlanError::Column(format!(
-							"`{column}` is text: order it with `equals` or `contains`"
-						)))
-					}
+					SessionColumn::Text => Err(PlanError::Column(format!(
+						"`{column}` is text: order it with `equals` or `contains`"
+					))),
 				}
 			}
 			Operator::IsSet | Operator::IsNotSet => {
@@ -390,19 +370,15 @@ impl DialectSql {
 				};
 				Ok(vec![match self.dialect {
 					Dialect::Postgres => Value::Text(value.to_string()),
-					Dialect::Sqlite => {
-						match value {
-							serde_json::Value::Bool(bool) => Value::Bool(*bool),
-							serde_json::Value::Number(number) => {
-								number.as_i64().map_or_else(
-									|| Value::Float(number.as_f64().unwrap_or_default()),
-									Value::Int,
-								)
-							}
-							serde_json::Value::String(text) => Value::Text(text.clone()),
-							other => Value::Text(other.to_string()),
-						}
-					}
+					Dialect::Sqlite => match value {
+						serde_json::Value::Bool(bool) => Value::Bool(*bool),
+						serde_json::Value::Number(number) => number.as_i64().map_or_else(
+							|| Value::Float(number.as_f64().unwrap_or_default()),
+							Value::Int,
+						),
+						serde_json::Value::String(text) => Value::Text(text.clone()),
+						other => Value::Text(other.to_string()),
+					},
 				}])
 			}
 			Operator::Contains | Operator::Regex => {

@@ -145,12 +145,10 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 		let error = series.key.outcome == Outcome::ServerError;
 		let route = routes
 			.entry(series.key.operation.clone())
-			.or_insert_with(|| {
-				Route {
-					name: series.key.operation.clone(),
-					merged: Merged::default(),
-					per_window: vec![0.0; starts.len()],
-				}
+			.or_insert_with(|| Route {
+				name: series.key.operation.clone(),
+				merged: Merged::default(),
+				per_window: vec![0.0; starts.len()],
 			});
 
 		for window in &series.windows {

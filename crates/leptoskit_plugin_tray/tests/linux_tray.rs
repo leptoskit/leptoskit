@@ -148,24 +148,17 @@ mod linux {
 								"ProtocolVersion" => {
 									message.method_return().append1(Variant(0_i32))
 								}
-								_ => {
-									message.error(
-										&ErrorName::new(
-											"org.freedesktop.DBus.Error.UnknownProperty",
-										)
+								_ => message.error(
+									&ErrorName::new("org.freedesktop.DBus.Error.UnknownProperty")
 										.unwrap(),
-										c"unknown property",
-									)
-								}
+									c"unknown property",
+								),
 							}
 						}
-						_ => {
-							message.error(
-								&ErrorName::new("org.freedesktop.DBus.Error.UnknownMethod")
-									.unwrap(),
-								c"unknown method",
-							)
-						}
+						_ => message.error(
+							&ErrorName::new("org.freedesktop.DBus.Error.UnknownMethod").unwrap(),
+							c"unknown method",
+						),
 					};
 
 					connection.send(reply).expect("send the reply");

@@ -1110,12 +1110,10 @@ mod tests {
 	#[test]
 	fn update_batches_round_trip_and_end_the_stream() {
 		let fixes: Vec<_> = (0..3)
-			.map(|index| {
-				Fix {
-					timestamp_ms: 1_800_000_000_000.0 + f64::from(index),
-					latitude: 37.0 + f64::from(index),
-					..fix()
-				}
+			.map(|index| Fix {
+				timestamp_ms: 1_800_000_000_000.0 + f64::from(index),
+				latitude: 37.0 + f64::from(index),
+				..fix()
 			})
 			.collect();
 		let payload = batch(7, &fixes);
@@ -1163,11 +1161,9 @@ mod tests {
 	#[test]
 	fn update_batches_hold_a_full_buffer_of_valid_fixes() {
 		let fixes: Vec<_> = (0..UPDATE_BUFFER_CAPACITY)
-			.map(|index| {
-				Fix {
-					timestamp_ms: index as f64,
-					..fix()
-				}
+			.map(|index| Fix {
+				timestamp_ms: index as f64,
+				..fix()
 			})
 			.collect();
 		let payload = batch(UPDATE_BUFFER_CAPACITY as u32, &fixes);

@@ -119,21 +119,17 @@ pub async fn init(options: Options) {
 	guest.state.set(seed().await);
 
 	let files = options.persist.then(|| Filesystem::new().ok()).flatten();
-	let read = async |path: &str| {
-		match files {
-			Some(files) => files.read(path).await.ok().map(|bytes| bytes.to_vec()),
-			None => None,
-		}
+	let read = async |path: &str| match files {
+		Some(files) => files.read(path).await.ok().map(|bytes| bytes.to_vec()),
+		None => None,
 	};
 
 	let identity = read(IDENTITY).await.and_then(|bytes| {
 		let stored = String::from_utf8(bytes).ok()?;
 		let (kind, id) = stored.split_once(':')?;
-		(!id.is_empty()).then(|| {
-			Identity {
-				distinct_id: id.into(),
-				identified: kind == "i",
-			}
+		(!id.is_empty()).then(|| Identity {
+			distinct_id: id.into(),
+			identified: kind == "i",
 		})
 	});
 	let opted_out = read(OPTED_OUT).await.is_some();

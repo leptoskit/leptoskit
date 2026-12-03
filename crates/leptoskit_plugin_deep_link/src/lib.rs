@@ -145,10 +145,10 @@ impl FileAssociation {
 					|| !ext
 						.bytes()
 						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'-')
-			})
-			|| mime_types.iter().any(|mime| {
-				mime.is_empty() || mime.len() > 128 || mime.chars().any(char::is_control)
-			}) {
+			}) || mime_types
+			.iter()
+			.any(|mime| mime.is_empty() || mime.len() > 128 || mime.chars().any(char::is_control))
+		{
 			return Err(Error::InvalidArgument);
 		}
 		Ok(Self {

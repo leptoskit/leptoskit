@@ -607,11 +607,9 @@ mod tests {
 		);
 
 		let many: Vec<_> = (0..50)
-			.map(|i| {
-				EnvironmentVariableChange {
-					name: format!("LEPTOSKIT_CLOUD_CUSTOM_LONG_VARIABLE_NAME_{i:02}"),
-					kind: EnvironmentVariableChangeKind::Changed,
-				}
+			.map(|i| EnvironmentVariableChange {
+				name: format!("LEPTOSKIT_CLOUD_CUSTOM_LONG_VARIABLE_NAME_{i:02}"),
+				kind: EnvironmentVariableChangeKind::Changed,
 			})
 			.collect();
 		let truncated = format_audit_target(&many, false);

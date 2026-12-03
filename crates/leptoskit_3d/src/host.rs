@@ -998,19 +998,15 @@ impl AsyncPlugin for Scene3dPlugin {
 		let empty = || Ok(Reply::from(Bytes::new()));
 
 		match method {
-			NEXT_POINTER => {
-				match scene_id(&payload) {
-					Ok((scene, [])) => {
-						Box::pin(NextPointer {
-							hub: self.hub,
-							scene,
-							waker: None,
-							cancelled: Box::pin(cancellation.cancelled_owned()),
-						})
-					}
-					_ => ready(Err(leptoskit_bridge::Error::InvalidArgument)),
-				}
-			}
+			NEXT_POINTER => match scene_id(&payload) {
+				Ok((scene, [])) => Box::pin(NextPointer {
+					hub: self.hub,
+					scene,
+					waker: None,
+					cancelled: Box::pin(cancellation.cancelled_owned()),
+				}),
+				_ => ready(Err(leptoskit_bridge::Error::InvalidArgument)),
+			},
 			APPLY => {
 				let result = scene_id(&payload).and_then(|(scene, batch)| {
 					self.hub
@@ -1019,24 +1015,18 @@ impl AsyncPlugin for Scene3dPlugin {
 				});
 				ready(result.and_then(|()| empty()))
 			}
-			NEXT_EVENTS => {
-				match scene_id(&payload) {
-					Ok((scene, _)) => {
-						Box::pin(NextEvents {
-							hub: self.hub,
-							scene,
-							cancelled: Box::pin(cancellation.cancelled_owned()),
-						})
-					}
-					Err(error) => ready(Err(error)),
-				}
-			}
-			CLOSE => {
-				ready(scene_id(&payload).and_then(|(scene, _)| {
-					self.hub.close(scene);
-					empty()
-				}))
-			}
+			NEXT_EVENTS => match scene_id(&payload) {
+				Ok((scene, _)) => Box::pin(NextEvents {
+					hub: self.hub,
+					scene,
+					cancelled: Box::pin(cancellation.cancelled_owned()),
+				}),
+				Err(error) => ready(Err(error)),
+			},
+			CLOSE => ready(scene_id(&payload).and_then(|(scene, _)| {
+				self.hub.close(scene);
+				empty()
+			})),
 			_ => ready(Err(leptoskit_bridge::Error::Unavailable)),
 		}
 	}

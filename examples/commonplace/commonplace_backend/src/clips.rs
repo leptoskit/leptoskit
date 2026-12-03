@@ -170,12 +170,10 @@ pub async fn on_page(
 			.await?;
 		let source = commonplace_db::PublicSource::from(source);
 		let project = commonplace_db::PublicProject::from(project);
-		clips.extend(taken.into_iter().map(|clip| {
-			ClipOnPage {
-				clip: clip.into(),
-				source: source.clone(),
-				project: project.clone(),
-			}
+		clips.extend(taken.into_iter().map(|clip| ClipOnPage {
+			clip: clip.into(),
+			source: source.clone(),
+			project: project.clone(),
 		}));
 	}
 

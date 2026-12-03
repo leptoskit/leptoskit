@@ -183,15 +183,13 @@ fn matches_magnitude(star: &Star, query: &str) -> bool {
 		.or_else(|| query.strip_prefix("mag>").map(|limit| (limit, false)));
 
 	match comparison {
-		Some((limit, brighter)) => {
-			limit.trim().parse::<f64>().is_ok_and(|limit| {
-				if brighter {
-					star.magnitude < limit
-				} else {
-					star.magnitude > limit
-				}
-			})
-		}
+		Some((limit, brighter)) => limit.trim().parse::<f64>().is_ok_and(|limit| {
+			if brighter {
+				star.magnitude < limit
+			} else {
+				star.magnitude > limit
+			}
+		}),
 		None => magnitude_text(star.magnitude).contains(query),
 	}
 }

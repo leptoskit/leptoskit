@@ -288,11 +288,9 @@ mod tests {
 			base_hash: crate::manifest::hash_bytes(&base),
 			target_hash: String::new(),
 			ops: (0..copies)
-				.map(|_| {
-					DeltaOp::Copy {
-						offset: 0,
-						len: base.len() as u64,
-					}
+				.map(|_| DeltaOp::Copy {
+					offset: 0,
+					len: base.len() as u64,
 				})
 				.collect(),
 		};
@@ -347,11 +345,9 @@ mod tests {
 		let inserted: usize = delta
 			.ops
 			.iter()
-			.map(|op| {
-				match op {
-					DeltaOp::Insert { bytes } => bytes.len(),
-					DeltaOp::Copy { .. } => 0,
-				}
+			.map(|op| match op {
+				DeltaOp::Insert { bytes } => bytes.len(),
+				DeltaOp::Copy { .. } => 0,
 			})
 			.sum();
 		assert!(

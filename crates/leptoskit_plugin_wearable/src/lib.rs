@@ -610,13 +610,11 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 
 fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 	match r.u32()? {
-		KIND_HR => {
-			Ok(Reading::HeartRate {
-				time_ms: r.i64()?,
-				bpm: r.f64()?,
-				accuracy: Accuracy::from_code(r.u32()?)?,
-			})
-		}
+		KIND_HR => Ok(Reading::HeartRate {
+			time_ms: r.i64()?,
+			bpm: r.f64()?,
+			accuracy: Accuracy::from_code(r.u32()?)?,
+		}),
 		KIND_HRV => {
 			let time_ms = r.i64()?;
 			let rmssd_ms = r.opt_f64()?;
@@ -634,18 +632,14 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 				rr_intervals_ms,
 			})
 		}
-		KIND_SPO2 => {
-			Ok(Reading::SpO2 {
-				time_ms: r.i64()?,
-				percent: r.f64()?,
-			})
-		}
-		KIND_SKIN_TEMP => {
-			Ok(Reading::SkinTemperature {
-				time_ms: r.i64()?,
-				celsius: r.f64()?,
-			})
-		}
+		KIND_SPO2 => Ok(Reading::SpO2 {
+			time_ms: r.i64()?,
+			percent: r.f64()?,
+		}),
+		KIND_SKIN_TEMP => Ok(Reading::SkinTemperature {
+			time_ms: r.i64()?,
+			celsius: r.f64()?,
+		}),
 		KIND_STEPS => {
 			let start_ms = r.i64()?;
 			let end_ms = r.i64()?;
@@ -708,27 +702,21 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			};
 			Ok(Reading::WearState { time_ms, on_wrist })
 		}
-		KIND_STRESS => {
-			Ok(Reading::Stress {
-				time_ms: r.i64()?,
-				score: r.f64()?,
-			})
-		}
-		KIND_BIA => {
-			Ok(Reading::BodyComposition {
-				time_ms: r.i64()?,
-				body_fat_percent: r.opt_f64()?,
-				skeletal_muscle_kg: r.opt_f64()?,
-				water_percent: r.opt_f64()?,
-			})
-		}
-		KIND_ECG => {
-			Ok(Reading::Ecg {
-				time_ms: r.i64()?,
-				classification: EcgClassification::from_code(r.u32()?)?,
-				average_bpm: r.opt_f64()?,
-			})
-		}
+		KIND_STRESS => Ok(Reading::Stress {
+			time_ms: r.i64()?,
+			score: r.f64()?,
+		}),
+		KIND_BIA => Ok(Reading::BodyComposition {
+			time_ms: r.i64()?,
+			body_fat_percent: r.opt_f64()?,
+			skeletal_muscle_kg: r.opt_f64()?,
+			water_percent: r.opt_f64()?,
+		}),
+		KIND_ECG => Ok(Reading::Ecg {
+			time_ms: r.i64()?,
+			classification: EcgClassification::from_code(r.u32()?)?,
+			average_bpm: r.opt_f64()?,
+		}),
 		_ => Err(Error::InvalidArgument),
 	}
 }

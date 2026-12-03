@@ -500,11 +500,9 @@ impl CloudConfig {
 		let mut storage = BTreeMap::new();
 		if let Some(table) = &self.storage {
 			for (name, bucket) in &table.buckets {
-				let slug = Slug::parse(name).map_err(|reason| {
-					CloudError::BucketName {
-						name: name.clone(),
-						reason,
-					}
+				let slug = Slug::parse(name).map_err(|reason| CloudError::BucketName {
+					name: name.clone(),
+					reason,
 				})?;
 				if bucket.max_size_gb == Some(0) {
 					return Err(CloudError::BucketSize { name: name.clone() });
@@ -540,11 +538,9 @@ impl CloudConfig {
 		let mut claimed: BTreeMap<Domain, String> = BTreeMap::new();
 
 		for (name, table) in tables {
-			let slug = Slug::parse(name).map_err(|reason| {
-				CloudError::EnvironmentName {
-					name: name.to_owned(),
-					reason,
-				}
+			let slug = Slug::parse(name).map_err(|reason| CloudError::EnvironmentName {
+				name: name.to_owned(),
+				reason,
 			})?;
 			let environment = facts.environment(name, table)?;
 
@@ -585,12 +581,10 @@ impl CloudConfig {
 		};
 
 		match db.dialect {
-			DbDialect::Postgres => {
-				Ok(ResolvedDatabase::Postgres {
-					size: table.size,
-					backups: table.backups,
-				})
-			}
+			DbDialect::Postgres => Ok(ResolvedDatabase::Postgres {
+				size: table.size,
+				backups: table.backups,
+			}),
 			DbDialect::Sqlite => {
 				if table.size.instance().is_some() {
 					return Err(CloudError::SqliteDatabaseSize { size: table.size });
@@ -636,11 +630,9 @@ impl Facts<'_> {
 		let mut domains: Vec<Domain> = Vec::with_capacity(table.domains.len());
 
 		for written in &table.domains {
-			let domain = Domain::parse(written).map_err(|error| {
-				CloudError::Domain {
-					environment: name.to_owned(),
-					error,
-				}
+			let domain = Domain::parse(written).map_err(|error| CloudError::Domain {
+				environment: name.to_owned(),
+				error,
 			})?;
 
 			if domains.contains(&domain) {
@@ -677,11 +669,9 @@ impl Facts<'_> {
 		});
 		let scale = scale(at, min, table.max)?;
 		let sleep = table.sleep.unwrap_or(Sleep::for_min(min));
-		check_sleep(sleep, scale).map_err(|error| {
-			CloudError::Sleep {
-				at: at.to_owned(),
-				error,
-			}
+		check_sleep(sleep, scale).map_err(|error| CloudError::Sleep {
+			at: at.to_owned(),
+			error,
 		})?;
 
 		if let (Sleep::WhenIdle, true, Some(signal)) = (sleep, keeps_live, self.live) {
@@ -770,11 +760,9 @@ impl Facts<'_> {
 /// A scale from `min` and an optional `max`, which defaults to `min`, or
 /// `1`.
 fn scale(at: &str, min: u32, max: Option<u32>) -> Result<Scale, CloudError> {
-	Scale::new(min, max.unwrap_or(min.max(1))).map_err(|error| {
-		CloudError::Scale {
-			at: at.to_owned(),
-			error,
-		}
+	Scale::new(min, max.unwrap_or(min.max(1))).map_err(|error| CloudError::Scale {
+		at: at.to_owned(),
+		error,
 	})
 }
 

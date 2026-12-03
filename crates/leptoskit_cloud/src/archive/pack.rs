@@ -221,11 +221,9 @@ pub fn pack(root: &Path, options: &PackOptions) -> Result<Packed, PackError> {
 	let entries = read_entries(root, present, limits)?;
 	let links: BTreeMap<String, String> = entries
 		.iter()
-		.filter_map(|(path, entry)| {
-			match entry {
-				Entry::Link { target } => Some((path.clone(), target.clone())),
-				Entry::File { .. } => None,
-			}
+		.filter_map(|(path, entry)| match entry {
+			Entry::Link { target } => Some((path.clone(), target.clone())),
+			Entry::File { .. } => None,
 		})
 		.collect();
 
@@ -315,11 +313,9 @@ fn git_files(root: &Path) -> Result<Option<Vec<String>>, PackError> {
 			"--exclude-standard",
 		])
 		.output()
-		.map_err(|source| {
-			PackError::Io {
-				path: root.to_owned(),
-				source,
-			}
+		.map_err(|source| PackError::Io {
+			path: root.to_owned(),
+			source,
 		})?;
 
 	if !listed.status.success() {
@@ -334,10 +330,8 @@ fn git_files(root: &Path) -> Result<Option<Vec<String>>, PackError> {
 		.split(|byte| *byte == 0)
 		.filter(|path| !path.is_empty())
 		.map(|path| {
-			String::from_utf8(path.to_vec()).map_err(|_| {
-				PackError::NotUtf8 {
-					path: PathBuf::from(String::from_utf8_lossy(path).into_owned()),
-				}
+			String::from_utf8(path.to_vec()).map_err(|_| PackError::NotUtf8 {
+				path: PathBuf::from(String::from_utf8_lossy(path).into_owned()),
 			})
 		})
 		.collect::<Result<_, _>>()
@@ -373,12 +367,13 @@ fn walked_files(root: &Path) -> Result<Vec<String>, PackError> {
 			continue;
 		}
 
-		let relative = entry.path().strip_prefix(root).map_err(|_| {
-			PackError::Path {
+		let relative = entry
+			.path()
+			.strip_prefix(root)
+			.map_err(|_| PackError::Path {
 				path: entry.path().display().to_string(),
 				reason: "is outside the project",
-			}
-		})?;
+			})?;
 		files.push(archive_path(relative)?);
 	}
 
@@ -445,20 +440,16 @@ fn read_entries(
 
 	for (path, metadata) in present {
 		let full = root.join(&path);
-		let io_error = |source| {
-			PackError::Io {
-				path: full.clone(),
-				source,
-			}
+		let io_error = |source| PackError::Io {
+			path: full.clone(),
+			source,
 		};
 		let kind = metadata.file_type();
 
 		if kind.is_symlink() {
 			let target = std::fs::read_link(&full).map_err(io_error)?;
-			let target = target_string(&target).ok_or_else(|| {
-				PackError::NotUtf8 {
-					path: PathBuf::from(&path),
-				}
+			let target = target_string(&target).ok_or_else(|| PackError::NotUtf8 {
+				path: PathBuf::from(&path),
 			})?;
 			entries.push((path, Entry::Link { target }));
 			continue;
@@ -472,12 +463,10 @@ fn read_entries(
 			return Err(PackError::Unsupported(path));
 		}
 
-		let too_large = |bytes| {
-			PackError::FileTooLarge {
-				path: path.clone(),
-				bytes,
-				limit: limits.max_file_bytes,
-			}
+		let too_large = |bytes| PackError::FileTooLarge {
+			path: path.clone(),
+			bytes,
+			limit: limits.max_file_bytes,
 		};
 
 		if metadata.len() > limits.max_file_bytes {

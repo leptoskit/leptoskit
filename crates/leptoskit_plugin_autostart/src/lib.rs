@@ -143,12 +143,10 @@ impl Plugin for Autostart {
 		let operation: fn(&Self) -> Result<Bytes, Error> = match method {
 			ENABLE => |app| app.enable().map(|()| Bytes::new()),
 			DISABLE => |app| app.disable().map(|()| Bytes::new()),
-			IS_REGISTERED => {
-				|app| {
-					app.is_registered()
-						.map(|value| Bytes::copy_from_slice(&[u8::from(value)]))
-				}
-			}
+			IS_REGISTERED => |app| {
+				app.is_registered()
+					.map(|value| Bytes::copy_from_slice(&[u8::from(value)]))
+			},
 			_ => return Err(BridgeError::Unavailable),
 		};
 

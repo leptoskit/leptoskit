@@ -1133,12 +1133,11 @@ fn an_ipv6_site_origin_colliding_with_the_bind_is_refused() {
 			&std::net::SocketAddr::new(CONNECT_V4, port),
 			Duration::from_millis(250)
 		)
-		.is_err()
-			&& std::net::TcpStream::connect_timeout(
-				&std::net::SocketAddr::new(CONNECT_V6, port),
-				Duration::from_millis(250)
-			)
-			.is_err(),
+		.is_err() && std::net::TcpStream::connect_timeout(
+			&std::net::SocketAddr::new(CONNECT_V6, port),
+			Duration::from_millis(250)
+		)
+		.is_err(),
 		"nothing listens on the collided authority, port {port}"
 	);
 	assert!(generation_names(&root).is_empty(), "no generation is built");

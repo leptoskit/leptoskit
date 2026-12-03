@@ -60,11 +60,11 @@ pub fn by_id<T: Table + HasId>(id: Id<T>) -> Query<T> {
 /// The row a required link points at.
 #[doc(hidden)]
 pub async fn one<T: Linkable>(connection: &impl Read, id: Id<T>) -> Result<T> {
-	T::load(connection, id).await?.ok_or_else(|| {
-		crate::DbError::NotFound {
+	T::load(connection, id)
+		.await?
+		.ok_or_else(|| crate::DbError::NotFound {
 			table: T::Stored::flat_name(),
-		}
-	})
+		})
 }
 
 /// The row an optional link points at, if it's set and the row exists.
@@ -262,8 +262,7 @@ impl<J: Link, Near: Table + HasId, Far: Table + HasId> Links<J, Near, Far> {
 			.query(connection)
 			.filter(|_| column.eq(far))
 			.count(connection)
-			.await?
-			> 0)
+			.await? > 0)
 	}
 
 	/// The query for this row's links whose ends the request may both see.
@@ -309,12 +308,10 @@ fn visible_ends<J: Link, Near: Table + HasId, Far: Table + HasId>(
 		(far_column, Far::KEY[0], far),
 	] {
 		if !rows.is_everything() {
-			links = links.filter(|_| {
-				Expr::Within {
-					column,
-					selected: key,
-					rows: Box::new(rows),
-				}
+			links = links.filter(|_| Expr::Within {
+				column,
+				selected: key,
+				rows: Box::new(rows),
 			});
 		}
 	}

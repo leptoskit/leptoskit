@@ -552,10 +552,9 @@ where
 			Placeholder::None => None,
 			Placeholder::KeepPrevious => self.previous_data.get(),
 			Placeholder::Value(value) => Some(value.clone()),
-			Placeholder::Compute(compute) => {
-				self.previous_data
-					.with(|previous| compute(previous.as_ref()))
-			}
+			Placeholder::Compute(compute) => self
+				.previous_data
+				.with(|previous| compute(previous.as_ref())),
 		}
 	}
 

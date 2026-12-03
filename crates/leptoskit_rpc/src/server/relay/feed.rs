@@ -198,11 +198,9 @@ impl Feed {
 
 				after = version;
 				self.push(match entry {
-					LogEntry::Pruned { through } => {
-						LogEntry::Pruned {
-							through: through.min(to),
-						}
-					}
+					LogEntry::Pruned { through } => LogEntry::Pruned {
+						through: through.min(to),
+					},
 					commit @ LogEntry::Commit(_) => commit,
 				});
 			}

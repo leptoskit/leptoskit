@@ -173,24 +173,20 @@ fn assert_counter(wasm: &Path, heading: &str) {
 	let mutations = host.take_mutations();
 	let button = mutations
 		.iter()
-		.find_map(|mutation| {
-			match mutation {
-				Mutation::Create {
-					id,
-					kind: NativeKind::Button,
-					props,
-				} if props.text.as_deref() == Some("Add one") => Some(*id),
-				_ => None,
-			}
+		.find_map(|mutation| match mutation {
+			Mutation::Create {
+				id,
+				kind: NativeKind::Button,
+				props,
+			} if props.text.as_deref() == Some("Add one") => Some(*id),
+			_ => None,
 		})
 		.expect("the shared screen has an Add one button");
 	let labels: Vec<_> = mutations
 		.iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { props, .. } => props.text.as_deref(),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { props, .. } => props.text.as_deref(),
+			_ => None,
 		})
 		.collect();
 	assert!(labels.contains(&heading), "initial labels: {labels:?}");

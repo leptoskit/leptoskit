@@ -145,11 +145,9 @@ impl Pattern {
 		let path: Vec<String> = self
 			.segments
 			.iter()
-			.filter_map(|segment| {
-				match segment {
-					Segment::Static(text) => Some((*text).to_owned()),
-					_ => None,
-				}
+			.filter_map(|segment| match segment {
+				Segment::Static(text) => Some((*text).to_owned()),
+				_ => None,
 			})
 			.collect();
 		Href::from_parts(&path, &[])

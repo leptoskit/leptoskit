@@ -118,12 +118,10 @@ impl fmt::Debug for Ssid {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self.to_str() {
 			Some(text) => formatter.debug_tuple("Ssid").field(&text).finish(),
-			None => {
-				formatter
-					.debug_tuple("Ssid")
-					.field(&self.as_bytes())
-					.finish()
-			}
+			None => formatter
+				.debug_tuple("Ssid")
+				.field(&self.as_bytes())
+				.finish(),
 		}
 	}
 }

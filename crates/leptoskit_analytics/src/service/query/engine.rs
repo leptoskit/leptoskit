@@ -312,11 +312,9 @@ pub(super) fn fill(
 	let by_bucket: BTreeMap<String, f64> = points.collect();
 	starts
 		.iter()
-		.map(|start| {
-			TrendBucket {
-				start: start.clone(),
-				value: by_bucket.get(start).copied().unwrap_or_default(),
-			}
+		.map(|start| TrendBucket {
+			start: start.clone(),
+			value: by_bucket.get(start).copied().unwrap_or_default(),
 		})
 		.collect()
 }
@@ -756,22 +754,18 @@ pub(super) fn fold_web(
 		),
 		..WebOverviewResult::default()
 	};
-	result.top_pages = counts_of(pages_rows, table_limit, |row| {
-		NamedCount {
-			name: text_of(row.first()).unwrap_or_default(),
-			count: float_of(row.get(1)) as u64,
-		}
+	result.top_pages = counts_of(pages_rows, table_limit, |row| NamedCount {
+		name: text_of(row.first()).unwrap_or_default(),
+		count: float_of(row.get(1)) as u64,
 	});
 	for (dimension, setter) in WEB_DIMENSIONS {
 		let counts: Vec<NamedCount> = dimension_rows
 			.iter()
 			.filter(|row| text_of(row.first()).as_deref() == Some(dimension))
 			.take(usize::try_from(table_limit).unwrap_or(usize::MAX))
-			.map(|row| {
-				NamedCount {
-					name: text_of(row.get(1)).unwrap_or_default(),
-					count: float_of(row.get(2)) as u64,
-				}
+			.map(|row| NamedCount {
+				name: text_of(row.get(1)).unwrap_or_default(),
+				count: float_of(row.get(2)) as u64,
 			})
 			.collect();
 		setter(&mut result, counts);
@@ -831,11 +825,9 @@ pub(super) fn fold_events(query: &crate::query::EventsQuery, rows: &[Vec<Value>]
 			let at = timestamp_of(row.first())?;
 			let uuid = match row.get(1) {
 				Some(Value::Uuid(id)) => id.to_string(),
-				Some(Value::Bytes(bytes)) => {
-					Uuid::from_slice(bytes)
-						.map(|id| id.to_string())
-						.unwrap_or_default()
-				}
+				Some(Value::Bytes(bytes)) => Uuid::from_slice(bytes)
+					.map(|id| id.to_string())
+					.unwrap_or_default(),
 				Some(Value::Text(text)) => text.clone(),
 				_ => String::new(),
 			};

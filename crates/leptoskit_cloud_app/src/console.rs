@@ -341,11 +341,9 @@ impl BillingState {
 	fn new(navigation: &Navigation) -> Self {
 		let organization = {
 			let navigation = navigation.clone();
-			move || {
-				match navigation.current() {
-					Route::OrgBilling(route) => Some(route.org),
-					_ => None,
-				}
+			move || match navigation.current() {
+				Route::OrgBilling(route) => Some(route.org),
+				_ => None,
 			}
 		};
 
@@ -382,13 +380,11 @@ impl BillingState {
 			),
 			owner: RwSignal::new(None),
 			cap: RwSignal::new(String::new()),
-			set_cap: use_mutation(
-				mutation_scope::<SetSpendCap>().with_on_success_async(|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Usage>()).await;
-					}
-				}),
-			),
+			set_cap: use_mutation(mutation_scope::<SetSpendCap>().with_on_success_async(
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Usage>()).await;
+				},
+			)),
 			checkout: use_mutation(action_scope::<Checkout>()),
 			portal: use_mutation(action_scope::<Portal>()),
 			solana_wallet: RwSignal::new(None),
@@ -586,24 +582,20 @@ impl OperatorState {
 			),
 			invite_form: RwSignal::new(InviteForm::default()),
 			invite_problem: RwSignal::new(None),
-			issue: use_mutation(
-				action_scope::<IssueCloudInvite>().with_on_success_async(|args| {
-					async move {
-						args.client
-							.invalidate_scope(&query_scope::<CloudInvites>())
-							.await;
-					}
-				}),
-			),
+			issue: use_mutation(action_scope::<IssueCloudInvite>().with_on_success_async(
+				|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<CloudInvites>())
+						.await;
+				},
+			)),
 			issued: RwSignal::new(None),
 			issued_focus: FocusRequest::new(),
 			revoke_invite: use_mutation(
-				mutation_scope::<RevokeCloudInvite>().with_on_success_async(|args| {
-					async move {
-						args.client
-							.invalidate_scope(&query_scope::<CloudInvites>())
-							.await;
-					}
+				mutation_scope::<RevokeCloudInvite>().with_on_success_async(|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<CloudInvites>())
+						.await;
 				}),
 			),
 			invite_notice: RwSignal::new(None),
@@ -683,17 +675,13 @@ impl DeviceFlow {
 	fn new(navigation: &Navigation) -> Self {
 		let user_code = {
 			let navigation = navigation.clone();
-			move || {
-				match navigation.current() {
-					Route::Device(route) => {
-						route
-							.user_code
-							.as_deref()
-							.map(normalize_code)
-							.filter(|code| !code.is_empty())
-					}
-					_ => None,
-				}
+			move || match navigation.current() {
+				Route::Device(route) => route
+					.user_code
+					.as_deref()
+					.map(normalize_code)
+					.filter(|code| !code.is_empty()),
+				_ => None,
 			}
 		};
 
@@ -717,24 +705,20 @@ impl InviteFlow {
 			code: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
 			redeem: use_mutation(mutation_scope::<RedeemCloudInvite>().with_on_success_async(
-				|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
-						args.client
-							.invalidate_scope(&query_scope::<Organizations>())
-							.await;
-					}
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+					args.client
+						.invalidate_scope(&query_scope::<Organizations>())
+						.await;
 				},
 			)),
 			// Whoever joins is told so by `whoami` too (`waitlisted`), and
 			// whoever turns out to be in already is let into the console.
-			join: use_mutation(
-				mutation_scope::<JoinWaitlist>().with_on_success_async(|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
-					}
-				}),
-			),
+			join: use_mutation(mutation_scope::<JoinWaitlist>().with_on_success_async(
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+				},
+			)),
 			asked_place: RwSignal::new(false),
 		}
 	}
@@ -747,13 +731,11 @@ impl NewOrganization {
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
 			create: use_mutation(
-				mutation_scope::<CreateOrganization>().with_on_success_async(|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
-						args.client
-							.invalidate_scope(&query_scope::<Organizations>())
-							.await;
-					}
+				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+					args.client
+						.invalidate_scope(&query_scope::<Organizations>())
+						.await;
 				}),
 			),
 		}

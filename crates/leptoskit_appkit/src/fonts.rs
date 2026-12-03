@@ -92,16 +92,14 @@ mod tests {
 	/// The typefaces example's fonts: a static face and a variable one. This
 	/// crate's only tests install them, once for the process.
 	fn install() {
-		let family = |name: &str, file: &str, weight: [u16; 2]| {
-			DeclaredFamily {
-				name: name.to_owned(),
-				family: name.to_owned(),
-				faces: vec![FontFace {
-					file: file.to_owned(),
-					weight,
-					italic: false,
-				}],
-			}
+		let family = |name: &str, file: &str, weight: [u16; 2]| DeclaredFamily {
+			name: name.to_owned(),
+			family: name.to_owned(),
+			faces: vec![FontFace {
+				file: file.to_owned(),
+				weight,
+				italic: false,
+			}],
 		};
 		let fonts = Fonts {
 			families: vec![

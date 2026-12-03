@@ -82,12 +82,11 @@ pub fn page(_navigation: &Navigation) -> Element {
 pub fn view(console: &Console, now: Timestamp) -> Element {
 	let state = console.operator;
 	let catalogue = match Load::of(&state.plans, rpc_problem) {
-		Load::Ready(list) => {
-			list.plans
-				.into_iter()
-				.map(|plan| (plan.id, plan.name))
-				.collect()
-		}
+		Load::Ready(list) => list
+			.plans
+			.into_iter()
+			.map(|plan| (plan.id, plan.name))
+			.collect(),
 		_ => Vec::new(),
 	};
 
@@ -219,61 +218,47 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 	let (code, sentence) = coded(error);
 	let names = ticked(&sentence);
 	let (field, text) = match (code.as_deref(), names.as_slice()) {
-		(Some("subscribed"), [_, plan, ..]) => {
-			(
-				None,
-				format!(
-					"They pay for {}; a grant is not given to an organisation that pays.",
-					named(catalogue, plan)
-				),
-			)
-		}
-		(Some("subscribed"), _) => {
-			(
-				None,
-				"They pay for a subscription; a grant is not given to an organisation that pays."
-					.to_owned(),
-			)
-		}
-		(Some("organization_not_found"), [slug, ..]) => {
-			(
-				Some("organization"),
-				format!("There's no organisation called {slug}."),
-			)
-		}
+		(Some("subscribed"), [_, plan, ..]) => (
+			None,
+			format!(
+				"They pay for {}; a grant is not given to an organisation that pays.",
+				named(catalogue, plan)
+			),
+		),
+		(Some("subscribed"), _) => (
+			None,
+			"They pay for a subscription; a grant is not given to an organisation that pays."
+				.to_owned(),
+		),
+		(Some("organization_not_found"), [slug, ..]) => (
+			Some("organization"),
+			format!("There's no organisation called {slug}."),
+		),
 		(Some("plan_not_found"), [plan, ..]) => {
 			(Some("plan"), format!("This cloud has no {plan} plan."))
 		}
-		(Some("unpriced"), _) => {
-			(
-				Some("plan"),
-				"This cloud has no price catalogue, so it has no plans to give.".to_owned(),
-			)
-		}
-		(Some("invalid_days"), _) => {
-			(
-				Some("plan-days"),
-				"Days are a whole number from 1 to 3,650.".to_owned(),
-			)
-		}
+		(Some("unpriced"), _) => (
+			Some("plan"),
+			"This cloud has no price catalogue, so it has no plans to give.".to_owned(),
+		),
+		(Some("invalid_days"), _) => (
+			Some("plan-days"),
+			"Days are a whole number from 1 to 3,650.".to_owned(),
+		),
 		(Some("invalid_note"), _) => (Some("note"), plainly(&sentence)),
-		(Some("invalid_email"), _) => {
-			(
-				Some("email"),
-				"That doesn't look like an email address.".to_owned(),
-			)
-		}
+		(Some("invalid_email"), _) => (
+			Some("email"),
+			"That doesn't look like an email address.".to_owned(),
+		),
 		(Some("invalid_max_uses"), _) => (Some("uses"), uses_problem()),
 		(Some("invalid_expiry"), _) => (Some("expires"), expiry_problem()),
 		(Some("already_admitted"), _) => (None, "They're in already.".to_owned()),
 		(Some("entry_not_found"), _) => (None, "They're no longer on the waitlist.".to_owned()),
 		(Some("invite_not_found"), _) => (None, "That invite is gone.".to_owned()),
-		(Some("grant_not_found"), _) => {
-			(
-				None,
-				"That grant has ended already, so there's nothing to take away.".to_owned(),
-			)
-		}
+		(Some("grant_not_found"), _) => (
+			None,
+			"That grant has ended already, so there's nothing to take away.".to_owned(),
+		),
 		_ => (None, plainly(&sentence)),
 	};
 
@@ -300,7 +285,7 @@ fn thousands(number: u32) -> String {
 	let mut out = String::new();
 
 	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index) % 3 == 0 {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(digit);
@@ -327,11 +312,9 @@ fn note_problem(note: &str, required: bool, max: usize) -> Option<String> {
 ///
 /// The field that's wrong and what's wrong with it.
 pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> {
-	let wrong = |field: &'static str, text: String| {
-		FormProblem {
-			field: Some(field),
-			text,
-		}
+	let wrong = |field: &'static str, text: String| FormProblem {
+		field: Some(field),
+		text,
 	};
 
 	if let Some(text) = note_problem(&form.note, true, MAX_INVITE_NOTE_LEN) {
@@ -356,15 +339,13 @@ pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> 
 		.ok_or_else(|| wrong("uses", uses_problem()))?;
 	let expires_in_days = match form.expires.trim() {
 		"" => None,
-		typed => {
-			Some(
-				typed
-					.parse::<u32>()
-					.ok()
-					.filter(|days| (1..=MAX_INVITE_DAYS).contains(days))
-					.ok_or_else(|| wrong("expires", expiry_problem()))?,
-			)
-		}
+		typed => Some(
+			typed
+				.parse::<u32>()
+				.ok()
+				.filter(|days| (1..=MAX_INVITE_DAYS).contains(days))
+				.ok_or_else(|| wrong("expires", expiry_problem()))?,
+		),
 	};
 	let plan_days = match &form.plan {
 		Some(_) => plan_days(&form.plan_days).map_err(|text| wrong("plan-days", text))?,
@@ -387,11 +368,9 @@ pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> 
 ///
 /// The field that's wrong and what's wrong with it.
 pub fn check_grant(form: &GrantForm) -> Result<GrantPlan, FormProblem> {
-	let wrong = |field: &'static str, text: &str| {
-		FormProblem {
-			field: Some(field),
-			text: text.to_owned(),
-		}
+	let wrong = |field: &'static str, text: &str| FormProblem {
+		field: Some(field),
+		text: text.to_owned(),
 	};
 	let organization = form.organization.trim();
 
@@ -568,11 +547,9 @@ fn plans_instead(console: &Console, so: &str) -> Option<Element> {
 
 	match Load::of(&plans, rpc_problem) {
 		Load::Loading => Some(super::loading("Loading the plans", &["h-11 w-full"])),
-		Load::Failed(error) => {
-			Some(super::load_failed("the plans", &error, move || {
-				drop(plans.refetch());
-			}))
-		}
+		Load::Failed(error) => Some(super::load_failed("the plans", &error, move || {
+			drop(plans.refetch());
+		})),
 		Load::Ready(list) if list.plans.is_empty() => {
 			Some(Text(format!("This cloud has no price catalogue, {so}.")).class(style::MUTED))
 		}
@@ -587,12 +564,10 @@ fn list_state<T>(
 	refetch: impl Fn() + Send + Sync + 'static,
 ) -> Option<Element> {
 	match load {
-		Load::Loading => {
-			Some(super::loading(
-				&format!("Loading {what}"),
-				&["h-11 w-full", "h-11 w-full"],
-			))
-		}
+		Load::Loading => Some(super::loading(
+			&format!("Loading {what}"),
+			&["h-11 w-full", "h-11 w-full"],
+		)),
 		Load::Failed(error) => Some(super::load_failed(what, error, refetch)),
 		Load::Ready(_) => None,
 	}
@@ -1183,15 +1158,13 @@ fn admitting(
 				return;
 			};
 			let days = match plan {
-				Some(_) => {
-					match plan_days(&days) {
-						Ok(days) => days,
-						Err(text) => {
-							state.row_problem.set(Some(text));
-							return;
-						}
+				Some(_) => match plan_days(&days) {
+					Ok(days) => days,
+					Err(text) => {
+						state.row_problem.set(Some(text));
+						return;
 					}
-				}
+				},
 				None => None,
 			};
 			let catalogue = catalogue.clone();

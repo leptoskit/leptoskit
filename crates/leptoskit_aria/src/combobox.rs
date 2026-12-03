@@ -703,15 +703,13 @@ impl Model {
 				(EventOutcome::Unhandled, Some(self.close()))
 			}
 			// The caret moves, and the person is back in the text.
-			"Home" | "End" | "ArrowLeft" | "ArrowRight" if self.state.active.is_some() => {
-				(
-					EventOutcome::Unhandled,
-					Some(Change::to(ComboBoxState {
-						active: None,
-						..self.state.clone()
-					})),
-				)
-			}
+			"Home" | "End" | "ArrowLeft" | "ArrowRight" if self.state.active.is_some() => (
+				EventOutcome::Unhandled,
+				Some(Change::to(ComboBoxState {
+					active: None,
+					..self.state.clone()
+				})),
+			),
 			_ => (EventOutcome::Unhandled, None),
 		}
 	}
@@ -795,16 +793,14 @@ impl Model {
 			return (!self.options[index].1).then(|| self.pick(index));
 		}
 
-		self.allow_custom.then(|| {
-			Change {
-				next: ComboBoxState {
-					text: text.to_owned(),
-					open: false,
-					active: None,
-				},
-				typed: false,
-				pick: Some(ComboBoxPick::Custom(text.to_owned())),
-			}
+		self.allow_custom.then(|| Change {
+			next: ComboBoxState {
+				text: text.to_owned(),
+				open: false,
+				active: None,
+			},
+			typed: false,
+			pick: Some(ComboBoxPick::Custom(text.to_owned())),
 		})
 	}
 }

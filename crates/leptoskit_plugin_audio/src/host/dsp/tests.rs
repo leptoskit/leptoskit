@@ -73,7 +73,13 @@ fn a_gliding_cutoff_never_jumps() {
 	slot.set(Some(Filter::low_pass(8_000.0)), 0);
 	// A full-scale square wave is the harshest input for a moving filter.
 	let input: Vec<f32> = (0..48_000)
-		.map(|frame| if (frame / 48) % 2 == 0 { 1.0 } else { -1.0 })
+		.map(|frame| {
+			if (frame / 48).is_multiple_of(2) {
+				1.0
+			} else {
+				-1.0
+			}
+		})
 		.collect();
 	let mut output = Vec::with_capacity(input.len());
 

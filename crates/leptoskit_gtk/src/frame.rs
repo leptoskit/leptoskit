@@ -67,12 +67,13 @@ mod imp {
 		}
 
 		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-			let size = self.extent.get().map_or(0, |(width, height)| {
-				match orientation {
+			let size = self
+				.extent
+				.get()
+				.map_or(0, |(width, height)| match orientation {
 					gtk::Orientation::Horizontal => width,
 					_ => height,
-				}
-			});
+				});
 			(size, size, -1, -1)
 		}
 

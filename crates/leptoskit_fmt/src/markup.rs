@@ -152,11 +152,9 @@ pub(crate) struct MarkupError {
 pub(crate) fn parse(host: &str, call: &MacroCall) -> Result<Markup, MarkupError> {
 	let body_text = &host[call.body.clone()];
 	let offset = call.body.start;
-	let tokens = TokenStream::from_str(body_text).map_err(|error| {
-		MarkupError {
-			offset,
-			message: format!("the macro body is not valid Rust tokens: {error}"),
-		}
+	let tokens = TokenStream::from_str(body_text).map_err(|error| MarkupError {
+		offset,
+		message: format!("the macro body is not valid Rust tokens: {error}"),
 	})?;
 	let mut parser = Parser {
 		host,
@@ -294,12 +292,10 @@ impl Parser<'_> {
 				})?;
 				self.position(span)
 			}
-			Rstml::Comment(comment) => {
-				self.between(
-					comment.token_start.token_lt.span,
-					comment.token_end.token_gt.span,
-				)
-			}
+			Rstml::Comment(comment) => self.between(
+				comment.token_start.token_lt.span,
+				comment.token_end.token_gt.span,
+			),
 			Rstml::Doctype(doctype) => {
 				self.between(doctype.token_start.token_lt.span, doctype.token_end.span)
 			}
@@ -328,17 +324,15 @@ impl Parser<'_> {
 					KeyedAttributeValue::Binding(binding) => {
 						self.position(binding.paren.span.join()).end
 					}
-					KeyedAttributeValue::Value(value) => {
-						match &value.value {
-							KVAttributeValue::Expr(syn::Expr::Block(block)) => {
-								self.position(block.block.brace_token.span.join()).end
-							}
-							KVAttributeValue::Expr(expr) => self.position(expr.span()).end,
-							KVAttributeValue::InvalidBraced(invalid) => {
-								self.position(invalid.brace.span.join()).end
-							}
+					KeyedAttributeValue::Value(value) => match &value.value {
+						KVAttributeValue::Expr(syn::Expr::Block(block)) => {
+							self.position(block.block.brace_token.span.join()).end
 						}
-					}
+						KVAttributeValue::Expr(expr) => self.position(expr.span()).end,
+						KVAttributeValue::InvalidBraced(invalid) => {
+							self.position(invalid.brace.span.join()).end
+						}
+					},
 				};
 
 				key.start..end
@@ -435,17 +429,15 @@ impl Parser<'_> {
 						self.covered.push(range.clone());
 						AttributeValue::Binding(range)
 					}
-					KeyedAttributeValue::Value(value) => {
-						match &value.value {
-							KVAttributeValue::Expr(expr) => AttributeValue::Value(self.value(expr)),
-							KVAttributeValue::InvalidBraced(invalid) => {
-								return Err(self.error(
-									invalid.brace.span.join(),
-									"the attribute value is not a valid block",
-								));
-							}
+					KeyedAttributeValue::Value(value) => match &value.value {
+						KVAttributeValue::Expr(expr) => AttributeValue::Value(self.value(expr)),
+						KVAttributeValue::InvalidBraced(invalid) => {
+							return Err(self.error(
+								invalid.brace.span.join(),
+								"the attribute value is not a valid block",
+							));
 						}
-					}
+					},
 				};
 
 				Ok(Attribute::Keyed { key, value })
@@ -615,12 +607,10 @@ impl Parser<'_> {
 		match Lexer::new(&self.host[gap.clone()])
 			.find(|(token, _)| !matches!(token, Token::LineComment | Token::BlockComment))
 		{
-			Some((_, range)) => {
-				Err(MarkupError {
-					offset: gap.start + range.start,
-					message: "unexpected tokens between markup nodes".to_owned(),
-				})
-			}
+			Some((_, range)) => Err(MarkupError {
+				offset: gap.start + range.start,
+				message: "unexpected tokens between markup nodes".to_owned(),
+			}),
 			None => Ok(()),
 		}
 	}
@@ -638,12 +628,10 @@ impl Parser<'_> {
 			});
 
 		match lost {
-			Some(comment) => {
-				Err(MarkupError {
-					offset: comment.range.start,
-					message: "a comment inside a tag can only go between attributes".to_owned(),
-				})
-			}
+			Some(comment) => Err(MarkupError {
+				offset: comment.range.start,
+				message: "a comment inside a tag can only go between attributes".to_owned(),
+			}),
 			None => Ok(()),
 		}
 	}
@@ -799,23 +787,21 @@ mod tests {
 			.attributes
 			.items
 			.iter()
-			.map(|item| {
-				match &item.value {
-					Attribute::Keyed {
-						value: AttributeValue::Value(Value::Literal(range)),
-						..
-					} => format!("lit {}", &src[range.clone()]),
-					Attribute::Keyed {
-						value: AttributeValue::Value(Value::Expr { range, braced }),
-						..
-					} => format!("expr {} {braced}", &src[range.clone()]),
-					Attribute::Keyed {
-						value: AttributeValue::Value(Value::Block(range)),
-						..
-					} => format!("block {}", &src[range.clone()]),
-					Attribute::Block(Value::Spread(spread)) => format!("spread {spread}"),
-					other => format!("{other:?}"),
-				}
+			.map(|item| match &item.value {
+				Attribute::Keyed {
+					value: AttributeValue::Value(Value::Literal(range)),
+					..
+				} => format!("lit {}", &src[range.clone()]),
+				Attribute::Keyed {
+					value: AttributeValue::Value(Value::Expr { range, braced }),
+					..
+				} => format!("expr {} {braced}", &src[range.clone()]),
+				Attribute::Keyed {
+					value: AttributeValue::Value(Value::Block(range)),
+					..
+				} => format!("block {}", &src[range.clone()]),
+				Attribute::Block(Value::Spread(spread)) => format!("spread {spread}"),
+				other => format!("{other:?}"),
 			})
 			.collect();
 		assert_eq!(

@@ -316,15 +316,13 @@ pub fn sparkline(values: &[f64]) -> Element {
 	let points: Vec<Point> = values
 		.iter()
 		.enumerate()
-		.map(|(index, value)| {
-			Point {
-				x: if values.len() <= 1 {
-					50.0
-				} else {
-					index as f32 / (values.len() - 1) as f32 * 100.0
-				},
-				y: 22.0 - (value / highest) as f32 * 20.0,
-			}
+		.map(|(index, value)| Point {
+			x: if values.len() <= 1 {
+				50.0
+			} else {
+				index as f32 / (values.len() - 1) as f32 * 100.0
+			},
+			y: 22.0 - (value / highest) as f32 * 20.0,
 		})
 		.collect();
 
@@ -395,15 +393,13 @@ pub fn trend_sparkline(values: &[f64], class: &str) -> Element {
 	let points: Vec<Point> = values
 		.iter()
 		.enumerate()
-		.map(|(index, value)| {
-			Point {
-				x: if values.len() <= 1 {
-					50.0
-				} else {
-					index as f32 / (values.len() - 1) as f32 * 97.0
-				},
-				y: 25.0 - (value / highest) as f32 * 22.0,
-			}
+		.map(|(index, value)| Point {
+			x: if values.len() <= 1 {
+				50.0
+			} else {
+				index as f32 / (values.len() - 1) as f32 * 97.0
+			},
+			y: 25.0 - (value / highest) as f32 * 22.0,
 		})
 		.collect();
 

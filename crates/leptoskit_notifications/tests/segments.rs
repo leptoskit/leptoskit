@@ -101,8 +101,7 @@ async fn start_with_push(db: Db) -> Service {
 		fn post(
 			&self,
 			_request: WireRequest,
-		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>>
-		{
+		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>> {
 			Box::pin(async { Err(WireError::Unreachable) })
 		}
 	}

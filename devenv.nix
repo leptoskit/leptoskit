@@ -259,8 +259,8 @@ in
     # is deliberately unformatted or compared byte for byte (trybuild's
     # tests/ui pin compiler output by line), and the
     # benchmark apps must match the base branch's for the self comparison.
-    # The pinned toolchain is a nightly, so its own rustfmt applies the
-    # unstable `rustfmt.toml` options without a second toolchain install.
+    # The pinned toolchain is stable Rust, so its own rustfmt applies
+    # `rustfmt.toml` without needing a separate nightly toolchain install.
     "leptoskit:format" = {
       exec = ''
         set -euo pipefail

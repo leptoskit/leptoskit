@@ -796,12 +796,10 @@ impl Converter<'_> {
 			Node::Fragment(fragment) => {
 				return self.children(&fragment.children, fragment_range(fragment));
 			}
-			Node::Text(text) => {
-				Child::Text {
-					literal: self.text(text.value.span()),
-					value: text.value.value(),
-				}
-			}
+			Node::Text(text) => Child::Text {
+				literal: self.text(text.value.span()),
+				value: text.value.value(),
+			},
 			Node::RawText(text) => {
 				let value = text.to_string_best();
 				Child::Text {
@@ -809,12 +807,10 @@ impl Converter<'_> {
 					value,
 				}
 			}
-			Node::Comment(comment) => {
-				Child::Comment {
-					text: format!("// {}", comment.value.to_string_best().trim()),
-					at: start,
-				}
-			}
+			Node::Comment(comment) => Child::Comment {
+				text: format!("// {}", comment.value.to_string_best().trim()),
+				at: start,
+			},
 			Node::Block(NodeBlock::ValidBlock(block)) => return self.block_children(block),
 			Node::Block(invalid @ NodeBlock::Invalid(_)) => {
 				return Err(unconvertible(invalid.span(), "this block does not parse"));
@@ -1289,12 +1285,10 @@ fn content(
 	}
 
 	match children.as_slice() {
-		[] if !takes_tags => {
-			Err(unconvertible(
-				tag,
-				format!("`{name}()` takes its text as an argument; this one has none"),
-			))
-		}
+		[] if !takes_tags => Err(unconvertible(
+			tag,
+			format!("`{name}()` takes its text as an argument; this one has none"),
+		)),
 
 		[] => Ok((code("\"\""), Vec::new())),
 		[Child::Expr { code, .. }] => Ok((code.clone(), Vec::new())),
@@ -1349,11 +1343,9 @@ fn joined(texts: &[Child]) -> Piece {
 		_ => {
 			let value = texts
 				.iter()
-				.filter_map(|child| {
-					match child {
-						Child::Text { value, .. } => Some(value.as_str()),
-						_ => None,
-					}
+				.filter_map(|child| match child {
+					Child::Text { value, .. } => Some(value.as_str()),
+					_ => None,
 				})
 				.collect::<String>();
 			code(format!("{value:?}"))
@@ -1428,12 +1420,10 @@ fn flush(run: &mut Vec<(Vec<String>, Piece)>, links: &mut Vec<Link>) {
 		return;
 	};
 	let mut with = vec![link("with", vec![first])];
-	with.extend(drained.map(|(comments, piece)| {
-		Link {
-			comments,
-			method: "with".to_owned(),
-			args: vec![piece],
-		}
+	with.extend(drained.map(|(comments, piece)| Link {
+		comments,
+		method: "with".to_owned(),
+		args: vec![piece],
 	}));
 	links.push(Link {
 		comments: first_comments,
@@ -1594,12 +1584,10 @@ fn absent_argument(param: &Param, name: &str, tag: Span) -> Result<Piece, Unconv
 			..
 		} => Ok(code(default.clone())),
 		ParamKind::Optional { absent, .. } => Ok(code(*absent)),
-		ParamKind::Required | ParamKind::Children => {
-			Err(unconvertible(
-				tag,
-				format!("`<{name}>` is missing the required prop `{}`", param.name),
-			))
-		}
+		ParamKind::Required | ParamKind::Children => Err(unconvertible(
+			tag,
+			format!("`<{name}>` is missing the required prop `{}`", param.name),
+		)),
 	}
 }
 
@@ -1629,24 +1617,20 @@ fn single_argument(attribute: Attribute) -> Result<Piece, Unconvertible> {
 
 	match (args.next(), args.next()) {
 		(Some(arg), None) => Ok(arg),
-		_ => {
-			Err(unconvertible(
-				span,
-				format!("`{}` takes one value here", attribute.method),
-			))
-		}
+		_ => Err(unconvertible(
+			span,
+			format!("`{}` takes one value here", attribute.method),
+		)),
 	}
 }
 
 fn attribute_links(attributes: Vec<Attribute>) -> Vec<Link> {
 	attributes
 		.into_iter()
-		.map(|attribute| {
-			Link {
-				comments: attribute.comments,
-				method: attribute.method,
-				args: attribute.args,
-			}
+		.map(|attribute| Link {
+			comments: attribute.comments,
+			method: attribute.method,
+			args: attribute.args,
 		})
 		.collect()
 }
@@ -1698,12 +1682,10 @@ fn method(key: &NodeName) -> Result<String, Unconvertible> {
 				),
 			))
 		}
-		_ => {
-			Err(unconvertible(
-				key.span(),
-				format!("`{key}` is not an attribute: use a prop name like `class`"),
-			))
-		}
+		_ => Err(unconvertible(
+			key.span(),
+			format!("`{key}` is not an attribute: use a prop name like `class`"),
+		)),
 	}
 }
 
@@ -1732,11 +1714,10 @@ fn has_html_tag(node: &Node) -> bool {
 	match node {
 		Node::Element(element) => {
 			let html = match element.name() {
-				NodeName::Path(path) => {
-					path.path
-						.get_ident()
-						.is_some_and(|ident| ident.to_string().starts_with(char::is_lowercase))
-				}
+				NodeName::Path(path) => path
+					.path
+					.get_ident()
+					.is_some_and(|ident| ident.to_string().starts_with(char::is_lowercase)),
 				NodeName::Punctuated(_) => true,
 				NodeName::Block(_) => false,
 			};
@@ -1917,10 +1898,9 @@ fn signature_after(source: &str, trees: &[TokenTree]) -> Option<(String, Signatu
 		return None;
 	};
 	let params_at = fn_at
-		+ 2
-		+ trees[fn_at + 2..]
-			.iter()
-			.position(|tree| is_group(tree, Delimiter::Parenthesis))?;
+		+ 2 + trees[fn_at + 2..]
+		.iter()
+		.position(|tree| is_group(tree, Delimiter::Parenthesis))?;
 	let TokenTree::Group(params) = &trees[params_at] else {
 		return None;
 	};
@@ -1950,11 +1930,9 @@ fn return_type(trees: &[TokenTree]) -> Option<String> {
 	trees
 		.iter()
 		.take_while(|tree| !is_group(tree, Delimiter::Brace) && !is_ident(tree, "where"))
-		.filter_map(|tree| {
-			match tree {
-				TokenTree::Ident(ident) => Some(ident.to_string()),
-				_ => None,
-			}
+		.filter_map(|tree| match tree {
+			TokenTree::Ident(ident) => Some(ident.to_string()),
+			_ => None,
 		})
 		.last()
 }
@@ -2100,12 +2078,10 @@ fn only_expr(block: &syn::Block) -> Option<Expr> {
 	match block.stmts.as_slice() {
 		[Stmt::Expr(expr, None)] => Some(expr.clone()),
 
-		[Stmt::Macro(stmt)] if stmt.semi_token.is_none() => {
-			Some(Expr::Macro(syn::ExprMacro {
-				attrs: stmt.attrs.clone(),
-				mac: stmt.mac.clone(),
-			}))
-		}
+		[Stmt::Macro(stmt)] if stmt.semi_token.is_none() => Some(Expr::Macro(syn::ExprMacro {
+			attrs: stmt.attrs.clone(),
+			mac: stmt.mac.clone(),
+		})),
 
 		_ => None,
 	}
@@ -2254,24 +2230,18 @@ fn compact_args(args: &[Piece]) -> Option<String> {
 /// `piece` with `prefix`, such as `&`, written before it.
 fn prefixed(piece: Piece, prefix: &str) -> Piece {
 	match piece {
-		Piece::Code { text, base } => {
-			Piece::Code {
-				text: format!("{prefix}{text}"),
-				base,
-			}
-		}
-		Piece::Call { callee, args } => {
-			Piece::Call {
-				callee: format!("{prefix}{callee}"),
-				args,
-			}
-		}
-		Piece::Chain { root, links } => {
-			Piece::Chain {
-				root: Box::new(prefixed(*root, prefix)),
-				links,
-			}
-		}
+		Piece::Code { text, base } => Piece::Code {
+			text: format!("{prefix}{text}"),
+			base,
+		},
+		Piece::Call { callee, args } => Piece::Call {
+			callee: format!("{prefix}{callee}"),
+			args,
+		},
+		Piece::Chain { root, links } => Piece::Chain {
+			root: Box::new(prefixed(*root, prefix)),
+			links,
+		},
 	}
 }
 
@@ -2348,13 +2318,11 @@ impl<'a> Layout<'a> {
 				let args = self.args(callee, args, indent, column + width(callee), true);
 				format!("{callee}{args}")
 			}
-			Piece::Chain { root, links } => {
-				piece
-					.compact()
-					.filter(|flat| column + width(flat) <= MAX_WIDTH)
-					.or_else(|| self.overflow_last(root, links, indent, column))
-					.unwrap_or_else(|| self.vertical(root, links, indent, column))
-			}
+			Piece::Chain { root, links } => piece
+				.compact()
+				.filter(|flat| column + width(flat) <= MAX_WIDTH)
+				.or_else(|| self.overflow_last(root, links, indent, column))
+				.unwrap_or_else(|| self.vertical(root, links, indent, column)),
 		}
 	}
 

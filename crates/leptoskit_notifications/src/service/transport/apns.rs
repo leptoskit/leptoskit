@@ -572,29 +572,23 @@ fn classify(response: &WireResponse) -> Outcome {
 				_ => rejected,
 			}
 		}
-		403 => {
-			match reason.as_deref() {
-				Some(
-					"ExpiredProviderToken"
-					| "InvalidProviderToken"
-					| "MissingProviderToken"
-					| "UnrelatedKeyIdInToken",
-				) => Outcome::AuthRejected { after: None },
-				_ => operator,
-			}
-		}
-		410 => {
-			Outcome::Ended {
-				reason: DeliveryReason::Unregistered,
-				invalidate: true,
-			}
-		}
+		403 => match reason.as_deref() {
+			Some(
+				"ExpiredProviderToken"
+				| "InvalidProviderToken"
+				| "MissingProviderToken"
+				| "UnrelatedKeyIdInToken",
+			) => Outcome::AuthRejected { after: None },
+			_ => operator,
+		},
+		410 => Outcome::Ended {
+			reason: DeliveryReason::Unregistered,
+			invalidate: true,
+		},
 		413 => oversized,
-		429 => {
-			Outcome::Transient {
-				after: retry_after(response),
-			}
-		}
+		429 => Outcome::Transient {
+			after: retry_after(response),
+		},
 		500..=599 => Outcome::Transient { after: None },
 		// A bad path or method is the request's own. Redirects are refused
 		// by the boundary, so a provider answering one isn't taking the

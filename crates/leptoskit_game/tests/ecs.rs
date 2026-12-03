@@ -92,7 +92,7 @@ fn archetype_transitions_preserve_components_and_reuse_cached_edges() {
 
 	// Add Armor to all even entities -> triggers archetype migration.
 	for (i, &entity) in entities.iter().enumerate() {
-		if i % 2 == 0 {
+		if i.is_multiple_of(2) {
 			assert!(world.insert_component(entity, Armor(i as i32)));
 		}
 	}
@@ -117,7 +117,7 @@ fn archetype_transitions_preserve_components_and_reuse_cached_edges() {
 		);
 		let expected_armor = if i == 0 {
 			Some(&Armor(999))
-		} else if i % 2 == 0 {
+		} else if i.is_multiple_of(2) {
 			Some(&Armor(i as i32))
 		} else {
 			None
@@ -127,7 +127,7 @@ fn archetype_transitions_preserve_components_and_reuse_cached_edges() {
 
 	// Remove Armor from half of the armored entities.
 	for (i, &entity) in entities.iter().enumerate() {
-		if i % 4 == 0 {
+		if i.is_multiple_of(4) {
 			let removed = world.remove_component::<Armor>(entity);
 			assert!(removed.is_some());
 			assert!(!world.has_component::<Armor>(entity));

@@ -360,14 +360,12 @@ fn panel_body(model: &Model) -> Vec<Element> {
 		Panel::Styles => styles_panel(model, live),
 		Panel::Route => route_panel(model, live),
 		Panel::Queries => queries_panel(model, live),
-		Panel::Mutations => {
-			values_panel(
-				live,
-				Capability::Mutations,
-				"mutations",
-				&live.view.mutations,
-			)
-		}
+		Panel::Mutations => values_panel(
+			live,
+			Capability::Mutations,
+			"mutations",
+			&live.view.mutations,
+		),
 		Panel::Forms => values_panel(live, Capability::Forms, "forms", &live.view.forms),
 		Panel::State => state_panel(model, live),
 		Panel::Calls => calls_panel(model, live),
@@ -412,27 +410,23 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 			let location =
 				Text(format!("{}:{}:{}", source.file, source.line, source.column)).class("text-xs");
 			match model.editor_url(source) {
-				Some(url) => {
-					section(
-						"Source",
-						vec![
-							location,
-							Button("Open in editor")
-								.class(CONTROL)
-								.class("self-start")
-								.on_press(move || store::open_in_editor(&url)),
-						],
-					)
-				}
+				Some(url) => section(
+					"Source",
+					vec![
+						location,
+						Button("Open in editor")
+							.class(CONTROL)
+							.class("self-start")
+							.on_press(move || store::open_in_editor(&url)),
+					],
+				),
 				None => section("Source", vec![location]),
 			}
 		}
-		None => {
-			section(
-				"Source",
-				vec![Text("This session doesn't report where elements were created.").class(QUIET)],
-			)
-		}
+		None => section(
+			"Source",
+			vec![Text("This session doesn't report where elements were created.").class(QUIET)],
+		),
 	});
 
 	sections.push(classes_editor(model, live, node));
@@ -695,15 +689,13 @@ fn queries_panel(model: &Model, live: &Live) -> Vec<Element> {
 				)
 				.child(Text(value.type_name.clone()).class(QUIET))
 				.child(match draft {
-					Some(draft) => {
-						json_editor(
-							key,
-							draft,
-							store::edit_query,
-							store::save_query,
-							store::cancel_query,
-						)
-					}
+					Some(draft) => json_editor(
+						key,
+						draft,
+						store::edit_query,
+						store::save_query,
+						store::cancel_query,
+					),
 					None => json_view(value),
 				})
 				.child(actions)
@@ -756,15 +748,13 @@ fn state_panel(model: &Model, live: &Live) -> Vec<Element> {
 		.map(|(name, value)| {
 			let draft = model.drafts.state.get(name);
 			let body = match draft {
-				Some(draft) => {
-					json_editor(
-						name,
-						draft,
-						store::edit_state,
-						store::save_state,
-						store::cancel_state,
-					)
-				}
+				Some(draft) => json_editor(
+					name,
+					draft,
+					store::edit_state,
+					store::save_state,
+					store::cancel_state,
+				),
 				None => json_view(value),
 			};
 
@@ -801,53 +791,51 @@ fn calls_panel(model: &Model, live: &Live) -> Vec<Element> {
 	moments
 		.iter()
 		.rev()
-		.map(|moment| {
-			match moment {
-				Moment::Call(call) => {
-					let status = match call.status {
-						CallStatus::Pending => "pending",
-						CallStatus::Ok => "ok",
-						CallStatus::Error => "error",
-						CallStatus::Cancelled => "cancelled",
-					};
+		.map(|moment| match moment {
+			Moment::Call(call) => {
+				let status = match call.status {
+					CallStatus::Pending => "pending",
+					CallStatus::Ok => "ok",
+					CallStatus::Error => "error",
+					CallStatus::Cancelled => "cancelled",
+				};
 
-					let mut detail = duration(call.started_ms, call.finished_ms);
-					if let (Some(sent), Some(back)) = (call.request_bytes, call.response_bytes) {
-						detail.push_str(&format!(" · {} sent, {} back", bytes(sent), bytes(back)));
-					} else if let Some(sent) = call.request_bytes {
-						detail.push_str(&format!(" · {} sent", bytes(sent)));
-					}
-					if let Some(late) = call.completed_late_ms {
-						detail.push_str(&format!(
-							" · answered {} after it was cancelled",
-							seconds(late.saturating_sub(call.finished_ms.unwrap_or(late)))
-						));
-					}
-
-					timeline_row(
-						call.started_ms,
-						format!("{}.{}", call.plugin, call.method),
-						status,
-						detail,
-					)
+				let mut detail = duration(call.started_ms, call.finished_ms);
+				if let (Some(sent), Some(back)) = (call.request_bytes, call.response_bytes) {
+					detail.push_str(&format!(" · {} sent, {} back", bytes(sent), bytes(back)));
+				} else if let Some(sent) = call.request_bytes {
+					detail.push_str(&format!(" · {} sent", bytes(sent)));
 				}
-				Moment::Rpc(attempt) => {
-					let status = match (&attempt.error, attempt.finished_ms) {
-						(Some(error), _) => error.clone(),
-						(None, Some(_)) => "ok".to_owned(),
-						(None, None) => "pending".to_owned(),
-					};
-
-					timeline_row(
-						attempt.started_ms,
-						format!("{} (attempt {})", attempt.function, attempt.attempt),
-						&status,
-						duration(attempt.started_ms, attempt.finished_ms),
-					)
+				if let Some(late) = call.completed_late_ms {
+					detail.push_str(&format!(
+						" · answered {} after it was cancelled",
+						seconds(late.saturating_sub(call.finished_ms.unwrap_or(late)))
+					));
 				}
-				Moment::Commit(_) => View(),
-				Moment::Reload(at) => reload_row(*at),
+
+				timeline_row(
+					call.started_ms,
+					format!("{}.{}", call.plugin, call.method),
+					status,
+					detail,
+				)
 			}
+			Moment::Rpc(attempt) => {
+				let status = match (&attempt.error, attempt.finished_ms) {
+					(Some(error), _) => error.clone(),
+					(None, Some(_)) => "ok".to_owned(),
+					(None, None) => "pending".to_owned(),
+				};
+
+				timeline_row(
+					attempt.started_ms,
+					format!("{} (attempt {})", attempt.function, attempt.attempt),
+					&status,
+					duration(attempt.started_ms, attempt.finished_ms),
+				)
+			}
+			Moment::Commit(_) => View(),
+			Moment::Reload(at) => reload_row(*at),
 		})
 		.collect()
 }
@@ -906,26 +894,24 @@ fn commits_panel(model: &Model, live: &Live) -> Vec<Element> {
 		);
 	}
 
-	sections.extend(moments.iter().rev().map(|moment| {
-		match moment {
-			Moment::Commit(commit) => {
-				let timing = match (commit.layout_us, commit.apply_us) {
-					(Some(layout), Some(apply)) => format!("layout {layout} µs · apply {apply} µs"),
-					(Some(layout), None) => format!("layout {layout} µs"),
-					(None, Some(apply)) => format!("apply {apply} µs"),
-					(None, None) => String::new(),
-				};
+	sections.extend(moments.iter().rev().map(|moment| match moment {
+		Moment::Commit(commit) => {
+			let timing = match (commit.layout_us, commit.apply_us) {
+				(Some(layout), Some(apply)) => format!("layout {layout} µs · apply {apply} µs"),
+				(Some(layout), None) => format!("layout {layout} µs"),
+				(None, Some(apply)) => format!("apply {apply} µs"),
+				(None, None) => String::new(),
+			};
 
-				timeline_row(
-					commit.at_ms,
-					format!("Commit {}", commit.seq),
-					&format!("{} mutations", commit.mutations),
-					timing,
-				)
-			}
-			Moment::Reload(at) => reload_row(*at),
-			Moment::Call(_) | Moment::Rpc(_) => View(),
+			timeline_row(
+				commit.at_ms,
+				format!("Commit {}", commit.seq),
+				&format!("{} mutations", commit.mutations),
+				timing,
+			)
 		}
+		Moment::Reload(at) => reload_row(*at),
+		Moment::Call(_) | Moment::Rpc(_) => View(),
 	}));
 	sections
 }

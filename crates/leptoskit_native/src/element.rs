@@ -3020,14 +3020,12 @@ impl Element {
 	/// dismissed this way, only by something inside it.
 	#[must_use]
 	pub fn on_dismiss(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Dismiss, move |event| {
-			match event {
-				NativeEvent::Dismiss => {
-					handler();
-					crate::EventOutcome::Handled
-				}
-				_ => crate::EventOutcome::Unhandled,
+		self.on(NativeEventSlot::Dismiss, move |event| match event {
+			NativeEvent::Dismiss => {
+				handler();
+				crate::EventOutcome::Handled
 			}
+			_ => crate::EventOutcome::Unhandled,
 		})
 	}
 
@@ -3075,11 +3073,9 @@ impl Element {
 		self,
 		handler: impl Fn(&crate::KeyPress) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::Key, move |event| {
-			match event {
-				NativeEvent::Key(key) => handler(key),
-				_ => crate::EventOutcome::Unhandled,
-			}
+		self.on(NativeEventSlot::Key, move |event| match event {
+			NativeEvent::Key(key) => handler(key),
+			_ => crate::EventOutcome::Unhandled,
 		})
 	}
 

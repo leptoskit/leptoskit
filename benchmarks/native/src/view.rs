@@ -56,7 +56,7 @@ pub fn rows_tree(rows: usize, generation: u32, skip: Option<usize>) -> Element {
 		if skip == Some(row) {
 			continue;
 		}
-		let label = if generation > 0 && row % 10 == 0 {
+		let label = if generation > 0 && row.is_multiple_of(10) {
 			format!("Row {row} · gen {generation}")
 		} else {
 			format!("Row {row}")

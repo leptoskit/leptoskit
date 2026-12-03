@@ -43,8 +43,7 @@ pub(super) fn scope_root(element: &web_sys::Element) {
 			radio
 				.closest("[data-lk-radio-scope]")
 				.expect("scope selector")
-				.as_ref()
-				== Some(element)
+				.as_ref() == Some(element)
 		})
 		.collect::<Vec<_>>();
 
@@ -186,14 +185,13 @@ fn visible(element: &web_sys::Element) -> bool {
 				style
 					.get_property_value("display")
 					.expect("display property")
-					== "none"
-					|| matches!(
-						style
-							.get_property_value("visibility")
-							.expect("visibility property")
-							.as_str(),
-						"hidden" | "collapse"
-					)
+					== "none" || matches!(
+					style
+						.get_property_value("visibility")
+						.expect("visibility property")
+						.as_str(),
+					"hidden" | "collapse"
+				)
 			});
 
 		if hidden_style || disabled {
@@ -264,13 +262,11 @@ pub(super) fn text_event(event: &web_sys::Event, chain: &[Handlers]) {
 	let target = event.target().expect("text input event has a target");
 	let field = match target.dyn_into::<web_sys::HtmlTextAreaElement>() {
 		Ok(area) => TextField::Area(area),
-		Err(target) => {
-			TextField::Input(
-				target
-					.dyn_into::<web_sys::HtmlInputElement>()
-					.expect("text input event targets an input or a textarea"),
-			)
-		}
+		Err(target) => TextField::Input(
+			target
+				.dyn_into::<web_sys::HtmlInputElement>()
+				.expect("text input event targets an input or a textarea"),
+		),
 	};
 
 	if interactive(event) {

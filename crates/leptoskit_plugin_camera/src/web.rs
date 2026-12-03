@@ -283,7 +283,7 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, ()> {
 		.bytes()
 		.filter(|byte| !byte.is_ascii_whitespace())
 		.collect();
-	if cleaned.len() % 4 != 0 {
+	if !cleaned.len().is_multiple_of(4) {
 		return Err(());
 	}
 	let mut output = Vec::with_capacity(cleaned.len() / 4 * 3);

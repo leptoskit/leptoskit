@@ -1085,15 +1085,13 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 			))
 		}
 		SubscriptionStatus::Active => None,
-		SubscriptionStatus::Trialing => {
-			Some((
-				Tone::Info,
-				ends.map_or_else(
-					|| "On trial".to_owned(),
-					|ends| format!("On trial until {ends}"),
-				),
-			))
-		}
+		SubscriptionStatus::Trialing => Some((
+			Tone::Info,
+			ends.map_or_else(
+				|| "On trial".to_owned(),
+				|ends| format!("On trial until {ends}"),
+			),
+		)),
 		SubscriptionStatus::PastDue => {
 			let message = if subscription.provider
 				== Some(leptoskit_cloud::billing::BillingProvider::Solana)
@@ -1110,19 +1108,15 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 		SubscriptionStatus::IncompleteExpired
 		| SubscriptionStatus::Canceled
 		| SubscriptionStatus::Unpaid
-		| SubscriptionStatus::Paused => {
-			Some((
-				Tone::Info,
-				"The subscription is over; the organisation is on the plan everyone starts on"
-					.to_owned(),
-			))
-		}
-		SubscriptionStatus::Unknown => {
-			Some((
-				Tone::Warn,
-				"The provider reports a status this console doesn't know".to_owned(),
-			))
-		}
+		| SubscriptionStatus::Paused => Some((
+			Tone::Info,
+			"The subscription is over; the organisation is on the plan everyone starts on"
+				.to_owned(),
+		)),
+		SubscriptionStatus::Unknown => Some((
+			Tone::Warn,
+			"The provider reports a status this console doesn't know".to_owned(),
+		)),
 	}
 }
 
@@ -1302,22 +1296,21 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 		.child(Heading(2, format!("{} so far", month(&report.period))).class(style::CARD_TITLE));
 
 	match &report.cost {
-		UsageCost::Unpriced { reason } => {
-			card.child(Text(format!("Usage isn't priced here: {reason}")).class(style::SECONDARY))
-				.child(rows(
-					report
-						.quantities
-						.iter()
-						.map(|quantity| {
-							(
-								quantity.meter.clone(),
-								count(quantity.quantity),
-								String::new(),
-							)
-						})
-						.collect(),
-				))
-		}
+		UsageCost::Unpriced { reason } => card
+			.child(Text(format!("Usage isn't priced here: {reason}")).class(style::SECONDARY))
+			.child(rows(
+				report
+					.quantities
+					.iter()
+					.map(|quantity| {
+						(
+							quantity.meter.clone(),
+							count(quantity.quantity),
+							String::new(),
+						)
+					})
+					.collect(),
+			)),
 		UsageCost::Bill(bill) => {
 			let currency = &bill.currency;
 			let mut lines: Vec<(String, String, String)> = bill
@@ -1422,7 +1415,7 @@ fn count(value: u64) -> String {
 	let mut out = String::new();
 
 	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index) % 3 == 0 {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(digit);

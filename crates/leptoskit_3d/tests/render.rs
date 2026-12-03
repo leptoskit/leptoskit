@@ -19,16 +19,14 @@ const SIZE: u32 = 64;
 /// One device for every test, as an app has one per process.
 fn gpu() -> Option<&'static Gpu> {
 	static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
-	GPU.get_or_init(|| {
-		match Gpu::headless() {
-			Ok(gpu) => Some(gpu),
-			Err(error) if error.is_unavailable() => {
-				eprintln!("skipping: {error}");
-				None
-			}
-
-			Err(error) => panic!("{error}"),
+	GPU.get_or_init(|| match Gpu::headless() {
+		Ok(gpu) => Some(gpu),
+		Err(error) if error.is_unavailable() => {
+			eprintln!("skipping: {error}");
+			None
 		}
+
+		Err(error) => panic!("{error}"),
 	})
 	.as_ref()
 }
@@ -658,16 +656,10 @@ fn stereo_views_draw_side_by_side_or_into_layers() {
 		transform: Transform::IDENTITY.with_scale(0.4),
 	}]);
 	let projection = glam::camera::rh::proj::directx::perspective(0.8, 0.5, 0.1, 50.0);
-	let eye = |x: f32, viewport: [f32; 4]| {
-		ViewParams {
-			view: glam::camera::rh::view::look_to_mat4(
-				Vec3::new(x, 0.0, 3.0),
-				Vec3::NEG_Z,
-				Vec3::Y,
-			),
-			projection,
-			viewport,
-		}
+	let eye = |x: f32, viewport: [f32; 4]| ViewParams {
+		view: glam::camera::rh::view::look_to_mat4(Vec3::new(x, 0.0, 3.0), Vec3::NEG_Z, Vec3::Y),
+		projection,
+		viewport,
 	};
 	let views = [
 		eye(-0.03, [0.0, 0.0, 32.0, 64.0]),
@@ -1214,15 +1206,13 @@ fn skinned_and_morphed_parts_carry_their_outline() {
 #[test]
 fn blended_additive_unlit_and_unweighted_parts_draw_no_line() {
 	let Some(gpu) = gpu() else { return };
-	let weight = |weight| {
-		Op::SetInk {
-			node: NodeId(1),
-			part: None,
-			ink: PartInk {
-				weight: Some(weight),
-				color: None,
-			},
-		}
+	let weight = |weight| Op::SetInk {
+		node: NodeId(1),
+		part: None,
+		ink: PartInk {
+			weight: Some(weight),
+			color: None,
+		},
 	};
 	let cases: [(Vec<u8>, Vec<Op>, bool); 7] = [
 		(fixture::lit_cube(), Vec::new(), true),
@@ -1492,16 +1482,10 @@ fn stereo_views_ink_each_eye() {
 		style(Shading::Pbr, Some(red_ink(3.0))),
 	]);
 	let projection = glam::camera::rh::proj::directx::perspective(0.8, 0.5, 0.1, 50.0);
-	let eye = |x: f32, viewport: [f32; 4]| {
-		ViewParams {
-			view: glam::camera::rh::view::look_to_mat4(
-				Vec3::new(x, 0.0, 3.0),
-				Vec3::NEG_Z,
-				Vec3::Y,
-			),
-			projection,
-			viewport,
-		}
+	let eye = |x: f32, viewport: [f32; 4]| ViewParams {
+		view: glam::camera::rh::view::look_to_mat4(Vec3::new(x, 0.0, 3.0), Vec3::NEG_Z, Vec3::Y),
+		projection,
+		viewport,
 	};
 	let views = [
 		eye(-0.03, [0.0, 0.0, 32.0, 64.0]),

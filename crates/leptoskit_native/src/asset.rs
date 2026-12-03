@@ -152,11 +152,9 @@ pub fn bundled_file(source: &str) -> Option<Result<std::path::PathBuf, InvalidAs
 	Some(asset_path(source)?.and_then(|path| {
 		bundled_folder()
 			.map(|folder| folder.join(path))
-			.map_err(|_| {
-				InvalidAsset {
-					source: source.to_owned(),
-					reason: "the app's bundle can't be found",
-				}
+			.map_err(|_| InvalidAsset {
+				source: source.to_owned(),
+				reason: "the app's bundle can't be found",
 			})
 	}))
 }

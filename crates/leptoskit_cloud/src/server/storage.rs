@@ -247,12 +247,10 @@ impl std::fmt::Debug for ObjectStore {
 	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match &*self.inner {
 			Inner::S3(_) => formatter.write_str("ObjectStore::S3"),
-			Inner::Local(local) => {
-				formatter
-					.debug_struct("ObjectStore::Local")
-					.field("root", &local.root)
-					.finish()
-			}
+			Inner::Local(local) => formatter
+				.debug_struct("ObjectStore::Local")
+				.field("root", &local.root)
+				.finish(),
 		}
 	}
 }
@@ -287,16 +285,14 @@ impl ObjectStore {
 	pub(crate) fn routes(&self) -> Option<Router> {
 		match &*self.inner {
 			Inner::S3(_) => None,
-			Inner::Local(_) => {
-				Some(
-					Router::new()
-						.route(
-							&format!("{LOCAL_STORAGE_PATH}/{{bucket}}/{{*key}}"),
-							get(local_get).put(local_put),
-						)
-						.with_state(self.clone()),
-				)
-			}
+			Inner::Local(_) => Some(
+				Router::new()
+					.route(
+						&format!("{LOCAL_STORAGE_PATH}/{{bucket}}/{{*key}}"),
+						get(local_get).put(local_put),
+					)
+					.with_state(self.clone()),
+			),
 		}
 	}
 
@@ -1064,19 +1060,17 @@ async fn local_get(
 fn tokio_util_stream(
 	file: tokio::fs::File,
 ) -> impl futures::Stream<Item = Result<Vec<u8>, std::io::Error>> + Send {
-	futures::stream::unfold(Some(file), |file| {
-		async move {
-			let mut file = file?;
-			let mut buffer = vec![0_u8; 64 * 1024];
+	futures::stream::unfold(Some(file), |file| async move {
+		let mut file = file?;
+		let mut buffer = vec![0_u8; 64 * 1024];
 
-			match file.read(&mut buffer).await {
-				Ok(0) => None,
-				Ok(read) => {
-					buffer.truncate(read);
-					Some((Ok(buffer), Some(file)))
-				}
-				Err(error) => Some((Err(error), None)),
+		match file.read(&mut buffer).await {
+			Ok(0) => None,
+			Ok(read) => {
+				buffer.truncate(read);
+				Some((Ok(buffer), Some(file)))
 			}
+			Err(error) => Some((Err(error), None)),
 		}
 	})
 }
@@ -1126,12 +1120,10 @@ async fn local_put(
 		Ok(Verification::Mismatch(why)) => {
 			refusal(StatusCode::BAD_REQUEST, &format!("upload_mismatch: {why}"))
 		}
-		Ok(Verification::Missing) | Err(_) => {
-			refusal(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"the upload couldn't be kept",
-			)
-		}
+		Ok(Verification::Missing) | Err(_) => refusal(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"the upload couldn't be kept",
+		),
 	}
 }
 
@@ -1302,12 +1294,10 @@ mod tests {
 
 					response
 				}
-				Method::GET => {
-					match objects.get(&path) {
-						Some((bytes, _)) => bytes.clone().into_response(),
-						None => StatusCode::NOT_FOUND.into_response(),
-					}
-				}
+				Method::GET => match objects.get(&path) {
+					Some((bytes, _)) => bytes.clone().into_response(),
+					None => StatusCode::NOT_FOUND.into_response(),
+				},
 				Method::DELETE => {
 					objects.remove(&path);
 					StatusCode::NO_CONTENT.into_response()

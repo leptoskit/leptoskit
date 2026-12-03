@@ -109,19 +109,17 @@ impl Tree {
 						.map_or(Child::Other, |argument| child(argument, components));
 					calls.push(Call::Child(child));
 				}
-				"children" => {
-					match method.args.first() {
-						Some(Expr::Array(array)) => {
-							calls.extend(
-								array
-									.elems
-									.iter()
-									.map(|element| Call::Child(child(element, components))),
-							);
-						}
-						_ => calls.push(Call::Child(Child::Other)),
+				"children" => match method.args.first() {
+					Some(Expr::Array(array)) => {
+						calls.extend(
+							array
+								.elems
+								.iter()
+								.map(|element| Call::Child(child(element, components))),
+						);
 					}
-				}
+					_ => calls.push(Call::Child(Child::Other)),
+				},
 				_ => {
 					calls.push(Call::Attribute(Attribute {
 						name,
@@ -153,21 +151,17 @@ impl Tree {
 
 	/// The attributes, in the order they are written.
 	pub fn attributes(&self) -> impl Iterator<Item = &Attribute> {
-		self.calls.iter().filter_map(|call| {
-			match call {
-				Call::Attribute(attribute) => Some(attribute),
-				Call::Child(_) => None,
-			}
+		self.calls.iter().filter_map(|call| match call {
+			Call::Attribute(attribute) => Some(attribute),
+			Call::Child(_) => None,
 		})
 	}
 
 	/// The children, in the order they are written.
 	pub fn children(&self) -> impl Iterator<Item = &Child> {
-		self.calls.iter().filter_map(|call| {
-			match call {
-				Call::Child(child) => Some(child),
-				Call::Attribute(_) => None,
-			}
+		self.calls.iter().filter_map(|call| match call {
+			Call::Child(child) => Some(child),
+			Call::Attribute(_) => None,
 		})
 	}
 
@@ -241,19 +235,15 @@ pub fn is_view_macro(mac: &syn::Macro) -> bool {
 
 fn string_literal(expr: &Expr) -> Option<String> {
 	match expr {
-		Expr::Lit(literal) => {
-			match &literal.lit {
-				Lit::Str(text) => Some(text.value()),
-				_ => None,
-			}
-		}
+		Expr::Lit(literal) => match &literal.lit {
+			Lit::Str(text) => Some(text.value()),
+			_ => None,
+		},
 		Expr::Paren(inner) => string_literal(&inner.expr),
-		Expr::Block(block) => {
-			match block.block.stmts.as_slice() {
-				[syn::Stmt::Expr(inner, None)] => string_literal(inner),
-				_ => None,
-			}
-		}
+		Expr::Block(block) => match block.block.stmts.as_slice() {
+			[syn::Stmt::Expr(inner, None)] => string_literal(inner),
+			_ => None,
+		},
 		_ => None,
 	}
 }
@@ -296,13 +286,11 @@ fn markup_tree(element: &NodeElement<rstml::Infallible>) -> Tree {
 	let mut calls: Vec<Call> = element
 		.attributes()
 		.iter()
-		.filter_map(|attribute| {
-			match attribute {
-				NodeAttribute::Attribute(attribute) => {
-					Some(Call::Attribute(markup_attribute(attribute)))
-				}
-				NodeAttribute::Block(_) => None,
+		.filter_map(|attribute| match attribute {
+			NodeAttribute::Attribute(attribute) => {
+				Some(Call::Attribute(markup_attribute(attribute)))
 			}
+			NodeAttribute::Block(_) => None,
 		})
 		.collect();
 
@@ -337,12 +325,11 @@ fn markup_attribute(attribute: &KeyedAttribute) -> Attribute {
 
 fn last_segment(name: &NodeName) -> String {
 	match name {
-		NodeName::Path(path) => {
-			path.path
-				.segments
-				.last()
-				.map_or_else(|| name.to_string(), |segment| segment.ident.to_string())
-		}
+		NodeName::Path(path) => path
+			.path
+			.segments
+			.last()
+			.map_or_else(|| name.to_string(), |segment| segment.ident.to_string()),
 		_ => name.to_string(),
 	}
 }

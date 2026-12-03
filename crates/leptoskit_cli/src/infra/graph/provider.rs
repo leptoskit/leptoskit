@@ -18,8 +18,7 @@ use sha2::Digest as _;
 
 use super::network::Ranges;
 
-const CLOUD_INIT: &str =
-	"#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - \
+const CLOUD_INIT: &str = "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - \
 	 ca-certificates\n  - unattended-upgrades\n  - python3\nwrite_files:\n  - path: \
 	 /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      PasswordAuthentication no\n      \
 	 PermitRootLogin prohibit-password\nruncmd:\n  - sshd -t\n  - systemctl restart ssh\n";

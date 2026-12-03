@@ -907,36 +907,32 @@ mod tests {
 			.route(
 				"/v1/checkout/sessions",
 				post(
-					|State(log): State<RecordedRequests>, headers: HeaderMap, body: String| {
-						async move {
-							let version = headers
-								.get("stripe-version")
-								.and_then(|v| v.to_str().ok())
-								.unwrap_or("")
-								.to_owned();
-							log.lock().await.push((version, body));
-							(
-								StatusCode::OK,
-								leptoskit_axum::axum::Json(json!({
-									"id": "cs_test_1",
-									"url": "https://checkout.stripe.com/c/pay/cs_test_1"
-								})),
-							)
-						}
+					|State(log): State<RecordedRequests>, headers: HeaderMap, body: String| async move {
+						let version = headers
+							.get("stripe-version")
+							.and_then(|v| v.to_str().ok())
+							.unwrap_or("")
+							.to_owned();
+						log.lock().await.push((version, body));
+						(
+							StatusCode::OK,
+							leptoskit_axum::axum::Json(json!({
+								"id": "cs_test_1",
+								"url": "https://checkout.stripe.com/c/pay/cs_test_1"
+							})),
+						)
 					},
 				),
 			)
 			.route(
 				"/v1/customers",
-				post(|| {
-					async {
-						(
-							StatusCode::BAD_REQUEST,
-							leptoskit_axum::axum::Json(json!({
-								"error": { "type": "invalid_request_error", "code": "parameter_invalid" }
-							})),
-						)
-					}
+				post(|| async {
+					(
+						StatusCode::BAD_REQUEST,
+						leptoskit_axum::axum::Json(json!({
+							"error": { "type": "invalid_request_error", "code": "parameter_invalid" }
+						})),
+					)
 				}),
 			)
 			.with_state(captured.clone());
@@ -1001,24 +997,22 @@ mod tests {
 			.route(
 				"/v1/billing/meter_events",
 				post(
-					|State(log): State<Recorded>, headers: HeaderMap, body: String| {
-						async move {
-							let version = headers
-								.get("stripe-version")
-								.and_then(|v| v.to_str().ok())
-								.unwrap_or("")
-								.to_owned();
-							let idem = headers
-								.get("idempotency-key")
-								.and_then(|v| v.to_str().ok())
-								.unwrap_or("")
-								.to_owned();
-							log.lock().await.push((version, idem, body));
-							(
-								StatusCode::OK,
-								leptoskit_axum::axum::Json(json!({ "identifier": "ok" })),
-							)
-						}
+					|State(log): State<Recorded>, headers: HeaderMap, body: String| async move {
+						let version = headers
+							.get("stripe-version")
+							.and_then(|v| v.to_str().ok())
+							.unwrap_or("")
+							.to_owned();
+						let idem = headers
+							.get("idempotency-key")
+							.and_then(|v| v.to_str().ok())
+							.unwrap_or("")
+							.to_owned();
+						log.lock().await.push((version, idem, body));
+						(
+							StatusCode::OK,
+							leptoskit_axum::axum::Json(json!({ "identifier": "ok" })),
+						)
 					},
 				),
 			)

@@ -162,11 +162,9 @@ async fn changes_while_blocked_coalesce_into_the_latest_error_snapshot() {
 async fn a_transition_larger_than_the_transport_queue_keeps_progressing() {
 	let (mut session, mut out, _input, incoming) = session().await;
 	let updates: Vec<_> = (0..70)
-		.map(|id| {
-			SubscriptionUpdate {
-				id,
-				update: Update::Ok(json!("x".repeat(400_000))),
-			}
+		.map(|id| SubscriptionUpdate {
+			id,
+			update: Update::Ok(json!("x".repeat(400_000))),
 		})
 		.collect();
 

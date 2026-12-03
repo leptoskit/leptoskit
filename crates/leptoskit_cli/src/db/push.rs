@@ -86,11 +86,9 @@ async fn holds(db: &Db, history: &History) -> Result<Schema> {
 fn described(plan: &Plan) -> Vec<String> {
 	plan.steps
 		.iter()
-		.map(|step| {
-			match step.risk() {
-				Risk::LosesData(reason) => format!("{step}: {reason}"),
-				_ => step.to_string(),
-			}
+		.map(|step| match step.risk() {
+			Risk::LosesData(reason) => format!("{step}: {reason}"),
+			_ => step.to_string(),
 		})
 		.collect()
 }
@@ -245,13 +243,11 @@ pub(crate) fn prepare_squash(
 		Ok(Some((db, rest, current)))
 	})?;
 
-	Ok(prepared.map(|(db, rest, previous)| {
-		Squash {
-			db,
-			previous,
-			rest,
-			runtime,
-		}
+	Ok(prepared.map(|(db, rest, previous)| Squash {
+		db,
+		previous,
+		rest,
+		runtime,
 	}))
 }
 

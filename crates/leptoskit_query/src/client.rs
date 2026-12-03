@@ -511,12 +511,10 @@ impl QueryClient {
 		let fetches = kind.map_or_else(Vec::new, |kind| {
 			let queries: Vec<_> = queries
 				.into_iter()
-				.filter(|query| {
-					match kind {
-						QueryKind::All => true,
-						QueryKind::Active => query.is_active(),
-						QueryKind::Inactive => !query.is_active(),
-					}
+				.filter(|query| match kind {
+					QueryKind::All => true,
+					QueryKind::Active => query.is_active(),
+					QueryKind::Inactive => !query.is_active(),
 				})
 				.collect();
 			refetch_all(&queries, options.cancel_refetch)

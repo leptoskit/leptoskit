@@ -102,11 +102,9 @@ fn run(stream: &cpal::Stream, requests: &mpsc::Receiver<Control>) {
 	loop {
 		let request = match sleep_at {
 			Some(at) => requests.recv_timeout(at.saturating_duration_since(Instant::now())),
-			None => {
-				requests
-					.recv()
-					.map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-			}
+			None => requests
+				.recv()
+				.map_err(|_| mpsc::RecvTimeoutError::Disconnected),
 		};
 
 		match request {

@@ -1650,12 +1650,10 @@ impl protocol::Platform for Page {
 			.lock()
 			.unwrap()
 			.iter()
-			.map(|_| {
-				WalletApp {
-					name: "Test Wallet".into(),
-					icon: "data:image/svg+xml,<svg/>".into(),
-					sign_in: true,
-				}
+			.map(|_| WalletApp {
+				name: "Test Wallet".into(),
+				icon: "data:image/svg+xml,<svg/>".into(),
+				sign_in: true,
 			})
 			.collect();
 		Box::pin(std::future::ready(Ok(apps)))

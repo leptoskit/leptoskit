@@ -338,8 +338,7 @@ mod tests {
 			json!({ "type": "string" })
 		);
 		assert_eq!(
-			document["components"]["messages"]["chat.presence"]["payload"]["items"]["properties"]
-				["state"],
+			document["components"]["messages"]["chat.presence"]["payload"]["items"]["properties"]["state"],
 			json!({ "type": "null" })
 		);
 	}

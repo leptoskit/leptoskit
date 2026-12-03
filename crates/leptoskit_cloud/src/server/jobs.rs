@@ -259,11 +259,9 @@ pub(crate) async fn tenant(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Resu
 		.await?
 		.map(|row| row.project_id);
 
-	Ok(project.map(|project| {
-		Tenant {
-			organization: job.organization_id.uuid(),
-			project: project.uuid(),
-		}
+	Ok(project.map(|project| Tenant {
+		organization: job.organization_id.uuid(),
+		project: project.uuid(),
 	}))
 }
 

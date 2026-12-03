@@ -318,13 +318,11 @@ pub(crate) fn from_postgres(ty: &str, raw: &[u8]) -> Option<Result<Vec<u8>, Stri
 	match ty {
 		"vector" => Some(floats(false)),
 		"halfvec" => Some(floats(true)),
-		"bit" | "varbit" => {
-			Some(
-				raw.get(4..)
-					.map(|bytes| bytes.iter().map(|byte| byte.reverse_bits()).collect())
-					.ok_or_else(|| "Postgres sent a bit string without its length".to_string()),
-			)
-		}
+		"bit" | "varbit" => Some(
+			raw.get(4..)
+				.map(|bytes| bytes.iter().map(|byte| byte.reverse_bits()).collect())
+				.ok_or_else(|| "Postgres sent a bit string without its length".to_string()),
+		),
 		"sparsevec" => Some(Ok(raw.to_vec())),
 		_ => None,
 	}

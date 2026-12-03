@@ -885,17 +885,13 @@ fn initial_state(embedded: &str) -> State {
 
 fn read_state(directory: &Path) -> Result<(Option<State>, Option<String>), CodePushError> {
 	match fs::read(directory.join("state.json")) {
-		Ok(bytes) => {
-			Ok(match serde_json::from_slice::<State>(&bytes) {
-				Ok(state) if state.format == 1 => (Some(state), None),
-				parsed => {
-					(
-						None,
-						Some(format!("discarded invalid installed selector: {parsed:?}")),
-					)
-				}
-			})
-		}
+		Ok(bytes) => Ok(match serde_json::from_slice::<State>(&bytes) {
+			Ok(state) if state.format == 1 => (Some(state), None),
+			parsed => (
+				None,
+				Some(format!("discarded invalid installed selector: {parsed:?}")),
+			),
+		}),
 
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((None, None)),
 		Err(error) => Err(error.into()),
@@ -904,17 +900,13 @@ fn read_state(directory: &Path) -> Result<(Option<State>, Option<String>), CodeP
 
 fn read_floor(directory: &Path) -> Result<(Option<Floor>, Option<String>), CodePushError> {
 	match fs::read(directory.join(FLOOR_FILE)) {
-		Ok(bytes) => {
-			Ok(match serde_json::from_slice::<Floor>(&bytes) {
-				Ok(floor) if floor.format == 1 => (Some(floor), None),
-				parsed => {
-					(
-						None,
-						Some(format!("discarded invalid version floor: {parsed:?}")),
-					)
-				}
-			})
-		}
+		Ok(bytes) => Ok(match serde_json::from_slice::<Floor>(&bytes) {
+			Ok(floor) if floor.format == 1 => (Some(floor), None),
+			parsed => (
+				None,
+				Some(format!("discarded invalid version floor: {parsed:?}")),
+			),
+		}),
 
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((None, None)),
 		Err(error) => Err(error.into()),

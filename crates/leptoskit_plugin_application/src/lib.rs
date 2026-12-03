@@ -235,12 +235,10 @@ fn time(input: &mut Decoder<'_>) -> Result<Option<SystemTime>, Error> {
 
 	match (present, millis) {
 		(0, 0) => Ok(None),
-		(1, millis) => {
-			SystemTime::UNIX_EPOCH
-				.checked_add(Duration::from_millis(millis))
-				.map(Some)
-				.ok_or(Error::InvalidArgument)
-		}
+		(1, millis) => SystemTime::UNIX_EPOCH
+			.checked_add(Duration::from_millis(millis))
+			.map(Some)
+			.ok_or(Error::InvalidArgument),
 		_ => Err(Error::InvalidArgument),
 	}
 }

@@ -150,20 +150,16 @@ struct Tag<'a> {
 
 fn as_tag(node: &Node) -> Option<Tag<'_>> {
 	match node {
-		Node::MdxJsxFlowElement(element) => {
-			Some(Tag {
-				name: element.name.as_deref(),
-				attributes: &element.attributes,
-				children: &element.children,
-			})
-		}
-		Node::MdxJsxTextElement(element) => {
-			Some(Tag {
-				name: element.name.as_deref(),
-				attributes: &element.attributes,
-				children: &element.children,
-			})
-		}
+		Node::MdxJsxFlowElement(element) => Some(Tag {
+			name: element.name.as_deref(),
+			attributes: &element.attributes,
+			children: &element.children,
+		}),
+		Node::MdxJsxTextElement(element) => Some(Tag {
+			name: element.name.as_deref(),
+			attributes: &element.attributes,
+			children: &element.children,
+		}),
 		_ => None,
 	}
 }
@@ -213,10 +209,9 @@ impl Plan {
 				.map(|(name, attribute)| {
 					let value = match attribute {
 						Attribute::Fixed(value) => value.clone(),
-						Attribute::Formula(expr) => {
-							expr.eval(&ui.store, &mut ui.budget())
-								.map_err(|error| format!("`{name}`: {error}"))?
-						}
+						Attribute::Formula(expr) => expr
+							.eval(&ui.store, &mut ui.budget())
+							.map_err(|error| format!("`{name}`: {error}"))?,
 					};
 
 					Ok((name.clone(), value))
@@ -486,21 +481,17 @@ impl Pass {
 			Node::Heading(heading) => Some(self.heading(heading)),
 			Node::List(list) => Some(self.list(list)),
 			Node::Blockquote(quote) => Some(self.quote(&quote.children)),
-			Node::Code(code) => {
-				Some(
-					View()
-						.class("rounded-md px-3 py-2 min-w-0")
-						.class(self.ui.theme.class("bg", "surface"))
-						.child(Text(code.value.clone()).class("text-sm")),
-				)
-			}
-			Node::ThematicBreak(_) => {
-				Some(
-					View()
-						.class("h-px w-full")
-						.class(self.ui.theme.class("bg", "line")),
-				)
-			}
+			Node::Code(code) => Some(
+				View()
+					.class("rounded-md px-3 py-2 min-w-0")
+					.class(self.ui.theme.class("bg", "surface"))
+					.child(Text(code.value.clone()).class("text-sm")),
+			),
+			Node::ThematicBreak(_) => Some(
+				View()
+					.class("h-px w-full")
+					.class(self.ui.theme.class("bg", "line")),
+			),
 			Node::Table(table) => Some(self.table(table)),
 			Node::MdxFlowExpression(expression) => {
 				let expression = Node::MdxTextExpression(mdast::MdxTextExpression {
@@ -879,16 +870,14 @@ impl Pass {
 						local_nodes: ui.limits.max_nodes,
 					};
 					match props {
-						Ok(props) => {
-							pass.invoke(
-								&node,
-								&component,
-								&props,
-								&content,
-								&text,
-								plan.class.as_deref(),
-							)
-						}
+						Ok(props) => pass.invoke(
+							&node,
+							&component,
+							&props,
+							&content,
+							&text,
+							plan.class.as_deref(),
+						),
 						Err(error) => {
 							pass.failure(Some(&node), format!("<{}> {error}", component.name))
 						}
@@ -916,12 +905,10 @@ impl Pass {
 
 			if prop == "class" {
 				match &property.value {
-					Some(AttributeValue::Literal(classes)) => {
-						match class::check(classes) {
-							Ok(()) => plan.class = Some(self.ui.theme.expand(classes)),
-							Err(error) => self.note(Some(node), error),
-						}
-					}
+					Some(AttributeValue::Literal(classes)) => match class::check(classes) {
+						Ok(()) => plan.class = Some(self.ui.theme.expand(classes)),
+						Err(error) => self.note(Some(node), error),
+					},
 					// Classes that follow variables, such as
 					// `{left < 0 ? "text-negative" : "text-positive"}`.
 					Some(AttributeValue::Expression(expression)) => {
@@ -1143,14 +1130,12 @@ impl Pass {
 		};
 
 		match class {
-			Some(classes) => {
-				match element.try_class(classes) {
-					Ok(element) => element,
-					Err(error) => {
-						self.failure(Some(node), format!("<{}> `class`: {error}", component.name))
-					}
+			Some(classes) => match element.try_class(classes) {
+				Ok(element) => element,
+				Err(error) => {
+					self.failure(Some(node), format!("<{}> `class`: {error}", component.name))
 				}
-			}
+			},
 			None => element,
 		}
 	}
@@ -1201,14 +1186,11 @@ fn collect_expressions(nodes: &[Node], out: &mut Vec<(String, Node)>) {
 fn evaluate_all(ui: &Inner, formulas: &[Result<Arc<Expr>, String>]) -> Vec<Result<Value, String>> {
 	formulas
 		.iter()
-		.map(|formula| {
-			match formula {
-				Ok(expr) => {
-					expr.eval(&ui.store, &mut ui.budget())
-						.map_err(|error| error.to_string())
-				}
-				Err(error) => Err(error.clone()),
-			}
+		.map(|formula| match formula {
+			Ok(expr) => expr
+				.eval(&ui.store, &mut ui.budget())
+				.map_err(|error| error.to_string()),
+			Err(error) => Err(error.clone()),
 		})
 		.collect()
 }

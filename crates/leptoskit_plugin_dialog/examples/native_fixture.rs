@@ -62,19 +62,17 @@ mod dialogs {
 		};
 
 		match FileDialog::new(parent, options) {
-			Ok(dialog) => {
-				match futures::executor::block_on(dialog.open_file()) {
-					Some(path) => {
-						format!(
-							"Selected: {}",
-							path.file_name().map_or_else(String::new, |name| {
-								name.to_string_lossy().into_owned()
-							})
-						)
-					}
-					None => "Cancelled".into(),
+			Ok(dialog) => match futures::executor::block_on(dialog.open_file()) {
+				Some(path) => {
+					format!(
+						"Selected: {}",
+						path.file_name().map_or_else(String::new, |name| {
+							name.to_string_lossy().into_owned()
+						})
+					)
 				}
-			}
+				None => "Cancelled".into(),
+			},
 			Err(error) => format!("Dialog failed: {error}"),
 		}
 	}
@@ -88,12 +86,10 @@ mod dialogs {
 			MessageLevel::Info,
 			MessageButtons::OkCancel,
 		) {
-			Ok(dialog) => {
-				match futures::executor::block_on(dialog.show()) {
-					MessageDialogResult::Ok => "Confirmed".into(),
-					_ => "Declined".into(),
-				}
-			}
+			Ok(dialog) => match futures::executor::block_on(dialog.show()) {
+				MessageDialogResult::Ok => "Confirmed".into(),
+				_ => "Declined".into(),
+			},
 			Err(error) => format!("Dialog failed: {error}"),
 		}
 	}

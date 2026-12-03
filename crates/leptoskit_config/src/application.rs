@@ -155,11 +155,9 @@ pub(crate) fn lint_config(
 		frontends: BTreeMap<String, Frontend>,
 		targets: BTreeMap<String, Target>,
 	}
-	let document: Document = toml::from_str(raw).map_err(|source| {
-		ConfigError::Parse {
-			path: path.to_owned(),
-			source,
-		}
+	let document: Document = toml::from_str(raw).map_err(|source| ConfigError::Parse {
+		path: path.to_owned(),
+		source,
 	})?;
 	let Some(name) = requested.or(document.app.default_target.as_deref()) else {
 		return Ok(document.lint);
@@ -323,8 +321,7 @@ impl LeptoskitConfig {
 				.services
 				.iter()
 				.collect::<std::collections::BTreeSet<_>>()
-				.len()
-				!= target.services.len()
+				.len() != target.services.len()
 			{
 				return Err(invalid(format!(
 					"targets.{name}.services contains duplicates"

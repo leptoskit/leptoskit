@@ -71,46 +71,38 @@ pub(crate) fn problem_of(error: &leptoskit::rpc::FnError, seconds_to_reset: i64)
 	use leptoskit::rpc::FnError;
 
 	match error {
-		FnError::Network(_) => {
-			Problem {
-				tone: Tone::Bad,
-				title: "Couldn't reach Notes.",
-				body: "Check your connection and try again.".to_owned(),
-				full: false,
-			}
-		}
+		FnError::Network(_) => Problem {
+			tone: Tone::Bad,
+			title: "Couldn't reach Notes.",
+			body: "Check your connection and try again.".to_owned(),
+			full: false,
+		},
 		FnError::Refused {
 			code, retry_after, ..
-		} if code == leptoskit::rpc::RATE_LIMITED => {
-			Problem {
-				tone: Tone::Warn,
-				title: "That's a lot of new people from your network.",
-				body: format!(
-					"The demo hands out a few an hour to each network. Try again {}.",
-					wait_words(*retry_after)
-				),
-				full: false,
-			}
-		}
-		FnError::Refused { code, .. } if code == crate::ops::FULL => {
-			Problem {
-				tone: Tone::Warn,
-				title: "Today's demo is full.",
-				body: format!(
-					"It has handed out all of today's people. It opens again at 00:00 UTC, in {}.",
-					countdown_text(seconds_to_reset)
-				),
-				full: true,
-			}
-		}
-		_ => {
-			Problem {
-				tone: Tone::Bad,
-				title: "That choice didn't go through.",
-				body: "Reload the page and try again.".to_owned(),
-				full: false,
-			}
-		}
+		} if code == leptoskit::rpc::RATE_LIMITED => Problem {
+			tone: Tone::Warn,
+			title: "That's a lot of new people from your network.",
+			body: format!(
+				"The demo hands out a few an hour to each network. Try again {}.",
+				wait_words(*retry_after)
+			),
+			full: false,
+		},
+		FnError::Refused { code, .. } if code == crate::ops::FULL => Problem {
+			tone: Tone::Warn,
+			title: "Today's demo is full.",
+			body: format!(
+				"It has handed out all of today's people. It opens again at 00:00 UTC, in {}.",
+				countdown_text(seconds_to_reset)
+			),
+			full: true,
+		},
+		_ => Problem {
+			tone: Tone::Bad,
+			title: "That choice didn't go through.",
+			body: "Reload the page and try again.".to_owned(),
+			full: false,
+		},
 	}
 }
 

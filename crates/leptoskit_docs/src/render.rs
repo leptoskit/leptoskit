@@ -326,15 +326,13 @@ impl<'d> Walker<'d, '_> {
 				let children = self.children(node, tight);
 				self.prose(" ");
 				match item.checked {
-					Some(checked) => {
-						view! {
-							<li class="lk-task">
-								<input type="checkbox" disabled=true checked=checked />
-								{children}
-							</li>
-						}
-						.into_any()
+					Some(checked) => view! {
+						<li class="lk-task">
+							<input type="checkbox" disabled=true checked=checked />
+							{children}
+						</li>
 					}
+					.into_any(),
 					None => html::li().child(children).into_any(),
 				}
 			}
@@ -365,34 +363,28 @@ impl<'d> Walker<'d, '_> {
 			Node::Image(image) => self.image(&image.url, &image.alt, image.title.as_deref(), at),
 			Node::ImageReference(reference) => {
 				match self.definitions.get(reference.identifier.as_str()) {
-					Some(definition) => {
-						self.image(
-							&definition.url,
-							&reference.alt,
-							definition.title.as_deref(),
-							at,
-						)
-					}
+					Some(definition) => self.image(
+						&definition.url,
+						&reference.alt,
+						definition.title.as_deref(),
+						at,
+					),
 					None => reference.alt.clone().into_any(),
 				}
 			}
 			Node::FootnoteReference(reference) => self.footnote_reference(&reference.identifier),
-			Node::MdxJsxFlowElement(element) => {
-				self.element(
-					element.name.as_deref(),
-					&element.attributes,
-					&element.children,
-					at,
-				)
-			}
-			Node::MdxJsxTextElement(element) => {
-				self.element(
-					element.name.as_deref(),
-					&element.attributes,
-					&element.children,
-					at,
-				)
-			}
+			Node::MdxJsxFlowElement(element) => self.element(
+				element.name.as_deref(),
+				&element.attributes,
+				&element.children,
+				at,
+			),
+			Node::MdxJsxTextElement(element) => self.element(
+				element.name.as_deref(),
+				&element.attributes,
+				&element.children,
+				at,
+			),
 			// The parse options turn every other construct off.
 			_ => {
 				self.diagnostics
@@ -492,12 +484,10 @@ impl<'d> Walker<'d, '_> {
 	/// such as `[!TIP]`.
 	fn blockquote(&mut self, quote: &'d mdast::Blockquote) -> AnyView {
 		let alert = match quote.children.first() {
-			Some(Node::Paragraph(paragraph)) => {
-				match paragraph.children.first() {
-					Some(Node::Text(text)) => alert(&text.value),
-					_ => None,
-				}
-			}
+			Some(Node::Paragraph(paragraph)) => match paragraph.children.first() {
+				Some(Node::Text(text)) => alert(&text.value),
+				_ => None,
+			},
 			_ => None,
 		};
 
@@ -886,12 +876,10 @@ fn only_elements(paragraph: &Node) -> bool {
 	children
 		.iter()
 		.any(|child| matches!(child, Node::MdxJsxTextElement(element) if element.name.is_some()))
-		&& children.iter().all(|child| {
-			match child {
-				Node::MdxJsxTextElement(element) => element.name.is_some(),
-				Node::Text(text) => text.value.trim().is_empty(),
-				_ => false,
-			}
+		&& children.iter().all(|child| match child {
+			Node::MdxJsxTextElement(element) => element.name.is_some(),
+			Node::Text(text) => text.value.trim().is_empty(),
+			_ => false,
 		})
 }
 

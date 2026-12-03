@@ -95,12 +95,10 @@ pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Optio
 		.map(|(index, slot)| {
 			let candidate = match slot.key {
 				Some(key) => finder.find(key),
-				None => {
-					previous
-						.get(index)
-						.filter(|old| old.key.is_none())
-						.map(|_| index)
-				}
+				None => previous
+					.get(index)
+					.filter(|old| old.key.is_none())
+					.map(|_| index),
 			};
 			let found = candidate.filter(|&old| !claimed[old] && previous[old].kind == slot.kind);
 
@@ -242,11 +240,9 @@ mod tests {
 
 	fn keyed(keys: &[u64]) -> Vec<Slot> {
 		keys.iter()
-			.map(|&key| {
-				Slot {
-					key: Key::new(key),
-					kind: NativeKind::View,
-				}
+			.map(|&key| Slot {
+				key: Key::new(key),
+				kind: NativeKind::View,
 			})
 			.collect()
 	}

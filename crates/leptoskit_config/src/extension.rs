@@ -393,21 +393,17 @@ impl ExtensionConfig {
 			self.new_tab
 				.as_ref()
 				.map(|page| page.surface("new_tab", "extension.new_tab.route")),
-			devtools.map(|devtools| {
-				PageSurface {
-					name: "devtools",
-					setting: "extension.devtools_page.route",
-					route: devtools.route.as_str(),
-					browsers: devtools.browsers.as_deref(),
-				}
+			devtools.map(|devtools| PageSurface {
+				name: "devtools",
+				setting: "extension.devtools_page.route",
+				route: devtools.route.as_str(),
+				browsers: devtools.browsers.as_deref(),
 			}),
-			devtools.map(|devtools| {
-				PageSurface {
-					name: "devtools_panel",
-					setting: "extension.devtools_page.panel",
-					route: devtools.panel.as_str(),
-					browsers: devtools.browsers.as_deref(),
-				}
+			devtools.map(|devtools| PageSurface {
+				name: "devtools_panel",
+				setting: "extension.devtools_page.panel",
+				route: devtools.panel.as_str(),
+				browsers: devtools.browsers.as_deref(),
 			}),
 		]
 		.into_iter()
@@ -865,8 +861,7 @@ id = "inspector@example.com"
 
 	#[test]
 	fn browser_settings_are_checked() {
-		let base =
-			"[app]\nplatforms = [\"extension\"]\ndefault_platform = \"extension\"\n		            \
+		let base = "[app]\nplatforms = [\"extension\"]\ndefault_platform = \"extension\"\n		            \
 			 [native]\npackage_id = \"com.example.notes\"\n[extension]\n";
 		let surface = "[extension.popup]\nroute = \"/popup\"\n";
 

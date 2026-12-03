@@ -1341,18 +1341,14 @@ async fn signed_in_ago(app: &App, minutes: i64) -> leptoskit_db::Timestamp {
 /// to come back would be.
 async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit_db::Timestamp {
 	let (table, value) = match app.db.dialect() {
-		leptoskit_db::Dialect::Postgres => {
-			(
-				"auth.sessions",
-				format!("'{}'::timestamptz", then.to_rfc3339()),
-			)
-		}
-		leptoskit_db::Dialect::Sqlite => {
-			(
-				"auth_sessions",
-				format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
-			)
-		}
+		leptoskit_db::Dialect::Postgres => (
+			"auth.sessions",
+			format!("'{}'::timestamptz", then.to_rfc3339()),
+		),
+		leptoskit_db::Dialect::Sqlite => (
+			"auth_sessions",
+			format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+		),
 	};
 	app.db
 		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))

@@ -28,8 +28,7 @@ fn the_original_brand_scene_renders_moves_and_stops_for_reduced_motion() {
 			.0
 			.iter()
 			.filter(|pixel| pixel[3] > 0)
-			.count()
-			> 4000
+			.count() > 4000
 	);
 	let moved = player
 		.render(Duration::from_millis(100), 128, 128)

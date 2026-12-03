@@ -115,12 +115,10 @@ async fn run<H: Host>(
 			};
 			let incoming = match message {
 				Message::Text(text) => read(text.as_str()),
-				Message::Binary(bytes) => {
-					match std::str::from_utf8(&bytes) {
-						Ok(text) => read(text),
-						Err(_) => continue,
-					}
-				}
+				Message::Binary(bytes) => match std::str::from_utf8(&bytes) {
+					Ok(text) => read(text),
+					Err(_) => continue,
+				},
 				Message::Close(_) => break,
 				Message::Ping(_) | Message::Pong(_) => continue,
 			};
@@ -167,10 +165,8 @@ pub(crate) fn read(text: &str) -> Incoming {
 
 	match serde_json::from_str::<ClientFrame>(text) {
 		Ok(frame) => Incoming::Frame(frame),
-		Err(error) => {
-			Incoming::Invalid(WireError::invalid(format!(
-				"the frame doesn't parse: {error}"
-			)))
-		}
+		Err(error) => Incoming::Invalid(WireError::invalid(format!(
+			"the frame doesn't parse: {error}"
+		))),
 	}
 }

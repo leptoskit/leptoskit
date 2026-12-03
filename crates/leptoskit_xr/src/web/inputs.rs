@@ -48,12 +48,10 @@ fn input(id: u32, source: &JsValue, xr_frame: &JsValue, space: &JsValue) -> Opti
 		js::items(&js::get(&gamepad, "buttons"))
 			.iter()
 			.take(InputSource::MAX_BUTTONS)
-			.map(|button| {
-				Button {
-					pressed: js::get(&button, "pressed").as_bool() == Some(true),
-					touched: js::get(&button, "touched").as_bool() == Some(true),
-					value: js::number(&button, "value").unwrap_or(0.0) as f32,
-				}
+			.map(|button| Button {
+				pressed: js::get(&button, "pressed").as_bool() == Some(true),
+				touched: js::get(&button, "touched").as_bool() == Some(true),
+				value: js::number(&button, "value").unwrap_or(0.0) as f32,
 			})
 			.collect()
 	};

@@ -87,13 +87,11 @@ impl PixelBuffer {
 				let base = CVPixelBufferGetBaseAddressOfPlane(buffer, index).cast::<u8>();
 				let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, index);
 				let height = CVPixelBufferGetHeightOfPlane(buffer, index);
-				(!base.is_null()).then(|| {
-					ImagePlane {
-						width: CVPixelBufferGetWidthOfPlane(buffer, index) as u32,
-						height: height as u32,
-						row_stride: stride as u32,
-						data: Arc::from(std::slice::from_raw_parts(base, stride * height)),
-					}
+				(!base.is_null()).then(|| ImagePlane {
+					width: CVPixelBufferGetWidthOfPlane(buffer, index) as u32,
+					height: height as u32,
+					row_stride: stride as u32,
+					data: Arc::from(std::slice::from_raw_parts(base, stride * height)),
 				})
 			};
 			let planes = (CVPixelBufferGetPlaneCount(buffer) == 2)
@@ -440,15 +438,13 @@ fn tracking(camera: &ARCamera) -> TrackingState {
 
 	match state {
 		ARTrackingState::Normal => TrackingState::Normal,
-		ARTrackingState::Limited => {
-			TrackingState::Limited(match reason {
-				ARTrackingStateReason::Initializing => LimitedReason::Initializing,
-				ARTrackingStateReason::ExcessiveMotion => LimitedReason::ExcessiveMotion,
-				ARTrackingStateReason::InsufficientFeatures => LimitedReason::InsufficientFeatures,
-				ARTrackingStateReason::Relocalizing => LimitedReason::Relocalizing,
-				_ => LimitedReason::Unknown,
-			})
-		}
+		ARTrackingState::Limited => TrackingState::Limited(match reason {
+			ARTrackingStateReason::Initializing => LimitedReason::Initializing,
+			ARTrackingStateReason::ExcessiveMotion => LimitedReason::ExcessiveMotion,
+			ARTrackingStateReason::InsufficientFeatures => LimitedReason::InsufficientFeatures,
+			ARTrackingStateReason::Relocalizing => LimitedReason::Relocalizing,
+			_ => LimitedReason::Unknown,
+		}),
 		_ => TrackingState::NotAvailable,
 	}
 }
@@ -543,12 +539,10 @@ fn depth(frame: &ARFrame, display_transform: Affine2) -> Option<DepthImage> {
 		.map(|(width, height, row_stride, bytes)| {
 			let scaled: Vec<u8> = bytes
 				.iter()
-				.map(|level| {
-					match level {
-						0 => 0,
-						1 => 128,
-						_ => 255,
-					}
+				.map(|level| match level {
+					0 => 0,
+					1 => 128,
+					_ => 255,
 				})
 				.collect();
 			ImagePlane {

@@ -471,11 +471,9 @@ pub extern "system" fn Java_dev_leptoskit_widgets_WidgetHost_nativeEvent(
 		}
 		3 => NativeEvent::Focus,
 		4 => NativeEvent::Blur,
-		5 => {
-			NativeEvent::Toggle {
-				checked: value != 0.0,
-			}
-		}
+		5 => NativeEvent::Toggle {
+			checked: value != 0.0,
+		},
 		6 => {
 			let Some(slider) = props.slider else {
 				return;

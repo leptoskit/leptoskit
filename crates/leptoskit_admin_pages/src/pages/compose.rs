@@ -290,15 +290,12 @@ impl Writing {
 			)]
 			let mut next = self.composing(|composing| composing.drawer());
 			let tab = workings.ask.get_untracked();
-			let change = page.with_untracked(|page| {
-				match page {
-					crate::model::Page::Composer(composer) => {
-						composer.drawers.first().and_then(|before| {
-							crate::analytics::swap::mark(before, &mut next, &tab)
-						})
-					}
-					_ => None,
-				}
+			let change = page.with_untracked(|page| match page {
+				crate::model::Page::Composer(composer) => composer
+					.drawers
+					.first()
+					.and_then(|before| crate::analytics::swap::mark(before, &mut next, &tab)),
+				_ => None,
 			});
 			page.update(|page| {
 				if let crate::model::Page::Composer(composer) = page {
@@ -560,15 +557,13 @@ pub(crate) fn link_note(link: &str, app_host: Option<&str>) -> Option<(Tone, Str
 
 	match app_host {
 		Some(app) if host.eq_ignore_ascii_case(app) => None,
-		Some(app) => {
-			Some((
-				Tone::Warn,
-				format!(
-					"This link leaves {app}: a tap opens {host}. The web receiver only opens \
+		Some(app) => Some((
+			Tone::Warn,
+			format!(
+				"This link leaves {app}: a tap opens {host}. The web receiver only opens \
 					 links on your own site."
-				),
-			))
-		}
+			),
+		)),
 		None => None,
 	}
 }
@@ -606,12 +601,10 @@ fn number_problem(text: &str, most: u32, what: &str) -> Option<String> {
 
 	match text.parse::<u32>() {
 		Ok(value) if value <= most => None,
-		_ => {
-			Some(format!(
-				"{what} is a whole number from 0 to {}. It isn't saved until it is.",
-				thousands(u64::from(most))
-			))
-		}
+		_ => Some(format!(
+			"{what} is a whole number from 0 to {}. It isn't saved until it is.",
+			thousands(u64::from(most))
+		)),
 	}
 }
 
@@ -756,16 +749,14 @@ pub(crate) fn composing<R>(
 ) -> R {
 	match writing {
 		Some(writing) => writing.composing(draw),
-		None => {
-			draw(&Composing {
-				id: &draft.id,
-				revision: draft.revision,
-				by: &draft.by,
-				held: &draft.held,
-				proofs: &draft.proofs,
-				estimate: &draft.estimate,
-			})
-		}
+		None => draw(&Composing {
+			id: &draft.id,
+			revision: draft.revision,
+			by: &draft.by,
+			held: &draft.held,
+			proofs: &draft.proofs,
+			estimate: &draft.estimate,
+		}),
 	}
 }
 
@@ -908,12 +899,10 @@ fn input(writing: Option<Writing>, editable: bool, value: &str, set: Put, lines:
 	let field = field.class(INPUT).value(value.to_owned()).enabled(editable);
 
 	match writing {
-		Some(writing) if editable => {
-			field.on_change(move |text| {
-				let text = text.to_owned();
-				writing.edit(move |message| set(message, text));
-			})
-		}
+		Some(writing) if editable => field.on_change(move |text| {
+			let text = text.to_owned();
+			writing.edit(move |message| set(message, text));
+		}),
 		_ => field,
 	}
 }

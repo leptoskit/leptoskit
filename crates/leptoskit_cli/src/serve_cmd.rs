@@ -170,11 +170,9 @@ fn start_services(
 			.db
 			.as_ref()
 			.and_then(|db| std::env::var(&db.url_env).ok())
-			.map(|url| {
-				crate::services::run::AppDatabase {
-					url,
-					dev_server: false,
-				}
+			.map(|url| crate::services::run::AppDatabase {
+				url,
+				dev_server: false,
 			}),
 		tokens: &tokens,
 	};

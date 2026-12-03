@@ -162,11 +162,9 @@ pub(crate) async fn waitlist(cx: &rpc::QueryCx) -> rpc::Result<Vec<WaitlistEntry
 	// first without one unbounded read.
 	loop {
 		let page = WaitlistEntry::query()
-			.filter(|row| {
-				match after {
-					Some(after) => row.id.gt(after),
-					None => row.id.is_not_null(),
-				}
+			.filter(|row| match after {
+				Some(after) => row.id.gt(after),
+				None => row.id.is_not_null(),
 			})
 			.order_by(|row| row.id.asc())
 			.limit(ENTRY_BATCH)
@@ -253,19 +251,17 @@ pub(crate) async fn admit_from_waitlist(
 	let mut organization =
 		super::personal::ensure_in_tx(cx.tx(), services, account, &client, plan.is_none()).await?;
 	let outcome = match &plan {
-		Some(plan) => {
-			Some(
-				super::plans::grant_on_admission(
-					cx.tx(),
-					services,
-					&mut organization,
-					plan,
-					days,
-					operator,
-				)
-				.await?,
+		Some(plan) => Some(
+			super::plans::grant_on_admission(
+				cx.tx(),
+				services,
+				&mut organization,
+				plan,
+				days,
+				operator,
 			)
-		}
+			.await?,
+		),
 		None => None,
 	};
 	let (woke, skipped) = match outcome {

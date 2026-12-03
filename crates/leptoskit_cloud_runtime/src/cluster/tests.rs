@@ -184,13 +184,11 @@ fn errors_discard_api_bodies() {
 
 #[test]
 fn logs_are_sorted_and_bounded() {
-	let line = |at_millis| {
-		LogLine {
-			process: "app".into(),
-			pod: Some("pod".into()),
-			at_millis,
-			message: "hello".into(),
-		}
+	let line = |at_millis| LogLine {
+		process: "app".into(),
+		pod: Some("pod".into()),
+		at_millis,
+		message: "hello".into(),
 	};
 	let lines = bound_logs(vec![line(1), line(3), line(2)], 2, LOG_BYTES);
 	assert_eq!(
@@ -715,11 +713,9 @@ async fn egress_bytes_scrapes_prometheus_metrics_and_falls_back_to_kubelet_on_er
 	let prom_addr = prom_listener.local_addr().unwrap();
 	let prom_app = Router::new()
 		.fallback(any(
-			|State(state): State<Arc<Mutex<(StatusCode, String)>>>| {
-				async move {
-					let (status, body) = state.lock().unwrap().clone();
-					(status, body).into_response()
-				}
+			|State(state): State<Arc<Mutex<(StatusCode, String)>>>| async move {
+				let (status, body) = state.lock().unwrap().clone();
+				(status, body).into_response()
 			},
 		))
 		.with_state(prom_state.clone());

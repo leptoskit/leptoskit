@@ -780,13 +780,11 @@ mod tests {
 			params: refs
 				.iter()
 				.enumerate()
-				.map(|(index, reference)| {
-					ApiParam {
-						name: format!("arg{index}"),
-						docs: String::new(),
-						schema: schema_of(reference),
-						required: true,
-					}
+				.map(|(index, reference)| ApiParam {
+					name: format!("arg{index}"),
+					docs: String::new(),
+					schema: schema_of(reference),
+					required: true,
 				})
 				.collect(),
 			output_schema: schema_of("Todo"),

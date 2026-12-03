@@ -138,11 +138,9 @@ fn undeclared(table: Option<&str>) -> String {
 				 record it; add `reads(…)` to its `#[db::view]`"
 			)
 		}
-		None => {
-			"a tracked read can't run SQL that doesn't declare the tables it reads; use \
+		None => "a tracked read can't run SQL that doesn't declare the tables it reads; use \
 			 `Statement::reads`"
-				.to_string()
-		}
+			.to_string(),
 	}
 }
 

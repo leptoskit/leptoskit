@@ -31,12 +31,10 @@ pub(crate) fn path() -> String {
 /// The first series' daily values, when the trend came back.
 fn values(answer: Result<&QueryResult, &String>) -> Option<Vec<f64>> {
 	match answer {
-		Ok(QueryResult::Trends(result)) => {
-			result
-				.series
-				.first()
-				.map(|series| series.buckets.iter().map(|bucket| bucket.value).collect())
-		}
+		Ok(QueryResult::Trends(result)) => result
+			.series
+			.first()
+			.map(|series| series.buckets.iter().map(|bucket| bucket.value).collect()),
 		_ => None,
 	}
 }
@@ -177,20 +175,18 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 		.previous
 		.is_some_and(|previous| previous > 0.0);
 	let delta = |metric: &Metric| compared.then(|| format::delta(metric.delta)).flatten();
-	let points = |metric: &Metric| {
-		match (metric.previous, metric.delta) {
-			(Some(previous), Some(_)) if compared => {
-				let change = (metric.value - previous) * 100.0;
-				Some(if change.abs() < 0.05 {
-					"= no change".to_owned()
-				} else if change > 0.0 {
-					format!("▲ {change:.1} pts")
-				} else {
-					format!("▼ {:.1} pts", -change)
-				})
-			}
-			_ => None,
+	let points = |metric: &Metric| match (metric.previous, metric.delta) {
+		(Some(previous), Some(_)) if compared => {
+			let change = (metric.value - previous) * 100.0;
+			Some(if change.abs() < 0.05 {
+				"= no change".to_owned()
+			} else if change > 0.0 {
+				format!("▲ {change:.1} pts")
+			} else {
+				format!("▼ {:.1} pts", -change)
+			})
 		}
+		_ => None,
 	};
 
 	let tiles = View()

@@ -109,13 +109,11 @@ impl Body {
 	pub fn form(fields: &[(&str, &str)]) -> Self {
 		let encode = |text: &str| {
 			text.bytes()
-				.map(|byte| {
-					match byte {
-						b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-							char::from(byte).to_string()
-						}
-						_ => format!("%{byte:02X}"),
+				.map(|byte| match byte {
+					b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+						char::from(byte).to_string()
 					}
+					_ => format!("%{byte:02X}"),
 				})
 				.collect::<String>()
 		};
@@ -245,11 +243,9 @@ impl Http {
 					request = request.header(*name, *value);
 				}
 				match body {
-					Some(body) => {
-						request
-							.header("content-type", body.content_type.as_str())
-							.send(body.bytes.as_slice())
-					}
+					Some(body) => request
+						.header("content-type", body.content_type.as_str())
+						.send(body.bytes.as_slice()),
 					None => request.send_empty(),
 				}
 			}

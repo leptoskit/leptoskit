@@ -31,11 +31,9 @@ fn render(route: impl Into<Route>) -> Vec<String> {
 		.backend()
 		.log()
 		.iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { props, .. } => props.text.clone(),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { props, .. } => props.text.clone(),
+			_ => None,
 		})
 		.collect()
 }

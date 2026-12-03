@@ -81,13 +81,11 @@ impl Consent {
 			match (self.details.data(), self.details.error()) {
 				(Some(request), _) => self.ask(&request),
 
-				(None, Some(error)) if error.error == "not_found" => {
-					Alert(
-						"This request has expired or was already answered. Go back to the app and \
+				(None, Some(error)) if error.error == "not_found" => Alert(
+					"This request has expired or was already answered. Go back to the app and \
 						 start again.",
-					)
-					.class("text-sm text-rose-300")
-				}
+				)
+				.class("text-sm text-rose-300"),
 
 				(None, Some(error)) => self.unreachable(&error),
 				(None, None) => Status("Loading…").class("text-slate-300"),

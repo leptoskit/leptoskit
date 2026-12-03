@@ -153,12 +153,10 @@ fn text(value: Value) -> String {
 			)
 		}
 
-		other => {
-			Timestamp::from_value(other.clone()).map_or_else(
-				|_| format!("{other:?}"),
-				|at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
-			)
-		}
+		other => Timestamp::from_value(other.clone()).map_or_else(
+			|_| format!("{other:?}"),
+			|at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
+		),
 	}
 }
 

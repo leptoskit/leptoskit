@@ -303,11 +303,9 @@ impl Site {
 
 		let outline = pages
 			.iter()
-			.map(|(chapter, ..)| {
-				layout::Neighbour {
-					title: &chapter.title,
-					output: output_path(chapter.path.as_deref().expect("pages have paths")),
-				}
+			.map(|(chapter, ..)| layout::Neighbour {
+				title: &chapter.title,
+				output: output_path(chapter.path.as_deref().expect("pages have paths")),
 			})
 			.collect::<Vec<_>>();
 		let page_count = pages.len();
@@ -476,20 +474,16 @@ impl Site {
 	) -> Option<String> {
 		match classify(url) {
 			Target::External => None,
-			Target::Local => {
-				Some(
-					"a local address only works on the reader's own machine; write it as inline \
+			Target::Local => Some(
+				"a local address only works on the reader's own machine; write it as inline \
 					 code"
-						.to_owned(),
-				)
-			}
-			Target::Absolute => {
-				Some(
-					"absolute paths break when the site is served from a subdirectory; use a \
+					.to_owned(),
+			),
+			Target::Absolute => Some(
+				"absolute paths break when the site is served from a subdirectory; use a \
 					 relative path"
-						.to_owned(),
-				)
-			}
+					.to_owned(),
+			),
 			Target::Relative { path, anchor } => {
 				let target = if path.is_empty() {
 					Some(source.to_owned())

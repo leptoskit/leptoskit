@@ -82,36 +82,30 @@ pub(crate) async fn campaign(
 	);
 	let scheduled = shows.is_some_and(|at| at > now);
 	let (status, byline) = match campaign.state {
-		CampaignState::Draft => {
-			(
-				(Tone::Info, "Draft".to_owned()),
-				format!(
-					"Saved {} by {}",
-					super::ago(campaign.updated_at, now),
-					campaign.updated_by
-				),
-			)
-		}
-		CampaignState::Archived => {
-			(
-				(Tone::Info, "Archived".to_owned()),
-				format!(
-					"Archived; last changed {} by {}",
-					super::ago(campaign.updated_at, now),
-					campaign.updated_by
-				),
-			)
-		}
-		CampaignState::Cancelled => {
-			(
-				(Tone::Warn, "Cancelled".to_owned()),
-				format!(
-					"Cancelled {} by {}",
-					super::ago(campaign.cancelled_at.unwrap_or(campaign.updated_at), now),
-					campaign.cancelled_by.as_deref().unwrap_or("someone")
-				),
-			)
-		}
+		CampaignState::Draft => (
+			(Tone::Info, "Draft".to_owned()),
+			format!(
+				"Saved {} by {}",
+				super::ago(campaign.updated_at, now),
+				campaign.updated_by
+			),
+		),
+		CampaignState::Archived => (
+			(Tone::Info, "Archived".to_owned()),
+			format!(
+				"Archived; last changed {} by {}",
+				super::ago(campaign.updated_at, now),
+				campaign.updated_by
+			),
+		),
+		CampaignState::Cancelled => (
+			(Tone::Warn, "Cancelled".to_owned()),
+			format!(
+				"Cancelled {} by {}",
+				super::ago(campaign.cancelled_at.unwrap_or(campaign.updated_at), now),
+				campaign.cancelled_by.as_deref().unwrap_or("someone")
+			),
+		),
 		CampaignState::Launched => {
 			let status = report.as_ref().map_or_else(
 				|| (Tone::Good, "Sent".to_owned()),
@@ -360,24 +354,20 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 					.to_owned(),
 			}
 		}
-		SendState::Cancelled => {
-			Fanout {
-				done: as_f64(done),
-				total: as_f64(targeted),
-				text: format!("{} of {}", super::thousands(done), super::people(targeted)),
-				detail: "Cancelled: whatever nobody had seen yet was stopped.".to_owned(),
-			}
-		}
-		SendState::Complete => {
-			Fanout {
-				done: as_f64(done),
-				total: as_f64(targeted),
-				text: format!("{} of {}", super::thousands(done), super::people(targeted)),
-				detail: "Complete: everyone the audience matched got an inbox row, or was skipped \
+		SendState::Cancelled => Fanout {
+			done: as_f64(done),
+			total: as_f64(targeted),
+			text: format!("{} of {}", super::thousands(done), super::people(targeted)),
+			detail: "Cancelled: whatever nobody had seen yet was stopped.".to_owned(),
+		},
+		SendState::Complete => Fanout {
+			done: as_f64(done),
+			total: as_f64(targeted),
+			text: format!("{} of {}", super::thousands(done), super::people(targeted)),
+			detail: "Complete: everyone the audience matched got an inbox row, or was skipped \
 				         for opting out."
-					.to_owned(),
-			}
-		}
+				.to_owned(),
+		},
 	};
 	let people = vec![
 		Step {
@@ -527,97 +517,67 @@ fn reads(report: &SendSummary) -> (Vec<u64>, (String, String)) {
 /// What a reason code means, and what to do about it.
 pub(crate) fn reason_words(reason: DeliveryReason) -> (&'static str, &'static str) {
 	match reason {
-		DeliveryReason::EndpointRevoked => {
-			(
-				"The device was signed out or removed before the push went.",
-				"Nothing: the person will get it in their inbox.",
-			)
-		}
-		DeliveryReason::EndpointUnavailable => {
-			(
-				"The device was already marked gone by an earlier push.",
-				"Nothing: it stops being counted once its app enrolls again.",
-			)
-		}
-		DeliveryReason::Expired => {
-			(
-				"The message expired before it could be pushed.",
-				"Give it a later expiry, or send sooner.",
-			)
-		}
+		DeliveryReason::EndpointRevoked => (
+			"The device was signed out or removed before the push went.",
+			"Nothing: the person will get it in their inbox.",
+		),
+		DeliveryReason::EndpointUnavailable => (
+			"The device was already marked gone by an earlier push.",
+			"Nothing: it stops being counted once its app enrolls again.",
+		),
+		DeliveryReason::Expired => (
+			"The message expired before it could be pushed.",
+			"Give it a later expiry, or send sooner.",
+		),
 		DeliveryReason::Cancelled => ("The send was cancelled first.", "Nothing."),
-		DeliveryReason::OptedOut => {
-			(
-				"The person opted out of the category after it was queued.",
-				"Nothing: their choice wins.",
-			)
-		}
-		DeliveryReason::TransportUnavailable => {
-			(
-				"This server has no credentials for the platform.",
-				"Configure the platform's push credentials on the service.",
-			)
-		}
-		DeliveryReason::Paused => {
-			(
-				"Pushes were paused when it was due.",
-				"Check the service's push allowance, then send again.",
-			)
-		}
-		DeliveryReason::Oversized => {
-			(
-				"The message is too large for the provider, even trimmed.",
-				"Shorten the title, body, or data.",
-			)
-		}
-		DeliveryReason::Unregistered => {
-			(
-				"The provider says the device token no longer exists.",
-				"Nothing: the device was marked gone and won't be pushed again.",
-			)
-		}
-		DeliveryReason::ProviderRejected => {
-			(
-				"The provider refused the message as malformed.",
-				"Check the message's options against the platform's limits.",
-			)
-		}
-		DeliveryReason::AttemptsExhausted => {
-			(
-				"Every attempt failed before the provider took it.",
-				"Check the provider's status; the person still has it in their inbox.",
-			)
-		}
-		DeliveryReason::HorizonExceeded => {
-			(
-				"The push's delivery window ended before it went.",
-				"Give the push a longer lifetime, or send sooner.",
-			)
-		}
-		DeliveryReason::RetryOverflow => {
-			(
-				"The next retry's time couldn't be worked out.",
-				"Report it: this is a bug in the service.",
-			)
-		}
-		DeliveryReason::OperatorConfiguration => {
-			(
-				"The provider refused this server's credentials or project for the device.",
-				"Check the key, topic, environment, or project the platform is configured with.",
-			)
-		}
-		DeliveryReason::SubscriptionUnusable => {
-			(
-				"The browser's subscription can't be encrypted to.",
-				"Nothing: the browser needs to subscribe again.",
-			)
-		}
-		DeliveryReason::PlatformUnsupported => {
-			(
-				"The platform can't take this kind of message: a silent one to a browser.",
-				"Send browsers a visible notification instead.",
-			)
-		}
+		DeliveryReason::OptedOut => (
+			"The person opted out of the category after it was queued.",
+			"Nothing: their choice wins.",
+		),
+		DeliveryReason::TransportUnavailable => (
+			"This server has no credentials for the platform.",
+			"Configure the platform's push credentials on the service.",
+		),
+		DeliveryReason::Paused => (
+			"Pushes were paused when it was due.",
+			"Check the service's push allowance, then send again.",
+		),
+		DeliveryReason::Oversized => (
+			"The message is too large for the provider, even trimmed.",
+			"Shorten the title, body, or data.",
+		),
+		DeliveryReason::Unregistered => (
+			"The provider says the device token no longer exists.",
+			"Nothing: the device was marked gone and won't be pushed again.",
+		),
+		DeliveryReason::ProviderRejected => (
+			"The provider refused the message as malformed.",
+			"Check the message's options against the platform's limits.",
+		),
+		DeliveryReason::AttemptsExhausted => (
+			"Every attempt failed before the provider took it.",
+			"Check the provider's status; the person still has it in their inbox.",
+		),
+		DeliveryReason::HorizonExceeded => (
+			"The push's delivery window ended before it went.",
+			"Give the push a longer lifetime, or send sooner.",
+		),
+		DeliveryReason::RetryOverflow => (
+			"The next retry's time couldn't be worked out.",
+			"Report it: this is a bug in the service.",
+		),
+		DeliveryReason::OperatorConfiguration => (
+			"The provider refused this server's credentials or project for the device.",
+			"Check the key, topic, environment, or project the platform is configured with.",
+		),
+		DeliveryReason::SubscriptionUnusable => (
+			"The browser's subscription can't be encrypted to.",
+			"Nothing: the browser needs to subscribe again.",
+		),
+		DeliveryReason::PlatformUnsupported => (
+			"The platform can't take this kind of message: a silent one to a browser.",
+			"Send browsers a visible notification instead.",
+		),
 	}
 }
 

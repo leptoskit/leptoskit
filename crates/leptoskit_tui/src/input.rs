@@ -440,14 +440,12 @@ fn scroll_to(backend: &mut TuiBackend, id: NodeId, y: f32) -> Vec<Dispatch> {
 	let _ = backend.scroll_by(id, 0.0, target - current.y);
 	backend
 		.scroll(id)
-		.map(|scroll| {
-			Dispatch {
-				node: id,
-				event: NativeEvent::Scroll {
-					offset_x: scroll.x,
-					offset_y: scroll.y,
-				},
-			}
+		.map(|scroll| Dispatch {
+			node: id,
+			event: NativeEvent::Scroll {
+				offset_x: scroll.x,
+				offset_y: scroll.y,
+			},
 		})
 		.into_iter()
 		.collect()
@@ -734,22 +732,18 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 
 	let event = match node.kind {
 		NativeKind::Button | NativeKind::Pressable => Some(NativeEvent::Press),
-		NativeKind::Switch | NativeKind::Checkbox => {
-			Some(NativeEvent::Toggle {
-				checked: !node.props.checked.unwrap_or(false),
-			})
-		}
+		NativeKind::Switch | NativeKind::Checkbox => Some(NativeEvent::Toggle {
+			checked: !node.props.checked.unwrap_or(false),
+		}),
 		NativeKind::Radio => Some(NativeEvent::Toggle { checked: true }),
-		NativeKind::Slider => {
-			backend.absolute_frame(hit).and_then(|frame| {
-				slider_click(
-					node.props.slider.unwrap_or_default(),
-					x,
-					frame.x,
-					frame.width,
-				)
-			})
-		}
+		NativeKind::Slider => backend.absolute_frame(hit).and_then(|frame| {
+			slider_click(
+				node.props.slider.unwrap_or_default(),
+				x,
+				frame.x,
+				frame.width,
+			)
+		}),
 		NativeKind::TextInput | NativeKind::PasswordInput => {
 			place_caret(backend, hit, x);
 			None

@@ -104,12 +104,11 @@ impl GoTypes {
 		let analyzed = analyze(schema);
 
 		let base = match analyzed.shape {
-			Shape::Ref(name) => {
-				self.components
-					.get(name)
-					.cloned()
-					.unwrap_or_else(|| "any".to_owned())
-			}
+			Shape::Ref(name) => self
+				.components
+				.get(name)
+				.cloned()
+				.unwrap_or_else(|| "any".to_owned()),
 			Shape::Null => "struct{}".to_owned(),
 			Shape::Boolean => "bool".to_owned(),
 			Shape::Integer { format } => integer_type(format),

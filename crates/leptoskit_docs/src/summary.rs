@@ -152,14 +152,12 @@ fn chapters(list: &Node, diagnostics: &mut Vec<Diagnostic>) -> Vec<Chapter> {
 
 	for item in list.children().into_iter().flatten() {
 		let mut parts = item.children().into_iter().flatten();
-		let Some((title, path)) = parts.next().and_then(|first| {
-			match first {
-				Node::Paragraph(paragraph) if paragraph.children.len() == 1 => {
-					chapter_link(&paragraph.children[0], diagnostics)
-				}
-
-				_ => None,
+		let Some((title, path)) = parts.next().and_then(|first| match first {
+			Node::Paragraph(paragraph) if paragraph.children.len() == 1 => {
+				chapter_link(&paragraph.children[0], diagnostics)
 			}
+
+			_ => None,
 		}) else {
 			diagnostics.push(at(
 				item,
@@ -241,13 +239,12 @@ mod tests {
 
 	#[test]
 	fn reads_parts_chapters_drafts_and_separators() {
-		let summary =
-			Summary::parse(
-				"# Summary\n\n[Introduction](readme.md)\n\n# Guide\n\n- \
+		let summary = Summary::parse(
+			"# Summary\n\n[Introduction](readme.md)\n\n# Guide\n\n- \
 				 [Install](guide/install.md)\n  - [On `macOS`](guide/macos.md)\n- \
 				 [Draft]()\n\n---\n\n[Contributing](contributing.md)\n",
-			)
-			.unwrap();
+		)
+		.unwrap();
 
 		assert_eq!(
 			summary.items,

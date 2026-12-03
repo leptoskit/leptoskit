@@ -77,8 +77,8 @@ fn external_hosts_reuse_the_provider_and_edge_resources_without_a_managed_databa
 	assert!(value["output"]["updates_bucket"].is_null());
 	assert!(value["output"]["backup_bucket"].is_null());
 	assert_eq!(
-		value["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["app"]["config"]
-			["ingress"][0]["service"],
+		value["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["app"]["config"]["ingress"]
+			[0]["service"],
 		"http://127.0.0.1:4701"
 	);
 	assert_eq!(value["output"]["tunnel_token"]["sensitive"], true);
@@ -649,15 +649,13 @@ fn a_raised_connection_limit_starts_postgres_with_it() {
 fn service_database_urls_bind_their_passwords_on_the_private_address() {
 	let root = tempfile::tempdir().unwrap();
 	let project = services_project(root.path(), "first-party");
-	let environment = |name: &str| {
-		match name {
-			"LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_PASSWORD" => Some("p@ss word".to_owned()),
-			"LEPTOSKIT_SERVICE_ANALYTICS_TOKEN"
-			| "LEPTOSKIT_SERVICE_BILLING_TOKEN"
-			| "LEPTOSKIT_SERVICE_CARDS_TOKEN"
-			| "ANALYTICS_GEOIP_KEY" => Some("fixture".to_owned()),
-			_ => None,
-		}
+	let environment = |name: &str| match name {
+		"LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_PASSWORD" => Some("p@ss word".to_owned()),
+		"LEPTOSKIT_SERVICE_ANALYTICS_TOKEN"
+		| "LEPTOSKIT_SERVICE_BILLING_TOKEN"
+		| "LEPTOSKIT_SERVICE_CARDS_TOKEN"
+		| "ANALYTICS_GEOIP_KEY" => Some("fixture".to_owned()),
+		_ => None,
 	};
 	let values = services::values_with(&project, "10.42.0.10", environment).unwrap();
 	assert_eq!(

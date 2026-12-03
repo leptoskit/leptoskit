@@ -621,13 +621,11 @@ impl Page {
 
 		let has_action = match state.stage.get_untracked() {
 			Stage::Lost => true,
-			Stage::Sent => {
-				state.letters.with_untracked(|letters| {
-					letters
-						.last()
-						.is_some_and(|letter| code_in(&letter.subject).is_some())
-				})
-			}
+			Stage::Sent => state.letters.with_untracked(|letters| {
+				letters
+					.last()
+					.is_some_and(|letter| code_in(&letter.subject).is_some())
+			}),
 			Stage::Choose | Stage::Ready => false,
 		};
 
@@ -664,25 +662,21 @@ pub(crate) fn open(shell: &Shell, view: &Arc<SignIn>, state: &State) {
 fn context_line(view: &SignIn) -> Option<Element> {
 	let line = match (&view.flow, &view.identity) {
 		(Flow::Plain, _) => return None,
-		(Flow::Admin | Flow::Switch(_), Some(_)) | (Flow::Admin, None) => {
-			chrome::rich(
-				chrome::SECONDARY,
-				&[("Then you'll go straight back to the Notes admin.", false)],
-			)
-		}
-		(Flow::Switch(current), None) => {
-			chrome::rich(
-				chrome::SECONDARY,
-				&[
-					(
-						"The admin asked Notes who's signing in. Right now that's ",
-						false,
-					),
-					(&format!("{} #{}", current.first_name(), current.tag), true),
-					("; pick Ada to get in.", false),
-				],
-			)
-		}
+		(Flow::Admin | Flow::Switch(_), Some(_)) | (Flow::Admin, None) => chrome::rich(
+			chrome::SECONDARY,
+			&[("Then you'll go straight back to the Notes admin.", false)],
+		),
+		(Flow::Switch(current), None) => chrome::rich(
+			chrome::SECONDARY,
+			&[
+				(
+					"The admin asked Notes who's signing in. Right now that's ",
+					false,
+				),
+				(&format!("{} #{}", current.first_name(), current.tag), true),
+				("; pick Ada to get in.", false),
+			],
+		),
 	};
 
 	Some(view! { <View test_id="flow-line">{line}</View> })
@@ -692,19 +686,15 @@ fn context_line(view: &SignIn) -> Option<Element> {
 /// them, and a radio mark.
 fn choice(persona: Persona, checked: bool) -> Element {
 	let (blurb, avatar) = match persona {
-		Persona::Ada => {
-			(
-				"Has the admin role. The admin lets her in.",
-				"bg-[var(--admin-ember)] text-[#fffdf8]",
-			)
-		}
-		Persona::Grace => {
-			(
-				"No admin role. The admin turns her away.",
-				"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] \
+		Persona::Ada => (
+			"Has the admin role. The admin lets her in.",
+			"bg-[var(--admin-ember)] text-[#fffdf8]",
+		),
+		Persona::Grace => (
+			"No admin role. The admin turns her away.",
+			"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] \
 				 text-[var(--admin-ink)]",
-			)
-		}
+		),
 	};
 	let name = persona.first_name();
 	let (frame, mark) = if checked {
@@ -1049,11 +1039,9 @@ fn code_pane(page: &Page) -> Element {
 					"Send a new code"
 				</Button>
 				<Text class=chrome::MUTED test_id="cooldown" aria_live=Live::Polite>
-					{move || {
-						match seconds() {
-							0 => String::new(),
-							seconds => format!("available in {}", wait_clock(seconds)),
-						}
+					{move || match seconds() {
+						0 => String::new(),
+						seconds => format!("available in {}", wait_clock(seconds)),
 					}}
 				</Text>
 			</View>
@@ -1091,15 +1079,11 @@ fn send_pane(page: &Page) -> Element {
 				true,
 			)}
 			<Text class=chrome::MUTED test_id="send-help">
-				{move || {
-					match seconds() {
-						0 => {
-							"Notes emails a one-time code. Here, the email waits in your demo \
+				{move || match seconds() {
+					0 => "Notes emails a one-time code. Here, the email waits in your demo \
 							 inbox."
-								.to_owned()
-						}
-						seconds => format!("Another code is available in {}.", wait_clock(seconds)),
-					}
+						.to_owned(),
+					seconds => format!("Another code is available in {}.", wait_clock(seconds)),
 				}}
 			</Text>
 		</View>

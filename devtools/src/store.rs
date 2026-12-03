@@ -218,13 +218,11 @@ pub fn save_state(name: &str) {
 /// The edited JSON as a value of the same type, or a problem on screen.
 fn parsed(draft: &str, current: &Value) -> Option<Value> {
 	match serde_json::from_str(draft) {
-		Ok(json) => {
-			Some(Value {
-				type_name: current.type_name.clone(),
-				json,
-				truncated: false,
-			})
-		}
+		Ok(json) => Some(Value {
+			type_name: current.type_name.clone(),
+			json,
+			truncated: false,
+		}),
 		Err(error) => {
 			problem(format!("That isn't valid JSON: {error}."));
 			None

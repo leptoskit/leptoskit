@@ -45,14 +45,12 @@ impl leptoskit_auth::OnSignUp for User {
 		// An emailed code knows only the address, so its first part will do.
 		let name = match (&profile.name, &profile.email) {
 			(Some(name), _) => name.clone(),
-			(None, Some(email)) => {
-				email
-					.to_string()
-					.split('@')
-					.next()
-					.unwrap_or_default()
-					.to_owned()
-			}
+			(None, Some(email)) => email
+				.to_string()
+				.split('@')
+				.next()
+				.unwrap_or_default()
+				.to_owned(),
 			(None, None) => "New user".to_owned(),
 		};
 

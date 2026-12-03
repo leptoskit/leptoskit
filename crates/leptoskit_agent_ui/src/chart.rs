@@ -213,11 +213,9 @@ fn summary(props: &Props, series: &[Series], labels: &[String], format: &str) ->
 			.iter()
 			.enumerate()
 			.take(24)
-			.map(|(index, value)| {
-				match labels.get(index) {
-					Some(label) => format!("{label} {}", shown(*value, format)),
-					None => shown(*value, format),
-				}
+			.map(|(index, value)| match labels.get(index) {
+				Some(label) => format!("{label} {}", shown(*value, format)),
+				None => shown(*value, format),
 			})
 			.collect::<Vec<_>>();
 		text.push_str(&items.join(", "));

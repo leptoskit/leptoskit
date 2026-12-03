@@ -347,11 +347,9 @@ impl<B: Builder> Worker<B> {
 			.redirect(reqwest::redirect::Policy::none())
 			.connect_timeout(Duration::from_secs(10))
 			.build()
-			.map_err(|error| {
-				StateError::Io {
-					path: settings.workspace.clone(),
-					source: std::io::Error::other(error),
-				}
+			.map_err(|error| StateError::Io {
+				path: settings.workspace.clone(),
+				source: std::io::Error::other(error),
 			})?;
 		Ok(Self {
 			control,
@@ -695,16 +693,14 @@ impl<B: Builder> Worker<B> {
 		));
 		let (log, shipping) = logs::ship(self.control.clone(), job, attempt);
 		let done = match work {
-			Work::Build(input) => {
-				self.build_in(input, &log, &stop)
-					.await
-					.map(JobOutcome::BuildServer)
-			}
-			Work::Publish(input, publisher) => {
-				self.publish_in(input, publisher, assignment.secrets.clone(), &log, &stop)
-					.await
-					.map(JobOutcome::Publish)
-			}
+			Work::Build(input) => self
+				.build_in(input, &log, &stop)
+				.await
+				.map(JobOutcome::BuildServer),
+			Work::Publish(input, publisher) => self
+				.publish_in(input, publisher, assignment.secrets.clone(), &log, &stop)
+				.await
+				.map(JobOutcome::Publish),
 			Work::Cluster(cluster) => Ok(cluster.run(assignment, &log).await),
 		};
 		let is_cluster = matches!(work, Work::Cluster(_));

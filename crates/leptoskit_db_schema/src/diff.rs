@@ -418,45 +418,33 @@ impl Step {
 			// The database computed every value of a generated column from
 			// the row, so dropping one deletes nothing it couldn't recompute.
 			Self::DropColumn { column, .. } if column.generated.is_some() => Risk::Safe,
-			Self::DropColumn { table, column } => {
-				Risk::LosesData(format!(
-					"every value in `{table}.{}` is deleted",
-					column.name
-				))
-			}
+			Self::DropColumn { table, column } => Risk::LosesData(format!(
+				"every value in `{table}.{}` is deleted",
+				column.name
+			)),
 			Self::AlterColumn { table, from, to } => alter_risk(table, from, to),
-			Self::SetPrimaryKey { table, .. } => {
-				Risk::MayFail(format!(
-					"fails if existing rows in `{table}` share a value of the new key"
-				))
-			}
+			Self::SetPrimaryKey { table, .. } => Risk::MayFail(format!(
+				"fails if existing rows in `{table}` share a value of the new key"
+			)),
 
-			Self::CreateIndex { table, index } if index.unique => {
-				Risk::MayFail(format!(
-					"fails if existing rows in `{table}` share values of ({})",
-					index.columns.join(", ")
-				))
-			}
+			Self::CreateIndex { table, index } if index.unique => Risk::MayFail(format!(
+				"fails if existing rows in `{table}` share values of ({})",
+				index.columns.join(", ")
+			)),
 
-			Self::AddForeignKey { table, foreign_key } => {
-				Risk::MayFail(format!(
-					"fails if existing rows in `{table}` reference missing `{}` rows",
-					foreign_key.references
-				))
-			}
-			Self::AddCheck { table, check } => {
-				Risk::MayFail(format!(
-					"fails if existing rows in `{table}` break `{}`",
-					check.name
-				))
-			}
-			Self::Repartition { to, .. } => {
-				Risk::MayFail(format!(
-					"copies every row of `{}` into a new table, holding the old one locked \
+			Self::AddForeignKey { table, foreign_key } => Risk::MayFail(format!(
+				"fails if existing rows in `{table}` reference missing `{}` rows",
+				foreign_key.references
+			)),
+			Self::AddCheck { table, check } => Risk::MayFail(format!(
+				"fails if existing rows in `{table}` break `{}`",
+				check.name
+			)),
+			Self::Repartition { to, .. } => Risk::MayFail(format!(
+				"copies every row of `{}` into a new table, holding the old one locked \
 					 meanwhile",
-					to.name
-				))
-			}
+				to.name
+			)),
 			_ => Risk::Safe,
 		}
 	}
@@ -679,18 +667,16 @@ impl fmt::Display for Step {
 			Self::DropFunction(function) => write!(f, "- function {}", function.name),
 			Self::CreateTrigger(trigger) => write!(f, "+ {trigger}"),
 			Self::DropTrigger(trigger) => write!(f, "- {trigger}"),
-			Self::Repartition { to, .. } => {
-				match &to.partition {
-					Some(partition) => {
-						write!(
-							f,
-							"~ table {}: partitioned by ranges of {}",
-							to.name, partition.column
-						)
-					}
-					None => write!(f, "~ table {}: no longer partitioned", to.name),
+			Self::Repartition { to, .. } => match &to.partition {
+				Some(partition) => {
+					write!(
+						f,
+						"~ table {}: partitioned by ranges of {}",
+						to.name, partition.column
+					)
 				}
-			}
+				None => write!(f, "~ table {}: no longer partitioned", to.name),
+			},
 			Self::CreatePublication { publication, .. } => write!(f, "+ {publication}"),
 			Self::AlterPublication { from, to, .. } => altered_publication(f, from, to),
 			Self::DropPublication { publication, .. } => {
@@ -1755,12 +1741,13 @@ fn match_tables<'a>(
 
 		match &table.renamed_from {
 			Some(from) if target.table(from).is_none() => {
-				let previous_table = previous.table(from).ok_or_else(|| {
-					DiffError::UnknownRenameSource {
-						location: format!("table `{}`", table.name),
-						from: from.to_string(),
-					}
-				})?;
+				let previous_table =
+					previous
+						.table(from)
+						.ok_or_else(|| DiffError::UnknownRenameSource {
+							location: format!("table `{}`", table.name),
+							from: from.to_string(),
+						})?;
 				claimed.insert(&previous_table.name);
 				matched.push(TablePair {
 					previous: previous_table,
@@ -1790,11 +1777,9 @@ fn match_tables<'a>(
 				let position = removed
 					.iter()
 					.position(|candidate| candidate.name == from)
-					.ok_or_else(|| {
-						DiffError::UnknownRenameSource {
-							location: format!("table `{}`", table.name),
-							from: from.to_string(),
-						}
+					.ok_or_else(|| DiffError::UnknownRenameSource {
+						location: format!("table `{}`", table.name),
+						from: from.to_string(),
 					})?;
 				matched.push(TablePair {
 					previous: removed.remove(position),
@@ -1839,12 +1824,13 @@ fn match_columns<'a>(
 
 		match &column.renamed_from {
 			Some(from) if target.column(from).is_none() => {
-				let previous_column = previous.column(from).ok_or_else(|| {
-					DiffError::UnknownRenameSource {
-						location: format!("column `{}.{}`", target.name, column.name),
-						from: from.clone(),
-					}
-				})?;
+				let previous_column =
+					previous
+						.column(from)
+						.ok_or_else(|| DiffError::UnknownRenameSource {
+							location: format!("column `{}.{}`", target.name, column.name),
+							from: from.clone(),
+						})?;
 				claimed.insert(previous_column.name.as_str());
 				matched.push((previous_column, column));
 			}
@@ -1877,11 +1863,9 @@ fn match_columns<'a>(
 				let position = removed
 					.iter()
 					.position(|candidate| candidate.name == from)
-					.ok_or_else(|| {
-						DiffError::UnknownRenameSource {
-							location: format!("column `{}.{}`", target.name, column.name),
-							from: from.clone(),
-						}
+					.ok_or_else(|| DiffError::UnknownRenameSource {
+						location: format!("column `{}.{}`", target.name, column.name),
+						from: from.clone(),
 					})?;
 				matched.push((removed.remove(position), column));
 			}
@@ -1962,12 +1946,10 @@ impl ColumnMatches<'_> {
 			name: index.name.clone(),
 			columns: self.key(&index.columns),
 			unique: index.unique,
-			predicate: index.predicate.as_ref().map(|predicate| {
-				match predicate {
-					Predicate::IsNull(column) => Predicate::IsNull(self.rename(column)),
-					Predicate::IsNotNull(column) => Predicate::IsNotNull(self.rename(column)),
-					Predicate::Sql(sql) => Predicate::Sql(sql.clone()),
-				}
+			predicate: index.predicate.as_ref().map(|predicate| match predicate {
+				Predicate::IsNull(column) => Predicate::IsNull(self.rename(column)),
+				Predicate::IsNotNull(column) => Predicate::IsNotNull(self.rename(column)),
+				Predicate::Sql(sql) => Predicate::Sql(sql.clone()),
 			}),
 		}
 	}
@@ -2112,24 +2094,18 @@ fn diff_constraints(
 			.collect(),
 		&pair.target.indexes,
 		steps,
-		|from, index| {
-			Step::RenameIndex {
-				table: table.clone(),
-				from,
-				index: index.clone(),
-			}
+		|from, index| Step::RenameIndex {
+			table: table.clone(),
+			from,
+			index: index.clone(),
 		},
-		|index| {
-			Step::DropIndex {
-				table: table.clone(),
-				index,
-			}
+		|index| Step::DropIndex {
+			table: table.clone(),
+			index,
 		},
-		|index| {
-			Step::CreateIndex {
-				table: table.clone(),
-				index,
-			}
+		|index| Step::CreateIndex {
+			table: table.clone(),
+			index,
 		},
 	);
 
@@ -2177,24 +2153,18 @@ fn diff_constraints(
 		previous_foreign_keys,
 		&target_foreign_keys,
 		steps,
-		|from, foreign_key| {
-			Step::RenameConstraint {
-				table: table.clone(),
-				from,
-				to: foreign_key.name.clone(),
-			}
+		|from, foreign_key| Step::RenameConstraint {
+			table: table.clone(),
+			from,
+			to: foreign_key.name.clone(),
 		},
-		|foreign_key| {
-			Step::DropForeignKey {
-				table: table.clone(),
-				foreign_key,
-			}
+		|foreign_key| Step::DropForeignKey {
+			table: table.clone(),
+			foreign_key,
 		},
-		|foreign_key| {
-			Step::AddForeignKey {
-				table: table.clone(),
-				foreign_key,
-			}
+		|foreign_key| Step::AddForeignKey {
+			table: table.clone(),
+			foreign_key,
 		},
 	);
 
@@ -2206,24 +2176,18 @@ fn diff_constraints(
 			.collect(),
 		&pair.target.checks,
 		steps,
-		|from, check| {
-			Step::RenameConstraint {
-				table: table.clone(),
-				from,
-				to: check.name.clone(),
-			}
+		|from, check| Step::RenameConstraint {
+			table: table.clone(),
+			from,
+			to: check.name.clone(),
 		},
-		|check| {
-			Step::DropCheck {
-				table: table.clone(),
-				check,
-			}
+		|check| Step::DropCheck {
+			table: table.clone(),
+			check,
 		},
-		|check| {
-			Step::AddCheck {
-				table: table.clone(),
-				check,
-			}
+		|check| Step::AddCheck {
+			table: table.clone(),
+			check,
 		},
 	);
 }

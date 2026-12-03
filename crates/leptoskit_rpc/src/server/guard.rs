@@ -270,15 +270,13 @@ impl Guards {
 	pub(crate) fn address(&self, parts: &http::request::Parts) -> Option<IpAddr> {
 		let from_header = match &self.client_ip {
 			ClientIp::Peer => None,
-			ClientIp::Header(name) => {
-				parts
-					.headers
-					.get_all(name)
-					.iter()
-					.next_back()
-					.and_then(|value| value.to_str().ok())
-					.and_then(one_address)
-			}
+			ClientIp::Header(name) => parts
+				.headers
+				.get_all(name)
+				.iter()
+				.next_back()
+				.and_then(|value| value.to_str().ok())
+				.and_then(one_address),
 		};
 
 		from_header.or_else(|| {

@@ -547,8 +547,8 @@ fn start_watcher(
 		paths,
 	};
 	let changes = heard.clone();
-	let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-		match event {
+	let watcher =
+		notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
 			Ok(event)
 				if changes.record(&event, &filter, &watched_config, tables_dir.as_deref()) =>
 			{
@@ -557,9 +557,8 @@ fn start_watcher(
 
 			Ok(_) => {}
 			Err(error) => ui::warning(format_args!("could not watch for changes: {error}")),
-		}
-	})
-	.context("could not start the file watcher")?;
+		})
+		.context("could not start the file watcher")?;
 
 	Ok((
 		watcher,
@@ -1263,17 +1262,15 @@ fn edit_scope(
 	let packages: Vec<Package> = metadata
 		.packages
 		.iter()
-		.map(|package| {
-			Package {
-				name: package.name.clone(),
-				dir: package.manifest_path.parent().unwrap_or(root).to_path_buf(),
-				deps: package
-					.dependencies
-					.iter()
-					.filter(|dependency| metadata.package(&dependency.name).is_some())
-					.map(|dependency| dependency.name.clone())
-					.collect(),
-			}
+		.map(|package| Package {
+			name: package.name.clone(),
+			dir: package.manifest_path.parent().unwrap_or(root).to_path_buf(),
+			deps: package
+				.dependencies
+				.iter()
+				.filter(|dependency| metadata.package(&dependency.name).is_some())
+				.map(|dependency| dependency.name.clone())
+				.collect(),
 		})
 		.collect();
 	let client = crate::wasm::detect_client_with(

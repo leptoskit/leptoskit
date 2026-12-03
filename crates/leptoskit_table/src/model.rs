@@ -83,11 +83,9 @@ pub fn for_header_press(state: &TableState, column_id: &str) -> TableState {
 	};
 
 	TableState {
-		sorting: direction.map(|direction| {
-			SortSpec {
-				column: column_id.to_owned(),
-				direction,
-			}
+		sorting: direction.map(|direction| SortSpec {
+			column: column_id.to_owned(),
+			direction,
 		}),
 		filter: state.filter.clone(),
 		page: 0,

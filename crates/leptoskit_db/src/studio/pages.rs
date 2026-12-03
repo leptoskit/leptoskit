@@ -284,15 +284,13 @@ fn body(links: &Links, frame: &Frame<'_>) -> AnyView {
 		} => edit_form_view(links, table, key, column, current).into_any(),
 		Body::ConfirmEdit { table, change } => confirm_edit_view(links, table, change).into_any(),
 		Body::ConfirmDelete { table, key } => confirm_delete_view(links, table, key).into_any(),
-		Body::Done { table, message } => {
-			view! {
-				<p class="done">{message.clone()}</p>
-				<p>
-					<a href=links.href(&format!("/table/{table}"), &[])>"Back to the table"</a>
-				</p>
-			}
-			.into_any()
+		Body::Done { table, message } => view! {
+			<p class="done">{message.clone()}</p>
+			<p>
+				<a href=links.href(&format!("/table/{table}"), &[])>"Back to the table"</a>
+			</p>
 		}
+		.into_any(),
 		Body::Schema(schema) => schema_view(schema).into_any(),
 		Body::Migrations(migrations) => migrations_view(links, migrations).into_any(),
 		Body::Policies(tables) => policies_view(tables).into_any(),
@@ -716,29 +714,25 @@ fn policies_view(tables: &[(String, Result<Rules, String>)]) -> impl IntoView + 
 		.map(|(name, rules)| {
 			let rules = match rules {
 				Err(error) => view! { <p class="problem">{error.clone()}</p> }.into_any(),
-				Ok(rules) => {
-					rules
-						.iter()
-						.map(|(action, statement)| {
-							let shown = match statement {
-								None => "every row: no policy restricts it".to_string(),
-								Some(statement) if statement.args.is_empty() => {
-									statement.sql.clone()
-								}
+				Ok(rules) => rules
+					.iter()
+					.map(|(action, statement)| {
+						let shown = match statement {
+							None => "every row: no policy restricts it".to_string(),
+							Some(statement) if statement.args.is_empty() => statement.sql.clone(),
 
-								Some(statement) => {
-									format!("{}\n-- with {:?}", statement.sql, statement.args)
-								}
-							};
-
-							view! {
-								<h3>{format!("{action:?}")}</h3>
-								<pre>{shown}</pre>
+							Some(statement) => {
+								format!("{}\n-- with {:?}", statement.sql, statement.args)
 							}
-						})
-						.collect_view()
-						.into_any()
-				}
+						};
+
+						view! {
+							<h3>{format!("{action:?}")}</h3>
+							<pre>{shown}</pre>
+						}
+					})
+					.collect_view()
+					.into_any(),
 			};
 
 			view! {

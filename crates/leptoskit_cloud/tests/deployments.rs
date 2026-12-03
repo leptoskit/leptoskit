@@ -679,14 +679,12 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
 	let shop = Shop::open(&app).await;
-	let cap_reached = || {
-		async {
-			app.call("usage", json!({ "organization": shop.org }), shop.as_ana())
-				.await
-				.expect(200)
-				.json()["cost"]["cap_reached"]
-				.clone()
-		}
+	let cap_reached = || async {
+		app.call("usage", json!({ "organization": shop.org }), shop.as_ana())
+			.await
+			.expect(200)
+			.json()["cost"]["cap_reached"]
+			.clone()
 	};
 	let rollback = |caller| {
 		app.call(

@@ -253,29 +253,27 @@ where
 	) -> Arc<Self> {
 		let key_hash = hash_key(&key);
 		let tags = scope.tags_for(&key);
-		Arc::new_cyclic(|self_weak| {
-			Self {
-				self_weak: self_weak.clone(),
-				scope_id: scope.id(),
-				scope_name: Arc::clone(&scope.name),
-				scope_named: scope.is_named(),
-				key,
-				key_hash,
-				tags,
-				fetcher: Arc::clone(&scope.fetcher),
-				options,
-				signals: QueryCells::new(),
-				codec: scope.codec.clone(),
-				error_codec: scope.error_codec.clone(),
-				data_eq: scope.data_eq.clone(),
-				observers: Mutex::new(Vec::new()),
-				in_flight: Mutex::new(None),
-				fetch_generation: AtomicU64::new(0),
-				settled_at: Mutex::new(None),
-				pending_gc: Mutex::new(None),
-				cache: Arc::downgrade(cache),
-				removed: ArcTrigger::new(),
-			}
+		Arc::new_cyclic(|self_weak| Self {
+			self_weak: self_weak.clone(),
+			scope_id: scope.id(),
+			scope_name: Arc::clone(&scope.name),
+			scope_named: scope.is_named(),
+			key,
+			key_hash,
+			tags,
+			fetcher: Arc::clone(&scope.fetcher),
+			options,
+			signals: QueryCells::new(),
+			codec: scope.codec.clone(),
+			error_codec: scope.error_codec.clone(),
+			data_eq: scope.data_eq.clone(),
+			observers: Mutex::new(Vec::new()),
+			in_flight: Mutex::new(None),
+			fetch_generation: AtomicU64::new(0),
+			settled_at: Mutex::new(None),
+			pending_gc: Mutex::new(None),
+			cache: Arc::downgrade(cache),
+			removed: ArcTrigger::new(),
 		})
 	}
 

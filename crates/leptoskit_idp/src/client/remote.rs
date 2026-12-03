@@ -200,11 +200,9 @@ mod tests {
 
 	#[test]
 	fn answers_become_values_or_errors() {
-		let answer = |status: u16, body: &str| {
-			HttpResponse {
-				status,
-				body: body.as_bytes().to_vec(),
-			}
+		let answer = |status: u16, body: &str| HttpResponse {
+			status,
+			body: body.as_bytes().to_vec(),
 		};
 
 		assert_eq!(found(&answer(204, "")), Ok(true));

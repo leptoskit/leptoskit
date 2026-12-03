@@ -242,12 +242,10 @@ impl WebSocketPlugin {
 					Command::Send(message, answer, cancellation.clone(), bytes),
 				)
 			}
-			2 => {
-				(
-					self.entry(protocol::decode_id(&payload)?)?,
-					Command::Receive(answer, cancellation.clone()),
-				)
-			}
+			2 => (
+				self.entry(protocol::decode_id(&payload)?)?,
+				Command::Receive(answer, cancellation.clone()),
+			),
 			3 => {
 				let (id, code, reason) = protocol::decode_close(&payload)?;
 				crate::close_frame(code, &reason).map_err(BridgeError::from)?;
@@ -260,12 +258,13 @@ impl WebSocketPlugin {
 			return Err(BridgeError::Cancelled);
 		}
 
-		entry.commands.try_send(command).map_err(|error| {
-			match error {
+		entry
+			.commands
+			.try_send(command)
+			.map_err(|error| match error {
 				mpsc::error::TrySendError::Full(_) => BridgeError::Busy,
 				mpsc::error::TrySendError::Closed(_) => BridgeError::InvalidCall,
-			}
-		})?;
+			})?;
 		tokio::pin!(result);
 		tokio::select! { biased;
 			() = cancellation.cancelled() => {
@@ -521,13 +520,13 @@ mod tests {
 	#[test]
 	fn the_factory_needs_exactly_the_options_the_build_requires() {
 		let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
-		let required: Vec<&str> = manifest["package"]["metadata"]["leptoskit"]["runtime"]
-			["required-options"]
-			.as_array()
-			.unwrap()
-			.iter()
-			.map(|option| option.as_str().unwrap())
-			.collect();
+		let required: Vec<&str> =
+			manifest["package"]["metadata"]["leptoskit"]["runtime"]["required-options"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.map(|option| option.as_str().unwrap())
+				.collect();
 		// The least an app can set.
 		let least = serde_json::json!({"origins": ["wss://live.example.com"]});
 		let set: Vec<&str> = least

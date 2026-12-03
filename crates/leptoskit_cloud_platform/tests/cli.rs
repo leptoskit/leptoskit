@@ -32,8 +32,7 @@ fn four_commands_and_ownership() {
 	assert!(
 		std::fs::read_dir(out.join("eu/launch/addons"))
 			.unwrap()
-			.count()
-			> 20
+			.count() > 20
 	);
 	let unchanged = command(&config, "generate", Some(&out));
 	assert!(unchanged.status.success());

@@ -68,12 +68,10 @@ pub fn negotiate<'a>(preferred: &[Locale], supported: &'a [Locale]) -> Option<&'
 	for (index, want) in preferred.iter().enumerate() {
 		let same_language = |have: &&Locale| have.language() == want.language();
 		// The user's region first, then a locale without one.
-		let rank = |have: &&Locale| {
-			match have.region() {
-				Some(region) if want.region() == Some(region) => 0,
-				None => 1,
-				Some(_) => 2,
-			}
+		let rank = |have: &&Locale| match have.region() {
+			Some(region) if want.region() == Some(region) => 0,
+			None => 1,
+			Some(_) => 2,
 		};
 
 		if let Some(found) = supported.iter().find(|have| *have == want) {

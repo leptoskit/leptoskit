@@ -311,13 +311,11 @@ pub fn run(root: &Path, package_id: &str, dry_run: bool) -> Result<()> {
 				.devices
 				.values()
 				.filter_map(|device| device.simulator.clone())
-				.map(|simulator| {
-					inventory::Device {
-						id: simulator.clone(),
-						name: simulator,
-						kind: inventory::DeviceKind::IosSimulator,
-						state: String::new(),
-					}
+				.map(|simulator| inventory::Device {
+					id: simulator.clone(),
+					name: simulator,
+					kind: inventory::DeviceKind::IosSimulator,
+					state: String::new(),
 				})
 				.collect(),
 		}

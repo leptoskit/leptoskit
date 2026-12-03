@@ -836,10 +836,8 @@ pub fn spec(
 			.processes
 			.iter()
 			.find(|facts| facts.name == planned.name)
-			.ok_or_else(|| {
-				SpecBuildError::MissingProcess {
-					name: planned.name.clone(),
-				}
+			.ok_or_else(|| SpecBuildError::MissingProcess {
+				name: planned.name.clone(),
 			})?;
 		let image = facts.image.as_ref().unwrap_or(&output.image);
 		// What the cloud sets comes last, so nothing the environment holds
@@ -1041,39 +1039,33 @@ struct DedicatedProfile {
 const fn dedicated_profile(size: DatabaseSize) -> Option<DedicatedProfile> {
 	match size {
 		DatabaseSize::Shared => None,
-		DatabaseSize::S => {
-			Some(DedicatedProfile {
-				label: "s",
-				size: DedicatedDatabaseSize::S,
-				cpu_millis: 1_000,
-				memory_mib: 1_024,
-				storage_gib: 20,
-				instances: 1,
-				max_connections: 200,
-			})
-		}
-		DatabaseSize::M => {
-			Some(DedicatedProfile {
-				label: "m",
-				size: DedicatedDatabaseSize::M,
-				cpu_millis: 2_000,
-				memory_mib: 4_096,
-				storage_gib: 50,
-				instances: 2,
-				max_connections: 400,
-			})
-		}
-		DatabaseSize::L => {
-			Some(DedicatedProfile {
-				label: "l",
-				size: DedicatedDatabaseSize::L,
-				cpu_millis: 4_000,
-				memory_mib: 8_192,
-				storage_gib: 200,
-				instances: 3,
-				max_connections: 800,
-			})
-		}
+		DatabaseSize::S => Some(DedicatedProfile {
+			label: "s",
+			size: DedicatedDatabaseSize::S,
+			cpu_millis: 1_000,
+			memory_mib: 1_024,
+			storage_gib: 20,
+			instances: 1,
+			max_connections: 200,
+		}),
+		DatabaseSize::M => Some(DedicatedProfile {
+			label: "m",
+			size: DedicatedDatabaseSize::M,
+			cpu_millis: 2_000,
+			memory_mib: 4_096,
+			storage_gib: 50,
+			instances: 2,
+			max_connections: 400,
+		}),
+		DatabaseSize::L => Some(DedicatedProfile {
+			label: "l",
+			size: DedicatedDatabaseSize::L,
+			cpu_millis: 4_000,
+			memory_mib: 8_192,
+			storage_gib: 200,
+			instances: 3,
+			max_connections: 800,
+		}),
 	}
 }
 
@@ -1193,11 +1185,9 @@ mod tests {
 	}
 
 	fn environment() -> EnvironmentRef {
-		let named = |slug: &str| {
-			NamedRef {
-				slug: slug.to_owned(),
-				id: Uuid::now_v7(),
-			}
+		let named = |slug: &str| NamedRef {
+			slug: slug.to_owned(),
+			id: Uuid::now_v7(),
 		};
 		EnvironmentRef {
 			organization: named("acme"),
@@ -1232,16 +1222,14 @@ mod tests {
 			},
 			processes: names
 				.iter()
-				.map(|name| {
-					ProcessFacts {
-						name: (*name).to_owned(),
-						image: None,
-						command: vec![format!("/bin/{name}")],
-						args: Vec::new(),
-						port: 8080,
-						ready_path: "/readyz".to_owned(),
-						live_path: "/healthz".to_owned(),
-					}
+				.map(|name| ProcessFacts {
+					name: (*name).to_owned(),
+					image: None,
+					command: vec![format!("/bin/{name}")],
+					args: Vec::new(),
+					port: 8080,
+					ready_path: "/readyz".to_owned(),
+					live_path: "/healthz".to_owned(),
 				})
 				.collect(),
 			web_assets: None,
@@ -1777,7 +1765,9 @@ mod tests {
 		);
 		let app = &spec.processes[0];
 		assert_eq!(
-			app.env.get(crate::notifications::URL_ENV).map(String::as_str),
+			app.env
+				.get(crate::notifications::URL_ENV)
+				.map(String::as_str),
 			Some(
 				"http://hub.leptoskit-notifications.svc.cluster.local:8080/t/\
 				 0123456789abcdef0123456789abcdef"

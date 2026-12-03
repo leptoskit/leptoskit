@@ -134,11 +134,9 @@ fn commits(hub: &Hub) -> Vec<(String, u64, usize)> {
 	state
 		.events
 		.iter()
-		.filter_map(|(session, event)| {
-			match event {
-				Event::Commit { commit } => Some((session.clone(), commit.seq, commit.mutations)),
-				_ => None,
-			}
+		.filter_map(|(session, event)| match event {
+			Event::Commit { commit } => Some((session.clone(), commit.seq, commit.mutations)),
+			_ => None,
 		})
 		.collect()
 }
@@ -189,11 +187,9 @@ fn the_first_render_is_a_snapshot_and_later_ones_patch_it() {
 
 	source.send(retext(2, "Goodbye"));
 	let ops = hub.wait("a patch", |state| {
-		state.events.iter().find_map(|(_, event)| {
-			match event {
-				Event::TreePatch { patch } => Some(patch.ops.clone()),
-				_ => None,
-			}
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::TreePatch { patch } => Some(patch.ops.clone()),
+			_ => None,
 		})
 	});
 	let [TreeOp::Update { node }] = &ops[..] else {
@@ -206,8 +202,7 @@ fn the_first_render_is_a_snapshot_and_later_ones_patch_it() {
 			.events
 			.iter()
 			.filter(|(_, event)| matches!(event, Event::Commit { .. }))
-			.count()
-			== 2)
+			.count() == 2)
 			.then_some(())
 	});
 	assert_eq!(
@@ -272,11 +267,9 @@ fn commands_snapshot_highlight_pick_and_profile() {
 	assert!(source.pick(2));
 	assert!(!reporter.picking(), "one tap picks one node");
 	let picked = hub.wait("the pick", |state| {
-		state.events.iter().find_map(|(_, event)| {
-			match event {
-				Event::Picked { node, key } => Some((node.clone(), key.clone())),
-				_ => None,
-			}
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::Picked { node, key } => Some((node.clone(), key.clone())),
+			_ => None,
 		})
 	});
 	assert_eq!(picked, (NodeRef::Native(2), heading.key.clone()));
@@ -299,11 +292,9 @@ fn commands_snapshot_highlight_pick_and_profile() {
 		state
 			.events
 			.iter()
-			.filter_map(|(_, event)| {
-				match event {
-					Event::Picked { node, .. } => Some(node.clone()),
-					_ => None,
-				}
+			.filter_map(|(_, event)| match event {
+				Event::Picked { node, .. } => Some(node.clone()),
+				_ => None,
 			})
 			.nth(1)
 	});
@@ -372,11 +363,9 @@ fn a_reloaded_guest_keeps_the_session_and_sends_a_snapshot_once_it_renders() {
 	new.send(retext(11, "Hidden"));
 	newest.send(retext(21, "Shown"));
 	let ops = hub.wait("the newest guest's patch", |state| {
-		state.events.iter().find_map(|(_, event)| {
-			match event {
-				Event::TreePatch { patch } => Some(patch.ops.clone()),
-				_ => None,
-			}
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::TreePatch { patch } => Some(patch.ops.clone()),
+			_ => None,
 		})
 	});
 	assert!(
@@ -609,11 +598,9 @@ fn a_guests_server_calls_reach_the_calls_panel() {
 		}],
 	);
 	let sent = hub.wait("the guest's server call", |state| {
-		state.events.iter().find_map(|(_, event)| {
-			match event {
-				Event::RpcAttempt { attempt } => Some(attempt.clone()),
-				_ => None,
-			}
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::RpcAttempt { attempt } => Some(attempt.clone()),
+			_ => None,
 		})
 	});
 	assert_eq!(sent, attempt);

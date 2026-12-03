@@ -441,8 +441,7 @@ fn aria_bound(aria: &Aria) -> Option<usize> {
 	// `"aria":{` and `},`, then each key and value.
 	Some(
 		KEY_BOUND
-			+ 2
-			+ string(description)
+			+ 2 + string(description)
 			+ string(role_description)
 			+ string(value_text)
 			+ string(live_text)

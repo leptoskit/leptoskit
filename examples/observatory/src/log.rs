@@ -181,7 +181,9 @@ impl SkyLog {
 			minute,
 			star: self.observations.len() % crate::sky::STARS.len(),
 			seeing: 4,
-			note: (minute % 2 == 0).then_some("Logged live from the dome."),
+			note: minute
+				.is_multiple_of(2)
+				.then_some("Logged live from the dome."),
 		};
 		self.observations.push(observation);
 		let index = self.observations.len() - 1;

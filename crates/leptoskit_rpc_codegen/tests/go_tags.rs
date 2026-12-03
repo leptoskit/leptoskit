@@ -57,13 +57,11 @@ fn go_wire_names_cannot_escape_struct_tags() {
 			error_content_type: "text/plain".to_owned(),
 			params: names
 				.iter()
-				.map(|name| {
-					ApiParam {
-						name: (*name).to_owned(),
-						docs: String::new(),
-						schema: json!({ "type": "string" }),
-						required,
-					}
+				.map(|name| ApiParam {
+					name: (*name).to_owned(),
+					docs: String::new(),
+					schema: json!({ "type": "string" }),
+					required,
 				})
 				.collect(),
 			output_schema: json!({ "$ref": "#/components/schemas/Payload" }),

@@ -378,27 +378,23 @@ impl Locator {
 					Platform::Android => {
 						Selector::new("xpath", format!("//*[@text={}]", xpath_literal(value)))
 					}
-					Platform::Ios => {
-						Selector::new(
-							"xpath",
-							format!(
-								"//*[@label={} and @accessible='true']",
-								xpath_literal(value)
-							),
-						)
-					}
+					Platform::Ios => Selector::new(
+						"xpath",
+						format!(
+							"//*[@label={} and @accessible='true']",
+							xpath_literal(value)
+						),
+					),
 					// Mac2 resolves `name` to the accessibility identifier.
 					// AppKit puts button text in `title` and label text in
 					// `value`.
-					Platform::Macos => {
-						Selector::new(
-							"xpath",
-							format!(
-								"//*[@title={value} or @label={value} or @value={value}]",
-								value = xpath_literal(value)
-							),
-						)
-					}
+					Platform::Macos => Selector::new(
+						"xpath",
+						format!(
+							"//*[@title={value} or @label={value} or @value={value}]",
+							value = xpath_literal(value)
+						),
+					),
 					_ => Selector::new("name", value.clone()),
 				}
 			}

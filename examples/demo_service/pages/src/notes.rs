@@ -683,29 +683,25 @@ fn outcome(page: &Page) -> Option<Element> {
 	let welcome = &page.welcome;
 
 	Some(match page.state.outcome.get()? {
-		Outcome::Saved { words, actor } => {
-			result(
-				Tone::Good,
-				"note-saved",
-				"Saved. Analytics heard about it.",
-				&format!(
-					"Your note is private to this account. Its note_created event ({}, none of \
+		Outcome::Saved { words, actor } => result(
+			Tone::Good,
+			"note-saved",
+			"Saved. Analytics heard about it.",
+			&format!(
+				"Your note is private to this account. Its note_created event ({}, none of \
 					 your text) reached analytics.",
-					plural(usize::try_from(words).unwrap_or(usize::MAX), "word")
-				),
-				saved_extras(welcome, &actor),
-			)
-		}
-		Outcome::Unconfirmed => {
-			result(
-				Tone::Warn,
-				"note-unconfirmed",
-				"Saved. Analytics didn't confirm.",
-				"Your note is saved in your notebook. We couldn't confirm that its note_created \
+				plural(usize::try_from(words).unwrap_or(usize::MAX), "word")
+			),
+			saved_extras(welcome, &actor),
+		),
+		Outcome::Unconfirmed => result(
+			Tone::Warn,
+			"note-unconfirmed",
+			"Saved. Analytics didn't confirm.",
+			"Your note is saved in your notebook. We couldn't confirm that its note_created \
 				 event reached analytics, so it may not show in the admin. Nothing will resend it.",
-				Vec::new(),
-			)
-		}
+			Vec::new(),
+		),
 		Outcome::Problem {
 			title,
 			body,

@@ -238,11 +238,9 @@ fn parse_theme_color(value: &str) -> Result<Color, String> {
 			Color::hex(&hex).ok_or_else(|| format!("invalid hex color `{value}`"))
 		}
 
-		value => {
-			Err(format!(
-				"unsupported color `{value}`; use hex, black, white, or transparent"
-			))
-		}
+		value => Err(format!(
+			"unsupported color `{value}`; use hex, black, white, or transparent"
+		)),
 	}
 }
 

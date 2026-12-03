@@ -85,13 +85,11 @@ mod frame {
 			};
 			let quotes: Vec<Quote> = clips
 				.iter()
-				.map(|on_page| {
-					Quote {
-						id: on_page.clip.id.to_string(),
-						exact: on_page.clip.quote.clone(),
-						prefix: on_page.clip.prefix.clone(),
-						suffix: on_page.clip.suffix.clone(),
-					}
+				.map(|on_page| Quote {
+					id: on_page.clip.id.to_string(),
+					exact: on_page.clip.quote.clone(),
+					prefix: on_page.clip.prefix.clone(),
+					suffix: on_page.clip.suffix.clone(),
 				})
 				.collect();
 

@@ -1033,11 +1033,9 @@ fn listeners(
 	};
 
 	let scroll = match scroll_chain {
-		Some(scroll_chain) => {
-			Either::Left(on(ev::scroll, move |event| {
-				on_scroll(&scroll_chain, &event);
-			}))
-		}
+		Some(scroll_chain) => Either::Left(on(ev::scroll, move |event| {
+			on_scroll(&scroll_chain, &event);
+		})),
 		None => Either::Right(()),
 	};
 
@@ -1092,11 +1090,9 @@ impl NodePath {
 			.into_iter()
 			.zip(ordinals)
 			.enumerate()
-			.map(|(index, (origin, ordinal))| {
-				Self {
-					path: format!("{}.{index}", self.path),
-					key: crate::devtools::child(self.key, origin, ordinal),
-				}
+			.map(|(index, (origin, ordinal))| Self {
+				path: format!("{}.{index}", self.path),
+				key: crate::devtools::child(self.key, origin, ordinal),
 			})
 			.collect()
 	}
@@ -1323,36 +1319,26 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 	} = parts;
 
 	match kind {
-		NativeKind::View | NativeKind::ScrollView => {
-			match tag {
-				Tag::Div => {
-					html::div()
-						.child((content, children))
-						.add_any_attr(attrs)
-						.into_any()
-				}
-				semantic => semantic_element(semantic, (content, children), attrs),
-			}
-		}
-		NativeKind::Text | NativeKind::TextRun => {
-			match tag {
-				Tag::Heading(_) | Tag::Label => semantic_element(tag, (content, children), attrs),
-				_ => {
-					html::span()
-						.child((content, children))
-						.add_any_attr(attrs)
-						.into_any()
-				}
-			}
-		}
-		NativeKind::Button => {
-			html::button()
-				.r#type("button")
-				.disabled(!enabled)
+		NativeKind::View | NativeKind::ScrollView => match tag {
+			Tag::Div => html::div()
 				.child((content, children))
 				.add_any_attr(attrs)
-				.into_any()
-		}
+				.into_any(),
+			semantic => semantic_element(semantic, (content, children), attrs),
+		},
+		NativeKind::Text | NativeKind::TextRun => match tag {
+			Tag::Heading(_) | Tag::Label => semantic_element(tag, (content, children), attrs),
+			_ => html::span()
+				.child((content, children))
+				.add_any_attr(attrs)
+				.into_any(),
+		},
+		NativeKind::Button => html::button()
+			.r#type("button")
+			.disabled(!enabled)
+			.child((content, children))
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::Pressable => {
 			match href {
 				// A disabled link has no target, so it cannot be followed.
@@ -1373,23 +1359,19 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 						.add_any_attr(attrs)
 						.into_any()
 				}
-				None => {
-					html::button()
-						.r#type("button")
-						.disabled(!enabled)
-						.child(children)
-						.add_any_attr(attrs)
-						.into_any()
-				}
+				None => html::button()
+					.r#type("button")
+					.disabled(!enabled)
+					.child(children)
+					.add_any_attr(attrs)
+					.into_any(),
 			}
 		}
-		NativeKind::Image => {
-			html::img()
-				.src(crate::asset::web_url(&props.source.unwrap_or_default()).into_owned())
-				.alt(label.unwrap_or_default())
-				.add_any_attr(attrs)
-				.into_any()
-		}
+		NativeKind::Image => html::img()
+			.src(crate::asset::web_url(&props.source.unwrap_or_default()).into_owned())
+			.alt(label.unwrap_or_default())
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::Rive => rive_canvas(props, attrs),
 		NativeKind::Scene3d => scene3d_canvas(props.scene3d, attrs),
 		NativeKind::Video => video_element(props.video, attrs),
@@ -1400,53 +1382,45 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
 			text_input(kind, props, text, enabled, chain, attrs)
 		}
-		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
-			controls::toggle(
-				props.checked.unwrap_or(false),
-				enabled,
-				if kind == NativeKind::Radio {
-					props
-						.radio_group
-						.as_ref()
-						.map(|group| group.name().to_owned())
-				} else {
-					None
-				},
-				kind == NativeKind::Switch,
-				chain,
-			)
-			.add_any_attr(attrs)
-			.into_any()
-		}
+		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => controls::toggle(
+			props.checked.unwrap_or(false),
+			enabled,
+			if kind == NativeKind::Radio {
+				props
+					.radio_group
+					.as_ref()
+					.map(|group| group.name().to_owned())
+			} else {
+				None
+			},
+			kind == NativeKind::Switch,
+			chain,
+		)
+		.add_any_attr(attrs)
+		.into_any(),
 
-		NativeKind::Slider => {
-			controls::slider(props.slider.unwrap_or_default(), enabled, chain)
-				.add_any_attr(attrs)
-				.into_any()
-		}
+		NativeKind::Slider => controls::slider(props.slider.unwrap_or_default(), enabled, chain)
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::LinearProgressIndicator => {
 			linear_progress(props.progress.unwrap_or_default(), attrs)
 		}
 		NativeKind::ActivityIndicator => activity_indicator(props.running.unwrap_or(true), attrs),
-		NativeKind::Vector => {
-			html::span()
-				.attr(
-					"role",
-					(props.names_itself() && props.aria().role.is_none()).then_some("img"),
-				)
-				.child(vector::svg(props.drawing.as_ref()))
-				.add_any_attr(attrs)
-				.into_any()
-		}
-		NativeKind::Modal | NativeKind::Popover => {
-			overlay::element(
-				kind,
-				props.rare.into_props().overlay,
-				children,
-				&chain,
-				attrs,
+		NativeKind::Vector => html::span()
+			.attr(
+				"role",
+				(props.names_itself() && props.aria().role.is_none()).then_some("img"),
 			)
-		}
+			.child(vector::svg(props.drawing.as_ref()))
+			.add_any_attr(attrs)
+			.into_any(),
+		NativeKind::Modal | NativeKind::Popover => overlay::element(
+			kind,
+			props.rare.into_props().overlay,
+			children,
+			&chain,
+			attrs,
+		),
 		NativeKind::Custom(name) => {
 			panic!(
 				"leptoskit web renderer does not support platform-specific Custom widget `{name}`"

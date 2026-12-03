@@ -801,11 +801,15 @@ async fn conditions_reach_the_matching_half(service: Service) {
 	service.register(&audience).await;
 	service.subscribe("news.all", &audience, |_| true).await;
 	service
-		.subscribe("vip", &audience, |position| position % 2 == 0)
+		.subscribe("vip", &audience, |position| position.is_multiple_of(2))
 		.await;
 	service
 		.attribute("plan", &audience, |position| {
-			if position % 2 == 0 { "pro" } else { "free" }
+			if position.is_multiple_of(2) {
+				"pro"
+			} else {
+				"free"
+			}
 		})
 		.await;
 
@@ -877,8 +881,8 @@ async fn a_union_of_overlapping_topics_reaches_each_once(service: Service) {
 	// Two in three people follow `left`, every other person `right`; one in
 	// three follows both, and one in six neither. Past position 4,000 only
 	// `right` goes on, so `left` runs out batches earlier.
-	let in_left = |position: usize| position % 3 != 0 && position < 4_000;
-	let in_right = |position: usize| position % 2 == 0;
+	let in_left = |position: usize| !position.is_multiple_of(3) && position < 4_000;
+	let in_right = |position: usize| position.is_multiple_of(2);
 	let union = (0..UNEVEN)
 		.filter(|&position| in_left(position) || in_right(position))
 		.count();

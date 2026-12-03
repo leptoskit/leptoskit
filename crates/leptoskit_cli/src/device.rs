@@ -527,84 +527,68 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 				steps: vec![step],
 			})
 		}
-		DeviceCommand::Tap { target, locator } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::Tap {
-					locator: locator.locator(),
-				}],
-			})
-		}
+		DeviceCommand::Tap { target, locator } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::Tap {
+				locator: locator.locator(),
+			}],
+		}),
 		DeviceCommand::EnterText {
 			target,
 			locator,
 			text,
-		} => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::EnterText {
-					locator: locator.locator(),
-					text,
-				}],
-			})
-		}
-		DeviceCommand::TypeText { target, text } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::TypeText { text }],
-			})
-		}
-		DeviceCommand::ExpectVisible { target, locator } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::ExpectVisible {
-					locator: locator.locator(),
-				}],
-			})
-		}
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::EnterText {
+				locator: locator.locator(),
+				text,
+			}],
+		}),
+		DeviceCommand::TypeText { target, text } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::TypeText { text }],
+		}),
+		DeviceCommand::ExpectVisible { target, locator } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ExpectVisible {
+				locator: locator.locator(),
+			}],
+		}),
 		DeviceCommand::ExpectText {
 			target,
 			locator,
 			text,
-		} => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::ExpectText {
-					locator: locator.locator(),
-					text,
-				}],
-			})
-		}
-		DeviceCommand::Source { target } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::Source],
-			})
-		}
-		DeviceCommand::StartApp { target, identifier } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::StartApp {
-					identifier,
-					arguments: Vec::new(),
-					environment: BTreeMap::default(),
-				}],
-			})
-		}
-		DeviceCommand::StopApp { target, identifier } => {
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target.resolve_with(inventory)?,
-				steps: vec![Step::StopApp { identifier }],
-			})
-		}
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ExpectText {
+				locator: locator.locator(),
+				text,
+			}],
+		}),
+		DeviceCommand::Source { target } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::Source],
+		}),
+		DeviceCommand::StartApp { target, identifier } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::StartApp {
+				identifier,
+				arguments: Vec::new(),
+				environment: BTreeMap::default(),
+			}],
+		}),
+		DeviceCommand::StopApp { target, identifier } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::StopApp { identifier }],
+		}),
 		DeviceCommand::Logs { target, tail } => logs_document(&target, tail, inventory),
 		DeviceCommand::Install { target, path } => install_document(&target, path, inventory),
 		DeviceCommand::Open { target, identifier } => open_document(&target, identifier, inventory),
@@ -707,15 +691,13 @@ fn device_only_target(kind: TargetKind, device: Option<String>) -> Target {
 /// What `device boot <id>` is booting: an iOS simulator, or an Android AVD.
 pub fn infer_kind(id: &str, inventory: &inventory::Inventory) -> Result<TargetKind> {
 	match inventory.devices.iter().find(|entry| entry.id == id) {
-		Some(entry) => {
-			match entry.kind {
-				inventory::DeviceKind::IosSimulator => Ok(TargetKind::IosSimulator),
-				inventory::DeviceKind::AndroidAvd | inventory::DeviceKind::AndroidEmulator => {
-					Ok(TargetKind::Android)
-				}
-				_ => bail!("{id:?} is not bootable here"),
+		Some(entry) => match entry.kind {
+			inventory::DeviceKind::IosSimulator => Ok(TargetKind::IosSimulator),
+			inventory::DeviceKind::AndroidAvd | inventory::DeviceKind::AndroidEmulator => {
+				Ok(TargetKind::Android)
 			}
-		}
+			_ => bail!("{id:?} is not bootable here"),
+		},
 		None => {
 			bail!(
 				"{id:?} is not in `{} device list`; AVDs and simulators appear there",

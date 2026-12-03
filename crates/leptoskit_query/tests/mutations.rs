@@ -135,11 +135,9 @@ async fn on_mutate_context_flows_to_every_callback() {
 		let on_mutate = log(&seen_error, "mutate");
 		let on_error = log(&seen_error, "error");
 		let on_settled = log(&seen_error, "settled");
-		MutationScope::<u32, u32, Boom>::new(|value: u32| {
-			async move {
-				let _ = value;
-				Err(Boom("no"))
-			}
+		MutationScope::<u32, u32, Boom>::new(|value: u32| async move {
+			let _ = value;
+			Err(Boom("no"))
 		})
 		.with_retry(Retry::never())
 		.with_on_mutate_sync(move |args| {
@@ -171,11 +169,9 @@ async fn optimistic_updates_roll_back_on_error() {
 
 	let scope: MutationScope<String, String, Boom, Option<Vec<String>>> = {
 		let todos = todos.clone();
-		MutationScope::new(|title: String| {
-			async move {
-				let _ = title;
-				Err(Boom("offline"))
-			}
+		MutationScope::new(|title: String| async move {
+			let _ = title;
+			Err(Boom("offline"))
 		})
 		.with_retry(Retry::never())
 		.with_on_mutate_sync({

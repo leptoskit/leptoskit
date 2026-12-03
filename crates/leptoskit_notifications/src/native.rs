@@ -351,16 +351,12 @@ pub fn decide(
 		RemoteState::None => Ok(None),
 		RemoteState::Unconfirmed => Err(EnrollError::Unconfirmed),
 		RemoteState::Failed(reason) => Err(EnrollError::Failed(reason.clone())),
-		RemoteState::Token(token) => {
-			Ok(Some(PushCredential::Apns {
-				device_token: token.as_str().to_owned(),
-			}))
-		}
-		RemoteState::FcmToken(token) => {
-			Ok(Some(PushCredential::Fcm {
-				registration_token: token.as_str().to_owned(),
-			}))
-		}
+		RemoteState::Token(token) => Ok(Some(PushCredential::Apns {
+			device_token: token.as_str().to_owned(),
+		})),
+		RemoteState::FcmToken(token) => Ok(Some(PushCredential::Fcm {
+			registration_token: token.as_str().to_owned(),
+		})),
 	}
 }
 
@@ -444,11 +440,9 @@ pub async fn enroll() -> Result<Enrollment, EnrollError> {
 				.await?;
 
 		match decide(&snapshot)? {
-			Some(credential) => {
-				register(&credential, &device_details().await, None)
-					.await
-					.map_err(|cause| EnrollError::Enroll(None, cause))
-			}
+			Some(credential) => register(&credential, &device_details().await, None)
+				.await
+				.map_err(|cause| EnrollError::Enroll(None, cause)),
 			None => Err(EnrollError::Unconfirmed),
 		}
 	}
@@ -595,11 +589,9 @@ async fn rotate(
 			// revoked, under this person, moments ago.
 			register(credential, details, None)
 				.await
-				.map(|current| {
-					Outcome::Rotated {
-						current,
-						retired: Retirement::Revoked(*previous),
-					}
+				.map(|current| Outcome::Rotated {
+					current,
+					retired: Retirement::Revoked(*previous),
 				})
 				.map_err(|cause| EnrollError::Enroll(None, cause))
 		}
@@ -706,26 +698,26 @@ async fn retire(previous: &Enrollment, current: Enrollment) -> Result<Outcome, E
 	// Never this person's — a previous account's leftover. Operating it
 	// under the current identity is exactly what must not happen; drop it
 	// and say so.
-	if !owned(previous).await.map_err(|cause| {
-		EnrollError::OwnershipUnknown {
+	if !owned(previous)
+		.await
+		.map_err(|cause| EnrollError::OwnershipUnknown {
 			current: Some(current),
 			retired: *previous,
 			cause,
-		}
-	})? {
+		})? {
 		return Ok(Outcome::Rotated {
 			current,
 			retired: Retirement::Stale(*previous),
 		});
 	}
 
-	revoke(previous).await.map_err(|cause| {
-		EnrollError::RetireFailed {
+	revoke(previous)
+		.await
+		.map_err(|cause| EnrollError::RetireFailed {
 			current: Some(current),
 			retired: *previous,
 			cause,
-		}
-	})?;
+		})?;
 
 	Ok(Outcome::Rotated {
 		current,
@@ -924,12 +916,13 @@ impl Receiver {
 		let notifications = leptoskit_plugin_notifications::guest::Notifications::new()
 			.map_err(|_| ReceiveError::NoPlugin)?;
 		let wait = if self.intake.first() { 0 } else { wait_millis };
-		let items = notifications.received(wait).await.map_err(|error| {
-			match error {
+		let items = notifications
+			.received(wait)
+			.await
+			.map_err(|error| match error {
 				leptoskit_bridge::Error::Unavailable => ReceiveError::Unavailable,
 				other => ReceiveError::Host(other.to_string()),
-			}
-		})?;
+			})?;
 		self.intake.accept(items.iter().filter_map(received_from));
 
 		Ok(())

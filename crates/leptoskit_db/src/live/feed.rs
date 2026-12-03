@@ -188,11 +188,9 @@ impl Feed {
 		for statement in statements {
 			for row in db.fetch(statement).await? {
 				let owner = match row.first() {
-					Some(Value::Int(number)) => {
-						usize::try_from(*number)
-							.ok()
-							.and_then(|number| decoded.owners.get(number))
-					}
+					Some(Value::Int(number)) => usize::try_from(*number)
+						.ok()
+						.and_then(|number| decoded.owners.get(number)),
 					_ => None,
 				};
 

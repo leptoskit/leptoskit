@@ -317,13 +317,11 @@ async fn run_scenario(scenario: u32) {
 
 			for _ in 0..4 {
 				let line = match receiver.next().await {
-					Ok(Received::Opened(opened)) => {
-						match opened.mark_opened().await {
-							Ok(true) => "marked=ok:recorded".to_owned(),
-							Ok(false) => "marked=ok:nothing".to_owned(),
-							Err(error) => format!("marked=err:{}", class(&error)),
-						}
-					}
+					Ok(Received::Opened(opened)) => match opened.mark_opened().await {
+						Ok(true) => "marked=ok:recorded".to_owned(),
+						Ok(false) => "marked=ok:nothing".to_owned(),
+						Err(error) => format!("marked=err:{}", class(&error)),
+					},
 					other => received_line(other),
 				};
 				send(STEP, line.as_bytes()).await;

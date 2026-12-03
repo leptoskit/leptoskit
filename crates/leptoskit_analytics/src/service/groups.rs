@@ -216,13 +216,11 @@ fn merge_entries(edits: &mut HashMap<i64, GroupEdit>, rows: &[&Row], types: &Has
 		};
 		let id = group_id(*index, group_key);
 		let when = stamp(row.timestamp);
-		let edit = edits.entry(id).or_insert_with(|| {
-			GroupEdit {
-				index: *index,
-				key: group_key.to_owned(),
-				properties: Json::Object(serde_json::Map::new()),
-				seen: HashMap::new(),
-			}
+		let edit = edits.entry(id).or_insert_with(|| GroupEdit {
+			index: *index,
+			key: group_key.to_owned(),
+			properties: Json::Object(serde_json::Map::new()),
+			seen: HashMap::new(),
 		});
 		edit.index = *index;
 		merge_set(&mut edit.properties, &mut edit.seen, &properties, &when);

@@ -641,19 +641,13 @@ impl<M: DeserializeOwned, P: DeserializeOwned> Stream for Channel<M, P> {
 		context: &mut std::task::Context<'_>,
 	) -> Poll<Option<Self::Item>> {
 		self.receiver.poll_recv(context).map(|event| {
-			event.map(|event| {
-				match event {
-					ChannelEvent::Signal { message, from } => {
-						match serde_json::from_value(message) {
-							Ok(message) => ChannelEvent::Signal { message, from },
-							Err(error) => ChannelEvent::Error(decode_error(error)),
-						}
-					}
-					ChannelEvent::Presence(members) => {
-						ChannelEvent::Presence(decode_members(&members))
-					}
-					ChannelEvent::Error(error) => ChannelEvent::Error(error),
-				}
+			event.map(|event| match event {
+				ChannelEvent::Signal { message, from } => match serde_json::from_value(message) {
+					Ok(message) => ChannelEvent::Signal { message, from },
+					Err(error) => ChannelEvent::Error(decode_error(error)),
+				},
+				ChannelEvent::Presence(members) => ChannelEvent::Presence(decode_members(&members)),
+				ChannelEvent::Error(error) => ChannelEvent::Error(error),
 			})
 		})
 	}
@@ -1025,11 +1019,9 @@ impl Shared {
 				{
 					joined.members = members
 						.iter()
-						.map(|member| {
-							PresenceMember {
-								id: member["id"].as_str().unwrap_or_default().to_owned(),
-								state: member["state"].clone(),
-							}
+						.map(|member| PresenceMember {
+							id: member["id"].as_str().unwrap_or_default().to_owned(),
+							state: member["state"].clone(),
 						})
 						.collect();
 					let _ = joined

@@ -50,25 +50,21 @@ async fn run(env: ServiceEnv) -> Result<Router, Error> {
 	// `LEPTOSKIT_ANALYTICS_ACK=queued` answers once events are queued rather
 	// than committed, for an app that prefers latency to durability.
 	let ack = match std::env::var("LEPTOSKIT_ANALYTICS_ACK") {
-		Ok(value) => {
-			service::Ack::parse(&value).ok_or_else(|| {
-				format!("LEPTOSKIT_ANALYTICS_ACK is {value:?}: use \"committed\" or \"queued\"")
-			})?
-		}
+		Ok(value) => service::Ack::parse(&value).ok_or_else(|| {
+			format!("LEPTOSKIT_ANALYTICS_ACK is {value:?}: use \"committed\" or \"queued\"")
+		})?,
 		Err(_) => service::Ack::Committed,
 	};
 
 	// `LEPTOSKIT_ANALYTICS_PERSON_PROFILES` decides who gets a person: the
 	// default, `identified_only`, is PostHog's.
 	let person_profiles = match std::env::var("LEPTOSKIT_ANALYTICS_PERSON_PROFILES") {
-		Ok(value) => {
-			service::persons::PersonProfiles::parse(&value).ok_or_else(|| {
-				format!(
-					"LEPTOSKIT_ANALYTICS_PERSON_PROFILES is {value:?}: use \"identified_only\", \
+		Ok(value) => service::persons::PersonProfiles::parse(&value).ok_or_else(|| {
+			format!(
+				"LEPTOSKIT_ANALYTICS_PERSON_PROFILES is {value:?}: use \"identified_only\", \
 					 \"all\", or \"never\""
-				)
-			})?
-		}
+			)
+		})?,
 		Err(_) => service::persons::PersonProfiles::default(),
 	};
 

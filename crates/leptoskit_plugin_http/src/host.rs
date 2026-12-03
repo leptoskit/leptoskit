@@ -126,13 +126,13 @@ mod tests {
 	#[test]
 	fn the_factory_needs_exactly_the_options_the_build_requires() {
 		let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
-		let required: Vec<&str> = manifest["package"]["metadata"]["leptoskit"]["runtime"]
-			["required-options"]
-			.as_array()
-			.unwrap()
-			.iter()
-			.map(|option| option.as_str().unwrap())
-			.collect();
+		let required: Vec<&str> =
+			manifest["package"]["metadata"]["leptoskit"]["runtime"]["required-options"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.map(|option| option.as_str().unwrap())
+				.collect();
 		// The least an app can set.
 		let least = serde_json::json!({"origins": ["https://api.example.com"]});
 		let set: Vec<&str> = least

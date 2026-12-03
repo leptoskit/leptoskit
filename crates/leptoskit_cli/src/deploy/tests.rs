@@ -145,8 +145,7 @@ fn split_roles_are_pinned() {
 		.replace(
 			"dialect = \"postgres\"\n",
 			"dialect = \"postgres\"\nreplica_url_envs = [\"DATABASE_REPLICA_URL\"]\n",
-		)
-		+ "\n[rpc.live]\nrelay_url_env = \"NATS_URL\"\n";
+		) + "\n[rpc.live]\nrelay_url_env = \"NATS_URL\"\n";
 	write(root.path(), "leptoskit.toml", &toml);
 	let config = LeptoskitConfig::from_toml(&toml, root.path()).unwrap();
 	let report = generate_with(root.path(), &config, Target::Kubernetes, false, true).unwrap();

@@ -575,12 +575,10 @@ impl Identify for CloudIdentify {
 				Some(Caller::Person { via: Via::Web, .. }) => {
 					Identify::lease(&self.auth, identity).await
 				}
-				Some(Caller::Person { .. }) => {
-					Ok(IdentityLease {
-						expires_at: Some(SystemTime::now() + LEASE),
-						..IdentityLease::default()
-					})
-				}
+				Some(Caller::Person { .. }) => Ok(IdentityLease {
+					expires_at: Some(SystemTime::now() + LEASE),
+					..IdentityLease::default()
+				}),
 				Some(Caller::Token(token)) => {
 					let still = ApiToken::query()
 						.filter(|row| {

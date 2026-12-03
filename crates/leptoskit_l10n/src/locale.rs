@@ -72,11 +72,9 @@ impl FromStr for Locale {
 	fn from_str(tag: &str) -> Result<Self, LocaleError> {
 		tag.parse::<LanguageIdentifier>()
 			.map(Self)
-			.map_err(|source| {
-				LocaleError {
-					tag: tag.to_owned(),
-					reason: source.to_string(),
-				}
+			.map_err(|source| LocaleError {
+				tag: tag.to_owned(),
+				reason: source.to_string(),
 			})
 	}
 }
@@ -145,15 +143,15 @@ pub fn accept_language(header: &str) -> Vec<Locale> {
 		let Some(tag) = parts.next().filter(|tag| !tag.is_empty() && *tag != "*") else {
 			continue;
 		};
-		let Some(quality) = parts.try_fold(1000, |quality, parameter| {
-			match parameter.split_once('=') {
+		let Some(quality) =
+			parts.try_fold(1000, |quality, parameter| match parameter.split_once('=') {
 				Some((name, value)) if name.trim().eq_ignore_ascii_case("q") => {
 					thousandths(value.trim())
 				}
 
 				_ => Some(quality),
-			}
-		}) else {
+			})
+		else {
 			continue;
 		};
 

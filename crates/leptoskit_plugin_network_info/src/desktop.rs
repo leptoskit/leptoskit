@@ -55,19 +55,15 @@ pub(crate) fn assemble(interfaces: &[Interface], route: Option<&DefaultRoute>) -
 			.filter(|interface| route.carries(interface) && !interface.is_loopback())
 	};
 	let v4 = carried()
-		.filter_map(|interface| {
-			match &interface.addr {
-				IfAddr::V4(address) => Some(address),
-				IfAddr::V6(_) => None,
-			}
+		.filter_map(|interface| match &interface.addr {
+			IfAddr::V4(address) => Some(address),
+			IfAddr::V6(_) => None,
 		})
 		.min_by_key(|address| address.ip.is_link_local());
 	let ipv6 = carried()
-		.filter_map(|interface| {
-			match &interface.addr {
-				IfAddr::V6(address) => Some(address.ip),
-				IfAddr::V4(_) => None,
-			}
+		.filter_map(|interface| match &interface.addr {
+			IfAddr::V6(address) => Some(address.ip),
+			IfAddr::V4(_) => None,
 		})
 		.min_by_key(std::net::Ipv6Addr::is_unicast_link_local);
 
@@ -132,12 +128,10 @@ pub(crate) fn parse_proc_route(text: &str) -> Option<DefaultRoute> {
 				.then(|| (metric.parse::<u32>().ok(), name, gateway))
 		})
 		.min_by_key(|(metric, ..)| metric.unwrap_or(u32::MAX))
-		.map(|(_, name, gateway)| {
-			DefaultRoute {
-				index: None,
-				name: Some(name.to_owned()),
-				gateway,
-			}
+		.map(|(_, name, gateway)| DefaultRoute {
+			index: None,
+			name: Some(name.to_owned()),
+			gateway,
 		})
 }
 
@@ -338,12 +332,10 @@ fn default_route() -> Option<DefaultRoute> {
 			))
 		})
 		.min_by_key(|(metric, ..)| *metric)
-		.map(|(_, index, gateway)| {
-			DefaultRoute {
-				index: Some(index),
-				name: None,
-				gateway,
-			}
+		.map(|(_, index, gateway)| DefaultRoute {
+			index: Some(index),
+			name: None,
+			gateway,
 		});
 
 	// SAFETY: `table` came from `GetIpForwardTable2` and is freed once.

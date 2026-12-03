@@ -589,16 +589,12 @@ fn data_table() -> Component {
 			let rows = props.list("rows")?;
 			let columns = match props.texts("columns")? {
 				columns if !columns.is_empty() => columns,
-				_ => {
-					match rows.first() {
-						Some(Value::Record(fields)) => fields.keys().cloned().collect(),
-						_ => {
-							return Err(
-								"`columns` is required when `rows` holds no records".to_owned()
-							);
-						}
+				_ => match rows.first() {
+					Some(Value::Record(fields)) => fields.keys().cloned().collect(),
+					_ => {
+						return Err("`columns` is required when `rows` holds no records".to_owned());
 					}
-				}
+				},
 			};
 
 			let headers = props.texts("headers")?;

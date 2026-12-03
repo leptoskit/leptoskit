@@ -142,12 +142,10 @@ fn retyping_a_referenced_column_rebuilds_its_foreign_keys() {
 fn risks_follow_what_happens_to_existing_rows() {
 	let users = TableName::new("users");
 	let column = |ty| Column::new("value", ty);
-	let alter = |from: Column, to: Column| {
-		Step::AlterColumn {
-			table: users.clone(),
-			from,
-			to,
-		}
+	let alter = |from: Column, to: Column| Step::AlterColumn {
+		table: users.clone(),
+		from,
+		to,
 	};
 
 	assert_eq!(
@@ -1230,17 +1228,13 @@ fn geospatial_columns_round_trip_through_snapshots() {
 
 #[test]
 fn shapes_widen_to_any_shape_in_the_same_system() {
-	let point = |srid| {
-		ColumnType::Geometry {
-			shape: GeoShape::Point,
-			srid,
-		}
+	let point = |srid| ColumnType::Geometry {
+		shape: GeoShape::Point,
+		srid,
 	};
-	let any = |srid| {
-		ColumnType::Geometry {
-			shape: GeoShape::Geometry,
-			srid,
-		}
+	let any = |srid| ColumnType::Geometry {
+		shape: GeoShape::Geometry,
+		srid,
 	};
 	let alter = |from: ColumnType, to: ColumnType| {
 		Step::AlterColumn {
@@ -1363,28 +1357,22 @@ fn routines_are_validated_with_the_tables() {
 			"BEGIN RETURN NULL; END;",
 		)
 	};
-	let trigger = |name: &str, table: &str, action: TriggerAction| {
-		Trigger {
-			name: name.into(),
-			table: TableName::new(table),
-			timing: TriggerTiming::After,
-			events: vec![TriggerEvent::Insert],
-			deferred: false,
-			columns: Vec::new(),
-			action,
-		}
+	let trigger = |name: &str, table: &str, action: TriggerAction| Trigger {
+		name: name.into(),
+		table: TableName::new(table),
+		timing: TriggerTiming::After,
+		events: vec![TriggerEvent::Insert],
+		deferred: false,
+		columns: Vec::new(),
+		action,
 	};
-	let calls = |function: &str| {
-		TriggerAction::Function {
-			function: TableName::namespaced("live", function),
-			arguments: Vec::new(),
-		}
+	let calls = |function: &str| TriggerAction::Function {
+		function: TableName::namespaced("live", function),
+		arguments: Vec::new(),
 	};
-	let statements = || {
-		TriggerAction::Statements {
-			when: None,
-			sql: "SELECT 1;".into(),
-		}
+	let statements = || TriggerAction::Statements {
+		when: None,
+		sql: "SELECT 1;".into(),
 	};
 
 	let mut forged = function("forged");
@@ -1462,11 +1450,9 @@ fn an_unchanged_trigger_is_left_alone_unless_sqlite_rebuilds_its_table() {
 
 #[test]
 fn vector_columns_and_their_options_are_validated() {
-	let vector = |element, dimensions| {
-		ColumnType::Vector {
-			element,
-			dimensions,
-		}
+	let vector = |element, dimensions| ColumnType::Vector {
+		element,
+		dimensions,
 	};
 	let mut schema = support::with_vectors(Dialect::Postgres);
 	let posts = table_mut(&mut schema, "posts");
@@ -1689,12 +1675,10 @@ fn a_partitioned_table_keeps_its_partition_column_in_every_key() {
 
 #[test]
 fn publications_name_tables_and_columns_of_the_schema() {
-	let published = |table: &str, key: &[&str], columns: &[&str]| {
-		PublishedTable {
-			table: TableName::new(table),
-			key: key.iter().map(|column| (*column).to_owned()).collect(),
-			columns: columns.iter().map(|column| (*column).to_owned()).collect(),
-		}
+	let published = |table: &str, key: &[&str], columns: &[&str]| PublishedTable {
+		table: TableName::new(table),
+		key: key.iter().map(|column| (*column).to_owned()).collect(),
+		columns: columns.iter().map(|column| (*column).to_owned()).collect(),
 	};
 	let mut schema = blog(Dialect::Postgres);
 	schema.publications = vec![

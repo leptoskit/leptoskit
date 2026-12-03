@@ -35,13 +35,11 @@ pub async fn board(cx: &rpc::QueryCx, channel: Id<Channel>) -> rpc::Result<Vec<T
 		.await?;
 	let mut cards: Vec<TaskCard> = tasks
 		.into_iter()
-		.map(|task| {
-			TaskCard {
-				id: task.id,
-				title: task.title,
-				column: task.column,
-				position: task.position,
-			}
+		.map(|task| TaskCard {
+			id: task.id,
+			title: task.title,
+			column: task.column,
+			position: task.position,
 		})
 		.collect();
 	cards.sort_by_key(|card| {

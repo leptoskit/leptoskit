@@ -296,42 +296,34 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 	}
 
 	let intent = match target {
-		crate::SendTarget::Recipients(recipients) => {
-			Intent {
-				spec,
-				recipients: Some(recipients.iter().copied().collect()),
-				topic: None,
-				condition: None,
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Topic(topic) => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: Some(topic),
-				condition: None,
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Condition(condition) => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: None,
-				condition: Some(condition),
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Everyone => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: None,
-				condition: None,
-				everyone: Some(true),
-			}
-		}
+		crate::SendTarget::Recipients(recipients) => Intent {
+			spec,
+			recipients: Some(recipients.iter().copied().collect()),
+			topic: None,
+			condition: None,
+			everyone: None,
+		},
+		crate::SendTarget::Topic(topic) => Intent {
+			spec,
+			recipients: None,
+			topic: Some(topic),
+			condition: None,
+			everyone: None,
+		},
+		crate::SendTarget::Condition(condition) => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: Some(condition),
+			everyone: None,
+		},
+		crate::SendTarget::Everyone => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: None,
+			everyone: Some(true),
+		},
 	};
 
 	let encoded = serde_json::to_vec(&intent).expect("the intent is plain JSON");
@@ -765,11 +757,9 @@ pub(crate) async fn inbox_counts(
 		.fetch(db)
 		.await?;
 	let row = rows.first().map(Vec::as_slice).unwrap_or_default();
-	let count = |index: usize| {
-		match row.get(index) {
-			Some(leptoskit_db::Value::Int(count)) => u32::try_from(*count).unwrap_or(u32::MAX),
-			_ => 0,
-		}
+	let count = |index: usize| match row.get(index) {
+		Some(leptoskit_db::Value::Int(count)) => u32::try_from(*count).unwrap_or(u32::MAX),
+		_ => 0,
 	};
 
 	Ok(crate::InboxCounts {
@@ -1114,11 +1104,9 @@ async fn opted_out_among(
 fn condition_of(target: &crate::SendTarget) -> rpc::Result<Condition> {
 	match target {
 		crate::SendTarget::Topic(topic) => Ok(Condition::Topic(topic.clone())),
-		crate::SendTarget::Condition(text) => {
-			Condition::parse(text).map_err(|error| {
-				rpc::Error::server(format!("a stored condition no longer parses: {error}"))
-			})
-		}
+		crate::SendTarget::Condition(text) => Condition::parse(text).map_err(|error| {
+			rpc::Error::server(format!("a stored condition no longer parses: {error}"))
+		}),
 		crate::SendTarget::Recipients(_) | crate::SendTarget::Everyone => {
 			Err(rpc::Error::server("this target has no condition"))
 		}
@@ -1510,11 +1498,9 @@ pub(crate) async fn fanout_step(cx: &rpc::JobCx, send_key: &str, step: u32) -> r
 	let filter = walk
 		.condition()
 		.filter(|condition| condition.mentions_device())
-		.map(|condition| {
-			push::DeviceFilter {
-				condition,
-				facts: &verdict.facts,
-			}
+		.map(|condition| push::DeviceFilter {
+			condition,
+			facts: &verdict.facts,
 		});
 	let batch = deliver_batch(
 		&tx,
@@ -2742,12 +2728,10 @@ pub(crate) async fn send_test(
 					)
 					.await
 			}
-			None => {
-				transport::Outcome::Ended {
-					reason: crate::push::DeliveryReason::TransportUnavailable,
-					invalidate: false,
-				}
-			}
+			None => transport::Outcome::Ended {
+				reason: crate::push::DeliveryReason::TransportUnavailable,
+				invalidate: false,
+			},
 		};
 
 		let (state, reason) = match attempt {
@@ -2755,12 +2739,10 @@ pub(crate) async fn send_test(
 			// There is no queue behind a test: a transient answer is a
 			// rejected one whose retry is calling again.
 			transport::Outcome::Transient { .. } => (crate::push::DeliveryState::Rejected, None),
-			transport::Outcome::Stalled { .. } | transport::Outcome::AuthRejected { .. } => {
-				(
-					crate::push::DeliveryState::Rejected,
-					Some(crate::push::DeliveryReason::OperatorConfiguration),
-				)
-			}
+			transport::Outcome::Stalled { .. } | transport::Outcome::AuthRejected { .. } => (
+				crate::push::DeliveryState::Rejected,
+				Some(crate::push::DeliveryReason::OperatorConfiguration),
+			),
 			transport::Outcome::WaitUntil(_) => (crate::push::DeliveryState::Skipped, None),
 			transport::Outcome::Ended { reason, .. } => (push::state_of(reason), Some(reason)),
 		};
@@ -2840,13 +2822,11 @@ pub mod plans {
 		let limit = super::FANOUT_PAGE + 1;
 
 		Ok(match super::walk_of(target)? {
-			super::Walk::Topics(condition) => {
-				condition
-					.topics()
-					.into_iter()
-					.map(|topic| super::subscribers_read(dialect, topic, cursor, limit))
-					.collect()
-			}
+			super::Walk::Topics(condition) => condition
+				.topics()
+				.into_iter()
+				.map(|topic| super::subscribers_read(dialect, topic, cursor, limit))
+				.collect(),
 			super::Walk::Registry(_) => vec![super::registry_read(dialect, cursor, limit)],
 		})
 	}

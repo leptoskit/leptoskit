@@ -469,12 +469,10 @@ mod reading {
 	/// The one statement that reads commits and their changes.
 	fn read_statement(dialect: Dialect, after: i64) -> Statement {
 		let (join, positions) = match dialect {
-			Dialect::Postgres => {
-				(
-					"ch.\"txid\" = c.\"txid\"",
-					"c.\"lsn\", (pg_current_wal_insert_lsn() - '0/0'::pg_lsn)::bigint",
-				)
-			}
+			Dialect::Postgres => (
+				"ch.\"txid\" = c.\"txid\"",
+				"c.\"lsn\", (pg_current_wal_insert_lsn() - '0/0'::pg_lsn)::bigint",
+			),
 			Dialect::Sqlite => ("ch.\"version\" = c.\"version\"", "NULL, NULL"),
 		};
 
@@ -557,17 +555,13 @@ mod reading {
 		};
 
 		let changed = match json(changed)? {
-			Some(serde_json::Value::Array(names)) => {
-				names
-					.into_iter()
-					.filter_map(|name| {
-						match name {
-							serde_json::Value::String(name) => Some(name),
-							_ => None,
-						}
-					})
-					.collect()
-			}
+			Some(serde_json::Value::Array(names)) => names
+				.into_iter()
+				.filter_map(|name| match name {
+					serde_json::Value::String(name) => Some(name),
+					_ => None,
+				})
+				.collect(),
 			_ => Vec::new(),
 		};
 
@@ -614,12 +608,10 @@ mod reading {
 		match value {
 			Value::Timestamp(at) => Ok(at),
 			Value::Text(text) => parse_timestamp(&text).ok_or_else(|| decode("a bad timestamp")),
-			other => {
-				Err(decode(&format!(
-					"expected a timestamp, found {}",
-					other.kind()
-				)))
-			}
+			other => Err(decode(&format!(
+				"expected a timestamp, found {}",
+				other.kind()
+			))),
 		}
 	}
 
@@ -627,11 +619,9 @@ mod reading {
 		match value {
 			Value::Null => Ok(None),
 			Value::Uuid(uuid) => Ok(Some(uuid)),
-			Value::Bytes(bytes) => {
-				Uuid::from_slice(&bytes)
-					.map(Some)
-					.map_err(|_| decode("an actor isn't a UUID"))
-			}
+			Value::Bytes(bytes) => Uuid::from_slice(&bytes)
+				.map(Some)
+				.map_err(|_| decode("an actor isn't a UUID")),
 			other => Err(decode(&format!("expected a UUID, found {}", other.kind()))),
 		}
 	}
@@ -641,11 +631,9 @@ mod reading {
 		match value {
 			Value::Null => Ok(None),
 			Value::Json(json) => Ok(Some(json)),
-			Value::Text(text) => {
-				serde_json::from_str(&text)
-					.map(Some)
-					.map_err(|error| decode(&error.to_string()))
-			}
+			Value::Text(text) => serde_json::from_str(&text)
+				.map(Some)
+				.map_err(|error| decode(&error.to_string())),
 			other => Err(decode(&format!("expected JSON, found {}", other.kind()))),
 		}
 	}

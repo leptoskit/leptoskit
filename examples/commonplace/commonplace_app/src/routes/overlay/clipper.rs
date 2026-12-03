@@ -92,15 +92,13 @@ pub fn Page(navigation: &Navigation) -> Element {
 					enabled=ready
 					on_press=move || {
 						let store = Store::current();
-						let input = store.peek(|state| {
-							NewClipInput {
-								project: state.extension.project,
-								page: state.extension.page.clone().unwrap_or_default(),
-								quote: state.extension.quote.clone().unwrap_or_default(),
-								note: Some(state.clip.note.clone())
-									.filter(|note| !note.trim().is_empty()),
-								tags: state.clip.tags.clone(),
-							}
+						let input = store.peek(|state| NewClipInput {
+							project: state.extension.project,
+							page: state.extension.page.clone().unwrap_or_default(),
+							quote: state.extension.quote.clone().unwrap_or_default(),
+							note: Some(state.clip.note.clone())
+								.filter(|note| !note.trim().is_empty()),
+							tags: state.clip.tags.clone(),
 						});
 						crate::tasks::spawn(async move {
 							let reply = browser::ask(ExtensionMessage::Clip(Box::new(input))).await;
@@ -159,12 +157,10 @@ mod frame {
 				return;
 			};
 			let info = page.info().await.unwrap_or_default();
-			let quote = |selection: page::Selection| {
-				TextQuote {
-					exact: selection.text,
-					prefix: Some(selection.before).filter(|text| !text.is_empty()),
-					suffix: Some(selection.after).filter(|text| !text.is_empty()),
-				}
+			let quote = |selection: page::Selection| TextQuote {
+				exact: selection.text,
+				prefix: Some(selection.before).filter(|text| !text.is_empty()),
+				suffix: Some(selection.after).filter(|text| !text.is_empty()),
 			};
 			let selection = page.selection().await.ok().flatten();
 			let found = selection.is_some();

@@ -2381,9 +2381,9 @@
 					}
 				},
 				"rustfmt_toolchain": {
-					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`nightly` by default, so unstable `rustfmt.toml` options apply,\n`stable`, or any installed rustup toolchain name.",
+					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`stable` by default, or any installed rustup toolchain name.",
 					"type": "string",
-					"default": "nightly"
+					"default": "stable"
 				}
 			},
 			"additionalProperties": false

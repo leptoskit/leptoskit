@@ -206,6 +206,9 @@ impl<R: Sample> Batch<R> {
 			return Err(Error::InvalidArgument);
 		}
 
+		// `R::BYTES` is a generic associated constant and cannot be passed as a
+		// const generic parameter to `slice::as_chunks` on stable Rust.
+		#[allow(clippy::chunks_exact_to_as_chunks)]
 		let samples = body
 			.chunks_exact(R::BYTES)
 			.map(R::decode)

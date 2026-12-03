@@ -194,13 +194,11 @@ mod linux {
 									Reply::Error => refused,
 								}
 							}
-							_ => {
-								message.error(
-									&ErrorName::new("org.freedesktop.DBus.Error.UnknownMethod")
-										.unwrap(),
-									c"unknown",
-								)
-							}
+							_ => message.error(
+								&ErrorName::new("org.freedesktop.DBus.Error.UnknownMethod")
+									.unwrap(),
+								c"unknown",
+							),
 						};
 
 						connection.send(response).expect("send the reply");

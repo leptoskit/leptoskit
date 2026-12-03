@@ -212,12 +212,10 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 				"{name} didn't sign you in: {why}. Try again, or use another way."
 			))
 		}
-		ProviderOutcome::EmailInUse => {
-			Some(format!(
-				"An account with this email already signs in another way. Sign in that way to add \
+		ProviderOutcome::EmailInUse => Some(format!(
+			"An account with this email already signs in another way. Sign in that way to add \
 				 {name} to it."
-			))
-		}
+		)),
 		ProviderOutcome::SignedIn
 		| ProviderOutcome::SecondFactor(_)
 		| ProviderOutcome::Linked
@@ -962,12 +960,10 @@ mod tests {
 
 	#[test]
 	fn server_errors_become_sentences() {
-		let error = |code: &str, message: &str| {
-			ErrorResponse {
-				error: code.to_owned(),
-				message: message.to_owned(),
-				retry_after: None,
-			}
+		let error = |code: &str, message: &str| ErrorResponse {
+			error: code.to_owned(),
+			message: message.to_owned(),
+			retry_after: None,
 		};
 		assert_eq!(
 			sign_in_problem(&error("invalid_code", "that code didn't work")),

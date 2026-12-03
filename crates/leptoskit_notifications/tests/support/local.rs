@@ -455,8 +455,7 @@ async fn woken(db: &Db, person: Uuid) -> bool {
 			Sql(db.dialect()).uuid(person)
 		),
 	)
-	.await
-		> 0
+	.await > 0
 }
 
 fn spanish_and_french() -> Value {
@@ -563,8 +562,8 @@ pub async fn each_person_reads_their_own_language(service: &Service) {
 		);
 	}
 
-	until("every device is pushed", || {
-		async { service.recorder.count() >= 7 }
+	until("every device is pushed", || async {
+		service.recorder.count() >= 7
 	})
 	.await;
 
@@ -702,17 +701,15 @@ pub async fn variants_reach_a_topic_and_a_test_send(service: &Service) {
 		None,
 	)
 	.await;
-	until("the fanout completes", || {
-		async {
-			let status = ok(
-				service,
-				"send_status",
-				json!({ "idempotency_key": "daily" }),
-				None,
-			)
-			.await;
-			status["state"] == "complete"
-		}
+	until("the fanout completes", || async {
+		let status = ok(
+			service,
+			"send_status",
+			json!({ "idempotency_key": "daily" }),
+			None,
+		)
+		.await;
+		status["state"] == "complete"
 	})
 	.await;
 
@@ -728,8 +725,8 @@ pub async fn variants_reach_a_topic_and_a_test_send(service: &Service) {
 		assert_eq!(stored[who].title, "Good morning", "{who}");
 	}
 
-	until("the three devices are pushed", || {
-		async { service.recorder.count() >= 3 }
+	until("the three devices are pushed", || async {
+		service.recorder.count() >= 3
 	})
 	.await;
 	assert_eq!(pushed_text(service, 20).0, "Buenos días");
@@ -756,23 +753,21 @@ pub async fn variants_reach_a_topic_and_a_test_send(service: &Service) {
 /// Bad variants and a bad local time are refused before anything is
 /// written, by name — as a send and as a dry run.
 pub async fn bad_variants_and_local_times_are_refused(service: &Service) {
-	let refused = |spec: Value, validate_only: bool| {
-		async move {
-			let (status, body) = call(
-				service,
-				"send",
-				json!({
-					"idempotency_key": "refused",
-					"spec": spec,
-					"target": { "recipients": [person(1)] },
-					"validate_only": validate_only,
-				}),
-				None,
-			)
-			.await;
-			assert_eq!(status, 400, "{body}");
-			body
-		}
+	let refused = |spec: Value, validate_only: bool| async move {
+		let (status, body) = call(
+			service,
+			"send",
+			json!({
+				"idempotency_key": "refused",
+				"spec": spec,
+				"target": { "recipients": [person(1)] },
+				"validate_only": validate_only,
+			}),
+			None,
+		)
+		.await;
+		assert_eq!(status, 400, "{body}");
+		body
 	};
 	let base = || json!({ "category": "news", "title": "Hello" });
 	let with = |key: &str, value: Value| {
@@ -939,8 +934,8 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 
 	// Kiritimati sees it and is pushed; nobody else does or is.
 	assert_eq!(inbox(service, kiri).await.len(), 1);
-	until("Kiritimati's push", || {
-		async { service.recorder.to(11).len() == 1 }
+	until("Kiritimati's push", || async {
+		service.recorder.to(11).len() == 1
 	})
 	.await;
 	until("Kiritimati's wake", || woken(db, kiri)).await;
@@ -955,13 +950,11 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 
 	// The waiting deliveries are queued for their own instants, so a round
 	// that runs before then reads past them without an attempt.
-	until("the first round is over", || {
-		async {
-			deliveries(db, "nine")
-				.await
-				.iter()
-				.any(|(who, state, ..)| *who == kiri && state == "accepted")
-		}
+	until("the first round is over", || async {
+		deliveries(db, "nine")
+			.await
+			.iter()
+			.any(|(who, state, ..)| *who == kiri && state == "accepted")
 	})
 	.await;
 
@@ -1001,8 +994,8 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 	pass_time(db, "nine", chrono::Duration::minutes(61)).await;
 
 	for seed in [12, 13, 15] {
-		until("Tokyo's pushes", || {
-			async { service.recorder.to(seed).len() == 1 }
+		until("Tokyo's pushes", || async {
+			service.recorder.to(seed).len() == 1
 		})
 		.await;
 	}
@@ -1053,16 +1046,14 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 	// A day on, Baker Island's turn has come and gone: nothing shows, and
 	// nothing was pushed.
 	pass_time(db, "nine", chrono::Duration::hours(24)).await;
-	until("the stopped deliveries end", || {
-		async {
-			deliveries(db, "nine")
-				.await
-				.iter()
-				.filter(|(who, ..)| *who == bo || *who == lost)
-				.all(|(_, state, reason, _)| {
-					state == "skipped" && reason.as_deref() == Some("cancelled")
-				})
-		}
+	until("the stopped deliveries end", || async {
+		deliveries(db, "nine")
+			.await
+			.iter()
+			.filter(|(who, ..)| *who == bo || *who == lost)
+			.all(|(_, state, reason, _)| {
+				state == "skipped" && reason.as_deref() == Some("cancelled")
+			})
 	})
 	.await;
 
@@ -1154,12 +1145,10 @@ pub async fn a_fanout_wakes_once_per_batch_and_instant(service: &Service) {
 
 	// A third of the audience each in Kiritimati and Tokyo, set a zone at
 	// a time; the rest say nothing.
-	let zone_of = |index: usize| {
-		match index % 3 {
-			0 => Some(KIRITIMATI),
-			1 => Some(TOKYO),
-			_ => None,
-		}
+	let zone_of = |index: usize| match index % 3 {
+		0 => Some(KIRITIMATI),
+		1 => Some(TOKYO),
+		_ => None,
 	};
 
 	for zone in [KIRITIMATI, TOKYO] {
@@ -1352,7 +1341,7 @@ pub async fn a_large_local_cancel_stops_only_what_is_ahead(service: &Service) {
 	for (index, who) in audience.iter().enumerate() {
 		assert_eq!(
 			stored[who].cancelled_at.is_none(),
-			index % 3 == 0,
+			index.is_multiple_of(3),
 			"{who}: only a row already visible is kept"
 		);
 	}

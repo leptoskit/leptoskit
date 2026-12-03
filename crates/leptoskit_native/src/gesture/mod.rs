@@ -245,46 +245,41 @@ type Callback = Arc<dyn Fn(GestureEvent) + Send + Sync>;
 impl std::fmt::Debug for Gesture {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match &self.node {
-			GestureNode::Tap { slop, max_ms, .. } => {
-				f.debug_struct("Tap")
-					.field("slop", slop)
-					.field("max_ms", max_ms)
-					.finish()
-			}
+			GestureNode::Tap { slop, max_ms, .. } => f
+				.debug_struct("Tap")
+				.field("slop", slop)
+				.field("max_ms", max_ms)
+				.finish(),
 			GestureNode::LongPress {
 				slop, duration_ms, ..
-			} => {
-				f.debug_struct("LongPress")
-					.field("slop", slop)
-					.field("duration_ms", duration_ms)
-					.finish()
-			}
+			} => f
+				.debug_struct("LongPress")
+				.field("slop", slop)
+				.field("duration_ms", duration_ms)
+				.finish(),
 			GestureNode::Pan {
 				slop,
 				axis,
 				preempt,
 				..
-			} => {
-				f.debug_struct("Pan")
-					.field("slop", slop)
-					.field("axis", axis)
-					.field("preempt", preempt)
-					.finish()
-			}
+			} => f
+				.debug_struct("Pan")
+				.field("slop", slop)
+				.field("axis", axis)
+				.field("preempt", preempt)
+				.finish(),
 			GestureNode::Pinch { .. } => f.write_str("Pinch"),
 			GestureNode::Rotation { .. } => f.write_str("Rotation"),
-			GestureNode::Fling { min_speed, .. } => {
-				f.debug_struct("Fling")
-					.field("min_speed", min_speed)
-					.finish()
-			}
+			GestureNode::Fling { min_speed, .. } => f
+				.debug_struct("Fling")
+				.field("min_speed", min_speed)
+				.finish(),
 			GestureNode::Native => f.write_str("Native"),
-			GestureNode::Group { mode, children } => {
-				f.debug_struct("Group")
-					.field("mode", mode)
-					.field("children", children)
-					.finish()
-			}
+			GestureNode::Group { mode, children } => f
+				.debug_struct("Group")
+				.field("mode", mode)
+				.field("children", children)
+				.finish(),
 		}
 	}
 }

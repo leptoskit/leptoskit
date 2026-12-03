@@ -136,24 +136,20 @@ fn status(state: &PanelState) -> String {
 
 fn controls(mut view: Element, model: &WalletPanel, commands: &PanelCommands) -> Element {
 	view = match &model.state {
-		PanelState::Connected { .. } => {
-			view.child(button(
-				"Disconnect wallet",
-				"wallet_ui.disconnect_button",
-				true,
-				PanelAction::Disconnect,
-				commands,
-			))
-		}
-		_ => {
-			view.child(button(
-				"Connect wallet",
-				"wallet_ui.connect_button",
-				true,
-				PanelAction::OpenPicker,
-				commands,
-			))
-		}
+		PanelState::Connected { .. } => view.child(button(
+			"Disconnect wallet",
+			"wallet_ui.disconnect_button",
+			true,
+			PanelAction::Disconnect,
+			commands,
+		)),
+		_ => view.child(button(
+			"Connect wallet",
+			"wallet_ui.connect_button",
+			true,
+			PanelAction::OpenPicker,
+			commands,
+		)),
 	};
 
 	for (key, account) in &model.accounts {

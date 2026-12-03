@@ -1019,12 +1019,10 @@ fn operation_tokens(attr: &Attribute, kind: OperationKind) -> syn::Result<TokenS
 	match &attr.meta {
 		Meta::Path(_) => Ok(TokenStream::new()),
 		Meta::List(list) => Ok(list.tokens.clone()),
-		Meta::NameValue(pair) => {
-			Err(syn::Error::new_spanned(
-				pair,
-				format!("expected #[rpc::{0}] or #[rpc::{0}(...)]", kind.attribute()),
-			))
-		}
+		Meta::NameValue(pair) => Err(syn::Error::new_spanned(
+			pair,
+			format!("expected #[rpc::{0}] or #[rpc::{0}(...)]", kind.attribute()),
+		)),
 	}
 }
 
@@ -1282,12 +1280,10 @@ fn expand_channel(
 		let ident = ident.unraw().to_string();
 
 		let default_name = match &rename_all {
-			Some(case) => {
-				Converter::new()
-					.from_case(Case::Snake)
-					.to_case(*case)
-					.convert(&ident)
-			}
+			Some(case) => Converter::new()
+				.from_case(Case::Snake)
+				.to_case(*case)
+				.convert(&ident),
 			None => ident.clone(),
 		};
 
@@ -1509,18 +1505,14 @@ fn params_of(function: &ItemFn, docs: &str) -> syn::Result<Vec<Param>> {
 fn param_ident(typed: &PatType) -> syn::Result<Ident> {
 	match &*typed.pat {
 		Pat::Ident(pattern) => Ok(pattern.ident.unraw()),
-		Pat::Wild(wild) => {
-			Err(syn::Error::new_spanned(
-				wild,
-				"#[api] needs a name for every argument: it is the argument's key on the wire",
-			))
-		}
-		other => {
-			Err(syn::Error::new_spanned(
-				other,
-				"#[api] needs a plain argument name here; destructuring patterns are not supported",
-			))
-		}
+		Pat::Wild(wild) => Err(syn::Error::new_spanned(
+			wild,
+			"#[api] needs a name for every argument: it is the argument's key on the wire",
+		)),
+		other => Err(syn::Error::new_spanned(
+			other,
+			"#[api] needs a plain argument name here; destructuring patterns are not supported",
+		)),
 	}
 }
 

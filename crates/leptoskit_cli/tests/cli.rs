@@ -305,7 +305,7 @@ fn scaffolds_a_project_with_config_and_source() {
 	let toolchain =
 		std::fs::read_to_string(project.join("rust-toolchain.toml")).expect("rust-toolchain");
 	assert!(
-		toolchain.contains("channel = \"nightly-2026-10-21\""),
+		toolchain.contains("channel = \"1.98.0\""),
 		"new apps pin the SDK channel so edition 2024 builds: {toolchain}"
 	);
 	assert!(
@@ -2154,12 +2154,10 @@ async fn mock_s3_request(
 	let path = percent_decode(parts.uri.path());
 
 	match parts.method.as_str() {
-		"GET" => {
-			match state.objects.get(&path) {
-				Some((bytes, ..)) => bytes.clone().into_response(),
-				None => StatusCode::NOT_FOUND.into_response(),
-			}
-		}
+		"GET" => match state.objects.get(&path) {
+			Some((bytes, ..)) => bytes.clone().into_response(),
+			None => StatusCode::NOT_FOUND.into_response(),
+		},
 		"PUT" => {
 			let object = (
 				body.to_vec(),

@@ -81,17 +81,13 @@ pub fn shutdown(target: &Target, timeout: Duration) -> Result<(), Error> {
 			Ok(())
 		}
 
-		TargetKind::Android => {
-			Err(Error::Configuration(
-				"shutting down a physical Android device is not a thing; stop the app instead"
-					.to_owned(),
-			))
-		}
-		kind => {
-			Err(Error::Configuration(format!(
-				"shutdown needs an ios_simulator or android emulator target, not {kind:?}"
-			)))
-		}
+		TargetKind::Android => Err(Error::Configuration(
+			"shutting down a physical Android device is not a thing; stop the app instead"
+				.to_owned(),
+		)),
+		kind => Err(Error::Configuration(format!(
+			"shutdown needs an ios_simulator or android emulator target, not {kind:?}"
+		))),
 	}
 }
 
@@ -112,21 +108,19 @@ pub fn start_emulator(
 
 	let port = match port {
 		Some(port) => port,
-		None => {
-			(5554..=5682)
-				.step_by(2)
-				.find(|candidate| {
-					!serials
-						.iter()
-						.any(|serial| serial == &format!("emulator-{candidate}"))
-				})
-				.ok_or_else(|| {
-					Error::Configuration("no free emulator port between 5554 and 5682".to_owned())
-				})?
-		}
+		None => (5554..=5682)
+			.step_by(2)
+			.find(|candidate| {
+				!serials
+					.iter()
+					.any(|serial| serial == &format!("emulator-{candidate}"))
+			})
+			.ok_or_else(|| {
+				Error::Configuration("no free emulator port between 5554 and 5682".to_owned())
+			})?,
 	};
 
-	if !(5554..=5682).contains(&port) || port % 2 != 0 {
+	if !(5554..=5682).contains(&port) || !port.is_multiple_of(2) {
 		return Err(Error::Configuration(
 			"emulator port must be even and between 5554 and 5682".to_owned(),
 		));
@@ -347,11 +341,9 @@ pub fn start_app(
 			wait_until_focused(id, package_of(identifier), timeout.min(ANDROID_FOCUS_GRACE))?;
 			Ok(launched)
 		}
-		kind => {
-			Err(Error::Configuration(format!(
-				"start_app needs a mobile target, not {kind:?}"
-			)))
-		}
+		kind => Err(Error::Configuration(format!(
+			"start_app needs a mobile target, not {kind:?}"
+		))),
 	}
 }
 
@@ -408,11 +400,9 @@ pub fn stop_app(target: &Target, identifier: &str, timeout: Duration) -> Result<
 			super::tool(&mut command, timeout)?;
 			Ok(())
 		}
-		kind => {
-			Err(Error::Configuration(format!(
-				"stop_app needs a mobile target, not {kind:?}"
-			)))
-		}
+		kind => Err(Error::Configuration(format!(
+			"stop_app needs a mobile target, not {kind:?}"
+		))),
 	}
 }
 
@@ -448,12 +438,10 @@ pub fn screenshot(target: &Target, timeout: Duration) -> Result<Vec<u8>, Error> 
 			command.args(["exec-out", "screencap", "-p"]);
 			Ok(super::tool(&mut command, timeout)?.raw)
 		}
-		kind => {
-			Err(Error::Configuration(format!(
-				"device screenshots need an ios_simulator or android target, not {kind:?}; the \
+		kind => Err(Error::Configuration(format!(
+			"device screenshots need an ios_simulator or android target, not {kind:?}; the \
 				 screenshot step works everywhere a session does"
-			)))
-		}
+		))),
 	}
 }
 
@@ -574,11 +562,9 @@ pub fn install_app(target: &Target, path: &str, timeout: Duration) -> Result<Str
 				)))
 			}
 		}
-		TargetKind::Web => {
-			Err(Error::Configuration(
-				"web targets have nothing to install".to_owned(),
-			))
-		}
+		TargetKind::Web => Err(Error::Configuration(
+			"web targets have nothing to install".to_owned(),
+		)),
 		kind => {
 			let device = device_id(target)?;
 			run_plan(&super::gestures::install_plan(kind, device, path)?, timeout)
@@ -604,17 +590,13 @@ pub fn open_app(target: &Target, identifier: &str, timeout: Duration) -> Result<
 			start_app(target, identifier, &[], &BTreeMap::new(), timeout)
 		}
 		TargetKind::Linux => open_linux(identifier, timeout),
-		TargetKind::Macos | TargetKind::Windows => {
-			run_plan(
-				&super::gestures::open_plan(target.kind, identifier)?,
-				timeout,
-			)
-		}
-		TargetKind::Web => {
-			Err(Error::Configuration(
-				"web targets open with a url".to_owned(),
-			))
-		}
+		TargetKind::Macos | TargetKind::Windows => run_plan(
+			&super::gestures::open_plan(target.kind, identifier)?,
+			timeout,
+		),
+		TargetKind::Web => Err(Error::Configuration(
+			"web targets open with a url".to_owned(),
+		)),
 	}
 }
 
@@ -905,15 +887,13 @@ pub(super) fn run_plan(
 			let mut command = tools::adb(device);
 			command.args(args);
 			let output = match (stdin, stdin_then) {
-				(Some(first), Some((pause_ms, second))) => {
-					tools::run_feeding_then(
-						&mut command,
-						timeout,
-						first.as_bytes(),
-						*pause_ms,
-						second.as_bytes(),
-					)?
-				}
+				(Some(first), Some((pause_ms, second))) => tools::run_feeding_then(
+					&mut command,
+					timeout,
+					first.as_bytes(),
+					*pause_ms,
+					second.as_bytes(),
+				)?,
 				(Some(body), None) => {
 					tools::run_feeding(&mut command, timeout, Some(body.as_bytes()))?
 				}

@@ -215,18 +215,16 @@ fn tuple(reader: &mut Reader<'_>) -> Result<Vec<Datum>> {
 	let count = reader.u16()?;
 
 	(0..count)
-		.map(|_| {
-			match reader.u8()? {
-				b'n' => Ok(Datum::Null),
-				b'u' => Ok(Datum::Unchanged),
-				b't' => {
-					let length = reader.u32()? as usize;
-					let text = std::str::from_utf8(reader.take(length)?)
-						.map_err(|_| malformed("a value that isn't UTF-8"))?;
-					Ok(Datum::Text(text.to_string()))
-				}
-				_ => Err(malformed("a value in an unknown format")),
+		.map(|_| match reader.u8()? {
+			b'n' => Ok(Datum::Null),
+			b'u' => Ok(Datum::Unchanged),
+			b't' => {
+				let length = reader.u32()? as usize;
+				let text = std::str::from_utf8(reader.take(length)?)
+					.map_err(|_| malformed("a value that isn't UTF-8"))?;
+				Ok(Datum::Text(text.to_string()))
 			}
+			_ => Err(malformed("a value in an unknown format")),
 		})
 		.collect()
 }
@@ -369,10 +367,9 @@ pub(crate) fn json(type_oid: u32, text: &str) -> serde_json::Value {
 
 	match type_oid {
 		oid::BOOL => Json::Bool(text == "t"),
-		oid::INT2 | oid::INT4 | oid::INT8 | oid::OID => {
-			text.parse::<i64>()
-				.map_or_else(|_| Json::String(text.to_string()), Json::from)
-		}
+		oid::INT2 | oid::INT4 | oid::INT8 | oid::OID => text
+			.parse::<i64>()
+			.map_or_else(|_| Json::String(text.to_string()), Json::from),
 		// `NaN` and the infinities, which JSON has no numbers for, stay text.
 		oid::FLOAT4 | oid::FLOAT8 | oid::NUMERIC => {
 			serde_json::from_str::<serde_json::Number>(text)

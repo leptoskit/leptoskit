@@ -328,18 +328,16 @@ impl Renderer {
 			stencil: stencil(equal, keep),
 			color: true,
 		});
-		let mesh_spec = |label, stencil, color| {
-			PipelineSpec {
-				label,
-				layout: &layout,
-				vertex: "vs_mesh",
+		let mesh_spec = |label, stencil, color| PipelineSpec {
+			label,
+			layout: &layout,
+			vertex: "vs_mesh",
 
-				fragment: if color { "fs_mesh" } else { "fs_clip" },
-				buffer: mesh_buffer.clone(),
-				topology: wgpu::PrimitiveTopology::TriangleList,
-				stencil,
-				color,
-			}
+			fragment: if color { "fs_mesh" } else { "fs_clip" },
+			buffer: mesh_buffer.clone(),
+			topology: wgpu::PrimitiveTopology::TriangleList,
+			stencil,
+			color,
 		};
 		let mesh = pipeline(mesh_spec(
 			"leptoskit_canvas paths",

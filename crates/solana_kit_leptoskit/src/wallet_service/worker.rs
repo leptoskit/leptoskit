@@ -431,11 +431,9 @@ async fn select_local(
 	}
 
 	let key = match method {
-		wire::CREATE_LOCAL => {
-			ExportableKeypair::generate(&mut NativeEntropy::default())
-				.await
-				.map_err(|error| Failure::Native(WalletFailure::Entropy(error)))?
-		}
+		wire::CREATE_LOCAL => ExportableKeypair::generate(&mut NativeEntropy::default())
+			.await
+			.map_err(|error| Failure::Native(WalletFailure::Entropy(error)))?,
 		wire::LOAD_LOCAL => directory.load(backup_flag(payload)?).map_err(storage)?,
 		_ => return Err(Failure::Bridge(Error::InvalidArgument)),
 	};

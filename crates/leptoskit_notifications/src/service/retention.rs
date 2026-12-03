@@ -606,11 +606,10 @@ async fn sends(
 		if Notification::query()
 			.filter(|notification| notification.send_key.eq(key.clone()))
 			.exists(db)
+			.await? || PushDelivery::query()
+			.filter(|delivery| delivery.send_key.eq(key.clone()))
+			.exists(db)
 			.await?
-			|| PushDelivery::query()
-				.filter(|delivery| delivery.send_key.eq(key.clone()))
-				.exists(db)
-				.await?
 		{
 			continue;
 		}

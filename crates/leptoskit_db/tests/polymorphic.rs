@@ -919,15 +919,13 @@ fn spec() -> impl Strategy<Value = Spec> {
 		proptest::option::of(0..4u64),
 		0..3u64,
 	)
-		.prop_map(|(rows, viewer, only, descending, limit, offset)| {
-			Spec {
-				rows,
-				viewer,
-				only,
-				descending,
-				limit,
-				offset,
-			}
+		.prop_map(|(rows, viewer, only, descending, limit, offset)| Spec {
+			rows,
+			viewer,
+			only,
+			descending,
+			limit,
+			offset,
 		})
 }
 

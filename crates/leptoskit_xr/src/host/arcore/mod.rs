@@ -343,16 +343,14 @@ impl Drop for ScratchPose<'_> {
 fn tracking(state: i32, reason: i32) -> TrackingState {
 	match state {
 		ffi::TRACKING_STATE_TRACKING => TrackingState::Normal,
-		ffi::TRACKING_STATE_PAUSED => {
-			TrackingState::Limited(match reason {
-				ffi::FAILURE_BAD_STATE => LimitedReason::Initializing,
-				ffi::FAILURE_INSUFFICIENT_LIGHT => LimitedReason::InsufficientLight,
-				ffi::FAILURE_EXCESSIVE_MOTION => LimitedReason::ExcessiveMotion,
-				ffi::FAILURE_INSUFFICIENT_FEATURES => LimitedReason::InsufficientFeatures,
-				ffi::FAILURE_CAMERA_UNAVAILABLE => LimitedReason::CameraUnavailable,
-				_ => LimitedReason::Unknown,
-			})
-		}
+		ffi::TRACKING_STATE_PAUSED => TrackingState::Limited(match reason {
+			ffi::FAILURE_BAD_STATE => LimitedReason::Initializing,
+			ffi::FAILURE_INSUFFICIENT_LIGHT => LimitedReason::InsufficientLight,
+			ffi::FAILURE_EXCESSIVE_MOTION => LimitedReason::ExcessiveMotion,
+			ffi::FAILURE_INSUFFICIENT_FEATURES => LimitedReason::InsufficientFeatures,
+			ffi::FAILURE_CAMERA_UNAVAILABLE => LimitedReason::CameraUnavailable,
+			_ => LimitedReason::Unknown,
+		}),
 		_ => TrackingState::NotAvailable,
 	}
 }
@@ -363,17 +361,15 @@ impl Backend for ArCoreBackend {
 	fn capabilities(&self) -> Capabilities {
 		match self.availability() {
 			None | Some(ffi::AVAILABILITY_UNSUPPORTED_DEVICE_NOT_CAPABLE) => Capabilities::NONE,
-			Some(_) => {
-				Capabilities::NONE.with(
-					Mode::PhoneAr,
-					Features::PLANES
-						| Features::DEPTH
-						| Features::LIGHT_ESTIMATION
-						| Features::HIT_TEST
-						| Features::ANCHORS
-						| Features::CAMERA_IMAGE,
-				)
-			}
+			Some(_) => Capabilities::NONE.with(
+				Mode::PhoneAr,
+				Features::PLANES
+					| Features::DEPTH
+					| Features::LIGHT_ESTIMATION
+					| Features::HIT_TEST
+					| Features::ANCHORS
+					| Features::CAMERA_IMAGE,
+			),
 		}
 	}
 
@@ -488,21 +484,17 @@ impl Backend for ArCoreBackend {
 		// SAFETY: Makes an anchor at `pose`, on the plane when one is given.
 		let status = unsafe {
 			match trackable {
-				Some(trackable) => {
-					(session.api.ArTrackable_acquireNewAnchor)(
-						session.handle,
-						trackable,
-						scratch.1,
-						&raw mut anchor,
-					)
-				}
-				None => {
-					(session.api.ArSession_acquireNewAnchor)(
-						session.handle,
-						scratch.1,
-						&raw mut anchor,
-					)
-				}
+				Some(trackable) => (session.api.ArTrackable_acquireNewAnchor)(
+					session.handle,
+					trackable,
+					scratch.1,
+					&raw mut anchor,
+				),
+				None => (session.api.ArSession_acquireNewAnchor)(
+					session.handle,
+					scratch.1,
+					&raw mut anchor,
+				),
 			}
 		};
 		status_to_error(status)?;

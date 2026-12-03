@@ -226,21 +226,17 @@ impl CostMeter {
 		let face = View().class(style::CHIP_FACE).child(text.aria_hidden(true));
 
 		match &self.href {
-			Some(href) => {
-				Pressable(self.label())
-					.href(href.clone())
-					.class(style::CHIP)
-					.test_id("cost-chip")
-					.child(face)
-			}
-			None => {
-				View()
-					.class(style::CHIP)
-					.role(Role::Status)
-					.accessibility_label(self.label())
-					.test_id("cost-chip")
-					.child(face)
-			}
+			Some(href) => Pressable(self.label())
+				.href(href.clone())
+				.class(style::CHIP)
+				.test_id("cost-chip")
+				.child(face),
+			None => View()
+				.class(style::CHIP)
+				.role(Role::Status)
+				.accessibility_label(self.label())
+				.test_id("cost-chip")
+				.child(face),
 		}
 	}
 }

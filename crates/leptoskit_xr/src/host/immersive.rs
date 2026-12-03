@@ -145,24 +145,20 @@ impl Headset for Pending {
 		}
 
 		match &self.headset {
-			Some(headset) => {
-				headset
-					.lock()
-					.unwrap_or_else(PoisonError::into_inner)
-					.update()
-			}
+			Some(headset) => headset
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.update(),
 			None => Ok(None),
 		}
 	}
 
 	fn hit_test(&mut self, request: &HitTestRequest, frame: &XrFrame) -> Vec<Hit> {
 		match &self.headset {
-			Some(headset) => {
-				headset
-					.lock()
-					.unwrap_or_else(PoisonError::into_inner)
-					.hit_test(request, frame)
-			}
+			Some(headset) => headset
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.hit_test(request, frame),
 			None => Vec::new(),
 		}
 	}

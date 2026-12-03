@@ -223,30 +223,24 @@ fn player(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
 	});
 	// The apps need JavaScript, so without it the native render stands in.
 	let fallback = match native {
-		Some(source) => {
-			view! {
-				<noscript>
-					<img
-						class="lk-play-native"
-						src=source
-						alt=description.clone()
-						width=width
-						height=height
-					/>
-				</noscript>
-			}
-			.into_any()
+		Some(source) => view! {
+			<noscript>
+				<img
+					class="lk-play-native"
+					src=source
+					alt=description.clone()
+					width=width
+					height=height
+				/>
+			</noscript>
 		}
-		None => {
-			view! {
-				<noscript>
-					<p class="lk-play-message">
-						{format!("{title} plays here with JavaScript on.")}
-					</p>
-				</noscript>
-			}
-			.into_any()
+		.into_any(),
+		None => view! {
+			<noscript>
+				<p class="lk-play-message">{format!("{title} plays here with JavaScript on.")}</p>
+			</noscript>
 		}
+		.into_any(),
 	};
 
 	Ok(view! {

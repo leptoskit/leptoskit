@@ -218,20 +218,16 @@ impl CommandPublisher {
 		};
 
 		match status {
-			Ok(status) if status.success() => {
-				match report(&output, &input.stores, &redact).await {
-					Some(report) => PublishOutcome::Published(report),
-					None => failed("the publish command ended without writing its report"),
+			Ok(status) if status.success() => match report(&output, &input.stores, &redact).await {
+				Some(report) => PublishOutcome::Published(report),
+				None => failed("the publish command ended without writing its report"),
+			},
+			Ok(status) => failed(match status.code() {
+				Some(code) => {
+					format!("the publish command exited with status {code}; its log says why")
 				}
-			}
-			Ok(status) => {
-				failed(match status.code() {
-					Some(code) => {
-						format!("the publish command exited with status {code}; its log says why")
-					}
-					None => "the publish command was killed".to_owned(),
-				})
-			}
+				None => "the publish command was killed".to_owned(),
+			}),
 			Err(_) => failed("the worker lost track of its publish command"),
 		}
 	}

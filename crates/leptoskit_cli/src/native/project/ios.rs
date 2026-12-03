@@ -1094,12 +1094,12 @@ pub(in crate::native) fn apple_plugins(
 	Ok(registry
 		.implementations(target)?
 		.into_iter()
-		.filter_map(|(_, plugin, implementation)| {
-			match implementation.native() {
+		.filter_map(
+			|(_, plugin, implementation)| match implementation.native() {
 				Some(&Implementation::Apple { module, ty }) => Some((plugin, module, ty)),
 				_ => None,
-			}
-		})
+			},
+		)
 		.collect())
 }
 
@@ -1408,18 +1408,16 @@ mod tests {
 			}))
 			.unwrap()
 		};
-		let registry = |plugins| {
-			Registry {
-				package: "app".into(),
-				plugins,
-				support: Vec::new(),
-				bridge: PathBuf::new(),
-				target: PathBuf::new(),
-				host_features: Vec::new(),
-				devtools_feature: None,
-				missing: Vec::new(),
-				scene3d: false,
-			}
+		let registry = |plugins| Registry {
+			package: "app".into(),
+			plugins,
+			support: Vec::new(),
+			bridge: PathBuf::new(),
+			target: PathBuf::new(),
+			host_features: Vec::new(),
+			devtools_feature: None,
+			missing: Vec::new(),
+			scene3d: false,
 		};
 		let push = LeptoskitConfig::from_toml(
 			"[app]\nplatforms = [\"web\", \"ios\"]\n[native]\npackage_id = \
@@ -1472,18 +1470,16 @@ mod tests {
 		let root = temporary.path();
 		write_host_files(root);
 		let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_bridge_ffi");
-		let registry = |plugins| {
-			Registry {
-				package: "app".into(),
-				plugins,
-				support: Vec::new(),
-				bridge: bridge.clone(),
-				target: root.join("target"),
-				host_features: Vec::new(),
-				devtools_feature: None,
-				missing: Vec::new(),
-				scene3d: false,
-			}
+		let registry = |plugins| Registry {
+			package: "app".into(),
+			plugins,
+			support: Vec::new(),
+			bridge: bridge.clone(),
+			target: root.join("target"),
+			host_features: Vec::new(),
+			devtools_feature: None,
+			missing: Vec::new(),
+			scene3d: false,
 		};
 		let packages = root.join(".leptoskit/ios/packages");
 		let app = root.join("hosts/ios/App.swift");

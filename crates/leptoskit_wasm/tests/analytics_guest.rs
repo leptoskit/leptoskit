@@ -150,12 +150,10 @@ fn file(
 	let mut decoder = Decoder::new(payload);
 	let path = decoder.string()?.to_owned();
 	match method {
-		fs::READ => {
-			files
-				.get(&path)
-				.map(|bytes| Bytes::copy_from_slice(bytes))
-				.ok_or(Error::Native)
-		}
+		fs::READ => files
+			.get(&path)
+			.map(|bytes| Bytes::copy_from_slice(bytes))
+			.ok_or(Error::Native),
 		fs::WRITE => {
 			files.insert(path, decoder.bytes()?.to_vec());
 			Ok(Bytes::new())
@@ -175,12 +173,10 @@ fn file(
 			}
 			Ok(encoder.finish())
 		}
-		fs::REMOVE => {
-			files
-				.remove(&path)
-				.map(|_| Bytes::new())
-				.ok_or(Error::Native)
-		}
+		fs::REMOVE => files
+			.remove(&path)
+			.map(|_| Bytes::new())
+			.ok_or(Error::Native),
 		_ => Err(Error::Unavailable),
 	}
 }

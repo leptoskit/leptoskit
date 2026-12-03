@@ -417,12 +417,10 @@ async fn pass_gate(State(shared): State<Shared>, request: Request, next: Next) -
 	// a pass that never minted this address — is refused before Auth
 	// writes a challenge, mails, or counts a rate-limit hit.
 	let owned = match &pass {
-		PassState::Valid(pass) => {
-			match shared.visitors.owns(pass, &email).await {
-				Ok(owned) => owned,
-				Err(error) => return internal_error(&error),
-			}
-		}
+		PassState::Valid(pass) => match shared.visitors.owns(pass, &email).await {
+			Ok(owned) => owned,
+			Err(error) => return internal_error(&error),
+		},
 		PassState::Absent | PassState::EarlierDay => false,
 	};
 

@@ -83,13 +83,11 @@ pub(crate) fn definitions(facts: &Facts) -> Vec<leptoskit_admin_pages::analytics
 	facts
 		.definitions
 		.iter()
-		.map(|definition| {
-			leptoskit_admin_pages::analytics::Definition {
-				name: definition.name.clone(),
-				volume: u64::try_from(definition.volume).unwrap_or(0),
-				fields: definition.fields.clone(),
-				properties: definition.properties.clone(),
-			}
+		.map(|definition| leptoskit_admin_pages::analytics::Definition {
+			name: definition.name.clone(),
+			volume: u64::try_from(definition.volume).unwrap_or(0),
+			fields: definition.fields.clone(),
+			properties: definition.properties.clone(),
 		})
 		.collect()
 }

@@ -220,12 +220,10 @@ pub fn read(root: &Path, config: &LeptoskitConfig) -> Result<Vec<DeployService>>
 			Code::Workspace { package, manifest } => {
 				Some(format!("target/release/{}", binary(package, manifest)?))
 			}
-			Code::External { package, manifest } => {
-				Some(format!(
-					"target/leptoskit/services/target/release/{}",
-					binary(package, manifest)?
-				))
-			}
+			Code::External { package, manifest } => Some(format!(
+				"target/leptoskit/services/target/release/{}",
+				binary(package, manifest)?
+			)),
 			Code::Remote => None,
 		};
 

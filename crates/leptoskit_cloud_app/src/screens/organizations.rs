@@ -170,17 +170,15 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 				drop(organizations.refetch());
 			})
 		}
-		Load::Ready(organizations) => {
-			View()
-				.class("flex-col gap-3")
-				.role(Role::List)
-				.accessibility_label("Your organisations")
-				.children(
-					organizations
-						.iter()
-						.map(|organization| row(&console, organization)),
-				)
-		}
+		Load::Ready(organizations) => View()
+			.class("flex-col gap-3")
+			.role(Role::List)
+			.accessibility_label("Your organisations")
+			.children(
+				organizations
+					.iter()
+					.map(|organization| row(&console, organization)),
+			),
 	};
 
 	View()

@@ -115,15 +115,13 @@ pub async fn tokens_are_shown_once_and_stop_when_revoked(app: &App) {
 	assert!(!listed.text.contains(&secret));
 	assert_eq!(listed.json()[0].get("value"), None);
 
-	let row = || {
-		async {
-			let prefix = prefix.clone();
-			ApiToken::query()
-				.filter(|token| token.prefix.eq(prefix))
-				.one(&app.system())
-				.await
-				.expect("the token's row")
-		}
+	let row = || async {
+		let prefix = prefix.clone();
+		ApiToken::query()
+			.filter(|token| token.prefix.eq(prefix))
+			.one(&app.system())
+			.await
+			.expect("the token's row")
 	};
 	let stored = row().await;
 	assert_eq!(stored.secret_hash.len(), 32);
@@ -2064,14 +2062,12 @@ pub async fn an_owner_renames_an_organisation(app: &App) {
 	.await;
 	same.expect(200);
 	assert_eq!(same.json()["slug"], org.as_str());
-	let audit_entries = || {
-		async {
-			AuditEvent::query()
-				.filter(|entry| entry.action.eq("organization.rename"))
-				.all(&app.system())
-				.await
-				.expect("read")
-		}
+	let audit_entries = || async {
+		AuditEvent::query()
+			.filter(|entry| entry.action.eq("organization.rename"))
+			.all(&app.system())
+			.await
+			.expect("read")
 	};
 	assert!(audit_entries().await.is_empty());
 

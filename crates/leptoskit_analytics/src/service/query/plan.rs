@@ -253,13 +253,11 @@ pub fn parse_bound(text: &str, which: &str) -> Result<Timestamp, PlanError> {
 pub fn resolve_range(range: &DateRange, now: Timestamp) -> Result<Range, PlanError> {
 	let offset_seconds = parse_timezone(range.timezone.as_deref())?;
 	let resolved = match (&range.from, &range.to) {
-		(Some(from), to) => {
-			Range {
-				from: parse_bound(from, "from")?,
-				to: to.as_deref().map_or(Ok(now), |to| parse_bound(to, "to"))?,
-				offset_seconds,
-			}
-		}
+		(Some(from), to) => Range {
+			from: parse_bound(from, "from")?,
+			to: to.as_deref().map_or(Ok(now), |to| parse_bound(to, "to"))?,
+			offset_seconds,
+		},
 		(None, to) => {
 			let days = range.last_days.unwrap_or(7).max(1);
 			let end = to.as_deref().map_or(Ok(now), |to| parse_bound(to, "to"))?;
@@ -1145,11 +1143,9 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 		return match &query.query {
 			Query::Funnels(funnels) => funnels_plan(sql, funnels, now),
 			Query::Retention(retention) => retention_plan(sql, retention, now),
-			_ => {
-				Err(PlanError::Range(
-					"the actors' point names a trends, funnels, or retention query".into(),
-				))
-			}
+			_ => Err(PlanError::Range(
+				"the actors' point names a trends, funnels, or retention query".into(),
+			)),
 		};
 	};
 	let Query::Trends(trends) = &query.query else {
@@ -1203,12 +1199,10 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 		let expression = breakdown_expression(sql, &mut args, breakdown)?;
 		args.push(match sql.dialect {
 			Dialect::Postgres => Value::Text(value.to_string()),
-			Dialect::Sqlite => {
-				match value {
-					serde_json::Value::String(text) => Value::Text(text.clone()),
-					other => Value::Text(other.to_string()),
-				}
-			}
+			Dialect::Sqlite => match value {
+				serde_json::Value::String(text) => Value::Text(text.clone()),
+				other => Value::Text(other.to_string()),
+			},
 		});
 		let _ = write!(
 			conditions,

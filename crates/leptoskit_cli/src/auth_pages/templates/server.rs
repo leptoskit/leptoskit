@@ -68,11 +68,9 @@ fn config() -> Result<LeptoskitConfig, AuthError> {
 ///
 /// When `[auth.idp]` is missing or invalid.
 pub fn provider(db: &Db, auth: &Auth) -> Result<IdpBuilder, IdpError> {
-	let config = config().map_err(|error| {
-		match error {
-			AuthError::Config(message) => IdpError::Config(message),
-			error => error.into(),
-		}
+	let config = config().map_err(|error| match error {
+		AuthError::Config(message) => IdpError::Config(message),
+		error => error.into(),
 	})?;
 	Idp::from_config(db, auth, &config)
 }

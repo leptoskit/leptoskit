@@ -77,8 +77,8 @@ async fn app(
 		)
 		.route(
 			"/visible-sessions",
-			get(|Extension(db): Extension<Db>| {
-				async move { Session::query().count(&db).await.unwrap().to_string() }
+			get(|Extension(db): Extension<Db>| async move {
+				Session::query().count(&db).await.unwrap().to_string()
 			}),
 		)
 		.route("/change", post(|| async { "changed" }))

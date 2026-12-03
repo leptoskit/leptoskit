@@ -81,22 +81,18 @@ fn declared_bindings(
 			Unit::Frontend(name) => {
 				let frontend = &infra.frontends[name];
 				match frontend.kind {
-					FrontendKind::Static => {
-						Target::Static(PathBuf::from(format!(
-							"/var/lib/leptoskit/{}/units/{}/current/assets",
-							infra.name, route.unit
-						)))
-					}
-					FrontendKind::Ssr => {
-						Target::Proxy {
-							port: frontend
-								.serve
-								.as_ref()
-								.context("SSR serve contract missing")?
-								.port,
-							isolated: false,
-						}
-					}
+					FrontendKind::Static => Target::Static(PathBuf::from(format!(
+						"/var/lib/leptoskit/{}/units/{}/current/assets",
+						infra.name, route.unit
+					))),
+					FrontendKind::Ssr => Target::Proxy {
+						port: frontend
+							.serve
+							.as_ref()
+							.context("SSR serve contract missing")?
+							.port,
+						isolated: false,
+					},
 				}
 			}
 			Unit::Service(name) => {

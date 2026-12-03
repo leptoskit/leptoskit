@@ -86,19 +86,15 @@ pub(super) fn host_features(
 	target: Option<Target>,
 ) -> Result<Vec<String>> {
 	// Without a target, every async declaration counts.
-	let runs_async = |plugin: &Plugin| {
-		match target {
-			Some(target) => {
-				plugin
-					.implementation(target, HostCapabilities::of(target))
-					.is_ok_and(|implementation| {
-						implementation
-							.rust()
-							.is_some_and(|rust| rust.flavour == Flavour::Async)
-					})
-			}
-			None => plugin.declares_async(),
-		}
+	let runs_async = |plugin: &Plugin| match target {
+		Some(target) => plugin
+			.implementation(target, HostCapabilities::of(target))
+			.is_ok_and(|implementation| {
+				implementation
+					.rust()
+					.is_some_and(|rust| rust.flavour == Flavour::Async)
+			}),
+		None => plugin.declares_async(),
 	};
 	let mut features = Vec::new();
 
