@@ -1799,6 +1799,183 @@ impl Element {
 		element
 	}
 
+	/// Drops the element, skipping its drop glue when it owns nothing on the
+	/// heap, as a stand-in [`memo`](Self::memo) returns does not.
+	///
+	/// A scrolled list drops a stand-in for each row it keeps, every frame.
+	/// Inside the native guest's interpreter the drop glue checked every
+	/// field and called out for the grid style and the children, which cost
+	/// more than these checks; an element that owns nothing has nothing to
+	/// free, so forgetting it is the same as dropping it.
+	#[cfg(any(target_arch = "wasm32", test))]
+	pub(crate) fn release(self) {
+		if self.owns_nothing() {
+			std::mem::forget(self);
+		}
+	}
+
+	/// Whether nothing the element holds is on the heap.
+	///
+	/// Destructured in full, so a new field cannot be left out, and each
+	/// field taken as owning nothing is checked to have no drop glue.
+	#[cfg(any(target_arch = "wasm32", test))]
+	fn owns_nothing(&self) -> bool {
+		/// Holds at compile time that each field's type frees nothing when
+		/// dropped.
+		macro_rules! frees_nothing {
+			($($field:expr),* $(,)?) => {
+				$(frees_nothing($field);)*
+			};
+		}
+
+		const fn frees_nothing<T>(_: &T) {
+			const { assert!(!std::mem::needs_drop::<T>()) }
+		}
+
+		let Self {
+			kind,
+			style,
+			props,
+			children,
+			#[cfg(feature = "devtools")]
+			source,
+			#[cfg(feature = "devtools")]
+			component,
+			#[cfg(feature = "devtools")]
+			applied,
+			classes,
+			handlers,
+			gesture,
+			bindings,
+			region,
+			keying,
+			memo,
+		} = self;
+		let Style {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = style;
+		let NativeProps {
+			text,
+			source: media_source,
+			color,
+			background,
+			enabled,
+			accessibility_label,
+			aria,
+			id,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			direction: text_direction,
+			rare,
+		} = props;
+
+		frees_nothing!(
+			kind,
+			keying,
+			memo,
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			color,
+			background,
+			enabled,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			text_direction
+		);
+		#[cfg(feature = "devtools")]
+		frees_nothing!(source, component);
+
+		#[cfg(feature = "devtools")]
+		let applied = applied.owns_nothing();
+		#[cfg(not(feature = "devtools"))]
+		let applied = true;
+
+		grid.is_none()
+			&& text.is_none()
+			&& media_source.is_none()
+			&& accessibility_label.is_none()
+			&& aria.is_none()
+			&& id.is_none()
+			&& rare.get_if_set().is_none()
+			&& children.capacity() == 0
+			&& classes.owns_nothing()
+			&& handlers.capacity() == 0
+			&& gesture.is_none()
+			&& bindings.is_none()
+			&& region.is_none()
+			&& applied
+	}
+
 	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
 	/// returns, rather than describing an element in full.
 	#[must_use]

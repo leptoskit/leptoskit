@@ -484,6 +484,7 @@ impl Tree {
 					self.enlist_bound(id);
 				}
 
+				element.release();
 				return id;
 			}
 

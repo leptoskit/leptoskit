@@ -247,6 +247,14 @@ struct TailwindInner {
 #[derive(Debug, Clone, Default)]
 pub struct Tailwind(Option<Arc<TailwindInner>>);
 
+impl Tailwind {
+	/// Whether this holds no parsed classes, so dropping it frees nothing.
+	#[cfg(any(target_arch = "wasm32", test))]
+	pub(crate) const fn owns_nothing(&self) -> bool {
+		self.0.is_none()
+	}
+}
+
 impl PartialEq for Tailwind {
 	fn eq(&self, other: &Self) -> bool {
 		match (&self.0, &other.0) {
