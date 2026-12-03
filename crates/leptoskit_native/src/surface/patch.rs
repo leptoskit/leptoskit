@@ -9,6 +9,7 @@
 use leptoskit_yoga::NodeId;
 
 use super::NativeSurface;
+use super::ShadowNode;
 use crate::backend::MutationList;
 use crate::backend::NativeBackend;
 use crate::controls::ControlTreeError;
@@ -28,7 +29,9 @@ pub enum SourcePatch {
 		/// Its replacement.
 		element: Element,
 	},
-	/// Replaces a node and everything below it.
+	/// Replaces a node and everything below it, but for the children given
+	/// as [`Element::kept`] stand-ins: those keep their committed subtrees,
+	/// widgets included, wherever the new child list puts them.
 	Subtree {
 		/// The committed node.
 		node: NodeId,
@@ -102,9 +105,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		let source = self.source.as_ref().expect("checked above");
 		let mut checked = Vec::with_capacity(planned.len());
+		// Each checked subtree patch that holds kept children, and the
+		// committed node it replaces.
+		let mut splices: Vec<(usize, NodeId)> = Vec::new();
 
 		for (path, patch) in planned {
 			let current = source_at(source, &path);
+
+			// A stand-in must name a child its committed parent holds.
+			if let SourcePatch::Subtree { element, .. } = &patch
+				&& holds_kept(element)
+			{
+				if !keeps_committed(current, element) {
+					return Ok(None);
+				}
+
+				splices.push((checked.len(), self.node_at(&path)));
+			}
 
 			let patch = match patch {
 				// A different kind changes what its children may be, so the
@@ -132,11 +149,16 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		let source = self.source.as_mut().expect("checked above");
 
-		for (path, (subtree, element)) in &mut checked {
+		for (index, (path, (subtree, element))) in checked.iter_mut().enumerate() {
 			let target = source_at_mut(source, path);
 
 			if *subtree {
-				*target = std::mem::replace(element, Element::view());
+				let previous =
+					std::mem::replace(target, std::mem::replace(element, Element::view()));
+
+				if let Some(&(_, node)) = splices.iter().find(|(at, _)| *at == index) {
+					splice_kept(previous, target, node, &self.shadows, &mut self.kept);
+				}
 			} else {
 				target.replace_own(std::mem::replace(element, Element::view()));
 			}
@@ -146,9 +168,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		// full commit of the patched source keeps that one rule in one place.
 		// A new appearance on the root changes `dark:` everywhere.
 		if self.pressed.is_some() || self.adopt_root_appearance() {
+			self.kept.clear();
 			self.commit_source();
 		} else {
 			self.reconcile_patches(checked.iter().map(|(path, (subtree, _))| (path, *subtree)));
+			self.kept.clear();
 		}
 
 		Ok(Some(given.iter().map(|path| self.node_at(path)).collect()))
@@ -215,6 +239,117 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.root.expect("a committed tree has a root"),
 			|node, &index| self.shadows[node.index()].children[index],
 		)
+	}
+}
+
+/// Whether `element` holds an [`Element::kept`] stand-in anywhere below it.
+///
+/// It recurses as deep as the tree, as reconciling the tree does.
+fn holds_kept(element: &Element) -> bool {
+	element
+		.children
+		.iter()
+		.any(|child| child.is_kept() || holds_kept(child))
+}
+
+/// Whether each [`Element::kept`] stand-in in `next` names a child of the
+/// same kind that its parent held in `previous`, the committed source `next`
+/// replaces: a parent is matched to its committed self by key.
+fn keeps_committed(previous: &Element, next: &Element) -> bool {
+	let mut pending = vec![(Some(previous), next)];
+
+	while let Some((previous, next)) = pending.pop() {
+		let Some(previous) = previous else {
+			// A new element can only hold new children.
+			if next.children.iter().any(Element::is_kept) {
+				return false;
+			}
+
+			pending.extend(next.children.iter().map(|child| (None, child)));
+			continue;
+		};
+
+		if next.children.is_empty() {
+			continue;
+		}
+
+		let committed: std::collections::HashMap<
+			std::num::NonZeroU64,
+			&Element,
+			crate::hash::FastHash,
+		> = previous
+			.children
+			.iter()
+			.filter_map(|child| child.keying.key().map(|key| (key, child)))
+			.collect();
+
+		for child in &next.children {
+			let before = child
+				.keying
+				.key()
+				.and_then(|key| committed.get(&key).copied());
+
+			if child.is_kept() {
+				if before.is_none_or(|before| before.kind != child.kind || before.is_kept()) {
+					return false;
+				}
+			} else {
+				// A child of another kind is built anew, below it too.
+				pending.push((before.filter(|before| before.kind == child.kind), child));
+			}
+		}
+	}
+
+	true
+}
+
+/// Puts back in `next`, in place of each [`Element::kept`] stand-in, the
+/// committed child it names from `previous`, the committed source at `node`,
+/// and records the committed nodes of those children in `kept`.
+/// [`keeps_committed`] checked that each stand-in names a child.
+fn splice_kept(
+	mut previous: Element,
+	next: &mut Element,
+	node: NodeId,
+	shadows: &[ShadowNode],
+	kept: &mut std::collections::HashSet<NodeId, crate::hash::FastHash>,
+) {
+	let mut pending = vec![(&mut previous, next, node)];
+
+	while let Some((previous, next, node)) = pending.pop() {
+		if next.children.is_empty() || previous.children.is_empty() {
+			continue;
+		}
+
+		// The committed source and its nodes hold their children in the same
+		// order. Elements are large, so they swap in place rather than move
+		// through a map.
+		let mut committed: std::collections::HashMap<
+			std::num::NonZeroU64,
+			(&mut Element, NodeId),
+			crate::hash::FastHash,
+		> = previous
+			.children
+			.iter_mut()
+			.zip(&shadows[node.index()].children)
+			.filter_map(|(child, &id)| child.keying.key().map(|key| (key, (child, id))))
+			.collect();
+
+		for child in &mut next.children {
+			let Some(key) = child.keying.key() else {
+				continue;
+			};
+			let Some((before, id)) = committed.remove(&key) else {
+				continue;
+			};
+
+			if child.is_kept() {
+				std::mem::swap(child, before);
+				kept.insert(id);
+			} else if before.kind == child.kind {
+				pending.push((before, child, id));
+			}
+		}
 	}
 }
 

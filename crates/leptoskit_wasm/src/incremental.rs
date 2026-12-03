@@ -12,6 +12,7 @@
 //! holds uncommitted edits.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 
 use leptoskit_native::Element;
@@ -81,6 +82,9 @@ pub(super) struct WirePatch {
 	/// For a subtree patch, every assembled node and its children in
 	/// pre-order; `None` for a patch of the node alone.
 	pub structure: Option<Structure>,
+	/// The committed nodes a subtree patch keeps as they are, each sent as
+	/// an [`Element::kept`] stand-in rather than assembled.
+	pub kept: Vec<i64>,
 }
 
 impl WirePatch {
@@ -160,14 +164,23 @@ impl HostState {
 		}
 
 		let mut patches = Vec::with_capacity(regions.len());
+		// A changed child list keeps the children that did not change, with
+		// nothing changed below them, rather than assembling them again.
+		let mut changed_below = std::mem::take(&mut self.changed_below);
+
+		if !subtrees.is_empty() {
+			self.mark_changed_below(&mut changed_below);
+		}
 
 		for (id, subtree) in regions {
 			let patch = if subtree {
-				let (element, structure) = self.assemble_subtree(id, true)?;
+				let (element, structure, kept) =
+					self.assemble_subtree(id, true, Some(&changed_below))?;
 				WirePatch {
 					wire: id,
 					element,
 					structure: Some(structure),
+					kept,
 				}
 			} else {
 				self.charge_node(id)?;
@@ -175,6 +188,7 @@ impl HostState {
 					wire: id,
 					element: self.element_for(id)?,
 					structure: None,
+					kept: Vec::new(),
 				}
 			};
 
@@ -191,6 +205,8 @@ impl HostState {
 			patches.push(patch);
 		}
 
+		changed_below.clear();
+		self.changed_below = changed_below;
 		Ok(Some(patches))
 	}
 
@@ -237,6 +253,38 @@ impl HostState {
 		}
 
 		None
+	}
+
+	/// Every committed node with a changed node somewhere below it.
+	///
+	/// A new node's parent is new too, or gained it as a child and changed,
+	/// so the committed changes alone reach every such ancestor.
+	fn mark_changed_below(&self, below: &mut HashSet<i64, FastHash>) {
+		for &id in self.dirty_props.iter().chain(&self.dirty_structure) {
+			if !self.committed.node_by_wire.contains_key(&id) {
+				continue;
+			}
+
+			let mut current = self.nodes.get(&id).and_then(|node| node.parent);
+
+			while let Some(parent) = current {
+				if !below.insert(parent) {
+					break;
+				}
+
+				current = self.nodes.get(&parent).and_then(|node| node.parent);
+			}
+		}
+	}
+
+	/// Whether a patch can keep the committed node `id` as it is: it, and
+	/// everything below it, is unchanged since the last commit.
+	fn unchanged(&self, id: i64, changed_below: &HashSet<i64, FastHash>) -> bool {
+		self.nodes
+			.get(&id)
+			.is_some_and(|node| !node.dirty_props && !node.dirty_structure)
+			&& !changed_below.contains(&id)
+			&& self.committed.node_by_wire.contains_key(&id)
 	}
 
 	fn has_dirty_structure_ancestor(&self, id: i64) -> bool {
@@ -295,19 +343,39 @@ impl HostState {
 	/// parent once its own children are in, so it moves a few times however
 	/// large the subtree. Elements are large, and building every one before
 	/// assembling any moved each through two growing lists.
+	///
+	/// With `changed_below`, a child that is [`unchanged`](Self::unchanged)
+	/// becomes an [`Element::kept`] stand-in and is listed in the returned
+	/// `Vec` instead of being assembled.
 	pub fn assemble_subtree(
 		&mut self,
 		root: i64,
 		charge: bool,
-	) -> Result<(Element, Structure), wasmi::Error> {
+		changed_below: Option<&HashSet<i64, FastHash>>,
+	) -> Result<(Element, Structure, Vec<i64>), wasmi::Error> {
 		let mut structure: Structure = Vec::new();
+		let mut kept = Vec::new();
 		// The path from the root to the node being built: each element still
-		// taking children, its entry in `structure`, and how many it has.
-		let mut open: Vec<(Element, usize, usize)> = Vec::new();
+		// taking children, its entry in `structure`, how many it has, and
+		// whether it was committed, so that its children may be kept.
+		let mut open: Vec<(Element, usize, usize, bool)> = Vec::new();
 		let mut next = Some(root);
 
 		loop {
 			if let Some(id) = next.take() {
+				let committed_parent = open.last().is_some_and(|(.., committed)| *committed);
+
+				if committed_parent
+					&& let Some(changed_below) = changed_below
+					&& self.unchanged(id, changed_below)
+				{
+					let kind = self.nodes[&id].kind.unwrap_or(NativeKind::View);
+					let (parent, ..) = open.last_mut().expect("a committed parent is open");
+					parent.children.push(Element::kept(kind, id));
+					kept.push(id);
+					continue;
+				}
+
 				if open.len() >= MAX_TREE_DEPTH {
 					return Err(host_trap(format!(
 						"the committed tree is deeper than {MAX_TREE_DEPTH} levels"
@@ -329,12 +397,16 @@ impl HostState {
 					self.budget.charge(256 + bytes)?;
 				}
 
+				// Below a new node every node is new too, and nothing is kept.
+				let committed = changed_below.is_some()
+					&& (open.is_empty() || committed_parent)
+					&& self.committed.node_by_wire.contains_key(&id);
 				element.children.reserve_exact(children.len());
 				structure.push((id, children));
-				open.push((element, structure.len() - 1, 0));
+				open.push((element, structure.len() - 1, 0, committed));
 			}
 
-			let (_, entry, taken) = open.last_mut().expect("the root is open until it closes");
+			let (_, entry, taken, _) = open.last_mut().expect("the root is open until it closes");
 			let children = &structure[*entry].1;
 
 			if let Some(&child) = children.get(*taken) {
@@ -347,7 +419,7 @@ impl HostState {
 
 			match open.last_mut() {
 				Some((parent, ..)) => parent.children.push(element),
-				None => return Ok((element, structure)),
+				None => return Ok((element, structure, kept)),
 			}
 		}
 	}
@@ -379,7 +451,7 @@ pub(super) fn apply<B: NativeBackend>(
 			}
 		});
 
-		planned.push((patch.wire, node, patch.structure));
+		planned.push((patch.wire, node, patch.structure, patch.kept));
 	}
 
 	let held = surface.pressed().is_some();
@@ -390,8 +462,11 @@ pub(super) fn apply<B: NativeBackend>(
 		return Ok(false);
 	};
 
-	for ((wire, before, structure), after) in planned.into_iter().zip(replaced) {
+	for ((wire, before, structure, kept), after) in planned.into_iter().zip(replaced) {
 		match structure {
+			Some(structure) if !kept.is_empty() => {
+				remap_patched(surface, state, wire, after, structure, &kept);
+			}
 			Some(structure) => {
 				for old in state.committed.pre_order(wire) {
 					state.committed.children.remove(&old);
@@ -427,6 +502,63 @@ pub(super) fn apply<B: NativeBackend>(
 	}
 
 	Ok(true)
+}
+
+/// Records a subtree patch that kept some committed subtrees: the nodes it
+/// assembled pair with the surface nodes now at their places, the kept
+/// subtrees keep their pairs, and the nodes it dropped lose theirs.
+fn remap_patched<B: NativeBackend>(
+	surface: &NativeSurface<B>,
+	state: &mut HostState,
+	wire: i64,
+	node: NodeId,
+	structure: Structure,
+	kept: &[i64],
+) {
+	let kept: HashSet<i64, FastHash> = kept.iter().copied().collect();
+	let mut pending = vec![wire];
+
+	while let Some(old) = pending.pop() {
+		if kept.contains(&old) {
+			continue;
+		}
+
+		if let Some(children) = state.committed.children.remove(&old) {
+			pending.extend(children);
+		}
+
+		unmap(state, old);
+	}
+
+	// `structure` lists the assembled nodes in pre-order, which a walk of the
+	// surface that steps over the kept subtrees meets in the same order.
+	let mut assembled = structure.into_iter();
+	let mut pending = vec![(node, wire)];
+
+	while let Some((node, wire)) = pending.pop() {
+		if kept.contains(&wire) {
+			continue;
+		}
+
+		let (id, children) = assembled
+			.next()
+			.expect("every surface node outside a kept subtree was assembled");
+		debug_assert_eq!(id, wire, "surface and wire tree diverged");
+		state.set_wire_by_node(node.index(), wire);
+		state.committed.node_by_wire.insert(wire, node);
+
+		let nodes = surface.children(node);
+		debug_assert_eq!(
+			nodes.len(),
+			children.len(),
+			"surface and wire tree diverged"
+		);
+		pending.extend(nodes.iter().copied().zip(children.iter().copied()).rev());
+
+		if !children.is_empty() {
+			state.committed.children.insert(wire, children);
+		}
+	}
 }
 
 fn unmap(state: &mut HostState, wire: i64) {

@@ -341,6 +341,9 @@ struct HostState {
 	/// Dense wire id table indexed by committed `NodeId::index()`, resynced
 	/// after commits and environment changes.
 	wire_by_node: Vec<Option<i64>>,
+	/// The incremental planner's record of the committed nodes with a change
+	/// below them, empty between commits and kept for its capacity.
+	changed_below: HashSet<i64, FastHash>,
 }
 
 impl HostState {
@@ -442,7 +445,7 @@ impl HostState {
 
 	/// Assembles and validates the whole tree under `root`.
 	fn assemble(&mut self, root: i64) -> Result<PendingCommit, wasmi::Error> {
-		let (tree, structure) = self.assemble_subtree(root, false)?;
+		let (tree, structure, _) = self.assemble_subtree(root, false, None)?;
 		tree.validate()
 			.map_err(|error| host_trap(error.to_string()))?;
 		Ok(PendingCommit::Full {

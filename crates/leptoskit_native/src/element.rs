@@ -144,10 +144,6 @@ impl Memo {
 	}
 
 	/// Whether the element stands in for the one the screen already shows.
-	#[cfg_attr(
-		not(all(feature = "guest", any(target_arch = "wasm32", test))),
-		allow(dead_code, reason = "only the wasm guest runtime skips elements")
-	)]
 	pub(crate) fn skipped(self) -> bool {
 		self.0.get() & Self::SKIPPED != 0
 	}
@@ -413,6 +409,11 @@ impl Element {
 		let mut selected_groups: HashSet<&str, FastHash> = HashSet::default();
 
 		while let Some((element, button_ancestor)) = pending.pop() {
+			// A stand-in's element was checked when it was built.
+			if element.is_kept() {
+				continue;
+			}
+
 			if collect_ids
 				&& let Some(id) = element.props.id.as_deref()
 				&& !ids.insert(id)
@@ -1749,6 +1750,29 @@ impl Element {
 			inner.hash(),
 		));
 		Self::memo_hashed(hash, || wrap(child))
+	}
+
+	/// An element that stands for the committed child with the same key and
+	/// kind, unchanged, inside a [`SourcePatch::Subtree`].
+	///
+	/// A host that patches a committed tree, such as the native shell running
+	/// a wasm guest, puts one in place of each child of a changed list that
+	/// did not change itself: the surface keeps that child's widgets, and
+	/// everything below them, as they are, instead of rebuilding and comparing
+	/// them.
+	///
+	/// [`SourcePatch::Subtree`]: crate::SourcePatch::Subtree
+	pub fn kept(kind: NativeKind, key: impl std::hash::Hash) -> Self {
+		let mut element = Self::new(kind).key(key);
+		element.memo = Some(Memo::new(0, true));
+		element
+	}
+
+	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
+	/// returns, rather than describing an element in full.
+	#[must_use]
+	pub fn is_kept(&self) -> bool {
+		self.memo.is_some_and(Memo::skipped)
 	}
 
 	/// A stand-in for the committed element `hash` names, or the element
