@@ -5600,6 +5600,7 @@ dependencies = [
  "leptoskit_plugin_updater",
  "leptoskit_plugin_window_state",
  "leptoskit_query",
+ "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_rpc",
  "leptoskit_service_worker",
@@ -5617,6 +5618,7 @@ dependencies = [
  "monosecret",
  "reactive_graph",
  "reactive_stores",
+ "wasm_split_helpers",
 ]
 
 [[package]]

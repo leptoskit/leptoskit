@@ -48,24 +48,84 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit_mut::VisitMut;
 
+#[derive(Clone, Copy, Default)]
+struct ComponentOptions {
+	props_struct: bool,
+	island: bool,
+	lazy: bool,
+}
+
+impl ComponentOptions {
+	fn parse(attribute: &TokenStream, island_default: bool, errors: &mut Vec<syn::Error>) -> Self {
+		let mut options = Self {
+			island: island_default,
+			..Self::default()
+		};
+		if attribute.is_empty() {
+			return options;
+		}
+		let parser = syn::meta::parser(|meta| {
+			if meta.path.is_ident("props") {
+				options.props_struct = true;
+				Ok(())
+			} else if meta.path.is_ident("island") {
+				options.island = true;
+				Ok(())
+			} else if meta.path.is_ident("lazy") {
+				options.lazy = true;
+				Ok(())
+			} else {
+				Err(meta
+					.error("unknown `#[component]` option; expected `props`, `island`, or `lazy`"))
+			}
+		});
+		if let Err(error) = syn::parse::Parser::parse2(parser, attribute.clone()) {
+			errors.push(error);
+		}
+		if options.lazy && !options.island {
+			errors.push(syn::Error::new(
+				attribute.span(),
+				"`lazy` on `#[component]` requires `island`: use `#[component(island, lazy)]` or \
+				 `#[island(lazy)]`",
+			));
+		}
+		options
+	}
+}
+
 /// Expands `#[component]` on a function.
+///
+/// Supports both explicit prop-struct components (`fn Card(props: CardProps) ->
+/// impl IntoView` or `#[component(props)]`) and positional-parameter
+/// components, plus `island` / `lazy`.
 ///
 /// When the function cannot be a component, the errors are emitted beside
 /// the function itself, minus its `#[prop]` attributes, so the rest of the
 /// crate still type-checks and rust-analyzer keeps working.
 pub fn expand(attribute: &TokenStream, item: TokenStream) -> TokenStream {
+	expand_with_defaults(attribute, item, false)
+}
+
+/// Expands `#[island]` / `#[island(lazy)]` on a component function.
+pub fn expand_island(attribute: &TokenStream, item: TokenStream) -> TokenStream {
+	expand_with_defaults(attribute, item, true)
+}
+
+fn expand_with_defaults(
+	attribute: &TokenStream,
+	item: TokenStream,
+	island_default: bool,
+) -> TokenStream {
 	let mut function = match syn::parse2::<ItemFn>(item) {
 		Ok(function) => function,
 		Err(error) => return error.to_compile_error(),
 	};
 
 	let mut errors = Vec::new();
+	let options = ComponentOptions::parse(attribute, island_default, &mut errors);
 
-	if !attribute.is_empty() {
-		errors.push(syn::Error::new(
-			attribute.span(),
-			"`#[component]` takes no arguments; configure each prop with `#[prop(…)]`",
-		));
+	if options.props_struct || is_implicit_props_struct(&function) {
+		return expand_props_struct_component(function, options, errors);
 	}
 
 	let props = take_props(&mut function, &mut errors);
@@ -77,7 +137,153 @@ pub fn expand(attribute: &TokenStream, item: TokenStream) -> TokenStream {
 		return quote!(#(#errors)* #function);
 	}
 
-	Component::new(function, props).into_tokens()
+	Component::new(function, props, options).into_tokens()
+}
+
+/// Returns `true` when the function takes a single explicit props struct
+/// parameter: either `props: MyProps` / `mut props: MyProps` (without
+/// `#[prop(...)]`) or a struct destructuring pattern `MyProps { .. }: MyProps`.
+fn is_implicit_props_struct(function: &ItemFn) -> bool {
+	if function.sig.inputs.len() != 1 {
+		return false;
+	}
+	let Some(FnArg::Typed(param)) = function.sig.inputs.first() else {
+		return false;
+	};
+	if param.attrs.iter().any(|attr| attr.path().is_ident("prop")) {
+		return false;
+	}
+	match param.pat.as_ref() {
+		Pat::Struct(_) => true,
+		Pat::Ident(ident) => {
+			ident.ident == "props" && ident.by_ref.is_none() && ident.subpat.is_none()
+		}
+		_ => false,
+	}
+}
+
+fn expand_props_struct_component(
+	mut function: ItemFn,
+	options: ComponentOptions,
+	mut errors: Vec<syn::Error>,
+) -> TokenStream {
+	check_signature(&function, &mut errors);
+
+	let props_ty = if function.sig.inputs.len() == 1 {
+		match function.sig.inputs.first() {
+			Some(FnArg::Typed(param)) => Some(param.ty.as_ref().clone()),
+			Some(FnArg::Receiver(recv)) => {
+				errors.push(syn::Error::new(
+					recv.span(),
+					"a component is a free function; `self` cannot be a prop",
+				));
+				None
+			}
+			None => None,
+		}
+	} else {
+		errors.push(syn::Error::new(
+			function.sig.inputs.span(),
+			"a prop-struct component must take exactly one parameter: `(props: MyProps)`",
+		));
+		None
+	};
+
+	if !errors.is_empty() {
+		let errs = errors.iter().map(syn::Error::to_compile_error);
+		return quote!(#(#errs)* #function);
+	}
+
+	let mut props_ty = props_ty.expect("validated single props parameter");
+	let mut rewriter = TypeRewriter::default();
+	rewriter.visit_type_mut(&mut props_ty);
+	qualify_into_view_on(&mut function);
+	enter_scope_on(&mut function);
+
+	let vis = &function.vis;
+	let name = &function.sig.ident;
+	let label = name.to_string();
+	let finisher = format_ident!("__{name}Finisher", span = name.span());
+	let where_clause = &function.sig.generics.where_clause;
+	let mut all_params: Vec<GenericParam> = function
+		.sig
+		.generics
+		.params
+		.iter()
+		.cloned()
+		.map(strip_default)
+		.collect();
+	all_params.extend(rewriter.introduced);
+	let all_params = lifetimes_first(all_params);
+	let builder_generics = if all_params.is_empty() {
+		quote!()
+	} else {
+		quote!(<#(#all_params),*>)
+	};
+	let impl_generics = &builder_generics;
+
+	let scope = scope_guard();
+	let view_expr = if options.island {
+		let lazy = options.lazy;
+		quote! {
+			::leptoskit::__private::island_element(
+				#label,
+				#lazy,
+				::leptoskit::IntoView::into_view(#name(props)),
+			)
+		}
+	} else {
+		quote!(::leptoskit::IntoView::into_view(#name(props)))
+	};
+
+	let island_consts = options.island.then(|| {
+		let lazy = options.lazy;
+		quote! {
+			/// Stable hydration name of this island component.
+			#vis const ISLAND_NAME: &'static str = #label;
+			/// Whether this island's code is lazily split into its own Wasm chunk.
+			#vis const ISLAND_LAZY: bool = #lazy;
+		}
+	});
+
+	let marker_doc = format!(
+		"Builder namespace for [`{name}`](fn@{name}): call `{name}::builder()` to construct its \
+		 props and render it, or invoke `{name}(props)` directly."
+	);
+
+	quote! {
+		#[allow(non_snake_case, clippy::needless_pass_by_value)]
+		#function
+
+		#[doc = #marker_doc]
+		#[allow(clippy::empty_enums)]
+		#vis enum #name {}
+
+		#[doc(hidden)]
+		#vis struct #finisher;
+
+		impl #impl_generics ::leptoskit::__private::PropFinisher<#props_ty> for #finisher #where_clause {
+			type Output = ::leptoskit::__private::Element;
+
+			#[inline]
+			fn finish(self, props: #props_ty) -> ::leptoskit::__private::Element {
+				let #scope = ::leptoskit::__private::ComponentScope::enter(#label);
+				#view_expr
+			}
+		}
+
+		impl #name {
+			#island_consts
+
+			/// Starts building this component's props struct and renders it on `.build()`.
+			#[allow(dead_code, clippy::type_complexity)]
+			#vis fn builder #builder_generics() -> <#props_ty as ::leptoskit::__private::Props>::Builder<#finisher>
+			#where_clause
+			{
+				<#props_ty as ::leptoskit::__private::Props>::builder_with(#finisher)
+			}
+		}
+	}
 }
 
 /// One parameter of the component, read from its `#[prop(…)]` attribute.
@@ -368,6 +574,7 @@ struct Component {
 	props: Vec<Prop>,
 	builder: Ident,
 	slots: Vec<Ident>,
+	options: ComponentOptions,
 }
 
 /// The type a setter takes, and the value it stores: a stripped optional
@@ -404,7 +611,7 @@ fn setter_argument(prop: &Prop) -> (TokenStream, TokenStream) {
 }
 
 impl Component {
-	fn new(function: ItemFn, props: Vec<Prop>) -> Self {
+	fn new(function: ItemFn, props: Vec<Prop>, options: ComponentOptions) -> Self {
 		let name = &function.sig.ident;
 		let builder = format_ident!("{}Builder", name, span = name.span());
 		let slots = (0..props.len())
@@ -415,16 +622,18 @@ impl Component {
 			props,
 			builder,
 			slots,
+			options,
 		}
 	}
 
 	fn into_tokens(mut self) -> TokenStream {
 		self.document_props();
-		self.qualify_into_view();
-		self.enter_scope();
+		qualify_into_view_on(&mut self.function);
+		enter_scope_on(&mut self.function);
 		let function = &self.function;
 		let vis = &function.vis;
 		let name = &function.sig.ident;
+		let label = name.to_string();
 		let builder = &self.builder;
 		let slots = &self.slots;
 
@@ -434,6 +643,15 @@ impl Component {
 			"The `view!` tag for [`{name}`](fn@{name}): `<{name} …/>` sets its props by name \
 			 through [`{name}::builder`]."
 		);
+		let island_consts = self.options.island.then(|| {
+			let lazy = self.options.lazy;
+			quote! {
+				/// Stable hydration name of this island component.
+				#vis const ISLAND_NAME: &'static str = #label;
+				/// Whether this island's code is lazily split into its own Wasm chunk.
+				#vis const ISLAND_LAZY: bool = #lazy;
+			}
+		});
 		let setters = self.setters();
 		let build = self.build();
 		let requirements = self.requirements();
@@ -447,6 +665,8 @@ impl Component {
 			#vis enum #name {}
 
 			impl #name {
+				#island_consts
+
 				/// Starts collecting this component's props for `view!`.
 				#vis fn builder() -> #builder<#(#empty),*> {
 					#builder { #(#fields: ()),* }
@@ -466,18 +686,6 @@ impl Component {
 				#build
 			}
 		}
-	}
-
-	/// Opens the component's `DevTools` scope at the top of its body, so the
-	/// elements the body creates carry its name. Without the `devtools`
-	/// feature the scope is empty and compiles away.
-	fn enter_scope(&mut self) {
-		let scope = scope_guard();
-		let label = self.function.sig.ident.to_string();
-		let statement: syn::Stmt = syn::parse_quote! {
-			let #scope = ::leptoskit::__private::ComponentScope::enter(#label);
-		};
-		self.function.block.stmts.insert(0, statement);
 	}
 
 	/// Appends the props to the function's docs, as leptos does.
@@ -518,24 +726,6 @@ impl Component {
 
 		for line in lines {
 			self.function.attrs.push(syn::parse_quote!(#[doc = #line]));
-		}
-	}
-
-	/// `impl IntoView` resolves to leptoskit's trait, whatever is imported.
-	fn qualify_into_view(&mut self) {
-		if let ReturnType::Type(_, output) = &mut self.function.sig.output
-			&& let Type::ImplTrait(implementation) = output.as_mut()
-		{
-			for bound in &mut implementation.bounds {
-				if let TypeParamBound::Trait(bound) = bound
-					&& bound.path.leading_colon.is_none()
-					&& bound.path.segments.len() == 1
-					&& bound.path.segments[0].ident == "IntoView"
-				{
-					let span = bound.path.span();
-					bound.path = syn::parse_quote_spanned!(span=> ::leptoskit::IntoView);
-				}
-			}
 		}
 	}
 
@@ -682,6 +872,18 @@ impl Component {
 
 		let scope = scope_guard();
 		let label = self.function.sig.ident.to_string();
+		let rendered = if self.options.island {
+			let lazy = self.options.lazy;
+			quote! {
+				::leptoskit::__private::island_element(
+					#label,
+					#lazy,
+					::leptoskit::IntoView::into_view(#name(#(#values),*)),
+				)
+			}
+		} else {
+			quote!(::leptoskit::IntoView::into_view(#name(#(#values),*)))
+		};
 		quote! {
 			/// Renders the component with the props set so far.
 			#[allow(clippy::type_complexity)]
@@ -692,7 +894,37 @@ impl Component {
 				// `view!` output can turn into elements only here, after the
 				// function returned, so the scope covers this too.
 				let #scope = ::leptoskit::__private::ComponentScope::enter(#label);
-				::leptoskit::IntoView::into_view(#name(#(#values),*))
+				#rendered
+			}
+		}
+	}
+}
+
+/// Opens the component's `DevTools` scope at the top of its body, so the
+/// elements the body creates carry its name. Without the `devtools`
+/// feature the scope is empty and compiles away.
+fn enter_scope_on(function: &mut ItemFn) {
+	let scope = scope_guard();
+	let label = function.sig.ident.to_string();
+	let statement: syn::Stmt = syn::parse_quote! {
+		let #scope = ::leptoskit::__private::ComponentScope::enter(#label);
+	};
+	function.block.stmts.insert(0, statement);
+}
+
+/// `impl IntoView` resolves to leptoskit's trait, whatever is imported.
+fn qualify_into_view_on(function: &mut ItemFn) {
+	if let ReturnType::Type(_, output) = &mut function.sig.output
+		&& let Type::ImplTrait(implementation) = output.as_mut()
+	{
+		for bound in &mut implementation.bounds {
+			if let TypeParamBound::Trait(bound) = bound
+				&& bound.path.leading_colon.is_none()
+				&& bound.path.segments.len() == 1
+				&& bound.path.segments[0].ident == "IntoView"
+			{
+				let span = bound.path.span();
+				bound.path = syn::parse_quote_spanned!(span=> ::leptoskit::IntoView);
 			}
 		}
 	}
@@ -1016,7 +1248,7 @@ mod tests {
 				}
 			),
 			[
-				"`#[component]` takes no arguments; configure each prop with `#[prop(…)]`",
+				"unknown `#[component]` option; expected `props`, `island`, or `lazy`",
 				"a component is a free function; `self` cannot be a prop",
 				"a prop needs a plain name, like `title: String`, so `view!` can set it",
 				"a prop needs a plain name, like `title: String`, so `view!` can set it",
@@ -1067,5 +1299,59 @@ mod tests {
 		assert_eq!(inner(syn::parse_quote!(Option)), None);
 		assert_eq!(inner(syn::parse_quote!(Option<'a>)), None);
 		assert_eq!(inner(syn::parse_quote!(&Option<u8>)), None);
+	}
+
+	#[test]
+	fn prop_struct_component_delegates_builder_and_supports_islands() {
+		let output = pretty(expand(
+			&quote!(island, lazy),
+			quote! {
+				pub fn Card<'a, T: Clone>(props: CardProps<'a, T>) -> impl IntoView {
+					View()
+				}
+			},
+		));
+		assert!(output.contains("pub enum Card {}"), "{output}");
+		assert!(
+			output.contains("pub const ISLAND_NAME: &'static str = \"Card\";"),
+			"{output}"
+		);
+		assert!(
+			output.contains("pub const ISLAND_LAZY: bool = true;"),
+			"{output}"
+		);
+		assert!(
+			output.contains("PropFinisher<CardProps<'a, T>>"),
+			"{output}"
+		);
+		assert!(output.contains("island_element("), "{output}");
+		assert!(
+			output.contains("pub fn builder<'a, T: Clone>()"),
+			"{output}"
+		);
+	}
+
+	#[test]
+	fn destructured_prop_struct_component_auto_detects_props_mode() {
+		let output = pretty(expand_island(
+			&TokenStream::new(),
+			quote! {
+				pub fn Clap(ClapProps { start }: ClapProps) -> impl IntoView {
+					Text(start.to_string())
+				}
+			},
+		));
+		assert!(
+			output.contains("pub const ISLAND_NAME: &'static str = \"Clap\";"),
+			"{output}"
+		);
+		assert!(
+			output.contains("pub const ISLAND_LAZY: bool = false;"),
+			"{output}"
+		);
+		assert!(
+			output.contains("PropFinisher<ClapProps> for __ClapFinisher"),
+			"{output}"
+		);
 	}
 }

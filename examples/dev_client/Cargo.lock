@@ -2072,12 +2072,14 @@ dependencies = [
  "leptoskit_plugin_live_activities",
  "leptoskit_plugin_updater",
  "leptoskit_query",
+ "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_rpc",
  "leptoskit_uikit",
  "leptoskit_yoga",
  "monosecret",
  "reactive_stores",
+ "wasm_split_helpers",
 ]
 
 [[package]]
@@ -2532,6 +2534,13 @@ dependencies = [
  "tokio",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "leptoskit_reactive"
+version = "0.4.0"
+dependencies = [
+ "parking_lot",
 ]
 
 [[package]]
