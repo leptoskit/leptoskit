@@ -533,19 +533,32 @@ fn fingerprint(wasm: &[u8]) -> [u8; 16] {
 	xxhash_rust::xxh3::xxh3_128(wasm).to_le_bytes()
 }
 
+/// Why [`WasmHost::packaged`] interprets a guest it was given machine code
+/// for.
+#[cfg(feature = "compiled")]
+enum Unpackaged {
+	/// The machine code came from another guest, as it does after code push
+	/// replaced the guest the app shipped with.
+	OtherGuest,
+	/// The package or its machine code can't be read, for this reason.
+	Unreadable(String),
+}
+
 /// The machine code in `package` when it was compiled from `wasm`.
 #[cfg(feature = "compiled")]
-fn packaged_code<'a>(package: &'a [u8], wasm: &[u8]) -> Result<&'a [u8], &'static str> {
+fn packaged_code<'a>(package: &'a [u8], wasm: &[u8]) -> Result<&'a [u8], Unpackaged> {
 	let (header, code) = package
 		.split_at_checked(PACKAGE_HEADER)
-		.ok_or("it is too short to be a package")?;
+		.ok_or_else(|| Unpackaged::Unreadable("it is too short to be a package".to_owned()))?;
 
 	if header[..PACKAGE_MAGIC.len()] != PACKAGE_MAGIC {
-		return Err("it is not a package this version reads");
+		return Err(Unpackaged::Unreadable(
+			"it is not a package this version reads".to_owned(),
+		));
 	}
 
 	if header[PACKAGE_MAGIC.len()..] != fingerprint(wasm) {
-		return Err("it was compiled from another guest");
+		return Err(Unpackaged::OtherGuest);
 	}
 
 	Ok(code)
@@ -734,17 +747,21 @@ impl<B: NativeBackend> WasmHost<B> {
 	) -> Result<Self, WasmError> {
 		#[cfg(feature = "compiled")]
 		if let Some(package) = package {
-			let loaded = packaged_code(package, wasm)
-				.map_err(str::to_owned)
+			let loaded = packaged_code(package, wasm).and_then(|code| {
 				// SAFETY: the caller upholds the same contract.
-				.and_then(|code| {
-					unsafe { engine::Runtime::load_precompiled(code) }
-						.map_err(|error| error.to_string())
-				});
+				unsafe { engine::Runtime::load_precompiled(code) }
+					.map_err(|error| Unpackaged::Unreadable(error.to_string()))
+			});
 
 			match loaded {
 				Ok(runtime) => return Ok(Self::with_runtime(backend, runtime)),
-				Err(error) => {
+				Err(Unpackaged::OtherGuest) => {
+					log::info!(
+						target: leptoskit_log::target::WASM,
+						"running the guest's wasm: its packaged machine code is from another guest"
+					);
+				}
+				Err(Unpackaged::Unreadable(error)) => {
 					log::warn!(
 						target: leptoskit_log::target::WASM,
 						"running the guest's wasm: its packaged machine code did not load: {error}"

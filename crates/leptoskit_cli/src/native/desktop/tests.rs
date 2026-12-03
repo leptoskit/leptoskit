@@ -187,6 +187,7 @@ fn clipboard_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -224,6 +225,7 @@ fn support_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -509,6 +511,7 @@ fn generated_app_swift_typechecks_with_and_without_the_notifications_module() {
 		target: root.join("target"),
 		host_features: Vec::new(),
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};

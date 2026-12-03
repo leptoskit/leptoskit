@@ -30,9 +30,40 @@ fn metadata_registry(root: &Path, metadata: &[serde_json::Value]) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
+}
+
+/// A release build's registrant embeds the guest's machine code and
+/// creates the app with it; every other build's creates it from the wasm
+/// alone.
+#[test]
+fn a_registrant_embeds_the_machine_code_a_release_build_packaged() {
+	let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+		"leptoskit-registrant-machine-code-{}",
+		std::process::id()
+	));
+	std::fs::create_dir_all(&root).unwrap();
+	let registry = metadata_registry(&root, &[]);
+	let package = root.join(".leptoskit/android/app.cwasm");
+
+	let packaged = rust_registrant(&registry, Target::Android, Some(&package)).unwrap();
+	assert!(
+		packaged.contains("leptoskit_bridge_ffi::app::create_packaged_with_context("),
+		"{packaged}"
+	);
+	assert!(
+		packaged.contains(&format!("include_bytes!({:?})", package.to_str().unwrap())),
+		"{packaged}"
+	);
+
+	let interpreted = rust_registrant(&registry, Target::Android, None).unwrap();
+	assert!(interpreted.contains("leptoskit_bridge_ffi::app::create_with_context("));
+	assert!(!interpreted.contains("include_bytes!"));
+
+	std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -293,6 +324,7 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -613,6 +645,7 @@ fn host_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -953,6 +986,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1026,6 +1060,7 @@ fn the_aps_environment_entitlement_is_a_string_that_comes_and_goes_with_the_sett
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		};

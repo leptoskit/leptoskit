@@ -15,6 +15,7 @@ use leptoskit_config::LeptoskitConfig;
 use super::Target;
 use super::generated_dir;
 use super::host_dir;
+use super::machine_code;
 use super::project::Installer;
 use super::project::copy;
 use super::project::register_rust_plugin;
@@ -229,42 +230,18 @@ fn loads_machine_code(runner: &Path) -> bool {
 
 /// Compiles the packaged guest to machine code beside it,
 /// `assets/app.cwasm`, when the runner was built to load it; the file names
-/// the wasm it came from, so the runner skips it for any other guest. Any other
-/// build removes the file, so machine code from an earlier guest never runs in
-/// place of the one packaged now.
+/// the wasm it came from, so the runner skips it for any other guest. Any
+/// other build removes the file, so machine code from an earlier guest
+/// never runs in place of the one packaged now.
 ///
 /// A guest the compiler refuses is packaged on its own, and the runner
 /// interprets it as before.
 fn package_machine_code(bundle: &Path, target: Target, compiled: bool) -> Result<()> {
 	let path = bundle.join("assets/app.cwasm");
+	machine_code::remove(&path)?;
 
-	match std::fs::remove_file(&path) {
-		Ok(()) => {}
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-		Err(error) => {
-			return Err(error).with_context(|| format!("remove {}", path.display()));
-		}
-	}
-
-	if !compiled {
-		return Ok(());
-	}
-
-	let wasm = std::fs::read(bundle.join("assets/app.wasm")).context("read the packaged guest")?;
-	let started = std::time::Instant::now();
-
-	match leptoskit_wasm::package(&wasm, target.rust()) {
-		Ok(package) => {
-			std::fs::write(&path, package).with_context(|| format!("write {}", path.display()))?;
-			println!(
-				"compiled the guest to machine code in {:.1}s",
-				started.elapsed().as_secs_f64()
-			);
-		}
-
-		Err(error) => {
-			eprintln!("warning: the guest will be interpreted: compiling it failed: {error}");
-		}
+	if compiled {
+		machine_code::write(&bundle.join("assets/app.wasm"), &path, target)?;
 	}
 
 	Ok(())
@@ -309,6 +286,7 @@ mod tests {
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		}
