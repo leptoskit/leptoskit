@@ -16,12 +16,14 @@
 //! use sketchnote_example::Notebook;
 //! use sketchnote_example::Summary;
 //!
+//! # reactive_graph::owner::Owner::new().with(|| {
 //! let notebook = Notebook::open();
 //! assert_eq!(notebook.note.insert_drawing(), Ok(true));
 //! # notebook.note.dispose();
 //!
 //! let saved = Summary::of(sketchnote_example::PAGE);
 //! assert_eq!(saved.sketches, 1);
+//! # });
 //! ```
 //!
 //! The editor draws itself on the web only for now. A window on another
