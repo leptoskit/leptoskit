@@ -50,6 +50,13 @@ pub const RETRY: Duration = Duration::from_secs(30);
 pub const SIGTERM_BUDGET: Duration = Duration::from_secs(8);
 /// The drain bound for in-flight requests and streams.
 pub const DRAIN: Duration = Duration::from_secs(6);
+/// How long one request may wait for its answer. It outlasts the service's
+/// own bounded waits: a SQLite write waits up to five seconds for a busy
+/// database (`PRAGMA busy_timeout`), and the group-commit window and the
+/// commit follow it. A deadline equal to that five seconds can expire while
+/// the service is still inside its own bound, so a request it neither
+/// refused nor stored is reported as no answer at all.
+pub const ANSWER: Duration = Duration::from_secs(15);
 
 /// One running service process, its port, and its bind.
 pub struct Server {
@@ -698,23 +705,25 @@ pub fn request_raw(ip: IpAddr, port: u16, raw: &str) -> (u16, String) {
 }
 
 /// A POST with a binary body, answered until the connection closes:
-/// `(status, body)`. The callers name every header, so the request
-/// carries only what the proof needs.
+/// `(status, body)`. The callers name every header and every deadline, so
+/// the request carries only what the proof needs and is not cut off inside
+/// the service's own bounded wait.
 pub fn post(
 	port: u16,
 	host: &str,
 	path: &str,
 	headers: &[(&str, &str)],
 	body: &[u8],
+	timeout: Duration,
 ) -> (u16, String) {
 	let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
 		return (0, String::new());
 	};
 	stream
-		.set_read_timeout(Some(Duration::from_secs(5)))
+		.set_read_timeout(Some(timeout))
 		.expect("the read timeout is set");
 	stream
-		.set_write_timeout(Some(Duration::from_secs(5)))
+		.set_write_timeout(Some(timeout))
 		.expect("the write timeout is set");
 
 	let mut wire = format!(

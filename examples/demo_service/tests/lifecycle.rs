@@ -197,15 +197,20 @@ fn count_events_in_db(root: &Path) -> Result<i64> {
 
 // ─── (2b) a mutable day ──────────────────────────────────────────────
 
-/// Ingests one real visitor event through the live service's own batch
-/// route, signed with the generation's real token, and returns the
-/// service's typed answer: `(status, the capture result as JSON)`.
-fn ingest_one_visit(port: u16, token: &str) -> (u16, serde_json::Value) {
+/// How long the visit may go unanswered, across attempts, before the
+/// proof fails. The same patience as readiness: a batch is answered only
+/// after its rows commit, so a busy runner delays both.
+const VISIT: Duration = READY;
+
+/// One visitor's event, built once. Its uuid is what makes resending it
+/// safe: the service stores an entry once per uuid, so a resend of a batch
+/// an earlier attempt already committed is answered as a duplicate.
+fn visit_batch() -> leptoskit_analytics::wire::Batch {
 	let now = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.expect("the clock is sane")
 		.as_millis() as i64;
-	let batch = leptoskit_analytics::wire::Batch {
+	leptoskit_analytics::wire::Batch {
 		sent_at: now,
 		contexts: vec![vec![(
 			"$lib".to_owned(),
@@ -224,20 +229,58 @@ fn ingest_one_visit(port: u16, token: &str) -> (u16, serde_json::Value) {
 				)],
 			},
 		}],
-	};
+	}
+}
+
+/// Ingests the visit through the live service's own batch route, signed
+/// with the generation's real token, and returns the service's typed
+/// answer: `(status, the capture result as JSON)`.
+///
+/// An attempt that carries no HTTP answer made no decision the client can
+/// observe: the request may never have reached the service, or its answer
+/// may have been lost. The one entry's uuid is stable, so resending cannot
+/// store it twice, and the attempt is repeated until the service answers
+/// or `within` runs out. Anything the service does answer — a refusal too
+/// — is returned at once, so no real answer is ever retried past.
+fn ingest_one_visit(
+	server: &mut support::Server,
+	token: &str,
+	within: Duration,
+) -> (u16, serde_json::Value) {
+	let body = leptoskit_analytics::wire::encode(&visit_batch());
 	let path = "/_leptoskit/services/analytics/v1/batch";
-	let (status, body) = support::post(
-		port,
-		&format!("{ADMIN_HOST}:{port}"),
-		path,
-		&[
-			("Authorization", &format!("Bearer {token}")),
-			("Content-Type", "application/octet-stream"),
-		],
-		&leptoskit_analytics::wire::encode(&batch),
-	);
-	let receipt = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
-	(status, receipt)
+	let deadline = std::time::Instant::now() + within;
+
+	loop {
+		let (status, answer) = support::post(
+			server.port,
+			&format!("{ADMIN_HOST}:{}", server.port),
+			path,
+			&[
+				("Authorization", &format!("Bearer {token}")),
+				("Content-Type", "application/octet-stream"),
+			],
+			&body,
+			support::ANSWER,
+		);
+		if status != 0 {
+			return (status, serde_json::from_str(&answer).unwrap_or_default());
+		}
+
+		// The service's own stderr names why it is gone, and a dead service
+		// never answers: fail with that instead of retrying a corpse.
+		assert!(
+			server.alive(),
+			"the service exited without answering the visit\n{}",
+			support::stderr_of(server)
+		);
+		assert!(
+			std::time::Instant::now() <= deadline,
+			"the service never answered the visit within {within:?}\n{}",
+			support::stderr_so_far(server)
+		);
+		std::thread::sleep(Duration::from_millis(100));
+	}
 }
 
 /// The published marker is a historical initialization receipt, not an
@@ -252,7 +295,6 @@ fn a_published_generation_survives_visitor_changes_and_deletions_across_restarts
 	set_clock(&clock, noon(0));
 
 	let mut server = spawn_fresh(&root, &clock_hooks(&clock));
-	let port = server.port;
 	wait_ready(&mut server, READY);
 
 	let marker_path = generation_dir(&root).join("published");
@@ -265,12 +307,16 @@ fn a_published_generation_survives_visitor_changes_and_deletions_across_restarts
 		.as_str()
 		.expect("the analytics token is in the secrets")
 		.to_owned();
-	let (status, receipt) = ingest_one_visit(port, &token);
+	let (status, receipt) = ingest_one_visit(&mut server, &token, VISIT);
 	assert_eq!(status, 200, "the live service accepts the visit: {receipt}");
+	// The visit is one entry: an attempt the service answered stored it, and
+	// an attempt whose answer was lost but whose rows committed makes the
+	// answer that did arrive a duplicate of it. Either way it is accounted
+	// for exactly once, and the durable count below is the proof of it.
 	assert_eq!(
-		receipt["stored"].as_i64(),
-		Some(1),
-		"the service's own answer says it stored exactly the one event: {receipt}"
+		receipt["stored"].as_i64().unwrap_or(0) + receipt["duplicates"].as_i64().unwrap_or(0),
+		1,
+		"the service's own answer accounts for the visit exactly once: {receipt}"
 	);
 	assert_eq!(
 		count_events_in_db(&root)?,
