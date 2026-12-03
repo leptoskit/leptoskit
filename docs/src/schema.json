@@ -1055,7 +1055,7 @@
 					"default": null
 				},
 				"optimize": {
-					"description": "How hard release builds optimize the wasm client for size.",
+					"description": "How hard release builds optimize the wasm client for size. A native\napp's guest compiles for speed whatever this says, because the\ninterpreter that runs it executes size-optimized code far slower.",
 					"$ref": "#/$defs/Optimize",
 					"default": "fast"
 				},
