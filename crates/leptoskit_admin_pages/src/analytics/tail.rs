@@ -55,7 +55,7 @@ impl Tail {
 		let stream = leptoskit::rpc::use_stream(move || crate::ops::AnalyticsLive { events });
 
 		Effect::new(move |_| {
-			let items = stream.items().get();
+			let items = leptos::prelude::Get::get(&stream.items());
 
 			if items.is_empty() {
 				return;

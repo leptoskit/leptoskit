@@ -204,8 +204,8 @@ impl Trigger {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
@@ -218,7 +218,7 @@ impl Default for Trigger {
 
 impl fmt::Debug for Trigger {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("Trigger").field(&self.key.node).finish()
+		f.debug_tuple("Trigger").field(&self.id()).finish()
 	}
 }
 
@@ -821,8 +821,8 @@ impl<T: Send + Sync + 'static> RwSignal<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 
 	/// Splits into separate `Copy` read and write handles.
@@ -859,7 +859,9 @@ impl<T: Default + Send + Sync + 'static> Default for RwSignal<T> {
 
 impl<T> fmt::Debug for RwSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("RwSignal").field(&self.key.node).finish()
+		f.debug_tuple("RwSignal")
+			.field(&crate::owner::arena_node_id(self.key))
+			.finish()
 	}
 }
 
@@ -1090,14 +1092,14 @@ impl<T> std::hash::Hash for ReadSignal<T> {
 impl<T> ReadSignal<T> {
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
 impl<T> fmt::Debug for ReadSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("ReadSignal").field(&self.key.node).finish()
+		f.debug_tuple("ReadSignal").field(&self.id()).finish()
 	}
 }
 
@@ -1241,14 +1243,14 @@ impl<T> std::hash::Hash for WriteSignal<T> {
 impl<T> WriteSignal<T> {
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
 impl<T> fmt::Debug for WriteSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("WriteSignal").field(&self.key.node).finish()
+		f.debug_tuple("WriteSignal").field(&self.id()).finish()
 	}
 }
 
@@ -1391,9 +1393,15 @@ impl<T> Copy for SignalKind<T> {}
 impl<T> fmt::Debug for Signal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self.inner {
-			SignalKind::Stored(key) => f.debug_tuple("Signal::Stored").field(&key.node).finish(),
+			SignalKind::Stored(key) => f
+				.debug_tuple("Signal::Stored")
+				.field(&crate::owner::arena_node_id(key))
+				.finish(),
 			SignalKind::Read(read) => f.debug_tuple("Signal::Read").field(&read.id()).finish(),
-			SignalKind::Derived(key) => f.debug_tuple("Signal::Derived").field(&key.node).finish(),
+			SignalKind::Derived(key) => f
+				.debug_tuple("Signal::Derived")
+				.field(&crate::owner::arena_node_id(key))
+				.finish(),
 		}
 	}
 }

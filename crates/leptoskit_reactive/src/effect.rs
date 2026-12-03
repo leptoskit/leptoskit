@@ -327,8 +327,8 @@ impl<T: Send + Sync + 'static> Effect<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
@@ -372,8 +372,8 @@ impl ImmediateEffect {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
@@ -421,8 +421,8 @@ impl<T: Send + Sync + 'static> RenderEffect<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 

@@ -422,14 +422,16 @@ impl<T: PartialEq + Send + Sync + 'static> Memo<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
 impl<T> fmt::Debug for Memo<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("Memo").field(&self.key.node).finish()
+		f.debug_tuple("Memo")
+			.field(&crate::owner::arena_node_id(self.key))
+			.finish()
 	}
 }
 

@@ -564,8 +564,8 @@ impl<T: Send + Sync + 'static> Store<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 
 	/// Projects a reactive handle to one field of this store.
@@ -618,7 +618,9 @@ impl<T: Default + Send + Sync + 'static> Default for Store<T> {
 
 impl<T: 'static> fmt::Debug for Store<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("Store").field(&self.key.node).finish()
+		f.debug_tuple("Store")
+			.field(&crate::owner::arena_node_id(self.key))
+			.finish()
 	}
 }
 

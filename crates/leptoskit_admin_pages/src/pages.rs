@@ -15,8 +15,8 @@ mod project;
 mod signin;
 mod web;
 
-use leptos::prelude::Get as _;
 use leptoskit::prelude::Element;
+use leptoskit::reactive::Get as _;
 pub use signin::host;
 pub(crate) use web::path as web_path;
 

@@ -13,7 +13,8 @@
 "leptoskit_aria": minor
 "leptoskit_l10n": minor
 "leptoskit_analytics": patch
-"leptoskit_app": patch
+"leptoskit_admin_pages": patch
+"leptoskit_cloud_app": patch
 "leptoskit_axum": patch
 "leptoskit_admin": patch
 "leptoskit_deploy_console": patch
