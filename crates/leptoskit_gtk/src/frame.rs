@@ -1,8 +1,8 @@
 //! Exact Yoga geometry with native child controls and retained GTK snapshots.
 
 use std::cell::Cell;
-use std::cell::OnceCell;
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -31,11 +31,6 @@ mod imp {
 		pub(super) children: RefCell<Vec<Child>>,
 		pub(super) props: RefCell<NativeProps>,
 		pub(super) extent: Cell<Option<(i32, i32)>>,
-		/// The corner radius stylesheet, added once the frame first rounds.
-		/// GTK keeps a style cascade per widget with a provider, and each
-		/// cascade it drops searches every other one's signal handlers, so
-		/// a frame without corners goes without.
-		pub(super) css: OnceCell<gtk::CssProvider>,
 		pub(super) resize: RefCell<Option<ResizeListener>>,
 		/// Told when GTK maps the frame, with `true`, or unmaps it. Signal
 		/// handlers would do, but each costs a few thousand instructions to
@@ -403,17 +398,17 @@ impl Frame {
 		// GTK picking clips against its CSS padding box, whereas GSK clips
 		// snapshots. Set the same radius in both paths so rounded corners
 		// reject pointer input as well as invisible pixels.
-		if self.imp().props.borrow().corner_radius != props.corner_radius {
-			let css = self.imp().css.get_or_init(|| {
-				let css = gtk::CssProvider::new();
-				self.style_context()
-					.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-				css
-			});
-			css.load_from_data(&format!(
-				"* {{ border-radius: {}px; }}",
-				props.corner_radius.unwrap_or(0.0)
-			));
+		let radius = self.imp().props.borrow().corner_radius;
+
+		if radius != props.corner_radius {
+			if let Some(class) = corner_class(radius) {
+				self.remove_css_class(&class);
+			}
+
+			if let Some(class) = corner_class(props.corner_radius) {
+				round(&self.display(), props.corner_radius.unwrap_or(0.0));
+				self.add_css_class(&class);
+			}
 		}
 
 		self.imp().props.replace(props.clone());
@@ -445,6 +440,75 @@ impl Default for Frame {
 	fn default() -> Self {
 		Self::new()
 	}
+}
+
+thread_local! {
+	static CORNERS: RefCell<Corners> = RefCell::default();
+}
+
+/// The stylesheet on each display that rounds frames, and the radii it has
+/// a rule for.
+///
+/// A frame takes a class from it rather than a stylesheet of its own. GTK
+/// keeps a style cascade for each widget with its own stylesheet; it shares
+/// no computed style with any other widget, so every child of a rounded
+/// card had its style computed afresh, and dropping a cascade searches the
+/// signal handlers of all the others.
+#[derive(Default)]
+struct Corners {
+	sheets: Vec<(gtk::gdk::Display, gtk::CssProvider)>,
+	/// The radii, as their bits, in order.
+	radii: Vec<u32>,
+}
+
+/// The class that gives a frame `radius` pixel corners, if it has any.
+fn corner_class(radius: Option<f32>) -> Option<String> {
+	radius
+		.filter(|radius| *radius > 0.0)
+		.map(|radius| format!("leptoskit-corner-{}", radius.to_bits()))
+}
+
+/// Makes sure `display`'s stylesheet has a rule for corners `radius` pixels
+/// round. A new rule restyles every widget, which happens once for each
+/// radius an app uses.
+fn round(display: &gtk::gdk::Display, radius: f32) {
+	CORNERS.with_borrow_mut(|corners| {
+		let bits = radius.to_bits();
+		let mut changed = match corners.radii.binary_search(&bits) {
+			Ok(_) => false,
+			Err(index) => {
+				corners.radii.insert(index, bits);
+				true
+			}
+		};
+
+		if !corners.sheets.iter().any(|(sheet, _)| sheet == display) {
+			let provider = gtk::CssProvider::new();
+			gtk::style_context_add_provider_for_display(
+				display,
+				&provider,
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
+			corners.sheets.push((display.clone(), provider));
+			changed = true;
+		}
+
+		if changed {
+			let mut css = String::new();
+
+			for bits in &corners.radii {
+				let _ = writeln!(
+					css,
+					".leptoskit-corner-{bits} {{ border-radius: {}px; }}",
+					f32::from_bits(*bits)
+				);
+			}
+
+			for (_, provider) in &corners.sheets {
+				provider.load_from_data(&css);
+			}
+		}
+	});
 }
 
 pub(crate) fn rgba(color: Color) -> gtk::gdk::RGBA {
