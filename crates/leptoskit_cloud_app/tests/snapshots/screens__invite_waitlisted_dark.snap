@@ -1,0 +1,12 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"LeptosKit Cloud"                            #f4efe8 on #221b2c 14.56
+"You're on the waitlist."                    #f4efe8 on #221b2c 14.56
+"You joined on 1 Dec 2026. We'll write to"   #c9c0d0 on #221b2c  9.46
+"WAITING"                                    #c9c0d0 on #221b2c  9.46
+"Have an invite code? It lets you in now."   #c9c0d0 on #221b2c  9.46
+"Invite code"                                #c9c0d0 on #221b2c  9.46
+"Redeem invite"                              #16111f on #f4efe8 16.19
+"Sign out"                                   #f4efe8 on #221b2c 14.56

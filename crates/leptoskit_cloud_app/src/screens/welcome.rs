@@ -69,7 +69,7 @@ pub fn page(navigation: &Navigation) -> Element {
 		return super::invite::view(
 			&console,
 			navigation,
-			&super::invite::InviteSheet::read(&console, None, me.email),
+			&super::invite::InviteSheet::read(&console, None, me.email, me.waitlisted),
 		);
 	}
 

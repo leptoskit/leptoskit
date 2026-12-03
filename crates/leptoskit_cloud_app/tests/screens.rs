@@ -56,6 +56,7 @@ use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::account;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
+use leptoskit_cloud_app::screens::invite;
 use leptoskit_cloud_app::screens::username::refusal;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
@@ -140,6 +141,13 @@ fn me_unadmitted() -> WhoAmI {
 		"token": null,
 	}))
 	.expect("an unadmitted person")
+}
+
+fn me_waitlisted() -> WhoAmI {
+	WhoAmI {
+		waitlisted: true,
+		..me_unadmitted()
+	}
 }
 
 fn project(slug: &str, name: &str) -> ProjectSummary {
@@ -1955,4 +1963,302 @@ fn removing_a_passkey_asks_first() {
 		.tap(&Finder::label("Remove"))
 		.expect("confirming");
 	assert_eq!(account.remove_passkey.variables(), Some(work_laptop()));
+}
+
+fn unadmitted() -> World {
+	World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me_unadmitted()),
+		..World::default()
+	}
+}
+
+/// The invite sheet in `state`, for states only an answer puts it in.
+fn invite_sheet(world: &World, width: f32, state: invite::InviteSheet) -> Screen {
+	Screen::view_on(
+		Route::Invitations(Invitations { code: None }),
+		world,
+		width,
+		move |console, navigation| invite::view(console, navigation, &state),
+	)
+}
+
+fn joined() -> leptoskit::db::Timestamp {
+	serde_json::from_value(json!("2026-12-01T10:00:00Z")).expect("a time")
+}
+
+#[test]
+fn the_invite_sheet_offers_the_waitlist_under_the_code() {
+	let world = unadmitted();
+	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text(
+			"No code? Join the waitlist, and we'll write to ana@example.com when you're in.",
+		)
+		.expect("the quieter path names where the mail goes");
+	let field = screen
+		.tester
+		.find(&Finder::label("Invite code"))
+		.expect("the field")
+		.frame;
+	let join = screen
+		.tester
+		.find(&Finder::label("Join the waitlist"))
+		.expect("the button")
+		.frame;
+	assert!(
+		join.y > field.y + field.height,
+		"the waitlist sits under the code"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Join the waitlist"))
+		.expect("joining");
+	assert!(
+		screen.console.invite.join.variables().is_some(),
+		"joining asks the server"
+	);
+	assert!(
+		screen.console.invite.redeem.variables().is_none(),
+		"and redeems nothing"
+	);
+}
+
+#[test]
+fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
+	let world = World {
+		me: Some(me_waitlisted()),
+		..unadmitted()
+	};
+	let waiting = |width| {
+		invite_sheet(
+			&world,
+			width,
+			invite::InviteSheet {
+				email: Some("ana@example.com".to_owned()),
+				code: String::new(),
+				redeeming: false,
+				signing_out: false,
+				problem: None,
+				plan_note: None,
+				waitlist: invite::Waitlist::Waiting,
+				joined_at: Some(joined()),
+				join_problem: None,
+			},
+		)
+	};
+	snapshot_screen("invite_waitlisted", waiting);
+
+	let screen = waiting(PHONE);
+	screen
+		.tester
+		.get_by_text("You're on the waitlist.")
+		.expect("the heading");
+	screen
+		.tester
+		.get_by_text("You joined on 1 Dec 2026. We'll write to ana@example.com when you're in.")
+		.expect("since when, and where the mail goes");
+	screen
+		.tester
+		.find(&Finder::label("Invite code"))
+		.expect("a code still lets them in");
+	screen
+		.tester
+		.find(&Finder::label("Join the waitlist"))
+		.expect_err("and nothing offers to join again");
+
+	// Straight from `whoami`, before the page knows the date.
+	let screen = Screen::open(Invitations { code: None }, &world, PHONE);
+	screen
+		.tester
+		.get_by_text("We'll write to ana@example.com when you're in.")
+		.expect("the page says they wait before it knows since when");
+	screen
+		.tester
+		.get_by_text("Redeem invite")
+		.expect("the code's button");
+}
+
+#[test]
+fn an_invite_whose_plan_was_not_applied_is_a_note_not_an_error() {
+	let world = unadmitted();
+	let note = invite::plan_not_applied(
+		"plan_not_applied: `ana` is already on the `pro` plan, so this invite's `staff` plan \
+		 wasn't applied",
+	);
+	let mut screen = invite_sheet(
+		&world,
+		PHONE,
+		invite::InviteSheet {
+			email: Some("ana@example.com".to_owned()),
+			code: "lki_0123abcd_00000000000000000000000000000000".to_owned(),
+			redeeming: false,
+			signing_out: false,
+			problem: None,
+			plan_note: Some(note),
+			waitlist: invite::Waitlist::Open,
+			joined_at: None,
+			join_problem: None,
+		},
+	);
+	assert_snapshot!("invite_plan_not_applied_semantics", screen.semantics());
+	readable(screen.palette(Appearance::Light));
+	readable(screen.palette(Appearance::Dark));
+	screen
+		.tester
+		.get_by_text(
+			"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
+			 applied. The code wasn't used up.",
+		)
+		.expect("the note under the field");
+	assert!(
+		!screen.semantics().contains('✕'),
+		"nothing says it went wrong"
+	);
+}
+
+fn acme_granted(subscription: serde_json::Value) -> World {
+	let mut world = acme_on_pro(
+		"owner",
+		json!({
+			"period": "2026-12",
+			"plan": "pro",
+			"quantities": [],
+			"cost": {"kind": "bill", "currency": "usd", "plan_price": 2000, "lines": [], "usage": 0, "included": 0, "total": 2000, "over": 0, "spend_cap": 0, "own_spend_cap": false, "cap_reached": false, "unpriced": []},
+			"projects": [],
+		}),
+	);
+	if let Some((_, current, plans, _)) = world.billing.as_mut() {
+		*current = subscription;
+		plans["plans"].as_array_mut().expect("plans").push(json!(
+			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null}
+		));
+	}
+	world
+}
+
+#[test]
+fn billing_on_a_trial_names_it_and_offers_to_subscribe_before_it_ends() {
+	let world = acme_granted(json!({
+		"plan": "pro",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": null,
+		"period_end": null,
+		"cancel_at_period_end": false,
+		"grant": {"plan": "pro", "expires_at": "2027-01-03T00:00:00Z", "trial": true, "unbilled": true},
+	}));
+	snapshot_screen("billing_trial", |width| {
+		Screen::open(billing_route(), &world, width)
+	});
+
+	let mut screen = Screen::open(billing_route(), &world, PHONE);
+	for text in [
+		"Pro",
+		"Until 3 Jan 2027",
+		"Usage stops at what Pro includes, and nothing is charged.",
+		"When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone \
+		 starts on. To stay on Pro, subscribe now; the subscription is charged from today.",
+		"Subscribe to Pro",
+		"Move to Scale",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+	assert!(screen.semantics().contains("Trial"), "the stamp is read");
+	screen
+		.tester
+		.get_by_text("Pro · $20.00 a month")
+		.expect_err("a granted plan's price doesn't read as a charge");
+	let subscribe = screen
+		.tester
+		.find(&Finder::label("Subscribe to Pro"))
+		.expect("subscribing")
+		.frame;
+	let scale = screen
+		.tester
+		.find(&Finder::label("Move to Scale"))
+		.expect("another plan")
+		.frame;
+	assert!(
+		subscribe.y < scale.y || subscribe.x < scale.x,
+		"subscribing to the trial's plan comes first"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Subscribe to Pro"))
+		.expect("subscribing");
+	assert_eq!(
+		screen
+			.console
+			.billing
+			.checkout
+			.variables()
+			.map(|checkout| checkout.plan),
+		Some("pro".to_owned())
+	);
+	readable(screen.palette(Appearance::Dark));
+}
+
+#[test]
+fn billing_on_a_grant_without_an_end_says_so() {
+	let world = acme_granted(json!({
+		"plan": "staff",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": null,
+		"period_end": null,
+		"cancel_at_period_end": false,
+		"grant": {"plan": "staff", "expires_at": null, "trial": false, "unbilled": false},
+	}));
+	let screen = Screen::open(billing_route(), &world, DESKTOP);
+	assert_snapshot!("billing_grant_without_end_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text("Until it is taken away")
+		.expect("no end");
+	screen
+		.tester
+		.get_by_text("Usage stops at what Staff includes, and nothing is charged.")
+		.expect_err("an agreement plan keeps its own cap");
+	screen
+		.tester
+		.get_by_text("Move to Pro")
+		.expect("the plans that are sold stay on offer");
+}
+
+#[test]
+fn billing_on_a_grant_with_a_subscription_says_the_subscription_is_still_charged() {
+	let world = acme_granted(json!({
+		"plan": "staff",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": "active",
+		"period_end": "2027-01-01T00:00:00Z",
+		"cancel_at_period_end": false,
+		"grant": {"plan": "staff", "expires_at": "2027-02-01T00:00:00Z", "trial": false, "unbilled": false},
+	}));
+	let mut screen = Screen::open(billing_route(), &world, PHONE);
+	assert_snapshot!(
+		"billing_grant_and_subscription_semantics",
+		screen.semantics()
+	);
+	for text in [
+		"Staff",
+		"Until 1 Feb 2027",
+		"The subscription is still charged its price each month. No usage beyond the plan is \
+		 billed for a month with a grant in it.",
+		"Payment and invoices",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+	screen
+		.tester
+		.get_by_text("Subscribe to Staff")
+		.expect_err("a running subscription isn't offered again");
+	readable(screen.palette(Appearance::Light));
+	readable(screen.palette(Appearance::Dark));
 }

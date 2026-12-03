@@ -12,4 +12,6 @@ main
   text "Or redeem from your terminal:"
   text "lk cloud invite redeem <code>"
   button "Copy lk cloud invite redeem <code>"
+  text "No code? Join the waitlist, and we'll write to ana@example.com when you're in."
+  button "Join the waitlist"
   button "Sign out"

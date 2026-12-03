@@ -17,6 +17,7 @@ use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::billing::Checkout;
+use leptoskit_cloud::billing::GrantedPlan;
 use leptoskit_cloud::billing::PlanList;
 use leptoskit_cloud::billing::Portal;
 use leptoskit_cloud::billing::SetSpendCap;
@@ -35,6 +36,8 @@ use leptoskit_cloud::solana::assemble_legacy_transaction;
 use leptoskit_cloud::solana::compile_legacy_message;
 
 use crate::components::Kind;
+use crate::components::Stamp;
+use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::button;
 use crate::components::field;
@@ -311,7 +314,14 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			.find(|plan| plan.id == subscription.plan)
 			.map(|plan| (plans.currency.clone(), plan))
 	});
-	let mut lines = vec![Text(plan_line(subscription, plans)).class(style::BODY)];
+	let pays = subscription
+		.status
+		.is_some_and(SubscriptionStatus::keeps_plan);
+	// A grant names the plan at the top; its price would read as a charge.
+	let mut lines = match &subscription.grant {
+		Some(grant) => vec![granted(grant, pays)],
+		None => vec![Text(plan_line(subscription, plans)).class(style::BODY)],
+	};
 
 	if let Some((Some(currency), offered)) = &offered
 		&& offered.included_usage > 0
@@ -349,11 +359,16 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	let is_solana =
 		subscription.provider == Some(leptoskit_cloud::billing::BillingProvider::Solana);
 
+	// On a grant nothing pays for, subscribing to the granted plan is how
+	// someone stays on it once the grant ends.
+	let unpaid_grant = subscription.grant.as_ref().filter(|_| !pays);
+
+	if let Some(grant) = unpaid_grant {
+		card = card.children(grant_ends(subscription, grant));
+	}
+
 	let mut actions = Vec::new();
-	if subscription
-		.status
-		.is_some_and(SubscriptionStatus::keeps_plan)
-	{
+	if pays {
 		if is_solana {
 			if let Some(info) = &subscription.solana
 				&& let Some(wallet) = billing.solana_wallet.selected.as_deref()
@@ -389,6 +404,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				&console,
 				&organization,
 				&subscription.plan,
+				unpaid_grant,
 				&subscription.sold,
 				busy,
 			));
@@ -399,7 +415,12 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				&console,
 				&billing.solana_wallet,
 				&organization,
-				&subscription.plan,
+				// On a grant, the granted plan is offered too.
+				if unpaid_grant.is_some() {
+					""
+				} else {
+					&subscription.plan
+				},
 				subscription.payments,
 				&subscription.solana_sold,
 			));
@@ -447,41 +468,133 @@ fn stripe_portal_button(console: &Console, organization: &str, busy: Option<&str
 	)
 }
 
-/// Secondary buttons that start checkout for each paid plan different from the
-/// current one.
+/// Buttons that start checkout for each paid plan different from the current
+/// one. On a grant nothing pays for, the granted plan is offered too, first,
+/// as "Subscribe to …": on a trial it's the page's main action.
 fn stripe_checkout_buttons(
 	console: &Console,
 	organization: &str,
 	current_plan: &str,
+	grant: Option<&GrantedPlan>,
 	sold: &[String],
 	busy: Option<&str>,
 ) -> Vec<Element> {
 	let console = *console;
-	sold.iter()
-		.filter(|plan| plan.as_str() != current_plan)
+	let granted = grant.map(|grant| grant.plan.as_str());
+	let mut offered: Vec<&String> = sold
+		.iter()
+		.filter(|plan| plan.as_str() != current_plan || Some(plan.as_str()) == granted)
+		.collect();
+	offered.sort_by_key(|plan| Some(plan.as_str()) != granted);
+
+	offered
+		.into_iter()
 		.map(|plan| {
 			let checkout = console.billing.checkout;
 			let organization = organization.to_owned();
 			let plan_slug = plan.clone();
+			let subscribe = Some(plan.as_str()) == granted;
+			let (kind, label) = if subscribe {
+				let kind = if grant.is_some_and(|grant| grant.trial) {
+					Kind::Primary
+				} else {
+					Kind::Secondary
+				};
+				(kind, format!("Subscribe to {}", plan_name(plan)))
+			} else {
+				(Kind::Secondary, format!("Move to {}", plan_name(plan)))
+			};
 			focus_ring(
 				console.focus,
 				&format!("billing-checkout-{plan}"),
-				plain_button(
-					Kind::Secondary,
-					format!("Move to {}", plan_name(plan)),
-					busy,
-					move || {
-						console.billing.portal.reset();
-						console.billing.owner.set(Some(organization.clone()));
-						checkout.mutate(Checkout {
-							organization: organization.clone(),
-							plan: plan_slug.clone(),
-						});
-					},
-				),
+				button(kind, label, busy, move || {
+					console.billing.portal.reset();
+					console.billing.owner.set(Some(organization.clone()));
+					checkout.mutate(Checkout {
+						organization: organization.clone(),
+						plan: plan_slug.clone(),
+					});
+				}),
 			)
 		})
 		.collect()
+}
+
+/// What happens when a grant nothing pays for ends, and, when the granted
+/// plan is sold, how to stay on it.
+fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option<Element> {
+	let ends = grant.expires_at.as_ref()?;
+	let what = if grant.trial { "trial" } else { "grant" };
+	let sold = subscription.sold.contains(&grant.plan)
+		|| subscription
+			.solana_sold
+			.iter()
+			.any(|offer| offer.plan == grant.plan);
+	let ends = format!(
+		"When the {what} ends on {}, the organisation goes back to the plan everyone starts on.",
+		date(ends)
+	);
+	let sentence = if sold {
+		format!(
+			"{ends} To stay on {}, subscribe now; the subscription is charged from today.",
+			plan_name(&grant.plan)
+		)
+	} else {
+		ends
+	};
+
+	Some(Text(sentence).class(style::SECONDARY))
+}
+
+/// The top of the plan card on a grant: the plan, "Trial" when it's the
+/// trial, when it ends, and what it means for what's charged.
+fn granted(grant: &GrantedPlan, pays: bool) -> Element {
+	let name = plan_name(&grant.plan);
+	let until = grant.expires_at.as_ref().map_or_else(
+		|| "Until it is taken away".to_owned(),
+		|ends| format!("Until {}", date(ends)),
+	);
+	let mut well = View()
+		.class("flex-col gap-1.5 rounded-lg bg-[var(--cloud-sunken)] p-3 w-full")
+		.role(Role::Group)
+		.accessibility_label("Granted plan")
+		.test_id("billing-grant")
+		.child(Text("GRANTED").class(style::GROUP_LABEL).aria_hidden(true))
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3")
+				.child(Text(name.clone()).class(style::BODY))
+				.children(grant.trial.then(|| {
+					Stamp {
+						words: "TRIAL".to_owned(),
+						label: "Trial".to_owned(),
+						tone: Tone::Info,
+						seed: grant.plan.clone(),
+						size: StampSize::Line,
+					}
+					.build()
+				})),
+		)
+		.child(Text(until).class(style::SECONDARY));
+
+	if pays {
+		well = well.child(
+			Text(
+				"The subscription is still charged its price each month. No usage beyond the plan \
+				 is billed for a month with a grant in it.",
+			)
+			.class(style::SECONDARY),
+		);
+	} else if grant.unbilled {
+		well = well.child(
+			Text(format!(
+				"Usage stops at what {name} includes, and nothing is charged."
+			))
+			.class(style::SECONDARY),
+		);
+	}
+
+	well
 }
 
 /// On-chain Solana subscription metadata displayed on the plan card.

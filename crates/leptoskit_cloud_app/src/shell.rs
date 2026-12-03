@@ -81,6 +81,8 @@ pub enum Frame {
 	InviteRequired {
 		/// The signed-in person's email address, when known.
 		email: Option<String>,
+		/// Whether they're on the waitlist.
+		waitlisted: bool,
 	},
 	/// Signed in.
 	SignedIn(Box<Chrome>),
@@ -120,6 +122,7 @@ impl Frame {
 				{
 					return Self::InviteRequired {
 						email: who.email.clone(),
+						waitlisted: who.waitlisted,
 					};
 				}
 
@@ -175,8 +178,8 @@ pub fn build(
 		Frame::SessionFailed(error) => {
 			desk(Fragment::new().with(screens::session_failed(*console, &error)))
 		}
-		Frame::InviteRequired { email } => {
-			let sheet = screens::invite::InviteSheet::read(console, None, email);
+		Frame::InviteRequired { email, waitlisted } => {
+			let sheet = screens::invite::InviteSheet::read(console, None, email, waitlisted);
 			desk(Fragment::new().with(screens::invite::view(console, navigation, &sheet)))
 		}
 		Frame::SignedIn(chrome) => signed_in(console, &chrome, children),
