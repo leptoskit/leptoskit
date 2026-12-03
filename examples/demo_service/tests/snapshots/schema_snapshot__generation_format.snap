@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "338eaa7a2dd1f8f4b57ac488da7f8be1ad35567fdd0cf3c959ef71d719800383",
+  "admin_schema_json": "97b89122bac7551f727f7ff757d725521ab69e44b5de5a771947419a7ee0f49b",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -45,6 +45,7 @@ expression: snapshot
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
       "clusters_name_key",
+      "control_env_snapshots_slot_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
       "databases_environment_id_key",
@@ -203,6 +204,7 @@ expression: snapshot
       "cloud_invites",
       "clusters",
       "contexts",
+      "control_env_snapshots",
       "dashboards",
       "database_backups",
       "databases",
@@ -317,8 +319,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 310,
-    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
+    "objects": 312,
+    "sql_sha256": "8941c817ce6d7a392319d5d11ecd9a22a9ed1166f174e3f04c1ceaeed9034b88"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -399,8 +401,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "bcff940716e43fffb4eaa1b365dea10d5f8b4ef94666d514a73cf6cff87a446e",
-  "format": 8,
+  "fingerprint": "1802ba04e3c868bb1e5608a560357c0035b07cb227777f1ae8e67e2738c700f0",
+  "format": 9,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -442,6 +444,7 @@ expression: snapshot
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
       "clusters_name_key",
+      "control_env_snapshots_slot_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
       "databases_environment_id_key",
@@ -600,6 +603,7 @@ expression: snapshot
       "cloud_invites",
       "clusters",
       "contexts",
+      "control_env_snapshots",
       "dashboards",
       "database_backups",
       "databases",
@@ -714,7 +718,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 310,
-    "sql_sha256": "a8a2c6d41c9c144143d7d0fa33f60a881003ed187a1b9de705d55846874d0f9d"
+    "objects": 312,
+    "sql_sha256": "8941c817ce6d7a392319d5d11ecd9a22a9ed1166f174e3f04c1ceaeed9034b88"
   }
 }
