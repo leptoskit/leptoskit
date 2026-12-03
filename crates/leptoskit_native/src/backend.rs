@@ -122,8 +122,8 @@ impl MutationList {
 	}
 
 	/// The widget this batch moves keyboard focus to: the last one created
-	/// or updated with a [`focus_request`](NativeProps::focus_request) that
-	/// the batch does not also delete.
+	/// or updated with a [`focus_request`](crate::RareProps::focus_request)
+	/// that the batch does not also delete.
 	///
 	/// The surface sends a request with the commit that makes it and leaves
 	/// it out of every later one, so a backend moves focus here once it has

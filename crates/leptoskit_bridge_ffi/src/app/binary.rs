@@ -474,8 +474,6 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		// Typed fields sent directly in the binary record.
 		text: _,
 		source: _,
-		placeholder: _,
-		value: _,
 		accessibility_label: _,
 		color: _,
 		background: _,
@@ -489,6 +487,19 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		font_size: _,
 		font_weight: _,
 		text_align: _,
+		// Non-typed fields that ride in the JSON `rest` payload.
+		aria,
+		id,
+		line_height,
+		italic,
+		font_family,
+		direction,
+		rare,
+	} = props;
+	let leptoskit_native::RareProps {
+		// Typed fields sent directly in the binary record.
+		placeholder: _,
+		value: _,
 		transform: _,
 		animation: _,
 		// `motion` is `#[serde(skip)]`, so it never serializes.
@@ -514,14 +525,8 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		progress,
 		running,
 		drawing,
-		aria,
-		id,
 		border_widths,
-		line_height,
-		italic,
-		font_family,
 		spans,
-		direction,
 		focused,
 		focus_request,
 		reveal,
@@ -529,7 +534,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		overlay,
 		appearance,
 		extra,
-	} = props;
+	} = rare.get();
 
 	let has_other_rest = rive.is_some()
 		|| scene3d.is_some()

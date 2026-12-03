@@ -109,32 +109,8 @@ fn every_prop() -> NativeProps {
 	let transform = Transform::translate(12.5, -3.0).scaled(1.5, 0.75);
 
 	NativeProps {
-		rive: Some(Box::new(rive)),
-		scene3d: Some(3),
-		video: Some(4),
-		camera: Some(5),
-		map: Some(6),
-		live_photo: Some(7),
-		canvist_editor: Some(8),
 		text: Some("Take the oath".into()),
 		source: Some("nfts/degenApes_1.webp".into()),
-		placeholder: Some("Your name".into()),
-		autocomplete: Some("username webauthn".into()),
-		keyboard: Some(Keyboard::Email),
-		read_only: Some(true),
-		max_length: Some(9),
-		capitalize: Some(Capitalize::Characters),
-		autocorrect: Some(false),
-		submit_label: Some(SubmitLabel::Go),
-		value: Some("Ifiok".into()),
-		checked: Some(true),
-		radio_group: Some(RadioGroup::new("class").expect("a radio group")),
-		slider: Some(SliderState::new(0.0, 10.0, 2.5, Some(0.5)).expect("a slider")),
-		progress: Some(Progress::Determinate(
-			ProgressValue::new(0.375).expect("a progress value"),
-		)),
-		running: Some(true),
-		drawing: Some(drawing),
 		color: Some(Color(0xE9E4_D8FF)),
 		background: Some(Color(0x0708_0BFF)),
 		enabled: Some(false),
@@ -176,32 +152,8 @@ fn every_prop() -> NativeProps {
 		id: Some("oath".into()),
 		corner_radius: Some(8.5),
 		border_width: Some(1.25),
-		border_widths: Some(BorderWidths {
-			top: 1.0,
-			right: 2.5,
-			bottom: 0.0,
-			left: 4.0,
-		}),
 		border_color: Some(Color(0x3A35_2EFF)),
 		opacity: Some(0.6),
-		transform: Some(transform),
-		animation: Some(Box::new(Animation {
-			transition: Some(Transition::timing(150.0, Easing::Linear).delay(20.0)),
-			keyframes: Some(
-				Keyframes::new(
-					1000.0,
-					[
-						Keyframe::at(0.0).opacity(0.0),
-						Keyframe::at(0.5)
-							.transform(transform)
-							.easing(Easing::Linear),
-						Keyframe::at(1.0).opacity(1.0),
-					],
-				)
-				.forever(),
-			),
-			..Animation::default()
-		})),
 		hidden: Some(true),
 		clip: Some(true),
 		font_size: Some(13.5),
@@ -209,39 +161,90 @@ fn every_prop() -> NativeProps {
 		italic: Some(true),
 		font_family: Some(crate::FontFamily::Declared(2)),
 		line_height: Some(LineHeight::Relative(1.375)),
-		spans: Some(vec![
-			TextSpan::new("The dead market ").color(Color(0xFFFF_FFFF)),
-			TextSpan::new("did not stay dead.").background(Color(0x0000_00FF)),
-		]),
 		text_align: Some(TextAlign::Center),
 		direction: Some(leptoskit_yoga::Direction::Rtl),
-		focused: Some(true),
-		focus_request: Some(11),
-		reveal: Some(crate::RevealRequest {
-			serial: 12,
-			align: crate::ScrollAlign::Center,
+		rare: crate::props::Rare::from(crate::props::RareProps {
+			rive: Some(Box::new(rive)),
+			scene3d: Some(3),
+			video: Some(4),
+			camera: Some(5),
+			map: Some(6),
+			live_photo: Some(7),
+			canvist_editor: Some(8),
+			placeholder: Some("Your name".into()),
+			autocomplete: Some("username webauthn".into()),
+			keyboard: Some(Keyboard::Email),
+			read_only: Some(true),
+			max_length: Some(9),
+			capitalize: Some(Capitalize::Characters),
+			autocorrect: Some(false),
+			submit_label: Some(SubmitLabel::Go),
+			value: Some("Ifiok".into()),
+			checked: Some(true),
+			radio_group: Some(RadioGroup::new("class").expect("a radio group")),
+			slider: Some(SliderState::new(0.0, 10.0, 2.5, Some(0.5)).expect("a slider")),
+			progress: Some(Progress::Determinate(
+				ProgressValue::new(0.375).expect("a progress value"),
+			)),
+			running: Some(true),
+			drawing: Some(drawing),
+			border_widths: Some(BorderWidths {
+				top: 1.0,
+				right: 2.5,
+				bottom: 0.0,
+				left: 4.0,
+			}),
+			transform: Some(transform),
+			animation: Some(Box::new(Animation {
+				transition: Some(Transition::timing(150.0, Easing::Linear).delay(20.0)),
+				keyframes: Some(
+					Keyframes::new(
+						1000.0,
+						[
+							Keyframe::at(0.0).opacity(0.0),
+							Keyframe::at(0.5)
+								.transform(transform)
+								.easing(Easing::Linear),
+							Keyframe::at(1.0).opacity(1.0),
+						],
+					)
+					.forever(),
+				),
+				..Animation::default()
+			})),
+			spans: Some(vec![
+				TextSpan::new("The dead market ").color(Color(0xFFFF_FFFF)),
+				TextSpan::new("did not stay dead.").background(Color(0x0000_00FF)),
+			]),
+			focused: Some(true),
+			focus_request: Some(11),
+			reveal: Some(crate::RevealRequest {
+				serial: 12,
+				align: crate::ScrollAlign::Center,
+			}),
+			overlay: Some(crate::Overlay {
+				open: true,
+				anchor: Some("me".into()),
+				placement: crate::Placement::BelowEnd,
+				initial_focus: Some("first".into()),
+			}),
+			scroll_offset: Some(ScrollOffset::new(0.0, 640.5).animated()),
+			// Never sent: the guest runs motion itself.
+			motion: None,
+			appearance: Some(Appearance::Dark),
+			extra: BTreeMap::from([
+				("tint".into(), PropValue::Color(Color(0x1122_33FF))),
+				("weight".into(), PropValue::Number(0.125)),
+				("label".into(), PropValue::Str("x".into())),
+				("on".into(), PropValue::Bool(true)),
+			]),
 		}),
-		overlay: Some(crate::Overlay {
-			open: true,
-			anchor: Some("me".into()),
-			placement: crate::Placement::BelowEnd,
-			initial_focus: Some("first".into()),
-		}),
-		scroll_offset: Some(ScrollOffset::new(0.0, 640.5).animated()),
-		// Never sent: the guest runs motion itself.
-		motion: None,
-		appearance: Some(Appearance::Dark),
-		extra: BTreeMap::from([
-			("tint".into(), PropValue::Color(Color(0x1122_33FF))),
-			("weight".into(), PropValue::Number(0.125)),
-			("label".into(), PropValue::Str("x".into())),
-			("on".into(), PropValue::Bool(true)),
-		]),
 	}
 }
 
-/// The keys `NativeProps` reads, from its own `Deserialize`.
-fn prop_keys() -> &'static [&'static str] {
+/// The keys `NativeProps` reads: the rarely set props' from their own
+/// `Deserialize`, and the rest from `every_prop`, whose literal names each.
+fn prop_keys() -> Vec<String> {
 	struct Keys<'a>(&'a mut &'static [&'static str]);
 
 	impl<'de> serde::Deserializer<'de> for Keys<'_> {
@@ -268,10 +271,24 @@ fn prop_keys() -> &'static [&'static str] {
 		}
 	}
 
-	let mut keys: &'static [&'static str] = &[];
-	let _ = <NativeProps as serde::Deserialize>::deserialize(Keys(&mut keys));
-	assert!(!keys.is_empty(), "NativeProps deserializes as a struct");
-	keys
+	let mut rare: &'static [&'static str] = &[];
+	let _ = <crate::props::RareProps as serde::Deserialize>::deserialize(Keys(&mut rare));
+	assert!(!rare.is_empty(), "RareProps deserializes as a struct");
+
+	let common = NativeProps {
+		rare: crate::props::Rare::default(),
+		..every_prop()
+	};
+	let serde_json::Value::Object(common) = serde_json::to_value(common).expect("props encode")
+	else {
+		panic!("props encode as an object");
+	};
+
+	common
+		.keys()
+		.cloned()
+		.chain(rare.iter().map(|key| (*key).to_owned()))
+		.collect()
 }
 
 /// The guest's own binary encoding of a node, as `Tree` sends it.
@@ -466,9 +483,9 @@ fn each_prop_crosses_alone() {
 
 	for key in prop_keys() {
 		let value = sent
-			.get(*key)
+			.get(&key)
 			.unwrap_or_else(|| panic!("every_prop() leaves `{key}` unsent: set it"));
-		let alone = serde_json::json!({ *key: value });
+		let alone = serde_json::json!({ key.as_str(): value });
 		let node = WireNode::from_json(alone.to_string().as_bytes())
 			.unwrap_or_else(|error| panic!("the host can't read `{key}` alone: {error}"));
 		// Through text, as the guest writes it: a `Value` made from an `f32`
@@ -512,8 +529,8 @@ fn common_props(kind: NativeKind) -> Element {
 	let all = every_prop();
 	element.with_props(|props| {
 		match kind {
-			NativeKind::Rive => props.rive = all.rive,
-			NativeKind::Radio => props.radio_group = all.radio_group,
+			NativeKind::Rive => props.rive = all.rive.clone(),
+			NativeKind::Radio => props.radio_group = all.radio_group.clone(),
 			NativeKind::Scene3d => props.scene3d = all.scene3d,
 			NativeKind::Video => props.video = all.video,
 			NativeKind::Camera => props.camera = all.camera,
@@ -521,7 +538,7 @@ fn common_props(kind: NativeKind) -> Element {
 			NativeKind::LivePhoto => props.live_photo = all.live_photo,
 			NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
 			NativeKind::Image => props.source = all.source,
-			NativeKind::Vector => props.drawing = all.drawing,
+			NativeKind::Vector => props.drawing = all.drawing.clone(),
 			NativeKind::Slider => props.slider = all.slider,
 			NativeKind::LinearProgressIndicator => props.progress = all.progress,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
@@ -556,7 +573,7 @@ fn no_prop_shares_a_key_with_what_is_sent_beside_the_props() {
 	// location won: native images never got their source.
 	for key in prop_keys() {
 		assert!(
-			!wire::ENVELOPE_KEYS.contains(key),
+			!wire::ENVELOPE_KEYS.contains(&key.as_str()),
 			"the prop `{key}` would be read as the node's own `{key}`"
 		);
 	}
@@ -619,7 +636,7 @@ fn numbers_in_buffered_positions_read_back() {
 	// What failed on the Seeker: the numbers of a vector's view box.
 	let json = br#"{"drawing":{"view_box":{"min_x":0.0,"min_y":0.0,"width":100.0,"height":100.0},"scaling":"stretch","paths":[{"data":"M 108 5 C 55 2 2 20 -6 52","stroke":{"color":3924087854,"width":1.0,"cap":"butt","join":"miter"}}]},"aria":{"aria_hidden":true},"class":"absolute inset-0 transition-opacity"}"#;
 	let node = WireNode::from_json(json).expect("the Seeker's vector");
-	let drawing = node.props.drawing.expect("a drawing");
+	let drawing = node.props.drawing.clone().expect("a drawing");
 	assert_eq!(
 		drawing.paths()[0].stroke_style().map(Stroke::paint),
 		Some(Paint::Color(Color(3_924_087_854)))

@@ -1265,8 +1265,13 @@ impl Element {
 		// Native backends paint fixed colors; `currentColor` becomes the text
 		// color this element inherited or set, else CSS's initial black. The
 		// web keeps the keyword and lets CSS resolve it.
-		if let Some(drawing) = &mut props.drawing {
-			drawing.resolve_current_color(props.color.unwrap_or(Color::rgba(0, 0, 0, 255)));
+		let current_color = props.color.unwrap_or(Color::rgba(0, 0, 0, 255));
+		if let Some(drawing) = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.drawing.as_mut())
+		{
+			drawing.resolve_current_color(current_color);
 		}
 
 		if let Some(overlay) = &props.overlay {
@@ -2877,6 +2882,30 @@ impl Element {
 /// without cloning `NativeProps` or constructing `NativeProps::default()`.
 fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	let NativeProps {
+		text: _,
+		source,
+		color,
+		background,
+		enabled,
+		accessibility_label,
+		aria,
+		id,
+		corner_radius,
+		border_width,
+		border_color,
+		opacity,
+		hidden,
+		clip,
+		font_size,
+		font_weight,
+		line_height,
+		italic,
+		font_family,
+		text_align,
+		direction,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -2884,8 +2913,6 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		map,
 		live_photo,
 		canvist_editor,
-		text: _,
-		source,
 		placeholder,
 		autocomplete,
 		keyboard,
@@ -2901,29 +2928,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		progress,
 		running,
 		drawing,
-		color,
-		background,
-		enabled,
-		accessibility_label,
-		aria,
-		id,
-		corner_radius,
-		border_width,
 		border_widths,
-		border_color,
-		opacity,
 		transform,
 		animation,
-		hidden,
-		clip,
-		font_size,
-		font_weight,
-		line_height,
-		italic,
-		font_family,
 		spans,
-		text_align,
-		direction,
 		focused,
 		focus_request,
 		reveal,
@@ -2932,7 +2940,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		motion,
 		appearance,
 		extra,
-	} = props;
+	} = rare.get();
 
 	rive.is_none()
 		&& scene3d.is_none()

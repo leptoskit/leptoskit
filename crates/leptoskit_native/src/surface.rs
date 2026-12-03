@@ -380,7 +380,7 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The device's own setting, as the host last reported it.
 	system_dark: bool,
 	/// The app's choice, from [`Self::set_appearance`] or the root's
-	/// [`NativeProps::appearance`](crate::NativeProps::appearance).
+	/// [`RareProps::appearance`](crate::RareProps::appearance).
 	appearance: crate::Appearance,
 	safe_area: Rect<f32>,
 	/// The control the user is holding down, resolved with its `active:`

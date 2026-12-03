@@ -556,13 +556,16 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// knows where the widget is, by scrolling the scroll view that holds it.
 	fn props_to_send(&mut self, id: NodeId, props: &NativeProps) -> NativeProps {
 		let mut props = props.clone();
+		let Some(rare) = props.rare.get_mut_if_set() else {
+			return props;
+		};
 
-		match props.focus_request {
+		match rare.focus_request {
 			Some(serial) if serial > self.focus_answered => self.focus_answered = serial,
-			_ => props.focus_request = None,
+			_ => rare.focus_request = None,
 		}
 
-		if let Some(reveal) = props.reveal.take()
+		if let Some(reveal) = rare.reveal.take()
 			&& reveal.serial > self.reveal_answered
 		{
 			self.reveals.push((id, reveal));

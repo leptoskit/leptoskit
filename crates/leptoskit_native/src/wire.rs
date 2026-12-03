@@ -250,30 +250,8 @@ impl From<FlatWireNode> for WireNode {
 	fn from(flat: FlatWireNode) -> Self {
 		Self {
 			props: NativeProps {
-				rive: flat.rive,
-				scene3d: flat.scene3d,
-				video: flat.video,
-				camera: flat.camera,
-				map: flat.map,
-				live_photo: flat.live_photo,
-				canvist_editor: flat.canvist_editor,
 				text: flat.text,
 				source: flat.source,
-				placeholder: flat.placeholder,
-				autocomplete: flat.autocomplete,
-				keyboard: flat.keyboard,
-				read_only: flat.read_only,
-				max_length: flat.max_length,
-				capitalize: flat.capitalize,
-				autocorrect: flat.autocorrect,
-				submit_label: flat.submit_label,
-				value: flat.value,
-				checked: flat.checked,
-				radio_group: flat.radio_group,
-				slider: flat.slider,
-				progress: flat.progress,
-				running: flat.running,
-				drawing: flat.drawing,
 				color: flat.color,
 				background: flat.background,
 				enabled: flat.enabled,
@@ -282,11 +260,8 @@ impl From<FlatWireNode> for WireNode {
 				id: flat.id,
 				corner_radius: flat.corner_radius,
 				border_width: flat.border_width,
-				border_widths: flat.border_widths,
 				border_color: flat.border_color,
 				opacity: flat.opacity,
-				transform: flat.transform,
-				animation: flat.animation,
 				hidden: flat.hidden,
 				clip: flat.clip,
 				font_size: flat.font_size,
@@ -294,17 +269,45 @@ impl From<FlatWireNode> for WireNode {
 				line_height: flat.line_height,
 				italic: flat.italic,
 				font_family: flat.font_family,
-				spans: flat.spans,
 				text_align: flat.text_align,
 				direction: flat.direction,
-				focused: flat.focused,
-				focus_request: flat.focus_request,
-				reveal: flat.reveal,
-				scroll_offset: flat.scroll_offset,
-				overlay: flat.overlay,
-				motion: None,
-				appearance: flat.appearance,
-				extra: flat.extra,
+				rare: crate::props::RareProps {
+					rive: flat.rive,
+					scene3d: flat.scene3d,
+					video: flat.video,
+					camera: flat.camera,
+					map: flat.map,
+					live_photo: flat.live_photo,
+					canvist_editor: flat.canvist_editor,
+					placeholder: flat.placeholder,
+					autocomplete: flat.autocomplete,
+					keyboard: flat.keyboard,
+					read_only: flat.read_only,
+					max_length: flat.max_length,
+					capitalize: flat.capitalize,
+					autocorrect: flat.autocorrect,
+					submit_label: flat.submit_label,
+					value: flat.value,
+					checked: flat.checked,
+					radio_group: flat.radio_group,
+					slider: flat.slider,
+					progress: flat.progress,
+					running: flat.running,
+					drawing: flat.drawing,
+					border_widths: flat.border_widths,
+					transform: flat.transform,
+					animation: flat.animation,
+					spans: flat.spans,
+					focused: flat.focused,
+					focus_request: flat.focus_request,
+					reveal: flat.reveal,
+					scroll_offset: flat.scroll_offset,
+					overlay: flat.overlay,
+					motion: None,
+					appearance: flat.appearance,
+					extra: flat.extra,
+				}
+				.into(),
 			},
 			style: flat.style,
 			class: flat.class,
@@ -457,6 +460,30 @@ fn has_rest_fields(
 ) -> bool {
 	// Exhaustive destructure ensures any new `NativeProps` field is classified.
 	let NativeProps {
+		text: _,
+		source: _,
+		color: _,
+		background: _,
+		enabled: _,
+		accessibility_label: _,
+		aria,
+		id: _,
+		corner_radius: _,
+		border_width: _,
+		border_color: _,
+		opacity: _,
+		hidden: _,
+		clip: _,
+		font_size: _,
+		font_weight: _,
+		line_height: _,
+		italic: _,
+		font_family,
+		text_align: _,
+		direction: _,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -464,8 +491,6 @@ fn has_rest_fields(
 		map,
 		live_photo,
 		canvist_editor,
-		text: _,
-		source: _,
 		placeholder: _,
 		autocomplete,
 		keyboard,
@@ -481,29 +506,10 @@ fn has_rest_fields(
 		progress,
 		running: _,
 		drawing,
-		color: _,
-		background: _,
-		enabled: _,
-		accessibility_label: _,
-		aria,
-		id: _,
-		corner_radius: _,
-		border_width: _,
 		border_widths,
-		border_color: _,
-		opacity: _,
 		transform,
 		animation,
-		hidden: _,
-		clip: _,
-		font_size: _,
-		font_weight: _,
-		line_height: _,
-		italic: _,
-		font_family,
 		spans,
-		text_align: _,
-		direction: _,
 		focused: _,
 		focus_request: _,
 		reveal,
@@ -512,7 +518,7 @@ fn has_rest_fields(
 		motion: _,
 		appearance: _,
 		extra,
-	} = props;
+	} = rare.get();
 
 	style.is_some()
 		|| rive_inputs.is_some()
@@ -1082,33 +1088,46 @@ impl WireNode {
 		if present & F_REST_JSON != 0 {
 			let rest: RestWireNodeOwned = serde_json::from_slice(cursor.rest())
 				.map_err(|error| format!("invalid binary wire tail JSON: {error}"))?;
-			node.props.rive = rest.rive;
-			node.props.scene3d = rest.scene3d;
-			node.props.video = rest.video;
-			node.props.camera = rest.camera;
-			node.props.map = rest.map;
-			node.props.live_photo = rest.live_photo;
-			node.props.canvist_editor = rest.canvist_editor;
-			node.props.autocomplete = rest.autocomplete;
-			node.props.keyboard = rest.keyboard;
-			node.props.read_only = rest.read_only;
-			node.props.max_length = rest.max_length;
-			node.props.capitalize = rest.capitalize;
-			node.props.autocorrect = rest.autocorrect;
-			node.props.submit_label = rest.submit_label;
-			node.props.radio_group = rest.radio_group;
-			node.props.slider = rest.slider;
-			node.props.progress = rest.progress;
-			node.props.drawing = rest.drawing;
+			// Only what the tail carries touches the rarely set props, so a
+			// tail with just a style leaves them unallocated.
+			macro_rules! set_carried {
+				($($field:ident),* $(,)?) => {$(
+					if rest.$field.is_some() {
+						node.props.$field = rest.$field;
+					}
+				)*};
+			}
+			set_carried!(
+				rive,
+				scene3d,
+				video,
+				camera,
+				map,
+				live_photo,
+				canvist_editor,
+				autocomplete,
+				keyboard,
+				read_only,
+				max_length,
+				capitalize,
+				autocorrect,
+				submit_label,
+				radio_group,
+				slider,
+				progress,
+				drawing,
+				border_widths,
+				transform,
+				animation,
+				spans,
+				reveal,
+				overlay,
+			);
 			node.props.aria = rest.aria;
-			node.props.border_widths = rest.border_widths;
-			node.props.transform = rest.transform;
-			node.props.animation = rest.animation;
 			node.props.font_family = rest.font_family;
-			node.props.spans = rest.spans;
-			node.props.reveal = rest.reveal;
-			node.props.overlay = rest.overlay;
-			node.props.extra = rest.extra;
+			if !rest.extra.is_empty() {
+				node.props.extra = rest.extra;
+			}
 			node.style = rest.style;
 			node.rive_inputs = rest.rive_inputs;
 		} else if !cursor.rest().is_empty() {

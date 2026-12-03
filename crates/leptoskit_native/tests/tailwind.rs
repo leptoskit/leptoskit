@@ -1017,6 +1017,7 @@ fn every_named_transition_and_easing_resolves() {
 		let (_, props) = resolve(classes);
 		let transition = props
 			.animation
+			.clone()
 			.and_then(|animation| animation.transition)
 			.expect(classes);
 		assert_eq!(transition.properties, properties, "{classes}");
@@ -1026,6 +1027,7 @@ fn every_named_transition_and_easing_resolves() {
 	let (_, props) = resolve("transition duration-[0.4s] delay-[25ms]");
 	let transition = props
 		.animation
+		.clone()
 		.and_then(|animation| animation.transition)
 		.expect("a transition");
 	assert_eq!(transition.curve, Curve::timing(400.0, Easing::EASE_IN_OUT));
@@ -1045,6 +1047,7 @@ fn transition_utilities_combine_in_any_order() {
 		let (_, props) = resolve(classes);
 		let transition = props
 			.animation
+			.clone()
 			.and_then(|animation| animation.transition)
 			.expect("a transition");
 		assert_eq!(transition.properties, Properties::OPACITY, "{classes}");
@@ -1057,7 +1060,10 @@ fn transition_utilities_combine_in_any_order() {
 	}
 
 	let (_, props) = resolve("transition");
-	let transition = props.animation.and_then(|animation| animation.transition);
+	let transition = props
+		.animation
+		.clone()
+		.and_then(|animation| animation.transition);
 	assert_eq!(
 		transition.map(|transition| transition.curve),
 		Some(Curve::DEFAULT)
@@ -1078,6 +1084,7 @@ fn animate_presets_loop_on_the_platform() {
 	let (_, props) = resolve("animate-spin");
 	let keyframes = props
 		.animation
+		.clone()
 		.and_then(|animation| animation.keyframes)
 		.expect("keyframes");
 	assert_eq!(keyframes, Keyframes::spin());
@@ -1089,7 +1096,10 @@ fn animate_presets_loop_on_the_platform() {
 	] {
 		let (_, props) = resolve(class);
 		assert_eq!(
-			props.animation.and_then(|animation| animation.keyframes),
+			props
+				.animation
+				.clone()
+				.and_then(|animation| animation.keyframes),
 			Some(preset),
 			"{class}"
 		);
@@ -1099,6 +1109,7 @@ fn animate_presets_loop_on_the_platform() {
 	assert!(
 		props
 			.animation
+			.clone()
 			.and_then(|animation| animation.keyframes)
 			.is_some()
 	);
@@ -1119,6 +1130,7 @@ fn starting_rules_become_an_entering_animation() {
 	assert_eq!(props.transform, None);
 	let entering = props
 		.animation
+		.clone()
 		.and_then(|animation| animation.entering)
 		.expect("an entering animation");
 	assert_eq!(entering.visual.opacity, Some(0.0));
@@ -1135,6 +1147,7 @@ fn starting_rules_become_an_entering_animation() {
 	let (_, props) = resolve("transition-opacity starting:opacity-0 starting:scale-50");
 	let entering = props
 		.animation
+		.clone()
 		.and_then(|animation| animation.entering)
 		.expect("an entering animation");
 	assert_eq!(entering.visual.opacity, Some(0.0));
@@ -1148,7 +1161,10 @@ fn starting_rules_become_an_entering_animation() {
 	// A starting look the transition does not animate enters at once.
 	let (_, props) = resolve("transition-opacity starting:scale-50");
 	assert_eq!(
-		props.animation.and_then(|animation| animation.entering),
+		props
+			.animation
+			.clone()
+			.and_then(|animation| animation.entering),
 		None
 	);
 }

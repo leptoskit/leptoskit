@@ -89,7 +89,11 @@ fn the_editor_is_a_text_box_with_its_own_wire_code() {
 	assert_eq!(wire::KINDS.last(), Some(&NativeKind::CanvistEditor));
 
 	let props = NativeProps {
-		canvist_editor: Some(1),
+		rare: leptoskit_native::RareProps {
+			canvist_editor: Some(1),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	assert!(!is_layout_only(NativeKind::View, &props));

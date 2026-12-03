@@ -212,7 +212,11 @@ fn a_patched_root_s_choice_resolves_the_whole_tree_again() {
 #[test]
 fn the_choice_crosses_the_wire_only_when_made() {
 	let props = NativeProps {
-		appearance: Some(Appearance::Dark),
+		rare: leptoskit_native::RareProps {
+			appearance: Some(Appearance::Dark),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	let json = serde_json::to_value(&props).unwrap();

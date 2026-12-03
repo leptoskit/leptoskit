@@ -267,7 +267,11 @@ mod tests {
 		let mut styled = NativeProps::text("hello \"world\"");
 		styled.color = Some(Color(0x1122_33FF));
 		let motion_only = NativeProps {
-			motion: Some(Box::default()),
+			rare: crate::props::RareProps {
+				motion: Some(Box::default()),
+				..crate::props::RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
 		};
 

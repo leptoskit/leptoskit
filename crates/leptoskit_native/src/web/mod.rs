@@ -678,7 +678,11 @@ fn render_node(
 			String::new().into_any(),
 		)
 	} else {
-		let content = match props.spans.take() {
+		let spans = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.spans.take());
+		let content = match spans {
 			Some(spans) => spans_view(spans),
 			None => props.text.take().unwrap_or_default().into_any(),
 		};
@@ -1267,6 +1271,7 @@ fn linear_progress(progress: Progress, attrs: impl Attribute + 'static) -> AnyVi
 /// link one. The host takes the placeholder and the read-only state from the
 /// attributes here, and the editor's name from the container's label.
 fn canvist_editor_element(props: NativeProps, attrs: impl Attribute + 'static) -> AnyView {
+	let props = props.rare.into_props();
 	html::div()
 		.attr(
 			"data-lk-canvist-editor",
@@ -1395,7 +1400,10 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 				props.checked.unwrap_or(false),
 				enabled,
 				if kind == NativeKind::Radio {
-					props.radio_group.map(|group| group.name().to_owned())
+					props
+						.radio_group
+						.as_ref()
+						.map(|group| group.name().to_owned())
 				} else {
 					None
 				},
@@ -1426,7 +1434,13 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 				.into_any()
 		}
 		NativeKind::Modal | NativeKind::Popover => {
-			overlay::element(kind, props.overlay, children, &chain, attrs)
+			overlay::element(
+				kind,
+				props.rare.into_props().overlay,
+				children,
+				&chain,
+				attrs,
+			)
 		}
 		NativeKind::Custom(name) => {
 			panic!(
@@ -1460,11 +1474,12 @@ fn text_input(
 	} else {
 		(None, None)
 	};
-	let value = props.value.unwrap_or(text);
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(text);
 	// A shaped keyboard is a `type` where HTML has one, and an `inputmode`
 	// where it has none. A password field keeps its type whatever it asks
 	// for: masking is the one keyboard shape that matters there.
-	let keyboard = (kind == NativeKind::TextInput).then_some(props.keyboard.unwrap_or_default());
+	let keyboard = (kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
 	let (typed, input_mode) = match keyboard {
 		Some(Keyboard::Email) => (Some("email"), None),
 		Some(Keyboard::Phone) => (Some("tel"), None),
@@ -1485,25 +1500,24 @@ fn text_input(
 	// Spelling suggestions and marks follow `autocorrect`, the way HTML's
 	// `autocorrect` and `spellcheck` do.
 	let autocorrect = kind != NativeKind::PasswordInput
-		&& props.autocorrect.is_some_and(|autocorrect| !autocorrect);
+		&& rare.autocorrect.is_some_and(|autocorrect| !autocorrect);
 
 	html::input()
 		.r#type(input_type)
 		.disabled(!enabled)
-		.placeholder(props.placeholder.unwrap_or_default())
-		.attr("autocomplete", props.autocomplete)
+		.placeholder(rare.placeholder.unwrap_or_default())
+		.attr("autocomplete", rare.autocomplete)
 		.attr("inputmode", input_mode)
 		.attr("min", min)
 		.attr("max", max)
-		.attr("readonly", props.read_only == Some(true))
+		.attr("readonly", rare.read_only == Some(true))
 		.attr(
 			"maxlength",
-			props.max_length.map(|length| length.to_string()),
+			rare.max_length.map(|length| length.to_string()),
 		)
 		.attr(
 			"autocapitalize",
-			props
-				.capitalize
+			rare.capitalize
 				.filter(|_| kind == NativeKind::TextInput)
 				.map(capitalize_value),
 		)
@@ -1511,8 +1525,7 @@ fn text_input(
 		.attr("spellcheck", autocorrect.then_some("false"))
 		.attr(
 			"enterkeyhint",
-			props
-				.submit_label
+			rare.submit_label
 				.filter(|_| kind == NativeKind::TextInput)
 				.map(SubmitLabel::wire_name),
 		)
@@ -1535,19 +1548,20 @@ fn text_area(
 	chain: Vec<Handlers>,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
-	let value = props.value.unwrap_or(text);
-	let autocorrect = props.autocorrect.is_some_and(|autocorrect| !autocorrect);
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(text);
+	let autocorrect = rare.autocorrect.is_some_and(|autocorrect| !autocorrect);
 
 	html::textarea()
 		.disabled(!enabled)
-		.placeholder(props.placeholder.unwrap_or_default())
-		.attr("autocomplete", props.autocomplete)
-		.attr("readonly", props.read_only == Some(true))
+		.placeholder(rare.placeholder.unwrap_or_default())
+		.attr("autocomplete", rare.autocomplete)
+		.attr("readonly", rare.read_only == Some(true))
 		.attr(
 			"maxlength",
-			props.max_length.map(|length| length.to_string()),
+			rare.max_length.map(|length| length.to_string()),
 		)
-		.attr("autocapitalize", props.capitalize.map(capitalize_value))
+		.attr("autocapitalize", rare.capitalize.map(capitalize_value))
 		.attr("autocorrect", autocorrect.then_some("off"))
 		.attr("spellcheck", autocorrect.then_some("false"))
 		// The server writes the value as the element's text; the browser

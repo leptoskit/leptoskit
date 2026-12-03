@@ -301,8 +301,6 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 	let full = NativeProps {
 		text: Some("Card 7 — ✓".into()),
 		source: Some("file:///image.png".into()),
-		placeholder: Some("Search".into()),
-		value: Some("typed".into()),
 		accessibility_label: Some("Seventh card".into()),
 		color: Some(Color(0x1122_33ff)),
 		background: Some(Color(0xffff_ff00)),
@@ -316,24 +314,30 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 		font_size: Some(13.0),
 		font_weight: Some(FontWeight::Semibold),
 		text_align: Some(TextAlign::End),
-		checked: Some(true),
 		id: Some("card-7".into()),
 		italic: Some(true),
-		scroll_offset: Some(ScrollOffset::new(0.0, 120.5).animated()),
-		transform: Some(
-			Transform::IDENTITY
-				.translated(Offset::percent(-50.0), Offset::points(4.5))
-				.rotated(15.0),
-		),
-		animation: Some(Box::new(Animation {
-			transition: Some(
-				Transition::new(Properties::OPACITY | Properties::TRANSFORM).delay(20.0),
+		rare: leptoskit_native::RareProps {
+			placeholder: Some("Search".into()),
+			value: Some("typed".into()),
+			checked: Some(true),
+			scroll_offset: Some(ScrollOffset::new(0.0, 120.5).animated()),
+			transform: Some(
+				Transform::IDENTITY
+					.translated(Offset::percent(-50.0), Offset::points(4.5))
+					.rotated(15.0),
 			),
-			keyframes: Some(Keyframes::bounce().alternate()),
-			entering: Some(Presence::fade().slide_by(0.0, 16.0)),
-			exiting: Some(Presence::slide(Edge::Left).spring(Spring::SNAPPY)),
-			layout: Some(Curve::spring(Spring::DEFAULT)),
-		})),
+			animation: Some(Box::new(Animation {
+				transition: Some(
+					Transition::new(Properties::OPACITY | Properties::TRANSFORM).delay(20.0),
+				),
+				keyframes: Some(Keyframes::bounce().alternate()),
+				entering: Some(Presence::fade().slide_by(0.0, 16.0)),
+				exiting: Some(Presence::slide(Edge::Left).spring(Spring::SNAPPY)),
+				layout: Some(Curve::spring(Spring::DEFAULT)),
+			})),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	let mutations = vec![
@@ -356,8 +360,12 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 			id: ids[4],
 			kind: NativeKind::PasswordInput,
 			props: Box::new(NativeProps {
-				placeholder: Some("Password".into()),
-				autocomplete: Some("new-password".into()),
+				rare: leptoskit_native::RareProps {
+					placeholder: Some("Password".into()),
+					autocomplete: Some("new-password".into()),
+					..leptoskit_native::RareProps::default()
+				}
+				.into(),
 				..NativeProps::default()
 			}),
 		},
@@ -433,7 +441,11 @@ fn partial_animations_carry_only_their_parts() {
 		id,
 		kind: NativeKind::View,
 		props: Box::new(NativeProps {
-			animation: Some(Box::new(animation)),
+			rare: leptoskit_native::RareProps {
+				animation: Some(Box::new(animation)),
+				..leptoskit_native::RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
 		}),
 	}];
