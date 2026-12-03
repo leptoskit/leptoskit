@@ -164,9 +164,11 @@ jobs:
             --package leptoskit_plugin_health
           cargo test --locked --all-features --lib --tests \
             --package leptoskit_reactive \
+            --package leptoskit_macros \
             --package leptoskit_codepush \
             --package leptoskit_wasm \
             --package leptoskit_bridge
+          cargo test --locked --package leptoskit --test props_slots_store
           cargo test --locked --package leptoskit_bridge --no-default-features --test allocations
 
       - name: check generated configuration schemas
