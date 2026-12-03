@@ -662,6 +662,45 @@ impl<B: NativeBackend> WasmHost<B> {
 		Ok(Self::with_runtime(backend, runtime))
 	}
 
+	/// Loads the guest an app shipped: the machine code `precompile` made
+	/// from it when this build can run that, else its wasm, as
+	/// [`Self::new`] would.
+	///
+	/// Without the `compiled` feature, `precompiled` is ignored, so a runner
+	/// passes whatever it packaged either way. Machine code Wasmtime refuses,
+	/// such as code another version of this crate compiled, is logged and
+	/// skipped.
+	///
+	/// # Safety
+	///
+	/// `precompiled`, when given, must be what `precompile` produced from
+	/// `wasm`, packaged with the app; see [`Self::from_precompiled`].
+	#[allow(unsafe_code)]
+	pub unsafe fn packaged(
+		backend: B,
+		wasm: &[u8],
+		precompiled: Option<&[u8]>,
+	) -> Result<Self, WasmError> {
+		#[cfg(feature = "compiled")]
+		if let Some(bytes) = precompiled {
+			// SAFETY: the caller upholds the same contract.
+			match unsafe { engine::Runtime::load_precompiled(bytes) } {
+				Ok(runtime) => return Ok(Self::with_runtime(backend, runtime)),
+				Err(error) => {
+					log::warn!(
+						target: leptoskit_log::target::WASM,
+						"running the guest's wasm: its precompiled code did not load: {error}"
+					);
+				}
+			}
+		}
+
+		#[cfg(not(feature = "compiled"))]
+		let _ = precompiled;
+
+		Self::new(backend, wasm)
+	}
+
 	fn with_runtime(mut backend: B, runtime: engine::Runtime) -> Self {
 		backend.limit_mutation_log(MAX_RENDER_MUTATION_BYTES);
 

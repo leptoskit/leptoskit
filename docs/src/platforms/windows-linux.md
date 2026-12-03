@@ -40,6 +40,8 @@ The build prints the path of the executable. The app runs in the GTK event loop 
 </Tab>
 </Tabs>
 
+A release build (`--release`) also compiles your app to machine code for the machine it builds on, `assets/app.cwasm` beside `app.wasm`, and the app runs that instead of interpreting `app.wasm`. In the native benchmark, scrolling and updates take about half the CPU instructions, and the first screen 70% fewer. A machine that can't run the compiled code runs `app.wasm` as before, and debug builds always do. An app created before this reads only `app.wasm`: to compile it too, copy `host` from a new project's `src/runtime.rs` into yours and create the app with `runtime::host(backend, &wasm)` in `src/main.rs` rather than `WasmHost::new`.
+
 While you work, run `leptoskit dev` on that machine: it builds and opens the app, and replaces its interface in the same window each time you save. See [building and serving](../guide/04-building.md#leptoskit-dev). The reload lives in the app's own `src/main.rs`, so a project created before `dev` ran desktop apps still opens under `dev` but needs a restart to show a change. To add it, compare with a new project: copy the reload from its `src/main.rs`, and add `codepush-http` to the `leptoskit` features in `Cargo.toml`.
 
 The `windows/` and `linux/` folders are yours: each holds a small Rust program that opens the window and runs your app, plus its `Cargo.toml` for native dependencies. `leptoskit native prepare windows` or `leptoskit native prepare linux` regenerates the build inputs without producing the executable. See [host projects](host-projects.md) for what else lives where.

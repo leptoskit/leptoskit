@@ -39,7 +39,7 @@ mod application {
 	pub(super) fn run() -> runtime::AppResult<()> {
 		gtk::init()?;
 		let wasm = runtime::guest("linux")?;
-		let mut host = WasmHost::new(GtkBackend::new(), &wasm)?;
+		let mut host = runtime::host(GtkBackend::new(), &wasm)?;
 
 		if let Err(error) = host.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");

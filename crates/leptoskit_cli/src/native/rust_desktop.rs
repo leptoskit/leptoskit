@@ -131,8 +131,16 @@ pub fn build(
 	features: &[String],
 ) -> Result<()> {
 	let generated = generated_dir(root, target);
-	let manifest = host_dir(root, target).join("Cargo.toml");
+	let runner = host_dir(root, target);
+	let manifest = runner.join("Cargo.toml");
 	anyhow::ensure!(manifest.is_file(), "missing {}", manifest.display());
+	let compiled = release && loads_machine_code(&runner);
+	let mut features = features.to_vec();
+
+	if compiled {
+		features.push("leptoskit/compiled".to_owned());
+	}
+
 	let mut command = Command::new("cargo");
 	command
 		.current_dir(root)
@@ -170,6 +178,7 @@ pub fn build(
 	anyhow::ensure!(status.success(), "desktop runner compilation failed");
 	let executable = executable?.context("Cargo produced no desktop executable")?;
 	let bundle = assemble(root, config, target, &executable)?;
+	package_machine_code(&bundle, target, compiled)?;
 	println!("built application at {}", bundle.display());
 
 	Ok(())
@@ -205,6 +214,59 @@ fn executable_in_messages(messages: impl BufRead) -> Result<Option<PathBuf>> {
 	anyhow::ensure!(!multiple, "Cargo produced multiple desktop executables");
 
 	Ok(executable)
+}
+
+/// Whether the runner loads a guest compiled to machine code, through
+/// `WasmHost::packaged` as the runners `leptoskit new` writes do. Older
+/// runners interpret the guest, so their builds leave the compiled engine
+/// out rather than carry code they never call.
+fn loads_machine_code(runner: &Path) -> bool {
+	["src/runtime.rs", "src/main.rs"].iter().any(|file| {
+		std::fs::read_to_string(runner.join(file))
+			.is_ok_and(|source| source.contains("WasmHost::packaged"))
+	})
+}
+
+/// Compiles the packaged guest to machine code beside it,
+/// `assets/app.cwasm`, when the runner was built to load it. Any other build
+/// removes the file, so machine code from an earlier guest never runs in
+/// place of the one packaged now.
+///
+/// A guest the compiler refuses is packaged on its own, and the runner
+/// interprets it as before.
+fn package_machine_code(bundle: &Path, target: Target, compiled: bool) -> Result<()> {
+	let path = bundle.join("assets/app.cwasm");
+
+	match std::fs::remove_file(&path) {
+		Ok(()) => {}
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+		Err(error) => {
+			return Err(error).with_context(|| format!("remove {}", path.display()));
+		}
+	}
+
+	if !compiled {
+		return Ok(());
+	}
+
+	let wasm = std::fs::read(bundle.join("assets/app.wasm")).context("read the packaged guest")?;
+	let started = std::time::Instant::now();
+
+	match leptoskit_wasm::precompile(&wasm, target.rust()) {
+		Ok(code) => {
+			std::fs::write(&path, code).with_context(|| format!("write {}", path.display()))?;
+			println!(
+				"compiled the guest to machine code in {:.1}s",
+				started.elapsed().as_secs_f64()
+			);
+		}
+
+		Err(error) => {
+			eprintln!("warning: the guest will be interpreted: compiling it failed: {error}");
+		}
+	}
+
+	Ok(())
 }
 
 fn assemble(
@@ -409,6 +471,57 @@ mod tests {
 			executable_in_messages(b"not Cargo JSON\n".as_slice()).unwrap(),
 			None
 		);
+	}
+
+	/// The smallest valid guest: the wasm magic and version.
+	const EMPTY_MODULE: &[u8] = b"\0asm\x01\0\0\0";
+
+	#[test]
+	fn only_runners_that_load_machine_code_build_the_compiled_engine() {
+		let root = std::env::temp_dir()
+			.canonicalize()
+			.unwrap()
+			.join(format!("leptoskit-desktop-loader-{}", std::process::id()));
+		write(
+			&root.join("src/main.rs"),
+			"let host = WasmHost::new(backend, &wasm)?;",
+		)
+		.unwrap();
+		assert!(!loads_machine_code(&root));
+
+		write(
+			&root.join("src/runtime.rs"),
+			"unsafe { WasmHost::packaged(backend, wasm, compiled.as_deref()) }",
+		)
+		.unwrap();
+		assert!(loads_machine_code(&root));
+		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn packages_machine_code_only_for_builds_that_load_it() {
+		let bundle = std::env::temp_dir().canonicalize().unwrap().join(format!(
+			"leptoskit-desktop-machine-code-{}",
+			std::process::id()
+		));
+		let compiled = bundle.join("assets/app.cwasm");
+		std::fs::create_dir_all(bundle.join("assets")).unwrap();
+		std::fs::write(bundle.join("assets/app.wasm"), EMPTY_MODULE).unwrap();
+
+		package_machine_code(&bundle, Target::Linux, true).unwrap();
+		assert!(compiled.is_file(), "a release build packages machine code");
+		assert_ne!(std::fs::read(&compiled).unwrap(), EMPTY_MODULE);
+
+		package_machine_code(&bundle, Target::Linux, false).unwrap();
+		assert!(!compiled.exists(), "another build removes the stale code");
+
+		std::fs::write(bundle.join("assets/app.wasm"), b"not wasm").unwrap();
+		package_machine_code(&bundle, Target::Linux, true).unwrap();
+		assert!(
+			!compiled.exists(),
+			"a guest the compiler refuses is interpreted"
+		);
+		std::fs::remove_dir_all(bundle).unwrap();
 	}
 
 	#[test]
