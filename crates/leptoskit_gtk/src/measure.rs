@@ -7,8 +7,9 @@ use leptoskit_native::TextStyle;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::Size;
 
-/// Uses a new Pango font map and context per call; no GTK objects cross
-/// threads.
+/// Uses a new Pango context per call on the calling thread's default font
+/// map, so no GTK objects cross threads and fonts load once per thread, not
+/// once per label.
 ///
 /// GTK decides per widget whether to hint font metrics: GTK 4.14 always does
 /// on displays at scale 1, rounding every line to whole pixels, while older
@@ -76,8 +77,11 @@ pub(crate) const fn weight(weight: FontWeight) -> pango::Weight {
 impl TextMeasurer for GtkTextMeasurer {
 	fn measure(&self, text: &str, style: TextStyle, available: Size<AvailableSpace>) -> Size<f32> {
 		use pango::prelude::*;
-		let map = pangocairo::FontMap::new();
-		let context = map.create_context();
+		// Pango keeps one default font map per thread, with the fonts it has
+		// loaded; the one GTK draws labels with on its own thread. A new map
+		// loads them again, which took about 1.3 ms per label, against about
+		// 45 µs on the default map.
+		let context = pangocairo::FontMap::default().create_context();
 		context.set_base_dir(if style.direction == leptoskit_yoga::Direction::Rtl {
 			pango::Direction::Rtl
 		} else {
