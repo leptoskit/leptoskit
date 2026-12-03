@@ -1345,11 +1345,12 @@ fn write_assets(
 
 /// Builds the native ABI guest without a platform shell or JavaScript glue.
 /// The guest always compiles for release — it is interpreted by wasmi, where a
-/// debug build is both slower and larger — with [`bundle.optimize`] picking
-/// the profile exactly as it does for the web client. `wasm-opt -Oz` runs
-/// only when the enclosing build is a release build, like the web client, and
-/// warns rather than fails when binaryen is missing: a machine that only
-/// builds for devices still prepares, bundles, and debugs native apps.
+/// debug build is both slower and larger — and a release build compiles it
+/// for speed whatever [`bundle.optimize`] says (see [`guest_profile`]).
+/// `wasm-opt` runs only when the enclosing build is a release build, like the
+/// web client, and warns rather than fails when binaryen is missing: a
+/// machine that only builds for devices still prepares, bundles, and debugs
+/// native apps.
 #[allow(clippy::too_many_arguments)]
 fn bundle(
 	root: &Path,

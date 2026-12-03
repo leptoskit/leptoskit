@@ -123,7 +123,7 @@ A native app carries three things: the platform shell, the Rust runtime linked i
 
 `leptoskit native build --release` makes the cheap wins automatic:
 
-- **`wasm-opt -Oz` over the guest**, exactly as the web client gets it, dropping the producers section nothing on a device reads (`bundle.wasm_opt`, on by default). Unlike the web client, a machine without binaryen still builds: the guest ships unoptimized with a warning instead of failing the build.
+- **`wasm-opt -O3` over the guest**, dropping the producers section nothing on a device reads (`bundle.wasm_opt`, on by default). The guest gets binaryen's speed level rather than the web client's `-Oz`, and no function is inlined into its only caller just for having one: the interpreter translates a function the first time it is called, so a large inlined body that the first frames never run would still cost the first showing of a screen. On leptoskit's screen benchmark that showing costs 14% less than with `-Oz`, and the module compresses no larger. Unlike the web client, a machine without binaryen still builds: the guest ships unoptimized with a warning instead of failing the build.
 - **Stripped host code.** The generated Xcode project dead-strips and fully strips release apps; the macOS app is dead-stripped at link and stripped before signing; the Android app shrinks its Kotlin through R8 with keep rules for the classes the JNI library calls by name, which takes the dex of the scaffold from 3.1 MiB to under 150 KiB.
 - **A size report.** Every platform build ends by walking the artifact it produced, so a size change surfaces in the build that caused it:
 
