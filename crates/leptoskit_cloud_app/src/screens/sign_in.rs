@@ -494,6 +494,7 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element 
 
 		flow.problem.set(None);
 		flow.sent_to.set(None);
+		flow.resent.set(false);
 		let sent = email.clone();
 		let resend_in = flow.resend_in;
 		let sent_to = flow.sent_to;
@@ -722,7 +723,8 @@ pub struct EmailSheet {
 	pub problem: Option<String>,
 	/// What the sheet is waiting for.
 	pub waiting: EmailWait,
-	/// Whether another code went out.
+	/// Whether another code went out, asked for from this sheet, after the
+	/// first. The sheet's own sentence already says where the first went.
 	pub resent: bool,
 	/// Seconds until another code can be sent.
 	pub resend_in: u32,
@@ -774,7 +776,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 		} else {
 			EmailWait::Nothing
 		},
-		resent: flow.send.is_success() && flow.sent_to.get().as_deref() == Some(to.as_str()),
+		resent: flow.resent.get() && flow.sent_to.get().as_deref() == Some(to.as_str()),
 		resend_in: flow.resend_in.get(),
 		to,
 		next,
@@ -829,6 +831,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			flow.send.reset();
 			flow.verify.reset();
 			flow.code.set(String::new());
+			flow.resent.set(false);
 
 			if let Some(route) = crate::console::route_of(&back) {
 				navigation.navigate(route);
@@ -840,11 +843,13 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		move || {
 			let resend_in = flow.resend_in;
 			let sent_to = flow.sent_to;
+			let resent = flow.resent;
 			let sent = to.clone();
 			flow.send.mutate_with(
 				to.clone(),
 				MutateCallbacks::new().on_success(move |_| {
 					sent_to.set(Some(sent));
+					resent.set(true);
 					countdown(resend_in, RESEND_AFTER);
 				}),
 			);
