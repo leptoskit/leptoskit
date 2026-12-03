@@ -2,7 +2,7 @@
 
 Use Solana Kit RPC transports and wallet controls in a `LeptosKit` app. The interpreted guest uses typed clients while the native host owns network connections, signing sessions and platform access.
 
-This adapter is developed in the `LeptosKit` workspace. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and use `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use the same Solana Kit versions declared in the `LeptosKit` workspace manifest so that shared Rust types have the same Cargo source.
+This adapter is published on crates.io in lockstep with `LeptosKit`, so use the version that matches your `LeptosKit` release. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and depend on `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use compatible crates.io versions matching the `LeptosKit` workspace so shared Rust types keep one Cargo identity.
 
 Set `default-features = false` on direct dependencies on `solana_kit_client`, `solana_kit_native`, and `solana_kit_browser`. This keeps the SDK's `arbitrary-precision` feature off the app's shared `serde_json` dependency.
 
@@ -30,13 +30,13 @@ For Android interpreter bundles, enable `wallet-platform` in the guest. `GuestWa
 
 The Android platform plugin is unavailable on desktop and iOS. Select the local wallet explicitly there; no MWA capability is advertised.
 
-Add the adapter alongside `leptoskit_bridge_ffi` in the native host's `Cargo.toml`.
+Add the adapter alongside `leptoskit_bridge_ffi` in the native host's `Cargo.toml`, matching your `LeptosKit` version (or using `path = "/path/to/leptoskit/crates/solana_kit_leptoskit"` for a source checkout):
 
 ```toml
-solana_kit_leptoskit = { path = "/path/to/leptoskit/crates/solana_kit_leptoskit", features = ["wallet-host"] }
+solana_kit_leptoskit = { version = "0.4", features = ["wallet-host"] }
 ```
 
-In the interpreted guest's manifest, use the same path with `wallet-session` and add `wallet-ui` if your app uses the picker or signing approval views. Add the wallet service to the existing plugin list in `leptoskit.toml`.
+In the interpreted guest's manifest, depend on the same version (or checkout path) with `wallet-session`, and add `wallet-ui` if your app uses the picker or signing approval views. Add the wallet service to the existing plugin list in `leptoskit.toml`.
 
 ```toml
 [native]

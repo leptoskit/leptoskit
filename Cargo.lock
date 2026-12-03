@@ -12399,7 +12399,7 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_leptoskit"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "leptoskit_bridge",

@@ -218,11 +218,11 @@ A service runs when the host wakes it or your app calls in; never poll on an idl
 
 ### Solana wallets and RPC
 
-Use `solana_kit_leptoskit` when an app needs to connect to an installed Solana wallet on Android or offer a local signer on Android, iOS, or macOS. Use the adapter from the same LeptosKit source checkout as the rest of your app. Enable `wallet-host` in the native runner and `wallet-session` in the interpreted guest. Add `"solana-wallet"` to `native.plugins` in `leptoskit.toml`.
+Use `solana_kit_leptoskit` when an app needs to connect to an installed Solana wallet on Android or offer a local signer on Android, iOS, or macOS. Match the adapter's crates.io version to your LeptosKit release (or use the same checkout for a source build). Enable `wallet-host` in the native runner and `wallet-session` in the interpreted guest. Add `"solana-wallet"` to `native.plugins` in `leptoskit.toml`.
 
 On Android, call `GuestMobileWallet::connect_android` after the user taps Connect. Pass the app's event receiver and a router for unrelated events. The generated host adds the wallet intent query and launch handler. On iOS and macOS, present the local-wallet option with `GuestLocalWallet`. Browser apps can enable `wallet-browser-ui` to work with browser wallets.
 
-For RPC, REST and WebSocket calls, enable `guest` in the interpreted client and `host` in the native runner. The app's Rust service grants named connections and sets their destinations. See the adapter's source setup and event-routing examples for the feature combinations. [Adapter README](https://github.com/leptoskit/leptoskit/tree/main/crates/solana_kit_leptoskit)
+For RPC, REST and WebSocket calls, enable `guest` in the interpreted client and `host` in the native runner. The app's Rust service grants named connections and sets their destinations. See the adapter's setup and event-routing examples for the feature combinations. [Adapter README](https://github.com/leptoskit/leptoskit/tree/main/crates/solana_kit_leptoskit)
 
 ## Android background work
 
