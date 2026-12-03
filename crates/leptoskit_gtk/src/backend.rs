@@ -46,8 +46,9 @@ struct Widget {
 	kind: NativeKind,
 	frame: Frame,
 	control: gtk::Widget,
-	/// The frame children go in. Only containers, pressables and scroll
-	/// views show one, so the rest make it only if a child comes.
+	/// The frame children go in: a view's own frame, or one inside the
+	/// control. Only containers, pressables and scroll views show one, so
+	/// the rest make it only if a child comes.
 	content: OnceCell<Frame>,
 	props: NativeProps,
 	parent: Option<NodeId>,
@@ -904,11 +905,14 @@ impl NativeBackend for GtkBackend {
 		let content = OnceCell::new();
 
 		let control: gtk::Widget = match kind {
+			// A view's frame draws its background and border and holds its
+			// children itself, so a view is one widget rather than a frame
+			// around another.
+			NativeKind::View => content.get_or_init(|| frame.clone()).clone().upcast(),
 			// A 3D scene draws in the generated hosts' Swift and Kotlin renderers (not
 			// GTK yet), and a canvist editor has no native host yet; this backend
 			// holds their place as an empty view.
-			NativeKind::View
-			| NativeKind::Modal
+			NativeKind::Modal
 			| NativeKind::Popover
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
@@ -1029,7 +1033,10 @@ impl NativeBackend for GtkBackend {
 			}
 		}
 
-		frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
+		if kind != NativeKind::View {
+			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
+		}
+
 		let mut widget = Widget {
 			kind,
 			frame,
