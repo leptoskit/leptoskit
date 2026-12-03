@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::collections::HashSet;
 
 use crate::hash::FastHash;
 use crate::props::NativeKind;
@@ -24,6 +23,11 @@ pub(crate) struct Kept {
 	/// Whether a node beneath it binds a value, so keeping it re-enlists
 	/// those nodes for refreshes.
 	pub bound: bool,
+	/// The render that last handed it a stand-in, or 0. A second element
+	/// with its hash in that render is built, since only one can keep the
+	/// node. Kept here rather than in a set of its own, a stand-in costs one
+	/// probe of the map.
+	pub claimed: u32,
 }
 
 /// The memoized elements a committed tree holds, by hash.
@@ -33,9 +37,16 @@ pub(crate) type Memos = HashMap<u64, Kept, FastHash>;
 struct Render {
 	/// The memoized elements the committed tree holds, lent for the render.
 	kept: Memos,
-	/// The hashes this render already handed a stand-in. A second element
-	/// with the same hash is built, since only one can keep the node.
-	claimed: HashSet<u64, FastHash>,
+	/// The number of the render under way, which [`Kept::claimed`] holds
+	/// once the render hands that element a stand-in. Never 0.
+	number: u32,
+}
+
+impl Render {
+	/// Moves on to a new number, so no entry counts as claimed.
+	fn advance(&mut self) {
+		self.number = self.number.wrapping_add(1).max(1);
+	}
 }
 
 thread_local! {
@@ -46,8 +57,15 @@ thread_local! {
 /// `None` to build it.
 pub(crate) fn skip(hash: u64) -> Option<Kept> {
 	RENDER.with_borrow_mut(|render| {
-		let kept = *render.kept.get(&hash)?;
-		render.claimed.insert(hash).then_some(kept)
+		let number = render.number;
+		let kept = render.kept.get_mut(&hash)?;
+
+		if kept.claimed == number {
+			return None;
+		}
+
+		kept.claimed = number;
+		Some(*kept)
 	})
 }
 
@@ -62,7 +80,7 @@ pub(crate) fn skip(hash: u64) -> Option<Kept> {
 pub(crate) fn begin(kept: Memos) {
 	RENDER.with_borrow_mut(|render| {
 		render.kept = kept;
-		render.claimed.clear();
+		render.advance();
 	});
 }
 
@@ -77,14 +95,14 @@ pub(crate) fn close() -> Memos {
 	RENDER.with_borrow_mut(|render| std::mem::take(&mut render.kept))
 }
 
-/// Whether this render handed `hash` a stand-in, so the subtree it names
+/// Whether this render handed `kept` a stand-in, so the subtree it names
 /// must survive until the stand-in finds it.
 #[cfg_attr(
 	not(all(feature = "guest", any(target_arch = "wasm32", test))),
 	allow(dead_code, reason = "only the wasm guest runtime skips elements")
 )]
-pub(crate) fn claimed(hash: u64) -> bool {
-	RENDER.with_borrow(|render| render.claimed.contains(&hash))
+pub(crate) fn claimed(kept: &Kept) -> bool {
+	RENDER.with_borrow(|render| kept.claimed == render.number)
 }
 
 /// Ends the render.
@@ -93,5 +111,5 @@ pub(crate) fn claimed(hash: u64) -> bool {
 	allow(dead_code, reason = "only the wasm guest runtime skips elements")
 )]
 pub(crate) fn end() {
-	RENDER.with_borrow_mut(|render| render.claimed.clear());
+	RENDER.with_borrow_mut(Render::advance);
 }

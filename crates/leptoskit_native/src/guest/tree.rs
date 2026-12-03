@@ -376,7 +376,9 @@ impl Tree {
 			return;
 		};
 
-		if forget_memo(&mut self.memos, id, memo.hash()) && crate::memo::claimed(memo.hash()) {
+		if forget_memo(&mut self.memos, id, memo.hash())
+			.is_some_and(|kept| crate::memo::claimed(&kept))
+		{
 			let mut element = node.element.clone();
 			element.children = node
 				.children
@@ -395,7 +397,7 @@ impl Tree {
 	/// usual path probes the memo map alone.
 	#[inline(never)]
 	fn release_memo(&mut self, id: i64, hash: u64, children: &[i64]) {
-		if forget_memo(&mut self.memos, id, hash) && crate::memo::claimed(hash) {
+		if forget_memo(&mut self.memos, id, hash).is_some_and(|kept| crate::memo::claimed(&kept)) {
 			let mut element = self.nodes[&id].element.clone();
 			element.children = children
 				.iter()
@@ -507,15 +509,25 @@ impl Tree {
 		// Only a subtree without regions can be kept: a region subscribes
 		// as it builds.
 		if self.regions.len() == regions {
-			self.memos.insert(
-				memo.hash(),
-				crate::memo::Kept {
-					id,
-					kind,
-					keying,
-					bound: self.bound.len() > bound,
-				},
-			);
+			let kept = crate::memo::Kept {
+				id,
+				kind,
+				keying,
+				bound: self.bound.len() > bound,
+				claimed: 0,
+			};
+
+			// An entry this render claimed stays claimed when its element is
+			// built again elsewhere.
+			match self.memos.entry(memo.hash()) {
+				std::collections::hash_map::Entry::Occupied(mut entry) => {
+					let claimed = entry.get().claimed;
+					entry.insert(crate::memo::Kept { claimed, ..kept });
+				}
+				std::collections::hash_map::Entry::Vacant(entry) => {
+					entry.insert(kept);
+				}
+			}
 		}
 
 		id
@@ -1139,25 +1151,24 @@ fn release_leaf_memo(
 	committed: &Element,
 ) {
 	if let Some(memo) = committed.memo
-		&& forget_memo(memos, id, memo.hash())
-		&& crate::memo::claimed(memo.hash())
+		&& forget_memo(memos, id, memo.hash()).is_some_and(|kept| crate::memo::claimed(&kept))
 	{
 		rescued.insert(memo.hash(), committed.clone());
 	}
 }
 
 /// Drops the memo entry `hash` when it names the node `id`, which committed
-/// that memo element. Returns whether it did.
-fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> bool {
+/// that memo element. Returns the entry it dropped.
+fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> Option<crate::memo::Kept> {
 	// One probe for the usual case, the entry naming `id`; `entry` would
 	// also reserve room for an insert this never makes.
 	match memos.remove(&hash) {
-		Some(kept) if kept.id == id => true,
+		Some(kept) if kept.id == id => Some(kept),
 		Some(other) => {
 			memos.insert(hash, other);
-			false
+			None
 		}
-		None => false,
+		None => None,
 	}
 }
 
