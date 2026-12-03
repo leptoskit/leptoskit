@@ -1,6 +1,7 @@
 //! GTK ownership, mutation application, and controlled native input.
 
 use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -44,12 +45,15 @@ struct Widget {
 	kind: NativeKind,
 	frame: Frame,
 	control: gtk::Widget,
-	content: Frame,
+	/// The frame children go in. Only containers, pressables and scroll
+	/// views show one, so the rest make it only if a child comes.
+	content: OnceCell<Frame>,
 	props: NativeProps,
 	parent: Option<NodeId>,
 	children: Vec<NodeId>,
 	rect: graphene::Rect,
-	css: gtk::CssProvider,
+	/// Made when the widget first needs a stylesheet.
+	css: OnceCell<gtk::CssProvider>,
 	css_text: RefCell<String>,
 	/// Whether `css` styles the control. Text and plain views go without
 	/// until they need it: GTK keeps a style cascade for each widget with
@@ -61,6 +65,16 @@ struct Widget {
 	/// Set for a `Modal` or `Popover`: GTK shows its frame in a window of
 	/// its own, so the frame is never a child of its parent's.
 	overlay: Option<Overlay>,
+}
+
+impl Widget {
+	fn content(&self) -> &Frame {
+		self.content.get_or_init(Frame::new)
+	}
+
+	fn css(&self) -> &gtk::CssProvider {
+		self.css.get_or_init(gtk::CssProvider::new)
+	}
 }
 
 #[derive(Default)]
@@ -868,11 +882,7 @@ impl NativeBackend for GtkBackend {
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
 		let frame = Frame::new();
-		let content = if kind == NativeKind::Pressable {
-			Frame::decorative()
-		} else {
-			Frame::new()
-		};
+		let content = OnceCell::new();
 
 		let control: gtk::Widget = match kind {
 			// A 3D scene draws in the generated hosts' Swift and Kotlin renderers (not
@@ -887,13 +897,14 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Camera
 			| NativeKind::Map
 			| NativeKind::LivePhoto
-			| NativeKind::CanvistEditor => content.clone().upcast(),
+			| NativeKind::CanvistEditor => content.get_or_init(Frame::new).clone().upcast(),
 			NativeKind::Text | NativeKind::TextRun => crate::text::Text::new().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
+				let content = content.get_or_init(Frame::decorative);
 				content.set_can_target(false);
-				button.set_child(Some(&content));
+				button.set_child(Some(content));
 				button.upcast()
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput => {
@@ -937,13 +948,13 @@ impl NativeBackend for GtkBackend {
 			NativeKind::ScrollView => {
 				let scroll = gtk::ScrolledWindow::new();
 				scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-				scroll.set_child(Some(&content));
+				scroll.set_child(Some(content.get_or_init(Frame::new)));
 				scroll.upcast()
 			}
 			NativeKind::Vector => crate::vector::Vector::new(crate::vector::role(props)).upcast(),
 		};
 
-		let css = gtk::CssProvider::new();
+		let css = OnceCell::new();
 		let radio_anchor = if kind == NativeKind::Radio {
 			let anchor = gtk::CheckButton::new();
 			control
@@ -959,9 +970,10 @@ impl NativeBackend for GtkBackend {
 		let styled = needs_stylesheet(kind, props);
 
 		if styled {
-			control
-				.style_context()
-				.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+			control.style_context().add_provider(
+				css.get_or_init(gtk::CssProvider::new),
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
 		}
 
 		// A provider styles only the widget it is added to, and a text
@@ -971,8 +983,10 @@ impl NativeBackend for GtkBackend {
 				.downcast_ref::<gtk::ScrolledWindow>()
 				.and_then(gtk::ScrolledWindow::child)
 		{
-			view.style_context()
-				.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+			view.style_context().add_provider(
+				css.get_or_init(gtk::CssProvider::new),
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
 		}
 
 		// GTK fixes the accessible role of native controls itself; an
@@ -986,9 +1000,10 @@ impl NativeBackend for GtkBackend {
 
 			while let Some(widget) = child {
 				if widget.css_name() == "slider" {
-					widget
-						.style_context()
-						.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+					widget.style_context().add_provider(
+						css.get_or_init(gtk::CssProvider::new),
+						gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+					);
 				}
 
 				child = widget.next_sibling();
@@ -1089,7 +1104,7 @@ impl NativeBackend for GtkBackend {
 		let rect = widget.rect;
 
 		if let Some(parent) = parent.and_then(|parent| state.widgets.get(&parent)) {
-			parent.content.position(&frame, rect);
+			parent.content().position(&frame, rect);
 		} else if let Some(host) = frame.parent().and_downcast::<Frame>() {
 			host.position(&frame, rect);
 		}
@@ -1132,7 +1147,7 @@ impl NativeBackend for GtkBackend {
 		parent.children.insert(index, child);
 
 		if !overlay {
-			parent.content.put(&frame, rect, position, false);
+			parent.content().put(&frame, rect, position, false);
 		}
 
 		self.update_scroll_extents_if_unbatched(&state);
@@ -1154,8 +1169,10 @@ impl NativeBackend for GtkBackend {
 		if let Some(parent) = state.widgets.get_mut(&parent) {
 			parent.children.retain(|id| *id != child);
 
-			if overlay.is_none() {
-				parent.content.remove(&frame);
+			if overlay.is_none()
+				&& let Some(content) = parent.content.get()
+			{
+				content.remove(&frame);
 			}
 		}
 
@@ -1594,7 +1611,7 @@ fn update_vector_role(widget: &mut Widget) {
 	let control: gtk::Widget = crate::vector::Vector::new(role).upcast();
 	control
 		.style_context()
-		.add_provider(&widget.css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		.add_provider(widget.css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	widget.frame.remove(&widget.control);
 	widget
 		.frame
@@ -1620,7 +1637,7 @@ fn update_scroll_extents(state: &State) {
 			height = height.max(child.rect.y() + child.rect.height());
 		}
 		widget
-			.content
+			.content()
 			.set_extent(width.ceil() as i32, height.ceil() as i32);
 	}
 }
@@ -1640,7 +1657,7 @@ fn scroll_to_offsets(state: &mut State) -> Vec<NodeId> {
 		) else {
 			return false;
 		};
-		let (width, height) = widget.content.extent().unwrap_or_default();
+		let (width, height) = widget.content().extent().unwrap_or_default();
 
 		for (adjustment, extent, value) in [
 			(scroll.hadjustment(), width, offset.x),
@@ -1693,7 +1710,7 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		widget
 			.control
 			.style_context()
-			.add_provider(&widget.css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+			.add_provider(widget.css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 		widget.styled.set(true);
 	}
 
@@ -1701,7 +1718,7 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		let css = control_css(widget.kind, props);
 
 		if *widget.css_text.borrow() != css {
-			widget.css.load_from_data(&css);
+			widget.css().load_from_data(&css);
 			widget.css_text.replace(css);
 		}
 	}
@@ -1778,15 +1795,17 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 }
 
 /// Whether a control needs its own stylesheet. Text sets its font and color
-/// itself. A plain view draws neither, and needs one only to hand its color
-/// down to the text inside, which inherits it.
+/// itself. A view draws neither, and the surface has already copied its
+/// color and font to every element inside it. A view a plugin fills may
+/// hold GTK widgets of its own, which inherit its color only through CSS.
 fn needs_stylesheet(kind: NativeKind, props: &NativeProps) -> bool {
 	match kind {
-		NativeKind::Text | NativeKind::TextRun => false,
-		NativeKind::View
+		NativeKind::Text
+		| NativeKind::TextRun
+		| NativeKind::View
 		| NativeKind::Modal
-		| NativeKind::Popover
-		| NativeKind::Custom(_)
+		| NativeKind::Popover => false,
+		NativeKind::Custom(_)
 		| NativeKind::Scene3d
 		| NativeKind::Video
 		| NativeKind::Camera
