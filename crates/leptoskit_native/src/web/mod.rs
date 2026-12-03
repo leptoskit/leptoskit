@@ -1195,11 +1195,12 @@ fn live_photo_element(session: Option<u32>, attrs: impl Attribute + 'static) -> 
 fn rive_canvas(props: NativeProps, attrs: impl Attribute + 'static) -> AnyView {
 	#[cfg(feature = "rive")]
 	{
+		let running = props.running == Some(true);
 		html::canvas()
 			.add_any_attr(attrs)
 			.add_any_attr(rive::Binding {
-				content: *props.rive.expect("validated Rive content"),
-				running: props.running == Some(true),
+				content: *props.rare.into_props().rive.expect("validated Rive content"),
+				running,
 			})
 			.into_any()
 	}
