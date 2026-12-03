@@ -193,6 +193,17 @@ struct World {
 		serde_json::Value,
 		serde_json::Value,
 	)>,
+	/// The operator screen's invites, waitlist, grants and plans.
+	operator: Option<OperatorLists>,
+}
+
+/// What the operator screen lists, as the server answers.
+#[derive(Clone)]
+struct OperatorLists {
+	invites: serde_json::Value,
+	waitlist: serde_json::Value,
+	grants: serde_json::Value,
+	plans: serde_json::Value,
 }
 
 impl World {
@@ -299,6 +310,37 @@ impl World {
 				serde_json::from_value::<billing::UsageReport>(usage.clone()).expect("usage"),
 			);
 		}
+
+		if let Some(lists) = &self.operator {
+			use leptoskit_cloud::billing;
+			use leptoskit_cloud::operator;
+
+			client.set_query_data(
+				&query_scope::<operator::CloudInvites>(),
+				Args::new(operator::CloudInvites {}),
+				serde_json::from_value::<Vec<operator::CloudInviteSummary>>(lists.invites.clone())
+					.expect("invites"),
+			);
+			client.set_query_data(
+				&query_scope::<operator::Waitlist>(),
+				Args::new(operator::Waitlist {}),
+				serde_json::from_value::<Vec<operator::WaitlistEntrySummary>>(
+					lists.waitlist.clone(),
+				)
+				.expect("a waitlist"),
+			);
+			client.set_query_data(
+				&query_scope::<operator::PlanGrants>(),
+				Args::new(operator::PlanGrants {}),
+				serde_json::from_value::<Vec<operator::PlanGrantSummary>>(lists.grants.clone())
+					.expect("grants"),
+			);
+			client.set_query_data(
+				&query_scope::<billing::Plans>(),
+				Args::new(billing::Plans {}),
+				serde_json::from_value::<billing::PlanList>(lists.plans.clone()).expect("plans"),
+			);
+		}
 	}
 }
 
@@ -311,6 +353,11 @@ struct Screen {
 
 impl Screen {
 	fn open(route: impl Into<Route>, world: &World, width: f32) -> Self {
+		Self::open_sized(route, world, width, HEIGHT)
+	}
+
+	/// Draws `route` in a window `height` tall, for a page longer than most.
+	fn open_sized(route: impl Into<Route>, world: &World, width: f32, height: f32) -> Self {
 		still();
 		style::install(Appearance::Light);
 		let owner = Owner::new();
@@ -334,7 +381,7 @@ impl Screen {
 			// changes, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| navigation.render())),
 			width,
-			HEIGHT,
+			height,
 		)
 		.expect("the screen draws");
 
@@ -2261,4 +2308,775 @@ fn billing_on_a_grant_with_a_subscription_says_the_subscription_is_still_charged
 		.expect_err("a running subscription isn't offered again");
 	readable(screen.palette(Appearance::Light));
 	readable(screen.palette(Appearance::Dark));
+}
+
+// The operator screen.
+
+fn me_operator() -> WhoAmI {
+	WhoAmI {
+		operator: true,
+		..me(&[organization("ana", "ana", true, "owner")])
+	}
+}
+
+/// The catalogue: a free plan, a paid one, and one priced by agreement.
+fn catalogue() -> serde_json::Value {
+	json!({
+		"currency": "usd",
+		"plans": [
+			{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 0, "allowances": [], "limits": {"organizations": 1, "projects": 3, "custom_domains": 0}, "spend_cap": 0},
+			{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": 10}, "spend_cap": 5000},
+			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null},
+		],
+		"prices": [],
+	})
+}
+
+const BETA_INVITE: &str = "00000000-0000-4000-8000-0000000000c1";
+const EARLY_ENTRY: &str = "00000000-0000-4000-8000-0000000000e1";
+
+fn invite_json(id: &str, prefix: &str, note: &str, rest: serde_json::Value) -> serde_json::Value {
+	let mut invite = json!({
+		"id": id,
+		"prefix": prefix,
+		"email": null,
+		"note": note,
+		"max_uses": 1,
+		"uses": 0,
+		"expires_at": null,
+		"revoked_at": null,
+		"issued_by": "00000000-0000-4000-8000-000000000002",
+		"created_at": "2026-12-01T10:00:00Z",
+		"plan": null,
+		"plan_days": null,
+	});
+	if let serde_json::Value::Object(fields) = rest {
+		for (key, value) in fields {
+			invite[key] = value;
+		}
+	}
+	invite
+}
+
+/// Five invites, one in each state, out of order; two people waiting and
+/// one let in; three grants.
+fn operator_world() -> World {
+	World {
+		me: Some(me_operator()),
+		operator: Some(OperatorLists {
+			invites: json!([
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c3",
+					"0d44e9aa",
+					"Conference",
+					json!({"max_uses": 50, "uses": 50, "created_at": "2026-11-20T10:00:00Z"})
+				),
+				invite_json(
+					BETA_INVITE,
+					"9f2c41d0",
+					"Beta group",
+					json!({"max_uses": 25, "uses": 3, "expires_at": "2099-01-31T00:00:00Z", "plan": "pro", "plan_days": 30, "created_at": "2026-12-02T10:00:00Z"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c5",
+					"c0ffee12",
+					"Leaked on a forum",
+					json!({"max_uses": 10, "uses": 1, "revoked_at": "2026-11-12T10:00:00Z", "created_at": "2026-11-10T10:00:00Z"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c2",
+					"5b7e0a13",
+					"Mara at Fjord",
+					json!({"email": "mara@fjord.example", "plan": "staff"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c4",
+					"77a1b2c3",
+					"Old link",
+					json!({"expires_at": "2026-11-25T00:00:00Z", "created_at": "2026-11-15T10:00:00Z"})
+				),
+			]),
+			waitlist: json!([
+				{"id": "00000000-0000-4000-8000-0000000000e3", "account": "00000000-0000-4000-8000-0000000000f3", "email": "lee@example.com", "joined_at": "2026-11-20T10:00:00Z", "admitted_at": "2026-11-29T10:00:00Z", "admitted_by": "00000000-0000-4000-8000-000000000002", "skipped": null},
+				{"id": "00000000-0000-4000-8000-0000000000e2", "account": "00000000-0000-4000-8000-0000000000f2", "email": "noor@example.com", "joined_at": "2026-11-30T10:00:00Z", "admitted_at": null, "admitted_by": null, "skipped": null},
+				{"id": EARLY_ENTRY, "account": "00000000-0000-4000-8000-0000000000f1", "email": "early@example.com", "joined_at": "2026-11-28T10:00:00Z", "admitted_at": null, "admitted_by": null, "skipped": null},
+			]),
+			grants: json!([
+				{"id": "00000000-0000-4000-8000-0000000000d2", "organization": "acme", "plan": "staff", "expires_at": null, "trial": false, "note": "Our own team", "granted_by": "00000000-0000-4000-8000-000000000002", "invite": null, "created_at": "2026-11-01T10:00:00Z"},
+				{"id": "00000000-0000-4000-8000-0000000000d3", "organization": "zest", "plan": "pro", "expires_at": "2099-06-01T00:00:00Z", "trial": false, "note": "", "granted_by": "00000000-0000-4000-8000-000000000002", "invite": null, "created_at": "2026-11-05T10:00:00Z"},
+				{"id": "00000000-0000-4000-8000-0000000000d1", "organization": "fjord", "plan": "pro", "expires_at": "2099-01-03T00:00:00Z", "trial": true, "note": "Beta trial", "granted_by": null, "invite": BETA_INVITE, "created_at": "2026-12-02T11:00:00Z"},
+			]),
+			plans: catalogue(),
+		}),
+		..World::ana(Vec::new())
+	}
+}
+
+/// Long enough for the whole operator page at a phone's width.
+const OPERATOR_HEIGHT: f32 = 4000.0;
+
+fn operator_screen(world: &World, width: f32) -> Screen {
+	Screen::open_sized(Route::Operator, world, width, OPERATOR_HEIGHT)
+}
+
+/// Asserts `labels` come in this order down the page.
+fn in_order(screen: &Screen, labels: &[&str]) {
+	let ys: Vec<f32> = labels
+		.iter()
+		.map(|label| {
+			screen
+				.tester
+				.find(&Finder::text(*label))
+				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.frame
+				.y
+		})
+		.collect();
+	assert!(
+		ys.is_sorted_by(|above, below| above < below),
+		"{labels:?} in order, at {ys:?}"
+	);
+}
+
+/// Asserts each control named in `labels` is in the screen's width and at
+/// least 44 pixels tall and wide.
+fn reachable(screen: &Screen, width: f32, labels: &[&str]) {
+	for label in labels {
+		for widget in screen.tester.find_all(&Finder::label(*label)) {
+			let frame = widget.frame;
+			assert!(
+				frame.x >= 0.0 && frame.x + frame.width <= width + 0.5,
+				"{label} {frame:?} fits in {width}"
+			);
+			assert!(
+				frame.height >= 44.0 && frame.width >= 44.0,
+				"{label} {frame:?} is big enough to press"
+			);
+		}
+	}
+}
+
+#[test]
+fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
+	let world = operator_world();
+	snapshot_screen("operator", |width| operator_screen(&world, width));
+
+	for width in [PHONE, DESKTOP] {
+		let screen = operator_screen(&world, width);
+		let semantics = screen.semantics();
+		// Newest invite first, each spent one stamped, and only live ones
+		// have a bin.
+		in_order(
+			&screen,
+			&[
+				"Beta group",
+				"Mara at Fjord",
+				"Conference",
+				"Old link",
+				"Leaked on a forum",
+			],
+		);
+		for stamp in ["Used up", "Expired", "Revoked"] {
+			assert!(semantics.contains(stamp), "{stamp}");
+		}
+		screen
+			.tester
+			.get_by_text("3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099")
+			.expect("an invite's details");
+		screen
+			.tester
+			.get_by_text("lki_9f2c41d0…")
+			.expect("the code's start, never the code");
+		assert!(semantics.contains("Revoke the invite for Beta group"));
+		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
+		assert!(!semantics.contains("Revoke the invite for Conference"));
+		assert!(!semantics.contains("Revoke the invite for Old link"));
+
+		// The longest waiting first, then who was let in, quieter.
+		in_order(
+			&screen,
+			&["early@example.com", "noor@example.com", "lee@example.com"],
+		);
+		screen
+			.tester
+			.get_by_text("Let in 29 Nov 2026")
+			.expect("when they were let in");
+		assert!(semantics.contains("Let early@example.com in"));
+		assert!(!semantics.contains("Let lee@example.com in"));
+
+		// The soonest to end first; one that doesn't end last.
+		in_order(&screen, &["fjord", "zest", "acme"]);
+		screen
+			.tester
+			.get_by_text("Until 3 Jan 2099 · from an invite")
+			.expect("a grant's end");
+		screen
+			.tester
+			.get_by_text("Until it's taken away")
+			.expect("a grant without an end");
+		assert!(semantics.contains("Take away fjord's Pro plan"));
+
+		reachable(
+			&screen,
+			width,
+			&[
+				"Issue invite",
+				"Revoke the invite for Beta group",
+				"Let early@example.com in",
+				"Take away fjord's Pro plan",
+				"Grant plan",
+				"No plan",
+				"Pro",
+			],
+		);
+	}
+}
+
+#[test]
+fn the_rail_offers_the_operator_screen_only_to_operators() {
+	let route = || {
+		Route::Org(Org {
+			org: "ana".to_owned(),
+		})
+	};
+
+	for width in [PHONE, DESKTOP] {
+		let operator = Screen::open(route(), &operator_world(), width);
+		operator
+			.tester
+			.find(&Finder::label("Operator"))
+			.expect("an operator's rail");
+
+		let someone = Screen::open(route(), &World::ana(Vec::new()), width);
+		someone
+			.tester
+			.find(&Finder::label("Operator"))
+			.expect_err("anyone else's");
+	}
+}
+
+#[test]
+fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
+	let world = World {
+		operator: None,
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&world, DESKTOP);
+	screen.tester.get_by_text("Not here.").expect("not found");
+	screen
+		.tester
+		.find(&Finder::text("Invites"))
+		.expect_err("no operator cards");
+	let state = screen.console.operator;
+	assert!(
+		!state.invites.is_fetching()
+			&& !state.waitlist.is_fetching()
+			&& !state.grants.is_fetching()
+			&& !state.plans.is_fetching(),
+		"nothing an operator reads is asked for"
+	);
+
+	// An operator's page with nothing in the cache asks for all four.
+	let operator = World {
+		me: Some(me_operator()),
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&operator, DESKTOP);
+	let state = screen.console.operator;
+	assert!(state.invites.is_fetching() && state.waitlist.is_fetching());
+	assert!(state.grants.is_fetching() && state.plans.is_fetching());
+}
+
+#[test]
+fn the_operator_screen_holds_each_list_s_place_while_it_loads() {
+	let world = World {
+		me: Some(me_operator()),
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&world, PHONE);
+	assert_snapshot!("operator_loading_semantics", screen.semantics());
+	let semantics = screen.semantics();
+	for what in [
+		"Loading the invites",
+		"Loading the waitlist",
+		"Loading the plan grants",
+	] {
+		assert!(semantics.contains(what), "{what}");
+	}
+}
+
+#[test]
+fn the_operator_screen_says_when_a_list_is_empty() {
+	let world = World {
+		operator: Some(OperatorLists {
+			invites: json!([]),
+			waitlist: json!([]),
+			grants: json!([]),
+			plans: catalogue(),
+		}),
+		..operator_world()
+	};
+	let screen = operator_screen(&world, PHONE);
+	assert_snapshot!("operator_empty_semantics", screen.semantics());
+	for text in [
+		"No invites yet. Issue one above, or from the CLI:",
+		"Nobody has joined the waitlist yet.",
+		"No organisation has a granted plan.",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+
+	// Everyone let in: nobody's waiting.
+	let world = World {
+		operator: Some(OperatorLists {
+			waitlist: json!([
+				{"id": "00000000-0000-4000-8000-0000000000e3", "account": "00000000-0000-4000-8000-0000000000f3", "email": "lee@example.com", "joined_at": "2026-11-20T10:00:00Z", "admitted_at": "2026-11-29T10:00:00Z", "admitted_by": null, "skipped": null},
+			]),
+			..world.operator.clone().expect("lists")
+		}),
+		..world
+	};
+	let screen = operator_screen(&world, PHONE);
+	screen
+		.tester
+		.get_by_text("Nobody's waiting.")
+		.expect("nobody waiting");
+	screen
+		.tester
+		.get_by_text("lee@example.com")
+		.expect("who was let in");
+}
+
+#[test]
+fn issuing_an_invite_checks_the_form_then_asks_the_server() {
+	use leptoskit_cloud::operator::IssueCloudInvite;
+
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Issue invite"))
+		.expect("issuing");
+	screen
+		.tester
+		.get_by_text("✕ Say what it's for, such as who it's for.")
+		.expect("a note first, by its field");
+	assert!(screen.console.operator.issue.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("What it's for"), "Beta group")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::test_id("operator-invite-plan-pro"))
+		.expect("choosing Pro");
+	screen
+		.tester
+		.find(&Finder::label("Days the plan lasts (optional)"))
+		.expect("days appear once a plan is chosen");
+	screen
+		.tester
+		.enter_text(&Finder::label("Days the plan lasts (optional)"), "30")
+		.expect("typing days");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Days the plan lasts (optional)"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter submits");
+	let IssueCloudInvite {
+		email,
+		note,
+		max_uses,
+		expires_in_days,
+		plan,
+		plan_days,
+	} = screen
+		.console
+		.operator
+		.issue
+		.variables()
+		.expect("asked the server");
+	assert_eq!(
+		(email, note.as_str(), max_uses, expires_in_days),
+		(None, "Beta group", Some(1), None)
+	);
+	assert_eq!((plan.as_deref(), plan_days), (Some("pro"), Some(30)));
+}
+
+#[test]
+fn a_new_invite_code_is_shown_once_with_a_copy_button() {
+	use leptoskit_cloud::operator::IssuedCloudInvite;
+
+	let world = operator_world();
+	let issued = || {
+		let invite = serde_json::from_value(invite_json(
+			"00000000-0000-4000-8000-0000000000c6",
+			"4e8d2b1f",
+			"Design partners",
+			json!({"created_at": "2026-12-03T10:00:00Z"}),
+		))
+		.expect("an invite");
+		IssuedCloudInvite {
+			invite,
+			code: "lki_4e8d2b1f_6c1b0f9e2d7a43b8a5e19c04d3f7b2a1".to_owned(),
+		}
+	};
+	let open = |width| {
+		let mut screen = operator_screen(&world, width);
+		screen.console.operator.issued.set(Some(issued()));
+		screen.tester.pump();
+		screen
+	};
+	let mut desktop = open(DESKTOP);
+	assert_snapshot!("operator_issued_semantics", desktop.semantics());
+	readable(desktop.palette(Appearance::Light));
+	readable(desktop.palette(Appearance::Dark));
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = open(width);
+		screen
+			.tester
+			.get_by_text("Copy it now. It won't be shown again; the cloud keeps only a hash of it.")
+			.expect("said once");
+		reachable(
+			&screen,
+			width,
+			&["Copy the invite code for design partners", "I've saved it"],
+		);
+		screen
+			.tester
+			.tap(&Finder::label("I've saved it"))
+			.expect("putting it away");
+		assert!(screen.console.operator.issued.get_untracked().is_none());
+	}
+}
+
+#[test]
+fn revoking_an_invite_asks_in_its_row() {
+	use leptoskit_cloud::operator::RevokeCloudInvite;
+	use leptoskit_cloud_app::console::OperatorControl;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let beta: uuid::Uuid = BETA_INVITE.parse().expect("an id");
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Revoke the invite for Beta group"))
+		.expect("the bin");
+	assert_snapshot!("operator_revoking_invite_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text("Revoke the invite for Beta group?")
+		.expect("the question");
+	screen
+		.tester
+		.get_by_text("Its code stops working now.")
+		.expect("what happens");
+	assert!(
+		screen.console.operator.revoke_invite.variables().is_none(),
+		"nothing's revoked by asking"
+	);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	let state = screen.console.operator;
+	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(OperatorControl::RevokeInvite(beta)),
+		"focus goes back to the bin"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Revoke the invite for Beta group"))
+		.expect("the bin");
+	// What the server said, in the row.
+	state
+		.row_problem
+		.set(Some("That invite is gone.".to_owned()));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("✕ That invite is gone.")
+		.expect("the problem, in the row");
+	screen
+		.tester
+		.tap(&Finder::label("Revoke"))
+		.expect("revoking");
+	assert_eq!(
+		state
+			.revoke_invite
+			.variables()
+			.map(|RevokeCloudInvite { invite }| invite),
+		Some(beta)
+	);
+}
+
+#[test]
+fn letting_someone_in_chooses_their_plan_in_their_row() {
+	use leptoskit_cloud::operator::AdmitFromWaitlist;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let early: uuid::Uuid = EARLY_ENTRY.parse().expect("an id");
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		screen
+			.tester
+			.tap(&Finder::label("Let early@example.com in"))
+			.expect("Let in");
+		if width == DESKTOP {
+			assert_snapshot!("operator_admitting_semantics", screen.semantics());
+			readable(screen.palette(Appearance::Light));
+			readable(screen.palette(Appearance::Dark));
+		}
+		screen
+			.tester
+			.tap(&Finder::test_id(format!("operator-admit-{early}-plan-pro")))
+			.expect("choosing Pro");
+		screen
+			.tester
+			.enter_text(&Finder::label("Days the plan lasts (optional)"), "14")
+			.expect("typing days");
+
+		// Let in and Cancel sit under the choice, on one line.
+		let find = |label: &str| {
+			screen
+				.tester
+				.find(&Finder::label(label))
+				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.frame
+		};
+		let (days, confirm, cancel) = (
+			find("Days the plan lasts (optional)"),
+			find("Let early@example.com in"),
+			find("Cancel"),
+		);
+		assert!(
+			confirm.y > days.y + days.height,
+			"{confirm:?} under {days:?}"
+		);
+		assert!((confirm.y - cancel.y).abs() < 0.5, "on one line");
+		assert!(confirm.x < cancel.x, "Let in first");
+		reachable(&screen, width, &["Let early@example.com in", "Cancel"]);
+
+		screen
+			.tester
+			.tap(&Finder::label("Let early@example.com in"))
+			.expect("letting them in");
+		assert_eq!(
+			screen
+				.console
+				.operator
+				.admit
+				.variables()
+				.map(|AdmitFromWaitlist { entry, plan, days }| (entry, plan, days)),
+			Some((early, Some("pro".to_owned()), Some(14)))
+		);
+	}
+
+	// Escape closes it, and nobody's let in.
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Let noor@example.com in"))
+		.expect("Let in");
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	assert_eq!(
+		screen.console.operator.edit.get_untracked(),
+		OperatorEdit::Idle
+	);
+	assert!(screen.console.operator.admit.variables().is_none());
+}
+
+#[test]
+fn letting_someone_in_says_what_happened_even_when_nothing_did() {
+	use leptoskit_cloud::operator::AdmitFromWaitlist;
+	use leptoskit_cloud::operator::WaitlistEntrySummary;
+	use leptoskit_cloud_app::screens::operator;
+
+	let plans = vec![
+		("pro".to_owned(), "Pro".to_owned()),
+		("staff".to_owned(), "Staff".to_owned()),
+	];
+	let entry = |skipped: serde_json::Value| -> WaitlistEntrySummary {
+		serde_json::from_value(json!({
+			"id": EARLY_ENTRY, "account": "00000000-0000-4000-8000-0000000000f1",
+			"email": "early@example.com", "joined_at": "2026-11-28T10:00:00Z",
+			"admitted_at": "2026-12-03T10:00:00Z", "admitted_by": null, "skipped": skipped,
+		}))
+		.expect("an entry")
+	};
+	let asked = |plan: Option<&str>, days: Option<u32>| {
+		AdmitFromWaitlist {
+			entry: EARLY_ENTRY.parse().expect("an id"),
+			plan: plan.map(str::to_owned),
+			days,
+		}
+	};
+	let said = |skipped, plan, days| {
+		operator::admitted_sentence(&entry(skipped), &asked(plan, days), &plans)
+	};
+
+	assert_eq!(
+		said(json!({"reason": "already_in"}), Some("pro"), None),
+		"early@example.com was already in, so nothing changed."
+	);
+	assert_eq!(
+		said(
+			json!({"reason": "plan_kept", "current_plan": "staff"}),
+			Some("pro"),
+			Some(30)
+		),
+		"Let early@example.com in and mailed them. They kept their Staff plan."
+	);
+	assert_eq!(
+		said(json!(null), Some("pro"), Some(30)),
+		"Let early@example.com in on Pro for 30 days, and mailed them."
+	);
+	assert_eq!(
+		said(json!(null), None, None),
+		"Let early@example.com in, and mailed them."
+	);
+
+	let mut screen = operator_screen(&operator_world(), PHONE);
+	screen.console.operator.waitlist_notice.set(Some(said(
+		json!({"reason": "already_in"}),
+		None,
+		None,
+	)));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("early@example.com was already in, so nothing changed.")
+		.expect("in the waitlist's card");
+}
+
+#[test]
+fn taking_a_grant_away_asks_in_its_row() {
+	use leptoskit_cloud::operator::RevokePlanGrant;
+	use leptoskit_cloud_app::console::OperatorControl;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let mut screen = operator_screen(&operator_world(), PHONE);
+	screen
+		.tester
+		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.expect("the bin");
+	assert_snapshot!("operator_revoking_grant_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text(
+			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
+		)
+		.expect("what happens");
+	reachable(&screen, PHONE, &["Take it away", "Cancel"]);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Take it away"), KeyPress::new("Escape"))
+		.expect("Escape");
+	let state = screen.console.operator;
+	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(OperatorControl::RevokeGrant("fjord".to_owned()))
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.expect("the bin");
+	screen
+		.tester
+		.tap(&Finder::label("Take it away"))
+		.expect("taking it away");
+	assert_eq!(
+		state
+			.revoke_grant
+			.variables()
+			.map(|RevokePlanGrant { organization }| organization),
+		Some("fjord".to_owned())
+	);
+}
+
+#[test]
+fn granting_a_plan_says_why_the_server_refused() {
+	use leptoskit::rpc::FnError;
+	use leptoskit_cloud::operator::GrantPlan;
+	use leptoskit_cloud_app::screens::operator;
+
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Grant plan"))
+		.expect("granting");
+	screen
+		.tester
+		.get_by_text("✕ Name the organisation by its slug, such as acme.")
+		.expect("an organisation first");
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Organisation"), "acme")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::test_id("operator-grant-plan-pro"))
+		.expect("choosing Pro");
+	screen
+		.tester
+		.tap(&Finder::label("Grant plan"))
+		.expect("granting");
+	assert_eq!(
+		screen.console.operator.grant.variables().map(
+			|GrantPlan {
+			     organization,
+			     plan,
+			     days,
+			     note,
+			 }| (organization, plan, days, note)
+		),
+		Some(("acme".to_owned(), "pro".to_owned(), None, String::new()))
+	);
+
+	// The server's answers, as the form shows them once it has answered.
+	screen.console.operator.grant.reset();
+	let plans = vec![("pro".to_owned(), "Pro".to_owned())];
+	let refusals = [
+		(
+			"organization_not_found: there is no `acme` organisation",
+			"✕ There's no organisation called acme.",
+		),
+		(
+			"plan_not_found: this cloud has no `gold` plan",
+			"✕ This cloud has no gold plan.",
+		),
+		(
+			"subscribed: `acme` already pays for the `pro` plan, and a plan is granted only to an \
+			 organisation nothing pays for",
+			"✕ They pay for Pro; a grant is not given to an organisation that pays.",
+		),
+	];
+	for (said, shown) in refusals {
+		screen
+			.console
+			.operator
+			.grant_problem
+			.set(Some(operator::refusal(
+				&FnError::Server(said.to_owned()),
+				&plans,
+			)));
+		screen.tester.pump();
+		screen.tester.get_by_text(shown).expect(shown);
+	}
+	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
 }

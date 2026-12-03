@@ -1,0 +1,77 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"ana"                                        #16111f on #fffdf8 18.22
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"A"                                          #16111f on #f3ede4 15.91
+"ana"                                        #16111f on #fffdf8 18.22
+"Filter projects"                            #4d4558 on #fffdf8  8.95
+"/"                                          #6e6578 on #fffdf8  5.44
+"Projects"                                   #4d4558 on #fffdf8  8.95
+"New project"                                #4d4558 on #fffdf8  8.95
+"Billing"                                    #4d4558 on #fffdf8  8.95
+"Operator"                                   #16111f on #f3ede4 15.91
+"Operator"                                   #16111f on #faf6f0 17.20
+"Who gets into this cloud while it's invi"   #4d4558 on #faf6f0  8.45
+"Invites"                                    #16111f on #fffdf8 18.22
+"What it's for"                              #4d4558 on #fffdf8  8.95
+"Only for this email (optional)"             #4d4558 on #fffdf8  8.95
+"Uses"                                       #4d4558 on #fffdf8  8.95
+"Days until it expires (optional)"           #4d4558 on #fffdf8  8.95
+"Plan it grants (optional)"                  #4d4558 on #fffdf8  8.95
+"✓"                                          #16111f on #fffdf8 18.22
+"No plan"                                    #16111f on #fffdf8 18.22
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"Pro"                                        #4d4558 on #fffdf8  8.95
+"Staff"                                      #4d4558 on #fffdf8  8.95
+"Issue invite"                               #faf6f0 on #16111f 17.20
+"lki_9f2c41d0…"                              #16111f on #fffdf8 18.22
+"Beta group"                                 #16111f on #fffdf8 18.22
+"3 of 25 used · grants Pro for 30 days · "   #6e6578 on #fffdf8  5.44
+"lki_5b7e0a13…"                              #16111f on #fffdf8 18.22
+"Mara at Fjord"                              #16111f on #fffdf8 18.22
+"mara@fjord.example"                         #6e6578 on #fffdf8  5.44
+"0 of 1 used · grants Staff · never expir"   #6e6578 on #fffdf8  5.44
+"lki_0d44e9aa…"                              #16111f on #fffdf8 18.22
+"USED UP"                                    #4d4558 on #fffdf8  8.95
+"Conference"                                 #16111f on #fffdf8 18.22
+"50 of 50 used · never expires"              #6e6578 on #fffdf8  5.44
+"lki_77a1b2c3…"                              #16111f on #fffdf8 18.22
+"EXPIRED"                                    #4d4558 on #fffdf8  8.95
+"Old link"                                   #16111f on #fffdf8 18.22
+"0 of 1 used · expired 25 Nov 2026"          #6e6578 on #fffdf8  5.44
+"lki_c0ffee12…"                              #16111f on #fffdf8 18.22
+"REVOKED"                                    #4d4558 on #fffdf8  8.95
+"Leaked on a forum"                          #16111f on #fffdf8 18.22
+"1 of 10 used · never expires"               #6e6578 on #fffdf8  5.44
+"Waitlist"                                   #16111f on #fffdf8 18.22
+"early@example.com"                          #16111f on #fffdf8 18.22
+"Joined 28 Nov 2026"                         #6e6578 on #fffdf8  5.44
+"Let in"                                     #16111f on #fffdf8 18.22
+"noor@example.com"                           #16111f on #fffdf8 18.22
+"Joined 30 Nov 2026"                         #6e6578 on #fffdf8  5.44
+"Let in"                                     #16111f on #fffdf8 18.22
+"Let in"                                     #4d4558 on #fffdf8  8.95
+"lee@example.com"                            #4d4558 on #fffdf8  8.95
+"Let in 29 Nov 2026"                         #6e6578 on #fffdf8  5.44
+"Plan grants"                                #16111f on #fffdf8 18.22
+"Organisation"                               #4d4558 on #fffdf8  8.95
+"Plan"                                       #4d4558 on #fffdf8  8.95
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"Pro"                                        #4d4558 on #fffdf8  8.95
+"Staff"                                      #4d4558 on #fffdf8  8.95
+"Note (optional)"                            #4d4558 on #fffdf8  8.95
+"Grant plan"                                 #faf6f0 on #16111f 17.20
+"fjord"                                      #16111f on #fffdf8 18.22
+"Pro"                                        #16111f on #fffdf8 18.22
+"TRIAL"                                      #4d4558 on #fffdf8  8.95
+"Until 3 Jan 2099 · from an invite"          #6e6578 on #fffdf8  5.44
+"Beta trial"                                 #6e6578 on #fffdf8  5.44
+"zest"                                       #16111f on #fffdf8 18.22
+"Pro"                                        #16111f on #fffdf8 18.22
+"Until 1 Jun 2099"                           #6e6578 on #fffdf8  5.44
+"acme"                                       #16111f on #fffdf8 18.22
+"Staff"                                      #16111f on #fffdf8 18.22
+"Until it's taken away"                      #6e6578 on #fffdf8  5.44
+"Our own team"                               #6e6578 on #fffdf8  5.44

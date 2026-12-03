@@ -6206,6 +6206,7 @@ name = "leptoskit_cloud_app"
 version = "0.4.0"
 dependencies = [
  "any_spawner",
+ "chrono",
  "clap",
  "console_error_panic_hook",
  "getrandom 0.4.3",
@@ -6231,6 +6232,7 @@ dependencies = [
  "tokio",
  "tower",
  "url",
+ "uuid",
  "wasm-bindgen",
  "web-sys",
 ]

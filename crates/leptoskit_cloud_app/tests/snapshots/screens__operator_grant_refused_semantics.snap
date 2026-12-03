@@ -1,0 +1,111 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: screen.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  button "New project"
+  button "Billing"
+  button "Operator" [current=page]
+main
+  heading(1) "Operator"
+  text "Who gets into this cloud while it's invite-only, and on which plan."
+  region "Invites"
+    heading(2) "Invites"
+    group "Issue an invite"
+      textbox "What it's for"
+      textbox "Only for this email (optional)"
+      textbox "Uses"
+      textbox "Days until it expires (optional)"
+      radiogroup "Plan it grants (optional)"
+        radio "No plan" [checked=true]
+        radio "Hobby" [checked=false]
+        radio "Pro" [checked=false]
+        radio "Staff" [checked=false]
+      button "Issue invite"
+    list "Invites"
+      listitem
+        text "lki_9f2c41d0…"
+        text "Beta group"
+        text "3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099"
+        button "Revoke the invite for Beta group"
+      listitem
+        text "lki_5b7e0a13…"
+        text "Mara at Fjord"
+        text "mara@fjord.example"
+        text "0 of 1 used · grants Staff · never expires"
+        button "Revoke the invite for Mara at Fjord"
+      listitem
+        text "lki_0d44e9aa…"
+        img "Used up"
+        text "Conference"
+        text "50 of 50 used · never expires"
+      listitem
+        text "lki_77a1b2c3…"
+        img "Expired"
+        text "Old link"
+        text "0 of 1 used · expired 25 Nov 2026"
+      listitem
+        text "lki_c0ffee12…"
+        img "Revoked"
+        text "Leaked on a forum"
+        text "1 of 10 used · never expires"
+  region "Waitlist"
+    heading(2) "Waitlist"
+    list "Waiting"
+      listitem
+        text "early@example.com"
+        text "Joined 28 Nov 2026"
+        button "Let early@example.com in"
+      listitem
+        text "noor@example.com"
+        text "Joined 30 Nov 2026"
+        button "Let noor@example.com in"
+    heading(3) "Let in"
+    list "Let in"
+      listitem
+        text "lee@example.com"
+        text "Let in 29 Nov 2026"
+  region "Plan grants"
+    heading(2) "Plan grants"
+    group "Grant a plan"
+      textbox "Organisation"
+      radiogroup "Plan"
+        radio "Hobby" [checked=false]
+        radio "Pro" [checked=true]
+        radio "Staff" [checked=false]
+      textbox "Days it lasts (optional)"
+      textbox "Note (optional)"
+      button "Grant plan"
+      alert "✕ They pay for Pro; a grant is not given to an organisation that pays." live=assertive atomic
+    list "Plan grants"
+      listitem
+        text "fjord"
+        text "Pro"
+        img "Trial"
+        text "Until 3 Jan 2099 · from an invite"
+        text "Beta trial"
+        button "Take away fjord's Pro plan"
+      listitem
+        text "zest"
+        text "Pro"
+        text "Until 1 Jun 2099"
+        button "Take away zest's Pro plan"
+      listitem
+        text "acme"
+        text "Staff"
+        text "Until it's taken away"
+        text "Our own team"
+        button "Take away acme's Staff plan"
+navigation "Sections"
+  button "Apps"
+  button "Operator" [current=page]
+  button "You"

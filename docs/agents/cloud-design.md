@@ -113,7 +113,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/<org>/<project>/sign/<request>`                              | Seal a release with your wallet                                                             | §13.6   |
 | `/<org>/<project>/settings`                                    | Name, environments, delete                                                                  | §12.4   |
 | `/<org>/settings/members`, `/tokens`, `/billing`               | Organisation                                                                                | §14     |
-| `/operator`, `/operator/clusters/<id>`, `/workers`, `/pairing` | Operator (operator role only)                                                               | §15     |
+| `/operator`, `/operator/clusters/<id>`, `/workers`, `/pairing` | Operator (operator role only): invites, the waitlist and plan grants on `/operator`         | §15     |
 | any route + `?workings=<card>`                                 | The same screen with that card's full workings open (the right column, or a page on phones) | §9.6    |
 
 Turning a card over is local state and isn't in the URL; it's a glance. **All workings →** is a link (`?workings=<card>`), so "look at this" can be sent to a teammate.
@@ -389,6 +389,7 @@ Each lists its props and every state. "Focused" is the wrapper ring from §4 on 
 | `StoreTile`          | store, connection, last release and its stamp, doctor summary                                                                                              | not connected, connected, needs attention, checking                                                                                         |
 | `DoctorList`         | checks                                                                                                                                                     | per check ready, warning, blocks, checking                                                                                                  |
 | `OnceValue`          | value, what it is                                                                                                                                          | shown, copied, dismissed (gone for good)                                                                                                    |
+| `PlanChoice`         | plans from the catalogue, chosen, what "none" is called when optional, days, days label                                                                    | none chosen, a plan chosen (its days appear), days wrong (✕), disabled while sent; a radio group, and Escape closes its form                |
 | `ShippingChip`       | releases in flight                                                                                                                                         | hidden, one, several                                                                                                                        |
 | `EnvRow`             | environments, selected                                                                                                                                     | per pill production (ember fill), staging (ember outline), preview (sunken fill), selected (ink underline under the pill)                   |
 | `OfflineChip`        | last update time                                                                                                                                           | hidden, offline, back online (2s, announced)                                                                                                |
@@ -1453,6 +1454,49 @@ For the few people who run a cloud. Plain tables, the same components, status wo
 - **Pairing** (`/operator/pairing`): **Issue a pairing code** for a role and pool → `OnceValue` with a ten-minute countdown ("Expires in 9:41") and the command `leptoskit-cloud-worker pair --code …` in a `CommandBlock`.
 - **Unknown outcomes**: jobs whose worker died mid-effect, each with what the cluster reports now and **Reconcile**. This is where a release sheet's `UNKNOWN` (§9.4) gets resolved, and the sheet updates when it is.
 - `operator::clusters`, `register_cluster`, `workers`, `issue_pairing`, `revoke_worker`, `reconcile`.
+
+### 15.1 Invites, the waitlist and plan grants: `/operator`
+
+While a cloud is invite-only, `/operator` is where its operators decide who gets in and on which plan. The rail shows **Operator** (its own icon: three sliders) only when `whoami.operator`; on a phone it is a tab between Apps and You. Anyone else at `/operator` gets the ordinary not-found page, and their browser asks for none of what it lists: the four reads (`cloud_invites`, `waitlist`, `plan_grants` and the catalogue's `plans`) are keyed on `whoami.operator` and made only once the page is live, so the server's page draws their loading placeholders.
+
+```text
+Operator
+Who gets into this cloud while it's invite-only, and on which plan.
+┌ Invites ───────────────────────────────────────────────────────────────┐
+│ ┌ Invite code for Beta group (ink underside) ────────────────────────┐ │
+│ │ lki_4e8d2b1f_6c1b0f9e…                                             │ │
+│ │ Copy it now. It won't be shown again; the cloud keeps only a hash. │ │
+│ │ [ Copy ]  [ I've saved it ]                                        │ │
+│ └────────────────────────────────────────────────────────────────────┘ │
+│ What it's for [ Beta group                    ]                        │
+│ Only for this email (optional) [ Anyone with the code ]                │
+│ Uses [ 1 ]   Days until it expires (optional) [ Never ]                │
+│ Plan it grants (optional)  (✓ No plan) ( Hobby ) ( Pro ) ( Staff )      │
+│ [ Issue invite ]▌                                                      │
+│ ────────────────────────────────────────────────────────────────────── │
+│ lki_9f2c41d0…                                                    🗑     │
+│ Beta group · 3 of 25 used · grants Pro for 30 days · expires 31 Jan    │
+│ lki_0d44e9aa… ╱USED UP╱                                                │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Waitlist ──────────────────────────────────────────────────────────────┐
+│ early@example.com · Joined 28 Nov 2026                     [ Let in ]  │
+│ ────────────────────────────────────────────────────────────────────── │
+│ LET IN  lee@example.com · Let in 29 Nov 2026                           │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Plan grants ───────────────────────────────────────────────────────────┐
+│ Organisation [ acme ]  Plan ( Hobby ) ( Pro ) ( Staff )  Note [ … ]    │
+│ [ Grant plan ]▌                                                        │
+│ ────────────────────────────────────────────────────────────────────── │
+│ fjord  Pro ╱TRIAL╱ · Until 3 Jan 2099 · from an invite           🗑     │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Invites**: the form first. What it's for is required (the listing and every sentence name the invite by it); an address, uses (default 1), days until it expires, and a plan from the catalogue (`PlanChoice`, "No plan" first) with its days, which appear only once a plan is chosen. Each field's problem shows under it, checked by the server's limits before anything is sent; Enter in any field issues. The new code shows once in an `OnceValue` on the ink underside, set in the mono face and broken after its underscores (§19 gap 5), with **Copy** (`leptoskit_plugin_clipboard` in the browser) taking focus and **I've saved it** putting it away for good. The list is newest first: the code's start (`lki_9f2c41d0…`, mono), the note, the address, then "3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099". An invite that can't be used any more is stamped `REVOKED`, `EXPIRED` or `USED UP` (line size, info) and has no bin. A live one has a bin, "Revoke the invite for Beta group", which asks in its row: "Revoke the invite for Beta group?" / "Its code stops working now.", **Revoke** (danger) and **Cancel**, which takes focus. Escape or Cancel closes the question and focus goes back to the bin; "Revoked the invite for Beta group." is said politely at the top of the list.
+- **Waitlist**: the longest waiting first, each with the address, "Joined 28 Nov 2026" and **Let in** (named "Let early@example.com in"). Let in opens in the row: `PlanChoice` ("No plan" first, focused) with its days and, while no plan is chosen, the hint "With no plan, they start on the plan everyone starts on.", then **Let in** and **Cancel** on one line under it (`field_with_buttons`). Escape cancels, and focus returns to the row's Let in. The answer is said in a sentence at the top of the card, including what the server left undone: "Let early@example.com in on Pro for 14 days, and mailed them.", "early@example.com was already in, so nothing changed." (`skipped: already_in`), "Let … in and mailed them. They kept their Staff plan." (`skipped: plan_kept`). Who was let in sits in a quieter group under a rule and a `Let in` label, the most recent first, with "Let in 29 Nov 2026".
+- **Plan grants**: the form first: the organisation's slug (mono), the plan (required, no "No plan"), its days, and a note. Refusals are plain words under **Grant plan**: "There's no organisation called acme." (under the field), "This cloud has no gold plan.", and `subscribed`: "They pay for Pro; a grant is not given to an organisation that pays." Then the live grants, a hairline between each as in every list here, the soonest to end first and those without an end last: the organisation (mono), the plan, a `TRIAL` stamp on a trial, "Until 3 Jan 2099 · from an invite", the note, and a bin, "Take away fjord's Pro plan", which asks in its row ("They go back to the plan a subscription pays for, or to the plan everyone starts on.", **Take it away**, **Cancel**).
+- **States**: each list holds its place with skeletons while it loads ("Loading the invites", busy), says what failed with **Try again**, and says when it's empty ("No invites yet. Issue one above, or from the CLI:" with `lk cloud operator invite issue --note "Beta group"`; "Nobody has joined the waitlist yet."; "Nobody's waiting." when everyone is let in; "No organisation has a granted plan."). The plan choosers wait on the catalogue the same way, and without one say "This cloud has no price catalogue, …". A row's action that fails says why in that row; a form's, under its button.
+- These cards come before the cluster views below, which aren't built yet; the clusters move to `/operator/clusters` when they are.
+- `operator::issue_cloud_invite`, `cloud_invites`, `revoke_cloud_invite`, `waitlist`, `admit_from_waitlist`, `plan_grants`, `grant_plan`, `revoke_plan_grant`, `billing::plans`.
 
 ## 16. States across the product
 

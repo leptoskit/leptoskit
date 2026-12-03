@@ -63,8 +63,21 @@ use leptoskit_cloud::billing::Subscription;
 use leptoskit_cloud::billing::SubscriptionSummary;
 use leptoskit_cloud::billing::Usage;
 use leptoskit_cloud::billing::UsageReport;
+use leptoskit_cloud::operator::AdmitFromWaitlist;
+use leptoskit_cloud::operator::CloudInviteSummary;
+use leptoskit_cloud::operator::CloudInvites;
+use leptoskit_cloud::operator::GrantPlan;
+use leptoskit_cloud::operator::IssueCloudInvite;
+use leptoskit_cloud::operator::IssuedCloudInvite;
+use leptoskit_cloud::operator::PlanGrantSummary;
+use leptoskit_cloud::operator::PlanGrants;
+use leptoskit_cloud::operator::RevokeCloudInvite;
+use leptoskit_cloud::operator::RevokePlanGrant;
+use leptoskit_cloud::operator::Waitlist;
+use leptoskit_cloud::operator::WaitlistEntrySummary;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use uuid::Uuid;
 
 use crate::components::Connection;
 use crate::components::Turned;
@@ -382,6 +395,253 @@ impl BillingState {
 	}
 }
 
+/// The operator screen's reads, forms and actions (`/operator`).
+#[derive(Clone, Copy)]
+pub struct OperatorState {
+	/// Every cloud invite, newest first.
+	pub invites: QueryHandle<Vec<CloudInviteSummary>, FnError>,
+	/// Everyone on the waitlist, oldest first.
+	pub waitlist: QueryHandle<Vec<WaitlistEntrySummary>, FnError>,
+	/// The live plan grants, the soonest to end first.
+	pub grants: QueryHandle<Vec<PlanGrantSummary>, FnError>,
+	/// The catalogue's plans, to choose one from.
+	pub plans: QueryHandle<PlanList, FnError>,
+	/// The invite form, as typed.
+	pub invite_form: RwSignal<InviteForm>,
+	/// What's wrong with the invite form, or why issuing failed.
+	pub invite_problem: RwSignal<Option<FormProblem>>,
+	/// Issuing an invite.
+	pub issue: MutationHandle<IssueCloudInvite, IssuedCloudInvite, FnError>,
+	/// The invite just issued, with its code, until it's put away.
+	pub issued: RwSignal<Option<IssuedCloudInvite>>,
+	/// Moves keyboard focus to the new code's copy button as it appears.
+	pub issued_focus: FocusRequest,
+	/// Revoking an invite.
+	pub revoke_invite: MutationHandle<RevokeCloudInvite, CloudInviteSummary, FnError>,
+	/// What the invites card last did.
+	pub invite_notice: RwSignal<Option<String>>,
+	/// Letting someone in from the waitlist.
+	pub admit: MutationHandle<AdmitFromWaitlist, WaitlistEntrySummary, FnError>,
+	/// What the waitlist card last did.
+	pub waitlist_notice: RwSignal<Option<String>>,
+	/// The grant form, as typed.
+	pub grant_form: RwSignal<GrantForm>,
+	/// What's wrong with the grant form, or why granting failed.
+	pub grant_problem: RwSignal<Option<FormProblem>>,
+	/// Granting a plan.
+	pub grant: MutationHandle<GrantPlan, PlanGrantSummary, FnError>,
+	/// Taking a grant away.
+	pub revoke_grant: MutationHandle<RevokePlanGrant, PlanGrantSummary, FnError>,
+	/// What the grants card last did.
+	pub grant_notice: RwSignal<Option<String>>,
+	/// What a row is in the middle of: a question, or letting someone in.
+	pub edit: RwSignal<OperatorEdit>,
+	/// Why the last action in a row failed, said in that row.
+	pub row_problem: RwSignal<Option<String>>,
+	/// The control keyboard focus goes back to when a row's question or
+	/// editor closes.
+	pub back: RwSignal<Option<OperatorControl>>,
+	/// Moves keyboard focus into a row when it opens, and back to `back`
+	/// when it closes.
+	pub row_focus: FocusRequest,
+}
+
+/// The invite form, as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InviteForm {
+	/// What it's for.
+	pub note: String,
+	/// The only address that may redeem it, if any.
+	pub email: String,
+	/// How many times it may be used.
+	pub uses: String,
+	/// Days until it expires, if it does.
+	pub expires: String,
+	/// The plan it grants, if any.
+	pub plan: Option<String>,
+	/// Days the plan lasts, if not until it's taken away.
+	pub plan_days: String,
+}
+
+impl Default for InviteForm {
+	fn default() -> Self {
+		Self {
+			note: String::new(),
+			email: String::new(),
+			uses: "1".to_owned(),
+			expires: String::new(),
+			plan: None,
+			plan_days: String::new(),
+		}
+	}
+}
+
+/// The grant form, as typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantForm {
+	/// The organisation's slug.
+	pub organization: String,
+	/// The plan.
+	pub plan: Option<String>,
+	/// Days it lasts, if not until it's taken away.
+	pub days: String,
+	/// What it's for.
+	pub note: String,
+}
+
+/// What's wrong with a form: the field it's about, when it's about one,
+/// and the sentence. Without a field it goes under the form's button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormProblem {
+	/// The field's name in its form, such as `note`.
+	pub field: Option<&'static str>,
+	/// What's wrong, in plain words.
+	pub text: String,
+}
+
+/// What a row on the operator screen is in the middle of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OperatorEdit {
+	/// Nothing.
+	#[default]
+	Idle,
+	/// Asking before revoking this invite.
+	RevokingInvite(Uuid),
+	/// Choosing a plan before letting this waitlist entry in.
+	Admitting {
+		/// The entry.
+		entry: Uuid,
+		/// The plan chosen, if any.
+		plan: Option<String>,
+		/// Its days, as typed.
+		days: String,
+	},
+	/// Asking before taking away this organisation's grant.
+	RevokingGrant(String),
+}
+
+/// A control on the operator screen that keyboard focus can go back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OperatorControl {
+	/// An invite's bin.
+	RevokeInvite(Uuid),
+	/// A waitlist entry's "Let in".
+	LetIn(Uuid),
+	/// A grant's bin, by organisation.
+	RevokeGrant(String),
+}
+
+impl OperatorState {
+	/// The operator screen's reads: asked on `/operator` only, once the page
+	/// is live and `whoami` says the person runs the cloud, so nobody else's
+	/// browser ever calls them. They wait on `whoami`, so they're made after
+	/// every query keyed by the route alone (see [`Console::new`]).
+	fn new(
+		navigation: &Navigation,
+		mounted: RwSignal<bool>,
+		whoami: QueryHandle<WhoAmI, FnError>,
+	) -> Self {
+		let allowed = {
+			let navigation = navigation.clone();
+			move || {
+				matches!(navigation.current(), Route::Operator)
+					&& mounted.get()
+					&& whoami.with_data(|me| me.operator) == Some(true)
+			}
+		};
+		Self {
+			invites: use_query_with(
+				query_scope::<CloudInvites>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(CloudInvites {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			waitlist: use_query_with(
+				query_scope::<Waitlist>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(Waitlist {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			grants: use_query_with(
+				query_scope::<PlanGrants>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(PlanGrants {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			plans: use_query_with(
+				query_scope::<Plans>(),
+				move || allowed().then(|| Args::new(Plans {})),
+				QueryObserverOptions::default(),
+			),
+			invite_form: RwSignal::new(InviteForm::default()),
+			invite_problem: RwSignal::new(None),
+			issue: use_mutation(
+				action_scope::<IssueCloudInvite>().with_on_success_async(|args| {
+					async move {
+						args.client
+							.invalidate_scope(&query_scope::<CloudInvites>())
+							.await;
+					}
+				}),
+			),
+			issued: RwSignal::new(None),
+			issued_focus: FocusRequest::new(),
+			revoke_invite: use_mutation(
+				mutation_scope::<RevokeCloudInvite>().with_on_success_async(|args| {
+					async move {
+						args.client
+							.invalidate_scope(&query_scope::<CloudInvites>())
+							.await;
+					}
+				}),
+			),
+			invite_notice: RwSignal::new(None),
+			admit: use_mutation(mutation_scope::<AdmitFromWaitlist>().with_on_success_async(
+				|args| {
+					async move {
+						args.client
+							.invalidate_scope(&query_scope::<Waitlist>())
+							.await;
+						args.client
+							.invalidate_scope(&query_scope::<PlanGrants>())
+							.await;
+					}
+				},
+			)),
+			waitlist_notice: RwSignal::new(None),
+			grant_form: RwSignal::new(GrantForm::default()),
+			grant_problem: RwSignal::new(None),
+			grant: use_mutation(mutation_scope::<GrantPlan>().with_on_success_async(|args| {
+				async move {
+					args.client
+						.invalidate_scope(&query_scope::<PlanGrants>())
+						.await;
+				}
+			})),
+			revoke_grant: use_mutation(mutation_scope::<RevokePlanGrant>().with_on_success_async(
+				|args| {
+					async move {
+						args.client
+							.invalidate_scope(&query_scope::<PlanGrants>())
+							.await;
+					}
+				},
+			)),
+			grant_notice: RwSignal::new(None),
+			edit: RwSignal::new(OperatorEdit::Idle),
+			row_problem: RwSignal::new(None),
+			back: RwSignal::new(None),
+			row_focus: FocusRequest::new(),
+		}
+	}
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -641,6 +901,8 @@ pub struct Console {
 	pub username: UsernameState,
 	/// The billing page.
 	pub billing: BillingState,
+	/// The operator screen.
+	pub operator: OperatorState,
 	/// Which cards are turned over.
 	pub turned: Turned,
 	/// The control whose focus ring shows.
@@ -765,7 +1027,8 @@ impl Console {
 						Route::Welcome
 						| Route::Device(_)
 						| Route::Account
-						| Route::Organizations => {
+						| Route::Organizations
+						| Route::Operator => {
 							if !mounted.get() {
 								return None;
 							}
@@ -781,6 +1044,9 @@ impl Console {
 			},
 			QueryObserverOptions::default(),
 		);
+		// The operator screen's reads wait on `whoami` too, so they come
+		// last.
+		let operator = OperatorState::new(navigation, mounted, whoami);
 
 		Self {
 			session,
@@ -798,6 +1064,7 @@ impl Console {
 			account,
 			username,
 			billing,
+			operator,
 			turned: Turned::new(),
 			focus: RwSignal::new(None),
 			filter: RwSignal::new(String::new()),
