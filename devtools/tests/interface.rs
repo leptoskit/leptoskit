@@ -149,6 +149,7 @@ fn snapshot() -> Snapshot {
 			finished_ms: Some(160),
 			error: Some("timeout".into()),
 		}],
+		reactive_graph: None,
 	}
 }
 

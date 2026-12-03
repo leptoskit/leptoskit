@@ -183,11 +183,11 @@ async fn one_origin_serves_the_landing_real_docs_console_and_api() {
 		assert_eq!(response.headers()["location"], format!("{path}/"));
 	}
 
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.with(|| check_documentation_links(&leptoskit_app::landing::screen(Mode::Hosted), &docs));
 	// The public tree offers the same sections, and its documentation links
 	// reach the real book too.
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.with(|| check_documentation_links(&leptoskit_app::landing::screen(Mode::Public), &docs));
 	let html = std::fs::read_to_string(docs.join("index.html")).unwrap();
 	assert!(!html.contains("fonts.googleapis.com"));

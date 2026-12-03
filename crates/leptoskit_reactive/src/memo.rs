@@ -122,9 +122,18 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			changed
 		};
 
-		{
+		let subs = {
 			let mut meta = self.meta.lock();
 			meta.state = MemoState::Clean;
+			if changed {
+				meta.subscribers.snapshot_live()
+			} else {
+				Vec::new()
+			}
+		};
+
+		for sub in subs {
+			sub.mark_dirty();
 		}
 
 		let elapsed = timer.elapsed_ns();
@@ -368,28 +377,28 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Get for ArcMemo<T> {
 }
 
 /// Arena-owned `Copy` memo tied to the current [`crate::Owner`].
-pub struct Memo<T: 'static> {
+pub struct Memo<T> {
 	key: ArenaKey,
 	_marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for Memo<T> {
+impl<T> Clone for Memo<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for Memo<T> {}
+impl<T> Copy for Memo<T> {}
 
-impl<T: 'static> PartialEq for Memo<T> {
+impl<T> PartialEq for Memo<T> {
 	fn eq(&self, other: &Self) -> bool {
 		self.key == other.key
 	}
 }
 
-impl<T: 'static> Eq for Memo<T> {}
+impl<T> Eq for Memo<T> {}
 
-impl<T: 'static> std::hash::Hash for Memo<T> {
+impl<T> std::hash::Hash for Memo<T> {
 	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
 		self.key.hash(state);
 	}
@@ -418,13 +427,13 @@ impl<T: PartialEq + Send + Sync + 'static> Memo<T> {
 	}
 }
 
-impl<T: 'static> fmt::Debug for Memo<T> {
+impl<T> fmt::Debug for Memo<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("Memo").field(&self.key.node).finish()
 	}
 }
 
-impl<T: 'static> DefinedAt for Memo<T> {
+impl<T> DefinedAt for Memo<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
 		arena_defined_at(self.key)
 	}
@@ -516,7 +525,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Get for Memo<T> {
 	}
 }
 
-impl<T: 'static> Dispose for Memo<T> {
+impl<T> Dispose for Memo<T> {
 	#[track_caller]
 	fn dispose(self) {
 		arena_dispose(self.key);
@@ -529,6 +538,12 @@ impl<T: 'static> Dispose for Memo<T> {
 
 impl<T: Clone + PartialEq + Send + Sync + 'static> From<Memo<T>> for Signal<T> {
 	fn from(memo: Memo<T>) -> Self {
+		Self::derive(move || memo.get())
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> From<ArcMemo<T>> for Signal<T> {
+	fn from(memo: ArcMemo<T>) -> Self {
 		Self::derive(move || memo.get())
 	}
 }

@@ -253,7 +253,7 @@ impl Agent {
 
 			Command::Pick { on } if on => self.start_picking(),
 			Command::Pick { .. } => stop_picking(),
-			Command::RequestSnapshot => {
+			Command::RequestSnapshot | Command::InspectReactiveGraph => {
 				self.outbox.borrow_mut().reset();
 				self.schedule_flush();
 			}

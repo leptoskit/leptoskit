@@ -2,10 +2,10 @@
 
 use exact_examples::EXAMPLES;
 use exact_examples::find;
+use leptoskit::reactive::Owner;
 use leptoskit::remember::ScreenState;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
 
 fn mount(render: fn() -> leptoskit::prelude::Element) -> WidgetTester {
 	let owner = Owner::new();

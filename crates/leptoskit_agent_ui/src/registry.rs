@@ -527,7 +527,7 @@ impl Input {
 	/// The current value, without following it: for a field's starting
 	/// text.
 	pub fn current(&self) -> Value {
-		reactive_graph::graph::untrack(|| self.get())
+		leptoskit_reactive::untrack(|| self.get())
 	}
 
 	/// Writes a new value, which every formula and chart reading the

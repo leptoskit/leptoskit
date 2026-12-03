@@ -247,6 +247,7 @@ impl Client {
 		// The pages spawn their work on leptos's executor, which is tokio
 		// here. Setting it twice is refused, and that is fine.
 		let _ = any_spawner::Executor::init_tokio();
+		leptoskit_reactive::Executor::init_tokio();
 		let options = self.options.clone();
 		let handler = leptos_axum::render_app_async_with_context(
 			move || provide_context(model.clone()),

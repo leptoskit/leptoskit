@@ -45,7 +45,7 @@ thread_local! {
 	static POOL: RefCell<LocalPool> = RefCell::new(LocalPool::new());
 	static SPAWNER: LocalSpawner = POOL.with(|pool| pool.borrow().spawner());
 	/// The reactive owner every application signal belongs to.
-	static OWNER: RefCell<Option<reactive_graph::owner::Owner>> = const { RefCell::new(None) };
+	static OWNER: RefCell<Option<leptoskit_reactive::Owner>> = const { RefCell::new(None) };
 	static PAYLOAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 	/// What the turn the guest is running has asked of the view.
 	static TURN: Cell<Turn> = const { Cell::new(Turn::CLOSED) };
@@ -169,12 +169,22 @@ pub fn mount(view: impl Fn() -> Element + 'static) {
 /// lives as long as the guest does, so one owner is created on first mount and
 /// left current: a signal created in an event handler, a scenario, or a render
 /// then lives for the application's lifetime.
+struct GuestExecutor;
+
+impl leptoskit_reactive::LocalCustomExecutor for GuestExecutor {
+	fn spawn_local(&self, fut: leptoskit_reactive::PinnedLocalFuture<()>) {
+		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(fut));
+	}
+}
+
 fn ensure_owner() {
 	OWNER.with_borrow_mut(|owner| {
 		if owner.is_none() {
-			let created = reactive_graph::owner::Owner::new();
+			let created = leptoskit_reactive::Owner::new();
 			created.set();
 			*owner = Some(created);
+			SPAWNER.with(|_| ());
+			leptoskit_reactive::Executor::init_local_custom_executor(GuestExecutor);
 		}
 	});
 }
@@ -383,7 +393,7 @@ pub fn dispatch(node: i64, kind: i32, pointer: i32, length: i32) -> i32 {
 	UNCHANGED.set(false);
 	// Effects the handler started run before the settle, so a list it changed
 	// is patched once rather than once per write.
-	let mut outcome = reactive_graph::effect::batch(|| invoke(&event, &handlers));
+	let mut outcome = leptoskit_reactive::batch(|| invoke(&event, &handlers));
 
 	// A view that keeps its state in plain values is built again unless the
 	// handler said the event changed nothing it shows.

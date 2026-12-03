@@ -12,6 +12,8 @@ pub mod executor;
 pub mod flight_recorder;
 pub mod graph;
 pub mod id;
+#[cfg(feature = "leptos-bridge")]
+pub(crate) mod leptos_bridge;
 pub mod memo;
 pub mod observer;
 pub mod owner;
@@ -67,6 +69,7 @@ pub use signal::Signal;
 pub use signal::Trigger;
 pub use signal::WriteSignal;
 pub use signal::signal;
+pub use store::ArcField;
 pub use store::ArcStore;
 pub use store::PatchField;
 pub use store::Store;
@@ -92,6 +95,7 @@ pub use traits::WithValue;
 
 /// Common reactive primitives and traits.
 pub mod prelude {
+	pub use crate::ArcField;
 	pub use crate::ArcMemo;
 	pub use crate::ArcReadSignal;
 	pub use crate::ArcRwSignal;

@@ -13,7 +13,7 @@ pub fn App() -> impl leptos::prelude::IntoView {
 	let navigation = routes::Navigation::new(routes::Route::Join);
 	let session = routes::index::session();
 	move || {
-		reactive_graph::owner::provide_context(session.clone());
+		leptoskit::reactive::provide_context(session.clone());
 		leptoskit::web::render(navigation.render())
 	}
 }
@@ -33,7 +33,7 @@ pub extern "C" fn leptoskit_main() {
 	let session = routes::index::session();
 	navigation.bind_system_back();
 	leptoskit::guest::mount(move || {
-		reactive_graph::owner::provide_context(session.clone());
+		leptoskit::reactive::provide_context(session.clone());
 		navigation.render()
 	});
 }

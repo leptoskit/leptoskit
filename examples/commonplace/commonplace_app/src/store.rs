@@ -90,7 +90,7 @@ pub struct ClipDraft {
 }
 
 /// Everything the screens show.
-#[derive(Clone, Debug, Default, PartialEq, reactive_stores::Store)]
+#[derive(Clone, Debug, Default, PartialEq, leptoskit::reactive::Store)]
 #[cfg_attr(feature = "devtools", derive(serde::Serialize, serde::Deserialize))]
 pub struct State {
 	pub session: Session,

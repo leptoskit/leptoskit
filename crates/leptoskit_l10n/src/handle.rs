@@ -4,13 +4,13 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 
-use reactive_graph::owner::provide_context;
-use reactive_graph::owner::use_context;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::Set;
-use reactive_graph::traits::With;
-use reactive_graph::traits::WithUntracked;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
+use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
 
 use crate::Locale;
 use crate::negotiate;
@@ -145,8 +145,8 @@ pub fn use_l10n<T: Translations>() -> L10n<T> {
 mod tests {
 	use std::sync::LazyLock;
 
-	use reactive_graph::computed::ArcMemo;
-	use reactive_graph::owner::Owner;
+	use leptoskit_reactive::ArcMemo;
+	use leptoskit_reactive::Owner;
 
 	use super::*;
 

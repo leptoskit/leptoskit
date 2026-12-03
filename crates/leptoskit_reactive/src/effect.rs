@@ -103,20 +103,30 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 
 	fn execute(&self, tx: TxId) {
 		let (state, sources) = {
-			let mut rt = self.runtime.lock();
-			rt.queued = false;
+			let rt = self.runtime.lock();
 			(rt.state, rt.sources.clone())
 		};
 
 		let should_run = match state {
-			EffectState::Clean => false,
+			EffectState::Clean => {
+				self.runtime.lock().queued = false;
+				false
+			}
 			EffectState::Dirty => true,
 			EffectState::Check => {
 				let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
-				if !any_changed {
-					self.runtime.lock().state = EffectState::Clean;
+				if any_changed {
+					true
+				} else {
+					let mut rt = self.runtime.lock();
+					if rt.state == EffectState::Dirty {
+						true
+					} else {
+						rt.state = EffectState::Clean;
+						rt.queued = false;
+						false
+					}
 				}
-				any_changed
 			}
 		};
 
@@ -132,6 +142,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 		let (previous_value, previous_owner) = {
 			let mut rt = self.runtime.lock();
 			rt.state = EffectState::Clean;
+			rt.queued = false;
 			(rt.value.take(), rt.child_owner.take())
 		};
 

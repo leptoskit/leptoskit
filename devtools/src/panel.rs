@@ -19,12 +19,12 @@
 //! only in the extension; on the host, for tests, it does nothing.
 
 use leptoskit::prelude::*;
+use leptoskit::reactive::ArcRwSignal;
+use leptoskit::reactive::Update;
+use leptoskit::reactive::With;
+use leptoskit::reactive::WithUntracked;
 use leptoskit_extension::Surface;
 use leptoskit_extension::devtools;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Update;
-use reactive_graph::traits::With;
-use reactive_graph::traits::WithUntracked;
 
 use crate::view::CONTROL;
 use crate::view::FIELD;

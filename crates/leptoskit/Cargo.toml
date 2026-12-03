@@ -62,7 +62,6 @@ leptoskit_watchos = { workspace = true, optional = true }
 leptoskit_wearos = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
-reactive_stores = { workspace = true }
 wasm_split_helpers = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -79,9 +78,6 @@ leptoskit_uikit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 leptoskit_windows = { workspace = true, optional = true }
-
-[dev-dependencies]
-reactive_graph = { workspace = true }
 
 [features]
 default = []
@@ -100,10 +96,10 @@ form = ["dep:leptoskit_form", "aria", "leptoskit_devtools?/form"]
 # leptos, leptos_router, and leptos_meta, re-exported so an app reaches them
 # through leptoskit at the versions it was built against. The render-mode
 # features forward to them, following the leptos convention.
-leptos = ["dep:leptos", "dep:leptos_meta", "dep:leptos_router"]
+leptos = ["dep:leptos", "dep:leptos_meta", "dep:leptos_router", "leptoskit_reactive/leptos-bridge"]
 # Browser builds also give the query cache its browser clock and timers.
-csr = ["leptos", "leptos/csr", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
-hydrate = ["leptos", "leptos/hydrate", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
+csr = ["leptos", "leptos/csr", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
+hydrate = ["leptos", "leptos/hydrate", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
 islands = ["leptos", "leptos/islands"]
 ssr = ["leptos", "leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
 # The server toolkit with the crates every deployment links: axum, tokio,
@@ -112,6 +108,7 @@ server = [
 	"leptoskit_apm?/server",
 	"dep:leptoskit_axum",
 	"dep:leptos_axum",
+	"leptoskit_reactive/tokio",
 	"ssr",
 	"leptoskit_auth?/ssr",
 	"leptoskit_idp?/axum",
@@ -263,7 +260,7 @@ macos = ["appkit"]
 ## app's server uses and the inbox operations its screens call. The service
 ## itself is `leptoskit_notifications`'s `service` feature.
 notifications = ["dep:leptoskit_notifications"]
-query = ["dep:leptoskit_query", "leptoskit_devtools?/query"]
+query = ["dep:leptoskit_query", "leptoskit_reactive/leptos-bridge", "leptoskit_devtools?/query"]
 rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_wasm?/rive"]
 uikit = ["dep:leptoskit_uikit"]
 use = ["dep:leptoskit_use"]
@@ -292,6 +289,7 @@ devtools = [
 ]
 web = [
 	"leptoskit_native/web",
+	"leptoskit_reactive/wasm-bindgen",
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/web",
 	"leptoskit_3d?/web",
@@ -303,6 +301,7 @@ web = [
 	"leptoskit_rpc?/browser",
 	"leptoskit_idp?/web",
 	"leptoskit_rpc?/web",
+	"leptoskit_use?/web",
 ]
 # A browser extension built from the web client: `leptoskit::extension`, with
 # the surfaces' runtime and typed WebExtensions APIs.

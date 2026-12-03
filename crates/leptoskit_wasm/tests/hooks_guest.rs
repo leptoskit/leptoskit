@@ -1,9 +1,9 @@
-//! A compiled guest that uses `leptoskit::hooks` must instantiate and render.
+//! A compiled guest that uses `leptoskit::hooks` must instantiate and render
+//! with zero `wasm-bindgen` runtime imports.
 //!
-//! Hooks link `reactive_graph`, which links wasm-bindgen runtime imports on
-//! `wasm32-unknown-unknown`. A dependency bump that adds an import outside
-//! the interpreter's tolerated shim set makes `WasmHost::headless` fail here,
-//! naming the import, instead of on a device.
+//! Hooks run directly on `leptoskit_reactive` rather than upstream
+//! `reactive_graph`, so pure native Wasm guests no longer pull in
+//! `wasm-bindgen` glue.
 
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
@@ -14,8 +14,20 @@ use leptoskit_wasm::WasmHost;
 #[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn compiled_hooks_guest_instantiates_and_renders_reactive_state() {
 	let path = std::env::var("LEPTOSKIT_HOOKS_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).expect("fixture wasm"))
-		.expect("a guest linking reactive_graph instantiates");
+	let bytes = std::fs::read(path).expect("fixture wasm");
+	let engine = wasmi::Engine::default();
+	let module = wasmi::Module::new(&engine, &bytes).expect("valid wasm module");
+	let wbg_imports: Vec<_> = module
+		.imports()
+		.filter(|imp| imp.module().contains("wbg") || imp.module().contains("wbindgen"))
+		.map(|imp| format!("{}::{}", imp.module(), imp.name()))
+		.collect();
+	assert!(
+		wbg_imports.is_empty(),
+		"hooks_guest must not link wasm-bindgen imports: {wbg_imports:?}"
+	);
+
+	let mut host = WasmHost::headless(&bytes).expect("a hooks guest instantiates cleanly");
 	host.start(320.0, 480.0).expect("the hooks guest mounts");
 	assert_eq!(texts(&host), ["Off", "Changes: 0"]);
 

@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
+use leptoskit_reactive::ReadSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ReadSignal;
-use reactive_graph::signal::RwSignal;
 
 /// Typed, synchronous host storage.
 ///

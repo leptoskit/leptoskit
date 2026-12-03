@@ -17,10 +17,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::owner::on_cleanup;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::on_cleanup;
+use leptoskit_reactive::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::EventTarget;

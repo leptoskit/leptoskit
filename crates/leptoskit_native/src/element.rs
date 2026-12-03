@@ -2458,7 +2458,7 @@ impl Element {
 	/// use leptoskit_native::FocusRequest;
 	/// use leptoskit_native::components::TextInput;
 	///
-	/// # reactive_graph::owner::Owner::new().with(|| {
+	/// # leptoskit_native::reactive::Owner::new().with(|| {
 	/// let to_code = FocusRequest::new();
 	/// let field = TextInput().aria_label("Code").focus_on(&to_code);
 	/// assert_eq!(field.props.focus_request, None);
@@ -2486,7 +2486,7 @@ impl Element {
 	/// use leptoskit_native::ScrollAlign;
 	/// use leptoskit_native::components::Text;
 	///
-	/// # reactive_graph::owner::Owner::new().with(|| {
+	/// # leptoskit_native::reactive::Owner::new().with(|| {
 	/// let to_notice = Reveal::new();
 	/// let notice = Text("Saved.").reveal_on(&to_notice, ScrollAlign::Nearest);
 	/// assert_eq!(notice.props.reveal, None);

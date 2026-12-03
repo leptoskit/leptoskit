@@ -862,6 +862,7 @@ mod tests {
 			state: Vec::new(),
 			calls: Vec::new(),
 			rpc: Vec::new(),
+			reactive_graph: None,
 		};
 		let events = vec![Event::Snapshot { snapshot }];
 		let response = app(&state)

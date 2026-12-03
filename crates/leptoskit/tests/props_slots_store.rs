@@ -9,10 +9,8 @@ use std::sync::atomic::Ordering;
 use leptoskit::prelude::*;
 use leptoskit::reactive::ArcStore;
 use leptoskit::reactive::Effect;
-use leptoskit::reactive::Get as _;
 use leptoskit::reactive::Owner;
 use leptoskit::reactive::Patch;
-use leptoskit::reactive::Set as _;
 use leptoskit::reactive::Store;
 use leptoskit::split::SplitLoaderError;
 

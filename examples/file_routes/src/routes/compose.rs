@@ -14,7 +14,7 @@ pub struct Compose {
 /// The editor.
 #[component]
 pub fn Page(navigation: &crate::routes::Navigation) -> Element {
-	let draft = reactive_graph::owner::use_context::<crate::Draft>()
+	let draft = leptoskit::reactive::use_context::<crate::Draft>()
 		.unwrap_or_default()
 		.0;
 	let value = draft.get();

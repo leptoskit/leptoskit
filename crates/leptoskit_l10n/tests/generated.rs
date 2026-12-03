@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use leptoskit_l10n::Locale;
-use reactive_graph::owner::Owner;
+use leptoskit_reactive::Owner;
 
 #[path = "fixtures/l10n.rs"]
 mod l10n;

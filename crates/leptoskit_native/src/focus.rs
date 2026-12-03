@@ -24,16 +24,16 @@
 //! 		.child(Button("Send code").on_press(move || to_code.request()))
 //! 		.child(TextInput().aria_label("Code").focus_on(&to_code))
 //! }
-//! # reactive_graph::owner::Owner::new().with(sign_in);
+//! # leptoskit_native::reactive::Owner::new().with(sign_in);
 //! ```
 
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::owner::Owner;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::Set;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use crate::remember::remember;
 

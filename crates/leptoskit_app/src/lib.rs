@@ -14,8 +14,7 @@ pub mod screen;
 #[cfg(feature = "server")]
 pub mod site;
 use leptoskit_deploy_console::hosted_protocol::AccountView;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 pub const SERVER: &str = match option_env!("LEPTOSKIT_APP_ORIGIN") {
 	Some(origin) => origin,
@@ -68,7 +67,7 @@ impl Shell {
 		self.busy.set(true);
 		self.output.set(String::new());
 		self.notice.set("Working…".into());
-		any_spawner::Executor::spawn_local(async move {
+		leptoskit_reactive::Executor::spawn_local(async move {
 			let result = client::request(&self.key.get_untracked(), &path, body).await;
 			match result {
 				Ok(value) => {
@@ -161,7 +160,7 @@ impl Shell {
 		self.measurement.set(serde_json::Value::Null);
 		self.measured_project.set(String::new());
 		#[cfg(all(target_arch = "wasm32", feature = "native"))]
-		any_spawner::Executor::spawn_local(async {
+		leptoskit_reactive::Executor::spawn_local(async {
 			let _ = client::save_key("").await;
 		});
 	}
@@ -199,9 +198,9 @@ pub fn start() {
 		leptos::mount::mount_to(target, DemoApp).forget();
 	} else {
 		// Mounting starts the executor; the console's chunk loads before it
-		// mounts, so start the executor here. `Err` means it already runs.
-		let _ = any_spawner::Executor::init_wasm_bindgen();
-		any_spawner::Executor::spawn_local(async move {
+		// mounts, so start the executor here.
+		leptoskit_reactive::Executor::init_wasm_bindgen();
+		leptoskit_reactive::Executor::spawn_local(async move {
 			if mount_console().await.is_err()
 				&& let Some(body) = document.and_then(|document| document.body())
 			{

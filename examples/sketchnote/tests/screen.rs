@@ -3,12 +3,12 @@
 
 use std::future::Future;
 
+use leptoskit::reactive::Get;
+use leptoskit::reactive::Owner;
 use leptoskit::remember::ScreenState;
 use leptoskit_canvist::Format;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
-use reactive_graph::traits::Get;
 use sketchnote_example::COLOURS;
 use sketchnote_example::NIBS;
 use sketchnote_example::Notebook;

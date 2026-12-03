@@ -182,6 +182,9 @@ pub(crate) fn arena_insert<T: Send + Sync + 'static>(
 		.insert(node, kind, defined_at, owner_meta, value);
 	if let Some(owner) = &owner {
 		owner.register_key(key);
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::on_cleanup(move || arena_dispose_at(key, defined_at));
 	}
 	observer::emit_created(node, kind, defined_at, owner.map(|o| o.id()));
 	key
@@ -216,6 +219,8 @@ pub(crate) fn arena_dispose(key: ArenaKey) {
 pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Location<'static>>) {
 	let removed = ARENA.write().remove(key, disposed_at);
 	if let Some((value, record)) = removed {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::remove(record.node);
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
 		observer::emit_disposed(&record);
@@ -666,6 +671,11 @@ pub fn provide_context<T: Send + Sync + 'static>(value: T) {
 			.lock()
 			.contexts
 			.insert(TypeId::of::<T>(), Arc::new(value));
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::provide_context(value);
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = value;
 	}
 }
 
@@ -682,6 +692,10 @@ pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 			return Some((*typed).clone());
 		}
 		current = node.parent.as_ref().and_then(Weak::upgrade);
+	}
+	#[cfg(feature = "leptos-bridge")]
+	if let Some(value) = crate::leptos_bridge::use_context::<T>() {
+		return Some(value);
 	}
 	None
 }
@@ -717,6 +731,11 @@ pub fn on_cleanup(fun: impl FnOnce() + Send + 'static) {
 		} else {
 			state.cleanups.push(Box::new(fun));
 		}
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::on_cleanup(fun);
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = fun;
 	}
 }
 

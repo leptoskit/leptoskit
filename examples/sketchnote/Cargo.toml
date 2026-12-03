@@ -28,7 +28,6 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 leptoskit_testing = { workspace = true }
-reactive_graph = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }

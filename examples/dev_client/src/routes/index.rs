@@ -32,7 +32,7 @@ pub fn session() -> Session {
 /// The phone's home screen.
 #[component]
 pub fn Page() -> Element {
-	let session = reactive_graph::owner::use_context::<Session>()
+	let session = leptoskit::reactive::use_context::<Session>()
 		.expect("the app provides the dev session before rendering");
 	home(session)
 }

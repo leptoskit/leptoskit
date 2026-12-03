@@ -1115,3 +1115,263 @@ where
 		changed
 	}
 }
+
+trait DynField<T>: Send + Sync {
+	fn dyn_track(&self);
+	fn dyn_notify(&self);
+	fn dyn_try_read(&self, fun: &mut dyn FnMut(&T)) -> bool;
+	fn dyn_try_write(&self, fun: &mut dyn FnMut(&mut T)) -> bool;
+	fn dyn_panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> !;
+}
+
+impl<S> DynField<S::Value> for S
+where
+	S: StoreAccess + Track + Notify + Send + Sync + 'static,
+	S::Value: Send + Sync + 'static,
+{
+	#[track_caller]
+	fn dyn_track(&self) {
+		Track::track(self);
+	}
+
+	#[track_caller]
+	fn dyn_notify(&self) {
+		Notify::notify(self);
+	}
+
+	fn dyn_try_read(&self, fun: &mut dyn FnMut(&S::Value)) -> bool {
+		self.try_read_level(|value| fun(value)).is_some()
+	}
+
+	fn dyn_try_write(&self, fun: &mut dyn FnMut(&mut S::Value)) -> bool {
+		self.try_write_level(|value| fun(value)).is_some()
+	}
+
+	fn dyn_panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> ! {
+		StoreAccess::panic_disposed(self, op, loc)
+	}
+}
+
+/// Type-erased, reference-counted reactive handle to any store or [`Subfield`]
+/// of type `T`.
+pub struct ArcField<T> {
+	inner: Arc<dyn DynField<T>>,
+}
+
+impl<T> Clone for ArcField<T> {
+	fn clone(&self) -> Self {
+		Self {
+			inner: Arc::clone(&self.inner),
+		}
+	}
+}
+
+impl<T> fmt::Debug for ArcField<T> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("ArcField").finish_non_exhaustive()
+	}
+}
+
+impl<T: Send + Sync + 'static> ArcField<T> {
+	/// Wraps any reactive store or [`Subfield`] handle into a type-erased
+	/// [`ArcField`].
+	pub fn new<S>(field: S) -> Self
+	where
+		S: StoreAccess<Value = T> + Track + Notify + Send + Sync + 'static,
+	{
+		Self {
+			inner: Arc::new(field),
+		}
+	}
+}
+
+impl<Inner, Prev, T, Read, Write> From<Subfield<Inner, Prev, T, Read, Write>> for ArcField<T>
+where
+	Inner: StoreAccess<Value = Prev>,
+	Prev: Send + Sync + 'static,
+	T: Send + Sync + 'static,
+	Read: Fn(&Prev) -> &T + Clone + Send + Sync + 'static,
+	Write: Fn(&mut Prev) -> &mut T + Clone + Send + Sync + 'static,
+{
+	fn from(field: Subfield<Inner, Prev, T, Read, Write>) -> Self {
+		Self::new(field)
+	}
+}
+
+impl<T: Send + Sync + 'static> From<ArcStore<T>> for ArcField<T> {
+	fn from(store: ArcStore<T>) -> Self {
+		Self::new(store)
+	}
+}
+
+impl<T: Send + Sync + 'static> From<Store<T>> for ArcField<T> {
+	fn from(store: Store<T>) -> Self {
+		Self::new(store)
+	}
+}
+
+impl<T: Send + Sync + 'static> Track for ArcField<T> {
+	#[track_caller]
+	fn track(&self) {
+		self.inner.dyn_track();
+	}
+}
+
+impl<T: Send + Sync + 'static> Notify for ArcField<T> {
+	#[track_caller]
+	fn notify(&self) {
+		self.inner.dyn_notify();
+	}
+}
+
+impl<T: Send + Sync + 'static> WithUntracked for ArcField<T> {
+	type Value = T;
+
+	fn try_with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		let mut fun = Some(fun);
+		let mut out = None;
+		self.inner.dyn_try_read(&mut |value| {
+			if let Some(f) = fun.take() {
+				out = Some(f(value));
+			}
+		});
+		out
+	}
+
+	#[track_caller]
+	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		let Some(out) = self.try_with_untracked(fun) else {
+			self.inner
+				.dyn_panic_disposed("with_untracked", Location::caller());
+		};
+		out
+	}
+}
+
+impl<T: Send + Sync + 'static> With for ArcField<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		self.inner.dyn_track();
+		self.try_with_untracked(fun)
+	}
+
+	#[track_caller]
+	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		let Some(out) = self.try_with(fun) else {
+			self.inner.dyn_panic_disposed("with", Location::caller());
+		};
+		out
+	}
+}
+
+impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcField<T> {
+	type Value = T;
+
+	fn try_get_untracked(&self) -> Option<Self::Value> {
+		self.try_with_untracked(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get_untracked(&self) -> Self::Value {
+		self.with_untracked(Clone::clone)
+	}
+}
+
+impl<T: Clone + Send + Sync + 'static> Get for ArcField<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_get(&self) -> Option<Self::Value> {
+		self.try_with(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get(&self) -> Self::Value {
+		self.with(Clone::clone)
+	}
+}
+
+impl<T: Send + Sync + 'static> Set for ArcField<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn set(&self, value: Self::Value) {
+		let mut value = Some(value);
+		let mut prev = None;
+		let written = self.inner.dyn_try_write(&mut |slot| {
+			if let Some(next) = value.take() {
+				prev = Some(mem::replace(slot, next));
+			}
+		});
+		drop(prev);
+		if written {
+			self.inner.dyn_notify();
+		}
+	}
+
+	#[track_caller]
+	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
+		let mut value = Some(value);
+		let mut prev = None;
+		let written = self.inner.dyn_try_write(&mut |slot| {
+			if let Some(next) = value.take() {
+				prev = Some(mem::replace(slot, next));
+			}
+		});
+		drop(prev);
+		if written {
+			self.inner.dyn_notify();
+			None
+		} else {
+			value
+		}
+	}
+}
+
+impl<T: Send + Sync + 'static> Update for ArcField<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
+		let mut fun = Some(fun);
+		if self.inner.dyn_try_write(&mut |slot| {
+			if let Some(f) = fun.take() {
+				f(slot);
+			}
+		}) {
+			self.inner.dyn_notify();
+		}
+	}
+
+	#[track_caller]
+	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
+		let mut fun = Some(fun);
+		let mut out = None;
+		let written = self.inner.dyn_try_write(&mut |slot| {
+			if let Some(f) = fun.take() {
+				out = Some(f(slot));
+			}
+		});
+		if written {
+			self.inner.dyn_notify();
+		}
+		out
+	}
+
+	#[track_caller]
+	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
+		let mut fun = Some(fun);
+		let mut changed = false;
+		let _ = self.inner.dyn_try_write(&mut |slot| {
+			if let Some(f) = fun.take() {
+				changed = f(slot);
+			}
+		});
+		if changed {
+			self.inner.dyn_notify();
+		}
+		changed
+	}
+}

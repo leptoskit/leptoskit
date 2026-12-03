@@ -5,7 +5,6 @@ use leptoskit::prelude::Set;
 use leptoskit::prelude::With;
 use leptoskit::store::ArcField;
 use leptoskit::store::ArcStore;
-use leptoskit::store::Patch;
 
 use crate::demo;
 use crate::theme;
@@ -35,7 +34,7 @@ pub enum Action {
 }
 
 /// The agent that answers the next prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub enum Agent {
 	/// Makes changes.
 	Build,
@@ -80,7 +79,7 @@ impl Agent {
 }
 
 /// The model answering prompts.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub struct Model {
 	/// The model's name.
 	pub name: String,
@@ -91,7 +90,7 @@ pub struct Model {
 }
 
 /// A conversation.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub struct Session {
 	/// The session's title, shown in its tab and the sidebar.
 	pub title: String,
@@ -102,7 +101,7 @@ pub struct Session {
 }
 
 /// One message in a session.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub enum Message {
 	/// What the user asked.
 	User(String),
@@ -118,7 +117,7 @@ pub enum Message {
 }
 
 /// One step of an agent's turn.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub enum Part {
 	/// Markdown prose.
 	Text(String),
@@ -141,7 +140,7 @@ pub enum Part {
 }
 
 /// One line of a diff.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub struct DiffLine {
 	/// The line's number in the file.
 	pub number: u32,
@@ -152,7 +151,7 @@ pub struct DiffLine {
 }
 
 /// How a diff line changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, reactive_stores::Patch)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, leptoskit::reactive::Patch)]
 pub enum Change {
 	/// Unchanged context.
 	Kept,
@@ -163,7 +162,7 @@ pub enum Change {
 }
 
 /// The command palette's state while it is open.
-#[derive(Debug, Clone, PartialEq, Eq, Default, reactive_stores::Patch)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, leptoskit::reactive::Patch)]
 pub struct Palette {
 	/// The search text.
 	pub query: String,
@@ -172,7 +171,7 @@ pub struct Palette {
 }
 
 /// The whole interface's state.
-#[derive(Debug, Clone, PartialEq, Eq, reactive_stores::Patch, reactive_stores::Store)]
+#[derive(Debug, Clone, PartialEq, Eq, leptoskit::reactive::Patch, leptoskit::reactive::Store)]
 pub struct Opencode {
 	/// The prompt's current text.
 	pub draft: String,

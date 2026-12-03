@@ -186,6 +186,7 @@ impl Analytics {
 		Snapshot {
 			host: None,
 			export: None,
+			reactive: capture_reactive_evidence(),
 			format_version: 1,
 			resource: self.0.resource.clone(),
 			started_unix_seconds: self.0.started,
@@ -309,4 +310,86 @@ pub(crate) fn valid_operation(value: &str) -> bool {
 		&& value
 			.bytes()
 			.all(|b| b.is_ascii_alphanumeric() || b"/:-_.*{}".contains(&b))
+}
+
+fn capture_reactive_evidence() -> Option<ReactiveEvidence> {
+	use leptoskit_reactive::flight_recorder::FlightEventKind;
+
+	let events = leptoskit_reactive::flight_recorder::snapshot();
+	if events.is_empty() {
+		return None;
+	}
+
+	let mut cycles_detected = 0_usize;
+	let mut use_after_disposes = 0_usize;
+	let recent = events
+		.iter()
+		.map(|event| {
+			match event.kind {
+				FlightEventKind::CycleDetected => cycles_detected += 1,
+				FlightEventKind::UseAfterDispose => use_after_disposes += 1,
+				_ => {}
+			}
+			ReactiveBreadcrumb {
+				seq: event.seq,
+				tx: event.tx.0,
+				kind: event.kind.as_str().to_owned(),
+				node: event.node.map(|id| id.0),
+				site_id: event.site_id.map(|id| id.0),
+				location: event.location.as_ref().map(ToString::to_string),
+				tag: event.tag.clone(),
+			}
+		})
+		.collect::<Vec<_>>();
+
+	Some(ReactiveEvidence {
+		total_events: recent.len(),
+		cycles_detected,
+		use_after_disposes,
+		recent,
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn snapshot_includes_zero_pii_reactive_flight_recorder_evidence() {
+		use leptoskit_reactive::prelude::*;
+
+		leptoskit_reactive::flight_recorder::clear();
+		let owner = Owner::new();
+		owner.with(|| {
+			let secret = RwSignal::new(String::from("alice@example.com"));
+			secret.set(String::from("bob@example.com"));
+		});
+
+		let analytics = Analytics::new(
+			Resource {
+				service: "web".into(),
+				environment: "test".into(),
+				release: "0.4.0".into(),
+				instance: "test-1".into(),
+			},
+			Limits::default(),
+			|| 1_700_000_000,
+		)
+		.expect("valid analytics config");
+
+		let snapshot = analytics.snapshot();
+		let reactive = snapshot
+			.reactive
+			.expect("snapshot carries reactive flight recorder evidence");
+		assert!(reactive.total_events >= 1);
+		assert!(reactive.recent.iter().any(|b| {
+			b.kind == "signal_set"
+				&& b.location
+					.as_deref()
+					.is_some_and(|l| l.contains("aggregate.rs:"))
+		}));
+		let serialized = serde_json::to_string(&reactive).expect("serialize reactive evidence");
+		assert!(!serialized.contains("alice@example.com"));
+		assert!(!serialized.contains("bob@example.com"));
+	}
 }

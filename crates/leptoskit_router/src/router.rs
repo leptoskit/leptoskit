@@ -6,10 +6,10 @@ use std::sync::PoisonError;
 
 use leptoskit_native::Element;
 use leptoskit_native::components::Pressable;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::GetUntracked;
-use reactive_graph::traits::Set;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::Set;
 
 use crate::Routable;
 
@@ -111,6 +111,7 @@ where
 
 	/// Goes to `to`, keeping the current route to come back to. Navigating to
 	/// the current route does nothing.
+	#[track_caller]
 	pub fn navigate(&self, to: impl Into<R>) {
 		let to = to.into();
 		let current = self.inner.current.get_untracked();
@@ -130,11 +131,19 @@ where
 			History::Browser(browser) => browser.push(&to.href()),
 		}
 
+		leptoskit_reactive::flight_recorder::record(
+			leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
+			leptoskit_reactive::graph::current_tx(),
+			Some(self.inner.current.id()),
+			Some(std::panic::Location::caller()),
+			None,
+		);
 		self.inner.current.set(to);
 	}
 
 	/// Goes to `to` in place of the current route, which back will not
 	/// return to.
+	#[track_caller]
 	pub fn replace(&self, to: impl Into<R>) {
 		let to = to.into();
 
@@ -143,6 +152,13 @@ where
 			browser.replace(&to.href());
 		}
 
+		leptoskit_reactive::flight_recorder::record(
+			leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
+			leptoskit_reactive::graph::current_tx(),
+			Some(self.inner.current.id()),
+			Some(std::panic::Location::caller()),
+			None,
+		);
 		self.inner.current.set(to);
 	}
 
@@ -161,17 +177,38 @@ where
 	/// Returns to the previous route, and says whether there was one. In a
 	/// browser this is the back button: the route changes when the browser
 	/// reports it, a moment later.
+	#[track_caller]
 	pub fn back(&self) -> bool {
 		match &self.inner.history {
 			History::Memory(earlier) => {
 				let previous = earlier.lock().unwrap_or_else(PoisonError::into_inner).pop();
 				previous.is_some_and(|previous| {
+					leptoskit_reactive::flight_recorder::record(
+						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
+						leptoskit_reactive::graph::current_tx(),
+						Some(self.inner.current.id()),
+						Some(std::panic::Location::caller()),
+						None,
+					);
 					self.inner.current.set(previous);
 					true
 				})
 			}
 			#[cfg(all(feature = "web", target_arch = "wasm32"))]
-			History::Browser(browser) => browser.back(),
+			History::Browser(browser) => {
+				if browser.back() {
+					leptoskit_reactive::flight_recorder::record(
+						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
+						leptoskit_reactive::graph::current_tx(),
+						Some(self.inner.current.id()),
+						Some(std::panic::Location::caller()),
+						None,
+					);
+					true
+				} else {
+					false
+				}
+			}
 		}
 	}
 
