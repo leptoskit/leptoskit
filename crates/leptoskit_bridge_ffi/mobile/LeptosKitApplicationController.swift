@@ -56,7 +56,7 @@ public final class LeptosKitApplicationController: UIViewController {
         NSLayoutConstraint.activate([
             chrome.content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             chrome.content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            chrome.content.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            chrome.content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
 
         if releases != nil {

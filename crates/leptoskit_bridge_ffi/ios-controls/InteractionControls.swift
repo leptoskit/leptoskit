@@ -75,6 +75,44 @@ extension UIKitControls {
         try selectionControls(renderer, controls, render: render)
         try valueControls(renderer, controls, render: render)
         try keyboardControls(renderer, host: host, controls: controls, render: render)
+        try keyboardViewportControls()
+    }
+
+    private func keyboardViewportControls() throws {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window?.rootViewController?.view.addSubview(host)
+        let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+        defer { renderer.close(); host.removeFromSuperview() }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func render(_ mutations: String) throws {
+            let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations)]}"
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+        }
+        try render("""
+        {"Create":{"id":1,"kind":"scroll_view","props":{}}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":320,"height":640}},
+        {"Create":{"id":2,"kind":"text_input","props":{}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"UpdateLayout":{"id":2,"x":16,"y":520,"width":288,"height":44}}
+        """)
+        guard let scroll = host.subviews.first as? UIScrollView,
+              let field = scroll.subviews.first(where: { $0 is UITextField }) as? UITextField else {
+            record(false, "keyboard viewport fixture creates a scroll view and editor")
+
+            return
+        }
+
+        record(field.becomeFirstResponder(), "the lower editor receives focus")
+        host.frame.size.height = 320
+        try render("""
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":320,"height":320}}
+        """)
+        record(scroll.bounds.contains(field.convert(field.bounds, to: scroll)),
+            "a shrinking viewport reveals the focused editor")
+        scroll.contentOffset = .zero
+        try render("")
+        record(scroll.contentOffset == .zero, "an unrelated render preserves manual scroll while editing")
     }
 
     private func selectionControls(
