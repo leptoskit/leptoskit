@@ -845,12 +845,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Map
 			| NativeKind::LivePhoto
 			| NativeKind::CanvistEditor => content.clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => gtk::Label::builder()
-				.wrap(true)
-				.wrap_mode(gtk::pango::WrapMode::WordChar)
-				.yalign(0.0)
-				.build()
-				.upcast(),
+			NativeKind::Text | NativeKind::TextRun => crate::text::Text::new().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
@@ -1645,8 +1640,8 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		widget.css_text.replace(css);
 	}
 
-	if let Ok(label) = widget.control.clone().downcast::<gtk::Label>() {
-		configure_label(&label, props);
+	if let Some(text) = widget.control.downcast_ref::<crate::text::Text>() {
+		configure_text(text, props);
 	}
 
 	if let Ok(button) = widget.control.clone().downcast::<gtk::Button>()
@@ -1788,37 +1783,14 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 	css
 }
 
-fn configure_label(label: &gtk::Label, props: &NativeProps) {
-	label.set_text(props.text.as_deref().unwrap_or(""));
-	label.set_justify(match props.text_align.unwrap_or_default() {
-		TextAlign::Start => gtk::Justification::Left,
-		TextAlign::Center => gtk::Justification::Center,
-		TextAlign::End => gtk::Justification::Right,
+fn configure_text(text: &crate::text::Text, props: &NativeProps) {
+	let style = props.text_style();
+	text.set_content(crate::text::TextContent {
+		text: props.text.clone().unwrap_or_default(),
+		font: crate::measure::font_with_italic(style, props.italic.unwrap_or(false)),
+		line_height: style.line_height,
+		align: props.text_align.unwrap_or_default(),
 	});
-	label.set_xalign(match props.text_align.unwrap_or_default() {
-		TextAlign::Start => 0.0,
-		TextAlign::Center => 0.5,
-		TextAlign::End => 1.0,
-	});
-
-	let font = crate::measure::font_with_italic(props.text_style(), props.italic.unwrap_or(false));
-	// New attributes lay the label out again, even when they are the same,
-	// so only a new font sets them.
-	let current = label
-		.attributes()
-		.and_then(|attrs| attrs.iterator().get(gtk::pango::AttrType::FontDesc))
-		.and_then(|attr| {
-			attr.downcast_ref::<gtk::pango::AttrFontDesc>()
-				.map(gtk::pango::AttrFontDesc::desc)
-		});
-
-	if current.as_ref() != Some(&font) {
-		let attrs = gtk::pango::AttrList::new();
-		attrs.insert(gtk::pango::AttrFontDesc::new(&font));
-		label.set_attributes(Some(&attrs));
-	}
-
-	label.layout().set_auto_dir(false);
 }
 
 fn configure_button(button: &gtk::Button, props: &NativeProps) {
