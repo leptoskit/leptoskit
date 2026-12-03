@@ -58,6 +58,12 @@ crate::local::local! {
 
 /// The node to keep in place of building the element `hash` names, or
 /// `None` to build it.
+///
+/// Inline, so an app's `memo` calls, which are generic and so compiled in the
+/// app's crate, look up their element without a call into this one: in the
+/// guest's interpreter, the call and its returned copy cost about as much as
+/// the lookup.
+#[inline]
 pub(crate) fn skip(hash: u64) -> Option<Kept> {
 	RENDER.with_borrow_mut(|render| {
 		let number = render.number;
