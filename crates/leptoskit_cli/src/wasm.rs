@@ -975,7 +975,15 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Optimizes a wasm guest in place: strips dead browser `wasm-bindgen`
-/// metadata/exports, then runs `wasm-opt -Oz` with `--strip-producers`.
+/// metadata/exports, then runs `wasm-opt -O3` with `--strip-producers`.
+///
+/// The guest runs under an interpreter that translates each function the
+/// first time it is called, so the flags favor speed and keep functions
+/// apart: binaryen's default of inlining any function into its only caller
+/// made the first showing of a screen translate code its frames never run.
+/// On leptoskit's screen benchmark, against `-Oz`, showing a screen the
+/// first time costs 14% fewer host instructions and creating 1,000 cards 6%
+/// fewer, scrolling is within 0.3%, and the module compresses no larger.
 ///
 /// # Errors
 ///
@@ -985,7 +993,8 @@ pub fn optimize_guest(wasm_path: &Path) -> Result<()> {
 	ensure_supported_binaryen()?;
 	strip_guest_metadata(wasm_path)?;
 	let status = Command::new("wasm-opt")
-		.arg("-Oz")
+		.arg("-O3")
+		.args(["--one-caller-inline-max-function-size", "0"])
 		.args(WASM_OPT_FEATURES)
 		.arg("--strip-producers")
 		.arg("--low-memory-unused")
