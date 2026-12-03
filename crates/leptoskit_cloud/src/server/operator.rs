@@ -1298,10 +1298,16 @@ async fn load_collectible_candidates(
 		let Some(org) = orgs.get(&account.organization_id) else {
 			continue;
 		};
+		// The subscription pays for the plan it was started on, whatever a
+		// grant gives the organisation meanwhile.
+		let Some(plan_slug) = account.subscribed_plan.clone() else {
+			continue;
+		};
 		let (overage_amount_minor, spend_cap_minor) = super::billing::pending_solana_overage(
 			cx.db(),
 			services.shipping(),
 			org,
+			&account,
 			&billing_period,
 		)
 		.await?;
@@ -1322,7 +1328,7 @@ async fn load_collectible_candidates(
 			previous_receipt: last_receipt.as_ref().map(|row| row.id.uuid()),
 			organization_id: org.id.uuid(),
 			organization_slug: org.slug.clone(),
-			plan_slug: org.plan.clone(),
+			plan_slug,
 			subscriber,
 			plan_pda,
 			billing_period: billing_period.clone(),

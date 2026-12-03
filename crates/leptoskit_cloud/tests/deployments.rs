@@ -645,6 +645,16 @@ async fn a_free_plan_stops_pushing_at_its_allowance() {
 }
 
 #[tokio::test]
+async fn an_unpaid_grant_stops_pushing_at_its_allowance() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(notifications::catalogue());
+	})
+	.await;
+	notifications::an_unpaid_grant_stops_pushing_at_its_allowance(&app).await;
+}
+
+#[tokio::test]
 async fn usage_is_counted_priced_and_capped() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;

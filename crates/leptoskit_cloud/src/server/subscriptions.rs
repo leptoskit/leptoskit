@@ -221,11 +221,14 @@ pub(crate) async fn subscription(
 		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewBilling)
 			.await?;
 	let services = services(cx.context())?;
-	let account = account(cx.db(), access.organization.id).await?;
-	let grant = plans::granted(cx.db(), services, access.organization.id, account.as_ref()).await?;
+	let mut organization = access.organization;
+	// A grant past its date that the sweeper hasn't ended yet is no plan.
+	plans::current(cx.db(), [&mut organization]).await?;
+	let account = account(cx.db(), organization.id).await?;
+	let grant = plans::granted(cx.db(), services, organization.id, account.as_ref()).await?;
 	Ok(build_subscription_summary(
 		services,
-		access.organization.plan.clone(),
+		organization.plan,
 		account.as_ref(),
 		grant,
 	))
@@ -651,10 +654,23 @@ fn plan_for(
 		.map(|plan| plan.id.as_str().to_owned())
 }
 
+/// Who bills `account`, and whether usage beyond what a plan includes is
+/// invoiced there ([`super::billing::metered_billing`]). A cap set where
+/// usage is metered can be above what a plan allows where it isn't, so a
+/// change in either is a reason to bring the cap down
+/// ([`clamp_cap_to_plan`]) even when the plan stays the same.
+fn billed_by(services: &Services, account: &BillingAccount) -> (Option<BillingProvider>, bool) {
+	(
+		provider_of(account),
+		super::billing::metered_billing(services.shipping(), Some(account)),
+	)
+}
+
 /// Brings `account`'s own spend cap down to the cap of `plan`, the one its
-/// organisation moves to, whenever metered billing isn't enabled for this
-/// provider or the destination plan is free. One that fits, or none at all,
-/// is left as it is.
+/// organisation is on, whenever metered billing isn't enabled for this
+/// provider or the plan is free. One that fits, or none at all, is left as
+/// it is. Called when the plan moves, and when the provider or whether it
+/// meters usage changes ([`billed_by`]).
 pub(crate) async fn clamp_cap_to_plan(
 	tx: &leptoskit_db::Tx,
 	services: &Services,
@@ -746,6 +762,7 @@ async fn apply(
 		}
 	}
 
+	let billed_before = billed_by(services, &account);
 	account.provider = Some(BillingProvider::Stripe.code().to_owned());
 	account.subscription = Some(subscription.id.clone());
 	account.status = Some(subscription.status.code().to_owned());
@@ -772,9 +789,9 @@ async fn apply(
 		.one(tx)
 		.await?;
 	let mut woke = false;
+	let moved = plans::settle(tx, &mut organization).await?;
 
-	if let Some(from) = plans::settle(tx, &mut organization).await? {
-		let target = format!("{from} to {}", organization.plan);
+	if moved.is_some() || billed_by(services, &account) != billed_before {
 		clamp_cap_to_plan(
 			tx,
 			services,
@@ -783,6 +800,10 @@ async fn apply(
 			&organization.plan,
 		)
 		.await?;
+	}
+
+	if let Some(from) = moved {
+		let target = format!("{from} to {}", organization.plan);
 		audit::record_provider(tx, "billing.plan_changed", organization_id, Some(target)).await?;
 		let suspended =
 			super::billing::suspend_for_plan_downgrade(tx, services, &organization).await?;
@@ -878,6 +899,7 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 		.all(services.db())
 		.await?;
 	let mut asked = 0;
+	let mut asked_about = Vec::with_capacity(unheard.len());
 
 	for mut account in unheard {
 		if let Some(id) = account.subscription.clone() {
@@ -888,11 +910,95 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 				// newer overdue accounts past `ASK_BATCH`.
 				let _ = account.save(services.db()).await;
 			}
+			asked_about.push(account.id);
+			asked += 1;
+		}
+	}
+
+	for account in misplaced(services, ASK_BATCH).await? {
+		if asked_about.contains(&account.id) {
+			continue;
+		}
+		if let Some(id) = account.subscription.as_deref() {
+			follow(services, config, id, None).await;
 			asked += 1;
 		}
 	}
 
 	Ok(asked)
+}
+
+/// Up to `most` running Stripe subscriptions whose organisation is not on
+/// the plan [`plans::decide`] gives it, so what was written about the
+/// subscription is not what it pays for: one written by an earlier release
+/// that kept no `subscribed_plan`, during a rollout. Asking the provider
+/// writes what it says and settles the organisation ([`apply`]).
+async fn misplaced(services: &Services, most: u64) -> rpc::Result<Vec<BillingAccount>> {
+	let db = services.db();
+	let mut found = Vec::new();
+	let mut cursor: Option<Id<BillingAccount>> = None;
+
+	loop {
+		let accounts = BillingAccount::query()
+			.filter(|row| {
+				let running = (row.provider.is_null()
+					| row.provider.eq(BillingProvider::Stripe.code()))
+					& row.subscription.is_not_null()
+					& (row.status.eq(SubscriptionStatus::Trialing.code())
+						| row.status.eq(SubscriptionStatus::Active.code())
+						| row.status.eq(SubscriptionStatus::PastDue.code()));
+				match cursor {
+					Some(after) => running & row.id.gt(after),
+					None => running,
+				}
+			})
+			.order_by(|row| row.id.asc())
+			.limit(EXPORT_CHUNK as u64)
+			.all(db)
+			.await?;
+		if accounts.is_empty() {
+			return Ok(found);
+		}
+		let page_len = accounts.len();
+		cursor = accounts.last().map(|row| row.id);
+		let ids: Vec<Id<Organization>> = accounts.iter().map(|row| row.organization_id).collect();
+		let written = Organization::query()
+			.filter(|row| row.id.in_list(ids))
+			.all(db)
+			.await?;
+		let mut decided = written.clone();
+		plans::current(db, decided.iter_mut()).await?;
+		let mut wrong: Vec<Id<Organization>> = written
+			.iter()
+			.zip(&decided)
+			.filter(|(written, decided)| written.plan != decided.plan)
+			.map(|(written, _)| written.id)
+			.collect();
+
+		// A grant past its date explains the difference, and the grant
+		// sweep that follows ends it: no reason to ask.
+		if !wrong.is_empty() {
+			let now = leptoskit_db::now();
+			let ending: Vec<Id<Organization>> = crate::tables::PlanGrant::query()
+				.filter(|row| row.organization_id.in_list(wrong.clone()) & row.expires_at.lte(now))
+				.all(db)
+				.await?
+				.into_iter()
+				.map(|grant| grant.organization_id)
+				.collect();
+			wrong.retain(|id| !ending.contains(id));
+		}
+		found.extend(
+			accounts
+				.into_iter()
+				.filter(|account| wrong.contains(&account.organization_id)),
+		);
+
+		if u64::try_from(found.len()).unwrap_or(u64::MAX) >= most || page_len < EXPORT_CHUNK {
+			found.truncate(usize::try_from(most).unwrap_or(usize::MAX));
+			return Ok(found);
+		}
+	}
 }
 
 /// Batch size for paginated metered-usage export queries.
@@ -947,13 +1053,9 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 		cursor = accounts.last().map(|row| row.id);
 
 		let org_ids: Vec<Id<Organization>> = accounts.iter().map(|a| a.organization_id).collect();
-		let orgs: HashMap<Id<Organization>, Organization> = Organization::query()
-			.filter(|row| row.id.in_list(org_ids))
-			.all(db)
-			.await?
-			.into_iter()
-			.map(|o| (o.id, o))
-			.collect();
+		// No overage is charged for a month in which the organisation held
+		// a grant at any moment, even once it has ended.
+		let granted = plans::held_grant(db, &org_ids, &month).await?;
 
 		for account in accounts {
 			if provider_of(&account) == Some(BillingProvider::Solana) {
@@ -962,20 +1064,21 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 			let Some(customer) = account.customer.as_deref() else {
 				continue;
 			};
-			if !plans::pays(&account) {
+			if !plans::pays(&account) || granted.contains(&account.organization_id) {
 				continue;
 			}
-			let Some(organization) = orgs.get(&account.organization_id) else {
-				continue;
-			};
-			let Some(plan) = catalogue
-				.plan(&organization.plan)
+			// The subscription pays for usage beyond the plan it was
+			// started on, never a granted one.
+			let Some(plan) = account
+				.subscribed_plan
+				.as_deref()
+				.and_then(|plan| catalogue.plan(plan))
 				.filter(|plan| plan.monthly.is_some_and(|monthly| monthly > 0))
 			else {
 				continue;
 			};
 
-			let org_id = organization.id;
+			let org_id = account.organization_id;
 			let usage_rows = metering::rows(db, org_id, &month).await?;
 			if usage_rows.is_empty() {
 				continue;
@@ -1656,6 +1759,9 @@ async fn commit_solana_subscription(
 		));
 	}
 
+	let billed_before = existing
+		.as_ref()
+		.map(|existing| billed_by(services, existing));
 	let subscription_ref = format!("solana:{}", args.subscription_pda);
 	let subscribed_plan = (!args.status.is_over()).then(|| args.plan_slug.clone());
 	let mut billing_account = match existing {
@@ -1705,9 +1811,13 @@ async fn commit_solana_subscription(
 		.one(cx.tx())
 		.await?;
 	let mut woke = false;
+	let moved = plans::settle(cx.tx(), &mut organization).await?;
 
-	if let Some(from) = plans::settle(cx.tx(), &mut organization).await? {
-		let change = format!("{from} to {}", organization.plan);
+	// A cap raised past the plan's own while Stripe metered usage doesn't
+	// carry over to a subscription that doesn't, even on the same plan.
+	if moved.is_some()
+		|| billed_before.is_some_and(|before| before != billed_by(services, &billing_account))
+	{
 		let allow_overages = services
 			.shipping()
 			.solana_payments
@@ -1721,6 +1831,10 @@ async fn commit_solana_subscription(
 			&organization.plan,
 		)
 		.await?;
+	}
+
+	if let Some(from) = moved {
+		let change = format!("{from} to {}", organization.plan);
 		audit::record(
 			cx.tx(),
 			&Actor::from(&access.caller),
@@ -2042,8 +2156,34 @@ pub(crate) async fn apply_synced_solana(
 			billing_account.cancel_at_period_end = Some(synced.cancel_at_period_end);
 
 			if !synced.status.is_over() {
+				// The plan the delegation pays for is the one the
+				// subscription is on: one written by an earlier release, or
+				// one that disagrees for any reason, is put right here.
+				let paid_for = config
+					.plan_slug_for_pda(&synced.plan_pda)
+					.map(str::to_owned);
+				if paid_for.is_none() || paid_for == billing_account.subscribed_plan {
+					billing_account.save(tx).await?;
+					return Ok(false);
+				}
+
+				billing_account.subscribed_plan = paid_for;
 				billing_account.save(tx).await?;
-				return Ok(false);
+				let mut organization = Organization::query()
+					.filter(|row| row.id.eq(organization_id))
+					.one(tx)
+					.await?;
+				let Some(from) = plans::settle(tx, &mut organization).await? else {
+					return Ok(false);
+				};
+				audit::record_provider(
+					tx,
+					"billing.solana_plan_changed",
+					organization_id,
+					Some(format!("{from} to {}", organization.plan)),
+				)
+				.await?;
+				return plans::moved(tx, &services, &organization).await;
 			}
 
 			billing_account.subscribed_plan = None;

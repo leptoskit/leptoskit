@@ -160,12 +160,65 @@ pub async fn usage(shop: &Shop<'_>) -> Value {
 		.json()
 }
 
+/// Puts `shop`'s organisation on `plan` as a running subscription to it
+/// would, without a provider: its billing account pays for `plan`, and the
+/// organisation is on what that decides. The plan column alone is not
+/// enough, since what is in force is worked out from grants and
+/// subscriptions.
 pub async fn put_on(shop: &Shop<'_>, plan: &str) {
+	use leptoskit_cloud::billing::SubscriptionStatus;
+	use leptoskit_cloud::tables::BillingAccount;
+	use leptoskit_cloud::tables::NewBillingAccount;
+
+	let system = shop.app.system();
 	let slug = shop.org.clone();
-	Organization::update()
+	let organization = Organization::query()
 		.filter(|organization| organization.slug.eq(slug.as_str()))
+		.one(&system)
+		.await
+		.expect("the organisation");
+	let id = organization.id;
+	let active = Some(SubscriptionStatus::Active.code().to_owned());
+
+	match BillingAccount::query()
+		.filter(|account| account.organization_id.eq(id))
+		.first(&system)
+		.await
+		.expect("the billing account")
+	{
+		Some(mut account) => {
+			account.status = active;
+			account.subscribed_plan = Some(plan.to_owned());
+			account.save(&system).await.expect("pay for the plan");
+		}
+		None => {
+			NewBillingAccount {
+				organization_id: id,
+				spend_cap: None,
+				customer: None,
+				subscription: None,
+				status: active,
+				period_end: None,
+				cancel_at_period_end: None,
+				provider: None,
+				solana_subscriber: None,
+				solana_plan_pda: None,
+				solana_delegation_pda: None,
+				solana_authority_pda: None,
+				solana_mint: None,
+				solana_tx_signature: None,
+				subscribed_plan: Some(plan.to_owned()),
+			}
+			.insert(&system)
+			.await
+			.expect("pay for the plan");
+		}
+	}
+
+	Organization::update()
+		.filter(|organization| organization.id.eq(id))
 		.set(|organization| organization.plan, plan.to_owned())
-		.run(&shop.app.system())
+		.run(&system)
 		.await
 		.expect("change the plan");
 }

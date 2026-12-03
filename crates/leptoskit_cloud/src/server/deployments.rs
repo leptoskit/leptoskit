@@ -1037,7 +1037,7 @@ pub(crate) async fn deploy(
 	config: DeployConfig,
 	host: Option<String>,
 ) -> rpc::Result<DeploymentSummary> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		organization,
@@ -1045,6 +1045,8 @@ pub(crate) async fn deploy(
 		Permission::Deploy,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let services = services(cx.context())?;
 	let shipping = services.shipping();
@@ -1210,7 +1212,10 @@ pub(crate) async fn preview_release(
 	let environment = environment(cx.db(), &project, environment_name).await?;
 	let services = services(cx.context())?;
 	let shipping = services.shipping();
-	let organization = &access.organization;
+	let mut organization = access.organization.clone();
+	// Priced on the plan in force now, not one an ended grant left behind.
+	super::plans::current(cx.db(), [&mut organization]).await?;
+	let organization = &organization;
 	let next = number(next_number(cx.db(), &environment).await?);
 	let environment_id = environment.id;
 	let placement = Placement::query()
@@ -1523,7 +1528,7 @@ pub(crate) async fn rollback(
 	environment_name: &str,
 	to: u64,
 ) -> rpc::Result<DeploymentSummary> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		organization,
@@ -1531,6 +1536,8 @@ pub(crate) async fn rollback(
 		Permission::Deploy,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let services = services(cx.context())?;
 	let target = by_number(cx.tx(), &environment, to).await?;
@@ -2885,7 +2892,7 @@ pub(crate) async fn wake_environment(
 	project: &str,
 	environment_name: &str,
 ) -> rpc::Result<crate::deployments::WakeResult> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		organization,
@@ -2893,6 +2900,8 @@ pub(crate) async fn wake_environment(
 		Permission::Deploy,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let services = services(cx.context())?;
 	let environment_id = environment.id;

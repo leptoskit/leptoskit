@@ -1084,6 +1084,25 @@ pub struct PlanGrant {
 	pub updated_at: Timestamp,
 }
 
+/// The last calendar month (UTC) in which an organisation held a plan
+/// grant, kept after the grant is deleted. No metered overage is charged
+/// for a month in which an organisation held a grant at any moment
+/// (`server::plans::held_grant`). One row per organisation, written when a
+/// grant is put and when one ends; it only moves forward.
+#[table(name = "grant_months")]
+pub struct GrantMonth {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// `YYYY-MM`, as metering writes a month.
+	#[db(min_len = 7, max_len = 7)]
+	pub month: String,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 /// Periodic object-storage metering cursor per organisation, so repeated
 /// sweeper passes prorate archive and log storage without double-counting or
 /// truncating sub-megabyte-month remainders.

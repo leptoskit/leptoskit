@@ -13,20 +13,38 @@
 //! events can't take an organisation off a grant that hasn't ended, and a
 //! grant ending can't take it off a subscription that still pays.
 //!
+//! A grant that has ended decides nothing, swept or not. The sweeper ends
+//! every grant past its date before it exports usage or enforces limits
+//! ([`sweep`]); a mutation that checks a limit or a cap against an
+//! organisation settles it first, in its own transaction
+//! ([`settle_for_check`]); and an answer that only reads puts the
+//! organisation on the plan [`decide`] answers in memory ([`current`])
+//! rather than trusting the stored column.
+//!
 //! Grants come from an operator ([`grant_plan`]), from a redeemed invite
 //! that carries a plan ([`offer_invite_plan`]), or as the trial a new
 //! personal organisation starts with when the control plane has one
 //! ([`Trial`], [`start_trial`]). A grant that ends, on its date
-//! ([`sweep`]) or revoked, is deleted; the audit log keeps what it was. A
-//! person has one personal organisation, ever, so one trial.
+//! ([`sweep`]), revoked, or replaced, is deleted; the audit log keeps what
+//! it was. A person has one personal organisation, ever, so one trial.
 //!
 //! On a plan with a monthly price, nobody pays for usage beyond what the
 //! plan includes while the organisation has a grant and no subscription
 //! runs, so its spend cap is zero (`billing::CapBasis`). A plan priced by
 //! agreement, with no monthly price, keeps the catalogue's own limits and
 //! cap: that is how an operator gives an organisation no limits.
+//!
+//! What a subscription charges never follows a grant. Its own fee is the
+//! plan it pays for ([`BillingAccount::subscribed_plan`]): the provider's
+//! price on Stripe, and on Solana that plan's base fee through its
+//! delegation. Metered overage is charged on neither for a calendar month
+//! in which the organisation held a grant at any moment, however the month
+//! ends ([`held_grant`]); outside such months it is priced on the
+//! subscribed plan, as it was before grants. A grant's row is deleted when
+//! it ends, so the last month it was held in is kept in `grant_months`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 use leptoskit_auth::Account;
 use leptoskit_db::Id;
@@ -39,6 +57,7 @@ use super::audit;
 use super::audit::Actor;
 use super::identity::client;
 use super::jobs;
+use super::metering;
 use super::personal::STARTING_PLAN;
 use super::services;
 use crate::billing::GrantedPlan;
@@ -49,7 +68,9 @@ use crate::operator::PlanGrantSummary;
 use crate::tables::BillingAccount;
 use crate::tables::CloudInvite;
 use crate::tables::CloudInviteRedemption;
+use crate::tables::GrantMonth;
 use crate::tables::NewCloudInviteRedemption;
+use crate::tables::NewGrantMonth;
 use crate::tables::NewPlanGrant;
 use crate::tables::Organization;
 use crate::tables::PlanGrant;
@@ -57,6 +78,13 @@ use crate::tables::PlanGrant;
 /// How many organisations one listing reads at once, below SQLite's limit
 /// on bound parameters.
 const ORGANIZATION_BATCH: usize = 500;
+
+/// The most batches of expired grants one sweep ends, each of
+/// `ShippingSettings::sweep_batch` grants: 10,000 at the default batch of
+/// 200. Past it the rest wait for the next sweep, and decide nothing in the
+/// meantime: every decision reads [`decide`] or [`held_grant`], which treat
+/// a grant past its date as ended whether or not it has been swept.
+const SWEEP_ROUNDS: u32 = 50;
 
 /// The trial every new personal organisation starts with: a grant of
 /// `plan` for `days` days. The control plane refuses to start with a plan
@@ -84,7 +112,8 @@ pub(crate) fn decide<'a>(
 }
 
 /// Whether `grant` hasn't ended at `now`.
-fn is_live(grant: &PlanGrant, now: Timestamp) -> bool {
+#[must_use]
+pub(crate) fn is_live(grant: &PlanGrant, now: Timestamp) -> bool {
 	grant.expires_at.is_none_or(|end| end > now)
 }
 
@@ -129,6 +158,181 @@ async fn account_of(
 		.await
 }
 
+/// The grant `organization` holds now, leaving out one past its date that
+/// the sweeper hasn't ended yet.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn live_grant(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+) -> leptoskit_db::Result<Option<PlanGrant>> {
+	let now = leptoskit_db::now();
+	Ok(grant_of(db, organization)
+		.await?
+		.filter(|grant| is_live(grant, now)))
+}
+
+/// Puts each of `organizations` on the plan [`decide`] answers now, in
+/// memory only: what an answer that only reads, and a check made outside a
+/// mutation, go by while a grant past its date waits for the sweeper.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn current<'a>(
+	db: &impl leptoskit_db::Read,
+	organizations: impl IntoIterator<Item = &'a mut Organization>,
+) -> leptoskit_db::Result<()> {
+	let mut organizations: Vec<&mut Organization> = organizations.into_iter().collect();
+	let ids: Vec<Id<Organization>> = organizations
+		.iter()
+		.map(|organization| organization.id)
+		.collect();
+	let mut grants = HashMap::with_capacity(ids.len());
+	let mut accounts = HashMap::with_capacity(ids.len());
+
+	for chunk in ids.chunks(ORGANIZATION_BATCH) {
+		for grant in PlanGrant::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			grants.insert(grant.organization_id, grant);
+		}
+		for account in BillingAccount::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			accounts.insert(account.organization_id, account);
+		}
+	}
+
+	let now = leptoskit_db::now();
+
+	for organization in &mut organizations {
+		let plan = decide(
+			grants.get(&organization.id),
+			accounts.get(&organization.id),
+			now,
+		);
+
+		if plan != organization.plan {
+			plan.clone_into(&mut organization.plan);
+		}
+	}
+
+	Ok(())
+}
+
+/// The last moment `grant` was held, as of `now`: `now` while it lasts,
+/// else the moment before it ended.
+fn last_held(grant: &PlanGrant, now: Timestamp) -> Timestamp {
+	match grant.expires_at {
+		Some(end) if end <= now => end - chrono::TimeDelta::microseconds(1),
+		_ => now,
+	}
+}
+
+/// Whether an organisation holding `grant`, with `mark` the last month it
+/// is recorded to have held one in, held a grant at any moment in `month`
+/// as of `now`. The mark keeps only the last month; months before it are
+/// known only while the grant's row lasts, which is all any caller asks
+/// about, since overage is only exported and collected for the month that
+/// is running.
+fn held_in(
+	grant: Option<&PlanGrant>,
+	mark: Option<&GrantMonth>,
+	month: &str,
+	now: Timestamp,
+) -> bool {
+	mark.is_some_and(|mark| mark.month == month)
+		|| grant.is_some_and(|grant| {
+			metering::period(grant.created_at).as_str() <= month
+				&& month <= metering::period(last_held(grant, now)).as_str()
+		})
+}
+
+/// The organisations among `organizations` that held a plan grant at any
+/// moment in `month` (`YYYY-MM`): a grant they still have, live or past its
+/// date and not swept, or one that ended in it. No metered overage is
+/// charged to them for that month, on Stripe or on Solana.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn held_grant(
+	db: &impl leptoskit_db::Read,
+	organizations: &[Id<Organization>],
+	month: &str,
+) -> leptoskit_db::Result<HashSet<Id<Organization>>> {
+	let now = leptoskit_db::now();
+	let mut grants = HashMap::new();
+	let mut marks = HashMap::new();
+
+	for chunk in organizations.chunks(ORGANIZATION_BATCH) {
+		for grant in PlanGrant::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			grants.insert(grant.organization_id, grant);
+		}
+		for mark in GrantMonth::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			marks.insert(mark.organization_id, mark);
+		}
+	}
+
+	Ok(organizations
+		.iter()
+		.copied()
+		.filter(|id| held_in(grants.get(id), marks.get(id), month, now))
+		.collect())
+}
+
+/// Records that `organization` held a grant in the month of `at`, unless a
+/// later month is recorded already.
+async fn mark_held(
+	tx: &Tx,
+	organization: Id<Organization>,
+	at: Timestamp,
+) -> leptoskit_db::Result<()> {
+	let month = metering::period(at);
+
+	match GrantMonth::query()
+		.filter(|row| row.organization_id.eq(organization))
+		.first(tx)
+		.await?
+	{
+		Some(mark) if mark.month >= month => Ok(()),
+		Some(mut mark) => {
+			mark.month = month;
+			mark.save(tx).await
+		}
+		None => {
+			NewGrantMonth {
+				organization_id: organization,
+				month,
+			}
+			.insert(tx)
+			.await?;
+			Ok(())
+		}
+	}
+}
+
+/// Deletes `grant`, an ending grant, keeping the month it was last held in.
+async fn remove(tx: &Tx, grant: PlanGrant, now: Timestamp) -> leptoskit_db::Result<()> {
+	mark_held(tx, grant.organization_id, last_held(&grant, now)).await?;
+	grant.destroy(tx).await
+}
+
 /// Puts `organization` on the plan [`decide`] answers, when it isn't on
 /// it, and answers the plan it was on before. When `organization` holds an
 /// expired grant that hasn't been swept yet, deletes it and writes the same
@@ -166,7 +370,7 @@ async fn settle_at(
 
 	if let Some(expired) = grant.filter(|grant| !is_live(grant, now)) {
 		let ended = describe(&expired);
-		expired.destroy(tx).await?;
+		remove(tx, expired, now).await?;
 		audit::record_organization_system(
 			tx,
 			"plan_grant.expire",
@@ -180,12 +384,48 @@ async fn settle_at(
 	Ok(from)
 }
 
+/// Puts `organization` on the plan [`decide`] answers before a mutation
+/// checks a limit or a cap against it, in the mutation's own transaction,
+/// and does what a move means ([`moved`]), waking workers once the
+/// transaction commits when it should. A grant past its date is ended here
+/// as the sweeper would end it, so no check decides by it.
+///
+/// # Errors
+///
+/// [`rpc::Error::Contended`] on a concurrent unique-key race, or when the
+/// database fails.
+pub(crate) async fn settle_for_check(
+	cx: &rpc::MutationCx,
+	organization: &mut Organization,
+) -> rpc::Result<()> {
+	let services = services(cx.context())?;
+
+	if settle(cx.tx(), organization)
+		.await
+		.map_err(super::retry_conflict)?
+		.is_none()
+	{
+		return Ok(());
+	}
+
+	if moved(cx.tx(), services, organization).await? {
+		let waker = services.clone();
+		cx.after_commit(async move { jobs::wake(&waker) });
+	}
+
+	Ok(())
+}
+
 /// What a grant's beginning or end does once [`settle`] moved the plan: an
 /// own cap above the new plan's is brought down where usage beyond the
 /// plan isn't invoiced, environments the plan no longer allows are put to
 /// sleep, and ones it allows again are woken. Nothing is deleted. Answers
 /// whether workers should be woken.
-async fn moved(tx: &Tx, services: &Services, organization: &Organization) -> rpc::Result<bool> {
+pub(crate) async fn moved(
+	tx: &Tx,
+	services: &Services,
+	organization: &Organization,
+) -> rpc::Result<bool> {
 	if let Some(mut account) = account_of(tx, organization.id).await? {
 		let metered = super::billing::metered_billing(services.shipping(), Some(&account));
 		super::subscriptions::clamp_cap_to_plan(
@@ -214,21 +454,39 @@ struct Terms {
 	invite: Option<Id<CloudInvite>>,
 }
 
+/// What putting a grant did.
+struct Put {
+	/// The grant now in force.
+	grant: PlanGrant,
+	/// The plan the organisation was on before, when it moved.
+	from: Option<String>,
+	/// The live grant it replaced, described for the audit log.
+	replaced: Option<String>,
+}
+
 /// Puts `terms` on `organization` in place of any grant it has, and
-/// settles its plan. Answers the grant, and the plan the organisation was
-/// on before when it moved.
+/// settles its plan. A grant past its date ends first as the sweeper would
+/// end it, with its `plan_grant.expire` entry; a live one is replaced.
 async fn put_in_tx(
 	tx: &Tx,
 	organization: &mut Organization,
 	terms: Terms,
-) -> leptoskit_db::Result<(PlanGrant, Option<String>)> {
-	if let Some(existing) = grant_of(tx, organization.id).await? {
-		existing.destroy(tx).await?;
-	}
+) -> leptoskit_db::Result<Put> {
+	let now = leptoskit_db::now();
+	let before = organization.plan.clone();
+	settle_at(tx, organization, now).await?;
+	let replaced = match grant_of(tx, organization.id).await? {
+		Some(live) => {
+			let described = describe(&live);
+			remove(tx, live, now).await?;
+			Some(described)
+		}
+		None => None,
+	};
 
 	let expires_at = terms
 		.days
-		.map(|days| leptoskit_db::now() + chrono::TimeDelta::days(i64::from(days)));
+		.map(|days| now + chrono::TimeDelta::days(i64::from(days)));
 	let grant = NewPlanGrant {
 		organization_id: organization.id,
 		plan: terms.plan,
@@ -240,17 +498,20 @@ async fn put_in_tx(
 	}
 	.insert(tx)
 	.await?;
-	let from = settle(tx, organization).await?;
-	Ok((grant, from))
+	mark_held(tx, organization.id, now).await?;
+	settle_at(tx, organization, now).await?;
+	let from = (organization.plan != before).then_some(before);
+	Ok(Put {
+		grant,
+		from,
+		replaced,
+	})
 }
 
 /// [`put_in_tx`] inside a serializable RPC mutation, retrying on a concurrent
-/// unique-key race on `plan_grants(organization_id)`.
-async fn put(
-	tx: &Tx,
-	organization: &mut Organization,
-	terms: Terms,
-) -> rpc::Result<(PlanGrant, Option<String>)> {
+/// unique-key race on `plan_grants(organization_id)` or
+/// `grant_months(organization_id)`.
+async fn put(tx: &Tx, organization: &mut Organization, terms: Terms) -> rpc::Result<Put> {
 	put_in_tx(tx, organization, terms)
 		.await
 		.map_err(super::retry_conflict)
@@ -349,6 +610,44 @@ pub(crate) async fn record_redemption(
 	Ok(())
 }
 
+/// Records the redemption of every invite an admission (`cloud_grants`)
+/// names that has none, and answers how many it recorded. An earlier
+/// release admitted accounts by invite without recording a redemption, so
+/// one it admits while a rollout runs could redeem the same invite again;
+/// the sweeper runs this to close that. Running it again records nothing.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn repair_redemptions(db: &leptoskit_db::Db) -> leptoskit_db::Result<u32> {
+	use leptoskit_db::Connection as _;
+	use leptoskit_db::Dialect;
+
+	let id = match db.dialect() {
+		Dialect::Postgres => "gen_random_uuid()",
+		Dialect::Sqlite => "randomblob(16)",
+	};
+	let sql = format!(
+		r#"INSERT INTO "cloud_invite_redemptions" ("id", "invite_id", "account_id", "created_at")
+SELECT {id}, "cloud_grants"."invite_id", "cloud_grants"."account_id", "cloud_grants"."created_at"
+FROM "cloud_grants"
+WHERE "cloud_grants"."invite_id" IS NOT NULL
+	AND EXISTS (
+		SELECT 1 FROM "cloud_invites" WHERE "cloud_invites"."id" = "cloud_grants"."invite_id"
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM "cloud_invite_redemptions"
+		WHERE "cloud_invite_redemptions"."invite_id" = "cloud_grants"."invite_id"
+			AND "cloud_invite_redemptions"."account_id" = "cloud_grants"."account_id"
+	)
+ON CONFLICT DO NOTHING"#
+	);
+	let recorded = db
+		.execute(leptoskit_db::Statement::new(sql, Vec::new()))
+		.await?;
+	Ok(u32::try_from(recorded).unwrap_or(u32::MAX))
+}
+
 /// Whether an invite's or admission's plan may be placed on an organisation
 /// holding `grant` and `account` at `now`: replaces a trial or an expired
 /// unswept grant, never a live operator or invite grant, and never over a
@@ -408,7 +707,7 @@ pub(crate) async fn offer_invite_plan(
 		});
 	}
 
-	let (_, from) = put(
+	let Put { from, .. } = put(
 		tx,
 		organization,
 		Terms {
@@ -463,36 +762,46 @@ pub(crate) async fn granted(
 	}))
 }
 
-/// Ends every grant past its date, up to a sweep's batch, and puts each
-/// organisation back on the plan [`decide`] answers. Answers how many
-/// ended, and whether workers should be woken.
+/// Ends every grant past its date, a batch at a time until none is left or
+/// [`SWEEP_ROUNDS`] batches have been ended, and puts each organisation
+/// back on the plan [`decide`] answers. Answers how many ended, and whether
+/// workers should be woken.
 ///
 /// # Errors
 ///
 /// When the database fails.
 pub(crate) async fn sweep(services: &Services) -> rpc::Result<(u32, bool)> {
-	let now = leptoskit_db::now();
-	let ended = PlanGrant::query()
-		.filter(|row| row.expires_at.lte(now))
-		.order_by(|row| row.expires_at.asc())
-		.limit(services.shipping().settings.sweep_batch())
-		.all(services.db())
-		.await?;
+	let batch = services.shipping().settings.sweep_batch();
 	let mut count = 0;
 	let mut wake = false;
 
-	for candidate in ended {
-		let id = candidate.id;
-		let owned = services.clone();
-		let outcome = jobs::serializable(services.db(), move |tx| {
-			let services = owned.clone();
-			Box::pin(async move { end(tx, &services, id).await })
-		})
-		.await?;
+	for _ in 0..SWEEP_ROUNDS {
+		let now = leptoskit_db::now();
+		let ended = PlanGrant::query()
+			.filter(|row| row.expires_at.lte(now))
+			.order_by(|row| row.expires_at.asc())
+			.limit(batch)
+			.all(services.db())
+			.await?;
+		let found = ended.len();
 
-		if let Some(woke) = outcome {
-			count += 1;
-			wake |= woke;
+		for candidate in ended {
+			let id = candidate.id;
+			let owned = services.clone();
+			let outcome = jobs::serializable(services.db(), move |tx| {
+				let services = owned.clone();
+				Box::pin(async move { end(tx, &services, id).await })
+			})
+			.await?;
+
+			if let Some(woke) = outcome {
+				count += 1;
+				wake |= woke;
+			}
+		}
+
+		if u64::try_from(found).unwrap_or(u64::MAX) < batch {
+			break;
 		}
 	}
 
@@ -515,7 +824,10 @@ async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Opt
 		.filter(|row| row.id.eq(organization_id))
 		.one(tx)
 		.await?;
-	let woke = match settle_at(tx, &mut organization, now).await? {
+	let woke = match settle_at(tx, &mut organization, now)
+		.await
+		.map_err(super::retry_conflict)?
+	{
 		Some(_) => moved(tx, services, &organization).await?,
 		None => false,
 	};
@@ -617,10 +929,11 @@ pub(crate) async fn grant_plan(
 	check_days(days)?;
 	let note = super::operator::check_note(&note, MAX_GRANT_NOTE_LEN)?;
 	let mut organization = organization_named(cx.tx(), organization).await?;
-	let replaced = grant_of(cx.tx(), organization.id)
-		.await?
-		.map(|grant| describe(&grant));
-	let (grant, from) = put(
+	let Put {
+		grant,
+		from,
+		replaced,
+	} = put(
 		cx.tx(),
 		&mut organization,
 		Terms {
@@ -676,7 +989,9 @@ pub(crate) async fn revoke_plan_grant(
 	})?;
 	let revoked = summary(&grant, &organization.slug);
 	let described = describe(&grant);
-	grant.destroy(cx.tx()).await?;
+	remove(cx.tx(), grant, leptoskit_db::now())
+		.await
+		.map_err(super::retry_conflict)?;
 	let woke = match settle(cx.tx(), &mut organization).await? {
 		Some(_) => moved(cx.tx(), services, &organization).await?,
 		None => false,
@@ -848,5 +1163,54 @@ mod tests {
 		assert!(!may_replace(None, Some(&paying), now));
 		assert!(!may_replace(Some(&trial), Some(&paying), now));
 		assert!(!may_replace(Some(&expired_operator), Some(&paying), now));
+	}
+
+	fn at(month: u32, day: u32, hour: u32) -> Timestamp {
+		use chrono::TimeZone as _;
+		chrono::Utc
+			.with_ymd_and_hms(2026, month, day, hour, 0, 0)
+			.single()
+			.expect("a time")
+	}
+
+	fn mark(month: &str) -> GrantMonth {
+		GrantMonth {
+			id: Id::new(),
+			organization_id: Id::new(),
+			month: month.to_owned(),
+			created_at: leptoskit_db::now(),
+			updated_at: leptoskit_db::now(),
+		}
+	}
+
+	#[test]
+	fn a_month_with_a_grant_in_it_stays_known_once_the_grant_ends() {
+		let now = at(12, 15, 12);
+		let since = |grant: &mut PlanGrant, month| grant.created_at = at(month, 1, 9);
+
+		// Held now, and in every month since it began.
+		let mut lasting = grant("team", None);
+		since(&mut lasting, 10);
+		assert!(held_in(Some(&lasting), None, "2026-12", now));
+		assert!(held_in(Some(&lasting), None, "2026-11", now));
+		assert!(!held_in(Some(&lasting), None, "2026-09", now));
+
+		// Ended this month and not swept yet: this month had it.
+		let mut ended_now = grant("team", Some(at(12, 2, 0)));
+		since(&mut ended_now, 11);
+		assert!(held_in(Some(&ended_now), None, "2026-12", now));
+
+		// Ended at the very start of this month: the last moment it was held
+		// was last month's.
+		let mut ended_before = grant("team", Some(at(12, 1, 0)));
+		since(&mut ended_before, 11);
+		assert_eq!(metering::period(last_held(&ended_before, now)), "2026-11");
+		assert!(!held_in(Some(&ended_before), None, "2026-12", now));
+		assert!(held_in(Some(&ended_before), None, "2026-11", now));
+
+		// Once the row is gone, only the mark says so.
+		assert!(held_in(None, Some(&mark("2026-12")), "2026-12", now));
+		assert!(!held_in(None, Some(&mark("2026-11")), "2026-12", now));
+		assert!(!held_in(None, None, "2026-12", now));
 	}
 }

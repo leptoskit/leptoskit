@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "0a9015d939f46d6d8ab856f5072e39b35a68745541e42f831b31b764b4e9498d",
+  "admin_schema_json": "7809d32ad72197e69f9400fc3b6f6ac774edb17fdf09a3bdeaec163dcf695d77",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -74,6 +74,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
+      "grant_months_organization_id_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -216,6 +217,7 @@ expression: snapshot
       "event_definitions",
       "event_schemas",
       "events",
+      "grant_months",
       "group_types",
       "groups",
       "idp_assertions",
@@ -313,8 +315,8 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 306,
-    "sql_sha256": "72a97863a906872ff1a226d79e40a3b7068bf532905fcf5354114e7e12a91c9a"
+    "objects": 308,
+    "sql_sha256": "59852826bc28280d3f7e92f01d17a0073be3fd20e58b4079272a45d1e1f451f3"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -395,7 +397,7 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "a97b38784900bbc0c284debb75596cc7ffa5a5a4f8e91875047d19e6b94a287b",
+  "fingerprint": "49a06ffcf8c98e0867f1c7f2ed6926383a6180ce7aec73aecda3e3fb2a14e7cf",
   "format": 7,
   "site_sqlite_master": {
     "names": [
@@ -467,6 +469,7 @@ expression: snapshot
       "events_name_timestamp_idx",
       "events_session_id_idx",
       "events_timestamp_idx",
+      "grant_months_organization_id_key",
       "idp_assertions_expires_at_idx",
       "idp_assertions_jti_hash_key",
       "idp_authorizations_code_hash_key",
@@ -609,6 +612,7 @@ expression: snapshot
       "event_definitions",
       "event_schemas",
       "events",
+      "grant_months",
       "group_types",
       "groups",
       "idp_assertions",
@@ -706,7 +710,7 @@ expression: snapshot
       "live_wakes_insert",
       "live_wakes_update"
     ],
-    "objects": 306,
-    "sql_sha256": "72a97863a906872ff1a226d79e40a3b7068bf532905fcf5354114e7e12a91c9a"
+    "objects": 308,
+    "sql_sha256": "59852826bc28280d3f7e92f01d17a0073be3fd20e58b4079272a45d1e1f451f3"
   }
 }

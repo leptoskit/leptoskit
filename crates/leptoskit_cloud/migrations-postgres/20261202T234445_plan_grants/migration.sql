@@ -16,6 +16,26 @@ admitted or to receive the plan the invite carries. Kept after any plan
 grant expires or is revoked so one account redeems a given invite at most
 once.';
 
+CREATE TABLE "grant_months" (
+	"id" uuid NOT NULL,
+	"organization_id" uuid NOT NULL,
+	"month" text NOT NULL,
+	"created_at" timestamptz NOT NULL,
+	"updated_at" timestamptz NOT NULL,
+	CONSTRAINT "grant_months_pkey" PRIMARY KEY ("id"),
+	CONSTRAINT "grant_months_month_length" CHECK (char_length("month") >= 7 AND char_length("month") <= 7)
+);
+
+CREATE UNIQUE INDEX "grant_months_organization_id_key" ON "grant_months" ("organization_id");
+
+COMMENT ON TABLE "grant_months" IS 'The last calendar month (UTC) in which an organisation held a plan
+grant, kept after the grant is deleted. No metered overage is charged
+for a month in which an organisation held a grant at any moment
+(`server::plans::held_grant`). One row per organisation, written when a
+grant is put and when one ends; it only moves forward.';
+
+COMMENT ON COLUMN "grant_months"."month" IS '`YYYY-MM`, as metering writes a month.';
+
 CREATE TABLE "plan_grants" (
 	"id" uuid NOT NULL,
 	"organization_id" uuid NOT NULL,
@@ -60,6 +80,8 @@ ALTER TABLE "cloud_invites" ADD COLUMN "plan" varchar(40);
 ALTER TABLE "cloud_invites" ADD COLUMN "plan_days" bigint;
 
 ALTER TABLE "cloud_invite_redemptions" ADD CONSTRAINT "cloud_invite_redemptions_invite_id_fkey" FOREIGN KEY ("invite_id") REFERENCES "cloud_invites" ("id") ON DELETE CASCADE;
+
+ALTER TABLE "grant_months" ADD CONSTRAINT "grant_months_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations" ("id") ON DELETE CASCADE;
 
 ALTER TABLE "plan_grants" ADD CONSTRAINT "plan_grants_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations" ("id") ON DELETE CASCADE;
 

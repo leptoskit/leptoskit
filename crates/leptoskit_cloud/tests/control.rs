@@ -254,6 +254,78 @@ async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 	grants::concurrent_grant_and_invite_mutations_retry_unique_races(&app).await;
 }
 
+#[tokio::test]
+async fn an_ended_grant_decides_nothing_before_it_is_swept() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::an_ended_grant_decides_nothing_before_it_is_swept(&app).await;
+}
+
+#[tokio::test]
+async fn a_backlog_of_ended_grants_is_ended_in_one_sweep() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_a_row_a_batch(&till)).await;
+	grants::a_backlog_of_ended_grants_is_ended_in_one_sweep(&app).await;
+}
+
+#[tokio::test]
+async fn usage_on_a_trial_is_not_charged_once_a_subscription_starts() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_trial_and_solana(&till, &solana),
+	)
+	.await;
+	grants::usage_on_a_trial_is_not_charged_once_a_subscription_starts(&app, &till, &solana).await;
+}
+
+#[tokio::test]
+async fn a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_stripe_and_fixed_solana(&till, &solana),
+	)
+	.await;
+	grants::a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana(&app, &till, &solana)
+		.await;
+}
+
+#[tokio::test]
+async fn a_paying_organization_never_counts_as_free() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_paying_organization_never_counts_as_free(&app, &till).await;
+}
+
+#[tokio::test]
+async fn replacing_an_ended_grant_records_its_expiry_once() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::replacing_an_ended_grant_records_its_expiry_once(&app).await;
+}
+
+#[tokio::test]
+async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::the_sweeper_puts_right_a_plan_an_earlier_release_wrote(&app, &till, &solana).await;
+}
+
+#[tokio::test]
+async fn the_sweeper_records_a_redemption_an_earlier_release_left_out() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
+}
+
 /// The control plane refuses to start with a trial of a plan its catalogue
 /// doesn't have, or of no length.
 #[tokio::test]

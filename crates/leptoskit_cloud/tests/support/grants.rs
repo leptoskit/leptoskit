@@ -12,8 +12,11 @@ use leptoskit_cloud::server::PaymentsConfig;
 use leptoskit_cloud::server::Trial;
 use leptoskit_cloud::solana::SolanaAddress;
 use leptoskit_cloud::tables::AuditEvent;
+use leptoskit_cloud::tables::BillingAccount;
 use leptoskit_cloud::tables::CloudGrant;
 use leptoskit_cloud::tables::CloudInvite;
+use leptoskit_cloud::tables::CloudInviteRedemption;
+use leptoskit_cloud::tables::GrantMonth;
 use leptoskit_cloud::tables::Organization;
 use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::PlanGrant;
@@ -169,6 +172,59 @@ async fn ends_now(app: &App, organization: &str) {
 		.run(&app.system())
 		.await
 		.expect("end the grant");
+}
+
+/// The organisation `slug`.
+async fn organization(app: &App, slug: &str) -> Organization {
+	let slug = slug.to_owned();
+	Organization::query()
+		.filter(|row| row.slug.eq(slug.as_str()))
+		.one(&app.system())
+		.await
+		.expect("the organisation")
+}
+
+/// The billing account of the organisation `slug`.
+async fn billing_account(app: &App, slug: &str) -> BillingAccount {
+	let id = organization(app, slug).await.id;
+	BillingAccount::query()
+		.filter(|row| row.organization_id.eq(id))
+		.one(&app.system())
+		.await
+		.expect("the billing account")
+}
+
+/// Moves the last month the organisation `slug` held a grant in to long
+/// ago, so this month reads as one after it: what a later month charges,
+/// without waiting for one.
+async fn grant_months_ago(app: &App, slug: &str) {
+	let id = organization(app, slug).await.id;
+	GrantMonth::query()
+		.filter(|row| row.organization_id.eq(id))
+		.one(&app.system())
+		.await
+		.expect("a month with a grant in it");
+	GrantMonth::update()
+		.filter(|row| row.organization_id.eq(id))
+		.set(|row| row.month, "2000-01".to_owned())
+		.run(&app.system())
+		.await
+		.expect("move the month back");
+}
+
+/// The one Solana collection quoted for `organization`, as `ops` asks.
+async fn quote(app: &App, ops: As<'_>, organization: &str) -> Value {
+	let listed = app
+		.call(
+			"solana_collectible_subscriptions",
+			json!({ "organization": organization }),
+			ops,
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+	listed[0].clone()
 }
 
 /// An operator grants a plan, and the subscription's events don't move the
@@ -986,14 +1042,14 @@ pub async fn the_migration_keeps_every_plan(
 		]
 	);
 	let paying = organizations[1].id;
-	let account = leptoskit_cloud::tables::BillingAccount::query()
+	let account = BillingAccount::query()
 		.filter(|row| row.organization_id.eq(paying))
 		.one(&system)
 		.await
 		.expect("the paying account");
 	assert_eq!(account.subscribed_plan.as_deref(), Some("pro"));
 
-	let redemptions = leptoskit_cloud::tables::CloudInviteRedemption::query()
+	let redemptions = CloudInviteRedemption::query()
 		.all(&system)
 		.await
 		.expect("redemptions");
@@ -1073,13 +1129,15 @@ pub fn granting_with_scale_limits(till: &Till) -> impl FnOnce(&mut ControlConfig
 	}
 }
 
-/// Metered overage is never exported for an abandoned checkout on a granted
-/// priced plan, expired grants are swept before `export_metered_usage` runs,
-/// and an organisation with a running subscription granted an agreement plan
-/// (`monthly: None`) has nothing exported to Stripe and nothing collectible
-/// on Solana.
+/// No metered overage is charged for a month in which the organisation held
+/// a grant at any moment: not for an abandoned checkout on a granted priced
+/// plan, not once the grant has ended that month, on Stripe or on Solana.
+/// The month after, overage on the plan the subscription pays for is
+/// charged as before. A Solana subscription's base fee is collected under
+/// the plan it pays for, whatever a grant puts the organisation on.
 #[expect(
 	clippy::cognitive_complexity,
+	clippy::too_many_lines,
 	reason = "a scenario is one story, read top to bottom; its asserts are what count"
 )]
 pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants(
@@ -1117,10 +1175,9 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 		till.meter_events()
 	);
 
-	// 2. Sweep order: Ana subscribes to `pro` (2-minute allowance) while her
-	// `team` grant (0 allowance) expires. One sweep settles the grant first
-	// so `export_metered_usage` sees `pro` and exports nothing for those 2
-	// minutes.
+	// 2. Ana subscribes to `pro` (2-minute allowance) while her `team` grant
+	// (0 allowance) expires. The month had a grant in it, so the sweep that
+	// ends it exports nothing.
 	provider_says(
 		app,
 		till,
@@ -1157,18 +1214,30 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 		till.meter_events()
 	);
 
-	// Once `staff` expires, one sweep settles back to `pro` and exports the
-	// 3 overage minutes (5 used - 2 `pro` allowance).
+	// Nor once `staff` ends: the month had a grant in it.
 	ends_now(app, org).await;
 	let swept = app.control.sweep().await.expect("sweep after staff");
 	assert_eq!(swept.plan_grants, 1, "{swept:?}");
+	assert_eq!(swept.meter_exports, 0, "{swept:?}");
+	assert!(
+		till.meter_events().is_empty(),
+		"a month with a grant in it must not export meter events: {:?}",
+		till.meter_events()
+	);
+	assert_eq!(subscription(app, org, ana).await["plan"], "pro");
+
+	// The month after, `pro`'s overage is exported as it always was: 3
+	// minutes (5 used - 2 `pro` allowance).
+	grant_months_ago(app, org).await;
+	let swept = app.control.sweep().await.expect("sweep the month after");
 	assert_eq!(swept.meter_exports, 1, "{swept:?}");
 	let events = till.meter_events();
 	assert_eq!(events.len(), 1, "{events:?}");
 	assert_eq!(events[0].value, 3, "{events:?}");
 
 	// 4. Running Solana subscription granted an agreement plan (`staff`):
-	// nothing collectible on Solana.
+	// its base fee is collected under `pro`, the plan it pays for, and
+	// nothing for usage this month.
 	let bob = app.sign_in("bob@example.com").await;
 	let bob_org = app.personal(As::Session(&bob)).await;
 	app.project(As::Session(&bob), &bob_org, "solapp").await;
@@ -1237,19 +1306,41 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 		.await
 		.expect(200);
 
-	let collectibles = app
-		.call(
-			"solana_collectible_subscriptions",
-			json!({ "organization": bob_org }),
-			ops,
-		)
-		.await
-		.expect(200)
-		.json();
+	let on_staff = quote(app, ops, &bob_org).await;
 	assert_eq!(
-		collectibles.as_array().map(Vec::len),
-		Some(0),
-		"agreement plan grant must leave nothing collectible on Solana: {collectibles}"
+		(
+			&on_staff["plan_slug"],
+			&on_staff["monthly_minor"],
+			&on_staff["overage_amount_minor"],
+			&on_staff["spend_cap_minor"],
+		),
+		(&json!("pro"), &json!(2000), &json!(0), &json!(50)),
+		"{on_staff}"
+	);
+
+	// Quoted after the grant's date and before any sweep: the same.
+	ends_now(app, &bob_org).await;
+	let ended = quote(app, ops, &bob_org).await;
+	assert_eq!(
+		(
+			&ended["plan_slug"],
+			&ended["monthly_minor"],
+			&ended["overage_amount_minor"],
+			&ended["spend_cap_minor"],
+		),
+		(&json!("pro"), &json!(2000), &json!(0), &json!(50)),
+		"{ended}"
+	);
+
+	// The month after, `pro`'s overage is collectible: 3 minutes past its
+	// allowance at 10 each, less the 20 it includes.
+	assert_eq!(app.control.sweep().await.expect("a sweep").plan_grants, 1);
+	grant_months_ago(app, &bob_org).await;
+	let after = quote(app, ops, &bob_org).await;
+	assert_eq!(
+		(&after["plan_slug"], &after["overage_amount_minor"]),
+		(&json!("pro"), &json!(10)),
+		"{after}"
 	);
 }
 
@@ -1498,6 +1589,10 @@ pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
 	assert!(
 		before_sweep.get("grant").is_none(),
 		"expired unswept grant must not be reported as live: {before_sweep}"
+	);
+	assert_eq!(
+		before_sweep["plan"], "pro",
+		"an expired unswept grant's plan is not the plan: {before_sweep}"
 	);
 
 	// A subscription webhook triggers `plans::settle` without sweeping: it
@@ -1989,4 +2084,597 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 	assert!(statuses.contains(&200), "{statuses:?}");
 	let loser = if a.status == 200 { b } else { a };
 	loser.refused(409, "slug_taken");
+}
+
+/// [`granting`] with a sweeper that handles one row of a kind per batch.
+pub fn granting_a_row_a_batch(till: &Till) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let granting = granting(till);
+	move |config| {
+		granting(config);
+		config.shipping.sweep_batch = 1;
+	}
+}
+
+/// [`metered_granting_and_solana`] over a catalogue where `team`, the
+/// trial's plan, allows sixty Linux build minutes and `pro`, sold on both
+/// rails, ten; every new personal organisation starts on a thirty-day
+/// `team` trial.
+pub fn metered_trial_and_solana(
+	till: &Till,
+	solana: &SolanaTestCluster,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let metered = metered_granting_and_solana(till, solana);
+	move |config| {
+		metered(config);
+		config.catalogue = Some(
+			leptoskit_cloud::server::catalogue_from_json(
+				r#"{
+					"currency": "usd",
+					"plans": [
+						{ "id": "hobby", "name": "Hobby", "monthly": 0 },
+						{
+							"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 20,
+							"allowances": { "build_minutes_linux": 10 },
+							"spend_cap": 50
+						},
+						{
+							"id": "team", "name": "Team", "monthly": 5000, "included_usage": 20,
+							"allowances": { "build_minutes_linux": 60 },
+							"spend_cap": 500
+						}
+					],
+					"meters": {
+						"build_minutes_linux": { "minor": 10 },
+						"compute_seconds_xs": { "minor": 0 }
+					}
+				}"#,
+			)
+			.expect("a trial catalogue"),
+		);
+		config.trial = Some(Trial {
+			plan: "team".to_owned(),
+			days: 30,
+		});
+	}
+}
+
+/// Metered Stripe exports beside Solana Subscriptions that don't meter
+/// overage, over [`metered_catalogue`].
+pub fn metered_stripe_and_fixed_solana(
+	till: &Till,
+	solana: &SolanaTestCluster,
+) -> impl FnOnce(&mut ControlConfig) + use<> {
+	let metered = metered_granting_and_solana(till, solana);
+	let fixed = solana.config_with_overages(false);
+	move |config| {
+		metered(config);
+		config.solana_payments = Some(fixed);
+	}
+}
+
+/// Has `organization`'s Solana subscriber `byte` subscribe to `pro`, as
+/// `person`.
+async fn subscribe_on_solana(
+	app: &App,
+	solana: &SolanaTestCluster,
+	person: &str,
+	organization: &str,
+	byte: u8,
+) {
+	let subscriber = SolanaAddress::from_bytes([byte; 32]);
+	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, 0);
+	app.call(
+		"solana_subscription_verify",
+		json!({
+			"organization": organization,
+			"plan": "pro",
+			"subscriber": subscriber.to_string(),
+		}),
+		As::Session(person),
+	)
+	.await
+	.expect(200);
+}
+
+/// Records `minutes` of Linux builds this month on a new project of
+/// `organization`, made by `person`.
+async fn built_this_month(app: &App, person: &str, organization: &str, minutes: i64) {
+	app.project(As::Session(person), organization, "notes")
+		.await;
+	let organization_id = self::organization(app, organization).await.id;
+	let project = leptoskit_cloud::tables::Project::query()
+		.filter(|row| row.organization_id.eq(organization_id) & row.slug.eq("notes"))
+		.one(&app.system())
+		.await
+		.expect("the project");
+	leptoskit_cloud::tables::NewUsageTotal {
+		organization_id,
+		project_id: project.id,
+		period: leptoskit_db::now().format("%Y-%m").to_string(),
+		meter: "build_minutes_linux".to_owned(),
+		quantity: minutes,
+	}
+	.insert(&app.system())
+	.await
+	.expect("this month's builds");
+}
+
+/// A grant past its date decides nothing from the moment it ends, before
+/// the sweeper has ended it: `subscription` and `usage` answer the plan
+/// the organisation falls back to, and a deploy that plan doesn't allow is
+/// refused. The refusal keeps nothing, so the sweeper still ends the grant,
+/// once.
+pub async fn an_ended_grant_decides_nothing_before_it_is_swept(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	// An always-on `m` replica: more than `hobby` allows.
+	let deploy_oversized = |digest: String| {
+		app.call(
+			"deploy",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+				"config": {
+					"cloud": { "environments": { "production": {
+						"size": "m", "min": 1, "max": 1, "sleep": "never"
+					} } },
+					"app": { "database": "sqlite" },
+				},
+				"host": "ana-laptop",
+			}),
+			ana,
+		)
+	};
+	deploy_oversized(shop.upload(b"oversized").await)
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, shipping::built(&build, b"oversized", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	ends_now(app, org).await;
+	let summary = subscription(app, org, ana).await;
+	assert_eq!(summary["plan"], "hobby", "{summary}");
+	assert!(summary.get("grant").is_none(), "{summary}");
+	assert_eq!(super::billing::usage(&shop).await["plan"], "hobby");
+	let refused = deploy_oversized(shop.upload(b"oversized-again").await).await;
+	refused.refused(403, "quota_exceeded");
+	assert!(refused.message().contains("`hobby`"), "{}", refused.text);
+
+	assert_eq!(grants(app).await, 1, "a refused deploy keeps nothing");
+	assert_eq!(app.control.sweep().await.expect("a sweep").plan_grants, 1);
+	assert_eq!(audited(app, "plan_grant.expire").await, 1);
+}
+
+/// A backlog of grants past their date bigger than a sweep's batch is ended
+/// by one sweep, before metered export and enforcement read a plan. Run
+/// with [`granting_a_row_a_batch`].
+pub async fn a_backlog_of_ended_grants_is_ended_in_one_sweep(app: &App) {
+	let ops = shipping::operator(app).await;
+	let mut organizations = Vec::new();
+
+	for email in ["ana@example.com", "bob@example.com", "cy@example.com"] {
+		let person = app.sign_in(email).await;
+		let org = app.personal(As::Session(&person)).await;
+		app.call(
+			"grant_plan",
+			json!({ "organization": org, "plan": "team", "days": 1 }),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200);
+		ends_now(app, &org).await;
+		organizations.push(org);
+	}
+
+	let swept = app.control.sweep().await.expect("a sweep");
+	assert_eq!(swept.plan_grants, 3, "{swept:?}");
+	assert_eq!(grants(app).await, 0);
+	assert_eq!(audited(app, "plan_grant.expire").await, 3);
+
+	for org in &organizations {
+		assert_eq!(organization(app, org).await.plan, "hobby", "{org}");
+	}
+}
+
+/// Usage inside a trial's allowance is never charged once a subscription
+/// starts: fifty build minutes inside the `team` trial's sixty, a `pro`
+/// subscription that includes ten started the same month, the trial ending
+/// that month, and nothing used since. Neither Stripe nor Solana charges
+/// any of it. Run with [`metered_trial_and_solana`].
+pub async fn usage_on_a_trial_is_not_charged_once_a_subscription_starts(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	let ops = shipping::operator(app).await;
+
+	// On Stripe.
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let trial = subscription(app, &org, As::Session(&ana)).await;
+	assert_eq!(trial["grant"]["trial"], true, "{trial}");
+	built_this_month(app, &ana, &org, 50).await;
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_tr_1",
+		("sub_tr_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	ends_now(app, &org).await;
+
+	// On Solana.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	built_this_month(app, &bob, &bob_org, 50).await;
+	subscribe_on_solana(app, solana, &bob, &bob_org, 81).await;
+	ends_now(app, &bob_org).await;
+
+	let swept = app.control.sweep().await.expect("a sweep");
+	assert_eq!(swept.plan_grants, 2, "{swept:?}");
+	assert_eq!(swept.meter_exports, 0, "{swept:?}");
+	assert!(
+		till.meter_events().is_empty(),
+		"a trial's usage must not reach Stripe: {:?}",
+		till.meter_events()
+	);
+	assert_eq!(
+		subscription(app, &org, As::Session(&ana)).await["plan"],
+		"pro"
+	);
+	let quoted = quote(app, As::Session(&ops), &bob_org).await;
+	assert_eq!(
+		(&quoted["plan_slug"], &quoted["overage_amount_minor"]),
+		(&json!("pro"), &json!(0)),
+		"a trial's usage must not be collectible on Solana: {quoted}"
+	);
+}
+
+/// A spend cap raised past the plan's own while Stripe meters usage comes
+/// down to the plan's cap when the organisation moves to a Solana
+/// subscription that doesn't meter it, though a grant keeps it on the same
+/// plan throughout. Run with [`metered_stripe_and_fixed_solana`].
+pub async fn a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let ops = shipping::operator(app).await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_cap_1",
+		("sub_cap_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	app.call(
+		"set_spend_cap",
+		json!({ "organization": org, "cap": 500 }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	assert_eq!(billing_account(app, &org).await.spend_cap, Some(500));
+	provider_says(
+		app,
+		till,
+		"evt_cap_2",
+		("sub_cap_1", "cus_1"),
+		SubscriptionStatus::Canceled,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+
+	subscribe_on_solana(app, solana, &ana, &org, 91).await;
+	assert_eq!(
+		subscription(app, &org, As::Session(&ana)).await["plan"],
+		"pro"
+	);
+	assert_eq!(
+		billing_account(app, &org).await.spend_cap,
+		Some(50),
+		"a cap above the plan's own doesn't carry over to a subscription that doesn't meter usage"
+	);
+}
+
+/// An organisation a subscription pays for never counts toward the free
+/// organisation limit, even while it holds a grant of the plan everyone
+/// starts on.
+pub async fn a_paying_organization_never_counts_as_free(app: &App, till: &Till) {
+	let dan = app.sign_in("dan@example.com").await;
+	let org = app.personal(As::Session(&dan)).await;
+	let ops = shipping::operator(app).await;
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&dan),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_free_1",
+		("sub_free_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "hobby", "days": 30 }),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		subscription(app, &org, As::Session(&dan)).await["plan"],
+		"hobby"
+	);
+
+	// `hobby` allows two unpaid organisations, and the personal one is paid.
+	let create = |slug: &'static str| {
+		app.call(
+			"create_organization",
+			json!({ "slug": slug, "name": slug }),
+			As::Session(&dan),
+		)
+	};
+	create("dans-team").await.expect(200);
+	create("dans-third").await.expect(200);
+	create("dans-fourth").await.refused(403, "quota_exceeded");
+}
+
+/// Granting a plan in place of a grant past its date that the sweeper
+/// hasn't ended ends it as the sweeper would, with one `plan_grant.expire`
+/// entry, and leaves the sweeper nothing to end.
+pub async fn replacing_an_ended_grant_records_its_expiry_once(app: &App) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let ops = shipping::operator(app).await;
+	let grant = |plan: &str, days: u32| {
+		app.call(
+			"grant_plan",
+			json!({ "organization": org, "plan": plan, "days": days }),
+			As::Session(&ops),
+		)
+	};
+	grant("team", 1).await.expect(200);
+	ends_now(app, &org).await;
+	grant("pro", 30).await.expect(200);
+
+	assert_eq!(audited(app, "plan_grant.expire").await, 1);
+	assert_eq!(grants(app).await, 1);
+	let summary = subscription(app, &org, As::Session(&ana)).await;
+	assert_eq!(
+		(&summary["plan"], &summary["grant"]["plan"]),
+		(&json!("pro"), &json!("pro")),
+		"{summary}"
+	);
+	assert_eq!(app.control.sweep().await.expect("a sweep").plan_grants, 0);
+	assert_eq!(audited(app, "plan_grant.expire").await, 1);
+}
+
+/// What a subscription pays for, written wrong or not at all by an earlier
+/// release while a rollout runs, is put right from the provider by the
+/// sweeper and the organisation settled on it: on Stripe for a running
+/// subscription whose organisation isn't on the plan it decides, and on
+/// Solana from the plan the delegation pays for. Run with
+/// [`metered_granting_and_solana`].
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
+	app: &App,
+	till: &Till,
+	solana: &SolanaTestCluster,
+) {
+	// A change to `team` an earlier release wrote: the plan column moved,
+	// what the subscription pays for didn't.
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	app.call(
+		"checkout",
+		json!({ "organization": org, "plan": "pro" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	provider_says(
+		app,
+		till,
+		"evt_rp_1",
+		("sub_rp_1", "cus_1"),
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	)
+	.await;
+	till.subscribe(
+		"sub_rp_1",
+		"cus_1",
+		SubscriptionStatus::Active,
+		subscriptions::TEAM_PRICE,
+	);
+	let id = organization(app, &org).await.id;
+	Organization::update()
+		.filter(|row| row.id.eq(id))
+		.set(|row| row.plan, "team".to_owned())
+		.run(&app.system())
+		.await
+		.expect("an earlier release's plan change");
+
+	// A subscription an earlier release started, with no `subscribed_plan`.
+	let bob = app.sign_in("bob@example.com").await;
+	let bob_org = app.personal(As::Session(&bob)).await;
+	app.call(
+		"checkout",
+		json!({ "organization": bob_org, "plan": "pro" }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	till.subscribe(
+		"sub_rp_2",
+		"cus_2",
+		SubscriptionStatus::Active,
+		subscriptions::PRO_PRICE,
+	);
+	let mut written = billing_account(app, &bob_org).await;
+	written.subscription = Some("sub_rp_2".to_owned());
+	written.status = Some(SubscriptionStatus::Active.code().to_owned());
+	written.provider = Some("stripe".to_owned());
+	written.subscribed_plan = None;
+	written
+		.save(&app.system())
+		.await
+		.expect("an earlier release's subscription");
+	let bob_id = organization(app, &bob_org).await.id;
+	Organization::update()
+		.filter(|row| row.id.eq(bob_id))
+		.set(|row| row.plan, "pro".to_owned())
+		.run(&app.system())
+		.await
+		.expect("an earlier release's plan");
+
+	// A Solana subscription whose plan was never recorded, its organisation
+	// since settled where everyone starts.
+	let cy = app.sign_in("cy@example.com").await;
+	let cy_org = app.personal(As::Session(&cy)).await;
+	subscribe_on_solana(app, solana, &cy, &cy_org, 99).await;
+	let changed = audited(app, "billing.solana_plan_changed").await;
+	let mut unrecorded = billing_account(app, &cy_org).await;
+	unrecorded.subscribed_plan = None;
+	unrecorded
+		.save(&app.system())
+		.await
+		.expect("an unrecorded plan");
+	let cy_id = organization(app, &cy_org).await.id;
+	Organization::update()
+		.filter(|row| row.id.eq(cy_id))
+		.set(|row| row.plan, "hobby".to_owned())
+		.run(&app.system())
+		.await
+		.expect("settled without it");
+
+	app.control.sweep().await.expect("a sweep");
+
+	for (slug, plan) in [(&org, "team"), (&bob_org, "pro"), (&cy_org, "pro")] {
+		assert_eq!(
+			billing_account(app, slug).await.subscribed_plan.as_deref(),
+			Some(plan),
+			"{slug}"
+		);
+		assert_eq!(organization(app, slug).await.plan, plan, "{slug}");
+	}
+	assert_eq!(
+		audited(app, "billing.solana_plan_changed").await,
+		changed + 1
+	);
+	assert_eq!(
+		subscription(app, &org, As::Session(&ana)).await["plan"],
+		"team"
+	);
+}
+
+/// An admission by invite an earlier release recorded without a
+/// redemption, while a rollout runs, is given one by the sweeper, once.
+pub async fn the_sweeper_records_a_redemption_an_earlier_release_left_out(app: &App) {
+	let ops = shipping::operator(app).await;
+	let (_, invite) = issue(app, &ops, json!({ "max_uses": 5 })).await;
+	let invite = leptoskit_db::Id::<CloudInvite>::from_uuid(
+		invite["id"]
+			.as_str()
+			.expect("an invite id")
+			.parse()
+			.expect("a uuid"),
+	);
+	let account = leptoskit_db::Id::new();
+	leptoskit_cloud::tables::NewCloudGrant {
+		account_id: account,
+		invite_id: Some(invite),
+	}
+	.insert(&app.system())
+	.await
+	.expect("an earlier release's admission");
+
+	assert_eq!(
+		app.control
+			.sweep()
+			.await
+			.expect("a sweep")
+			.invite_redemptions,
+		1
+	);
+	let recorded = CloudInviteRedemption::query()
+		.all(&app.system())
+		.await
+		.expect("redemptions");
+	assert_eq!(
+		recorded
+			.iter()
+			.map(|row| (row.invite_id, row.account_id))
+			.collect::<Vec<_>>(),
+		[(invite, account)]
+	);
+
+	assert_eq!(
+		app.control
+			.sweep()
+			.await
+			.expect("a sweep")
+			.invite_redemptions,
+		0
+	);
+	assert_eq!(
+		CloudInviteRedemption::query()
+			.count(&app.system())
+			.await
+			.expect("redemptions"),
+		1
+	);
 }

@@ -144,10 +144,12 @@ async fn visible_organizations(
 			continue;
 		}
 
-		let organization = Organization::query()
+		let mut organization = Organization::query()
 			.filter(|row| row.id.eq(membership.organization_id))
 			.one(db)
 			.await?;
+		// The plan in force now, not one an ended grant left behind.
+		super::plans::current(db, [&mut organization]).await?;
 		out.push(summary(&organization, membership.role));
 	}
 

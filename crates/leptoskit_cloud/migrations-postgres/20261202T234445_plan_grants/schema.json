@@ -2141,6 +2141,88 @@
     },
     {
       "name": {
+        "name": "grant_months"
+      },
+      "comment": "The last calendar month (UTC) in which an organisation held a plan\ngrant, kept after the grant is deleted. No metered overage is charged\nfor a month in which an organisation held a grant at any moment\n(`server::plans::held_grant`). One row per organisation, written when a\ngrant is put and when one ends; it only moves forward.",
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "organization_id",
+          "type": {
+            "kind": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "month",
+          "type": {
+            "kind": "text"
+          },
+          "nullable": false,
+          "comment": "`YYYY-MM`, as metering writes a month."
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "kind": "timestamp"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "grant_months_organization_id_key",
+          "columns": [
+            "organization_id"
+          ],
+          "unique": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "grant_months_organization_id_fkey",
+          "columns": [
+            "organization_id"
+          ],
+          "references": {
+            "name": "organizations"
+          },
+          "referenced_columns": [
+            "id"
+          ],
+          "on_delete": "cascade"
+        }
+      ],
+      "checks": [
+        {
+          "name": "grant_months_month_length",
+          "rule": {
+            "kind": "length",
+            "column": "month",
+            "min": 7,
+            "max": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": {
         "name": "invitations"
       },
       "comment": "An invitation to join an organisation, sent by email. The link's token\nworks once, until it expires; only its SHA-256 is kept.",

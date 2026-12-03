@@ -12,6 +12,19 @@ CREATE TABLE "cloud_invite_redemptions" (
 
 CREATE UNIQUE INDEX "cloud_invite_redemptions_invite_id_account_id_key" ON "cloud_invite_redemptions" ("invite_id", "account_id");
 
+CREATE TABLE "grant_months" (
+	"id" BLOB NOT NULL CHECK (length("id") = 16),
+	"organization_id" BLOB NOT NULL CHECK (length("organization_id") = 16),
+	"month" TEXT NOT NULL,
+	"created_at" TEXT NOT NULL,
+	"updated_at" TEXT NOT NULL,
+	CONSTRAINT "grant_months_pkey" PRIMARY KEY ("id"),
+	CONSTRAINT "grant_months_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations" ("id") ON DELETE CASCADE,
+	CONSTRAINT "grant_months_month_length" CHECK (length("month") >= 7 AND length("month") <= 7)
+) STRICT;
+
+CREATE UNIQUE INDEX "grant_months_organization_id_key" ON "grant_months" ("organization_id");
+
 CREATE TABLE "plan_grants" (
 	"id" BLOB NOT NULL CHECK (length("id") = 16),
 	"organization_id" BLOB NOT NULL CHECK (length("organization_id") = 16),
