@@ -141,6 +141,7 @@ name = "arena_bridge"
 version = "0.1.0"
 dependencies = [
  "leptoskit_bridge",
+ "serde_json",
 ]
 
 [[package]]
@@ -163,6 +164,8 @@ dependencies = [
 name = "arena_linux"
 version = "0.1.0"
 dependencies = [
+ "arena_bridge",
+ "arena_clock",
  "leptoskit",
  "leptoskit_bridge_ffi",
 ]
@@ -2876,6 +2879,7 @@ dependencies = [
  "leptoskit_auth",
  "leptoskit_axum",
  "leptoskit_bridge",
+ "leptoskit_codepush",
  "leptoskit_config",
  "leptoskit_devtools",
  "leptoskit_gtk",
