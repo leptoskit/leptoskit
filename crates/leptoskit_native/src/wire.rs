@@ -40,6 +40,36 @@ use crate::vector::Drawing;
 /// older bundles) in one byte inspection.
 pub const BINARY_MAGIC: u8 = 0x01;
 
+/// A wire feature: a node's layout style travels as
+/// [`Style::write_packed`](leptoskit_yoga::Style::write_packed) bytes
+/// instead of in the binary format's JSON tail.
+pub const WIRE_PACKED_STYLE: u64 = 1 << 0;
+
+/// The wire features [`WireNode::from_wire`] reads, beyond the formats every
+/// host reads.
+///
+/// A host passes these to a guest's optional `leptoskit_wire_features(i64)`
+/// export before any other entry point. A guest sends a feature only once its
+/// host has offered it, so a guest delivered by code push to a host that
+/// predates the feature, or the export, sends what that host reads.
+pub const READ_FEATURES: u64 = WIRE_PACKED_STYLE;
+
+thread_local! {
+	/// The wire features the host offered, which this guest also reads.
+	static OFFERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Records the wire features the host reads, as its call to the guest's
+/// `leptoskit_wire_features` export reports them. Features this version does
+/// not know are ignored.
+pub fn offer_features(features: u64) {
+	OFFERED.set(features & READ_FEATURES);
+}
+
+fn offered(feature: u64) -> bool {
+	OFFERED.get() & feature != 0
+}
+
 /// Every kind a guest can create, at the index that is its ABI code.
 ///
 /// Codes are append-only: a kind keeps its index for as long as the ABI
@@ -413,6 +443,8 @@ const F_FOCUS_REQUEST: u32 = 1 << 26;
 const F_APPEARANCE: u32 = 1 << 27;
 const F_DEVTOOLS_SOURCE: u32 = 1 << 28;
 const F_DEVTOOLS_COMPONENT: u32 = 1 << 29;
+/// The style as packed bytes ([`WIRE_PACKED_STYLE`]).
+const F_PACKED_STYLE: u32 = 1 << 30;
 const F_REST_JSON: u32 = 1 << 31;
 
 /// Returns `true` when any field outside the compact binary fast-path is set.
@@ -542,6 +574,10 @@ pub fn encode_binary_into(
 	devtools_source: Option<&str>,
 	devtools_component: Option<&str>,
 ) {
+	// A style the host reads packed leaves the JSON tail, which a row that
+	// sets only its place then does without.
+	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
+	let style = if packed.is_some() { None } else { style };
 	let rest = has_rest_fields(props, style, omit_rive, rive_inputs);
 	let mut present: u32 = 0;
 
@@ -634,6 +670,9 @@ pub fn encode_binary_into(
 	}
 	if devtools_component.is_some() {
 		present |= F_DEVTOOLS_COMPONENT;
+	}
+	if packed.is_some() {
+		present |= F_PACKED_STYLE;
 	}
 	if rest {
 		present |= F_REST_JSON;
@@ -763,6 +802,10 @@ pub fn encode_binary_into(
 	}
 	if let Some(s) = devtools_component {
 		put_str(out, s);
+	}
+	if let Some(style) = packed {
+		let written = style.write_packed(out);
+		debug_assert!(written, "a style without grid properties packs");
 	}
 	if rest {
 		let tail = RestWireNode {
@@ -1028,6 +1071,14 @@ impl WireNode {
 		if present & F_DEVTOOLS_COMPONENT != 0 {
 			node.component = Some(cursor.string()?);
 		}
+		let packed = if present & F_PACKED_STYLE != 0 {
+			let (style, len) = leptoskit_yoga::Style::read_packed(cursor.rest())
+				.map_err(|error| format!("invalid packed style: {error}"))?;
+			cursor.take(len)?;
+			Some(style)
+		} else {
+			None
+		};
 		if present & F_REST_JSON != 0 {
 			let rest: RestWireNodeOwned = serde_json::from_slice(cursor.rest())
 				.map_err(|error| format!("invalid binary wire tail JSON: {error}"))?;
@@ -1062,6 +1113,9 @@ impl WireNode {
 			node.rive_inputs = rest.rive_inputs;
 		} else if !cursor.rest().is_empty() {
 			return Err("trailing bytes in binary wire payload".to_owned());
+		}
+		if let Some(style) = packed {
+			node.style = style;
 		}
 
 		Ok(node)

@@ -962,3 +962,54 @@ fn a_fractional_number_in_the_props_reaches_the_surface() {
 	assert_eq!(host.surface().props(root).corner_radius, Some(8.5));
 	assert!(host.surface().props(root).drawing.is_some());
 }
+
+/// A guest that lays its label out 40 points tall through a packed style once
+/// the host offers packed styles, and leaves it unstyled otherwise.
+fn wire_features_guest(signature: &str) -> String {
+	format!(
+		r#"(module {HOST_IMPORTS}
+  (memory (export "memory") 1)
+  ;; LKW1 magic, the packed-style flag, then a style whose height is 40.
+  (data (i32.const 64) "\01\00\00\00\40\00\00\01\00\01\00\00\20\42")
+  (data (i32.const 96) "{{\"text\":\"plain\"}}")
+  (global $features (mut i64) (i64.const 0))
+  (func (export "leptoskit_wire_features") {signature}
+    (global.set $features (local.get 0)))
+  (func (export "leptoskit_main")
+    (call $node_create (i64.const 1) (i32.const 0))
+    (call $node_create (i64.const 2) (i32.const 0))
+    (if (i64.ne (i64.and (global.get $features) (i64.const 1)) (i64.const 0))
+      (then (call $node_set_props (i64.const 2) (i32.const 64) (i32.const 14)))
+      (else (call $node_set_props (i64.const 2) (i32.const 96) (i32.const 16))))
+    (call $node_insert (i64.const 1) (i64.const 2) (i32.const 0))
+    (call $commit))
+  (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) (i32.const 0)))"#
+	)
+}
+
+#[test]
+fn a_guest_hears_which_wire_formats_the_host_reads() {
+	let mut host =
+		WasmHost::headless(wire_features_guest("(param i64)").as_bytes()).expect("compile");
+	host.start(VIEWPORT_WIDTH, VIEWPORT_HEIGHT).expect("start");
+
+	let surface = host.surface();
+	let label = surface.children(surface.root().expect("root"))[0];
+	assert_eq!(
+		surface.props(label).text,
+		None,
+		"the guest sent its packed style"
+	);
+	assert_eq!(surface.frame(label).expect("frame").height, 40.0);
+}
+
+#[test]
+fn a_wire_features_export_of_another_shape_is_refused() {
+	let Err(error) = WasmHost::headless(wire_features_guest("(param i64 i32)").as_bytes()) else {
+		panic!("a module whose leptoskit_wire_features takes an i64 and an i32 loads");
+	};
+	assert!(
+		matches!(&error, WasmError::Compile(message) if message.contains("leptoskit_wire_features")),
+		"{error}"
+	);
+}

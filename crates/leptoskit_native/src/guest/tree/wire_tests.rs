@@ -626,3 +626,79 @@ fn numbers_in_buffered_positions_read_back() {
 	);
 	assert_eq!(node.class, "absolute inset-0 transition-opacity");
 }
+
+#[test]
+fn a_host_that_offers_packed_styles_reads_them_packed() {
+	use leptoskit_yoga::Dimension;
+	use leptoskit_yoga::PositionType;
+
+	let style = leptoskit_yoga::Style {
+		position: PositionType::Absolute,
+		height: Dimension::Points(72.0),
+		inset: leptoskit_yoga::Rect {
+			top: Dimension::Points(144.0),
+			..leptoskit_yoga::Rect::default()
+		},
+		..leptoskit_yoga::Style::default()
+	};
+	let grid = leptoskit_yoga::Style {
+		grid: Some(Box::default()),
+		..style.clone()
+	};
+	let labelled = NativeProps {
+		aria: Some(Box::new(Aria {
+			pos_in_set: Some(3),
+			set_size: Some(40),
+			..Aria::default()
+		})),
+		..NativeProps::default()
+	};
+	let plain = encode(&NativeProps::default(), &style, "row");
+
+	// Features this version does not know are ignored.
+	wire::offer_features(wire::READ_FEATURES | 1 << 40);
+	let packed = encode(&NativeProps::default(), &style, "row");
+	let packed_with_tail = encode(&labelled, &style, "row");
+	let with_grid = encode(&NativeProps::default(), &grid, "row");
+	wire::offer_features(0);
+	let withdrawn = encode(&NativeProps::default(), &style, "row");
+
+	assert!(
+		!packed.contains(&b'{'),
+		"a packed style leaves no JSON tail behind"
+	);
+	assert!(packed.len() < plain.len());
+	assert_eq!(
+		withdrawn, plain,
+		"without the offer the style is JSON again"
+	);
+
+	for (label, bytes, props, expected) in [
+		("plain", &plain, &NativeProps::default(), &style),
+		("packed", &packed, &NativeProps::default(), &style),
+		(
+			"packed with a JSON tail",
+			&packed_with_tail,
+			&labelled,
+			&style,
+		),
+		(
+			"grid, which has no packed form",
+			&with_grid,
+			&NativeProps::default(),
+			&grid,
+		),
+	] {
+		let node = WireNode::from_wire(bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(
+			node.style, *expected,
+			"the style changed on the way ({label})"
+		);
+		assert_eq!(
+			node.props.aria, props.aria,
+			"the tail changed on the way ({label})"
+		);
+		assert_eq!(node.class, "row");
+	}
+}
