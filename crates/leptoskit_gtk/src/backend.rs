@@ -19,6 +19,7 @@ use gtk::graphene;
 use gtk::prelude::*;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
+use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeEvent;
@@ -202,6 +203,11 @@ pub struct GtkBackend {
 	/// the tree and the scroll extents to the end of the batch, so a batch
 	/// costs the tree once rather than once per mutation.
 	applying: bool,
+	/// The nodes the batch being applied deletes.
+	doomed: HashSet<NodeId, Ids>,
+	/// Deleted nodes whose frames stay in their deleted parents' until GTK
+	/// drops the subtree they are in.
+	left_in_parent: HashSet<NodeId, Ids>,
 }
 
 impl std::fmt::Debug for GtkBackend {
@@ -231,6 +237,8 @@ impl GtkBackend {
 		Self {
 			state: Rc::new(RefCell::new(State::default())),
 			applying: false,
+			doomed: HashSet::default(),
+			left_in_parent: HashSet::default(),
 		}
 	}
 
@@ -866,12 +874,22 @@ impl NativeBackend for GtkBackend {
 		let guard = Suppression::new(&self.state);
 		self.applying = true;
 		crate::measure::forget_old_layouts();
+		self.doomed
+			.extend(mutations.mutations().iter().filter_map(|mutation| {
+				if let Mutation::Delete { id } = mutation {
+					Some(*id)
+				} else {
+					None
+				}
+			}));
 
 		for mutation in mutations.mutations() {
 			self.apply_one(mutation);
 		}
 
 		self.applying = false;
+		self.doomed.clear();
+		self.left_in_parent.clear();
 		update_scroll_extents(&self.state.borrow());
 		let scrolled = scroll_to_offsets(&mut self.state.borrow_mut());
 		sync_hosts(&mut self.state.borrow_mut());
@@ -1166,15 +1184,27 @@ impl NativeBackend for GtkBackend {
 		let frame = widget.frame.clone();
 		// An overlay comes down now that it has no parent to show over.
 		let overlay = widget.overlay.clone();
+		// A subtree comes down children first. When the parent goes in the
+		// same batch, the child's frame goes with the parent's, and GTK takes
+		// the whole subtree off the screen at once instead of a frame at a
+		// time.
+		let with_parent = self.doomed.contains(&parent) && self.doomed.contains(&child);
 
 		if let Some(parent) = state.widgets.get_mut(&parent) {
-			parent.children.retain(|id| *id != child);
+			if let Some(index) = parent.children.iter().rposition(|id| *id == child) {
+				parent.children.remove(index);
+			}
 
 			if overlay.is_none()
+				&& !with_parent
 				&& let Some(content) = parent.content.get()
 			{
 				content.remove(&frame);
 			}
+		}
+
+		if with_parent && overlay.is_none() {
+			self.left_in_parent.insert(child);
 		}
 
 		if let Some(overlay) = overlay {
@@ -1206,8 +1236,13 @@ impl NativeBackend for GtkBackend {
 
 		if let Some(mut widget) = removed {
 			stop(&mut widget);
-			widget.frame.set_sensitive(false);
-			widget.frame.set_visible(false);
+
+			// A frame still in a tree would draw and take input until GTK
+			// dropped it; one out of every tree does neither.
+			if !self.left_in_parent.remove(&id) && widget.frame.parent().is_some() {
+				widget.frame.set_sensitive(false);
+				widget.frame.set_visible(false);
+			}
 
 			if let Some(overlay) = widget.overlay.take() {
 				overlay.close();

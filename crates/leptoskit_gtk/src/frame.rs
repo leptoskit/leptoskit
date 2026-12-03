@@ -252,10 +252,14 @@ impl Frame {
 
 	pub fn remove(&self, widget: &impl IsA<gtk::Widget>) {
 		let widget = widget.as_ref();
-		self.imp()
-			.children
-			.borrow_mut()
-			.retain(|child| child.widget != *widget);
+		let mut children = self.imp().children.borrow_mut();
+
+		// Children usually go last to first.
+		if let Some(index) = children.iter().rposition(|child| child.widget == *widget) {
+			children.remove(index);
+		}
+
+		drop(children);
 
 		if widget.parent().as_ref() == Some(self.upcast_ref()) {
 			widget.unparent();
