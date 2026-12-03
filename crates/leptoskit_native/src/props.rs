@@ -798,6 +798,34 @@ fn is_safe_file_name(name: &str) -> bool {
 			.any(|character| character.is_control() || matches!(character, '/' | '\\'))
 }
 
+/// When a control's drawn focus indicator shows, set with
+/// [`Element::focus_indicator`](crate::Element::focus_indicator).
+///
+/// The indicator is a child of the control (or of the frame that holds a
+/// text field) that the app draws itself, such as a hand-drawn outline in a
+/// focus colour. It stands in for the ring the platform would draw, which
+/// [`Element::draws_own_focus`](crate::Element::draws_own_focus) turns off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FocusIndicator {
+	/// Whenever focus is inside the parent, however it got there. Text fields
+	/// use this: a person typing needs to see where the text goes.
+	WhileFocused,
+	/// While focus is inside the parent and the platform would show a focus
+	/// ring: after keyboard navigation, not after a mouse click. Buttons and
+	/// other pressable controls use this, as CSS `:focus-visible` does.
+	WhileFocusVisible,
+}
+
+impl FocusIndicator {
+	/// The name stored in [`RareProps::extra`].
+	const fn wire_name(self) -> &'static str {
+		match self {
+			Self::WhileFocused => "focused",
+			Self::WhileFocusVisible => "focus_visible",
+		}
+	}
+}
+
 /// Where a link opens, set with [`Element::target`](crate::Element::target).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LinkTarget {
@@ -823,6 +851,14 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds the file name of a
 	/// download link.
 	pub const DOWNLOAD: &'static str = "download";
+	/// The key in [`extra`](RareProps::extra) that marks a control whose app
+	/// draws its focus indicator, set by
+	/// [`Element::draws_own_focus`](crate::Element::draws_own_focus).
+	pub const FOCUS_RING: &'static str = "focus_ring";
+	/// The key in [`extra`](RareProps::extra) that marks a drawn focus
+	/// indicator, set by
+	/// [`Element::focus_indicator`](crate::Element::focus_indicator).
+	pub const FOCUS_INDICATOR: &'static str = "focus_indicator";
 	/// The key in [`extra`](RareProps::extra) that holds a link target.
 	pub const HREF: &'static str = "href";
 	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
@@ -942,6 +978,40 @@ impl NativeProps {
 			Some(PropValue::Str(bound)) if keyboard.is_well_formed(bound) => Some(bound),
 			_ => None,
 		}
+	}
+
+	/// Whether the app draws this control's focus indicator itself, as
+	/// [`Element::draws_own_focus`](crate::Element::draws_own_focus) records,
+	/// so the platform draws no focus ring of its own around it.
+	#[must_use]
+	pub fn draws_own_focus(&self) -> bool {
+		matches!(
+			self.extra.get(Self::FOCUS_RING),
+			Some(PropValue::Str(ring)) if ring == "drawn"
+		)
+	}
+
+	/// When this element shows as a drawn focus indicator, as
+	/// [`Element::focus_indicator`](crate::Element::focus_indicator) records.
+	#[must_use]
+	pub fn focus_indicator(&self) -> Option<FocusIndicator> {
+		match self.extra.get(Self::FOCUS_INDICATOR) {
+			Some(PropValue::Str(name)) => [
+				FocusIndicator::WhileFocused,
+				FocusIndicator::WhileFocusVisible,
+			]
+			.into_iter()
+			.find(|shows| shows.wire_name() == name),
+			_ => None,
+		}
+	}
+
+	/// Records when this element shows as a drawn focus indicator.
+	pub(crate) fn set_focus_indicator(&mut self, shows: FocusIndicator) {
+		self.extra.insert(
+			Self::FOCUS_INDICATOR.to_owned(),
+			PropValue::Str(shows.wire_name().to_owned()),
+		);
 	}
 
 	/// The identifier set by [`Element::test_id`](crate::Element::test_id),

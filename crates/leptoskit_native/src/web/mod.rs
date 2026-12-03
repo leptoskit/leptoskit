@@ -629,6 +629,14 @@ fn render_node(
 		sheets.entry(name).or_insert(keyframes);
 	}
 
+	// The rules that hide the browser's outline and show drawn indicators
+	// ride along only with renders that draw their own focus.
+	if element.props.draws_own_focus() || element.props.focus_indicator().is_some() {
+		sheets
+			.entry(styles::DRAWN_FOCUS_SCOPE.to_owned())
+			.or_insert_with(|| styles::DRAWN_FOCUS.to_owned());
+	}
+
 	let child_stagger = element
 		.props
 		.motion
@@ -650,6 +658,11 @@ fn render_node(
 	let id = props.id.take();
 	announce_read_only(kind, &mut props);
 	let test_id = props.test_id().map(str::to_owned);
+	let focus_ring = props.draws_own_focus().then_some("drawn");
+	let focus_indicator = props.focus_indicator().map(|shows| match shows {
+		crate::FocusIndicator::WhileFocused => "focused",
+		crate::FocusIndicator::WhileFocusVisible => "focus-visible",
+	});
 	let enabled = parent_enabled && props.enabled.unwrap_or(true);
 	let href = link_href(kind, &mut props);
 	let link = href.is_some();
@@ -774,6 +787,10 @@ fn render_node(
 		custom_attribute("aria-label", label.clone()),
 		custom_attribute("aria-disabled", (!enabled).then_some("true")),
 		custom_attribute("data-testid", test_id),
+		(
+			custom_attribute("data-lk-focus-ring", focus_ring),
+			custom_attribute("data-lk-focus-indicator", focus_indicator),
+		),
 		semantics::attributes(
 			id,
 			props.aria(),

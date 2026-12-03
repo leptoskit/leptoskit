@@ -1,11 +1,15 @@
 //! The hand-drawn button.
 
 use leptoskit::native::Element;
+use leptoskit::native::FocusIndicator;
 use leptoskit::prelude::*;
+use skribble_core::Tone;
 use skribble_core::components;
 use skribble_core::components::ButtonVariant;
 
 use crate::Theme;
+use crate::focus::FOCUS;
+use crate::focus::FocusOutline;
 use crate::ink::layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
@@ -14,7 +18,9 @@ use crate::ink::with_class;
 /// the accent when it is the primary action.
 ///
 /// It is a real button on every platform, named by its label, and at least
-/// 44 pixels tall so it is easy to hit; larger text makes it taller.
+/// 44 pixels tall so it is easy to hit; larger text makes it taller. Keyboard
+/// focus redraws its border in the focus pen with a heavier line; a click
+/// leaves no ring behind, and the platform draws none of its own.
 ///
 /// ```
 /// use leptoskit::prelude::*;
@@ -62,19 +68,26 @@ pub fn WiredButton(
 	/// The colours to draw with.
 	#[prop(default = Theme::SKRIBBLE)]
 	theme: Theme,
+	/// The pen the border is redrawn with while the button has keyboard
+	/// focus.
+	#[prop(default = FOCUS)]
+	focus: Tone,
 	/// Extra Tailwind classes, such as `w-full`.
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
 	let ink = components::button(variant, seed, theme);
+	let outline = FocusOutline::new(&ink, focus, FocusIndicator::WhileFocusVisible, &label);
 
 	let button = Pressable(label.clone())
 		.class("self-start items-center justify-center min-h-11 px-5 py-3")
 		.class(tone_class("text", ink.content_tone()))
 		.enabled(!disabled)
 		.child(layer(&ink.drawing()))
+		.child(outline.indicator())
 		.child(Text(label).class("text-[17px] font-semibold text-center"))
 		.on_press(on_press);
+	let button = outline.control(button);
 	let button = if disabled {
 		button.class("opacity-50")
 	} else {

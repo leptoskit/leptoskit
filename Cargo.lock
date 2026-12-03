@@ -8352,6 +8352,7 @@ dependencies = [
  "leptoskit",
  "leptoskit_native",
  "leptoskit_testing",
+ "reactive_graph",
  "skribble_core",
 ]
 

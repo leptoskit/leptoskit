@@ -1665,6 +1665,58 @@ impl Element {
 		self
 	}
 
+	/// Says the app draws this control's focus indicator itself, so the
+	/// platform draws no focus ring of its own: the web sets `outline: none`,
+	/// macOS turns off the field's or button's focus ring, iOS its focus
+	/// effect, and Android its default focus highlight.
+	///
+	/// Set it only on a control that has a drawn indicator to replace the
+	/// ring: a child marked with [`focus_indicator`](Self::focus_indicator)
+	/// that the app shows while the control has focus. Without one, keyboard
+	/// users lose the only sign of where they are.
+	///
+	/// ```
+	/// use leptoskit_native::components::TextInput;
+	///
+	/// let field = TextInput().aria_label("Email").draws_own_focus();
+	/// assert!(field.props.draws_own_focus());
+	/// ```
+	#[must_use]
+	pub fn draws_own_focus(mut self) -> Self {
+		self.props.extra.insert(
+			NativeProps::FOCUS_RING.to_owned(),
+			PropValue::Str("drawn".to_owned()),
+		);
+		self
+	}
+
+	/// Marks this element as a control's drawn focus indicator, which the
+	/// web shows only while focus is where `shows` says.
+	///
+	/// A [`FocusIndicator::WhileFocused`] indicator is a direct child of the
+	/// frame that holds a text field and shows while focus is inside that
+	/// frame (CSS `:focus-within`). A [`FocusIndicator::WhileFocusVisible`]
+	/// one sits anywhere inside a pressable control and shows while the
+	/// control has keyboard focus (CSS `:focus-visible`), not after a click.
+	/// Pair the control with [`draws_own_focus`](Self::draws_own_focus).
+	/// Native hosts keep no
+	/// focus state of their own, so the app also shows the indicator only
+	/// while the control reports [`NativeEvent::Focus`](crate::NativeEvent::Focus)
+	/// and hides it again on [`NativeEvent::Blur`](crate::NativeEvent::Blur).
+	///
+	/// ```
+	/// use leptoskit_native::FocusIndicator;
+	/// use leptoskit_native::components::View;
+	///
+	/// let outline = View().focus_indicator(FocusIndicator::WhileFocused);
+	/// assert_eq!(outline.props.focus_indicator(), Some(FocusIndicator::WhileFocused));
+	/// ```
+	#[must_use]
+	pub fn focus_indicator(mut self, shows: crate::FocusIndicator) -> Self {
+		self.props.set_focus_indicator(shows);
+		self
+	}
+
 	/// Names this element among its siblings, so a rebuild that moves it to
 	/// another position keeps its widget and everything inside it.
 	///

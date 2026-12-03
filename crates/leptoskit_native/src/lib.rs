@@ -138,6 +138,7 @@ pub use props::BorderWidths;
 pub use props::Capitalize;
 pub use props::Color;
 pub use props::EventOutcome;
+pub use props::FocusIndicator;
 pub use props::FontFamily;
 pub use props::FontWeight;
 pub use props::KeyPress;

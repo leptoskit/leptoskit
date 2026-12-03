@@ -312,7 +312,8 @@ fn a_switch_toggles_and_slides_its_knob() {
 		let surface = tester.surface();
 		let row = surface.root().expect("a committed root");
 		let track = surface.children(row)[0];
-		let knob = surface.children(track)[1];
+		// The track's ink, its focus outline, then the knob.
+		let knob = surface.children(track)[2];
 		surface.frame(knob).expect("the knob is laid out").x
 	};
 	let off = knob_x(&tester);

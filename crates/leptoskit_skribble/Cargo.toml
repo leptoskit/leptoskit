@@ -20,6 +20,7 @@ skribble_core = { workspace = true }
 leptos = { workspace = true, features = ["ssr"] }
 leptoskit_native = { workspace = true, features = ["web"] }
 leptoskit_testing = { workspace = true }
+reactive_graph = { workspace = true }
 
 [lints]
 workspace = true

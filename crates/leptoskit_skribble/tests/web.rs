@@ -280,3 +280,34 @@ fn progress_hachure_keeps_its_density_at_every_value() {
 	assert!(svgs[0].contains("viewBox=\"0 0 60 24\""), "{}", svgs[0]);
 	assert!(svgs[1].contains("viewBox=\"0 0 240 24\""), "{}", svgs[1]);
 }
+
+#[test]
+fn the_browser_draws_no_focus_outline_and_the_frame_draws_its_own() {
+	let field = html(
+		WiredInput::builder()
+			.label("Email")
+			.value("")
+			.on_change(|_: &str| {})
+			.build(),
+	);
+	let input = &field[field.find("<input").expect("a real input")..];
+	let input = &input[..input.find('>').expect("a closed tag")];
+	assert!(input.contains("data-lk-focus-ring=\"drawn\""), "{input}");
+	assert!(
+		field.contains("data-lk-focus-indicator=\"focused\""),
+		"the frame holds the outline that shows while the field is focused: {field}"
+	);
+	assert!(
+		field.contains("[data-lk-focus-ring=drawn]") && field.contains("outline:none!important"),
+		"the page turns the browser's outline off: {field}"
+	);
+
+	let button = html(WiredButton::builder().label("Save").on_press(|| {}).build());
+	let tag = &button[button.find("<button").expect("a real button")..];
+	let tag = &tag[..tag.find('>').expect("a closed tag")];
+	assert!(tag.contains("data-lk-focus-ring=\"drawn\""), "{tag}");
+	assert!(
+		button.contains("data-lk-focus-indicator=\"focus-visible\""),
+		"a click leaves no ring; keyboard focus shows one: {button}"
+	);
+}
