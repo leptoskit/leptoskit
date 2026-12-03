@@ -1,6 +1,7 @@
 //! Exact Yoga geometry with native child controls and retained GTK snapshots.
 
 use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -29,7 +30,11 @@ mod imp {
 		pub(super) children: RefCell<Vec<Child>>,
 		pub(super) props: RefCell<NativeProps>,
 		pub(super) extent: Cell<Option<(i32, i32)>>,
-		pub(super) css: gtk::CssProvider,
+		/// The corner radius stylesheet, added once the frame first rounds.
+		/// GTK keeps a style cascade per widget with a provider, and each
+		/// cascade it drops searches every other one's signal handlers, so
+		/// a frame without corners goes without.
+		pub(super) css: OnceCell<gtk::CssProvider>,
 		pub(super) resize: RefCell<Option<ResizeListener>>,
 		pub(super) last_size: Cell<(i32, i32)>,
 		/// Popovers hanging from this frame. GTK leaves presenting them to
@@ -204,7 +209,7 @@ impl Frame {
 	}
 
 	pub fn new() -> Self {
-		Self::styled(glib::Object::new())
+		glib::Object::new()
 	}
 
 	/// A frame whose subtree is presented only through its parent's
@@ -212,18 +217,9 @@ impl Frame {
 	/// this role or its descendants, and unlike the hidden state, which newer
 	/// GTK releases reset whenever a widget maps, the role is permanent.
 	pub fn decorative() -> Self {
-		Self::styled(
-			glib::Object::builder()
-				.property("accessible-role", gtk::AccessibleRole::None)
-				.build(),
-		)
-	}
-
-	fn styled(frame: Self) -> Self {
-		frame
-			.style_context()
-			.add_provider(&frame.imp().css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-		frame
+		glib::Object::builder()
+			.property("accessible-role", gtk::AccessibleRole::None)
+			.build()
 	}
 
 	pub fn put(
@@ -304,7 +300,13 @@ impl Frame {
 		// snapshots. Set the same radius in both paths so rounded corners
 		// reject pointer input as well as invisible pixels.
 		if self.imp().props.borrow().corner_radius != props.corner_radius {
-			self.imp().css.load_from_data(&format!(
+			let css = self.imp().css.get_or_init(|| {
+				let css = gtk::CssProvider::new();
+				self.style_context()
+					.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+				css
+			});
+			css.load_from_data(&format!(
 				"* {{ border-radius: {}px; }}",
 				props.corner_radius.unwrap_or(0.0)
 			));

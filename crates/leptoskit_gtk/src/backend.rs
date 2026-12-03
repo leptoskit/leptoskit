@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::rc::Rc;
 use std::rc::Weak;
@@ -74,6 +75,11 @@ struct State {
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
+	/// The widgets the next refresh configures: those created or given new
+	/// props, and those mapped or unmapped, since GTK resets an accessible's
+	/// hidden state when it maps. Shared with the map handlers, which run
+	/// while the state may be borrowed.
+	restyle: Rc<RefCell<HashSet<NodeId>>>,
 }
 
 struct Host {
@@ -342,6 +348,7 @@ impl GtkBackend {
 		// holds its surface borrow. Refresh after the window is mapped so a
 		// spinner sees that and starts without emitting the focus event.
 		window.present();
+		restyle_all(&self.state.borrow());
 		self.refresh();
 		drop(guard);
 		// GTK 4.22 marks an accessible context realized when it first assigns
@@ -534,13 +541,40 @@ impl GtkBackend {
 			}
 		}
 
-		for widget in state.widgets.values() {
+		// The controls a person changes, which a rejected change or the radio
+		// regrouping above leaves out of step with their props.
+		for widget in state
+			.widgets
+			.values()
+			.filter(|widget| holds_user_state(widget.kind))
+		{
 			configure(widget, state.dark);
+		}
+
+		// Then what changed. Configuring shows and hides widgets, and the
+		// ones that map or unmap with them come back round, so the loop ends
+		// within the tree's depth.
+		loop {
+			let restyle = std::mem::take(&mut *state.restyle.borrow_mut());
+
+			if restyle.is_empty() {
+				break;
+			}
+
+			for widget in restyle.iter().filter_map(|id| state.widgets.get(id)) {
+				configure(widget, state.dark);
+			}
 		}
 
 		let active = state
 			.widgets
 			.iter()
+			.filter(|(_, widget)| {
+				matches!(
+					widget.kind,
+					NativeKind::ActivityIndicator | NativeKind::LinearProgressIndicator
+				)
+			})
 			.map(|(id, widget)| {
 				let visible = interactive(&state, *id);
 				let running = match widget.kind {
@@ -949,6 +983,7 @@ impl NativeBackend for GtkBackend {
 			state.scrolls.push(id);
 		}
 
+		state.restyle.borrow_mut().insert(id);
 		state.widgets.insert(id, widget);
 		drop(state);
 		self.refresh_if_unbatched();
@@ -969,6 +1004,8 @@ impl NativeBackend for GtkBackend {
 			if widget.kind == NativeKind::Vector {
 				update_vector_role(widget);
 			}
+
+			state.restyle.borrow_mut().insert(id);
 		}
 
 		if scrolls {
@@ -1139,6 +1176,7 @@ impl NativeBackend for GtkBackend {
 			settings.set_gtk_application_prefer_dark_theme(dark);
 		}
 
+		restyle_all(&self.state.borrow());
 		self.refresh();
 	}
 }
@@ -1763,11 +1801,23 @@ fn configure_label(label: &gtk::Label, props: &NativeProps) {
 		TextAlign::End => 1.0,
 	});
 
-	let attrs = gtk::pango::AttrList::new();
-	attrs.insert(gtk::pango::AttrFontDesc::new(
-		&crate::measure::font_with_italic(props.text_style(), props.italic.unwrap_or(false)),
-	));
-	label.set_attributes(Some(&attrs));
+	let font = crate::measure::font_with_italic(props.text_style(), props.italic.unwrap_or(false));
+	// New attributes lay the label out again, even when they are the same,
+	// so only a new font sets them.
+	let current = label
+		.attributes()
+		.and_then(|attrs| attrs.iterator().get(gtk::pango::AttrType::FontDesc))
+		.and_then(|attr| {
+			attr.downcast_ref::<gtk::pango::AttrFontDesc>()
+				.map(gtk::pango::AttrFontDesc::desc)
+		});
+
+	if current.as_ref() != Some(&font) {
+		let attrs = gtk::pango::AttrList::new();
+		attrs.insert(gtk::pango::AttrFontDesc::new(&font));
+		label.set_attributes(Some(&attrs));
+	}
+
 	label.layout().set_auto_dir(false);
 }
 
@@ -2024,6 +2074,29 @@ fn configure_picture(picture: &gtk::Picture, props: &NativeProps) {
 	}
 }
 
+/// Whether a person can change this kind of control, so that its native state
+/// can differ from its props until the next refresh restores them.
+const fn holds_user_state(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::TextArea
+			| NativeKind::Switch
+			| NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+	)
+}
+
+/// Marks every widget for the next refresh to configure.
+fn restyle_all(state: &State) {
+	state
+		.restyle
+		.borrow_mut()
+		.extend(state.widgets.keys().copied());
+}
+
 fn interactive(state: &State, mut id: NodeId) -> bool {
 	loop {
 		let Some(widget) = state.widgets.get(&id) else {
@@ -2069,9 +2142,15 @@ fn emit(weak: &Weak<RefCell<State>>, flag: &Cell<bool>, id: NodeId, event: Nativ
 fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 	let weak = Rc::downgrade(state);
 	let flag = state.borrow().suppressed.clone();
+	let restyle = state.borrow().restyle.clone();
 	let weak_map = weak.clone();
 	let flag_map = flag.clone();
+	let restyle_map = restyle.clone();
 	widget.frame.connect_map(move |_| {
+		// A widget mapped while a batch applies is configured once the
+		// batch refreshes.
+		restyle_map.borrow_mut().insert(id);
+
 		if flag_map.get() {
 			return;
 		}
@@ -2082,6 +2161,8 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 	let weak_map = weak.clone();
 	let flag_map = flag.clone();
 	widget.frame.connect_unmap(move |_| {
+		restyle.borrow_mut().insert(id);
+
 		if flag_map.get() {
 			return;
 		}
