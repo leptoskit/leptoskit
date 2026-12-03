@@ -65,6 +65,7 @@ mod list;
 mod virtualizer;
 
 pub use list::Axis;
+pub use list::MemoVirtualList;
 pub use list::VirtualList;
 pub use virtualizer::Align;
 pub use virtualizer::Estimate;

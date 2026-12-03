@@ -1783,6 +1783,85 @@ impl Element {
 		Self::memo_hashed(hash, || wrap(child))
 	}
 
+	/// The element, kept whole with its children when `deps` and every child
+	/// are unchanged since the screen last showed it, when every child comes
+	/// from [`memo`](Self::memo) or [`memo_around`](Self::memo_around).
+	///
+	/// A list whose rows are all memoized still builds the list itself and
+	/// hands the native guest a stand-in per row to match, on every render.
+	/// Here, when every row was kept, the list is kept too: the guest neither
+	/// compares it nor walks its rows. `deps` must name everything the
+	/// element itself shows, and the children's own dependencies stand for
+	/// them. With a child that is not memoized, the element is used as it
+	/// is, every time.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let list = View()
+	/// 	.children((0..3).map(|index| Element::memo(index, || Text(format!("Row {index}")))))
+	/// 	.memo_children("rows");
+	/// assert_eq!(list.children[2].props.text.as_deref(), Some("Row 2"));
+	/// ```
+	#[must_use]
+	#[track_caller]
+	pub fn memo_children(mut self, deps: impl std::hash::Hash) -> Self {
+		use std::hash::Hash as _;
+		use std::hash::Hasher as _;
+
+		let mut hasher = crate::hash::FastHasher::default();
+		memo_site(std::panic::Location::caller()).hash(&mut hasher);
+		deps.hash(&mut hasher);
+		let mut skipped = true;
+
+		// One pass checks and hashes the children: the parent is kept for
+		// the children it shows, in order.
+		for child in &self.children {
+			let Some(memo) = child.memo else {
+				return self;
+			};
+			skipped &= memo.skipped();
+			hasher.write_u64(memo.hash());
+		}
+
+		let hash = hasher.finish();
+
+		// Every child stands in for a committed one, so the committed element
+		// already shows them all: keep it in place of this one.
+		if skipped && let Some(node) = crate::memo::skip(Memo::new(hash, false).hash()) {
+			return self.into_stand_in(node, hash);
+		}
+
+		self.memo = Some(Memo::new(hash, false));
+		self
+	}
+
+	/// The stand-in for the committed `node`, dropping the element and the
+	/// stand-ins it holds.
+	#[cold]
+	#[inline(never)]
+	fn into_stand_in(mut self, node: crate::memo::Kept, hash: u64) -> Self {
+		for child in std::mem::take(&mut self.children) {
+			child.discard();
+		}
+
+		let mut kept = Self::new(node.kind);
+		kept.keying = node.keying;
+		kept.memo = Some(Memo::new(hash, true));
+		kept
+	}
+
+	/// Drops a stand-in, skipping its drop glue where
+	/// [`release`](Self::release) can.
+	fn discard(self) {
+		#[cfg(any(target_arch = "wasm32", test))]
+		self.release();
+		#[cfg(not(any(target_arch = "wasm32", test)))]
+		drop(self);
+	}
+
 	/// An element that stands for the committed child with the same key and
 	/// kind, unchanged, inside a [`SourcePatch::Subtree`].
 	///

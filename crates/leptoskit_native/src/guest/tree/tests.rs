@@ -1340,6 +1340,137 @@ fn a_row_around_an_item_that_is_not_memoized_is_always_built() {
 	assert_eq!(texts(&host), ["plain"]);
 }
 
+/// The children the view's root shows, by their text, in order.
+fn shown_rows(tree: &Tree, host: &RecordedHost) -> Vec<String> {
+	let root = tree.root.expect("the screen has a root");
+	let list = host.nodes[&root].children[0];
+	host.nodes[&list]
+		.children
+		.iter()
+		.map(|row| {
+			let item = host.nodes[row].children[0];
+			host.nodes[&item].wire.props.text.clone().unwrap()
+		})
+		.collect()
+}
+
+/// The view `screen` returns, built inside a render the way the guest
+/// runtime builds it, without committing it.
+fn built(tree: &mut Tree, screen: impl FnOnce() -> Element) -> Element {
+	crate::memo::begin(tree.take_memos());
+	let element = screen();
+	tree.restore_memos(crate::memo::close());
+	crate::memo::end();
+	element
+}
+
+#[test]
+fn a_list_whose_rows_were_all_kept_is_kept_whole() {
+	let builds = Arc::new(AtomicI32::new(0));
+	// A list of rows `rows`, each a keyed container around a memoized item.
+	let window = |rows: &[u32]| {
+		let rows = rows.to_vec();
+		let builds = Arc::clone(&builds);
+		move || {
+			let list = Element::view()
+				.recycle_children()
+				.children(rows.into_iter().map(|row| {
+					let builds = Arc::clone(&builds);
+					let item = Element::memo(row, move || {
+						builds.fetch_add(1, Ordering::Relaxed);
+						Element::text(format!("Row {row}"))
+					});
+					Element::memo_around(row, item, move |item| {
+						Element::view().key(row).child(item)
+					})
+				}))
+				.memo_children("rows");
+			Element::view().child(list)
+		}
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, window(&[0, 1, 2]));
+	assert_eq!(builds.load(Ordering::Relaxed), 3);
+
+	// Nothing changed: the list itself stands in for the one shown.
+	let again = built(&mut tree, window(&[0, 1, 2]));
+	assert!(again.children[0].is_kept());
+	assert!(again.children[0].children.is_empty());
+	host.created.clear();
+	host.updated.clear();
+	render(&mut tree, &mut host, window(&[0, 1, 2]));
+	assert_eq!(builds.load(Ordering::Relaxed), 3);
+	assert_eq!(
+		(host.created.len(), host.updated.len(), host.deleted.len()),
+		(0, 0, 0)
+	);
+	assert_eq!(shown_rows(&tree, &host), ["Row 0", "Row 1", "Row 2"]);
+
+	// A row scrolled in: the list is built again around its kept rows.
+	render(&mut tree, &mut host, window(&[1, 2, 3]));
+	assert_eq!(builds.load(Ordering::Relaxed), 4);
+	assert_eq!(shown_rows(&tree, &host), ["Row 1", "Row 2", "Row 3"]);
+	assert!(!built(&mut tree, window(&[2, 1, 3])).children[0].is_kept());
+
+	// The same rows in another order are not the list shown.
+	render(&mut tree, &mut host, window(&[2, 1, 3]));
+	assert_eq!(builds.load(Ordering::Relaxed), 4);
+	assert_eq!(shown_rows(&tree, &host), ["Row 2", "Row 1", "Row 3"]);
+	assert!(built(&mut tree, window(&[2, 1, 3])).children[0].is_kept());
+}
+
+#[test]
+fn a_list_with_a_row_that_is_not_memoized_is_always_built() {
+	let screen = || {
+		Element::view().child(
+			Element::view()
+				.children([
+					Element::memo("kept", || Element::text("kept")),
+					Element::text("plain"),
+				])
+				.memo_children("rows"),
+		)
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen);
+	let again = built(&mut tree, screen);
+	assert!(!again.children[0].is_kept());
+	assert_eq!(again.children[0].children.len(), 2);
+	render(&mut tree, &mut host, screen);
+	let mut shown = texts(&host);
+	shown.sort();
+	assert_eq!(shown, ["kept", "plain"]);
+}
+
+#[test]
+fn a_list_kept_whole_still_follows_its_rows_bound_values() {
+	let owner = reactive_graph::owner::Owner::new();
+	owner.set();
+	let count = crate::reactive::RwSignal::new(0);
+	let screen = move || {
+		Element::view().child(
+			Element::view()
+				.children([Element::memo("counter", move || {
+					Element::view().child(Element::text_from(move || {
+						format!("Count: {}", count.get())
+					}))
+				})])
+				.memo_children("rows"),
+		)
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	render(&mut tree, &mut host, screen);
+	render(&mut tree, &mut host, screen);
+	assert!(built(&mut tree, screen).children[0].is_kept());
+	render(&mut tree, &mut host, screen);
+	count.set(5);
+	tree.settle(&mut host);
+	assert_eq!(texts(&host), ["Count: 5"]);
+}
+
 #[test]
 fn a_skipped_row_that_moved_is_rebuilt_from_what_it_stood_for() {
 	// Unkeyed rows match by position, so a row that moves to another

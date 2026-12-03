@@ -737,7 +737,27 @@ fn edge_border(utility: &str) -> Option<Parsed> {
 	Some(width.map(|width| (rank, vec![Declaration::EdgeBorderWidth(edges, width)])))
 }
 
+/// Parses a grid utility, or returns `None` when `utility` is not one.
+///
+/// Like [`super::motion::parse`], it checks the prefixes every grid utility
+/// starts with first, so an app that uses no grid never translates the
+/// parser.
+#[inline]
 fn grid(utility: &str) -> Option<Parsed> {
+	let body = utility.strip_prefix('-').unwrap_or(utility);
+
+	if !["grid-", "auto-", "col-", "row-"]
+		.iter()
+		.any(|prefix| body.starts_with(prefix))
+	{
+		return None;
+	}
+
+	parse_grid(utility)
+}
+
+#[inline(never)]
+fn parse_grid(utility: &str) -> Option<Parsed> {
 	for (prefix, axis) in [("grid-cols-", Axis::X), ("grid-rows-", Axis::Y)] {
 		if let Some(value) = utility.strip_prefix(prefix) {
 			return Some(

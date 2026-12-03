@@ -56,6 +56,11 @@ pub enum Axis {
 /// fixed size beside other content — the size its virtualizer is told — add
 /// `grow-0` with it: `.class("h-[400px] grow-0")`.
 ///
+/// `item` runs for every item in the window on every render. An item built
+/// with [`Element::memo`] keeps its row while it stays in place; when every
+/// item is a pure function of a few values, [`MemoVirtualList`] skips a kept
+/// window without calling `item` at all.
+///
 /// ```
 /// use leptoskit_native::components::Text;
 /// use leptoskit_native::components::View;
@@ -86,32 +91,155 @@ pub fn VirtualList(
 	item: impl Fn(&VirtualItem) -> Element,
 ) -> Result<Element, InvalidEstimate> {
 	let items = virtualizer.items()?;
+	let total_size = virtualizer.total_size()?;
 	let set_size = aria_count(virtualizer.count());
 	// The rows go in with one `children` call, which reserves the list once
 	// and writes each row straight into it, instead of moving the content
 	// element through a `child` call per row.
-	let content = content_sized(virtualizer.total_size()?, axis)
+	let content = content_sized(total_size, axis)
 		.recycle_children()
-		.children(items.iter().map(|virtual_item| {
-			// A memoized item keeps its row too while the row stays where it
-			// was, so a scroll neither builds nor compares the rows it keeps.
-			let deps = (
-				axis == Axis::Vertical,
-				virtual_item.index,
-				virtual_item.start.to_bits(),
-				virtual_item.size.to_bits(),
-				set_size,
-			);
-			Element::memo_around(deps, item(virtual_item), |item| {
-				placed(virtual_item, axis)
-					.key(virtual_item.index)
-					.aria_pos_in_set(aria_count(virtual_item.index + 1))
-					.aria_set_size(set_size)
-					.child(item)
-			})
-		}));
+		.children(
+			items
+				.iter()
+				.map(|virtual_item| row(virtual_item, axis, set_size, item(virtual_item))),
+		)
+		// A scroll within the window keeps every row, and with them the
+		// content: the guest skips the whole window instead of matching a
+		// stand-in per row.
+		.memo_children((axis == Axis::Vertical, total_size.to_bits()));
 
-	let list = ScrollView()
+	Ok(scroll_container(axis, on_scroll, content))
+}
+
+/// A virtual list whose items show nothing but what `deps` returns for
+/// them, so a scroll that keeps the same items in the window skips the
+/// window entirely: neither `item` nor anything about the rows runs.
+///
+/// This is [`VirtualList`] for items that are pure functions of a few
+/// values, such as an index into data the screen holds still, or an id and
+/// a version. Where `VirtualList` calls `item` for every row it shows on
+/// every render, and a memoized item keeps only its own row, this list
+/// hashes each item's dependencies and keeps the whole window while they,
+/// and the window, are unchanged: about how a `FlatList` skips cells whose
+/// data did not change. An item that scrolled in, or whose dependencies
+/// changed, is built with `item`; the rest keep their widgets.
+///
+/// `deps` must name everything `item` shows, and everything its handlers
+/// read when they are built: a stale dependency shows a stale row, like a
+/// stale dependency list in React's `useMemo`. Renderers other than the
+/// native guest build every item every time, so the choice changes how much
+/// work a frame does, never what it shows.
+///
+/// ```
+/// use leptoskit_native::components::Text;
+/// use leptoskit_virtual::Axis;
+/// use leptoskit_virtual::MemoVirtualList;
+/// use leptoskit_virtual::VirtualOptions;
+/// use leptoskit_virtual::Virtualizer;
+///
+/// let names = ["Ada", "Grace", "Katherine", "Margaret", "Radia"];
+/// let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(names.len(), 40.0));
+/// virtualizer.set_viewport(80.0);
+///
+/// let list = MemoVirtualList(
+/// 	&virtualizer,
+/// 	Axis::Vertical,
+/// 	|_| (),
+/// 	|item| names[item.index],
+/// 	|item| Text(names[item.index]),
+/// )
+/// .expect("a fixed estimate is valid");
+/// // The content holds the two rows the 80-unit viewport shows.
+/// assert_eq!(list.children[0].children.len(), 2);
+/// ```
+#[track_caller]
+pub fn MemoVirtualList<D: std::hash::Hash>(
+	virtualizer: &Virtualizer,
+	axis: Axis,
+	on_scroll: impl Fn(f64) + Send + Sync + 'static,
+	deps: impl Fn(&VirtualItem) -> D,
+	item: impl Fn(&VirtualItem) -> Element,
+) -> Result<Element, InvalidEstimate> {
+	let items = virtualizer.items()?;
+	let total_size = virtualizer.total_size()?;
+	let set_size = aria_count(virtualizer.count());
+	// Rows of two lists from different call sites never stand for each
+	// other, whatever their dependencies.
+	let site = std::ptr::from_ref(std::panic::Location::caller()).addr();
+	let window = Window {
+		items: &items,
+		deps: &deps,
+	};
+
+	let content = Element::memo(
+		(
+			site,
+			axis == Axis::Vertical,
+			total_size.to_bits(),
+			set_size,
+			window,
+		),
+		|| {
+			content_sized(total_size, axis)
+				.recycle_children()
+				.children(items.iter().map(|virtual_item| {
+					let item = Element::memo((site, deps(virtual_item)), || item(virtual_item));
+					row(virtual_item, axis, set_size, item)
+				}))
+		},
+	);
+
+	Ok(scroll_container(axis, on_scroll, content))
+}
+
+/// The window a [`MemoVirtualList`] shows, hashed as each item's place in
+/// the list and its dependencies.
+struct Window<'a, F> {
+	items: &'a [VirtualItem],
+	deps: &'a F,
+}
+
+impl<D: std::hash::Hash, F: Fn(&VirtualItem) -> D> std::hash::Hash for Window<'_, F> {
+	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+		state.write_usize(self.items.len());
+
+		for item in self.items {
+			state.write_usize(item.index);
+			state.write_u64(item.start.to_bits());
+			state.write_u64(item.size.to_bits());
+			(self.deps)(item).hash(state);
+		}
+	}
+}
+
+/// The `listitem` around `item`, kept with it while the row stays where it
+/// was and `item` comes from [`Element::memo`], so a scroll neither builds
+/// nor compares the rows it keeps.
+fn row(virtual_item: &VirtualItem, axis: Axis, set_size: u32, item: Element) -> Element {
+	let deps = (
+		axis == Axis::Vertical,
+		virtual_item.index,
+		virtual_item.start.to_bits(),
+		virtual_item.size.to_bits(),
+		set_size,
+	);
+	Element::memo_around(deps, item, |item| {
+		placed(virtual_item, axis)
+			.key(virtual_item.index)
+			.aria_pos_in_set(aria_count(virtual_item.index + 1))
+			.aria_set_size(set_size)
+			.child(item)
+	})
+}
+
+/// The scroll container around a list's `content`, reporting its offset
+/// along `axis` to `on_scroll`.
+fn scroll_container(
+	axis: Axis,
+	on_scroll: impl Fn(f64) + Send + Sync + 'static,
+	content: Element,
+) -> Element {
+	ScrollView()
 		.role(Role::List)
 		.with_style(|style| {
 			// Fill a bounded parent, like the ListView helper: a virtual list
@@ -131,8 +259,7 @@ pub fn VirtualList(
 
 			EventOutcome::Handled
 		})
-		.child(content);
-	Ok(list)
+		.child(content)
 }
 
 /// The content view, which owns the total size along the axis and fills the

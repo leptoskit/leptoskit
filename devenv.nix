@@ -1171,6 +1171,11 @@ in
         cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe
         LEPTOSKIT_REBUILD_GUEST="$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm" \
           cargo test --locked --package leptoskit_wasm --test rebuild_guest -- --ignored
+        # A screen that keeps its state in plain values builds once per
+        # event, and not for an event its handler says changed nothing.
+        cargo build --locked --target wasm32-unknown-unknown --package plain_guest_probe
+        LEPTOSKIT_PLAIN_GUEST="$guest_target/wasm32-unknown-unknown/debug/plain_guest_probe.wasm" \
+          cargo test --locked --package leptoskit_wasm --test plain_guest -- --ignored
         # An agent's document, interpreted by an ordinary guest: what a
         # published app runs when an agent sends it interface as text.
         cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe

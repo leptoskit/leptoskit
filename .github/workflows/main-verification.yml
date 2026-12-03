@@ -220,6 +220,9 @@ jobs:
           cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe
           LEPTOSKIT_REBUILD_GUEST="$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm" \
             cargo test --locked --package leptoskit_wasm --test rebuild_guest -- --ignored
+          cargo build --locked --target wasm32-unknown-unknown --package plain_guest_probe
+          LEPTOSKIT_PLAIN_GUEST="$guest_target/wasm32-unknown-unknown/debug/plain_guest_probe.wasm" \
+            cargo test --locked --package leptoskit_wasm --test plain_guest -- --ignored
           cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe
           LEPTOSKIT_AGENT_UI_GUEST="$guest_target/wasm32-unknown-unknown/debug/agent_ui_guest_probe.wasm" \
             cargo test --locked --package leptoskit_wasm --test agent_ui_guest -- --ignored
