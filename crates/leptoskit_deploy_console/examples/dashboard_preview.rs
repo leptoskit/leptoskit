@@ -62,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		clock,
 	)?;
 
-	for index in 0..120 {
+	for index in 0..120_u32 {
 		analytics.record(
 			SeriesKey {
 				source: Source::Backend,

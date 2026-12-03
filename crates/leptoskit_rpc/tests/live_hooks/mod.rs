@@ -202,32 +202,31 @@ pub async fn hooks(db: Db) {
 	let live = Live::new(db.clone());
 	let clients = LiveClients::new(&live);
 
-	LocalSet::new()
-		.run_until(async {
-			assert!(
-				clients.install(&ClientConfig::new()),
-				"one client a process"
-			);
-			// A second configure finds the client already installed.
-			rpc::client::configure(ClientConfig::new());
-			let owner = Owner::new();
-			owner.set();
-			QueryClient::new().provide();
-			let client = rpc::client::live::client();
-			eventually("the connection", || client.status().is_live().then_some(())).await;
+	Box::pin(LocalSet::new().run_until(async {
+		assert!(
+			clients.install(&ClientConfig::new()),
+			"one client a process"
+		);
+		// A second configure finds the client already installed.
+		rpc::client::configure(ClientConfig::new());
+		let owner = Owner::new();
+		owner.set();
+		QueryClient::new().provide();
+		let client = rpc::client::live::client();
+		eventually("the connection", || client.status().is_live().then_some(())).await;
 
-			the_default_mutation_hook_reads_its_writes(&db, &clients).await;
-			pages_load_more_and_stay_live(&db).await;
-			a_row_list_patches_on_screen(&db).await;
-			a_live_query_whose_arguments_change().await;
-			a_stream_on_screen().await;
-			the_status_follows_the_connection(&clients).await;
-			mutations_and_actions_over_the_connection(&db).await;
-			a_channel_on_screen(&clients).await;
-			a_refused_channel_on_screen().await;
-			a_channel_whose_arguments_change().await;
-		})
-		.await;
+		the_default_mutation_hook_reads_its_writes(&db, &clients).await;
+		pages_load_more_and_stay_live(&db).await;
+		a_row_list_patches_on_screen(&db).await;
+		a_live_query_whose_arguments_change().await;
+		a_stream_on_screen().await;
+		the_status_follows_the_connection(&clients).await;
+		mutations_and_actions_over_the_connection(&db).await;
+		a_channel_on_screen(&clients).await;
+		a_refused_channel_on_screen().await;
+		a_channel_whose_arguments_change().await;
+	}))
+	.await;
 }
 
 /// `use_mutation(mutation_scope::<M>())` goes over the open connection, so

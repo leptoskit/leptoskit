@@ -506,6 +506,11 @@ cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 expl_impl_clone_on_copy = "allow"
+# Tests assert exact floats on purpose: layout, encoders, and geometry are
+# meant to produce those exact values. Clippy 1.98 reports `assert_eq!` on
+# floats as well as `==`, so the lint would only add tolerances that hide a
+# changed result.
+float_cmp = "allow"
 items_after_statements = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"

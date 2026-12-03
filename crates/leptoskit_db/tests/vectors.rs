@@ -554,7 +554,7 @@ async fn search(
 async fn documents(db: &Db) -> Vec<Document> {
 	let mut stored = Vec::new();
 
-	for index in 0..30 {
+	for index in 0..30_u32 {
 		let angle = index as f32 * 0.1;
 		stored.push(
 			NewDocument {

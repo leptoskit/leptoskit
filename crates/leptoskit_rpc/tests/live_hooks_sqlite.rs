@@ -6,5 +6,5 @@ mod live_hooks;
 
 #[tokio::test]
 async fn hooks_on_sqlite() {
-	live_hooks::hooks(leptoskit_db::testing::sqlite().await).await;
+	Box::pin(live_hooks::hooks(leptoskit_db::testing::sqlite().await)).await;
 }

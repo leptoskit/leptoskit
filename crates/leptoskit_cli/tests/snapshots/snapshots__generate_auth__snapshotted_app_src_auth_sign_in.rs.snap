@@ -210,12 +210,10 @@ impl SignIn {
 					(None, None, _) => self.email_step(),
 				}
 			}
-			None => {
-				match self.session.error().filter(|_| self.mounted.get()) {
-					Some(error) => self.unreachable(&error),
-					None => Status("Checking whether you're signed in…").class("text-slate-300"),
-				}
-			}
+			None => match self.session.error().filter(|_| self.mounted.get()) {
+				Some(error) => self.unreachable(&error),
+				None => Status("Checking whether you're signed in…").class("text-slate-300"),
+			},
 		};
 
 		View()
@@ -791,8 +789,7 @@ async fn count_down(
 	generation: u64,
 	sleep: impl Fn(
 		Duration,
-	)
-		-> leptoskit::query::BoxFuture<'static, Result<(), leptoskit::query::SleepError>>,
+	) -> leptoskit::query::BoxFuture<'static, Result<(), leptoskit::query::SleepError>>,
 ) {
 	while wait.try_get_untracked().is_some_and(|left| left > 0) {
 		if countdown.try_get_untracked() != Some(generation) {

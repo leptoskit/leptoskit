@@ -1036,7 +1036,10 @@ async fn sqlite_a_replayed_walk_doubles_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlite_concurrent_duplicate_steps_never_double_anyone() {
-	concurrent_duplicate_steps_never_double_anyone(on_sqlite(false).await).await;
+	Box::pin(concurrent_duplicate_steps_never_double_anyone(
+		on_sqlite(false).await,
+	))
+	.await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1103,7 +1106,10 @@ mod on_postgres {
 			return;
 		};
 
-		concurrent_duplicate_steps_never_double_anyone(on_postgres(&postgres, false).await).await;
+		Box::pin(concurrent_duplicate_steps_never_double_anyone(
+			on_postgres(&postgres, false).await,
+		))
+		.await;
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
