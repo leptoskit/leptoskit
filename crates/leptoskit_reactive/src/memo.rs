@@ -1,0 +1,534 @@
+//! Glitch-free lazy push-pull memos (`ArcMemo` and arena-owned `Memo`).
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::panic::Location;
+use std::sync::Arc;
+use std::sync::Weak;
+
+use parking_lot::Mutex;
+use parking_lot::RwLock;
+
+use crate::flight_recorder;
+use crate::flight_recorder::FlightEventKind;
+use crate::graph;
+use crate::graph::AnySource;
+use crate::graph::AnySubscriber;
+use crate::graph::ReactiveNode;
+use crate::graph::Source;
+use crate::graph::Subscriber;
+use crate::graph::SubscriberSet;
+use crate::graph::Timer;
+use crate::graph::ToAnySource;
+use crate::graph::arc_as_any_source;
+use crate::id::NodeId;
+use crate::id::NodeKind;
+use crate::observer;
+use crate::owner::ArenaKey;
+use crate::owner::arena_defined_at;
+use crate::owner::arena_dispose;
+use crate::owner::arena_get;
+use crate::owner::arena_insert;
+use crate::owner::arena_is_alive;
+use crate::owner::panic_use_after_dispose;
+use crate::signal::Signal;
+use crate::traits::DefinedAt;
+use crate::traits::Dispose;
+use crate::traits::Get;
+use crate::traits::GetUntracked;
+use crate::traits::Track;
+use crate::traits::With;
+use crate::traits::WithUntracked;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoState {
+	Clean,
+	Check,
+	Dirty,
+}
+
+type ComputeFn<T> = dyn Fn(Option<&T>) -> T + Send + Sync;
+
+struct MemoMeta {
+	state: MemoState,
+	sources: Vec<AnySource>,
+	subscribers: SubscriberSet,
+}
+
+pub(crate) struct MemoInner<T> {
+	id: NodeId,
+	defined_at: Option<&'static Location<'static>>,
+	value: RwLock<Option<T>>,
+	compute: Box<ComputeFn<T>>,
+	meta: Mutex<MemoMeta>,
+	self_sub: AnySubscriber,
+}
+
+impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
+	fn new(
+		id: NodeId,
+		defined_at: &'static Location<'static>,
+		compute: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
+	) -> Arc<Self> {
+		Arc::new_cyclic(|weak: &Weak<Self>| {
+			let self_sub = AnySubscriber(
+				weak.as_ptr() as usize,
+				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
+			);
+			Self {
+				id,
+				defined_at: Some(defined_at),
+				value: RwLock::new(None),
+				compute: Box::new(compute),
+				meta: Mutex::new(MemoMeta {
+					state: MemoState::Dirty,
+					sources: Vec::new(),
+					subscribers: SubscriberSet::default(),
+				}),
+				self_sub,
+			}
+		})
+	}
+
+	fn detach_sources(&self) {
+		let old_sources = {
+			let mut meta = self.meta.lock();
+			std::mem::take(&mut meta.sources)
+		};
+		for source in old_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
+	}
+
+	fn recompute(&self) -> bool {
+		let _eval_guard = graph::enter_eval(self.id, NodeKind::Memo, self.defined_at);
+		let tx = graph::current_tx();
+		observer::emit_run_started(self.id, tx);
+		let timer = Timer::start();
+
+		self.detach_sources();
+
+		let next = self.self_sub.with_observer(|| {
+			let prev = self.value.read_recursive();
+			(self.compute)(prev.as_ref())
+		});
+
+		let changed = {
+			let mut slot = self.value.write();
+			let changed = slot.as_ref() != Some(&next);
+			if changed {
+				*slot = Some(next);
+			}
+			changed
+		};
+
+		{
+			let mut meta = self.meta.lock();
+			meta.state = MemoState::Clean;
+		}
+
+		let elapsed = timer.elapsed_ns();
+		observer::emit_run_finished(self.id, tx, changed, elapsed);
+		flight_recorder::record(
+			FlightEventKind::MemoRun,
+			tx,
+			Some(self.id),
+			self.defined_at,
+			None,
+		);
+		changed
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
+	fn node_id(&self) -> NodeId {
+		self.id
+	}
+
+	fn node_kind(&self) -> NodeKind {
+		NodeKind::Memo
+	}
+
+	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
+		self.defined_at
+	}
+
+	fn mark_dirty(&self) {
+		let subs = {
+			let mut meta = self.meta.lock();
+			if meta.state == MemoState::Dirty {
+				return;
+			}
+			meta.state = MemoState::Dirty;
+			meta.subscribers.snapshot_live()
+		};
+		for sub in subs {
+			sub.mark_check();
+		}
+	}
+
+	fn mark_check(&self) {
+		let subs = {
+			let mut meta = self.meta.lock();
+			if meta.state != MemoState::Clean {
+				return;
+			}
+			meta.state = MemoState::Check;
+			meta.subscribers.snapshot_live()
+		};
+		for sub in subs {
+			sub.mark_check();
+		}
+	}
+
+	fn mark_subscribers_check(&self) {
+		let subs = self.meta.lock().subscribers.snapshot_live();
+		for sub in subs {
+			sub.mark_check();
+		}
+	}
+
+	fn update_if_necessary(&self) -> bool {
+		let (state, sources) = {
+			let meta = self.meta.lock();
+			(meta.state, meta.sources.clone())
+		};
+
+		match state {
+			MemoState::Clean => false,
+			MemoState::Check => {
+				let mut any_changed = false;
+				for source in sources {
+					if source.update_if_necessary() {
+						any_changed = true;
+						break;
+					}
+				}
+				if any_changed {
+					self.recompute()
+				} else {
+					self.meta.lock().state = MemoState::Clean;
+					false
+				}
+			}
+			MemoState::Dirty => self.recompute(),
+		}
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Source for MemoInner<T> {
+	fn add_subscriber(&self, subscriber: AnySubscriber) {
+		self.meta.lock().subscribers.add(subscriber);
+	}
+
+	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
+		self.meta.lock().subscribers.remove(self.id, subscriber);
+	}
+
+	fn clear_subscribers(&self) {
+		self.meta.lock().subscribers.clear(self.id);
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
+	fn add_source(&self, source: AnySource) {
+		let mut meta = self.meta.lock();
+		if !meta.sources.iter().any(|existing| existing == &source) {
+			meta.sources.push(source);
+		}
+	}
+
+	fn clear_sources(&self, _subscriber: &AnySubscriber) {
+		self.detach_sources();
+	}
+}
+
+/// Reference-counted cached derived computation.
+///
+/// Recomputes lazily when read after an upstream signal changes, and suppresses
+/// downstream notifications whenever the new value equals the previous value.
+pub struct ArcMemo<T> {
+	inner: Arc<MemoInner<T>>,
+}
+
+impl<T> Clone for ArcMemo<T> {
+	fn clone(&self) -> Self {
+		Self {
+			inner: Arc::clone(&self.inner),
+		}
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> ArcMemo<T> {
+	/// Creates a new reference-counted memo computing its value from `fun`.
+	#[track_caller]
+	#[must_use]
+	pub fn new(fun: impl Fn(Option<&T>) -> T + Send + Sync + 'static) -> Self {
+		let id = NodeId::next();
+		let loc = Location::caller();
+		observer::emit_created(id, NodeKind::Memo, Some(loc), None);
+		let inner = MemoInner::new(id, loc, fun);
+		// Eagerly compute once so initial subscriptions are live.
+		inner.update_if_necessary();
+		Self { inner }
+	}
+
+	/// Stable node id.
+	#[must_use]
+	pub fn id(&self) -> NodeId {
+		self.inner.id
+	}
+}
+
+impl<T: fmt::Debug + PartialEq + Send + Sync + 'static> fmt::Debug for ArcMemo<T> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("ArcMemo")
+			.field("id", &self.inner.id)
+			.finish()
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> DefinedAt for ArcMemo<T> {
+	fn defined_at(&self) -> Option<&'static Location<'static>> {
+		self.inner.defined_at
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> ToAnySource for ArcMemo<T> {
+	fn to_any_source(&self) -> AnySource {
+		arc_as_any_source(&self.inner)
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Track for ArcMemo<T> {
+	#[track_caller]
+	fn track(&self) {
+		graph::track_source(self.inner.as_ref(), || arc_as_any_source(&self.inner));
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> WithUntracked for ArcMemo<T> {
+	type Value = T;
+
+	fn try_with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		self.inner.update_if_necessary();
+		let guard = self.inner.value.read_recursive();
+		guard.as_ref().map(fun)
+	}
+
+	#[track_caller]
+	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		self.inner.update_if_necessary();
+		let guard = self.inner.value.read_recursive();
+		fun(guard.as_ref().expect("memo value initialized"))
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> With for ArcMemo<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		self.track();
+		self.try_with_untracked(fun)
+	}
+
+	#[track_caller]
+	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		self.track();
+		self.with_untracked(fun)
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for ArcMemo<T> {
+	type Value = T;
+
+	fn try_get_untracked(&self) -> Option<Self::Value> {
+		self.try_with_untracked(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get_untracked(&self) -> Self::Value {
+		self.with_untracked(Clone::clone)
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> Get for ArcMemo<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_get(&self) -> Option<Self::Value> {
+		self.try_with(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get(&self) -> Self::Value {
+		self.with(Clone::clone)
+	}
+}
+
+/// Arena-owned `Copy` memo tied to the current [`crate::Owner`].
+pub struct Memo<T: 'static> {
+	key: ArenaKey,
+	_marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for Memo<T> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<T: 'static> Copy for Memo<T> {}
+
+impl<T: 'static> PartialEq for Memo<T> {
+	fn eq(&self, other: &Self) -> bool {
+		self.key == other.key
+	}
+}
+
+impl<T: 'static> Eq for Memo<T> {}
+
+impl<T: 'static> std::hash::Hash for Memo<T> {
+	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+		self.key.hash(state);
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Memo<T> {
+	/// Creates a new arena-owned memo attached to the current [`crate::Owner`].
+	#[track_caller]
+	#[must_use]
+	pub fn new(fun: impl Fn(Option<&T>) -> T + Send + Sync + 'static) -> Self {
+		let id = NodeId::next();
+		let loc = Location::caller();
+		let inner = MemoInner::new(id, loc, fun);
+		let key = arena_insert(id, NodeKind::Memo, Some(loc), Arc::clone(&inner));
+		inner.update_if_necessary();
+		Self {
+			key,
+			_marker: PhantomData,
+		}
+	}
+
+	/// Stable node id.
+	#[must_use]
+	pub const fn id(self) -> NodeId {
+		self.key.node
+	}
+}
+
+impl<T: 'static> fmt::Debug for Memo<T> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("Memo").field(&self.key.node).finish()
+	}
+}
+
+impl<T: 'static> DefinedAt for Memo<T> {
+	fn defined_at(&self) -> Option<&'static Location<'static>> {
+		arena_defined_at(self.key)
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Track for Memo<T> {
+	#[track_caller]
+	fn track(&self) {
+		if let Some(inner) = arena_get::<MemoInner<T>>(self.key) {
+			graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		}
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> WithUntracked for Memo<T> {
+	type Value = T;
+
+	fn try_with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		let inner = arena_get::<MemoInner<T>>(self.key)?;
+		inner.update_if_necessary();
+		let guard = inner.value.read_recursive();
+		guard.as_ref().map(fun)
+	}
+
+	#[track_caller]
+	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		let Some(inner) = arena_get::<MemoInner<T>>(self.key) else {
+			panic_use_after_dispose(
+				self.key,
+				NodeKind::Memo,
+				"with_untracked",
+				Location::caller(),
+			);
+		};
+		inner.update_if_necessary();
+		let guard = inner.value.read_recursive();
+		fun(guard.as_ref().expect("memo value initialized"))
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> With for Memo<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		let inner = arena_get::<MemoInner<T>>(self.key)?;
+		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		inner.update_if_necessary();
+		let guard = inner.value.read_recursive();
+		guard.as_ref().map(fun)
+	}
+
+	#[track_caller]
+	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		let Some(inner) = arena_get::<MemoInner<T>>(self.key) else {
+			panic_use_after_dispose(self.key, NodeKind::Memo, "with", Location::caller());
+		};
+		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		inner.update_if_necessary();
+		let guard = inner.value.read_recursive();
+		fun(guard.as_ref().expect("memo value initialized"))
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for Memo<T> {
+	type Value = T;
+
+	fn try_get_untracked(&self) -> Option<Self::Value> {
+		self.try_with_untracked(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get_untracked(&self) -> Self::Value {
+		self.with_untracked(Clone::clone)
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> Get for Memo<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_get(&self) -> Option<Self::Value> {
+		self.try_with(Clone::clone)
+	}
+
+	#[track_caller]
+	fn get(&self) -> Self::Value {
+		self.with(Clone::clone)
+	}
+}
+
+impl<T: 'static> Dispose for Memo<T> {
+	#[track_caller]
+	fn dispose(self) {
+		arena_dispose(self.key);
+	}
+
+	fn is_disposed(&self) -> bool {
+		!arena_is_alive(self.key)
+	}
+}
+
+impl<T: Clone + PartialEq + Send + Sync + 'static> From<Memo<T>> for Signal<T> {
+	fn from(memo: Memo<T>) -> Self {
+		Self::derive(move || memo.get())
+	}
+}
