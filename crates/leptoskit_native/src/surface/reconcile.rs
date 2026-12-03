@@ -391,7 +391,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		out.push(Mutation::Create {
 			id,
 			kind: backend_kind,
-			props: send_props,
+			props: Box::new(send_props),
 		});
 
 		if let Some((parent, index)) = slot {
@@ -592,7 +592,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.update_text_measure(id, resolved.kind, content_changed);
 			out.push(Mutation::UpdateProps {
 				id,
-				props: send_props,
+				props: Box::new(send_props),
 			});
 		}
 

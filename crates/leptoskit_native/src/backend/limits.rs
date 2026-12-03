@@ -120,7 +120,7 @@ impl LogBudget {
 				// `","props":` (10) + props + `}}` (2) = 37
 				let prefix = 37 + usize_digits(id.index()) + kind.wire_name().len();
 
-				if props.motion.is_none() && *props == *EMPTY_PROPS {
+				if props.motion.is_none() && **props == *EMPTY_PROPS {
 					self.charge_bytes(prefix + 2)
 				} else {
 					self.charge_bytes(prefix) && serde_json::to_writer(&mut *self, props).is_ok()
@@ -131,7 +131,7 @@ impl LogBudget {
 				// `}}` (2) = 32
 				let prefix = 32 + usize_digits(id.index());
 
-				if props.motion.is_none() && *props == *EMPTY_PROPS {
+				if props.motion.is_none() && **props == *EMPTY_PROPS {
 					self.charge_bytes(prefix + 2)
 				} else {
 					self.charge_bytes(prefix) && serde_json::to_writer(&mut *self, props).is_ok()
@@ -299,29 +299,29 @@ mod tests {
 			Mutation::Create {
 				id: n0,
 				kind: NativeKind::View,
-				props: NativeProps::default(),
+				props: Box::new(NativeProps::default()),
 			},
 			Mutation::Create {
 				id: n1,
 				kind: NativeKind::Text,
-				props: styled.clone(),
+				props: Box::new(styled.clone()),
 			},
 			Mutation::Create {
 				id: n1,
 				kind: NativeKind::Custom("acme\"widget"),
-				props: NativeProps::default(),
+				props: Box::new(NativeProps::default()),
 			},
 			Mutation::UpdateProps {
 				id: n0,
-				props: NativeProps::default(),
+				props: Box::new(NativeProps::default()),
 			},
 			Mutation::UpdateProps {
 				id: n0,
-				props: motion_only,
+				props: Box::new(motion_only),
 			},
 			Mutation::UpdateProps {
 				id: n1,
-				props: styled,
+				props: Box::new(styled),
 			},
 		];
 

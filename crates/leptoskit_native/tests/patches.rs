@@ -87,7 +87,7 @@ fn a_node_patch_updates_one_node_and_ignores_its_children() {
 		surface.backend().log(),
 		[Mutation::UpdateProps {
 			id: counter,
-			props: surface.props(counter).clone(),
+			props: Box::new(surface.props(counter).clone()),
 		}]
 	);
 }

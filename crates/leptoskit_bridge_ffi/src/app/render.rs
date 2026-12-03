@@ -64,7 +64,7 @@ mod tests {
 		let id = leptoskit_yoga::Yoga::new().create_node();
 		let mutations = [Mutation::UpdateProps {
 			id,
-			props: leptoskit_native::NativeProps::text("\u{0}".repeat(100)),
+			props: Box::new(leptoskit_native::NativeProps::text("\u{0}".repeat(100))),
 		}];
 		let transaction = Transaction {
 			version: 1,

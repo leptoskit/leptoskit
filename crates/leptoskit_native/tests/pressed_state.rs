@@ -66,7 +66,7 @@ fn a_held_button_takes_its_active_utilities_until_released() {
 		surface.backend().log(),
 		[Mutation::UpdateProps {
 			id: button,
-			props: surface.props(button).clone(),
+			props: Box::new(surface.props(button).clone()),
 		}]
 	);
 	assert_eq!(surface.props(button).accessible_name(), Some("Add one"));
@@ -80,7 +80,7 @@ fn a_held_button_takes_its_active_utilities_until_released() {
 		surface.backend().log(),
 		[Mutation::UpdateProps {
 			id: button,
-			props: resting,
+			props: Box::new(resting),
 		}]
 	);
 }

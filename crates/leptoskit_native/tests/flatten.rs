@@ -42,7 +42,7 @@ impl Model {
 						*id,
 						ModelNode {
 							kind: *kind,
-							props: props.clone(),
+							props: NativeProps::clone(props),
 							parent: None,
 							children: Vec::new(),
 							frame: [0.0; 4],
@@ -50,7 +50,7 @@ impl Model {
 					);
 				}
 				Mutation::UpdateProps { id, props } => {
-					self.nodes.get_mut(id).unwrap().props = props.clone();
+					self.nodes.get_mut(id).unwrap().props = NativeProps::clone(props);
 				}
 				Mutation::UpdateLayout {
 					id,
