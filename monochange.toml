@@ -197,6 +197,7 @@ packages = [
 	"leptoskit_rpc_macros",
 	"leptoskit_rpc",
 	"leptoskit_query",
+	"leptoskit_reactive",
 	"leptoskit_virtual",
 	"leptoskit_table",
 	"leptoskit_skribble",
@@ -728,6 +729,10 @@ type = "cargo"
 
 [package.leptoskit_query]
 path = "crates/leptoskit_query"
+type = "cargo"
+
+[package.leptoskit_reactive]
+path = "crates/leptoskit_reactive"
 type = "cargo"
 
 [package.leptoskit_tui]

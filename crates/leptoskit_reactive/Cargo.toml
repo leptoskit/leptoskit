@@ -1,0 +1,36 @@
+[package]
+name = "leptoskit_reactive"
+version = "0.4.0"
+authors.workspace = true
+categories = ["gui", "web-programming", "wasm"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["reactive", "signals", "observability", "leptoskit", "wasm"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Fine-grained push-pull reactive graph, stores, scoped async executor, causal observability, and production flight recorder for leptoskit."
+
+[dependencies]
+parking_lot = { workspace = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[features]
+default = []
+# Serde serialization for graph snapshots, causal reports, and flight recorder records.
+serde = ["dep:serde"]
+# Tokio task spawning for `executor::init_tokio`.
+tokio = ["dep:tokio"]
+# Browser task spawning for `executor::init_wasm_bindgen` (never enabled in native guests).
+wasm-bindgen = ["dep:wasm-bindgen-futures"]
+
+[lints]
+workspace = true
