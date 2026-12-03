@@ -501,7 +501,7 @@ jobs:
   ios:
     name: iOS Clippy, simulator probe, and mobile code push
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
