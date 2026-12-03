@@ -301,6 +301,9 @@ struct HostNode {
 	children: Vec<i64>,
 	dirty_props: bool,
 	dirty_structure: bool,
+	/// What the last patch plan that walked through the node learned of its
+	/// ancestors (see `HostState::patch_walk`).
+	walk: incremental::Walk,
 }
 
 /// What the host accumulates between `node_*` calls and a `commit`.
@@ -339,6 +342,11 @@ struct HostState {
 	/// The incremental planner's record of the committed nodes with a change
 	/// below them, empty between commits and kept for its capacity.
 	changed_below: HashSet<i64, FastHash>,
+	/// Which patch plan is running, so a node's [`HostNode::walk`] answers
+	/// only for the plan that wrote it.
+	walk_stamp: u32,
+	/// The nodes one walk passed, kept for its capacity.
+	walked: Vec<i64>,
 }
 
 impl HostState {

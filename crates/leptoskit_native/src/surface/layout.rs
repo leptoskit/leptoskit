@@ -11,6 +11,7 @@ use super::HitBounds;
 use super::NativeSurface;
 use super::TEXT_FIELD_CHROME_HEIGHT;
 use super::measured_content;
+use super::text_sizes::Request;
 use crate::backend::Mutation;
 use crate::backend::MutationList;
 use crate::backend::NativeBackend;
@@ -30,6 +31,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let root_fills_width = matches!(self.kind(root), NativeKind::View | NativeKind::ScrollView);
 		let shadows = &mut self.shadows;
 		let measurer = &self.measurer;
+		let text_sizes = &mut self.text_sizes;
 		let mut measure = |id: NodeId, mut available: Size<AvailableSpace>| {
 			let shadow = &mut shadows[id.index()];
 			let kind = shadow.kind;
@@ -49,7 +51,22 @@ impl<B: NativeBackend> NativeSurface<B> {
 			}
 
 			let content = measured_content(kind, &shadow.props).unwrap_or_default();
-			let size = if kind == NativeKind::Button {
+			let request = Request {
+				style: cache.style,
+				width: available.width,
+				button: kind == NativeKind::Button,
+				native_chrome: cache.native_chrome,
+			};
+
+			let slot = match text_sizes.get(content, request) {
+				Ok(size) => {
+					cache.remember(available.width, size);
+					return size;
+				}
+				Err(slot) => slot,
+			};
+
+			let size = if request.button {
 				measurer.measure_button(content, cache.style, available, cache.native_chrome)
 			} else {
 				let mut size = measurer.measure(content, cache.style, available);
@@ -60,6 +77,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 				size
 			};
 			cache.remember(available.width, size);
+			text_sizes.insert(slot, content, request, size);
 			size
 		};
 		// A container root fills the viewport's width, as its `<div>` does on

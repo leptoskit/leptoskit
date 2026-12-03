@@ -491,6 +491,22 @@ impl Yoga {
 		let definite_cross = axes.cross(definite_border).is_some();
 		self.measure_cross_sizes(&mut items, &mut lines, &container, definite_cross, external);
 		let placement = size_flex_container(&items, &lines, &container, definite_border, metrics);
+
+		// A measuring run asks only for the container's own size, which placing
+		// the items does not change, so the items are laid out once, by the
+		// committing run (as Yoga skips positioning when it does not perform
+		// layout).
+		if mode == RunMode::Measure {
+			let border_box = placement.border_box;
+			let layout = &mut self.nodes[node.0].layout;
+			layout.width = border_box.width;
+			layout.height = border_box.height;
+			layout.content_width = border_box.width;
+			layout.content_height = border_box.height;
+
+			return border_box;
+		}
+
 		align_flex_lines(&mut lines, &container, placement.inner_cross);
 
 		let mut content_max_width = 0.0f32;
@@ -547,15 +563,18 @@ impl Yoga {
 		inner_available: Size<AvailableSpace>,
 		external: &mut crate::ExternalMeasure<'_>,
 	) -> Size<f32> {
-		let measured = self.measure(node, inner_available, external);
-		let size = metrics.clamp(Size::new(
-			definite_border
-				.width
-				.unwrap_or(measured.width + inner_padding.horizontal()),
-			definite_border
-				.height
-				.unwrap_or(measured.height + inner_padding.vertical()),
-		));
+		// A box whose width and height are both decided takes them whatever
+		// its content measures, so it is not measured.
+		let size = metrics.clamp(match (definite_border.width, definite_border.height) {
+			(Some(width), Some(height)) => Size::new(width, height),
+			(width, height) => {
+				let measured = self.measure(node, inner_available, external);
+				Size::new(
+					width.unwrap_or(measured.width + inner_padding.horizontal()),
+					height.unwrap_or(measured.height + inner_padding.vertical()),
+				)
+			}
+		});
 		let layout = &mut self.nodes[node.0].layout;
 		layout.width = size.width;
 		layout.height = size.height;

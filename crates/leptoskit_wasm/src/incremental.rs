@@ -110,6 +110,16 @@ impl WirePatches {
 	}
 }
 
+/// What a patch plan's walk learned of a node's ancestors: how many levels
+/// it is below the root, and whether it or a node above it changed its
+/// structure. It answers only for the plan whose `stamp` it carries.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Walk {
+	stamp: u32,
+	depth: usize,
+	rebuilt: bool,
+}
+
 impl HostState {
 	/// Creates `id` if it is new, as a parentless root until it is inserted.
 	pub fn ensure_node(&mut self, id: i64) -> &mut HostNode {
@@ -145,14 +155,17 @@ impl HostState {
 			return Ok(None);
 		}
 
+		let stamp = self.next_walk_stamp();
+		// Each patchable node, and whether a node above it changed its
+		// structure.
 		let mut subtrees = Vec::with_capacity(self.dirty_structure.len());
 		let mut nodes = Vec::with_capacity(self.dirty_props.len());
 
 		for index in 0..self.dirty_structure.len() {
 			let id = self.dirty_structure[index];
 
-			if self.is_patchable(id, root)? {
-				subtrees.push(id);
+			if let Some(rebuilt_above) = self.patch_walk(id, root, stamp)? {
+				subtrees.push((id, rebuilt_above));
 			}
 		}
 
@@ -160,21 +173,21 @@ impl HostState {
 			let id = self.dirty_props[index];
 
 			if !self.nodes.get(&id).is_some_and(|node| node.dirty_structure)
-				&& self.is_patchable(id, root)?
+				&& let Some(rebuilt_above) = self.patch_walk(id, root, stamp)?
 			{
-				nodes.push(id);
+				nodes.push((id, rebuilt_above));
 			}
 		}
 
 		// A region inside a rebuilt subtree is rebuilt with it.
 		let mut regions = Vec::with_capacity(subtrees.len() + nodes.len());
 
-		for (id, subtree) in subtrees
+		for (id, subtree, rebuilt_above) in subtrees
 			.iter()
-			.map(|&id| (id, true))
-			.chain(nodes.iter().map(|&id| (id, false)))
+			.map(|&(id, above)| (id, true, above))
+			.chain(nodes.iter().map(|&(id, above)| (id, false, above)))
 		{
-			if !self.has_dirty_structure_ancestor(id) {
+			if !rebuilt_above {
 				regions.push((id, subtree));
 			}
 		}
@@ -239,30 +252,118 @@ impl HostState {
 		Ok(Some(patches))
 	}
 
-	/// Whether a changed node is both committed and still in the tree under
-	/// `root`. Nodes outside either are covered by a changed ancestor's
-	/// child list, or are not shown at all.
-	fn is_patchable(&mut self, id: i64, root: i64) -> Result<bool, HostTrap> {
-		if !self.committed.node_by_wire.contains_key(&id) || !self.nodes.contains_key(&id) {
-			return Ok(false);
+	/// Starts a patch plan: the ancestors a node's [`Walk`] records are only
+	/// known for the plan that wrote it.
+	fn next_walk_stamp(&mut self) -> u32 {
+		self.walk_stamp = self.walk_stamp.wrapping_add(1);
+
+		// A stamp that wrapped could match one written four billion plans
+		// ago, so every node forgets.
+		if self.walk_stamp == 0 {
+			for node in self.nodes.values_mut() {
+				node.walk = Walk::default();
+			}
+
+			self.walk_stamp = 1;
 		}
 
+		self.walk_stamp
+	}
+
+	/// Whether `id` can be patched in place: it is committed and its parent
+	/// chain reaches `root` within [`MAX_TREE_DEPTH`] levels. If so, also
+	/// whether a node above it changed its structure, which rebuilds it.
+	///
+	/// Patched nodes are mostly siblings and cousins, so every node a walk
+	/// passes keeps what it learned for this plan (`stamp`), and the next
+	/// walk stops at the first such ancestor instead of climbing to the root
+	/// again.
+	fn patch_walk(&mut self, id: i64, root: i64, stamp: u32) -> Result<Option<bool>, HostTrap> {
+		if !self.committed.node_by_wire.contains_key(&id) || !self.nodes.contains_key(&id) {
+			return Ok(None);
+		}
+
+		let mut walked = std::mem::take(&mut self.walked);
+		walked.clear();
+		let reached = self.climb(id, root, stamp, &mut walked);
+		let answer = match reached {
+			// Levels from the node to the root, and whether the node or one
+			// above it changed its structure.
+			Ok(Some(Walk { depth, rebuilt, .. })) => {
+				let mut walk = Walk {
+					stamp,
+					depth,
+					rebuilt,
+				};
+				// Whether a node strictly above the start node changed its
+				// structure; the root has none above it.
+				let mut above = false;
+
+				for &id in walked.iter().rev() {
+					let node = self.nodes.get_mut(&id).expect("the walk passed it");
+					above = walk.rebuilt;
+					walk = Walk {
+						stamp,
+						depth: walk.depth + 1,
+						rebuilt: walk.rebuilt || node.dirty_structure,
+					};
+					node.walk = walk;
+				}
+
+				Ok((walk.depth <= MAX_TREE_DEPTH).then_some(above))
+			}
+			Ok(None) => Ok(None),
+			Err(error) => Err(error),
+		};
+		self.walked = walked;
+		answer
+	}
+
+	/// Climbs from `id` until `root` or a node an earlier walk of this plan
+	/// passed, charging each level, and returns what that node knows: its
+	/// levels to the root and whether it or a node above changed its
+	/// structure. Records the nodes passed below it in `walked`, nearest
+	/// first.
+	fn climb(
+		&mut self,
+		id: i64,
+		root: i64,
+		stamp: u32,
+		walked: &mut Vec<i64>,
+	) -> Result<Option<Walk>, HostTrap> {
 		let mut current = id;
 
 		for _ in 0..=MAX_TREE_DEPTH {
 			self.budget.charge(8)?;
 
 			if current == root {
-				return Ok(true);
+				return Ok(Some(Walk {
+					stamp,
+					depth: 0,
+					rebuilt: self
+						.nodes
+						.get(&root)
+						.is_some_and(|node| node.dirty_structure),
+				}));
 			}
 
-			match self.nodes.get(&current).and_then(|node| node.parent) {
+			let Some(node) = self.nodes.get(&current) else {
+				return Ok(None);
+			};
+
+			if node.walk.stamp == stamp && current != id {
+				return Ok(Some(node.walk));
+			}
+
+			walked.push(current);
+
+			match node.parent {
 				Some(parent) => current = parent,
-				None => return Ok(false),
+				None => return Ok(None),
 			}
 		}
 
-		Ok(false)
+		Ok(None)
 	}
 
 	/// The nearest `Button` or `Pressable` above `id`.
@@ -314,24 +415,6 @@ impl HostState {
 			.is_some_and(|node| !node.dirty_props && !node.dirty_structure)
 			&& !changed_below.contains(&id)
 			&& self.committed.node_by_wire.contains_key(&id)
-	}
-
-	fn has_dirty_structure_ancestor(&self, id: i64) -> bool {
-		let mut current = self.nodes.get(&id).and_then(|node| node.parent);
-
-		while let Some(id) = current {
-			let Some(node) = self.nodes.get(&id) else {
-				break;
-			};
-
-			if node.dirty_structure {
-				return true;
-			}
-
-			current = node.parent;
-		}
-
-		false
 	}
 
 	fn charge_node(&mut self, id: i64) -> Result<(), HostTrap> {
