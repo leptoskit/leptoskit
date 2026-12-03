@@ -226,6 +226,12 @@ class ExecutableReleases(unittest.TestCase):
                       "before_units", "switched:services.compiler", "before_edge", "after_edge",
                       "after_restart", "before_retirement", "after_retirement", "complete"):
             with self.subTest(point=point):
+                # An independent root is an independent host, so it gets its own
+                # processes: an earlier point's live instance must not reserve a
+                # port that this host's allocator hands out again.
+                self.runtime = Runtime()
+                self.runtime.processes = ProcessRuntime()
+                self.machine = Machine(self.runtime)
                 root = self.root / point.replace(":", "-")
                 root.mkdir()
                 first, second = self.request(), self.request("v2", b"second")
