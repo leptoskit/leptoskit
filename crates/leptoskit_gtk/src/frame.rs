@@ -40,6 +40,8 @@ mod imp {
 		/// Popovers hanging from this frame. GTK leaves presenting them to
 		/// the widget they hang from.
 		pub(super) popovers: RefCell<Vec<gtk::Popover>>,
+		/// The text a [`crate::text::Text`] frame draws.
+		pub(super) text: RefCell<Option<Box<crate::text::Painter>>>,
 	}
 
 	#[glib::object_subclass]
@@ -63,6 +65,15 @@ mod imp {
 	}
 
 	impl WidgetImpl for Frame {
+		fn direction_changed(&self, previous: gtk::TextDirection) {
+			self.parent_direction_changed(previous);
+
+			if let Some(text) = self.text.borrow_mut().as_mut() {
+				text.forget_layout();
+				self.obj().queue_draw();
+			}
+		}
+
 		fn contains(&self, x: f64, y: f64) -> bool {
 			let obj = self.obj();
 			let props = self.props.borrow();
@@ -83,6 +94,10 @@ mod imp {
 		}
 
 		fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+			if let Some(text) = self.text.borrow().as_ref() {
+				text.allocate(width);
+			}
+
 			for child in self.children.borrow().iter() {
 				let rect = if child.native {
 					graphene::Rect::new(0.0, 0.0, width as f32, height as f32)
@@ -156,6 +171,13 @@ mod imp {
 				snapshot.append_color(&rgba(color), &bounds);
 			}
 
+			// Text stays in its frame, as a native control does.
+			if let Some(text) = self.text.borrow_mut().as_mut() {
+				snapshot.push_clip(&bounds);
+				text.snapshot(obj.upcast_ref(), snapshot);
+				snapshot.pop();
+			}
+
 			for child in self.children.borrow().iter() {
 				if child.widget.is_visible() {
 					// Native controls may be allocated beyond the frame; clip
@@ -203,7 +225,26 @@ glib::wrapper! {
 		@extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// Lets a widget be a [`Frame`] with a role and CSS name of its own.
+pub(crate) trait FrameImpl: WidgetImpl {}
+
+// SAFETY: `Frame` keeps GLib's default class and instance structs, so a
+// subclass's structs begin with `Frame`'s, as `IsSubclassable` requires.
+#[allow(unsafe_code)]
+unsafe impl<T: FrameImpl> IsSubclassable<T> for Frame {}
+
 impl Frame {
+	/// Changes the text this frame draws, making its painter when first
+	/// needed.
+	pub(crate) fn paint_text<R>(&self, change: impl FnOnce(&mut crate::text::Painter) -> R) -> R {
+		change(
+			self.imp()
+				.text
+				.borrow_mut()
+				.get_or_insert_with(Box::default),
+		)
+	}
+
 	pub fn set_resize_listener(&self, listener: impl Fn(i32, i32) + 'static) {
 		self.imp().resize.replace(Some(Rc::new(listener)));
 	}

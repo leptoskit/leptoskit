@@ -8,9 +8,9 @@
 //! itself at the width it is allocated. It draws the way `GtkLabel` does:
 //! the same layout GTK's Pango context makes, placed with the label's
 //! alignment rules, in the CSS color of a `label` node.
-
-use std::cell::Cell;
-use std::cell::RefCell;
+//!
+//! The widget is the text node's frame too, a [`Frame`] that also draws
+//! its background and border, so a text node costs GTK one widget.
 
 use gtk::glib;
 use gtk::graphene;
@@ -18,6 +18,9 @@ use gtk::pango;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use leptoskit_native::TextAlign;
+
+use crate::frame::Frame;
+use crate::frame::FrameImpl;
 
 /// What a [`Text`] shows and how.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,21 +35,139 @@ pub(crate) struct TextContent {
 	pub color: Option<gtk::gdk::RGBA>,
 }
 
+/// Lays out and draws a [`Text`]'s content. Its frame owns it, so text is
+/// one widget: the frame draws the text over its background.
+#[derive(Default)]
+pub(crate) struct Painter {
+	content: Option<TextContent>,
+	/// Laid out on first draw and kept until the content changes.
+	layout: Option<pango::Layout>,
+	/// The direction the layout was made for.
+	rtl: bool,
+}
+
+impl Painter {
+	/// Shows `content`, returning whether it changed.
+	fn set_content(&mut self, content: TextContent) -> bool {
+		if self.content.as_ref() == Some(&content) {
+			return false;
+		}
+
+		self.content = Some(content);
+		self.layout = None;
+		true
+	}
+
+	/// Fits the layout to a new width. Setting a new width shapes the text
+	/// again, so a layout keeps its width while its lines stay the same.
+	pub(crate) fn allocate(&self, width: i32) {
+		if let Some(layout) = &self.layout
+			&& !crate::measure::fits(layout, width)
+		{
+			layout.set_width(width * pango::SCALE);
+		}
+	}
+
+	/// Drops the layout, made for another direction.
+	pub(crate) fn forget_layout(&mut self) {
+		self.layout = None;
+	}
+
+	/// Draws the text the way `GtkLabel` does: placed with the label's
+	/// alignment rules, in `widget`'s CSS color unless the text set one.
+	pub(crate) fn snapshot(&mut self, widget: &gtk::Widget, snapshot: &gtk::Snapshot) {
+		let Some(layout) = self.layout(widget) else {
+			return;
+		};
+		let (align, color) = self
+			.content
+			.as_ref()
+			.map_or((TextAlign::Start, None), |content| {
+				(content.align, content.color)
+			});
+		let mut xalign = match align {
+			TextAlign::Start => 0.0,
+			TextAlign::Center => 0.5,
+			TextAlign::End => 1.0,
+		};
+
+		if self.rtl {
+			xalign = 1.0 - xalign;
+		}
+
+		let x = origin(&layout, widget.width(), xalign);
+		#[allow(deprecated)]
+		let color = color.unwrap_or_else(|| widget.style_context().color());
+
+		snapshot.save();
+		snapshot.translate(&graphene::Point::new(x, 0.0));
+		snapshot.append_layout(&layout, &color);
+		snapshot.restore();
+	}
+
+	/// The layout for the current content and width, made when first
+	/// needed.
+	fn layout(&mut self, widget: &gtk::Widget) -> Option<pango::Layout> {
+		if let Some(layout) = &self.layout {
+			return Some(layout.clone());
+		}
+
+		let content = self
+			.content
+			.as_ref()
+			.filter(|content| !content.text.is_empty())?;
+		let rtl = widget.direction() == gtk::TextDirection::Rtl;
+		let width = widget.width();
+		let alignment = alignment(content.align, rtl);
+		// The measurer keeps no layout for text with a line height, which
+		// it measures a line at a time.
+		let measured = content
+			.line_height
+			.is_none()
+			.then(|| crate::measure::take_measured(&content.text, &content.font, rtl, width))
+			.flatten();
+		let layout = measured.unwrap_or_else(|| {
+			let layout = widget.create_pango_layout(Some(&content.text));
+			layout.set_auto_dir(false);
+
+			let attrs = pango::AttrList::new();
+
+			if let Some(line_height) = content.line_height {
+				attrs.insert(pango::AttrInt::new_line_height_absolute(
+					(f64::from(line_height) * f64::from(pango::SCALE)) as i32,
+				));
+			}
+
+			attrs.insert(pango::AttrFontDesc::new(&content.font));
+			layout.set_attributes(Some(&attrs));
+			layout.set_wrap(pango::WrapMode::WordChar);
+			layout.set_width(width * pango::SCALE);
+			layout
+		});
+
+		if layout.alignment() != alignment {
+			layout.set_alignment(alignment);
+		}
+
+		if !crate::measure::fits(&layout, width) {
+			layout.set_width(width * pango::SCALE);
+		}
+
+		self.rtl = rtl;
+		self.layout = Some(layout.clone());
+		Some(layout)
+	}
+}
+
 mod imp {
 	use super::*;
 
 	#[derive(Default)]
-	pub struct Text {
-		pub(super) content: RefCell<Option<TextContent>>,
-		/// Laid out on first draw and kept until the content changes.
-		pub(super) layout: RefCell<Option<pango::Layout>>,
-		/// The direction the layout was made for.
-		pub(super) rtl: Cell<bool>,
-	}
+	pub struct Text;
 
 	#[glib::object_subclass]
 	impl ObjectSubclass for Text {
-		type ParentType = gtk::Widget;
+		type ParentType = Frame;
 		type Type = super::Text;
 
 		const NAME: &'static str = "LeptoskitText";
@@ -61,116 +182,9 @@ mod imp {
 
 	impl ObjectImpl for Text {}
 
-	impl WidgetImpl for Text {
-		fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-			(0, 0, -1, -1)
-		}
+	impl WidgetImpl for Text {}
 
-		fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
-			// Setting a new width shapes the text again, so a layout keeps
-			// its width while its lines stay the same.
-			if let Some(layout) = self.layout.borrow().as_ref()
-				&& !crate::measure::fits(layout, width)
-			{
-				layout.set_width(width * pango::SCALE);
-			}
-		}
-
-		fn direction_changed(&self, previous: gtk::TextDirection) {
-			self.parent_direction_changed(previous);
-			self.layout.take();
-			self.obj().queue_draw();
-		}
-
-		fn snapshot(&self, snapshot: &gtk::Snapshot) {
-			let Some(layout) = self.layout() else {
-				return;
-			};
-			let obj = self.obj();
-			let (align, color) = self
-				.content
-				.borrow()
-				.as_ref()
-				.map_or((TextAlign::Start, None), |content| {
-					(content.align, content.color)
-				});
-			let mut xalign = match align {
-				TextAlign::Start => 0.0,
-				TextAlign::Center => 0.5,
-				TextAlign::End => 1.0,
-			};
-
-			if self.rtl.get() {
-				xalign = 1.0 - xalign;
-			}
-
-			let x = origin(&layout, obj.width(), xalign);
-			#[allow(deprecated)]
-			let color = color.unwrap_or_else(|| obj.style_context().color());
-
-			snapshot.save();
-			snapshot.translate(&graphene::Point::new(x, 0.0));
-			snapshot.append_layout(&layout, &color);
-			snapshot.restore();
-		}
-	}
-
-	impl Text {
-		/// The layout for the current content and width, made when first
-		/// needed.
-		fn layout(&self) -> Option<pango::Layout> {
-			if let Some(layout) = self.layout.borrow().as_ref() {
-				return Some(layout.clone());
-			}
-
-			let content = self.content.borrow();
-			let content = content
-				.as_ref()
-				.filter(|content| !content.text.is_empty())?;
-			let obj = self.obj();
-			let rtl = obj.direction() == gtk::TextDirection::Rtl;
-			let alignment = alignment(content.align, rtl);
-			// The measurer keeps no layout for text with a line height,
-			// which it measures a line at a time.
-			let measured = content
-				.line_height
-				.is_none()
-				.then(|| {
-					crate::measure::take_measured(&content.text, &content.font, rtl, obj.width())
-				})
-				.flatten();
-			let layout = measured.unwrap_or_else(|| {
-				let layout = obj.create_pango_layout(Some(&content.text));
-				layout.set_auto_dir(false);
-
-				let attrs = pango::AttrList::new();
-
-				if let Some(line_height) = content.line_height {
-					attrs.insert(pango::AttrInt::new_line_height_absolute(
-						(f64::from(line_height) * f64::from(pango::SCALE)) as i32,
-					));
-				}
-
-				attrs.insert(pango::AttrFontDesc::new(&content.font));
-				layout.set_attributes(Some(&attrs));
-				layout.set_wrap(pango::WrapMode::WordChar);
-				layout.set_width(obj.width() * pango::SCALE);
-				layout
-			});
-
-			if layout.alignment() != alignment {
-				layout.set_alignment(alignment);
-			}
-
-			if !crate::measure::fits(&layout, obj.width()) {
-				layout.set_width(obj.width() * pango::SCALE);
-			}
-
-			self.rtl.set(rtl);
-			self.layout.replace(Some(layout.clone()));
-			Some(layout)
-		}
-	}
+	impl FrameImpl for Text {}
 }
 
 /// Where to draw `layout`, placed in `width` pixels the way `GtkLabel`
@@ -209,9 +223,10 @@ pub(crate) const fn alignment(align: TextAlign, rtl: bool) -> pango::Alignment {
 }
 
 glib::wrapper! {
-	/// A run of text that Yoga sizes and GTK only draws.
+	/// A run of text that Yoga sizes and GTK only draws, in a frame that
+	/// draws its background and border.
 	pub struct Text(ObjectSubclass<imp::Text>)
-		@extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+		@extends Frame, gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl Text {
@@ -221,15 +236,12 @@ impl Text {
 
 	/// Shows `content`, laying the text out again only when it changed.
 	pub(crate) fn set_content(&self, content: TextContent) {
-		let imp = self.imp();
-
-		if imp.content.borrow().as_ref() == Some(&content) {
-			return;
+		if self
+			.upcast_ref::<Frame>()
+			.paint_text(|painter| painter.set_content(content))
+		{
+			self.queue_draw();
 		}
-
-		imp.content.replace(Some(content));
-		imp.layout.take();
-		self.queue_draw();
 	}
 }
 

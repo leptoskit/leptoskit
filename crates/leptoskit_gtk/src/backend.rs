@@ -901,13 +901,10 @@ impl NativeBackend for GtkBackend {
 	}
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
-		let frame = Frame::new();
+		let frame = frame_for(kind);
 		let content = OnceCell::new();
 
 		let control: gtk::Widget = match kind {
-			// A view's frame draws its background and border and holds its
-			// children itself, so a view is one widget rather than a frame
-			// around another.
 			NativeKind::View => content.get_or_init(|| frame.clone()).clone().upcast(),
 			// A 3D scene draws in the generated hosts' Swift and Kotlin renderers (not
 			// GTK yet), and a canvist editor has no native host yet; this backend
@@ -921,7 +918,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Map
 			| NativeKind::LivePhoto
 			| NativeKind::CanvistEditor => content.get_or_init(Frame::new).clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => crate::text::Text::new().upcast(),
+			NativeKind::Text | NativeKind::TextRun => frame.clone().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
@@ -1033,7 +1030,11 @@ impl NativeBackend for GtkBackend {
 			}
 		}
 
-		if kind != NativeKind::View {
+		// A view's or a text's frame is its control too.
+		if !matches!(
+			kind,
+			NativeKind::View | NativeKind::Text | NativeKind::TextRun
+		) {
 			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
 		}
 
@@ -1835,6 +1836,17 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	}
 
 	crate::accessibility::apply(&widget.control, props, widget.kind);
+}
+
+/// The frame for a node of `kind`. A view's or a text's frame draws its
+/// background and border, then its children or its text, so the node is one
+/// widget rather than a frame around another.
+fn frame_for(kind: NativeKind) -> Frame {
+	if matches!(kind, NativeKind::Text | NativeKind::TextRun) {
+		crate::text::Text::new().upcast()
+	} else {
+		Frame::new()
+	}
 }
 
 /// Whether a control needs its own stylesheet. Text sets its font and color
