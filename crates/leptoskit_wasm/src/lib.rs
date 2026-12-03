@@ -502,6 +502,55 @@ pub fn precompile(wasm: &[u8], target: &str) -> Result<Vec<u8>, WasmError> {
 	engine::precompile(wasm, target)
 }
 
+/// Compiles a guest like [`precompile`], for an app to package beside its
+/// wasm and load with [`WasmHost::packaged`]: the machine code, after a
+/// header naming the wasm it came from, so a different guest, such as one
+/// code push delivered later, never runs it.
+#[cfg(feature = "precompile")]
+pub fn package(wasm: &[u8], target: &str) -> Result<Vec<u8>, WasmError> {
+	let code = engine::precompile(wasm, target)?;
+	let mut package = Vec::with_capacity(PACKAGE_HEADER + code.len());
+	package.extend_from_slice(&PACKAGE_MAGIC);
+	package.extend_from_slice(&fingerprint(wasm));
+	package.extend_from_slice(&code);
+
+	Ok(package)
+}
+
+/// What starts every [`package`]: its format and version.
+#[cfg(feature = "compiled")]
+const PACKAGE_MAGIC: [u8; 8] = *b"LKGUEST1";
+
+/// The bytes before a package's machine code: its magic and the fingerprint
+/// of the wasm it was compiled from.
+#[cfg(feature = "compiled")]
+const PACKAGE_HEADER: usize = PACKAGE_MAGIC.len() + 16;
+
+/// A fingerprint of a guest's wasm: XXH3's 128-bit hash, which tells
+/// guests apart but is not a signature.
+#[cfg(feature = "compiled")]
+fn fingerprint(wasm: &[u8]) -> [u8; 16] {
+	xxhash_rust::xxh3::xxh3_128(wasm).to_le_bytes()
+}
+
+/// The machine code in `package` when it was compiled from `wasm`.
+#[cfg(feature = "compiled")]
+fn packaged_code<'a>(package: &'a [u8], wasm: &[u8]) -> Result<&'a [u8], &'static str> {
+	let (header, code) = package
+		.split_at_checked(PACKAGE_HEADER)
+		.ok_or("it is too short to be a package")?;
+
+	if header[..PACKAGE_MAGIC.len()] != PACKAGE_MAGIC {
+		return Err("it is not a package this version reads");
+	}
+
+	if header[PACKAGE_MAGIC.len()..] != fingerprint(wasm) {
+		return Err("it was compiled from another guest");
+	}
+
+	Ok(code)
+}
+
 /// A host-side trap, for errors raised inside imported functions. The host's
 /// own bookkeeping raises it without naming an engine; each engine turns it
 /// into its own error where an import returns.
@@ -662,41 +711,50 @@ impl<B: NativeBackend> WasmHost<B> {
 		Ok(Self::with_runtime(backend, runtime))
 	}
 
-	/// Loads the guest an app shipped: the machine code `precompile` made
-	/// from it when this build can run that, else its wasm, as
-	/// [`Self::new`] would.
+	/// Loads the guest an app shipped: the machine code in `package`, which
+	/// `package` (the function) compiled from `wasm`, when this build can run
+	/// it, else `wasm`, as [`Self::new`] would.
 	///
-	/// Without the `compiled` feature, `precompiled` is ignored, so a runner
-	/// passes whatever it packaged either way. Machine code Wasmtime refuses,
-	/// such as code another version of this crate compiled, is logged and
-	/// skipped.
+	/// Without the `compiled` feature, `package` is ignored, so a runner
+	/// passes whatever it packaged either way. A package from another guest,
+	/// such as the one shipped before code push replaced it, and machine code
+	/// Wasmtime refuses, such as code another version of this crate compiled,
+	/// are logged and skipped.
 	///
 	/// # Safety
 	///
-	/// `precompiled`, when given, must be what `precompile` produced from
-	/// `wasm`, packaged with the app; see [`Self::from_precompiled`].
+	/// `package`, when given, must be what `package` produced, packaged with
+	/// the app; see [`Self::from_precompiled`]. Its header is checked, but
+	/// its machine code runs as it is.
 	#[allow(unsafe_code)]
 	pub unsafe fn packaged(
 		backend: B,
 		wasm: &[u8],
-		precompiled: Option<&[u8]>,
+		package: Option<&[u8]>,
 	) -> Result<Self, WasmError> {
 		#[cfg(feature = "compiled")]
-		if let Some(bytes) = precompiled {
-			// SAFETY: the caller upholds the same contract.
-			match unsafe { engine::Runtime::load_precompiled(bytes) } {
+		if let Some(package) = package {
+			let loaded = packaged_code(package, wasm)
+				.map_err(str::to_owned)
+				// SAFETY: the caller upholds the same contract.
+				.and_then(|code| {
+					unsafe { engine::Runtime::load_precompiled(code) }
+						.map_err(|error| error.to_string())
+				});
+
+			match loaded {
 				Ok(runtime) => return Ok(Self::with_runtime(backend, runtime)),
 				Err(error) => {
 					log::warn!(
 						target: leptoskit_log::target::WASM,
-						"running the guest's wasm: its precompiled code did not load: {error}"
+						"running the guest's wasm: its packaged machine code did not load: {error}"
 					);
 				}
 			}
 		}
 
 		#[cfg(not(feature = "compiled"))]
-		let _ = precompiled;
+		let _ = package;
 
 		Self::new(backend, wasm)
 	}

@@ -250,6 +250,9 @@ web-sys = "0.3"
 webpki-roots = "1"
 wgpu = { version = "30", default-features = false }
 wkb = "0.9"
+# Fingerprints a guest so packaged machine code runs only with the wasm it
+# was compiled from.
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 # The maintained fork of the archived `serde_yaml`, published by the YAML
 # organization; same API, and its `libyaml-rs` backend carries no advisory.
 yaml_serde = { version = "0.10", default-features = false }

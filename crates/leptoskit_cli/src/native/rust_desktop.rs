@@ -228,8 +228,9 @@ fn loads_machine_code(runner: &Path) -> bool {
 }
 
 /// Compiles the packaged guest to machine code beside it,
-/// `assets/app.cwasm`, when the runner was built to load it. Any other build
-/// removes the file, so machine code from an earlier guest never runs in
+/// `assets/app.cwasm`, when the runner was built to load it; the file names
+/// the wasm it came from, so the runner skips it for any other guest. Any other
+/// build removes the file, so machine code from an earlier guest never runs in
 /// place of the one packaged now.
 ///
 /// A guest the compiler refuses is packaged on its own, and the runner
@@ -252,9 +253,9 @@ fn package_machine_code(bundle: &Path, target: Target, compiled: bool) -> Result
 	let wasm = std::fs::read(bundle.join("assets/app.wasm")).context("read the packaged guest")?;
 	let started = std::time::Instant::now();
 
-	match leptoskit_wasm::precompile(&wasm, target.rust()) {
-		Ok(code) => {
-			std::fs::write(&path, code).with_context(|| format!("write {}", path.display()))?;
+	match leptoskit_wasm::package(&wasm, target.rust()) {
+		Ok(package) => {
+			std::fs::write(&path, package).with_context(|| format!("write {}", path.display()))?;
 			println!(
 				"compiled the guest to machine code in {:.1}s",
 				started.elapsed().as_secs_f64()
