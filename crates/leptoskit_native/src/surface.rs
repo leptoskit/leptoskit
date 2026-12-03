@@ -648,7 +648,18 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 	/// The child indices from the root down to a committed node.
 	fn path_to(&self, id: NodeId) -> Vec<usize> {
-		let mut path = Vec::new();
+		// Every patch takes a path, and a list row's runs eight or more
+		// levels deep: counting the levels first allocates it once, rather
+		// than growing it level by level.
+		let mut depth = 0;
+		let mut current = id;
+
+		while let Some(parent) = self.shadows[current.index()].parent {
+			depth += 1;
+			current = parent;
+		}
+
+		let mut path = Vec::with_capacity(depth);
 		let mut current = id;
 
 		while let Some(parent) = self.shadows[current.index()].parent {
