@@ -16,6 +16,10 @@ use leptoskit_native::NativeProps;
 type ResizeListener = Rc<dyn Fn(i32, i32)>;
 type MapListener = Rc<dyn Fn(bool)>;
 
+/// A frame inside a scroll view's content with at least this many children
+/// draws only those near what the scroll view shows.
+const CULLED_CHILDREN: usize = 16;
+
 #[derive(Clone)]
 pub(crate) struct Child {
 	pub widget: gtk::Widget,
@@ -42,6 +46,14 @@ mod imp {
 		pub(super) popovers: RefCell<Vec<gtk::Popover>>,
 		/// The text a [`crate::text::Text`] frame draws.
 		pub(super) text: RefCell<Option<Box<crate::text::Painter>>>,
+		/// The horizontal and vertical scroll positions of the viewport this
+		/// frame scrolls in, when it is a scroll view's content.
+		pub(super) scrolled: RefCell<Option<[gtk::Adjustment; 2]>>,
+		/// The frames inside this scroll view content that drew only some of
+		/// their children, drawn again when it scrolls.
+		pub(super) culling: RefCell<Vec<glib::WeakRef<super::Frame>>>,
+		/// The scroll view content this frame last drew some children for.
+		pub(super) scroller: glib::WeakRef<super::Frame>,
 	}
 
 	#[glib::object_subclass]
@@ -57,6 +69,66 @@ mod imp {
 	}
 
 	impl Frame {
+		/// What a scroll view shows of this frame, half a page more each
+		/// way, or `None` when it draws all of its children.
+		fn shown(&self) -> Option<graphene::Rect> {
+			if self.scrolled.borrow().is_some() {
+				return self.viewport_shown();
+			}
+
+			// Only a frame with many children gains from drawing some.
+			if self.children.borrow().len() < CULLED_CHILDREN {
+				return None;
+			}
+
+			let obj = self.obj();
+			let mut ancestor = obj.parent();
+
+			while let Some(widget) = ancestor {
+				if let Some(scroller) = widget.downcast_ref::<super::Frame>()
+					&& let Some(shown) = scroller.imp().viewport_shown()
+				{
+					let origin = scroller
+						.compute_point(&*obj, &graphene::Point::new(shown.x(), shown.y()))?;
+
+					if self.scroller.upgrade().as_ref() != Some(scroller) {
+						self.scroller.set(Some(scroller));
+						scroller.imp().culling.borrow_mut().push(obj.downgrade());
+					}
+
+					return Some(graphene::Rect::new(
+						origin.x(),
+						origin.y(),
+						shown.width(),
+						shown.height(),
+					));
+				}
+
+				ancestor = widget.parent();
+			}
+
+			None
+		}
+
+		/// What the viewport this frame scrolls in shows of it, half a page
+		/// more each way, when it is a scroll view's content.
+		fn viewport_shown(&self) -> Option<graphene::Rect> {
+			let scrolled = self.scrolled.borrow();
+			let [horizontal, vertical] = scrolled.as_ref()?;
+			let (width, height) = (horizontal.page_size(), vertical.page_size());
+
+			if width <= 0.0 || height <= 0.0 {
+				return None;
+			}
+
+			Some(graphene::Rect::new(
+				(horizontal.value() - width / 2.0) as f32,
+				(vertical.value() - height / 2.0) as f32,
+				(width * 2.0) as f32,
+				(height * 2.0) as f32,
+			))
+		}
+
 		fn mapped(&self, mapped: bool) {
 			let listener = self.map.borrow().clone();
 
@@ -202,8 +274,19 @@ mod imp {
 				snapshot.pop();
 			}
 
+			let shown = self.shown();
+
 			for child in self.children.borrow().iter() {
-				if child.widget.is_visible() {
+				// A scroll view's content draws only the children near what
+				// the viewport shows.
+				let near = shown.is_none_or(|shown| {
+					child
+						.widget
+						.compute_bounds(&*obj)
+						.is_none_or(|bounds| bounds.intersection(&shown).is_some())
+				});
+
+				if near && child.widget.is_visible() {
 					// Native controls may be allocated beyond the frame; clip
 					// their chrome. A drawing paints past its frame unless the
 					// frame itself clips, as on every platform.
@@ -295,6 +378,56 @@ impl Frame {
 
 	pub fn set_resize_listener(&self, listener: impl Fn(i32, i32) + 'static) {
 		self.imp().resize.replace(Some(Rc::new(listener)));
+	}
+
+	/// Draws only the children near what `viewport` shows of this frame, its
+	/// content, and draws again whenever it scrolls.
+	///
+	/// GTK draws every child a frame snapshots: the Cairo renderer draws the
+	/// text of a thousand cards to show the twenty in view, and every
+	/// renderer takes a snapshot of all of them.
+	pub(crate) fn draw_shown(&self, viewport: &gtk::Viewport) {
+		let (Some(horizontal), Some(vertical)) = (viewport.hadjustment(), viewport.vadjustment())
+		else {
+			return;
+		};
+
+		for adjustment in [&horizontal, &vertical] {
+			let weak = self.downgrade();
+			adjustment.connect_value_changed(move |_| {
+				if let Some(frame) = weak.upgrade() {
+					frame.scrolled();
+				}
+			});
+			let weak = self.downgrade();
+			adjustment.connect_changed(move |_| {
+				if let Some(frame) = weak.upgrade() {
+					frame.scrolled();
+				}
+			});
+		}
+
+		self.imp().scrolled.replace(Some([horizontal, vertical]));
+	}
+
+	/// Draws this scroll view content again, and every frame in it that drew
+	/// only some of its children.
+	fn scrolled(&self) {
+		self.queue_draw();
+		self.imp().culling.borrow_mut().retain(|weak| {
+			let Some(frame) = weak.upgrade() else {
+				return false;
+			};
+			// A frame since moved out of this content is drawn whole again
+			// or for its new scroll view.
+			let inside = frame.imp().scroller.upgrade().as_ref() == Some(self);
+
+			if inside {
+				frame.queue_draw();
+			}
+
+			inside
+		});
 	}
 
 	/// Calls `listener` with `true` each time GTK maps this frame, and with

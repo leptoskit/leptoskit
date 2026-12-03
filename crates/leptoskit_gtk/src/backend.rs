@@ -1047,12 +1047,7 @@ impl NativeBackend for GtkBackend {
 				picture.set_can_shrink(true);
 				picture.upcast()
 			}
-			NativeKind::ScrollView => {
-				let scroll = gtk::ScrolledWindow::new();
-				scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-				scroll.set_child(Some(content.get_or_init(Frame::new)));
-				scroll.upcast()
-			}
+			NativeKind::ScrollView => scroll_view(content.get_or_init(Frame::new)),
 			NativeKind::Vector => crate::vector::Vector::new(crate::vector::role(props)).upcast(),
 		};
 
@@ -1927,6 +1922,19 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	crate::accessibility::apply(&widget.control, props, widget.kind);
 }
 
+/// A scrolled window showing `content`, which draws only what is in view.
+fn scroll_view(content: &Frame) -> gtk::Widget {
+	let scroll = gtk::ScrolledWindow::new();
+	scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+	scroll.set_child(Some(content));
+
+	if let Some(viewport) = scroll.child().and_downcast::<gtk::Viewport>() {
+		content.draw_shown(&viewport);
+	}
+
+	scroll.upcast()
+}
+
 /// Whether a control needs its own stylesheet. Text sets its font and color
 /// itself. A view draws neither, and the surface has already copied its
 /// color and font to every element inside it. A view a plugin fills may
@@ -2777,7 +2785,7 @@ mod phase_tests {
 }
 
 #[cfg(test)]
-mod pool_tests {
+mod gtk_tests {
 	use gtk::prelude::*;
 	use leptoskit_native::Color;
 	use leptoskit_native::Mutation;
@@ -2818,16 +2826,23 @@ mod pool_tests {
 		]
 	}
 
-	/// The frame a deleted node left behind serves the next node of its
-	/// kind, which shows nothing of what the first one set; a frame still
-	/// holding a child it could not give back is not reused.
+	/// GTK runs on the thread that started it, so one test runs every
+	/// check that needs it.
 	#[test]
-	fn a_reused_frame_keeps_nothing_of_its_last_node() {
+	fn gtk_widgets() {
 		// GTK needs a display, which a plain `cargo test` may not have.
 		if gtk::init().is_err() {
 			return;
 		}
 
+		a_reused_frame_keeps_nothing_of_its_last_node();
+		a_scrolled_list_draws_the_rows_it_shows();
+	}
+
+	/// The frame a deleted node left behind serves the next node of its
+	/// kind, which shows nothing of what the first one set; a frame still
+	/// holding a child it could not give back is not reused.
+	fn a_reused_frame_keeps_nothing_of_its_last_node() {
 		let mut yoga = Yoga::new();
 		let [root, card, first, second, button, other] =
 			std::array::from_fn(|_| yoga.create_node());
@@ -2937,5 +2952,124 @@ mod pool_tests {
 			[create(other, NativeKind::View, NativeProps::default())],
 		);
 		assert_ne!(backend.view(other), Some(card_frame));
+	}
+
+	fn layout(id: NodeId, y: f32, height: f32) -> Mutation {
+		Mutation::UpdateLayout {
+			id,
+			x: 0.0,
+			y,
+			width: 200.0,
+			height,
+		}
+	}
+
+	/// The color of row `index` of the scrolled list.
+	fn row_color(index: usize) -> Color {
+		Color(0x2040_00ff | ((index as u32 * 6) << 24))
+	}
+
+	/// Runs GTK until `window` paints again, then renders `root`'s pixels.
+	fn painted(backend: &GtkBackend, window: &gtk::Window, root: NodeId) -> gtk::gdk::Texture {
+		let clock = window
+			.frame_clock()
+			.expect("a shown window has a frame clock");
+		let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+		let handler = clock.connect_after_paint({
+			let painted = painted.clone();
+			move |_| painted.set(true)
+		});
+		clock.request_phase(gtk::gdk::FrameClockPhase::AFTER_PAINT);
+		let context = gtk::glib::MainContext::default();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+		while !painted.get() {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the window paints within ten seconds"
+			);
+			context.iteration(false);
+		}
+
+		clock.disconnect(handler);
+		let png = backend.snapshot_png(root).expect("the root renders");
+		gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(png)).expect("a PNG")
+	}
+
+	/// The pixel at (`x`, `y`) of `texture`, as `0xRRGGBBAA`.
+	fn pixel(texture: &gtk::gdk::Texture, x: usize, y: usize) -> u32 {
+		let width = texture.width() as usize;
+		let mut data = vec![0; width * texture.height() as usize * 4];
+		texture.download(&mut data, width * 4);
+		// Downloaded as premultiplied BGRA in native byte order.
+		let at = (y * width + x) * 4;
+		u32::from_be_bytes([data[at + 2], data[at + 1], data[at], data[at + 3]])
+	}
+
+	/// A scroll view's content draws only the rows near what it shows, and
+	/// draws again when it scrolls, so a row scrolled into view is never
+	/// blank.
+	fn a_scrolled_list_draws_the_rows_it_shows() {
+		const ROWS: usize = 40;
+		let mut yoga = Yoga::new();
+		let scroll = yoga.create_node();
+		let column = yoga.create_node();
+		let rows: Vec<NodeId> = (0..ROWS).map(|_| yoga.create_node()).collect();
+		let mut backend = GtkBackend::new();
+		let mut mutations = vec![
+			create(scroll, NativeKind::ScrollView, NativeProps::default()),
+			create(column, NativeKind::View, NativeProps::default()),
+			Mutation::InsertChild {
+				parent: scroll,
+				child: column,
+				index: 0,
+			},
+			layout(scroll, 0.0, 100.0),
+			layout(column, 0.0, 50.0 * ROWS as f32),
+		];
+
+		for (index, row) in rows.iter().enumerate() {
+			mutations.push(create(
+				*row,
+				NativeKind::View,
+				NativeProps {
+					background: Some(row_color(index)),
+					..NativeProps::default()
+				},
+			));
+			mutations.push(Mutation::InsertChild {
+				parent: column,
+				child: *row,
+				index,
+			});
+			mutations.push(layout(*row, 50.0 * index as f32, 50.0));
+		}
+
+		batch(&mut backend, mutations);
+		let window = backend
+			.open_window(scroll, "scroll", 200, 100)
+			.expect("the scroll view opens");
+		window.present();
+		let texture = painted(&backend, &window, scroll);
+		assert_eq!(pixel(&texture, 100, 25), row_color(0).0);
+
+		let adjustment = backend
+			.control(scroll)
+			.and_downcast::<gtk::ScrolledWindow>()
+			.expect("a scroll view is a scrolled window")
+			.vadjustment();
+
+		// The last two rows fill the last page.
+		for row in [20, 38, 7] {
+			adjustment.set_value(50.0 * row as f64);
+			let texture = painted(&backend, &window, scroll);
+			assert_eq!(
+				pixel(&texture, 100, 25),
+				row_color(row).0,
+				"row {row} shows once scrolled to"
+			);
+		}
+
+		window.destroy();
 	}
 }
