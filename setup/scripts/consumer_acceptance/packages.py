@@ -63,7 +63,8 @@ def load_packages(metadata, archives, output, revision):
     packages = {}
     for package in expected:
         name, version = package["name"], package["version"]
-        if not name.startswith("leptoskit"):
+        # The Solana Kit adapter keeps its crates.io name and releases with the group.
+        if not name.startswith("leptoskit") and name != "solana_kit_leptoskit":
             raise ValueError(f"unexpected publishable package {name}")
         archive = archives / f"{name}-{version}.crate"
         if not archive.is_file():
