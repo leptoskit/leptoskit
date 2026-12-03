@@ -48,6 +48,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var recycled = RecycledViews()
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
+    private var renderedHeight: CGFloat?
     /// Removed widgets still on screen while they animate out, above the children the renderer counts.
     private let exits = ExitingViews<UIView>(
         superview: { $0.superview }, layer: { $0.layer }, remove: { $0.removeFromSuperview() })
@@ -168,6 +169,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         presentOverlays()
         moveFocus()
+        revealEditorAfterResize()
     }
 
     /// Shows each open `Modal` and `Popover` and takes down each closed one, once the views they hold
@@ -481,6 +483,24 @@ extension MobileWidgetRenderer {
 
 /// Scroll content sizes and programmatic scrolling, once a transaction's frames are set.
 extension MobileWidgetRenderer {
+    /// Reveal the editor after the viewport shrinks, then leave scrolling under the user's control.
+    private func revealEditorAfterResize() {
+        let height = view.bounds.height
+        defer { renderedHeight = height }
+        guard let renderedHeight, height < renderedHeight, height > 0,
+              let editor = widgets.values.first(where: { $0.isFirstResponder }) else { return }
+
+        var ancestor = editor.superview
+        while let parent = ancestor {
+            if let scroll = parent as? UIScrollView {
+                scroll.scrollRectToVisible(editor.convert(editor.bounds, to: scroll), animated: false)
+
+                return
+            }
+            ancestor = parent.superview
+        }
+    }
+
     fileprivate func updateScrollSizes() {
         // A text area is a scroll view too, and sizes its own text.
         for scroll in widgets.values.compactMap({ $0 as? UIScrollView }) where !(scroll is UITextView) {

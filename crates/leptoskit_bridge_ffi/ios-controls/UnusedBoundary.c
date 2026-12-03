@@ -47,6 +47,11 @@ int32_t lk_app_has_rive(const lk_app *app) { return 0; }
 int32_t lk_app_rive_tick(lk_app *app, double elapsed, float scale, uint32_t flags,
     void *context, lk_rive_visible_fn visible, lk_rive_present_fn present) { abort(); }
 
+/* These controls use system fonts and have no bundled font manifest. */
+int32_t lk_fonts_install(const uint8_t *manifest, size_t len,
+    const uint8_t *root, size_t root_len) { abort(); }
+int32_t lk_fonts_select(uint32_t family, uint32_t weight, bool italic, uint32_t *out) { abort(); }
+
 /* These controls have no 3D scenes. Discovery is inert; drawing is unexpected. */
 int32_t lk_app_enable_scene3d(lk_app *app) { return 0; }
 int32_t lk_scene3d_available(void) { return 0; }
