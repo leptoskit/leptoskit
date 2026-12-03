@@ -19,7 +19,11 @@ use leptoskit_wasm::WasmHost;
 ///   regions whose wire ids (3, then 2) run against the tree (2, then 3);
 /// - `16` creates label 6 at the front of the root, which keeps box 3 and label
 ///   4 as they are;
-/// - `17` does the same and rewrites label 4, so box 3 is built again.
+/// - `17` does the same and rewrites label 4, so box 3 is built again;
+/// - `18` rewrites labels 4 and 5 in box 3 and label 2 beside it, siblings
+///   and a cousin whose patches share their ancestors;
+/// - `19` creates label 6 at the front of box 3 and rewrites labels 4 and 2,
+///   so label 4 is built again with box 3 and label 2 is patched alone.
 const GUEST: &str = r#"
 (module
   (import "leptoskit" "node_create" (func $create (param i64 i32)))
@@ -81,6 +85,18 @@ const GUEST: &str = r#"
         (call $props (i64.const 6) (i32.const 280) (i32.const 12))
         (call $insert (i64.const 1) (i64.const 6) (i32.const 0))
         (call $props (i64.const 4) (i32.const 120) (i32.const 12))))
+    (if (i64.eq (local.get $id) (i64.const 18))
+      (then
+        (call $props (i64.const 4) (i32.const 120) (i32.const 12))
+        (call $props (i64.const 5) (i32.const 260) (i32.const 12))
+        (call $props (i64.const 2) (i32.const 280) (i32.const 12))))
+    (if (i64.eq (local.get $id) (i64.const 19))
+      (then
+        (call $create (i64.const 6) (i32.const 1))
+        (call $props (i64.const 6) (i32.const 280) (i32.const 12))
+        (call $insert (i64.const 3) (i64.const 6) (i32.const 0))
+        (call $props (i64.const 4) (i32.const 120) (i32.const 12))
+        (call $props (i64.const 2) (i32.const 260) (i32.const 12))))
     (call $commit)
     (i32.const 1))
 )
@@ -372,4 +388,48 @@ fn a_subtree_with_a_change_below_it_is_built_again() {
 		.as_deref(),
 		Some("f")
 	);
+}
+
+#[test]
+fn siblings_and_a_cousin_changed_together_are_patched_in_place() {
+	let mut host = started();
+	send(&mut host, 11);
+	let container = box_node(&host);
+	let labels = box_children(&host);
+	let root = host.surface().root().expect("root");
+	let first = host.surface().children(root)[0];
+	let mutations = send(&mut host, 18);
+
+	assert_eq!(box_node(&host), container);
+	assert_eq!(box_children(&host), labels);
+	assert_eq!(text_of(&host, labels[0]).as_deref(), Some("e"));
+	assert_eq!(text_of(&host, labels[1]).as_deref(), Some("c"));
+	assert_eq!(text_of(&host, first).as_deref(), Some("f"));
+	// Each changed label is updated once, and nothing else.
+	let rebuilt = rebuilt(&mutations);
+	assert_eq!(rebuilt.len(), 3, "{mutations:?}");
+	for label in [first, labels[0], labels[1]] {
+		assert!(rebuilt.contains(&label), "{mutations:?}");
+	}
+}
+
+#[test]
+fn a_change_under_a_rebuilt_box_is_built_with_it() {
+	let mut host = started();
+	let root = host.surface().root().expect("root");
+	let first = host.surface().children(root)[0];
+	let mutations = send(&mut host, 19);
+
+	let labels: Vec<_> = box_children(&host)
+		.into_iter()
+		.map(|node| text_of(&host, node))
+		.collect();
+	assert_eq!(labels, [Some("f".to_owned()), Some("c".to_owned())]);
+	assert_eq!(host.surface().children(root)[0], first);
+	assert_eq!(text_of(&host, first).as_deref(), Some("e"));
+	assert!(rebuilt(&mutations).contains(&first), "{mutations:?}");
+
+	// Both regions still pair with their wire nodes.
+	send(&mut host, 10);
+	assert_eq!(text_of(&host, box_children(&host)[1]).as_deref(), Some("c"));
 }
