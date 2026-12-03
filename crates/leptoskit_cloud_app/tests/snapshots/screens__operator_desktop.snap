@@ -85,7 +85,7 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,4000.0) visible=true 
                   view text=None label=None value=None frame=(294.0,532.8,116.6,48.0) visible=true enabled=true
                     pressable text=None label=Some("No plan") value=None frame=(296.0,534.8,112.6,44.0) visible=true enabled=true
                       text text=Some("✓") label=None value=None frame=(314.0,548.2,8.6,17.1) visible=true enabled=true
-                      text text=Some("No plan") label=None value=None frame=(330.6,539.6,60.0,34.3) visible=true enabled=true
+                      text text=Some("No plan") label=None value=None frame=(330.6,548.2,60.0,17.1) visible=true enabled=true
                   view text=None label=None value=None frame=(418.6,532.8,80.9,48.0) visible=true enabled=true
                     pressable text=None label=Some("Hobby") value=None frame=(420.6,534.8,76.9,44.0) visible=true enabled=true
                       text text=Some("Hobby") label=None value=None frame=(437.6,548.2,42.9,17.1) visible=true enabled=true
