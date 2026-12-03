@@ -3025,6 +3025,7 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
+ "tokio",
  "tower",
  "wasm-bindgen",
  "wasm-bindgen-futures",
