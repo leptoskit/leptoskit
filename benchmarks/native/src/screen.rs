@@ -2,8 +2,8 @@
 //! element-tree adapter a shipped app uses.
 //!
 //! One frame of the ticker rewrites 300 labels, and creating the `mount` cards
-//! adds 1,000. Both are dominated by interpreted work, so each scenario
-//! reports the interpreter instructions the entry points consumed alongside
+//! adds 1,000. Both are dominated by guest work, so each scenario reports
+//! the fuel (interpreter instructions) the entry points consumed alongside
 //! its wall time: instructions decide a device's frame budget, and they do not
 //! depend on the machine or its load.
 
@@ -22,7 +22,31 @@ const ROOT_WIRE_ID: i64 = 1;
 
 type Host = WasmHost<leptoskit_native::HeadlessBackend>;
 
-/// Runs the screen scenarios into `report`, or records why not.
+/// The engine a screen run measures, and the names its results go under.
+#[derive(Clone, Copy)]
+struct Engine {
+	/// What every result id starts with.
+	prefix: &'static str,
+	/// What the engine's fuel counts, for result labels.
+	fuel: &'static str,
+}
+
+/// The wasmi interpreter, which every platform ships.
+const INTERPRETED: Engine = Engine {
+	prefix: "screen",
+	fuel: "interpreter instructions",
+};
+
+/// Wasmtime, running the guest compiled when the app is built.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+const COMPILED: Engine = Engine {
+	prefix: "screen-compiled",
+	fuel: "compiled-engine fuel",
+};
+
+/// Runs the screen scenarios into `report`, or records why not: on the
+/// interpreter, then, where the bench carries Wasmtime, on the guest
+/// compiled for this target as `lk build` would.
 pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 	let Some(bytes) = guest else {
 		report.note(
@@ -32,8 +56,30 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		return;
 	};
 
+	run_on(report, config, INTERPRETED, || {
+		Host::headless(bytes).expect("the embedded screen guest instantiates")
+	});
+
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	{
+		let compiled = leptoskit_wasm::precompile(bytes, env!("LEPTOSKIT_BENCH_TARGET"))
+			.expect("the screen guest compiles for this target");
+
+		run_on(report, config, COMPILED, || {
+			// SAFETY: `precompile` produced these bytes in this process.
+			#[allow(unsafe_code)]
+			unsafe { Host::from_precompiled(leptoskit_native::HeadlessBackend::new(), &compiled) }
+				.expect("the compiled screen guest loads")
+		});
+	}
+}
+
+/// Runs the screen scenarios on hosts from `load`.
+fn run_on(report: &mut Report, config: Config, engine: Engine, load: impl Fn() -> Host) {
+	let id = |name: &str| format!("{}.{name}", engine.prefix);
+	let fuel = |what: &str| format!("{} {what}", engine.fuel);
 	let mut mounted = || {
-		let mut host = Host::headless(bytes).expect("the embedded screen guest instantiates");
+		let mut host = load();
 		host.start(VIEWPORT.0, VIEWPORT.1)
 			.expect("the screen guest starts");
 
@@ -42,14 +88,14 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 
 	let frame = measure(config, &mut mounted, |host| step(host, EventKind::Press));
 	report.duration(
-		"screen.ticker-frame",
+		&id("ticker-frame"),
 		"one ticker frame: 300 labels rewritten through the element adapter",
 		frame.wall.clone(),
 	);
 	report.instructions(
-		"screen.ticker-frame-fuel",
+		&id("ticker-frame-fuel"),
 		frame.fuel.clone(),
-		"interpreter instructions for one ticker frame",
+		&fuel("for one ticker frame"),
 	);
 
 	let mutations = {
@@ -62,52 +108,52 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		host.surface_mut().backend_mut().take_log().len() as f64
 	};
 	report.count(
-		"screen.ticker-mutations",
+		&id("ticker-mutations"),
 		vec![mutations],
 		"backend mutations queued by one ticker frame",
 	);
 
 	let create = measure(config, &mut mounted, |host| step(host, EventKind::Change));
 	report.duration(
-		"screen.cards-create-1000",
+		&id("cards-create-1000"),
 		"create 1,000 cards (2,000 labels) through the element adapter",
 		create.wall.clone(),
 	);
 	report.instructions(
-		"screen.cards-create-fuel",
+		&id("cards-create-fuel"),
 		create.fuel.clone(),
-		"interpreter instructions to create 1,000 cards",
+		&fuel("to create 1,000 cards"),
 	);
 
 	let update = measure(config, &mut mounted, |host| {
 		step(host, EventKind::Change) + step(host, EventKind::Submit)
 	});
 	report.duration(
-		"screen.cards-update-1000",
+		&id("cards-update-1000"),
 		"create 1,000 cards, then mark every tenth",
 		update.wall.clone(),
 	);
 	report.instructions(
-		"screen.cards-update-fuel",
+		&id("cards-update-fuel"),
 		update.fuel.clone(),
-		"interpreter instructions to create and mark 1,000 cards",
+		&fuel("to create and mark 1,000 cards"),
 	);
 
 	let clear = measure(config, &mut mounted, |host| {
 		step(host, EventKind::Change) + step(host, EventKind::Focus)
 	});
 	report.duration(
-		"screen.cards-clear-1000",
+		&id("cards-clear-1000"),
 		"create 1,000 cards, then clear them",
 		clear.wall.clone(),
 	);
 	report.instructions(
-		"screen.cards-clear-fuel",
+		&id("cards-clear-fuel"),
 		clear.fuel.clone(),
-		"interpreter instructions to create and clear 1,000 cards",
+		&fuel("to create and clear 1,000 cards"),
 	);
 
-	run_feed(report, config, &mut mounted);
+	run_feed(report, config, engine, &mut mounted);
 }
 
 /// Items in the screen guest's feed.
@@ -150,17 +196,24 @@ impl Motion {
 /// Runs the feed scenarios: mounting a 10,000-item virtual list, then
 /// scrolling it by drag, fling, and jump, with every step checked for blank
 /// space where an item belongs.
-fn run_feed(report: &mut Report, config: Config, mounted: &mut impl FnMut() -> Host) {
+fn run_feed(
+	report: &mut Report,
+	config: Config,
+	engine: Engine,
+	mounted: &mut impl FnMut() -> Host,
+) {
+	let id = |name: &str| format!("{}.{name}", engine.prefix);
+	let fuel_label = |what: &str| format!("{} {what}", engine.fuel);
 	let mount = measure(config, mounted, |host| step(host, EventKind::Blur));
 	report.duration(
-		"screen.feed-mount",
+		&id("feed-mount"),
 		"show a 10,000-item virtual list",
 		mount.wall.clone(),
 	);
 	report.instructions(
-		"screen.feed-mount-fuel",
+		&id("feed-mount-fuel"),
 		mount.fuel.clone(),
-		"interpreter instructions to show a 10,000-item virtual list",
+		&fuel_label("to show a 10,000-item virtual list"),
 	);
 
 	let mut feed = || {
@@ -199,19 +252,19 @@ fn run_feed(report: &mut Report, config: Config, mounted: &mut impl FnMut() -> H
 		}
 
 		report.latency(
-			&format!("screen.feed-{name}-step"),
+			&format!("{}.feed-{name}-step", engine.prefix),
 			&format!("one scroll step of the 10,000-item feed, {label}"),
 			wall,
 		);
 		report.tail(
-			&format!("screen.feed-{name}-worst-step"),
+			&format!("{}.feed-{name}-worst-step", engine.prefix),
 			&format!("the slowest of 60 scroll steps, {label}"),
 			worst,
 		);
 		report.instructions(
-			&format!("screen.feed-{name}-step-fuel"),
+			&format!("{}.feed-{name}-step-fuel", engine.prefix),
 			fuel,
-			&format!("interpreter instructions per scroll step, {label}"),
+			&fuel_label(&format!("per scroll step, {label}")),
 		);
 
 		// One unmeasured pass checks every step's window and counts what it
@@ -237,12 +290,12 @@ fn run_feed(report: &mut Report, config: Config, mounted: &mut impl FnMut() -> H
 		}
 
 		report.gate(
-			&format!("screen.feed-{name}-blank-steps"),
+			&format!("{}.feed-{name}-blank-steps", engine.prefix),
 			vec![blanks as f64],
 			&format!("scroll steps that left blank space in the viewport, {label}"),
 		);
 		report.count(
-			&format!("screen.feed-{name}-mutations"),
+			&format!("{}.feed-{name}-mutations", engine.prefix),
 			vec![mutations as f64 / FEED_STEPS as f64],
 			&format!("backend mutations per scroll step, {label}"),
 		);

@@ -9,6 +9,12 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
+	// The screen layer compiles its guest for the target the bench runs on,
+	// as `lk build` compiles an app's.
+	println!(
+		"cargo:rustc-env=LEPTOSKIT_BENCH_TARGET={}",
+		env::var("TARGET").expect("TARGET is set by cargo")
+	);
 	let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
 	let mut generated = String::new();
 
