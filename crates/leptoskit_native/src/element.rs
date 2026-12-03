@@ -1089,6 +1089,20 @@ impl Element {
 		}
 	}
 
+	/// Appends utilities in place, as [`Self::try_class`] does, to an element
+	/// that is already where it will stay. Elements are large: a host that
+	/// builds them from another tree saves moving each one through the
+	/// builder and a `Result`.
+	///
+	/// # Errors
+	///
+	/// Returns why a class is invalid, leaving the element's classes as they
+	/// were.
+	pub fn try_add_class(&mut self, classes: impl AsRef<str>) -> Result<(), ClassError> {
+		self.classes = self.parse_classes(classes.as_ref())?;
+		Ok(())
+	}
+
 	/// The element's classes with `classes` appended, or why they are invalid.
 	fn parse_classes(&self, classes: &str) -> Result<Tailwind, ClassError> {
 		// Most elements get one class string; joining strings without
@@ -1671,8 +1685,13 @@ impl Element {
 	/// ```
 	#[must_use]
 	pub fn key(mut self, key: impl std::hash::Hash) -> Self {
-		self.keying = self.keying.with_key(crate::reactive::hash_key(&key));
+		self.set_key(key);
 		self
+	}
+
+	/// Gives the element the key [`Self::key`] gives it, in place.
+	pub fn set_key(&mut self, key: impl std::hash::Hash) {
+		self.keying = self.keying.with_key(crate::reactive::hash_key(&key));
 	}
 
 	/// Lets a rebuild hand the widgets of keyed children that left to keyed
