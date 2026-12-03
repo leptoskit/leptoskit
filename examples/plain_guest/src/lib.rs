@@ -34,21 +34,25 @@ fn screen() -> Element {
 	view! {
 		<View class="flex-col gap-2 p-4">
 			<Button on:press=move || add(1)>"Add"</Button>
-			<Button on:press=move || {
+			<Button on:press={move || {
 				// Each render inside a handler waits for the end of its turn,
 				// which builds the screen once, with both additions.
 				add(1);
 				leptoskit::guest::render();
 				add(1);
 				leptoskit::guest::render();
-			}>"Add twice, rendering"</Button>
+			}}>
+				"Add twice, rendering"
+			</Button>
 			<Button on:press=leptoskit::guest::unchanged>"Nothing"</Button>
 			<Button on:press=move || {
 				leptoskit::guest::spawn(async {
 					add(10);
 					leptoskit::guest::render();
 				});
-			}>"Add ten later"</Button>
+			}>
+				"Add ten later"
+			</Button>
 			<Text>"Count: " {count}</Text>
 		</View>
 	}
