@@ -280,6 +280,10 @@ def extract_archive(archive: Path, dest: Path) -> None:
         with tarfile.open(archive) as handle:
             handle.extractall(dest, filter="data")
         return
+    if name.endswith(".tar.xz") or name.endswith(".txz"):
+        with tarfile.open(archive, "r:xz") as handle:
+            handle.extractall(dest, filter="data")
+        return
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as handle:
             for info in handle.infolist():
@@ -1061,10 +1065,10 @@ def cmd_doctor(runtimes: list[dict], root: Path, platform_filter: str | None, st
         )
     if platform_filter in {None, "android"}:
         emulator = (
-            "android real-emulator: not covered: this draft does not start an emulator "
-            "and does not edit the workflows. "
+            "android real-emulator: not part of the hello path. "
             + ("no /dev/kvm access. " if not host["kvm_open"] else "/dev/kvm is openable. ")
-            + "Tier 1 is documentation only (readme.md)."
+            + "The pin and a measured boot are in runtimes.toml and readme.md. "
+            + "This doctor does not start an emulator and does not edit the workflows."
         )
         print(emulator)
         rows.append(
@@ -1803,6 +1807,13 @@ def hello_wine(runtime: dict, root: Path, report_dir: Path, timeout: int) -> dic
     return report
 
 
+def kotlin_home(root: Path) -> Path | None:
+    for path in sorted(root.glob("kotlin-*/kotlinc/bin/kotlinc")):
+        if path.is_file():
+            return path.parent.parent
+    return None
+
+
 def hello_android(runtime: dict, root: Path, report_dir: Path, timeout: int) -> dict:
     directory = require_installed(runtime, root)
     record = read_verified(directory)
@@ -1816,6 +1827,10 @@ def hello_android(runtime: dict, root: Path, report_dir: Path, timeout: int) -> 
     env = os.environ.copy()
     env["JAVA_HOME"] = str(java_home)
     env["PATH"] = f"{java_home / 'bin'}:{env.get('PATH', '')}"
+    kotlin = kotlin_home(root)
+    if kotlin is not None:
+        env["KOTLIN_HOME"] = str(kotlin)
+        env["PATH"] = f"{kotlin / 'bin'}:{env['PATH']}"
     # Hide the network with a user namespace when we can. Cargo still sees
     # the host home, so this is not the bwrap profile.
     if shutil.which("unshare"):
@@ -1836,7 +1851,7 @@ def hello_android(runtime: dict, root: Path, report_dir: Path, timeout: int) -> 
     passed = code == 0 and "passed" in stdout.lower()
     reason = "" if passed else (stderr or stdout)[-1500:]
     if "kotlinc is not on PATH" in stderr:
-        reason = "kotlinc is not on PATH. The workflow's runner image provides it. This example does not download an unpinned Kotlin compiler."
+        reason = "kotlinc is not on PATH. Install the pinned compiler with `runtimes install kotlin`."
     return {
         "runtime": "temurin-jdk",
         "version": runtime["version"],
@@ -1956,44 +1971,163 @@ def stretch_isim(runtime: dict, root: Path, report_dir: Path) -> dict:
     return report
 
 
-def stretch_wine(report_dir: Path) -> dict:
-    gcc = shutil.which("x86_64-w64-mingw32-gcc")
-    reason = (
+def pinned_mingw_gcc(root: Path) -> Path | None:
+    for path in sorted(root.glob("mingw-*/**/bin/x86_64-w64-mingw32-gcc")):
+        if path.is_file():
+            return path
+    return None
+
+
+def installed_wine(root: Path) -> Path | None:
+    for path in sorted(root.glob("wine-*")):
+        if (path / ".verified").is_file() and (path / "root").is_dir():
+            return path
+    return None
+
+
+def stretch_wine(report_dir: Path, root: Path) -> dict:
+    """Compile scripts/win32-hello.c and run the exe under the pinned Wine.
+
+    The generated Windows host (WindowsMain.rs) links leptoskit_windows and is
+    not a standalone program. This hello is a console exe, not that host.
+    """
+    work = report_dir / "stretch-wine"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    gcc = pinned_mingw_gcc(root)
+    compiler_pinned = gcc is not None
+    if gcc is None:
+        found = shutil.which("x86_64-w64-mingw32-gcc")
+        gcc = Path(found) if found else None
+    template = (
         "The Windows host template is crates/leptoskit_cli/src/native/templates/WindowsMain.rs "
         "(plus WindowsBuild.rs and WindowsManifest.xml). It is generated into an app that links "
-        "leptoskit_windows; it is not a standalone program in the tree. "
+        "leptoskit_windows and was not cross-built."
     )
-    if gcc:
-        reason += f"The MinGW compiler is {gcc}, but this draft did not cross-build the generated host."
-    else:
-        reason += (
-            "x86_64-w64-mingw32-gcc is not installed, so no Win32 exe was produced. "
-            "A substitute C program was not compiled in its place."
+    if gcc is None:
+        reason = (
+            "x86_64-w64-mingw32-gcc is not installed. Install the pinned toolchain with "
+            "`runtimes install mingw`, or put a MinGW gcc on PATH. " + template
         )
-    report = {
+        return {
+            "runtime": "wine",
+            "version": "10.0~repack-6",
+            "sha256_verified": False,
+            "sandboxed": "none",
+            "network": "off",
+            "tier": "reimplemented-platform",
+            "tier_note": REIMPLEMENTED_NOTE,
+            "note": REIMPLEMENTED_NOTE,
+            "cold_ms": None,
+            "warm_ms": None,
+            "peak_rss_mib": None,
+            "assertions": [{"name": "mingw hello.exe under wine", "passed": False, "detail": reason}],
+            "covered": False,
+            "reason": reason,
+        }
+    source = ROOT / "scripts" / "win32-hello.c"
+    exe = work / "hello.exe"
+    compiled = subprocess.run(
+        [str(gcc), "-O2", "-o", str(exe), str(source)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if compiled.returncode != 0 or not exe.is_file():
+        detail = (compiled.stderr or compiled.stdout or "compile failed")[-1500:]
+        return {
+            "runtime": "mingw",
+            "version": "",
+            "sha256_verified": compiler_pinned,
+            "sandboxed": "none",
+            "network": "off",
+            "tier": "reimplemented-platform",
+            "tier_note": REIMPLEMENTED_NOTE,
+            "note": REIMPLEMENTED_NOTE,
+            "cold_ms": None,
+            "warm_ms": None,
+            "peak_rss_mib": None,
+            "assertions": [{"name": "mingw hello.exe under wine", "passed": False, "detail": detail}],
+            "covered": False,
+            "reason": detail,
+        }
+    wine_root = installed_wine(root)
+    if wine_root is None:
+        reason = f"compiled {exe} with {gcc}. Wine is not installed, so the exe was not run. {template}"
+        return {
+            "runtime": "mingw",
+            "version": "",
+            "sha256_verified": compiler_pinned,
+            "sandboxed": "none",
+            "network": "off",
+            "tier": "reimplemented-platform",
+            "tier_note": REIMPLEMENTED_NOTE,
+            "note": REIMPLEMENTED_NOTE,
+            "cold_ms": None,
+            "warm_ms": None,
+            "peak_rss_mib": None,
+            "assertions": [{"name": "mingw hello.exe under wine", "passed": False, "detail": reason}],
+            "covered": False,
+            "reason": reason,
+        }
+    record = read_verified(wine_root)
+    launch = record.get("launch") or {}
+    wine64 = wine_root / "root" / str(launch.get("wine64") or "usr/lib/wine/wine64")
+    if not wine64.is_file():
+        wine64 = wine_root / "root/usr/lib/wine/wine64"
+    prefix = work / "prefix"
+    sys32 = prefix / "drive_c/windows/system32"
+    sys32.mkdir(parents=True)
+    zlib_rel = launch.get("zlib1") or ""
+    zlib = wine_root / "root" / zlib_rel if zlib_rel else None
+    if zlib and zlib.is_file():
+        shutil.copy(zlib, sys32 / "zlib1.dll")
+
+    def invoke() -> dict:
+        code, elapsed, peak, sandboxed = run_wine_isolated(
+            [str(wine64), str(exe)], wine_root, work, prefix, 90
+        )
+        stdout = (work / "stdout.txt").read_text(errors="replace")
+        stderr = (work / "stderr.txt").read_text(errors="replace")
+        return {
+            "code": code,
+            "elapsed_ms": elapsed,
+            "peak_rss_mib": peak,
+            "sandboxed": sandboxed,
+            "stdout": stdout,
+            "stderr": stderr,
+        }
+
+    cold = invoke()
+    warm = invoke()
+    text = cold["stdout"] + warm["stdout"]
+    passed = cold["code"] == 0 and warm["code"] == 0 and "hello-from-win32" in text
+    detail = {
+        "compiler": str(gcc),
+        "compiler_pinned": compiler_pinned,
+        "stdout": text.strip()[:500],
+        "template": template,
+    }
+    return {
         "runtime": "wine",
         "version": "10.0~repack-6",
-        "sha256_verified": False,
+        "sha256_verified": compiler_pinned,
         "sandboxed": "none",
+        "sandbox_reason": (
+            "Same unshare profile as the Wine hello. bwrap aborts wine64-preloader on this host."
+        ),
         "network": "off",
         "tier": "reimplemented-platform",
         "tier_note": REIMPLEMENTED_NOTE,
         "note": REIMPLEMENTED_NOTE,
-        "cold_ms": None,
-        "warm_ms": None,
-        "peak_rss_mib": None,
-        "assertions": [
-            {
-                "name": "cross-build Windows template",
-                "passed": False,
-                "detail": reason,
-            }
-        ],
-        "covered": False,
-        "reason": reason,
+        "cold_ms": cold["elapsed_ms"],
+        "warm_ms": warm["elapsed_ms"],
+        "peak_rss_mib": max(cold["peak_rss_mib"], warm["peak_rss_mib"]),
+        "assertions": [{"name": "mingw hello.exe prints hello-from-win32", "passed": passed, "detail": detail}],
+        "covered": passed,
+        "reason": "" if passed else (cold["stderr"] + warm["stderr"])[-1500:],
     }
-    report_dir.mkdir(parents=True, exist_ok=True)
-    return report
 
 
 def cmd_sandbox_check(root: Path) -> int:
@@ -2163,7 +2297,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.name == "isim":
                 report = stretch_isim(find_runtime(runtimes, "isim"), root, report_dir)
                 return emit(report, report_dir, "stretch-isim.json", args.strict)
-            report = stretch_wine(report_dir)
+            report = stretch_wine(report_dir, root)
             return emit(report, report_dir, "stretch-wine.json", args.strict)
         if args.command == "hello":
             if args.name == "isim":

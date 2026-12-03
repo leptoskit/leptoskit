@@ -1,7 +1,7 @@
 # Pin manifest for the headless-runtime example.
 # The runner checks sha256 and size before use and refuses on mismatch.
 # It never runs a project's install.sh and never pipes curl into a shell.
-# Hashes, URLs, and sizes are the Phase 1 measurements (2 Dec 2026).
+# Hashes, URLs, and sizes are measurements (2 Dec 2026, plus the 3 Dec additions).
 # Do not edit them to make a download succeed.
 schema = 1
 
@@ -138,3 +138,80 @@ size = 134970743
 license = "Apache-2.0"
 audited = "2026-12-02"
 audit_notes = "sidecar .sha256 from services.gradle.org matched"
+
+[[runtime]]
+name = "swift"
+version = "6.2.4"
+platform = "ios"
+tier = "reimplemented-platform"
+enabled = true
+url = "https://download.swift.org/swift-6.2.4-release/ubuntu2404/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-ubuntu24.04.tar.gz"
+sha256 = "15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d"
+size = 1008510904
+license = "Apache-2.0"
+audited = "2026-12-03"
+audit_notes = "Official swift.org Ubuntu 24.04 tarball. gpgv reported a good signature from the Swift 6.x release signer EF80A866B47A981F using https://www.swift.org/keys/all-keys.asc. Provenance only, not a line-by-line compiler audit. isim loads its SDK .swiftmodule files only in Swift 6.2.4. Do not run isim toolchain install or swiftly. Point ISIM_SWIFT_TOOLCHAIN at the extracted usr directory."
+requires = ["linux-x86_64", "glibc>=2.35"]
+entry = "swift-6.2.4-RELEASE-ubuntu24.04/usr/bin/swiftc"
+
+[[runtime]]
+name = "kotlin"
+version = "2.4.21"
+platform = "android-tier0"
+tier = "jvm-only"
+enabled = true
+url = "https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip"
+sha256 = "7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd"
+size = 89733618
+license = "Apache-2.0"
+audited = "2026-12-03"
+audit_notes = "Official JetBrains compiler zip. sha256 matches the GitHub release asset. Provenance only, not a line-by-line compiler audit. Ubuntu's kotlinc 1.3.31 cannot parse NativePlugin.kt. 2.4.21 can, and its lib directory includes kotlinx-coroutines-core-jvm.jar."
+requires = ["linux-x86_64"]
+entry = "kotlinc/bin/kotlinc"
+
+[[runtime]]
+name = "mingw"
+version = "20261202"
+platform = "windows"
+tier = "reimplemented-platform"
+enabled = true
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz"
+sha256 = "a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b"
+size = 84052328
+license = "Apache-2.0 WITH LLVM-exception"
+audited = "2026-12-03"
+audit_notes = "GitHub release asset of mstorsjo/llvm-mingw 20261202. The release API listed this size. sha256 was computed on the downloaded bytes; the release has no sibling checksum file. Provenance only, not a line-by-line audit of clang. No install script from the archive is run. The hello is scripts/win32-hello.c, not the leptoskit Windows host."
+requires = ["linux-x86_64"]
+entry = "llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64/bin/x86_64-w64-mingw32-gcc"
+
+[[runtime]]
+name = "android-emulator"
+version = "37.4.2"
+platform = "android-tier1"
+tier = "real-emulator"
+enabled = false
+reason = "Needs /dev/kvm. The hello path stays the host JVM. This example does not start the emulator from CI and does not edit the workflows. Pins are the 3 Dec 2026 downloads. A boot on a machine where /dev/kvm opened is in the readme results table."
+license = "Apache-2.0"
+audited = "2026-12-03"
+audit_notes = "Official dl.google.com SDK packages. Each zip's SHA-1 and size matched repository2-1.xml or sys-img2-4.xml, then sha256 was computed locally. Provenance only, not a source audit of the emulator binary. cmdline-tools 24.0 (build 17093898), platform-tools 37.0.3, emulator 37.4.2 (build 16982698), system-images;android-35;default;x86_64 revision 2."
+requires = ["linux-x86_64", "kvm"]
+
+[[runtime.file]]
+url = "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+sha256 = "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3"
+size = 172115615
+
+[[runtime.file]]
+url = "https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip"
+sha256 = "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"
+size = 9571024
+
+[[runtime.file]]
+url = "https://dl.google.com/android/repository/emulator-linux_x64-16982698.zip"
+sha256 = "cebcc36022e052ac1fa438466ada142d9e4c04dca8127758c3e195a3d5cc42e0"
+size = 353128373
+
+[[runtime.file]]
+url = "https://dl.google.com/android/repository/sys-img/android/x86_64-35_r02.zip"
+sha256 = "6dd7de33e63ef105cf2fabea6badda1dbe7665c96d8908e5f6e1407e63ff4556"
+size = 782404023
