@@ -491,6 +491,22 @@ impl Yoga {
 		let definite_cross = axes.cross(definite_border).is_some();
 		self.measure_cross_sizes(&mut items, &mut lines, &container, definite_cross, external);
 		let placement = size_flex_container(&items, &lines, &container, definite_border, metrics);
+
+		// A measuring run asks only for the container's own size, which placing
+		// the items does not change, so the items are laid out once, by the
+		// committing run (as Yoga skips positioning when it does not perform
+		// layout).
+		if mode == RunMode::Measure {
+			let border_box = placement.border_box;
+			let layout = &mut self.nodes[node.0].layout;
+			layout.width = border_box.width;
+			layout.height = border_box.height;
+			layout.content_width = border_box.width;
+			layout.content_height = border_box.height;
+
+			return border_box;
+		}
+
 		align_flex_lines(&mut lines, &container, placement.inner_cross);
 
 		let mut content_max_width = 0.0f32;
