@@ -782,13 +782,11 @@ impl ProviderOutcome {
 				Some(("auth_factors", value)) => {
 					factors = value
 						.split(',')
-						.filter_map(|factor| {
-							match factor {
-								"passkey" => Some(Factor::Passkey),
-								"totp" => Some(Factor::Totp),
-								"recovery_code" => Some(Factor::RecoveryCode),
-								_ => None,
-							}
+						.filter_map(|factor| match factor {
+							"passkey" => Some(Factor::Passkey),
+							"totp" => Some(Factor::Totp),
+							"recovery_code" => Some(Factor::RecoveryCode),
+							_ => None,
 						})
 						.collect();
 				}
@@ -823,12 +821,10 @@ impl ProviderOutcome {
 			Self::SecondFactor(factors) => {
 				let factors: Vec<&str> = factors
 					.iter()
-					.map(|factor| {
-						match factor {
-							Factor::Passkey => "passkey",
-							Factor::Totp => "totp",
-							Factor::RecoveryCode => "recovery_code",
-						}
+					.map(|factor| match factor {
+						Factor::Passkey => "passkey",
+						Factor::Totp => "totp",
+						Factor::RecoveryCode => "recovery_code",
 					})
 					.collect();
 				format!("auth=second_factor&auth_factors={}", factors.join(","))

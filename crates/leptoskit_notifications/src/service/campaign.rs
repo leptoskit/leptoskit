@@ -105,34 +105,26 @@ fn saved(row: &CampaignRow) -> rpc::Result<SavedCampaign> {
 /// Who a draft's target is for, as a list shows it.
 pub(crate) fn summary_of(target: &SendTarget) -> TargetSummary {
 	match target {
-		SendTarget::Recipients(recipients) => {
-			TargetSummary {
-				kind: TargetKind::Recipients,
-				text: None,
-				recipients: u32::try_from(recipients.len()).unwrap_or(u32::MAX),
-			}
-		}
-		SendTarget::Topic(topic) => {
-			TargetSummary {
-				kind: TargetKind::Topic,
-				text: Some(topic.clone()),
-				recipients: 0,
-			}
-		}
-		SendTarget::Condition(condition) => {
-			TargetSummary {
-				kind: TargetKind::Condition,
-				text: Some(condition.clone()),
-				recipients: 0,
-			}
-		}
-		SendTarget::Everyone => {
-			TargetSummary {
-				kind: TargetKind::Everyone,
-				text: None,
-				recipients: 0,
-			}
-		}
+		SendTarget::Recipients(recipients) => TargetSummary {
+			kind: TargetKind::Recipients,
+			text: None,
+			recipients: u32::try_from(recipients.len()).unwrap_or(u32::MAX),
+		},
+		SendTarget::Topic(topic) => TargetSummary {
+			kind: TargetKind::Topic,
+			text: Some(topic.clone()),
+			recipients: 0,
+		},
+		SendTarget::Condition(condition) => TargetSummary {
+			kind: TargetKind::Condition,
+			text: Some(condition.clone()),
+			recipients: 0,
+		},
+		SendTarget::Everyone => TargetSummary {
+			kind: TargetKind::Everyone,
+			text: None,
+			recipients: 0,
+		},
 	}
 }
 
@@ -778,19 +770,17 @@ pub(crate) async fn test(
 	} else {
 		outcomes
 			.iter()
-			.map(|outcome| {
-				match outcome.reason {
-					Some(reason) => {
-						format!(
-							"{} {} ({})",
-							outcome.platform.as_str(),
-							outcome.state.as_str(),
-							reason.as_str()
-						)
-					}
-					None => {
-						format!("{} {}", outcome.platform.as_str(), outcome.state.as_str())
-					}
+			.map(|outcome| match outcome.reason {
+				Some(reason) => {
+					format!(
+						"{} {} ({})",
+						outcome.platform.as_str(),
+						outcome.state.as_str(),
+						reason.as_str()
+					)
+				}
+				None => {
+					format!("{} {}", outcome.platform.as_str(), outcome.state.as_str())
 				}
 			})
 			.collect::<Vec<_>>()

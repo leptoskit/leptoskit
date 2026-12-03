@@ -933,26 +933,24 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			frontends,
 			web_only,
 			cloud,
-		} => {
-			run(Cli {
-				app_target: None,
-				command: Command::Generate {
-					kind: GenerateCommand::App {
-						path,
-						platform,
-						native_target,
-						name,
-						sdk_path,
-						db,
-						extension,
-						auth,
-						frontends,
-						web_only,
-						cloud,
-					},
+		} => run(Cli {
+			app_target: None,
+			command: Command::Generate {
+				kind: GenerateCommand::App {
+					path,
+					platform,
+					native_target,
+					name,
+					sdk_path,
+					db,
+					extension,
+					auth,
+					frontends,
+					web_only,
+					cloud,
 				},
-			})
-		}
+			},
+		}),
 		Command::Dev {
 			browser,
 			no_secrets: _,
@@ -963,18 +961,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			no_devtools,
 			devtools_port,
 			studio,
-		} => {
-			dev::run(dev::Options {
-				open,
-				port,
-				platforms: &platforms,
-				devices: &devices,
-				no_devtools,
-				devtools_port,
-				studio,
-				browser,
-			})
-		}
+		} => dev::run(dev::Options {
+			open,
+			port,
+			platforms: &platforms,
+			devices: &devices,
+			no_devtools,
+			devtools_port,
+			studio,
+			browser,
+		}),
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -995,18 +991,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Doctor { all } => doctor::run(all),
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
-		Command::Format(args) => {
-			match leptoskit_fmt::cli::execute(&args) {
-				Outcome::Formatted => Ok(()),
-				Outcome::WouldFormat(files) => {
-					anyhow::bail!(
-						"{files} file(s) would be reformatted; run `{} format`",
-						invoked_name()
-					)
-				}
-				Outcome::Failed => anyhow::bail!("formatting failed"),
+		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
+			Outcome::Formatted => Ok(()),
+			Outcome::WouldFormat(files) => {
+				anyhow::bail!(
+					"{files} file(s) would be reformatted; run `{} format`",
+					invoked_name()
+				)
 			}
-		}
+			Outcome::Failed => anyhow::bail!("formatting failed"),
+		},
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);

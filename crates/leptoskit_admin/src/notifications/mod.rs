@@ -84,12 +84,10 @@ pub(crate) async fn figures(
 		parts: overview
 			.people_with_push
 			.iter()
-			.map(|reach| {
-				Part {
-					label: platform(reach.platform).to_owned(),
-					value: count(reach.people),
-					note: (!reach.configured).then(|| "not configured".to_owned()),
-				}
+			.map(|reach| Part {
+				label: platform(reach.platform).to_owned(),
+				value: count(reach.people),
+				note: (!reach.configured).then(|| "not configured".to_owned()),
 			})
 			.collect(),
 		detail: "People with a live device on each. One person can be on several, so these don't \
@@ -261,7 +259,7 @@ pub(crate) fn thousands(value: u64) -> String {
 	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
 
 	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index) % 3 == 0 {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
 
@@ -339,39 +337,29 @@ pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 	let text = target.text.clone().unwrap_or_default();
 
 	match target.kind {
-		TargetKind::Everyone => {
-			Audience {
-				words: "Everyone".to_owned(),
-				code: None,
-			}
-		}
-		TargetKind::Topic => {
-			Audience {
-				words: "Topic".to_owned(),
+		TargetKind::Everyone => Audience {
+			words: "Everyone".to_owned(),
+			code: None,
+		},
+		TargetKind::Topic => Audience {
+			words: "Topic".to_owned(),
+			code: Some(text),
+		},
+		TargetKind::Condition => match condition_words(&text) {
+			Some(words) => Audience { words, code: None },
+			None => Audience {
+				words: "Condition".to_owned(),
 				code: Some(text),
-			}
-		}
-		TargetKind::Condition => {
-			match condition_words(&text) {
-				Some(words) => Audience { words, code: None },
-				None => {
-					Audience {
-						words: "Condition".to_owned(),
-						code: Some(text),
-					}
-				}
-			}
-		}
-		TargetKind::Recipients => {
-			Audience {
-				words: if target.recipients == 0 {
-					"Named people".to_owned()
-				} else {
-					people(u64::from(target.recipients))
-				},
-				code: None,
-			}
-		}
+			},
+		},
+		TargetKind::Recipients => Audience {
+			words: if target.recipients == 0 {
+				"Named people".to_owned()
+			} else {
+				people(u64::from(target.recipients))
+			},
+			code: None,
+		},
 	}
 }
 

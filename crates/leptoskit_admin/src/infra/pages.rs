@@ -40,32 +40,30 @@ fn operation_href(id: &str) -> String {
 pub(crate) fn projects(states: &[ProjectState], now: u64) -> Vec<model::ProjectCard> {
 	states
 		.iter()
-		.map(|state| {
-			model::ProjectCard {
-				id: state.project.id.clone(),
-				environment: state.project.environment.clone(),
-				serving: state.serving().map_or_else(
-					|| "Nothing deployed yet".to_owned(),
-					|operation| {
-						format!(
-							"Serving {} · {}",
-							short(super::version(operation).unwrap_or_default()),
-							ago(operation.updated, now)
-						)
-					},
-				),
-				health: health(state),
-				last: state.operations.first().map_or_else(
-					|| "No operations yet".to_owned(),
-					|operation| {
-						format!(
-							"{}: {}",
-							describe(&operation.intent.action),
-							phase_word(operation.phase).1.to_lowercase()
-						)
-					},
-				),
-			}
+		.map(|state| model::ProjectCard {
+			id: state.project.id.clone(),
+			environment: state.project.environment.clone(),
+			serving: state.serving().map_or_else(
+				|| "Nothing deployed yet".to_owned(),
+				|operation| {
+					format!(
+						"Serving {} · {}",
+						short(super::version(operation).unwrap_or_default()),
+						ago(operation.updated, now)
+					)
+				},
+			),
+			health: health(state),
+			last: state.operations.first().map_or_else(
+				|| "No operations yet".to_owned(),
+				|operation| {
+					format!(
+						"{}: {}",
+						describe(&operation.intent.action),
+						phase_word(operation.phase).1.to_lowercase()
+					)
+				},
+			),
 		})
 		.collect()
 }
@@ -90,18 +88,16 @@ pub(crate) fn project(state: &ProjectState, tab: Tab, context: &Context<'_>) -> 
 		Tab::Changes => changes(state, context),
 		Tab::Releases => releases(state, context.now, context.simulated),
 		Tab::Health => health_tab(state, context),
-		Tab::Operations => {
-			(
-				project::Body::Operations(
-					state
-						.operations
-						.iter()
-						.map(|operation| row(operation, context.now))
-						.collect(),
-				),
-				Vec::new(),
-			)
-		}
+		Tab::Operations => (
+			project::Body::Operations(
+				state
+					.operations
+					.iter()
+					.map(|operation| row(operation, context.now))
+					.collect(),
+			),
+			Vec::new(),
+		),
 		Tab::Backups => backups(state, context.now, context.simulated),
 		Tab::Config => config(state),
 	};
@@ -113,16 +109,14 @@ pub(crate) fn project(state: &ProjectState, tab: Tab, context: &Context<'_>) -> 
 		tab,
 		badges: badges(state),
 		unreadable: state.config.as_ref().err().cloned(),
-		active: state.active().map(|operation| {
-			project::Active {
-				text: format!(
-					"{}: {} · started {}",
-					phase_word(operation.phase).1,
-					describe(&operation.intent.action),
-					ago(operation.created, context.now)
-				),
-				href: operation_href(&operation.id),
-			}
+		active: state.active().map(|operation| project::Active {
+			text: format!(
+				"{}: {} · started {}",
+				phase_word(operation.phase).1,
+				describe(&operation.intent.action),
+				ago(operation.created, context.now)
+			),
+			href: operation_href(&operation.id),
 		}),
 		simulated: context.simulated,
 		body,
@@ -303,22 +297,18 @@ fn changes(state: &ProjectState, context: &Context<'_>) -> TabBody {
 					.as_ref()
 					.is_none_or(|plan| newest.created >= plan.operation.created)
 		})
-		.map(|failed| {
-			project::Failed {
-				when: format!("The last plan failed {}", ago(failed.updated, now)),
-				message: failed.message.clone(),
-				href: operation_href(&failed.id),
-			}
+		.map(|failed| project::Failed {
+			when: format!("The last plan failed {}", ago(failed.updated, now)),
+			message: failed.message.clone(),
+			href: operation_href(&failed.id),
 		});
 
 	let shown = match &plan {
 		None => project::Plan::None,
-		Some(plan) if plan.consumed => {
-			project::Plan::Applied(format!(
-				"The plan from {} was applied. Plan again to see what's changed since.",
-				ago(plan.operation.updated, now)
-			))
-		}
+		Some(plan) if plan.consumed => project::Plan::Applied(format!(
+			"The plan from {} was applied. Plan again to see what's changed since.",
+			ago(plan.operation.updated, now)
+		)),
 		Some(plan) if plan.changes.is_empty() => project::Plan::Clean,
 		Some(plan) => {
 			let count = |verb: &str| {
@@ -524,19 +514,19 @@ fn releases(state: &ProjectState, now: u64, simulated: bool) -> TabBody {
 /// Health: the last check, and the fleet's last hour.
 fn health_tab(state: &ProjectState, context: &Context<'_>) -> TabBody {
 	let fleet = context.fleet.as_ref().map(|fleet| {
-		fleet.as_ref().map_err(Clone::clone).map(|fleet| {
-			project::Fleet {
+		fleet
+			.as_ref()
+			.map_err(Clone::clone)
+			.map(|fleet| project::Fleet {
 				hosts: fleet
 					.hosts
 					.iter()
-					.map(|host| {
-						project::Host {
-							instance: host.instance.clone(),
-							release: host.release.clone(),
-							seen: host.seen,
-							host: host.host.clone(),
-							export: host.export.clone(),
-						}
+					.map(|host| project::Host {
+						instance: host.instance.clone(),
+						release: host.release.clone(),
+						seen: host.seen,
+						host: host.host.clone(),
+						export: host.export.clone(),
 					})
 					.collect(),
 				from: fleet.from,
@@ -546,17 +536,14 @@ fn health_tab(state: &ProjectState, context: &Context<'_>) -> TabBody {
 				series: fleet
 					.series
 					.iter()
-					.map(|series| {
-						project::FleetSeries {
-							release: series.release.clone(),
-							key: series.key.clone(),
-							windows: series.windows.clone(),
-						}
+					.map(|series| project::FleetSeries {
+						release: series.release.clone(),
+						key: series.key.clone(),
+						windows: series.windows.clone(),
 					})
 					.collect(),
 				limitations: fleet.limitations.clone(),
-			}
-		})
+			})
 	});
 
 	(
@@ -612,12 +599,10 @@ fn backups(state: &ProjectState, now: u64, simulated: bool) -> TabBody {
 				),
 			)
 		}
-		None => {
-			(
-				Tone::Info,
-				"Never verified: a backup you haven't restored is a hope".to_owned(),
-			)
-		}
+		None => (
+			Tone::Info,
+			"Never verified: a backup you haven't restored is a hope".to_owned(),
+		),
 	};
 
 	(
@@ -730,12 +715,10 @@ pub(crate) fn operation(state: &ProjectState, operation: &Operation, now: u64) -
 		result: operation.message.clone(),
 		changes: super::changes(operation)
 			.iter()
-			.map(|change| {
-				model::ChangeRow {
-					label: format!("{} {}", change.symbol(), change.verb()),
-					tone: change.tone(),
-					address: change.address.clone(),
-				}
+			.map(|change| model::ChangeRow {
+				label: format!("{} {}", change.symbol(), change.verb()),
+				tone: change.tone(),
+				address: change.address.clone(),
 			})
 			.collect(),
 		drawer: drawers::operation_drawer(state, operation),

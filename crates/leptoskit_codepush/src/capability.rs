@@ -67,8 +67,7 @@ pub fn capability_identifier(value: &str) -> bool {
 			character.is_ascii_lowercase()
 				|| character.is_ascii_digit()
 				|| matches!(character, '-' | '_' | '.')
-		})
-		&& !value.split('.').any(str::is_empty)
+		}) && !value.split('.').any(str::is_empty)
 }
 
 /// What a host build says its implementation of a capability is.

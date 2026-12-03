@@ -737,17 +737,15 @@ async fn tls_is_required_when_the_url_asks_for_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn saving_a_row_that_is_gone_says_it_is_missing() {
-	on_both(|db| {
-		async move {
-			let mut user = new_user("ada").insert(&db).await.unwrap();
-			leptoskit_db::__private::write::destroy(&db, &user)
-				.await
-				.unwrap();
+	on_both(|db| async move {
+		let mut user = new_user("ada").insert(&db).await.unwrap();
+		leptoskit_db::__private::write::destroy(&db, &user)
+			.await
+			.unwrap();
 
-			user.karma = 3;
-			let error = user.save(&db).await.unwrap_err();
-			assert!(error.is_not_found(), "{error:?}");
-		}
+		user.karma = 3;
+		let error = user.save(&db).await.unwrap_err();
+		assert!(error.is_not_found(), "{error:?}");
 	})
 	.await;
 }

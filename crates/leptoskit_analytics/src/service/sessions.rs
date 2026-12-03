@@ -223,25 +223,21 @@ async fn write(
 	// which each dialect states in its own terms: SQLite keeps timestamps
 	// as text, and Postgres subtracts them into an interval.
 	let (greatest, least, duration) = match dialect {
-		Dialect::Postgres => {
-			(
-				"GREATEST",
-				"LEAST",
-				"EXTRACT(EPOCH FROM ({greatest}(\"sessions\".\"last_timestamp\", \
+		Dialect::Postgres => (
+			"GREATEST",
+			"LEAST",
+			"EXTRACT(EPOCH FROM ({greatest}(\"sessions\".\"last_timestamp\", \
 				 excluded.\"last_timestamp\") - {least}(\"sessions\".\"first_timestamp\", \
 				 excluded.\"first_timestamp\"))) * 1000",
-			)
-		}
-		Dialect::Sqlite => {
-			(
-				"MAX",
-				"MIN",
-				"CAST((julianday({greatest}(\"sessions\".\"last_timestamp\", \
+		),
+		Dialect::Sqlite => (
+			"MAX",
+			"MIN",
+			"CAST((julianday({greatest}(\"sessions\".\"last_timestamp\", \
 				 excluded.\"last_timestamp\")) - \
 				 julianday({least}(\"sessions\".\"first_timestamp\", \
 				 excluded.\"first_timestamp\"))) * 86400000 AS INTEGER)",
-			)
-		}
+		),
 	};
 	let duration = duration
 		.replace("{greatest}", greatest)

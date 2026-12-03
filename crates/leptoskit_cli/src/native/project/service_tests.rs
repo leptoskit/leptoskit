@@ -44,8 +44,10 @@ pub(super) fn service_registry(root: &Path) -> Registry {
 		fixture(&bridge.join(source), "// bridge source");
 	}
 
-	fixture(&root.join("hosts/android/app/src/main/AndroidManifest.xml"),
-		"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>");
+	fixture(
+		&root.join("hosts/android/app/src/main/AndroidManifest.xml"),
+		"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>",
+	);
 
 	for source in [
 		"android/NativePlugin.kt",

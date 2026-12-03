@@ -829,11 +829,9 @@ impl TableBuilder {
 		};
 		let mut table = leptoskit_db_schema::Table::new(name, Vec::new(), Vec::new());
 		table.comment = comment.map(ToString::to_string);
-		table.renamed_from = renamed_from.map(|from| {
-			TableName {
-				namespace: namespace.map(ToString::to_string),
-				name: from.to_string(),
-			}
+		table.renamed_from = renamed_from.map(|from| TableName {
+			namespace: namespace.map(ToString::to_string),
+			name: from.to_string(),
 		});
 		Self { table }
 	}
@@ -942,15 +940,13 @@ impl TableBuilder {
 			.columns
 			.iter_mut()
 			.find(|candidate| candidate.name == column)
-			.is_some_and(|column| {
-				match &mut column.ty {
-					leptoskit_db_schema::ColumnType::Text { max_len } if min.is_none() => {
-						*max_len = max;
-						true
-					}
-
-					_ => false,
+			.is_some_and(|column| match &mut column.ty {
+				leptoskit_db_schema::ColumnType::Text { max_len } if min.is_none() => {
+					*max_len = max;
+					true
 				}
+
+				_ => false,
 			});
 
 		if !narrowed {
@@ -1237,11 +1233,9 @@ pub fn export_schema_if_requested() {
 
 	let capture = match std::env::var(LIVE_CAPTURE_ENV) {
 		Err(_) => LiveCapture::Triggers,
-		Ok(name) => {
-			LiveCapture::from_name(&name).unwrap_or_else(|| {
-				panic!("{LIVE_CAPTURE_ENV} is `{name}`; expected `triggers` or `replication`")
-			})
-		}
+		Ok(name) => LiveCapture::from_name(&name).unwrap_or_else(|| {
+			panic!("{LIVE_CAPTURE_ENV} is `{name}`; expected `triggers` or `replication`")
+		}),
 	};
 
 	let exported = exported

@@ -90,19 +90,15 @@ pub enum Error {
 impl From<crate::webdriver::Error> for Error {
 	fn from(error: crate::webdriver::Error) -> Self {
 		match error {
-			crate::webdriver::Error::Evidence { directory, source } => {
-				Self::Evidence {
-					directory,
-					message: source.to_string(),
-				}
-			}
+			crate::webdriver::Error::Evidence { directory, source } => Self::Evidence {
+				directory,
+				message: source.to_string(),
+			},
 			crate::webdriver::Error::Configuration(message) => Self::Configuration(message),
-			crate::webdriver::Error::Transport(source) => {
-				Self::Driver {
-					code: "transport".to_owned(),
-					message: source.to_string(),
-				}
-			}
+			crate::webdriver::Error::Transport(source) => Self::Driver {
+				code: "transport".to_owned(),
+				message: source.to_string(),
+			},
 			crate::webdriver::Error::Io(source) => Self::Io(source),
 			crate::webdriver::Error::Json(source) => Self::Json(source),
 			crate::webdriver::Error::Driver { code, message } => Self::Driver { code, message },
@@ -113,12 +109,10 @@ impl From<crate::webdriver::Error> for Error {
 			}
 			crate::webdriver::Error::Assertion(message) => Self::Assertion(message),
 			crate::webdriver::Error::Capture(source) => Self::Response(source.to_string()),
-			crate::webdriver::Error::Combined { primary, secondary } => {
-				Self::Driver {
-					code: "combined".to_owned(),
-					message: format!("{primary}; additionally: {secondary}"),
-				}
-			}
+			crate::webdriver::Error::Combined { primary, secondary } => Self::Driver {
+				code: "combined".to_owned(),
+				message: format!("{primary}; additionally: {secondary}"),
+			},
 		}
 	}
 }
@@ -891,55 +885,44 @@ impl ExecutionContext {
 	fn step(&mut self, step: &Step, index: usize) -> Result<StepValue, Error> {
 		match step {
 			Step::Tap { locator } => self.driver()?.tap(locator).map(|()| StepValue::default()),
-			Step::EnterText { locator, text } => {
-				self.driver()?
-					.enter_text(locator, text)
-					.map(|()| StepValue::default())
-			}
-			Step::TypeText { text } => {
-				self.driver()?
-					.type_text(text)
-					.map(|()| StepValue::default())
-			}
+			Step::EnterText { locator, text } => self
+				.driver()?
+				.enter_text(locator, text)
+				.map(|()| StepValue::default()),
+			Step::TypeText { text } => self
+				.driver()?
+				.type_text(text)
+				.map(|()| StepValue::default()),
 			Step::PressKey { key } => self.driver()?.type_text(key).map(|()| StepValue::default()),
 			Step::Swipe {
 				start,
 				end,
 				duration_ms,
-			} => {
-				self.driver()?
-					.swipe(*start, *end, *duration_ms)
-					.map(|()| StepValue::default())
-			}
-			Step::ExpectVisible { locator } => {
-				self.driver()?
-					.expect_visible(locator)
-					.map(|()| StepValue::default())
-			}
-			Step::ExpectAbsent { locator } => {
-				self.driver()?
-					.expect_absent(locator)
-					.map(|()| StepValue::default())
-			}
-			Step::ExpectText { locator, text } => {
-				self.driver()?
-					.expect_text(locator, text)
-					.map(|()| StepValue::default())
-			}
-			Step::AlertText => {
-				self.driver()?.alert_text().map(|text| {
-					StepValue {
-						value: Some(Value::String(text)),
-						artifact: None,
-					}
-				})
-			}
+			} => self
+				.driver()?
+				.swipe(*start, *end, *duration_ms)
+				.map(|()| StepValue::default()),
+			Step::ExpectVisible { locator } => self
+				.driver()?
+				.expect_visible(locator)
+				.map(|()| StepValue::default()),
+			Step::ExpectAbsent { locator } => self
+				.driver()?
+				.expect_absent(locator)
+				.map(|()| StepValue::default()),
+			Step::ExpectText { locator, text } => self
+				.driver()?
+				.expect_text(locator, text)
+				.map(|()| StepValue::default()),
+			Step::AlertText => self.driver()?.alert_text().map(|text| StepValue {
+				value: Some(Value::String(text)),
+				artifact: None,
+			}),
 			Step::AcceptAlert => self.driver()?.accept_alert().map(|()| StepValue::default()),
-			Step::DismissAlert => {
-				self.driver()?
-					.dismiss_alert()
-					.map(|()| StepValue::default())
-			}
+			Step::DismissAlert => self
+				.driver()?
+				.dismiss_alert()
+				.map(|()| StepValue::default()),
 			Step::Screenshot { label } => {
 				let bytes = self.driver()?.screenshot_png()?;
 				let path = self.save_png(index, label, &bytes)?;
@@ -949,53 +932,45 @@ impl ExecutionContext {
 				})
 			}
 			Step::Source => self.capture_source(index),
-			Step::NativeCommand { script, arguments } => {
-				self.driver()?.execute(script, arguments).map(|value| {
-					StepValue {
-						value: Some(value),
-						artifact: None,
-					}
-				})
-			}
-			Step::PerformActions { sources } => {
-				self.driver()?
-					.perform_actions(sources)
-					.map(|()| StepValue::default())
-			}
+			Step::NativeCommand { script, arguments } => self
+				.driver()?
+				.execute(script, arguments)
+				.map(|value| StepValue {
+					value: Some(value),
+					artifact: None,
+				}),
+			Step::PerformActions { sources } => self
+				.driver()?
+				.perform_actions(sources)
+				.map(|()| StepValue::default()),
 			Step::Boot => {
 				device::boot(&self.target, self.tool_timeout()).map(|()| StepValue::default())
 			}
 			Step::Shutdown => {
 				device::shutdown(&self.target, self.tool_timeout()).map(|()| StepValue::default())
 			}
-			Step::StartEmulator { avd, port } => {
-				device::start_emulator(
-					&self.target,
-					avd,
-					*port,
-					Duration::from_secs(self.target.startup_seconds),
-				)
-				.map(|()| StepValue::default())
-			}
+			Step::StartEmulator { avd, port } => device::start_emulator(
+				&self.target,
+				avd,
+				*port,
+				Duration::from_secs(self.target.startup_seconds),
+			)
+			.map(|()| StepValue::default()),
 			Step::StartApp {
 				identifier,
 				arguments,
 				environment,
-			} => {
-				device::start_app(
-					&self.target,
-					identifier,
-					arguments,
-					environment,
-					self.tool_timeout(),
-				)
-				.map(|value| {
-					StepValue {
-						value: Some(Value::String(value)),
-						artifact: None,
-					}
-				})
-			}
+			} => device::start_app(
+				&self.target,
+				identifier,
+				arguments,
+				environment,
+				self.tool_timeout(),
+			)
+			.map(|value| StepValue {
+				value: Some(Value::String(value)),
+				artifact: None,
+			}),
 			Step::StopApp { identifier } => {
 				device::stop_app(&self.target, identifier, self.tool_timeout())
 					.map(|()| StepValue::default())
@@ -1016,16 +991,14 @@ impl ExecutionContext {
 				start,
 				end,
 				duration_ms,
-			} => {
-				device::swipe(
-					&self.target,
-					*start,
-					*end,
-					*duration_ms,
-					self.tool_timeout(),
-				)
-				.map(|()| StepValue::default())
-			}
+			} => device::swipe(
+				&self.target,
+				*start,
+				*end,
+				*duration_ms,
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::DeviceKey { key } => {
 				device::key(&self.target, key, self.tool_timeout()).map(|()| StepValue::default())
 			}
@@ -1039,37 +1012,34 @@ impl ExecutionContext {
 				})
 			}
 			Step::TapPoint { x, y } => self.driver()?.tap_at(*x, *y).map(|()| StepValue::default()),
-			Step::LongPress { x, y, duration_ms } => {
-				self.driver()?
-					.long_press_at(*x, *y, duration_ms.unwrap_or(gestures::HOLD_MS))
-					.map(|()| StepValue::default())
-			}
+			Step::LongPress { x, y, duration_ms } => self
+				.driver()?
+				.long_press_at(*x, *y, duration_ms.unwrap_or(gestures::HOLD_MS))
+				.map(|()| StepValue::default()),
 			Step::Pan {
 				start,
 				end,
 				duration_ms,
-			} => {
-				self.driver()?
-					.pan(*start, *end, duration_ms.unwrap_or(gestures::MOVE_MS))
-					.map(|()| StepValue::default())
-			}
+			} => self
+				.driver()?
+				.pan(*start, *end, duration_ms.unwrap_or(gestures::MOVE_MS))
+				.map(|()| StepValue::default()),
 			Step::Pinch {
 				x,
 				y,
 				start_span,
 				end_span,
 				duration_ms,
-			} => {
-				self.driver()?
-					.pinch(
-						*x,
-						*y,
-						*start_span,
-						*end_span,
-						duration_ms.unwrap_or(gestures::MOVE_MS),
-					)
-					.map(|()| StepValue::default())
-			}
+			} => self
+				.driver()?
+				.pinch(
+					*x,
+					*y,
+					*start_span,
+					*end_span,
+					duration_ms.unwrap_or(gestures::MOVE_MS),
+				)
+				.map(|()| StepValue::default()),
 			Step::InstallApp { path } => {
 				device::install_app(&self.target, path, self.tool_timeout()).map(|value| {
 					StepValue {
@@ -1090,48 +1060,42 @@ impl ExecutionContext {
 				device::inject_tap(&self.target, *x, *y, self.tool_timeout())
 					.map(|()| StepValue::default())
 			}
-			Step::InjectLongPress { x, y, duration_ms } => {
-				device::inject_long_press(
-					&self.target,
-					*x,
-					*y,
-					duration_ms.unwrap_or(gestures::HOLD_MS),
-					self.tool_timeout(),
-				)
-				.map(|()| StepValue::default())
-			}
+			Step::InjectLongPress { x, y, duration_ms } => device::inject_long_press(
+				&self.target,
+				*x,
+				*y,
+				duration_ms.unwrap_or(gestures::HOLD_MS),
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::InjectPan {
 				start,
 				end,
 				duration_ms,
-			} => {
-				device::inject_pan(
-					&self.target,
-					*start,
-					*end,
-					duration_ms.unwrap_or(gestures::MOVE_MS),
-					self.tool_timeout(),
-				)
-				.map(|()| StepValue::default())
-			}
+			} => device::inject_pan(
+				&self.target,
+				*start,
+				*end,
+				duration_ms.unwrap_or(gestures::MOVE_MS),
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::InjectPinch {
 				x,
 				y,
 				start_span,
 				end_span,
 				duration_ms,
-			} => {
-				device::inject_pinch(
-					&self.target,
-					*x,
-					*y,
-					*start_span,
-					*end_span,
-					duration_ms.unwrap_or(gestures::MOVE_MS),
-					self.tool_timeout(),
-				)
-				.map(|()| StepValue::default())
-			}
+			} => device::inject_pinch(
+				&self.target,
+				*x,
+				*y,
+				*start_span,
+				*end_span,
+				duration_ms.unwrap_or(gestures::MOVE_MS),
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 		}
 	}
 
@@ -1335,11 +1299,9 @@ impl ControlDriver for NativeTester {
 		let result = match failure {
 			// The step error was already recorded; this run only asks the
 			// session to retain its evidence and end.
-			Some(_) => {
-				tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
-					"a control step failed; see the outcome".to_owned(),
-				)))
-			}
+			Some(_) => tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
+				"a control step failed; see the outcome".to_owned(),
+			))),
 			None => tester.finish::<()>(Ok(())),
 		};
 

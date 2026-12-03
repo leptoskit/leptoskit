@@ -181,14 +181,12 @@ pub fn generate(dir: &Path) -> Result<Generated, Diagnostics> {
 	let routes = table
 		.routes
 		.iter()
-		.map(|route| {
-			RouteEntry {
-				name: route.variant.clone(),
-				pattern: pattern_display(&route.segments),
-				file: slash_path(route.file.strip_prefix(dir).unwrap_or(&route.file)),
-				kind: route.kind,
-				page: route.page,
-			}
+		.map(|route| RouteEntry {
+			name: route.variant.clone(),
+			pattern: pattern_display(&route.segments),
+			file: slash_path(route.file.strip_prefix(dir).unwrap_or(&route.file)),
+			kind: route.kind,
+			page: route.page,
 		})
 		.collect();
 	Ok(Generated { source, routes })
@@ -258,11 +256,9 @@ pub fn write(output: &Path, generated: &Generated) -> Result<bool, WriteError> {
 		return Ok(false);
 	}
 
-	std::fs::write(output, &generated.source).map_err(|source| {
-		WriteError::Io {
-			path: output.to_path_buf(),
-			source,
-		}
+	std::fs::write(output, &generated.source).map_err(|source| WriteError::Io {
+		path: output.to_path_buf(),
+		source,
 	})?;
 	Ok(true)
 }
@@ -365,14 +361,12 @@ pub(crate) fn pattern_display(segments: &[name::Segment]) -> String {
 
 	segments
 		.iter()
-		.map(|segment| {
-			match segment {
-				name::Segment::Static(text) => format!("/{text}"),
-				name::Segment::Param(name) => format!("/:{name}"),
-				name::Segment::OptionalParam(name) => format!("/:{name}?"),
-				name::Segment::Rest(name) => format!("/*{name}"),
-				name::Segment::OptionalRest(name) => format!("/*{name}?"),
-			}
+		.map(|segment| match segment {
+			name::Segment::Static(text) => format!("/{text}"),
+			name::Segment::Param(name) => format!("/:{name}"),
+			name::Segment::OptionalParam(name) => format!("/:{name}?"),
+			name::Segment::Rest(name) => format!("/*{name}"),
+			name::Segment::OptionalRest(name) => format!("/*{name}?"),
 		})
 		.collect()
 }

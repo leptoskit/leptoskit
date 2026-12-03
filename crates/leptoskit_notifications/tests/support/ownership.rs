@@ -305,11 +305,9 @@ async fn deliveries_of(db: &Db, person: Uuid) -> Vec<(String, String)> {
 	.await
 	.into_iter()
 	.map(|row| {
-		let text = |value: &leptoskit_db::Value| {
-			match value {
-				leptoskit_db::Value::Text(text) => text.clone(),
-				_ => String::new(),
-			}
+		let text = |value: &leptoskit_db::Value| match value {
+			leptoskit_db::Value::Text(text) => text.clone(),
+			_ => String::new(),
 		};
 		(text(&row[0]), text(&row[1]))
 	})
@@ -1288,41 +1286,35 @@ pub async fn an_endpoint_keeps_the_apns_environment_it_reported(
 	db: &Db,
 ) {
 	let phone = apns(0xF1);
-	let enroll_with = |credential: Value, device: Value| {
-		async move {
-			ok(
-				address,
-				"register_push_endpoint",
-				json!({ "credential": credential, "device": device }),
-				Some(ALICE),
-			)
-			.await
-		}
+	let enroll_with = |credential: Value, device: Value| async move {
+		ok(
+			address,
+			"register_push_endpoint",
+			json!({ "credential": credential, "device": device }),
+			Some(ALICE),
+		)
+		.await
 	};
-	let stored = || {
-		async {
-			let sql = Sql(db.dialect());
-			rows(
-				db,
-				format!(
-					"SELECT platform, apns_environment FROM push_endpoints WHERE person = {} \
+	let stored = || async {
+		let sql = Sql(db.dialect());
+		rows(
+			db,
+			format!(
+				"SELECT platform, apns_environment FROM push_endpoints WHERE person = {} \
 					 ORDER BY id",
-					sql.uuid(ALICE)
-				),
-			)
-			.await
-			.into_iter()
-			.map(|row| {
-				let text = |value: &leptoskit_db::Value| {
-					match value {
-						leptoskit_db::Value::Text(text) => Some(text.clone()),
-						_ => None,
-					}
-				};
-				(text(&row[0]).unwrap_or_default(), text(&row[1]))
-			})
-			.collect::<Vec<_>>()
-		}
+				sql.uuid(ALICE)
+			),
+		)
+		.await
+		.into_iter()
+		.map(|row| {
+			let text = |value: &leptoskit_db::Value| match value {
+				leptoskit_db::Value::Text(text) => Some(text.clone()),
+				_ => None,
+			};
+			(text(&row[0]).unwrap_or_default(), text(&row[1]))
+		})
+		.collect::<Vec<_>>()
 	};
 
 	let enrolled = enroll_with(

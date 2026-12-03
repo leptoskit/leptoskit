@@ -250,22 +250,18 @@ pub(crate) fn written(mut draft: CampaignDraft, fields: &MessageFields) -> Campa
 		Sound::Platform => None,
 		Sound::Default => Some(NotificationSound::Default),
 		Sound::Silent => Some(NotificationSound::Silent),
-		Sound::Named => {
-			Some(NotificationSound::Named(
-				fields.sound_name.trim().to_owned(),
-			))
-		}
+		Sound::Named => Some(NotificationSound::Named(
+			fields.sound_name.trim().to_owned(),
+		)),
 	};
 	options.badge = match fields.badge {
 		Badge::Leave => None,
-		Badge::Number => {
-			fields
-				.badge_number
-				.trim()
-				.parse()
-				.ok()
-				.map(BadgeSetting::Set)
-		}
+		Badge::Number => fields
+			.badge_number
+			.trim()
+			.parse()
+			.ok()
+			.map(BadgeSetting::Set),
 		Badge::Unread => Some(BadgeSetting::Unread),
 	};
 	options.priority = match fields.priority {
@@ -297,35 +293,29 @@ pub(crate) fn proofs_of(previews: Vec<PushPreview>) -> Proofs {
 	Proofs {
 		meters: previews
 			.into_iter()
-			.map(|preview| {
-				Meter {
-					provider: match preview.platform {
-						PushPlatform::Apns => Provider::Apns,
-						PushPlatform::Fcm => Provider::Fcm,
-						PushPlatform::WebPush => Provider::WebPush,
-					},
-					bytes: preview.bytes,
-					limit: preview.limit,
-					trimmed: preview
-						.trimmed
-						.into_iter()
-						.map(|trim| trim_words(trim).to_owned())
-						.collect(),
-					fits: preview.fits,
-					skipped: preview.skipped.map(|reason| {
-						match reason {
-							DeliveryReason::PlatformUnsupported => {
-								"browsers aren't sent a silent message".to_owned()
-							}
-							other => {
-								serde_json::to_value(other)
-									.ok()
-									.and_then(|code| code.as_str().map(str::to_owned))
-									.unwrap_or_default()
-							}
-						}
-					}),
-				}
+			.map(|preview| Meter {
+				provider: match preview.platform {
+					PushPlatform::Apns => Provider::Apns,
+					PushPlatform::Fcm => Provider::Fcm,
+					PushPlatform::WebPush => Provider::WebPush,
+				},
+				bytes: preview.bytes,
+				limit: preview.limit,
+				trimmed: preview
+					.trimmed
+					.into_iter()
+					.map(|trim| trim_words(trim).to_owned())
+					.collect(),
+				fits: preview.fits,
+				skipped: preview.skipped.map(|reason| match reason {
+					DeliveryReason::PlatformUnsupported => {
+						"browsers aren't sent a silent message".to_owned()
+					}
+					other => serde_json::to_value(other)
+						.ok()
+						.and_then(|code| code.as_str().map(str::to_owned))
+						.unwrap_or_default(),
+				}),
 			})
 			.collect(),
 		unmeasured: None,
@@ -404,13 +394,11 @@ impl Composing {
 		self.connection
 			.call(leptoskit_notifications::campaign::Campaign { id })
 			.await
-			.map_err(|error| {
-				match error {
-					FnError::Server(message) if message.ends_with(" exists") => {
-						rpc::Error::not_found("This draft no longer exists.")
-					}
-					error => self.failed(&error),
+			.map_err(|error| match error {
+				FnError::Server(message) if message.ends_with(" exists") => {
+					rpc::Error::not_found("This draft no longer exists.")
 				}
+				error => self.failed(&error),
 			})
 	}
 
@@ -497,12 +485,10 @@ impl Composing {
 			.await;
 
 		match answer {
-			Ok(saved) => {
-				Ok(Saved::Saved {
-					revision: saved.revision,
-					held: Some(Box::new(held)),
-				})
-			}
+			Ok(saved) => Ok(Saved::Saved {
+				revision: saved.revision,
+				held: Some(Box::new(held)),
+			}),
 			Err(FnError::Network(message)) => Err(self.failed(&FnError::Network(message))),
 			Err(error) => {
 				// Someone saved between the read and the write: the service
@@ -587,40 +573,32 @@ pub(crate) fn conflict(
 
 	match campaign.state {
 		CampaignState::Draft if campaign.revision == revision => None,
-		CampaignState::Draft => {
-			Some(Saved::Conflict {
-				by: campaign.updated_by.clone(),
-				when: ago(campaign.updated_at),
-				did: None,
-			})
-		}
-		CampaignState::Launched => {
-			Some(Saved::Conflict {
-				by: campaign
-					.launched_by
-					.clone()
-					.unwrap_or_else(|| campaign.updated_by.clone()),
-				when: ago(campaign.launched_at.unwrap_or(campaign.updated_at)),
-				did: Some("launched".to_owned()),
-			})
-		}
-		CampaignState::Cancelled => {
-			Some(Saved::Conflict {
-				by: campaign
-					.cancelled_by
-					.clone()
-					.unwrap_or_else(|| campaign.updated_by.clone()),
-				when: ago(campaign.cancelled_at.unwrap_or(campaign.updated_at)),
-				did: Some("cancelled".to_owned()),
-			})
-		}
-		CampaignState::Archived => {
-			Some(Saved::Conflict {
-				by: campaign.updated_by.clone(),
-				when: ago(campaign.updated_at),
-				did: Some("archived".to_owned()),
-			})
-		}
+		CampaignState::Draft => Some(Saved::Conflict {
+			by: campaign.updated_by.clone(),
+			when: ago(campaign.updated_at),
+			did: None,
+		}),
+		CampaignState::Launched => Some(Saved::Conflict {
+			by: campaign
+				.launched_by
+				.clone()
+				.unwrap_or_else(|| campaign.updated_by.clone()),
+			when: ago(campaign.launched_at.unwrap_or(campaign.updated_at)),
+			did: Some("launched".to_owned()),
+		}),
+		CampaignState::Cancelled => Some(Saved::Conflict {
+			by: campaign
+				.cancelled_by
+				.clone()
+				.unwrap_or_else(|| campaign.updated_by.clone()),
+			when: ago(campaign.cancelled_at.unwrap_or(campaign.updated_at)),
+			did: Some("cancelled".to_owned()),
+		}),
+		CampaignState::Archived => Some(Saved::Conflict {
+			by: campaign.updated_by.clone(),
+			when: ago(campaign.updated_at),
+			did: Some("archived".to_owned()),
+		}),
 	}
 }
 
@@ -948,11 +926,9 @@ async fn delivery_card(
 
 			super::launch::own_devices(connection, person)
 				.await
-				.unwrap_or_else(|error| {
-					Devices {
-						devices: Vec::new(),
-						note: Some(error.message().to_owned()),
-					}
+				.unwrap_or_else(|error| Devices {
+					devices: Vec::new(),
+					note: Some(error.message().to_owned()),
 				})
 		}
 	};
@@ -1029,12 +1005,10 @@ async fn edit(
 		id.parse::<uuid::Uuid>(),
 	) {
 		(None, _) => (UNTITLED.to_owned(), State::NotConfigured),
-		(Some(_), Err(_)) => {
-			(
-				UNTITLED.to_owned(),
-				State::Missing(format!("`{id}` isn't a campaign's id.")),
-			)
-		}
+		(Some(_), Err(_)) => (
+			UNTITLED.to_owned(),
+			State::Missing(format!("`{id}` isn't a campaign's id.")),
+		),
 		(Some(connection), Ok(id)) => {
 			match connection.campaign(id).await {
 				Err(failure) => (UNTITLED.to_owned(), State::Unreachable(failure.0)),
@@ -1067,12 +1041,10 @@ async fn edit(
 					.await;
 					let proofs = match measure(connection, campaign.draft.spec.clone()).await {
 						Ok(proofs) => proofs,
-						Err(error) => {
-							Proofs {
-								meters: Vec::new(),
-								unmeasured: Some(error.message().to_owned()),
-							}
-						}
+						Err(error) => Proofs {
+							meters: Vec::new(),
+							unmeasured: Some(error.message().to_owned()),
+						},
 					};
 					let draft = Draft {
 						id: id.to_string(),
@@ -1110,11 +1082,9 @@ async fn edit(
 							target: campaign.draft.target.clone(),
 						},
 						by: match account {
-							Some(account) => {
-								recorded_as(&admin, account)
-									.await
-									.map_or_else(|_| gate.who.clone(), |(_, who)| who)
-							}
+							Some(account) => recorded_as(&admin, account)
+								.await
+								.map_or_else(|_| gate.who.clone(), |(_, who)| who),
 							None => gate.who.clone(),
 						},
 					};

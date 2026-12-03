@@ -129,12 +129,11 @@ pub(crate) fn text_flags(style: TextStyle) -> DRAW_TEXT_FORMAT {
 			DT_RTLREADING
 		} else {
 			DRAW_TEXT_FORMAT::default()
-		}
-		| match (style.text_align, rtl) {
-			(TextAlign::Start, false) | (TextAlign::End, true) => DT_LEFT,
-			(TextAlign::Center, _) => DT_CENTER,
-			(TextAlign::End, false) | (TextAlign::Start, true) => DT_RIGHT,
-		}
+		} | match (style.text_align, rtl) {
+		(TextAlign::Start, false) | (TextAlign::End, true) => DT_LEFT,
+		(TextAlign::Center, _) => DT_CENTER,
+		(TextAlign::End, false) | (TextAlign::Start, true) => DT_RIGHT,
+	}
 }
 
 impl TextMeasurer for WindowsTextMeasurer {

@@ -1288,11 +1288,9 @@ mod probe {
 				let points: Vec<_> = path
 					.data()
 					.transformed(transform)
-					.filter_map(|command| {
-						match command {
-							PathCommand::MoveTo(point) | PathCommand::LineTo(point) => Some(point),
-							_ => None,
-						}
+					.filter_map(|command| match command {
+						PathCommand::MoveTo(point) | PathCommand::LineTo(point) => Some(point),
+						_ => None,
 					})
 					.collect();
 

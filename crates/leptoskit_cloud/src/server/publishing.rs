@@ -458,13 +458,11 @@ pub(crate) async fn credentials(
 
 	match super::config::lease(tx, &services.shipping().vault, &lessee, credentials).await {
 		Ok(values) => Ok(Ok(LeasedSecrets::new(values))),
-		Err(super::config::LeaseError::Missing(missing)) => {
-			Ok(Err(format!(
-				"`{}` no longer has {}; set it again and publish again",
-				environment.name,
-				missing.join(", ")
-			)))
-		}
+		Err(super::config::LeaseError::Missing(missing)) => Ok(Err(format!(
+			"`{}` no longer has {}; set it again and publish again",
+			environment.name,
+			missing.join(", ")
+		))),
 		Err(super::config::LeaseError::Unreadable) => {
 			Ok(Err("the vault couldn't open a store credential; set it \
 			        again, or ask the operator about the vault's keys"

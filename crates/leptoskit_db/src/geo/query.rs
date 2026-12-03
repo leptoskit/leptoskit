@@ -474,13 +474,11 @@ pub struct Measure {
 impl Measure {
 	fn compare(self, comparison: Comparison, bound: impl Into<f64>) -> Expr {
 		match self.measured {
-			Ok(measured) => {
-				Expr::Spatial(Box::new(SpatialExpr {
-					source: self.source,
-					geography: self.geography,
-					kind: Kind::Measure(measured, comparison, bound.into()),
-				}))
-			}
+			Ok(measured) => Expr::Spatial(Box::new(SpatialExpr {
+				source: self.source,
+				geography: self.geography,
+				kind: Kind::Measure(measured, comparison, bound.into()),
+			})),
 			Err(problem) => Expr::Invalid(problem),
 		}
 	}
@@ -508,26 +506,22 @@ impl Measure {
 
 fn predicate<G: GeoValue, P: Space>(source: Source, predicate: Predicate, other: &G) -> Expr {
 	match Argument::of(other) {
-		Ok(other) => {
-			Expr::Spatial(Box::new(SpatialExpr {
-				source,
-				geography: P::GEOGRAPHY,
-				kind: Kind::Predicate(predicate, other),
-			}))
-		}
+		Ok(other) => Expr::Spatial(Box::new(SpatialExpr {
+			source,
+			geography: P::GEOGRAPHY,
+			kind: Kind::Predicate(predicate, other),
+		})),
 		Err(problem) => Expr::Invalid(problem),
 	}
 }
 
 fn within_distance<G: GeoValue, P: Space>(source: Source, other: &G, distance: f64) -> Expr {
 	match Argument::of(other) {
-		Ok(other) => {
-			Expr::Spatial(Box::new(SpatialExpr {
-				source,
-				geography: P::GEOGRAPHY,
-				kind: Kind::WithinDistance(other, distance),
-			}))
-		}
+		Ok(other) => Expr::Spatial(Box::new(SpatialExpr {
+			source,
+			geography: P::GEOGRAPHY,
+			kind: Kind::WithinDistance(other, distance),
+		})),
 		Err(problem) => Expr::Invalid(problem),
 	}
 }
@@ -628,12 +622,10 @@ impl<T: Table, V: GeoColumn> Col<T, V> {
 
 	pub(crate) fn source(&self) -> Source {
 		let name = self.name();
-		let indexed = T::GEO_INDEXED.contains(&name).then(|| {
-			Indexed {
-				table: T::table_name(),
-				key: T::KEY,
-				index: GeoIndex::new(name),
-			}
+		let indexed = T::GEO_INDEXED.contains(&name).then(|| Indexed {
+			table: T::table_name(),
+			key: T::KEY,
+			index: GeoIndex::new(name),
 		});
 		Source::Column { name, indexed }
 	}

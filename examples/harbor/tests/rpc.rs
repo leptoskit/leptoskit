@@ -78,8 +78,7 @@ fn the_committed_typescript_client_is_what_the_spec_generates() {
 		.filter(|file| {
 			std::fs::read_to_string(directory.join(&file.path))
 				.ok()
-				.as_deref()
-				!= Some(file.contents.as_str())
+				.as_deref() != Some(file.contents.as_str())
 		})
 		.map(|file| file.path.display().to_string())
 		.collect();

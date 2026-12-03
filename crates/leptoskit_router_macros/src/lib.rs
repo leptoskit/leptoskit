@@ -97,13 +97,11 @@ fn named_fields(data: &syn::DataStruct) -> syn::Result<Vec<&syn::Field>> {
 		Fields::Named(fields) => Ok(fields.named.iter().collect()),
 		Fields::Unit => Ok(Vec::new()),
 
-		Fields::Unnamed(fields) => {
-			Err(syn::Error::new_spanned(
-				fields,
-				"`#[derive(Route)]` needs named fields: each field is read from the URL by its \
+		Fields::Unnamed(fields) => Err(syn::Error::new_spanned(
+			fields,
+			"`#[derive(Route)]` needs named fields: each field is read from the URL by its \
 				 name",
-			))
-		}
+		)),
 	}
 }
 
@@ -116,33 +114,25 @@ fn field_codes(
 	let key = ident.unraw().to_string();
 
 	let (decode, encode) = match field_kind(field)? {
-		FieldKind::One => {
-			(
-				quote!(params.one(#key)?),
-				quote!(sink.one(#key, &self.#ident);),
-			)
-		}
+		FieldKind::One => (
+			quote!(params.one(#key)?),
+			quote!(sink.one(#key, &self.#ident);),
+		),
 
-		FieldKind::OneOrDefault => {
-			(
-				quote!(params.one_or_default(#key)?),
-				quote!(sink.unless_default(#key, &self.#ident);),
-			)
-		}
+		FieldKind::OneOrDefault => (
+			quote!(params.one_or_default(#key)?),
+			quote!(sink.unless_default(#key, &self.#ident);),
+		),
 
-		FieldKind::Optional => {
-			(
-				quote!(params.optional(#key)?),
-				quote!(sink.optional(#key, ::core::option::Option::as_ref(&self.#ident));),
-			)
-		}
+		FieldKind::Optional => (
+			quote!(params.optional(#key)?),
+			quote!(sink.optional(#key, ::core::option::Option::as_ref(&self.#ident));),
+		),
 
-		FieldKind::Many => {
-			(
-				quote!(params.many(#key)?),
-				quote!(sink.many(#key, &self.#ident);),
-			)
-		}
+		FieldKind::Many => (
+			quote!(params.many(#key)?),
+			quote!(sink.many(#key, &self.#ident);),
+		),
 	};
 
 	Ok((ident, key, decode, encode))
@@ -222,15 +212,13 @@ fn field_kind(field: &syn::Field) -> syn::Result<FieldKind> {
 	match (wrapper.as_deref(), default) {
 		(Some("Option"), false) => Ok(FieldKind::Optional),
 		(Some("Vec"), false) => Ok(FieldKind::Many),
-		(Some(wrapper), true) => {
-			Err(syn::Error::new_spanned(
-				&field.ty,
-				format!(
-					"`#[route(default)]` is for required values; an empty `{wrapper}` is already \
+		(Some(wrapper), true) => Err(syn::Error::new_spanned(
+			&field.ty,
+			format!(
+				"`#[route(default)]` is for required values; an empty `{wrapper}` is already \
 					 the default"
-				),
-			))
-		}
+			),
+		)),
 		(_, true) => Ok(FieldKind::OneOrDefault),
 		(_, false) => Ok(FieldKind::One),
 	}

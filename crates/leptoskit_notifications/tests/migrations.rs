@@ -370,11 +370,9 @@ fn day(day: u32) -> String {
 async fn seed_backfill_sources(dialect: Dialect, db: &Db) -> ([(Uuid, u32); 9], Uuid) {
 	let sql = Sql(dialect);
 
-	let boolean = |value: bool| {
-		match dialect {
-			Dialect::Sqlite => i32::from(value).to_string(),
-			Dialect::Postgres => value.to_string(),
-		}
+	let boolean = |value: bool| match dialect {
+		Dialect::Sqlite => i32::from(value).to_string(),
+		Dialect::Postgres => value.to_string(),
 	};
 	let subscribe = |who: Uuid, topic: &str, on: u32| {
 		format!(
@@ -510,12 +508,10 @@ async fn backfill_registers_exactly_the_known_persons(engine: &Engine, db: &Db) 
 	// The day, in both engines' own spelling of a timestamp.
 	let (first_seen, updated_at) = match engine.dialect {
 		Dialect::Sqlite => ("substr(first_seen, 1, 10)", "substr(updated_at, 1, 10)"),
-		Dialect::Postgres => {
-			(
-				"to_char(first_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
-				"to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
-			)
-		}
+		Dialect::Postgres => (
+			"to_char(first_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+			"to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
+		),
 	};
 
 	for (who, earliest) in expected {
@@ -615,11 +611,9 @@ async fn rolling_message_options_back_hides_data_messages(engine: &Engine, db: &
 	)
 	.await
 	.into_iter()
-	.map(|row| {
-		match &row[0] {
-			Value::Text(key) => key.clone(),
-			other => panic!("expected a key, found {other:?}"),
-		}
+	.map(|row| match &row[0] {
+		Value::Text(key) => key.clone(),
+		other => panic!("expected a key, found {other:?}"),
 	})
 	.collect();
 	assert_eq!(
@@ -689,11 +683,9 @@ mod on_postgres {
 		)
 		.await
 		.into_iter()
-		.map(|row| {
-			match &row[0] {
-				Value::Text(name) => name.clone(),
-				other => panic!("expected a schema name, found {other:?}"),
-			}
+		.map(|row| match &row[0] {
+			Value::Text(name) => name.clone(),
+			other => panic!("expected a schema name, found {other:?}"),
 		})
 		.collect()
 	}

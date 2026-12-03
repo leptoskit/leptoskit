@@ -469,12 +469,10 @@ impl AppKitBackend {
 			| NativeKind::Camera
 			| NativeKind::Map
 			| NativeKind::LivePhoto
-			| NativeKind::CanvistEditor => {
-				(
-					Retained::into_super(FlippedView::new(mtm)),
-					Control::Container,
-				)
-			}
+			| NativeKind::CanvistEditor => (
+				Retained::into_super(FlippedView::new(mtm)),
+				Control::Container,
+			),
 			NativeKind::Text | NativeKind::TextRun => build_label(mtm),
 			NativeKind::Button | NativeKind::Pressable => build_button(mtm, kind, target()),
 			NativeKind::Switch => build_switch(mtm, target()),

@@ -36,11 +36,9 @@ impl<'a> Builder<'a> {
 			.stages
 			.iter()
 			.flatten()
-			.filter_map(|unit| {
-				match unit {
-					Unit::Service(name) => Some(name),
-					Unit::Frontend(_) => None,
-				}
+			.filter_map(|unit| match unit {
+				Unit::Service(name) => Some(name),
+				Unit::Frontend(_) => None,
 			})
 			.collect();
 		let mut result = Self {

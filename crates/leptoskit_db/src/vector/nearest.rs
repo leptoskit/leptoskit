@@ -316,11 +316,9 @@ impl<T: Table> Search<'_, T> {
 			VectorIndexKind::IvfFlat => ("ivfflat.iterative_scan", "relaxed_order"),
 		};
 
-		let set = |value: &str| {
-			Statement {
-				sql: format!("SET LOCAL {setting} = {value}"),
-				args: Vec::new(),
-			}
+		let set = |value: &str| Statement {
+			sql: format!("SET LOCAL {setting} = {value}"),
+			args: Vec::new(),
 		};
 		let statement = self.postgres_statement((!self.exact).then_some(index))?;
 

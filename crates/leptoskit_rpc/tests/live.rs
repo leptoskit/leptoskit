@@ -49,11 +49,9 @@ pub async fn live_titles(cx: &rpc::QueryCx) -> rpc::Result<Vec<Title>> {
 		.await?;
 	Ok(notes
 		.into_iter()
-		.map(|note| {
-			Title {
-				id: note.id.to_string(),
-				body: note.body,
-			}
+		.map(|note| Title {
+			id: note.id.to_string(),
+			body: note.body,
 		})
 		.collect())
 }

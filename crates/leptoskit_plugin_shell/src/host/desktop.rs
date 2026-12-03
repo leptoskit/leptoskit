@@ -80,13 +80,10 @@ impl TryFrom<ArgumentOptions> for ArgumentPolicy {
 			ArgumentOptions::Pattern {
 				expression,
 				max_bytes,
-			} => {
-				Self::Pattern {
-					expression: Regex::new(&expression)
-						.map_err(|_| BridgeError::InvalidArgument)?,
-					max_bytes,
-				}
-			}
+			} => Self::Pattern {
+				expression: Regex::new(&expression).map_err(|_| BridgeError::InvalidArgument)?,
+				max_bytes,
+			},
 		})
 	}
 }

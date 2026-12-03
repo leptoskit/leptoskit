@@ -232,7 +232,9 @@ fn vertical_items_are_sized_to_their_estimate_and_span_the_width() -> Result<(),
 	// Every third row is twice as tall, so a row's frame must come from its
 	// own size, not from what its content happens to measure.
 	let options = VirtualOptions {
-		estimate: Estimate::PerItem(Arc::new(|index| if index % 3 == 0 { 64.0 } else { 32.0 })),
+		estimate: Estimate::PerItem(Arc::new(
+			|index| if index.is_multiple_of(3) { 64.0 } else { 32.0 },
+		)),
 		..VirtualOptions::fixed(300, 0.0)
 	};
 	let (_, render) = screen(options, 256.0, Axis::Vertical, "Row", "w-[200px] h-[256px]");

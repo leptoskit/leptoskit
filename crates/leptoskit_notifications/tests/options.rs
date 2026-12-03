@@ -644,14 +644,12 @@ async fn a_topic_data_send_fans_out_invisibly() {
 			&service,
 			"SELECT count(*) FROM notifications WHERE kind = 'data'",
 		)
-		.await
-			== 2
+		.await == 2
 			&& count(
 				&service,
 				"SELECT count(*) FROM push_deliveries WHERE state = 'accepted'",
 			)
-			.await
-				== 2
+			.await == 2
 		{
 			break;
 		}

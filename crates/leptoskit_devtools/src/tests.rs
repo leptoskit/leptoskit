@@ -739,11 +739,9 @@ mod queries {
 		let mut keys: Vec<String> = registry::collect()
 			.events
 			.iter()
-			.filter_map(|event| {
-				match event {
-					Event::QueryChanged { key, .. } => Some(key.clone()),
-					_ => None,
-				}
+			.filter_map(|event| match event {
+				Event::QueryChanged { key, .. } => Some(key.clone()),
+				_ => None,
 			})
 			.collect();
 		keys.sort();
@@ -787,11 +785,9 @@ async fn server_calls_wake_the_agent_and_ride_each_flush() {
 	let attempts: Vec<_> = batch
 		.events
 		.iter()
-		.filter_map(|event| {
-			match event {
-				Event::RpcAttempt { attempt } => Some(attempt),
-				_ => None,
-			}
+		.filter_map(|event| match event {
+			Event::RpcAttempt { attempt } => Some(attempt),
+			_ => None,
 		})
 		.collect();
 	let last = attempts.last().expect("the attempt is in the batch");

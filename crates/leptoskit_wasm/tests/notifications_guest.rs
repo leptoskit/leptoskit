@@ -402,38 +402,28 @@ fn run_receiving(
 	host.start(100.0, 100.0).expect("start the guest");
 
 	// The OS's scripted answers, and the last snapshot it handed out.
-	let mut answers = os.into_iter().map(|answer| {
-		match answer {
-			Answer::Token(hex) => {
-				RemoteRegistration::new(
-					1,
-					RemoteState::Token(DeviceToken::new(hex).expect("a fake token in bounds")),
-				)
-				.expect("a snapshot")
-				.encode()
-				.expect("the plugin codec")
-			}
-			Answer::Fcm(fcm) => {
-				RemoteRegistration::new(
-					1,
-					RemoteState::FcmToken(FcmToken::new(fcm).expect("a fake token in bounds")),
-				)
-				.expect("a snapshot")
-				.encode()
-				.expect("the plugin codec")
-			}
-			Answer::Failed(code) => {
-				RemoteRegistration::new(1, RemoteState::Failed(code.into()))
-					.expect("a snapshot")
-					.encode()
-					.expect("the plugin codec")
-			}
-			Answer::Unconfirmed => {
-				RemoteRegistration::unconfirmed()
-					.encode()
-					.expect("the codec")
-			}
-		}
+	let mut answers = os.into_iter().map(|answer| match answer {
+		Answer::Token(hex) => RemoteRegistration::new(
+			1,
+			RemoteState::Token(DeviceToken::new(hex).expect("a fake token in bounds")),
+		)
+		.expect("a snapshot")
+		.encode()
+		.expect("the plugin codec"),
+		Answer::Fcm(fcm) => RemoteRegistration::new(
+			1,
+			RemoteState::FcmToken(FcmToken::new(fcm).expect("a fake token in bounds")),
+		)
+		.expect("a snapshot")
+		.encode()
+		.expect("the plugin codec"),
+		Answer::Failed(code) => RemoteRegistration::new(1, RemoteState::Failed(code.into()))
+			.expect("a snapshot")
+			.encode()
+			.expect("the plugin codec"),
+		Answer::Unconfirmed => RemoteRegistration::unconfirmed()
+			.encode()
+			.expect("the codec"),
 	});
 	let mut latest = RemoteRegistration::none().encode().expect("the codec");
 
@@ -477,14 +467,12 @@ fn run_receiving(
 							Device::Unavailable => Err(Error::Unavailable),
 						}
 					}
-					APS_ENVIRONMENT => {
-						match &reported {
-							Device::Signed(_, environment) => {
-								Ok(Bytes::copy_from_slice(&environment.encode()))
-							}
-							Device::Reports(_) | Device::Unavailable => Err(Error::Unavailable),
+					APS_ENVIRONMENT => match &reported {
+						Device::Signed(_, environment) => {
+							Ok(Bytes::copy_from_slice(&environment.encode()))
 						}
-					}
+						Device::Reports(_) | Device::Unavailable => Err(Error::Unavailable),
+					},
 					RECEIVED => {
 						waits.push(
 							leptoskit_plugin_notifications::decode_received_wait(&request.payload)

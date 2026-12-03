@@ -318,12 +318,10 @@ fn a_service_spec_mounts_under_its_prefix() {
 
 #[test]
 fn spec_options_read_the_configured_paths_from_the_environment() {
-	let lookup = |name: &str| {
-		match name {
-			spec::SPEC_PATH_ENV => Some("/gateway".to_owned()),
-			spec::SPEC_LIVE_PATH_ENV => Some("/rt".to_owned()),
-			_ => None,
-		}
+	let lookup = |name: &str| match name {
+		spec::SPEC_PATH_ENV => Some("/gateway".to_owned()),
+		spec::SPEC_LIVE_PATH_ENV => Some("/rt".to_owned()),
+		_ => None,
 	};
 	let options = SpecOptions::from_lookup(lookup);
 	assert_eq!(options.path, "/gateway");
@@ -575,8 +573,7 @@ fn encodings_classify_by_method_and_content_type() {
 	);
 
 	assert_eq!(
-		operation["responses"]["default"]["content"]["application/json"]
-			["x-leptoskit-error-encoding"],
+		operation["responses"]["default"]["content"]["application/json"]["x-leptoskit-error-encoding"],
 		"custom"
 	);
 	assert!(
@@ -588,14 +585,12 @@ fn encodings_classify_by_method_and_content_type() {
 
 #[test]
 fn options_come_from_the_environment_the_cli_sets() {
-	let lookup = |name: &str| {
-		match name {
-			spec::SPEC_TITLE_ENV => Some("Todos".to_owned()),
-			spec::SPEC_VERSION_ENV => Some("2.0.0".to_owned()),
-			spec::SPEC_DESCRIPTION_ENV => Some(String::new()),
-			spec::SPEC_SERVERS_ENV => Some(" https://a , ,https://b".to_owned()),
-			_ => None,
-		}
+	let lookup = |name: &str| match name {
+		spec::SPEC_TITLE_ENV => Some("Todos".to_owned()),
+		spec::SPEC_VERSION_ENV => Some("2.0.0".to_owned()),
+		spec::SPEC_DESCRIPTION_ENV => Some(String::new()),
+		spec::SPEC_SERVERS_ENV => Some(" https://a , ,https://b".to_owned()),
+		_ => None,
 	};
 	let options = SpecOptions::from_lookup(lookup);
 	assert_eq!(options.title, "Todos");

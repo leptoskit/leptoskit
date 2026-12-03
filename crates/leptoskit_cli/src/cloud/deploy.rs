@@ -45,11 +45,9 @@ const POLL: Duration = Duration::from_secs(2);
 /// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml`.
 #[must_use]
 pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
-	let database = config.db.as_ref().map(|db| {
-		match db.dialect {
-			DbDialect::Sqlite => DatabaseDialect::Sqlite,
-			DbDialect::Postgres => DatabaseDialect::Postgres,
-		}
+	let database = config.db.as_ref().map(|db| match db.dialect {
+		DbDialect::Sqlite => DatabaseDialect::Sqlite,
+		DbDialect::Postgres => DatabaseDialect::Postgres,
 	});
 	let live = config.rpc.live.relay_url_env.is_some()
 		|| config.rpc.live_path.is_some()

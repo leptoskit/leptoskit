@@ -299,14 +299,12 @@ impl SocketDriver {
 		}
 
 		let command = match request.method {
-			wire::SEND => {
-				Command::Send(
-					request.id,
-					std::str::from_utf8(body)
-						.map_err(|_| SocketFailure::Protocol)?
-						.to_owned(),
-				)
-			}
+			wire::SEND => Command::Send(
+				request.id,
+				std::str::from_utf8(body)
+					.map_err(|_| SocketFailure::Protocol)?
+					.to_owned(),
+			),
 
 			wire::CLOSE if body.is_empty() => Command::Close(request.id),
 			_ => return Err(SocketFailure::Protocol),

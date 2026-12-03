@@ -26,11 +26,9 @@ pub fn Page(route: &Export, navigation: &Navigation) -> Element {
 	let store = Store::current();
 	let id = route.project;
 	store.open_project(id);
-	let loaded = store.with(|state| {
-		match &state.project {
-			Some((open, load)) if *open == id => load.clone(),
-			_ => Load::Loading,
-		}
+	let loaded = store.with(|state| match &state.project {
+		Some((open, load)) if *open == id => load.clone(),
+		_ => Load::Loading,
 	});
 
 	let detail = match loaded {

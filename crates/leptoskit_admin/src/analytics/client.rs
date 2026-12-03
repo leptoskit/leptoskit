@@ -135,8 +135,7 @@ impl Connection {
 			.facts
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.as_ref()
-			&& at.elapsed() < FACTS_FOR
+			.as_ref() && at.elapsed() < FACTS_FOR
 		{
 			return Ok(facts.clone());
 		}

@@ -92,14 +92,12 @@ async fn main() -> Result<()> {
 	}
 
 	let billing = match std::env::var("STRIPE_SECRET_KEY") {
-		Ok(key) => {
-			Some(Billing::new(
-				key,
-				std::env::var("STRIPE_WEBHOOK_SECRET")?,
-				std::env::var("STRIPE_CONTROL_PRICE")?,
-				std::env::var("STRIPE_TEAM_PRICE")?,
-			)?)
-		}
+		Ok(key) => Some(Billing::new(
+			key,
+			std::env::var("STRIPE_WEBHOOK_SECRET")?,
+			std::env::var("STRIPE_CONTROL_PRICE")?,
+			std::env::var("STRIPE_TEAM_PRICE")?,
+		)?),
 		Err(_) => None,
 	};
 

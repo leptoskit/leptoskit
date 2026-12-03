@@ -176,12 +176,10 @@ pub fn inspect(manifest: &Path) -> Result<Report> {
 				image,
 				depends_on: application.depends_on,
 				bindings: application.bindings,
-				database: config.db.map(|db| {
-					DatabaseReport {
-						dialect: db.dialect,
-						migrations: db.migrations,
-						url_env: db.url_env,
-					}
+				database: config.db.map(|db| DatabaseReport {
+					dialect: db.dialect,
+					migrations: db.migrations,
+					url_env: db.url_env,
 				}),
 			},
 		);

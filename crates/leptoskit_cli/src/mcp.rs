@@ -128,13 +128,11 @@ fn http_router(hosts: Option<Vec<String>>) -> axum::Router {
 					None => StatusCode::ACCEPTED.into_response(),
 				}
 			}
-			Err(error) => {
-				(
-					StatusCode::BAD_REQUEST,
-					axum::Json(error_response(&Value::Null, -32700, &error.to_string())),
-				)
-					.into_response()
-			}
+			Err(error) => (
+				StatusCode::BAD_REQUEST,
+				axum::Json(error_response(&Value::Null, -32700, &error.to_string())),
+			)
+				.into_response(),
 		}
 	}
 
@@ -144,13 +142,11 @@ fn http_router(hosts: Option<Vec<String>>) -> axum::Router {
 		// server-initiated streams to refuse the GET channel.
 		.route(
 			"/",
-			axum::routing::get(|| {
-				async {
-					(
-						StatusCode::METHOD_NOT_ALLOWED,
-						"POST JSON-RPC messages only",
-					)
-				}
+			axum::routing::get(|| async {
+				(
+					StatusCode::METHOD_NOT_ALLOWED,
+					"POST JSON-RPC messages only",
+				)
 			}),
 		)
 		.with_state(Dispatcher(dispatch))
@@ -287,12 +283,10 @@ fn dispatch(message: &Value) -> Option<Value> {
 		}
 		"ping" => json!({}),
 		"tools/list" => json!({"tools": tools()}),
-		"tools/call" => {
-			match call_tool(params) {
-				Ok(result) => result,
-				Err(error) => return Some(error_response(&id, -32602, &error)),
-			}
-		}
+		"tools/call" => match call_tool(params) {
+			Ok(result) => result,
+			Err(error) => return Some(error_response(&id, -32602, &error)),
+		},
 		"" => return Some(error_response(&id, -32600, "not a request")),
 		other => {
 			return Some(error_response(
@@ -1080,8 +1074,7 @@ mod tests {
 	fn stdio_answers_one_response_per_line_and_swallows_notifications() {
 		let input = "not json\n".to_owned()
 			+ r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
-			+ "\n"
-			+ r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+			+ "\n" + r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
 			+ "\n\n";
 		let mut output = Vec::new();
 		serve(std::io::Cursor::new(input), &mut output).unwrap();

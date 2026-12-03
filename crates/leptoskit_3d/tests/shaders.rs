@@ -54,12 +54,10 @@ fn parse(name: &str, source: &str) -> (naga::Module, ModuleInfo) {
 fn locations(module: &naga::Module, ty: Handle<naga::Type>, binding: Option<&Binding>) -> Vec<u32> {
 	match (binding, &module.types[ty].inner) {
 		(Some(Binding::Location { location, .. }), _) => vec![*location],
-		(None, TypeInner::Struct { members, .. }) => {
-			members
-				.iter()
-				.flat_map(|member| locations(module, member.ty, member.binding.as_ref()))
-				.collect()
-		}
+		(None, TypeInner::Struct { members, .. }) => members
+			.iter()
+			.flat_map(|member| locations(module, member.ty, member.binding.as_ref()))
+			.collect(),
 		(Some(Binding::BuiltIn(_)) | None, _) => Vec::new(),
 	}
 }
@@ -261,15 +259,13 @@ fn smoothstep_bounds_are_strictly_ordered_on_flat_faces() {
 }
 
 fn block_has_if(block: &Block) -> bool {
-	block.iter().any(|statement| {
-		match statement {
-			Statement::If { .. } => true,
-			Statement::Block(inner) => block_has_if(inner),
-			Statement::Loop {
-				body, continuing, ..
-			} => block_has_if(body) || block_has_if(continuing),
-			_ => false,
-		}
+	block.iter().any(|statement| match statement {
+		Statement::If { .. } => true,
+		Statement::Block(inner) => block_has_if(inner),
+		Statement::Loop {
+			body, continuing, ..
+		} => block_has_if(body) || block_has_if(continuing),
+		_ => false,
 	})
 }
 

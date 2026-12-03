@@ -122,20 +122,16 @@ fn digitalocean(sizes: &[Value]) -> Result<Vec<Offer>> {
 
 fn fetch(provider: ComputeProvider) -> Result<Vec<Offer>> {
 	let (key, base, list) = match provider {
-		ComputeProvider::Hetzner => {
-			(
-				"HCLOUD_TOKEN",
-				"https://api.hetzner.cloud/v1",
-				"server_types",
-			)
-		}
-		ComputeProvider::Digitalocean => {
-			(
-				"DIGITALOCEAN_TOKEN",
-				"https://api.digitalocean.com/v2",
-				"sizes",
-			)
-		}
+		ComputeProvider::Hetzner => (
+			"HCLOUD_TOKEN",
+			"https://api.hetzner.cloud/v1",
+			"server_types",
+		),
+		ComputeProvider::Digitalocean => (
+			"DIGITALOCEAN_TOKEN",
+			"https://api.digitalocean.com/v2",
+			"sizes",
+		),
 	};
 
 	let token =

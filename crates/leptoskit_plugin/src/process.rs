@@ -160,21 +160,17 @@ impl ProcessPlugin {
 			commands: reply
 				.commands
 				.into_iter()
-				.map(|command| {
-					PluginCommand {
-						name: command.name,
-						about: command.about,
-						flags: command
-							.flags
-							.into_iter()
-							.map(|flag| {
-								PluginFlag {
-									name: flag.name,
-									help: flag.help,
-								}
-							})
-							.collect(),
-					}
+				.map(|command| PluginCommand {
+					name: command.name,
+					about: command.about,
+					flags: command
+						.flags
+						.into_iter()
+						.map(|flag| PluginFlag {
+							name: flag.name,
+							help: flag.help,
+						})
+						.collect(),
 				})
 				.collect(),
 			..plugin

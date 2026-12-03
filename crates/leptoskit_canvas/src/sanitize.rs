@@ -139,24 +139,20 @@ impl Paint {
 				start,
 				end,
 				stops: list,
-			} if !list.is_empty() => {
-				Self::LinearGradient {
-					start: start.sanitized(),
-					end: end.sanitized(),
-					stops: stops(list),
-				}
-			}
+			} if !list.is_empty() => Self::LinearGradient {
+				start: start.sanitized(),
+				end: end.sanitized(),
+				stops: stops(list),
+			},
 			Self::RadialGradient {
 				center,
 				radius,
 				stops: list,
-			} if !list.is_empty() => {
-				Self::RadialGradient {
-					center: center.sanitized(),
-					radius: length(*radius, MAX_COORDINATE),
-					stops: stops(list),
-				}
-			}
+			} if !list.is_empty() => Self::RadialGradient {
+				center: center.sanitized(),
+				radius: length(*radius, MAX_COORDINATE),
+				stops: stops(list),
+			},
 			Self::LinearGradient { .. } | Self::RadialGradient { .. } => {
 				Self::Solid(Color::TRANSPARENT)
 			}
@@ -224,18 +220,16 @@ impl Path {
 				.commands
 				.iter()
 				.take(budget.min(MAX_PATH_COMMANDS))
-				.map(|command| {
-					match *command {
-						PathCommand::MoveTo(to) => PathCommand::MoveTo(to.sanitized()),
-						PathCommand::LineTo(to) => PathCommand::LineTo(to.sanitized()),
-						PathCommand::QuadTo(control, to) => {
-							PathCommand::QuadTo(control.sanitized(), to.sanitized())
-						}
-						PathCommand::CubicTo(c1, c2, to) => {
-							PathCommand::CubicTo(c1.sanitized(), c2.sanitized(), to.sanitized())
-						}
-						PathCommand::Close => PathCommand::Close,
+				.map(|command| match *command {
+					PathCommand::MoveTo(to) => PathCommand::MoveTo(to.sanitized()),
+					PathCommand::LineTo(to) => PathCommand::LineTo(to.sanitized()),
+					PathCommand::QuadTo(control, to) => {
+						PathCommand::QuadTo(control.sanitized(), to.sanitized())
 					}
+					PathCommand::CubicTo(c1, c2, to) => {
+						PathCommand::CubicTo(c1.sanitized(), c2.sanitized(), to.sanitized())
+					}
+					PathCommand::Close => PathCommand::Close,
 				})
 				.collect(),
 		}
@@ -358,31 +352,25 @@ impl Command {
 					shadow: shadow.sanitized(),
 				}
 			}
-			Self::FillPath { path, rule, paint } => {
-				Self::FillPath {
-					path: budget.path(path),
-					rule: *rule,
-					paint: budget.paint(paint),
-				}
-			}
+			Self::FillPath { path, rule, paint } => Self::FillPath {
+				path: budget.path(path),
+				rule: *rule,
+				paint: budget.paint(paint),
+			},
 			Self::StrokePath {
 				path,
 				stroke,
 				paint,
-			} => {
-				Self::StrokePath {
-					path: budget.path(path),
-					stroke: stroke.sanitized(),
-					paint: budget.paint(paint),
-				}
-			}
+			} => Self::StrokePath {
+				path: budget.path(path),
+				stroke: stroke.sanitized(),
+				paint: budget.paint(paint),
+			},
 			Self::PushClip { rect, radii } => {
 				let rect = rect.sanitized();
-				budget.open(Open::Clip).then(|| {
-					Self::PushClip {
-						rect,
-						radii: radii.sanitized(rect),
-					}
+				budget.open(Open::Clip).then(|| Self::PushClip {
+					rect,
+					radii: radii.sanitized(rect),
 				})?
 			}
 			Self::PushClipPath { path, rule } => {
@@ -395,25 +383,17 @@ impl Command {
 					rule: *rule,
 				}
 			}
-			Self::PushLayer { opacity } => {
-				budget.open(Open::Layer).then(|| {
-					Self::PushLayer {
-						opacity: unit(*opacity),
-					}
-				})?
-			}
-			Self::PushTransform(transform) => {
-				budget
-					.open(Open::Transform)
-					.then(|| Self::PushTransform(transform.sanitized()))?
-			}
+			Self::PushLayer { opacity } => budget.open(Open::Layer).then(|| Self::PushLayer {
+				opacity: unit(*opacity),
+			})?,
+			Self::PushTransform(transform) => budget
+				.open(Open::Transform)
+				.then(|| Self::PushTransform(transform.sanitized()))?,
 			Self::PopClip => budget.close(Open::Clip).then_some(Self::PopClip)?,
 			Self::PopLayer => budget.close(Open::Layer).then_some(Self::PopLayer)?,
-			Self::PopTransform => {
-				budget
-					.close(Open::Transform)
-					.then_some(Self::PopTransform)?
-			}
+			Self::PopTransform => budget
+				.close(Open::Transform)
+				.then_some(Self::PopTransform)?,
 		})
 	}
 }

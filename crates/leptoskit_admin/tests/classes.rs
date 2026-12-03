@@ -19,16 +19,14 @@ fn literal(text: &str) -> Option<String> {
 	while let Some(character) = chars.next() {
 		match character {
 			'"' => return Some(value),
-			'\\' => {
-				match chars.next()? {
-					'\n' => {
-						while chars.peek().is_some_and(|next| next.is_whitespace()) {
-							chars.next();
-						}
+			'\\' => match chars.next()? {
+				'\n' => {
+					while chars.peek().is_some_and(|next| next.is_whitespace()) {
+						chars.next();
 					}
-					other => value.push(other),
 				}
-			}
+				other => value.push(other),
+			},
 			other => value.push(other),
 		}
 	}

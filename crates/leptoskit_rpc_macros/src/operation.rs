@@ -331,12 +331,10 @@ fn ident_value(value: &syn::Expr, option: &str, example: &str) -> syn::Result<Id
 			})
 		}
 
-		_ => {
-			Err(syn::Error::new_spanned(
-				value,
-				format!("`{option}` expects a name, such as {example}"),
-			))
-		}
+		_ => Err(syn::Error::new_spanned(
+			value,
+			format!("`{option}` expects a name, such as {example}"),
+		)),
 	}
 }
 
@@ -620,18 +618,16 @@ impl OperationArgs {
 	fn limit_kind(kind: OperationKind, pair: &syn::MetaNameValue) -> syn::Result<()> {
 		match kind {
 			OperationKind::Query | OperationKind::Mutation | OperationKind::Action => Ok(()),
-			OperationKind::Stream | OperationKind::Job => {
-				Err(syn::Error::new_spanned(
-					pair,
-					format!(
-						"`{}` only applies to #[rpc::query], #[rpc::mutation], and \
+			OperationKind::Stream | OperationKind::Job => Err(syn::Error::new_spanned(
+				pair,
+				format!(
+					"`{}` only applies to #[rpc::query], #[rpc::mutation], and \
 						 #[rpc::action]; for #[rpc::{}], expected {}",
-						pair.path.to_token_stream(),
-						kind.attribute(),
-						expected_options(kind)
-					),
-				))
-			}
+					pair.path.to_token_stream(),
+					kind.attribute(),
+					expected_options(kind)
+				),
+			)),
 		}
 	}
 
@@ -917,12 +913,11 @@ const STREAM_CONTEXT: &str = "StreamCx";
 fn context_type_name(ty: &Type) -> Option<String> {
 	match ty {
 		Type::Reference(reference) => context_type_name(&reference.elem),
-		Type::Path(path) => {
-			path.path
-				.segments
-				.last()
-				.map(|segment| segment.ident.to_string())
-		}
+		Type::Path(path) => path
+			.path
+			.segments
+			.last()
+			.map(|segment| segment.ident.to_string()),
 		_ => None,
 	}
 }
@@ -1416,14 +1411,12 @@ pub(crate) fn stream_shape(signature: &Signature, resumable: bool) -> syn::Resul
 			let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
 				return None;
 			};
-			arguments.args.iter().find_map(|argument| {
-				match argument {
-					GenericArgument::AssocType(assoc) if assoc.ident == "Item" => {
-						Some(assoc.ty.clone())
-					}
-
-					_ => None,
+			arguments.args.iter().find_map(|argument| match argument {
+				GenericArgument::AssocType(assoc) if assoc.ident == "Item" => {
+					Some(assoc.ty.clone())
 				}
+
+				_ => None,
 			})
 		})
 		.ok_or_else(error)?;

@@ -108,12 +108,11 @@ impl PyTypes {
 		let analyzed = analyze(schema);
 
 		let base = match analyzed.shape {
-			Shape::Ref(name) => {
-				self.components
-					.get(name)
-					.cloned()
-					.unwrap_or_else(|| "Any".to_owned())
-			}
+			Shape::Ref(name) => self
+				.components
+				.get(name)
+				.cloned()
+				.unwrap_or_else(|| "Any".to_owned()),
 			Shape::Null => "None".to_owned(),
 			Shape::Boolean => "bool".to_owned(),
 			Shape::Integer { .. } => "int".to_owned(),

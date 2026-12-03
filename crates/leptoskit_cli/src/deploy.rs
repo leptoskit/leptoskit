@@ -294,11 +294,9 @@ impl Project {
 		// Container builds deliberately override host target-directory
 		// settings.
 		let target_dir = "/src/target".to_owned();
-		let database = config.db.as_ref().map(|db| {
-			Database {
-				dialect: db.dialect,
-				url_env: db.url_env.clone(),
-			}
+		let database = config.db.as_ref().map(|db| Database {
+			dialect: db.dialect,
+			url_env: db.url_env.clone(),
 		});
 		let mut secrets = Vec::new();
 
@@ -1881,8 +1879,8 @@ fn compose_service(out: &mut String, project: &Project, service: &DeployService)
 			format!("      LEPTOSKIT_SERVICE_ADDR: 0.0.0.0:{port}"),
 			format!("      LEPTOSKIT_SERVICE_TOKEN: ${{{token}:?set {token}}}"),
 			format!(
-			"      LEPTOSKIT_PUBLIC_ORIGIN: ${{LEPTOSKIT_PUBLIC_ORIGIN:-http://localhost:{app_port}}}"
-		),
+				"      LEPTOSKIT_PUBLIC_ORIGIN: ${{LEPTOSKIT_PUBLIC_ORIGIN:-http://localhost:{app_port}}}"
+			),
 			format!("      LEPTOSKIT_APP_URL: http://app:{app_port}"),
 		]);
 
@@ -3254,16 +3252,14 @@ fn kubernetes_next(project: &Project) -> Vec<String> {
 			"Give each database-backed service a role and database of its own on your Postgres \
 			 (`psql --set=<PASSWORD_SECRET>=…` for each password), then put its URL in its Secret \
 			 as DATABASE_URL:\n"
-				.to_owned()
-				+ &sql,
+				.to_owned() + &sql,
 		);
 	}
 
 	if project.public_processes().next().is_some() {
 		steps.push(
 			"Set ingressClassName and a host on the Ingress `".to_owned()
-				+ &resource
-				+ "` for your cluster.",
+				+ &resource + "` for your cluster.",
 		);
 	}
 

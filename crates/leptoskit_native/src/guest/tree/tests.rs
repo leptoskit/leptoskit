@@ -705,7 +705,7 @@ fn render_phases() {
 	use std::time::Instant;
 	let cards = |marked: bool| {
 		Element::new(NativeKind::View).children((0..1000).map(|number| {
-			let title = if marked && number % 10 == 0 {
+			let title = if marked && number.is_multiple_of(10) {
 				format!("Card {number} !")
 			} else {
 				format!("Card {number}")

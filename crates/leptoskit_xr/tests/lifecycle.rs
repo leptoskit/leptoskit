@@ -128,13 +128,11 @@ impl CameraSource for Lens {
 	}
 
 	fn latest(&mut self) -> Option<Arc<CapturedImage>> {
-		let plane = |width, height, row_stride, len| {
-			ImagePlane {
-				width,
-				height,
-				row_stride,
-				data: vec![128; len].into(),
-			}
+		let plane = |width, height, row_stride, len| ImagePlane {
+			width,
+			height,
+			row_stride,
+			data: vec![128; len].into(),
 		};
 		Some(Arc::new(CapturedImage {
 			time: 1.0,

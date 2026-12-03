@@ -128,11 +128,9 @@ fn depth(value: &Value, level: usize) -> Result<(), Error> {
 
 	match value {
 		Value::Array(values) => values.iter().try_for_each(|value| depth(value, level + 1)),
-		Value::Object(values) => {
-			values
-				.values()
-				.try_for_each(|value| depth(value, level + 1))
-		}
+		Value::Object(values) => values
+			.values()
+			.try_for_each(|value| depth(value, level + 1)),
 		_ => Ok(()),
 	}
 }
@@ -253,8 +251,7 @@ pub(crate) fn candidate(
 				key(name)?;
 				if let Some(old) = next.remove(name) {
 					size -= json(name, MAX_KEY_BYTES * 6 + 2)?.len()
-						+ 1
-						+ value_json(&old)?.len()
+						+ 1 + value_json(&old)?.len()
 						+ usize::from(!next.is_empty());
 				}
 			}

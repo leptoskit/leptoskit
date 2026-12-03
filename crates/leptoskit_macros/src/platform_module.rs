@@ -167,15 +167,13 @@ fn selected_source(
 		Ok(_) => Ok(shared),
 
 		Err(source_error) if source_error.kind() == std::io::ErrorKind::NotFound => Ok(shared),
-		Err(source_error) => {
-			Err(error(
-				module,
-				&format!(
-					"could not inspect {}: {source_error}",
-					platform_source.display(),
-				),
-			))
-		}
+		Err(source_error) => Err(error(
+			module,
+			&format!(
+				"could not inspect {}: {source_error}",
+				platform_source.display(),
+			),
+		)),
 	}
 }
 

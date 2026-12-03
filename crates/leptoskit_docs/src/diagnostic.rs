@@ -98,12 +98,10 @@ impl Error {
 		path: impl Into<PathBuf>,
 	) -> impl FnOnce(io::Error) -> Self {
 		let path = path.into();
-		move |source| {
-			Self::Io {
-				action,
-				path,
-				source,
-			}
+		move |source| Self::Io {
+			action,
+			path,
+			source,
 		}
 	}
 }

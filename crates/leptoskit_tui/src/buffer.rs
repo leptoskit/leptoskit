@@ -210,17 +210,13 @@ impl Buffer {
 	/// scrim dims what sits behind a dialog. The terminal's own default colors
 	/// cannot be mixed, so they stay as they are.
 	pub fn tint(&mut self, rect: Rect, tint: (u8, u8, u8), alpha: u8) {
-		let mix = |color: TuiColor| {
-			match color {
-				TuiColor::Default => TuiColor::Default,
-				TuiColor::Rgb(red, green, blue) => {
-					TuiColor::Rgb(
-						blend(red, tint.0, alpha),
-						blend(green, tint.1, alpha),
-						blend(blue, tint.2, alpha),
-					)
-				}
-			}
+		let mix = |color: TuiColor| match color {
+			TuiColor::Default => TuiColor::Default,
+			TuiColor::Rgb(red, green, blue) => TuiColor::Rgb(
+				blend(red, tint.0, alpha),
+				blend(green, tint.1, alpha),
+				blend(blue, tint.2, alpha),
+			),
 		};
 
 		self.each_cell(rect, |cell| {

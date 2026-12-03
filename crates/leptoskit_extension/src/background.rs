@@ -224,27 +224,27 @@ impl Background {
 	/// never reach this handler.
 	pub fn on_connect(&self, handler: impl Fn(Port, PortSender) + 'static) {
 		CONNECT_HANDLER.with_borrow_mut(|slot| *slot = Some(Rc::new(handler)));
-		self.on("runtime.connect", |event: ConnectEvent| {
-			async move {
-				let port = Port::from_background(event.id, event.name);
-				let sender = event.sender.unwrap_or_default();
-				CONNECT_HANDLER.with_borrow(|slot| {
-					if let Some(handler) = slot.as_ref() {
-						handler(port, sender);
-					}
-				});
-			}
+		self.on("runtime.connect", |event: ConnectEvent| async move {
+			let port = Port::from_background(event.id, event.name);
+			let sender = event.sender.unwrap_or_default();
+			CONNECT_HANDLER.with_borrow(|slot| {
+				if let Some(handler) = slot.as_ref() {
+					handler(port, sender);
+				}
+			});
 		});
-		self.on("runtime.port.message", |event: PortMessageEvent| {
-			async move {
+		self.on(
+			"runtime.port.message",
+			|event: PortMessageEvent| async move {
 				crate::runtime::deliver_background_message(event.id, &event.message);
-			}
-		});
-		self.on("runtime.port.disconnect", |event: PortDisconnectEvent| {
-			async move {
+			},
+		);
+		self.on(
+			"runtime.port.disconnect",
+			|event: PortDisconnectEvent| async move {
 				crate::runtime::deliver_background_disconnect(event.id);
-			}
-		});
+			},
+		);
 	}
 }
 
@@ -317,13 +317,11 @@ mod tests {
 	use super::*;
 
 	fn worker(background: &Background) {
-		background.on_message(|message: String, sender: Sender| {
-			async move { format!("{message} from {}", sender.url.unwrap_or_default()) }
+		background.on_message(|message: String, sender: Sender| async move {
+			format!("{message} from {}", sender.url.unwrap_or_default())
 		});
-		background.on_command(|command| {
-			async move {
-				assert_eq!(command.command, "clip");
-			}
+		background.on_command(|command| async move {
+			assert_eq!(command.command, "clip");
 		});
 	}
 

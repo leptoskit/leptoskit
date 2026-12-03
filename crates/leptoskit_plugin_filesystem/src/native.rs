@@ -628,8 +628,7 @@ mod tests {
 				std::fs::metadata(root.path().join("files"))
 					.unwrap()
 					.permissions()
-					.mode()
-					& 0o777,
+					.mode() & 0o777,
 				0o700
 			);
 		}

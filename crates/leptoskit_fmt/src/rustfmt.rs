@@ -104,12 +104,10 @@ impl Rustfmt {
 				Ok(Self::at(path))
 			}
 
-			Ok(output) => {
-				Err(FormatError::RustfmtMissing {
-					toolchain: toolchain.to_owned(),
-					message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-				})
-			}
+			Ok(output) => Err(FormatError::RustfmtMissing {
+				toolchain: toolchain.to_owned(),
+				message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+			}),
 			// No rustup: the toolchain cannot be chosen, so use what is there.
 			Err(_) => Ok(Self::at("rustfmt")),
 		}

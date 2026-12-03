@@ -1006,8 +1006,7 @@ impl Host {
 			- f64::from(self.container.client_left())
 			+ f64::from(self.container.scroll_left());
 		let top = canvas.top() + f64::from(caret.y)
-			- top
-			- container.top()
+			- top - container.top()
 			- f64::from(self.container.client_top())
 			+ f64::from(self.container.scroll_top());
 		let style = self.textarea.style();
@@ -1043,12 +1042,11 @@ impl Host {
 
 		self.mirror_wait.set(match idle {
 			Some(handle) => Some(Waiting::Idle(handle)),
-			None => {
-				self.window
-					.set_timeout_with_callback_and_timeout_and_arguments_0(callback, MIRROR_IDLE_MS)
-					.ok()
-					.map(Waiting::Timeout)
-			}
+			None => self
+				.window
+				.set_timeout_with_callback_and_timeout_and_arguments_0(callback, MIRROR_IDLE_MS)
+				.ok()
+				.map(Waiting::Timeout),
 		});
 	}
 

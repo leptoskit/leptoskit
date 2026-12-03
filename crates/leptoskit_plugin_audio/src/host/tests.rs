@@ -62,11 +62,9 @@ fn a_loaded_effect_plays_and_reports_its_end_once() {
 
 	render(&mut mixer, 0.5);
 	let mut ended = events(&mut audio);
-	ended.sort_by_key(|event| {
-		match event {
-			Event::Ended(voice) => voice.0,
-			_ => 0,
-		}
+	ended.sort_by_key(|event| match event {
+		Event::Ended(voice) => voice.0,
+		_ => 0,
 	});
 	assert_eq!(ended, [Event::Ended(first), Event::Ended(second)]);
 	assert_eq!(events(&mut audio), []);

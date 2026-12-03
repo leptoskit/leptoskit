@@ -1061,28 +1061,22 @@ fn classify(response: &WireResponse) -> Outcome {
 			// the delivery instead of ending it.
 			Outcome::AuthRejected { after: None }
 		}
-		429 => {
-			Outcome::Transient {
-				after: Some(
-					retry_after(response)
-						.unwrap_or_default()
-						.max(Duration::from_secs(60)),
-				),
-			}
-		}
-		500..=599 => {
-			Outcome::Transient {
-				after: retry_after(response),
-			}
-		}
+		429 => Outcome::Transient {
+			after: Some(
+				retry_after(response)
+					.unwrap_or_default()
+					.max(Duration::from_secs(60)),
+			),
+		},
+		500..=599 => Outcome::Transient {
+			after: retry_after(response),
+		},
 		// Anything unrecognized — redirects included, which the boundary
 		// refuses — ends the delivery the same clear way.
-		_ => {
-			Outcome::Ended {
-				reason: DeliveryReason::ProviderRejected,
-				invalidate: false,
-			}
-		}
+		_ => Outcome::Ended {
+			reason: DeliveryReason::ProviderRejected,
+			invalidate: false,
+		},
 	}
 }
 
@@ -1255,12 +1249,10 @@ mod tests {
 
 	#[test]
 	fn unregistered_requires_an_fcm_typed_detail() {
-		let response = |body: &str| {
-			WireResponse {
-				status: 404,
-				headers: Vec::new(),
-				body: body.as_bytes().to_vec(),
-			}
+		let response = |body: &str| WireResponse {
+			status: 404,
+			headers: Vec::new(),
+			body: body.as_bytes().to_vec(),
 		};
 
 		assert!(unregistered(&response(

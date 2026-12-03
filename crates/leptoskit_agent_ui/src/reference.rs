@@ -49,19 +49,17 @@ fn fields(fields: &std::collections::BTreeMap<String, Value>) -> String {
 
 fn describe_value(value: &Value) -> String {
 	match value {
-		Value::List(items) => {
-			match items.first() {
-				Some(Value::Record(first)) => {
-					format!(
-						"a list of {} with fields {}",
-						plural(items.len(), "record"),
-						fields(first)
-					)
-				}
-				Some(first) => format!("a list of {}", plural(items.len(), first.kind())),
-				None => "an empty list".to_owned(),
+		Value::List(items) => match items.first() {
+			Some(Value::Record(first)) => {
+				format!(
+					"a list of {} with fields {}",
+					plural(items.len(), "record"),
+					fields(first)
+				)
 			}
-		}
+			Some(first) => format!("a list of {}", plural(items.len(), first.kind())),
+			None => "an empty list".to_owned(),
+		},
 		Value::Record(record) => format!("a record with fields {}", fields(record)),
 		other => format!("a {}", other.kind()),
 	}

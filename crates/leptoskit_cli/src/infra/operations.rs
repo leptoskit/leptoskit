@@ -35,16 +35,14 @@ pub(super) fn backups(dir: &Path, c: &InfraConfig, command: BackupCommand) -> Re
 		BackupCommand::Run => {
 			recovery::invoke(&ip, c, "backup", "latest", false, Some(&reservation.owner))?
 		}
-		BackupCommand::List => {
-			recovery::invoke(
-				&ip,
-				c,
-				"snapshots",
-				"latest",
-				false,
-				Some(&reservation.owner),
-			)?
-		}
+		BackupCommand::List => recovery::invoke(
+			&ip,
+			c,
+			"snapshots",
+			"latest",
+			false,
+			Some(&reservation.owner),
+		)?,
 		BackupCommand::Verify { snapshot } => {
 			recovery::invoke(&ip, c, "verify", &snapshot, false, Some(&reservation.owner))?
 		}
@@ -156,8 +154,7 @@ pub(super) fn status(dir: &Path, c: &InfraConfig) -> Result<()> {
 		serde_json::from_slice(&remote::read(ip, &c.name, "derived-reset-required.json")?)?;
 	let healthy = reset.is_array()
 		&& operation_ok
-		&& db
-		&& reports.iter().all(|r| r["health"]["healthy"] == true)
+		&& db && reports.iter().all(|r| r["health"]["healthy"] == true)
 		&& (!c.backups.enabled || backups["healthy"] == true);
 	println!(
 		"{}",

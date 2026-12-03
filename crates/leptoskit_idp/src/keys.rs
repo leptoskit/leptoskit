@@ -282,11 +282,9 @@ fn public_key(key: &SigningKey) -> Option<PublicKey> {
 		SigningAlgorithm::Es256 => {
 			jwt::verifying_key(key.x.as_deref()?, key.y.as_deref()?).map(PublicKey::Ec)
 		}
-		SigningAlgorithm::Rs256 => {
-			Some(PublicKey::Rsa {
-				n: from_base64url(key.n.as_deref()?)?,
-				e: from_base64url(key.e.as_deref()?)?,
-			})
-		}
+		SigningAlgorithm::Rs256 => Some(PublicKey::Rsa {
+			n: from_base64url(key.n.as_deref()?)?,
+			e: from_base64url(key.e.as_deref()?)?,
+		}),
 	}
 }

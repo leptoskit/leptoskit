@@ -581,13 +581,11 @@ fn geometry_schema(name: &str, geography: bool) -> serde_json::Value {
 		"LineString" | "MultiPoint" => object(name, "coordinates", nested(1)),
 		"Polygon" | "MultiLineString" => object(name, "coordinates", nested(2)),
 		"MultiPolygon" => object(name, "coordinates", nested(3)),
-		"GeometryCollection" => {
-			object(
-				name,
-				"geometries",
-				serde_json::json!({ "type": "array", "items": geometry_schema("Geometry", geography) }),
-			)
-		}
+		"GeometryCollection" => object(
+			name,
+			"geometries",
+			serde_json::json!({ "type": "array", "items": geometry_schema("Geometry", geography) }),
+		),
 		_ => {
 			let simple: Vec<serde_json::Value> = [
 				"Point",

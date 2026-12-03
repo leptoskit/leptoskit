@@ -70,12 +70,10 @@ impl Store {
 		};
 
 		let permissions = match read("permissions.toml") {
-			Some(text) => {
-				toml::from_str(&text).context(
-					"could not parse store/permissions.toml; write one `permission = \
+			Some(text) => toml::from_str(&text).context(
+				"could not parse store/permissions.toml; write one `permission = \
 					 \"sentence\"` line each",
-				)?
-			}
+			)?,
 			None => BTreeMap::new(),
 		};
 

@@ -119,11 +119,9 @@ impl State {
 	/// [`StateError::Locked`] while another worker holds it, or an I/O
 	/// failure.
 	pub fn open(directory: &Path) -> Result<Self, StateError> {
-		let io = |source| {
-			StateError::Io {
-				path: directory.to_owned(),
-				source,
-			}
+		let io = |source| StateError::Io {
+			path: directory.to_owned(),
+			source,
 		};
 		private_directory(directory)?;
 		let lock = private(&directory.join(LOCK), false).map_err(io)?;
@@ -147,11 +145,9 @@ impl State {
 
 	fn read_path<T: DeserializeOwned>(&self, path: &Path) -> Result<Option<T>, StateError> {
 		let _ = self;
-		let io = |source| {
-			StateError::Io {
-				path: path.to_owned(),
-				source,
-			}
+		let io = |source| StateError::Io {
+			path: path.to_owned(),
+			source,
 		};
 		let length = match fs::metadata(path) {
 			Ok(metadata) => metadata.len(),
@@ -166,11 +162,11 @@ impl State {
 		}
 
 		let bytes = fs::read(path).map_err(io)?;
-		serde_json::from_slice(&bytes).map(Some).map_err(|_| {
-			StateError::Unreadable {
+		serde_json::from_slice(&bytes)
+			.map(Some)
+			.map_err(|_| StateError::Unreadable {
 				path: path.to_owned(),
-			}
-		})
+			})
 	}
 
 	fn write_path<T: Serialize>(&self, path: &Path, value: &T) -> Result<(), StateError> {
@@ -178,11 +174,9 @@ impl State {
 		if parent != self.directory {
 			private_directory(parent)?;
 		}
-		let io = |source| {
-			StateError::Io {
-				path: path.to_owned(),
-				source,
-			}
+		let io = |source| StateError::Io {
+			path: path.to_owned(),
+			source,
 		};
 		let bytes = serde_json::to_vec_pretty(value)
 			.map_err(|error| io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
@@ -222,11 +216,9 @@ impl State {
 
 		fs::File::open(parent)
 			.and_then(|directory| directory.sync_all())
-			.map_err(|source| {
-				StateError::Io {
-					path: path.to_owned(),
-					source,
-				}
+			.map_err(|source| StateError::Io {
+				path: path.to_owned(),
+				source,
 			})
 	}
 
@@ -392,11 +384,9 @@ impl State {
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
 				for entry in entries {
-					let entry = entry.map_err(|source| {
-						StateError::Io {
-							path: jobs.clone(),
-							source,
-						}
+					let entry = entry.map_err(|source| StateError::Io {
+						path: jobs.clone(),
+						source,
 					})?;
 					let path = entry.path();
 					if path
@@ -432,11 +422,9 @@ impl State {
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
 				for entry in entries {
-					let entry = entry.map_err(|source| {
-						StateError::Io {
-							path: jobs.clone(),
-							source,
-						}
+					let entry = entry.map_err(|source| StateError::Io {
+						path: jobs.clone(),
+						source,
 					})?;
 					let path = entry.path();
 					if path
@@ -505,11 +493,9 @@ fn private(path: &Path, fresh: bool) -> io::Result<fs::File> {
 /// [`StateError::NotPrivate`] for a directory that isn't this user's, or
 /// an I/O failure.
 pub(crate) fn private_directory(directory: &Path) -> Result<(), StateError> {
-	let io = |source| {
-		StateError::Io {
-			path: directory.to_owned(),
-			source,
-		}
+	let io = |source| StateError::Io {
+		path: directory.to_owned(),
+		source,
 	};
 	fs::create_dir_all(directory).map_err(io)?;
 	let metadata = fs::symlink_metadata(directory).map_err(io)?;

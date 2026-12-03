@@ -138,16 +138,14 @@ pub fn run(command: ConsoleCommand) -> Result<()> {
 		ConsoleCommand::Connect { url } => client::connect(&url),
 		ConsoleCommand::Status => client::status(),
 		ConsoleCommand::Worker { url, project, data } => hosted_worker::run(&url, &project, &data),
-		ConsoleCommand::Token { project, scope } => {
-			client::token(
-				&project,
-				match scope {
-					TokenScope::Read => Scope::Read,
-					TokenScope::Deploy => Scope::Deploy,
-					TokenScope::Ingest => Scope::Ingest,
-				},
-			)
-		}
+		ConsoleCommand::Token { project, scope } => client::token(
+			&project,
+			match scope {
+				TokenScope::Read => Scope::Read,
+				TokenScope::Deploy => Scope::Deploy,
+				TokenScope::Ingest => Scope::Ingest,
+			},
+		),
 
 		ConsoleCommand::Backup { data, out } => {
 			let data = data_directory(data)?;
@@ -209,8 +207,7 @@ pub fn infra(command: crate::infra::InfraCommand) -> Result<()> {
 			| crate::infra::InfraCommand::Apply {
 				offline: false,
 				yes: false
-			}
-			| crate::infra::InfraCommand::Status
+			} | crate::infra::InfraCommand::Status
 			| crate::infra::InfraCommand::Analytics
 	) && let Some(connection) = client::Connection::for_project()?
 	{

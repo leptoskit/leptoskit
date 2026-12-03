@@ -802,11 +802,9 @@ impl Providers {
 	pub(crate) fn info(&self) -> Vec<ProviderInfo> {
 		self.list
 			.iter()
-			.map(|provider| {
-				ProviderInfo {
-					id: provider.id.clone(),
-					name: provider.name.clone(),
-				}
+			.map(|provider| ProviderInfo {
+				id: provider.id.clone(),
+				name: provider.name.clone(),
 			})
 			.collect()
 	}
@@ -2341,14 +2339,12 @@ fn token_request(
 			team_id,
 			key_id,
 			key,
-		} => {
-			Some(apple_client_secret(
-				team_id,
-				key_id,
-				&provider.client_id,
-				key,
-			)?)
-		}
+		} => Some(apple_client_secret(
+			team_id,
+			key_id,
+			&provider.client_id,
+			key,
+		)?),
 	};
 
 	let quirks = &provider.quirks;
@@ -2927,11 +2923,9 @@ mod tests {
 		let app = axum::Router::new()
 			.route(
 				"/token",
-				post(|headers: axum::http::HeaderMap, body: String| {
-					async move {
-						let accept = headers["accept"].to_str().unwrap().to_owned();
-						axum::Json(serde_json::json!({ "accept": accept, "body": body }))
-					}
+				post(|headers: axum::http::HeaderMap, body: String| async move {
+					let accept = headers["accept"].to_str().unwrap().to_owned();
+					axum::Json(serde_json::json!({ "accept": accept, "body": body }))
 				}),
 			)
 			.route(

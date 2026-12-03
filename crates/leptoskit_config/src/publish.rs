@@ -523,13 +523,11 @@ impl AppStore {
 		}
 
 		match self.team(app.apple_team_id) {
-			None => {
-				Some(
-					"publish.app_store needs team_id, or native.apple_team_id: the 10-character \
+			None => Some(
+				"publish.app_store needs team_id, or native.apple_team_id: the 10-character \
 					 Apple Developer team ID"
-						.into(),
-				)
-			}
+					.into(),
+			),
 			Some(team)
 				if team.len() != 10
 					|| !team
@@ -541,12 +539,11 @@ impl AppStore {
 					 Membership page of developer.apple.com"
 				))
 			}
-			Some(_) => {
-				self.testflight_groups
-					.iter()
-					.any(|group| group.trim().is_empty())
-					.then(|| "publish.app_store.testflight_groups can't name an empty group".into())
-			}
+			Some(_) => self
+				.testflight_groups
+				.iter()
+				.any(|group| group.trim().is_empty())
+				.then(|| "publish.app_store.testflight_groups can't name an empty group".into()),
 		}
 	}
 }

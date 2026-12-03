@@ -126,13 +126,11 @@ fn read_body(stream: &TcpStream, path: &str) -> Vec<u8> {
 fn respond(mut stream: &TcpStream, expected: &Reply) {
 	let (status, content_type, body): (&str, &str, String) = match &expected.raw {
 		Some((status, body)) => (*status, "text/html", String::from(*body)),
-		None => {
-			(
-				"200 OK",
-				"application/json",
-				json!({"value": expected.value}).to_string(),
-			)
-		}
+		None => (
+			"200 OK",
+			"application/json",
+			json!({"value": expected.value}).to_string(),
+		),
 	};
 
 	write!(

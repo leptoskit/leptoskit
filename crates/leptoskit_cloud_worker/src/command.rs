@@ -461,12 +461,10 @@ async fn result(path: &Path, input: &BuildServerInput) -> Option<BuildOutcome> {
 		// Only the worker says a build was stopped.
 		BuildOutcome::Stopped => None,
 		// The build's own words, held to a reason's length.
-		BuildOutcome::Failed { reason, steps } => {
-			Some(BuildOutcome::Failed {
-				reason: shortened(&reason),
-				steps,
-			})
-		}
+		BuildOutcome::Failed { reason, steps } => Some(BuildOutcome::Failed {
+			reason: shortened(&reason),
+			steps,
+		}),
 		outcome @ BuildOutcome::Succeeded(_) => Some(outcome),
 	}
 }
@@ -910,12 +908,10 @@ impl CommandBuilder {
 			}
 			// A build that says why it failed is believed over its status.
 			(_, Some(outcome @ BuildOutcome::Failed { .. })) => outcome,
-			(Ok(status), _) => {
-				failed(match status.code() {
-					Some(code) => format!("the build command exited with status {code}"),
-					None => "the build command was killed".to_owned(),
-				})
-			}
+			(Ok(status), _) => failed(match status.code() {
+				Some(code) => format!("the build command exited with status {code}"),
+				None => "the build command was killed".to_owned(),
+			}),
 			(Err(_), _) => failed("the worker lost track of its build command"),
 		}
 	}

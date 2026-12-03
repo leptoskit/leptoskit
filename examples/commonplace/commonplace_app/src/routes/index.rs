@@ -81,10 +81,8 @@ pub fn Page(navigation: &Navigation) -> Element {
 			<ui::Title text="Your projects" />
 
 			{match crate::browser::SAFARI {
-				Some(steps) => {
-					view! { <ui::PanelCard /> }
-						.child(view! { <Text class=ui::QUIET>{steps}</Text> })
-				}
+				Some(steps) => view! { <ui::PanelCard /> }
+					.child(view! { <Text class=ui::QUIET>{steps}</Text> }),
 				None => view! { <View /> },
 			}}
 			{projects}

@@ -59,13 +59,11 @@ pub fn render_diagnostic(diagnostic: &Diagnostic, base: &Path) -> String {
 	// A path inside `base` is written with `/` on every platform, so output and
 	// its snapshots read the same everywhere.
 	let path = match diagnostic.path.strip_prefix(base) {
-		Ok(relative) => {
-			relative
-				.components()
-				.map(|component| component.as_os_str().to_string_lossy())
-				.collect::<Vec<_>>()
-				.join("/")
-		}
+		Ok(relative) => relative
+			.components()
+			.map(|component| component.as_os_str().to_string_lossy())
+			.collect::<Vec<_>>()
+			.join("/"),
 		Err(_) => diagnostic.path.display().to_string(),
 	};
 

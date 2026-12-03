@@ -133,7 +133,7 @@ fn floats(context: &Context<'_>, index: usize) -> rusqlite::Result<Option<Vec<f3
 		return Ok(None);
 	};
 
-	if bytes.len() % 4 != 0 {
+	if !bytes.len().is_multiple_of(4) {
 		return Err(user_error(
 			"a float vector is a whole number of 4-byte floats",
 		));

@@ -143,19 +143,17 @@ async fn notifications(
 	let after = params.after.filter(|after| !after.is_empty());
 	let state = match connection(&admin) {
 		None => State::NotConfigured,
-		Some(connection) => {
-			state(
-				list::list(
-					connection,
-					chrono::Utc::now(),
-					tab,
-					after,
-					admin.may(&gate.roles, NotificationCapability::Compose),
-				)
-				.await
-				.map(Found::Here),
+		Some(connection) => state(
+			list::list(
+				connection,
+				chrono::Utc::now(),
+				tab,
+				after,
+				admin.may(&gate.roles, NotificationCapability::Compose),
 			)
-		}
+			.await
+			.map(Found::Here),
+		),
 	};
 	let status = status_of(&state);
 	let page = Page::Notifications(Box::new(Notifications { state }));
@@ -181,12 +179,10 @@ async fn campaign(
 	let mut drawers = Vec::new();
 	let (title, state) = match (connection(&admin), id.parse::<uuid::Uuid>()) {
 		(None, _) => ("Campaign".to_owned(), State::NotConfigured),
-		(Some(_), Err(_)) => {
-			(
-				"Campaign".to_owned(),
-				State::Missing(format!("`{id}` isn't a campaign's id.")),
-			)
-		}
+		(Some(_), Err(_)) => (
+			"Campaign".to_owned(),
+			State::Missing(format!("`{id}` isn't a campaign's id.")),
+		),
 		(Some(connection), Ok(id)) => {
 			let (title, mut state, found) =
 				titled(results::campaign(connection, id, chrono::Utc::now()).await);
@@ -277,18 +273,16 @@ async fn audiences_page(
 	};
 	let state = match connection(&admin) {
 		None => State::NotConfigured,
-		Some(connection) => {
-			state(
-				audiences::catalogue(
-					connection,
-					&cursors,
-					chrono::Utc::now(),
-					admin.may(&gate.roles, NotificationCapability::Compose),
-				)
-				.await
-				.map(Found::Here),
+		Some(connection) => state(
+			audiences::catalogue(
+				connection,
+				&cursors,
+				chrono::Utc::now(),
+				admin.may(&gate.roles, NotificationCapability::Compose),
 			)
-		}
+			.await
+			.map(Found::Here),
+		),
 	};
 	let status = status_of(&state);
 	let page = Page::Audiences(Box::new(Audiences { state }));

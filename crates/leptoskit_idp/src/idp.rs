@@ -187,11 +187,9 @@ impl Idp {
 					.iter()
 					.find(|scope| scope.name == *name)
 					.cloned()
-					.unwrap_or_else(|| {
-						ScopeDescription {
-							name: name.clone(),
-							description: String::new(),
-						}
+					.unwrap_or_else(|| ScopeDescription {
+						name: name.clone(),
+						description: String::new(),
 					})
 			})
 			.collect()
@@ -417,11 +415,9 @@ impl IdpBuilder {
 
 		let mut scopes: Vec<ScopeDescription> = STANDARD_SCOPES
 			.iter()
-			.map(|(name, description)| {
-				ScopeDescription {
-					name: (*name).into(),
-					description: (*description).into(),
-				}
+			.map(|(name, description)| ScopeDescription {
+				name: (*name).into(),
+				description: (*description).into(),
 			})
 			.collect();
 
@@ -456,14 +452,11 @@ impl IdpBuilder {
 		self.lifetimes.check()?;
 
 		let rsa_key = match &self.rsa_key {
-			Some(key) => {
-				Some(Arc::new(crate::jwt::rsa_key(key).ok_or_else(|| {
-					IdpError::Config(
-						"the RSA key isn't a PEM or DER RSA private key of at least 2048 bits"
-							.into(),
-					)
-				})?))
-			}
+			Some(key) => Some(Arc::new(crate::jwt::rsa_key(key).ok_or_else(|| {
+				IdpError::Config(
+					"the RSA key isn't a PEM or DER RSA private key of at least 2048 bits".into(),
+				)
+			})?)),
 			None => None,
 		};
 

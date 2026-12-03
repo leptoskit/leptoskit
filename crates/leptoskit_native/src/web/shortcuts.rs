@@ -77,14 +77,10 @@ fn typing(event: &web_sys::KeyboardEvent) -> bool {
 		return !matches!(
 			input.type_().as_str(),
 			"button"
-				| "checkbox"
-				| "color"
-				| "file"
-				| "image"
-				| "radio"
-				| "range"
-				| "reset"
-				| "submit"
+				| "checkbox" | "color"
+				| "file" | "image"
+				| "radio" | "range"
+				| "reset" | "submit"
 		);
 	}
 

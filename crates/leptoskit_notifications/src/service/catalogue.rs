@@ -128,19 +128,17 @@ pub(crate) fn names_read(
 		)
 	};
 	// The smallest across the sources, compared by the database.
-	let next = |bound: &str| {
-		match names.sources.as_slice() {
-			[only] => seek(only, bound),
-			sources => {
-				format!(
-					"(SELECT min(\"n\") FROM ({}) AS \"nexts\")",
-					sources
-						.iter()
-						.map(|source| format!("SELECT {} AS \"n\"", seek(source, bound)))
-						.collect::<Vec<_>>()
-						.join(" UNION ALL ")
-				)
-			}
+	let next = |bound: &str| match names.sources.as_slice() {
+		[only] => seek(only, bound),
+		sources => {
+			format!(
+				"(SELECT min(\"n\") FROM ({}) AS \"nexts\")",
+				sources
+					.iter()
+					.map(|source| format!("SELECT {} AS \"n\"", seek(source, bound)))
+					.collect::<Vec<_>>()
+					.join(" UNION ALL ")
+			)
 		}
 	};
 	let mut first = String::from("{column} IS NOT NULL");
@@ -219,11 +217,9 @@ async fn names_page(
 		.await?;
 	let examined: Vec<String> = rows
 		.into_iter()
-		.filter_map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(name)) => Some(name),
-				_ => None,
-			}
+		.filter_map(|row| match row.into_iter().next() {
+			Some(Value::Text(name)) => Some(name),
+			_ => None,
 		})
 		.collect();
 	let exhausted = u32::try_from(examined.len()).unwrap_or(u32::MAX) < most;
@@ -694,11 +690,9 @@ pub(crate) async fn estimate(
 	estimate.reach = PLATFORMS
 		.iter()
 		.filter_map(|platform| reach.get(platform.as_str()))
-		.map(|(platform, people)| {
-			EstimatedReach {
-				platform: *platform,
-				people: *people,
-			}
+		.map(|(platform, people)| EstimatedReach {
+			platform: *platform,
+			people: *people,
 		})
 		.collect();
 
@@ -725,19 +719,17 @@ async fn count_page(
 		.saturating_add(u32::try_from(matched.len()).unwrap_or(u32::MAX));
 
 	let opted_out: BTreeSet<Uuid> = match category {
-		Some(category) => {
-			Preference::query()
-				.filter(|preference| {
-					preference.category.eq(category.to_owned())
-						& preference.opted_out.eq(true)
-						& preference.person.in_list(matched.iter().copied())
-				})
-				.all(db)
-				.await?
-				.into_iter()
-				.map(|preference| preference.person)
-				.collect()
-		}
+		Some(category) => Preference::query()
+			.filter(|preference| {
+				preference.category.eq(category.to_owned())
+					& preference.opted_out.eq(true)
+					& preference.person.in_list(matched.iter().copied())
+			})
+			.all(db)
+			.await?
+			.into_iter()
+			.map(|preference| preference.person)
+			.collect(),
 		None => BTreeSet::new(),
 	};
 	estimate.skipped_opted_out = estimate

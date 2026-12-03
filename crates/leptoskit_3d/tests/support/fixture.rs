@@ -18,7 +18,7 @@ pub struct Builder {
 
 impl Builder {
 	fn view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
-		while self.bin.len() % 4 != 0 {
+		while !self.bin.len().is_multiple_of(4) {
 			self.bin.push(0);
 		}
 
@@ -98,13 +98,13 @@ impl Builder {
 		);
 		let mut json = json.into_bytes();
 
-		while json.len() % 4 != 0 {
+		while !json.len().is_multiple_of(4) {
 			json.push(b' ');
 		}
 
 		let mut bin = self.bin;
 
-		while bin.len() % 4 != 0 {
+		while !bin.len().is_multiple_of(4) {
 			bin.push(0);
 		}
 

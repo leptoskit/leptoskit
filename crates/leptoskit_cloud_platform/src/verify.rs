@@ -933,30 +933,24 @@ fn probe_isolation(
 		};
 	}
 	match (run_probe, cleanup) {
-		(Ok(out), Ok(_)) => {
-			CheckResult {
-				name: "isolation_probe".into(),
-				status: CheckStatus::Pass,
-				detail: format!(
-					"disposable pod executed under `{runtime_class}` ({})",
-					out.trim()
-				),
-			}
-		}
-		(Err(error), _) => {
-			CheckResult {
-				name: "isolation_probe".into(),
-				status: CheckStatus::Fail,
-				detail: format!("isolation probe pod failed: {error}"),
-			}
-		}
-		(Ok(_), Err(error)) => {
-			CheckResult {
-				name: "isolation_probe".into(),
-				status: CheckStatus::Fail,
-				detail: format!("isolation probe succeeded but namespace cleanup failed: {error}"),
-			}
-		}
+		(Ok(out), Ok(_)) => CheckResult {
+			name: "isolation_probe".into(),
+			status: CheckStatus::Pass,
+			detail: format!(
+				"disposable pod executed under `{runtime_class}` ({})",
+				out.trim()
+			),
+		},
+		(Err(error), _) => CheckResult {
+			name: "isolation_probe".into(),
+			status: CheckStatus::Fail,
+			detail: format!("isolation probe pod failed: {error}"),
+		},
+		(Ok(_), Err(error)) => CheckResult {
+			name: "isolation_probe".into(),
+			status: CheckStatus::Fail,
+			detail: format!("isolation probe succeeded but namespace cleanup failed: {error}"),
+		},
 	}
 }
 

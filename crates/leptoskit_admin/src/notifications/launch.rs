@@ -65,40 +65,32 @@ fn outcome_of(outcome: &TestSendOutcome, devices: &[EndpointSummary]) -> TestOut
 		.reason
 		.map(|reason| super::results::reason_words(reason).0);
 	let (tone, word, words) = match outcome.state {
-		DeliveryState::Accepted => {
-			(
-				Tone::Good,
-				"Accepted",
-				format!(
-					"{provider} took it, and should show it on the device in a moment. Accepted \
+		DeliveryState::Accepted => (
+			Tone::Good,
+			"Accepted",
+			format!(
+				"{provider} took it, and should show it on the device in a moment. Accepted \
 					 means the provider has it, not that anyone saw it."
-				),
-			)
-		}
-		DeliveryState::Rejected => {
-			(
-				Tone::Bad,
-				"Rejected",
-				reason.map_or_else(
-					|| format!("{provider} didn't take it this time. Test again to retry."),
-					str::to_owned,
-				),
-			)
-		}
-		DeliveryState::Skipped => {
-			(
-				Tone::Warn,
-				"Skipped",
-				reason.map_or_else(|| "It wasn't pushed.".to_owned(), str::to_owned),
-			)
-		}
-		DeliveryState::Enqueued | DeliveryState::Retrying => {
-			(
-				Tone::Info,
-				"Waiting",
-				"It's waiting to be pushed.".to_owned(),
-			)
-		}
+			),
+		),
+		DeliveryState::Rejected => (
+			Tone::Bad,
+			"Rejected",
+			reason.map_or_else(
+				|| format!("{provider} didn't take it this time. Test again to retry."),
+				str::to_owned,
+			),
+		),
+		DeliveryState::Skipped => (
+			Tone::Warn,
+			"Skipped",
+			reason.map_or_else(|| "It wasn't pushed.".to_owned(), str::to_owned),
+		),
+		DeliveryState::Enqueued | DeliveryState::Retrying => (
+			Tone::Info,
+			"Waiting",
+			"It's waiting to be pushed.".to_owned(),
+		),
 	};
 
 	TestOutcome {
@@ -203,12 +195,10 @@ pub(crate) async fn own_devices(
 	person: Option<uuid::Uuid>,
 ) -> rpc::Result<Devices> {
 	Ok(match endpoints(connection, person).await? {
-		Err(note) => {
-			Devices {
-				devices: Vec::new(),
-				note: Some(note),
-			}
-		}
+		Err(note) => Devices {
+			devices: Vec::new(),
+			note: Some(note),
+		},
 		Ok(endpoints) => {
 			let live = endpoints
 				.iter()
@@ -218,13 +208,11 @@ pub(crate) async fn own_devices(
 			Devices {
 				devices: endpoints
 					.iter()
-					.map(|device| {
-						Device {
-							id: device.id.to_string(),
-							label: device_label(device.platform).to_owned(),
-							detail: device_detail(device),
-							live: device.invalidated_at.is_none(),
-						}
+					.map(|device| Device {
+						id: device.id.to_string(),
+						label: device_label(device.platform).to_owned(),
+						detail: device_detail(device),
+						live: device.invalidated_at.is_none(),
 					})
 					.collect(),
 				note: (live == 0).then(|| {
@@ -287,12 +275,10 @@ impl Composing {
 				by: self.who.clone(),
 			})
 			.await
-			.map_err(|error| {
-				match error {
-					FnError::Network(_) => self.failed(&error),
-					error => {
-						rpc::Error::invalid(format!("It can't be tested yet: {}", error.message()))
-					}
+			.map_err(|error| match error {
+				FnError::Network(_) => self.failed(&error),
+				error => {
+					rpc::Error::invalid(format!("It can't be tested yet: {}", error.message()))
 				}
 			})?;
 
@@ -352,13 +338,9 @@ impl Composing {
 				validate_only: true,
 			})
 			.await
-			.map_err(|error| {
-				match error {
-					FnError::Network(_) => self.failed(&error),
-					error => {
-						rpc::Error::invalid(format!("It can't be sent yet: {}", error.message()))
-					}
-				}
+			.map_err(|error| match error {
+				FnError::Network(_) => self.failed(&error),
+				error => rpc::Error::invalid(format!("It can't be sent yet: {}", error.message())),
 			})
 	}
 
@@ -507,11 +489,9 @@ impl Composing {
 				broadcast,
 			})
 			.await
-			.map_err(|error| {
-				match error {
-					FnError::Network(_) => self.failed(&error),
-					error => rpc::Error::conflict(format!("It wasn't sent: {}", error.message())),
-				}
+			.map_err(|error| match error {
+				FnError::Network(_) => self.failed(&error),
+				error => rpc::Error::conflict(format!("It wasn't sent: {}", error.message())),
 			})?;
 		let spec = &launched.campaign.draft.spec;
 		let scheduled = super::first_shows(spec.visible_at, spec.local_time.as_ref())
@@ -546,16 +526,12 @@ impl Composing {
 				by: self.who.clone(),
 			})
 			.await
-			.map_err(|error| {
-				match error {
-					FnError::Network(_) => self.failed(&error),
-					FnError::Server(message) if message.ends_with(" exists") => {
-						rpc::Error::not_found("This campaign no longer exists.")
-					}
-					error => {
-						rpc::Error::conflict(format!("It wasn't cancelled: {}", error.message()))
-					}
+			.map_err(|error| match error {
+				FnError::Network(_) => self.failed(&error),
+				FnError::Server(message) if message.ends_with(" exists") => {
+					rpc::Error::not_found("This campaign no longer exists.")
 				}
+				error => rpc::Error::conflict(format!("It wasn't cancelled: {}", error.message())),
 			})?;
 
 		Ok(super::results_href(id))

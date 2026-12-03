@@ -270,14 +270,12 @@ impl Wire for Projection {
 
 	fn read(reader: &mut Reader<'_>) -> Result<Self, Error> {
 		match reader.u32()? {
-			0 => {
-				Ok(Self::Fov(Fov {
-					left: reader.f32()?,
-					right: reader.f32()?,
-					up: reader.f32()?,
-					down: reader.f32()?,
-				}))
-			}
+			0 => Ok(Self::Fov(Fov {
+				left: reader.f32()?,
+				right: reader.f32()?,
+				up: reader.f32()?,
+				down: reader.f32()?,
+			})),
 			1 => {
 				let mut matrix = [0.0; 16];
 				for value in &mut matrix {

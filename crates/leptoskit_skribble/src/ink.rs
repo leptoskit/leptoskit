@@ -111,13 +111,11 @@ fn vector_path(path: &InkPath) -> VectorPath {
 	let vector = VectorPath::new(data);
 	match path.paint {
 		InkPaint::Fill(_) => vector.fill(Paint::CurrentColor),
-		InkPaint::Stroke { width, .. } => {
-			vector.stroke(
-				Stroke::new(Paint::CurrentColor, width)
-					.expect("skribble stroke widths are positive")
-					.round(),
-			)
-		}
+		InkPaint::Stroke { width, .. } => vector.stroke(
+			Stroke::new(Paint::CurrentColor, width)
+				.expect("skribble stroke widths are positive")
+				.round(),
+		),
 	}
 }
 

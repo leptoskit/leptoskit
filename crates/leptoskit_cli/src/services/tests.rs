@@ -418,33 +418,29 @@ async fn upstream_service() -> u16 {
 	let router = Router::new()
 		.route(
 			&format!("{prefix}/echo"),
-			get(|headers: HeaderMap| {
-				async move {
-					let cookie = headers
-						.get(header::COOKIE)
-						.and_then(|value| value.to_str().ok())
-						.unwrap_or("none")
-						.to_owned();
-					(
-						[(header::SET_COOKIE, "session=service")],
-						format!("service saw cookie: {cookie}"),
-					)
-				}
+			get(|headers: HeaderMap| async move {
+				let cookie = headers
+					.get(header::COOKIE)
+					.and_then(|value| value.to_str().ok())
+					.unwrap_or("none")
+					.to_owned();
+				(
+					[(header::SET_COOKIE, "session=service")],
+					format!("service saw cookie: {cookie}"),
+				)
 			}),
 		)
 		.route(
 			&format!("{prefix}/stream"),
-			get(|| {
-				async {
-					let (sender, receiver) =
-						tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(1);
-					tokio::spawn(async move {
-						let _ = sender.send(Ok("first".to_owned())).await;
-						tokio::time::sleep(Duration::from_millis(300)).await;
-						let _ = sender.send(Ok("second".to_owned())).await;
-					});
-					axum::body::Body::from_stream(tokio_stream(receiver))
-				}
+			get(|| async {
+				let (sender, receiver) =
+					tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(1);
+				tokio::spawn(async move {
+					let _ = sender.send(Ok("first".to_owned())).await;
+					tokio::time::sleep(Duration::from_millis(300)).await;
+					let _ = sender.send(Ok("second".to_owned())).await;
+				});
+				axum::body::Body::from_stream(tokio_stream(receiver))
 			}),
 		)
 		.route(
@@ -480,15 +476,13 @@ async fn serve(router: Router) -> u16 {
 
 async fn proxy_for(trust: &str) -> u16 {
 	let service = upstream_service().await;
-	let app = serve(Router::new().fallback(|headers: HeaderMap| {
-		async move {
-			let cookie = headers
-				.get(header::COOKIE)
-				.and_then(|value| value.to_str().ok())
-				.unwrap_or("none")
-				.to_owned();
-			format!("app saw cookie: {cookie}").into_response()
-		}
+	let app = serve(Router::new().fallback(|headers: HeaderMap| async move {
+		let cookie = headers
+			.get(header::COOKIE)
+			.and_then(|value| value.to_str().ok())
+			.unwrap_or("none")
+			.to_owned();
+		format!("app saw cookie: {cookie}").into_response()
 	}))
 	.await;
 	let services = [built(

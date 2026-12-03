@@ -216,11 +216,9 @@ fn problem(start: Option<Start>) -> Option<Element> {
 pub(crate) fn page(viewer: &Viewer, sign_in: &SignIn, start: Option<Start>) -> Element {
 	let site = &sign_in.site;
 	let busy = start.is_some_and(|start| start.provider.is_pending());
-	let go = move |button: Element, switch: bool| {
-		match start {
-			Some(start) => button.on_press(move || start.go(switch)),
-			None => button,
-		}
+	let go = move |button: Element, switch: bool| match start {
+		Some(start) => button.on_press(move || start.go(switch)),
+		None => button,
 	};
 
 	let card = match &sign_in.outcome {

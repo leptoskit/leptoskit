@@ -117,13 +117,11 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	let rules_elapsed = started.elapsed();
 
 	let clippy = match clippy {
-		Some(handle) => {
-			Some(
-				handle
-					.join()
-					.map_err(|_| anyhow::anyhow!("the clippy thread panicked"))??,
-			)
-		}
+		Some(handle) => Some(
+			handle
+				.join()
+				.map_err(|_| anyhow::anyhow!("the clippy thread panicked"))??,
+		),
 		None => None,
 	};
 

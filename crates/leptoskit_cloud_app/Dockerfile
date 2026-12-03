@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM rustlang/rust:nightly-2026-10-21 AS builder
-ENV RUSTUP_TOOLCHAIN=nightly-2026-10-21 \
-	CARGO_NET_RETRY=10
+FROM rust:1.98.0-trixie AS builder
+ENV CARGO_NET_RETRY=10
 WORKDIR /src
 
 RUN apt-get update \

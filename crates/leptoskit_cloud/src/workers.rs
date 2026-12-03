@@ -626,21 +626,17 @@ impl BuildOutcome {
 		}
 
 		match self {
-			Self::Succeeded(output) => {
-				Self::Succeeded(BuildServerOutput {
-					steps: steps(output.steps),
-					..output
-				})
-			}
+			Self::Succeeded(output) => Self::Succeeded(BuildServerOutput {
+				steps: steps(output.steps),
+				..output
+			}),
 			Self::Failed {
 				reason,
 				steps: reported,
-			} => {
-				Self::Failed {
-					reason,
-					steps: steps(reported),
-				}
-			}
+			} => Self::Failed {
+				reason,
+				steps: steps(reported),
+			},
 			Self::Stopped => Self::Stopped,
 		}
 	}
@@ -1362,7 +1358,7 @@ pub async fn finish(
 	attempt: u32,
 	outcome: JobOutcome,
 ) -> rpc::Result<Finished> {
-	crate::server::workers::finish(cx, job, attempt, outcome).await
+	Box::pin(crate::server::workers::finish(cx, job, attempt, outcome)).await
 }
 
 /// A cluster worker's report of what its cluster runs for one environment,
@@ -1507,12 +1503,10 @@ mod tests {
 	#[test]
 	fn a_build_outcome_keeps_its_steps_inside_their_bounds() {
 		let steps: Vec<BuildStep> = (0..=MAX_BUILD_STEPS)
-			.map(|n| {
-				BuildStep {
-					name: format!("{n}{}", "z".repeat(MAX_BUILD_STEP_NAME)),
-					millis: 0,
-					cached_percent: None,
-				}
+			.map(|n| BuildStep {
+				name: format!("{n}{}", "z".repeat(MAX_BUILD_STEP_NAME)),
+				millis: 0,
+				cached_percent: None,
 			})
 			.collect();
 		let BuildOutcome::Failed { steps, .. } = BuildOutcome::Failed {

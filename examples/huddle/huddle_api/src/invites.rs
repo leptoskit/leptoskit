@@ -36,12 +36,10 @@ pub async fn invites(cx: &rpc::QueryCx, channel: Id<Channel>) -> rpc::Result<Vec
 		.await?;
 	Ok(invites
 		.into_iter()
-		.map(|invite| {
-			InviteView {
-				id: invite.id,
-				email: invite.email,
-				status: invite.status,
-			}
+		.map(|invite| InviteView {
+			id: invite.id,
+			email: invite.email,
+			status: invite.status,
 		})
 		.collect())
 }
@@ -96,15 +94,13 @@ pub async fn send_invite(cx: &rpc::JobCx, invite: Id<huddle_db::Invite>) -> rpc:
 		),
 	);
 
-	cx.step("send", || {
-		async move {
-			tokio::time::sleep(services.mail_delay).await;
-			services
-				.mailer
-				.send(mail)
-				.await
-				.map_err(|error| rpc::Error::retry(error.to_string()))
-		}
+	cx.step("send", || async move {
+		tokio::time::sleep(services.mail_delay).await;
+		services
+			.mailer
+			.send(mail)
+			.await
+			.map_err(|error| rpc::Error::retry(error.to_string()))
 	})
 	.await?;
 	cx.mutate(MarkInvite {

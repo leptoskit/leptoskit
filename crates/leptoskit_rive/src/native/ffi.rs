@@ -85,23 +85,17 @@ unsafe extern "C" {
 fn status(code: u32) -> Result<(), Error> {
 	match code {
 		0 => Ok(()),
-		1 => {
-			Err(Error::Runtime(
-				"malformed native file or artboard bounds".into(),
-			))
-		}
+		1 => Err(Error::Runtime(
+			"malformed native file or artboard bounds".into(),
+		)),
 		2 => Err(Error::Runtime("native artboard or scene not found".into())),
 		3 => Err(Error::UnsupportedFeature),
-		4 => {
-			Err(Error::Runtime(
-				"native state-machine input missing, duplicated, or type mismatch".into(),
-			))
-		}
-		_ => {
-			Err(Error::Runtime(
-				"native runtime allocation or execution failure".into(),
-			))
-		}
+		4 => Err(Error::Runtime(
+			"native state-machine input missing, duplicated, or type mismatch".into(),
+		)),
+		_ => Err(Error::Runtime(
+			"native runtime allocation or execution failure".into(),
+		)),
 	}
 }
 

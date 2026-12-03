@@ -272,15 +272,13 @@ pub struct HostCapabilities {
 
 impl HostCapabilities {
 	pub fn of(target: Target) -> Self {
-		let everything = |native| {
-			Self {
-				sync: true,
-				worker: true,
-				asynchronous: true,
-				service: true,
-				native: Some(native),
-				timer: true,
-			}
+		let everything = |native| Self {
+			sync: true,
+			worker: true,
+			asynchronous: true,
+			service: true,
+			native: Some(native),
+			timer: true,
 		};
 
 		match target {
@@ -292,40 +290,34 @@ impl HostCapabilities {
 			}
 			// `bridge.cpp` enables the reserved timer and dispatches
 			// synchronous Rust calls and ArkTS plugins only.
-			Target::Harmonyos | Target::HarmonyosX86_64 => {
-				Self {
-					sync: true,
-					worker: false,
-					asynchronous: false,
-					service: false,
-					native: Some(NativeKind::ArkTs),
-					timer: true,
-				}
-			}
+			Target::Harmonyos | Target::HarmonyosX86_64 => Self {
+				sync: true,
+				worker: false,
+				asynchronous: false,
+				service: false,
+				native: Some(NativeKind::ArkTs),
+				timer: true,
+			},
 			// The Linux runner pumps a `PluginHost`, which has no plugin
 			// services, and enables the reserved timer.
-			Target::Linux => {
-				Self {
-					sync: true,
-					worker: true,
-					asynchronous: true,
-					service: false,
-					native: None,
-					timer: true,
-				}
-			}
+			Target::Linux => Self {
+				sync: true,
+				worker: true,
+				asynchronous: true,
+				service: false,
+				native: None,
+				timer: true,
+			},
 			// The Windows and terminal runners enable the reserved timer but
 			// don't register runtime plugins yet.
-			Target::Windows | Target::Tui => {
-				Self {
-					sync: false,
-					worker: false,
-					asynchronous: false,
-					service: false,
-					native: None,
-					timer: true,
-				}
-			}
+			Target::Windows | Target::Tui => Self {
+				sync: false,
+				worker: false,
+				asynchronous: false,
+				service: false,
+				native: None,
+				timer: true,
+			},
 		}
 	}
 
@@ -395,12 +387,10 @@ impl Plugin {
 				return Err(Missing::HostCannotRun(Capability::Service));
 			}
 			return Ok(match native {
-				Some(native) => {
-					Implementation::Hybrid {
-						service,
-						native: Box::new(native),
-					}
-				}
+				Some(native) => Implementation::Hybrid {
+					service,
+					native: Box::new(native),
+				},
 				None => Implementation::Service(service),
 			});
 		}
@@ -502,11 +492,9 @@ impl Plugin {
 					ty: self.android_type.as_deref()?,
 				})
 			}
-			Target::Harmonyos | Target::HarmonyosX86_64 => {
-				Some(Implementation::ArkTs {
-					ty: self.harmonyos_type.as_deref()?,
-				})
-			}
+			Target::Harmonyos | Target::HarmonyosX86_64 => Some(Implementation::ArkTs {
+				ty: self.harmonyos_type.as_deref()?,
+			}),
 			Target::Windows | Target::Linux | Target::Tui => None,
 		}
 	}

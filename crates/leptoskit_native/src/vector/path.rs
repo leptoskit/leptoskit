@@ -85,23 +85,19 @@ impl PathCommand {
 		match self {
 			Self::MoveTo(point) => Self::MoveTo(map(point)),
 			Self::LineTo(point) => Self::LineTo(map(point)),
-			Self::QuadTo { control, to } => {
-				Self::QuadTo {
-					control: map(control),
-					to: map(to),
-				}
-			}
+			Self::QuadTo { control, to } => Self::QuadTo {
+				control: map(control),
+				to: map(to),
+			},
 			Self::CubicTo {
 				control1,
 				control2,
 				to,
-			} => {
-				Self::CubicTo {
-					control1: map(control1),
-					control2: map(control2),
-					to: map(to),
-				}
-			}
+			} => Self::CubicTo {
+				control1: map(control1),
+				control2: map(control2),
+				to: map(to),
+			},
 			Self::Close => Self::Close,
 		}
 	}
@@ -976,11 +972,9 @@ impl Affine {
 				("scale", &[x]) => Self::scale(x, x),
 				("scale", &[x, y]) => Self::scale(x, y),
 				("rotate", &[angle]) => Self::rotate(angle),
-				("rotate", &[angle, x, y]) => {
-					Self::translate(x, y)
-						.then(Self::rotate(angle))
-						.then(Self::translate(-x, -y))
-				}
+				("rotate", &[angle, x, y]) => Self::translate(x, y)
+					.then(Self::rotate(angle))
+					.then(Self::translate(-x, -y)),
 				("skewX", &[angle]) => Self::skew_x(angle),
 				("skewY", &[angle]) => Self::skew_y(angle),
 				_ => return Err(error()),

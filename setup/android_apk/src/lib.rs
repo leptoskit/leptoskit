@@ -647,11 +647,9 @@ impl Device {
 
 /// Runs `command` with inherited output and fails unless it succeeds.
 pub fn run(command: &mut Command) -> Result<()> {
-	let status = command.status().map_err(|source| {
-		Error::Start {
-			command: describe(command),
-			source,
-		}
+	let status = command.status().map_err(|source| Error::Start {
+		command: describe(command),
+		source,
 	})?;
 
 	if !status.success() {
@@ -666,11 +664,9 @@ pub fn run(command: &mut Command) -> Result<()> {
 
 /// Runs `command` and captures its output, whatever its exit status.
 pub fn capture(command: &mut Command) -> Result<Output> {
-	command.output().map_err(|source| {
-		Error::Start {
-			command: describe(command),
-			source,
-		}
+	command.output().map_err(|source| Error::Start {
+		command: describe(command),
+		source,
 	})
 }
 

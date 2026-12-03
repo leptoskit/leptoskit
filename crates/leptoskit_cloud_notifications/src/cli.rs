@@ -117,13 +117,11 @@ pub fn resolve_shard(arguments: &Run) -> Result<Option<crate::Shard>, CommandErr
 	let shard = match (arguments.shard_index, arguments.pod_name.as_deref()) {
 		(Some(index), _) => crate::Shard::new(index, arguments.shard_count),
 		(None, Some(pod_name)) => crate::Shard::from_pod_name(pod_name, arguments.shard_count),
-		(None, None) => {
-			Err(
-				"--shard-count > 1 requires --shard-index or a StatefulSet POD_NAME ending in \
+		(None, None) => Err(
+			"--shard-count > 1 requires --shard-index or a StatefulSet POD_NAME ending in \
 				 `-<ordinal>`"
-					.to_owned(),
-			)
-		}
+				.to_owned(),
+		),
 	}
 	.map_err(CommandError::Usage)?;
 	Ok(Some(shard))

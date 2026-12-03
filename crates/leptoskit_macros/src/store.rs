@@ -129,20 +129,18 @@ pub fn expand_derive_store(input: TokenStream) -> TokenStream {
 		params
 	};
 	let trait_generics = &derive.generics.params;
-	let trait_ty_args = derive.generics.params.iter().map(|param| {
-		match param {
-			syn::GenericParam::Lifetime(lt) => {
-				let lt = &lt.lifetime;
-				quote!(#lt)
-			}
-			syn::GenericParam::Type(ty) => {
-				let id = &ty.ident;
-				quote!(#id)
-			}
-			syn::GenericParam::Const(c) => {
-				let id = &c.ident;
-				quote!(#id)
-			}
+	let trait_ty_args = derive.generics.params.iter().map(|param| match param {
+		syn::GenericParam::Lifetime(lt) => {
+			let lt = &lt.lifetime;
+			quote!(#lt)
+		}
+		syn::GenericParam::Type(ty) => {
+			let id = &ty.ident;
+			quote!(#id)
+		}
+		syn::GenericParam::Const(c) => {
+			let id = &c.ident;
+			quote!(#id)
 		}
 	});
 	let trait_ty_args_tokens = quote!(<#(#trait_ty_args),*>);
@@ -323,23 +321,19 @@ fn patch_variant_field_stmt(
 ) -> Option<TokenStream> {
 	match parse_field_patch_mode(attrs, errors) {
 		FieldPatchMode::Skip => None,
-		FieldPatchMode::Replace => {
-			Some(quote! {
-				path.push(#idx);
-				if *#lhs != #rhs {
-					*#lhs = #rhs;
-					changed.push(path.clone());
-				}
-				path.pop();
-			})
-		}
-		FieldPatchMode::Recurse => {
-			Some(quote! {
-				path.push(#idx);
-				#krate::PatchField::patch_field(#lhs, #rhs, path, changed);
-				path.pop();
-			})
-		}
+		FieldPatchMode::Replace => Some(quote! {
+			path.push(#idx);
+			if *#lhs != #rhs {
+				*#lhs = #rhs;
+				changed.push(path.clone());
+			}
+			path.pop();
+		}),
+		FieldPatchMode::Recurse => Some(quote! {
+			path.push(#idx);
+			#krate::PatchField::patch_field(#lhs, #rhs, path, changed);
+			path.pop();
+		}),
 	}
 }
 

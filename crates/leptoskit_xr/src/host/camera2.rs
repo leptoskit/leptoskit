@@ -323,14 +323,12 @@ impl Camera2Source {
 			}),
 			manager: Manager::new(camera).ok_or(Error::Native)?,
 		};
-		let check = |status: i32| {
-			match status {
-				OK => Ok(()),
-				PERMISSION_DENIED => Err(Error::PermissionDenied),
-				status => {
-					log::warn!(target: &target(), "opening the camera failed with status {status}");
-					Err(Error::Native)
-				}
+		let check = |status: i32| match status {
+			OK => Ok(()),
+			PERMISSION_DENIED => Err(Error::PermissionDenied),
+			status => {
+				log::warn!(target: &target(), "opening the camera failed with status {status}");
+				Err(Error::Native)
 			}
 		};
 		let (width, height) = choice.size;

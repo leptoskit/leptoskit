@@ -393,8 +393,7 @@ fn private_write_creates_private_parents_and_files() {
 		std::fs::metadata(path.parent().unwrap())
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o777,
+			.mode() & 0o777,
 		0o700
 	);
 

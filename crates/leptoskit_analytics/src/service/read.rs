@@ -208,11 +208,9 @@ pub async fn person(cx: &rpc::QueryCx, id: Uuid) -> rpc::Result<Option<PersonVie
 	.await?;
 	let distinct_ids = rows
 		.iter()
-		.filter_map(|row| {
-			match row.first() {
-				Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
-				_ => None,
-			}
+		.filter_map(|row| match row.first() {
+			Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
+			_ => None,
 		})
 		.collect();
 	Ok(Some(PersonView {
@@ -365,11 +363,9 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?
 		.iter()
-		.filter_map(|row| {
-			match row.first() {
-				Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
-				_ => None,
-			}
+		.filter_map(|row| match row.first() {
+			Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
+			_ => None,
 		})
 		.collect();
 	let events = tx
@@ -546,17 +542,13 @@ fn event_view(row: &[Value]) -> Option<EventView> {
 
 #[cfg(feature = "service")]
 fn session_view(row: &[Value]) -> Option<SessionView> {
-	let text = |index: usize| {
-		match row.get(index) {
-			Some(Value::Text(text)) => text.clone(),
-			_ => String::new(),
-		}
+	let text = |index: usize| match row.get(index) {
+		Some(Value::Text(text)) => text.clone(),
+		_ => String::new(),
 	};
-	let int = |index: usize| {
-		match row.get(index) {
-			Some(Value::Int(int)) => *int,
-			_ => 0,
-		}
+	let int = |index: usize| match row.get(index) {
+		Some(Value::Int(int)) => *int,
+		_ => 0,
 	};
 	Some(SessionView {
 		id: uuid_of(row.first()?)?,

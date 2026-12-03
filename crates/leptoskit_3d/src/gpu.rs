@@ -336,13 +336,11 @@ impl Variant {
 		flags.into_iter().flat_map(move |skinned| {
 			flags.into_iter().flat_map(move |blend| {
 				flags.into_iter().flat_map(move |double_sided| {
-					flags.map(move |mirrored| {
-						Self {
-							skinned,
-							blend,
-							double_sided,
-							mirrored,
-						}
+					flags.map(move |mirrored| Self {
+						skinned,
+						blend,
+						double_sided,
+						mirrored,
 					})
 				})
 			})

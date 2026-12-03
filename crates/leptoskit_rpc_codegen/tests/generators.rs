@@ -30,11 +30,9 @@ fn cli_help_metadata_cannot_add_commands() {
 		syntax
 			.items
 			.into_iter()
-			.find_map(|item| {
-				match item {
-					syn::Item::Enum(item) if item.ident == "Command" => Some(item.variants.len()),
-					_ => None,
-				}
+			.find_map(|item| match item {
+				syn::Item::Enum(item) if item.ident == "Command" => Some(item.variants.len()),
+				_ => None,
 			})
 			.expect("commands")
 	};
@@ -985,8 +983,8 @@ fn colliding_spec() -> ApiSpec {
 		json!({ "type": "object", "properties": { "x": { "type": "boolean" } }, "required": ["x"] }),
 	);
 
-	let function = |name: &str, params: Vec<ApiParam>, output_schema: serde_json::Value| {
-		ApiFunction {
+	let function =
+		|name: &str, params: Vec<ApiParam>, output_schema: serde_json::Value| ApiFunction {
 			kind: ApiKind::Call,
 			name: name.to_owned(),
 			module_path: "clash".to_owned(),
@@ -1003,15 +1001,12 @@ fn colliding_spec() -> ApiSpec {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
-		}
-	};
-	let param = |name: &str, docs: &str, schema: serde_json::Value| {
-		ApiParam {
-			name: name.to_owned(),
-			docs: docs.to_owned(),
-			schema,
-			required: true,
-		}
+		};
+	let param = |name: &str, docs: &str, schema: serde_json::Value| ApiParam {
+		name: name.to_owned(),
+		docs: docs.to_owned(),
+		schema,
+		required: true,
 	};
 	ApiSpec {
 		leptoskit_rpc_spec: 1,

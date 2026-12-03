@@ -203,11 +203,9 @@ fn qualified(sql: &mut Sql, table: &TableName, column: &str) {
 fn system_only(connection: &impl Connection, table: &TableName) -> Result<()> {
 	match connection.access() {
 		Access::System { .. } => Ok(()),
-		Access::Context(_) => {
-			Err(DbError::Forbidden {
-				table: table.to_string(),
-				message: "moving an account's rows needs a system connection".into(),
-			})
-		}
+		Access::Context(_) => Err(DbError::Forbidden {
+			table: table.to_string(),
+			message: "moving an account's rows needs a system connection".into(),
+		}),
 	}
 }

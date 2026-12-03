@@ -80,63 +80,57 @@ fn heading() -> Element {
 /// is something to show.
 pub(crate) fn unready<T>(state: &State<T>, header: Element) -> Option<Element> {
 	match state {
-		State::NotConfigured => {
-			Some(
-				View()
-					.class("flex-col gap-5")
-					.test_id("notifications-not-configured")
-					.child(header)
-					.child(components::empty_state(
-						"Connect the admin to your notifications",
-						"The admin is its own app, so it reads your site's notifications the way \
+		State::NotConfigured => Some(
+			View()
+				.class("flex-col gap-5")
+				.test_id("notifications-not-configured")
+				.child(header)
+				.child(components::empty_state(
+					"Connect the admin to your notifications",
+					"The admin is its own app, so it reads your site's notifications the way \
 						 your site's server does: from the notifications service, signed with the \
 						 service's token. It hasn't been given either yet. Set both where the \
 						 admin runs, then reload:",
-						Some((CONNECT, "shell")),
-						"The token is the app's: with it the admin can send to anyone, so keep it \
+					Some((CONNECT, "shell")),
+					"The token is the app's: with it the admin can send to anyone, so keep it \
 						 in the admin's environment, never in a page. AdminBuilder::notifications \
 						 does the same from Rust.",
-					)),
-			)
-		}
-		State::Unreachable(failure) => {
-			Some(
-				View()
-					.class("flex-col gap-5")
-					.test_id("notifications-unreachable")
-					.child(header)
-					.child(
-						components::card("The notifications service didn't answer")
-							.child(components::status_word(Tone::Bad, "Not connected"))
-							.child(Text(failure.clone()).class(style::BODY))
-							.child(
-								Text(
-									"Nothing on this page is guessed, so it shows nothing until \
+				)),
+		),
+		State::Unreachable(failure) => Some(
+			View()
+				.class("flex-col gap-5")
+				.test_id("notifications-unreachable")
+				.child(header)
+				.child(
+					components::card("The notifications service didn't answer")
+						.child(components::status_word(Tone::Bad, "Not connected"))
+						.child(Text(failure.clone()).class(style::BODY))
+						.child(
+							Text(
+								"Nothing on this page is guessed, so it shows nothing until \
 									 the service answers. Reload once it's back.",
-								)
-								.class(style::MUTED),
 							)
-							.build(),
-					),
-			)
-		}
-		State::Missing(message) => {
-			Some(
-				View()
-					.class("flex-col gap-5")
-					.test_id("notifications-missing")
-					.child(header)
-					.child(
-						components::card("Not found")
-							.child(Text(format!("The service says {message}.")).class(style::BODY))
-							.child(components::link(
-								"Back to notifications",
-								format!("{}/notifications", crate::BASE),
-							))
-							.build(),
-					),
-			)
-		}
+							.class(style::MUTED),
+						)
+						.build(),
+				),
+		),
+		State::Missing(message) => Some(
+			View()
+				.class("flex-col gap-5")
+				.test_id("notifications-missing")
+				.child(header)
+				.child(
+					components::card("Not found")
+						.child(Text(format!("The service says {message}.")).class(style::BODY))
+						.child(components::link(
+							"Back to notifications",
+							format!("{}/notifications", crate::BASE),
+						))
+						.build(),
+				),
+		),
 		State::Connected(_) => None,
 	}
 }
@@ -431,45 +425,37 @@ fn send_list(list: &SendList, actions: Option<RowActions>) -> Element {
 /// What an empty tab teaches: what would be here, and what puts it here.
 fn empty_tab(tab: Tab) -> Element {
 	match tab {
-		Tab::Drafts => {
-			components::empty_state(
-				"No drafts yet",
-				"A draft is a notification someone is still writing: saved in the service, \
+		Tab::Drafts => components::empty_state(
+			"No drafts yet",
+			"A draft is a notification someone is still writing: saved in the service, \
 				 changed as often as it takes, tried on a phone, and then launched once. Writing \
 				 one here comes next; until then your server can save one:",
-				Some((FIRST_DRAFT, "Rust")),
-				"Every save names the revision it was made from, so two people can't overwrite \
+			Some((FIRST_DRAFT, "Rust")),
+			"Every save names the revision it was made from, so two people can't overwrite \
 				 each other.",
-			)
-		}
-		Tab::Scheduled => {
-			components::empty_state(
-				"Nothing scheduled",
-				"A campaign launched with a time still ahead waits here until its time comes. \
+		),
+		Tab::Scheduled => components::empty_state(
+			"Nothing scheduled",
+			"A campaign launched with a time still ahead waits here until its time comes. \
 				 Until then it can be cancelled, and nobody sees a thing.",
-				None,
-				"Give a draft's spec a visible_at, or a local_time for each person's own clock, \
+			None,
+			"Give a draft's spec a visible_at, or a local_time for each person's own clock, \
 				 before it's launched.",
-			)
-		}
-		Tab::Sent => {
-			components::empty_state(
-				"No campaigns sent yet",
-				"Once a campaign is launched and its time comes, it moves here with what became \
+		),
+		Tab::Sent => components::empty_state(
+			"No campaigns sent yet",
+			"Once a campaign is launched and its time comes, it moves here with what became \
 				 of it: who it reached, who read it, and where each push went.",
-				None,
-				"What your server sends itself is under From your server.",
-			)
-		}
-		Tab::Server => {
-			components::empty_state(
-				"Your server hasn't sent anything yet",
-				"Everything your app's server sends with the service's token is listed here, by \
+			None,
+			"What your server sends itself is under From your server.",
+		),
+		Tab::Server => components::empty_state(
+			"Your server hasn't sent anything yet",
+			"Everything your app's server sends with the service's token is listed here, by \
 				 its idempotency key, with who it reached and how much of it was read. Send one:",
-				Some((FIRST_SEND, "Rust")),
-				"A stable idempotency key makes a retry count once.",
-			)
-		}
+			Some((FIRST_SEND, "Rust")),
+			"A stable idempotency key makes a retry count once.",
+		),
 	}
 }
 
@@ -839,16 +825,14 @@ fn sent_cards(sent: &Sent) -> Element {
 		.test_id("results-reads");
 	reads = match sent.reads.len() {
 		0 => reads.child(Text("Nobody has read it yet.").class(style::MUTED)),
-		1 => {
-			reads.child(
-				Text(if total == 1 {
-					"Its one read came in the hour it was made.".to_owned()
-				} else {
-					format!("All {} came in the hour it was made.", reads_word(total))
-				})
-				.class(style::BODY),
-			)
-		}
+		1 => reads.child(
+			Text(if total == 1 {
+				"Its one read came in the hour it was made.".to_owned()
+			} else {
+				format!("All {} came in the hour it was made.", reads_word(total))
+			})
+			.class(style::BODY),
+		),
 		hours => {
 			#[expect(clippy::cast_precision_loss, reason = "counts, drawn")]
 			let values = sent.reads.iter().map(|read| *read as f64).collect();

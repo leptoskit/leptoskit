@@ -407,11 +407,9 @@ fn touched(surface: &NativeSurface<HeadlessBackend>) -> Vec<NodeId> {
 		.backend()
 		.log()
 		.iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { id, .. } | Mutation::UpdateProps { id, .. } => Some(*id),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { id, .. } | Mutation::UpdateProps { id, .. } => Some(*id),
+			_ => None,
 		})
 		.collect()
 }

@@ -230,11 +230,9 @@ impl Ingest {
 		if accepted.rows.is_empty() && warnings.is_empty() {
 			return Ok(Committed::default());
 		}
-		let finish = |committed: Committed| {
-			Committed {
-				rate_limited,
-				..committed
-			}
+		let finish = |committed: Committed| Committed {
+			rate_limited,
+			..committed
 		};
 
 		let rows = u32::try_from(accepted.rows.len().max(1)).unwrap_or(u32::MAX);
@@ -345,22 +343,18 @@ async fn write_batches(
 async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 	let dialect = db.dialect();
 	let statement = match dialect {
-		Dialect::Postgres => {
-			Statement::new(
-				"INSERT INTO \"ingest_ticks\" (\"id\", \"at\", \"events\") VALUES ($1, $2, $3) ON \
+		Dialect::Postgres => Statement::new(
+			"INSERT INTO \"ingest_ticks\" (\"id\", \"at\", \"events\") VALUES ($1, $2, $3) ON \
 				 CONFLICT (\"id\") DO UPDATE SET \"at\" = excluded.\"at\", \"events\" = \
 				 excluded.\"events\"",
-				vec![Value::Int(1), Value::Timestamp(at), Value::Int(events)],
-			)
-		}
-		Dialect::Sqlite => {
-			Statement::new(
-				"INSERT INTO \"ingest_ticks\" (\"id\", \"at\", \"events\") VALUES (?1, ?2, ?3) ON \
+			vec![Value::Int(1), Value::Timestamp(at), Value::Int(events)],
+		),
+		Dialect::Sqlite => Statement::new(
+			"INSERT INTO \"ingest_ticks\" (\"id\", \"at\", \"events\") VALUES (?1, ?2, ?3) ON \
 				 CONFLICT (\"id\") DO UPDATE SET \"at\" = excluded.\"at\", \"events\" = \
 				 excluded.\"events\"",
-				vec![Value::Int(1), Value::Timestamp(at), Value::Int(events)],
-			)
-		}
+			vec![Value::Int(1), Value::Timestamp(at), Value::Int(events)],
+		),
 	};
 	let result = db.execute(statement).await;
 	if let Err(error) = result {

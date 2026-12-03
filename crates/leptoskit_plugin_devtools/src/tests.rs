@@ -107,10 +107,8 @@ fn a_report_holds_only_values() {
 #[test]
 fn a_command_reply_is_bounded_and_keeps_only_the_guests_commands() {
 	let mut queue: VecDeque<Command> = (0..MAX_COMMANDS + 3)
-		.map(|index| {
-			Command::Navigate {
-				href: format!("/clips/{index}"),
-			}
+		.map(|index| Command::Navigate {
+			href: format!("/clips/{index}"),
 		})
 		.collect();
 	let reply = encode_commands(&mut queue);

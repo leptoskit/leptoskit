@@ -54,13 +54,11 @@ fn go_distinguishes_omitted_values_from_explicit_zero_values() {
 				("text", json!({"type": "string", "default": "fallback"})),
 			]
 			.into_iter()
-			.map(|(name, schema)| {
-				ApiParam {
-					name: name.into(),
-					docs: String::new(),
-					schema,
-					required: false,
-				}
+			.map(|(name, schema)| ApiParam {
+				name: name.into(),
+				docs: String::new(),
+				schema,
+				required: false,
 			})
 			.collect(),
 			output_schema: json!({"$ref": "#/components/schemas/Payload"}),

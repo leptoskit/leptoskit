@@ -225,8 +225,7 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		_ if matches!(
 			operation,
 			"checkout"
-				| "portal"
-				| "solana_subscription_prepare"
+				| "portal" | "solana_subscription_prepare"
 				| "solana_subscription_verify"
 				| "solana_subscription_cancel_prepare"
 				| "solana_subscription_resume_prepare"
@@ -1065,20 +1064,16 @@ async fn a_worker_runs_only_the_protocol() {
 			.call(operation, fixture.args(operation).await, As::Bearer(&key))
 			.await;
 		let fine = match requirement {
-			Requirement::Worker => {
-				match *operation {
-					"claim" => answer.status == 200,
-					"report_status" | "report_status_batch" | "cluster_environments" => {
-						answer.message().starts_with("cluster_worker_required")
-					}
-					"notification_tenants" | "report_notifications" => {
-						answer
-							.message()
-							.starts_with("notifications_worker_required")
-					}
-					_ => answer.message().starts_with("job_not_held"),
+			Requirement::Worker => match *operation {
+				"claim" => answer.status == 200,
+				"report_status" | "report_status_batch" | "cluster_environments" => {
+					answer.message().starts_with("cluster_worker_required")
 				}
-			}
+				"notification_tenants" | "report_notifications" => answer
+					.message()
+					.starts_with("notifications_worker_required"),
+				_ => answer.message().starts_with("job_not_held"),
+			},
 			// Spent by the fixture's own pairing above.
 			Requirement::Pairing => answer.message().starts_with("pairing_invalid"),
 			Requirement::Builtin => answer.status != 500,
@@ -1108,24 +1103,19 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 	for (operation, requirement) in in_matrix_order() {
 		let answer = cluster.call(operation, fixture.args(operation).await).await;
 		let fine = match requirement {
-			Requirement::Worker => {
-				match *operation {
-					"claim" | "cluster_environments" | "report_status_batch" => {
-						answer.status == 200
-					}
-					"notification_tenants" | "report_notifications" => {
-						answer.status == 403
-							&& answer
-								.message()
-								.starts_with("notifications_worker_required")
-					}
-					"report_status" => {
-						answer.status == 404
-							&& answer.message().starts_with("environment_not_found")
-					}
-					_ => answer.status == 404 && answer.message().starts_with("job_not_held"),
+			Requirement::Worker => match *operation {
+				"claim" | "cluster_environments" | "report_status_batch" => answer.status == 200,
+				"notification_tenants" | "report_notifications" => {
+					answer.status == 403
+						&& answer
+							.message()
+							.starts_with("notifications_worker_required")
 				}
-			}
+				"report_status" => {
+					answer.status == 404 && answer.message().starts_with("environment_not_found")
+				}
+				_ => answer.status == 404 && answer.message().starts_with("job_not_held"),
+			},
 			Requirement::Pairing | Requirement::Builtin => answer.status != 500,
 			_ => answer.status == 403 && answer.message().starts_with("not_for_workers"),
 		};

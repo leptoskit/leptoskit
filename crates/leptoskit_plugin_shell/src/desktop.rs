@@ -99,12 +99,11 @@ impl CommandPolicy {
 			|| self.arguments.iter().any(|policy| !policy.valid())
 			|| self.environment.iter().any(|(name, value)| {
 				name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
-			})
-			|| self
-				.limits
-				.stdout_bytes
-				.saturating_add(self.limits.stderr_bytes)
-				> MAX_OUTPUT_BYTES
+			}) || self
+			.limits
+			.stdout_bytes
+			.saturating_add(self.limits.stderr_bytes)
+			> MAX_OUTPUT_BYTES
 			|| self.limits.duration.is_zero()
 			|| self.limits.duration > Duration::from_secs(3600)
 		{

@@ -111,13 +111,11 @@ impl Backend for Corridor {
 					down: -(height / 2.0 / FOCAL).atan(),
 				}),
 			}],
-			camera_image: camera.then(|| {
-				CameraImage {
-					width: self.picture.width,
-					height: self.picture.height,
-					display_transform: IDENTITY_AFFINE,
-					pixels: CameraPixels::Rgba(self.picture.clone()),
-				}
+			camera_image: camera.then(|| CameraImage {
+				width: self.picture.width,
+				height: self.picture.height,
+				display_transform: IDENTITY_AFFINE,
+				pixels: CameraPixels::Rgba(self.picture.clone()),
 			}),
 			camera_intrinsics: camera.then_some(intrinsics),
 			..XrFrame::default()

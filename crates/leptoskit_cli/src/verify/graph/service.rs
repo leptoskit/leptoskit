@@ -63,17 +63,15 @@ pub(crate) fn manifest(bytes: &[u8]) -> Result<toml::Value> {
 		}
 
 		match value {
-			toml::Value::Table(table) => {
-				table.iter().all(|(key, value)| {
-					path.push(key.clone());
-					let declared_env = environment::metadata_path(path);
-					let accepted = (declared_env
-						|| !matches!(key.as_str(), "env" | "secrets" | "token" | "password"))
-						&& safe(value, path);
-					path.pop();
-					accepted
-				})
-			}
+			toml::Value::Table(table) => table.iter().all(|(key, value)| {
+				path.push(key.clone());
+				let declared_env = environment::metadata_path(path);
+				let accepted = (declared_env
+					|| !matches!(key.as_str(), "env" | "secrets" | "token" | "password"))
+					&& safe(value, path);
+				path.pop();
+				accepted
+			}),
 			toml::Value::Array(values) => {
 				path.push("[]".into());
 				let accepted = values.iter().all(|value| safe(value, path));
@@ -130,8 +128,7 @@ impl ServiceEvidence {
 			self.sources
 				.values()
 				.collect::<std::collections::BTreeSet<_>>()
-				.len()
-				== self.sources.len(),
+				.len() == self.sources.len(),
 			"duplicate service source names"
 		);
 		let mut bytes = BTreeMap::new();

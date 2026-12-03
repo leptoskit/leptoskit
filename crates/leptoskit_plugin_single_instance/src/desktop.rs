@@ -211,13 +211,11 @@ impl InstanceGuard {
 		}
 
 		match FileExt::try_lock(&file) {
-			Ok(()) => {
-				Ok(Some(Self {
-					file,
-					directory: directory.to_path_buf(),
-					identity: identity.to_owned(),
-				}))
-			}
+			Ok(()) => Ok(Some(Self {
+				file,
+				directory: directory.to_path_buf(),
+				identity: identity.to_owned(),
+			})),
 			Err(fs4::TryLockError::WouldBlock) => Ok(None),
 			Err(fs4::TryLockError::Error(error)) => Err(error),
 		}

@@ -33,12 +33,10 @@ use leptoskit_yoga::Size;
 use leptoskit_yoga::Style;
 
 fn manifest() -> Fonts {
-	let face = |file: &str, weight: u16, italic: bool| {
-		FontFace {
-			file: file.to_owned(),
-			weight: [weight, weight],
-			italic,
-		}
+	let face = |file: &str, weight: u16, italic: bool| FontFace {
+		file: file.to_owned(),
+		weight: [weight, weight],
+		italic,
 	};
 
 	Fonts {

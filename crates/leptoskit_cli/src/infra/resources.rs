@@ -2,8 +2,7 @@ use leptoskit_config::infra::ManagedInfraConfig as InfraConfig;
 use serde_json::Value;
 use serde_json::json;
 
-const EXTERNAL_CLOUD_INIT: &str =
-	"#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - \
+const EXTERNAL_CLOUD_INIT: &str = "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - \
 	 ca-certificates\n  - libstdc++6\n  - unattended-upgrades\n  - restic\n  - \
 	 python3\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      \
 	 PasswordAuthentication no\n      PermitRootLogin prohibit-password\nruncmd:\n  - sshd -t\n  \
@@ -31,8 +30,8 @@ fn external(value: &mut Value, c: &InfraConfig) {
 	{
 		rules.retain(|rule| rule["port_range"] == "22");
 	}
-	value["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["app"]["config"]
-		["ingress"][0]["service"] = json!(format!("http://127.0.0.1:{}", external.origin_port));
+	value["resource"]["cloudflare_zero_trust_tunnel_cloudflared_config"]["app"]["config"]["ingress"]
+		[0]["service"] = json!(format!("http://127.0.0.1:{}", external.origin_port));
 	let resources = value["resource"].as_object_mut().unwrap();
 	resources.remove("cloudflare_r2_custom_domain");
 	let buckets = resources

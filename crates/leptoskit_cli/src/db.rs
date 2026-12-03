@@ -410,13 +410,11 @@ pub fn run(command: DbCommand, service: Option<&str>) -> Result<()> {
 			let (url, _server) = project.database(url)?;
 			push_command(&project, &target, &url, allow_destructive, &drop_packs)
 		}
-		DbCommand::Branch { command } => {
-			branch(
-				&project,
-				&command,
-				dev_server::binaries_from_env().as_deref(),
-			)
-		}
+		DbCommand::Branch { command } => branch(
+			&project,
+			&command,
+			dev_server::binaries_from_env().as_deref(),
+		),
 		DbCommand::Reset { url, yes } => reset(&project, url, yes),
 	}
 }
@@ -1411,15 +1409,13 @@ pub(crate) fn create_squashing(
 	dev_url: Option<&str>,
 ) -> Result<Created> {
 	let squash = match dev_url {
-		Some(url) => {
-			push::prepare_squash(
-				project,
-				url,
-				target,
-				options.allow_destructive,
-				&options.drop_packs,
-			)?
-		}
+		Some(url) => push::prepare_squash(
+			project,
+			url,
+			target,
+			options.allow_destructive,
+			&options.drop_packs,
+		)?,
 		None => None,
 	};
 
@@ -1467,13 +1463,12 @@ fn check_database(history: &History, target: &Schema) -> Result<()> {
 	}
 
 	let changes = match leptoskit_db_schema::diff(&history.latest, &target, &mut NoRenames) {
-		Ok(plan) => {
-			plan.steps
-				.iter()
-				.map(|step| format!("  {step}"))
-				.collect::<Vec<_>>()
-				.join("\n")
-		}
+		Ok(plan) => plan
+			.steps
+			.iter()
+			.map(|step| format!("  {step}"))
+			.collect::<Vec<_>>()
+			.join("\n"),
 		Err(error) => format!("  {error}"),
 	};
 
@@ -1924,11 +1919,9 @@ fn check_replication(url: &str, target: &Schema) -> Result<()> {
 fn refuse_destructive(plan: &leptoskit_db_schema::Plan, allow_destructive: bool) -> Result<()> {
 	let destructive: Vec<String> = plan
 		.destructive_steps()
-		.map(|step| {
-			match step.risk() {
-				Risk::LosesData(reason) => format!("  {step}: {reason}"),
-				_ => format!("  {step}"),
-			}
+		.map(|step| match step.risk() {
+			Risk::LosesData(reason) => format!("  {step}: {reason}"),
+			_ => format!("  {step}"),
 		})
 		.collect();
 

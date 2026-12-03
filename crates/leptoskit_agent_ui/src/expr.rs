@@ -481,12 +481,10 @@ impl Expr {
 
 		match self {
 			Self::Literal(value) => Ok(value.clone()),
-			Self::Variable(name) => {
-				match scope.variable(name, budget)? {
-					Some(value) => Ok(value),
-					None => error(format!("there is no variable `{name}`")),
-				}
-			}
+			Self::Variable(name) => match scope.variable(name, budget)? {
+				Some(value) => Ok(value),
+				None => error(format!("there is no variable `{name}`")),
+			},
 			Self::List(items) => {
 				let values = items
 					.iter()
@@ -523,17 +521,13 @@ impl Expr {
 					otherwise.eval(scope, budget)
 				}
 			}
-			Self::Field(inner, field) => {
-				match inner.eval(scope, budget)? {
-					Value::Record(mut fields) => Ok(fields.remove(field).unwrap_or_default()),
+			Self::Field(inner, field) => match inner.eval(scope, budget)? {
+				Value::Record(mut fields) => Ok(fields.remove(field).unwrap_or_default()),
 
-					Value::List(items) if field == "length" => {
-						Ok(Value::Number(items.len() as f64))
-					}
+				Value::List(items) if field == "length" => Ok(Value::Number(items.len() as f64)),
 
-					other => error(format!("a {} has no field `{field}`", other.kind())),
-				}
-			}
+				other => error(format!("a {} has no field `{field}`", other.kind())),
+			},
 			Self::Index(inner, index) => {
 				let inner = inner.eval(scope, budget)?;
 				let index = index.eval(scope, budget)?;
@@ -567,18 +561,14 @@ fn describe(value: &Value) -> String {
 fn unary(op: UnaryOp, value: &Value) -> Result<Value, FormulaError> {
 	match op {
 		UnaryOp::Not => Ok(Value::Bool(!value.truthy())),
-		UnaryOp::Negate => {
-			match value {
-				Value::List(items) => {
-					items
-						.iter()
-						.map(|item| unary(op, item))
-						.collect::<Result<Vec<_>, _>>()
-						.map(Value::List)
-				}
-				other => Ok(Value::Number(-number(other, "`-`")?)),
-			}
-		}
+		UnaryOp::Negate => match value {
+			Value::List(items) => items
+				.iter()
+				.map(|item| unary(op, item))
+				.collect::<Result<Vec<_>, _>>()
+				.map(Value::List),
+			other => Ok(Value::Number(-number(other, "`-`")?)),
+		},
 	}
 }
 
@@ -901,13 +891,11 @@ impl Arguments {
 	fn list(&self, index: usize) -> Result<&[Value], FormulaError> {
 		match self.value(index) {
 			Value::List(items) => Ok(items),
-			other => {
-				error(format!(
-					"`{}` needs a list, not {}",
-					self.name,
-					describe(other)
-				))
-			}
+			other => error(format!(
+				"`{}` needs a list, not {}",
+				self.name,
+				describe(other)
+			)),
 		}
 	}
 
@@ -949,12 +937,10 @@ fn call(name: &str, values: Vec<Value>, budget: &mut Budget) -> Result<Value, Fo
 			match arguments.value(0) {
 				Value::List(items) => Ok(Value::Number(items.len() as f64)),
 				Value::Text(text) => Ok(Value::Number(text.chars().count() as f64)),
-				other => {
-					error(format!(
-						"`len` needs a list or text, not {}",
-						describe(other)
-					))
-				}
+				other => error(format!(
+					"`len` needs a list or text, not {}",
+					describe(other)
+				)),
 			}
 		}
 		"round" | "floor" | "ceil" | "abs" | "clamp" | "pow" => math(&arguments),
@@ -975,18 +961,14 @@ fn aggregate(arguments: &Arguments) -> Result<Value, FormulaError> {
 		"sum" => Value::Number(numbers.iter().sum()),
 		"avg" if numbers.is_empty() => Value::Null,
 		"avg" => Value::Number(numbers.iter().sum::<f64>() / numbers.len() as f64),
-		"min" => {
-			numbers
-				.into_iter()
-				.reduce(f64::min)
-				.map_or(Value::Null, Value::Number)
-		}
-		_ => {
-			numbers
-				.into_iter()
-				.reduce(f64::max)
-				.map_or(Value::Null, Value::Number)
-		}
+		"min" => numbers
+			.into_iter()
+			.reduce(f64::min)
+			.map_or(Value::Null, Value::Number),
+		_ => numbers
+			.into_iter()
+			.reduce(f64::max)
+			.map_or(Value::Null, Value::Number),
 	})
 }
 
@@ -1174,11 +1156,9 @@ fn more_lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, Formu
 			let items = arguments
 				.list(0)?
 				.iter()
-				.map(|item| {
-					match item {
-						Value::Record(fields) => fields.get(&field).cloned().unwrap_or_default(),
-						_ => Value::Null,
-					}
+				.map(|item| match item {
+					Value::Record(fields) => fields.get(&field).cloned().unwrap_or_default(),
+					_ => Value::Null,
 				})
 				.collect();
 			budget.list(items)

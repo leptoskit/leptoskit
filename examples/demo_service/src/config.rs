@@ -333,15 +333,11 @@ impl Config {
 fn origin(value: &str) -> Result<(String, Authority)> {
 	let parsed = Url::parse(value).with_context(|| format!("{value} is not a URL"))?;
 	let scheme = parsed.scheme();
-	let loopback = parsed.host().is_some_and(|host| {
-		match host {
-			url::Host::Ipv4(address) => address.is_loopback(),
-			url::Host::Ipv6(address) => address.is_loopback(),
-			url::Host::Domain(domain) => {
-				normalize_host(domain)
-					.is_some_and(|host| host == "localhost" || host.ends_with(".localhost"))
-			}
-		}
+	let loopback = parsed.host().is_some_and(|host| match host {
+		url::Host::Ipv4(address) => address.is_loopback(),
+		url::Host::Ipv6(address) => address.is_loopback(),
+		url::Host::Domain(domain) => normalize_host(domain)
+			.is_some_and(|host| host == "localhost" || host.ends_with(".localhost")),
 	});
 	ensure!(
 		scheme == "https" || (scheme == "http" && loopback),
@@ -408,18 +404,12 @@ fn is_token_char(byte: u8) -> bool {
 		|| matches!(
 			byte,
 			b'!' | b'#'
-				| b'$'
-				| b'%'
-				| b'&'
-				| b'\''
-				| b'*'
-				| b'+'
-				| b'-'
-				| b'.'
-				| b'^'
-				| b'_'
-				| b'`'
-				| b'|'
+				| b'$' | b'%'
+				| b'&' | b'\''
+				| b'*' | b'+'
+				| b'-' | b'.'
+				| b'^' | b'_'
+				| b'`' | b'|'
 				| b'~'
 		)
 }

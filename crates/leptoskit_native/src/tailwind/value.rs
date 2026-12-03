@@ -83,11 +83,9 @@ impl Length {
 			"vw" => Ok(Self::Vw(number)),
 			"vh" => Ok(Self::Vh(number)),
 			"" if number == 0.0 => Ok(Self::Px(0.0)),
-			_ => {
-				Err(format!(
-					"unsupported length `{value}`; use px, rem, %, vw, vh, or var(--name)"
-				))
-			}
+			_ => Err(format!(
+				"unsupported length `{value}`; use px, rem, %, vw, vh, or var(--name)"
+			)),
 		}
 	}
 
@@ -442,11 +440,10 @@ fn parse_var(value: &str, depth: u8) -> Result<Option<PaintColor>, String> {
 	let fallback = match fallback {
 		None => None,
 
-		Some(fallback) if fallback.starts_with("var(") => {
-			Some(Box::new(parse_var(fallback, depth - 1)?.ok_or_else(
-				|| "malformed nested var() fallback".to_owned(),
-			)?))
-		}
+		Some(fallback) if fallback.starts_with("var(") => Some(Box::new(
+			parse_var(fallback, depth - 1)?
+				.ok_or_else(|| "malformed nested var() fallback".to_owned())?,
+		)),
 
 		Some(fallback) => Some(Box::new(PaintColor::Solid(solid_color(fallback)?))),
 	};
@@ -488,12 +485,10 @@ fn parse_length_var(value: &str, depth: u8) -> Result<Option<Length>, String> {
 	let fallback = match fallback {
 		None => None,
 
-		Some(fallback) if fallback.starts_with("var(") => {
-			Some(Box::new(
-				parse_length_var(fallback, depth - 1)?
-					.ok_or_else(|| "malformed nested var() fallback".to_owned())?,
-			))
-		}
+		Some(fallback) if fallback.starts_with("var(") => Some(Box::new(
+			parse_length_var(fallback, depth - 1)?
+				.ok_or_else(|| "malformed nested var() fallback".to_owned())?,
+		)),
 
 		Some(fallback) => Some(Box::new(Length::parse(fallback, false, false)?)),
 	};

@@ -431,23 +431,21 @@ async fn connected_apps_are_listed_and_can_be_disconnected() {
 async fn the_portal_lists_apps_and_registers_more() {
 	local(|| {
 		async {
-			let app = |name: &str, auth_method| {
-				leptoskit::idp::ClientInfo {
-					client_id: format!("{name}-id"),
-					name: name.into(),
-					auth_method,
-					grant_types: leptoskit::idp::default_grant_types(),
-					jwks: None,
-					id_token_alg: leptoskit::idp::SigningAlgorithm::Es256,
-					redirect_uris: vec!["https://partner.example/cb".into()],
-					post_logout_redirect_uris: Vec::new(),
-					scopes: vec!["openid".into()],
-					first_party: false,
-					introspection: false,
-					dpop_bound: false,
-					self_registered: false,
-					created_at: chrono::Utc::now(),
-				}
+			let app = |name: &str, auth_method| leptoskit::idp::ClientInfo {
+				client_id: format!("{name}-id"),
+				name: name.into(),
+				auth_method,
+				grant_types: leptoskit::idp::default_grant_types(),
+				jwks: None,
+				id_token_alg: leptoskit::idp::SigningAlgorithm::Es256,
+				redirect_uris: vec!["https://partner.example/cb".into()],
+				post_logout_redirect_uris: Vec::new(),
+				scopes: vec!["openid".into()],
+				first_party: false,
+				introspection: false,
+				dpop_bound: false,
+				self_registered: false,
+				created_at: chrono::Utc::now(),
 			};
 			let mut shown = show(
 				Some(true),
@@ -602,23 +600,19 @@ async fn someone_already_signed_in_chooses_to_go_on() {
 
 #[tokio::test]
 async fn the_other_routes_show_their_screens() {
-	local(|| {
-		async {
-			for (signed_in, expected) in
-				[(true, "Where you're signed in"), (false, "Email address")]
-			{
-				let shown = show(Some(signed_in), |_| {}, true, |_| route_devices::page()).await;
-				assert!(shown.has(expected), "{}", shown.text());
-			}
-
-			for (signed_in, expected) in [(true, "Security"), (false, "Email address")] {
-				let shown = show(Some(signed_in), |_| {}, true, |_| route_security::page()).await;
-				assert!(shown.has(expected), "{}", shown.text());
-			}
-
-			let shown = show(Some(false), |_| {}, true, |_| route_sign_in::page()).await;
-			assert!(shown.has("Email address"), "{}", shown.text());
+	local(|| async {
+		for (signed_in, expected) in [(true, "Where you're signed in"), (false, "Email address")] {
+			let shown = show(Some(signed_in), |_| {}, true, |_| route_devices::page()).await;
+			assert!(shown.has(expected), "{}", shown.text());
 		}
+
+		for (signed_in, expected) in [(true, "Security"), (false, "Email address")] {
+			let shown = show(Some(signed_in), |_| {}, true, |_| route_security::page()).await;
+			assert!(shown.has(expected), "{}", shown.text());
+		}
+
+		let shown = show(Some(false), |_| {}, true, |_| route_sign_in::page()).await;
+		assert!(shown.has("Email address"), "{}", shown.text());
 	})
 	.await;
 }
@@ -688,48 +682,46 @@ async fn security_lists_sign_in_methods_and_preserves_them_when_changes_fail() {
 
 #[tokio::test]
 async fn security_explains_required_factors_and_recovery_code_counts() {
-	local(|| {
-		async {
-			use leptoskit::auth::client as auth_client;
-			let mut shown = show(
-				Some(true),
-				|cache| {
-					seed_security(cache);
-					cache.set_query_data(
-						&auth_client::mfa(),
-						(),
-						MfaStatus {
-							required: true,
-							..Default::default()
-						},
-					);
-				},
-				true,
-				|screens| screens.security.screen(),
-			)
-			.await;
-			assert!(shown.has("Your account must use two-step verification."));
-			shown
-				.tap(&Finder::text("Set up an authenticator app"))
-				.await;
-			assert!(shown.has(ALERT));
-			assert!(shown.has("No authenticator app is set up."));
-			for (recovery_codes, expected) in [
-				(0, "You have no recovery codes left."),
-				(1, "You have 1 recovery code left."),
-			] {
-				shown.cache.set_query_data(
+	local(|| async {
+		use leptoskit::auth::client as auth_client;
+		let mut shown = show(
+			Some(true),
+			|cache| {
+				seed_security(cache);
+				cache.set_query_data(
 					&auth_client::mfa(),
 					(),
 					MfaStatus {
-						totp: true,
-						recovery_codes,
+						required: true,
 						..Default::default()
 					},
 				);
-				shown.settle().await;
-				assert!(shown.has(expected), "{}", shown.text());
-			}
+			},
+			true,
+			|screens| screens.security.screen(),
+		)
+		.await;
+		assert!(shown.has("Your account must use two-step verification."));
+		shown
+			.tap(&Finder::text("Set up an authenticator app"))
+			.await;
+		assert!(shown.has(ALERT));
+		assert!(shown.has("No authenticator app is set up."));
+		for (recovery_codes, expected) in [
+			(0, "You have no recovery codes left."),
+			(1, "You have 1 recovery code left."),
+		] {
+			shown.cache.set_query_data(
+				&auth_client::mfa(),
+				(),
+				MfaStatus {
+					totp: true,
+					recovery_codes,
+					..Default::default()
+				},
+			);
+			shown.settle().await;
+			assert!(shown.has(expected), "{}", shown.text());
 		}
 	})
 	.await;
@@ -737,84 +729,80 @@ async fn security_explains_required_factors_and_recovery_code_counts() {
 
 #[tokio::test]
 async fn security_merge_preview_explains_data_choices_before_confirmation() {
-	local(|| {
-		async {
-			use leptoskit::auth::Factor;
-			use leptoskit::auth::MergeData;
-			use leptoskit::auth::MergeFate;
-			use leptoskit::auth::MergeMode;
-			use leptoskit::auth::MergeOffer;
-			use leptoskit::auth::client as auth_client;
-			for provider in ["github", "solana"] {
-				let mut shown = show(
-					Some(true),
-					|cache| {
-						seed_security(cache);
-						cache.set_query_data(
-							&auth_client::merge_offer(),
-							(),
-							Some(MergeOffer {
-								provider: provider.into(),
-								created_at: chrono::Utc::now(),
-								emails: vec!["other@example.com".into()],
-								identities: vec!["GitHub".into()],
-								passkeys: 1,
-								wallets: vec![
-									leptoskit::db::Pubkey::parse(
-										"11111111111111111111111111111111",
-									)
+	local(|| async {
+		use leptoskit::auth::Factor;
+		use leptoskit::auth::MergeData;
+		use leptoskit::auth::MergeFate;
+		use leptoskit::auth::MergeMode;
+		use leptoskit::auth::MergeOffer;
+		use leptoskit::auth::client as auth_client;
+		for provider in ["github", "solana"] {
+			let mut shown = show(
+				Some(true),
+				|cache| {
+					seed_security(cache);
+					cache.set_query_data(
+						&auth_client::merge_offer(),
+						(),
+						Some(MergeOffer {
+							provider: provider.into(),
+							created_at: chrono::Utc::now(),
+							emails: vec!["other@example.com".into()],
+							identities: vec!["GitHub".into()],
+							passkeys: 1,
+							wallets: vec![
+								leptoskit::db::Pubkey::parse("11111111111111111111111111111111")
 									.unwrap(),
-								],
-								data: vec![
-									MergeData {
-										label: "posts".into(),
-										count: 12,
-										fate: MergeFate::Moves,
-									},
-									MergeData {
-										label: "drafts".into(),
-										count: 1,
-										fate: MergeFate::Dropped,
-									},
-								],
-								second_factor: vec![Factor::RecoveryCode, Factor::Passkey],
-								modes: vec![MergeMode::BringData, MergeMode::MoveLogin],
-								expires_in: 300,
-							}),
-						);
-					},
-					true,
-					|screens| screens.security.screen(),
+							],
+							data: vec![
+								MergeData {
+									label: "posts".into(),
+									count: 12,
+									fate: MergeFate::Moves,
+								},
+								MergeData {
+									label: "drafts".into(),
+									count: 1,
+									fate: MergeFate::Dropped,
+								},
+							],
+							second_factor: vec![Factor::RecoveryCode, Factor::Passkey],
+							modes: vec![MergeMode::BringData, MergeMode::MoveLogin],
+							expires_in: 300,
+						}),
+					);
+				},
+				true,
+				|screens| screens.security.screen(),
+			)
+			.await;
+			assert!(shown.has("already has its own account"));
+			assert!(
+				shown.has("Moves 12 posts. Drops 1 drafts, since yours stay."),
+				"{}",
+				shown.text()
+			);
+			assert!(shown.has("other@example.com") && shown.has("1 passkey"));
+			assert!(shown.has("1111…1111"), "{}", shown.text());
+			shown
+				.tester
+				.enter_text(
+					&Finder::label("A code from the other account's authenticator app"),
+					"123456",
 				)
+				.unwrap();
+			shown
+				.tap(&Finder::text(
+					"○ Move only the sign-in methods, and delete its data",
+				))
 				.await;
-				assert!(shown.has("already has its own account"));
-				assert!(
-					shown.has("Moves 12 posts. Drops 1 drafts, since yours stay."),
-					"{}",
-					shown.text()
-				);
-				assert!(shown.has("other@example.com") && shown.has("1 passkey"));
-				assert!(shown.has("1111…1111"), "{}", shown.text());
-				shown
-					.tester
-					.enter_text(
-						&Finder::label("A code from the other account's authenticator app"),
-						"123456",
-					)
-					.unwrap();
-				shown
-					.tap(&Finder::text(
-						"○ Move only the sign-in methods, and delete its data",
-					))
-					.await;
-				assert!(shown.has("Its data is deleted with it."));
-				shown.tap(&Finder::text("Merge accounts")).await;
-				assert!(shown.has(ALERT), "{}", shown.text());
-				shown.tap(&Finder::text("Use its passkey")).await;
-				assert!(shown.has(ALERT));
-				shown.tap(&Finder::text("Cancel")).await;
-				assert!(shown.has("already has its own account"));
-			}
+			assert!(shown.has("Its data is deleted with it."));
+			shown.tap(&Finder::text("Merge accounts")).await;
+			assert!(shown.has(ALERT), "{}", shown.text());
+			shown.tap(&Finder::text("Use its passkey")).await;
+			assert!(shown.has(ALERT));
+			shown.tap(&Finder::text("Cancel")).await;
+			assert!(shown.has("already has its own account"));
 		}
 	})
 	.await;
@@ -856,60 +844,58 @@ async fn linked_wallet_controls_explain_visibility_and_report_refused_changes() 
 
 #[tokio::test]
 async fn the_device_list_marks_this_device_and_reports_failed_sign_outs() {
-	local(|| {
-		async {
-			use leptoskit::auth::client as auth_client;
-			let mut current = session();
-			current.device = "This laptop".into();
-			let mut other = current.clone();
-			other.id = leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000041").unwrap();
-			other.device = "Lost phone".into();
-			let mut unknown = other.clone();
-			unknown.id = leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000042").unwrap();
-			unknown.device = " ".into();
-			let mut shown = show(
-				Some(true),
-				|cache| {
-					cache.set_query_data(
-						&auth_client::devices(),
-						(),
-						vec![
-							leptoskit::auth::Device {
-								session: current,
-								current: true,
-							},
-							leptoskit::auth::Device {
-								session: other,
-								current: false,
-							},
-							leptoskit::auth::Device {
-								session: unknown,
-								current: false,
-							},
-						],
-					);
-				},
-				true,
-				|screens| screens.devices.screen(),
-			)
-			.await;
-			for expected in [
-				"This device",
-				"This laptop",
-				"Lost phone",
-				"An unknown device",
-			] {
-				assert!(shown.has(expected), "{}", shown.text());
-			}
-			shown.tap(&Finder::label("Sign out Lost phone")).await;
-			assert!(shown.has(ALERT), "{}", shown.text());
-			for button in ["Sign out of every other device", "Sign out everywhere"] {
-				shown.tap(&Finder::text(button)).await;
-				assert!(shown.has(ALERT));
-			}
-
-			assert!(shown.has("Lost phone"));
+	local(|| async {
+		use leptoskit::auth::client as auth_client;
+		let mut current = session();
+		current.device = "This laptop".into();
+		let mut other = current.clone();
+		other.id = leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000041").unwrap();
+		other.device = "Lost phone".into();
+		let mut unknown = other.clone();
+		unknown.id = leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000042").unwrap();
+		unknown.device = " ".into();
+		let mut shown = show(
+			Some(true),
+			|cache| {
+				cache.set_query_data(
+					&auth_client::devices(),
+					(),
+					vec![
+						leptoskit::auth::Device {
+							session: current,
+							current: true,
+						},
+						leptoskit::auth::Device {
+							session: other,
+							current: false,
+						},
+						leptoskit::auth::Device {
+							session: unknown,
+							current: false,
+						},
+					],
+				);
+			},
+			true,
+			|screens| screens.devices.screen(),
+		)
+		.await;
+		for expected in [
+			"This device",
+			"This laptop",
+			"Lost phone",
+			"An unknown device",
+		] {
+			assert!(shown.has(expected), "{}", shown.text());
 		}
+		shown.tap(&Finder::label("Sign out Lost phone")).await;
+		assert!(shown.has(ALERT), "{}", shown.text());
+		for button in ["Sign out of every other device", "Sign out everywhere"] {
+			shown.tap(&Finder::text(button)).await;
+			assert!(shown.has(ALERT));
+		}
+
+		assert!(shown.has("Lost phone"));
 	})
 	.await;
 }
@@ -1208,13 +1194,11 @@ async fn the_email_step_checks_the_address_before_asking_the_server() {
 
 #[tokio::test]
 async fn a_sign_in_screen_whose_session_cannot_be_read_offers_to_try_again() {
-	local(|| {
-		async {
-			let mut shown = show(None, |_| {}, true, |screens| screens.sign_in.screen()).await;
-			assert!(shown.has(ALERT), "{}", shown.text());
-			shown.tap(&Finder::text("Try again")).await;
-			assert!(shown.has(ALERT), "{}", shown.text());
-		}
+	local(|| async {
+		let mut shown = show(None, |_| {}, true, |screens| screens.sign_in.screen()).await;
+		assert!(shown.has(ALERT), "{}", shown.text());
+		shown.tap(&Finder::text("Try again")).await;
+		assert!(shown.has(ALERT), "{}", shown.text());
 	})
 	.await;
 }
@@ -1293,34 +1277,32 @@ async fn a_signed_in_person_can_sign_out_from_the_sign_in_screen() {
 
 #[tokio::test]
 async fn connected_accounts_fall_back_to_the_address_when_no_name_is_set() {
-	local(|| {
-		async {
-			use leptoskit::auth::client as auth_client;
-			let now = chrono::Utc::now();
-			let shown = show(
-				Some(true),
-				|cache| {
-					seed_security(cache);
-					cache.set_query_data(
-						&auth_client::identities(),
-						(),
-						serde_json::from_value(serde_json::json!([{
-							"id": "00000000-0000-4000-8000-000000000022",
-							"provider": "github",
-							"provider_name": "GitHub",
-							"name": null,
-							"email": "grace@example.com",
-							"created_at": now
-						}]))
-						.unwrap(),
-					);
-				},
-				true,
-				|screens| screens.security.screen(),
-			)
-			.await;
-			assert!(shown.has("grace@example.com"), "{}", shown.text());
-		}
+	local(|| async {
+		use leptoskit::auth::client as auth_client;
+		let now = chrono::Utc::now();
+		let shown = show(
+			Some(true),
+			|cache| {
+				seed_security(cache);
+				cache.set_query_data(
+					&auth_client::identities(),
+					(),
+					serde_json::from_value(serde_json::json!([{
+						"id": "00000000-0000-4000-8000-000000000022",
+						"provider": "github",
+						"provider_name": "GitHub",
+						"name": null,
+						"email": "grace@example.com",
+						"created_at": now
+					}]))
+					.unwrap(),
+				);
+			},
+			true,
+			|screens| screens.security.screen(),
+		)
+		.await;
+		assert!(shown.has("grace@example.com"), "{}", shown.text());
 	})
 	.await;
 }

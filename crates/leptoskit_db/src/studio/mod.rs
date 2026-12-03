@@ -488,12 +488,10 @@ fn browse_of(query: &HashMap<String, String>) -> ops::Browse {
 	let text = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
 	let filter = (!text("column").is_empty())
 		.then(|| {
-			ops::Op::parse(text("op")).map(|op| {
-				ops::Filter {
-					column: text("column").into(),
-					op,
-					value: text("value").into(),
-				}
+			ops::Op::parse(text("op")).map(|op| ops::Filter {
+				column: text("column").into(),
+				op,
+				value: text("value").into(),
 			})
 		})
 		.flatten();
@@ -845,16 +843,14 @@ async fn follow(
 fn summary(invalidation: &Invalidation) -> String {
 	match invalidation {
 		Invalidation::Everything => "everything: changes may have been missed".into(),
-		Invalidation::Rows(tables) => {
-			tables
-				.iter()
-				.map(|rows| {
-					let keys: Vec<String> = rows.keys.iter().map(|key| key.join(", ")).collect();
-					format!("{}: {}", rows.table, keys.join("; "))
-				})
-				.collect::<Vec<_>>()
-				.join(" · ")
-		}
+		Invalidation::Rows(tables) => tables
+			.iter()
+			.map(|rows| {
+				let keys: Vec<String> = rows.keys.iter().map(|key| key.join(", ")).collect();
+				format!("{}: {}", rows.table, keys.join("; "))
+			})
+			.collect::<Vec<_>>()
+			.join(" · "),
 	}
 }
 

@@ -525,8 +525,7 @@ fn signed_main(arms: &str, helpers: &str) -> String {
 
 /// The helpers every CLI's `main` shares: printing a result, and parsing a
 /// `--flag` as JSON.
-const HELPERS: &str =
-	"/// Runs one call and prints its result as pretty JSON.\nasync fn run<T: \
+const HELPERS: &str = "/// Runs one call and prints its result as pretty JSON.\nasync fn run<T: \
 	 serde::Serialize>(outcome: Result<T, api::Error>) -> Result<String, String> {\n\tlet value = \
 	 outcome.map_err(|error| \
 	 error.to_string())?;\n\tserde_json::to_string_pretty(&value).map_err(|error| \

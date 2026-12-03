@@ -733,12 +733,10 @@ mod tests {
 			);
 			key
 		};
-		let pin = |addrs: &[std::net::IpAddr]| {
-			Pinned {
-				host: "push.example.net".to_owned(),
-				port: 443,
-				addrs: addrs.to_vec(),
-			}
+		let pin = |addrs: &[std::net::IpAddr]| Pinned {
+			host: "push.example.net".to_owned(),
+			port: 443,
+			addrs: addrs.to_vec(),
 		};
 
 		let one = pin(&["1.1.1.1".parse().unwrap()]);

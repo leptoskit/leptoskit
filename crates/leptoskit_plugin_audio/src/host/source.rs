@@ -80,11 +80,9 @@ pub enum Encoded {
 impl Encoded {
 	pub fn len(&self) -> Result<u64, Error> {
 		match self {
-			Self::File(path) => {
-				std::fs::metadata(path)
-					.map(|metadata| metadata.len())
-					.map_err(|error| io_error(&error))
-			}
+			Self::File(path) => std::fs::metadata(path)
+				.map(|metadata| metadata.len())
+				.map_err(|error| io_error(&error)),
 			Self::Bytes(bytes) => Ok(bytes.len() as u64),
 		}
 	}

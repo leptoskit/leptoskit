@@ -212,11 +212,9 @@ fn hosts(
 		.values()
 		.map(|host| {
 			let declared = &infra.hosts[&host.name];
-			let runtime = host.container_runtime.map(|runtime| {
-				match runtime {
-					ContainerRuntime::RootlessDocker => "rootless-docker",
-					ContainerRuntime::RootlessPodman => "rootless-podman",
-				}
+			let runtime = host.container_runtime.map(|runtime| match runtime {
+				ContainerRuntime::RootlessDocker => "rootless-docker",
+				ContainerRuntime::RootlessPodman => "rootless-podman",
 			});
 			json!({"name": host.name, "compute": declared.compute, "location": declared.location,
 			"server_type": declared.server_type, "exclusive": host.exclusive,

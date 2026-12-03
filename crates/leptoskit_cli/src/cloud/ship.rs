@@ -153,13 +153,11 @@ pub(super) fn var(command: &VarCommand, args: &CloudArgs, context: &Context) -> 
 	} = target;
 	let client = &context.client;
 	match command {
-		VarCommand::List => {
-			value(client.variables(config::Variables {
-				organization,
-				project,
-				environment,
-			})?)
-		}
+		VarCommand::List => value(client.variables(config::Variables {
+			organization,
+			project,
+			environment,
+		})?),
 		VarCommand::Set { name, value: text } => {
 			value(client.set_variable(config::SetVariable {
 				organization,
@@ -200,39 +198,33 @@ pub(super) fn secret(
 	} = target;
 	let client = &context.client;
 	match command {
-		SecretCommand::List => {
-			value(client.secrets(config::Secrets {
-				organization,
-				project,
-				environment,
-			})?)
-		}
+		SecretCommand::List => value(client.secrets(config::Secrets {
+			organization,
+			project,
+			environment,
+		})?),
 		SecretCommand::Set { name, from_env } => {
 			let text = match from_env {
 				// Never keep `VarError` as a cause: a value that isn't
 				// UTF-8 would be printed in it.
-				Some(variable) => {
-					std::env::var_os(variable)
-						.with_context(|| format!("${variable} isn't set. Export it, then retry."))?
-						.into_string()
-						.map_err(|_| {
-							anyhow::anyhow!(
-								"${variable} isn't UTF-8 text. Encode the value as base64 first."
-							)
-						})?
-				}
-				None => {
-					match stdin()? {
-						SecretInput::Text(text) => text,
-						SecretInput::Terminal => {
-							bail!(
-								"Pipe the value in, such as `printf %s \"$VALUE\" | lk cloud \
+				Some(variable) => std::env::var_os(variable)
+					.with_context(|| format!("${variable} isn't set. Export it, then retry."))?
+					.into_string()
+					.map_err(|_| {
+						anyhow::anyhow!(
+							"${variable} isn't UTF-8 text. Encode the value as base64 first."
+						)
+					})?,
+				None => match stdin()? {
+					SecretInput::Text(text) => text,
+					SecretInput::Terminal => {
+						bail!(
+							"Pipe the value in, such as `printf %s \"$VALUE\" | lk cloud \
 								 secret set {name}`, or pass --from-env <VARIABLE>. A value on \
 								 the command line would stay in your shell's history."
-							)
-						}
+						)
 					}
-				}
+				},
 			};
 			ensure!(
 				!text.is_empty(),
@@ -314,21 +306,17 @@ pub(super) fn domain(
 	} = target;
 	let client = &context.client;
 	match command {
-		DomainCommand::List => {
-			value(client.domains(domains::Domains {
-				organization,
-				project,
-				environment,
-			})?)
-		}
-		DomainCommand::Add { hostname } => {
-			value(client.attach_domain(domains::AttachDomain {
-				organization,
-				project,
-				environment,
-				hostname: hostname.clone(),
-			})?)
-		}
+		DomainCommand::List => value(client.domains(domains::Domains {
+			organization,
+			project,
+			environment,
+		})?),
+		DomainCommand::Add { hostname } => value(client.attach_domain(domains::AttachDomain {
+			organization,
+			project,
+			environment,
+			hostname: hostname.clone(),
+		})?),
 		DomainCommand::Verify { hostname } => {
 			value(client.verify_domain(domains::VerifyDomain {
 				organization,
@@ -399,27 +387,21 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 	} = target;
 	let client = &context.client;
 	match command {
-		DbCommand::Show => {
-			value(client.database(databases::Database {
-				organization,
-				project,
-				environment,
-			})?)
-		}
-		DbCommand::Backups => {
-			value(client.database_backups(databases::DatabaseBackups {
-				organization,
-				project,
-				environment,
-			})?)
-		}
-		DbCommand::Backup => {
-			value(client.create_backup(databases::CreateBackup {
-				organization,
-				project,
-				environment,
-			})?)
-		}
+		DbCommand::Show => value(client.database(databases::Database {
+			organization,
+			project,
+			environment,
+		})?),
+		DbCommand::Backups => value(client.database_backups(databases::DatabaseBackups {
+			organization,
+			project,
+			environment,
+		})?),
+		DbCommand::Backup => value(client.create_backup(databases::CreateBackup {
+			organization,
+			project,
+			environment,
+		})?),
 		DbCommand::Restore {
 			backup,
 			confirm: confirmation,

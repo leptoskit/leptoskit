@@ -422,12 +422,10 @@ impl Reader<'_> {
 			0 => Ok(Dimension::Auto),
 			1 => Ok(Dimension::Points(self.f32()?)),
 			2 => Ok(Dimension::Percent(self.f32()?)),
-			code => {
-				Err(PackedStyleError::InvalidCode {
-					field: field.trailing_zeros() as u8,
-					code,
-				})
-			}
+			code => Err(PackedStyleError::InvalidCode {
+				field: field.trailing_zeros() as u8,
+				code,
+			}),
 		}
 	}
 

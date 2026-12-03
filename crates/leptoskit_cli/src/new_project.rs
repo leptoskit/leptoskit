@@ -29,7 +29,7 @@ const NATIVE_PLATFORMS: [&str; 6] = ["ios", "android", "macos", "windows", "linu
 /// Rustup channel new apps pin. Keep aligned with the repository
 /// `rust-toolchain.toml` so `--sdk-path` builds and `edition = "2024"` work
 /// even when the machine's default toolchain is older.
-const APP_RUST_TOOLCHAIN_CHANNEL: &str = "nightly-2026-10-21";
+const APP_RUST_TOOLCHAIN_CHANNEL: &str = "1.98.0";
 
 /// Writes a new application workspace, depending on the published SDK.
 ///
@@ -247,11 +247,9 @@ pub(crate) fn run_configured(options: NewAppOptions<'_>) -> Result<()> {
 		app.platforms.push(Platform::Extension);
 	}
 
-	let cloud_config = cloud.then(|| {
-		leptoskit_config::cloud::CloudConfig {
-			database: database.map(|_| leptoskit_config::cloud::CloudDatabase::default()),
-			..leptoskit_config::cloud::CloudConfig::default()
-		}
+	let cloud_config = cloud.then(|| leptoskit_config::cloud::CloudConfig {
+		database: database.map(|_| leptoskit_config::cloud::CloudDatabase::default()),
+		..leptoskit_config::cloud::CloudConfig::default()
 	});
 
 	let config = LeptoskitConfig {
@@ -290,11 +288,9 @@ pub(crate) fn run_configured(options: NewAppOptions<'_>) -> Result<()> {
 				NativeConfig::default()
 			}
 		},
-		db: database.map(|dialect| {
-			DbConfig {
-				dialect,
-				..DbConfig::default()
-			}
+		db: database.map(|dialect| DbConfig {
+			dialect,
+			..DbConfig::default()
 		}),
 		extension: extension.then(|| extension_config(name)),
 		auth: auth.then(AuthConfig::default),
@@ -885,11 +881,12 @@ fn database_files(
 			.replace("__NAME__", name)
 			.replace("__CRATE__", &crate_name)
 	};
-	let mut replace = |path: String, contents: String| {
-		match files.iter_mut().find(|(existing, _)| *existing == path) {
-			Some(entry) => entry.1 = contents,
-			None => files.push((path, contents)),
-		}
+	let mut replace = |path: String, contents: String| match files
+		.iter_mut()
+		.find(|(existing, _)| *existing == path)
+	{
+		Some(entry) => entry.1 = contents,
+		None => files.push((path, contents)),
 	};
 
 	let (server, operations, tables) = if auth {
@@ -1241,12 +1238,10 @@ fn server_manifest(
 	let router = sdk_dependency("leptoskit_router", sdk, &[])?;
 
 	let (database_member, database_dependency) = match db {
-		Some(_) => {
-			(
-				format!(", \"{name}_db\""),
-				format!("{name}_db = {{ path = \"{name}_db\", features = [\"server\"] }}\n"),
-			)
-		}
+		Some(_) => (
+			format!(", \"{name}_db\""),
+			format!("{name}_db = {{ path = \"{name}_db\", features = [\"server\"] }}\n"),
+		),
 		None => (String::new(), String::new()),
 	};
 	let native_members = if native_hosts {
@@ -1798,13 +1793,11 @@ mod tests {
 				let body = syntax
 					.items
 					.into_iter()
-					.find_map(|item| {
-						match item {
-							syn::Item::Fn(function) if function.sig.ident == entry => {
-								Some(function.block)
-							}
-							_ => None,
+					.find_map(|item| match item {
+						syn::Item::Fn(function) if function.sig.ident == entry => {
+							Some(function.block)
 						}
+						_ => None,
 					})
 					.expect("browser entrypoint");
 				let directory = tempfile::tempdir().unwrap();

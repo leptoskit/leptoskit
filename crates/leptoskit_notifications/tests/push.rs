@@ -208,13 +208,11 @@ impl Boundary for Mock {
 
 		Box::pin(async move {
 			match scripted {
-				Scripted::Reply(status, headers, body) => {
-					Ok(WireResponse {
-						status,
-						headers,
-						body: body.into_bytes(),
-					})
-				}
+				Scripted::Reply(status, headers, body) => Ok(WireResponse {
+					status,
+					headers,
+					body: body.into_bytes(),
+				}),
 				Scripted::Wire(error) => Err(error),
 				Scripted::Hold(status, headers, body) => {
 					// Subscribe before counting ourselves held, so a
@@ -233,13 +231,11 @@ impl Boundary for Mock {
 						body: body.into_bytes(),
 					})
 				}
-				Scripted::Default => {
-					Ok(WireResponse {
-						status: 200,
-						headers: Vec::new(),
-						body: Vec::new(),
-					})
-				}
+				Scripted::Default => Ok(WireResponse {
+					status: 200,
+					headers: Vec::new(),
+					body: Vec::new(),
+				}),
 			}
 		})
 	}
@@ -2744,13 +2740,11 @@ async fn transient_failures_retry_and_recover() {
 		}
 
 		match index {
-			0 => {
-				Scripted::Reply(
-					429,
-					vec![("retry-after".to_owned(), "1".to_owned())],
-					json!({ "reason": "TooManyRequests" }).to_string(),
-				)
-			}
+			0 => Scripted::Reply(
+				429,
+				vec![("retry-after".to_owned(), "1".to_owned())],
+				json!({ "reason": "TooManyRequests" }).to_string(),
+			),
 			1 => Scripted::Reply(503, Vec::new(), String::new()),
 			_ => Scripted::Default,
 		}

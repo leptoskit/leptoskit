@@ -297,24 +297,18 @@ mod tests {
 	async fn refused(step: Step, auth: &Auth, request: &RequestInfo) -> bool {
 		match step {
 			Step::CodeSent => limited(auth.send_email_code("ada@example.com", request).await),
-			Step::CodeChecked => {
-				limited(
-					auth.verify_email_code("ada@example.com", "AAAA-AAAA", request)
-						.await,
-				)
-			}
-			Step::PasswordTried => {
-				limited(
-					auth.sign_in_with_password("ada@example.com", "a wrong password", request)
-						.await,
-				)
-			}
-			Step::PasswordReset => {
-				limited(
-					auth.reset_password("ada@example.com", "AAAA-AAAA", "short", request)
-						.await,
-				)
-			}
+			Step::CodeChecked => limited(
+				auth.verify_email_code("ada@example.com", "AAAA-AAAA", request)
+					.await,
+			),
+			Step::PasswordTried => limited(
+				auth.sign_in_with_password("ada@example.com", "a wrong password", request)
+					.await,
+			),
+			Step::PasswordReset => limited(
+				auth.reset_password("ada@example.com", "AAAA-AAAA", "short", request)
+					.await,
+			),
 			Step::PasskeyStarted => limited(auth.begin_passkey_sign_in(request).await),
 			Step::PasskeyFinished => {
 				// Nothing of the answer is read before the limit.
@@ -342,12 +336,10 @@ mod tests {
 			Step::ProviderStarted => {
 				limited(auth.start_provider("github", None, None, request).await)
 			}
-			Step::SecondStepFinished => {
-				limited(
-					auth.complete_sign_in(&SessionToken::new("unissued"), "123456", request)
-						.await,
-				)
-			}
+			Step::SecondStepFinished => limited(
+				auth.complete_sign_in(&SessionToken::new("unissued"), "123456", request)
+					.await,
+			),
 			Step::SteppedUp => {
 				let me = SignedIn {
 					account: Id::new(),

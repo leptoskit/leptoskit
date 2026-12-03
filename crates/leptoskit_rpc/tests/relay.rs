@@ -211,12 +211,13 @@ async fn subscribe(socket: &mut Socket) -> Vec<String> {
 }
 
 fn titles(transition: &Transition) -> Option<Vec<String>> {
-	transition.updates.iter().find_map(|update| {
-		match &update.update {
+	transition
+		.updates
+		.iter()
+		.find_map(|update| match &update.update {
 			Update::Ok(value) => serde_json::from_value(value.clone()).ok(),
 			_ => None,
-		}
-	})
+		})
 }
 
 /// Reads transitions until one shows `count` notes, checking each comes
@@ -400,11 +401,9 @@ async fn committed_versions(db: &Db, after: i64) -> Vec<i64> {
 	.await
 	.unwrap()
 	.into_iter()
-	.map(|row| {
-		match row[0] {
-			DbValue::Int(version) => version,
-			ref other => panic!("{other:?}"),
-		}
+	.map(|row| match row[0] {
+		DbValue::Int(version) => version,
+		ref other => panic!("{other:?}"),
 	})
 	.collect()
 }

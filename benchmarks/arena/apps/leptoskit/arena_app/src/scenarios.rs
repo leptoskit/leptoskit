@@ -38,12 +38,10 @@ pub async fn launch(arena: Arena) {
 
 	match host.scenario().await {
 		Ok(None) => arena.update(|model| model.screen = Screen::Home),
-		Ok(Some(id)) => {
-			match Scenario::parse(&id) {
-				Some(scenario) => run(host, arena, scenario).await,
-				None => arena.update(|model| fail(model, format!("unknown scenario `{id}`"))),
-			}
-		}
+		Ok(Some(id)) => match Scenario::parse(&id) {
+			Some(scenario) => run(host, arena, scenario).await,
+			None => arena.update(|model| fail(model, format!("unknown scenario `{id}`"))),
+		},
 		Err(error) => arena.update(|model| fail(model, error)),
 	}
 }
@@ -128,7 +126,7 @@ async fn mount(host: Host, arena: &Arena) -> Result<Report, String> {
 		);
 		update.push(
 			step(host, arena, Change::Labels, |cards| {
-				for card in cards.iter().filter(|card| card.number % 10 == 0) {
+				for card in cards.iter().filter(|card| card.number.is_multiple_of(10)) {
 					card.marked.set(true);
 				}
 			})
@@ -226,13 +224,11 @@ async fn step(
 /// titles.
 fn check_cards(arena: &Arena) -> Result<(), String> {
 	let expected = match &arena.read().screen {
-		Screen::Cards(cards) => {
-			cards
-				.get()
-				.iter()
-				.map(routes::cards::title)
-				.collect::<Vec<_>>()
-		}
+		Screen::Cards(cards) => cards
+			.get()
+			.iter()
+			.map(routes::cards::title)
+			.collect::<Vec<_>>(),
 		_ => return Err("mount lost its cards".to_owned()),
 	};
 

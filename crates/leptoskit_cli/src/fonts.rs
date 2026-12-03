@@ -111,22 +111,18 @@ fn check_face(path: &Path) -> Result<()> {
 /// declares no fonts gets an empty manifest, so hosts never look further.
 pub(crate) fn manifest(config: &LeptoskitConfig) -> Result<Vec<u8>> {
 	let families = families(config)
-		.map(|(name, family, font)| {
-			ManifestFamily {
-				name,
-				family,
-				faces: font
-					.faces
-					.iter()
-					.map(|face| {
-						ManifestFace {
-							file: &face.file,
-							weight: face.weight.range(),
-							italic: face.style == FontStyleConfig::Italic,
-						}
-					})
-					.collect(),
-			}
+		.map(|(name, family, font)| ManifestFamily {
+			name,
+			family,
+			faces: font
+				.faces
+				.iter()
+				.map(|face| ManifestFace {
+					file: &face.file,
+					weight: face.weight.range(),
+					italic: face.style == FontStyleConfig::Italic,
+				})
+				.collect(),
 		})
 		.collect();
 

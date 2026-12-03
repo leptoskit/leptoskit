@@ -135,11 +135,9 @@ fn box_children(host: &WasmHost<HeadlessBackend>) -> Vec<leptoskit_yoga::NodeId>
 fn rebuilt(mutations: &[Mutation]) -> Vec<leptoskit_yoga::NodeId> {
 	mutations
 		.iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { id, .. } | Mutation::UpdateProps { id, .. } => Some(*id),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { id, .. } | Mutation::UpdateProps { id, .. } => Some(*id),
+			_ => None,
 		})
 		.collect()
 }

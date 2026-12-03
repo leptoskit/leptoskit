@@ -493,11 +493,9 @@ mod tests {
 
 	#[test]
 	fn changes_read_as_verbs() {
-		let change = |address: &str, actions: &[&str]| {
-			Change {
-				address: address.to_owned(),
-				actions: actions.iter().map(|action| (*action).to_owned()).collect(),
-			}
+		let change = |address: &str, actions: &[&str]| Change {
+			address: address.to_owned(),
+			actions: actions.iter().map(|action| (*action).to_owned()).collect(),
 		};
 		assert_eq!(change("hcloud_server.web[1]", &["create"]).verb(), "create");
 		assert_eq!(

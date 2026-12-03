@@ -373,11 +373,9 @@ impl Checker<'_> {
 			.iter()
 			.position(|call| matches!(call, Call::Child(_)));
 		let late = first_child.and_then(|first| {
-			tree.calls[first..].iter().find_map(|call| {
-				match call {
-					Call::Attribute(attribute) => Some(attribute),
-					Call::Child(_) => None,
-				}
+			tree.calls[first..].iter().find_map(|call| match call {
+				Call::Attribute(attribute) => Some(attribute),
+				Call::Child(_) => None,
 			})
 		});
 		let Some(attribute) = late else {
@@ -526,12 +524,10 @@ fn returns_view(output: &ReturnType) -> bool {
 	};
 
 	match &**ty {
-		Type::ImplTrait(implementation) => {
-			implementation.bounds.iter().any(|bound| {
-				matches!(bound, TypeParamBound::Trait(bound)
+		Type::ImplTrait(implementation) => implementation.bounds.iter().any(|bound| {
+			matches!(bound, TypeParamBound::Trait(bound)
 					if bound.path.segments.last().is_some_and(|segment| segment.ident == "IntoView"))
-			})
-		}
+		}),
 		Type::Path(path) => {
 			path.qself.is_none()
 				&& path

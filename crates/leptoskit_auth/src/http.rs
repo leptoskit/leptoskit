@@ -1256,11 +1256,9 @@ async fn session(
 	Extension(current): Extension<CurrentSession>,
 ) -> Result<Json<SessionResponse>, AuthError> {
 	let session = match current.signed_in.or(current.enrolling) {
-		Some(me) => {
-			Session::find(&auth.inner.db, me.session)
-				.await?
-				.map(PublicSession::from)
-		}
+		Some(me) => Session::find(&auth.inner.db, me.session)
+			.await?
+			.map(PublicSession::from),
 		None => None,
 	};
 
@@ -1823,12 +1821,10 @@ impl Auth {
 		};
 
 		let (outcome, cookie) = match result {
-			crate::ProviderResult::SignedIn(sign_in) => {
-				(
-					ProviderOutcome::SignedIn,
-					Some(self.session_cookie(&sign_in.token)),
-				)
-			}
+			crate::ProviderResult::SignedIn(sign_in) => (
+				ProviderOutcome::SignedIn,
+				Some(self.session_cookie(&sign_in.token)),
+			),
 			crate::ProviderResult::SecondFactor(challenge) => {
 				let lifetime = (challenge.expires_at - leptoskit_db::now())
 					.num_seconds()
@@ -2067,13 +2063,11 @@ impl Auth {
 					}),
 				}
 			}
-			crate::ProviderResult::Outcome(outcome) => {
-				ProviderFinished {
-					outcome,
-					signed_in: None,
-					second_factor: None,
-				}
-			}
+			crate::ProviderResult::Outcome(outcome) => ProviderFinished {
+				outcome,
+				signed_in: None,
+				second_factor: None,
+			},
 		};
 
 		Ok(Json(finished))

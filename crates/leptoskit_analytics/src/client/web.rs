@@ -103,11 +103,9 @@ pub fn init(options: Options) {
 	let stored = options.persist.then(|| read(ID_KEY)).flatten();
 	let identity = stored.and_then(|stored| {
 		let (kind, id) = stored.split_once(':')?;
-		(!id.is_empty()).then(|| {
-			Identity {
-				distinct_id: id.into(),
-				identified: kind == "i",
-			}
+		(!id.is_empty()).then(|| Identity {
+			distinct_id: id.into(),
+			identified: kind == "i",
 		})
 	});
 	let context = context();

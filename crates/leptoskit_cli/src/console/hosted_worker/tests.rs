@@ -398,8 +398,7 @@ fn a_claimed_value_must_be_a_valid_job_for_this_project() {
 		std::fs::metadata(data.path().join("worker.json"))
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o777,
+			.mode() & 0o777,
 		0o600
 	);
 	assert!(data.path().join("service.lock").exists());
@@ -683,8 +682,7 @@ fn pairing_stores_a_private_credential_bound_to_this_installation() {
 		std::fs::metadata(fixture.credential())
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o777,
+			.mode() & 0o777,
 		0o600
 	);
 

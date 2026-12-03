@@ -206,20 +206,18 @@ impl Connection {
 	async fn next(&mut self) -> Option<ServerFrame> {
 		tokio::time::timeout(WAIT, async {
 			match self {
-				Self::Socket { socket, .. } => {
-					loop {
-						match socket.next().await? {
-							Ok(Message::Text(text)) => {
-								return Some(serde_json::from_str(&text).unwrap());
-							}
-							Ok(Message::Ping(bytes)) => {
-								socket.send(Message::Pong(bytes)).await.unwrap();
-							}
-							Ok(Message::Close(_)) | Err(_) => return None,
-							_ => {}
+				Self::Socket { socket, .. } => loop {
+					match socket.next().await? {
+						Ok(Message::Text(text)) => {
+							return Some(serde_json::from_str(&text).unwrap());
 						}
+						Ok(Message::Ping(bytes)) => {
+							socket.send(Message::Pong(bytes)).await.unwrap();
+						}
+						Ok(Message::Close(_)) | Err(_) => return None,
+						_ => {}
 					}
-				}
+				},
 				Self::Sse { body, buffered } => next_event(body, buffered).await,
 			}
 		})

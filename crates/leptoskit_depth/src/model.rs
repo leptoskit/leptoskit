@@ -211,11 +211,9 @@ fn input_size(model: &TypedModel) -> Result<(usize, usize), Error> {
 
 	match *shape {
 		[1, 3, height, width] if height > 0 && width > 0 => Ok((width, height)),
-		_ => {
-			Err(Error::Model(format!(
-				"its input is {shape:?}, not [1, 3, height, width]"
-			)))
-		}
+		_ => Err(Error::Model(format!(
+			"its input is {shape:?}, not [1, 3, height, width]"
+		))),
 	}
 }
 

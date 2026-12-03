@@ -358,11 +358,9 @@ mod tests {
 			release,
 		};
 		let unbounded = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-		let style = |font_size| {
-			TextStyle {
-				line_height: Some(30.0),
-				..TextStyle::new(font_size, FontWeight::Regular)
-			}
+		let style = |font_size| TextStyle {
+			line_height: Some(30.0),
+			..TextStyle::new(font_size, FontWeight::Regular)
 		};
 
 		// The host scales each line of 30 points by 1.5: layout reserves the

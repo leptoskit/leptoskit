@@ -345,13 +345,13 @@ fn factory_validates_strict_host_policy_without_a_runtime_or_process() {
 #[test]
 fn the_factory_needs_exactly_the_options_the_build_requires() {
 	let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
-	let required: Vec<&str> = manifest["package"]["metadata"]["leptoskit"]["runtime"]
-		["required-options"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.map(|option| option.as_str().unwrap())
-		.collect();
+	let required: Vec<&str> =
+		manifest["package"]["metadata"]["leptoskit"]["runtime"]["required-options"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|option| option.as_str().unwrap())
+			.collect();
 	// The least an app can set.
 	let least = json!({
 		"commands": { "fixture": {

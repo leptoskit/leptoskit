@@ -99,14 +99,12 @@ fn with_scene<T>(id: SceneId, action: impl FnOnce(&mut PageScene) -> T) -> Optio
 			return None;
 		}
 
-		let scene = page.scenes.entry(id).or_insert_with(|| {
-			PageScene {
-				world: Some(World::new()),
-				renderer: None,
-				waiters: Vec::new(),
-				canvases: Vec::new(),
-				time: None,
-			}
+		let scene = page.scenes.entry(id).or_insert_with(|| PageScene {
+			world: Some(World::new()),
+			renderer: None,
+			waiters: Vec::new(),
+			canvases: Vec::new(),
+			time: None,
 		});
 		Some(action(scene))
 	})

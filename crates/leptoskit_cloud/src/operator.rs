@@ -286,33 +286,28 @@ impl ClusterPostgres {
 	#[must_use]
 	pub fn resolve_shard(&self, shard: Option<&str>) -> Option<ResolvedPostgres<'_>> {
 		match shard {
-			None | Some("shared") => {
-				Some(ResolvedPostgres {
-					shard: None,
+			None | Some("shared") => Some(ResolvedPostgres {
+				shard: None,
+				namespace: &self.namespace,
+				host: &self.host,
+				port: self.port,
+				tls: self.tls,
+				pooler_host: self.pooler_host.as_deref(),
+				pooler_port: self.pooler_port,
+			}),
+			Some(name) => self
+				.shards
+				.iter()
+				.find(|entry| entry.name == name)
+				.map(|entry| ResolvedPostgres {
+					shard: Some(entry.name.as_str()),
 					namespace: &self.namespace,
-					host: &self.host,
-					port: self.port,
+					host: &entry.host,
+					port: entry.port,
 					tls: self.tls,
-					pooler_host: self.pooler_host.as_deref(),
-					pooler_port: self.pooler_port,
-				})
-			}
-			Some(name) => {
-				self.shards
-					.iter()
-					.find(|entry| entry.name == name)
-					.map(|entry| {
-						ResolvedPostgres {
-							shard: Some(entry.name.as_str()),
-							namespace: &self.namespace,
-							host: &entry.host,
-							port: entry.port,
-							tls: self.tls,
-							pooler_host: entry.pooler_host.as_deref(),
-							pooler_port: entry.pooler_port,
-						}
-					})
-			}
+					pooler_host: entry.pooler_host.as_deref(),
+					pooler_port: entry.pooler_port,
+				}),
 		}
 	}
 
@@ -547,7 +542,7 @@ pub async fn reconcile(
 	job: Uuid,
 	found: Reconciliation,
 ) -> rpc::Result<JobSummary> {
-	crate::server::operator::reconcile(cx, job, found).await
+	Box::pin(crate::server::operator::reconcile(cx, job, found)).await
 }
 
 /// What every cloud invite code starts with.

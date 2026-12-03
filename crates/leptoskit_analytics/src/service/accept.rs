@@ -164,15 +164,13 @@ pub fn batch(
 				schema_id,
 				values,
 				properties,
-			} => {
-				match catalogue.resolve(&name, schema_id, values, properties) {
-					Ok(properties) => Body::Event { name, properties },
-					Err(reason) => {
-						accepted.refused.push(refused(index, reason));
-						continue;
-					}
+			} => match catalogue.resolve(&name, schema_id, values, properties) {
+				Ok(properties) => Body::Event { name, properties },
+				Err(reason) => {
+					accepted.refused.push(refused(index, reason));
+					continue;
 				}
-			}
+			},
 			other => other,
 		};
 		let context_id = if let Some(context) = contexts.get(entry.context as usize) {
@@ -470,11 +468,10 @@ fn json(value: wire::Value) -> Json {
 			serde_json::Number::from_f64(value).map_or(Json::Null, Json::Number)
 		}
 		wire::Value::Text(value) => Json::String(value),
-		wire::Value::Time(millis) => {
-			DateTime::<Utc>::from_timestamp_millis(millis).map_or(Json::Null, |time| {
+		wire::Value::Time(millis) => DateTime::<Utc>::from_timestamp_millis(millis)
+			.map_or(Json::Null, |time| {
 				Json::String(time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-			})
-		}
+			}),
 		wire::Value::List(items) => Json::Array(items.into_iter().map(json).collect()),
 		wire::Value::Map(map) => object(map),
 	}

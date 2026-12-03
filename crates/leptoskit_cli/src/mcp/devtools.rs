@@ -688,18 +688,14 @@ fn inspect_tree(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<S
 	let index = Index::new(&tree);
 
 	let root = match arguments.get("root") {
-		Some(argument) => {
-			index
-				.find(argument)
-				.ok_or_else(|| format!("no node {argument} in this session's tree"))?
-		}
-		None => {
-			index
-				.nodes
-				.get(&tree.root)
-				.copied()
-				.ok_or("the tree has no root node")?
-		}
+		Some(argument) => index
+			.find(argument)
+			.ok_or_else(|| format!("no node {argument} in this session's tree"))?,
+		None => index
+			.nodes
+			.get(&tree.root)
+			.copied()
+			.ok_or("the tree has no root node")?,
 	};
 
 	let depth = arguments

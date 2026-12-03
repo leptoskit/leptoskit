@@ -45,12 +45,10 @@ pub(crate) fn encode<T: Serialize + ?Sized>(value: &T) -> Value {
 
 	match serde_json::to_value(value) {
 		Ok(json) => Value::from_json(type_name, json),
-		Err(error) => {
-			Value::from_json(
-				type_name,
-				serde_json::json!({ "error": format!("can't be shown: {error}") }),
-			)
-		}
+		Err(error) => Value::from_json(
+			type_name,
+			serde_json::json!({ "error": format!("can't be shown: {error}") }),
+		),
 	}
 }
 

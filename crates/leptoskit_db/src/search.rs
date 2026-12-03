@@ -271,12 +271,10 @@ impl<T: Searchable> Search<T> {
 				let highlights = extra
 					.by_ref()
 					.take(marks)
-					.map(|value| {
-						match value {
-							Value::Text(text) => Ok(Highlighted::parse(&text)),
-							Value::Null => Ok(Highlighted::default()),
-							_ => Err(decode("a highlight isn't text")),
-						}
+					.map(|value| match value {
+						Value::Text(text) => Ok(Highlighted::parse(&text)),
+						Value::Null => Ok(Highlighted::default()),
+						_ => Err(decode("a highlight isn't text")),
 					})
 					.collect::<Result<Vec<_>>>()?;
 

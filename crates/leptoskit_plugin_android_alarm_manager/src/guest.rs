@@ -22,11 +22,9 @@ impl AndroidAlarmManager {
 	/// Resolves the installed host plugin. Fails with
 	/// [`Error::Unavailable`] everywhere but Android.
 	pub fn new() -> Result<Self, Error> {
-		leptoskit_bridge::guest::Client::new(NAME).map(|client| {
-			Self {
-				client,
-				cursor: Cell::new(0),
-			}
+		leptoskit_bridge::guest::Client::new(NAME).map(|client| Self {
+			client,
+			cursor: Cell::new(0),
 		})
 	}
 

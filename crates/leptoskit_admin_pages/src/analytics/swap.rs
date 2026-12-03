@@ -124,10 +124,9 @@ impl Swap {
 					.query_selector(r#"[data-testid="how-toggle"][aria-expanded="true"]"#)
 					.ok()
 					.flatten()
-					.is_some()
-				|| document.active_element().is_some_and(|element| {
-					matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA")
-				});
+					.is_some() || document
+				.active_element()
+				.is_some_and(|element| matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA"));
 
 			if busy {
 				return;
@@ -150,12 +149,10 @@ impl Swap {
 
 	/// The page's address, without its query.
 	fn path(&self) -> Option<String> {
-		self.page.with_untracked(|page| {
-			match page {
-				Page::Insight(insight) => Some(insight.path.clone()),
-				Page::Web(_) => Some(crate::pages::web_path()),
-				_ => None,
-			}
+		self.page.with_untracked(|page| match page {
+			Page::Insight(insight) => Some(insight.path.clone()),
+			Page::Web(_) => Some(crate::pages::web_path()),
+			_ => None,
 		})
 	}
 
@@ -219,11 +216,9 @@ impl Swap {
 			};
 
 			let tab = self.workings.ask.get_untracked();
-			let change = self.page.with_untracked(|page| {
-				match page {
-					Page::Insight(before) => mark(&before.drawer, &mut next.drawer, &tab),
-					_ => None,
-				}
+			let change = self.page.with_untracked(|page| match page {
+				Page::Insight(before) => mark(&before.drawer, &mut next.drawer, &tab),
+				_ => None,
 			});
 			let drawer = next.drawer.id.clone();
 			let title = format!(

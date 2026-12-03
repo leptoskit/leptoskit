@@ -552,11 +552,9 @@ pub(crate) async fn jobs(
 ) -> rpc::Result<Vec<JobSummary>> {
 	operator(cx.db(), cx.context()).await?;
 	let rows = Job::query()
-		.filter(|job| {
-			match state {
-				Some(state) => job.state.eq(state),
-				None => job.state.ne(JobState::Done) & job.state.ne(JobState::Abandoned),
-			}
+		.filter(|job| match state {
+			Some(state) => job.state.eq(state),
+			None => job.state.ne(JobState::Done) & job.state.ne(JobState::Abandoned),
 		})
 		.order_by(|job| job.created_at.desc())
 		.limit(MAX_JOBS)
@@ -640,35 +638,31 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	}
 
 	let organization = match &args.organization {
-		Some(slug) => {
-			Some(
-				Organization::query()
-					.filter(|row| row.slug.eq(slug.as_str()))
-					.first(cx.tx())
-					.await?
-					.ok_or_else(|| {
-						rpc::Error::not_found(format!(
-							"organization_not_found: there is no organisation `{slug}`"
-						))
-					})?,
-			)
-		}
+		Some(slug) => Some(
+			Organization::query()
+				.filter(|row| row.slug.eq(slug.as_str()))
+				.first(cx.tx())
+				.await?
+				.ok_or_else(|| {
+					rpc::Error::not_found(format!(
+						"organization_not_found: there is no organisation `{slug}`"
+					))
+				})?,
+		),
 		None => None,
 	};
 	let cluster = match &args.cluster {
-		Some(name) => {
-			Some(
-				Cluster::query()
-					.filter(|row| row.name.eq(name.as_str()))
-					.first(cx.tx())
-					.await?
-					.ok_or_else(|| {
-						rpc::Error::not_found(format!(
-							"cluster_not_found: there is no cluster `{name}`"
-						))
-					})?,
-			)
-		}
+		Some(name) => Some(
+			Cluster::query()
+				.filter(|row| row.name.eq(name.as_str()))
+				.first(cx.tx())
+				.await?
+				.ok_or_else(|| {
+					rpc::Error::not_found(format!(
+						"cluster_not_found: there is no cluster `{name}`"
+					))
+				})?,
+		),
 		None => None,
 	};
 	let code = format!(

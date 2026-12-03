@@ -155,11 +155,9 @@ fn command_and_path_counts_are_capped() {
 		.sanitized()
 		.commands
 		.iter()
-		.map(|command| {
-			match command {
-				Command::FillPath { path, .. } => path.commands.len(),
-				_ => 0,
-			}
+		.map(|command| match command {
+			Command::FillPath { path, .. } => path.commands.len(),
+			_ => 0,
 		})
 		.sum();
 	assert_eq!(total, MAX_SCENE_PATH_COMMANDS);

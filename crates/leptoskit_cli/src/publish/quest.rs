@@ -23,8 +23,7 @@ pub const APP_SECRET: &str = "LEPTOSKIT_PUBLISH_QUEST_APP_SECRET";
 /// Alternative credential: an Oculus platform utility user token.
 pub const TOKEN: &str = "LEPTOSKIT_PUBLISH_QUEST_TOKEN";
 /// Where to obtain the Meta Horizon Store upload credential.
-pub const AUTH_HOW: &str =
-	"open the Meta Horizon Developer Dashboard (https://developers.meta.com/horizon/manage/), \
+pub const AUTH_HOW: &str = "open the Meta Horizon Developer Dashboard (https://developers.meta.com/horizon/manage/), \
 	 select your app, open Development -> API, and copy the App Secret — or set \
 	 LEPTOSKIT_PUBLISH_QUEST_TOKEN to an Oculus platform utility user token";
 /// Optional environment override for the `ovr-platform-util` executable path.

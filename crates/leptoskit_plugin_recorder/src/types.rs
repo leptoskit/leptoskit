@@ -327,13 +327,11 @@ impl Status {
 					reason: Some(reason),
 				})
 			}
-			(None, _) => {
-				Ok(Self {
-					state,
-					current_segment_started_at_ms: started_at,
-					reason: None,
-				})
-			}
+			(None, _) => Ok(Self {
+				state,
+				current_segment_started_at_ms: started_at,
+				reason: None,
+			}),
 			_ => Err(Error::InvalidArgument),
 		}
 	}

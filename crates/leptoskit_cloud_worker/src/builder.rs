@@ -923,8 +923,7 @@ pub async fn upload_staged_web_assets(
 			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
 			|| entry.path.split('/').any(|part| {
 				part.is_empty()
-					|| part == "."
-					|| part == ".."
+					|| part == "." || part == ".."
 					|| part.contains(['\\', '?', '#'])
 					|| part.chars().any(char::is_control)
 			}) {
@@ -1345,20 +1344,18 @@ async fn extract_image_assets(
 	.await
 	.map_err(|error| error.to_string())?;
 	let (program, mut args) = match backend {
-		ResolvedBackend::Buildctl(path) => {
-			(
-				path.as_path(),
-				vec![
-					"build".into(),
-					"--frontend".into(),
-					"dockerfile.v0".into(),
-					"--local".into(),
-					format!("context={}", context.display()),
-					"--local".into(),
-					format!("dockerfile={}", context.display()),
-				],
-			)
-		}
+		ResolvedBackend::Buildctl(path) => (
+			path.as_path(),
+			vec![
+				"build".into(),
+				"--frontend".into(),
+				"dockerfile.v0".into(),
+				"--local".into(),
+				format!("context={}", context.display()),
+				"--local".into(),
+				format!("dockerfile={}", context.display()),
+			],
+		),
 		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
 	};
 	if let Some(platform) = ctx.platform {
@@ -1536,29 +1533,23 @@ enum ResolvedBackend {
 
 fn resolve_backend(requested: BuilderBackend) -> Result<ResolvedBackend, String> {
 	match requested {
-		BuilderBackend::Buildctl => {
-			find_on_path("buildctl-daemonless.sh")
-				.or_else(|| find_on_path("buildctl"))
-				.map(ResolvedBackend::Buildctl)
-				.ok_or_else(|| "buildctl-daemonless.sh / buildctl not found on PATH".to_owned())
-		}
-		BuilderBackend::Docker => {
-			find_on_path("docker")
-				.map(|_| ResolvedBackend::Docker)
-				.ok_or_else(|| "docker not found on PATH".to_owned())
-		}
-		BuilderBackend::Auto => {
-			find_on_path("buildctl-daemonless.sh")
-				.or_else(|| find_on_path("buildctl"))
-				.map(ResolvedBackend::Buildctl)
-				.or_else(|| find_on_path("docker").map(|_| ResolvedBackend::Docker))
-				.ok_or_else(|| {
-					"no OCI image builder found on PATH (install rootless buildkit \
+		BuilderBackend::Buildctl => find_on_path("buildctl-daemonless.sh")
+			.or_else(|| find_on_path("buildctl"))
+			.map(ResolvedBackend::Buildctl)
+			.ok_or_else(|| "buildctl-daemonless.sh / buildctl not found on PATH".to_owned()),
+		BuilderBackend::Docker => find_on_path("docker")
+			.map(|_| ResolvedBackend::Docker)
+			.ok_or_else(|| "docker not found on PATH".to_owned()),
+		BuilderBackend::Auto => find_on_path("buildctl-daemonless.sh")
+			.or_else(|| find_on_path("buildctl"))
+			.map(ResolvedBackend::Buildctl)
+			.or_else(|| find_on_path("docker").map(|_| ResolvedBackend::Docker))
+			.ok_or_else(|| {
+				"no OCI image builder found on PATH (install rootless buildkit \
 					 `buildctl-daemonless.sh` / `buildctl`, or `docker buildx`, or supply \
 					 --build-command)"
-						.to_owned()
-				})
-		}
+					.to_owned()
+			}),
 	}
 }
 
@@ -2365,13 +2356,11 @@ mod tests {
 			Method::HEAD => {
 				guard.head_count += 1;
 				match guard.objects.get(&key) {
-					Some(obj) => {
-						(
-							StatusCode::OK,
-							[("content-length", obj.body.len().to_string())],
-						)
-							.into_response()
-					}
+					Some(obj) => (
+						StatusCode::OK,
+						[("content-length", obj.body.len().to_string())],
+					)
+						.into_response(),
 					None => StatusCode::NOT_FOUND.into_response(),
 				}
 			}

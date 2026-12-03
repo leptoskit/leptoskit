@@ -1248,11 +1248,9 @@ impl World {
 			}
 		}
 
-		finished.sort_by_key(|event| {
-			match event {
-				Event::AnimationFinished { node, .. } => *node,
-				_ => NodeId(0),
-			}
+		finished.sort_by_key(|event| match event {
+			Event::AnimationFinished { node, .. } => *node,
+			_ => NodeId(0),
 		});
 
 		for event in finished {
@@ -1322,18 +1320,16 @@ mod tests {
 
 	/// A model whose `root` holds `body` and `head`, with `hat` on the head.
 	fn figure() -> Arc<Asset> {
-		let node = |name: &str, parent: Option<usize>, children: Vec<usize>| {
-			AssetNode {
-				name: name.into(),
-				parent,
-				children,
-				translation: Vec3::ZERO,
-				rotation: Quat::IDENTITY,
-				scale: Vec3::ONE,
-				mesh: None,
-				skin: None,
-				weights: None,
-			}
+		let node = |name: &str, parent: Option<usize>, children: Vec<usize>| AssetNode {
+			name: name.into(),
+			parent,
+			children,
+			translation: Vec3::ZERO,
+			rotation: Quat::IDENTITY,
+			scale: Vec3::ONE,
+			mesh: None,
+			skin: None,
+			weights: None,
 		};
 		let nodes = vec![
 			node("root", None, vec![1, 2]),
@@ -1360,11 +1356,9 @@ mod tests {
 
 	#[test]
 	fn lines_resolve_per_subtree_field_by_field() {
-		let weight = |weight| {
-			PartInk {
-				weight: Some(weight),
-				color: None,
-			}
+		let weight = |weight| PartInk {
+			weight: Some(weight),
+			color: None,
 		};
 		let red = [1.0, 0.0, 0.0];
 		let mut instance = Instance::new(AssetId(1));
@@ -1378,11 +1372,9 @@ mod tests {
 				color: Some(red),
 			},
 		);
-		let red_line = |weight| {
-			PartInk {
-				weight: Some(weight),
-				color: Some(red),
-			}
+		let red_line = |weight| PartInk {
+			weight: Some(weight),
+			color: Some(red),
 		};
 		// The head and the hat under it are red, and keep the whole
 		// model's weight.
@@ -1509,21 +1501,17 @@ mod tests {
 	fn print_material_targets_match_an_exact_name_over_its_base_name() {
 		let mut asset = (*figure()).clone();
 		asset.materials = ["cloth.001", "cloth.002", "cloth"]
-			.map(|name| {
-				crate::asset::Material {
-					name: name.into(),
-					..crate::asset::Material::default()
-				}
+			.map(|name| crate::asset::Material {
+				name: name.into(),
+				..crate::asset::Material::default()
 			})
 			.to_vec();
 		let mut instance = Instance::new(AssetId(1));
 		instance.bind(Arc::new(asset));
-		let print = |lit, hatch_min| {
-			PrintOverride {
-				lit: Some(lit),
-				hatch_min,
-				..PrintOverride::default()
-			}
+		let print = |lit, hatch_min| PrintOverride {
+			lit: Some(lit),
+			hatch_min,
+			..PrintOverride::default()
 		};
 		instance.set_print(
 			PrintTarget::Material("cloth".into()),
@@ -1547,13 +1535,11 @@ mod tests {
 	fn nodes_ease_to_a_transform() {
 		let node = NodeId(1);
 		let there = Transform::from_translation(4.0, 0.0, 0.0);
-		let ease = |transform, seconds, easing| {
-			Op::EaseTransform {
-				node,
-				transform,
-				seconds,
-				easing,
-			}
+		let ease = |transform, seconds, easing| Op::EaseTransform {
+			node,
+			transform,
+			seconds,
+			easing,
 		};
 		let x = |world: &World| world.nodes[&node].transform.translation[0];
 		let mut world = World::new();
@@ -1648,8 +1634,7 @@ mod tests {
 		assert!(
 			Quat::from_array(end.rotation)
 				.dot(Quat::from_array(target.rotation))
-				.abs()
-				> 0.99999,
+				.abs() > 0.99999,
 			"expected final rotation {:?}, got {:?}",
 			target.rotation,
 			end.rotation

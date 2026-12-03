@@ -1104,7 +1104,7 @@ fn nested_chain(
 	let mut current = root;
 
 	for level in 0..depth {
-		let style = if level % 2 == 0 {
+		let style = if level.is_multiple_of(2) {
 			Style::row()
 		} else {
 			Style::default()
@@ -1361,13 +1361,11 @@ fn nowrap_line_fills_the_container_and_ignores_align_content() {
 
 #[test]
 fn reversed_main_axes_lead_with_the_main_start_margin() {
-	let fixed = |margin: leptoskit_yoga::Rect<Dimension>| {
-		Style {
-			width: points(10.0),
-			height: points(10.0),
-			margin,
-			..Style::default()
-		}
+	let fixed = |margin: leptoskit_yoga::Rect<Dimension>| Style {
+		width: points(10.0),
+		height: points(10.0),
+		margin,
+		..Style::default()
 	};
 	let zero = points(0.0);
 

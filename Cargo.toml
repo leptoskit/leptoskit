@@ -277,7 +277,7 @@ leptoskit_build = { path = "crates/leptoskit_build", version = "0.4.0" }
 leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0" }
 leptoskit_canvist = { path = "crates/leptoskit_canvist", version = "0.3.1" }
 leptoskit_cli = { path = "crates/leptoskit_cli", version = "0.4.0" }
-leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0" }
+leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0", default-features = false }
 leptoskit_cloud_notifications = { path = "crates/leptoskit_cloud_notifications", version = "0.4.0" }
 leptoskit_cloud_runtime = { path = "crates/leptoskit_cloud_runtime", version = "0.4.0" }
 leptoskit_cloud_worker = { path = "crates/leptoskit_cloud_worker", version = "0.4.0" }
@@ -482,12 +482,6 @@ unused_lifetimes = "warn"
 unused_macro_rules = "warn"
 unused_qualifications = "warn"
 variant_size_differences = "warn"
-
-# Every publishable crate is declared in `[workspace.dependencies]`, so members
-# name internal crates with `workspace = true`, whether or not a member uses
-# one yet.
-[workspace.lints.cargo]
-unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 # Group lints

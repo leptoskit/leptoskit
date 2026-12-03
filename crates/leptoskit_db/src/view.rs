@@ -102,14 +102,12 @@ pub async fn refresh<V: View>(connection: &impl Connection, concurrently: bool) 
 
 		// Under row-level security the view would keep only the rows its
 		// refresher may read; it keeps every row, as it does without.
-		let bypass = |value: &str| {
-			Statement {
-				sql: "SELECT set_config($1, $2, true)".to_string(),
-				args: vec![
-					crate::Value::Text(leptoskit_db_schema::BYPASS_SETTING.to_string()),
-					crate::Value::Text(value.to_string()),
-				],
-			}
+		let bypass = |value: &str| Statement {
+			sql: "SELECT set_config($1, $2, true)".to_string(),
+			args: vec![
+				crate::Value::Text(leptoskit_db_schema::BYPASS_SETTING.to_string()),
+				crate::Value::Text(value.to_string()),
+			],
 		};
 
 		let restore = match connection.access() {

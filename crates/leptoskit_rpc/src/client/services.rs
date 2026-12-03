@@ -323,13 +323,11 @@ impl Inner {
 			)
 			.await
 		{
-			Ok(value) => {
-				match serde_json::from_value::<Option<crate::ServiceToken>>(value) {
-					Ok(Some(minted)) => Answer::Token(minted),
-					Ok(None) => Answer::None,
-					Err(_) => Answer::Failed,
-				}
-			}
+			Ok(value) => match serde_json::from_value::<Option<crate::ServiceToken>>(value) {
+				Ok(Some(minted)) => Answer::Token(minted),
+				Ok(None) => Answer::None,
+				Err(_) => Answer::Failed,
+			},
 			Err(_) => Answer::Failed,
 		};
 

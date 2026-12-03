@@ -34,16 +34,14 @@ impl GuestLifecycle {
 	pub(super) fn answer(&mut self, request: &Request) -> Option<Result<Bytes, Error>> {
 		match request.method {
 			STATE => Some(Ok(reply(self.state))),
-			CHANGED => {
-				match AppState::decode(&request.payload) {
-					None => Some(Err(Error::InvalidArgument)),
-					Some(from) if from != self.state => Some(Ok(reply(self.state))),
-					Some(from) => {
-						self.waiters.push((request.id, from));
-						None
-					}
+			CHANGED => match AppState::decode(&request.payload) {
+				None => Some(Err(Error::InvalidArgument)),
+				Some(from) if from != self.state => Some(Ok(reply(self.state))),
+				Some(from) => {
+					self.waiters.push((request.id, from));
+					None
 				}
-			}
+			},
 			_ => Some(Err(Error::Unavailable)),
 		}
 	}

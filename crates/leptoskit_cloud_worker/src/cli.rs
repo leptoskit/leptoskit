@@ -407,13 +407,11 @@ pub fn notifications_hub(
 				port,
 			}))
 		}
-		_ => {
-			Err(CommandError::Usage(
-				"the notifications hub needs --notifications-namespace (a namespace's name), \
+		_ => Err(CommandError::Usage(
+			"the notifications hub needs --notifications-namespace (a namespace's name), \
 				 --notifications-host (a host name) and a non-zero --notifications-port together"
-					.to_owned(),
-			))
-		}
+				.to_owned(),
+		)),
 	}
 }
 
@@ -713,76 +711,73 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 	settings.status_every = (arguments.status_interval_seconds > 0)
 		.then(|| Duration::from_secs(arguments.status_interval_seconds));
 
-	let worker = match identity.role {
-		WorkerRole::Notifications => {
-			return Err(CommandError::Usage(
+	let worker =
+		match identity.role {
+			WorkerRole::Notifications => {
+				return Err(CommandError::Usage(
 				"this worker is paired as a notifications hub, which takes no jobs; run it with \
 				 `leptoskit-cloud-notifications`"
 					.to_owned(),
 			));
-		}
-		WorkerRole::Build => {
-			// Build workers always run strictly one job at a time for tenant
-			// isolation, regardless of --concurrency.
-			settings.concurrency = 1;
-			let using_builtin = arguments.build_command.is_none();
-			let (program, args) = if let Some(program) = arguments.build_command {
-				(program, arguments.build_arguments)
-			} else {
-				let self_bin = std::env::current_exe().map_err(|error| {
-					CommandError::Usage(format!(
-						"couldn't locate current executable for built-in build-app: {error}"
+			}
+			WorkerRole::Build => {
+				// Build workers always run strictly one job at a time for tenant
+				// isolation, regardless of --concurrency.
+				settings.concurrency = 1;
+				let using_builtin = arguments.build_command.is_none();
+				let (program, args) = if let Some(program) = arguments.build_command {
+					(program, arguments.build_arguments)
+				} else {
+					let self_bin = std::env::current_exe().map_err(|error| {
+						CommandError::Usage(format!(
+							"couldn't locate current executable for built-in build-app: {error}"
+						))
+					})?;
+					let mut args = vec!["build-app".to_owned()];
+					args.extend(arguments.build_arguments);
+					(self_bin, args)
+				};
+				let pass = effective_build_env(arguments.build_environment, using_builtin);
+				let mut builder = CommandBuilder::new(program, args)
+					.pass(pass)
+					.sandbox(arguments.build_sandbox)
+					.timeout(Duration::from_secs(
+						arguments.build_timeout_minutes.saturating_mul(60),
 					))
-				})?;
-				let mut args = vec!["build-app".to_owned()];
-				args.extend(arguments.build_arguments);
-				(self_bin, args)
-			};
-			let pass = effective_build_env(arguments.build_environment, using_builtin);
-			let mut builder = CommandBuilder::new(program, args)
-				.pass(pass)
-				.sandbox(arguments.build_sandbox)
-				.timeout(Duration::from_secs(
-					arguments.build_timeout_minutes.saturating_mul(60),
-				))
-				.cache_idle(crate::command::days(arguments.build_cache_idle_days))
-				.cache_max_used(arguments.build_cache_max_used_percent)
-				.cache_max_mib(arguments.build_cache_max_mib);
-			if let Some(cache_dir) = arguments.build_cache_dir {
-				builder = builder.cache_dir(cache_dir);
-			}
-			// Offered publishes, it must be able to run them: one it can't
-			// would hold its organisation's credentials and then fail.
-			if arguments.publish_command.is_none()
-				&& identity
-					.capabilities
-					.iter()
-					.any(|capability| capability == leptoskit_cloud::workers::PUBLISH_CAPABILITY)
-			{
-				return Err(CommandError::Usage(
-					"this worker paired with the `publish` capability, so it needs \
+					.cache_idle(crate::command::days(arguments.build_cache_idle_days))
+					.cache_max_used(arguments.build_cache_max_used_percent)
+					.cache_max_mib(arguments.build_cache_max_mib);
+				if let Some(cache_dir) = arguments.build_cache_dir {
+					builder = builder.cache_dir(cache_dir);
+				}
+				// Offered publishes, it must be able to run them: one it can't
+				// would hold its organisation's credentials and then fail.
+				if arguments.publish_command.is_none()
+					&& identity.capabilities.iter().any(|capability| {
+						capability == leptoskit_cloud::workers::PUBLISH_CAPABILITY
+					}) {
+					return Err(CommandError::Usage(
+						"this worker paired with the `publish` capability, so it needs \
 					 --publish-command"
-						.to_owned(),
-				));
-			}
+							.to_owned(),
+					));
+				}
 
-			let worker = Worker::new(control, state, builder, settings)?;
+				let worker = Worker::new(control, state, builder, settings)?;
 
-			match arguments.publish_command {
-				Some(program) => {
-					worker.with_publisher(
+				match arguments.publish_command {
+					Some(program) => worker.with_publisher(
 						CommandPublisher::new(program, arguments.publish_arguments)
 							.pass(arguments.publish_environment)
 							.timeout(Duration::from_secs(
 								arguments.publish_timeout_minutes.saturating_mul(60),
 							)),
-					)
+					),
+					None => worker,
 				}
-				None => worker,
 			}
-		}
-		WorkerRole::Cluster => build_cluster_worker(arguments, control, state, settings)?,
-	};
+			WorkerRole::Cluster => build_cluster_worker(arguments, control, state, settings)?,
+		};
 	eprintln!(
 		"leptoskit-cloud-worker: {} is asking {} for {} jobs",
 		identity.name,
@@ -1010,11 +1005,9 @@ pub async fn execute(
 		Command::Pair(arguments) => pair(arguments).await,
 		Command::Run(arguments) => run(*arguments, shutdown).await,
 		Command::Forget(arguments) => forget(&arguments),
-		Command::BuildApp(arguments) => {
-			crate::builder::run(*arguments)
-				.await
-				.map_err(CommandError::Usage)
-		}
+		Command::BuildApp(arguments) => crate::builder::run(*arguments)
+			.await
+			.map_err(CommandError::Usage),
 	}
 }
 

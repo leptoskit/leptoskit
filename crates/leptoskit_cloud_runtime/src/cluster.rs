@@ -267,11 +267,9 @@ impl Cluster {
 					.processes
 					.iter()
 					.find(|actual| actual.name == process.name)
-					.and_then(|actual| {
-						match &actual.state {
-							ProcessState::Failed { reason } => Some(reason.clone()),
-							_ => None,
-						}
+					.and_then(|actual| match &actual.state {
+						ProcessState::Failed { reason } => Some(reason.clone()),
+						_ => None,
 					})
 					.unwrap_or_else(|| "new ReplicaSet has not become available".to_owned()),
 			);
@@ -280,11 +278,9 @@ impl Cluster {
 					.processes
 					.iter()
 					.find(|actual| actual.name == process.name)
-					.and_then(|actual| {
-						match &actual.state {
-							ProcessState::Failed { reason } => Some(reason.clone()),
-							_ => None,
-						}
+					.and_then(|actual| match &actual.state {
+						ProcessState::Failed { reason } => Some(reason.clone()),
+						_ => None,
 					})
 					.unwrap_or_else(|| "new ReplicaSet has not become available".to_owned());
 				return Err(RuntimeError::NotReady {
@@ -609,23 +605,19 @@ fn deleted<T>(result: Result<T, kube::Error>) -> Result<(), RuntimeError> {
 
 fn api_error(error: kube::Error) -> RuntimeError {
 	match error {
-		kube::Error::Api(response) => {
-			match response.code {
-				401 | 403 => RuntimeError::Forbidden,
-				409 => RuntimeError::Conflict,
-				500..=599 => RuntimeError::Unavailable,
-				code => RuntimeError::Other(format!("Kubernetes API returned HTTP {code}")),
-			}
-		}
+		kube::Error::Api(response) => match response.code {
+			401 | 403 => RuntimeError::Forbidden,
+			409 => RuntimeError::Conflict,
+			500..=599 => RuntimeError::Unavailable,
+			code => RuntimeError::Other(format!("Kubernetes API returned HTTP {code}")),
+		},
 		kube::Error::HyperError(_)
 		| kube::Error::Service(_)
 		| kube::Error::ReadEvents(_)
 		| kube::Error::RustlsTls(_) => RuntimeError::Unavailable,
-		_ => {
-			RuntimeError::Other(
-				"Kubernetes client could not process the request or response".to_owned(),
-			)
-		}
+		_ => RuntimeError::Other(
+			"Kubernetes client could not process the request or response".to_owned(),
+		),
 	}
 }
 

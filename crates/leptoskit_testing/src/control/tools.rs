@@ -169,11 +169,9 @@ type PipeReaders = (mpsc::Receiver<(Stream, Option<Vec<u8>>)>, usize);
 
 /// Starts the tool, naming it in anything that goes wrong.
 fn spawn(command: &mut Command, name: &str) -> Result<Child, Error> {
-	command.spawn().map_err(|error| {
-		Error::Tool {
-			name: name.to_owned(),
-			detail: format!("starting: {error}"),
-		}
+	command.spawn().map_err(|error| Error::Tool {
+		name: name.to_owned(),
+		detail: format!("starting: {error}"),
 	})
 }
 
@@ -276,12 +274,10 @@ fn collect(
 		};
 
 		match receiver.recv_timeout(left) {
-			Ok((stream, Some(bytes))) => {
-				match stream {
-					Stream::Out => raw.extend(bytes),
-					Stream::Err => err.extend(bytes),
-				}
-			}
+			Ok((stream, Some(bytes))) => match stream {
+				Stream::Out => raw.extend(bytes),
+				Stream::Err => err.extend(bytes),
+			},
 			Ok((_, None)) => readers -= 1,
 			Err(_) => break,
 		}

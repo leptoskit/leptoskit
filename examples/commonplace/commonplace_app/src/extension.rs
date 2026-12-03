@@ -70,76 +70,64 @@ pub fn main(surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
 pub fn background(worker: &Background) {
 	store::install(api());
 
-	worker.on_installed(|_| {
-		async {
-			let _ = context_menus::remove_all().await;
-			let _ = context_menus::create(
-				"clip",
-				"Clip \u{201c}%s\u{201d} to Commonplace",
-				&[context_menus::Context::Selection],
-			)
-			.await;
-			let _ = alarms::every(RETRY, 1.0).await;
-			let _ = action::set_badge_color("#b45309").await;
-		}
+	worker.on_installed(|_| async {
+		let _ = context_menus::remove_all().await;
+		let _ = context_menus::create(
+			"clip",
+			"Clip \u{201c}%s\u{201d} to Commonplace",
+			&[context_menus::Context::Selection],
+		)
+		.await;
+		let _ = alarms::every(RETRY, 1.0).await;
+		let _ = action::set_badge_color("#b45309").await;
 	});
 
 	// The menu item and the shortcut both open the clipper on the page; the
 	// click is what lets the extension reach that page (`activeTab`).
-	worker.on_context_menu(|click| {
-		async move {
-			if let Some(tab) = click.tab.and_then(|tab| tab.id) {
-				let _ = scripting::inject(tab, "clipper").await;
-			}
+	worker.on_context_menu(|click| async move {
+		if let Some(tab) = click.tab.and_then(|tab| tab.id) {
+			let _ = scripting::inject(tab, "clipper").await;
 		}
 	});
-	worker.on_command(|command| {
-		async move {
-			if command.command == "clip"
-				&& let Some(tab) = command.tab.and_then(|tab| tab.id)
-			{
-				let _ = scripting::inject(tab, "clipper").await;
-			}
+	worker.on_command(|command| async move {
+		if command.command == "clip"
+			&& let Some(tab) = command.tab.and_then(|tab| tab.id)
+		{
+			let _ = scripting::inject(tab, "clipper").await;
 		}
 	});
 
-	worker.on_alarm(|alarm| {
-		async move {
-			if alarm.name == RETRY {
-				send_queued().await;
-			}
+	worker.on_alarm(|alarm| async move {
+		if alarm.name == RETRY {
+			send_queued().await;
 		}
 	});
 
-	worker.on_tab_updated(|update| {
-		async move {
-			let complete = update.change_info["status"].as_str() == Some("complete");
-			if let (true, Some(url)) = (complete, update.tab.url) {
-				badge(update.tab_id, &url).await;
-			}
+	worker.on_tab_updated(|update| async move {
+		let complete = update.change_info["status"].as_str() == Some("complete");
+		if let (true, Some(url)) = (complete, update.tab.url) {
+			badge(update.tab_id, &url).await;
 		}
 	});
 
-	worker.on_message(|message: ExtensionMessage, sender| {
-		async move {
-			match message {
-				ExtensionMessage::Clip(input) => {
-					let reply = save(*input).await;
-					if let (ExtensionReply::Saved(_), Some(tab)) = (&reply, sender.tab)
-						&& let (Some(id), Some(url)) = (tab.id, tab.url)
-					{
-						badge(id, &url).await;
-					}
-					reply
+	worker.on_message(|message: ExtensionMessage, sender| async move {
+		match message {
+			ExtensionMessage::Clip(input) => {
+				let reply = save(*input).await;
+				if let (ExtensionReply::Saved(_), Some(tab)) = (&reply, sender.tab)
+					&& let (Some(id), Some(url)) = (tab.id, tab.url)
+				{
+					badge(id, &url).await;
 				}
-				ExtensionMessage::ClipsOnPage { url } => {
-					match signed_in_api().await.clips_on_page(&url).await {
-						Ok(clips) => ExtensionReply::Clips(clips),
-						Err(problem) => ExtensionReply::Failed(problem.message),
-					}
-				}
-				ExtensionMessage::SessionChanged => ExtensionReply::Done,
+				reply
 			}
+			ExtensionMessage::ClipsOnPage { url } => {
+				match signed_in_api().await.clips_on_page(&url).await {
+					Ok(clips) => ExtensionReply::Clips(clips),
+					Err(problem) => ExtensionReply::Failed(problem.message),
+				}
+			}
+			ExtensionMessage::SessionChanged => ExtensionReply::Done,
 		}
 	});
 }
@@ -171,11 +159,9 @@ async fn save(input: NewClipInput) -> ExtensionReply {
 			}
 		}
 
-		Err(problem) if problem.signed_out => {
-			ExtensionReply::Failed(
-				"Sign in to Commonplace in the extension's options first.".into(),
-			)
-		}
+		Err(problem) if problem.signed_out => ExtensionReply::Failed(
+			"Sign in to Commonplace in the extension's options first.".into(),
+		),
 
 		Err(problem) => ExtensionReply::Failed(problem.message),
 	}

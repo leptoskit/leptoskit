@@ -803,14 +803,15 @@ impl Inner {
 					});
 				}
 
-				actions.get(id).filter(|action| !action.sent).map(|action| {
-					QueuedCall {
+				actions
+					.get(id)
+					.filter(|action| !action.sent)
+					.map(|action| QueuedCall {
 						kind: QueuedKind::Action,
 						name: action.name.clone(),
 						args: action.args.clone(),
 						key: None,
-					}
-				})
+					})
 			})
 			.collect()
 	}
@@ -1254,44 +1255,32 @@ async fn send_command(inner: &Inner, connection: &dyn Connection, command: Comma
 			}
 		}
 		Command::Unsubscribe(id) => ClientFrame::Unsub { id },
-		Command::Mutate(id) => {
-			match mutation_frame(inner, id) {
-				Some(frame) => frame,
-				None => return true,
-			}
-		}
-		Command::Join(key) => {
-			match inner.channels().get(&key) {
-				Some(channel) => {
-					ClientFrame::Join {
-						channel: key.clone(),
-						name: channel.name.clone(),
-						args: channel.args.clone(),
-						state: channel.state.clone(),
-					}
-				}
-				None => return true,
-			}
-		}
-		Command::Act(id) => {
-			match action_frame(inner, id).await {
-				Some(frame) => frame,
-				None => return true,
-			}
-		}
+		Command::Mutate(id) => match mutation_frame(inner, id) {
+			Some(frame) => frame,
+			None => return true,
+		},
+		Command::Join(key) => match inner.channels().get(&key) {
+			Some(channel) => ClientFrame::Join {
+				channel: key.clone(),
+				name: channel.name.clone(),
+				args: channel.args.clone(),
+				state: channel.state.clone(),
+			},
+			None => return true,
+		},
+		Command::Act(id) => match action_frame(inner, id).await {
+			Some(frame) => frame,
+			None => return true,
+		},
 		Command::Leave(key) => ClientFrame::Leave { channel: key },
-		Command::Signal(key, message) => {
-			ClientFrame::Signal {
-				channel: key,
-				message,
-			}
-		}
-		Command::Stream(id) => {
-			match stream_frame(inner, id) {
-				Some(frame) => frame,
-				None => return true,
-			}
-		}
+		Command::Signal(key, message) => ClientFrame::Signal {
+			channel: key,
+			message,
+		},
+		Command::Stream(id) => match stream_frame(inner, id) {
+			Some(frame) => frame,
+			None => return true,
+		},
 		Command::Credit(id, n) => {
 			if !inner.streams().contains_key(&id) {
 				return true;
@@ -1643,13 +1632,11 @@ async fn rejoin(inner: &Inner, connection: &dyn Connection) {
 	let frames: Vec<ClientFrame> = inner
 		.channels()
 		.iter()
-		.map(|(key, channel)| {
-			ClientFrame::Join {
-				channel: key.clone(),
-				name: channel.name.clone(),
-				args: channel.args.clone(),
-				state: channel.state.clone(),
-			}
+		.map(|(key, channel)| ClientFrame::Join {
+			channel: key.clone(),
+			name: channel.name.clone(),
+			args: channel.args.clone(),
+			state: channel.state.clone(),
 		})
 		.collect();
 
@@ -2568,24 +2555,22 @@ where
 		};
 		let cache = cache.clone();
 		let scope = query_scope::<Q>();
-		subscribe_in_owner(live, Q::NAME, value, move |update| {
-			match update {
-				Update::Ok(value) => {
-					if let Ok(output) = serde_json::from_value(value) {
-						cache.set_query_data(&scope, key.clone(), output);
-					}
+		subscribe_in_owner(live, Q::NAME, value, move |update| match update {
+			Update::Ok(value) => {
+				if let Ok(output) = serde_json::from_value(value) {
+					cache.set_query_data(&scope, key.clone(), output);
 				}
-				Update::Patch(patch) => {
-					let update = Update::Patch(patch);
-					cache.update_query_data(&scope, key.clone(), |current| {
-						let current = current?;
-						let mut value = serde_json::to_value(current).ok()?;
-						apply(&mut value, &update);
-						serde_json::from_value(value).ok()
-					});
-				}
-				Update::Err(_) => {}
 			}
+			Update::Patch(patch) => {
+				let update = Update::Patch(patch);
+				cache.update_query_data(&scope, key.clone(), |current| {
+					let current = current?;
+					let mut value = serde_json::to_value(current).ok()?;
+					apply(&mut value, &update);
+					serde_json::from_value(value).ok()
+				});
+			}
+			Update::Err(_) => {}
 		});
 	});
 

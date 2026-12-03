@@ -349,12 +349,13 @@ async fn newest_before(tx: &crate::Tx, cutoff: crate::Timestamp) -> Result<Optio
 				args: vec![Value::Int(version)],
 			})
 			.await?;
-		Ok(rows.into_iter().next().and_then(|row| {
-			match (row.first(), row.get(1)) {
+		Ok(rows
+			.into_iter()
+			.next()
+			.and_then(|row| match (row.first(), row.get(1)) {
 				(Some(Value::Int(version)), Some(Value::Timestamp(at))) => Some((*version, *at)),
 				_ => None,
-			}
-		}))
+			}))
 	};
 
 	let Some((oldest, at)) = at_or_after(i64::MIN).await? else {

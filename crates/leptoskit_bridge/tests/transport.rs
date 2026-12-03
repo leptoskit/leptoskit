@@ -257,12 +257,10 @@ fn events_and_replies_share_a_byte_budget_and_overflow_is_explicit() {
 	let (mut bridge, plugin) = bridge(limits);
 	let id = bridge.submit(plugin, READ, Bytes::new()).unwrap();
 	bridge.next_request().unwrap();
-	let event = || {
-		Event {
-			plugin,
-			kind: 7,
-			payload: Bytes::from_static(b"1234"),
-		}
+	let event = || Event {
+		plugin,
+		kind: 7,
+		payload: Bytes::from_static(b"1234"),
 	};
 	bridge.emit(event()).unwrap();
 	assert_eq!(bridge.emit(event()), Err(Error::Busy));

@@ -468,22 +468,18 @@ impl<'a, 'r, R: Resolve> Layouter<'a, 'r, R> {
 	) -> Doc {
 		match attribute {
 			Attribute::Block(value) => self.braced(value, indent, prefix),
-			Attribute::Keyed { key, value } => {
-				match value {
-					AttributeValue::None => self.text(key.clone()),
-					AttributeValue::Binding(range) => {
-						self.text(format!(
-							"{key}{}",
-							collapse_whitespace(&self.host[range.clone()])
-						))
-					}
-					AttributeValue::Value(value) => {
-						let prefix = prefix + self.width(key) + 1;
-						let value = self.attribute_value(value, indent, prefix, before_block);
-						Doc::Concat(vec![self.text(format!("{key}=")), value])
-					}
+			Attribute::Keyed { key, value } => match value {
+				AttributeValue::None => self.text(key.clone()),
+				AttributeValue::Binding(range) => self.text(format!(
+					"{key}{}",
+					collapse_whitespace(&self.host[range.clone()])
+				)),
+				AttributeValue::Value(value) => {
+					let prefix = prefix + self.width(key) + 1;
+					let value = self.attribute_value(value, indent, prefix, before_block);
+					Doc::Concat(vec![self.text(format!("{key}=")), value])
 				}
-			}
+			},
 		}
 	}
 
@@ -699,19 +695,13 @@ fn is_void(name: &str) -> bool {
 	matches!(
 		name,
 		"area"
-			| "base"
-			| "br"
-			| "col"
-			| "embed"
-			| "hr"
-			| "img"
-			| "input"
-			| "link"
-			| "meta"
-			| "param"
+			| "base" | "br"
+			| "col" | "embed"
+			| "hr" | "img"
+			| "input" | "link"
+			| "meta" | "param"
 			| "source"
-			| "track"
-			| "wbr"
+			| "track" | "wbr"
 	)
 }
 

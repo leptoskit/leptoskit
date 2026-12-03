@@ -352,16 +352,12 @@ pub(crate) async fn create_environment(
 	}
 	.insert(cx.tx())
 	.await
-	.map_err(|error| {
-		match error {
-			leptoskit_db::DbError::Conflict { .. } => {
-				rpc::Error::conflict(format!(
-					"name_taken: `{}` already has an environment `{name}`",
-					project.slug
-				))
-			}
-			other => other.into(),
-		}
+	.map_err(|error| match error {
+		leptoskit_db::DbError::Conflict { .. } => rpc::Error::conflict(format!(
+			"name_taken: `{}` already has an environment `{name}`",
+			project.slug
+		)),
+		other => other.into(),
 	})?;
 	audit::record(
 		cx.tx(),

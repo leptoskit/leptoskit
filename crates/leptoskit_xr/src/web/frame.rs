@@ -158,19 +158,15 @@ async fn reference_space(
 	wanted: ReferenceSpace,
 ) -> Result<(JsValue, ReferenceSpace), Error> {
 	let candidates: &[(&str, ReferenceSpace)] = match wanted {
-		ReferenceSpace::World => {
-			&[
-				("unbounded", ReferenceSpace::World),
-				("local-floor", ReferenceSpace::LocalFloor),
-				("local", ReferenceSpace::Local),
-			]
-		}
-		ReferenceSpace::LocalFloor => {
-			&[
-				("local-floor", ReferenceSpace::LocalFloor),
-				("local", ReferenceSpace::Local),
-			]
-		}
+		ReferenceSpace::World => &[
+			("unbounded", ReferenceSpace::World),
+			("local-floor", ReferenceSpace::LocalFloor),
+			("local", ReferenceSpace::Local),
+		],
+		ReferenceSpace::LocalFloor => &[
+			("local-floor", ReferenceSpace::LocalFloor),
+			("local", ReferenceSpace::Local),
+		],
 		ReferenceSpace::Local => &[("local", ReferenceSpace::Local)],
 	};
 

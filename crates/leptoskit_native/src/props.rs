@@ -184,11 +184,9 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"pressable" | "Pressable" => Ok(NativeKind::Pressable),
 			"vector" | "Vector" => Ok(NativeKind::Vector),
 
-			other => {
-				Ok(NativeKind::Custom(Box::leak(
-					other.to_owned().into_boxed_str(),
-				)))
-			}
+			other => Ok(NativeKind::Custom(Box::leak(
+				other.to_owned().into_boxed_str(),
+			))),
 		}
 	}
 
@@ -999,14 +997,12 @@ impl NativeProps {
 		self.autocomplete
 			.as_deref()?
 			.split_ascii_whitespace()
-			.find_map(|token| {
-				match token.to_ascii_lowercase().as_str() {
-					"username" => Some(TextContent::Username),
-					"email" => Some(TextContent::Email),
-					"current-password" => Some(TextContent::CurrentPassword),
-					"new-password" => Some(TextContent::NewPassword),
-					_ => None,
-				}
+			.find_map(|token| match token.to_ascii_lowercase().as_str() {
+				"username" => Some(TextContent::Username),
+				"email" => Some(TextContent::Email),
+				"current-password" => Some(TextContent::CurrentPassword),
+				"new-password" => Some(TextContent::NewPassword),
+				_ => None,
 			})
 	}
 

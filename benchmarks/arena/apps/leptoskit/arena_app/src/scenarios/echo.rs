@@ -59,15 +59,13 @@ mod native {
 		report.metric("clock_p50_us", report::median(&clock));
 		report.samples("clock_p50_us", &report::batch_means(&clock, BATCH));
 
-		measure(&mut report, host, "async_none", || {
-			async move { echo.echo().await.map_err(describe) }
+		measure(&mut report, host, "async_none", || async move {
+			echo.echo().await.map_err(describe)
 		})
 		.await?;
-		measure(&mut report, host, "async_int", || {
-			async move {
-				let value = echo.add_one(41).await.map_err(describe)?;
-				expect(value == 42, "addOne(41)")
-			}
+		measure(&mut report, host, "async_int", || async move {
+			let value = echo.add_one(41).await.map_err(describe)?;
+			expect(value == 42, "addOne(41)")
 		})
 		.await?;
 		measure(&mut report, host, "async_str1k", || {

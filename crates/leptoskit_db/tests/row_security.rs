@@ -196,12 +196,10 @@ async fn raw(connection: &impl Connection, sql: &str) -> Vec<String> {
 		.await
 		.unwrap();
 	rows.into_iter()
-		.map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(text)) => text,
-				Some(Value::Int(count)) => count.to_string(),
-				other => panic!("unexpected {other:?}"),
-			}
+		.map(|row| match row.into_iter().next() {
+			Some(Value::Text(text)) => text,
+			Some(Value::Int(count)) => count.to_string(),
+			other => panic!("unexpected {other:?}"),
 		})
 		.collect()
 }
@@ -734,13 +732,11 @@ fn spec() -> impl Strategy<Value = Spec> {
 		proptest::option::of(0..WRITERS),
 		0..WRITERS,
 	)
-		.prop_map(|(posts, shares, viewer, inserts_for)| {
-			Spec {
-				posts,
-				shares,
-				viewer,
-				inserts_for,
-			}
+		.prop_map(|(posts, shares, viewer, inserts_for)| Spec {
+			posts,
+			shares,
+			viewer,
+			inserts_for,
 		})
 }
 

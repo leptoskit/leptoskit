@@ -623,12 +623,10 @@ async fn bringing_the_data_moves_each_table_its_own_way() {
 		let offer = pair.survivor.offer(&app).await.unwrap();
 		assert_eq!(offer.modes, [MergeMode::BringData, MergeMode::MoveLogin]);
 		assert_eq!(offer.wallets, [pair.wallet.address()]);
-		let data = |label: &str, count: u64, fate: MergeFate| {
-			MergeData {
-				label: label.into(),
-				count,
-				fate,
-			}
+		let data = |label: &str, count: u64, fate: MergeFate| MergeData {
+			label: label.into(),
+			count,
+			fate,
 		};
 		let mut preview = offer.data.clone();
 		preview.sort_by(|left, right| left.label.cmp(&right.label));

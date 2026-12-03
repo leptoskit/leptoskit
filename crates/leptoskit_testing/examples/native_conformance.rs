@@ -213,21 +213,17 @@ mod conformance {
 	/// notifications on mobile, a file open panel on desktop.
 	fn dialog_choice(platform: Platform, allow: bool) -> Locator {
 		match platform {
-			Platform::Android => {
-				Locator::Id(format!(
-					"com.android.permissioncontroller:id/permission_{}_button",
-					if allow { "allow" } else { "deny" }
-				))
-			}
+			Platform::Android => Locator::Id(format!(
+				"com.android.permissioncontroller:id/permission_{}_button",
+				if allow { "allow" } else { "deny" }
+			)),
 
 			Platform::Ios => Locator::text(if allow { "Allow" } else { "Don’t Allow" }),
 			// The open panel is a sheet on the fixture's window.
-			Platform::Macos => {
-				Locator::Xpath(format!(
-					"//XCUIElementTypeSheet//XCUIElementTypeButton[@title='{}']",
-					if allow { "Open" } else { "Cancel" }
-				))
-			}
+			Platform::Macos => Locator::Xpath(format!(
+				"//XCUIElementTypeSheet//XCUIElementTypeButton[@title='{}']",
+				if allow { "Open" } else { "Cancel" }
+			)),
 			Platform::Windows | Platform::Linux => {
 				Locator::text(if allow { "Open" } else { "Cancel" })
 			}

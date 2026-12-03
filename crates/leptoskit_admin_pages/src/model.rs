@@ -367,12 +367,10 @@ impl Page {
 			Self::NotificationResults(results) => &results.title,
 			Self::Audiences(_) => "Audiences",
 			Self::Composer(composer) => &composer.title,
-			Self::SignIn(sign_in) => {
-				match sign_in.outcome {
-					signin::Outcome::Refused(_) => "Not an admin",
-					_ => "Sign in",
-				}
-			}
+			Self::SignIn(sign_in) => match sign_in.outcome {
+				signin::Outcome::Refused(_) => "Not an admin",
+				_ => "Sign in",
+			},
 		}
 	}
 
@@ -423,13 +421,11 @@ impl Page {
 			}
 			Self::Audiences(_) => Section::Audiences,
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
-			Self::Project(project) => {
-				match project.tab {
-					project::Tab::Health => Section::ProjectHealth(project.id.clone()),
-					project::Tab::Operations => Section::ProjectOperations(project.id.clone()),
-					_ => Section::Project(project.id.clone()),
-				}
-			}
+			Self::Project(project) => match project.tab {
+				project::Tab::Health => Section::ProjectHealth(project.id.clone()),
+				project::Tab::Operations => Section::ProjectOperations(project.id.clone()),
+				_ => Section::Project(project.id.clone()),
+			},
 		}
 	}
 }

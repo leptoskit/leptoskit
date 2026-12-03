@@ -184,11 +184,11 @@ impl<T: Table> Query<T> {
 
 	/// The first matching row, or [`DbError::NotFound`].
 	pub async fn one(self, connection: &impl Read) -> Result<T> {
-		self.first(connection).await?.ok_or_else(|| {
-			DbError::NotFound {
+		self.first(connection)
+			.await?
+			.ok_or_else(|| DbError::NotFound {
 				table: T::flat_name(),
-			}
-		})
+			})
 	}
 
 	/// A total over the matching rows: [`Sum`](crate::Sum),
@@ -742,12 +742,10 @@ async fn audited_destroy<T: Table>(connection: &impl Connection, sql: Sql) -> Re
 	let count = removed.len() as u64;
 	let changes = removed
 		.into_iter()
-		.map(|before| {
-			Change {
-				op: AuditOp::Delete,
-				before: Some(before),
-				after: None,
-			}
+		.map(|before| Change {
+			op: AuditOp::Delete,
+			before: Some(before),
+			after: None,
 		})
 		.collect();
 	audit::record_changes(connection, audit::Subject::of::<T>(), changes).await?;

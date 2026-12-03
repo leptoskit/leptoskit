@@ -197,23 +197,21 @@ fn before_input(host: &Rc<Host>, event: &Event) {
 		shift: true,
 		..Modifiers::NONE
 	};
-	let change = host.edit(|editor, session| {
-		match kind.as_str() {
-			"insertText" | "insertReplacementText" => {
-				let text = event
-					.data()
-					.or_else(|| event.data_transfer()?.get_data("text/plain").ok())
-					.unwrap_or_default();
-				editor.insert_text(session, &text)
-			}
-			"insertLineBreak" => editor.key_down(session, "Enter", shift),
-			"insertParagraph" => editor.key_down(session, "Enter", Modifiers::NONE),
-			"deleteContentBackward" => editor.key_down(session, "Backspace", Modifiers::NONE),
-			"deleteContentForward" => editor.key_down(session, "Delete", Modifiers::NONE),
-			"historyUndo" => editor.history(session, false),
-			"historyRedo" => editor.history(session, true),
-			_ => Ok(None),
+	let change = host.edit(|editor, session| match kind.as_str() {
+		"insertText" | "insertReplacementText" => {
+			let text = event
+				.data()
+				.or_else(|| event.data_transfer()?.get_data("text/plain").ok())
+				.unwrap_or_default();
+			editor.insert_text(session, &text)
 		}
+		"insertLineBreak" => editor.key_down(session, "Enter", shift),
+		"insertParagraph" => editor.key_down(session, "Enter", Modifiers::NONE),
+		"deleteContentBackward" => editor.key_down(session, "Backspace", Modifiers::NONE),
+		"deleteContentForward" => editor.key_down(session, "Delete", Modifiers::NONE),
+		"historyUndo" => editor.history(session, false),
+		"historyRedo" => editor.history(session, true),
+		_ => Ok(None),
 	});
 
 	if let Some(change) = change {

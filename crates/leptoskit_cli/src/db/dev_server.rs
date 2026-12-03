@@ -122,13 +122,11 @@ pub(crate) fn start(
 ) -> Result<DevServer> {
 	let mut server = match source {
 		Source::Devenv => devenv(|name| std::env::var(name).ok())?,
-		Source::Embedded => {
-			embedded(
-				&project.root.join(".leptoskit/db/postgres"),
-				&cache_dir()?,
-				binaries,
-			)?
-		}
+		Source::Embedded => embedded(
+			&project.root.join(".leptoskit/db/postgres"),
+			&cache_dir()?,
+			binaries,
+		)?,
 	};
 
 	// The app's database, or the branch's own.
@@ -515,13 +513,11 @@ mod tests {
 
 		let sockets = tempfile::tempdir().unwrap();
 		let host = sockets.path().to_string_lossy().to_string();
-		let vars = |name: &str| {
-			match name {
-				"PGHOST" => Some(host.clone()),
-				"PGPORT" => Some("6543".to_owned()),
-				"PGUSER" => Some("ada".to_owned()),
-				_ => None,
-			}
+		let vars = |name: &str| match name {
+			"PGHOST" => Some(host.clone()),
+			"PGPORT" => Some("6543".to_owned()),
+			"PGUSER" => Some("ada".to_owned()),
+			_ => None,
 		};
 		let error = devenv(vars).unwrap_err().to_string();
 		assert!(error.contains("start it with `devenv up`"), "{error}");

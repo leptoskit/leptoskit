@@ -46,12 +46,10 @@ pub enum EditError {
 impl fmt::Display for EditError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::NoCodec => {
-				f.write_str(
-					"the query's scope has no codec, so its data is read-only; give the scope \
+			Self::NoCodec => f.write_str(
+				"the query's scope has no codec, so its data is read-only; give the scope \
 					 `.with_ssr()` or `.with_codec(..)` to edit it",
-				)
-			}
+			),
 			Self::Decode(error) => write!(f, "the query's codec refused the data: {error}"),
 		}
 	}
@@ -73,11 +71,9 @@ impl QueryClient {
 		self.cache()
 			.all()
 			.into_iter()
-			.map(|query| {
-				InspectedQuery {
-					client: self.clone(),
-					query,
-				}
+			.map(|query| InspectedQuery {
+				client: self.clone(),
+				query,
 			})
 			.collect()
 	}

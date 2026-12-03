@@ -825,11 +825,9 @@ mod tests {
 		let names: Vec<&str> = batches
 			.iter()
 			.flat_map(|batch| batch.entries.iter())
-			.filter_map(|entry| {
-				match &entry.body {
-					Body::TypedEvent { name, .. } | Body::Event { name, .. } => Some(name.as_str()),
-					_ => None,
-				}
+			.filter_map(|entry| match &entry.body {
+				Body::TypedEvent { name, .. } | Body::Event { name, .. } => Some(name.as_str()),
+				_ => None,
 			})
 			.collect();
 		let count = |name: &str| names.iter().filter(|known| **known == name).count();

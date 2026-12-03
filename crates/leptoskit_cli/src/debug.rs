@@ -54,12 +54,10 @@ fn report_here(command: Option<DebugCommand>) -> Result<String> {
 /// The report `command` would print, reading the hub from `start`.
 pub fn report_at(start: &Path, command: Option<DebugCommand>) -> Result<String> {
 	let kind = match command {
-		None => {
-			Report::Tree {
-				session: None,
-				depth: None,
-			}
-		}
+		None => Report::Tree {
+			session: None,
+			depth: None,
+		},
 		Some(DebugCommand::Tree { session, depth }) => Report::Tree { session, depth },
 		Some(DebugCommand::Errors { session }) => Report::Errors { session },
 		Some(DebugCommand::Performance { session }) => Report::Performance { session },

@@ -81,21 +81,19 @@ impl Session {
 	/// A session with an empty document: one empty paragraph.
 	pub(crate) fn new(extensions: Extensions, platform: Platform) -> Result<Self, CanvistError> {
 		let engine = match extensions.kind() {
-			Kind::Paragraphs => {
-				Engine::new(move |builder| {
-					builder.add(Document);
-					builder.add(BaseKeymap);
-					builder.add(UndoInputRule);
-					builder.add(Paragraph);
-					builder.add(HardBreak);
-					builder.add(History);
+			Kind::Paragraphs => Engine::new(move |builder| {
+				builder.add(Document);
+				builder.add(BaseKeymap);
+				builder.add(UndoInputRule);
+				builder.add(Paragraph);
+				builder.add(HardBreak);
+				builder.add(History);
 
-					Handles {
-						#[cfg(feature = "ink")]
-						ink: extensions.has_ink().then(|| builder.add(Ink)),
-					}
-				})
-			}
+				Handles {
+					#[cfg(feature = "ink")]
+					ink: extensions.has_ink().then(|| builder.add(Ink)),
+				}
+			}),
 		}
 		.map_err(|error| engine_error(&error))?
 		.with_platform(platform);
@@ -141,14 +139,15 @@ impl Session {
 	/// Replace the document with `input` read as `format`. The undo history
 	/// starts again, as it belongs to the document that was replaced.
 	pub(crate) fn load(&mut self, format: Format, input: &str) -> Result<Change, CanvistError> {
-		self.doc = self.engine.parse(format.engine(), input).map_err(|error| {
-			match error {
+		self.doc = self
+			.engine
+			.parse(format.engine(), input)
+			.map_err(|error| match error {
 				HeadlessError::Parse { reason, .. } | HeadlessError::Schema(reason) => {
 					CanvistError::Parse { format, reason }
 				}
 				other => engine_error(&other),
-			}
-		})?;
+			})?;
 
 		Ok(self.changed(true, true))
 	}
@@ -163,11 +162,9 @@ impl Session {
 		let document = self.doc.document();
 
 		match document.children(None) {
-			[block] => {
-				document
-					.inline(*block)
-					.is_some_and(|text| text.as_str().is_empty())
-			}
+			[block] => document
+				.inline(*block)
+				.is_some_and(|text| text.as_str().is_empty()),
 			_ => false,
 		}
 	}

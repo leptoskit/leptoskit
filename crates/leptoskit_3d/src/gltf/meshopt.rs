@@ -193,7 +193,7 @@ fn decode_packed(
 /// two-bit header per group says. The first vertex's bytes are deltas from
 /// the tail at the end of the data.
 fn decode_vertices(output: &mut [u8], count: usize, stride: usize, source: &[u8]) -> Result<()> {
-	if stride == 0 || stride > MAX_VERTEX_STRIDE || stride % 4 != 0 {
+	if stride == 0 || stride > MAX_VERTEX_STRIDE || !stride.is_multiple_of(4) {
 		return Err(MeshoptError(
 			"a vertex stride must be a multiple of 4 up to 256",
 		));
@@ -473,7 +473,7 @@ impl TriangleDecoder<'_> {
 /// auxiliary codes. Most triangles share an edge with a recent one, which
 /// is what makes the codes small.
 fn decode_triangles(output: &mut [u8], count: usize, size: usize, source: &[u8]) -> Result<()> {
-	if count % 3 != 0 {
+	if !count.is_multiple_of(3) {
 		return Err(MeshoptError(
 			"a triangle list's index count must divide by 3",
 		));
@@ -615,7 +615,7 @@ fn apply_filter(data: &mut [u8], count: usize, stride: usize, filter: Filter) ->
 			return Err(MeshoptError("the quaternion filter needs a stride of 8"));
 		}
 
-		(Filter::Exponential, _) if stride % 4 == 0 => {
+		(Filter::Exponential, _) if stride.is_multiple_of(4) => {
 			data.as_chunks_mut::<4>()
 				.0
 				.iter_mut()

@@ -120,17 +120,13 @@ impl Layout {
 	/// Returns [`FormatError::Config`] when the file cannot be read or is not
 	/// valid TOML.
 	pub fn from_rustfmt_toml(path: &Path) -> Result<Self, FormatError> {
-		let raw = std::fs::read_to_string(path).map_err(|error| {
-			FormatError::Config {
-				path: path.to_owned(),
-				message: error.to_string(),
-			}
+		let raw = std::fs::read_to_string(path).map_err(|error| FormatError::Config {
+			path: path.to_owned(),
+			message: error.to_string(),
 		})?;
-		toml::from_str(&raw).map_err(|error| {
-			FormatError::Config {
-				path: path.to_owned(),
-				message: error.to_string(),
-			}
+		toml::from_str(&raw).map_err(|error| FormatError::Config {
+			path: path.to_owned(),
+			message: error.to_string(),
 		})
 	}
 
@@ -182,11 +178,9 @@ impl NewlineStyle {
 	/// Whether to write `\r\n`, given the input text.
 	pub(crate) fn use_crlf(self, input: &str) -> bool {
 		match self {
-			Self::Auto => {
-				input
-					.find('\n')
-					.is_some_and(|index| index > 0 && input.as_bytes()[index - 1] == b'\r')
-			}
+			Self::Auto => input
+				.find('\n')
+				.is_some_and(|index| index > 0 && input.as_bytes()[index - 1] == b'\r'),
 			Self::Native => cfg!(windows),
 			Self::Unix => false,
 			Self::Windows => true,
@@ -232,11 +226,9 @@ fn load_markup_config(dir: &Path) -> Result<FormatConfig, FormatError> {
 	else {
 		return Ok(FormatConfig::default());
 	};
-	FormatConfig::load_from_file(&path).map_err(|error| {
-		FormatError::Config {
-			path,
-			message: error.to_string(),
-		}
+	FormatConfig::load_from_file(&path).map_err(|error| FormatError::Config {
+		path,
+		message: error.to_string(),
 	})
 }
 

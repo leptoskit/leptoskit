@@ -226,12 +226,10 @@ fn checked_value(role: Option<Role>, checked: Option<Tristate>) -> Option<&'stat
 		return None;
 	}
 
-	checked.map(|state| {
-		match state {
-			Tristate::True => "checked",
-			Tristate::False => "unchecked",
-			Tristate::Mixed => "mixed",
-		}
+	checked.map(|state| match state {
+		Tristate::True => "checked",
+		Tristate::False => "unchecked",
+		Tristate::Mixed => "mixed",
 	})
 }
 

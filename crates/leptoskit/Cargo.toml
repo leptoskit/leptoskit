@@ -259,9 +259,6 @@ auth-passwords = ["auth", "leptoskit_auth/password"]
 auth-solana = ["auth", "leptoskit_auth/solana"]
 linux = ["gtk"]
 macos = ["appkit"]
-# leptos's `nightly` feature, for its macro and renderer. Requires a nightly
-# compiler; a no-op on stable.
-nightly = ["leptos?/nightly"]
 ## Durable notifications: `leptoskit::notifications`, the send format the
 ## app's server uses and the inbox operations its screens call. The service
 ## itself is `leptoskit_notifications`'s `service` feature.

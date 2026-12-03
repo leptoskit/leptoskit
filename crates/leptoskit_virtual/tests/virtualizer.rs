@@ -595,14 +595,12 @@ fn a_uniform_list_matches_the_table_it_skips() {
 		(0.25, 2, 0.0, 1.0),
 		(1_000.0, 1, 500.0, 0.0),
 	] {
-		let options = |estimate| {
-			VirtualOptions {
-				count: 200,
-				estimate,
-				overscan,
-				padding_start,
-				padding_end,
-			}
+		let options = |estimate| VirtualOptions {
+			count: 200,
+			estimate,
+			overscan,
+			padding_start,
+			padding_end,
 		};
 		let mut uniform = Virtualizer::new(options(Estimate::Fixed(size)));
 		let mut table = Virtualizer::new(options(Estimate::PerItem(Arc::new(move |_| size))));

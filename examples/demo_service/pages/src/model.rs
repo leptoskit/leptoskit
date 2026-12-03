@@ -253,12 +253,10 @@ impl Page {
 		match self {
 			Self::Front(_) => "Notes: a leptoskit demo",
 			Self::SignIn(_) => "Sign in · Notes",
-			Self::Notes(welcome) => {
-				match welcome.person.persona {
-					Persona::Ada => "Ada's notes · Notes",
-					Persona::Grace => "Grace's notes · Notes",
-				}
-			}
+			Self::Notes(welcome) => match welcome.person.persona {
+				Persona::Ada => "Ada's notes · Notes",
+				Persona::Grace => "Grace's notes · Notes",
+			},
 		}
 	}
 

@@ -44,16 +44,14 @@ pub fn run(command: RpcCommand) -> Result<()> {
 			format,
 			from,
 			include_internal,
-		} => {
-			write_spec(
-				&config,
-				&root,
-				out,
-				format,
-				from.as_deref(),
-				include_internal,
-			)
-		}
+		} => write_spec(
+			&config,
+			&root,
+			out,
+			format,
+			from.as_deref(),
+			include_internal,
+		),
 		RpcCommand::Check {
 			against,
 			from,
@@ -73,23 +71,21 @@ pub fn run(command: RpcCommand) -> Result<()> {
 			scaffold,
 			build,
 			strict,
-		} => {
-			generate(
-				&config,
-				&root,
-				GenerateRequest {
-					target,
-					out,
-					package,
-					server_url,
-					from,
-					include_internal,
-					scaffold,
-					build,
-					strict,
-				},
-			)
-		}
+		} => generate(
+			&config,
+			&root,
+			GenerateRequest {
+				target,
+				out,
+				package,
+				server_url,
+				from,
+				include_internal,
+				scaffold,
+				build,
+				strict,
+			},
+		),
 	}
 }
 
@@ -247,14 +243,12 @@ fn generate(config: &LeptoskitConfig, root: &Utf8PathBuf, request: GenerateReque
 		.map(|entry| {
 			let scaffold = match scaffold_override {
 				Some(mode) => mode,
-				None => {
-					entry
-						.scaffold
-						.as_deref()
-						.map(str::parse)
-						.transpose()?
-						.unwrap_or_default()
-				}
+				None => entry
+					.scaffold
+					.as_deref()
+					.map(str::parse)
+					.transpose()?
+					.unwrap_or_default(),
 			};
 
 			let package_name = package
@@ -403,14 +397,12 @@ fn plan_targets(
 
 	Ok(TargetLanguage::ALL
 		.iter()
-		.map(|language| {
-			PlannedTarget {
-				language: *language,
-				out_dir: default_out_dir(*language),
-				package: None,
-				server_url: None,
-				scaffold: None,
-			}
+		.map(|language| PlannedTarget {
+			language: *language,
+			out_dir: default_out_dir(*language),
+			package: None,
+			server_url: None,
+			scaffold: None,
 		})
 		.collect())
 }

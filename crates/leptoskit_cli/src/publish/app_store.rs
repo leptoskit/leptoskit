@@ -403,14 +403,12 @@ impl<'a> AppStore<'a> {
 					return Ok(None);
 				};
 				match found["attributes"]["processingState"].as_str() {
-					Some("VALID") => {
-						Ok(Some(
-							found["id"]
-								.as_str()
-								.context("App Store Connect listed a build without an ID")?
-								.to_owned(),
-						))
-					}
+					Some("VALID") => Ok(Some(
+						found["id"]
+							.as_str()
+							.context("App Store Connect listed a build without an ID")?
+							.to_owned(),
+					)),
 					Some("FAILED" | "INVALID") => {
 						anyhow::bail!(
 							"App Store Connect couldn't process build {build}; its email to the \
@@ -705,23 +703,21 @@ impl<'a> AppStore<'a> {
 			.and_then(|set| set["id"].as_str())
 		{
 			Some(id) => id.to_owned(),
-			None => {
-				self.json(
-					"POST",
-					"/v1/appScreenshotSets",
-					Some(&json!({ "data": {
-						"type": "appScreenshotSets",
-						"attributes": { "screenshotDisplayType": display_type },
-						"relationships": { "appStoreVersionLocalization": {
-							"data": { "type": "appStoreVersionLocalizations", "id": localization },
-						}},
-					}})),
-					"adding a screenshot set",
-				)?["data"]["id"]
-					.as_str()
-					.context("App Store Connect made a screenshot set without an ID")?
-					.to_owned()
-			}
+			None => self.json(
+				"POST",
+				"/v1/appScreenshotSets",
+				Some(&json!({ "data": {
+					"type": "appScreenshotSets",
+					"attributes": { "screenshotDisplayType": display_type },
+					"relationships": { "appStoreVersionLocalization": {
+						"data": { "type": "appStoreVersionLocalizations", "id": localization },
+					}},
+				}})),
+				"adding a screenshot set",
+			)?["data"]["id"]
+				.as_str()
+				.context("App Store Connect made a screenshot set without an ID")?
+				.to_owned(),
 		};
 		let old = self.json(
 			"GET",
@@ -965,21 +961,19 @@ impl<'a> AppStore<'a> {
 
 		let submission = match open["data"].get(0).and_then(|found| found["id"].as_str()) {
 			Some(id) => id.to_owned(),
-			None => {
-				self.json(
-					"POST",
-					"/v1/reviewSubmissions",
-					Some(&json!({ "data": {
-						"type": "reviewSubmissions",
-						"attributes": { "platform": "IOS" },
-						"relationships": { "app": { "data": { "type": "apps", "id": app } } },
-					}})),
-					"creating a review submission",
-				)?["data"]["id"]
-					.as_str()
-					.context("App Store Connect created a submission without an ID")?
-					.to_owned()
-			}
+			None => self.json(
+				"POST",
+				"/v1/reviewSubmissions",
+				Some(&json!({ "data": {
+					"type": "reviewSubmissions",
+					"attributes": { "platform": "IOS" },
+					"relationships": { "app": { "data": { "type": "apps", "id": app } } },
+				}})),
+				"creating a review submission",
+			)?["data"]["id"]
+				.as_str()
+				.context("App Store Connect created a submission without an ID")?
+				.to_owned(),
 		};
 
 		let item = self.send(

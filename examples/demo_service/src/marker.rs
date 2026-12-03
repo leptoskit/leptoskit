@@ -152,18 +152,14 @@ impl Published {
 	pub fn read_if_present(dir: &Path) -> Result<Option<Self>> {
 		let path = dir.join(FILE);
 		match std::fs::read(&path) {
-			Ok(bytes) => {
-				serde_json::from_slice(&bytes)
-					.with_context(|| format!("parsing {}", path.display()))
-					.map(Some)
-			}
+			Ok(bytes) => serde_json::from_slice(&bytes)
+				.with_context(|| format!("parsing {}", path.display()))
+				.map(Some),
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-			Err(error) => {
-				Err(anyhow::Error::new(error).context(format!(
-					"reading {} to recognize the generation",
-					path.display()
-				)))
-			}
+			Err(error) => Err(anyhow::Error::new(error).context(format!(
+				"reading {} to recognize the generation",
+				path.display()
+			))),
 		}
 	}
 

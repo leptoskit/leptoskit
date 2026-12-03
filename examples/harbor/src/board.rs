@@ -82,12 +82,10 @@ pub fn sailings() -> QueryScope<u16, Vec<Sailing>, FnError> {
 /// The harbour master's log, a page at a time, newest first.
 pub fn log() -> InfiniteQueryScope<(), u32, LogPage, FnError> {
 	InfiniteQueryScope::new(
-		|context| {
-			async move {
-				api::harbor_log(context.page_param)
-					.await
-					.map_err(FnError::from)
-			}
+		|context| async move {
+			api::harbor_log(context.page_param)
+				.await
+				.map_err(FnError::from)
 		},
 		0,
 	)
@@ -97,8 +95,8 @@ pub fn log() -> InfiniteQueryScope<(), u32, LogPage, FnError> {
 /// Books a seat. The board drops the seat count at once and puts it back if
 /// the server refuses; either way it then reads the day again.
 pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>>> {
-	MutationScope::new(|booking: Booking| {
-		async move { api::book_seat(booking.sailing).await.map_err(FnError::from) }
+	MutationScope::new(|booking: Booking| async move {
+		api::book_seat(booking.sailing).await.map_err(FnError::from)
 	})
 	.with_on_mutate_sync(|args| {
 		let day = args.variables.day;
@@ -119,24 +117,20 @@ pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>
 		});
 		previous
 	})
-	.with_on_error(|args| {
-		match args.context {
-			Some(previous) => {
-				args.client
-					.set_query_data(&sailings(), args.variables.day, previous);
-			}
-			None => {
-				args.client
-					.remove_queries(QueryFilter::key(&sailings(), &args.variables.day));
-			}
+	.with_on_error(|args| match args.context {
+		Some(previous) => {
+			args.client
+				.set_query_data(&sailings(), args.variables.day, previous);
+		}
+		None => {
+			args.client
+				.remove_queries(QueryFilter::key(&sailings(), &args.variables.day));
 		}
 	})
-	.with_on_settled_async(|args| {
-		async move {
-			args.client
-				.invalidate_query(&sailings(), &args.variables.day)
-				.await;
-		}
+	.with_on_settled_async(|args| async move {
+		args.client
+			.invalidate_query(&sailings(), &args.variables.day)
+			.await;
 	})
 }
 

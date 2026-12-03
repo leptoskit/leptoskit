@@ -200,21 +200,18 @@ impl RustTypes {
 		let analyzed = analyze(schema);
 
 		let base = match analyzed.shape {
-			Shape::Ref(name) => {
-				self.components
-					.get(name)
-					.cloned()
-					.unwrap_or_else(|| "serde_json::Value".to_owned())
-			}
+			Shape::Ref(name) => self
+				.components
+				.get(name)
+				.cloned()
+				.unwrap_or_else(|| "serde_json::Value".to_owned()),
 			Shape::Null => "()".to_owned(),
 			Shape::Boolean => "bool".to_owned(),
 			Shape::Integer { format } => integer_type(format),
-			Shape::Number { format } => {
-				match format {
-					Some("float") => "f32".to_owned(),
-					_ => "f64".to_owned(),
-				}
-			}
+			Shape::Number { format } => match format {
+				Some("float") => "f32".to_owned(),
+				_ => "f64".to_owned(),
+			},
 			Shape::String {
 				values: Some(_), ..
 			} => self.render_string(schema, hint),
@@ -692,18 +689,14 @@ pub(crate) fn channel_fields(
 	// A named struct renders its fields with the struct's name as the hint,
 	// so the same hint here finds the types the models declared.
 	let (schema, hint) = match analyze(&channel.args_schema).shape {
-		Shape::Ref(name) => {
-			match (context.spec.schemas.get(name), types.components.get(name)) {
-				(Some(schema), Some(bound)) => (schema, bound.clone()),
-				_ => return Vec::new(),
-			}
-		}
-		_ => {
-			(
-				&channel.args_schema,
-				format!("{}Args", type_name(&channel.name)),
-			)
-		}
+		Shape::Ref(name) => match (context.spec.schemas.get(name), types.components.get(name)) {
+			(Some(schema), Some(bound)) => (schema, bound.clone()),
+			_ => return Vec::new(),
+		},
+		_ => (
+			&channel.args_schema,
+			format!("{}Args", type_name(&channel.name)),
+		),
 	};
 
 	let Shape::Object(object) = analyze(schema).shape else {

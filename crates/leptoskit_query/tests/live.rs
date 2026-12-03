@@ -27,14 +27,12 @@ fn scope() -> QueryScope<&'static str, u32, Boom> {
 	QueryScope::new(|_: &'static str| async { Ok(1) })
 		.with_name("live")
 		.with_stale_time(Duration::from_secs(60))
-		.with_tags_for(|key| {
-			match *key {
-				"posts" => vec![table_tag("posts")],
-				"post-1" => vec![row_tag("posts", ["1"])],
-				"post-2" => vec![row_tag("posts", ["2"])],
-				"tag-1" => vec![row_tag("tags", ["1"])],
-				_ => vec![Tag::new(["other"])],
-			}
+		.with_tags_for(|key| match *key {
+			"posts" => vec![table_tag("posts")],
+			"post-1" => vec![row_tag("posts", ["1"])],
+			"post-2" => vec![row_tag("posts", ["2"])],
+			"tag-1" => vec![row_tag("tags", ["1"])],
+			_ => vec![Tag::new(["other"])],
 		})
 }
 

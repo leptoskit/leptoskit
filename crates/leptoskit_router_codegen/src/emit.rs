@@ -82,14 +82,12 @@ fn segments(segments: &[Segment]) -> Vec<TokenStream> {
 	let runtime = quote!(::leptoskit_router);
 	segments
 		.iter()
-		.map(|segment| {
-			match segment {
-				Segment::Static(text) => quote!(#runtime::Segment::Static(#text)),
-				Segment::Param(name) => quote!(#runtime::Segment::Param(#name)),
-				Segment::OptionalParam(name) => quote!(#runtime::Segment::OptionalParam(#name)),
-				Segment::Rest(name) => quote!(#runtime::Segment::Rest(#name)),
-				Segment::OptionalRest(name) => quote!(#runtime::Segment::OptionalRest(#name)),
-			}
+		.map(|segment| match segment {
+			Segment::Static(text) => quote!(#runtime::Segment::Static(#text)),
+			Segment::Param(name) => quote!(#runtime::Segment::Param(#name)),
+			Segment::OptionalParam(name) => quote!(#runtime::Segment::OptionalParam(#name)),
+			Segment::Rest(name) => quote!(#runtime::Segment::Rest(#name)),
+			Segment::OptionalRest(name) => quote!(#runtime::Segment::OptionalRest(#name)),
 		})
 		.collect()
 }
@@ -358,12 +356,10 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 			quote!(route)
 		};
 
-		let page = call(&route.page_call, |by_ref| {
-			match (&route.target, by_ref) {
-				(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
-				(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
-				(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
-			}
+		let page = call(&route.page_call, |by_ref| match (&route.target, by_ref) {
+			(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
+			(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
+			(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
 		})?;
 		// Each call wraps the one before it; the outermost is the arm's value.
 		let mut inner = Vec::new();
@@ -423,13 +419,11 @@ fn call(call: &Call, route: impl Fn(bool) -> TokenStream) -> Result<TokenStream,
 	let private = quote!(::leptoskit_router::__private);
 	let modules = idents(&call.modules)?;
 	let function = ident(&call.function)?;
-	let arguments = call.props.iter().map(|prop| {
-		match *prop {
-			Prop::Route { by_ref } => route(by_ref),
-			Prop::Navigation { by_ref: true } => quote!(navigation),
-			Prop::Navigation { by_ref: false } => quote!(::core::clone::Clone::clone(navigation)),
-			Prop::Children => quote!(#private::Fragment::new().with(view)),
-		}
+	let arguments = call.props.iter().map(|prop| match *prop {
+		Prop::Route { by_ref } => route(by_ref),
+		Prop::Navigation { by_ref: true } => quote!(navigation),
+		Prop::Navigation { by_ref: false } => quote!(::core::clone::Clone::clone(navigation)),
+		Prop::Children => quote!(#private::Fragment::new().with(view)),
 	});
 	Ok(quote!(#(#modules)::*::#function(#(#arguments),*)))
 }

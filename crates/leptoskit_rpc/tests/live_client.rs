@@ -104,11 +104,9 @@ pub async fn client_ticks(
 	cursor: Option<u32>,
 ) -> rpc::Result<impl Stream<Item = Tick>> {
 	let start = cursor.map_or(0, |cursor| cursor + 1);
-	Ok(futures::stream::unfold(start, |n| {
-		async move {
-			tokio::time::sleep(Duration::from_millis(5)).await;
-			Some((Tick { n }, n + 1))
-		}
+	Ok(futures::stream::unfold(start, |n| async move {
+		tokio::time::sleep(Duration::from_millis(5)).await;
+		Some((Tick { n }, n + 1))
 	}))
 }
 
@@ -124,15 +122,13 @@ pub async fn client_count(cx: &rpc::QueryCx, upto: u32) -> rpc::Result<impl Stre
 #[rpc::stream]
 pub async fn client_ambient_callers(upto: u32) -> rpc::Result<impl Stream<Item = String>> {
 	let _ = rpc::cx()?;
-	Ok(futures::stream::iter(0..upto).then(|n| {
-		async move {
-			format!(
-				"{}:{n}",
-				polled_caller()
-					.await
-					.unwrap_or_else(|| "missing".to_owned())
-			)
-		}
+	Ok(futures::stream::iter(0..upto).then(|n| async move {
+		format!(
+			"{}:{n}",
+			polled_caller()
+				.await
+				.unwrap_or_else(|| "missing".to_owned())
+		)
 	}))
 }
 
@@ -188,12 +184,13 @@ impl Drop for Guard {
 #[rpc::stream]
 pub async fn client_held(cx: &rpc::QueryCx) -> rpc::Result<impl Stream<Item = u32>> {
 	let _ = cx;
-	Ok(futures::stream::unfold((0, Guard), |(n, guard)| {
-		async move {
+	Ok(futures::stream::unfold(
+		(0, Guard),
+		|(n, guard)| async move {
 			tokio::time::sleep(Duration::from_millis(5)).await;
 			Some((n, (n + 1, guard)))
-		}
-	}))
+		},
+	))
 }
 
 /// What members send each other.
@@ -230,8 +227,7 @@ impl rpc::server::Identify for Caller {
 	fn identify<'a>(
 		&'a self,
 		request: &'a http::request::Parts,
-	) -> std::pin::Pin<Box<dyn Future<Output = rpc::Result<rpc::server::Identity>> + Send + 'a>>
-	{
+	) -> std::pin::Pin<Box<dyn Future<Output = rpc::Result<rpc::server::Identity>> + Send + 'a>> {
 		Box::pin(async move {
 			let header = |name: &str| {
 				request

@@ -87,30 +87,24 @@ fn listener(event: &str) -> (&'static str, &'static str, &'static str) {
 	match event {
 		"runtime.installed" => ("runtime.onInstalled", "(details)", "details"),
 		"runtime.startup" => ("runtime.onStartup", "()", "null"),
-		"runtime.connect" => {
-			(
-				"runtime.onConnect",
-				"(port)",
-				"({ id, name: port.name, sender: port.sender ?? null })",
-			)
-		}
+		"runtime.connect" => (
+			"runtime.onConnect",
+			"(port)",
+			"({ id, name: port.name, sender: port.sender ?? null })",
+		),
 		"alarms" => ("alarms.onAlarm", "(alarm)", "alarm"),
 		"context_menus" => ("contextMenus.onClicked", "(info, tab)", "({ info, tab })"),
 		"commands" => ("commands.onCommand", "(command, tab)", "({ command, tab })"),
-		"tabs.updated" => {
-			(
-				"tabs.onUpdated",
-				"(tabId, changeInfo, tab)",
-				"({ tabId, changeInfo, tab })",
-			)
-		}
-		"storage.changed" => {
-			(
-				"storage.onChanged",
-				"(changes, area)",
-				"({ changes, area })",
-			)
-		}
+		"tabs.updated" => (
+			"tabs.onUpdated",
+			"(tabId, changeInfo, tab)",
+			"({ tabId, changeInfo, tab })",
+		),
+		"storage.changed" => (
+			"storage.onChanged",
+			"(changes, area)",
+			"({ changes, area })",
+		),
 		other => unreachable!("validation accepts only known events, not {other}"),
 	}
 }

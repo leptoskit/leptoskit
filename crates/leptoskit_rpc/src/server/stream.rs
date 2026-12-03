@@ -375,13 +375,11 @@ impl StreamSink {
 		self.failure
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.get_or_insert_with(|| {
-				WireError {
-					status: error.status(),
-					message: error.message().to_owned(),
-					code: error.code().map(str::to_owned),
-					retry_after: error.retry_after().map(crate::operation::whole_seconds),
-				}
+			.get_or_insert_with(|| WireError {
+				status: error.status(),
+				message: error.message().to_owned(),
+				code: error.code().map(str::to_owned),
+				retry_after: error.retry_after().map(crate::operation::whole_seconds),
 			});
 	}
 

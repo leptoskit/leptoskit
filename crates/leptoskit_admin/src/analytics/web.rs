@@ -49,12 +49,10 @@ fn values(answer: &Result<Answer, super::Failure>) -> Option<Vec<f64>> {
 		Ok(Answer {
 			result: QueryResult::Trends(result),
 			..
-		}) => {
-			result
-				.series
-				.first()
-				.map(|series| series.buckets.iter().map(|bucket| bucket.value).collect())
-		}
+		}) => result
+			.series
+			.first()
+			.map(|series| series.buckets.iter().map(|bucket| bucket.value).collect()),
 		_ => None,
 	}
 }
@@ -104,12 +102,10 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 			result: QueryResult::Trends(trend),
 			..
 		}) => insights::trend_view(&visitors_query, trend, &here, false, Some("Visitors")).drawn,
-		Ok(_) | Err(_) => {
-			Drawn {
-				sentence: "Nothing was drawn.".into(),
-				rows: Vec::new(),
-			}
-		}
+		Ok(_) | Err(_) => Drawn {
+			sentence: "Nothing was drawn.".into(),
+			rows: Vec::new(),
+		},
 	};
 	let web_rows = {
 		let mut table = vec![vec![

@@ -593,14 +593,12 @@ async fn reading_a_query_while_another_thread_writes_data_never_panics() {
 
 	init();
 	let client = quiet_client();
-	let scope = QueryScope::new(|_key: u32| {
-		async {
-			Ok::<Synchronized, Failure>(Synchronized {
-				version: 0,
-				entered_drop: None,
-				finish_drop: None,
-			})
-		}
+	let scope = QueryScope::new(|_key: u32| async {
+		Ok::<Synchronized, Failure>(Synchronized {
+			version: 0,
+			entered_drop: None,
+			finish_drop: None,
+		})
 	})
 	.with_name("concurrent-write")
 	.with_retry(Retry::never());

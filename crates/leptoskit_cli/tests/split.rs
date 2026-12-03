@@ -153,13 +153,9 @@ fn environment_rustflags_must_carry_the_relocations_flag() {
 
 	// The encoded variable wins, as it does in cargo, so a plain RUSTFLAGS
 	// without the flag is never read once the encoded one carries it.
-	let both = |name: &str| {
-		match name {
-			"CARGO_ENCODED_RUSTFLAGS" => {
-				Some(format!("-Dwarnings\x1f{}", split::EMIT_RELOCS).into())
-			}
-			_ => Some("-Dwarnings".into()),
-		}
+	let both = |name: &str| match name {
+		"CARGO_ENCODED_RUSTFLAGS" => Some(format!("-Dwarnings\x1f{}", split::EMIT_RELOCS).into()),
+		_ => Some("-Dwarnings".into()),
 	};
 	split::ensure_relocs_reach_cargo(&both).expect("the encoded flags carry relocations");
 }
@@ -241,11 +237,9 @@ fn standalone_clients_drop_linker_metadata_before_optimization() {
 	let output = std::fs::read(module).expect("bound wasm");
 	let customs: Vec<_> = wasmparser::Parser::new(0)
 		.parse_all(&output)
-		.filter_map(|payload| {
-			match payload.expect("valid wasm") {
-				wasmparser::Payload::CustomSection(section) => Some(section.name()),
-				_ => None,
-			}
+		.filter_map(|payload| match payload.expect("valid wasm") {
+			wasmparser::Payload::CustomSection(section) => Some(section.name()),
+			_ => None,
 		})
 		.collect();
 	assert!(customs.contains(&"application"));

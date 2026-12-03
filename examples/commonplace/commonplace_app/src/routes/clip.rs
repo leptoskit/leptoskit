@@ -83,11 +83,9 @@ pub fn Page(navigation: &Navigation) -> Element {
 						if let Some((tab, _)) = TAB.get() {
 							match browser::clip_on(tab).await {
 								Ok(()) => browser::close_window(),
-								Err(message) => {
-									Store::current()
-										.extension()
-										.update(|extension| extension.status = Some(message))
-								}
+								Err(message) => Store::current()
+									.extension()
+									.update(|extension| extension.status = Some(message)),
 							}
 						}
 					});

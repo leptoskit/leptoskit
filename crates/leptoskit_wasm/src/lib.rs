@@ -1365,26 +1365,20 @@ impl<B: NativeBackend> WasmHost<B> {
 			NativeEvent::Focus => (EventKind::Focus, None),
 			NativeEvent::Blur => (EventKind::Blur, None),
 			NativeEvent::Dismiss => (EventKind::Dismiss, None),
-			NativeEvent::Scroll { offset_x, offset_y } => {
-				(
-					EventKind::Scroll,
-					Some(format!(r#"{{"x":{offset_x},"y":{offset_y}}}"#)),
-				)
-			}
+			NativeEvent::Scroll { offset_x, offset_y } => (
+				EventKind::Scroll,
+				Some(format!(r#"{{"x":{offset_x},"y":{offset_y}}}"#)),
+			),
 			NativeEvent::Change { value } => (EventKind::Change, Some(serialize_value(value))),
 			NativeEvent::Submit { value } => (EventKind::Submit, Some(serialize_value(value))),
-			NativeEvent::Toggle { checked } => {
-				(
-					EventKind::Toggle,
-					Some(self.toggle_payload(target, *checked)?),
-				)
-			}
-			NativeEvent::ValueChange { value } => {
-				(
-					EventKind::ValueChange,
-					Some(self.value_payload(target, *value)?),
-				)
-			}
+			NativeEvent::Toggle { checked } => (
+				EventKind::Toggle,
+				Some(self.toggle_payload(target, *checked)?),
+			),
+			NativeEvent::ValueChange { value } => (
+				EventKind::ValueChange,
+				Some(self.value_payload(target, *value)?),
+			),
 			NativeEvent::Key(key) => (EventKind::Key, Some(serde_json::to_string(key).ok()?)),
 		})
 	}

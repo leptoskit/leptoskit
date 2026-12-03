@@ -86,16 +86,14 @@ pub fn offline_reply(agent: Agent) -> Message {
 /// Lines 8–16 of the timer around the fix, as the edit tool shows them.
 fn diff() -> Vec<DiffLine> {
 	let lines: Vec<&str> = FILE.lines().collect();
-	let kept = |number: u32| {
-		DiffLine {
-			number,
-			change: Change::Kept,
-			code: lines
-				.get(number as usize - 1)
-				.copied()
-				.unwrap_or_default()
-				.to_owned(),
-		}
+	let kept = |number: u32| DiffLine {
+		number,
+		change: Change::Kept,
+		code: lines
+			.get(number as usize - 1)
+			.copied()
+			.unwrap_or_default()
+			.to_owned(),
 	};
 
 	let mut diff: Vec<DiffLine> = (8..=11).map(kept).collect();

@@ -561,11 +561,9 @@ fn validate_theme_color_value(value: &str) -> Result<(), String> {
 			}
 		}
 
-		value => {
-			Err(format!(
-				"unsupported color `{value}`; use hex, black, white, or transparent"
-			))
-		}
+		value => Err(format!(
+			"unsupported color `{value}`; use hex, black, white, or transparent"
+		)),
 	}
 }
 
@@ -916,13 +914,11 @@ pub fn launch_colour(colour: &str) -> Option<[u8; 3]> {
 	let channel = |text: &str| u8::from_str_radix(text, 16).ok();
 
 	match digits.len() {
-		6 => {
-			Some([
-				channel(&digits[0..2])?,
-				channel(&digits[2..4])?,
-				channel(&digits[4..6])?,
-			])
-		}
+		6 => Some([
+			channel(&digits[0..2])?,
+			channel(&digits[2..4])?,
+			channel(&digits[4..6])?,
+		]),
 		3 => {
 			let mut rgb = [0; 3];
 
@@ -1128,8 +1124,7 @@ pub struct FormatConfig {
 	/// How elements without children are closed.
 	pub closing_tags: ClosingTags,
 	/// The rustfmt toolchain that formats the Rust around and inside markup:
-	/// `nightly` by default, so unstable `rustfmt.toml` options apply,
-	/// `stable`, or any installed rustup toolchain name.
+	/// `stable` by default, or any installed rustup toolchain name.
 	pub rustfmt_toolchain: String,
 }
 
@@ -1148,7 +1143,7 @@ impl Default for FormatConfig {
 			.to_vec(),
 			attribute_braces: AttributeBraces::default(),
 			closing_tags: ClosingTags::default(),
-			rustfmt_toolchain: "nightly".to_owned(),
+			rustfmt_toolchain: "stable".to_owned(),
 		}
 	}
 }
@@ -1174,19 +1169,15 @@ impl FormatConfig {
 			format: FormatConfig,
 		}
 
-		let raw = std::fs::read_to_string(path).map_err(|source| {
-			ConfigError::Read {
-				path: path.to_owned(),
-				source,
-			}
+		let raw = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+			path: path.to_owned(),
+			source,
 		})?;
 		toml::from_str::<Document>(&raw)
 			.map(|document| document.format)
-			.map_err(|source| {
-				ConfigError::Parse {
-					path: path.to_owned(),
-					source,
-				}
+			.map_err(|source| ConfigError::Parse {
+				path: path.to_owned(),
+				source,
 			})
 	}
 }
@@ -1275,11 +1266,9 @@ impl LintConfig {
 	/// Returns an error when the file cannot be read, is not valid TOML, or
 	/// its `[lint]` table holds an unknown key or value.
 	pub fn load_from_file(path: &Path) -> Result<Self, ConfigError> {
-		let raw = std::fs::read_to_string(path).map_err(|source| {
-			ConfigError::Read {
-				path: path.to_owned(),
-				source,
-			}
+		let raw = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+			path: path.to_owned(),
+			source,
 		})?;
 		let target = std::env::var("LEPTOSKIT_APP_TARGET").ok();
 		application::lint_config(&raw, path, target.as_deref())
@@ -2302,8 +2291,7 @@ fn capability_identifier(value: &str) -> bool {
 			character.is_ascii_lowercase()
 				|| character.is_ascii_digit()
 				|| matches!(character, '-' | '_' | '.')
-		})
-		&& !value.split('.').any(str::is_empty)
+		}) && !value.split('.').any(str::is_empty)
 }
 
 /// What a native build does with a selected plugin that has no
@@ -3527,14 +3515,12 @@ impl AuthProviderConfig {
 		}
 
 		if let Some(problem) = match kind.as_str() {
-			"apple" => {
-				missing(&[
-					("client_id_env", &self.client_id_env),
-					("team_id_env", &self.team_id_env),
-					("key_id_env", &self.key_id_env),
-					("private_key_env", &self.private_key_env),
-				])
-			}
+			"apple" => missing(&[
+				("client_id_env", &self.client_id_env),
+				("team_id_env", &self.team_id_env),
+				("key_id_env", &self.key_id_env),
+				("private_key_env", &self.private_key_env),
+			]),
 			"oidc" | "gitlab" => {
 				if (kind == "oidc" || self.issuer.is_some()) && !secure {
 					return Some(format!(
@@ -3551,8 +3537,7 @@ impl AuthProviderConfig {
 					number.split_once('.').is_some_and(|(major, minor)| {
 						[major, minor].iter().all(|part| {
 							!part.is_empty()
-								&& part.len() <= 3
-								&& part.bytes().all(|byte| byte.is_ascii_digit())
+								&& part.len() <= 3 && part.bytes().all(|byte| byte.is_ascii_digit())
 						})
 					})
 				});
@@ -3569,19 +3554,15 @@ impl AuthProviderConfig {
 				])
 			}
 
-			kind if AUTH_PROVIDER_KINDS.contains(&kind) => {
-				missing(&[
-					("client_id_env", &self.client_id_env),
-					("client_secret_env", &self.client_secret_env),
-				])
-			}
+			kind if AUTH_PROVIDER_KINDS.contains(&kind) => missing(&[
+				("client_id_env", &self.client_id_env),
+				("client_secret_env", &self.client_secret_env),
+			]),
 
-			kind => {
-				Some(format!(
-					"auth.providers.{id}.kind `{kind}` isn't oidc or a built-in provider: {}",
-					AUTH_PROVIDER_KINDS.join(", ")
-				))
-			}
+			kind => Some(format!(
+				"auth.providers.{id}.kind `{kind}` isn't oidc or a built-in provider: {}",
+				AUTH_PROVIDER_KINDS.join(", ")
+			)),
 		} {
 			return Some(problem);
 		}
@@ -4135,11 +4116,9 @@ impl LeptoskitConfig {
 	/// [`validate`](Self::validate) rejects it.
 	pub fn load_from(dir: &Path) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
-		let raw = std::fs::read_to_string(&path).map_err(|source| {
-			ConfigError::Read {
-				path: path.clone(),
-				source,
-			}
+		let raw = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
+			path: path.clone(),
+			source,
 		})?;
 		Self::from_toml(&raw, dir)
 	}
@@ -4157,22 +4136,16 @@ impl LeptoskitConfig {
 	/// As [`load_from`](Self::load_from), except for reading the file.
 	pub fn from_toml(raw: &str, dir: &Path) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
-		let config: Self = toml::from_str(raw).map_err(|source| {
-			match moved_key(raw) {
-				Some((from, to)) => {
-					ConfigError::MovedKey {
-						path: path.clone(),
-						from,
-						to,
-					}
-				}
-				None => {
-					ConfigError::Parse {
-						path: path.clone(),
-						source,
-					}
-				}
-			}
+		let config: Self = toml::from_str(raw).map_err(|source| match moved_key(raw) {
+			Some((from, to)) => ConfigError::MovedKey {
+				path: path.clone(),
+				from,
+				to,
+			},
+			None => ConfigError::Parse {
+				path: path.clone(),
+				source,
+			},
 		})?;
 		let config = config.with_defaults_from(dir);
 		config.validate()?;

@@ -82,19 +82,15 @@ impl Reader<'_> {
 
 	fn curve(&mut self) -> Curve {
 		match self.u8() {
-			0 => {
-				Curve::Timing {
-					duration_ms: self.f32(),
-					easing: self.easing(),
-				}
-			}
-			1 => {
-				Curve::Spring(Spring {
-					mass: self.f32(),
-					stiffness: self.f32(),
-					damping: self.f32(),
-				})
-			}
+			0 => Curve::Timing {
+				duration_ms: self.f32(),
+				easing: self.easing(),
+			},
+			1 => Curve::Spring(Spring {
+				mass: self.f32(),
+				stiffness: self.f32(),
+				damping: self.f32(),
+			}),
 			tag => panic!("unknown curve {tag}"),
 		}
 	}
@@ -139,12 +135,10 @@ impl Reader<'_> {
 				let alternate = self.u8() != 0;
 				let easing = self.easing();
 				let frames = (0..self.u8())
-					.map(|_| {
-						Keyframe {
-							offset: self.f32(),
-							visual: self.visual(),
-							easing: (self.u8() != 0).then(|| self.easing()),
-						}
+					.map(|_| Keyframe {
+						offset: self.f32(),
+						visual: self.visual(),
+						easing: (self.u8() != 0).then(|| self.easing()),
 					})
 					.collect();
 				Keyframes {
@@ -258,30 +252,28 @@ fn decode(bytes: &[u8]) -> Value {
 	let root = i64::from_le_bytes(reader.take(8).try_into().unwrap());
 	let count = reader.u32();
 	let mutations: Vec<Value> = (0..count)
-		.map(|_| {
-			match reader.u8() {
-				1 => {
-					let id = reader.u32();
-					let len = usize::from(reader.u8());
-					let kind = String::from_utf8(reader.take(len).to_vec()).unwrap();
-					json!({ "Create": { "id": id, "kind": kind, "props": reader.props() } })
-				}
-				2 => json!({ "UpdateProps": { "id": reader.u32(), "props": reader.props() } }),
-				3 => {
-					json!({ "UpdateLayout": {
+		.map(|_| match reader.u8() {
+			1 => {
+				let id = reader.u32();
+				let len = usize::from(reader.u8());
+				let kind = String::from_utf8(reader.take(len).to_vec()).unwrap();
+				json!({ "Create": { "id": id, "kind": kind, "props": reader.props() } })
+			}
+			2 => json!({ "UpdateProps": { "id": reader.u32(), "props": reader.props() } }),
+			3 => {
+				json!({ "UpdateLayout": {
 						"id": reader.u32(), "x": reader.f32(), "y": reader.f32(),
 						"width": reader.f32(), "height": reader.f32(),
 					} })
-				}
-				4 => {
-					json!({ "InsertChild": {
+			}
+			4 => {
+				json!({ "InsertChild": {
 						"parent": reader.u32(), "child": reader.u32(), "index": reader.u32(),
 					} })
-				}
-				5 => json!({ "RemoveChild": { "parent": reader.u32(), "child": reader.u32() } }),
-				6 => json!({ "Delete": { "id": reader.u32() } }),
-				op => panic!("unknown mutation {op}"),
 			}
+			5 => json!({ "RemoveChild": { "parent": reader.u32(), "child": reader.u32() } }),
+			6 => json!({ "Delete": { "id": reader.u32() } }),
+			op => panic!("unknown mutation {op}"),
 		})
 		.collect();
 	assert!(reader.0.is_empty(), "trailing bytes");

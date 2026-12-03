@@ -167,24 +167,20 @@ fn feed(virtualizer: &Virtualizer) -> Element {
 /// neither does a move that keeps the rows the feed last rendered: the
 /// native turn skips its render for both.
 fn scrolled(offset: f64) {
-	let moved = SCREEN.with_borrow_mut(|screen| {
-		match screen {
-			Screen::Feed(virtualizer, shown)
-				if (virtualizer.scroll_offset() - offset).abs() >= 0.5 =>
-			{
-				virtualizer.set_viewport(feed_viewport());
-				virtualizer.scroll_to(offset);
-				let rows = virtualizer.range().expect("a fixed estimate is valid");
+	let moved = SCREEN.with_borrow_mut(|screen| match screen {
+		Screen::Feed(virtualizer, shown) if (virtualizer.scroll_offset() - offset).abs() >= 0.5 => {
+			virtualizer.set_viewport(feed_viewport());
+			virtualizer.scroll_to(offset);
+			let rows = virtualizer.range().expect("a fixed estimate is valid");
 
-				if rows == *shown {
-					false
-				} else {
-					*shown = rows;
-					true
-				}
+			if rows == *shown {
+				false
+			} else {
+				*shown = rows;
+				true
 			}
-			_ => false,
 		}
+		_ => false,
 	});
 
 	if moved {
@@ -247,20 +243,16 @@ impl Step {
 pub fn apply(step: Step) -> bool {
 	SCREEN.with_borrow_mut(|screen| {
 		match step {
-			Step::Tick => {
-				match screen {
-					Screen::Ticker(frame) => *frame += 1,
-					Screen::Cards(_) | Screen::Feed(..) => *screen = Screen::Ticker(1),
-				}
-			}
+			Step::Tick => match screen {
+				Screen::Ticker(frame) => *frame += 1,
+				Screen::Cards(_) | Screen::Feed(..) => *screen = Screen::Ticker(1),
+			},
 			Step::CreateCards => {
 				*screen = Screen::Cards(
 					(1..=CARDS)
-						.map(|number| {
-							Card {
-								number,
-								marked: false,
-							}
+						.map(|number| Card {
+							number,
+							marked: false,
 						})
 						.collect(),
 				);

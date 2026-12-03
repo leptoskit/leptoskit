@@ -172,13 +172,11 @@ impl Test {
 			Test::Equals(want) => value == want,
 			Test::NotEquals(want) => value != want,
 			Test::AnyOf(wanted) => wanted.iter().any(|want| want == value),
-			Test::Numeric { op, bound } => {
-				value
-					.parse::<f64>()
-					.ok()
-					.filter(|number| number.is_finite())
-					.is_some_and(|number| op.holds(number, *bound))
-			}
+			Test::Numeric { op, bound } => value
+				.parse::<f64>()
+				.ok()
+				.filter(|number| number.is_finite())
+				.is_some_and(|number| op.holds(number, *bound)),
 			Test::Version { op, bound } => {
 				compare_versions(value, bound).is_some_and(|ordering| op.orders(ordering))
 			}
@@ -619,18 +617,14 @@ impl Condition {
 			Condition::Attribute { .. } | Condition::Device { .. } | Condition::Not(_) => {
 				Tri::Unknown
 			}
-			Condition::And(left, right) => {
-				match (left.sans_topics(), right.sans_topics()) {
-					(Tri::False, _) | (_, Tri::False) => Tri::False,
-					(Tri::Unknown, Tri::Unknown) => Tri::Unknown,
-				}
-			}
-			Condition::Or(left, right) => {
-				match (left.sans_topics(), right.sans_topics()) {
-					(Tri::False, Tri::False) => Tri::False,
-					_ => Tri::Unknown,
-				}
-			}
+			Condition::And(left, right) => match (left.sans_topics(), right.sans_topics()) {
+				(Tri::False, _) | (_, Tri::False) => Tri::False,
+				(Tri::Unknown, Tri::Unknown) => Tri::Unknown,
+			},
+			Condition::Or(left, right) => match (left.sans_topics(), right.sans_topics()) {
+				(Tri::False, Tri::False) => Tri::False,
+				_ => Tri::Unknown,
+			},
 		}
 	}
 
@@ -741,13 +735,11 @@ fn write_predicate(
 	key: &str,
 	test: &Test,
 ) -> std::fmt::Result {
-	let order = |op: NumericOp| {
-		match op {
-			NumericOp::Less => "<",
-			NumericOp::LessEq => "<=",
-			NumericOp::Greater => ">",
-			NumericOp::GreaterEq => ">=",
-		}
+	let order = |op: NumericOp| match op {
+		NumericOp::Less => "<",
+		NumericOp::LessEq => "<=",
+		NumericOp::Greater => ">",
+		NumericOp::GreaterEq => ">=",
 	};
 
 	match test {
@@ -999,18 +991,15 @@ impl Parser<'_> {
 			});
 		}
 
-		let name = std::str::from_utf8(&self.text[name_start..name_end]).map_err(|_| {
-			ConditionError {
+		let name =
+			std::str::from_utf8(&self.text[name_start..name_end]).map_err(|_| ConditionError {
 				message: "a topic name is ASCII".into(),
 				offset: name_start,
-			}
-		})?;
+			})?;
 
-		crate::check_topic(name).map_err(|problem| {
-			ConditionError {
-				message: format!("the topic name `{name}` isn't one: {problem}"),
-				offset: name_start,
-			}
+		crate::check_topic(name).map_err(|problem| ConditionError {
+			message: format!("the topic name `{name}` isn't one: {problem}"),
+			offset: name_start,
 		})?;
 
 		self.skip_whitespace();
@@ -1167,14 +1156,12 @@ impl Parser<'_> {
 
 		let name = std::str::from_utf8(&self.text[start..self.pos]).expect("the name is ASCII");
 
-		DeviceKey::from_name(name).ok_or_else(|| {
-			ConditionError {
-				message: format!(
-					"`device.{name}` isn't a device detail: a condition can ask about {}",
-					device_keys_listed()
-				),
-				offset: start,
-			}
+		DeviceKey::from_name(name).ok_or_else(|| ConditionError {
+			message: format!(
+				"`device.{name}` isn't a device detail: a condition can ask about {}",
+				device_keys_listed()
+			),
+			offset: start,
 		})
 	}
 
@@ -1335,11 +1322,9 @@ impl Parser<'_> {
 			});
 		}
 
-		let value = String::from_utf8(bytes).map_err(|_| {
-			ConditionError {
-				message: "an attribute value is one UTF-8 string".into(),
-				offset: value_start,
-			}
+		let value = String::from_utf8(bytes).map_err(|_| ConditionError {
+			message: "an attribute value is one UTF-8 string".into(),
+			offset: value_start,
 		})?;
 
 		// What a stored value can be: no control characters. A literal
@@ -1360,14 +1345,12 @@ impl Parser<'_> {
 	/// number: `NaN` and `inf` are not numbers here.
 	fn numeric(&mut self, op: NumericOp) -> Result<Test, ConditionError> {
 		let (literal, literal_start) = self.value()?;
-		let bound = literal.parse::<f64>().map_err(|_| {
-			ConditionError {
-				message: format!(
-					"a numeric comparison's value is a finite number in quotes, and `{literal}` \
+		let bound = literal.parse::<f64>().map_err(|_| ConditionError {
+			message: format!(
+				"a numeric comparison's value is a finite number in quotes, and `{literal}` \
 					 isn't one"
-				),
-				offset: literal_start,
-			}
+			),
+			offset: literal_start,
 		})?;
 
 		if !bound.is_finite() {
@@ -2780,27 +2763,21 @@ mod tests {
 			use super::Test;
 
 			let (key, test) = match self.next(6) {
-				0 => {
-					(
-						DeviceKey::Platform,
-						Test::Equals(self.pick(&["apns", "fcm", "web_push"]).to_owned()),
-					)
-				}
-				1 => {
-					(
-						DeviceKey::Platform,
-						Test::AnyOf(vec!["apns".to_owned(), "fcm".to_owned()]),
-					)
-				}
-				2 => {
-					(
-						DeviceKey::AppVersion,
-						Test::Version {
-							op: self.op(),
-							bound: self.pick(&["2.1", "10.0.3-beta", "1"]).to_owned(),
-						},
-					)
-				}
+				0 => (
+					DeviceKey::Platform,
+					Test::Equals(self.pick(&["apns", "fcm", "web_push"]).to_owned()),
+				),
+				1 => (
+					DeviceKey::Platform,
+					Test::AnyOf(vec!["apns".to_owned(), "fcm".to_owned()]),
+				),
+				2 => (
+					DeviceKey::AppVersion,
+					Test::Version {
+						op: self.op(),
+						bound: self.pick(&["2.1", "10.0.3-beta", "1"]).to_owned(),
+					},
+				),
 				3 => (DeviceKey::Language, Test::NotEquals("fr".to_owned())),
 				4 => (DeviceKey::TimeZone, Test::Has),
 				_ => (DeviceKey::Locale, Test::Equals("en-GB".to_owned())),
@@ -2835,18 +2812,14 @@ mod tests {
 
 			match self.next(5) {
 				0 => Condition::Not(Box::new(self.tree(depth - 1, predicates))),
-				1 | 2 => {
-					Condition::And(
-						Box::new(self.tree(depth - 1, predicates)),
-						Box::new(self.tree(depth - 1, predicates)),
-					)
-				}
-				_ => {
-					Condition::Or(
-						Box::new(self.tree(depth - 1, predicates)),
-						Box::new(self.tree(depth - 1, predicates)),
-					)
-				}
+				1 | 2 => Condition::And(
+					Box::new(self.tree(depth - 1, predicates)),
+					Box::new(self.tree(depth - 1, predicates)),
+				),
+				_ => Condition::Or(
+					Box::new(self.tree(depth - 1, predicates)),
+					Box::new(self.tree(depth - 1, predicates)),
+				),
 			}
 		}
 	}

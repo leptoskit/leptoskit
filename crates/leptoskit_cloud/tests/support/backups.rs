@@ -404,16 +404,14 @@ pub async fn a_backup_is_restored(app: &App) {
 		.expect("production's placement");
 	let production_id = production.id;
 	let known = production.migrations.0.clone();
-	let set = |migrations: Vec<_>, uncertain: bool| {
-		async move {
-			Placement::update()
-				.filter(|placement| placement.id.eq(production_id))
-				.set(|placement| placement.migrations, Json(migrations))
-				.set(|placement| placement.schema_uncertain, uncertain)
-				.run(&app.system())
-				.await
-				.expect("set the placement");
-		}
+	let set = |migrations: Vec<_>, uncertain: bool| async move {
+		Placement::update()
+			.filter(|placement| placement.id.eq(production_id))
+			.set(|placement| placement.migrations, Json(migrations))
+			.set(|placement| placement.schema_uncertain, uncertain)
+			.run(&app.system())
+			.await
+			.expect("set the placement");
 	};
 	set(known[..1].to_vec(), false).await;
 	let refused = restore(restore_args(&shop, "production", &late)).await;
@@ -677,18 +675,16 @@ pub async fn a_quiet_worker_fails_a_backup_and_leaves_a_restore_unknown(app: &Ap
 
 	// A restore, and a backup, that no worker takes for an hour is given
 	// up on: it never runs later, over what was written since.
-	let wait_an_hour = || {
-		async {
-			Job::update()
-				.filter(|job| job.state.eq(leptoskit_cloud::operator::JobState::Queued))
-				.set(
-					|job| job.queued_at,
-					leptoskit_db::now() - chrono::TimeDelta::minutes(61),
-				)
-				.run(&app.system())
-				.await
-				.expect("age the queue");
-		}
+	let wait_an_hour = || async {
+		Job::update()
+			.filter(|job| job.state.eq(leptoskit_cloud::operator::JobState::Queued))
+			.set(
+				|job| job.queued_at,
+				leptoskit_db::now() - chrono::TimeDelta::minutes(61),
+			)
+			.run(&app.system())
+			.await
+			.expect("age the queue");
 	};
 	restore().await.expect(200);
 	assert_eq!(shop.sweep().await.abandoned, 0);

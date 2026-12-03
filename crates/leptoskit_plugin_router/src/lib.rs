@@ -110,12 +110,11 @@ pub struct RouterPlugin {
 impl RouterPlugin {
 	/// Parses and validates an options table, returning the plugin's settings.
 	fn parse(options: serde_json::Value) -> Result<Settings, PluginError> {
-		let parsed: Options = serde_json::from_value(options).map_err(|error| {
-			PluginError::Configure {
+		let parsed: Options =
+			serde_json::from_value(options).map_err(|error| PluginError::Configure {
 				plugin: "router".to_owned(),
 				message: error.to_string(),
-			}
-		})?;
+			})?;
 		let settings = Settings {
 			dir: parsed.dir.unwrap_or_else(|| Settings::default().dir),
 			output: parsed.output,
@@ -219,11 +218,9 @@ fn ensure_parent(root: &Path, output: &Path) -> Result<(), PluginError> {
 		.filter(|parent| !parent.as_os_str().is_empty());
 
 	if let Some(parent) = parent {
-		std::fs::create_dir_all(&parent).map_err(|error| {
-			PluginError::Hook {
-				plugin: "router".to_owned(),
-				message: format!("could not create {}: {error}", parent.display()),
-			}
+		std::fs::create_dir_all(&parent).map_err(|error| PluginError::Hook {
+			plugin: "router".to_owned(),
+			message: format!("could not create {}: {error}", parent.display()),
 		})?;
 	}
 
@@ -272,11 +269,9 @@ impl LeptoskitPlugin for RouterPlugin {
 		let settings = Self::parse(options)?;
 		self.settings
 			.lock()
-			.map_err(|_| {
-				PluginError::Hook {
-					plugin: "router".to_owned(),
-					message: "the plugin's settings are locked".to_owned(),
-				}
+			.map_err(|_| PluginError::Hook {
+				plugin: "router".to_owned(),
+				message: "the plugin's settings are locked".to_owned(),
 			})?
 			.clone_from(&settings);
 		Ok(())
@@ -307,17 +302,15 @@ impl LeptoskitPlugin for RouterPlugin {
 		args: &[String],
 	) -> Result<i32, PluginError> {
 		debug_assert_eq!(command, "routes", "the registry validates the command");
-		let check = args.iter().try_fold(false, |_state, argument| {
-			match argument.as_str() {
+		let check = args
+			.iter()
+			.try_fold(false, |_state, argument| match argument.as_str() {
 				"--check" => Ok(true),
-				other => {
-					Err(PluginError::Hook {
-						plugin: "router".to_owned(),
-						message: format!("unknown argument `{other}`; routes takes only --check"),
-					})
-				}
-			}
-		})?;
+				other => Err(PluginError::Hook {
+					plugin: "router".to_owned(),
+					message: format!("unknown argument `{other}`; routes takes only --check"),
+				}),
+			})?;
 		let settings = self.settings();
 		let generated = generate(&context.root, &settings)?;
 		let output = settings.output();
@@ -325,11 +318,9 @@ impl LeptoskitPlugin for RouterPlugin {
 
 		if check {
 			let status = leptoskit_router_codegen::status(&context.root.join(&output), &generated)
-				.map_err(|error| {
-					PluginError::Hook {
-						plugin: "router".to_owned(),
-						message: error.to_string(),
-					}
+				.map_err(|error| PluginError::Hook {
+					plugin: "router".to_owned(),
+					message: error.to_string(),
 				})?;
 
 			if status != leptoskit_router_codegen::Status::Current {
@@ -347,11 +338,9 @@ impl LeptoskitPlugin for RouterPlugin {
 		} else {
 			ensure_parent(&context.root, &output)?;
 			if leptoskit_router_codegen::write(&context.root.join(&output), &generated).map_err(
-				|error| {
-					PluginError::Hook {
-						plugin: "router".to_owned(),
-						message: error.to_string(),
-					}
+				|error| PluginError::Hook {
+					plugin: "router".to_owned(),
+					message: error.to_string(),
 				},
 			)? {
 				println!("wrote {shown}");
@@ -370,11 +359,9 @@ impl LeptoskitPlugin for RouterPlugin {
 		let output = settings.output();
 		ensure_parent(&context.root, &output)?;
 		if leptoskit_router_codegen::write(&context.root.join(&output), &generated).map_err(
-			|error| {
-				PluginError::Hook {
-					plugin: "router".to_owned(),
-					message: error.to_string(),
-				}
+			|error| PluginError::Hook {
+				plugin: "router".to_owned(),
+				message: error.to_string(),
 			},
 		)? {
 			println!(

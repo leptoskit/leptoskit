@@ -164,11 +164,13 @@ jobs:
           tool: cargo-binstall
 
       - name: validate the release record
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
           cargo binstall --no-confirm --disable-strategies compile monochange@0.21.0 \
-            || cargo install --locked --version 0.21.0 monochange
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.21.0 monochange
           monochange step validate
 
   # Resolve the tag once in validate, then test and build that exact commit.

@@ -104,58 +104,46 @@ impl Change {
 	#[must_use]
 	pub fn of(mutation: &Mutation) -> Self {
 		match mutation {
-			Mutation::Create { id, kind, props } => {
-				Self::Create {
-					id: id.index() as u64,
-					kind: *kind,
-					text: props.text.clone(),
-				}
-			}
-			Mutation::UpdateProps { id, props } => {
-				Self::Text {
-					id: id.index() as u64,
-					text: props.text.clone(),
-				}
-			}
+			Mutation::Create { id, kind, props } => Self::Create {
+				id: id.index() as u64,
+				kind: *kind,
+				text: props.text.clone(),
+			},
+			Mutation::UpdateProps { id, props } => Self::Text {
+				id: id.index() as u64,
+				text: props.text.clone(),
+			},
 			Mutation::UpdateLayout {
 				id,
 				x,
 				y,
 				width,
 				height,
-			} => {
-				Self::Layout {
-					id: id.index() as u64,
-					frame: Frame {
-						x: *x,
-						y: *y,
-						width: *width,
-						height: *height,
-					},
-				}
-			}
+			} => Self::Layout {
+				id: id.index() as u64,
+				frame: Frame {
+					x: *x,
+					y: *y,
+					width: *width,
+					height: *height,
+				},
+			},
 			Mutation::InsertChild {
 				parent,
 				child,
 				index,
-			} => {
-				Self::Insert {
-					parent: parent.index() as u64,
-					child: child.index() as u64,
-					index: *index,
-				}
-			}
-			Mutation::RemoveChild { parent, child } => {
-				Self::Remove {
-					parent: parent.index() as u64,
-					child: child.index() as u64,
-				}
-			}
-			Mutation::Delete { id } => {
-				Self::Delete {
-					id: id.index() as u64,
-				}
-			}
+			} => Self::Insert {
+				parent: parent.index() as u64,
+				child: child.index() as u64,
+				index: *index,
+			},
+			Mutation::RemoveChild { parent, child } => Self::Remove {
+				parent: parent.index() as u64,
+				child: child.index() as u64,
+			},
+			Mutation::Delete { id } => Self::Delete {
+				id: id.index() as u64,
+			},
 		}
 	}
 }
@@ -343,13 +331,11 @@ impl Mirror {
 			let Some(entry) = self.nodes.get(&id) else {
 				continue;
 			};
-			let frame = entry.frame.map(|frame| {
-				Frame {
-					x: left + frame.x,
-					y: top + frame.y,
-					width: frame.width,
-					height: frame.height,
-				}
+			let frame = entry.frame.map(|frame| Frame {
+				x: left + frame.x,
+				y: top + frame.y,
+				width: frame.width,
+				height: frame.height,
 			});
 			let (left, top) = frame.map_or((left, top), |frame| (frame.x, frame.y));
 			let origins: Vec<Origin<'_>> = entry
@@ -379,12 +365,10 @@ impl Mirror {
 					.source
 					.as_deref()
 					.and_then(source)
-					.map(|(file, line, column)| {
-						SourceLocation {
-							file: file.to_owned(),
-							line,
-							column,
-						}
+					.map(|(file, line, column)| SourceLocation {
+						file: file.to_owned(),
+						line,
+						column,
 					}),
 				frame,
 				classes: entry
@@ -477,10 +461,8 @@ impl Mirror {
 				&& let Some(frame) = entry.frame
 				&& frame.width > 0.0
 				&& frame.height > 0.0
-				&& x >= left
-				&& x <= left + frame.width
-				&& y >= top
-				&& y <= top + frame.height
+				&& x >= left && x <= left + frame.width
+				&& y >= top && y <= top + frame.height
 			{
 				best = id;
 			}
@@ -594,23 +576,19 @@ fn explain(classes: &str, context: &StyleContext) -> Vec<StyleRule> {
 
 	let explained = match Tailwind::parse(classes) {
 		Ok(tailwind) => tailwind.explain(context),
-		Err(_) => {
-			classes
-				.split_whitespace()
-				.filter_map(|class| Tailwind::parse(class).ok())
-				.flat_map(|tailwind| tailwind.explain(context))
-				.collect()
-		}
+		Err(_) => classes
+			.split_whitespace()
+			.filter_map(|class| Tailwind::parse(class).ok())
+			.flat_map(|tailwind| tailwind.explain(context))
+			.collect(),
 	};
 
 	explained
 		.into_iter()
-		.map(|explained| {
-			StyleRule {
-				class: explained.class,
-				declarations: explained.declarations,
-				variant: explained.variant,
-			}
+		.map(|explained| StyleRule {
+			class: explained.class,
+			declarations: explained.declarations,
+			variant: explained.variant,
 		})
 		.collect()
 }
@@ -957,13 +935,11 @@ mod tests {
 			child: 2,
 			index: 0,
 		});
-		let frame = |x, y| {
-			Frame {
-				x,
-				y,
-				width: 10.0,
-				height: 5.0,
-			}
+		let frame = |x, y| Frame {
+			x,
+			y,
+			width: 10.0,
+			height: 5.0,
 		};
 		mirror.apply(Change::Layout {
 			id: 1,

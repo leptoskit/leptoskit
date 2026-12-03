@@ -565,11 +565,9 @@ async fn partitions(db: &Db, table: &str) -> Vec<String> {
 		.await
 		.unwrap()
 		.into_iter()
-		.filter_map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(name)) => Some(name),
-				_ => None,
-			}
+		.filter_map(|row| match row.into_iter().next() {
+			Some(Value::Text(name)) => Some(name),
+			_ => None,
 		})
 		.collect();
 	names.sort();
@@ -791,8 +789,7 @@ async fn full_ranges_below_the_marker_are_dropped() {
 			&db,
 			"SELECT count(*) FROM live.commits WHERE version = 13 AND origin = 'leptoskit.pruned'",
 		)
-		.await
-			== 1
+		.await == 1
 	})
 	.await;
 	upkeep.shutdown().await;

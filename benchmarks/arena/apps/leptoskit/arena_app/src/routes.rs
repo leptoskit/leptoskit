@@ -24,11 +24,9 @@ pub fn screen(arena: &Arena) -> Element {
 	let body = match &model.screen {
 		Screen::Starting => View(),
 		Screen::Home => home::HomeScreen(arena),
-		Screen::Ready => {
-			View()
-				.class("px-4")
-				.children((1..=READY_ROWS).map(|row| Text(format!("Row {row}"))))
-		}
+		Screen::Ready => View()
+			.class("px-4")
+			.children((1..=READY_ROWS).map(|row| Text(format!("Row {row}")))),
 		Screen::Cards(cards) => ScrollView().class("flex-1").child(cards::CardList(*cards)),
 		Screen::Echo(status) => View().class("px-4").child(Text(status.clone())),
 		Screen::Ticker(frame) => ticker::TickerGrid(*frame),

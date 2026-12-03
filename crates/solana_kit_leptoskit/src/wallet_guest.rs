@@ -149,21 +149,17 @@ impl Lease {
 			let reply = Pin::new(&mut request).poll(context);
 
 			match (lease, reply) {
-				(Poll::Pending, reply) => {
-					reply.map(|result| {
-						result
-							.map(|bytes| bytes.as_ref().to_vec())
-							.map_err(WalletSessionError::Bridge)
-					})
-				}
+				(Poll::Pending, reply) => reply.map(|result| {
+					result
+						.map(|bytes| bytes.as_ref().to_vec())
+						.map_err(WalletSessionError::Bridge)
+				}),
 				(Poll::Ready(_), Poll::Ready(Err(error))) => {
 					Poll::Ready(Err(WalletSessionError::Bridge(error)))
 				}
-				(Poll::Ready(result), _) => {
-					Poll::Ready(Err(result
-						.err()
-						.map_or(WalletSessionError::Malformed, WalletSessionError::Bridge)))
-				}
+				(Poll::Ready(result), _) => Poll::Ready(Err(result
+					.err()
+					.map_or(WalletSessionError::Malformed, WalletSessionError::Bridge))),
 			}
 		})
 		.await

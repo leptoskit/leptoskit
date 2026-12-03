@@ -62,26 +62,22 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.relationships = false;
 
 			match self.root {
-				None => {
-					self.build_source_subtree(
-						None,
-						&source,
-						&context,
-						InheritedProps::default(),
-						held.as_deref(),
-						&mut mutations,
-					)
-				}
-				Some(root) => {
-					self.update_source_node(
-						root,
-						&source,
-						&context,
-						InheritedProps::default(),
-						held.as_deref(),
-						&mut mutations,
-					)
-				}
+				None => self.build_source_subtree(
+					None,
+					&source,
+					&context,
+					InheritedProps::default(),
+					held.as_deref(),
+					&mut mutations,
+				),
+				Some(root) => self.update_source_node(
+					root,
+					&source,
+					&context,
+					InheritedProps::default(),
+					held.as_deref(),
+					&mut mutations,
+				),
 			}
 		};
 
@@ -686,11 +682,9 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.collect();
 		let next: Vec<crate::keyed::Slot> = children
 			.iter()
-			.map(|child| {
-				crate::keyed::Slot {
-					key: child.keying.key(),
-					kind: child.kind,
-				}
+			.map(|child| crate::keyed::Slot {
+				key: child.keying.key(),
+				kind: child.kind,
 			})
 			.collect();
 		Some(crate::keyed::plan(&previous, &next, recycle))

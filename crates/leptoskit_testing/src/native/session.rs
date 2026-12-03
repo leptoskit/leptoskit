@@ -60,11 +60,9 @@ impl NativeTester {
 				// keeps.
 				let message = error.to_string();
 				return combine(Err(error), write_report(&artifacts, &[], Some(&message))).map_err(
-					|source| {
-						Error::Evidence {
-							directory: artifacts,
-							source: Box::new(source),
-						}
+					|source| Error::Evidence {
+						directory: artifacts,
+						source: Box::new(source),
 					},
 				);
 			}
@@ -209,12 +207,10 @@ impl NativeTester {
 				.session
 				.request(Method::GET, &["alert", "text"], None, remaining)
 			{
-				Ok(value) => {
-					value
-						.as_str()
-						.map(|text| Some(text.to_owned()))
-						.ok_or_else(|| Error::Response("alert text is not a string".to_owned()))
-				}
+				Ok(value) => value
+					.as_str()
+					.map(|text| Some(text.to_owned()))
+					.ok_or_else(|| Error::Response("alert text is not a string".to_owned())),
 				Err(Error::Driver { code, .. }) if code == "no such alert" => Ok(None),
 				Err(error) => Err(error),
 			}
@@ -312,11 +308,9 @@ impl NativeTester {
 			result,
 			write_report(&self.artifacts, &self.captures, message.as_deref()),
 		);
-		result.map_err(|source| {
-			Error::Evidence {
-				directory: self.artifacts.clone(),
-				source: Box::new(source),
-			}
+		result.map_err(|source| Error::Evidence {
+			directory: self.artifacts.clone(),
+			source: Box::new(source),
 		})
 	}
 
@@ -385,12 +379,10 @@ fn combine<T>(primary: Result<T, Error>, secondary: Result<(), Error>) -> Result
 	match (primary, secondary) {
 		(Ok(value), Ok(())) => Ok(value),
 		(Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-		(Err(primary), Err(secondary)) => {
-			Err(Error::Combined {
-				primary: Box::new(primary),
-				secondary: Box::new(secondary),
-			})
-		}
+		(Err(primary), Err(secondary)) => Err(Error::Combined {
+			primary: Box::new(primary),
+			secondary: Box::new(secondary),
+		}),
 	}
 }
 

@@ -273,13 +273,11 @@ impl Store {
 				[project],
 				|r| r.get(0),
 			)
-			.map_err(|error| {
-				match error {
-					rusqlite::Error::QueryReturnedNoRows => {
-						EnqueueError::Rejected(Rejection::UnknownProject)
-					}
-					other => EnqueueError::Storage(other.into()),
+			.map_err(|error| match error {
+				rusqlite::Error::QueryReturnedNoRows => {
+					EnqueueError::Rejected(Rejection::UnknownProject)
 				}
+				other => EnqueueError::Storage(other.into()),
 			})?;
 		if revision as u64 != intent.expected_revision {
 			return Err(EnqueueError::Rejected(Rejection::RevisionConflict));
@@ -729,11 +727,9 @@ impl Store {
 				.entry((release, key))
 				.or_default()
 				.entry(window.start_unix_seconds)
-				.or_insert_with(|| {
-					Window {
-						start_unix_seconds: window.start_unix_seconds,
-						..Window::default()
-					}
+				.or_insert_with(|| Window {
+					start_unix_seconds: window.start_unix_seconds,
+					..Window::default()
 				});
 			target.count = target.count.saturating_add(window.count);
 			target.duration_sum_ms += window.duration_sum_ms;
@@ -989,7 +985,7 @@ fn validate(snapshot: &Snapshot) -> Result<()> {
 
 		for window in &series.windows {
 			ensure!(
-				window.start_unix_seconds % 60 == 0
+				window.start_unix_seconds.is_multiple_of(60)
 					&& window.start_unix_seconds >= at.saturating_sub(RETENTION)
 					&& window.start_unix_seconds <= snapshot.observed_unix_seconds,
 				"invalid_analytics_window"

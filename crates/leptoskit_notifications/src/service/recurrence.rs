@@ -823,19 +823,17 @@ impl Turn<'_> {
 					Some(due),
 				)
 			}
-			_ => {
-				(
-					update
-						.set(
-							|recurrence| recurrence.state,
-							RecurrenceState::Ended.as_str().to_owned(),
-						)
-						.set(|recurrence| recurrence.next_on, None::<String>)
-						.set(|recurrence| recurrence.due_at, None::<Timestamp>)
-						.set(|recurrence| recurrence.ended_at, Some(self.now)),
-					None,
-				)
-			}
+			_ => (
+				update
+					.set(
+						|recurrence| recurrence.state,
+						RecurrenceState::Ended.as_str().to_owned(),
+					)
+					.set(|recurrence| recurrence.next_on, None::<String>)
+					.set(|recurrence| recurrence.due_at, None::<Timestamp>)
+					.set(|recurrence| recurrence.ended_at, Some(self.now)),
+				None,
+			),
 		})
 	}
 

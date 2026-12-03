@@ -51,15 +51,13 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 			events = page
 				.events
 				.iter()
-				.map(|event| {
-					Arrival {
-						seq: 0,
-						name: event.name.clone(),
-						distinct_id: event.distinct_id.clone(),
-						timestamp: event.timestamp.clone(),
-						properties: event.properties.clone(),
-						typed: typed(&event.name),
-					}
+				.map(|event| Arrival {
+					seq: 0,
+					name: event.name.clone(),
+					distinct_id: event.distinct_id.clone(),
+					timestamp: event.timestamp.clone(),
+					properties: event.properties.clone(),
+					typed: typed(&event.name),
 				})
 				.collect();
 		}

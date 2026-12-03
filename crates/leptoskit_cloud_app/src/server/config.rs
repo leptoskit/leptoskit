@@ -517,11 +517,9 @@ impl ServeConfig {
 		let database = DatabaseUrl::from_vars(vars)?;
 		let db_max_connections = db_max_connections(vars, &database)?;
 		let bind = match read(vars, BIND) {
-			Some(bind) => {
-				bind.parse::<SocketAddr>().map_err(|_| {
-					invalid(BIND, "must be an address and port, such as 0.0.0.0:8080")
-				})?
-			}
+			Some(bind) => bind
+				.parse::<SocketAddr>()
+				.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080"))?,
 			None => DEFAULT_BIND,
 		};
 
@@ -1313,12 +1311,10 @@ fn oauth_app(
 	secret: &'static str,
 ) -> Result<Option<OAuthApp>, ConfigError> {
 	match (read(vars, id), read(vars, secret)) {
-		(Some(client_id), Some(client_secret)) => {
-			Ok(Some(OAuthApp {
-				client_id,
-				client_secret,
-			}))
-		}
+		(Some(client_id), Some(client_secret)) => Ok(Some(OAuthApp {
+			client_id,
+			client_secret,
+		})),
 		(None, None) => Ok(None),
 		(Some(_), None) => Err(ConfigError::Missing(secret)),
 		(None, Some(_)) => Err(ConfigError::Missing(id)),

@@ -621,16 +621,14 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 	assert_eq!(sent["delivered"], 4, "{sent}");
 	assert_eq!(sent["skipped_opted_out"], 1, "{sent}");
 
-	until("the pushes settle", || {
-		async {
-			let report = app(
-				service,
-				"send_report",
-				json!({ "idempotency_key": "report-1" }),
-			)
-			.await;
-			report["push"][0]["accepted"] == 3 && report["push"][0]["rejected"] == 1
-		}
+	until("the pushes settle", || async {
+		let report = app(
+			service,
+			"send_report",
+			json!({ "idempotency_key": "report-1" }),
+		)
+		.await;
+		report["push"][0]["accepted"] == 3 && report["push"][0]["rejected"] == 1
 	})
 	.await;
 
@@ -1595,16 +1593,14 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 	.await;
 	invalidate(service, gone).await;
 
-	let estimate = |target: Value, category: Option<&'static str>| {
-		async move {
-			let mut args = json!({ "target": target });
+	let estimate = |target: Value, category: Option<&'static str>| async move {
+		let mut args = json!({ "target": target });
 
-			if let Some(category) = category {
-				args["category"] = json!(category);
-			}
-
-			app(service, "estimate_audience", args).await
+		if let Some(category) = category {
+			args["category"] = json!(category);
 		}
+
+		app(service, "estimate_audience", args).await
 	};
 
 	// Below the cap: exact, and what a dry run counts.
@@ -3885,17 +3881,14 @@ pub async fn the_job_makes_what_is_due_and_schedules_the_next(service: &Service)
 	let id = id_of(&saved).to_owned();
 	// Today's occurrence has passed, so the first one is tomorrow's.
 	let first = instant(&saved, "next_at");
-	let waiting = || {
-		async {
-			rpc::server::jobs::JobRow::query()
-				.filter(|job| {
-					job.name.eq("recur".to_owned())
-						& job.state.eq(rpc::server::jobs::JobState::Pending)
-				})
-				.all(&db.system("read the pending jobs in a test"))
-				.await
-				.expect("the jobs read")
-		}
+	let waiting = || async {
+		rpc::server::jobs::JobRow::query()
+			.filter(|job| {
+				job.name.eq("recur".to_owned()) & job.state.eq(rpc::server::jobs::JobState::Pending)
+			})
+			.all(&db.system("read the pending jobs in a test"))
+			.await
+			.expect("the jobs read")
 	};
 	let jobs = waiting().await;
 	assert_eq!(jobs.len(), 1, "one job, for the first occurrence: {jobs:?}");

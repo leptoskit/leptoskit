@@ -415,19 +415,17 @@ mod tests {
 	/// One node and two clips, each 2 seconds long: `rise` moves the node
 	/// from 0 to 2 along x, a metre a second, and `hold` keeps it at 10.
 	fn slider() -> Asset {
-		let clip = |name: &str, values: Vec<f32>| {
-			Clip {
-				name: name.into(),
-				duration: 2.0,
-				channels: vec![Channel {
-					node: 0,
-					path: ChannelPath::Translation,
-					interpolation: Interpolation::Linear,
-					times: vec![0.0, 2.0],
-					values,
-					width: 3,
-				}],
-			}
+		let clip = |name: &str, values: Vec<f32>| Clip {
+			name: name.into(),
+			duration: 2.0,
+			channels: vec![Channel {
+				node: 0,
+				path: ChannelPath::Translation,
+				interpolation: Interpolation::Linear,
+				times: vec![0.0, 2.0],
+				values,
+				width: 3,
+			}],
 		};
 
 		Asset {

@@ -548,21 +548,15 @@ fn device(prefix: &str, platform: &Platform, turn: Option<usize>) -> Element {
 	let chrome = View().id(part("chrome"));
 
 	let chrome = match platform.form {
-		Form::Browser => {
-			chrome
-				.child(View().id(part("dots")))
-				.child(text(&part("address"), "leptoskit.dev"))
-		}
-		Form::Phone => {
-			chrome
-				.child(text(&part("time"), "9:41"))
-				.child(View().id(part("camera")))
-		}
-		Form::Window => {
-			chrome
-				.child(View().id(part("controls")))
-				.child(text(&part("caption"), "Little wins"))
-		}
+		Form::Browser => chrome
+			.child(View().id(part("dots")))
+			.child(text(&part("address"), "leptoskit.dev")),
+		Form::Phone => chrome
+			.child(text(&part("time"), "9:41"))
+			.child(View().id(part("camera"))),
+		Form::Window => chrome
+			.child(View().id(part("controls")))
+			.child(text(&part("caption"), "Little wins")),
 		Form::Terminal => chrome.child(text(&part("prompt"), "$ leptoskit dev --platform tui")),
 	};
 	let button = if platform.form == Form::Terminal {
@@ -571,11 +565,9 @@ fn device(prefix: &str, platform: &Platform, turn: Option<usize>) -> Element {
 		"One more idea"
 	};
 
-	let lands = |element: Element, from: Pose, lag: f32, easing: Easing| {
-		match turn {
-			Some(turn) => element.motion(settle_on_stage(turn, from, lag).easing(easing)),
-			None => element,
-		}
+	let lands = |element: Element, from: Pose, lag: f32, easing: Easing| match turn {
+		Some(turn) => element.motion(settle_on_stage(turn, from, lag).easing(easing)),
+		None => element,
 	};
 	View().id(id.clone()).child(chrome).child(
 		View()
@@ -1057,70 +1049,62 @@ fn capabilities() -> Element {
 
 fn cloud(mode: Mode) -> Element {
 	let (description, customer, managed) = match mode {
-		Mode::Public => {
-			(
-				"Deploy from your own machine or pipeline with the CLI. The engine plans, \
+		Mode::Public => (
+			"Deploy from your own machine or pipeline with the CLI. The engine plans, \
 				 applies, and rolls back infrastructure described in leptoskit.toml. Manage \
 				 provider credentials in your own environment.",
-				(
-					"The CLI plans and applies real infrastructure.",
-					"Describe compute, storage, live services, and backups in TOML. Review the \
+			(
+				"The CLI plans and applies real infrastructure.",
+				"Describe compute, storage, live services, and backups in TOML. Review the \
 					 OpenTofu plan before anything runs, and keep the deployment history in your \
 					 own hands.",
-					"Read about deploying ↗",
-					"/docs/guide/24-deploying.html",
-				),
-				(
-					"Ship, then keep building.",
-					"Publish container releases and signed native code pushes from your own \
+				"Read about deploying ↗",
+				"/docs/guide/24-deploying.html",
+			),
+			(
+				"Ship, then keep building.",
+				"Publish container releases and signed native code pushes from your own \
 					 workflow. Keep migration history and a route back when a release needs to be \
 					 reversed.",
-					"Explore code push ↗",
-					"/docs/guide/05-code-push.html",
-				),
-			)
-		}
-		Mode::Hosted => {
-			(
-				"Run the deployment engine yourself, or connect a dedicated worker to the hosted \
+				"Explore code push ↗",
+				"/docs/guide/05-code-push.html",
+			),
+		),
+		Mode::Hosted => (
+			"Run the deployment engine yourself, or connect a dedicated worker to the hosted \
 				 console. Your infrastructure stays explicit.",
-				(
-					"Your account.\nYour infrastructure.",
-					"Connect your cloud credentials to a dedicated worker. Use the console for \
+			(
+				"Your account.\nYour infrastructure.",
+				"Connect your cloud credentials to a dedicated worker. Use the console for \
 					 reviewed plans, releases, encrypted state, and deployment history.",
-					"Connect your infrastructure ↗",
-					"/docs/guide/29-hosted-deployments.html",
-				),
-				(
-					"A dedicated place\nto get started.",
-					"LeptosKit-managed DigitalOcean capacity starts with an operator-approved \
+				"Connect your infrastructure ↗",
+				"/docs/guide/29-hosted-deployments.html",
+			),
+			(
+				"A dedicated place\nto get started.",
+				"LeptosKit-managed DigitalOcean capacity starts with an operator-approved \
 					 quote and an isolated worker. Cloud usage is separate from the management \
 					 subscription.",
-					"Read about the hosted pilot ↗",
-					"/docs/guide/29-hosted-deployments.html",
-				),
-			)
-		}
+				"Read about the hosted pilot ↗",
+				"/docs/guide/29-hosted-deployments.html",
+			),
+		),
 	};
 
 	let (customer_title, customer_body, customer_link, customer_href) = customer;
 	let (managed_title, managed_body, managed_link, managed_href) = managed;
 
 	let (managed_label, note) = match mode {
-		Mode::Public => {
-			(
-				"RELEASE ON YOUR TERMS",
-				"Use the deployment guides to choose the services and release workflow your app \
+		Mode::Public => (
+			"RELEASE ON YOUR TERMS",
+			"Use the deployment guides to choose the services and release workflow your app \
 				 needs.",
-			)
-		}
-		Mode::Hosted => {
-			(
-				"LET US HELP YOU LAUNCH",
-				"Hosted access is an operator-enrolled pilot. Contact your service operator for \
+		),
+		Mode::Hosted => (
+			"LET US HELP YOU LAUNCH",
+			"Hosted access is an operator-enrolled pilot. Contact your service operator for \
 				 availability, pricing, and a reviewed infrastructure quote.",
-			)
-		}
+		),
 	};
 
 	View()

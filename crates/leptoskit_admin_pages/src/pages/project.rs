@@ -387,36 +387,32 @@ fn overview(id: &str, overview: &Overview, actions: Option<Actions>) -> Vec<Elem
 		.build();
 
 	let budget = match &overview.budget {
-		Some(budget) => {
-			components::card("Budget")
-				.child(
-					Text(budget.clone())
-						.class(style::HERO_NUMBER)
-						.class("text-2xl"),
-				)
-				.child(components::bar(0.0, Some(0.8)))
-				.child(
-					Text(
-						"The limit [infra.budget] sets for compute and the primary IPv4. Plan \
+		Some(budget) => components::card("Budget")
+			.child(
+				Text(budget.clone())
+					.class(style::HERO_NUMBER)
+					.class("text-2xl"),
+			)
+			.child(components::bar(0.0, Some(0.8)))
+			.child(
+				Text(
+					"The limit [infra.budget] sets for compute and the primary IPv4. Plan \
 						 prices the plan with live provider prices and refuses one over the \
 						 limit. Excludes tax, traffic, storage, and domains.",
-					)
-					.class(style::MUTED),
 				)
-				.build()
-		}
-		None => {
-			components::card("Budget")
-				.child(
-					Text("No budget set. Plan refuses changes over a budget once you set one:")
-						.class(style::SECONDARY),
-				)
-				.child(components::paper_code(
-					"[infra.budget]\ncurrency = \"EUR\"\nmonthly_compute = 20.0",
-					"TOML",
-				))
-				.build()
-		}
+				.class(style::MUTED),
+			)
+			.build(),
+		None => components::card("Budget")
+			.child(
+				Text("No budget set. Plan refuses changes over a budget once you set one:")
+					.class(style::SECONDARY),
+			)
+			.child(components::paper_code(
+				"[infra.budget]\ncurrency = \"EUR\"\nmonthly_compute = 20.0",
+				"TOML",
+			))
+			.build(),
 	};
 
 	let grid = View()

@@ -666,16 +666,14 @@ impl Auth {
 			.await?;
 		Ok(identities
 			.into_iter()
-			.map(|identity| {
-				IdentityInfo {
-					id: identity.id,
-					provider_name: self.provider_display_name(&identity.provider),
-					provider: identity.provider,
-					name: identity.name,
-					email: identity.email,
-					created_at: identity.created_at,
-					last_used_at: identity.last_used_at,
-				}
+			.map(|identity| IdentityInfo {
+				id: identity.id,
+				provider_name: self.provider_display_name(&identity.provider),
+				provider: identity.provider,
+				name: identity.name,
+				email: identity.email,
+				created_at: identity.created_at,
+				last_used_at: identity.last_used_at,
 			})
 			.collect())
 	}
@@ -917,12 +915,10 @@ impl Auth {
 		let subject = merge_passkey_subject(me.session);
 
 		let proof = match (&merge.code, &merge.credential) {
-			(_, Some(credential)) => {
-				Some(Proof::Passkey {
-					credential,
-					subject: &subject,
-				})
-			}
+			(_, Some(credential)) => Some(Proof::Passkey {
+				credential,
+				subject: &subject,
+			}),
 			(Some(code), None) => Some(Proof::Code(code)),
 			(None, None) => None,
 		};

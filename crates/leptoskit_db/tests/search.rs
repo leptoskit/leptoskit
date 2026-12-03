@@ -697,14 +697,12 @@ fn spec() -> impl Strategy<Value = Spec> {
 				words(),
 				proptest::option::of(words()),
 			)
-				.prop_map(|(writer, published, deleted, title, body)| {
-					Written {
-						writer,
-						published,
-						deleted,
-						title,
-						body,
-					}
+				.prop_map(|(writer, published, deleted, title, body)| Written {
+					writer,
+					published,
+					deleted,
+					title,
+					body,
 				}),
 			0..8,
 		),
@@ -712,13 +710,11 @@ fn spec() -> impl Strategy<Value = Spec> {
 		proptest::collection::vec((0..WORDS.len(), proptest::bool::weighted(0.25)), 1..3),
 		proptest::option::of(0..WORDS.len()),
 	)
-		.prop_map(|(articles, viewer, query, or)| {
-			Spec {
-				articles,
-				viewer,
-				query,
-				or,
-			}
+		.prop_map(|(articles, viewer, query, or)| Spec {
+			articles,
+			viewer,
+			query,
+			or,
 		})
 }
 

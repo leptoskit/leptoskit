@@ -96,12 +96,10 @@ impl PlatformExtension for HarmonyOs {
 					"rive",
 				]
 				.into_iter()
-				.map(|kind| {
-					WidgetCapability {
-						kind: kind.into(),
-						support: "full".into(),
-						note: None,
-					}
+				.map(|kind| WidgetCapability {
+					kind: kind.into(),
+					support: "full".into(),
+					note: None,
 				})
 				.chain([WidgetCapability {
 					kind: "vector".into(),

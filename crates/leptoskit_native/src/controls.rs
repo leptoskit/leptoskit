@@ -62,52 +62,36 @@ pub enum ControlTreeError {
 impl fmt::Display for ControlTreeError {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::InvalidRive => {
-				formatter.write_str(
-					"use a Rive element with playback content and an accessible label or \
+			Self::InvalidRive => formatter.write_str(
+				"use a Rive element with playback content and an accessible label or \
 					 aria_hidden(true)",
-				)
-			}
-			Self::InvalidScene3d => {
-				formatter.write_str(
-					"use a Scene3d element with a scene and an accessible label or \
+			),
+			Self::InvalidScene3d => formatter.write_str(
+				"use a Scene3d element with a scene and an accessible label or \
 					 aria_hidden(true)",
-				)
-			}
-			Self::InvalidVideo => {
-				formatter.write_str(
-					"use a Video element with a player and an accessible label or \
+			),
+			Self::InvalidVideo => formatter.write_str(
+				"use a Video element with a player and an accessible label or \
 					 aria_hidden(true)",
-				)
-			}
-			Self::InvalidCamera => {
-				formatter.write_str(
-					"use a Camera element with a session and an accessible label or \
+			),
+			Self::InvalidCamera => formatter.write_str(
+				"use a Camera element with a session and an accessible label or \
 					 aria_hidden(true)",
-				)
-			}
-			Self::InvalidMap => {
-				formatter.write_str(
-					"use a Map element with a session and an accessible label or aria_hidden(true)",
-				)
-			}
-			Self::InvalidLivePhoto => {
-				formatter.write_str(
-					"use a LivePhoto element with a session and an accessible label or \
+			),
+			Self::InvalidMap => formatter.write_str(
+				"use a Map element with a session and an accessible label or aria_hidden(true)",
+			),
+			Self::InvalidLivePhoto => formatter.write_str(
+				"use a LivePhoto element with a session and an accessible label or \
 					 aria_hidden(true)",
-				)
-			}
-			Self::InvalidCanvistEditor => {
-				formatter.write_str(
-					"use a CanvistEditor element with an editor; no other element names one",
-				)
-			}
-			Self::RiveNotEnabled => {
-				formatter.write_str(
-					"enable the leptoskit rive feature or leptoskit_native rive feature in this \
+			),
+			Self::InvalidCanvistEditor => formatter.write_str(
+				"use a CanvistEditor element with an editor; no other element names one",
+			),
+			Self::RiveNotEnabled => formatter.write_str(
+				"enable the leptoskit rive feature or leptoskit_native rive feature in this \
 					 host",
-				)
-			}
+			),
 			Self::Children { kind } => {
 				write!(
 					formatter,

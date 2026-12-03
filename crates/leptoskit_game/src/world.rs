@@ -529,11 +529,9 @@ impl World {
 	pub fn numbers(&self) -> Vec<(String, f64)> {
 		self.published
 			.iter()
-			.filter_map(|(name, value)| {
-				match value {
-					Value::Number(number) => Some((name.clone(), *number)),
-					Value::Text(_) | Value::Flag(_) => None,
-				}
+			.filter_map(|(name, value)| match value {
+				Value::Number(number) => Some((name.clone(), *number)),
+				Value::Text(_) | Value::Flag(_) => None,
 			})
 			.collect()
 	}
@@ -633,14 +631,12 @@ pub fn parse_hex(value: &str) -> Option<[u8; 4]> {
 	let packed = u32::from_str_radix(digits, 16).ok()?;
 	match digits.len() {
 		6 => Some([(packed >> 16) as u8, (packed >> 8) as u8, packed as u8, 255]),
-		8 => {
-			Some([
-				(packed >> 24) as u8,
-				(packed >> 16) as u8,
-				(packed >> 8) as u8,
-				packed as u8,
-			])
-		}
+		8 => Some([
+			(packed >> 24) as u8,
+			(packed >> 16) as u8,
+			(packed >> 8) as u8,
+			packed as u8,
+		]),
 		_ => None,
 	}
 }

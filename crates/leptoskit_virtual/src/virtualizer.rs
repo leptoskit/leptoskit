@@ -257,13 +257,11 @@ impl Layout<'_> {
 
 	fn get(&self, index: usize) -> Measurement {
 		match self {
-			Self::Uniform { size, .. } => {
-				Measurement {
-					start: self.start(index),
-					size: *size,
-					end: self.end(index),
-				}
-			}
+			Self::Uniform { size, .. } => Measurement {
+				start: self.start(index),
+				size: *size,
+				end: self.end(index),
+			},
 			Self::Table(measurements) => measurements[index],
 		}
 	}

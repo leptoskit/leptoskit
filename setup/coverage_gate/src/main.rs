@@ -142,15 +142,13 @@ fn run() -> Result<bool, String> {
 	// Path prefixes whose lines count neither way: platform-tool glue no
 	// measuring platform can run. One per line, # comments allowed.
 	let excluded: Vec<String> = match &options.exclude_from {
-		Some(path) => {
-			fs::read_to_string(path)
-				.map_err(|error| format!("reading {}: {error}", path.display()))?
-				.lines()
-				.map(str::trim)
-				.filter(|line| !line.is_empty() && !line.starts_with('#'))
-				.map(str::to_owned)
-				.collect()
-		}
+		Some(path) => fs::read_to_string(path)
+			.map_err(|error| format!("reading {}: {error}", path.display()))?
+			.lines()
+			.map(str::trim)
+			.filter(|line| !line.is_empty() && !line.starts_with('#'))
+			.map(str::to_owned)
+			.collect(),
 		None => Vec::new(),
 	};
 

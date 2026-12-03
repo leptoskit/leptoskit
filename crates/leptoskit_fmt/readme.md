@@ -48,7 +48,7 @@ view! {
 }
 ```
 
-- **rustfmt does the Rust.** Nightly rustfmt by default, so unstable `rustfmt.toml` options apply; `--stable` or `rustfmt_toolchain = "stable"` switches. Width, tabs, and indentation come from the same `rustfmt.toml`.
+- **rustfmt does the Rust.** Stable rustfmt by default; `--toolchain` or `rustfmt_toolchain` selects another installed rustup toolchain when desired. Width, tabs, and indentation come from the same `rustfmt.toml`.
 - **Idempotent and safe.** Text, string literals, and unquoted text are copied byte for byte. Braces are removed from attribute values only where the parser reads them the same without. Comments stay put. Markup that does not parse is left exactly as written, with a warning.
 - **Fast.** One rustfmt run per file however much markup it holds, files formatted in parallel, and files a previous run left formatted skipped by content hash.
 
@@ -59,7 +59,7 @@ Settings live in the `[format]` table of `leptoskit.toml`:
 macros = ["view", "leptos::view", "leptoskit::view"]
 attribute_braces = "when_required" # "always", "always_unless_literal", or "preserve"
 closing_tags = "self_closing" # "explicit" or "preserve"
-rustfmt_toolchain = "nightly"
+rustfmt_toolchain = "stable"
 ```
 
 See the [formatter guide](https://leptoskit.dev/docs/guide/12-formatting.html) for the full style and the benchmarks.

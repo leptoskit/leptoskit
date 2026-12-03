@@ -62,11 +62,9 @@ pub async fn hook_history(cx: &rpc::QueryCx, page: rpc::PageArgs) -> rpc::Result
 		items: page
 			.items
 			.into_iter()
-			.map(|message| {
-				Row {
-					id: message.id.to_string(),
-					body: message.body,
-				}
+			.map(|message| Row {
+				id: message.id.to_string(),
+				body: message.body,
 			})
 			.collect(),
 		end: page.end,
@@ -83,11 +81,9 @@ pub async fn hook_rows(cx: &rpc::QueryCx) -> rpc::Result<Vec<Row>> {
 		.await?;
 	Ok(messages
 		.into_iter()
-		.map(|message| {
-			Row {
-				id: message.id.to_string(),
-				body: message.body,
-			}
+		.map(|message| Row {
+			id: message.id.to_string(),
+			body: message.body,
 		})
 		.collect())
 }
@@ -323,10 +319,8 @@ async fn pages_load_more_and_stay_live(db: &Db) {
 /// leaves the old subscription behind.
 async fn a_live_query_whose_arguments_change() {
 	let limit = RwSignal::new(1_u32);
-	let history = rpc::use_live(move || {
-		HookHistory {
-			page: rpc::PageArgs::first(limit.get()),
-		}
+	let history = rpc::use_live(move || HookHistory {
+		page: rpc::PageArgs::first(limit.get()),
 	});
 	let rows = move || history.data().map(|page| page.items.len());
 	eventually("the first page size", || (rows() == Some(1)).then_some(())).await;
@@ -457,10 +451,8 @@ async fn mutations_and_actions_over_the_connection(db: &Db) {
 /// A channel's members and the others' signals reach the hook, and its
 /// own signals reach the others.
 async fn a_channel_on_screen(clients: &LiveClients) {
-	let lobby = || {
-		HookRoom {
-			room: "lobby".into(),
-		}
+	let lobby = || HookRoom {
+		room: "lobby".into(),
 	};
 	let room = rpc::use_channel(lobby);
 	eventually("joined", || (room.members().get().len() == 1).then_some(())).await;
@@ -541,10 +533,8 @@ async fn a_channel_on_screen(clients: &LiveClients) {
 
 /// A refused join is ignored on screen rather than shown as a move.
 async fn a_refused_channel_on_screen() {
-	let room = rpc::use_channel(|| {
-		HookRoom {
-			room: "secret".into(),
-		}
+	let room = rpc::use_channel(|| HookRoom {
+		room: "secret".into(),
 	});
 	// Before its effect joins, a signal has nowhere to go.
 	room.signal(Wave {

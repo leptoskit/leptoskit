@@ -436,11 +436,9 @@ impl Idp {
 			None if self.inner.rsa_key.is_some() => Ok(SigningAlgorithm::Rs256),
 			None | Some("ES256") => Ok(SigningAlgorithm::Es256),
 			Some("RS256") => Ok(SigningAlgorithm::Rs256),
-			Some(other) => {
-				Err(metadata_error(&format!(
-					"ID tokens can't be signed with `{other}`: use ES256 or RS256"
-				)))
-			}
+			Some(other) => Err(metadata_error(&format!(
+				"ID tokens can't be signed with `{other}`: use ES256 or RS256"
+			))),
 		}
 	}
 
@@ -521,11 +519,9 @@ fn token_auth(metadata: &ClientMetadata) -> Result<ClientAuth> {
 		Some("client_secret_post") => Ok(ClientAuth::SecretPost),
 		Some("private_key_jwt") => Ok(ClientAuth::PrivateKeyJwt),
 		Some("none") => Ok(ClientAuth::None),
-		Some(other) => {
-			Err(metadata_error(&format!(
-				"token_endpoint_auth_method `{other}` isn't supported"
-			)))
-		}
+		Some(other) => Err(metadata_error(&format!(
+			"token_endpoint_auth_method `{other}` isn't supported"
+		))),
 	}
 }
 
@@ -578,12 +574,10 @@ fn grant_types(metadata: &ClientMetadata) -> Result<Vec<GrantType>> {
 fn spec_scopes(metadata: &ClientMetadata) -> Vec<String> {
 	match metadata.scope.as_deref() {
 		Some(scope) => split_scopes(scope),
-		None => {
-			DEFAULT_SCOPES
-				.iter()
-				.map(|scope| (*scope).to_owned())
-				.collect()
-		}
+		None => DEFAULT_SCOPES
+			.iter()
+			.map(|scope| (*scope).to_owned())
+			.collect(),
 	}
 }
 
