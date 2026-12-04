@@ -279,6 +279,27 @@ impl Declaration {
 		matches!(self, Self::SafePadding(_, _))
 	}
 
+	/// Whether this declaration changes how an element arranges what it
+	/// holds: its display, or a flex or grid container property.
+	pub(super) fn arranges(&self) -> bool {
+		matches!(
+			self,
+			Self::Display(_)
+				| Self::FlexDirection(_)
+				| Self::FlexWrap(_)
+				| Self::Justify(_)
+				| Self::Gap(_, _)
+				| Self::GridTracks(_, _)
+				| Self::GridAutoTrack(_, _)
+				| Self::GridAutoFlow(_)
+				| Self::Truncate
+				| Self::Align(
+					AlignField::Items | AlignField::Content | AlignField::JustifyItems,
+					_
+				)
+		)
+	}
+
 	pub(super) fn apply(&self, style: &mut Style, props: &mut NativeProps, context: &StyleContext) {
 		if self.apply_box(style, props, context) {
 			return;

@@ -38,6 +38,7 @@ use crate::Progress;
 use crate::SubmitLabel;
 use crate::element::HandlerEntry;
 
+mod bound;
 mod controls;
 mod labels;
 mod motion;
@@ -297,6 +298,8 @@ pub fn render(mut element: Element) -> AnyView {
 	// server rendering the same tree keeps its own logger.
 	#[cfg(target_arch = "wasm32")]
 	leptoskit_log::install();
+	#[cfg(target_arch = "wasm32")]
+	intern_names();
 
 	expand_regions(&mut element);
 
@@ -698,7 +701,7 @@ fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
 	reason = "single-pass node render keeps lazy event listener and style emission inline"
 )]
 fn render_node(
-	element: Element,
+	mut element: Element,
 	inherited: Inherited,
 	ancestors: &[Handlers],
 	sheets: &mut BTreeMap<String, String>,
@@ -713,9 +716,29 @@ fn render_node(
 	} = inherited;
 
 	let devtools = path.attributes(&element);
+	let bound_text = element.bindings().text.clone();
+	// A bound background is a custom property the node sets itself, so the
+	// colour changes without a new style scope, and a class that sets the
+	// background still wins over it, as over a typed one.
+	let bound_background = (element.kind != NativeKind::Switch)
+		.then(|| element.bindings().background.clone())
+		.flatten();
+
+	if bound_background.is_some() {
+		element.props.background = None;
+	} else if let Some(binding) = element.bindings().background.clone() {
+		// A switch draws the colour into its track, so the screen reads it
+		// and rebuilds when it changes.
+		element.props.background = Some(binding.read());
+	}
+
 	// The render's stylesheet sets the defaults once, so each scope's sheet
 	// holds only what differs from them.
-	let base = styles::delta_for(&element, root);
+	let mut base = styles::delta_for(&element, root);
+
+	if bound_background.is_some() {
+		base.push_str("background-color:var(--lk-background);");
+	}
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
 		.props
@@ -740,6 +763,14 @@ fn render_node(
 			&styles::motion_rules(&element.props),
 		);
 		sheets.insert(scope.clone(), sheet);
+		// Elements that look alike share their scope and class string, so
+		// both cross to the browser as one cached string instead of being
+		// decoded for every element.
+		#[cfg(target_arch = "wasm32")]
+		{
+			intern_style(&scope);
+			intern_style(element.classes().classes());
+		}
 	}
 
 	// Motion has a scope of its own, so moving elements still share their
@@ -817,18 +848,23 @@ fn render_node(
 	);
 	// Styled runs render as inline spans; plain text is one text node.
 	let (text, content) = if is_text_input {
-		(
-			props.text.take().unwrap_or_default(),
-			String::new().into_any(),
-		)
+		// A field's value is an attribute, not a text node, so the screen
+		// reads a bound one and rebuilds when it changes.
+		let text = match bound_text {
+			Some(binding) => binding.read(),
+			None => props.text.take().unwrap_or_default(),
+		};
+		(text, String::new().into_any())
 	} else {
 		let spans = props
 			.rare
 			.get_mut_if_set()
 			.and_then(|rare| rare.spans.take());
-		let content = match spans {
-			Some(spans) => spans_view(spans),
-			None => props.text.take().unwrap_or_default().into_any(),
+		let text = props.text.take();
+		let content = match (spans, bound_text) {
+			(Some(spans), _) => spans_view(spans),
+			(None, Some(binding)) => bound::BoundText(binding).into_any(),
+			(None, None) => text.unwrap_or_default().into_any(),
 		};
 		(String::new(), content)
 	};
@@ -922,6 +958,13 @@ fn render_node(
 			custom_attribute("data-lk-focus-ring", focus_ring),
 			custom_attribute("data-lk-focus-indicator", focus_indicator),
 		),
+		// Set as one property, so a node placed by its inline style, as a
+		// popover is, keeps its place when the colour changes.
+		leptos::tachys::html::style::style(bound_background.map(|binding| {
+			("--lk-background", move || {
+				format!("#{:08x}", binding.read().0)
+			})
+		})),
 		semantics::attributes(
 			id,
 			props.aria(),
@@ -960,6 +1003,66 @@ fn render_node(
 	} else {
 		node
 	}
+}
+
+/// Caches the attribute names every element sets, so each crosses to the
+/// browser as a cached string rather than being decoded again per element.
+#[cfg(target_arch = "wasm32")]
+fn intern_names() {
+	static NAMES: std::sync::Once = std::sync::Once::new();
+
+	NAMES.call_once(|| {
+		for name in [
+			"data-lk-root",
+			"data-lk-style",
+			"data-lk-motion",
+			"data-lk-focus",
+			"data-lk-scroll",
+			"class",
+			"aria-label",
+			"aria-disabled",
+			"aria-hidden",
+			"data-testid",
+			"role",
+			"type",
+		] {
+			wasm_bindgen::intern(name);
+		}
+	});
+}
+
+/// The most style scopes and class strings [`intern_style`] keeps cached.
+#[cfg(target_arch = "wasm32")]
+const INTERNED_LIMIT: usize = 2048;
+
+/// Caches a style scope or class string the elements that look alike share.
+///
+/// The browser's copy of each cached string stays until it is dropped, so a
+/// style that changes every frame would grow the cache without bound; past
+/// [`INTERNED_LIMIT`] strings it starts over, and the next render refills it.
+#[cfg(target_arch = "wasm32")]
+fn intern_style(value: &str) {
+	type Interned = std::collections::HashSet<Box<str>, crate::hash::FastHash>;
+
+	thread_local! {
+		static INTERNED: std::cell::RefCell<Interned> =
+			const { std::cell::RefCell::new(Interned::with_hasher(crate::hash::FastHash::new())) };
+	}
+
+	INTERNED.with_borrow_mut(|interned| {
+		if interned.contains(value) {
+			return;
+		}
+
+		if interned.len() >= INTERNED_LIMIT {
+			for value in interned.drain() {
+				wasm_bindgen::unintern(&value);
+			}
+		}
+
+		wasm_bindgen::intern(value);
+		interned.insert(value.into());
+	});
 }
 
 /// Discriminates control decoration outputs of [`styles::control`] without
@@ -1879,6 +1982,56 @@ mod screen_tests {
 			assert_eq!(*taps.lock().unwrap(), [1, 2]);
 			assert!(first.contains(">1<"), "{first}");
 			assert!(second.contains(">2<"), "{second}");
+		});
+	}
+
+	#[test]
+	fn a_screen_does_not_read_its_bound_labels() {
+		use reactive_graph::computed::ArcMemo;
+		use reactive_graph::signal::ArcRwSignal;
+
+		Owner::new().with(|| {
+			let label = ArcRwSignal::new("One".to_owned());
+			let colour = ArcRwSignal::new(crate::Color(0x1122_33ff));
+			let build = Arc::new(rebuilds({
+				let (label, colour) = (label.clone(), colour.clone());
+				move || {
+					Element::view().children([
+						Element::text_from({
+							let label = label.clone();
+							move || label.get()
+						}),
+						Element::background_from({
+							let colour = colour.clone();
+							move || colour.get()
+						}),
+					])
+				}
+			}));
+			// The screen is what an effect around the build would rebuild;
+			// each bound node subscribes on its own when it is mounted.
+			let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+			let screen = ArcMemo::new({
+				let (build, builds) = (Arc::clone(&build), Arc::clone(&builds));
+				move |_| {
+					drop(build());
+					builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+				}
+			});
+			screen.get();
+
+			let html = build().to_html();
+			assert!(html.contains(">One<"), "{html}");
+			assert!(html.contains("--lk-background:#112233ff"), "{html}");
+
+			label.set("Two".to_owned());
+			colour.set(crate::Color(0x4455_66ff));
+			screen.get();
+			assert_eq!(builds.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+			let html = build().to_html();
+			assert!(html.contains(">Two<"), "{html}");
+			assert!(html.contains("--lk-background:#445566ff"), "{html}");
 		});
 	}
 

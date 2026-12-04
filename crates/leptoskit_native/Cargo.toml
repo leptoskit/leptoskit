@@ -64,7 +64,7 @@ rive = ["leptoskit_rive/native", "leptoskit_rive/web"]
 guest = ["serde", "dep:serde_json", "dep:futures", "leptoskit_plugin_linking?/guest"]
 serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde"]
 svg = ["dep:roxmltree"]
-web = ["dep:leptos", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_log/web", "leptoskit_reactive/leptos-bridge"]
+web = ["dep:leptos", "dep:wasm-bindgen", "wasm-bindgen/enable-interning", "dep:web-sys", "leptoskit_log/web", "leptoskit_reactive/leptos-bridge"]
 
 [lints]
 workspace = true

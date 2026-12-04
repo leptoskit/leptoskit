@@ -814,7 +814,8 @@ impl Element {
 	/// still shows the text read when the element was built.
 	///
 	/// Writing the signal — from an event, a timer, or a plugin reply —
-	/// rewrites this node. The guest does not rebuild the screen to do it.
+	/// rewrites this node. Neither the guest nor the web renderer rebuilds
+	/// the screen to do it.
 	/// See [`guest::flush`](crate::guest::flush).
 	#[cfg_attr(feature = "devtools", track_caller)]
 	#[must_use]
