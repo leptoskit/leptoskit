@@ -38,8 +38,9 @@ pub enum AuthCommand {
 		#[command(subcommand)]
 		command: ProviderCommand,
 	},
-	/// Manages "Sign in with your app": the apps that may sign people in with
-	/// yours (`leptoskit_idp`).
+	/// Manages "Sign in with your app" (`leptoskit_idp`): `enable` turns it
+	/// on, and `client` registers the apps that may sign people in with
+	/// yours.
 	Idp {
 		#[command(subcommand)]
 		command: idp::IdpCommand,

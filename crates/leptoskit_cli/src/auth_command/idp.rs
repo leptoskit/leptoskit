@@ -39,6 +39,20 @@ const TIMEOUT: Duration = Duration::from_mins(5);
 /// `auth idp` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum IdpCommand {
+	/// Lets other apps, CLIs, and TVs sign people in with yours, as
+	/// `leptoskit generate auth --idp` does: adds `[auth.idp]` to
+	/// leptoskit.toml and the `idp` feature, mounts the drop-in consent and
+	/// device pages and a sign-in page that goes back to the app that asked,
+	/// writes the provider's builder on the server, and lists what's left.
+	Enable {
+		/// Write the screens' source into `src/auth/`, in place of the
+		/// drop-in screens.
+		#[arg(long)]
+		eject: bool,
+		/// Replace files that differ from the templates.
+		#[arg(long)]
+		force: bool,
+	},
 	/// Registers, lists, and removes apps.
 	///
 	/// The server must call `idp.run_command_if_requested().await` once its
@@ -137,14 +151,25 @@ impl From<GrantArg> for GrantType {
 	}
 }
 
-/// Runs an `auth` command.
+/// Runs an `auth idp` command.
 ///
 /// # Errors
 ///
-/// When the server can't be built or run, or refuses the command.
+/// When the screens can't be written, or the server can't be built or run,
+/// or refuses the command.
 pub fn run(command: IdpCommand, config: &LeptoskitConfig, root: PathBuf) -> Result<()> {
-	let IdpCommand::Client { command } = command;
-	let command = client_command(command)?;
+	let command = match command {
+		IdpCommand::Enable { eject, force } => {
+			let options = crate::auth_pages::Options {
+				idp: true,
+				eject,
+				force,
+			};
+			print!("{}", crate::auth_pages::generate(&root, config, options)?);
+			return Ok(());
+		}
+		IdpCommand::Client { command } => client_command(command)?,
+	};
 	let root = Utf8PathBuf::from_path_buf(root)
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
 	let binary = server_binary(config, &root)?;

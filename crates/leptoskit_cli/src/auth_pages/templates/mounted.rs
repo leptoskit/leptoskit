@@ -16,6 +16,13 @@
 //! Then put [`Screens::gate`] in front of everything that needs someone
 //! signed in, or show [`SignInScreen::screen`] and [`Screens::account`]
 //! where you like.
+// leptoskit: idp
+//!
+//! Apps, CLIs, and TVs sign in with yours through `/consent` and `/device`,
+//! which mount `leptoskit::auth_ui::Consent` and `DeviceCode` in the same
+//! look, and `/sign-in` takes `?return_to=` to go back to
+//! `/oauth/authorize` once someone signs in.
+// leptoskit: end idp
 
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::PublicSession;
@@ -121,6 +128,12 @@ impl Screens {
 	/// The signed-in person's account: their addresses and connected
 	/// accounts, their password, passkeys, and two-step verification, where
 	/// they're signed in, and what happened lately.
+	// leptoskit: idp
+	///
+	/// The Security page lists the apps they let use their account too.
+	/// With `developer_portal = true` in `[auth.idp]`, add
+	/// `.developer_apps()` for a Developers page of the apps they register.
+	// leptoskit: end idp
 	pub fn account(&self) -> Element {
 		Account::new().into_view()
 	}

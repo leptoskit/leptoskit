@@ -583,10 +583,11 @@ pub enum GenerateCommand {
 	/// server's sign-in module when it has a server and a database. Running it
 	/// again changes nothing; a file you've edited is kept.
 	Auth {
-		/// Also the "Sign in with your app" screens: consent, entering a
-		/// device's code, connected apps, and the developer portal, with
-		/// `[auth.idp]` and the provider's builder on the server. Their source
-		/// is written into the app, as with `--eject`.
+		/// Also the "Sign in with your app" screens: consent and entering a
+		/// device's code at `/consent` and `/device`, a sign-in page that goes
+		/// back to `/oauth/authorize`, and the apps someone connected in the
+		/// account page, with `[auth.idp]` and the provider's builder on the
+		/// server. With `--eject`, their source too.
 		#[arg(long)]
 		idp: bool,
 		/// Write the screens' source into `src/auth/`, to change every line,
