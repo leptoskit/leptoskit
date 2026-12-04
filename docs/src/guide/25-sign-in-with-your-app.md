@@ -218,6 +218,19 @@ fn device(route: &DeviceRoute) -> Element {
 
 `Consent` names the app and, for an app that signs in by URL, the host it's served from; lists what it asks for; warns when it sends people back to their own device; and goes back to the app after either answer, with a link in case the browser doesn't go by itself. `DeviceCode` takes the code, or reads it from the device's link, then asks the same way. Someone who isn't signed in sees `SignIn` first. Both go back with `leptoskit::auth::client::go_to`, so they need no `navigate_with`.
 
+The drop-in `SignIn` takes the sign-in page's `?return_to=` too, and goes there once someone signs in, by any method:
+
+```rust
+fn sign_in(route: &SignInRoute) -> Element {
+	SignIn::new()
+		.redirect_to("/sign-in")
+		.return_to(route.return_to.as_deref()) // ?return_to=/oauth/authorize?…
+		.into_view()
+}
+```
+
+It follows only a path on your own site, and asks someone already signed in whether to continue or to sign in as someone else. A provider sign-in comes back to `redirect_to` with the same `?return_to=`, so a second step is finished on your sign-in page before going on, and the provider is still asked for the request's `max_age`. With the `idp` feature, the drop-in `Account` lists the person's connected apps on its Security page, after their devices, each with what it may do, when it was last used, and Disconnect.
+
 Each page is built on hooks from `leptoskit::idp::client`, which you can use directly instead. The consent page reads the request and posts the answer:
 
 ```rust
@@ -265,7 +278,7 @@ Apps authenticate to the token endpoints with their secret (HTTP Basic, or in th
 
 **Asking for a recent sign-in.** An app about to do something dangerous can pass `max_age`, in seconds: if the person signed in at your site longer ago than that, they're sent to your sign-in page to do it again before the app gets a code. `prompt=login` always asks again. Your sign-in page sends them back to the same request without the `prompt`, with a `max_age` of five minutes, or the app's own when it asked for less, and with `login_after`: the moment they were asked, less a few seconds, sealed with your server's keys and bound to that very request. Any sign-in at or after it satisfies the request, however long its second step took, even with `max_age=0`, so nobody is sent round again; a sign-in from before it never does, whatever the `max_age`. A pushed request keeps that moment in its own row instead, and `/oauth/authorize` reads it from there, so changing the address loosens nothing. Every ID token carries `auth_time`, when the person last signed in at your site, for the app to check; `leptoskit::auth` does with `ProviderOptions::fresh` ([a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)). Your sign-in page must sign the person in again when it's sent there with such a request, even if they're signed in already; one that sends signed-in people straight back sends them round in a loop.
 
-`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
+`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`, or comes back to itself with the same `?return_to=`, as the drop-in `SignIn` does. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
 
 **Asking for a token for one server.** Your provider issues tokens for your API, its `audience`. An app that calls another server of yours, such as an MCP server at `https://notes.example/mcp`, names it as the `resource` (RFC 8707) when it asks, and gets tokens whose `aud` is that server, which your API and every other server refuse. A stolen or leaked token then works only where it was meant to. List the servers in `resources`, as a path on your origin or an `https` URL:
 
@@ -375,7 +388,7 @@ A nightly export job, or a partner's backend, has no person to sign in: it acts 
 
 ## Let people see and disconnect apps
 
-People should be able to see which apps they let in, and take that back. `leptoskit generate auth --idp` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
+People should be able to see which apps they let in, and take that back. The drop-in `Account` lists them on its Security page with the `idp` feature, and `leptoskit generate auth --idp` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
 
 | Route                       | Body              | Does                                                                     |
 | --------------------------- | ----------------- | ------------------------------------------------------------------------ |

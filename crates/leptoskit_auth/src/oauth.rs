@@ -1700,15 +1700,13 @@ impl ProviderOptions {
 	/// when, or the sign-in is refused, rather than handing back a sign-in
 	/// from days ago that this site would date as now. What the options
 	/// already ask for stays.
+	///
+	/// A sign-in page that comes back with `?return_to=` that endpoint, to
+	/// finish a second step before going on, asks the same.
 	fn asked_on_the_way_to(self, redirect_to: &str) -> Self {
-		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
-		let Some((path, query)) = location.split_once('?') else {
+		let Some(query) = authorize_query(redirect_to) else {
 			return self;
 		};
-
-		if path != AUTHORIZE_PATH {
-			return self;
-		}
 
 		let mut max_age: Option<u64> = None;
 		let mut again = false;
@@ -1734,6 +1732,24 @@ impl ProviderOptions {
 			max_age: self.max_age.or(max_age.map(Duration::from_secs)),
 		}
 	}
+}
+
+/// The query of the `/oauth/authorize` request `redirect_to` goes back
+/// to: itself, or the `?return_to=` of the sign-in page it is.
+fn authorize_query(redirect_to: &str) -> Option<String> {
+	let authorize = |location: &str| {
+		let (location, _) = location.split_once('#').unwrap_or((location, ""));
+		let (path, query) = location.split_once('?')?;
+		(path == AUTHORIZE_PATH).then(|| query.to_owned())
+	};
+
+	authorize(redirect_to).or_else(|| {
+		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
+		let (_, query) = location.split_once('?')?;
+		url::form_urlencoded::parse(query.as_bytes())
+			.find(|(name, _)| name == "return_to")
+			.and_then(|(_, back)| authorize(&back))
+	})
 }
 
 /// Where an app signing in with this site (`leptoskit_idp`) starts, and

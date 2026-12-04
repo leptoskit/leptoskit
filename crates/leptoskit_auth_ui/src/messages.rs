@@ -903,6 +903,39 @@ pub trait Messages: Send + Sync + 'static {
 	fn device_refused(&self) -> String {
 		"Cancelled. Your device won't be signed in.".to_owned()
 	}
+
+	// The apps that use the account, on the Security page (the `idp`
+	// feature).
+	fn connected_apps_title(&self) -> String {
+		"Connected apps".to_owned()
+	}
+	fn connected_apps_description(&self) -> String {
+		"Apps you let use your account. Disconnect one and it's signed out straight away."
+			.to_owned()
+	}
+	fn no_connected_apps(&self) -> String {
+		"No apps use your account. Apps you sign in to with it appear here.".to_owned()
+	}
+	/// What an app may do, from each scope's description, such as "See
+	/// your email address."
+	fn connected_app_permissions(&self, permissions: &[String]) -> String {
+		permissions.join(" ")
+	}
+	fn connected_app_used(&self, date: &str) -> String {
+		format!("Last used {date}")
+	}
+	fn connected_app_since(&self, date: &str) -> String {
+		format!("Connected {date}")
+	}
+
+	// The sign-in screen, when it was opened to go somewhere afterwards,
+	// such as back to an app signing in with this one.
+	fn continue_signed_in(&self) -> String {
+		"You're signed in. Continue, or sign in as someone else.".to_owned()
+	}
+	fn sign_in_as_someone_else(&self) -> String {
+		"Sign in as someone else".to_owned()
+	}
 }
 
 /// The English defaults.

@@ -31,6 +31,7 @@ use serde_json::json;
 use super::SecondStep;
 use super::SignIn;
 use super::SignInState;
+use super::is_local_path;
 use super::looks_like_email;
 use super::wait::count_down;
 use super::wait::retry_after;
@@ -398,6 +399,94 @@ fn signed_in_shows_the_apps_screen_or_signing_out() {
 	});
 	assert!(screen.has(&Finder::text("Dashboard")));
 	assert!(!screen.has(&Finder::text("You're signed in.")));
+}
+
+/// Where an app signing in with this one sends people to sign in first.
+const AUTHORIZE: &str = "/oauth/authorize?client_id=partner&request_uri=urn%3Aexample";
+
+#[test]
+fn someone_already_signed_in_is_asked_before_going_back() {
+	let world = World {
+		signed_in: true,
+		..World::default()
+	};
+	let screen = Screen::open(&world, || {
+		SignIn::new()
+			.return_to(Some(AUTHORIZE))
+			.signed_in(|| Text("Dashboard"))
+			.into()
+	});
+
+	assert!(screen.has(&Finder::text(
+		"You're signed in. Continue, or sign in as someone else."
+	)));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Continue")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Sign in as someone else")));
+	assert!(!screen.has(&Finder::text("Dashboard")));
+
+	// Only a path on this site is followed.
+	for elsewhere in ["https://evil.example", "//evil.example", "/\t/evil.example"] {
+		let screen = Screen::open(&world, move || {
+			SignIn::new()
+				.return_to(Some(elsewhere))
+				.signed_in(|| Text("Dashboard"))
+				.into()
+		});
+		assert!(screen.has(&Finder::text("Dashboard")), "{elsewhere}");
+	}
+}
+
+#[test]
+fn a_provider_comes_back_here_to_finish_before_going_on() {
+	let screen = Screen::open(&World::default(), || {
+		SignIn::new()
+			.redirect_to("/sign-in")
+			.return_to(Some(AUTHORIZE))
+			.into()
+	});
+	// Still the first step, as for anyone signed out.
+	assert!(screen.has(&Finder::label("Email address")));
+	let state = screen.state();
+
+	assert_eq!(
+		state.provider_return(Some("/sign-in")).as_deref(),
+		Some(
+			"/sign-in?return_to=%2Foauth%2Fauthorize%3Fclient_id%3Dpartner%26request_uri%3Durn%\
+			 253Aexample"
+		),
+	);
+	assert_eq!(
+		state.provider_return(Some("/sign-in?lang=en")).as_deref(),
+		Some(
+			"/sign-in?lang=en&return_to=%2Foauth%2Fauthorize%3Fclient_id%3Dpartner%26request_uri%\
+			 3Durn%253Aexample"
+		),
+	);
+	// Without the page, or past what the server takes, straight there.
+	assert_eq!(state.provider_return(None).as_deref(), Some(AUTHORIZE));
+	let long = format!("/oauth/authorize?state={}", "a".repeat(1000));
+	state.return_to.set(Some(long.clone()));
+	assert_eq!(
+		state.provider_return(Some("/sign-in")).as_deref(),
+		Some(long.as_str())
+	);
+	// With nowhere to go on to, the page alone.
+	state.return_to.set(None);
+	assert_eq!(
+		state.provider_return(Some("/sign-in")).as_deref(),
+		Some("/sign-in")
+	);
+}
+
+#[test]
+fn only_paths_on_this_site_are_gone_back_to() {
+	assert!(is_local_path(AUTHORIZE));
+	assert!(!is_local_path("https://evil.example"));
+	assert!(!is_local_path("//evil.example"));
+	assert!(!is_local_path("/\\evil.example"));
+	assert!(!is_local_path("/\t/evil.example"));
+	assert!(!is_local_path("/\n/evil.example"));
+	assert!(!is_local_path(""));
 }
 
 #[test]
