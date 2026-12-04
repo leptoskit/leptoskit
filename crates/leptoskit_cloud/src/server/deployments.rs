@@ -731,10 +731,14 @@ pub(crate) async fn release_secrets(
 	let Some(deployment_id) = job.deployment_id else {
 		return Err(rpc::Error::server("a release job has no deployment"));
 	};
-	let deployment = Deployment::query()
+	// Removed since it was queued: the release fails, and nothing is leased.
+	let Some(deployment) = Deployment::query()
 		.filter(|row| row.id.eq(deployment_id))
-		.one(tx)
-		.await?;
+		.first(tx)
+		.await?
+	else {
+		return Ok(Err("its environment was removed".to_owned()));
+	};
 	let (organization, project, environment) = owners(tx, &deployment).await?;
 	let lessee = super::config::Lessee {
 		job,
@@ -2249,6 +2253,32 @@ pub(crate) async fn in_flight(
 	Ok(out)
 }
 
+/// Gives up on `environment`'s resume releases and suspends that no worker
+/// has taken, before the environment is removed: a resume nobody has taken
+/// points at rows that go away with it, and one left queued would fail its
+/// cluster's every claim for good.
+///
+/// # Errors
+///
+/// When the database fails.
+async fn abandon_queued(tx: &Tx, environment: Id<Environment>) -> rpc::Result<()> {
+	let queued = Job::query()
+		.filter(|job| {
+			job.environment_id.eq(Some(environment))
+				& (job.kind.eq(JobKind::Release) | job.kind.eq(JobKind::SuspendEnvironment))
+				& job.state.eq(JobState::Queued)
+		})
+		.all(tx)
+		.await?;
+
+	for mut job in queued {
+		job.state = JobState::Abandoned;
+		job.save(tx).await?;
+	}
+
+	Ok(())
+}
+
 /// Readies an environment for deletion, in the deleting transaction: a
 /// queued or building deployment stops (its build's worker learns it on
 /// `renew`); one migrating or rolling out, or whose release is unknown,
@@ -2307,9 +2337,11 @@ pub(crate) async fn before_removal(
 	}
 
 	// A backup, a restore, or a publish nobody has taken isn't worth taking
-	// now.
+	// now. Neither is a resume release or a suspend: both would act on rows
+	// the removal is about to take away.
 	super::backups::abandon_queued(tx, environment_id).await?;
 	super::publishing::abandon_queued(tx, environment_id).await?;
+	abandon_queued(tx, environment_id).await?;
 
 	let Some(mut placement) = Placement::query()
 		.filter(|placement| placement.environment_id.eq(environment_id))
