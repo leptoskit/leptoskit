@@ -57,7 +57,7 @@ impl ServerConfig {
 		if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
 			&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
 		{
-			shell.output_name = "islands_example".to_owned();
+			"islands_example".clone_into(&mut shell.output_name);
 		}
 		let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
 			.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))

@@ -37,7 +37,7 @@ impl Site {
 		Self { root }
 	}
 
-	fn options(&self) -> ShellOptions {
+	fn options() -> ShellOptions {
 		ShellOptions::new("islands_example").islands(true)
 	}
 }
@@ -51,7 +51,7 @@ impl Drop for Site {
 /// The status, content type, and body of a GET.
 async fn get(site: &Site, path: &str) -> (StatusCode, String, String) {
 	let request = Request::get(path).body(Body::empty()).expect("request");
-	let response = router(site.options(), &site.root)
+	let response = router(Site::options(), &site.root)
 		.oneshot(request)
 		.await
 		.expect("the router is infallible");
@@ -142,7 +142,7 @@ async fn oversized_bodies_are_refused_before_they_are_read() {
 		.header(header::CONTENT_LENGTH, (MAX_BODY_BYTES + 1).to_string())
 		.body(Body::empty())
 		.expect("request");
-	let response = router(site.options(), &site.root)
+	let response = router(Site::options(), &site.root)
 		.oneshot(request)
 		.await
 		.expect("the router is infallible");
