@@ -123,6 +123,23 @@ impl Consent {
 				Heading(1, format!("{} wants to use your account", request.app.name))
 					.class("text-2xl font-bold"),
 			)
+			// An app that names itself by a URL is vouched for by that URL's
+			// host alone.
+			.children(
+				request
+					.app
+					.site
+					.as_ref()
+					.map(|site| Text(format!("From {site}")).class("text-sm text-slate-400")),
+			)
+			.children(request.returns_to_device.then(|| {
+				Alert(format!(
+					"Only allow this if you just started signing in from {} on this device: \
+					 another app here could be pretending to be it.",
+					request.app.name
+				))
+				.class("text-sm text-amber-300")
+			}))
 			.child(Text("It will be able to:").class("text-sm font-semibold"))
 			.child(scopes)
 			.child(

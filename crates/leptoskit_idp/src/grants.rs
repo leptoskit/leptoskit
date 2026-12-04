@@ -82,6 +82,7 @@ impl Idp {
 			};
 			apps.push(ConnectedApp {
 				app: AppInfo {
+					site: Self::site_of(&client),
 					client_id: client.client_id,
 					name: client.name,
 				},

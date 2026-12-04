@@ -52,6 +52,40 @@ impl Idp {
 		registration: Option<Vec<u8>>,
 		connection: &impl Connection,
 	) -> Result<(ClientInfo, Option<ClientSecret>)> {
+		let name = self.check_spec(&spec)?;
+		let secret = match spec.auth_method {
+			ClientAuth::None | ClientAuth::PrivateKeyJwt => None,
+			ClientAuth::SecretBasic | ClientAuth::SecretPost => Some(ClientSecret::generate()?),
+		};
+
+		let client = NewClient {
+			client_id: secrets::identifier()?,
+			name,
+			auth_method: spec.auth_method,
+			secret_hash: secret.as_ref().map(|secret| secrets::hash(secret.expose())),
+			jwks: spec.jwks.map(Json),
+			grant_types: Json(dedupe(spec.grant_types)),
+			id_token_alg: spec.id_token_alg,
+			redirect_uris: Json(dedupe(spec.redirect_uris)),
+			post_logout_redirect_uris: Json(dedupe(spec.post_logout_redirect_uris)),
+			scopes: Json(dedupe(spec.scopes)),
+			first_party: spec.first_party,
+			introspection: spec.introspection,
+			subject_salt: secrets::random::<32>()?.to_vec(),
+			owner_id: owner,
+			dpop_bound: spec.dpop_bound,
+			registration_hash: registration,
+			document_refresh_at: None,
+		}
+		.insert(connection)
+		.await?;
+
+		Ok((ClientInfo::from(client), secret))
+	}
+
+	/// Checks everything about a new or changed app, and returns its
+	/// trimmed name.
+	pub(crate) fn check_spec(&self, spec: &NewClientSpec) -> Result<String> {
 		let name = self.check_metadata(
 			&spec.name,
 			&spec.redirect_uris,
@@ -80,33 +114,7 @@ impl Idp {
 			));
 		}
 
-		let secret = match spec.auth_method {
-			ClientAuth::None | ClientAuth::PrivateKeyJwt => None,
-			ClientAuth::SecretBasic | ClientAuth::SecretPost => Some(ClientSecret::generate()?),
-		};
-
-		let client = NewClient {
-			client_id: secrets::identifier()?,
-			name,
-			auth_method: spec.auth_method,
-			secret_hash: secret.as_ref().map(|secret| secrets::hash(secret.expose())),
-			jwks: spec.jwks.map(Json),
-			grant_types: Json(dedupe(spec.grant_types)),
-			id_token_alg: spec.id_token_alg,
-			redirect_uris: Json(dedupe(spec.redirect_uris)),
-			post_logout_redirect_uris: Json(dedupe(spec.post_logout_redirect_uris)),
-			scopes: Json(dedupe(spec.scopes)),
-			first_party: spec.first_party,
-			introspection: spec.introspection,
-			subject_salt: secrets::random::<32>()?.to_vec(),
-			owner_id: owner,
-			dpop_bound: spec.dpop_bound,
-			registration_hash: registration,
-		}
-		.insert(connection)
-		.await?;
-
-		Ok((ClientInfo::from(client), secret))
+		Ok(name)
 	}
 
 	/// Checks what an app says about itself, and returns its trimmed name.
@@ -273,7 +281,7 @@ impl Idp {
 		};
 
 		let client = self
-			.client(client_id)
+			.requesting_client(client_id)
 			.await?
 			.ok_or_else(IdpError::invalid_client)?;
 		let secret_matches = |secret: Option<&String>| match (secret, &client.secret_hash) {
@@ -506,6 +514,7 @@ impl From<Client> for ClientInfo {
 			introspection: client.introspection,
 			dpop_bound: client.dpop_bound,
 			self_registered: client.registration_hash.is_some(),
+			from_document: client.document_refresh_at.is_some(),
 			created_at: client.created_at,
 		}
 	}

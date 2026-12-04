@@ -3,8 +3,12 @@
 //! adds.
 
 mod activity;
+#[cfg(feature = "idp")]
+mod apps;
 mod connected;
 mod delete;
+#[cfg(feature = "idp")]
+mod developers;
 mod devices;
 mod emails;
 mod merge;
@@ -39,8 +43,12 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
 use self::activity::ActivityState;
+#[cfg(feature = "idp")]
+use self::apps::AppsState;
 use self::connected::ConnectedState;
 use self::delete::DeleteState;
+#[cfg(feature = "idp")]
+use self::developers::DevelopersState;
 use self::devices::DevicesState;
 use self::emails::EmailsState;
 use self::merge::MergeState;
@@ -56,9 +64,10 @@ use crate::use_messages;
 
 /// The account page, like Clerk's `<UserProfile />`: a Profile page with
 /// the person's email addresses, connected accounts and wallets, and
-/// merging in another account of theirs, and a Security page with their password,
-/// passkeys, authenticator app and backup codes, where they're signed in,
-/// what happened lately, and deleting the account. Changes that
+/// merging in another account of theirs, and a Security page with their
+/// password, passkeys, authenticator app and backup codes, where they're
+/// signed in, the apps they let use their account (with the `idp`
+/// feature), what happened lately, and deleting the account. Changes that
 /// need fresh proof ask for it ("Confirm it's you") and then go through.
 ///
 /// It reads the app's [`Appearance`](crate::Appearance) and
@@ -80,6 +89,9 @@ pub struct Account {
 	details: Option<Render>,
 	delete: bool,
 	deleted: Option<Then>,
+	/// Whether the Developers page lists the person's own apps.
+	#[cfg(feature = "idp")]
+	developers: bool,
 }
 
 /// Draws part of the page.
@@ -102,6 +114,8 @@ impl Default for Account {
 			details: None,
 			delete: true,
 			deleted: None,
+			#[cfg(feature = "idp")]
+			developers: false,
 		}
 	}
 }
@@ -156,6 +170,26 @@ impl Account {
 		self
 	}
 
+	/// Adds a Developers page after Security, with the `idp` feature: the
+	/// apps the person registered to sign people in with their account
+	/// here, a new secret shown once, and a form that registers another.
+	/// Turn it on when the server's `[auth.idp] developer_portal` is on.
+	#[cfg(feature = "idp")]
+	#[must_use]
+	pub fn developer_apps(mut self) -> Self {
+		self.developers = true;
+		self
+	}
+
+	/// Whether there's a Developers page.
+	#[cfg_attr(not(feature = "idp"), allow(clippy::unused_self))]
+	fn developers(&self) -> bool {
+		#[cfg(feature = "idp")]
+		return self.developers;
+		#[cfg(not(feature = "idp"))]
+		false
+	}
+
 	pub(crate) fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -184,15 +218,19 @@ impl Account {
 			}
 		}
 
+		let developers = self.developers();
 		let labels: Vec<String> = [messages.profile_page(), messages.security_page()]
 			.into_iter()
+			.chain(developers.then(|| messages.developers_page()))
 			.chain(self.pages.iter().map(|page| page.label.clone()))
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
 		let page = match showing {
 			PROFILE => state.profile(self.details.as_ref()),
 			SECURITY => state.security(self.delete, self.deleted.as_ref()),
-			other => vec![(self.pages[other - 2].render)()],
+			#[cfg(feature = "idp")]
+			DEVELOPERS if developers => state.developers.view(),
+			other => vec![(self.pages[other - 2 - usize::from(developers)].render)()],
 		};
 
 		root.child(
@@ -233,6 +271,9 @@ impl IntoView for Account {
 const PROFILE: usize = 0;
 /// The Security page's place in the navigation.
 const SECURITY: usize = 1;
+/// The Developers page's place in the navigation, when there is one.
+#[cfg(feature = "idp")]
+const DEVELOPERS: usize = 2;
 
 /// The account page's state, made once under the app's root owner (see
 /// [`screens`]) so its queries outlive any one render.
@@ -248,6 +289,10 @@ pub(crate) struct AccountState {
 	passkeys: PasskeysState,
 	two_step: TwoStepState,
 	devices: DevicesState,
+	#[cfg(feature = "idp")]
+	apps: AppsState,
+	#[cfg(feature = "idp")]
+	developers: DevelopersState,
 	activity: ActivityState,
 	delete: DeleteState,
 	showing: RwSignal<usize>,
@@ -282,6 +327,10 @@ impl AccountState {
 			passkeys: PasskeysState::new(proof, codes, on(SECURITY)),
 			two_step: TwoStepState::new(proof, mfa, codes),
 			devices: DevicesState::new(proof, on(SECURITY)),
+			#[cfg(feature = "idp")]
+			apps: AppsState::new(on(SECURITY)),
+			#[cfg(feature = "idp")]
+			developers: DevelopersState::new(on(DEVELOPERS)),
 			activity: ActivityState::new(on(SECURITY)),
 			delete: DeleteState::new(proof),
 			showing,
@@ -342,6 +391,12 @@ impl AccountState {
 
 	/// Security's sections, in order.
 	fn security(&self, delete: bool, deleted: Option<&Then>) -> Vec<Element> {
+		// The apps that use the account, where other apps may.
+		#[cfg(feature = "idp")]
+		let apps = Some(self.apps.view());
+		#[cfg(not(feature = "idp"))]
+		let apps = None;
+
 		self.password
 			.view()
 			.into_iter()
@@ -349,8 +404,9 @@ impl AccountState {
 				self.passkeys.view(),
 				self.two_step.view(),
 				self.devices.view(),
-				self.activity.view(),
 			])
+			.chain(apps)
+			.chain([self.activity.view()])
 			.chain(delete.then(|| self.delete.view(deleted.cloned())))
 			.collect()
 	}

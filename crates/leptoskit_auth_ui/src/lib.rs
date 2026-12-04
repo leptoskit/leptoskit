@@ -17,6 +17,10 @@
 //!   Clerk's `<UserButton />`. Its menu shows their name and address,
 //!   "Manage account", which opens [`Account`] in a dialog or goes where the
 //!   app says, the app's own entries, and "Sign out".
+//! - **`Consent`** and **`DeviceCode`**, with the `idp` feature: the
+//!   screens "Sign in with your app" needs. Another app asks to use the
+//!   person's account, or a CLI or a TV shows a code to type here, and
+//!   they allow it or not.
 //! - **[`Messages`]**: every word the screens show, in English unless the
 //!   app provides its own, such as from `leptoskit_l10n`.
 //!
@@ -65,6 +69,8 @@
 mod account;
 mod appearance;
 mod element;
+#[cfg(feature = "idp")]
+mod idp;
 mod layout;
 mod marks;
 mod merge;
@@ -81,6 +87,10 @@ pub use appearance::Appearance;
 pub use appearance::provide_appearance;
 pub use appearance::use_appearance;
 pub use element::Element;
+#[cfg(feature = "idp")]
+pub use idp::Consent;
+#[cfg(feature = "idp")]
+pub use idp::DeviceCode;
 pub use layout::FooterLink;
 pub use layout::Layout;
 pub use layout::Logo;

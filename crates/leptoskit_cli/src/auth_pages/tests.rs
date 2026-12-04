@@ -806,13 +806,17 @@ fn the_screens_use_only_supported_classes() {
 		.iter()
 		.map(|(file, source, _)| (*file, *source))
 		.chain([MOUNTED])
-		.chain(MOUNTED_ROUTES)
-		.chain(ROUTES.iter().flat_map(|(file, base, idp)| {
-			[*base, *idp]
-				.into_iter()
-				.flatten()
-				.map(move |source| (*file, source))
-		}));
+		.chain(
+			ROUTES
+				.iter()
+				.chain(&MOUNTED_ROUTES)
+				.flat_map(|(file, base, idp)| {
+					[*base, *idp]
+						.into_iter()
+						.flatten()
+						.map(move |source| (*file, source))
+				}),
+		);
 
 	for (file, source) in templates {
 		for literal in source.split(".class(\"").skip(1) {
@@ -1444,6 +1448,85 @@ fn the_drop_in_screens_are_mounted_by_default() {
 	assert!(again.kept.is_empty(), "{:?}", again.kept);
 }
 
+fn mount_idp(root: &Path) -> Report {
+	let config = LeptoskitConfig::load_from(root).unwrap();
+	generate(
+		root,
+		&config,
+		Options {
+			idp: true,
+			..Options::default()
+		},
+	)
+	.unwrap()
+}
+
+#[test]
+fn idp_mounts_the_drop_in_consent_and_device_screens() {
+	let root = with_router(true);
+	let path = root.path();
+	mount(path, false);
+	let report = mount_idp(path);
+	let mode = Mode {
+		idp: true,
+		..MOUNTED_MODE
+	};
+
+	for line in [
+		"updated app_app/src/auth/mod.rs: added what --idp needs",
+		"updated app_app/Cargo.toml: added the leptoskit feature idp",
+		"updated app_app/src/routes/sign-in.rs: added what --idp needs",
+		"created app_app/src/routes/consent.rs",
+		"created app_app/src/routes/device.rs",
+		"updated leptoskit.toml: added [auth.idp]",
+	] {
+		assert!(
+			report.changed.contains(&line.to_owned()),
+			"{line}: {:?}",
+			report.changed
+		);
+	}
+	assert!(!path.join("app_app/src/auth/consent.rs").exists());
+	assert!(!path.join("app_app/src/routes/connected-apps.rs").exists());
+	assert_eq!(read(path, "app_app/src/auth/mod.rs"), pages(mode)[0].1);
+	let sign_in = read(path, "app_app/src/routes/sign-in.rs");
+	assert!(
+		sign_in.contains(".return_to(route.return_to.as_deref())"),
+		"{sign_in}"
+	);
+	assert!(read(path, "app_app/src/routes/consent.rs").contains("Screen::new(route.request"));
+	assert!(read(path, "app_app/src/routes/device.rs").contains("DeviceCode::new(route.user_code"));
+	assert!(
+		read(path, "app_app/Cargo.toml")
+			.contains("features = [\"auth\", \"auth-ui\", \"query\", \"idp\"]")
+	);
+	let module = read(path, "app_app/src/routes.rs");
+	assert!(module.contains("Consent"), "{module}");
+	assert!(module.contains("Device"), "{module}");
+	// The drop-in screens go back to the app themselves.
+	assert!(
+		!report
+			.next
+			.iter()
+			.any(|step| step.contains("navigate_with(")),
+		"{:?}",
+		report.next
+	);
+	assert!(
+		report
+			.next
+			.iter()
+			.any(|step| step.contains("sign_in::provider(&db, &auth)")),
+		"{:?}",
+		report.next
+	);
+
+	// A plain run keeps them.
+	let plain = mount(path, false);
+	assert!(plain.changed.is_empty(), "{:?}", plain.changed);
+	assert_eq!(routes(mode).len(), 4);
+}
+
 #[test]
 fn ejecting_writes_the_screens_source_over_the_mounted_module() {
 	let root = with_router(false);
@@ -1506,10 +1589,11 @@ fn every_mode_says_what_it_adds() {
 	};
 
 	assert!(ejected.covers(MOUNTED_MODE) && !MOUNTED_MODE.covers(ejected));
-	assert!(idp.covers(ejected), "--idp ejects");
+	assert!(!idp.covers(ejected), "--idp mounts the drop-in screens too");
 	assert_eq!(ejected.added_to(MOUNTED_MODE), "the screens' source");
+	assert_eq!(idp.added_to(MOUNTED_MODE), "what --idp needs");
 	assert_eq!(
-		idp.added_to(MOUNTED_MODE),
+		IDP.added_to(MOUNTED_MODE),
 		"the screens' source and what --idp needs"
 	);
 	assert_eq!(Mode::ALL.len(), 8);

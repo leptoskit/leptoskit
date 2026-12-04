@@ -16,8 +16,14 @@ use crate::SigningAlgorithm;
 pub struct AppInfo {
 	/// Its OAuth client ID.
 	pub client_id: String,
-	/// Its name, as its operator registered it.
+	/// Its name, as its operator registered it, or as its own metadata
+	/// document says.
 	pub name: String,
+	/// For an app that names itself by the URL of its metadata document,
+	/// that URL's host, such as `claude.ai`: all that vouches for its name,
+	/// so the screen should show it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub site: Option<String>,
 }
 
 /// One scope on a consent screen.
@@ -40,6 +46,12 @@ pub struct ConsentRequest {
 	/// The host it will send the person back to, such as
 	/// `partner.example`, so the screen can say where they're going.
 	pub redirect_host: String,
+	/// Whether an app named by its document's URL sends the person back to
+	/// an app on their own device, at a loopback address or its own
+	/// scheme. Any app there could be listening, so the screen should ask
+	/// them to allow it only if they just started signing in from it.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub returns_to_device: bool,
 }
 
 /// The body of `POST /oauth/consent`.
@@ -207,6 +219,10 @@ pub struct ClientInfo {
 	/// Whether it registered itself, through dynamic registration.
 	#[serde(default)]
 	pub self_registered: bool,
+	/// Whether it signs in by the URL of its metadata document, its client
+	/// ID, which the provider fetches.
+	#[serde(default)]
+	pub from_document: bool,
 	/// When it was registered.
 	pub created_at: Timestamp,
 }
@@ -457,6 +473,7 @@ mod tests {
 				introspection: false,
 				dpop_bound: false,
 				self_registered: false,
+				from_document: false,
 				created_at: Timestamp::default(),
 			},
 			secret: Some("client-secret".into()),

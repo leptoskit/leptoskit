@@ -39,6 +39,20 @@ const TIMEOUT: Duration = Duration::from_mins(5);
 /// `auth idp` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum IdpCommand {
+	/// Lets other apps, CLIs, and TVs sign people in with yours, as
+	/// `leptoskit generate auth --idp` does: adds `[auth.idp]` to
+	/// leptoskit.toml and the `idp` feature, mounts the drop-in consent and
+	/// device pages and a sign-in page that goes back to the app that asked,
+	/// writes the provider's builder on the server, and lists what's left.
+	Enable {
+		/// Write the screens' source into `src/auth/`, in place of the
+		/// drop-in screens.
+		#[arg(long)]
+		eject: bool,
+		/// Replace files that differ from the templates.
+		#[arg(long)]
+		force: bool,
+	},
 	/// Registers, lists, and removes apps.
 	///
 	/// The server must call `idp.run_command_if_requested().await` once its
@@ -137,14 +151,25 @@ impl From<GrantArg> for GrantType {
 	}
 }
 
-/// Runs an `auth` command.
+/// Runs an `auth idp` command.
 ///
 /// # Errors
 ///
-/// When the server can't be built or run, or refuses the command.
+/// When the screens can't be written, or the server can't be built or run,
+/// or refuses the command.
 pub fn run(command: IdpCommand, config: &LeptoskitConfig, root: PathBuf) -> Result<()> {
-	let IdpCommand::Client { command } = command;
-	let command = client_command(command)?;
+	let command = match command {
+		IdpCommand::Enable { eject, force } => {
+			let options = crate::auth_pages::Options {
+				idp: true,
+				eject,
+				force,
+			};
+			print!("{}", crate::auth_pages::generate(&root, config, options)?);
+			return Ok(());
+		}
+		IdpCommand::Client { command } => client_command(command)?,
+	};
 	let root = Utf8PathBuf::from_path_buf(root)
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
 	let binary = server_binary(config, &root)?;
@@ -412,6 +437,10 @@ fn describe(text: &mut String, client: &ClientInfo) {
 	if client.self_registered {
 		let _ = writeln!(text, "  registered itself (dynamic registration)");
 	}
+
+	if client.from_document {
+		let _ = writeln!(text, "  signs in by its document's URL (client documents)");
+	}
 }
 
 #[cfg(test)]
@@ -454,6 +483,7 @@ mod tests {
 			introspection: true,
 			dpop_bound: false,
 			self_registered: false,
+			from_document: false,
 			created_at: chrono::DateTime::default(),
 		}
 	}
@@ -647,13 +677,16 @@ mod tests {
 		let mut bound = client("Two");
 		bound.dpop_bound = true;
 		bound.self_registered = true;
+		let mut fetched = client("https://editor.example/oauth/client.json");
+		fetched.from_document = true;
 		let (text, _) = render(&ClientCommandOutput::Listed {
-			clients: vec![client("One"), bound],
+			clients: vec![client("One"), bound, fetched],
 		});
 		assert!(text.contains("One\n") && text.contains("\nTwo\n"), "{text}");
 		assert!(text.contains("post-logout redirects"), "{text}");
 		assert!(text.contains("bound to its key with DPoP"), "{text}");
 		assert!(text.contains("registered itself"), "{text}");
+		assert!(text.contains("signs in by its document's URL"), "{text}");
 
 		let (text, _) = render(&ClientCommandOutput::Listed {
 			clients: Vec::new(),

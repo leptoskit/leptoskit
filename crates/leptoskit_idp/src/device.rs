@@ -154,6 +154,7 @@ impl Idp {
 		let (device, client) = self.waiting_device(me, user_code).await?;
 		Ok(DeviceRequest {
 			app: AppInfo {
+				site: Self::site_of(&client),
 				client_id: client.client_id,
 				name: client.name,
 			},

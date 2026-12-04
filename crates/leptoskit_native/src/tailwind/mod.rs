@@ -104,6 +104,7 @@ use leptoskit_yoga::Rect;
 use leptoskit_yoga::Size;
 use leptoskit_yoga::Style;
 
+use self::declaration::AlignField;
 use self::declaration::Declaration;
 pub use self::theme::Theme;
 pub use self::theme::ThemeLength;
@@ -428,6 +429,34 @@ impl Tailwind {
 	#[inline]
 	pub fn classes(&self) -> &str {
 		self.0.as_deref().map_or("", |inner| &inner.classes)
+	}
+
+	/// Whether any utility arranges the element's children rather than the
+	/// element itself: a flex direction or wrap, a gap, justified content,
+	/// child or content alignment, or grid tracks and flow.
+	#[must_use]
+	pub fn arranges_children(&self) -> bool {
+		self.0.as_deref().is_some_and(|inner| {
+			inner
+				.rules
+				.iter()
+				.flat_map(|rule| &rule.declarations)
+				.any(|declaration| {
+					matches!(
+						declaration,
+						Declaration::FlexDirection(_)
+							| Declaration::FlexWrap(_)
+							| Declaration::Gap(..)
+							| Declaration::Justify(_)
+							| Declaration::Align(
+								AlignField::Items | AlignField::Content | AlignField::JustifyItems,
+								_
+							) | Declaration::GridTracks(..)
+							| Declaration::GridAutoTrack(..)
+							| Declaration::GridAutoFlow(_)
+					)
+				})
+		})
 	}
 
 	/// Fast check whether two `Tailwind` sets have the exact same normalized

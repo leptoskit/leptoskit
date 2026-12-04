@@ -178,10 +178,15 @@ impl Idp {
 	) -> Result<AuthorizeOutcome> {
 		let original = request;
 		let client_id = request.client_id.as_deref().unwrap_or_default();
-		let Some(client) = self
-			.client(client_id)
-			.await?
-			.filter(|client| client.grant_types.contains(&GrantType::AuthorizationCode))
+		// An app named by its document's URL that can't be fetched or used
+		// isn't sent back to: where it may be sent is what's in doubt.
+		let client = match self.requesting_client(client_id).await {
+			Ok(client) => client,
+			Err(error @ IdpError::OAuth { .. }) => return Ok(AuthorizeOutcome::Invalid(error)),
+			Err(error) => return Err(error),
+		};
+		let Some(client) =
+			client.filter(|client| client.grant_types.contains(&GrantType::AuthorizationCode))
 		else {
 			return Ok(AuthorizeOutcome::Invalid(IdpError::invalid_request(
 				"no app is registered with that client_id",
@@ -401,13 +406,20 @@ impl Idp {
 			.and_then(|url| url.host_str().map(str::to_owned))
 			.unwrap_or_else(|| authorization.redirect_uri.clone());
 
+		let site = Self::site_of(&client);
+		let returns_to_device = site.is_some()
+			&& Url::parse(&authorization.redirect_uri)
+				.is_ok_and(|url| url.scheme() != "https" || crate::documents::is_on_device(&url));
+
 		Ok(ConsentRequest {
 			app: AppInfo {
 				client_id: client.client_id,
 				name: client.name,
+				site,
 			},
 			scopes: self.describe(&authorization.scopes),
 			redirect_host,
+			returns_to_device,
 		})
 	}
 

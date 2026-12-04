@@ -1,6 +1,6 @@
 # Any OpenID Connect provider
 
-Lets people sign in through any OpenID Connect provider: Okta, Auth0, Keycloak, Authentik, Zitadel, your company's own Microsoft Entra tenant, or another leptoskit app. Give it an ID of your own, such as `company`, which names it in routes and in `leptoskit.toml`. An ID that names a built-in provider, such as `slack`, uses that provider's definition; add `kind = "oidc"` to use the issuer's discovery document instead.
+Lets people sign in through any OpenID Connect provider: Okta, Auth0, Keycloak, Authentik, Zitadel, your company's own Microsoft Entra tenant, or another leptoskit app you registered with (one you didn't can be [named by its address alone](leptoskit.md)). Give it an ID of your own, such as `company`, which names it in routes and in `leptoskit.toml`. An ID that names a built-in provider, such as `slack`, uses that provider's definition; add `kind = "oidc"` to use the issuer's discovery document instead.
 
 ## Set it up
 

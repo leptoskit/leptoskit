@@ -139,6 +139,11 @@ fn providers(mut builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 				get(&config.client_id_env)?,
 				optional(&config.client_secret_env)?,
 			)?,
+			"leptoskit" => Provider::leptoskit(
+				id,
+				config.name.clone().unwrap_or_else(|| id.clone()),
+				config.issuer.clone().unwrap_or_default(),
+			)?,
 			kind => crate::oauth::built_in(
 				kind,
 				get(&config.client_id_env)?,

@@ -157,6 +157,10 @@ pub enum Element {
 	Loading,
 	/// When a list is empty, such as "No passkeys yet".
 	Empty,
+	/// What another app asks to do, on the consent and device screens.
+	Permissions,
+	/// One thing it asks to do, such as "Read your notes".
+	Permission,
 }
 
 impl Element {
@@ -227,6 +231,8 @@ impl Element {
 		Self::DialogClose,
 		Self::Loading,
 		Self::Empty,
+		Self::Permissions,
+		Self::Permission,
 	];
 
 	/// The default classes that make the part work, kept by
@@ -249,7 +255,8 @@ impl Element {
 			| Self::Menu
 			// A column, so a long message wraps inside its box.
 			| Self::Alert
-			| Self::Notice => "flex-col",
+			| Self::Notice
+			| Self::Permissions => "flex-col",
 			Self::Section => "flex-col md:flex-row",
 			// Beside the navigation or a section's title they take the rest
 			// of the row; stacked under it, they're as tall as what they hold.
@@ -300,7 +307,8 @@ impl Element {
 			| Self::Loading
 			| Self::Empty
 			| Self::QrCode
-			| Self::Secret => "",
+			| Self::Secret
+			| Self::Permission => "",
 		}
 	}
 
@@ -424,6 +432,8 @@ impl Element {
 				 hover:bg-destructive/10"
 			}
 			Self::MenuHeader => "gap-3 px-3 py-2",
+			Self::Permissions => "gap-2 rounded-control border border-border bg-muted px-4 py-3",
+			Self::Permission => "text-sm text-card-foreground",
 			Self::DialogClose => {
 				"rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium \
 				 text-card-foreground cursor-pointer hover:bg-muted"

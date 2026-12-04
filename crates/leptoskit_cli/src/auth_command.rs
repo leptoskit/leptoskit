@@ -38,8 +38,9 @@ pub enum AuthCommand {
 		#[command(subcommand)]
 		command: ProviderCommand,
 	},
-	/// Manages "Sign in with your app": the apps that may sign people in with
-	/// yours (`leptoskit_idp`).
+	/// Manages "Sign in with your app" (`leptoskit_idp`): `enable` turns it
+	/// on, and `client` registers the apps that may sign people in with
+	/// yours.
 	Idp {
 		#[command(subcommand)]
 		command: idp::IdpCommand,
@@ -60,8 +61,12 @@ pub enum ProviderCommand {
 		/// For an OpenID Connect provider: its issuer, such as
 		/// `https://sso.example.com`. For `gitlab`: a self-managed GitLab's
 		/// address.
-		#[arg(long)]
+		#[arg(long, conflicts_with = "app")]
 		issuer: Option<String>,
+		/// Another leptoskit app, by its address, such as
+		/// `https://myapp.com`, with nothing to register there.
+		#[arg(long)]
+		app: Option<String>,
 	},
 }
 
@@ -85,9 +90,12 @@ pub fn run(command: AuthCommand) -> Result<()> {
 		}
 		AuthCommand::RotateKeys { url } => rotate_keys(&config, url),
 		AuthCommand::Provider {
-			command: ProviderCommand::Add { id, issuer },
+			command: ProviderCommand::Add { id, issuer, app },
 		} => {
-			let output = add_provider(&root, &config, &id, issuer.as_deref())?;
+			let output = match app {
+				Some(app) => add_app_provider(&root, &config, &id, &app)?,
+				None => add_provider(&root, &config, &id, issuer.as_deref())?,
+			};
 			print!("{output}");
 			Ok(())
 		}
@@ -308,6 +316,10 @@ fn providers(config: &LeptoskitConfig, env: &impl Fn(&str) -> Option<String>) ->
 		}
 
 		findings.extend(provider_notes(id, provider, &kind, &app_name));
+
+		if kind == "leptoskit" {
+			findings.push(app_document(id, provider, auth.origin.as_deref()));
+		}
 		let verified = leptoskit_auth::PROVIDERS_VERIFIED
 			.iter()
 			.find(|(provider, _)| *provider == kind)
@@ -461,6 +473,43 @@ fn provider_notes(
 	}
 
 	findings
+}
+
+/// What `doctor` says about a `leptoskit` provider: where it reads this
+/// app's metadata document, and whether it can.
+fn app_document(
+	id: &str,
+	provider: &leptoskit_config::AuthProviderConfig,
+	origin: Option<&str>,
+) -> Finding {
+	let issuer = provider.issuer.as_deref().unwrap_or_default();
+	let on_this_machine = |url: &str| {
+		url::Url::parse(url).is_ok_and(|url| match url.host() {
+			Some(url::Host::Domain(host)) => host == "localhost",
+			Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+			Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+			None => false,
+		})
+	};
+
+	match origin {
+		None => error(format!(
+			"{id}: names this app by the URL of its metadata document, which needs [auth] origin"
+		)),
+		Some(origin)
+			if !(origin.starts_with("https://")
+				|| (on_this_machine(origin) && on_this_machine(issuer))) =>
+		{
+			error(format!(
+				"{id}: {issuer} fetches this app's metadata document only over https; set an \
+				 https [auth] origin"
+			))
+		}
+		Some(origin) => ok(format!(
+			"{id}: {issuer} reads this app's metadata document at {origin}/auth/client/{id}, \
+			 with nothing registered there; it needs client_documents = true in its [auth.idp]"
+		)),
+	}
 }
 
 /// A Graph API version, such as `v26.0`, as numbers to compare.
@@ -827,6 +876,70 @@ pub(crate) fn add_provider(
 	id: &str,
 	issuer: Option<&str>,
 ) -> Result<String> {
+	add_with(root, config, id, |redirects, _| {
+		recipe(id, issuer, redirects)
+	})
+}
+
+/// Adds another leptoskit app at `app` as `[auth.providers.<id>]`, which
+/// needs nothing registered there, and returns what to tell the developer.
+pub(crate) fn add_app_provider(
+	root: &Path,
+	config: &LeptoskitConfig,
+	id: &str,
+	app: &str,
+) -> Result<String> {
+	add_with(root, config, id, |_, origin| app_recipe(id, app, origin))
+}
+
+/// What another leptoskit app needs: its address, and `client_documents`
+/// on there.
+fn app_recipe(id: &str, app: &str, origin: Option<&str>) -> Result<Recipe> {
+	let app = app.trim_end_matches('/');
+	let local = ["http://localhost", "http://127.0.0.1"]
+		.iter()
+		.any(|prefix| app.starts_with(prefix));
+
+	if !app.starts_with("https://") && !local {
+		bail!("--app is the other app's address, such as https://myapp.com");
+	}
+
+	let mut documents = format!(
+		"      http://localhost:3000/auth/client/{id}   (development, with {app} on this \
+		 machine too)"
+	);
+
+	if let Some(origin) = origin {
+		let _ = write!(
+			documents,
+			"\n      {origin}/auth/client/{id}   (from [auth] origin)"
+		);
+	}
+
+	Ok(Recipe {
+		settings: vec![("kind", "leptoskit".to_owned()), ("issuer", app.to_owned())],
+		steps: vec![
+			format!(
+				"Nothing to register at {app}: this app names itself by the URL of the metadata \
+				 document it serves, and {app} asks each person once whether to let it in. Turn \
+				 that on there, with client_documents = true under [auth.idp]. The document is \
+				 at:\n{documents}"
+			),
+			"Add name = \"…\" for its button. If you run both apps, email_trust = \"verified\" \
+			 lets the addresses it checked join accounts already confirmed."
+				.to_owned(),
+		],
+	})
+}
+
+/// Adds `[auth.providers.<id>]` as `recipe` says, given where providers
+/// send people back and the site's origin.
+fn add_with(
+	root: &Path,
+	config: &LeptoskitConfig,
+	id: &str,
+	recipe: impl FnOnce(&str, Option<&str>) -> Result<Recipe>,
+) -> Result<String> {
 	let valid = !id.is_empty()
 		&& id
 			.bytes()
@@ -848,7 +961,7 @@ pub(crate) fn add_provider(
 		);
 	}
 
-	let recipe = recipe(id, issuer, &redirects)?;
+	let recipe = recipe(&redirects, auth.origin.as_deref())?;
 	let path = root.join(leptoskit_config::CONFIG_FILE);
 	let text = std::fs::read_to_string(&path)
 		.with_context(|| format!("couldn't read {}", path.display()))?;
@@ -1133,6 +1246,60 @@ mod tests {
 		assert!(add_provider(root.path(), &config, "Bad ID", None).is_err());
 		let no_auth = LeptoskitConfig::from_toml("", root.path()).unwrap();
 		assert!(add_provider(root.path(), &no_auth, "google", None).is_err());
+	}
+
+	#[test]
+	fn another_leptoskit_app_is_added_by_its_address() {
+		let root = tempfile::tempdir().unwrap();
+		let original = "[app]\nname = \"docs\"\n\n[auth]\norigin = \"https://docs.example\"\n";
+		std::fs::write(root.path().join("leptoskit.toml"), original).unwrap();
+		let config = LeptoskitConfig::from_toml(original, root.path()).unwrap();
+
+		let output =
+			add_app_provider(root.path(), &config, "notes", "https://notes.example/").unwrap();
+		let written = std::fs::read_to_string(root.path().join("leptoskit.toml")).unwrap();
+		assert!(
+			written.ends_with(
+				"[auth.providers.notes]\nkind = \"leptoskit\"\nissuer = \"https://notes.example\"\n"
+			),
+			"{written}"
+		);
+		assert!(output.contains("client_documents = true"), "{output}");
+		assert!(
+			output.contains("https://docs.example/auth/client/notes"),
+			"{output}"
+		);
+		assert!(
+			!output.contains("CLIENT_ID"),
+			"nothing to register: {output}"
+		);
+
+		let reloaded = LeptoskitConfig::from_toml(&written, root.path()).unwrap();
+		let said = report(&doctor(&reloaded, env(&[]), false));
+		assert!(
+			said.contains(
+				"notes: https://notes.example reads this app's metadata document at \
+				 https://docs.example/auth/client/notes"
+			),
+			"{said}"
+		);
+		assert!(
+			add_app_provider(root.path(), &config, "other", "http://other.example").is_err(),
+			"an address it can't fetch from"
+		);
+
+		// Over http on this machine, the provider must be there too.
+		let local = load(
+			"[auth]\norigin = \"http://localhost:3001\"\n\n[auth.providers.notes]\nkind = \
+			 \"leptoskit\"\nissuer = \"https://notes.example\"\n",
+		);
+		let report = report(&doctor(&local, env(&[]), false));
+		assert!(
+			report.contains(
+				"error  notes: https://notes.example fetches this app's metadata document only over https"
+			),
+			"{report}"
+		);
 	}
 
 	#[test]

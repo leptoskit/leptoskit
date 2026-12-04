@@ -350,6 +350,10 @@ pub(crate) struct Endpoints {
 	/// place.
 	#[serde(default)]
 	revocation_endpoint: Option<String>,
+	/// Whether apps may name themselves by the URL of their metadata
+	/// document, as a `leptoskit` provider's app does.
+	#[serde(default)]
+	client_id_metadata_document_supported: bool,
 }
 
 impl Endpoints {
@@ -361,6 +365,7 @@ impl Endpoints {
 			jwks_uri: jwks.map(str::to_owned),
 			userinfo_endpoint: None,
 			revocation_endpoint: None,
+			client_id_metadata_document_supported: false,
 		}
 	}
 
@@ -596,6 +601,82 @@ impl Provider {
 		})
 	}
 
+	/// Another leptoskit app, by its issuer, such as `https://myapp.com`,
+	/// with nothing registered there. This app names
+	/// itself by the URL of the metadata document it serves at
+	/// `/auth/client/{id}` ([Client ID Metadata Documents]), which the
+	/// provider reads to learn its name and where to send people back, and
+	/// asks each person once whether to let this app in. The provider needs
+	/// `client_documents` on in its `[auth.idp]`, and this app an
+	/// [`origin`](crate::AuthBuilder::origin) it can reach: `https`, or
+	/// `http` on this machine while the provider is too.
+	///
+	/// To sign in as an app registered there instead, with its client ID,
+	/// use [`Provider::oidc`] with the same issuer.
+	///
+	/// [Client ID Metadata Documents]: https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
+	///
+	/// # Errors
+	///
+	/// As [`Provider::oidc`].
+	pub fn leptoskit(
+		id: impl Into<String>,
+		name: impl Into<String>,
+		issuer: impl Into<String>,
+	) -> Result<Self> {
+		let mut provider = Self::oidc(id, name, issuer, String::new(), None)?;
+		provider.kind = "leptoskit";
+		// A leptoskit provider keeps one person signed in per browser, and
+		// has no account picker to ask for.
+		provider.quirks.select_account = false;
+		Ok(provider)
+	}
+
+	/// Whether it names this app by the URL of the metadata document this
+	/// app serves at `/auth/client/{id}`, rather than by a client ID it was
+	/// registered with: every [`leptoskit`](Self::leptoskit) provider.
+	pub(crate) fn names_by_document(&self) -> bool {
+		self.kind == "leptoskit"
+	}
+
+	/// For a provider that names this app by its metadata document: makes
+	/// the document's URL on `origin` its client ID.
+	pub(crate) fn name_by_document(&mut self, origin: Option<&str>) -> Result<()> {
+		let Flavor::Oidc { issuer } = &self.flavor else {
+			return Ok(());
+		};
+
+		if !self.names_by_document() {
+			return Ok(());
+		}
+
+		let Some(origin) = origin else {
+			return Err(AuthError::Config(format!(
+				"`{}` names this app by the URL of its metadata document, which needs `[auth] \
+				 origin`",
+				self.id
+			)));
+		};
+
+		let reachable =
+			origin.starts_with("https://") || (on_this_machine(origin) && on_this_machine(issuer));
+
+		if !reachable {
+			return Err(AuthError::Config(format!(
+				"`{}` names this app by the URL of its metadata document, which {issuer} fetches \
+				 only over https: set an https `[auth] origin`, or register this app there and \
+				 sign in with it as `oidc`",
+				self.id
+			)));
+		}
+
+		self.client_id = url::Url::parse(origin)
+			.and_then(|origin| origin.join(&format!("/auth/client/{}", self.id)))
+			.map_err(|_| AuthError::Config(format!("`[auth] origin` {origin} isn't a URL")))?
+			.into();
+		Ok(())
+	}
+
 	/// Asks for these scopes instead of the defaults. OpenID Connect
 	/// providers always get `openid`.
 	#[must_use]
@@ -785,8 +866,17 @@ fn secure_url(url: &str) -> bool {
 	let Ok(url) = url::Url::parse(url) else {
 		return false;
 	};
-	let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-	url.scheme() == "https" || (url.scheme() == "http" && local)
+	url.scheme() == "https" || (url.scheme() == "http" && on_this_machine(url.as_str()))
+}
+
+/// Whether `url` is on this machine: `localhost`, or a loopback address.
+fn on_this_machine(url: &str) -> bool {
+	url::Url::parse(url).is_ok_and(|url| match url.host() {
+		Some(url::Host::Domain(host)) => host == "localhost",
+		Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+		Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+		None => false,
+	})
 }
 
 /// The base64 inside a PEM file.
@@ -1610,15 +1700,13 @@ impl ProviderOptions {
 	/// when, or the sign-in is refused, rather than handing back a sign-in
 	/// from days ago that this site would date as now. What the options
 	/// already ask for stays.
+	///
+	/// A sign-in page that comes back with `?return_to=` that endpoint, to
+	/// finish a second step before going on, asks the same.
 	fn asked_on_the_way_to(self, redirect_to: &str) -> Self {
-		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
-		let Some((path, query)) = location.split_once('?') else {
+		let Some(query) = authorize_query(redirect_to) else {
 			return self;
 		};
-
-		if path != AUTHORIZE_PATH {
-			return self;
-		}
 
 		let mut max_age: Option<u64> = None;
 		let mut again = false;
@@ -1644,6 +1732,24 @@ impl ProviderOptions {
 			max_age: self.max_age.or(max_age.map(Duration::from_secs)),
 		}
 	}
+}
+
+/// The query of the `/oauth/authorize` request `redirect_to` goes back
+/// to: itself, or the `?return_to=` of the sign-in page it is.
+fn authorize_query(redirect_to: &str) -> Option<String> {
+	let authorize = |location: &str| {
+		let (location, _) = location.split_once('#').unwrap_or((location, ""));
+		let (path, query) = location.split_once('?')?;
+		(path == AUTHORIZE_PATH).then(|| query.to_owned())
+	};
+
+	authorize(redirect_to).or_else(|| {
+		let (location, _) = redirect_to.split_once('#').unwrap_or((redirect_to, ""));
+		let (_, query) = location.split_once('?')?;
+		url::form_urlencoded::parse(query.as_bytes())
+			.find(|(name, _)| name == "return_to")
+			.and_then(|(_, back)| authorize(&back))
+	})
 }
 
 /// Where an app signing in with this site (`leptoskit_idp`) starts, and
@@ -1826,6 +1932,36 @@ impl Auth {
 				AuthError::Config("third-party sign-in needs `[auth] origin`".into())
 			})?;
 		Ok(format!("{origin}/auth/callback/{}", provider.id))
+	}
+
+	/// The metadata document a [`leptoskit`](Provider::leptoskit) provider
+	/// reads to learn about this app, which [`Auth::router`] serves at
+	/// `/auth/client/{id}`: its name, where people come back to, and what it
+	/// asks for, as a public app that protects its codes with PKCE. `None`
+	/// for any other provider.
+	pub fn client_document(&self, provider: &str) -> Option<serde_json::Value> {
+		let provider = self
+			.inner
+			.providers
+			.get(provider)
+			.filter(|provider| provider.names_by_document())?;
+		let offline = provider.store_tokens.then_some(provider.quirks.offline);
+		let mut grant_types = vec!["authorization_code"];
+
+		if provider.store_tokens {
+			grant_types.push("refresh_token");
+		}
+
+		Some(serde_json::json!({
+			"client_id": provider.client_id,
+			"client_name": self.inner.app_name,
+			"client_uri": self.inner.origin,
+			"redirect_uris": [self.redirect_uri(provider).ok()?],
+			"grant_types": grant_types,
+			"response_types": ["code"],
+			"token_endpoint_auth_method": "none",
+			"scope": scopes_with_offline(provider, offline).join(" "),
+		}))
 	}
 
 	/// Starts signing in with `provider`, or with `me`, connecting it to
@@ -2049,6 +2185,16 @@ impl Auth {
 		};
 
 		let endpoints = self.inner.providers.endpoints(provider).await?;
+
+		if provider.names_by_document() && !endpoints.client_id_metadata_document_supported {
+			return Err(AuthError::Provider(format!(
+				"{} doesn't let apps sign in by the URL of their metadata document: turn on \
+				 `client_documents` in its `[auth.idp]`, or register this app there and sign in \
+				 with it as `oidc`",
+				endpoints.issuer.as_deref().unwrap_or(&provider.id)
+			)));
+		}
+
 		let redirect_uri = self.redirect_uri(provider)?;
 		let verifier = URL_SAFE_NO_PAD.encode(secrets::random::<32>()?);
 		let nonce = URL_SAFE_NO_PAD.encode(secrets::random::<32>()?);

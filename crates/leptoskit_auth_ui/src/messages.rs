@@ -810,6 +810,223 @@ pub trait Messages: Send + Sync + 'static {
 	fn close(&self) -> String {
 		"Close".to_owned()
 	}
+
+	// Another app asking to use the account (the `idp` feature).
+	/// The consent page's title before it knows which app is asking: the
+	/// app's name, from the layout.
+	fn consent_page_title(&self, app: Option<&str>) -> String {
+		match app {
+			Some(app) => format!("Sign in with {app}"),
+			None => "Sign in with your account".to_owned(),
+		}
+	}
+	fn consent_page_subtitle(&self) -> String {
+		"Another app is asking to use your account.".to_owned()
+	}
+	fn consent_title(&self, app: &str) -> String {
+		format!("{app} wants to use your account")
+	}
+	/// The host an app that names itself by a URL is served from: all that
+	/// vouches for its name.
+	fn app_from(&self, site: &str) -> String {
+		format!("From {site}")
+	}
+	/// For an app that sends people back to their own device, where any
+	/// app could be listening.
+	fn consent_on_device(&self, app: &str) -> String {
+		format!(
+			"Only allow this if you just started signing in from {app} on this device: another \
+			 app here could be pretending to be it."
+		)
+	}
+	fn app_can(&self) -> String {
+		"It will be able to:".to_owned()
+	}
+	fn consent_returns_to(&self, host: &str) -> String {
+		format!("Either way, you'll go back to {host}.")
+	}
+	fn allow(&self) -> String {
+		"Allow".to_owned()
+	}
+	fn allowing(&self) -> String {
+		"Allowing…".to_owned()
+	}
+	fn consent_missing(&self) -> String {
+		"This page needs the request an app sent you here with. Go back to the app and start \
+		 again."
+			.to_owned()
+	}
+	fn consent_expired(&self) -> String {
+		"This request has expired or was already answered. Go back to the app and start again."
+			.to_owned()
+	}
+	fn going_back(&self, host: &str) -> String {
+		format!("Going back to {host}…")
+	}
+	/// The link back to the app, for when going back didn't start by
+	/// itself.
+	fn go_back(&self, host: &str) -> String {
+		format!("Continue to {host}")
+	}
+	fn go_back_hint(&self) -> String {
+		"If nothing happens, use the button below.".to_owned()
+	}
+
+	// A device's code (the `idp` feature).
+	fn device_title(&self) -> String {
+		"Connect a device".to_owned()
+	}
+	fn device_subtitle(&self) -> String {
+		"Enter the code your device shows.".to_owned()
+	}
+	fn device_code_label(&self) -> String {
+		"Code".to_owned()
+	}
+	fn device_code_missing(&self) -> String {
+		"Enter the code your device shows.".to_owned()
+	}
+	fn device_code_wrong(&self) -> String {
+		"That code didn't work. Check it, or start again on your device.".to_owned()
+	}
+	fn device_looking_up(&self) -> String {
+		"Looking up the code…".to_owned()
+	}
+	fn device_ask_title(&self, app: &str) -> String {
+		format!("Let {app} use your account?")
+	}
+	fn device_check(&self, code: &str) -> String {
+		format!("Check that your device shows {code}.")
+	}
+	fn device_allowed(&self) -> String {
+		"Done. You can go back to your device.".to_owned()
+	}
+	fn device_refused(&self) -> String {
+		"Cancelled. Your device won't be signed in.".to_owned()
+	}
+
+	// The apps that use the account, on the Security page (the `idp`
+	// feature).
+	fn connected_apps_title(&self) -> String {
+		"Connected apps".to_owned()
+	}
+	fn connected_apps_description(&self) -> String {
+		"Apps you let use your account. Disconnect one and it's signed out straight away."
+			.to_owned()
+	}
+	fn no_connected_apps(&self) -> String {
+		"No apps use your account. Apps you sign in to with it appear here.".to_owned()
+	}
+	/// What an app may do, from each scope's description, such as "See
+	/// your email address."
+	fn connected_app_permissions(&self, permissions: &[String]) -> String {
+		permissions.join(" ")
+	}
+	fn connected_app_used(&self, date: &str) -> String {
+		format!("Last used {date}")
+	}
+	fn connected_app_since(&self, date: &str) -> String {
+		format!("Connected {date}")
+	}
+
+	// The apps the person registered, on the Developers page (the `idp`
+	// feature, with the server's developer portal on).
+	fn developers_page(&self) -> String {
+		"Developers".to_owned()
+	}
+	fn developer_apps_title(&self) -> String {
+		"Your apps".to_owned()
+	}
+	fn developer_apps_description(&self) -> String {
+		"Apps of yours that sign people in with their account here. Each person decides what \
+		 one may do."
+			.to_owned()
+	}
+	fn no_developer_apps(&self) -> String {
+		"You haven't registered an app.".to_owned()
+	}
+	fn client_id_detail(&self, client_id: &str) -> String {
+		format!("Client ID: {client_id}")
+	}
+	/// Where an app's sign-in comes back to: one of its redirect URIs.
+	fn app_redirects_to(&self, uri: &str) -> String {
+		format!("Comes back to {uri}")
+	}
+	fn app_may_ask_for(&self, scopes: &str) -> String {
+		format!("May ask for: {scopes}")
+	}
+	fn new_secret(&self) -> String {
+		"New secret".to_owned()
+	}
+	fn new_secret_label(&self, app: &str) -> String {
+		format!("New secret for {app}")
+	}
+	fn delete_app(&self) -> String {
+		"Delete".to_owned()
+	}
+	fn delete_app_label(&self, app: &str) -> String {
+		format!("Delete {app}")
+	}
+	fn confirm_new_secret(&self, app: &str) -> String {
+		format!("The secret {app} has now stops working as soon as there's a new one.")
+	}
+	fn confirm_delete_app(&self, app: &str) -> String {
+		format!(
+			"Delete {app}? Everyone signed in with it is signed out, and it can't sign anyone in again."
+		)
+	}
+	fn app_secret_once(&self, app: &str) -> String {
+		format!("Copy the secret for {app} now: it won't be shown again.")
+	}
+	fn client_id_label(&self) -> String {
+		"Client ID".to_owned()
+	}
+	fn client_secret_label(&self) -> String {
+		"Client secret".to_owned()
+	}
+	fn copied_secret(&self) -> String {
+		"I've copied it".to_owned()
+	}
+	fn register_app_title(&self) -> String {
+		"Register an app".to_owned()
+	}
+	fn register_app_description(&self) -> String {
+		"Sign people in to an app of yours with their account here.".to_owned()
+	}
+	fn app_name_label(&self) -> String {
+		"App name".to_owned()
+	}
+	fn redirect_uri_label(&self) -> String {
+		"Redirect URI".to_owned()
+	}
+	fn app_scopes_label(&self) -> String {
+		"Scopes".to_owned()
+	}
+	fn register_app_hint(&self) -> String {
+		"Separate scopes with spaces. An app on a server keeps a secret; one in a browser or on \
+		 a phone can't, so it registers without one and uses PKCE."
+			.to_owned()
+	}
+	fn app_name_missing(&self) -> String {
+		"Give the app a name.".to_owned()
+	}
+	fn redirect_uri_missing(&self) -> String {
+		"Add the address the app's sign-in comes back to.".to_owned()
+	}
+	fn register_with_secret(&self) -> String {
+		"Register with a secret".to_owned()
+	}
+	fn register_without_secret(&self) -> String {
+		"Register without a secret".to_owned()
+	}
+
+	// The sign-in screen, when it was opened to go somewhere afterwards,
+	// such as back to an app signing in with this one.
+	fn continue_signed_in(&self) -> String {
+		"You're signed in. Continue, or sign in as someone else.".to_owned()
+	}
+	fn sign_in_as_someone_else(&self) -> String {
+		"Sign in as someone else".to_owned()
+	}
 }
 
 /// The English defaults.

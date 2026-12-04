@@ -1,0 +1,11 @@
+---
+source: crates/leptoskit_auth_ui/src/idp/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Partner wants to use your account"
+text "Either way, you'll go back to partner.example."
+text "It will be able to:"
+text "Sign you in with your account."
+text "notes:read"
+button "Allow"
+button "Cancel"

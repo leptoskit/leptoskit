@@ -88,6 +88,14 @@ impl Idp {
 			});
 		}
 
+		if idp.client_documents {
+			builder = builder.client_documents(if idp.client_document_hosts.is_empty() {
+				crate::ClientDocuments::from_anywhere()
+			} else {
+				crate::ClientDocuments::from_hosts(idp.client_document_hosts.iter().cloned())
+			});
+		}
+
 		Ok(builder.dpop(idp.dpop))
 	}
 }
@@ -149,10 +157,12 @@ mod tests {
 		assert_eq!(idp.issuer(), "https://id.notes.example");
 		assert!(!idp.has_developer_portal());
 		assert!(!idp.has_dynamic_registration());
+		assert!(!idp.has_client_documents());
 		assert!(!idp.inner.dpop);
 
 		let config = LeptoskitConfig::from_toml(
-			"[auth.idp]\ndpop = true\ndynamic_registration = true\n",
+			"[auth.idp]\ndpop = true\ndynamic_registration = true\nclient_documents = true\n\
+			 client_document_hosts = [\"Claude.ai\", \"*.example.com\"]\n",
 			Path::new("notes"),
 		)
 		.unwrap();
@@ -176,6 +186,8 @@ mod tests {
 			discovery["dpop_signing_alg_values_supported"],
 			serde_json::json!(["ES256", "RS256"])
 		);
+		assert_eq!(discovery["client_id_metadata_document_supported"], true);
+		assert!(idp.has_client_documents());
 	}
 
 	#[tokio::test]

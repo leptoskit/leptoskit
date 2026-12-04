@@ -955,6 +955,31 @@ fn styled_runs_render_as_inline_spans_in_a_block() {
 }
 
 #[test]
+fn a_label_lays_out_as_a_block_unless_something_arranges_its_text() {
+	// A plain label needs no flex container around its words.
+	let plain = render(Text("Price").class("text-sm")).to_html();
+	assert!(plain.contains("display:block;"), "{plain}");
+
+	// Centring, a row, or a gap act on the words' flex item, so those stay
+	// flex containers and lay out as before.
+	for classes in ["items-center", "justify-center", "flex-row", "gap-2"] {
+		let arranged = render(Text("Price").class(classes)).to_html();
+		assert!(
+			!arranged.contains("display:block;"),
+			"{classes}: {arranged}"
+		);
+	}
+	let typed =
+		render(Text("Price").with_style(|style| style.align_items = leptoskit_yoga::Align::Center))
+			.to_html();
+	assert!(!typed.contains("display:block;"), "{typed}");
+
+	// A view keeps its flex container.
+	let view = render(View().child(Text("Price").class("items-center"))).to_html();
+	assert!(!view.contains("display:block;"), "{view}");
+}
+
+#[test]
 fn typed_weights_and_line_heights_render_as_css() {
 	let relative = render(
 		Element::text("Loose")

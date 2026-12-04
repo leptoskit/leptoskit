@@ -37,6 +37,7 @@ use leptoskit_auth::client::WalletApp;
 use leptoskit_auth::client::complete_sign_in;
 use leptoskit_auth::client::complete_sign_in_with_passkey;
 use leptoskit_auth::client::continue_provider_sign_up;
+use leptoskit_auth::client::go_to;
 use leptoskit_auth::client::last_sign_in;
 use leptoskit_auth::client::passkey_sign_in;
 use leptoskit_auth::client::password_settings;
@@ -105,6 +106,7 @@ use crate::use_messages;
 #[derive(Clone, Default)]
 pub struct SignIn {
 	redirect_to: Option<String>,
+	return_to: Option<String>,
 	signed_in: Option<Render>,
 }
 
@@ -127,6 +129,32 @@ impl SignIn {
 		self
 	}
 
+	/// Where to go once someone signs in here, such as back to
+	/// `/oauth/authorize` when another app sent them to sign in with this
+	/// one: the `?return_to=` the page was opened with. Only a path on this
+	/// site is followed, so a link can't send anyone elsewhere. Someone who
+	/// was already signed in is asked to continue or to sign in as someone
+	/// else, so an app that asks them to sign in again can't loop.
+	///
+	/// A provider sign-in comes back to [`redirect_to`](Self::redirect_to)
+	/// with the same `?return_to=`, to finish a second step here first, so
+	/// that page should pass it on. Without `redirect_to`, it goes straight
+	/// to `return_to`.
+	///
+	/// ```ignore
+	/// fn sign_in(route: &SignInRoute) -> Element {
+	/// 	SignIn::new()
+	/// 		.redirect_to("/sign-in")
+	/// 		.return_to(route.return_to.as_deref())
+	/// 		.into_view()
+	/// }
+	/// ```
+	#[must_use]
+	pub fn return_to(mut self, path: Option<&str>) -> Self {
+		self.return_to = path.filter(|path| is_local_path(path)).map(str::to_owned);
+		self
+	}
+
 	/// What the screen shows once someone is signed in, such as a redirect
 	/// into the app. By default, that they're signed in, and a button that
 	/// signs out.
@@ -139,16 +167,22 @@ impl SignIn {
 	fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let state = screens::sign_in();
+		state.open(self.return_to.as_deref());
 		let root = View().class(appearance.class(Part::Root));
 
 		match state.session.data() {
+			Some(Some(_)) if state.return_to.get().is_some() => {
+				root.child(state.continue_card()).children(footer())
+			}
 			Some(Some(_)) => match &self.signed_in {
 				Some(render) => root.child(render()),
 				None => root.child(state.signed_in_card()).children(footer()),
 			},
-			Some(None) => root
-				.child(state.card(self.redirect_to.as_ref()))
-				.children(footer()),
+			Some(None) => {
+				let redirect_to = state.provider_return(self.redirect_to.as_deref());
+				root.child(state.card(redirect_to.as_ref()))
+					.children(footer())
+			}
 			None => root.child(state.checking()).children(footer()),
 		}
 	}
@@ -244,6 +278,11 @@ pub(crate) struct SignInState {
 	reset: MutationHandle<PasswordReset, SignInStep, ErrorResponse>,
 	/// How this device signed in last, which it keeps to itself.
 	last: QueryHandle<Option<SignInMethod>, ErrorResponse>,
+	/// Where to go once someone signs in here, from the page's
+	/// `?return_to=`.
+	return_to: RwSignal<Option<String>>,
+	/// Whether the browser was sent there.
+	going: RwSignal<bool>,
 }
 
 impl SignInState {
@@ -269,6 +308,30 @@ impl SignInState {
 		// A provider sign-in that came back says how it ended, in the page's
 		// query in the browser.
 		show_outcome(outcome, second, provider_outcome());
+		let return_to = RwSignal::new(None::<String>);
+		let going = RwSignal::new(false);
+		// Once someone signs in here, go where the page was opened to go:
+		// after they were seen signed out, or back from a provider that
+		// signed them in. Someone already signed in isn't sent on by
+		// itself; the screen asks them instead.
+		Effect::new_isomorphic(move |seen_signed_out: Option<bool>| {
+			if leptoskit_query::is_server() {
+				return false;
+			}
+
+			let seen = seen_signed_out.unwrap_or(false);
+			let back = matches!(outcome.get_untracked(), Some(ProviderOutcome::SignedIn));
+
+			match (session.data(), return_to.get()) {
+				(Some(None), _) => true,
+				(Some(Some(_)), Some(path)) if (seen || back) && !going.get_untracked() => {
+					outcome.set(None);
+					going.set(go_to(&path).is_ok());
+					false
+				}
+				_ => seen,
+			}
+		});
 		// Each time someone is signed out, offer their saved passkeys in the
 		// email field's suggestions, where the browser can. Not while
 		// rendering on the server, so the first HTML matches the browser's.
@@ -333,6 +396,83 @@ impl SignInState {
 				|| (),
 				QueryObserverOptions::default().with_enabled(signed_out),
 			),
+			return_to,
+			going,
+		}
+	}
+
+	/// Keeps where the page was opened to go, when it changes.
+	fn open(&self, return_to: Option<&str>) {
+		if self.return_to.get_untracked().as_deref() != return_to {
+			self.going.set(false);
+			self.return_to.set(return_to.map(str::to_owned));
+		}
+	}
+
+	/// Where a provider sign-in comes back to: the sign-in page with the
+	/// same `?return_to=`, so a second step is finished here first, or
+	/// straight there when the page isn't known or the address would be too
+	/// long for the server to take.
+	fn provider_return(&self, redirect_to: Option<&str>) -> Option<String> {
+		let Some(path) = self.return_to.get() else {
+			return redirect_to.map(str::to_owned);
+		};
+
+		redirect_to
+			.map(|page| {
+				let joiner = if page.contains('?') { '&' } else { '?' };
+				format!("{page}{joiner}return_to={}", encode(&path))
+			})
+			.filter(|back| back.len() <= MAX_RETURN)
+			.or(Some(path))
+	}
+
+	/// For someone already signed in when the page opened to go somewhere:
+	/// go on, or sign in as someone else.
+	fn continue_card(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let app = appearance.get_layout().name().map(str::to_owned);
+		let sign_out = self.sign_out;
+		let signing_out = sign_out.is_pending();
+		let going = self.going.get();
+		let this = *self;
+
+		View()
+			.class(appearance.class(Part::Card))
+			.child(header(
+				messages.sign_in_title(app.as_deref()),
+				Status(messages.continue_signed_in()),
+			))
+			.child(
+				View()
+					.class(appearance.class(Part::Form))
+					.children(self.server_problem(sign_out.error()))
+					.child(
+						Button(messages.continue_button())
+							.enabled(!signing_out && !going)
+							.aria_busy(going)
+							.on_press(move || this.go_on())
+							.class(appearance.class(Part::PrimaryButton)),
+					)
+					.child(
+						Button(if signing_out {
+							messages.signing_out()
+						} else {
+							messages.sign_in_as_someone_else()
+						})
+						.enabled(!signing_out && !going)
+						.aria_busy(signing_out)
+						.on_press(move || sign_out.mutate(()))
+						.class(appearance.class(Part::SecondaryButton)),
+					),
+			)
+	}
+
+	/// Goes where the page was opened to go.
+	fn go_on(&self) {
+		if let Some(path) = self.return_to.get_untracked() {
+			self.going.set(go_to(&path).is_ok());
 		}
 	}
 
@@ -530,7 +670,7 @@ impl SignInState {
 }
 
 /// The top of the card: the app's logo, the title, and the line under it.
-fn header(title: String, subtitle: Element) -> Element {
+pub(crate) fn header(title: String, subtitle: Element) -> Element {
 	let appearance = use_appearance();
 
 	View()
@@ -556,7 +696,7 @@ fn logo(logo: &Logo) -> Element {
 }
 
 /// The links under the card, when the layout has any.
-fn footer() -> Option<Element> {
+pub(crate) fn footer() -> Option<Element> {
 	let appearance = use_appearance();
 	let messages = use_messages();
 	let links: Vec<Element> = appearance
@@ -588,6 +728,39 @@ fn show_outcome(
 	}
 
 	outcome.set(ended);
+}
+
+/// The longest address the server takes to come back to.
+const MAX_RETURN: usize = 1024;
+
+/// A path on this site, which no browser reads as another site's address,
+/// so a `return_to` can't send anyone elsewhere. Browsers drop tabs and line
+/// breaks from addresses, so `/\t/evil.example` would be `//evil.example`:
+/// whitespace and control characters are refused too.
+fn is_local_path(path: &str) -> bool {
+	path.starts_with('/')
+		&& !path.starts_with("//")
+		&& !path
+			.chars()
+			.any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+}
+
+/// A query value, percent-encoded: everything but the unreserved characters
+/// (RFC 3986 §2.3).
+fn encode(value: &str) -> String {
+	use std::fmt::Write;
+
+	let mut encoded = String::with_capacity(value.len());
+
+	for byte in value.bytes() {
+		if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+			encoded.push(char::from(byte));
+		} else {
+			let _ = write!(encoded, "%{byte:02X}");
+		}
+	}
+
+	encoded
 }
 
 /// Whether `email` is worth sending to the server, which checks it

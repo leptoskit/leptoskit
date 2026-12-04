@@ -2,7 +2,7 @@
 
 Once people have accounts in your app, other apps start asking for them: a partner's site wants a "Sign in with Notes" button, your own command-line tool wants to act for its user, or someone builds an integration on your API. Handing them passwords or long-lived API keys is how accounts get stolen. The safe way is OAuth and OpenID Connect: the other app sends the person to you, you ask them what to allow, and the app gets short-lived tokens that can do only that.
 
-`leptoskit::idp` makes your app that provider. It builds on [sign-in](23-sign-in.md): the same accounts, the same sessions, the same database. You declare what other apps may do as typed scopes, mark the server functions each scope opens, and design the consent screen yourself. A partner's token then calls those functions as the person who said yes, so your [access policies](22-database.md) apply to it unchanged.
+`leptoskit::idp` makes your app that provider. It builds on [sign-in](23-sign-in.md): the same accounts, the same sessions, the same database. You declare what other apps may do as typed scopes, mark the server functions each scope opens, and use the drop-in consent screen or design your own. `leptoskit auth idp enable` sets it up ([the screens](#build-the-consent-page)); the sections below explain each part. A partner's token then calls those functions as the person who said yes, so your [access policies](22-database.md) apply to it unchanged.
 
 The provider runs on your server. The apps that sign in with yours can be another website, a single-page app, a native app on iOS, Android, macOS, Windows, or Linux, a command-line tool or a TV with no browser at all, or another server acting on its own. Your sign-in, consent, and device pages are pages of your own app, built from the same hooks on the web and in your native apps.
 
@@ -95,6 +95,8 @@ device_page = "/device" # where people enter a CLI's or a TV's code
 | `dpop`                   | `false`    | Lets apps bind their tokens to a key they hold, so a stolen token is useless without it.           |
 | `dynamic_registration`   | `false`    | Lets apps register themselves at `/oauth/register`.                                                |
 | `registration_token_env` | none       | The environment variable holding the token apps must send to register. Without it, anyone may.     |
+| `client_documents`       | `false`    | Lets apps sign in by the URL of a document describing them, as MCP clients do.                     |
+| `client_document_hosts`  | any        | The hosts those documents may be on, such as `claude.ai` or `*.example.com`.                       |
 
 Build the provider next to `Auth`, add its routes inside the session layer, and its own layer outside it:
 
@@ -172,22 +174,47 @@ When someone signs in through another app, `/oauth/authorize` checks the request
 - signed in, and the app is asking for something they haven't allowed yet, to your consent page with `?request=…`;
 - already allowed, straight back to the app with a code.
 
-The fastest start is to let the CLI write the screens, then restyle them. `--idp` adds four screens to the [sign-in screens](23-sign-in.md#start-from-a-template):
+The fastest start is one command, which turns the provider on and mounts its screens beside the [sign-in screens](23-sign-in.md#start-from-a-template), for you to restyle:
 
 ```sh
-leptoskit generate auth --idp
+leptoskit auth idp enable    # the same as `leptoskit generate auth --idp`
 ```
 
-- **Consent**, at `/consent`: the app's name, what it asks for in your scopes' own sentences, and Allow and Cancel. Either answer goes back to the app.
-- **Connect a device**, at `/device`: the code field, then the app the code belongs to and what it asks for.
-- **Connected apps**, at `/connected-apps` and as a tab in the account bar: each app, what it may do, when it was last used, and Disconnect.
-- **Your apps**, at `/developer-apps`: the developer portal's list, a form to register an app, and buttons that make a new secret or delete one.
+- **Consent**, at `/consent`: the app's name and, for an app that signs in by URL, the host it's served from; what it asks for in your scopes' own sentences; a warning when it sends people back to their own device; and Allow and Cancel. Either answer goes back to the app, with a link in case the browser doesn't go by itself.
+- **Connect a device**, at `/device`: the code field, or the code from the device's link, then the app the code belongs to and what it asks for.
+- **Sign-in**, at `/sign-in`, now takes `?return_to=`, so someone sent to sign in by `/oauth/authorize` goes back to it once they're in, by any method. Only a path on your own site is followed. Someone who's already signed in is asked whether to go on or to sign in as someone else, so an app that asks people to sign in again can't send them round in a loop.
+- **Connected apps**, on the account page's Security tab, after the person's devices: each app, what it may do, when it was last used, and Disconnect.
 
-With `--idp`, `/sign-in` also takes `?return_to=`, so someone sent to sign in by `/oauth/authorize` goes back to it once they're in. Only a path on your own site is followed. Someone who's already signed in is asked whether to go on or to sign in as someone else, so an app that asks people to sign in again can't send them round in a loop.
+They're `leptoskit::auth_ui`'s drop-in screens, in the same look as sign-in, restyled by the same `Appearance` and reworded by the same `Messages`. Someone who isn't signed in sees `SignIn` first. They go back to the app with `leptoskit::auth::client::go_to`, a full page load in the browser; a native app never shows them, since apps signing in with yours open your site in a browser.
 
 It also adds `[auth.idp]` to `leptoskit.toml`, the `idp` feature, and, when your app has a server, a `sign_in::provider` function that builds the provider from the config for you to add your scopes and claims to. Running it with `--idp` on an app that already has the sign-in screens brings the files you haven't changed up to date; running it without `--idp` later never takes the screens away.
 
-The screens draw the same on the web and in your native apps, but the consent and sign-in screens sometimes leave your app: back to the app that asked, or on to `/oauth/authorize`. Say how once, after `auth::provide()`. In the browser it's a full page load:
+**Mounting them yourself.** Without the file router, mount them at your `consent_page`, `device_page`, and `sign_in_page`, with the query each is opened with:
+
+```rust
+use leptoskit::auth_ui::Consent;
+use leptoskit::auth_ui::DeviceCode;
+use leptoskit::auth_ui::SignIn;
+
+fn consent(route: &ConsentRoute) -> Element {
+	Consent::new(route.request.as_deref()).into_view() // ?request=
+}
+
+fn device(route: &DeviceRoute) -> Element {
+	DeviceCode::new(route.user_code.as_deref()).into_view() // ?user_code=
+}
+
+fn sign_in(route: &SignInRoute) -> Element {
+	SignIn::new()
+		.redirect_to("/sign-in")
+		.return_to(route.return_to.as_deref()) // ?return_to=/oauth/authorize?…
+		.into_view()
+}
+```
+
+A provider sign-in comes back to `redirect_to` with the same `?return_to=`, so a second step is finished on your sign-in page before going on, and the provider is still asked for the request's `max_age`. With the `idp` feature, the drop-in `Account` lists the connected apps by itself.
+
+**Ejected screens.** `leptoskit generate auth --idp --eject` writes the screens' source into `src/auth/` instead, with **Connected apps** at `/connected-apps` and as a tab in the account bar, and **Your apps**, the developer portal, at `/developer-apps`. The ejected consent and sign-in screens leave your app through a function you give once, after `auth::provide()`. In the browser it's a full page load:
 
 ```rust
 auth::screens().navigate_with(|address| {
@@ -196,8 +223,6 @@ auth::screens().navigate_with(|address| {
 	}
 });
 ```
-
-A native app doesn't need it: apps signing in with yours open your site in a browser, so these screens only ever run there.
 
 Each page is built on hooks from `leptoskit::idp::client`, which you can use directly instead. The consent page reads the request and posts the answer:
 
@@ -246,7 +271,7 @@ Apps authenticate to the token endpoints with their secret (HTTP Basic, or in th
 
 **Asking for a recent sign-in.** An app about to do something dangerous can pass `max_age`, in seconds: if the person signed in at your site longer ago than that, they're sent to your sign-in page to do it again before the app gets a code. `prompt=login` always asks again. Your sign-in page sends them back to the same request without the `prompt`, with a `max_age` of five minutes, or the app's own when it asked for less, and with `login_after`: the moment they were asked, less a few seconds, sealed with your server's keys and bound to that very request. Any sign-in at or after it satisfies the request, however long its second step took, even with `max_age=0`, so nobody is sent round again; a sign-in from before it never does, whatever the `max_age`. A pushed request keeps that moment in its own row instead, and `/oauth/authorize` reads it from there, so changing the address loosens nothing. Every ID token carries `auth_time`, when the person last signed in at your site, for the app to check; `leptoskit::auth` does with `ProviderOptions::fresh` ([a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)). Your sign-in page must sign the person in again when it's sent there with such a request, even if they're signed in already; one that sends signed-in people straight back sends them round in a loop.
 
-`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
+`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`, or comes back to itself with the same `?return_to=`, as the drop-in `SignIn` does. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
 
 **Asking for a token for one server.** Your provider issues tokens for your API, its `audience`. An app that calls another server of yours, such as an MCP server at `https://notes.example/mcp`, names it as the `resource` (RFC 8707) when it asks, and gets tokens whose `aud` is that server, which your API and every other server refuse. A stolen or leaked token then works only where it was meant to. List the servers in `resources`, as a path on your origin or an `https` URL:
 
@@ -284,7 +309,7 @@ Their ID tokens are then RS256; access tokens stay ES256. The RSA key lives in t
 
 A command-line tool or a TV app can't show your sign-in page, and asking people to paste a token into a terminal teaches them to paste tokens. The device flow fixes that: the device shows a short code, the person enters it on their phone or computer, where they're already signed in, approves, and the device gets tokens.
 
-Register the device app with `--grant device`, and `--public`, since a CLI on someone's laptop can't keep a secret. Then build the page people enter the code on, at `device_page`. `leptoskit generate auth --idp` writes one; the hooks are `use_device_request` and `decide_device`:
+Register the device app with `--grant device`, and `--public`, since a CLI on someone's laptop can't keep a secret. Then build the page people enter the code on, at `device_page`. `leptoskit generate auth --idp` mounts the drop-in `DeviceCode` there; the hooks are `use_device_request` and `decide_device`:
 
 ```rust
 use leptoskit::idp::DeviceDecision;
@@ -331,7 +356,7 @@ That's how an MCP client such as Claude finds where to sign in, as the [MCP auth
 
 1. It reads the server's protected resource metadata (RFC 9728), which `idp.layer()` serves. The metadata names your site as the authorization server and lists your scopes.
 2. It discovers your provider at `/.well-known/oauth-authorization-server`.
-3. It signs the person in with PKCE and `resource=https://notes.example/mcp`, and calls the server with the token it gets.
+3. It signs the person in with PKCE and `resource=https://notes.example/mcp`, and calls the server with the token it gets. Nobody has to register it first when [it names itself by a URL](#let-apps-sign-in-by-url), as Claude and VS Code do.
 
 The handler runs as the person who consented, so `SignedIn`, `auth::current_session()` and your policies work as in any other route. The token itself is in the request's extensions, for checking scopes:
 
@@ -356,7 +381,7 @@ A nightly export job, or a partner's backend, has no person to sign in: it acts 
 
 ## Let people see and disconnect apps
 
-People should be able to see which apps they let in, and take that back. `leptoskit generate auth --idp` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
+People should be able to see which apps they let in, and take that back. The drop-in `Account` lists them on its Security page with the `idp` feature, and `leptoskit generate auth --idp --eject` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
 
 | Route                       | Body              | Does                                                                     |
 | --------------------------- | ----------------- | ------------------------------------------------------------------------ |
@@ -375,7 +400,13 @@ developer_portal = true
 apps_per_person = 10
 ```
 
-Signed-in people can then register, change, and delete apps of their own. `leptoskit generate auth --idp` writes a page for it; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
+Signed-in people can then register, change, and delete apps of their own. With the `auth-ui` feature, the drop-in account page has a Developers page for it, after Security: each app with its client ID, where it comes back to and what it may ask for, a form that registers another with or without a secret, and buttons that make a new secret or delete one, each asking first.
+
+```rust
+Account::new().developer_apps().into_view()
+```
+
+`leptoskit generate auth --idp --eject` writes a page for it instead; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
 
 - Each person sees only their own apps, and `leptoskit auth idp client list` shows only yours.
 - A portal app is never first-party, never skips consent, and can't introspect other apps' tokens; those stay for apps you register yourself.
@@ -432,6 +463,51 @@ The answer holds the new `client_id`, a `client_secret` unless the app asked for
 - It may ask for the code, device, and `client_credentials` grants, and the `code` response type only. `jwks_uri` isn't supported; it sends its keys as `jwks`.
 - Without `scope`, it gets `openid profile email`. Without `id_token_signed_response_alg`, its ID tokens are RS256 if the server has an RSA key, as OpenID Connect makes the default, and ES256 otherwise.
 - Taking scopes away in a change takes them from everyone who connected it, and changing how it authenticates ends its sign-ins. Deleting it disconnects it from everyone.
+
+## Let apps sign in by URL
+
+An MCP client can't be registered by hand with every server someone points it at. Instead it publishes a document describing itself, and sends that document's URL as its `client_id` (Client ID Metadata Documents, the way the [MCP authorization spec](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) prefers):
+
+```toml
+[auth.idp]
+client_documents = true
+client_document_hosts = [
+	"claude.ai",
+	"*.example.com",
+] # optional: only apps from these hosts
+```
+
+```json
+{
+	"client_id": "https://editor.example/oauth/client.json",
+	"client_name": "Editor",
+	"redirect_uris": ["http://127.0.0.1/callback"],
+	"grant_types": ["authorization_code", "refresh_token"],
+	"token_endpoint_auth_method": "none"
+}
+```
+
+Discovery says `client_id_metadata_document_supported`, so clients know to. The first time an app asks, the provider fetches its document, checks it, and keeps it as an app of its own, so the people who connect it, their grants and their pairwise `sub` carry on as with any other. It fetches the document again once it's stale: after its `Cache-Control` says, between five minutes and a day, or an hour when it doesn't. A new name, new addresses or new keys apply from then; scopes it no longer lists leave everyone's grants, and a change in how it authenticates ends its sign-ins.
+
+- The `client_id` is an `https` URL written the one way the URL standard writes it: a lowercase host, no default port, no `.` or `..`, no fragment, no user. It must match the document's own `client_id` exactly. A provider on `localhost` also takes `http` ones on this machine, for development.
+- The document can't hold a secret. The app is public, with PKCE, or proves itself with `private_key_jwt` and keys in `jwks` or at `jwks_uri`.
+- It may ask for the code and device grants. It can't act as itself (`client_credentials`), since nobody here registered it, and it can't introspect tokens. It may ask for the scopes it lists in `scope` that you offer, or any you offer when it lists none.
+- People always consent to it. Your consent page gets the document's host in `app.site`, all that vouches for the name, and `returns_to_device` when the app sends people back to a loopback address or an app scheme, where any app on their device could be listening: the generated page shows both.
+- A document that can't be fetched or used stops the sign-in on the provider's own error page, saying why, rather than sending anyone back to an address the document named.
+- The provider fetches only from public addresses: it resolves the name itself and connects to its public addresses alone, so a document can't point it at your own network, including through DNS that changes its answer. It follows no redirects, uses no proxy, reads at most 5 KB of a document and 64 KB of keys, and gives up after five seconds. To fetch through your own egress proxy instead, give the builder a fetcher: `ClientDocuments::from_anywhere().fetch_with(…)`.
+
+## Sign in with it from another leptoskit app
+
+Another leptoskit app signs in with yours from your address alone, with nothing registered here, once `client_documents` is on:
+
+```toml
+[auth.providers.notes]
+kind = "leptoskit"
+issuer = "https://notes.example"
+name = "Notes"
+```
+
+It names itself by the URL of the document it serves at `/auth/client/notes`, so your consent page shows its name and host the first time each person signs in with it. `leptoskit auth provider add notes --app https://notes.example` writes the table; see [another leptoskit app](auth/providers/leptoskit.md). An app that should skip consent, or read `roles`, is one of yours: register it as below and sign in with `kind = "oidc"`.
 
 ## Use your site's sign-in for an admin app
 
@@ -515,5 +591,6 @@ Every other way to sign in is off: its routes answer 404, and the sign-in pages 
 
 - PKCE is required for every app, including confidential ones. Some older libraries, and the OpenID Foundation's basic certification tests, sign in without it; those can't use your provider yet.
 - A request names one `resource`; RFC 8707 also lets a token be for several servers at once.
+- An app that signs in by URL shows no logo, and the provider has no block list for one: removing it with `leptoskit auth idp client remove` lets it back in, with new pairwise subjects, the next time it asks, unless `client_document_hosts` leaves its host out.
 - Binding an authorization code to a DPoP key at `/oauth/authorize` (`dpop_jkt`) and server-provided DPoP nonces.
 - The generated CLI keeps its tokens in a file in your config directory, not in the operating system's keychain.

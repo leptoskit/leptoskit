@@ -12,6 +12,7 @@ use std::fmt;
 use leptoskit_auth::Limit;
 use leptoskit_auth::RequestInfo;
 use leptoskit_db::Json;
+use leptoskit_db::Tx;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -282,14 +283,6 @@ impl Idp {
 			));
 		}
 
-		let scopes = dedupe(spec.scopes);
-		let removed: Vec<String> = client
-			.scopes
-			.iter()
-			.filter(|scope| !scopes.contains(*scope))
-			.cloned()
-			.collect();
-		let method_changed = spec.auth_method != client.auth_method;
 		let needs_secret = matches!(
 			spec.auth_method,
 			ClientAuth::SecretBasic | ClientAuth::SecretPost
@@ -309,47 +302,7 @@ impl Idp {
 
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			Client::update()
-				.filter(|row| row.id.eq(client.id))
-				.set(|row| row.name, name.clone())
-				.set(|row| row.auth_method, spec.auth_method)
-				.set(|row| row.secret_hash, secret_hash.clone())
-				.set(|row| row.jwks, spec.jwks.clone().map(Json))
-				.set(
-					|row| row.grant_types,
-					Json(dedupe(spec.grant_types.clone())),
-				)
-				.set(|row| row.id_token_alg, spec.id_token_alg)
-				.set(
-					|row| row.redirect_uris,
-					Json(dedupe(spec.redirect_uris.clone())),
-				)
-				.set(
-					|row| row.post_logout_redirect_uris,
-					Json(dedupe(spec.post_logout_redirect_uris.clone())),
-				)
-				.set(|row| row.scopes, Json(scopes.clone()))
-				.set(|row| row.dpop_bound, spec.dpop_bound)
-				.run(&tx)
-				.await?;
-
-			if !removed.is_empty() {
-				crate::portal::narrow_grants(&tx, &client, &scopes, &removed).await?;
-			}
-
-			if method_changed {
-				// How it proves who it is changed, so nothing it got before
-				// should outlive the change.
-				let families = crate::Family::query()
-					.filter(|family| family.client_id.eq(client.id) & family.revoked_at.is_null())
-					.all(&tx)
-					.await?;
-
-				for family in families {
-					crate::tokens::revoke_family(&tx, family.id).await?;
-				}
-			}
-
+			change_client(&tx, &client, spec, name, secret_hash).await?;
 			Client::find(&tx, client.id)
 				.await?
 				.map(ClientInfo::from)
@@ -431,7 +384,7 @@ impl Idp {
 	}
 
 	/// The algorithm the app asks its ID tokens to be signed with.
-	fn id_token_alg(&self, metadata: &ClientMetadata) -> Result<SigningAlgorithm> {
+	pub(crate) fn id_token_alg(&self, metadata: &ClientMetadata) -> Result<SigningAlgorithm> {
 		match metadata.id_token_signed_response_alg.as_deref() {
 			None if self.inner.rsa_key.is_some() => Ok(SigningAlgorithm::Rs256),
 			None | Some("ES256") => Ok(SigningAlgorithm::Es256),
@@ -486,6 +439,60 @@ impl Idp {
 	}
 }
 
+/// Replaces what `client` says about itself with `spec`, already checked.
+/// Scopes it no longer has leave everyone's grants, and when how it proves
+/// who it is changes, nothing it got before outlives the change.
+pub(crate) async fn change_client(
+	tx: &Tx,
+	client: &Client,
+	spec: NewClientSpec,
+	name: String,
+	secret_hash: Option<Vec<u8>>,
+) -> Result<()> {
+	let scopes = dedupe(spec.scopes);
+	let removed: Vec<String> = client
+		.scopes
+		.iter()
+		.filter(|scope| !scopes.contains(*scope))
+		.cloned()
+		.collect();
+
+	Client::update()
+		.filter(|row| row.id.eq(client.id))
+		.set(|row| row.name, name)
+		.set(|row| row.auth_method, spec.auth_method)
+		.set(|row| row.secret_hash, secret_hash)
+		.set(|row| row.jwks, spec.jwks.map(Json))
+		.set(|row| row.grant_types, Json(dedupe(spec.grant_types)))
+		.set(|row| row.id_token_alg, spec.id_token_alg)
+		.set(|row| row.redirect_uris, Json(dedupe(spec.redirect_uris)))
+		.set(
+			|row| row.post_logout_redirect_uris,
+			Json(dedupe(spec.post_logout_redirect_uris)),
+		)
+		.set(|row| row.scopes, Json(scopes.clone()))
+		.set(|row| row.dpop_bound, spec.dpop_bound)
+		.run(tx)
+		.await?;
+
+	if !removed.is_empty() {
+		crate::portal::narrow_grants(tx, client, &scopes, &removed).await?;
+	}
+
+	if spec.auth_method != client.auth_method {
+		let families = crate::Family::query()
+			.filter(|family| family.client_id.eq(client.id) & family.revoked_at.is_null())
+			.all(tx)
+			.await?;
+
+		for family in families {
+			crate::tokens::revoke_family(tx, family.id).await?;
+		}
+	}
+
+	Ok(())
+}
+
 /// The fields only the server sets, which an app sending them is confused
 /// about (RFC 7592 §2.2).
 fn refuse_server_fields(metadata: &ClientMetadata) -> Result<()> {
@@ -527,7 +534,7 @@ fn token_auth(metadata: &ClientMetadata) -> Result<ClientAuth> {
 
 /// The grants the app asks for, with `refresh_token` implied by the code
 /// and device grants.
-fn grant_types(metadata: &ClientMetadata) -> Result<Vec<GrantType>> {
+pub(crate) fn grant_types(metadata: &ClientMetadata) -> Result<Vec<GrantType>> {
 	let mut grants = Vec::new();
 
 	for grant in metadata
@@ -582,7 +589,7 @@ fn spec_scopes(metadata: &ClientMetadata) -> Vec<String> {
 }
 
 /// The app's redirect URIs, each one checked.
-fn checked_redirect_uris(uris: &[String]) -> Result<Vec<String>> {
+pub(crate) fn checked_redirect_uris(uris: &[String]) -> Result<Vec<String>> {
 	if let Some(uri) = uris
 		.iter()
 		.find(|uri| crate::clients::check_redirect_uri(uri).is_err())
@@ -600,7 +607,7 @@ fn checked_redirect_uris(uris: &[String]) -> Result<Vec<String>> {
 }
 
 /// The app's name, from its metadata or its first host.
-fn client_name(metadata: &ClientMetadata) -> String {
+pub(crate) fn client_name(metadata: &ClientMetadata) -> String {
 	metadata
 		.client_name
 		.clone()

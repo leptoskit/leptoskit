@@ -47,7 +47,7 @@ impl Idp {
 		}
 
 		let client = self
-			.client(issuer)
+			.requesting_client(issuer)
 			.await?
 			.filter(|client| client.auth_method == crate::ClientAuth::PrivateKeyJwt)
 			.ok_or_else(IdpError::invalid_client)?;

@@ -292,7 +292,7 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 
 	let final_display = if props.hidden == Some(true) {
 		"none"
-	} else if style.display == Display::Flex && props.spans.is_some() {
+	} else if style.display == Display::Flex && (props.spans.is_some() || text_block(element)) {
 		"block"
 	} else {
 		keyword::display(style.display)
@@ -479,10 +479,33 @@ fn base(element: &Element, root: bool) -> String {
 	css
 }
 
+/// Whether `element` is a `Text` holding only its own words that lays out
+/// as a block rather than as a flex container. As a flex container its words
+/// sit in an anonymous flex item, one more layout object for every label,
+/// which a screen of changing labels lays out again on every frame. Nothing
+/// that arranges children may act on it: then that item stretches across
+/// the label as a block's lines do, and the two lay out the same.
+fn text_block(element: &Element) -> bool {
+	let style = &element.style;
+	let no_gap = |gap: Dimension| matches!(gap, Dimension::Auto) || gap == Dimension::Points(0.0);
+
+	element.kind == NativeKind::Text
+		&& element.children.is_empty()
+		&& style.flex_direction == FlexDirection::Column
+		&& style.flex_wrap == FlexWrap::NoWrap
+		&& style.justify_content == JustifyContent::FlexStart
+		&& style.align_items == leptoskit_yoga::Align::Stretch
+		&& style.align_content == leptoskit_yoga::Align::Auto
+		&& no_gap(style.gap.top)
+		&& no_gap(style.gap.left)
+		&& style.grid.is_none()
+		&& !element.classes().arranges_children()
+}
+
 fn box_layout(css: &mut String, element: &Element) {
 	let style = &element.style;
 	let display = match style.display {
-		Display::Flex if element.props.spans.is_some() => "block",
+		Display::Flex if element.props.spans.is_some() || text_block(element) => "block",
 		display => keyword::display(display),
 	};
 	for (name, value) in [

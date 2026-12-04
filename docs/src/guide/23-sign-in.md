@@ -45,7 +45,7 @@ It also adds what they need:
 
 Run the command from the application directory containing `leptoskit.toml`. In a monorepo, select the application configuration before generating its sign-in files. In a Cargo workspace it follows `build.client_package` for the client and `build.server_package` for the backend (`app.name` by default), including globbed members, inherited dependencies, and custom `[lib]` or `[[bin]]` paths. The configuration can live in a nested app directory without its own `Cargo.toml`; the generated server still embeds that app's configuration. Set `build.backend = false` when sign-in is served elsewhere. If multiple packages could be the client, name one with `build.client_package` before generating.
 
-Then it lists the few lines it can't add for you, such as putting the sign-in screen in front of your app. Running it again changes nothing, and a screen you've edited is kept unless you pass `--force`. With `--idp`, it also writes the screens for [other apps signing in with yours](25-sign-in-with-your-app.md#build-the-consent-page); they have no drop-in version yet, so `--idp` ejects every screen.
+Then it lists the few lines it can't add for you, such as putting the sign-in screen in front of your app. Running it again changes nothing, and a screen you've edited is kept unless you pass `--force`. With `--idp`, it also mounts the screens for [other apps signing in with yours](25-sign-in-with-your-app.md#build-the-consent-page): the consent and device pages, a sign-in page that goes back to the app that asked, and the person's connected apps on the account page. With `--eject` too, it writes their source.
 
 Existing `mod auth;` and `mod sign_in;` declarations keep their formatting and visibility. An inline module or a `#[path]` override needs manual integration; the command stops before writing files, including with `--force`. Its setup reminders look for direct calls in the crate roots. Comments, example strings, and function references do not count. Calls hidden behind macros, aliases, or helper modules can still need a manual review. Finding calls does not prove that your startup path runs them, that the router serves sign-in, or that your database policies protect each account's rows. Check those separately on every platform you ship.
 
@@ -752,13 +752,14 @@ The new password is checked before the code is used, so a refused one leaves the
 
 ## Sign in with other sites
 
-Many people would rather "Continue with Google" than wait for an email. leptoskit has built-in definitions for Google, Apple, Microsoft, GitHub, Facebook, X, Discord, LinkedIn, GitLab, Slack, Twitch, Spotify, Reddit, Amazon, Dropbox, Bitbucket, Notion, Zoom, TikTok, and Yahoo, and signs in with any OpenID Connect provider, such as Okta, Auth0, Keycloak, or your company's Entra tenant. Each has a [setup page](auth/providers/google.md).
+Many people would rather "Continue with Google" than wait for an email. leptoskit has built-in definitions for Google, Apple, Microsoft, GitHub, Facebook, X, Discord, LinkedIn, GitLab, Slack, Twitch, Spotify, Reddit, Amazon, Dropbox, Bitbucket, Notion, Zoom, TikTok, and Yahoo, and signs in with any OpenID Connect provider, such as Okta, Auth0, Keycloak, or your company's Entra tenant, and with [another leptoskit app](auth/providers/leptoskit.md) by its address alone. Each has a [setup page](auth/providers/google.md).
 
 Add one from the command line, which writes its `[auth.providers.<id>]` table and prints its setup steps:
 
 ```sh
 leptoskit auth provider add google
 leptoskit auth provider add company --issuer https://sso.example.com
+leptoskit auth provider add myapp --app https://myapp.com
 ```
 
 ```toml
