@@ -15,13 +15,11 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
-use reactive_graph::graph::AnySource;
-use reactive_graph::graph::AnySubscriber;
-use reactive_graph::graph::ReactiveNode;
-use reactive_graph::graph::Source;
-use reactive_graph::graph::Subscriber;
-use reactive_graph::graph::ToAnySubscriber;
-use reactive_graph::graph::WithObserver;
+use leptoskit_reactive::graph::AnySource;
+use leptoskit_reactive::graph::AnySubscriber;
+use leptoskit_reactive::graph::ReactiveNode;
+use leptoskit_reactive::graph::Subscriber;
+use leptoskit_reactive::graph::ToAnySubscriber;
 
 use crate::Element;
 use crate::reactive::Region;

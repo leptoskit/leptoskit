@@ -548,3 +548,135 @@ fn an_unreachable_hub_is_reported_with_its_address() {
 	assert!(is_error(&result));
 	assert!(text(&result).contains(&url));
 }
+
+#[test]
+fn reactive_graph_why_rendered_flight_recorder_and_reactive_errors() {
+	let harness = Harness::new(vec![session("app", "counter", "web", 1)]);
+	{
+		let mut views = harness.fake.views.lock().unwrap();
+		let view = views.get_mut("app").unwrap();
+		view["reactive_graph"] = json!({
+			"nodes": [
+				{
+					"id": 10,
+					"kind": "signal",
+					"defined_at": {"file": "src/counter.rs", "line": 12, "column": 15},
+					"owner": 1,
+					"alive": true,
+					"run_count": 2,
+					"last_run_tx": 7
+				},
+				{
+					"id": 11,
+					"kind": "memo",
+					"defined_at": {"file": "src/counter.rs", "line": 14, "column": 18},
+					"owner": 1,
+					"alive": true,
+					"run_count": 3,
+					"last_run_tx": 7,
+					"last_duration_ns": 950
+				}
+			],
+			"edges": [{"source": 10, "subscriber": 11}],
+			"recent_executions": [
+				{
+					"node": 11,
+					"tx": 7,
+					"trigger": 10,
+					"trigger_location": {"file": "src/counter.rs", "line": 28, "column": 9},
+					"changed": true,
+					"duration_ns": 950
+				}
+			],
+			"cycles": [
+				[
+					{"node": 20, "kind": "memo", "defined_at": {"file": "src/loop.rs", "line": 4, "column": 1}},
+					{"node": 20, "kind": "memo", "defined_at": {"file": "src/loop.rs", "line": 4, "column": 1}}
+				]
+			],
+			"disposals": [],
+			"use_after_disposes": [
+				{
+					"node": 30,
+					"kind": "signal",
+					"operation": "get",
+					"access_at": {"file": "src/stale.rs", "line": 99, "column": 5},
+					"disposal": {
+						"node": 30,
+						"kind": "signal",
+						"disposed_tx": 6,
+						"disposed_at": {"file": "src/stale.rs", "line": 40, "column": 3}
+					}
+				}
+			],
+			"flight_events": [
+				{
+					"seq": 1,
+					"tx": 7,
+					"kind": "signal_set",
+					"node": 10,
+					"site_id": 1,
+					"location": {"file": "src/counter.rs", "line": 28, "column": 9}
+				},
+				{
+					"seq": 2,
+					"tx": 7,
+					"kind": "memo_run",
+					"node": 11,
+					"site_id": 2,
+					"location": {"file": "src/counter.rs", "line": 14, "column": 18}
+				}
+			]
+		});
+	}
+
+	let graph_res = harness.call(
+		"inspect_reactive_graph",
+		json!({"kind": "memo", "refresh": true}),
+	);
+	assert!(!is_error(&graph_res), "{}", text(&graph_res));
+	let graph_json: Value = serde_json::from_str(text(&graph_res)).unwrap();
+	assert_eq!(graph_json["summary"]["nodes"], 1);
+	assert_eq!(graph_json["nodes"][0]["id"], 11);
+	assert!(
+		harness
+			.received()
+			.iter()
+			.any(|cmd| cmd.command["type"] == "inspect_reactive_graph"),
+		"refresh=true sends InspectReactiveGraph command"
+	);
+
+	let why_res = harness.call("why_rendered", json!({"node": 11}));
+	assert!(!is_error(&why_res), "{}", text(&why_res));
+	let why_json: Value = serde_json::from_str(text(&why_res)).unwrap();
+	assert_eq!(why_json["traces"][0]["trigger"], 10);
+	assert_eq!(
+		why_json["traces"][0]["trigger_location"],
+		"src/counter.rs:28:9"
+	);
+	assert_eq!(why_json["traces"][0]["upstream_sources"], json!([10]));
+
+	let trail_res = harness.call("flight_recorder", json!({"limit": 10}));
+	assert!(!is_error(&trail_res), "{}", text(&trail_res));
+	let trail = text(&trail_res);
+	assert!(
+		trail.contains("signal_set node#10 @ src/counter.rs:28:9"),
+		"{trail}"
+	);
+	assert!(
+		trail.contains("memo_run node#11 @ src/counter.rs:14:18"),
+		"{trail}"
+	);
+
+	let errs_res = harness.call("runtime_errors", json!({}));
+	assert!(!is_error(&errs_res), "{}", text(&errs_res));
+	let errs = text(&errs_res);
+	assert!(
+		errs.contains("reactive cycle: memo#20 (src/loop.rs:4:1)"),
+		"{errs}"
+	);
+	assert!(
+		errs.contains("reactive use-after-dispose: get on signal#30 at src/stale.rs:99:5 (disposed at src/stale.rs:40:3)"),
+		"{errs}"
+	);
+}

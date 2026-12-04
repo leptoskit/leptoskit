@@ -24,8 +24,8 @@
 //! ```
 //! use leptoskit_use::UseToggleReturn;
 //! use leptoskit_use::use_toggle;
-//! use reactive_graph::owner::Owner;
-//! use reactive_graph::prelude::*;
+//! use leptoskit_reactive::Owner;
+//! use leptoskit_reactive::prelude::*;
 //!
 //! let owner = Owner::new();
 //! owner.with(|| {

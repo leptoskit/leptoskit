@@ -86,7 +86,8 @@
 //! <https://tailwindcss.com/docs/styling-with-utility-classes>.
 
 mod declaration;
-pub(crate) mod keyword;
+#[doc(hidden)]
+pub mod keyword;
 mod motion;
 mod palette;
 mod theme;
@@ -438,8 +439,9 @@ impl Tailwind {
 
 	/// The first class styling the pressed state, which only pressable
 	/// controls have.
+	#[doc(hidden)]
 	#[inline]
-	pub(crate) fn active_class(&self) -> Option<&str> {
+	pub fn active_class(&self) -> Option<&str> {
 		let inner = self.0.as_deref()?;
 		if inner.flags & FLAG_ACTIVE == 0 {
 			return None;

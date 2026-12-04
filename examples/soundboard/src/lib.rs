@@ -7,6 +7,7 @@ use leptoskit::components::Button;
 use leptoskit::components::Text;
 use leptoskit::components::View;
 use leptoskit::guest::Error;
+use leptoskit::reactive::prelude::*;
 use leptoskit_plugin_audio::Event;
 use leptoskit_plugin_audio::LoadMode;
 use leptoskit_plugin_audio::Play;
@@ -14,9 +15,6 @@ use leptoskit_plugin_audio::Sound;
 use leptoskit_plugin_audio::Source;
 use leptoskit_plugin_audio::Voice;
 use leptoskit_plugin_audio::guest::Audio;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
 
 /// Half a second of a 440 Hz tone, embedded so the example needs no assets.
 const STRIKE: &[u8] =

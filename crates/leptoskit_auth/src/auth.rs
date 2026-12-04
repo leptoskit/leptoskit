@@ -21,10 +21,13 @@ use crate::EmailRenderer;
 use crate::Keys;
 use crate::Limits;
 use crate::Mailer;
+use crate::Place;
 use crate::RateLimiter;
 use crate::Result;
+use crate::SessionToken;
 use crate::SignedIn;
 use crate::Transport;
+use crate::user_agent::Agent;
 
 /// Sign-in for one app: sessions, email codes, rate limits, and the audit
 /// trail, over the `auth` tables in the app's database.
@@ -63,11 +66,17 @@ pub(crate) struct Inner {
 	/// The header a trusted proxy puts the client's IP address in.
 	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
 	pub client_ip_header: Option<String>,
+	/// What says roughly where a request came from.
+	#[cfg(feature = "axum")]
+	pub locate: Option<Arc<dyn crate::Locate>>,
 	/// The mailbox `/_leptoskit/mail` shows, in development.
 	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
 	pub dev_mailbox: Option<crate::Mailbox>,
 	/// Whether `/auth/dev/sign-in` signs anyone in without a code.
 	pub dev_sign_in: bool,
+	/// Whether a sign-in from a new device on a new network emails the
+	/// account.
+	pub new_sign_in_notices: bool,
 	/// Who must have a second factor.
 	pub mfa: MfaPolicy,
 	/// The app's roles for an account, for [`MfaPolicy::required_for`].
@@ -119,8 +128,11 @@ impl Auth {
 			limits: Limits::default(),
 			origin: None,
 			client_ip_header: None,
+			#[cfg(feature = "axum")]
+			locate: None,
 			dev_mailbox: None,
 			dev_sign_in: false,
+			new_sign_in_notices: true,
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
@@ -179,8 +191,11 @@ pub struct AuthBuilder {
 	limits: Limits,
 	origin: Option<String>,
 	client_ip_header: Option<String>,
+	#[cfg(feature = "axum")]
+	locate: Option<Arc<dyn crate::Locate>>,
 	dev_mailbox: Option<crate::Mailbox>,
 	dev_sign_in: bool,
+	new_sign_in_notices: bool,
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
@@ -267,6 +282,24 @@ impl AuthBuilder {
 	/// come from its connection's address.
 	pub fn client_ip_header(mut self, header: impl Into<String>) -> Self {
 		self.client_ip_header = Some(header.into().to_ascii_lowercase());
+		self
+	}
+
+	/// Says roughly where each request came from, for the list of devices:
+	/// [`EdgeHeaders`](crate::EdgeHeaders) for the headers an edge network
+	/// such as Cloudflare sets, or a closure over an IP geolocation database.
+	/// Without one, devices show their IP address and no place.
+	#[cfg(feature = "axum")]
+	pub fn locate(mut self, locate: impl crate::Locate) -> Self {
+		self.locate = Some(Arc::new(locate));
+		self
+	}
+
+	/// Whether a sign-in from a browser or app the account hasn't used, on a
+	/// network it hasn't used either, emails the account's primary address,
+	/// so its owner hears of a sign-in that wasn't them. On by default.
+	pub fn new_sign_in_notices(mut self, on: bool) -> Self {
+		self.new_sign_in_notices = on;
 		self
 	}
 
@@ -524,8 +557,11 @@ impl AuthBuilder {
 				limits: self.limits,
 				origin: self.origin,
 				client_ip_header: self.client_ip_header,
+				#[cfg(feature = "axum")]
+				locate: self.locate,
 				dev_mailbox: self.dev_mailbox,
 				dev_sign_in: self.dev_sign_in,
+				new_sign_in_notices: self.new_sign_in_notices,
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,
@@ -637,6 +673,13 @@ pub struct RequestInfo {
 	pub transport: Transport,
 	/// What a native app calls its device, such as "Ada's iPhone".
 	pub device_name: Option<String>,
+	/// Roughly where the request came from, when an edge network in front
+	/// of the server, or the app's [`Locate`](crate::Locate), says.
+	pub place: Option<Place>,
+	/// The browser's device key, from its device cookie: given at its first
+	/// sign-in here, it tells a browser that signed in before from a new
+	/// one.
+	pub device_key: Option<SessionToken>,
 }
 
 /// The longest device name kept, in characters.
@@ -656,29 +699,9 @@ impl RequestInfo {
 			return name.chars().take(DEVICE_NAME_LENGTH).collect();
 		}
 
-		let agent = self.user_agent.as_deref().unwrap_or_default();
-		let browser = [
-			("Edg/", "Edge"),
-			("Firefox/", "Firefox"),
-			("Chrome/", "Chrome"),
-			("Safari/", "Safari"),
-		]
-		.into_iter()
-		.find(|(marker, _)| agent.contains(marker))
-		.map(|(_, name)| name);
-		let system = [
-			("iPhone", "iOS"),
-			("iPad", "iPadOS"),
-			("Android", "Android"),
-			("Mac OS X", "macOS"),
-			("Windows", "Windows"),
-			("Linux", "Linux"),
-		]
-		.into_iter()
-		.find(|(marker, _)| agent.contains(marker))
-		.map(|(_, name)| name);
+		let agent = Agent::parse(self.user_agent.as_deref().unwrap_or_default());
 
-		match (browser, system) {
+		match (agent.browser, agent.os) {
 			(Some(browser), Some(system)) => format!("{browser} on {system}"),
 			(Some(name), None) | (None, Some(name)) => name.to_owned(),
 			(None, None) => "Unknown device".to_owned(),

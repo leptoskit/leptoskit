@@ -51,7 +51,7 @@ pub fn render(mut view: impl FnMut() -> Element + Send + 'static) -> Screen {
 		.append_child(&container)
 		.expect("the body accepts the test container");
 	let mount = mount_to(container.clone(), move || {
-		move || leptoskit_native::web::render(view())
+		leptoskit_native::web::observe_reactive(move || leptoskit_native::web::render(view()))
 	});
 
 	Screen {

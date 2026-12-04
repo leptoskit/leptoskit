@@ -70,7 +70,7 @@ Your next `leptoskit db migration create` adds the tables, in the `auth` namespa
 | ---------------- | -------------------------------------------------------------------------------- |
 | `accounts`       | One row per person: when they joined, and whether the account is disabled.       |
 | `emails`         | The addresses each account has proved it receives mail at.                       |
-| `sessions`       | Signed-in devices: hashes of their tokens, their lifetimes, and a label.         |
+| `sessions`       | Signed-in devices: hashes of their tokens, their lifetimes, and where they were. |
 | `challenges`     | Codes in flight, as keyed hashes. They expire and work once.                     |
 | `events`         | The audit trail: sign-ups, sign-ins, failures, and revocations, with IP address. |
 | `rate_limits`    | Attempt counters, keyed by a hash, so the table holds no addresses.              |
@@ -247,7 +247,32 @@ A failure answers with a status and `{ "error", "message" }`. `error` is a code 
 
 **Requests from other sites** that would change something are refused with `403`. A browser's `POST` must carry your origin in `Origin`, or `Sec-Fetch-Site: same-origin`. A request that has neither is allowed only if it has no session cookie, which is how native apps and scripts call. A request with `Authorization: Bearer` and no session cookie is allowed from any origin, because browsers never send that header on their own. Another origin may also ask for a code and sign in with `"transport": "bearer"`, which sets no cookie; only signing in for a cookie must come from your own site. That is how a [browser extension](../platforms/extension.md) signs in and calls from its own origin. Set `origin` to your site's URL; without it, a request must come from the host it was sent to.
 
-The client's IP address, for rate limits and the audit trail, is the connection's peer address. Behind a proxy, name the header it sets, such as `.client_ip_header("fly-client-ip")`. Only name a header your proxy always overwrites, since anyone can send one.
+The client's IP address, for rate limits, the audit trail, and the list of devices, is the connection's peer address. Behind a proxy, name the header it sets, such as `.client_ip_header("fly-client-ip")`. Only name a header your proxy always overwrites, since anyone can send one.
+
+The list of devices can also say roughly where each one is, to the city. An edge network in front of the server can tell you, in headers it sets on each request:
+
+```toml
+[auth]
+client_ip_header = "cf-connecting-ip"
+location_headers = "cloudflare" # or "vercel", or "cloudfront"
+```
+
+| `location_headers` | Headers read                                          | Turn them on                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"cloudflare"`     | `cf-ipcity`, `cf-ipcountry`                           | The ["Add visitor location headers"](https://developers.cloudflare.com/rules/transform/managed-transforms/reference/#add-visitor-location-headers) managed transform, for the city |
+| `"vercel"`         | `x-vercel-ip-city`, `x-vercel-ip-country`             | Always [sent](https://vercel.com/docs/headers/request-headers#x-vercel-ip-city)                                                                                                    |
+| `"cloudfront"`     | `cloudfront-viewer-city`, `cloudfront-viewer-country` | An [origin request policy](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html) that includes them                                   |
+
+As with `client_ip_header`, only name an edge that every request passes through, since anyone can send these headers to a server reachable directly. `.locate(EdgeHeaders::cloudflare())` does the same in code. Without an edge, look the address up yourself, such as in a GeoIP database you ship with the server:
+
+```rust
+auth::Auth::builder(&db, keys).locate(move |ip: Option<IpAddr>, _: &HeaderMap| {
+	let city = cities.lookup(ip?)?;
+	auth::Place::new(city.name.as_deref(), city.country_code.as_deref())
+})
+```
+
+Only the city and the country are kept, never anything finer.
 
 ### In development
 
@@ -335,7 +360,30 @@ others.mutate(());                              // end every device but this one
 everywhere.mutate(());                          // end them all, this one included
 ```
 
-Each `Device` has the session's `device` label, when it signed in, when it was last used, and `current`, which marks the device you're on. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
+Each `Device` has what you need to tell devices apart:
+
+| Field                                        | Example               |                                                                                                                     |
+| -------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `session.device`                             | "Chrome on macOS"     | A label: the browser and system, or the `device_name` a native app sent                                             |
+| `browser`, `browser_version`                 | "Edge", "131.0.2903"  | From the `User-Agent`. Browsers built on Chrome, such as Edge, Opera, and Samsung Internet, are named as themselves |
+| `os`                                         | "macOS"               | iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux                                                            |
+| `kind`                                       | `DeviceKind::Desktop` | `Desktop`, `Phone`, `Tablet`, `App` for a native app or extension, or `Unknown`                                     |
+| `ip_address`                                 | "203.0.113.9"         | Where it was last used from                                                                                         |
+| `place`                                      | Lagos, `NG`           | That address's city and country, when an [edge says](#serve-sign-in)                                                |
+| `session.created_at`, `session.last_seen_at` |                       | When it signed in, and when it was last used                                                                        |
+| `current`                                    | `true`                | The device you're on                                                                                                |
+
+The details follow the device: once a minute at most, a request from a new address notes it and its place, so a laptop that moves from home to the office shows the office, and a browser that updates shows its new version. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
+
+### Tell them about new sign-ins
+
+When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
+
+- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app is known by its device name and `User-Agent`.
+- **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](#serve-sign-in).
+- An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
+
+It's a security notice like the others, so an `EmailRenderer` passed to `.email_renderer(…)` styles it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.
 
 ### Manage their email addresses
 

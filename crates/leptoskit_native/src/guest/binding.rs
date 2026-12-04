@@ -17,13 +17,11 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::graph::AnySource;
-use reactive_graph::graph::AnySubscriber;
-use reactive_graph::graph::ReactiveNode;
-use reactive_graph::graph::Source;
-use reactive_graph::graph::Subscriber;
-use reactive_graph::graph::ToAnySubscriber;
-use reactive_graph::graph::WithObserver;
+use leptoskit_reactive::graph::AnySource;
+use leptoskit_reactive::graph::AnySubscriber;
+use leptoskit_reactive::graph::ReactiveNode;
+use leptoskit_reactive::graph::Subscriber;
+use leptoskit_reactive::graph::ToAnySubscriber;
 
 use crate::local::local;
 use crate::props::Color;

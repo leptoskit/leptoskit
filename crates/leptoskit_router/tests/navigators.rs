@@ -6,6 +6,7 @@ use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
+use leptoskit_reactive::GetUntracked;
 use leptoskit_router::__private::decode;
 use leptoskit_router::ActivationRef;
 use leptoskit_router::Href;
@@ -36,7 +37,6 @@ use leptoskit_router::navigators::TabPlacement;
 use leptoskit_router::navigators::Tabs;
 use leptoskit_router::navigators::href_matches_root;
 use leptoskit_router::route_path_from_link;
-use reactive_graph::traits::GetUntracked;
 
 #[derive(Route, Clone, Debug, PartialEq)]
 struct NoteRoute {

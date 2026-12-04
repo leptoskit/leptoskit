@@ -1,4 +1,4 @@
-//! Leptos stores: a state struct whose fields notify separately.
+//! Reactive stores: a state struct whose fields notify separately.
 //!
 //! A [`RwSignal`](crate::reactive::RwSignal) holds one value. Put a whole
 //! state struct in one and every screen that read any of it rebuilds when any
@@ -12,7 +12,7 @@
 //! its children, and its parents, but never its siblings. A screen that reads
 //! `store.title()` does not rebuild because `store.open()` changed.
 //!
-//! Derive [`Store`](reactive_stores::Store) on the struct, which adds a
+//! Derive [`Store`] on the struct, which adds a
 //! getter for each field, and hold it in an [`ArcStore`], which lives as long
 //! as a clone of it does, like `ArcRwSignal`:
 //!
@@ -22,6 +22,7 @@
 //! use leptoskit_native::store::ArcStore;
 //!
 //! #[derive(Default, leptoskit_native::store::Store)]
+//! #[store(crate = "leptoskit_native::store")]
 //! struct Library {
 //! 	title: String,
 //! 	open: bool,
@@ -38,7 +39,7 @@
 //!
 //! The generated getters take the store by value, so an `ArcStore` is cloned
 //! for each field — a reference bump — or kept as the field handle `title`
-//! and `open` are above. [`Store::new`](reactive_stores::Store::new) instead
+//! and `open` are above. [`Store::new`] instead
 //! of `ArcStore::new` follows the same ownership rule as `RwSignal`: the
 //! store belongs to the reactive owner current where it was created, is
 //! disposed with it, and is `Copy`, so its getters need no clone.
@@ -48,11 +49,11 @@
 //! traits.
 //!
 //! To apply a whole new value — a reducer's output, or fresh data from the
-//! server — derive [`Patch`](reactive_stores::Patch) on the same structs and
+//! server — derive [`Patch`] on the same structs and
 //! call `.patch(next)`: fields that changed notify, fields that did not stay
-//! quiet. Every field type must implement `PatchField`: the primitives,
+//! quiet. Every field type must implement [`PatchField`]: the primitives,
 //! `String`, `Option`, `Vec`, and tuples do, and so does any other struct or
-//! enum that derives `Patch`. When the field types come from another crate
+//! enum that derives [`Patch`]. When the field types come from another crate
 //! that should not depend on the reactive crates, write the fields directly
 //! instead of patching.
 //!
@@ -62,4 +63,6 @@
 //! that must never notify, such as a subscription key, stays in a
 //! `StoredValue`; a store field always notifies.
 
-pub use reactive_stores::*;
+pub use leptoskit_macros::Patch;
+pub use leptoskit_macros::Store;
+pub use leptoskit_reactive::store::*;

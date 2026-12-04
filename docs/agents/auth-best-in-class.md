@@ -1,6 +1,6 @@
 # Design brief: best-in-class sign-in, for apps and for LeptosKit Cloud
 
-Written 4 December 2026, against `main` at `c52b9ab2`. **Status: accepted, in progress** (steps 1 to 4 of the order of work are done). It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
+Written 4 December 2026, against `main` at `c52b9ab2`. **Status: accepted, in progress** (steps 1 to 5 of the order of work are done). It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
 
 ## What the owner asked for
 
@@ -161,7 +161,7 @@ Each step is one small pull request, merged on its own:
 2. ~~This brief~~ (with #1194).
 3. ~~Addresses: add, confirm, make primary, remove; confirm a provider's unvouched address~~ (`src/emails.rs`).
 4. ~~`email_trust` per provider, with the defaults above~~ (`EmailTrust`; Microsoft's `verified` reads `xms_edov`; `IdentityInfo::email_confirmed` offers the confirm-by-code step).
-5. Devices: browser and version, kind, IP address, place (`Locate`), and a new-device email.
+5. Devices: ~~browser and version, kind, IP address, place (`Locate`)~~ (`Device` gains them; `[auth] location_headers` reads Cloudflare's, Vercel's or CloudFront's headers; Cloud's control plane gets its own setting with the console's device list in step 8), ~~and a new-device email~~ (a `__Host-device` cookie names a browser; a new device on a new /24, /48 or city emails the account; `new_sign_in_email` turns it off).
 6. Delete account, and recent activity.
 7. `leptoskit_auth_ui`: `Appearance`, then `Account`, then `SignIn` and `SecondStep`, then `UserButton`, each its own pull request; then `lk generate auth` mounting them, with `--eject`.
 8. Cloud's console on `Account`.

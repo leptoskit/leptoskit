@@ -4,7 +4,7 @@ use leptoskit_native::Element;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
-use reactive_graph::traits::Get;
+use leptoskit_reactive::Get;
 
 use super::route_matches_root;
 use crate::Routable;

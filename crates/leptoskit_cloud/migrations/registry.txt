@@ -24,3 +24,5 @@
 20261203T021511_waitlist
 20261203T084600_control_env_snapshots
 20261204T072818_email_addresses
+20261204T081855_session_devices
+20261204T085801_device_keys

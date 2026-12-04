@@ -9,8 +9,7 @@ use futures::executor::LocalSpawner;
 use futures::task::LocalSpawnExt as _;
 use leptoskit_app::Shell;
 use leptoskit_app::client;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
+use leptoskit_reactive::prelude::*;
 use serde_json::json;
 
 thread_local! {
@@ -22,16 +21,10 @@ thread_local! {
 /// runs its own.
 struct Pool;
 
-impl any_spawner::CustomExecutor for Pool {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit_reactive::LocalCustomExecutor for Pool {
+	fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
 		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(task));
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Runs every task the shell started that can make progress.
@@ -43,12 +36,7 @@ fn settle() {
 /// installed so its requests can run.
 fn shell() -> (Owner, Shell) {
 	SPAWNER.with(|_| ());
-	// Both halves of the executor trait: nothing waits on either here, but
-	// the platform calls them.
-	let pool = Pool;
-	any_spawner::CustomExecutor::poll_local(&pool);
-	any_spawner::CustomExecutor::spawn(&pool, Box::pin(async {}));
-	let _ = any_spawner::Executor::init_local_custom_executor(pool);
+	leptoskit_reactive::Executor::init_local_custom_executor(Pool);
 	let owner = Owner::new();
 	let shell = owner.with(Shell::new);
 	(owner, shell)

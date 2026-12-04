@@ -13,10 +13,10 @@
 //! console's Wasm loads (§19, gap 14).
 
 use leptoskit::appearance::Appearance;
-use leptoskit::leptos::prelude::Signal;
-use leptoskit::leptos::prelude::use_context;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit::reactive::Signal;
+use leptoskit::reactive::use_context;
 
 use super::focus_ring;
 use super::icon;
@@ -77,8 +77,8 @@ struct DeviceDark(Signal<bool>);
 pub fn start(console: &Console) {
 	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 	{
-		use leptoskit::leptos::prelude::Effect;
-		use leptoskit::leptos::prelude::provide_context;
+		use leptoskit::reactive::Effect;
+		use leptoskit::reactive::provide_context;
 
 		let mounted = console.mounted;
 		let preferred = leptoskit_use::web::use_preferred_dark();

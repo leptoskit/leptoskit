@@ -204,8 +204,8 @@ impl Trigger {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
@@ -218,7 +218,7 @@ impl Default for Trigger {
 
 impl fmt::Debug for Trigger {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("Trigger").field(&self.key.node).finish()
+		f.debug_tuple("Trigger").field(&self.id()).finish()
 	}
 }
 
@@ -776,28 +776,28 @@ impl<T: Send + Sync + 'static> Update for ArcWriteSignal<T> {
 // ---------------------------------------------------------------------------
 
 /// Arena-owned `Copy` read-write signal tied to the current [`crate::Owner`].
-pub struct RwSignal<T: 'static> {
+pub struct RwSignal<T> {
 	key: ArenaKey,
 	_marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for RwSignal<T> {
+impl<T> Clone for RwSignal<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for RwSignal<T> {}
+impl<T> Copy for RwSignal<T> {}
 
-impl<T: 'static> PartialEq for RwSignal<T> {
+impl<T> PartialEq for RwSignal<T> {
 	fn eq(&self, other: &Self) -> bool {
 		self.key == other.key
 	}
 }
 
-impl<T: 'static> Eq for RwSignal<T> {}
+impl<T> Eq for RwSignal<T> {}
 
-impl<T: 'static> std::hash::Hash for RwSignal<T> {
+impl<T> std::hash::Hash for RwSignal<T> {
 	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
 		self.key.hash(state);
 	}
@@ -821,8 +821,8 @@ impl<T: Send + Sync + 'static> RwSignal<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 
 	/// Splits into separate `Copy` read and write handles.
@@ -857,13 +857,15 @@ impl<T: Default + Send + Sync + 'static> Default for RwSignal<T> {
 	}
 }
 
-impl<T: 'static> fmt::Debug for RwSignal<T> {
+impl<T> fmt::Debug for RwSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("RwSignal").field(&self.key.node).finish()
+		f.debug_tuple("RwSignal")
+			.field(&crate::owner::arena_node_id(self.key))
+			.finish()
 	}
 }
 
-impl<T: 'static> DefinedAt for RwSignal<T> {
+impl<T> DefinedAt for RwSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
 		arena_defined_at(self.key)
 	}
@@ -1059,49 +1061,64 @@ impl<T: 'static> Dispose for RwSignal<T> {
 	}
 }
 
+impl<T: Send + Sync + 'static> From<RwSignal<T>> for ArcRwSignal<T> {
+	#[track_caller]
+	fn from(signal: RwSignal<T>) -> Self {
+		let Some(inner) = arena_get::<SignalInner<T>>(signal.key) else {
+			panic_use_after_dispose(
+				signal.key,
+				NodeKind::Signal,
+				"From<RwSignal> for ArcRwSignal",
+				Location::caller(),
+			);
+		};
+		Self { inner }
+	}
+}
+
 /// Arena-owned `Copy` read-only signal handle.
-pub struct ReadSignal<T: 'static> {
+pub struct ReadSignal<T> {
 	key: ArenaKey,
 	_marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for ReadSignal<T> {
+impl<T> Clone for ReadSignal<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for ReadSignal<T> {}
+impl<T> Copy for ReadSignal<T> {}
 
-impl<T: 'static> PartialEq for ReadSignal<T> {
+impl<T> PartialEq for ReadSignal<T> {
 	fn eq(&self, other: &Self) -> bool {
 		self.key == other.key
 	}
 }
 
-impl<T: 'static> Eq for ReadSignal<T> {}
+impl<T> Eq for ReadSignal<T> {}
 
-impl<T: 'static> std::hash::Hash for ReadSignal<T> {
+impl<T> std::hash::Hash for ReadSignal<T> {
 	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
 		self.key.hash(state);
 	}
 }
 
-impl<T: 'static> ReadSignal<T> {
+impl<T> ReadSignal<T> {
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
-impl<T: 'static> fmt::Debug for ReadSignal<T> {
+impl<T> fmt::Debug for ReadSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("ReadSignal").field(&self.key.node).finish()
+		f.debug_tuple("ReadSignal").field(&self.id()).finish()
 	}
 }
 
-impl<T: 'static> DefinedAt for ReadSignal<T> {
+impl<T> DefinedAt for ReadSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
 		arena_defined_at(self.key)
 	}
@@ -1211,48 +1228,48 @@ impl<T: Send + Sync + 'static> From<RwSignal<T>> for ReadSignal<T> {
 }
 
 /// Arena-owned `Copy` write-only signal handle.
-pub struct WriteSignal<T: 'static> {
+pub struct WriteSignal<T> {
 	key: ArenaKey,
 	_marker: PhantomData<fn(T)>,
 }
 
-impl<T: 'static> Clone for WriteSignal<T> {
+impl<T> Clone for WriteSignal<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for WriteSignal<T> {}
+impl<T> Copy for WriteSignal<T> {}
 
-impl<T: 'static> PartialEq for WriteSignal<T> {
+impl<T> PartialEq for WriteSignal<T> {
 	fn eq(&self, other: &Self) -> bool {
 		self.key == other.key
 	}
 }
 
-impl<T: 'static> Eq for WriteSignal<T> {}
+impl<T> Eq for WriteSignal<T> {}
 
-impl<T: 'static> std::hash::Hash for WriteSignal<T> {
+impl<T> std::hash::Hash for WriteSignal<T> {
 	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
 		self.key.hash(state);
 	}
 }
 
-impl<T: 'static> WriteSignal<T> {
+impl<T> WriteSignal<T> {
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
-impl<T: 'static> fmt::Debug for WriteSignal<T> {
+impl<T> fmt::Debug for WriteSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("WriteSignal").field(&self.key.node).finish()
+		f.debug_tuple("WriteSignal").field(&self.id()).finish()
 	}
 }
 
-impl<T: 'static> DefinedAt for WriteSignal<T> {
+impl<T> DefinedAt for WriteSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
 		arena_defined_at(self.key)
 	}
@@ -1362,31 +1379,73 @@ type DerivedFn<T> = dyn Fn() -> T + Send + Sync;
 
 /// A type-erased, `Copy`, read-only reactive signal that can wrap a static
 /// value, [`ReadSignal`], [`RwSignal`], [`crate::Memo`], or derived closure.
-pub struct Signal<T: 'static> {
+pub struct Signal<T> {
 	inner: SignalKind<T>,
 }
 
-enum SignalKind<T: 'static> {
+enum SignalKind<T> {
 	Stored(ArenaKey),
 	Read(ReadSignal<T>),
 	Derived(ArenaKey),
 }
 
-impl<T: 'static> Clone for Signal<T> {
+impl<T> Clone for Signal<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for Signal<T> {}
+impl<T> Copy for Signal<T> {}
 
-impl<T: 'static> Clone for SignalKind<T> {
+impl<T> Clone for SignalKind<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for SignalKind<T> {}
+impl<T> Copy for SignalKind<T> {}
+
+impl<T> fmt::Debug for Signal<T> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self.inner {
+			SignalKind::Stored(key) => f
+				.debug_tuple("Signal::Stored")
+				.field(&crate::owner::arena_node_id(key))
+				.finish(),
+			SignalKind::Read(read) => f.debug_tuple("Signal::Read").field(&read.id()).finish(),
+			SignalKind::Derived(key) => f
+				.debug_tuple("Signal::Derived")
+				.field(&crate::owner::arena_node_id(key))
+				.finish(),
+		}
+	}
+}
+
+impl<T> DefinedAt for Signal<T> {
+	fn defined_at(&self) -> Option<&'static Location<'static>> {
+		match self.inner {
+			SignalKind::Stored(key) | SignalKind::Derived(key) => arena_defined_at(key),
+			SignalKind::Read(read) => read.defined_at(),
+		}
+	}
+}
+
+impl<T> Dispose for Signal<T> {
+	#[track_caller]
+	fn dispose(self) {
+		match self.inner {
+			SignalKind::Stored(key) | SignalKind::Derived(key) => arena_dispose(key),
+			SignalKind::Read(read) => arena_dispose(read.key),
+		}
+	}
+
+	fn is_disposed(&self) -> bool {
+		match self.inner {
+			SignalKind::Stored(key) | SignalKind::Derived(key) => !arena_is_alive(key),
+			SignalKind::Read(read) => !arena_is_alive(read.key),
+		}
+	}
+}
 
 impl<T: Send + Sync + 'static> Signal<T> {
 	/// Creates a constant (non-reactive) [`Signal`] holding `value`.
@@ -1411,6 +1470,104 @@ impl<T: Send + Sync + 'static> Signal<T> {
 		let key = arena_insert(id, NodeKind::Memo, Some(loc), boxed);
 		Self {
 			inner: SignalKind::Derived(key),
+		}
+	}
+}
+
+impl<T: Send + Sync + 'static> Track for Signal<T> {
+	#[track_caller]
+	fn track(&self) {
+		match self.inner {
+			SignalKind::Stored(_) => {}
+			SignalKind::Read(read) => read.track(),
+			SignalKind::Derived(key) => {
+				if let Some(fun) = arena_get::<Box<DerivedFn<T>>>(key) {
+					let _ = fun();
+				}
+			}
+		}
+	}
+}
+
+impl<T: Send + Sync + 'static> WithUntracked for Signal<T> {
+	type Value = T;
+
+	fn try_with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		match self.inner {
+			SignalKind::Stored(key) => arena_get::<T>(key).map(|v| fun(&v)),
+			SignalKind::Read(read) => read.try_with_untracked(fun),
+			SignalKind::Derived(key) => {
+				let eval = arena_get::<Box<DerivedFn<T>>>(key)?;
+				let value = graph::untrack(|| eval());
+				Some(fun(&value))
+			}
+		}
+	}
+
+	#[track_caller]
+	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		match self.inner {
+			SignalKind::Stored(key) => {
+				let Some(v) = arena_get::<T>(key) else {
+					panic_use_after_dispose(
+						key,
+						NodeKind::StoredValue,
+						"with_untracked",
+						Location::caller(),
+					);
+				};
+				fun(&v)
+			}
+			SignalKind::Read(read) => read.with_untracked(fun),
+			SignalKind::Derived(key) => {
+				let Some(eval) = arena_get::<Box<DerivedFn<T>>>(key) else {
+					panic_use_after_dispose(
+						key,
+						NodeKind::Memo,
+						"with_untracked",
+						Location::caller(),
+					);
+				};
+				let value = graph::untrack(|| eval());
+				fun(&value)
+			}
+		}
+	}
+}
+
+impl<T: Send + Sync + 'static> With for Signal<T> {
+	type Value = T;
+
+	#[track_caller]
+	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
+		match self.inner {
+			SignalKind::Stored(key) => arena_get::<T>(key).map(|v| fun(&v)),
+			SignalKind::Read(read) => read.try_with(fun),
+			SignalKind::Derived(key) => {
+				let eval = arena_get::<Box<DerivedFn<T>>>(key)?;
+				let value = eval();
+				Some(fun(&value))
+			}
+		}
+	}
+
+	#[track_caller]
+	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
+		match self.inner {
+			SignalKind::Stored(key) => {
+				let Some(v) = arena_get::<T>(key) else {
+					panic_use_after_dispose(key, NodeKind::StoredValue, "with", Location::caller());
+				};
+				fun(&v)
+			}
+			SignalKind::Read(read) => read.with(fun),
+			SignalKind::Derived(key) => {
+				let Some(eval) = arena_get::<Box<DerivedFn<T>>>(key) else {
+					panic_use_after_dispose(key, NodeKind::Memo, "with", Location::caller());
+				};
+				let value = eval();
+				fun(&value)
+			}
 		}
 	}
 }
@@ -1507,5 +1664,45 @@ impl<T: Send + Sync + 'static> From<RwSignal<T>> for Signal<T> {
 		Self {
 			inner: SignalKind::Read(rw.read_only()),
 		}
+	}
+}
+
+impl<T: Clone + Send + Sync + 'static> From<ArcReadSignal<T>> for Signal<T> {
+	fn from(read: ArcReadSignal<T>) -> Self {
+		Self::derive(move || read.get())
+	}
+}
+
+impl<T: Clone + Send + Sync + 'static> From<ArcRwSignal<T>> for Signal<T> {
+	fn from(rw: ArcRwSignal<T>) -> Self {
+		Self::derive(move || rw.get())
+	}
+}
+
+impl<T: Send + Sync + 'static> From<T> for Signal<T> {
+	#[track_caller]
+	fn from(value: T) -> Self {
+		Self::stored(value)
+	}
+}
+
+impl<T: Send + Sync + 'static> From<T> for Signal<Option<T>> {
+	#[track_caller]
+	fn from(value: T) -> Self {
+		Self::stored(Some(value))
+	}
+}
+
+impl From<&str> for Signal<String> {
+	#[track_caller]
+	fn from(value: &str) -> Self {
+		Self::stored(value.to_owned())
+	}
+}
+
+impl From<&str> for Signal<Option<String>> {
+	#[track_caller]
+	fn from(value: &str) -> Self {
+		Self::stored(Some(value.to_owned()))
 	}
 }

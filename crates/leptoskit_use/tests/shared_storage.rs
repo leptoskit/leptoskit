@@ -7,8 +7,8 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
+use leptoskit_reactive::prelude::*;
 use leptoskit_use::*;
-use reactive_graph::owner::Owner;
 
 #[test]
 fn shared_tailwind_screen_persists_through_native_press_and_reopens_after_restart() {
@@ -45,6 +45,5 @@ fn shared_tailwind_screen_persists_through_native_press_and_reopens_after_restar
 		.with(|| use_storage(reopened, "name", "Guest".into()))
 		.unwrap();
 	let clone = next.clone();
-	use reactive_graph::prelude::Get;
 	assert_eq!(clone.value.get(), "Ada");
 }

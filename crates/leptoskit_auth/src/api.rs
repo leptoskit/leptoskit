@@ -432,7 +432,8 @@ pub struct SessionResponse {
 }
 
 /// One of the signed-in person's sessions, as `GET /auth/sessions` lists
-/// them: one per device.
+/// them: one per device, with what its browser said about it and where it
+/// was last used from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Device {
 	/// The session.
@@ -440,6 +441,81 @@ pub struct Device {
 	pub session: PublicSession,
 	/// Whether it's the session the request came from.
 	pub current: bool,
+	/// The browser, such as "Chrome" or "Firefox", or "Electron" for a
+	/// desktop app built on it. `None` for one of the app's own native apps,
+	/// or an agent it couldn't read.
+	#[serde(default)]
+	pub browser: Option<String>,
+	/// The browser's version, as it gave it, such as "131.0.0.0".
+	#[serde(default)]
+	pub browser_version: Option<String>,
+	/// The operating system, such as "macOS", "Windows", "iOS", or
+	/// "Android". Browsers stopped saying which version, so this doesn't.
+	#[serde(default)]
+	pub os: Option<String>,
+	/// What kind of device it is.
+	#[serde(default)]
+	pub kind: DeviceKind,
+	/// The IP address it was last used from.
+	#[serde(default)]
+	pub ip_address: Option<String>,
+	/// Roughly where that was, when the server knows: see `Locate`.
+	#[serde(default)]
+	pub place: Option<Place>,
+}
+
+/// What kind of device a session is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+	/// A desktop or laptop browser, or a desktop app built on one.
+	Desktop,
+	/// A phone's browser.
+	Phone,
+	/// A tablet's browser.
+	Tablet,
+	/// One of the app's own native apps, which signs in with tokens.
+	App,
+	/// One whose user agent didn't say.
+	#[default]
+	Unknown,
+}
+
+/// Roughly where a request came from: a city at most, never closer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Place {
+	/// The city, such as "Lagos".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub city: Option<String>,
+	/// The country, as its ISO 3166-1 alpha-2 code, such as "NG".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub country: Option<String>,
+}
+
+/// The longest city name kept, in characters.
+const CITY_LENGTH: usize = 100;
+
+impl Place {
+	/// A place from what an edge network or an IP geolocation database said, keeping
+	/// only what's usable: a city of printable characters, at most 100 of
+	/// them, and a country that's two letters, upper-cased. Cloudflare's
+	/// `XX` (no country) and `T1` (Tor) aren't countries. `None` when
+	/// neither is left.
+	pub fn new(city: Option<&str>, country: Option<&str>) -> Option<Self> {
+		let city = city
+			.map(str::trim)
+			.filter(|city| !city.is_empty() && !city.chars().any(char::is_control))
+			.map(|city| city.chars().take(CITY_LENGTH).collect::<String>());
+		let country = country
+			.map(str::trim)
+			.filter(|country| {
+				country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic())
+			})
+			.map(str::to_ascii_uppercase)
+			.filter(|country| country != "XX" && country != "T1");
+
+		(city.is_some() || country.is_some()).then_some(Self { city, country })
+	}
 }
 
 /// The body of `POST /auth/sessions/revoke`.

@@ -87,6 +87,8 @@ mod error;
 mod events;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod limits;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+mod locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -130,6 +132,8 @@ mod secrets;
 mod sessions;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod totp;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
 
@@ -192,6 +196,10 @@ pub use limits::LimitFuture;
 pub use limits::Limits;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use limits::RateLimiter;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+pub use locate::EdgeHeaders;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+pub use locate::Locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::DefaultEmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

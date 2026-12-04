@@ -1656,7 +1656,7 @@ async fn a_send_fans_out_one_delivery_per_endpoint() {
 	// Collapse ids match the notifications they carry.
 	let notifications: Vec<String> = rows(
 		&service,
-		"SELECT lower(hex(id)) FROM notifications WHERE send_key = 'fanout'",
+		"SELECT lower(hex(id)) FROM notification_messages WHERE send_key = 'fanout'",
 	)
 	.await
 	.into_iter()
@@ -1706,7 +1706,7 @@ async fn a_paused_service_skips_its_pushes_and_keeps_its_inbox() {
 	// The inbox has the notification all the same.
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'held'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'held'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "1");
@@ -1769,7 +1769,11 @@ async fn an_accepted_test_push_is_in_the_ledger() {
 		"0",
 		"a test enqueues nothing"
 	);
-	assert_eq!(count("notifications").await, "0", "a test writes no send");
+	assert_eq!(
+		count("notification_messages").await,
+		"0",
+		"a test writes no send"
+	);
 
 	// A push the provider refuses is no push the app spent.
 	mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
@@ -6651,7 +6655,7 @@ async fn a_push_lifetime_is_not_the_inbox_expiry() {
 	assert_eq!(
 		count(
 			&service,
-			"SELECT COUNT(*) FROM notifications WHERE expires_at IS NULL"
+			"SELECT COUNT(*) FROM notification_messages WHERE expires_at IS NULL"
 		)
 		.await,
 		1,
@@ -6731,7 +6735,8 @@ async fn a_lapsed_push_lifetime_ends_the_delivery_and_keeps_the_inbox_item() {
 	assert_eq!(
 		count(
 			&service,
-			"SELECT COUNT(*) FROM notifications WHERE expires_at IS NULL AND cancelled_at IS NULL"
+			"SELECT COUNT(*) FROM notification_messages WHERE expires_at IS NULL AND cancelled_at \
+			 IS NULL"
 		)
 		.await,
 		1,

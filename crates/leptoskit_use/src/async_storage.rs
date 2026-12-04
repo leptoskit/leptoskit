@@ -5,9 +5,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use futures::lock::Mutex;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ReadSignal;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::ReadSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 use crate::MemoryStorage;
 use crate::Storage;

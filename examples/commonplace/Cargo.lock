@@ -712,7 +712,6 @@ dependencies = [
  "leptoskit_plugin_secure_store",
  "leptoskit_router",
  "leptoskit_testing",
- "reactive_stores",
  "serde",
  "serde_json",
  "tokio",
@@ -1272,9 +1271,9 @@ checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
 
 [[package]]
 name = "encoding_rs"
-version = "0.8.42"
+version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e985e0451871ad22fb8d2b6b076e2028a502a0d3950998c2c5c0a4f9b5d9679"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
 dependencies = [
  "cfg-if",
  "core_detect",
@@ -2907,10 +2906,10 @@ dependencies = [
  "leptoskit_rive",
  "leptoskit_rpc",
  "leptoskit_uikit",
+ "leptoskit_use",
  "leptoskit_wasm",
  "leptoskit_yoga",
  "monosecret",
- "reactive_stores",
  "wasm_split_helpers",
 ]
 
@@ -2961,6 +2960,7 @@ version = "0.4.0"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
+ "leptoskit_reactive",
  "reqwest",
  "rustix",
  "serde",
@@ -3045,6 +3045,7 @@ dependencies = [
  "hyper-util",
  "leptoskit_codepush",
  "leptoskit_config",
+ "leptoskit_reactive",
  "serde_json",
  "subtle",
  "thiserror 2.0.21",
@@ -3176,8 +3177,8 @@ dependencies = [
  "leptoskit_devtools_protocol",
  "leptoskit_native",
  "leptoskit_plugin_devtools",
+ "leptoskit_reactive",
  "leptoskit_router",
- "reactive_graph",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -3269,7 +3270,7 @@ version = "0.4.0"
 dependencies = [
  "intl_pluralrules",
  "js-sys",
- "reactive_graph",
+ "leptoskit_reactive",
  "thiserror 2.0.21",
  "unic-langid",
  "web-sys",
@@ -3280,6 +3281,7 @@ name = "leptoskit_log"
 version = "0.4.0"
 dependencies = [
  "cc",
+ "leptoskit_reactive",
  "log",
  "wasm-bindgen",
  "web-sys",
@@ -3304,11 +3306,11 @@ dependencies = [
  "leptoskit_animation",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
+ "leptoskit_macros",
  "leptoskit_plugin_linking",
+ "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_yoga",
- "reactive_graph",
- "reactive_stores",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -3421,6 +3423,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_plugin_posture"
+version = "0.4.0"
+dependencies = [
+ "futures",
+ "gloo-events",
+ "js-sys",
+ "leptoskit_bridge",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "leptoskit_plugin_secure_store"
 version = "0.4.0"
 dependencies = [
@@ -3501,6 +3515,9 @@ name = "leptoskit_reactive"
 version = "0.4.0"
 dependencies = [
  "parking_lot",
+ "reactive_graph",
+ "tokio",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -3534,8 +3551,8 @@ name = "leptoskit_router"
 version = "0.4.0"
 dependencies = [
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_router_macros",
- "reactive_graph",
  "send_wrapper",
  "thiserror 2.0.21",
  "url",
@@ -3634,6 +3651,21 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-ui-kit",
+]
+
+[[package]]
+name = "leptoskit_use"
+version = "0.4.0"
+dependencies = [
+ "futures",
+ "js-sys",
+ "leptoskit_plugin_posture",
+ "leptoskit_query",
+ "leptoskit_reactive",
+ "parking_lot",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

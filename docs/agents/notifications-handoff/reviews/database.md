@@ -137,6 +137,7 @@ In the findings, `NOTIF` = `crates/leptoskit_notifications`.
 - **Where:** `notifications`, `sends`, `wakes` and `category_preferences` (`NOTIF/src/lib.rs:167-376`) sit in the flattened namespace with no prefix, unlike `auth_*` and `rpc.*`. There is no collision today, but an app with its own `notifications` table is likely.
 - The raw SQL also hard-codes table names at `NOTIF/src/service.rs:754, 793, 1267, 1621`.
 - **Fix:** a future rename with `renamed_from`, updating the raw SQL at the same time.
+- **Done (4 December 2026):** the `prefix_notification_tables` migration renames them to `notification_messages`, `notification_sends`, `notification_wakes` and `notification_category_preferences`, in place, with their rows; the raw SQL names the new tables.
 
 **15. Low (high confidence): the Postgres `init` rollback leaves two empty schemas.**
 

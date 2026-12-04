@@ -133,7 +133,13 @@ impl Executor {
 			handle.spawn(fut);
 			return;
 		}
+		#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
+		if let Some(fut) = fut.take() {
+			wasm_bindgen_futures::spawn_local(fut);
+			return;
+		}
 		let _ = fut;
+		#[cfg(not(all(feature = "wasm-bindgen", target_arch = "wasm32")))]
 		panic!(
 			"no leptoskit_reactive executor initialized; call Executor::init_tokio(), \
 			 Executor::init_wasm_bindgen(), or Executor::init_local_custom_executor()"

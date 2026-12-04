@@ -1,13 +1,12 @@
 #![cfg(all(feature = "local-storage", not(target_arch = "wasm32")))]
 
+use leptoskit_reactive::prelude::*;
 use std::fs;
 use std::sync::mpsc;
 use std::thread;
 
 use futures::executor::block_on;
 use leptoskit_use::*;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 

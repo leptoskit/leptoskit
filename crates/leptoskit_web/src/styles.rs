@@ -1,0 +1,1191 @@
+//! Deterministic scoped CSS generation, motion keyframes, and inline SVG
+//! rendering for `leptoskit_native::Element` without Tachys.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use leptoskit_native::Animation;
+use leptoskit_native::Color;
+use leptoskit_native::Element;
+use leptoskit_native::NativeKind;
+use leptoskit_native::NativeProps;
+use leptoskit_native::TextSpan;
+use leptoskit_native::TextStyle;
+use leptoskit_native::Theme;
+use leptoskit_native::element::DEFAULT_PRESSED_OPACITY;
+use leptoskit_native::element::is_pressable;
+use leptoskit_native::motion::Easing;
+use leptoskit_native::motion::Motion;
+use leptoskit_native::motion::MotionProps;
+use leptoskit_native::motion::Pose;
+use leptoskit_native::motion::Spring;
+use leptoskit_native::motion::Trigger;
+use leptoskit_native::motion::ViewPhase;
+use leptoskit_native::motion::ViewRange;
+use leptoskit_native::tailwind::Tailwind;
+use leptoskit_native::tailwind::keyword;
+use leptoskit_native::vector::Drawing;
+use leptoskit_native::vector::FillRule;
+use leptoskit_native::vector::LineCap;
+use leptoskit_native::vector::LineJoin;
+use leptoskit_native::vector::Paint;
+use leptoskit_native::vector::Stroke;
+use leptoskit_native::vector::StrokeScaling;
+use leptoskit_native::vector::VectorPath;
+use leptoskit_native::vector::VectorScaling;
+use leptoskit_yoga::BoxSizing;
+use leptoskit_yoga::Dimension;
+use leptoskit_yoga::Direction;
+use leptoskit_yoga::Display;
+use leptoskit_yoga::FlexDirection;
+use leptoskit_yoga::FlexWrap;
+use leptoskit_yoga::GridStyle;
+use leptoskit_yoga::JustifyContent;
+use leptoskit_yoga::Overflow;
+use leptoskit_yoga::PositionType;
+use leptoskit_yoga::Rect;
+use leptoskit_yoga::TrackSizing;
+
+use crate::html::HtmlElement;
+use crate::html::path as svg_path;
+use crate::html::svg as svg_el;
+use crate::semantics;
+
+/// Placeholder replaced by the element's scoped selector in motion rules.
+pub const MOTION_SELECTOR: char = '\u{1}';
+
+/// Deterministic, allocation-free 64-bit FNV-1a + `SplitMix64` hasher for CSS
+/// scope identifiers.
+///
+/// Server rendering and browser hydration hash identical inputs to identical
+/// scopes without pulling a cryptographic hash crate into Wasm bundles.
+struct ScopeHasher(u64);
+
+impl ScopeHasher {
+	const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+	const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+	#[inline]
+	const fn new() -> Self {
+		Self(Self::OFFSET)
+	}
+
+	#[inline]
+	fn update(&mut self, bytes: &[u8]) {
+		let mut state = self.0;
+		for &byte in bytes {
+			state ^= u64::from(byte);
+			state = state.wrapping_mul(Self::PRIME);
+		}
+		self.0 = state;
+	}
+
+	#[inline]
+	const fn finish(self) -> u64 {
+		let mut z = self.0;
+		z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+		z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+		z ^ (z >> 31)
+	}
+}
+
+/// Computes the deterministic 64-bit scope hash of `bytes`.
+#[inline]
+#[must_use]
+pub fn scope_hash(bytes: &[u8]) -> u64 {
+	let mut hasher = ScopeHasher::new();
+	hasher.update(bytes);
+	hasher.finish()
+}
+
+fn short_scope(prefix: &str, digest: u64) -> String {
+	let mut scope = String::with_capacity(prefix.len() + 16);
+	scope.push_str(prefix);
+	let _ = write!(scope, "{digest:016x}");
+	scope
+}
+
+fn control_discriminant(kind: NativeKind, styles_active: bool) -> u8 {
+	match kind {
+		NativeKind::Button => u8::from(!styles_active),
+		NativeKind::Pressable => {
+			if styles_active {
+				2
+			} else {
+				3
+			}
+		}
+		NativeKind::Vector => 4,
+		NativeKind::Modal => 5,
+		NativeKind::Popover => 6,
+		NativeKind::Switch => 7,
+		NativeKind::ActivityIndicator => 8,
+		_ => 0,
+	}
+}
+
+/// Deterministic CSS scope identifier for one element's base delta + classes +
+/// control decoration.
+#[must_use]
+pub fn style_scope(base: &str, classes: &str, kind: NativeKind, styles_active: bool) -> String {
+	let mut hasher = ScopeHasher::new();
+	hasher.update(base.as_bytes());
+	hasher.update(b"\0");
+	hasher.update(classes.as_bytes());
+	hasher.update(b"\0");
+	hasher.update(&[control_discriminant(kind, styles_active)]);
+	short_scope("lk-", hasher.finish())
+}
+
+/// Deterministic CSS scope identifier for a root render's collected sheets.
+#[must_use]
+pub fn root_scope(sheets: &BTreeMap<String, String>) -> String {
+	let mut hasher = ScopeHasher::new();
+	for scope in sheets.keys() {
+		hasher.update(scope.as_bytes());
+		hasher.update(b"\0");
+	}
+	short_scope("lk-r", hasher.finish())
+}
+
+/// Deterministic CSS scope identifier for one motion rule set.
+#[must_use]
+pub fn motion_scope(rules: &str) -> String {
+	short_scope("lk-m", scope_hash(rules.as_bytes()))
+}
+
+/// Builds the scoped stylesheet for a single style scope.
+#[must_use]
+pub fn scoped_sheet(
+	scope: &str,
+	base: &str,
+	classes: &Tailwind,
+	kind: NativeKind,
+	styles_active: bool,
+	motion: &str,
+) -> String {
+	let selector = format!("[data-lk-style=\"{scope}\"]");
+	let base_rule = if base.is_empty() {
+		String::new()
+	} else {
+		format!(":where({selector}){{{base}}}")
+	};
+	format!(
+		"{base_rule}{}{}{motion}",
+		classes.css_scoped(&selector),
+		control(&selector, kind, styles_active),
+	)
+}
+
+/// Assembles the full document stylesheet for a rendered `Element` tree:
+/// active `Theme::css()`, scoped base defaults, and every deduplicated element
+/// / motion / keyframe sheet.
+#[must_use]
+pub fn assemble_stylesheet(sheets: &BTreeMap<String, String>) -> (String, String) {
+	let scope = root_scope(sheets);
+	let mut css = Theme::css();
+	let base_defaults = defaults();
+	let sheets_len: usize = sheets.values().map(String::len).sum();
+	css.reserve(base_defaults.len() + sheets_len + 96);
+	let _ = write!(
+		css,
+		":where([data-lk-root=\"{scope}\"],[data-lk-root=\"{scope}\"] \
+		 [data-lk-style]){{{base_defaults}}}"
+	);
+	for sheet in sheets.values() {
+		css.push_str(sheet);
+	}
+	(scope, css)
+}
+
+/// Formats an RGBA [`Color`] as an 8-digit CSS hex string (`#rrggbbaa`).
+#[must_use]
+pub fn color_css(color: Color) -> String {
+	format!("#{:08x}", color.0)
+}
+
+/// Typed base CSS declarations of a plain unstyled `View`, written once per
+/// rendered root stylesheet.
+#[must_use]
+pub fn defaults() -> &'static str {
+	static DEFAULTS: LazyLock<String> = LazyLock::new(|| base(&Element::view(), false));
+	&DEFAULTS
+}
+
+/// Emits only the typed base declarations of `element` that differ from
+/// [`defaults`].
+///
+/// For plain `View` / `Text` nodes styled only with Tailwind utilities, this
+/// returns an empty `String` with zero heap allocations.
+#[expect(
+	clippy::too_many_lines,
+	clippy::cognitive_complexity,
+	reason = "flat exhaustive emission of non-default base CSS declarations keeps hot-path \
+	          zero-allocation"
+)]
+#[must_use]
+pub fn delta_for(element: &Element, root: bool) -> String {
+	let mut css = String::new();
+	let props = &element.props;
+	let style = &element.style;
+
+	if matches!(
+		semantics::tag(
+			element.kind,
+			props.aria(),
+			props.names_itself(),
+			element.children.is_empty(),
+		),
+		semantics::Tag::List | semantics::Tag::ListItem
+	) {
+		css.push_str("list-style:none;");
+	}
+
+	if matches!(
+		element.kind,
+		NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+			| NativeKind::LinearProgressIndicator
+	) {
+		css.push_str("appearance:auto;accent-color:currentColor;");
+	}
+
+	if element.kind == NativeKind::Switch {
+		if props.corner_radius.is_none() {
+			css.push_str("border-radius:999px;");
+		}
+		if props.background.is_none() {
+			css.push_str("background-color:#777;");
+		}
+		css.push_str(
+			"background-image:radial-gradient(circle,#fff 68%,transparent \
+			 72%);background-size:20px 20px;background-repeat:no-repeat;background-position:2px \
+			 center;",
+		);
+		if let Some(color) = props.background {
+			write_color(&mut css, "--lk-switch-active", color);
+		}
+	}
+
+	if root {
+		css.push_str("font-family:system-ui,sans-serif;");
+		if props.font_size.is_none() {
+			let _ = write!(css, "font-size:{}px;", TextStyle::DEFAULT_FONT_SIZE);
+		}
+		if props.font_weight.is_none() {
+			css.push_str("font-weight:400;");
+		}
+		if props.text_align.is_none() && element.kind != NativeKind::Button {
+			css.push_str("text-align:start;");
+		}
+	}
+
+	let final_display = if props.hidden == Some(true) {
+		"none"
+	} else if style.display == Display::Flex && props.spans.is_some() {
+		"block"
+	} else {
+		keyword::display(style.display)
+	};
+	if final_display != "flex" {
+		property(&mut css, "display", final_display);
+	}
+
+	if style.box_sizing != BoxSizing::BorderBox {
+		property(
+			&mut css,
+			"box-sizing",
+			keyword::box_sizing(style.box_sizing),
+		);
+	}
+	if style.position != PositionType::Relative {
+		property(&mut css, "position", keyword::position(style.position));
+	}
+	if style.direction != Direction::Ltr {
+		property(&mut css, "direction", direction(style.direction));
+	}
+	if style.flex_direction != FlexDirection::Column {
+		property(
+			&mut css,
+			"flex-direction",
+			keyword::flex_direction(style.flex_direction),
+		);
+	}
+	if style.flex_wrap != FlexWrap::NoWrap {
+		property(&mut css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
+	}
+	if style.justify_content != JustifyContent::FlexStart {
+		property(
+			&mut css,
+			"justify-content",
+			keyword::justify_content(style.justify_content),
+		);
+	}
+	if style.align_items != leptoskit_yoga::Align::Stretch {
+		property(&mut css, "align-items", keyword::align(style.align_items));
+	}
+	if style.align_self != leptoskit_yoga::Align::Auto {
+		property(&mut css, "align-self", keyword::align(style.align_self));
+	}
+	if style.align_content != leptoskit_yoga::Align::Auto {
+		property(
+			&mut css,
+			"align-content",
+			keyword::align(style.align_content),
+		);
+	}
+
+	let final_overflow = if props.clip == Some(true) && element.kind != NativeKind::ScrollView {
+		"hidden"
+	} else {
+		overflow(element.kind, style.overflow)
+	};
+	if final_overflow != "visible" {
+		property(&mut css, "overflow", final_overflow);
+	}
+
+	if style.flex_grow != 0.0 {
+		let _ = write!(css, "flex-grow:{};", style.flex_grow);
+	}
+	if style.flex_shrink != 0.0 {
+		let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
+	}
+	if style.flex_basis != Dimension::Auto {
+		write_dimension(&mut css, "flex-basis", style.flex_basis, "auto");
+	}
+	if style.width != Dimension::Auto {
+		write_dimension(&mut css, "width", style.width, "auto");
+	}
+	if style.height != Dimension::Auto {
+		write_dimension(&mut css, "height", style.height, "auto");
+	}
+	if !matches!(style.min_width, Dimension::Auto) && style.min_width != Dimension::Points(0.0) {
+		write_dimension(&mut css, "min-width", style.min_width, "0px");
+	}
+	if !matches!(style.min_height, Dimension::Auto) && style.min_height != Dimension::Points(0.0) {
+		write_dimension(&mut css, "min-height", style.min_height, "0px");
+	}
+	if style.max_width != Dimension::Auto {
+		write_dimension(&mut css, "max-width", style.max_width, "none");
+	}
+	if style.max_height != Dimension::Auto {
+		write_dimension(&mut css, "max-height", style.max_height, "none");
+	}
+	if !matches!(style.gap.top, Dimension::Auto) && style.gap.top != Dimension::Points(0.0) {
+		write_dimension(&mut css, "row-gap", style.gap.top, "0px");
+	}
+	if !matches!(style.gap.left, Dimension::Auto) && style.gap.left != Dimension::Points(0.0) {
+		write_dimension(&mut css, "column-gap", style.gap.left, "0px");
+	}
+
+	for (name, value) in [
+		("margin-top", style.margin.top),
+		("margin-right", style.margin.right),
+		("margin-bottom", style.margin.bottom),
+		("margin-left", style.margin.left),
+	] {
+		if value != Dimension::Points(0.0) {
+			write_dimension(&mut css, name, value, "auto");
+		}
+	}
+
+	for (name, value) in [
+		("padding-top", style.padding.top),
+		("padding-right", style.padding.right),
+		("padding-bottom", style.padding.bottom),
+		("padding-left", style.padding.left),
+	] {
+		if !matches!(value, Dimension::Auto) && value != Dimension::Points(0.0) {
+			write_dimension(&mut css, name, value, "0px");
+		}
+	}
+
+	for (edge, inset, border) in [
+		("top", style.inset.top, style.border.top),
+		("right", style.inset.right, style.border.right),
+		("bottom", style.inset.bottom, style.border.bottom),
+		("left", style.inset.left, style.border.left),
+	] {
+		if inset != Dimension::Auto {
+			write_dimension(&mut css, edge, inset, "auto");
+		}
+		if border != 0.0 {
+			let _ = write!(css, "border-{edge}-width:{border}px;");
+		}
+	}
+
+	if let Some(ratio) = style.aspect_ratio {
+		let _ = write!(css, "aspect-ratio:{ratio};");
+	}
+	if let Some(grid) = &style.grid {
+		grid_layout(&mut css, grid);
+	}
+
+	paints(&mut css, props);
+	corners(&mut css, props);
+	motion_decl(&mut css, props);
+	text(&mut css, element);
+	css
+}
+
+fn base(element: &Element, root: bool) -> String {
+	let mut css = String::from(
+		"appearance:none;margin:0;border:0 solid \
+		 transparent;--lk-border-color:currentColor;background:transparent;font:inherit;color:\
+		 inherit;text-align:inherit;white-space:pre-wrap;text-decoration:none;",
+	);
+	if matches!(
+		semantics::tag(
+			element.kind,
+			element.props.aria(),
+			element.props.names_itself(),
+			element.children.is_empty(),
+		),
+		semantics::Tag::List | semantics::Tag::ListItem
+	) {
+		css.push_str("list-style:none;");
+	}
+	if root {
+		let _ = write!(
+			css,
+			"font-family:system-ui,sans-serif;font-size:{}px;font-weight:400;text-align:start;",
+			TextStyle::DEFAULT_FONT_SIZE
+		);
+	}
+	box_layout(&mut css, element);
+	if let Some(grid) = &element.style.grid {
+		grid_layout(&mut css, grid);
+	}
+	paints(&mut css, &element.props);
+	corners(&mut css, &element.props);
+	motion_decl(&mut css, &element.props);
+	text(&mut css, element);
+	if element.props.clip == Some(true) && element.kind != NativeKind::ScrollView {
+		property(&mut css, "overflow", "hidden");
+	}
+	if element.props.hidden == Some(true) {
+		property(&mut css, "display", "none");
+	}
+	css
+}
+
+fn box_layout(css: &mut String, element: &Element) {
+	let style = &element.style;
+	let display = match style.display {
+		Display::Flex if element.props.spans.is_some() => "block",
+		display => keyword::display(display),
+	};
+	for (name, value) in [
+		("display", display),
+		("box-sizing", keyword::box_sizing(style.box_sizing)),
+		("position", keyword::position(style.position)),
+		("direction", direction(style.direction)),
+		(
+			"flex-direction",
+			keyword::flex_direction(style.flex_direction),
+		),
+		("flex-wrap", keyword::flex_wrap(style.flex_wrap)),
+		(
+			"justify-content",
+			keyword::justify_content(style.justify_content),
+		),
+		("align-items", keyword::align(style.align_items)),
+		("align-self", keyword::align(style.align_self)),
+		("align-content", keyword::align(style.align_content)),
+		("overflow", overflow(element.kind, style.overflow)),
+	] {
+		property(css, name, value);
+	}
+	let _ = write!(
+		css,
+		"flex-grow:{};flex-shrink:{};",
+		style.flex_grow, style.flex_shrink
+	);
+	for (name, value, auto) in [
+		("flex-basis", style.flex_basis, "auto"),
+		("width", style.width, "auto"),
+		("height", style.height, "auto"),
+		("min-width", style.min_width, "0px"),
+		("min-height", style.min_height, "0px"),
+		("max-width", style.max_width, "none"),
+		("max-height", style.max_height, "none"),
+		("row-gap", style.gap.top, "0px"),
+		("column-gap", style.gap.left, "0px"),
+	] {
+		write_dimension(css, name, value, auto);
+	}
+	edges(css, "margin", style.margin, "auto");
+	edges(css, "padding", style.padding, "0px");
+	for (edge, value, border) in [
+		("top", style.inset.top, style.border.top),
+		("right", style.inset.right, style.border.right),
+		("bottom", style.inset.bottom, style.border.bottom),
+		("left", style.inset.left, style.border.left),
+	] {
+		write_dimension(css, edge, value, "auto");
+		let _ = write!(css, "border-{edge}-width:{border}px;");
+	}
+	if let Some(ratio) = style.aspect_ratio {
+		let _ = write!(css, "aspect-ratio:{ratio};");
+	}
+}
+
+fn grid_layout(css: &mut String, grid: &GridStyle) {
+	property(
+		css,
+		"grid-template-columns",
+		&tracks(&grid.template_columns),
+	);
+	property(css, "grid-template-rows", &tracks(&grid.template_rows));
+	property(css, "grid-auto-columns", &track(&grid.auto_columns));
+	property(css, "grid-auto-rows", &track(&grid.auto_rows));
+	property(
+		css,
+		"grid-auto-flow",
+		keyword::grid_auto_flow(grid.auto_flow),
+	);
+	property(css, "justify-items", keyword::align(grid.justify_items));
+	property(css, "justify-self", keyword::align(grid.justify_self));
+	for (name, line) in [
+		("grid-column-start", grid.column.start),
+		("grid-column-end", grid.column.end),
+		("grid-row-start", grid.row.start),
+		("grid-row-end", grid.row.end),
+	] {
+		property(css, name, &keyword::grid_line(line));
+	}
+}
+
+fn motion_decl(css: &mut String, props: &NativeProps) {
+	if let Some(transform) = props.transform {
+		css.push_str(&transform.css());
+	}
+	let Some(animation) = props.animation.as_deref() else {
+		return;
+	};
+	if let Some(transition) = animation.transition {
+		css.push_str(&transition.css());
+	}
+	let animations = animation_keyframes(animation)
+		.into_iter()
+		.map(|(_, value)| value)
+		.collect::<Vec<_>>();
+	if !animations.is_empty() {
+		property(css, "animation", &animations.join(","));
+	}
+}
+
+/// Emits `@keyframes` rules required by `props.animation`.
+#[must_use]
+pub fn motion_rules(props: &NativeProps) -> String {
+	props
+		.animation
+		.as_deref()
+		.map(|animation| {
+			animation_keyframes(animation)
+				.into_iter()
+				.map(|(rule, _)| rule)
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+fn animation_keyframes(animation: &Animation) -> Vec<(String, String)> {
+	let mut keyframes = Vec::new();
+	if let Some(sequence) = &animation.keyframes {
+		let (rule, _) = sequence.css("_");
+		keyframes.push(sequence.css(&keyframes_name("k", &rule)));
+	}
+	if let Some(entering) = animation.entering {
+		let body = format!("from{{{}}}", entering.visual.css());
+		let name = keyframes_name("e", &body);
+		let (duration, easing) = entering.curve.css();
+		keyframes.push((
+			format!("@keyframes {name}{{{body}}}"),
+			format!(
+				"{name} {duration}ms {easing} {}ms backwards",
+				entering.delay_ms
+			),
+		));
+	}
+	keyframes
+}
+
+fn keyframes_name(kind: &str, rule: &str) -> String {
+	format!("lk-{kind}{:016x}", scope_hash(rule.as_bytes()))
+}
+
+fn paints(css: &mut String, props: &NativeProps) {
+	for (name, color) in [
+		("color", props.color),
+		("background-color", props.background),
+		("--lk-border-color", props.border_color),
+	] {
+		if let Some(color) = color {
+			write_color(css, name, color);
+		}
+	}
+	if let Some(widths) = props.border_widths {
+		let shadows = [
+			(widths.top, 0.0, 1.0),
+			(widths.right, -1.0, 0.0),
+			(widths.bottom, 0.0, -1.0),
+			(widths.left, 1.0, 0.0),
+		]
+		.into_iter()
+		.filter(|(width, ..)| *width > 0.0)
+		.map(|(width, x, y)| {
+			format!(
+				"inset {}px {}px 0 0 var(--lk-border-color)",
+				x * width,
+				y * width
+			)
+		})
+		.collect::<Vec<_>>();
+		if !shadows.is_empty() {
+			property(css, "box-shadow", &shadows.join(","));
+		}
+	} else if let Some(width) = props.border_width {
+		let _ = write!(
+			css,
+			"box-shadow:inset 0 0 0 {width}px var(--lk-border-color);"
+		);
+	}
+}
+
+fn corners(css: &mut String, props: &NativeProps) {
+	if let Some(radius) = props.corner_radius {
+		let _ = write!(css, "border-radius:{radius}px;");
+		property(
+			css,
+			"clip-path",
+			&if radius > 0.0 {
+				format!("inset(0 round {radius}px)")
+			} else {
+				"none".to_owned()
+			},
+		);
+	}
+	if let Some(opacity) = props.opacity {
+		let _ = write!(css, "opacity:{};", opacity.clamp(0.0, 1.0));
+	}
+}
+
+fn text(css: &mut String, element: &Element) {
+	let props = &element.props;
+	if let Some(italic) = props.italic {
+		property(css, "font-style", keyword::font_style(italic));
+	}
+	if let Some(size) = props.font_size {
+		let _ = write!(css, "font-size:{size}px;");
+	}
+	if let Some(weight) = props.font_weight {
+		property(css, "font-weight", keyword::font_weight(weight));
+	}
+	if let Some(line_height) = props.line_height {
+		property(css, "line-height", &keyword::line_height(line_height));
+	}
+	if let Some(alignment) = props.text_align {
+		let value = keyword::text_align(alignment);
+		property(css, "text-align", value);
+		property(css, "--lk-text-align", value);
+	} else if element.kind == NativeKind::Button {
+		property(css, "text-align", "var(--lk-text-align,center)");
+	}
+	if element.kind == NativeKind::Image {
+		property(css, "object-fit", "contain");
+	}
+}
+
+/// Control-specific CSS rules scoped under `selector`.
+#[must_use]
+pub fn control(selector: &str, kind: NativeKind, styles_active: bool) -> String {
+	let pressed = if is_pressable(kind) && !styles_active {
+		format!(
+			":where({selector}:active:not([aria-disabled=true])){{filter:opacity({DEFAULT_PRESSED_OPACITY});}}"
+		)
+	} else {
+		String::new()
+	};
+
+	match kind {
+		NativeKind::Button => pressed,
+		NativeKind::Pressable => format!("{selector} *{{pointer-events:none;}}{pressed}"),
+		NativeKind::Vector => format!(
+			"{selector}>svg{{position:absolute;inset:0;width:100%;height:100%;overflow:\
+			 visible;pointer-events:none;}}"
+		),
+		NativeKind::Modal => format!(
+			"{selector}{{position:fixed!important;inset:0!important;width:100%!important;\
+			 height:100%!important;max-width:none!important;max-height:none!important;margin:\
+			 0!important;}}{selector}:not([open]){{display:none!important;}}"
+		),
+		NativeKind::Popover => format!(
+			"{selector}{{position:fixed!important;inset:auto;margin:0!important;\
+			 }}{selector}:not(:popover-open){{display:none!important;}}"
+		),
+		NativeKind::Switch => format!(
+			":where({selector}:checked){{background-color:var(--lk-switch-active,#2563eb);\
+			 background-position:right 2px \
+			 center;}}:where({selector}:focus-visible){{outline:2px solid \
+			 Highlight;outline-offset:2px;}}:where({selector}:disabled){{opacity:.5;}}"
+		),
+		NativeKind::ActivityIndicator => format!(
+			"{selector}::before{{content:\"\";box-sizing:border-box;width:100%;height:100%;\
+			 border:2px solid \
+			 currentColor;border-right-color:transparent;border-radius:50%;\
+			 }}{selector}[data-lk-running=false]{{visibility:hidden;\
+			 }}{selector}[data-lk-running=true]::before{{animation:lk-spinner .8s linear \
+			 infinite;}}@keyframes \
+			 lk-spinner{{to{{transform:rotate(360deg);}}}}@media(prefers-reduced-motion:\
+			 reduce){{{selector}[data-lk-running=true]::before{{animation-duration:2s;}}}}"
+		),
+		_ => String::new(),
+	}
+}
+
+/// Inline CSS string for one styled [`TextSpan`] run.
+#[must_use]
+pub fn span_css(span: &TextSpan) -> String {
+	let mut css = String::new();
+	if let Some(color) = span.color {
+		write_color(&mut css, "color", color);
+	}
+	if let Some(background) = span.background {
+		write_color(&mut css, "background-color", background);
+	}
+	if let Some(weight) = span.font_weight {
+		property(&mut css, "font-weight", keyword::font_weight(weight));
+	}
+	if let Some(italic) = span.italic {
+		property(&mut css, "font-style", keyword::font_style(italic));
+	}
+	css
+}
+
+/// Generated CSS rules and optional `@keyframes` for [`MotionProps`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MotionCss {
+	/// Scoped rules containing [`MOTION_SELECTOR`] as the selector placeholder.
+	pub rules: String,
+	/// Optional `(keyframe_name, @keyframes css)` pair.
+	pub keyframes: Option<(String, String)>,
+}
+
+/// Compiles [`MotionProps`] with stagger `offset` into CSS rules and keyframes.
+#[must_use]
+pub fn motion_css(props: &MotionProps, offset: Duration) -> MotionCss {
+	let mut out = MotionCss::default();
+	if let Some(name) = &props.timeline {
+		let _ = write!(
+			out.rules,
+			"@supports (animation-timeline:view()){{{MOTION_SELECTOR}{{view-timeline:{} block}}}}",
+			timeline_name(name)
+		);
+	}
+	let Some(motion) = &props.motion else {
+		return out;
+	};
+	let Some((name, keyframes)) = motion_keyframes(motion) else {
+		return out;
+	};
+	let easing = motion_easing(motion.easing_curve());
+	let fill = if motion.holds_last_pose() {
+		"both"
+	} else {
+		"backwards"
+	};
+
+	match motion.trigger() {
+		Trigger::Appear => {
+			let _ = write!(
+				out.rules,
+				"@media (prefers-reduced-motion:no-preference){{{MOTION_SELECTOR}{{animation:{name} {}ms \
+				 {easing} {}ms 1 normal {fill}}}}}",
+				motion.resolved_duration().as_millis(),
+				(motion.start_delay() + offset).as_millis(),
+			);
+		}
+		Trigger::InView(range) => {
+			write_scrolled(&mut out.rules, &name, &easing, fill, "view()", *range);
+		}
+		Trigger::Timeline {
+			name: timeline,
+			range,
+		} => {
+			write_scrolled(
+				&mut out.rules,
+				&name,
+				&easing,
+				fill,
+				&timeline_name(timeline),
+				*range,
+			);
+		}
+	}
+	out.keyframes = Some((name, keyframes));
+	out
+}
+
+fn write_scrolled(
+	rules: &mut String,
+	name: &str,
+	easing: &str,
+	fill: &str,
+	timeline: &str,
+	range: ViewRange,
+) {
+	let _ = write!(
+		rules,
+		"@supports (animation-timeline:view()){{@media \
+		 (prefers-reduced-motion:no-preference){{{MOTION_SELECTOR}{{animation:{name} {easing} \
+		 {fill};animation-timeline:{timeline};animation-range:{} {}% {} {}%}}}}}}",
+		phase(range.start),
+		css_number(fraction(range.start_at) * 100.0),
+		phase(range.end),
+		css_number(fraction(range.end_at) * 100.0),
+	);
+}
+
+fn timeline_name(name: &str) -> String {
+	let safe: String = name
+		.chars()
+		.map(|c| {
+			if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+				c
+			} else {
+				'-'
+			}
+		})
+		.collect();
+	format!("--lk-{safe}")
+}
+
+const fn phase(phase: ViewPhase) -> &'static str {
+	match phase {
+		ViewPhase::Cover => "cover",
+		ViewPhase::Contain => "contain",
+		ViewPhase::Entry => "entry",
+		ViewPhase::Exit => "exit",
+	}
+}
+
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent per-property animation bit flags"
+)]
+#[derive(Clone, Copy, Default)]
+struct Animated {
+	opacity: bool,
+	translate: bool,
+	scale: bool,
+	rotate: bool,
+	clip: bool,
+	blur: bool,
+}
+
+impl Animated {
+	fn of(poses: &[(f32, Pose)]) -> Self {
+		let mut animated = Self::default();
+		for (_, pose) in poses.iter().filter(|(_, pose)| *pose != Pose::REST) {
+			animated.opacity |= pose.opacity.is_some();
+			animated.translate |= pose.x.is_some() || pose.y.is_some();
+			animated.scale |= pose.scale.is_some();
+			animated.rotate |= pose.rotate.is_some();
+			animated.clip |= pose.clip.is_some();
+			animated.blur |= pose.blur.is_some();
+		}
+		animated
+	}
+
+	const fn any(self) -> bool {
+		self.opacity || self.translate || self.scale || self.rotate || self.clip || self.blur
+	}
+}
+
+fn motion_keyframes(motion: &Motion) -> Option<(String, String)> {
+	let animated = Animated::of(motion.poses());
+	if !animated.any() {
+		return None;
+	}
+	let mut body = String::new();
+	for (at, pose) in motion.poses() {
+		let decls = pose_declarations(pose, animated);
+		if !decls.is_empty() {
+			let _ = write!(body, "{}%{{{decls}}}", css_number(at * 100.0));
+		}
+	}
+	if animated.clip {
+		let clipped = |at_end: fn(f32) -> bool| {
+			motion
+				.poses()
+				.iter()
+				.any(|(at, pose)| at_end(*at) && pose.clip.is_some())
+		};
+		let shown = "clip-path:inset(0% 0% 0% 0%);";
+		if !clipped(|at| at <= 0.0) {
+			body.insert_str(0, &format!("0%{{{shown}}}"));
+		}
+		if !clipped(|at| at >= 1.0) {
+			let _ = write!(body, "100%{{{shown}}}");
+		}
+	}
+	let digest = scope_hash(body.as_bytes());
+	let mut name = format!("lk-m-{:012x}", digest >> 16);
+	if let Some(key) = motion.replay_key() {
+		let _ = write!(name, "-{key}");
+	}
+	let css = format!("@keyframes {name}{{{body}}}");
+	Some((name, css))
+}
+
+fn pose_declarations(pose: &Pose, animated: Animated) -> String {
+	let mut css = String::new();
+	let finite = |value: Option<f32>| value.filter(|v| v.is_finite());
+	if animated.opacity
+		&& let Some(opacity) = finite(pose.opacity)
+	{
+		let _ = write!(css, "opacity:{};", css_number(opacity.clamp(0.0, 1.0)));
+	}
+	if animated.translate && (pose.x.is_some() || pose.y.is_some()) {
+		let x = finite(pose.x).unwrap_or(0.0);
+		let y = finite(pose.y).unwrap_or(0.0);
+		let _ = write!(css, "translate:{}px {}px;", css_number(x), css_number(y));
+	}
+	if animated.scale
+		&& let Some(scale) = finite(pose.scale)
+	{
+		let _ = write!(css, "scale:{};", css_number(scale));
+	}
+	if animated.rotate
+		&& let Some(rotate) = finite(pose.rotate)
+	{
+		let _ = write!(css, "rotate:{}deg;", css_number(rotate));
+	}
+	if animated.clip
+		&& let Some(clip) = pose.clip
+	{
+		let _ = write!(
+			css,
+			"clip-path:inset({}% {}% {}% {}%);",
+			css_number(fraction(clip.top) * 100.0),
+			css_number(fraction(clip.right) * 100.0),
+			css_number(fraction(clip.bottom) * 100.0),
+			css_number(fraction(clip.left) * 100.0),
+		);
+	}
+	if animated.blur
+		&& let Some(blur) = finite(pose.blur)
+	{
+		let _ = write!(css, "filter:blur({}px);", css_number(blur.max(0.0)));
+	}
+	css
+}
+
+fn motion_easing(easing: Easing) -> String {
+	match easing {
+		Easing::Linear => "linear".to_owned(),
+		Easing::Out => "cubic-bezier(.2,.8,.2,1)".to_owned(),
+		Easing::In => "cubic-bezier(.5,0,.9,.3)".to_owned(),
+		Easing::InOut => "cubic-bezier(.65,0,.35,1)".to_owned(),
+		Easing::Bezier(x1, y1, x2, y2) => {
+			let y = |v: f32| if v.is_finite() { v } else { 0.0 };
+			format!(
+				"cubic-bezier({},{},{},{})",
+				css_number(fraction(x1)),
+				css_number(y(y1)),
+				css_number(fraction(x2)),
+				css_number(y(y2)),
+			)
+		}
+		Easing::Steps(steps) => format!("steps({})", steps.max(1)),
+		Easing::Spring(spring) => spring_easing(spring),
+	}
+}
+
+fn spring_easing(spring: Spring) -> String {
+	const SAMPLES: u32 = 48;
+	let settle = spring.settle_duration().as_secs_f32();
+	if settle <= 0.0 {
+		return "linear".to_owned();
+	}
+	let mut points = String::from("linear(0");
+	for sample in 1..SAMPLES {
+		let at = settle * sample as f32 / SAMPLES as f32;
+		let _ = write!(points, ",{}", css_number(spring.position(at)));
+	}
+	points.push_str(",1)");
+	points
+}
+
+fn fraction(value: f32) -> f32 {
+	if value.is_finite() {
+		value.clamp(0.0, 1.0)
+	} else {
+		0.0
+	}
+}
+
+fn css_number(value: f32) -> String {
+	let rounded = (value * 1000.0).round() / 1000.0;
+	let text = format!("{rounded:.3}");
+	let text = text.trim_end_matches('0').trim_end_matches('.');
+	if text == "-0" {
+		"0".to_owned()
+	} else {
+		text.to_owned()
+	}
+}
+
+/// Renders a vector [`Drawing`] as an inline `<svg>` [`HtmlElement`] with the
+/// same geometry and stroke rules native backends draw.
+#[must_use]
+pub fn vector_svg(drawing: Option<&Drawing>) -> HtmlElement {
+	let default = Drawing::default();
+	let drawing = drawing.unwrap_or(&default);
+	let alignment = drawing.alignment().svg_keyword();
+	let aspect = match drawing.vector_scaling() {
+		VectorScaling::Fit => format!("{alignment} meet"),
+		VectorScaling::Fill => format!("{alignment} slice"),
+		VectorScaling::Stretch => "none".to_owned(),
+	};
+
+	svg_el()
+		.attr("viewBox", drawing.view_box().to_string())
+		.attr("preserveAspectRatio", aspect)
+		.attr("aria-hidden", "true")
+		.attr("focusable", "false")
+		.children(drawing.paths().iter().map(vector_path))
+}
+
+fn vector_path(path: &VectorPath) -> HtmlElement {
+	let stroke = path.stroke_style();
+	let dashes = stroke.filter(|s| !s.dash_lengths().is_empty()).map(|s| {
+		s.dash_lengths()
+			.iter()
+			.map(f32::to_string)
+			.collect::<Vec<_>>()
+			.join(" ")
+	});
+
+	svg_path()
+		.attr("d", path.data().canonical().to_owned())
+		.attr(
+			"fill",
+			path.fill_paint()
+				.map_or_else(|| "none".to_owned(), paint_css),
+		)
+		.attr_opt(
+			"fill-rule",
+			(path.rule() == FillRule::Evenodd).then_some("evenodd"),
+		)
+		.attr_opt("stroke", stroke.map(|s| paint_css(s.paint())))
+		.attr_opt("stroke-width", stroke.map(|s| s.width().to_string()))
+		.attr_opt("stroke-linecap", stroke.map(line_cap))
+		.attr_opt("stroke-linejoin", stroke.map(line_join))
+		.attr_opt("stroke-miterlimit", stroke.map(|s| s.miter().to_string()))
+		.attr_opt("stroke-dasharray", dashes)
+		.attr_opt(
+			"stroke-dashoffset",
+			stroke
+				.filter(|s| s.dash_offset() != 0.0)
+				.map(|s| s.dash_offset().to_string()),
+		)
+		.attr_opt(
+			"vector-effect",
+			stroke
+				.filter(|s| s.stroke_scaling() == StrokeScaling::Fixed)
+				.map(|_| "non-scaling-stroke"),
+		)
+}
+
+fn paint_css(paint: Paint) -> String {
+	match paint {
+		Paint::Color(color) => color_css(color),
+		Paint::CurrentColor => "currentColor".to_owned(),
+	}
+}
+
+const fn line_cap(stroke: &Stroke) -> &'static str {
+	match stroke.line_cap() {
+		LineCap::Butt => "butt",
+		LineCap::Round => "round",
+		LineCap::Square => "square",
+	}
+}
+
+const fn line_join(stroke: &Stroke) -> &'static str {
+	match stroke.line_join() {
+		LineJoin::Miter => "miter",
+		LineJoin::Round => "round",
+		LineJoin::Bevel => "bevel",
+	}
+}
+
+fn property(css: &mut String, name: &str, value: &str) {
+	let _ = write!(css, "{name}:{value};");
+}
+
+fn write_dimension(css: &mut String, name: &str, value: Dimension, auto: &str) {
+	let _ = match value {
+		Dimension::Auto => write!(css, "{name}:{auto};"),
+		Dimension::Points(v) => write!(css, "{name}:{v}px;"),
+		Dimension::Percent(v) => write!(css, "{name}:{}%;", v * 100.0),
+	};
+}
+
+fn write_color(css: &mut String, name: &str, color: Color) {
+	let _ = write!(css, "{name}:#{:08x};", color.0);
+}
+
+fn edges(css: &mut String, name: &str, rect: Rect<Dimension>, auto: &str) {
+	for (edge, value) in [
+		("top", rect.top),
+		("right", rect.right),
+		("bottom", rect.bottom),
+		("left", rect.left),
+	] {
+		let _ = match value {
+			Dimension::Auto => write!(css, "{name}-{edge}:{auto};"),
+			Dimension::Points(v) => write!(css, "{name}-{edge}:{v}px;"),
+			Dimension::Percent(v) => write!(css, "{name}-{edge}:{}%;", v * 100.0),
+		};
+	}
+}
+
+fn tracks(values: &[TrackSizing]) -> String {
+	if values.is_empty() {
+		return "none".to_owned();
+	}
+	values.iter().map(track).collect::<Vec<_>>().join(" ")
+}
+
+fn track(value: &TrackSizing) -> String {
+	match value {
+		TrackSizing::Auto => "auto".to_owned(),
+		TrackSizing::Points(v) => format!("{v}px"),
+		TrackSizing::Percent(v) => format!("{}%", v * 100.0),
+		TrackSizing::Fraction(v) => format!("{v}fr"),
+		TrackSizing::MinMax(bounds) => {
+			format!("minmax({},{})", track(&bounds.min), track(&bounds.max))
+		}
+	}
+}
+
+const fn direction(value: Direction) -> &'static str {
+	match value {
+		Direction::Ltr => "ltr",
+		Direction::Rtl => "rtl",
+	}
+}
+
+const fn overflow(kind: NativeKind, value: Overflow) -> &'static str {
+	match (kind, value) {
+		(_, Overflow::Hidden) => "hidden",
+		(NativeKind::ScrollView, _) | (_, Overflow::Scroll) => "auto",
+		_ => "visible",
+	}
+}

@@ -234,6 +234,7 @@ pub fn is_value(event: &Event) -> bool {
 			| Event::MutationChanged { .. }
 			| Event::FormChanged { .. }
 			| Event::StateChanged { .. }
+			| Event::ReactiveGraph { .. }
 	)
 }
 
@@ -250,6 +251,7 @@ pub fn is_for_guest(command: &Command) -> bool {
 			| Command::SetQueryData { .. }
 			| Command::SetState { .. }
 			| Command::RequestSnapshot
+			| Command::InspectReactiveGraph
 	)
 }
 

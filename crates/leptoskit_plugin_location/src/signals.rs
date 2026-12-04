@@ -7,9 +7,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ReadSignal;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::ReadSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 use crate::Fix;
 use crate::LocationError;
@@ -156,8 +156,8 @@ mod tests {
 
 	use futures::executor::block_on;
 	use futures::task::noop_waker;
-	use reactive_graph::owner::Owner;
-	use reactive_graph::prelude::Get;
+	use leptoskit_reactive::Get;
+	use leptoskit_reactive::Owner;
 
 	use super::Source;
 	use super::use_geolocation;

@@ -1,0 +1,616 @@
+//! End-to-end integration tests for `leptoskit_web`: HTML escaping, semantic
+//! element rendering, keyed/memoized DOM reconciliation, controlled inputs,
+//! single-pass hydration + `MemorySharedContext` roundtrip, islands, Async SSR
+//! suspense settlement, `MetaContext`, `ErrorBoundary`, `FlightRecorder`
+//! breadcrumbs, and direct Axum 0.8 routing.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use leptoskit_native::Color;
+use leptoskit_native::EventOutcome;
+use leptoskit_native::PathData;
+use leptoskit_native::Role;
+use leptoskit_native::VectorPath;
+use leptoskit_native::ViewBox;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Checkbox;
+use leptoskit_native::components::Heading;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::Vector;
+use leptoskit_native::components::View;
+use leptoskit_native::remember::remember;
+use leptoskit_reactive::Get as _;
+use leptoskit_reactive::GetUntracked as _;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set as _;
+use leptoskit_reactive::flight_recorder;
+use leptoskit_web::HYDRATION_SCRIPT_ID;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::MemoryDom;
+use leptoskit_web::MetaContext;
+use leptoskit_web::RawHtml;
+use leptoskit_web::ShellOptions;
+use leptoskit_web::SsrOptions;
+use leptoskit_web::SuspenseContext;
+use leptoskit_web::compile_element;
+use leptoskit_web::error_boundary;
+use leptoskit_web::error_boundary_catching;
+use leptoskit_web::escape_html_attr;
+use leptoskit_web::escape_html_text;
+use leptoskit_web::escape_json_for_script;
+use leptoskit_web::html;
+use leptoskit_web::hydrate_island_from_json;
+use leptoskit_web::load_split;
+use leptoskit_web::register_island;
+use leptoskit_web::render_document_sync;
+use leptoskit_web::render_element_to_string;
+use leptoskit_web::render_island;
+use leptoskit_web::render_to_string;
+use leptoskit_web::set_meta;
+use leptoskit_web::set_title;
+use leptoskit_web::suspense;
+use leptoskit_web::vdom::VElement;
+use leptoskit_web::vdom::VNode;
+use leptoskit_web::vdom::diff_node;
+use serde::Deserialize;
+use serde::Serialize;
+
+#[test]
+fn xss_escaping_and_raw_html_safety() {
+	assert_eq!(
+		escape_html_text("<script>alert('x') & \"y\"</script>"),
+		"&lt;script&gt;alert('x') &amp; \"y\"&lt;/script&gt;"
+	);
+	assert_eq!(
+		escape_html_attr("a\"b'c<d>e&f"),
+		"a&quot;b&#x27;c&lt;d&gt;e&amp;f"
+	);
+
+	let hostile_json = r#"{"msg":"</script><!--\u2028\u2029<script>"}"#;
+	let safe = escape_json_for_script(hostile_json);
+	assert!(!safe.contains("</script>"), "escaped json: {safe}");
+	assert!(!safe.contains("<!--"), "escaped json: {safe}");
+	assert!(safe.contains("<\\/script>"), "escaped json: {safe}");
+	assert!(safe.contains("<\\!--"), "escaped json: {safe}");
+
+	let node = html::div()
+		.attr("data-payload", "\" onclick=\"alert(1)")
+		.text("<img src=x onerror=alert(1)>")
+		.raw_html(RawHtml::trusted("<b>trusted</b>"));
+	let rendered = node.to_html_string();
+	assert!(rendered.contains("&quot; onclick=&quot;alert(1)"));
+	assert!(rendered.contains("&lt;img src=x onerror=alert(1)&gt;"));
+	assert!(rendered.contains("<b>trusted</b>"));
+}
+
+#[test]
+fn semantic_element_tailwind_and_vector_svg_rendering() {
+	let path = VectorPath::new(PathData::parse("M 0 0 L 10 10 Z").unwrap())
+		.fill(Color::rgba(0x10, 0x20, 0x30, 0xff));
+	let view_box = ViewBox::new(0.0, 0.0, 10.0, 10.0).unwrap();
+
+	let tree = View()
+		.role(Role::Main)
+		.class("p-4 gap-2")
+		.child(View().role(Role::Banner).child(Heading(1, "Dashboard")))
+		.child(
+			View()
+				.role(Role::Region)
+				.aria_label("Login")
+				.child(Text("Email").id("email-lbl"))
+				.child(
+					TextInput()
+						.id("email-field")
+						.value("alice@example.com")
+						.aria_labelled_by(["email-lbl"]),
+				),
+		)
+		.child(Vector(view_box).path(path).aria_label("Logo"));
+
+	let html = render_element_to_string(tree);
+	assert!(html.contains("<style data-lk-styles>"), "{html}");
+	assert!(html.contains("<main "), "{html}");
+	assert!(html.contains("<header "), "{html}");
+	assert!(html.contains("<h1 "), "{html}");
+	assert!(html.contains("<section "), "{html}");
+	assert!(html.contains("<label "), "{html}");
+	assert!(html.contains("for=\"email-field\""), "{html}");
+	assert!(html.contains("value=\"alice@example.com\""), "{html}");
+	assert!(html.contains("<svg "), "{html}");
+	assert!(html.contains("viewBox=\"0 0 10 10\""), "{html}");
+	assert!(html.contains("fill=\"#102030ff\""), "{html}");
+	assert!(
+		!html.contains("role=\"main\""),
+		"implied role omitted: {html}"
+	);
+}
+
+#[test]
+fn memory_dom_reactive_updates_preserve_nodes_and_remember_state() {
+	let owner = Owner::new();
+	let count = owner.with(|| RwSignal::new(1_u32));
+	let dom = MemoryDom::new();
+
+	let handle = dom.mount_element(move || {
+		let seen = remember(|| 0_u32);
+		let current = count.get();
+		let renders = seen.get_untracked() + 1;
+		seen.set(renders);
+		View()
+			.test_id("root")
+			.child(Text(format!("count={current},renders={renders}")).test_id("label"))
+	});
+
+	let initial_root = dom.root_id().unwrap();
+	let initial_label = dom.find_by_testid("label").unwrap();
+	assert!(dom.to_html().contains("count=1,renders=1"));
+
+	count.set(2);
+	assert!(dom.to_html().contains("count=2,renders=2"));
+	// Same DOM node IDs reused in place!
+	assert_eq!(dom.root_id().unwrap(), initial_root);
+	assert_eq!(dom.find_by_testid("label").unwrap(), initial_label);
+	assert!(dom.stats().text_updates >= 1);
+
+	handle.dispose();
+	// After dispose, updates no longer re-run the unmounted render effect.
+	let commits_before = dom.stats().commits;
+	count.set(3);
+	assert_eq!(dom.stats().commits, commits_before);
+}
+
+#[test]
+fn keyed_reconciliation_reuses_nodes_and_minimizes_moves() {
+	let owner = Owner::new();
+	let items = owner.with(|| RwSignal::new(vec!["a", "b", "c", "d"]));
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		let list = items.get();
+		let mut root = View().test_id("list");
+		for item in list {
+			root = root.child(
+				View()
+					.key(item)
+					.test_id(format!("row-{item}"))
+					.child(Text(item)),
+			);
+		}
+		root
+	});
+
+	let row_a = dom.find_by_testid("row-a").unwrap();
+	let row_b = dom.find_by_testid("row-b").unwrap();
+	let row_c = dom.find_by_testid("row-c").unwrap();
+	let row_d = dom.find_by_testid("row-d").unwrap();
+	let created_before = dom.stats().nodes_created;
+
+	// Move only "d" to the front: a, b, c stay in increasing order (LIS length 3),
+	// so only 1 node moves and 0 new nodes are created!
+	items.set(vec!["d", "a", "b", "c"]);
+
+	assert_eq!(dom.find_by_testid("row-a").unwrap(), row_a);
+	assert_eq!(dom.find_by_testid("row-b").unwrap(), row_b);
+	assert_eq!(dom.find_by_testid("row-c").unwrap(), row_c);
+	assert_eq!(dom.find_by_testid("row-d").unwrap(), row_d);
+	assert_eq!(dom.stats().nodes_created, created_before);
+	assert_eq!(dom.stats().nodes_moved, 1);
+
+	let list_id = dom.find_by_testid("list").unwrap();
+	assert_eq!(dom.children_of(list_id), vec![row_d, row_a, row_b, row_c]);
+}
+
+#[test]
+fn memo_hash_short_circuits_diff_node() {
+	let make = |version: u64, text: &str| {
+		let mut el = VElement::new("div");
+		el.memo_hash = Some(version);
+		el.children.push(VNode::Text(text.to_owned()));
+		VNode::Element(Box::new(el))
+	};
+
+	let a = make(42, "original");
+	let b_same_memo = make(42, "ignored because memo matched");
+	assert!(diff_node(&a, &b_same_memo).is_none());
+
+	let c_diff_memo = make(43, "changed");
+	assert!(diff_node(&a, &c_diff_memo).is_some());
+}
+
+#[test]
+fn controlled_inputs_event_bubbling_and_disabled_guards() {
+	let owner = Owner::new();
+	let text = owner.with(|| RwSignal::new("ok".to_owned()));
+	let checked = owner.with(|| RwSignal::new(false));
+	let outer_clicks = Arc::new(AtomicUsize::new(0));
+	let inner_clicks = Arc::new(AtomicUsize::new(0));
+	let outer_clicks_c = Arc::clone(&outer_clicks);
+	let inner_clicks_c = Arc::clone(&inner_clicks);
+
+	let dom = MemoryDom::new();
+	let _handle = dom.mount_element(move || {
+		let outer_c = Arc::clone(&outer_clicks_c);
+		let inner_c = Arc::clone(&inner_clicks_c);
+		View()
+			.on_press(move || {
+				outer_c.fetch_add(1, Ordering::SeqCst);
+			})
+			.child(Button("Tap").test_id("btn").on_press(move || {
+				inner_c.fetch_add(1, Ordering::SeqCst);
+			}))
+			.child(Button("Locked").test_id("disabled-btn").enabled(false))
+			.child(
+				TextInput()
+					.test_id("name")
+					.aria_label("Name")
+					.value(text.get())
+					.on_change(move |proposed| {
+						// Reject digits: controlled input must restore committed value.
+						if proposed.chars().all(char::is_alphabetic) {
+							text.set(proposed.to_owned());
+						}
+					}),
+			)
+			.child(
+				Checkbox(checked.get())
+					.test_id("agree")
+					.aria_label("Agree")
+					.on_toggle(move |next| checked.set(next)),
+			)
+	});
+
+	// Clicking inner button handles event and stops propagation to outer View.
+	let btn = dom.find_by_testid("btn").unwrap();
+	assert_eq!(dom.dispatch_click(btn), EventOutcome::Handled);
+	assert_eq!(inner_clicks.load(Ordering::SeqCst), 1);
+	assert_eq!(outer_clicks.load(Ordering::SeqCst), 0);
+
+	// Clicking disabled button is ignored completely.
+	let disabled = dom.find_by_testid("disabled-btn").unwrap();
+	assert_eq!(dom.dispatch_click(disabled), EventOutcome::Unhandled);
+	assert_eq!(outer_clicks.load(Ordering::SeqCst), 0);
+
+	// Controlled input accepts alphabetic text and rejects digits.
+	let input = dom.find_by_testid("name").unwrap();
+	dom.dispatch_input(input, "hello");
+	assert_eq!(text.get_untracked(), "hello");
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("hello"));
+
+	dom.dispatch_input(input, "12345");
+	assert_eq!(text.get_untracked(), "hello");
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("hello"));
+
+	// Controlled checkbox toggles state cleanly.
+	let checkbox = dom.find_by_testid("agree").unwrap();
+	dom.dispatch_toggle(checkbox, true);
+	assert!(checked.get_untracked());
+	assert_eq!(dom.node_prop(checkbox, "checked").as_deref(), Some("true"));
+}
+
+#[test]
+fn single_pass_hydration_reuses_nodes_and_replays_shared_context() {
+	// 1. Server render writes hydration payload slot 0 via SharedContext.
+	let options = SsrOptions::new(ShellOptions::new("demo_app"));
+	let ssr = render_document_sync(
+		&options,
+		|| {},
+		|| {
+			let shared = Owner::current_shared_context().expect("ssr shared context");
+			let id = shared.next_id();
+			shared.write_data(id, r#""server-seeded""#.to_owned());
+			html::div()
+				.attr("data-testid", "greeting")
+				.text("server-seeded")
+				.into()
+		},
+	);
+	assert!(ssr.html.contains(HYDRATION_SCRIPT_ID), "{}", ssr.html);
+	assert_eq!(ssr.hydration_entries, 1);
+
+	// Extract payload JSON between script tags.
+	let marker = format!("id=\"{HYDRATION_SCRIPT_ID}\" type=\"application/json\">");
+	let start = ssr.html.find(&marker).unwrap() + marker.len();
+	let end = ssr.html[start..].find("</script>").unwrap() + start;
+	let payload_json = &ssr.html[start..end];
+
+	// 2. Seed MemoryDom with the server VNode and hydrate.
+	let dom = MemoryDom::new();
+	let initial = compile_element(View().test_id("greeting").child(Text("server-seeded"))).root;
+	dom.seed_from_vnode(&initial);
+	let original_root = dom.root_id().unwrap();
+
+	let hydrated_value = Arc::new(parking_lot::Mutex::new(String::new()));
+	let hydrated_value_c = Arc::clone(&hydrated_value);
+	let _handle = dom.hydrate(Some(payload_json), move || {
+		let shared = Owner::current_shared_context().expect("hydrate shared context");
+		if shared.is_hydrating() {
+			let id = shared.next_id();
+			if let Some(raw) = shared.read_data(id) {
+				let parsed: String = serde_json::from_str(&raw).unwrap();
+				*hydrated_value_c.lock() = parsed;
+			}
+		}
+		let current = hydrated_value_c.lock().clone();
+		compile_element(View().test_id("greeting").child(Text(current))).root
+	});
+
+	assert_eq!(*hydrated_value.lock(), "server-seeded");
+	assert_eq!(dom.root_id().unwrap(), original_root);
+	assert_eq!(dom.stats().hydration_mismatches, 0);
+	assert!(dom.stats().nodes_reused >= 2);
+}
+
+#[test]
+fn hydration_mismatch_records_flight_recorder_breadcrumb() {
+	flight_recorder::set_enabled(true);
+	flight_recorder::clear();
+
+	let dom = MemoryDom::new();
+	let mut server_el = VElement::new("section");
+	server_el.children.push(VNode::Text("old".to_owned()));
+	dom.seed_from_vnode(&VNode::Element(Box::new(server_el)));
+
+	let _handle = dom.hydrate(None, || {
+		let mut client_el = VElement::new("article");
+		client_el.children.push(VNode::Text("new".to_owned()));
+		VNode::Element(Box::new(client_el))
+	});
+
+	assert_eq!(dom.stats().hydration_mismatches, 1);
+	assert!(dom.to_html().contains("<article>new</article>"));
+
+	let trail = flight_recorder::snapshot();
+	assert!(
+		trail
+			.iter()
+			.any(|ev| ev.tag.as_deref() == Some("dom.hydration_mismatch")),
+		"expected dom.hydration_mismatch breadcrumb in {trail:?}"
+	);
+}
+
+#[test]
+fn islands_serialize_and_hydrate_from_json() {
+	#[derive(Serialize, Deserialize)]
+	struct CounterProps {
+		initial: i32,
+	}
+
+	register_island("TestCounterIsland", |props: CounterProps| {
+		let mut el = VElement::new("button");
+		el.children
+			.push(VNode::Text(format!("Count: {}", props.initial)));
+		VNode::Element(Box::new(el))
+	});
+
+	let ssr_node = render_island(
+		"TestCounterIsland",
+		&CounterProps { initial: 7 },
+		true,
+		VNode::Text("Count: 7".to_owned()),
+	);
+	let markup = ssr_node.to_html_string();
+	assert!(markup.contains("<lk-island "), "{markup}");
+	assert!(
+		markup.contains("data-lk-island=\"TestCounterIsland\""),
+		"{markup}"
+	);
+	assert!(markup.contains("data-lk-lazy=\"true\""), "{markup}");
+	assert!(markup.contains("Count: 7"), "{markup}");
+
+	let hydrated = hydrate_island_from_json("TestCounterIsland", r#"{"initial":42}"#).unwrap();
+	assert_eq!(hydrated.to_html_string(), "<button>Count: 42</button>");
+}
+
+#[test]
+fn error_boundary_and_fallible_split_loader() {
+	let recovered = error_boundary(
+		|| -> Result<HtmlNode, &'static str> { Err("boom") },
+		|err| html::p().text(format!("recovered: {err}")).into(),
+	);
+	assert_eq!(recovered.to_html_string(), "<p>recovered: boom</p>");
+
+	let caught = error_boundary_catching(
+		|| -> HtmlNode { panic!("kaboom") },
+		|msg| html::span().text(format!("caught: {msg}")).into(),
+	);
+	assert_eq!(caught.to_html_string(), "<span>caught: kaboom</span>");
+
+	let rt = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.unwrap();
+	let err = rt
+		.block_on(load_split("chart_chunk", async {
+			Err::<(), &str>("network offline")
+		}))
+		.unwrap_err();
+	assert_eq!(err.chunk, "chart_chunk");
+	assert!(err.to_string().contains("network offline"));
+}
+
+#[cfg(feature = "ssr")]
+#[tokio::test]
+async fn async_ssr_waits_for_suspense_flushes_meta_and_csp_nonces() {
+	let loaded = Arc::new(parking_lot::Mutex::new(None::<String>));
+	let loaded_for_app = Arc::clone(&loaded);
+	let started = Arc::new(AtomicUsize::new(0));
+	let started_for_app = Arc::clone(&started);
+
+	let options = SsrOptions::new(
+		ShellOptions::new("cloud_app")
+			.site_pkg_dir("admin/pkg")
+			.islands(true)
+			.csp_nonce("nonce-xyz-123")
+			.lang("en-GB"),
+	)
+	.timeout(Duration::from_secs(2));
+
+	let output = leptoskit_web::render_document_async(&options, move || {
+		set_title("Async SSR Page");
+		set_meta("description", "Zero-Tachys SSR");
+		if let Some(meta) = MetaContext::current() {
+			meta.set_html_attr("data-theme", "dark");
+			meta.set_body_class("app-body");
+		}
+
+		let loaded_inner = Arc::clone(&loaded_for_app);
+		let started_inner = Arc::clone(&started_for_app);
+		suspense(
+			|| html::p().text("Loading...").into(),
+			move || {
+				if let Some(data) = loaded_inner.lock().clone() {
+					return html::main()
+						.child(HtmlNode::native(View().class("p-2").child(Text(data))))
+						.into();
+				}
+				if started_inner.fetch_add(1, Ordering::SeqCst) == 0
+					&& let Some(ctx) = SuspenseContext::current()
+				{
+					let guard = ctx.increment();
+					let shared = Owner::current_shared_context();
+					let slot = Arc::clone(&loaded_inner);
+					tokio::spawn(async move {
+						tokio::time::sleep(Duration::from_millis(25)).await;
+						*slot.lock() = Some("Settled From Async".to_owned());
+						if let Some(shared) = shared {
+							let id = shared.next_id();
+							shared.write_data(id, r#""Settled From Async""#.to_owned());
+						}
+						drop(guard);
+					});
+				}
+				html::p().text("Pending").into()
+			},
+		)
+	})
+	.await;
+
+	assert!(output.settled);
+	assert_eq!(output.hydration_entries, 1);
+	assert!(
+		output
+			.html
+			.starts_with("<!DOCTYPE html><html lang=\"en-GB\" data-theme=\"dark\">")
+	);
+	assert!(
+		output.html.contains("<title>Async SSR Page</title>"),
+		"{}",
+		output.html
+	);
+	assert!(
+		output.html.contains("content=\"Zero-Tachys SSR\""),
+		"{}",
+		output.html
+	);
+	assert!(
+		output.html.contains("class=\"app-body\""),
+		"{}",
+		output.html
+	);
+	assert!(
+		output.html.contains("nonce=\"nonce-xyz-123\""),
+		"{}",
+		output.html
+	);
+	assert!(output.html.contains("hydrate_islands"), "{}", output.html);
+	assert!(
+		output.html.contains("/admin/pkg/cloud_app.js"),
+		"{}",
+		output.html
+	);
+	assert!(
+		output.html.contains("Settled From Async"),
+		"{}",
+		output.html
+	);
+	assert!(!output.html.contains("Loading..."), "{}", output.html);
+}
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn axum_router_handles_ssr_params_headers_and_redirects() {
+	use axum::Router;
+	use axum::body::Body;
+	use axum::http::HeaderName;
+	use axum::http::HeaderValue;
+	use axum::http::Request;
+	use axum::http::StatusCode;
+	use http_body_util::BodyExt as _;
+	use leptoskit_web::LeptoskitRoutes as _;
+	use leptoskit_web::RequestParts;
+	use leptoskit_web::ResponseOptions;
+	use leptoskit_web::axum::normalize_axum_path;
+	use leptoskit_web::redirect;
+	use tower::ServiceExt as _;
+
+	assert_eq!(
+		normalize_axum_path("/users/:id/files/*rest"),
+		"/users/{id}/files/{*rest}"
+	);
+	assert_eq!(normalize_axum_path("/"), "/");
+
+	let options = SsrOptions::new(ShellOptions::new("my_app"));
+	let app = Router::new().leptoskit_routes(options, &["/", "/users/:id", "/old"], || {
+		let parts = RequestParts::current().expect("RequestParts in SSR context");
+		match parts.path() {
+			"/old" => {
+				redirect("/new");
+				html::div().text("redirecting").into()
+			}
+			path => {
+				if let Some(resp) = ResponseOptions::current() {
+					resp.set_status(StatusCode::ACCEPTED);
+					resp.insert_header(
+						HeaderName::from_static("x-leptoskit"),
+						HeaderValue::from_static("zero-tachys"),
+					);
+				}
+				html::h1().text(format!("Path: {path}")).into()
+			}
+		}
+	});
+
+	// Parameterized route returns custom status, header, and rendered HTML.
+	let response = app
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/users/42")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::ACCEPTED);
+	assert_eq!(
+		response.headers().get("x-leptoskit").unwrap(),
+		"zero-tachys"
+	);
+	let body = response.into_body().collect().await.unwrap().to_bytes();
+	let html = String::from_utf8(body.to_vec()).unwrap();
+	assert!(html.contains("<h1>Path: /users/42</h1>"), "{html}");
+
+	// Redirect route emits 302 Found + Location header.
+	let redir = app
+		.oneshot(Request::builder().uri("/old").body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(redir.status(), StatusCode::FOUND);
+	assert_eq!(redir.headers().get("location").unwrap(), "/new");
+}
+
+#[test]
+fn render_to_string_renders_fragment_cleanly() {
+	let rendered = render_to_string(|| {
+		HtmlNode::fragment([
+			html::h2().text("Hello").into(),
+			html::p().text("World").into(),
+		])
+	});
+	assert_eq!(rendered, "<h2>Hello</h2><p>World</p>");
+}

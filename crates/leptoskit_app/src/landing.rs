@@ -1125,7 +1125,7 @@ fn footer(mode: Mode) -> Element {
 
 #[cfg(test)]
 mod tests {
-	use reactive_graph::owner::Owner;
+	use leptoskit_reactive::Owner;
 
 	use super::*;
 

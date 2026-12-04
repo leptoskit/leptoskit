@@ -16,6 +16,7 @@ use crate::Commit;
 use crate::Event;
 use crate::Node;
 use crate::NodeRef;
+use crate::ReactiveGraphSnapshot;
 use crate::RpcAttempt;
 use crate::SessionId;
 use crate::SessionInfo;
@@ -58,6 +59,9 @@ pub struct SessionView {
 	/// The latest rpc attempts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub rpc: Vec<RpcAttempt>,
+	/// The latest causal reactive graph and flight recorder snapshot.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reactive_graph: Option<ReactiveGraphSnapshot>,
 }
 
 impl SessionView {
@@ -95,6 +99,7 @@ impl SessionView {
 				}
 			}
 			Event::Picked { .. } => {}
+			Event::ReactiveGraph { graph } => self.reactive_graph = Some((**graph).clone()),
 		}
 	}
 
@@ -122,6 +127,7 @@ impl SessionView {
 		self.calls.clone_from(&snapshot.calls);
 
 		self.rpc.clone_from(&snapshot.rpc);
+		self.reactive_graph = snapshot.reactive_graph.as_deref().cloned();
 		self.commits.clear();
 	}
 }
@@ -295,6 +301,7 @@ mod tests {
 				state: Vec::new(),
 				calls: Vec::new(),
 				rpc: Vec::new(),
+				reactive_graph: None,
 			},
 		}
 	}

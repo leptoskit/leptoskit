@@ -14,7 +14,7 @@ description = "Typed translations for leptoskit in the style of Flutter's gen_l1
 
 [dependencies]
 intl_pluralrules = { workspace = true }
-reactive_graph = { workspace = true }
+leptoskit_reactive = { workspace = true }
 thiserror = { workspace = true }
 unic-langid = { workspace = true }
 

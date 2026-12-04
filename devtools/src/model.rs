@@ -942,6 +942,7 @@ pub(crate) mod tests {
 				state: Vec::new(),
 				calls: Vec::new(),
 				rpc: Vec::new(),
+				reactive_graph: None,
 			},
 		}
 	}

@@ -101,6 +101,24 @@ pub struct Session {
 	/// What signed in, such as "Firefox on macOS", for the list of devices.
 	#[db(max_len = 200)]
 	pub device: String,
+	/// The `User-Agent` it was last used with, which the list of devices
+	/// reads the browser, its version, and the operating system from.
+	#[db(max_len = 512, private)]
+	pub user_agent: Option<String>,
+	/// The IP address it was last used from.
+	#[db(max_len = 45, private)]
+	pub ip_address: Option<String>,
+	/// The city that address was in, when the server knew.
+	#[db(max_len = 100, private)]
+	pub city: Option<String>,
+	/// That address's country, as its ISO 3166-1 alpha-2 code.
+	#[db(max_len = 2, private)]
+	pub country: Option<String>,
+	/// The browser's device key, which it keeps in a cookie across its
+	/// sign-ins, so a new browser can be told from one that signed in
+	/// before. `None` for a native app.
+	#[db(secret)]
+	pub device_hash: Option<Vec<u8>>,
 	/// When it was signed out or revoked.
 	pub revoked_at: Option<Timestamp>,
 	#[db(created_at)]

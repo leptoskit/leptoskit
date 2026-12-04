@@ -187,7 +187,7 @@ fn refreshing_bindings_sends_only_the_labels_that_changed() {
 	use crate::reactive::RwSignal;
 	use crate::reactive::Set as _;
 
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let marked = RwSignal::new(false);
 	let rows = |marked: RwSignal<bool>| {
@@ -235,7 +235,7 @@ fn refreshing_bindings_sends_only_the_labels_that_changed() {
 fn a_refresh_reads_only_the_bindings_whose_signals_changed() {
 	use crate::reactive::RwSignal;
 
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let first = RwSignal::new(0);
 	let second = RwSignal::new(0);
@@ -277,7 +277,7 @@ fn a_refresh_reads_only_the_bindings_whose_signals_changed() {
 fn a_label_built_again_follows_the_signal_it_reads_now() {
 	use crate::reactive::RwSignal;
 
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let first = RwSignal::new(0);
 	let second = RwSignal::new(10);
@@ -830,7 +830,7 @@ fn render_phases() {
 		warm.update(cards(true), &mut NullHost);
 	});
 
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let open = crate::reactive::RwSignal::new(true);
 	let mut screen = Tree::default();
@@ -957,7 +957,7 @@ fn texts(host: &RecordedHost) -> Vec<String> {
 
 #[test]
 fn a_binding_settles_without_recreating_its_siblings() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let count = crate::reactive::RwSignal::new(0);
 	let mut tree = Tree::default();
@@ -990,7 +990,7 @@ fn a_binding_settles_without_recreating_its_siblings() {
 
 #[test]
 fn a_list_region_replaces_its_rows_and_leaves_the_rest_of_the_screen() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let items = crate::reactive::RwSignal::new(vec!["a".to_owned(), "b".to_owned()]);
 	let mut tree = Tree::default();
@@ -1030,7 +1030,7 @@ fn a_list_region_replaces_its_rows_and_leaves_the_rest_of_the_screen() {
 
 #[test]
 fn show_drops_its_child_without_touching_the_sibling() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let open = crate::reactive::RwSignal::new(true);
 	let mut tree = Tree::default();
@@ -1089,7 +1089,7 @@ fn a_region_splice_sends_only_its_own_subtree() {
 			self.0.push("commit".into());
 		}
 	}
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let items = crate::reactive::RwSignal::new(vec![1_u32, 2, 3]);
 	let open = crate::reactive::RwSignal::new(true);
@@ -1519,7 +1519,7 @@ fn a_list_with_a_row_that_is_not_memoized_is_always_built() {
 
 #[test]
 fn a_list_kept_whole_still_follows_its_rows_bound_values() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let count = crate::reactive::RwSignal::new(0);
 	let screen = move || {
@@ -1616,7 +1616,7 @@ fn a_repeated_memo_builds_its_second_copy() {
 
 #[test]
 fn a_kept_row_still_follows_its_bound_values() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let count = crate::reactive::RwSignal::new(0);
 	let screen = move || {
@@ -1637,7 +1637,7 @@ fn a_kept_row_still_follows_its_bound_values() {
 
 #[test]
 fn a_memo_around_a_list_is_always_built() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.set();
 	let builds = Arc::new(AtomicI32::new(0));
 	let screen = {

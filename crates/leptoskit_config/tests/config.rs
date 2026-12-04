@@ -1273,13 +1273,23 @@ fn the_auth_table_names_secrets_by_variable() {
 	let config = load(
 		"auth_custom",
 		"[auth]\napp_name = \"Notes\"\norigin = \"https://notes.example\"\nclient_ip_header = \
-		 \"fly-client-ip\"\nidle_days = 7\nabsolute_days = 30\n\n[auth.mail]\nfrom = \"Notes \
+		 \"fly-client-ip\"\nlocation_headers = \"cloudflare\"\nidle_days = 7\nabsolute_days = \
+		 30\n\n[auth.mail]\nfrom = \"Notes \
 		 <hi@notes.example>\"\nsmtp_url_env = \"SMTP_URL\"\n",
 	)
 	.expect("load");
 	let auth = config.auth.expect("auth");
 	assert_eq!(auth.app_name.as_deref(), Some("Notes"));
 	assert_eq!(auth.mail.smtp_url_env.as_deref(), Some("SMTP_URL"));
+	assert_eq!(
+		auth.location_headers,
+		Some(leptoskit_config::AuthLocationHeaders::Cloudflare)
+	);
+	assert!(auth.new_sign_in_email, "on unless turned off");
+	let quiet = load("auth_quiet", "[auth]\nnew_sign_in_email = false\n").expect("load");
+	assert!(!quiet.auth.expect("auth").new_sign_in_email);
+	let unknown = load("auth_edge", "[auth]\nlocation_headers = \"akamai\"\n");
+	assert!(unknown.is_err(), "only known edges are read");
 
 	for origin in [
 		"http://localhost:3000",

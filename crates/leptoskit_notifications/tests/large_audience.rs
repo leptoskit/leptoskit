@@ -403,12 +403,12 @@ impl Service {
 
 		let rows = self
 			.count(format!(
-				"SELECT count(*) FROM notifications WHERE send_key = '{key}'"
+				"SELECT count(*) FROM notification_messages WHERE send_key = '{key}'"
 			))
 			.await;
 		let distinct = self
 			.count(format!(
-				"SELECT count(DISTINCT person) FROM notifications WHERE send_key = '{key}'"
+				"SELECT count(DISTINCT person) FROM notification_messages WHERE send_key = '{key}'"
 			))
 			.await;
 		assert_eq!(
@@ -420,7 +420,7 @@ impl Service {
 		let missed = self
 			.count(format!(
 				"SELECT count(*) FROM ({audience_sql}) a WHERE NOT EXISTS (SELECT 1 FROM \
-				 notifications n WHERE n.send_key = '{key}' AND n.person = a.person)"
+				 notification_messages n WHERE n.send_key = '{key}' AND n.person = a.person)"
 			))
 			.await;
 		assert_eq!(
@@ -430,8 +430,8 @@ impl Service {
 
 		let strays = self
 			.count(format!(
-				"SELECT count(*) FROM notifications WHERE send_key = '{key}' AND person NOT IN \
-				 ({audience_sql})"
+				"SELECT count(*) FROM notification_messages WHERE send_key = '{key}' AND person \
+				 NOT IN ({audience_sql})"
 			))
 			.await;
 		assert_eq!(
@@ -441,8 +441,8 @@ impl Service {
 
 		let live = self
 			.count(format!(
-				"SELECT count(*) FROM notifications WHERE send_key = '{key}' AND cancelled_at IS \
-				 NOT NULL"
+				"SELECT count(*) FROM notification_messages WHERE send_key = '{key}' AND \
+				 cancelled_at IS NOT NULL"
 			))
 			.await;
 		assert_eq!(live, 0, "{key}: a completed send cancels nothing");
@@ -476,8 +476,8 @@ impl Service {
 
 		let unwoken = self
 			.count(format!(
-				"SELECT count(*) FROM notifications n WHERE n.send_key = '{key}' AND NOT EXISTS \
-				 (SELECT 1 FROM wakes w WHERE w.person = n.person)"
+				"SELECT count(*) FROM notification_messages n WHERE n.send_key = '{key}' AND NOT \
+				 EXISTS (SELECT 1 FROM notification_wakes w WHERE w.person = n.person)"
 			))
 			.await;
 		assert_eq!(unwoken, 0, "{key}: people reached and never woken");
@@ -588,7 +588,9 @@ async fn everyone_send_reaches_each_once(service: Service, count: usize) {
 		"a dry run walks the whole registry and counts it"
 	);
 	assert_eq!(
-		service.count("SELECT count(*) FROM notifications").await,
+		service
+			.count("SELECT count(*) FROM notification_messages")
+			.await,
 		1,
 		"a dry run writes nothing"
 	);
@@ -605,7 +607,8 @@ async fn everyone_send_reaches_each_once(service: Service, count: usize) {
 
 	let reached = service
 		.count(format!(
-			"SELECT count(*) FROM notifications WHERE send_key = 'to-everyone' AND person = {}",
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'to-everyone' AND person \
+			 = {}",
 			service.sql.uuid(stranger)
 		))
 		.await;
@@ -624,14 +627,14 @@ async fn a_duplicated_step_doubles_nothing(service: Service) {
 
 	service.run_step("twice", 0).await;
 	let after_one = service
-		.count("SELECT count(*) FROM notifications WHERE send_key = 'twice'")
+		.count("SELECT count(*) FROM notification_messages WHERE send_key = 'twice'")
 		.await;
 	assert_eq!(after_one, 500, "a step delivers one batch");
 
 	// The same step again, as a retried job would run it.
 	service.run_step("twice", 0).await;
 	let after_two = service
-		.count("SELECT count(*) FROM notifications WHERE send_key = 'twice'")
+		.count("SELECT count(*) FROM notification_messages WHERE send_key = 'twice'")
 		.await;
 	assert_eq!(
 		after_two, 1_000,
@@ -639,10 +642,10 @@ async fn a_duplicated_step_doubles_nothing(service: Service) {
 	);
 
 	let rows = service
-		.count("SELECT count(*) FROM notifications WHERE send_key = 'twice'")
+		.count("SELECT count(*) FROM notification_messages WHERE send_key = 'twice'")
 		.await;
 	let distinct = service
-		.count("SELECT count(DISTINCT person) FROM notifications WHERE send_key = 'twice'")
+		.count("SELECT count(DISTINCT person) FROM notification_messages WHERE send_key = 'twice'")
 		.await;
 	assert_eq!(rows, distinct, "no one holds two rows");
 
@@ -681,8 +684,8 @@ async fn a_duplicated_step_doubles_nothing(service: Service) {
 	);
 	let woken = service
 		.count(
-			"SELECT count(*) FROM wakes WHERE person IN (SELECT person FROM notifications WHERE \
-			 send_key = 'twice')",
+			"SELECT count(*) FROM notification_wakes WHERE person IN (SELECT person FROM \
+			 notification_messages WHERE send_key = 'twice')",
 		)
 		.await;
 	assert_eq!(woken, rows, "everyone reached so far is woken once");
@@ -722,7 +725,7 @@ async fn a_replayed_walk_doubles_nothing(service: Service) {
 
 	assert_eq!(
 		service
-			.count("SELECT count(*) FROM notifications WHERE send_key = 'replayed'")
+			.count("SELECT count(*) FROM notification_messages WHERE send_key = 'replayed'")
 			.await,
 		2_000
 	);
@@ -730,7 +733,7 @@ async fn a_replayed_walk_doubles_nothing(service: Service) {
 	// As a crash after the rows committed and before the cursor did would
 	// leave it.
 	service
-		.read("UPDATE sends SET \"cursor\" = NULL WHERE idempotency_key = 'replayed'")
+		.read("UPDATE notification_sends SET \"cursor\" = NULL WHERE idempotency_key = 'replayed'")
 		.await;
 
 	for step in 100..120 {
@@ -772,10 +775,13 @@ async fn concurrent_duplicate_steps_never_double_anyone(service: Service) {
 		);
 
 		let rows = service
-			.count("SELECT count(*) FROM notifications WHERE send_key = 'racing'")
+			.count("SELECT count(*) FROM notification_messages WHERE send_key = 'racing'")
 			.await;
 		let distinct = service
-			.count("SELECT count(DISTINCT person) FROM notifications WHERE send_key = 'racing'")
+			.count(
+				"SELECT count(DISTINCT person) FROM notification_messages WHERE send_key = \
+				 'racing'",
+			)
 			.await;
 		assert_eq!(
 			rows, distinct,
@@ -937,7 +943,7 @@ async fn cancelling_mid_fanout_cancels_every_row_written(service: Service) {
 	}
 
 	let written = service
-		.count("SELECT count(*) FROM notifications WHERE send_key = 'stopped'")
+		.count("SELECT count(*) FROM notification_messages WHERE send_key = 'stopped'")
 		.await;
 	assert_eq!(written, 2_000, "four batches delivered");
 	assert_eq!(
@@ -959,8 +965,8 @@ async fn cancelling_mid_fanout_cancels_every_row_written(service: Service) {
 	assert_eq!(
 		service
 			.count(
-				"SELECT count(*) FROM notifications WHERE send_key = 'stopped' AND cancelled_at \
-				 IS NULL"
+				"SELECT count(*) FROM notification_messages WHERE send_key = 'stopped' AND \
+				 cancelled_at IS NULL"
 			)
 			.await,
 		0,
@@ -974,7 +980,7 @@ async fn cancelling_mid_fanout_cancels_every_row_written(service: Service) {
 
 	assert_eq!(
 		service
-			.count("SELECT count(*) FROM notifications WHERE send_key = 'stopped'")
+			.count("SELECT count(*) FROM notification_messages WHERE send_key = 'stopped'")
 			.await,
 		2_000,
 		"the cancelled fanout wrote nothing more"

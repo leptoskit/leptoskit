@@ -1143,7 +1143,7 @@ fn focused_and_scrolled_nodes_serialize_their_renderer_directives() {
 fn a_focus_request_is_written_where_the_browser_can_carry_it_out() {
 	use leptoskit_native::FocusRequest;
 
-	let page = reactive_graph::owner::Owner::new().with(|| {
+	let page = leptoskit_native::reactive::Owner::new().with(|| {
 		let to_code = FocusRequest::new();
 		let before = render(TextInput().aria_label("Code").focus_on(to_code)).to_html();
 		assert!(!before.contains("data-lk-focus-request"), "{before}");
@@ -1169,7 +1169,7 @@ fn a_reveal_is_written_where_the_browser_can_carry_it_out() {
 	use leptoskit_native::Reveal;
 	use leptoskit_native::ScrollAlign;
 
-	let page = reactive_graph::owner::Owner::new().with(|| {
+	let page = leptoskit_native::reactive::Owner::new().with(|| {
 		let to_notice = Reveal::new();
 		let before = render(Text("Saved.").reveal_on(to_notice, ScrollAlign::Center)).to_html();
 		assert!(!before.contains("data-lk-reveal"), "{before}");

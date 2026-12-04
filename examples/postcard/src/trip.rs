@@ -1,8 +1,8 @@
 //! What the postcard says about the trip: reactive values the controls
 //! change and every message reads.
 
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::Update;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Update;
 
 /// Where the postcard is sent from.
 pub const PLACE: &str = "Lisbon";

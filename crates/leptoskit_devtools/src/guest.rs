@@ -226,7 +226,7 @@ impl<T: Transport> Agent<T> {
 		let mut render = false;
 
 		for command in commands {
-			if command == Command::RequestSnapshot {
+			if command == Command::RequestSnapshot || command == Command::InspectReactiveGraph {
 				self.resend.set(true);
 				self.changed.set(true);
 				continue;

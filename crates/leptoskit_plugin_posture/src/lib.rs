@@ -460,7 +460,12 @@ fn read_flag(value: u32) -> Result<Option<bool>, Error> {
 	}
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "guest")))]
+#[cfg(all(
+	target_arch = "wasm32",
+	target_os = "unknown",
+	feature = "web",
+	not(feature = "guest")
+))]
 pub mod web;
 
 /// Cached guest client using the binary bridge.

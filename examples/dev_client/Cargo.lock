@@ -803,7 +803,6 @@ dependencies = [
  "leptoskit_plugin_dev_client",
  "leptoskit_router",
  "leptoskit_testing",
- "reactive_graph",
  "wasm-bindgen",
 ]
 
@@ -2076,9 +2075,9 @@ dependencies = [
  "leptoskit_rive",
  "leptoskit_rpc",
  "leptoskit_uikit",
+ "leptoskit_use",
  "leptoskit_yoga",
  "monosecret",
- "reactive_stores",
  "wasm_split_helpers",
 ]
 
@@ -2264,8 +2263,8 @@ dependencies = [
  "leptoskit_devtools_protocol",
  "leptoskit_native",
  "leptoskit_plugin_devtools",
+ "leptoskit_reactive",
  "leptoskit_router",
- "reactive_graph",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -2301,7 +2300,7 @@ version = "0.4.0"
 dependencies = [
  "intl_pluralrules",
  "js-sys",
- "reactive_graph",
+ "leptoskit_reactive",
  "thiserror 2.0.21",
  "unic-langid",
  "web-sys",
@@ -2312,6 +2311,7 @@ name = "leptoskit_log"
 version = "0.4.0"
 dependencies = [
  "cc",
+ "leptoskit_reactive",
  "log",
  "wasm-bindgen",
  "web-sys",
@@ -2336,11 +2336,11 @@ dependencies = [
  "leptoskit_animation",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
+ "leptoskit_macros",
  "leptoskit_plugin_linking",
+ "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_yoga",
- "reactive_graph",
- "reactive_stores",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -2460,6 +2460,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_plugin_posture"
+version = "0.4.0"
+dependencies = [
+ "futures",
+ "gloo-events",
+ "js-sys",
+ "leptoskit_bridge",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "leptoskit_plugin_secure_store"
 version = "0.4.0"
 dependencies = [
@@ -2539,6 +2551,8 @@ name = "leptoskit_reactive"
 version = "0.4.0"
 dependencies = [
  "parking_lot",
+ "reactive_graph",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2572,8 +2586,8 @@ name = "leptoskit_router"
 version = "0.4.0"
 dependencies = [
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_router_macros",
- "reactive_graph",
  "send_wrapper",
  "thiserror 2.0.21",
  "url",
@@ -2647,6 +2661,21 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-ui-kit",
+]
+
+[[package]]
+name = "leptoskit_use"
+version = "0.4.0"
+dependencies = [
+ "futures",
+ "js-sys",
+ "leptoskit_plugin_posture",
+ "leptoskit_query",
+ "leptoskit_reactive",
+ "parking_lot",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

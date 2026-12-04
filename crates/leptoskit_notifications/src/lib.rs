@@ -226,7 +226,8 @@ pub const MAX_LABEL_LEN: usize = 64;
 /// fanout that replays after a crash can never write a person a second
 /// copy of the same send.
 #[table(
-	name = "notifications",
+	name = "notification_messages",
+	renamed_from = "notifications",
 	live,
 	unique(send_key, person),
 	index(person, id),
@@ -290,7 +291,12 @@ pub struct Notification {
 /// A send made since the service kept a history also holds a
 /// [`history_id`](Self::history_id), which is the order [`list_sends`]
 /// pages in, and its category, which [`categories`] reads.
-#[table(name = "sends", index(history_id), index(category, history_id))]
+#[table(
+	name = "notification_sends",
+	renamed_from = "sends",
+	index(history_id),
+	index(category, history_id)
+)]
 pub struct AppSend {
 	#[db(key, min_len = 1, max_len = 255)]
 	pub idempotency_key: String,
@@ -379,7 +385,8 @@ pub struct TopicSubscription {
 /// badge subscriptions of the person who set it, and the preferences
 /// query they may be watching, without any other write.
 #[table(
-	name = "category_preferences",
+	name = "notification_category_preferences",
+	renamed_from = "category_preferences",
 	live,
 	unique(person, category),
 	index(category, opted_out)
@@ -443,17 +450,22 @@ pub struct PersonAttribute {
 /// One wake row per person: the clock event for their open subscriptions.
 ///
 /// The inbox and badge queries read the reader's wake row and ignore its
-/// value, which puts `wakes` in their read set; when a send's schedule
-/// turns — it becomes visible, or it expires — the [`wake_send`] job
-/// writes the row of everyone the send reached, and each of their open
-/// subscriptions re-runs with a fresh `now`, so a new item appears and an
-/// expired one leaves without any other write. A wake that changes
-/// nothing (the send was cancelled, the row dismissed) re-runs the query
-/// and sends nothing, because its result didn't change.
+/// value, which puts `notification_wakes` in their read set; when a
+/// send's schedule turns — it becomes visible, or it expires — the
+/// [`wake_send`] job writes the row of everyone the send reached, and each
+/// of their open subscriptions re-runs with a fresh `now`, so a new item
+/// appears and an expired one leaves without any other write. A wake that
+/// changes nothing (the send was cancelled, the row dismissed) re-runs the
+/// query and sends nothing, because its result didn't change.
 ///
 /// One row per person, so the table stays as big as the audience, not as
 /// the schedule.
-#[table(name = "wakes", live, unique(person))]
+#[table(
+	name = "notification_wakes",
+	renamed_from = "wakes",
+	live,
+	unique(person)
+)]
 pub struct Wake {
 	pub id: leptoskit_db::Id<Self>,
 	/// Whose inbox time changed for. The queries read this and nothing
@@ -482,8 +494,8 @@ pub static POSTGRES_MIGRATIONS: &[leptoskit_db::Migration] =
 /// shape the notification each platform shows. The app's server builds one
 /// per send, and the service stores it on every row — in the language of
 /// the [variant](Variant) each person reads, when it carries any. The
-/// lengths here are what [`check_send`] and the `notifications` table
-/// enforce.
+/// lengths here are what [`check_send`] and the `notification_messages`
+/// table enforce.
 ///
 /// [`Default`] is every optional field unset, for `..SendSpec::default()`;
 /// its empty category and title are not a send [`check_spec`] accepts.
@@ -1803,8 +1815,8 @@ pub async fn inbox(
 	let now = leptoskit_db::now();
 	let opted_out = service::opted_out_categories(cx.db(), me).await?;
 	// The clock is part of the answer, so the person's wake row is read
-	// too: it puts `wakes` in this query's read set, and the wake job a
-	// schedule or expiry runs writes it, re-running every open
+	// too: it puts `notification_wakes` in this query's read set, and the
+	// wake job a schedule or expiry runs writes it, re-running every open
 	// subscription of theirs with a fresh `now`.
 	service::follow_wake(cx.db(), me).await?;
 

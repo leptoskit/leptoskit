@@ -18,11 +18,11 @@ use leptoskit_devtools_protocol::Event;
 use leptoskit_devtools_protocol::Value;
 use leptoskit_plugin_devtools::Hello;
 use leptoskit_plugin_devtools::Report;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 use leptoskit_router::Router;
-use reactive_graph::owner::Owner;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::GetUntracked;
-use reactive_graph::traits::Set;
 use serde_json::json;
 
 use super::Agent;
@@ -306,7 +306,7 @@ fn navigate_from_the_hub_moves_the_tracked_router() {
 		href: "/settings".into(),
 	}]);
 	assert_eq!(
-		reactive_graph::graph::untrack(|| router.current()),
+		leptoskit_reactive::untrack(|| router.current()),
 		Page::Settings
 	);
 	guest.settle();

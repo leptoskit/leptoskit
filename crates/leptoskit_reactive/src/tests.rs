@@ -460,3 +460,46 @@ fn memo_cycle_is_detected_with_source_locations() {
 	owner.dispose();
 	observer::clear_observer();
 }
+
+#[test]
+fn memo_pulled_before_downstream_memo_still_propagates_change() {
+	let owner = fresh_owner();
+	owner.with(|| {
+		let src = RwSignal::new(1_i32);
+		let mid = Memo::new(move |_| src.get() / 2);
+		let leaf_a = Memo::new(move |_| mid.get() == 1);
+		let leaf_b = Memo::new(move |_| mid.get() == 2);
+
+		let effect_runs = Arc::new(AtomicUsize::new(0));
+		let runs_c = Arc::clone(&effect_runs);
+		let _eff = Effect::new(move |_| {
+			runs_c.fetch_add(1, Ordering::SeqCst);
+			mid.get()
+		});
+
+		assert_eq!(mid.get(), 0);
+		assert!(!leaf_a.get());
+		assert!(!leaf_b.get());
+		assert_eq!(effect_runs.load(Ordering::SeqCst), 1);
+
+		// Change src so mid changes 0 -> 1; pull mid BEFORE reading leaf_a/leaf_b.
+		src.set(2);
+		assert_eq!(mid.get(), 1);
+		assert!(leaf_a.get(), "leaf_a must see mid's updated value");
+		assert!(!leaf_b.get());
+		assert_eq!(effect_runs.load(Ordering::SeqCst), 2);
+
+		// Change src without changing mid (2 -> 3, both / 2 == 1); effect must not re-run.
+		src.set(3);
+		assert_eq!(mid.get(), 1);
+		assert!(leaf_a.get());
+		assert_eq!(effect_runs.load(Ordering::SeqCst), 2);
+
+		// Change src so mid changes 1 -> 2; pull leaf_a BEFORE leaf_b.
+		src.set(4);
+		assert!(!leaf_a.get());
+		assert!(leaf_b.get(), "sibling leaf_b must see mid's updated value");
+		assert_eq!(effect_runs.load(Ordering::SeqCst), 3);
+	});
+	owner.dispose();
+}

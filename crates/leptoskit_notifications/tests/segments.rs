@@ -820,7 +820,8 @@ async fn everyone_reaches_the_whole_registry_exactly_once() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'to-everyone'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'to-everyone'",
 	)
 	.await;
 	assert_eq!(
@@ -1126,7 +1127,7 @@ async fn validate_only_counts_every_target() {
 		assert!(!result.duplicate, "{name}");
 	}
 
-	for table in ["notifications", "sends"] {
+	for table in ["notification_messages", "notification_sends"] {
 		let stored = rows(&service, &format!("SELECT count(*) FROM {table}")).await;
 		assert_eq!(count(&stored[0][0]), 0, "{table} stayed empty");
 	}
@@ -1278,7 +1279,7 @@ async fn everyone_and_segment_sends_are_idempotent_by_key_and_intent() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'idempotent-segment'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'idempotent-segment'",
 	)
 	.await;
 	assert_eq!(count(&stored[0][0]), 2, "nothing was written twice");

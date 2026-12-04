@@ -1081,6 +1081,7 @@ impl Auth {
 			refresh,
 			session: Session::get(connection, me.session).await?,
 			signed_up: false,
+			device_key: None,
 		})
 	}
 

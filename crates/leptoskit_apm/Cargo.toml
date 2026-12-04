@@ -27,6 +27,7 @@ server = [
 [dependencies]
 axum = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 reqwest = { workspace = true, optional = true, features = ["json", "rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }

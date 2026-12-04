@@ -1,0 +1,1918 @@
+//! Direct fine-grained DOM mount, single-pass hydration, and minimal keyed
+//! patching — both for real browsers (`web_sys` on `wasm32`) and for native
+//! host tests ([`MemoryDom`]) using the exact same [`crate::vdom::diff_node`]
+//! reconciler.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use leptoskit_native::Element;
+use leptoskit_native::EventOutcome;
+use leptoskit_native::NativeEvent;
+use leptoskit_native::NativeKind;
+use leptoskit_native::SliderState;
+use leptoskit_native::remember::ScreenState;
+use leptoskit_reactive::MemorySharedContext;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RenderEffect;
+use leptoskit_reactive::SharedContext as _;
+use leptoskit_reactive::flight_recorder;
+use leptoskit_reactive::flight_recorder::FlightEventKind;
+use parking_lot::Mutex;
+
+use crate::html::is_void_element;
+use crate::html::write_escaped_attr;
+use crate::html::write_escaped_text;
+use crate::vdom::AttrPatch;
+use crate::vdom::ChildOp;
+use crate::vdom::Handlers;
+use crate::vdom::NodePatch;
+use crate::vdom::VNode;
+use crate::vdom::compile_element;
+use crate::vdom::diff_node;
+
+/// Handle to a mounted or hydrated reactive root.
+///
+/// Dropping the handle disposes its reactive [`Owner`], stopping all render
+/// effects and tearing down registered event listeners. Call
+/// [`MountedHandle::forget`] when mounting a top-level browser application that
+/// should live for the lifetime of the page.
+pub struct MountedHandle {
+	owner: Option<Owner>,
+}
+
+impl MountedHandle {
+	/// Wraps a root [`Owner`] in a [`MountedHandle`].
+	#[must_use]
+	pub const fn new(owner: Owner) -> Self {
+		Self { owner: Some(owner) }
+	}
+
+	/// Explicitly disposes the mounted root immediately.
+	pub fn dispose(mut self) {
+		if let Some(owner) = self.owner.take() {
+			owner.dispose();
+		}
+	}
+
+	/// Keeps the mounted root alive for the rest of the program/page lifetime.
+	pub fn forget(mut self) {
+		let _ = self.owner.take();
+	}
+}
+
+impl Drop for MountedHandle {
+	fn drop(&mut self) {
+		if let Some(owner) = self.owner.take() {
+			owner.dispose();
+		}
+	}
+}
+
+/// Parses the JSON payload emitted by SSR inside `<script id="__leptoskit_hydration__">`
+/// into a `HashMap<u64, String>` ready for [`MemorySharedContext::new_hydrate`].
+#[must_use]
+pub fn parse_hydration_payload(json: &str) -> HashMap<u64, String> {
+	serde_json::from_str::<BTreeMap<u64, String>>(json)
+		.map(|ordered| ordered.into_iter().collect())
+		.unwrap_or_default()
+}
+
+// ===========================================================================
+// Host-testable MemoryDom (uses the exact same reconciler & hydrator)
+// ===========================================================================
+
+/// Opaque identifier of a node stored inside [`MemoryDom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DomNodeId(pub usize);
+
+/// Counters recorded by [`MemoryDom`] for asserting minimal DOM mutations,
+/// node reuse across keyed moves, and clean hydration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DomStats {
+	/// Number of reactive render commits applied.
+	pub commits: usize,
+	/// Number of DOM nodes newly allocated.
+	pub nodes_created: usize,
+	/// Number of existing DOM nodes reused in place during hydration or patching.
+	pub nodes_reused: usize,
+	/// Number of DOM nodes repositioned via keyed moves.
+	pub nodes_moved: usize,
+	/// Number of DOM nodes removed.
+	pub nodes_removed: usize,
+	/// Number of individual attribute sets or removals applied.
+	pub attr_updates: usize,
+	/// Number of text node updates applied in place.
+	pub text_updates: usize,
+	/// Number of hydration mismatches that required node replacement.
+	pub hydration_mismatches: usize,
+}
+
+#[derive(Clone)]
+struct MemElement {
+	tag: Cow<'static, str>,
+	namespace: Option<&'static str>,
+	attrs: Vec<(Cow<'static, str>, Option<String>)>,
+	props: Vec<(Cow<'static, str>, String)>,
+	handlers: Option<Handlers>,
+	control_chain: Vec<Handlers>,
+	scroll_chain: Option<Vec<Handlers>>,
+	kind: Option<NativeKind>,
+	slider: Option<SliderState>,
+	children: Vec<DomNodeId>,
+}
+
+#[derive(Clone)]
+enum MemNode {
+	Element(MemElement),
+	Text(String),
+	RawHtml(String),
+	Fragment(Vec<DomNodeId>),
+	Island {
+		name: String,
+		props_json: String,
+		lazy: bool,
+		children: Vec<DomNodeId>,
+	},
+}
+
+struct MemEntry {
+	node: Option<MemNode>,
+	parent: Option<DomNodeId>,
+}
+
+#[derive(Default)]
+struct MemoryDomState {
+	entries: Vec<MemEntry>,
+	root: Option<DomNodeId>,
+	stylesheet: String,
+	stats: DomStats,
+}
+
+impl MemoryDomState {
+	fn alloc(&mut self, node: MemNode, parent: Option<DomNodeId>) -> DomNodeId {
+		let id = DomNodeId(self.entries.len());
+		self.entries.push(MemEntry {
+			node: Some(node),
+			parent,
+		});
+		self.stats.nodes_created += 1;
+		id
+	}
+
+	fn create_vnode(&mut self, vnode: &VNode, parent: Option<DomNodeId>) -> DomNodeId {
+		match vnode {
+			VNode::Text(text) => self.alloc(MemNode::Text(text.clone()), parent),
+			VNode::RawHtml(raw) => self.alloc(MemNode::RawHtml(raw.as_str().to_owned()), parent),
+			VNode::Fragment(children) => {
+				let id = self.alloc(MemNode::Fragment(Vec::new()), parent);
+				let child_ids: Vec<DomNodeId> = children
+					.iter()
+					.map(|c| self.create_vnode(c, Some(id)))
+					.collect();
+				if let Some(MemNode::Fragment(slot)) = &mut self.entries[id.0].node {
+					*slot = child_ids;
+				}
+				id
+			}
+			VNode::Island(island) => {
+				let id = self.alloc(
+					MemNode::Island {
+						name: island.name.clone(),
+						props_json: island.props_json.clone(),
+						lazy: island.lazy,
+						children: Vec::new(),
+					},
+					parent,
+				);
+				let child_ids: Vec<DomNodeId> = island
+					.children
+					.iter()
+					.map(|c| self.create_vnode(c, Some(id)))
+					.collect();
+				if let Some(MemNode::Island { children, .. }) = &mut self.entries[id.0].node {
+					*children = child_ids;
+				}
+				id
+			}
+			VNode::Element(el) => {
+				let id = self.alloc(
+					MemNode::Element(MemElement {
+						tag: el.tag.clone(),
+						namespace: el.namespace,
+						attrs: el.attrs.clone(),
+						props: el.props.clone(),
+						handlers: el.handlers.clone(),
+						control_chain: el.control_chain.clone(),
+						scroll_chain: el.scroll_chain.clone(),
+						kind: el.kind,
+						slider: el.slider,
+						children: Vec::new(),
+					}),
+					parent,
+				);
+				let child_ids: Vec<DomNodeId> = el
+					.children
+					.iter()
+					.map(|c| self.create_vnode(c, Some(id)))
+					.collect();
+				if let Some(MemNode::Element(slot)) = &mut self.entries[id.0].node {
+					slot.children = child_ids;
+				}
+				id
+			}
+		}
+	}
+
+	fn remove_subtree(&mut self, id: DomNodeId) {
+		let children = match self.entries[id.0].node.take() {
+			Some(MemNode::Element(el)) => el.children,
+			Some(MemNode::Fragment(c) | MemNode::Island { children: c, .. }) => c,
+			Some(MemNode::Text(_) | MemNode::RawHtml(_)) => Vec::new(),
+			None => return,
+		};
+		self.stats.nodes_removed += 1;
+		for child in children {
+			self.remove_subtree(child);
+		}
+	}
+
+	fn hydrate_node(
+		&mut self,
+		existing_id: DomNodeId,
+		vnode: &VNode,
+		parent: Option<DomNodeId>,
+	) -> DomNodeId {
+		match vnode {
+			VNode::Text(expected) => {
+				if let Some(MemNode::Text(actual)) = &mut self.entries[existing_id.0].node {
+					self.stats.nodes_reused += 1;
+					if actual != expected {
+						actual.clone_from(expected);
+						self.stats.text_updates += 1;
+					}
+					return existing_id;
+				}
+			}
+			VNode::RawHtml(expected) => {
+				if let Some(MemNode::RawHtml(actual)) = &mut self.entries[existing_id.0].node {
+					self.stats.nodes_reused += 1;
+					if actual != expected.as_str() {
+						expected.as_str().clone_into(actual);
+					}
+					return existing_id;
+				}
+			}
+			VNode::Fragment(expected_children) => {
+				let old_children =
+					if let Some(MemNode::Fragment(c)) = &self.entries[existing_id.0].node {
+						Some(c.clone())
+					} else {
+						None
+					};
+				if let Some(old_children) = old_children {
+					self.stats.nodes_reused += 1;
+					let new_children =
+						self.hydrate_children(existing_id, &old_children, expected_children);
+					if let Some(MemNode::Fragment(slot)) = &mut self.entries[existing_id.0].node {
+						*slot = new_children;
+					}
+					return existing_id;
+				}
+			}
+			VNode::Island(expected) => {
+				let matched = if let Some(MemNode::Island { name, children, .. }) =
+					&self.entries[existing_id.0].node
+					&& name == &expected.name
+				{
+					Some(children.clone())
+				} else {
+					None
+				};
+				if let Some(old_children) = matched {
+					self.stats.nodes_reused += 1;
+					let new_children =
+						self.hydrate_children(existing_id, &old_children, &expected.children);
+					if let Some(MemNode::Island {
+						props_json,
+						lazy,
+						children,
+						..
+					}) = &mut self.entries[existing_id.0].node
+					{
+						props_json.clone_from(&expected.props_json);
+						*lazy = expected.lazy;
+						*children = new_children;
+					}
+					return existing_id;
+				}
+			}
+			VNode::Element(expected) => {
+				let matched = if let Some(MemNode::Element(actual)) =
+					&self.entries[existing_id.0].node
+					&& actual.tag == expected.tag
+					&& actual.namespace == expected.namespace
+				{
+					Some(actual.children.clone())
+				} else {
+					None
+				};
+				if let Some(old_children) = matched {
+					self.stats.nodes_reused += 1;
+					let new_children =
+						self.hydrate_children(existing_id, &old_children, &expected.children);
+					if let Some(MemNode::Element(actual)) = &mut self.entries[existing_id.0].node {
+						actual.attrs.clone_from(&expected.attrs);
+						actual.props.clone_from(&expected.props);
+						actual.handlers.clone_from(&expected.handlers);
+						actual.control_chain.clone_from(&expected.control_chain);
+						actual.scroll_chain.clone_from(&expected.scroll_chain);
+						actual.kind = expected.kind;
+						actual.slider = expected.slider;
+						actual.children = new_children;
+					}
+					return existing_id;
+				}
+			}
+		}
+
+		// Hydration mismatch: record breadcrumb and fall back to fresh mount.
+		self.stats.hydration_mismatches += 1;
+		flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydration_mismatch");
+		self.remove_subtree(existing_id);
+		self.create_vnode(vnode, parent)
+	}
+
+	fn hydrate_children(
+		&mut self,
+		parent: DomNodeId,
+		existing: &[DomNodeId],
+		expected: &[VNode],
+	) -> Vec<DomNodeId> {
+		let shared = existing.len().min(expected.len());
+		let mut next = Vec::with_capacity(expected.len());
+		for i in 0..shared {
+			next.push(self.hydrate_node(existing[i], &expected[i], Some(parent)));
+		}
+		for &extra in &existing[shared..] {
+			self.stats.hydration_mismatches += 1;
+			self.remove_subtree(extra);
+		}
+		for vnode in &expected[shared..] {
+			self.stats.hydration_mismatches += 1;
+			next.push(self.create_vnode(vnode, Some(parent)));
+		}
+		next
+	}
+
+	fn apply_patch(
+		&mut self,
+		id: DomNodeId,
+		patch: NodePatch,
+		parent: Option<DomNodeId>,
+	) -> DomNodeId {
+		match patch {
+			NodePatch::Replace(new_vnode) => {
+				self.remove_subtree(id);
+				self.create_vnode(&new_vnode, parent)
+			}
+			NodePatch::SetText(text) => {
+				if let Some(MemNode::Text(slot)) = &mut self.entries[id.0].node {
+					*slot = text;
+					self.stats.text_updates += 1;
+					self.stats.nodes_reused += 1;
+				}
+				id
+			}
+			NodePatch::SetRawHtml(raw) => {
+				if let Some(MemNode::RawHtml(slot)) = &mut self.entries[id.0].node {
+					*slot = raw.into_inner();
+					self.stats.nodes_reused += 1;
+				}
+				id
+			}
+			NodePatch::PatchFragment(ops) => {
+				let old_children = if let Some(MemNode::Fragment(c)) = &self.entries[id.0].node {
+					c.clone()
+				} else {
+					return id;
+				};
+				self.stats.nodes_reused += 1;
+				let new_children = self.apply_child_ops(id, &old_children, ops);
+				if let Some(MemNode::Fragment(slot)) = &mut self.entries[id.0].node {
+					*slot = new_children;
+				}
+				id
+			}
+			NodePatch::PatchIsland {
+				props_json,
+				children: ops,
+			} => {
+				let old_children =
+					if let Some(MemNode::Island { children, .. }) = &self.entries[id.0].node {
+						children.clone()
+					} else {
+						return id;
+					};
+				self.stats.nodes_reused += 1;
+				let new_children = self.apply_child_ops(id, &old_children, ops);
+				if let Some(MemNode::Island {
+					props_json: slot_props,
+					children,
+					..
+				}) = &mut self.entries[id.0].node
+				{
+					if let Some(new_props) = props_json {
+						*slot_props = new_props;
+						self.stats.attr_updates += 1;
+					}
+					*children = new_children;
+				}
+				id
+			}
+			NodePatch::PatchElement {
+				attrs,
+				props,
+				update_listeners,
+				new_handlers,
+				new_control_chain,
+				new_scroll_chain,
+				new_slider,
+				children: ops,
+			} => {
+				self.stats.nodes_reused += 1;
+				let old_children = if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node
+				{
+					self.stats.attr_updates += attrs.len();
+					apply_mem_attr_patches(&mut el.attrs, attrs);
+					el.props = props;
+					if update_listeners {
+						el.handlers = new_handlers;
+						el.control_chain = new_control_chain;
+						el.scroll_chain = new_scroll_chain;
+						el.slider = new_slider;
+					}
+					el.children.clone()
+				} else {
+					return id;
+				};
+				let new_children = self.apply_child_ops(id, &old_children, ops);
+				if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node {
+					el.children = new_children;
+				}
+				id
+			}
+		}
+	}
+
+	fn apply_child_ops(
+		&mut self,
+		parent: DomNodeId,
+		old_children: &[DomNodeId],
+		ops: Vec<ChildOp>,
+	) -> Vec<DomNodeId> {
+		let mut removals = Vec::new();
+		let mut ordered_entries: Vec<(usize, DomNodeId)> = Vec::new();
+		let mut next_seq = 0usize;
+
+		for op in ops {
+			match op {
+				ChildOp::Remove { old_index } => {
+					removals.push(old_children[old_index]);
+				}
+				ChildOp::Keep { old_index, patch } => {
+					let mut child_id = old_children[old_index];
+					if let Some(patch) = patch {
+						child_id = self.apply_patch(child_id, *patch, Some(parent));
+					} else {
+						self.stats.nodes_reused += 1;
+					}
+					ordered_entries.push((next_seq, child_id));
+					next_seq += 1;
+				}
+				ChildOp::Move {
+					old_index,
+					new_index,
+					patch,
+				} => {
+					let mut child_id = old_children[old_index];
+					self.stats.nodes_moved += 1;
+					if let Some(patch) = patch {
+						child_id = self.apply_patch(child_id, *patch, Some(parent));
+					} else {
+						self.stats.nodes_reused += 1;
+					}
+					ordered_entries.push((new_index, child_id));
+					next_seq = next_seq.max(new_index + 1);
+				}
+				ChildOp::Replace { old_index, node } => {
+					removals.push(old_children[old_index]);
+					let fresh = self.create_vnode(&node, Some(parent));
+					ordered_entries.push((next_seq, fresh));
+					next_seq += 1;
+				}
+				ChildOp::Insert { new_index, node } => {
+					let fresh = self.create_vnode(&node, Some(parent));
+					ordered_entries.push((new_index, fresh));
+					next_seq = next_seq.max(new_index + 1);
+				}
+			}
+		}
+
+		for removed in removals {
+			self.remove_subtree(removed);
+		}
+
+		// Preserve final order (`Move`/`Insert` specify target positions; `Keep`
+		// preserves relative order alongside them).
+		ordered_entries.sort_by_key(|(idx, _)| *idx);
+		ordered_entries.into_iter().map(|(_, id)| id).collect()
+	}
+
+	fn write_html(&self, id: DomNodeId, out: &mut String) {
+		match &self.entries[id.0].node {
+			Some(MemNode::Text(text)) => write_escaped_text(out, text),
+			Some(MemNode::RawHtml(raw)) => out.push_str(raw),
+			Some(MemNode::Fragment(children)) => {
+				for &child in children {
+					self.write_html(child, out);
+				}
+			}
+			Some(MemNode::Island {
+				name,
+				props_json,
+				lazy,
+				children,
+			}) => {
+				out.push_str("<lk-island data-lk-island=\"");
+				write_escaped_attr(out, name);
+				out.push_str("\" data-lk-props=\"");
+				write_escaped_attr(out, props_json);
+				out.push('"');
+				if *lazy {
+					out.push_str(" data-lk-lazy=\"true\"");
+				}
+				out.push('>');
+				for &child in children {
+					self.write_html(child, out);
+				}
+				out.push_str("</lk-island>");
+			}
+			Some(MemNode::Element(el)) => {
+				out.push('<');
+				out.push_str(&el.tag);
+				for (name, value) in &el.attrs {
+					out.push(' ');
+					out.push_str(name);
+					if let Some(value) = value {
+						out.push_str("=\"");
+						write_escaped_attr(out, value);
+						out.push('"');
+					}
+				}
+				out.push('>');
+				if is_void_element(&el.tag) && el.namespace.is_none() {
+					return;
+				}
+				for &child in &el.children {
+					self.write_html(child, out);
+				}
+				let _ = write!(out, "</{}>", el.tag);
+			}
+			None => {}
+		}
+	}
+
+	fn is_interactive(&self, mut current: Option<DomNodeId>) -> bool {
+		while let Some(id) = current {
+			if let Some(MemNode::Element(el)) = &self.entries[id.0].node {
+				let disabled = el.attrs.iter().any(|(k, v)| {
+					k.as_ref() == "disabled"
+						|| (k.as_ref() == "aria-disabled" && v.as_deref() == Some("true"))
+				});
+				if disabled {
+					return false;
+				}
+			}
+			current = self.entries[id.0].parent;
+		}
+		true
+	}
+}
+
+fn apply_mem_attr_patches(
+	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
+	patches: Vec<AttrPatch>,
+) {
+	for attr_patch in patches {
+		match attr_patch {
+			AttrPatch::Set(name, value) => {
+				if let Some(existing) = attrs.iter_mut().find(|(k, _)| *k == name) {
+					existing.1 = value;
+				} else {
+					attrs.push((name, value));
+				}
+			}
+			AttrPatch::Remove(name) => {
+				attrs.retain(|(k, _)| *k != name);
+			}
+		}
+	}
+}
+
+/// In-memory DOM driver used on native hosts and in tests to verify reactive
+/// patching, keyed moves, memo skips, controlled inputs, event bubbling, and
+/// SSR hydration without a browser process.
+#[derive(Clone, Default)]
+pub struct MemoryDom {
+	inner: Arc<Mutex<MemoryDomState>>,
+}
+
+impl MemoryDom {
+	/// Creates an empty [`MemoryDom`].
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Seeds this DOM with an initial SSR-rendered [`VNode`] before calling
+	/// [`Self::hydrate`].
+	pub fn seed_from_vnode(&self, vnode: &VNode) {
+		let mut state = self.inner.lock();
+		let root = state.create_vnode(vnode, None);
+		state.root = Some(root);
+		// Reset counters so hydration stats reflect only hydration + post-hydration work.
+		state.stats = DomStats::default();
+	}
+
+	/// Mounts a reactive [`VNode`] view closure and patches this DOM whenever
+	/// any tracked `leptoskit_reactive` signal changes.
+	#[must_use]
+	pub fn mount(&self, view: impl Fn() -> VNode + Send + Sync + 'static) -> MountedHandle {
+		let owner = Owner::new_root(None);
+		let dom = self.clone();
+		owner.with(move || {
+			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
+			RenderEffect::new(move |_| {
+				let next = view();
+				let mut prev_guard = prev.lock();
+				let mut state = dom.inner.lock();
+				state.stats.commits += 1;
+				if let (Some(old), Some(root_id)) = (&*prev_guard, state.root) {
+					if let Some(patch) = diff_node(old, &next) {
+						let new_root = state.apply_patch(root_id, patch, None);
+						state.root = Some(new_root);
+					}
+				} else {
+					let root_id = state.create_vnode(&next, None);
+					state.root = Some(root_id);
+				}
+				*prev_guard = Some(next);
+				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Mounts a reactive [`Element`] screen closure with [`ScreenState`]
+	/// (`remember` support), deferred region expansion, and stylesheet updates.
+	#[must_use]
+	pub fn mount_element(
+		&self,
+		view: impl Fn() -> Element + Send + Sync + 'static,
+	) -> MountedHandle {
+		let owner = Owner::new_root(None);
+		let dom = self.clone();
+		owner.with(move || {
+			let screen_state = ScreenState::new();
+			screen_state.provide();
+			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
+			RenderEffect::new(move |_| {
+				let element =
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
+				let compiled = compile_element(element);
+				let mut prev_guard = prev.lock();
+				let mut state = dom.inner.lock();
+				state.stats.commits += 1;
+				state.stylesheet = compiled.stylesheet;
+				if let (Some(old), Some(root_id)) = (&*prev_guard, state.root) {
+					if let Some(patch) = diff_node(old, &compiled.root) {
+						let new_root = state.apply_patch(root_id, patch, None);
+						state.root = Some(new_root);
+					}
+				} else {
+					let root_id = state.create_vnode(&compiled.root, None);
+					state.root = Some(root_id);
+				}
+				*prev_guard = Some(compiled.root);
+				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Hydrates the currently seeded DOM in a single pass against `view`,
+	/// seeding the root reactive [`Owner`] with a [`MemorySharedContext`]
+	/// parsed from `hydration_payload_json`.
+	#[must_use]
+	pub fn hydrate(
+		&self,
+		hydration_payload_json: Option<&str>,
+		view: impl Fn() -> VNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		let initial_data = hydration_payload_json
+			.map(parse_hydration_payload)
+			.unwrap_or_default();
+		let shared = MemorySharedContext::new_hydrate(initial_data);
+		let owner = Owner::new_root(Some(shared.clone()));
+		let dom = self.clone();
+		owner.with(move || {
+			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
+			let hydrated = Arc::new(Mutex::new(false));
+			RenderEffect::new(move |_| {
+				let next = view();
+				let mut prev_guard = prev.lock();
+				let mut hydrated_guard = hydrated.lock();
+				let mut state = dom.inner.lock();
+				state.stats.commits += 1;
+				if !*hydrated_guard {
+					*hydrated_guard = true;
+					if let Some(existing_root) = state.root {
+						let root_id = state.hydrate_node(existing_root, &next, None);
+						state.root = Some(root_id);
+					} else {
+						let root_id = state.create_vnode(&next, None);
+						state.root = Some(root_id);
+					}
+					shared.set_is_hydrating(false);
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+				} else if let (Some(old), Some(root_id)) = (&*prev_guard, state.root)
+					&& let Some(patch) = diff_node(old, &next)
+				{
+					let new_root = state.apply_patch(root_id, patch, None);
+					state.root = Some(new_root);
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+				}
+				*prev_guard = Some(next);
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Returns the root [`DomNodeId`], if mounted.
+	#[must_use]
+	pub fn root_id(&self) -> Option<DomNodeId> {
+		self.inner.lock().root
+	}
+
+	/// Returns current mutation and hydration counters.
+	#[must_use]
+	pub fn stats(&self) -> DomStats {
+		self.inner.lock().stats
+	}
+
+	/// Returns the latest compiled scoped stylesheet.
+	#[must_use]
+	pub fn stylesheet(&self) -> String {
+		self.inner.lock().stylesheet.clone()
+	}
+
+	/// Serializes the current DOM tree to HTML.
+	#[must_use]
+	pub fn to_html(&self) -> String {
+		let state = self.inner.lock();
+		let mut out = String::new();
+		if let Some(root) = state.root {
+			state.write_html(root, &mut out);
+		}
+		out
+	}
+
+	/// Finds the first live element carrying `data-testid == test_id`.
+	#[must_use]
+	pub fn find_by_testid(&self, test_id: &str) -> Option<DomNodeId> {
+		self.find_by_attr("data-testid", test_id)
+	}
+
+	/// Finds the first live element whose attribute `attr` equals `value`.
+	#[must_use]
+	pub fn find_by_attr(&self, attr: &str, value: &str) -> Option<DomNodeId> {
+		let state = self.inner.lock();
+		for (idx, entry) in state.entries.iter().enumerate() {
+			if let Some(MemNode::Element(el)) = &entry.node
+				&& el
+					.attrs
+					.iter()
+					.any(|(k, v)| k.as_ref() == attr && v.as_deref() == Some(value))
+			{
+				return Some(DomNodeId(idx));
+			}
+		}
+		None
+	}
+
+	/// Returns all live element node ids matching `tag`.
+	#[must_use]
+	pub fn find_by_tag(&self, tag: &str) -> Vec<DomNodeId> {
+		let state = self.inner.lock();
+		state
+			.entries
+			.iter()
+			.enumerate()
+			.filter_map(|(idx, entry)| {
+				if let Some(MemNode::Element(el)) = &entry.node
+					&& el.tag.as_ref() == tag
+				{
+					Some(DomNodeId(idx))
+				} else {
+					None
+				}
+			})
+			.collect()
+	}
+
+	/// Returns the live children of element `id`.
+	#[must_use]
+	pub fn children_of(&self, id: DomNodeId) -> Vec<DomNodeId> {
+		let state = self.inner.lock();
+		match state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
+			Some(MemNode::Element(el)) => el.children.clone(),
+			Some(MemNode::Fragment(c) | MemNode::Island { children: c, .. }) => c.clone(),
+			_ => Vec::new(),
+		}
+	}
+
+	/// Reads an attribute on node `id`.
+	#[must_use]
+	pub fn node_attr(&self, id: DomNodeId, name: &str) -> Option<String> {
+		let state = self.inner.lock();
+		if let Some(MemNode::Element(el)) = state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
+			return el
+				.attrs
+				.iter()
+				.find(|(k, _)| k.as_ref() == name)
+				.map(|(_, v)| v.clone().unwrap_or_default());
+		}
+		None
+	}
+
+	/// Reads a live DOM property (e.g. `"value"`, `"checked"`) on node `id`.
+	#[must_use]
+	pub fn node_prop(&self, id: DomNodeId, name: &str) -> Option<String> {
+		let state = self.inner.lock();
+		if let Some(MemNode::Element(el)) = state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
+			return el
+				.props
+				.iter()
+				.find(|(k, _)| k.as_ref() == name)
+				.map(|(_, v)| v.clone());
+		}
+		None
+	}
+
+	/// Dispatches a press/click event at `target`, bubbling up ancestors until
+	/// a handler returns [`EventOutcome::Handled`]. Disabled nodes are ignored.
+	pub fn dispatch_click(&self, target: DomNodeId) -> EventOutcome {
+		let chain: Vec<Handlers> = {
+			let state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			let mut chain = Vec::new();
+			let mut cursor = Some(target);
+			while let Some(id) = cursor {
+				if let Some(MemNode::Element(el)) = &state.entries[id.0].node
+					&& let Some(handlers) = &el.handlers
+				{
+					chain.push(Arc::clone(handlers));
+				}
+				cursor = state.entries[id.0].parent;
+			}
+			chain
+		};
+
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.click");
+		for handlers in chain {
+			let mut outcome = EventOutcome::Unhandled;
+			for entry in handlers.iter() {
+				if entry.event.matches(&NativeEvent::Press)
+					&& (entry.handler)(&NativeEvent::Press) == EventOutcome::Handled
+				{
+					outcome = EventOutcome::Handled;
+				}
+			}
+			if outcome == EventOutcome::Handled {
+				return EventOutcome::Handled;
+			}
+		}
+		EventOutcome::Unhandled
+	}
+
+	/// Dispatches a controlled text input proposal (`NativeEvent::Change`) on
+	/// `target` and restores the committed `data-lk-value` if the app rejects
+	/// or modifies the proposal.
+	pub fn dispatch_input(&self, target: DomNodeId, proposed: &str) -> EventOutcome {
+		let chain: Vec<Handlers> = {
+			let mut state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			if let Some(MemNode::Element(el)) = &mut state.entries[target.0].node {
+				// Simulate browser mutating live `.value` before firing `input`.
+				if let Some(existing) = el.props.iter_mut().find(|(k, _)| k.as_ref() == "value") {
+					proposed.clone_into(&mut existing.1);
+				} else {
+					el.props.push((Cow::Borrowed("value"), proposed.to_owned()));
+				}
+				el.control_chain.clone()
+			} else {
+				return EventOutcome::Unhandled;
+			}
+		};
+
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.input");
+		let native = NativeEvent::Change {
+			value: proposed.to_owned(),
+		};
+		let mut outcome = EventOutcome::Unhandled;
+		for handlers in chain.iter().rev() {
+			for entry in handlers.iter() {
+				if entry.event.matches(&native) && (entry.handler)(&native) == EventOutcome::Handled
+				{
+					outcome = EventOutcome::Handled;
+				}
+			}
+			if outcome == EventOutcome::Handled {
+				break;
+			}
+		}
+
+		// Controlled restoration: snap live `value` back to committed `data-lk-value`.
+		let mut state = self.inner.lock();
+		if let Some(MemNode::Element(el)) = &mut state.entries[target.0].node
+			&& let Some(committed) = el
+				.attrs
+				.iter()
+				.find(|(k, _)| k.as_ref() == "data-lk-value")
+				.and_then(|(_, v)| v.clone())
+			&& let Some(existing) = el.props.iter_mut().find(|(k, _)| k.as_ref() == "value")
+		{
+			existing.1 = committed;
+		}
+		outcome
+	}
+
+	/// Dispatches a controlled toggle proposal (`NativeEvent::Toggle`) on a
+	/// checkbox, switch, or radio input and restores `checked` to committed
+	/// `data-lk-checked`.
+	pub fn dispatch_toggle(&self, target: DomNodeId, checked: bool) -> EventOutcome {
+		let chain: Vec<Handlers> = {
+			let mut state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			if let Some(MemNode::Element(el)) = &mut state.entries[target.0].node {
+				let proposed = if checked { "true" } else { "false" }.to_owned();
+				if let Some(existing) = el.props.iter_mut().find(|(k, _)| k.as_ref() == "checked") {
+					existing.1 = proposed;
+				} else {
+					el.props.push((Cow::Borrowed("checked"), proposed));
+				}
+				el.control_chain.clone()
+			} else {
+				return EventOutcome::Unhandled;
+			}
+		};
+
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.toggle");
+		let native = NativeEvent::Toggle { checked };
+		let mut outcome = EventOutcome::Unhandled;
+		for handlers in chain.iter().rev() {
+			for entry in handlers.iter() {
+				if entry.event.matches(&native) && (entry.handler)(&native) == EventOutcome::Handled
+				{
+					outcome = EventOutcome::Handled;
+				}
+			}
+			if outcome == EventOutcome::Handled {
+				break;
+			}
+		}
+
+		let mut state = self.inner.lock();
+		if let Some(MemNode::Element(el)) = &mut state.entries[target.0].node
+			&& let Some(committed) = el
+				.attrs
+				.iter()
+				.find(|(k, _)| k.as_ref() == "data-lk-checked")
+				.and_then(|(_, v)| v.clone())
+			&& let Some(existing) = el.props.iter_mut().find(|(k, _)| k.as_ref() == "checked")
+		{
+			existing.1 = committed;
+		}
+		outcome
+	}
+}
+
+// ===========================================================================
+// Browser web_sys DOM renderer (wasm32 + csr/hydrate)
+// ===========================================================================
+
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+mod browser {
+	use std::cell::RefCell;
+	use std::rc::Rc;
+
+	use leptoskit_native::Element;
+	use leptoskit_native::EventOutcome;
+	use leptoskit_native::NativeEvent;
+	use leptoskit_native::NativeEventSlot;
+	use leptoskit_native::NativeKind;
+	use leptoskit_native::SliderState;
+	use leptoskit_native::remember::ScreenState;
+	use leptoskit_reactive::MemorySharedContext;
+	use leptoskit_reactive::Owner;
+	use leptoskit_reactive::RenderEffect;
+	use leptoskit_reactive::SharedContext as _;
+	use leptoskit_reactive::flight_recorder;
+	use leptoskit_reactive::flight_recorder::FlightEventKind;
+	use leptoskit_reactive::on_cleanup;
+	use send_wrapper::SendWrapper;
+	use wasm_bindgen::JsCast as _;
+	use wasm_bindgen::closure::Closure;
+
+	use super::MountedHandle;
+	use super::parse_hydration_payload;
+	use crate::ssr::HYDRATION_SCRIPT_ID;
+	use crate::vdom::AttrPatch;
+	use crate::vdom::ChildOp;
+	use crate::vdom::Handlers;
+	use crate::vdom::NodePatch;
+	use crate::vdom::VNode;
+	use crate::vdom::compile_element;
+	use crate::vdom::diff_node;
+
+	struct ListenerHandle {
+		target: web_sys::EventTarget,
+		event_type: &'static str,
+		closure: Closure<dyn FnMut(web_sys::Event)>,
+	}
+
+	impl Drop for ListenerHandle {
+		fn drop(&mut self) {
+			let _ = self.target.remove_event_listener_with_callback(
+				self.event_type,
+				self.closure.as_ref().unchecked_ref(),
+			);
+		}
+	}
+
+	struct BrowserNode {
+		dom: web_sys::Node,
+		listeners: Vec<ListenerHandle>,
+		children: Vec<BrowserNode>,
+	}
+
+	fn document() -> web_sys::Document {
+		web_sys::window()
+			.expect("browser window")
+			.document()
+			.expect("browser document")
+	}
+
+	fn read_hydration_payload(doc: &web_sys::Document) -> std::collections::HashMap<u64, String> {
+		doc.get_element_by_id(HYDRATION_SCRIPT_ID)
+			.and_then(|el| el.text_content())
+			.map(|json| parse_hydration_payload(&json))
+			.unwrap_or_default()
+	}
+
+	fn sync_stylesheet(doc: &web_sys::Document, css: &str) {
+		if css.is_empty() {
+			return;
+		}
+		if let Ok(Some(existing)) = doc.query_selector("style[data-lk-styles]") {
+			if existing.text_content().as_deref() != Some(css) {
+				existing.set_text_content(Some(css));
+			}
+			return;
+		}
+		if let Some(head) = doc.head()
+			&& let Ok(style_el) = doc.create_element("style")
+		{
+			let _ = style_el.set_attribute("data-lk-styles", "");
+			style_el.set_text_content(Some(css));
+			let _ = head.append_child(&style_el);
+		}
+	}
+
+	fn create_dom_node(doc: &web_sys::Document, vnode: &VNode) -> BrowserNode {
+		match vnode {
+			VNode::Text(text) => BrowserNode {
+				dom: doc.create_text_node(text).into(),
+				listeners: Vec::new(),
+				children: Vec::new(),
+			},
+			VNode::RawHtml(raw) => {
+				let span = doc.create_element("span").expect("create raw wrapper");
+				span.set_inner_html(raw.as_str());
+				BrowserNode {
+					dom: span.into(),
+					listeners: Vec::new(),
+					children: Vec::new(),
+				}
+			}
+			VNode::Fragment(children) => {
+				let wrapper = doc.create_element("div").expect("create fragment wrapper");
+				let _ = wrapper.set_attribute("style", "display:contents");
+				let mut child_nodes = Vec::with_capacity(children.len());
+				for child in children {
+					let built = create_dom_node(doc, child);
+					let _ = wrapper.append_child(&built.dom);
+					child_nodes.push(built);
+				}
+				BrowserNode {
+					dom: wrapper.into(),
+					listeners: Vec::new(),
+					children: child_nodes,
+				}
+			}
+			VNode::Island(island) => {
+				let el = doc.create_element("lk-island").expect("create lk-island");
+				let _ = el.set_attribute("data-lk-island", &island.name);
+				let _ = el.set_attribute("data-lk-props", &island.props_json);
+				if island.lazy {
+					let _ = el.set_attribute("data-lk-lazy", "true");
+				}
+				let mut child_nodes = Vec::with_capacity(island.children.len());
+				for child in &island.children {
+					let built = create_dom_node(doc, child);
+					let _ = el.append_child(&built.dom);
+					child_nodes.push(built);
+				}
+				BrowserNode {
+					dom: el.into(),
+					listeners: Vec::new(),
+					children: child_nodes,
+				}
+			}
+			VNode::Element(ve) => {
+				let el = match ve.namespace {
+					Some(ns) => doc
+						.create_element_ns(Some(ns), &ve.tag)
+						.expect("create namespaced element"),
+					None => doc.create_element(&ve.tag).expect("create html element"),
+				};
+				for (name, value) in &ve.attrs {
+					let _ = el.set_attribute(name, value.as_deref().unwrap_or(""));
+				}
+				sync_element_props(&el, &ve.props);
+				let listeners = attach_element_listeners(
+					&el,
+					ve.handlers.clone(),
+					ve.control_chain.clone(),
+					ve.scroll_chain.clone(),
+					ve.kind,
+					ve.is_link,
+					ve.is_custom_control,
+					ve.slider,
+				);
+				let mut child_nodes = Vec::with_capacity(ve.children.len());
+				for child in &ve.children {
+					let built = create_dom_node(doc, child);
+					let _ = el.append_child(&built.dom);
+					child_nodes.push(built);
+				}
+				BrowserNode {
+					dom: el.into(),
+					listeners,
+					children: child_nodes,
+				}
+			}
+		}
+	}
+
+	fn sync_element_props(
+		el: &web_sys::Element,
+		props: &[(std::borrow::Cow<'static, str>, String)],
+	) {
+		for (name, val) in props {
+			match name.as_ref() {
+				"value" => {
+					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>()
+						&& input.value() != *val
+					{
+						input.set_value(val);
+					} else if let Some(area) = el.dyn_ref::<web_sys::HtmlTextAreaElement>()
+						&& area.value() != *val
+					{
+						area.set_value(val);
+					}
+				}
+				"checked" => {
+					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+						input.set_checked(val == "true");
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+
+	#[expect(
+		clippy::too_many_arguments,
+		reason = "binds DOM event listeners directly from VElement metadata"
+	)]
+	fn attach_element_listeners(
+		el: &web_sys::Element,
+		handlers: Option<Handlers>,
+		control_chain: Vec<Handlers>,
+		scroll_chain: Option<Vec<Handlers>>,
+		kind: Option<NativeKind>,
+		is_link: bool,
+		custom_control: bool,
+		slider: Option<SliderState>,
+	) -> Vec<ListenerHandle> {
+		let mut out = Vec::new();
+		let target: web_sys::EventTarget = el.clone().into();
+
+		let register = |out: &mut Vec<ListenerHandle>,
+		                event_type: &'static str,
+		                handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			out.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+
+		if let Some(handlers) = handlers {
+			let has_press = handlers.iter().any(|h| h.event == NativeEventSlot::Press);
+			let has_focus = handlers.iter().any(|h| h.event == NativeEventSlot::Focus);
+			let has_blur = handlers.iter().any(|h| h.event == NativeEventSlot::Blur);
+			let has_key = handlers.iter().any(|h| h.event == NativeEventSlot::Key);
+			let has_submit = handlers.iter().any(|h| h.event == NativeEventSlot::Submit);
+
+			if has_press {
+				let h = std::sync::Arc::clone(&handlers);
+				register(
+					&mut out,
+					"click",
+					Box::new(move |ev: web_sys::Event| {
+						let outcome = dispatch_native(&h, &NativeEvent::Press, &ev);
+						if is_link && outcome == EventOutcome::Handled {
+							ev.prevent_default();
+						}
+					}),
+				);
+			}
+			if has_focus {
+				let h = std::sync::Arc::clone(&handlers);
+				register(
+					&mut out,
+					"focusin",
+					Box::new(move |ev: web_sys::Event| {
+						let _ = dispatch_native(&h, &NativeEvent::Focus, &ev);
+					}),
+				);
+			}
+			if has_blur {
+				let h = std::sync::Arc::clone(&handlers);
+				register(
+					&mut out,
+					"focusout",
+					Box::new(move |ev: web_sys::Event| {
+						let _ = dispatch_native(&h, &NativeEvent::Blur, &ev);
+					}),
+				);
+			}
+			if has_key || has_submit || (custom_control && has_press) {
+				let h = std::sync::Arc::clone(&handlers);
+				register(
+					&mut out,
+					"keydown",
+					Box::new(move |ev: web_sys::Event| {
+						handle_browser_keydown(&h, has_key, has_submit, custom_control, ev);
+					}),
+				);
+			}
+		}
+
+		if !control_chain.is_empty() {
+			match kind {
+				Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput) => {
+					register(
+						&mut out,
+						"input",
+						Box::new(move |ev: web_sys::Event| {
+							handle_browser_text_input(&control_chain, &ev);
+						}),
+					);
+				}
+				Some(
+					NativeKind::Checkbox
+					| NativeKind::Radio
+					| NativeKind::Switch
+					| NativeKind::Slider,
+				) => {
+					register(
+						&mut out,
+						"input",
+						Box::new(move |ev: web_sys::Event| {
+							handle_browser_control_input(&control_chain, slider, &ev);
+						}),
+					);
+				}
+				_ => {}
+			}
+		}
+
+		if let Some(scroll_chain) = scroll_chain {
+			register(
+				&mut out,
+				"scroll",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(el) = ev
+						.target()
+						.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+					else {
+						return;
+					};
+					let native = NativeEvent::Scroll {
+						offset_x: el.scroll_left() as f32,
+						offset_y: el.scroll_top() as f32,
+					};
+					for group in scroll_chain.iter().rev() {
+						if dispatch_native(group, &native, &ev) == EventOutcome::Handled {
+							break;
+						}
+					}
+					ev.stop_propagation();
+				}),
+			);
+		}
+
+		out
+	}
+
+	fn handle_browser_keydown(
+		h: &[leptoskit_native::element::HandlerEntry],
+		has_key: bool,
+		has_submit: bool,
+		custom_control: bool,
+		ev: web_sys::Event,
+	) {
+		let Ok(kb) = ev.dyn_into::<web_sys::KeyboardEvent>() else {
+			return;
+		};
+		if has_key && !kb.is_composing() {
+			let native = NativeEvent::Key(leptoskit_native::KeyPress {
+				key: kb.key(),
+				ctrl: kb.ctrl_key(),
+				alt: kb.alt_key(),
+				shift: kb.shift_key(),
+				meta: kb.meta_key(),
+			});
+			if dispatch_native(h, &native, kb.as_ref()) == EventOutcome::Handled {
+				kb.prevent_default();
+				return;
+			}
+		}
+		if has_submit
+			&& kb.key() == "Enter"
+			&& !kb.is_composing()
+			&& let Some(input) = kb
+				.target()
+				.and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+		{
+			let native = NativeEvent::Submit {
+				value: input.value(),
+			};
+			if dispatch_native(h, &native, kb.as_ref()) == EventOutcome::Handled {
+				kb.prevent_default();
+			}
+			return;
+		}
+		if custom_control
+			&& matches!(kb.key().as_str(), "Enter" | " ")
+			&& !kb.is_composing()
+			&& kb.target() == kb.current_target()
+			&& dispatch_native(h, &NativeEvent::Press, kb.as_ref()) == EventOutcome::Handled
+		{
+			kb.prevent_default();
+		}
+	}
+
+	fn handle_browser_text_input(control_chain: &[Handlers], ev: &web_sys::Event) {
+		let Some(target) = ev.target() else { return };
+		let value = if let Ok(area) = target.clone().dyn_into::<web_sys::HtmlTextAreaElement>() {
+			area.value()
+		} else if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
+			input.value()
+		} else {
+			return;
+		};
+		let native = NativeEvent::Change { value };
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+				break;
+			}
+		}
+		ev.stop_propagation();
+	}
+
+	fn handle_browser_control_input(
+		control_chain: &[Handlers],
+		slider: Option<SliderState>,
+		ev: &web_sys::Event,
+	) {
+		let Some(input) = ev
+			.target()
+			.and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+		else {
+			return;
+		};
+		let native = if let Some(slider) = slider {
+			slider
+				.proposed_value(input.value_as_number())
+				.map(|value| NativeEvent::ValueChange { value })
+		} else {
+			Some(NativeEvent::Toggle {
+				checked: input.checked(),
+			})
+		};
+		if let Some(native) = native {
+			for group in control_chain.iter().rev() {
+				if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+					break;
+				}
+			}
+		}
+		if let Some(committed) = input.get_attribute("data-lk-checked") {
+			input.set_checked(committed == "true");
+		}
+		if let Some(committed) = input.get_attribute("data-lk-value")
+			&& input.value() != committed
+		{
+			input.set_value(&committed);
+		}
+		ev.stop_propagation();
+	}
+
+	fn dispatch_native(
+		handlers: &[leptoskit_native::element::HandlerEntry],
+		native: &NativeEvent,
+		event: &web_sys::Event,
+	) -> EventOutcome {
+		let mut outcome = EventOutcome::Unhandled;
+		for entry in handlers {
+			if entry.event.matches(native) && (entry.handler)(native) == EventOutcome::Handled {
+				outcome = EventOutcome::Handled;
+			}
+		}
+		if outcome == EventOutcome::Handled {
+			event.stop_propagation();
+		}
+		outcome
+	}
+
+	fn apply_browser_patch(
+		doc: &web_sys::Document,
+		parent_dom: &web_sys::Node,
+		node: &mut BrowserNode,
+		patch: NodePatch,
+		old_vnode: &VNode,
+		new_vnode: &VNode,
+	) {
+		match patch {
+			NodePatch::Replace(next) => {
+				let fresh = create_dom_node(doc, &next);
+				let _ = parent_dom.replace_child(&fresh.dom, &node.dom);
+				*node = fresh;
+			}
+			NodePatch::SetText(text) => {
+				node.dom.set_text_content(Some(&text));
+			}
+			NodePatch::SetRawHtml(raw) => {
+				if let Some(el) = node.dom.dyn_ref::<web_sys::Element>() {
+					el.set_inner_html(raw.as_str());
+				}
+			}
+			NodePatch::PatchFragment(ops) => {
+				if let (VNode::Fragment(old_c), VNode::Fragment(new_c)) = (old_vnode, new_vnode) {
+					apply_browser_child_ops(doc, &node.dom, &mut node.children, ops, old_c, new_c);
+				}
+			}
+			NodePatch::PatchIsland {
+				props_json,
+				children: ops,
+			} => {
+				if let Some(el) = node.dom.dyn_ref::<web_sys::Element>()
+					&& let Some(props) = props_json
+				{
+					let _ = el.set_attribute("data-lk-props", &props);
+				}
+				if let (VNode::Island(old_i), VNode::Island(new_i)) = (old_vnode, new_vnode) {
+					apply_browser_child_ops(
+						doc,
+						&node.dom,
+						&mut node.children,
+						ops,
+						&old_i.children,
+						&new_i.children,
+					);
+				}
+			}
+			NodePatch::PatchElement {
+				attrs,
+				props,
+				update_listeners,
+				new_handlers,
+				new_control_chain,
+				new_scroll_chain,
+				new_slider,
+				children: ops,
+			} => {
+				if let Some(el) = node.dom.dyn_ref::<web_sys::Element>() {
+					for attr_patch in attrs {
+						match attr_patch {
+							AttrPatch::Set(name, value) => {
+								let _ = el.set_attribute(&name, value.as_deref().unwrap_or(""));
+							}
+							AttrPatch::Remove(name) => {
+								let _ = el.remove_attribute(&name);
+							}
+						}
+					}
+					sync_element_props(el, &props);
+					if update_listeners {
+						let (kind, is_link, custom_control) = match new_vnode {
+							VNode::Element(ve) => (ve.kind, ve.is_link, ve.is_custom_control),
+							_ => (None, false, false),
+						};
+						node.listeners = attach_element_listeners(
+							el,
+							new_handlers,
+							new_control_chain,
+							new_scroll_chain,
+							kind,
+							is_link,
+							custom_control,
+							new_slider,
+						);
+					}
+				}
+				if let (VNode::Element(old_e), VNode::Element(new_e)) = (old_vnode, new_vnode) {
+					apply_browser_child_ops(
+						doc,
+						&node.dom,
+						&mut node.children,
+						ops,
+						&old_e.children,
+						&new_e.children,
+					);
+				}
+			}
+		}
+	}
+
+	fn apply_browser_child_ops(
+		doc: &web_sys::Document,
+		parent_dom: &web_sys::Node,
+		children: &mut Vec<BrowserNode>,
+		ops: Vec<ChildOp>,
+		old_vnodes: &[VNode],
+		new_vnodes: &[VNode],
+	) {
+		let mut pool: Vec<Option<BrowserNode>> = children.drain(..).map(Some).collect();
+		let mut next: Vec<(usize, BrowserNode)> = Vec::new();
+		let mut next_seq = 0usize;
+
+		for op in ops {
+			match op {
+				ChildOp::Remove { old_index } => {
+					if let Some(removed) = pool[old_index].take() {
+						let _ = parent_dom.remove_child(&removed.dom);
+					}
+				}
+				ChildOp::Keep { old_index, patch } => {
+					if let Some(mut existing) = pool[old_index].take() {
+						if let Some(patch) = patch {
+							let new_idx = next_seq.min(new_vnodes.len().saturating_sub(1));
+							apply_browser_patch(
+								doc,
+								parent_dom,
+								&mut existing,
+								*patch,
+								&old_vnodes[old_index],
+								&new_vnodes[new_idx],
+							);
+						}
+						next.push((next_seq, existing));
+						next_seq += 1;
+					}
+				}
+				ChildOp::Move {
+					old_index,
+					new_index,
+					patch,
+				} => {
+					if let Some(mut existing) = pool[old_index].take() {
+						if let Some(patch) = patch {
+							apply_browser_patch(
+								doc,
+								parent_dom,
+								&mut existing,
+								*patch,
+								&old_vnodes[old_index],
+								&new_vnodes[new_index],
+							);
+						}
+						next.push((new_index, existing));
+						next_seq = next_seq.max(new_index + 1);
+					}
+				}
+				ChildOp::Replace { old_index, node } => {
+					let fresh = create_dom_node(doc, &node);
+					if let Some(old) = pool[old_index].take() {
+						let _ = parent_dom.replace_child(&fresh.dom, &old.dom);
+					} else {
+						let _ = parent_dom.append_child(&fresh.dom);
+					}
+					next.push((next_seq, fresh));
+					next_seq += 1;
+				}
+				ChildOp::Insert { new_index, node } => {
+					let fresh = create_dom_node(doc, &node);
+					let _ = parent_dom.append_child(&fresh.dom);
+					next.push((new_index, fresh));
+					next_seq = next_seq.max(new_index + 1);
+				}
+			}
+		}
+
+		next.sort_by_key(|(idx, _)| *idx);
+		// Ensure live DOM child order matches reconciled order with minimal moves.
+		let ordered: Vec<BrowserNode> = next.into_iter().map(|(_, n)| n).collect();
+		for (i, child) in ordered.iter().enumerate() {
+			let current = parent_dom.child_nodes().item(i as u32);
+			if current.as_ref() != Some(&child.dom) {
+				let _ = parent_dom.insert_before(&child.dom, current.as_ref());
+			}
+		}
+		*children = ordered;
+	}
+
+	fn hydrate_browser_node(
+		doc: &web_sys::Document,
+		parent_dom: &web_sys::Node,
+		existing: Option<web_sys::Node>,
+		vnode: &VNode,
+	) -> BrowserNode {
+		if let Some(existing) = existing {
+			match vnode {
+				VNode::Text(expected) if existing.node_type() == web_sys::Node::TEXT_NODE => {
+					if existing.text_content().as_deref() != Some(expected.as_str()) {
+						existing.set_text_content(Some(expected));
+					}
+					return BrowserNode {
+						dom: existing,
+						listeners: Vec::new(),
+						children: Vec::new(),
+					};
+				}
+				VNode::Element(ve)
+					if existing.node_type() == web_sys::Node::ELEMENT_NODE
+						&& existing
+							.dyn_ref::<web_sys::Element>()
+							.is_some_and(|el| el.tag_name().eq_ignore_ascii_case(&ve.tag)) =>
+				{
+					let el = existing.unchecked_into::<web_sys::Element>();
+					sync_element_props(&el, &ve.props);
+					let listeners = attach_element_listeners(
+						&el,
+						ve.handlers.clone(),
+						ve.control_chain.clone(),
+						ve.scroll_chain.clone(),
+						ve.kind,
+						ve.is_link,
+						ve.is_custom_control,
+						ve.slider,
+					);
+					let existing_children = collect_child_nodes(&el);
+					let mut hydrated_children = Vec::with_capacity(ve.children.len());
+					for (idx, child) in ve.children.iter().enumerate() {
+						hydrated_children.push(hydrate_browser_node(
+							doc,
+							&el,
+							existing_children.get(idx).cloned(),
+							child,
+						));
+					}
+					for extra in existing_children.into_iter().skip(ve.children.len()) {
+						let _ = el.remove_child(&extra);
+					}
+					return BrowserNode {
+						dom: el.into(),
+						listeners,
+						children: hydrated_children,
+					};
+				}
+				_ => {
+					flight_recorder::breadcrumb(
+						FlightEventKind::Operation,
+						"dom.hydration_mismatch",
+					);
+					let fresh = create_dom_node(doc, vnode);
+					let _ = parent_dom.replace_child(&fresh.dom, &existing);
+					return fresh;
+				}
+			}
+		}
+
+		let fresh = create_dom_node(doc, vnode);
+		let _ = parent_dom.append_child(&fresh.dom);
+		fresh
+	}
+
+	fn collect_child_nodes(node: &web_sys::Node) -> Vec<web_sys::Node> {
+		let list = node.child_nodes();
+		let mut out = Vec::with_capacity(list.length() as usize);
+		for i in 0..list.length() {
+			if let Some(child) = list.item(i) {
+				out.push(child);
+			}
+		}
+		out
+	}
+
+	type MountedSlot = SendWrapper<Rc<RefCell<Option<(VNode, BrowserNode)>>>>;
+
+	/// Mounts a reactive [`VNode`] closure directly into `parent`.
+	#[must_use]
+	pub fn mount_to(
+		parent: web_sys::Element,
+		view: impl Fn() -> VNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		leptoskit_log::install();
+		let owner = Owner::new_root(None);
+		owner.with(move || {
+			let doc = SendWrapper::new(document());
+			let parent = SendWrapper::new(parent);
+			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			let cleanup_state = SendWrapper::new(Rc::clone(&*state));
+			let cleanup_parent = SendWrapper::new((*parent).clone());
+			on_cleanup(move || {
+				if let Some((_, node)) = cleanup_state.borrow_mut().take() {
+					let _ = cleanup_parent.remove_child(&node.dom);
+				}
+			});
+			RenderEffect::new(move |_| {
+				let next = view();
+				let mut slot = state.borrow_mut();
+				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+					if let Some(patch) = diff_node(old_vnode, &next) {
+						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &next);
+					}
+					*old_vnode = next;
+				} else {
+					let built = create_dom_node(&doc, &next);
+					let _ = parent.append_child(&built.dom);
+					*slot = Some((next, built));
+				}
+				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Mounts a reactive [`VNode`] closure directly into `document.body`.
+	#[must_use]
+	pub fn mount_to_body(view: impl Fn() -> VNode + Send + Sync + 'static) -> MountedHandle {
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		mount_to(body, view)
+	}
+
+	/// Mounts a reactive [`Element`] screen closure directly into `parent` with
+	/// [`ScreenState`] (`remember`) and live `<style data-lk-styles>` adoption.
+	#[must_use]
+	pub fn mount_element_to(
+		parent: web_sys::Element,
+		view: impl Fn() -> Element + Send + Sync + 'static,
+	) -> MountedHandle {
+		leptoskit_log::install();
+		let owner = Owner::new_root(None);
+		owner.with(move || {
+			let screen_state = ScreenState::new();
+			screen_state.provide();
+			let doc = SendWrapper::new(document());
+			let parent = SendWrapper::new(parent);
+			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			let cleanup_state = SendWrapper::new(Rc::clone(&*state));
+			let cleanup_parent = SendWrapper::new((*parent).clone());
+			on_cleanup(move || {
+				if let Some((_, node)) = cleanup_state.borrow_mut().take() {
+					let _ = cleanup_parent.remove_child(&node.dom);
+				}
+			});
+			RenderEffect::new(move |_| {
+				let element =
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
+				let compiled = compile_element(element);
+				sync_stylesheet(&doc, &compiled.stylesheet);
+				let mut slot = state.borrow_mut();
+				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+					if let Some(patch) = diff_node(old_vnode, &compiled.root) {
+						apply_browser_patch(
+							&doc,
+							&parent,
+							browser_node,
+							patch,
+							old_vnode,
+							&compiled.root,
+						);
+					}
+					*old_vnode = compiled.root;
+				} else {
+					let built = create_dom_node(&doc, &compiled.root);
+					let _ = parent.append_child(&built.dom);
+					*slot = Some((compiled.root, built));
+				}
+				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Mounts a reactive [`Element`] screen closure directly into `document.body`.
+	#[must_use]
+	pub fn mount_element_to_body(
+		view: impl Fn() -> Element + Send + Sync + 'static,
+	) -> MountedHandle {
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		mount_element_to(body, view)
+	}
+
+	/// Hydrates SSR markup inside `parent` in a single pass, loading any
+	/// `<script id="__leptoskit_hydration__">` payload into [`MemorySharedContext`].
+	#[must_use]
+	pub fn hydrate_to(
+		parent: web_sys::Element,
+		view: impl Fn() -> VNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		leptoskit_log::install();
+		let doc = document();
+		let payload = read_hydration_payload(&doc);
+		let shared = MemorySharedContext::new_hydrate(payload);
+		let owner = Owner::new_root(Some(shared.clone()));
+		owner.with(move || {
+			let doc = SendWrapper::new(doc);
+			let parent = SendWrapper::new(parent);
+			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			RenderEffect::new(move |_| {
+				let next = view();
+				let mut slot = state.borrow_mut();
+				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+					if let Some(patch) = diff_node(old_vnode, &next) {
+						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &next);
+					}
+					*old_vnode = next;
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+				} else {
+					let existing_first = parent.first_child();
+					let hydrated = hydrate_browser_node(&doc, &parent, existing_first, &next);
+					shared.set_is_hydrating(false);
+					*slot = Some((next, hydrated));
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+				}
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Hydrates SSR markup directly inside `document.body`.
+	#[must_use]
+	pub fn hydrate_body(view: impl Fn() -> VNode + Send + Sync + 'static) -> MountedHandle {
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		hydrate_to(body, view)
+	}
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::hydrate_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::hydrate_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::mount_element_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::mount_element_to_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::mount_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::mount_to_body;

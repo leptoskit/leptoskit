@@ -157,6 +157,7 @@ fn snapshot_of(tree: leptoskit_devtools_protocol::Tree) -> Snapshot {
 		state: Vec::new(),
 		calls: Vec::new(),
 		rpc: Vec::new(),
+		reactive_graph: None,
 	}
 }
 
@@ -357,6 +358,7 @@ mod tests {
 				state: Vec::new(),
 				calls: Vec::new(),
 				rpc: Vec::new(),
+				reactive_graph: None,
 			},
 		};
 		agent.report(&[event]).unwrap();
