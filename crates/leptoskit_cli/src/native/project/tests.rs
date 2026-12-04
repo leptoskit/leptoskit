@@ -339,7 +339,6 @@ fn the_camera_plugin_registers_without_a_presentation_context() {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
-		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1489,7 +1488,6 @@ fn ios_location_generation_covers_default_foreground_only_and_explicit_backgroun
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
-		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1624,7 +1622,6 @@ fn android_location_generation_covers_default_foreground_only_and_explicit_backg
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
-		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};

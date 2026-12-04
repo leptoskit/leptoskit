@@ -703,7 +703,6 @@ fn macos_generates_location_plugin_in_default_and_foreground_only_modes() {
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
-			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		}
