@@ -797,6 +797,19 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
+	// The user button.
+	/// What the button that opens the account menu is called to a screen
+	/// reader, and the menu itself.
+	fn account_menu(&self) -> String {
+		"Account menu".to_owned()
+	}
+	fn manage_account(&self) -> String {
+		"Manage account".to_owned()
+	}
+	fn close(&self) -> String {
+		"Close".to_owned()
+	}
 }
 
 /// The English defaults.

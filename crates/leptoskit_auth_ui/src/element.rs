@@ -140,6 +140,19 @@ pub enum Element {
 	MenuItem,
 	/// "Sign out", in place of [`Element::MenuItem`].
 	MenuItemDanger,
+	/// The top of the account menu: the person's picture, name, and
+	/// address.
+	MenuHeader,
+	/// The person's name at the top of the account menu, or their address
+	/// when the app gives no name.
+	MenuTitle,
+	/// The person's address under their name.
+	MenuDetail,
+	/// The panel a dialog opens with, such as the account page opened from
+	/// the account menu.
+	Dialog,
+	/// The button that closes a dialog.
+	DialogClose,
 	/// While something loads.
 	Loading,
 	/// When a list is empty, such as "No passkeys yet".
@@ -207,6 +220,11 @@ impl Element {
 		Self::Menu,
 		Self::MenuItem,
 		Self::MenuItemDanger,
+		Self::MenuHeader,
+		Self::MenuTitle,
+		Self::MenuDetail,
+		Self::Dialog,
+		Self::DialogClose,
 		Self::Loading,
 		Self::Empty,
 	];
@@ -249,11 +267,14 @@ impl Element {
 			| Self::UserButton
 			| Self::MenuItem
 			| Self::MenuItemDanger
+			| Self::MenuHeader
+			| Self::DialogClose
 			| Self::NavigationItem
 			| Self::NavigationItemActive => "flex-row items-center",
 			Self::DividerLine => "flex-1",
 			Self::Navigation => "flex-row md:flex-col",
 			Self::Avatar => "items-center justify-center overflow-hidden",
+			Self::Dialog => "w-full max-w-[960px] max-h-[90vh] flex-col items-end",
 			Self::Overlay => "items-center justify-center",
 			Self::Logo
 			| Self::Title
@@ -268,6 +289,8 @@ impl Element {
 			| Self::SectionDescription
 			| Self::RowTitle
 			| Self::RowDetail
+			| Self::MenuTitle
+			| Self::MenuDetail
 			| Self::Loading
 			| Self::Empty
 			| Self::QrCode
@@ -289,7 +312,8 @@ impl Element {
 			| Self::RowActions
 			| Self::RowHeading
 			| Self::Providers
-			| Self::ProviderRow => "gap-2",
+			| Self::ProviderRow
+			| Self::Dialog => "gap-2",
 			Self::RowText => "gap-0.5",
 			Self::Card => {
 				"gap-6 rounded-card border border-border bg-card p-8 text-card-foreground"
@@ -307,7 +331,9 @@ impl Element {
 			}
 			Self::Form => "gap-4",
 			Self::Field => "gap-1.5",
-			Self::Label | Self::RowTitle => "text-sm font-medium text-card-foreground",
+			Self::Label | Self::RowTitle | Self::MenuTitle => {
+				"text-sm font-medium text-card-foreground"
+			}
 			Self::Input => {
 				"rounded-control border border-input bg-card px-3 py-2 text-sm \
 				 text-card-foreground"
@@ -316,7 +342,9 @@ impl Element {
 				"rounded-control border border-input bg-card px-3 py-2 text-center text-2xl \
 				 font-semibold tracking-widest text-card-foreground"
 			}
-			Self::Hint | Self::RowDetail | Self::DividerText => "text-xs text-muted-foreground",
+			Self::Hint | Self::RowDetail | Self::DividerText | Self::MenuDetail => {
+				"text-xs text-muted-foreground"
+			}
 			Self::FieldError => "text-sm text-destructive",
 			Self::Alert => {
 				"gap-2 rounded-control border border-destructive/40 bg-destructive/10 px-3 \
@@ -377,7 +405,9 @@ impl Element {
 			Self::Avatar => {
 				"h-8 w-8 rounded-full bg-muted text-xs font-semibold text-muted-foreground"
 			}
-			Self::UserButton => "gap-2 rounded-full cursor-pointer hover:opacity-90",
+			Self::UserButton => {
+				"gap-2 rounded-full text-sm font-medium text-foreground cursor-pointer hover:opacity-90"
+			}
 			Self::Menu => "min-w-[240px] gap-1 rounded-card border border-border bg-card p-1",
 			Self::MenuItem => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-card-foreground cursor-pointer \
@@ -386,6 +416,11 @@ impl Element {
 			Self::MenuItemDanger => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-destructive cursor-pointer \
 				 hover:bg-destructive/10"
+			}
+			Self::MenuHeader => "gap-3 px-3 py-2",
+			Self::DialogClose => {
+				"rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium \
+				 text-card-foreground cursor-pointer hover:bg-muted"
 			}
 		}
 	}

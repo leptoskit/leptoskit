@@ -13,6 +13,10 @@
 //!   beside any pages the app adds. A change that needs fresh proof asks
 //!   for it ("Confirm it's you", with a passkey or the authenticator app)
 //!   and then goes through.
+//! - **[`UserButton`]**: the signed-in person's picture, or initials, like
+//!   Clerk's `<UserButton />`. Its menu shows their name and address,
+//!   "Manage account", which opens [`Account`] in a dialog or goes where the
+//!   app says, the app's own entries, and "Sign out".
 //! - **[`Messages`]**: every word the screens show, in English unless the
 //!   app provides its own, such as from `leptoskit_l10n`.
 //!
@@ -69,6 +73,7 @@ mod parts;
 mod proof;
 mod screens;
 mod sign_in;
+mod user_button;
 mod variables;
 
 pub use account::Account;
@@ -89,6 +94,7 @@ pub use messages::use_messages;
 pub use screens::provide;
 pub use sign_in::SecondStep;
 pub use sign_in::SignIn;
+pub use user_button::UserButton;
 pub use variables::IntoColor;
 pub use variables::Role;
 pub use variables::Variables;
