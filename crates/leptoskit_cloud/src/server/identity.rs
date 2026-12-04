@@ -201,7 +201,8 @@ impl CloudIdentify {
 	}
 
 	/// The API token `value` names, when it is live: known, matching,
-	/// neither revoked nor expired, and still acting for a member.
+	/// neither revoked nor expired, and still acting for a member whose
+	/// account is still there.
 	async fn token(&self, value: &str) -> rpc::Result<Option<TokenCaller>> {
 		let Some(value) = TokenValue::parse(value) else {
 			return Ok(None);
@@ -234,6 +235,17 @@ impl CloudIdentify {
 			.await?;
 
 		if member.is_none() {
+			return Ok(None);
+		}
+
+		// The token acts for its creator, so one who has gone — merged away
+		// or deleted — has no live tokens, whatever rows they left behind.
+		let creator = Account::query()
+			.filter(|account| account.id.eq(row.created_by))
+			.first(db)
+			.await?;
+
+		if creator.is_none() {
 			return Ok(None);
 		}
 

@@ -858,11 +858,12 @@ impl Auth {
 	/// Merges the other account into the signed-in one, as the offer
 	/// described, once the person confirms. Both modes move the other
 	/// account's emails, connected accounts, passkeys, and wallets here,
-	/// discard its second factors, end its sessions, and delete it. "Move
-	/// only the login" deletes its data with it; "bring its data" first
-	/// moves its rows in the app's tables here, each table by its
-	/// `on_account_merge` strategy, in the same transaction. A tombstone
-	/// keeps its ID resolving here. It can't be undone.
+	/// discard its second factors, end its sessions, and delete it; the
+	/// app's [`OnMerge`](crate::OnMerge) runs in the merge's transaction
+	/// either way. "Move only the login" deletes its data with it; "bring
+	/// its data" first moves its rows in the app's tables here, each table
+	/// by its `on_account_merge` strategy, in the same transaction. A
+	/// tombstone keeps its ID resolving here. It can't be undone.
 	///
 	/// It needs a fresh sign-in or step-up on this account, and the other
 	/// account's own second factor when it has one, so a merge can't get
@@ -997,6 +998,12 @@ impl Auth {
 			if let Some(data) = data {
 				self.bring_data(&tx, data, me.account, offer.absorbed)
 					.await?;
+			} else if let Some(hooks) = &self.inner.on_merge {
+				// "Move only the login" deletes the other account's own rows
+				// with it; the hook resolves the ones the schema can't see,
+				// which would otherwise be left pointing at the deleted
+				// account.
+				(hooks.profile)(&tx, me.account, offer.absorbed).await?;
 			}
 
 			self.move_login(&tx, me.account, offer.absorbed, request)

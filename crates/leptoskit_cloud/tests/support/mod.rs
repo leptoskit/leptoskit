@@ -17,6 +17,7 @@ pub mod grants;
 pub mod invites;
 pub mod leaving;
 pub mod limits;
+pub mod merging;
 pub mod notifications;
 pub mod publishing;
 pub mod review;
