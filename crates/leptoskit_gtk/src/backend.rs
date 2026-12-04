@@ -1770,9 +1770,9 @@ fn update_scroll_extents(state: &State) {
 	}
 }
 
-/// Scrolls each scroll view that was given a new offset, and returns them.
-/// GTK does not animate an adjustment, so an animated offset arrives at
-/// once.
+/// Scrolls each scroll view that was given a new offset, and returns the
+/// ones that moved at once. An animated offset moves over a quarter second,
+/// as on Android, and its scroll events arrive as it moves.
 fn scroll_to_offsets(state: &mut State) -> Vec<NodeId> {
 	let mut scrolled = std::mem::take(&mut state.scrolls);
 	scrolled.retain(|id| {
@@ -1786,21 +1786,21 @@ fn scroll_to_offsets(state: &mut State) -> Vec<NodeId> {
 			return false;
 		};
 		let (width, height) = widget.content().extent().unwrap_or_default();
-
-		for (adjustment, extent, value) in [
+		let targets = [
 			(scroll.hadjustment(), width, offset.x),
 			(scroll.vadjustment(), height, offset.y),
-		] {
+		]
+		.map(|(adjustment, extent, value)| {
 			// The content's new extent reaches the adjustment when GTK next
 			// allocates. Until then the old one would stop the scroll short.
 			if adjustment.upper() < f64::from(extent) {
 				adjustment.set_upper(f64::from(extent));
 			}
 
-			adjustment.set_value(f64::from(value.max(0.0)));
-		}
+			(adjustment, f64::from(value.max(0.0)))
+		});
 
-		true
+		widget.content().scroll(targets, offset.animated)
 	});
 	scrolled
 }
@@ -2837,6 +2837,7 @@ mod gtk_tests {
 
 		a_reused_frame_keeps_nothing_of_its_last_node();
 		a_scrolled_list_draws_the_rows_it_shows();
+		an_animated_scroll_moves_over_several_frames();
 	}
 
 	/// The frame a deleted node left behind serves the next node of its
@@ -3070,6 +3071,83 @@ mod gtk_tests {
 			);
 		}
 
+		window.destroy();
+	}
+
+	/// An animated offset carries the content there over several frames, as
+	/// on the other platforms, rather than in one.
+	#[expect(
+		clippy::field_reassign_with_default,
+		reason = "the offset is a rare prop, which a struct literal cannot name"
+	)]
+	fn an_animated_scroll_moves_over_several_frames() {
+		let mut yoga = Yoga::new();
+		let scroll = yoga.create_node();
+		let column = yoga.create_node();
+		let mut backend = GtkBackend::new();
+		batch(
+			&mut backend,
+			[
+				create(scroll, NativeKind::ScrollView, NativeProps::default()),
+				create(column, NativeKind::View, NativeProps::default()),
+				Mutation::InsertChild {
+					parent: scroll,
+					child: column,
+					index: 0,
+				},
+				layout(scroll, 0.0, 100.0),
+				layout(column, 0.0, 2_000.0),
+			],
+		);
+		let window = backend
+			.open_window(scroll, "scroll", 200, 100)
+			.expect("the scroll view opens");
+		window.present();
+		let scrolled = backend
+			.control(scroll)
+			.and_downcast::<gtk::ScrolledWindow>()
+			.expect("a scroll view is a scrolled window");
+		let adjustment = scrolled.vadjustment();
+		let context = gtk::glib::MainContext::default();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+		// A scroll view off screen has no frames to animate over.
+		while !scrolled.is_mapped() {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the scroll view shows"
+			);
+			context.iteration(false);
+		}
+
+		let mut props = NativeProps::default();
+		props.scroll_offset = Some(leptoskit_native::ScrollOffset::new(0.0, 1_000.0).animated());
+		batch(
+			&mut backend,
+			[Mutation::UpdateProps {
+				id: scroll,
+				props: Box::new(props),
+			}],
+		);
+		assert!(
+			adjustment.value() < 1.0,
+			"an animated scroll starts where it was"
+		);
+
+		let mut between = false;
+
+		while (adjustment.value() - 1_000.0).abs() > 0.5 {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the scroll stopped at {}",
+				adjustment.value()
+			);
+			context.iteration(false);
+			between |= adjustment.value() > 1.0 && adjustment.value() < 999.0;
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+
+		assert!(between, "the scroll showed no offset between its ends");
 		window.destroy();
 	}
 }

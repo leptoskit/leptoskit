@@ -20,6 +20,10 @@ type MapListener = Rc<dyn Fn(bool)>;
 /// draws only those near what the scroll view shows.
 const CULLED_CHILDREN: usize = 16;
 
+/// How long an animated scroll takes, in microseconds: a quarter second, as
+/// Android's `smoothScrollTo` takes.
+const SCROLL_DURATION_US: f64 = 250_000.0;
+
 #[derive(Clone)]
 pub(crate) struct Child {
 	pub widget: gtk::Widget,
@@ -54,6 +58,9 @@ mod imp {
 		pub(super) culling: RefCell<Vec<glib::WeakRef<super::Frame>>>,
 		/// The scroll view content this frame last drew some children for.
 		pub(super) scroller: glib::WeakRef<super::Frame>,
+		/// Counts the scrolls given to the viewport this frame is the
+		/// content of. An animated scroll stops once a later one starts.
+		pub(super) scrolls: Cell<u64>,
 	}
 
 	#[glib::object_subclass]
@@ -378,6 +385,65 @@ impl Frame {
 
 	pub fn set_resize_listener(&self, listener: impl Fn(i32, i32) + 'static) {
 		self.imp().resize.replace(Some(Rc::new(listener)));
+	}
+
+	/// Moves each adjustment of the viewport this frame is the content of to
+	/// its value. When `animated`, and the frame is on screen, they move over
+	/// a quarter second, easing out, as Android's `smoothScrollTo` and
+	/// UIKit's animated `setContentOffset` do: GTK animates no adjustment of
+	/// its own. Returns whether they moved already.
+	///
+	/// The animation stops when another scroll is given, or when something
+	/// else, such as the person's own scrolling, moves an adjustment.
+	pub(crate) fn scroll(&self, targets: [(gtk::Adjustment, f64); 2], animated: bool) -> bool {
+		let imp = self.imp();
+		let scroll = imp.scrolls.get().wrapping_add(1);
+		imp.scrolls.set(scroll);
+
+		if !animated || !self.is_mapped() {
+			for (adjustment, value) in &targets {
+				adjustment.set_value(*value);
+			}
+
+			return true;
+		}
+
+		let from = targets.each_ref().map(|(adjustment, _)| adjustment.value());
+		let shown = Cell::new(from);
+		let start = Cell::new(None);
+		self.add_tick_callback(move |frame, clock| {
+			let moved = targets
+				.iter()
+				.zip(shown.get())
+				.any(|((adjustment, _), value)| (adjustment.value() - value).abs() > 0.5);
+
+			if frame.imp().scrolls.get() != scroll || moved {
+				return glib::ControlFlow::Break;
+			}
+
+			let now = clock.frame_time();
+			let begun = start.get().unwrap_or(now);
+			start.set(Some(begun));
+			let progress = ((now - begun) as f64 / SCROLL_DURATION_US).min(1.0);
+			let eased = 1.0 - (1.0 - progress).powi(3);
+			let mut values = from;
+
+			for (((adjustment, to), from), value) in targets.iter().zip(from).zip(&mut values) {
+				adjustment.set_value((to - from).mul_add(eased, from));
+				// The adjustment keeps the value within its range.
+				*value = adjustment.value();
+			}
+
+			shown.set(values);
+
+			if progress < 1.0 {
+				glib::ControlFlow::Continue
+			} else {
+				glib::ControlFlow::Break
+			}
+		});
+
+		false
 	}
 
 	/// Draws only the children near what `viewport` shows of this frame, its
