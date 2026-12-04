@@ -8,33 +8,78 @@ mod postgres;
 
 use std::time::Duration;
 
+use chrono::TimeDelta;
 use leptoskit_auth::Auth;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::RequestInfo;
+use leptoskit_auth::SessionToken;
+use leptoskit_db::Connection;
 use leptoskit_db::Db;
+use leptoskit_db::Dialect;
+use leptoskit_db::Id;
 use leptoskit_db::Migration;
+use leptoskit_db::Statement;
+use leptoskit_db::Value;
 use leptoskit_db::live::LogEntry;
 use postgres::PostgresCluster;
+use sha2::Digest;
+use sha2::Sha256;
+
+/// Signs Ada in the way the first release did: its sessions had none of the
+/// columns later releases added, so the row is written by hand, as that
+/// release wrote it.
+async fn sign_in_on_the_first_release(db: &Db) -> (Id<()>, SessionToken) {
+	let token = "an-older-release-session-token";
+	let account = Id::<()>::new();
+	let now = leptoskit_db::now();
+	let postgres = db.dialect() == Dialect::Postgres;
+	let (accounts, sessions, p) = if postgres {
+		("\"auth\".\"accounts\"", "\"auth\".\"sessions\"", "$")
+	} else {
+		("\"auth_accounts\"", "\"auth_sessions\"", "?")
+	};
+	let system = db.system("test: an older release");
+	system
+		.execute(Statement {
+			sql: format!("INSERT INTO {accounts} (id, created_at) VALUES ({p}1, {p}2)"),
+			args: vec![Value::Uuid(account.uuid()), Value::Timestamp(now)],
+		})
+		.await
+		.unwrap();
+	system
+		.execute(Statement {
+			sql: format!(
+				"INSERT INTO {sessions} (id, account_id, token_hash, aal, authenticated_at, \
+				 last_seen_at, idle_expires_at, expires_at, device, created_at) VALUES ({p}1, \
+				 {p}2, {p}3, 'aal1', {p}4, {p}4, {p}5, {p}5, 'Firefox on Linux', {p}4)"
+			),
+			args: vec![
+				Value::Uuid(Id::<()>::new().uuid()),
+				Value::Uuid(account.uuid()),
+				Value::Bytes(Sha256::digest(token.as_bytes()).to_vec()),
+				Value::Timestamp(now),
+				Value::Timestamp(now + TimeDelta::days(1)),
+			],
+		})
+		.await
+		.unwrap();
+	(account, SessionToken::new(token))
+}
 
 async fn upgrade(db: Db, migrations: &[Migration]) {
 	assert!(migrations.len() >= 2);
 	db.migrate(&migrations[..1]).await.unwrap();
-	let auth = Auth::builder(&db, Keys::single("upgrade", [9; 32]))
-		.mailer(Mailbox::new())
-		.dev_sign_in()
-		.build()
-		.unwrap();
-	let sign_in = auth
-		.dev_sign_in("ada@upgrade.example", &RequestInfo::default())
-		.await
-		.unwrap();
-	let account = sign_in.session.account_id;
+	let (account, token) = sign_in_on_the_first_release(&db).await;
 	let applied = db.migrate(migrations).await.unwrap();
 	assert_eq!(applied.len(), migrations.len() - 1);
+	let auth = Auth::builder(&db, Keys::single("upgrade", [9; 32]))
+		.mailer(Mailbox::new())
+		.build()
+		.unwrap();
 	assert_eq!(
-		auth.resolve(&sign_in.token).await.unwrap().unwrap().account,
-		account
+		auth.resolve(&token).await.unwrap().unwrap().account.uuid(),
+		account.uuid()
 	);
 
 	let mut log = db
@@ -42,7 +87,7 @@ async fn upgrade(db: Db, migrations: &[Migration]) {
 		.change_log(None)
 		.await
 		.unwrap();
-	auth.sign_out(&sign_in.token, &RequestInfo::default())
+	auth.sign_out(&token, &RequestInfo::default())
 		.await
 		.unwrap();
 	let LogEntry::Commit(commit) = tokio::time::timeout(Duration::from_secs(5), log.next())

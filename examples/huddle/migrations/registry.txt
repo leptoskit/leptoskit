@@ -1,3 +1,4 @@
 # The migrations, in the order they apply. `leptoskit db migration create` adds to it.
 20261101T110858_init
 20261101T182421_live_auth_sessions
+20261204T101950_sign_in_catch_up
