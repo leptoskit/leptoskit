@@ -200,10 +200,11 @@ impl std::fmt::Debug for Element {
 	}
 }
 
+#[doc(hidden)]
 #[derive(Clone)]
-pub(crate) struct HandlerEntry {
-	pub(crate) event: NativeEventSlot,
-	pub(crate) handler: EventHandler,
+pub struct HandlerEntry {
+	pub event: NativeEventSlot,
+	pub handler: EventHandler,
 }
 
 /// Which events an element listens for.
@@ -253,7 +254,8 @@ impl NativeEventSlot {
 /// The share of its opacity a held control without `active:` utilities
 /// keeps. Strong enough to read through a quick tap, light enough not to
 /// flash; the web adapter emits the same factor as an `opacity()` filter.
-pub(crate) const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
+#[doc(hidden)]
+pub const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
 
 /// A memo call site, as the address of its `Location`: each call site has
 /// one, at an address that stays put while the program runs, and memo hashes
@@ -313,7 +315,9 @@ fn has_own_rules(kind: NativeKind) -> bool {
 }
 
 /// Whether a kind has a pressed state for `active:` utilities to style.
-pub(crate) fn is_pressable(kind: NativeKind) -> bool {
+#[doc(hidden)]
+#[must_use]
+pub const fn is_pressable(kind: NativeKind) -> bool {
 	matches!(kind, NativeKind::Button | NativeKind::Pressable)
 }
 
@@ -3187,8 +3191,43 @@ impl Element {
 	}
 
 	/// The handlers registered on this element.
-	pub(crate) fn handlers(&self) -> &[HandlerEntry] {
+	#[doc(hidden)]
+	#[must_use]
+	pub fn handlers(&self) -> &[HandlerEntry] {
 		&self.handlers
+	}
+
+	/// Expands any deferred reactive regions (`For`, `Show`) into concrete
+	/// children in place.
+	#[doc(hidden)]
+	pub fn expand_regions(&mut self) {
+		if let Some(region) = self.region.take() {
+			self.children = crate::reactive::defer_regions_scope(|| region.render())
+				.into_iter()
+				.map(|(_, child)| child)
+				.collect();
+		}
+
+		for child in &mut self.children {
+			child.expand_regions();
+		}
+	}
+
+	/// The sibling key assigned via [`Element::key`], if any.
+	#[doc(hidden)]
+	#[must_use]
+	pub const fn element_key(&self) -> Option<u64> {
+		match self.keying.key() {
+			Some(key) => Some(key.get()),
+			None => None,
+		}
+	}
+
+	/// The memoization hash assigned via [`Element::memo`], if any.
+	#[doc(hidden)]
+	#[must_use]
+	pub fn memo_hash(&self) -> Option<u64> {
+		self.memo.map(Memo::hash)
 	}
 
 	/// Recognizers for pointers that hit this element.
