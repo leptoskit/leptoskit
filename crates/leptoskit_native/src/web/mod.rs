@@ -314,7 +314,10 @@ pub fn render(mut element: Element) -> AnyView {
 	scan_tree(&element, &mut labels, &mut scan);
 	let root = render_node(
 		element,
-		Inherited::ROOT,
+		Inherited {
+			radios: scan.radios,
+			..Inherited::ROOT
+		},
 		&[],
 		&mut sheets,
 		&NodePath::root(),
@@ -408,10 +411,15 @@ pub(crate) fn lift_splash() {
 
 /// Post-render browser work discovered in one pass over the element tree.
 #[derive(Default)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent flags one walk of the tree collects"
+)]
 struct TreeScan {
 	wants_focus: bool,
 	scrolls: bool,
 	reveals: bool,
+	radios: bool,
 }
 
 /// Collects label targets and post-render focus/scroll/reveal flags in one
@@ -427,6 +435,10 @@ fn scan_tree(element: &Element, labels: &mut labels::Labels, scan: &mut TreeScan
 
 	if element.props.reveal.is_some() {
 		scan.reveals = true;
+	}
+
+	if element.kind == NativeKind::Radio {
+		scan.radios = true;
 	}
 
 	labels.record(element);
@@ -669,6 +681,10 @@ struct NodeParts {
 
 /// What a node takes from its parent while rendering.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent facts a parent hands each child"
+)]
 struct Inherited {
 	/// Whether this is the render root.
 	root: bool,
@@ -678,6 +694,8 @@ struct Inherited {
 	hidden: bool,
 	/// How much later a staggering parent starts this node's timed motion.
 	stagger: std::time::Duration,
+	/// Whether the render root holds radios, which it names on each render.
+	radios: bool,
 }
 
 impl Inherited {
@@ -686,6 +704,7 @@ impl Inherited {
 		enabled: true,
 		hidden: false,
 		stagger: std::time::Duration::ZERO,
+		radios: false,
 	};
 }
 
@@ -719,6 +738,7 @@ fn render_node(
 		enabled: parent_enabled,
 		hidden: parent_hidden,
 		stagger,
+		radios,
 	} = inherited;
 
 	let devtools = path.attributes(&element);
@@ -906,6 +926,7 @@ fn render_node(
 					enabled,
 					hidden,
 					stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+					radios: false,
 				};
 				render_node(child, inherited, chain_slice, sheets, &child_path, labels)
 			})
@@ -922,6 +943,7 @@ fn render_node(
 				enabled,
 				hidden,
 				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+				radios: false,
 			};
 			render_node(child, inherited, chain_slice, sheets, path, labels)
 		})
@@ -1015,11 +1037,15 @@ fn render_node(
 
 	if root {
 		node.directive(
-			|element: web_sys::Element| {
-				controls::scope_root(&element);
-				controls::enable_touch_active(&element);
+			|element: web_sys::Element, radios: bool| {
+				// A rebuilt root keeps its scope and its touch listener, so
+				// only new radios need naming.
+				if radios || !element.has_attribute(controls::RADIO_SCOPE) {
+					controls::scope_root(&element);
+					controls::enable_touch_active(&element);
+				}
 			},
-			(),
+			radios,
 		)
 		.into_any()
 	} else {

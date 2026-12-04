@@ -14,16 +14,22 @@ use crate::SliderState;
 
 static NEXT_ROOT: AtomicUsize = AtomicUsize::new(1);
 
+/// The attribute that holds a render root's radio scope.
+pub(super) const RADIO_SCOPE: &str = "data-lk-radio-scope";
+
 /// Names exist only after mounting: server trees cannot interfere with each
 /// other's initial radio selections, and hydration needs no request-global ID.
 pub(super) fn scope_root(element: &web_sys::Element) {
-	let id = element
-		.get_attribute("data-lk-radio-scope")
-		.and_then(|value| value.parse().ok())
-		.unwrap_or_else(|| NEXT_ROOT.fetch_add(1, Ordering::Relaxed));
-	element
-		.set_attribute("data-lk-radio-scope", &id.to_string())
-		.expect("set renderer radio scope");
+	let scoped = element
+		.get_attribute(RADIO_SCOPE)
+		.and_then(|value| value.parse().ok());
+	let id = scoped.unwrap_or_else(|| {
+		let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+		element
+			.set_attribute(RADIO_SCOPE, &id.to_string())
+			.expect("set renderer radio scope");
+		id
+	});
 	let nodes = element
 		.query_selector_all("input[type=radio]")
 		.expect("radio selector");
