@@ -79,10 +79,14 @@ pub struct Account {
 	pages: Vec<AppPage>,
 	details: Option<Render>,
 	delete: bool,
+	deleted: Option<Then>,
 }
 
 /// Draws part of the page.
 type Render = Arc<dyn Fn() -> Element + Send + Sync>;
+
+/// What the app does after something happened.
+pub(crate) type Then = Arc<dyn Fn() + Send + Sync>;
 
 /// A page the app adds after Profile and Security.
 #[derive(Clone)]
@@ -97,6 +101,7 @@ impl Default for Account {
 			pages: Vec::new(),
 			details: None,
 			delete: true,
+			deleted: None,
 		}
 	}
 }
@@ -141,6 +146,16 @@ impl Account {
 		self
 	}
 
+	/// What happens once the person has deleted their account, such as
+	/// going to a page that says goodbye or a fresh sign-in page. Without
+	/// it, the session ends and the panel asks them to sign in, as the
+	/// app's signed-out pages do.
+	#[must_use]
+	pub fn on_deleted(mut self, then: impl Fn() + Send + Sync + 'static) -> Self {
+		self.deleted = Some(Arc::new(then));
+		self
+	}
+
 	pub(crate) fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -176,7 +191,7 @@ impl Account {
 		let showing = state.showing.get().min(labels.len() - 1);
 		let page = match showing {
 			PROFILE => state.profile(self.details.as_ref()),
-			SECURITY => state.security(self.delete),
+			SECURITY => state.security(self.delete, self.deleted.as_ref()),
 			other => vec![(self.pages[other - 2].render)()],
 		};
 
@@ -326,7 +341,7 @@ impl AccountState {
 	}
 
 	/// Security's sections, in order.
-	fn security(&self, delete: bool) -> Vec<Element> {
+	fn security(&self, delete: bool, deleted: Option<&Then>) -> Vec<Element> {
 		self.password
 			.view()
 			.into_iter()
@@ -336,7 +351,7 @@ impl AccountState {
 				self.devices.view(),
 				self.activity.view(),
 			])
-			.chain(delete.then(|| self.delete.view()))
+			.chain(delete.then(|| self.delete.view(deleted.cloned())))
 			.collect()
 	}
 }

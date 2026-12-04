@@ -2,9 +2,10 @@
 //! (`docs/agents/cloud-design.md` §14.5), on leptoskit's drop-in `Account`
 //! drawn in the console's look. Profile has their username, email
 //! addresses, connected accounts and wallets; Security has their passkeys,
-//! authenticator app and backup codes, where they're signed in, and what
-//! happened lately. Then Sign out. The top bar's switch sets how the console
-//! looks.
+//! authenticator app and backup codes, where they're signed in, what
+//! happened lately, and deleting the account, which the control plane
+//! refuses until their organisations can go or be handed over. Then Sign
+//! out. The top bar's switch sets how the console looks.
 
 use leptoskit::auth_ui::Account;
 use leptoskit::auth_ui::Appearance;
@@ -123,8 +124,12 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 		.child(
 			Account::new()
 				.profile_details(move || username(&console))
-				// Not until deleting an account deals with its organisations.
-				.delete_account(false)
+				// A fresh sign-in page, as after signing out, so nothing the
+				// account loaded stays in memory.
+				.on_deleted({
+					let navigation = navigation.clone();
+					move || leave(&navigation)
+				})
 				.into_view(),
 		)
 		.children(problem)

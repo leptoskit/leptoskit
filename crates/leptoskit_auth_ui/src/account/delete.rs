@@ -17,6 +17,7 @@ use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 use leptoskit_reactive::WithUntracked;
 
+use super::Then;
 use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
@@ -48,7 +49,8 @@ impl DeleteState {
 		}
 	}
 
-	pub(crate) fn view(&self) -> Element {
+	/// The section; `then` runs once the account is gone.
+	pub(crate) fn view(&self, then: Option<Then>) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let this = *self;
@@ -73,10 +75,11 @@ impl DeleteState {
 						.on_change(move |text| typed.set(text.to_owned()))
 						.on_key(on_enter({
 							let messages = messages.clone();
+							let then = then.clone();
 							move || {
 								if typed.with_untracked(|typed| confirms(messages.as_ref(), typed))
 								{
-									this.delete();
+									this.delete(then.clone());
 								}
 							}
 						}))
@@ -94,7 +97,7 @@ impl DeleteState {
 							})
 							.enabled(matches && !deleting)
 							.aria_busy(deleting)
-							.on_press(move || this.delete())
+							.on_press(move || this.delete(then.clone()))
 							.class(appearance.class(Part::DangerButton)),
 						)
 						.child(
@@ -131,20 +134,30 @@ impl DeleteState {
 	}
 
 	/// Deletes the account; the button only offers it once the phrase is
-	/// typed. On success the session ends, and the app goes wherever
-	/// signed-out people go.
-	fn delete(&self) {
+	/// typed. On success the session ends, and `then` runs, or the app goes
+	/// wherever signed-out people go.
+	fn delete(&self, then: Option<Then>) {
 		if self.delete.is_pending() {
 			return;
 		}
 		let this = *self;
+		let again = then.clone();
 		self.problem.set(None);
 		self.delete.mutate_with(
 			(),
 			MutateCallbacks::new()
-				.on_success(move |_| this.close())
+				.on_success(move |_| {
+					this.close();
+
+					if let Some(then) = then {
+						then();
+					}
+				})
 				.on_error(move |args| {
-					if !this.proof.refused(&args.error, move || this.delete()) {
+					if !this
+						.proof
+						.refused(&args.error, move || this.delete(again.clone()))
+					{
 						this.problem.set(Some(args.error));
 					}
 				}),

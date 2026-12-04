@@ -1009,8 +1009,6 @@ fn account_is_the_drop_in_panel_in_the_console_s_look() {
 		.find("ana@example.com")
 		.expect("the email addresses");
 	assert!(username < addresses, "{semantics}");
-	// Deleting waits on handing over organisations.
-	assert!(!semantics.contains("Delete account"), "{semantics}");
 	assert!(semantics.contains("button \"Sign out\""), "{semantics}");
 }
 
@@ -1027,7 +1025,12 @@ fn account_s_security_page_lists_passkeys_and_where_you_re_signed_in() {
 	snapshot_screen("account_security", security);
 
 	let semantics = security(DESKTOP).semantics();
-	for shown in ["iCloud Keychain", "YubiKey 5", "lk cloud 0.9.0 on ana-mbp"] {
+	for shown in [
+		"iCloud Keychain",
+		"YubiKey 5",
+		"lk cloud 0.9.0 on ana-mbp",
+		"button \"Delete account\"",
+	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");
 	}
 }

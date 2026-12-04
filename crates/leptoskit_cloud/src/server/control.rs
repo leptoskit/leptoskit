@@ -32,6 +32,7 @@ use super::ShippingSettings;
 use super::identity::CloudIdentify;
 use super::jobs;
 use super::jobs::Swept;
+use super::leaving::Leaving;
 use super::storage::ObjectStore;
 use super::storage::StorageConfig;
 use crate::OAuthScope;
@@ -805,10 +806,9 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
 ///
-/// People can't delete their own accounts here yet: organisations keep
-/// their members without a foreign key, and a personal organisation can
-/// hold projects and billing, so deleting an account must first deal with
-/// those. The console's account page brings that.
+/// People delete their own accounts from the console's account page. Cloud
+/// keeps its members without a foreign key, so [`Leaving`] deals with their
+/// organisations first, or refuses and says what has to happen before.
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
 	let mut methods = vec!["email", "passkey", "wallet"];
 	let mut builder = Auth::builder(db, config.keys.clone())
@@ -816,7 +816,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.origin(origin)
 		.mailer(config.mailer.clone())
 		.email_renderer(super::emails::CloudEmailRenderer)
-		.account_deletion(false)
+		.on_delete_account::<Leaving>()
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),
