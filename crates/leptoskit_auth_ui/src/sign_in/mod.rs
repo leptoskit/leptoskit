@@ -11,6 +11,7 @@
 
 mod code;
 mod first;
+mod password;
 mod second;
 #[cfg(test)]
 mod tests;
@@ -24,13 +25,16 @@ use leptos::prelude::GetUntracked;
 use leptos::prelude::RwSignal;
 use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::PasswordSettings;
 use leptoskit_auth::ProviderInfo;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::WalletSettings;
 use leptoskit_auth::client::EmailCode;
+use leptoskit_auth::client::EmailPassword;
 use leptoskit_auth::client::PasskeyMode;
+use leptoskit_auth::client::PasswordReset;
 use leptoskit_auth::client::SecondFactorPrompt;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_auth::client::WalletApp;
@@ -38,9 +42,12 @@ use leptoskit_auth::client::complete_sign_in;
 use leptoskit_auth::client::complete_sign_in_with_passkey;
 use leptoskit_auth::client::continue_provider_sign_up;
 use leptoskit_auth::client::passkey_sign_in;
+use leptoskit_auth::client::password_settings;
 use leptoskit_auth::client::provider_outcome;
 use leptoskit_auth::client::providers;
+use leptoskit_auth::client::reset_password;
 use leptoskit_auth::client::send_code;
+use leptoskit_auth::client::sign_in_with_password;
 use leptoskit_auth::client::sign_in_with_provider;
 use leptoskit_auth::client::sign_out_mutation;
 use leptoskit_auth::client::use_auth;
@@ -165,6 +172,11 @@ enum Problem {
 	AppCodeMissing,
 	/// The second step took too long, so signing in starts again.
 	Expired,
+	PasswordMissing,
+	/// A new password, when resetting one.
+	NewPasswordMissing,
+	PasswordTooShort(u32),
+	PasswordTooLong(u32),
 }
 
 /// The step the person is on.
@@ -178,6 +190,10 @@ enum Step {
 	Second(SecondFactorPrompt),
 	/// A provider's address belongs to another account.
 	EmailInUse,
+	/// The address and its password.
+	Password,
+	/// The code emailed to the address, with a new password.
+	Reset(String),
 }
 
 /// The sign-in screen's state, made once under the app's root owner (see
@@ -215,6 +231,15 @@ pub(crate) struct SignInState {
 	wallet_settings: QueryHandle<WalletSettings, ErrorResponse>,
 	wallet_apps: QueryHandle<Vec<WalletApp>, ErrorResponse>,
 	wallet: MutationHandle<String, SignInStep, ErrorResponse>,
+	/// The password as typed: to sign in, or the new one in a reset.
+	password: RwSignal<String>,
+	/// Whether the person chose to sign in with a password.
+	using_password: RwSignal<bool>,
+	/// Whether the code the screen asks for resets a forgotten password.
+	resetting: RwSignal<bool>,
+	password_settings: QueryHandle<PasswordSettings, ErrorResponse>,
+	with_password: MutationHandle<EmailPassword, SignInStep, ErrorResponse>,
+	reset: MutationHandle<PasswordReset, SignInStep, ErrorResponse>,
 }
 
 impl SignInState {
@@ -289,6 +314,16 @@ impl SignInState {
 				QueryObserverOptions::default().with_enabled(wallets_sign_in),
 			),
 			wallet: use_mutation(wallet_sign_in()),
+			password: RwSignal::new(String::new()),
+			using_password: RwSignal::new(false),
+			resetting: RwSignal::new(false),
+			password_settings: use_query_with(
+				password_settings(),
+				|| (),
+				QueryObserverOptions::default().with_enabled(signed_out),
+			),
+			with_password: use_mutation(sign_in_with_password()),
+			reset: use_mutation(reset_password()),
 		}
 	}
 
@@ -296,8 +331,12 @@ impl SignInState {
 	fn step(&self) -> Step {
 		match (self.second.get(), self.sent_to.get(), self.outcome.get()) {
 			(Some(prompt), ..) => Step::Second(prompt),
+			(None, Some(email), _) if self.resetting.get() => Step::Reset(email),
 			(None, Some(email), _) => Step::Code(email),
 			(None, None, Some(ProviderOutcome::EmailInUse)) => Step::EmailInUse,
+			(None, None, _) if self.using_password.get() && self.passwords().is_some() => {
+				Step::Password
+			}
 			(None, None, _) => Step::Email,
 		}
 	}
@@ -322,6 +361,20 @@ impl SignInState {
 					Text(messages.sign_in_subtitle()),
 				),
 				self.email_in_use(),
+			),
+			Step::Password => (
+				header(
+					messages.sign_in_title(app.as_deref()),
+					Text(messages.sign_in_subtitle()),
+				),
+				self.password_step(),
+			),
+			Step::Reset(email) => (
+				header(
+					messages.reset_password_title(),
+					Status(messages.reset_code_sent(&email)),
+				),
+				self.reset_step(self.passwords()),
 			),
 			Step::Code(email) => (
 				header(
@@ -416,6 +469,10 @@ impl SignInState {
 				Problem::CodeMissing => messages.code_missing(),
 				Problem::AppCodeMissing => messages.app_code_missing(),
 				Problem::Expired => messages.second_step_expired(),
+				Problem::PasswordMissing => messages.enter_password(),
+				Problem::NewPasswordMissing => messages.password_missing(),
+				Problem::PasswordTooShort(min) => messages.password_too_short(min),
+				Problem::PasswordTooLong(max) => messages.password_too_long(max),
 			})
 			.class(appearance.class(Part::FieldError))
 		})
@@ -451,6 +508,10 @@ impl SignInState {
 		self.verify.reset();
 		self.finish.reset();
 		self.passkey_second.reset();
+		self.password.set(String::new());
+		self.resetting.set(false);
+		self.with_password.reset();
+		self.reset.reset();
 	}
 }
 

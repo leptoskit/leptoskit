@@ -63,6 +63,8 @@ struct World {
 	providers: Value,
 	/// Whether wallets may sign in.
 	wallets: bool,
+	/// Whether the server takes passwords.
+	passwords: bool,
 	layout: Layout,
 }
 
@@ -75,6 +77,7 @@ impl Default for World {
 				{ "id": "github", "name": "GitHub" },
 			]),
 			wallets: true,
+			passwords: true,
 			layout: Layout::default(),
 		}
 	}
@@ -102,6 +105,11 @@ impl World {
 			}),
 		);
 		cache.set_query_data(&client::providers(), (), from(self.providers.clone()));
+		cache.set_query_data(
+			&client::password_settings(),
+			(),
+			from(json!({ "enabled": self.passwords, "min_length": 8, "max_length": 64 })),
+		);
 		cache.set_query_data(
 			&client::wallet_settings(),
 			(),
@@ -224,14 +232,21 @@ fn many_providers_show_as_a_row_with_their_names_for_screen_readers() {
 			{ "id": "github", "name": "GitHub" },
 			{ "id": "apple", "name": "Apple" },
 			{ "id": "microsoft", "name": "Microsoft" },
+			{ "id": "acme-sso", "name": "Acme SSO" },
 		]),
 		..World::default()
 	};
 	let screen = Screen::sign_in(&world);
 
-	assert!(screen.has(&Finder::role(NativeKind::Button, "Continue with Microsoft")));
-	assert!(screen.has(&Finder::text("Microsoft")));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Pressable,
+		"Continue with Microsoft"
+	)));
+	// Each known provider shows its mark alone; one without a mark shows
+	// its name.
+	assert!(!screen.has(&Finder::text("Microsoft")));
 	assert!(!screen.has(&Finder::text("Continue with Microsoft")));
+	assert!(screen.has(&Finder::text("Acme SSO")));
 }
 
 #[test]
@@ -244,7 +259,7 @@ fn without_providers_or_wallets_there_is_no_divider() {
 	let screen = Screen::sign_in(&world);
 
 	assert!(!screen.has(&Finder::text("or")));
-	assert!(!screen.has(&Finder::role(NativeKind::Button, "Sign in with Phantom")));
+	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Sign in with Phantom")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Sign in with a passkey")));
 }
 
@@ -498,4 +513,89 @@ fn the_screen_keeps_what_was_typed_between_draws() {
 		.find(&Finder::label("Email address"))
 		.expect("the field");
 	assert_eq!(field.props.value.as_deref(), Some("ada@example.com"));
+}
+
+#[test]
+fn a_password_signs_in_when_the_server_takes_them() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.tap(NativeKind::Button, "Sign in with a password");
+	assert!(screen.has(&Finder::label("Password")));
+
+	screen.tap(NativeKind::Button, "Sign in");
+	assert!(screen.has(&Finder::text(
+		"Enter an email address, such as ada@example.com."
+	)));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "ada@example.com")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Sign in");
+	assert!(screen.has(&Finder::text("Enter your password.")));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Password"), "correct horse battery staple")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Sign in");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Signing in…")));
+}
+
+#[test]
+fn a_forgotten_password_is_reset_with_a_code() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.using_password.set(true);
+		state.resetting.set(true);
+		state.sent_to.set(Some("ada@example.com".to_owned()));
+	});
+
+	assert_snapshot!(screen.tester.semantics());
+
+	screen.tap(NativeKind::Button, "Save and sign in");
+	assert!(screen.has(&Finder::text("Enter the code from the email.")));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Code"), "ABCD-EFGH")
+		.expect("typing");
+	screen
+		.tester
+		.enter_text(&Finder::label("New password"), "short")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Save and sign in");
+	assert!(screen.has(&Finder::text("Use at least 8 characters.")));
+
+	screen.tap(NativeKind::Button, "Back to signing in");
+	assert!(screen.has(&Finder::label("Password")));
+	assert!(!screen.has(&Finder::label("New password")));
+
+	screen.tap(NativeKind::Button, "Email me a code instead");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Continue")));
+}
+
+#[test]
+fn without_passwords_there_is_no_password_way() {
+	let world = World {
+		passwords: false,
+		..World::default()
+	};
+	let mut screen = Screen::sign_in(&world);
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Sign in with a password")));
+
+	// Even a screen that chose passwords earlier asks for the address.
+	screen.change(|state| state.using_password.set(true));
+	assert!(!screen.has(&Finder::label("Password")));
+}
+
+#[test]
+fn a_forgotten_password_needs_the_address_first() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.tap(NativeKind::Button, "Sign in with a password");
+	screen.tap(NativeKind::Button, "Forgot your password?");
+
+	assert!(screen.has(&Finder::text(
+		"Enter an email address, such as ada@example.com."
+	)));
+	assert!(!screen.state().resetting.get_untracked());
 }
