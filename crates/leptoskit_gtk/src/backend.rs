@@ -210,6 +210,8 @@ pub struct GtkBackend {
 	/// drops the subtree they are in.
 	left_in_parent: HashSet<NodeId, Ids>,
 	pool: Pool,
+	/// Leaves out the views that only arrange their children.
+	flattener: leptoskit_native::flatten::Flattener,
 }
 
 /// At most this many text frames, and as many view frames, wait for new
@@ -321,6 +323,7 @@ impl GtkBackend {
 			doomed: HashSet::default(),
 			left_in_parent: HashSet::default(),
 			pool: Pool::default(),
+			flattener: leptoskit_native::flatten::Flattener::presenting_overlays(),
 		}
 	}
 
@@ -859,8 +862,8 @@ impl GtkBackend {
 	/// The move waits for the main loop's next idle turn. By then the commit
 	/// that asked for it has finished, so the `Focus` and `Blur` events it
 	/// raises reach the application the way the person's own would.
-	fn focus_requested(&self, mutations: &MutationList) {
-		let Some(id) = mutations.focus_target() else {
+	fn focus_requested(&self, target: Option<NodeId>) {
+		let Some(id) = target else {
 			return;
 		};
 		let state = Rc::downgrade(&self.state);
@@ -953,19 +956,24 @@ impl NativeBackend for GtkBackend {
 	}
 
 	fn apply(&mut self, mutations: &MutationList) {
+		self.apply_owned(mutations.clone());
+	}
+
+	fn apply_owned(&mut self, mutations: MutationList) {
+		let focus = mutations.focus_target();
+		let mutations = self.flattener.translate(mutations.into_mutations());
 		let guard = Suppression::new(&self.state);
 		self.applying = true;
 		crate::measure::forget_old_layouts();
-		self.doomed
-			.extend(mutations.mutations().iter().filter_map(|mutation| {
-				if let Mutation::Delete { id } = mutation {
-					Some(*id)
-				} else {
-					None
-				}
-			}));
+		self.doomed.extend(mutations.iter().filter_map(|mutation| {
+			if let Mutation::Delete { id } = mutation {
+				Some(*id)
+			} else {
+				None
+			}
+		}));
 
-		for mutation in mutations.mutations() {
+		for mutation in &mutations {
 			self.apply_one(mutation);
 		}
 
@@ -979,7 +987,7 @@ impl NativeBackend for GtkBackend {
 		self.refresh();
 		drop(guard);
 		self.report_scrolls(scrolled);
-		self.focus_requested(mutations);
+		self.focus_requested(focus);
 	}
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
@@ -2848,6 +2856,12 @@ mod gtk_tests {
 		let [root, card, first, second, button, other] =
 			std::array::from_fn(|_| yoga.create_node());
 		let mut backend = GtkBackend::new();
+		// The card draws, so it keeps a view of its own: a view that only
+		// arranges its children has none.
+		let card_props = NativeProps {
+			background: Some(Color(0x00ff_00ff)),
+			..NativeProps::default()
+		};
 		let styled = NativeProps {
 			text: Some("First".into()),
 			opacity: Some(0.5),
@@ -2861,7 +2875,7 @@ mod gtk_tests {
 			&mut backend,
 			[
 				create(root, NativeKind::View, NativeProps::default()),
-				create(card, NativeKind::View, NativeProps::default()),
+				create(card, NativeKind::View, card_props.clone()),
 				create(first, NativeKind::Text, styled),
 				Mutation::InsertChild {
 					parent: root,
@@ -2888,7 +2902,7 @@ mod gtk_tests {
 		batch(
 			&mut backend,
 			[
-				create(card, NativeKind::View, NativeProps::default()),
+				create(card, NativeKind::View, card_props.clone()),
 				create(
 					second,
 					NativeKind::Text,

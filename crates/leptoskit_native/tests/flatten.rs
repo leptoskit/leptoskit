@@ -328,3 +328,37 @@ fn aria_hiding_alone_is_layout_only_but_other_aria_keeps_a_view() {
 		"hiding plus a name needs a native view"
 	);
 }
+
+#[test]
+fn a_presented_overlay_keeps_its_viewport_frame() {
+	use leptoskit_native::components::Modal;
+
+	let mut surface = NativeSurface::new(HeadlessBackend::new().presenting_overlays());
+	surface.set_viewport(390.0, 844.0);
+	let screen = View().child(
+		View()
+			.class("p-8 mt-24")
+			.child(Modal(true).child(Text("Hello"))),
+	);
+	surface.set_root(&screen);
+	let log = surface.backend_mut().take_log();
+	let mut whole = Model::default();
+	whole.apply(&log);
+	let mut flattener = Flattener::presenting_overlays();
+	let mut native = Model::default();
+	native.apply(&flattener.translate(log));
+
+	let (modal, shown) = whole
+		.nodes
+		.iter()
+		.find(|(_, node)| node.kind == NativeKind::Modal)
+		.expect("the modal is shown");
+	assert!(
+		!flattener.is_native(whole.nodes[modal].parent.expect("the modal has a parent")),
+		"the padded container is flattened"
+	);
+	assert_eq!(
+		native.nodes[modal].frame, shown.frame,
+		"the modal stays where the surface put it, in viewport coordinates"
+	);
+}
