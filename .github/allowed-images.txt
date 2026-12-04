@@ -116,3 +116,13 @@ docs/src/assets/logo-dark.svg
 docs/src/assets/logo-light.svg
 docs/src/assets/mark.svg
 examples/commonplace/assets/icon.svg
+# Before/after screenshots of the gallery on the headless runtimes.
+# They are larger than 16 KiB, so each line is size-exempt.
+!examples/headless_runtimes/screenshots/android-dashboard-after.png
+!examples/headless_runtimes/screenshots/android-dashboard-before.png
+!examples/headless_runtimes/screenshots/android-settings-after.png
+!examples/headless_runtimes/screenshots/android-settings-before.png
+!examples/headless_runtimes/screenshots/gtk-dashboard-after.png
+!examples/headless_runtimes/screenshots/gtk-dashboard-before.png
+!examples/headless_runtimes/screenshots/gtk-settings-after.png
+!examples/headless_runtimes/screenshots/gtk-settings-before.png

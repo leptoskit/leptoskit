@@ -20,6 +20,8 @@ const USAGE: &str = "usage: gallery <command>
 commands:
   list                  print the screens
   snapshot <out_dir>    render every screen to <out_dir>/<screen>.png
+  pair <screen> <label> <before> <after>
+                        paint <screen>, activate the control named <label>, paint again
   window <screen>       show one screen in a native window";
 
 fn main() -> ExitCode {
@@ -47,6 +49,14 @@ fn main() -> ExitCode {
 					}
 				}),
 			)
+		}
+		["pair", slug, label, before, after] => {
+			report(desktop::before_after(
+				slug,
+				label,
+				std::path::Path::new(before),
+				std::path::Path::new(after),
+			))
 		}
 		["window", slug] => report(desktop::window(slug)),
 
@@ -85,6 +95,15 @@ mod desktop {
 	}
 
 	pub fn window(_slug: &str) -> Result<(), String> {
+		unsupported()
+	}
+
+	pub fn before_after(
+		_slug: &str,
+		_label: &str,
+		_before: &Path,
+		_after: &Path,
+	) -> Result<(), String> {
 		unsupported()
 	}
 }

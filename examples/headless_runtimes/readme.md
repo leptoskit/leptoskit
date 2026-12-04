@@ -134,6 +134,36 @@ No APK built by leptoskit was installed. Producing one needs the NDK and `leptos
 
 Redroid and dockur/windows were not started: Docker is not installed. Cuttlefish and Undroid were not installed. x86sim was not downloaded: the pin asks for at least 16 GiB RAM and an Apple ID plus Xcode.xip, and this machine has 15.6 GiB. agent-sim wraps x86sim and was not run. macbox was not run.
 
+## Rich screens
+
+The pictures are the gallery's own screens, drawn by each host's widgets. `gallery pair <screen> <label> <before> <after>` paints the screen, activates the control named `label`, and paints again. Dashboard's `7 days` button changes the chart from 12 months (`$735,210`) to a week (`$23,840`). Settings' `Airplane Mode` switch flips from off to on. Settings also has the search field, an avatar, and the coloured icon tiles.
+
+Linux GTK 4, under Xvfb, `GDK_BACKEND=x11`. The dashboard pair took 6112 ms and the settings pair 4479 ms, each including a fresh X server.
+
+![Dashboard before, 12 months selected](screenshots/gtk-dashboard-before.png)
+
+![Dashboard after tapping 7 days](screenshots/gtk-dashboard-after.png)
+
+![Settings before, Airplane Mode off](screenshots/gtk-settings-before.png)
+
+![Settings after, Airplane Mode on](screenshots/gtk-settings-after.png)
+
+Android is the same gallery, packaged as `gallery.apk` (NDK r27b, build-tools 36.0.0, API 35) and installed on the headless emulator. The instrumentation journey reported `VERIFIED`. The emulator was already snapshotted, so this boot reached `sys.boot_completed` in about 4 seconds. The shots below are `adb exec-out screencap` of a 320×640 display. On that width the dashboard's `$92,418` wraps inside its card. Settings does not.
+
+![Android settings before](screenshots/android-settings-before.png)
+
+![Android settings after toggling Airplane Mode](screenshots/android-settings-after.png)
+
+![Android dashboard before](screenshots/android-dashboard-before.png)
+
+![Android dashboard after tapping 7 days](screenshots/android-dashboard-after.png)
+
+### Still not a picture
+
+**isim.** `gallery-ios` for `x86_64-apple-ios` links and the process starts. Text measurement then panics in `leptoskit_uikit`'s Core Text path (`valid Core Text attributed string`). isim does not implement `CFAttributedStringCreate`. The missing names were added to the cached `libSystem.tbd`, `libc`/`libm`/`libiconv` point at that stub, and `CoreFoundation.framework/CoreFoundation` is a small dylib with install name `/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation`, which is what gets the binary to load. A null attributed-string stub is not a string Core Text can measure. The screen never appears.
+
+**Wine.** `gallery.exe` for `x86_64-pc-windows-gnu` links with Ubuntu's MinGW GCC (the pinned llvm-mingw lld has no `libgcc`; GNU ld rejects a cdylib of this library with `export ordinal too large`, so the executable is the rlib link). Pinned Wine 10 loads that exe and then aborts: `user32.dll.CreateDialogParamW` is unimplemented. No window is captured.
+
 ## Pins that stay off
 
 | Runtime                 | Why it is disabled                                                                                                                                                                                                                                     |

@@ -56,6 +56,38 @@ impl<B: NativeBackend> NativeGallery<B> {
 			NativeKind::Button | NativeKind::Pressable
 		)
 	}
+
+	/// The button, pressable, or switch whose text or accessibility label is
+	/// `label`.
+	pub fn find_control(&self, label: &str) -> Option<NodeId> {
+		let root = self.surface.root()?;
+		find_control(&self.surface, root, label)
+	}
+}
+
+fn find_control<B: NativeBackend>(
+	surface: &NativeSurface<B>,
+	id: NodeId,
+	label: &str,
+) -> Option<NodeId> {
+	let props = surface.props(id);
+	let named =
+		props.text.as_deref() == Some(label) || props.accessibility_label.as_deref() == Some(label);
+	if named
+		&& matches!(
+			surface.kind(id),
+			NativeKind::Button | NativeKind::Pressable | NativeKind::Switch
+		) {
+		return Some(id);
+	}
+
+	for child in surface.children(id).to_vec() {
+		if let Some(found) = find_control(surface, child, label) {
+			return Some(found);
+		}
+	}
+
+	None
 }
 
 /// The screen named `slug`.

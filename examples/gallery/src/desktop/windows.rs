@@ -169,6 +169,58 @@ pub fn window(slug: &str) -> Result<(), String> {
 	host.window.run().map_err(|error| error.to_string())
 }
 
+/// Paints `slug`, writes `before`, clicks the button named `label`, and writes
+/// `after`.
+///
+/// # Errors
+/// Returns a message when the window cannot be shown, the control is missing,
+/// or a snapshot cannot be written.
+pub fn before_after(slug: &str, label: &str, before: &Path, after: &Path) -> Result<(), String> {
+	let host = open(slug, default_assets()?)?;
+	// SAFETY: The host owns this live top-level window.
+	unsafe {
+		SetWindowPos(
+			host.window.handle(),
+			Some(HWND_TOPMOST),
+			0,
+			0,
+			0,
+			0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+		)
+	}
+	.map_err(|error| error.to_string())?;
+	host.window.pump_messages();
+	let first = host
+		.window
+		.snapshot_png()
+		.map_err(|error| format!("could not snapshot `{slug}`: {error}"))?;
+	write_png(before, &first)?;
+	let node = host
+		.session
+		.borrow()
+		.find_control(label)
+		.ok_or_else(|| format!("`{slug}` has no control named `{label}`"))?;
+	if !host.press(node) {
+		return Err(format!("could not activate `{label}`"));
+	}
+	host.window.pump_messages();
+	let second = host
+		.window
+		.snapshot_png()
+		.map_err(|error| format!("could not snapshot `{slug}` after `{label}`: {error}"))?;
+	write_png(after, &second)
+}
+
+fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
+	if let Some(parent) = path.parent() {
+		std::fs::create_dir_all(parent)
+			.map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+	}
+	std::fs::write(path, png)
+		.map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
 /// Captures every screen's window pixels to `<out_dir>/<screen>.png` and
 /// returns the paths.
 ///

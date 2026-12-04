@@ -130,6 +130,56 @@ pub fn open(slug: &str, assets: Assets) -> Result<Host, String> {
 	Ok(Host { session })
 }
 
+/// Paints `slug`, writes `before`, activates the control named `label`, and
+/// writes `after`.
+///
+/// `label` matches a button's text or a switch's accessibility label. The
+/// second paint is the screen after that control's handler re-renders it.
+///
+/// # Errors
+/// Returns a message when the screen cannot be shown, the control is missing,
+/// or a snapshot cannot be written.
+pub fn before_after(slug: &str, label: &str, before: &Path, after: &Path) -> Result<(), String> {
+	let host = open(slug, default_assets()?)?;
+	let window = host.show()?;
+	write_png(before, &painted_png(&host.session, &window)?)?;
+	let node = host
+		.session
+		.borrow()
+		.find_control(label)
+		.ok_or_else(|| format!("`{slug}` has no control named `{label}`"))?;
+	let kind = host.session.borrow().surface.kind(node);
+	let activated = match kind {
+		leptoskit_native::NativeKind::Switch => {
+			let control = host.session.borrow().surface.backend().control(node);
+			let Some(toggle) = control.and_then(|control| control.downcast::<gtk::Switch>().ok())
+			else {
+				return Err(format!("`{label}` is not a GTK switch"));
+			};
+			// `state-set` returns Stop, so the handler owns the new value and
+			// the gallery re-renders the switch from that state.
+			toggle.set_state(!toggle.state());
+			true
+		}
+		_ => host.press(node),
+	};
+	if !activated {
+		return Err(format!("could not activate `{label}`"));
+	}
+	write_png(after, &painted_png(&host.session, &window)?)?;
+	window.close();
+	Ok(())
+}
+
+fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
+	if let Some(parent) = path.parent() {
+		std::fs::create_dir_all(parent)
+			.map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+	}
+	std::fs::write(path, png)
+		.map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
 /// Shows `slug` in a window and runs GTK until it closes.
 ///
 /// # Errors
