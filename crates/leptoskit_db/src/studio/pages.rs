@@ -384,6 +384,31 @@ fn cell_view(cell: &Cell) -> HtmlNode {
 		.into()
 }
 
+/// The link that shows or hides soft-deleted rows, keeping the rest of the
+/// browse `state`.
+fn deleted_toggle(
+	links: &Links,
+	path: &str,
+	state: &[(&str, String)],
+	with_deleted: bool,
+) -> html::HtmlElement {
+	let mut params: Vec<(&str, String)> = state
+		.iter()
+		.filter(|(name, _)| *name != "deleted")
+		.cloned()
+		.collect();
+	let label = if with_deleted {
+		"Hide soft-deleted rows"
+	} else {
+		params.push(("deleted", "1".into()));
+		"Show soft-deleted rows"
+	};
+
+	html::a()
+		.attr("href", links.href(path, &params))
+		.text(label)
+}
+
 fn rows_view(
 	links: &Links,
 	viewer: &Viewer,
@@ -497,23 +522,7 @@ fn rows_view(
 			.attr("href", links.href(&path, &params))
 			.text("Next →")
 	});
-	let deleted_toggle = {
-		let mut params: Vec<(&str, String)> = state
-			.iter()
-			.filter(|(name, _)| *name != "deleted")
-			.cloned()
-			.collect();
-		let label = if browse.with_deleted {
-			"Hide soft-deleted rows"
-		} else {
-			params.push(("deleted", "1".into()));
-			"Show soft-deleted rows"
-		};
-
-		html::a()
-			.attr("href", links.href(&path, &params))
-			.text(label)
-	};
+	let deleted_toggle = deleted_toggle(links, &path, &state, browse.with_deleted);
 
 	HtmlNode::Fragment(vec![
 		html::form()

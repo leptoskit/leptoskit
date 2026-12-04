@@ -68,8 +68,8 @@ fn web_view() -> impl Fn() -> leptoskit::prelude::Element + Send + Sync + 'stati
 	use leptoskit::reactive::Update as _;
 
 	let changed = RwSignal::new(0_u32);
-	let arena = Arena::default()
-		.on_change(move || changed.update(|value| *value = value.wrapping_add(1)));
+	let arena =
+		Arena::default().on_change(move || changed.update(|value| *value = value.wrapping_add(1)));
 	runtime::spawn(scenarios::launch(arena.clone()));
 
 	move || {
