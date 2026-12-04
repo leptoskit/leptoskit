@@ -1,7 +1,16 @@
-//! The console as a leptos app: rendered on the server, hydrated in the
+//! The console as a web app: rendered on the server, hydrated in the
 //! browser, with one tree of leptoskit components for both.
 
-use leptos::prelude::*;
+use leptoskit::reactive::Effect;
+use leptoskit::reactive::Get as _;
+use leptoskit::reactive::GetUntracked as _;
+use leptoskit::reactive::GetValue as _;
+use leptoskit::reactive::Set as _;
+use leptoskit::reactive::SetValue as _;
+use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::provide_context;
+#[cfg(feature = "ssr")]
+use leptoskit::reactive::use_context;
 use leptoskit::rpc::client::LiveState;
 
 use crate::components::Connection;
@@ -59,44 +68,24 @@ fn host() -> String {
 	}
 }
 
-/// The console: its state, made once, and the current route's page inside
-/// its layouts.
-#[component]
-pub fn App() -> impl IntoView {
+/// Installs the console's `QueryClient`, `Navigation`, and `Console` once on
+/// the current reactive owner, returning the navigation and console handles.
+#[must_use]
+pub fn init_console() -> (Navigation, Console) {
 	leptoskit::query::QueryClient::new().provide();
 	let navigation = navigation();
-
-	Suspense(
-		SuspenseProps::builder()
-			.children(TypedChildren::to_children(move || {
-				// The console is made inside the boundary, once it has taken
-				// its serialization number, so the queries are numbered the
-				// same on the server and in the browser (`Console::new`).
-				let console = Console::new(&navigation, Services::default(), host()).provide();
-
-				// The page goes live in the browser only. A server built with
-				// both `ssr` and `hydrate` (as `--all-features` builds it) has
-				// effects turned on, so they're made only off the server.
-				if !leptoskit::query::is_server() {
-					live(&console);
-				}
-
-				move || leptoskit::web::render(navigation.render())
-			}))
-			.build(),
-	)
+	provide_context(navigation.clone());
+	let console = Console::new(&navigation, Services::default(), host()).provide();
+	(navigation, console)
 }
 
 /// What only the browser knows: that the page is live, so the server's page
 /// and the browser's first render agree; and whether the live connection
 /// is up, for the offline chip. Offline counts only after the connection
 /// has been open: before that there's nothing to say.
-fn live(console: &Console) {
-	use leptoskit::reactive::GetUntracked as LkGetUntracked;
-	use leptoskit::reactive::Set as LkSet;
-
+pub fn start_live(console: &Console) {
 	let console = *console;
-	Effect::new(move |_| LkSet::set(&console.mounted, true));
+	console.mounted.set(true);
 	crate::components::theme_toggle::start(&console);
 
 	let live = leptoskit::rpc::client::use_live_status();
@@ -112,36 +101,33 @@ fn live(console: &Console) {
 			LiveState::Connecting | LiveState::Offline => Connection::Fine,
 		};
 
-		if LkGetUntracked::get_untracked(&console.connection) != connection {
-			LkSet::set(&console.connection, connection);
+		if console.connection.get_untracked() != connection {
+			console.connection.set(connection);
 		}
 	});
 }
 
-/// The whole document the server sends: the tokens and fonts in the head,
-/// the hydration loader, and the console in the body.
+/// Renders the console for SSR: populates the document's `<head>` metadata
+/// (tokens, fonts, favicon, title) on each Async SSR pass, reuses the request
+/// owner's `Navigation` and `Console` across settlement passes, and returns
+/// the current route's page.
 #[cfg(feature = "ssr")]
-pub fn shell(options: LeptosOptions) -> impl IntoView {
-	let css = crate::style::document_css();
-
-	view! {
-		<!DOCTYPE html>
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<meta
-					name="viewport"
-					content="width=device-width, initial-scale=1, viewport-fit=cover"
-				/>
-				<meta name="color-scheme" content="light dark" />
-				<link rel="icon" type="image/svg+xml" href=crate::style::FAVICON_PATH />
-				<title>"LeptosKit Cloud"</title>
-				<HydrationScripts options />
-				<style>{css}</style>
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+#[must_use]
+pub fn render_ssr() -> leptoskit::web::HtmlNode {
+	if let Some(meta) = leptoskit::web::MetaContext::current() {
+		meta.set_title("LeptosKit Cloud");
+		meta.set_meta("color-scheme", "light dark");
+		meta.add_link(
+			leptoskit::web::html::link()
+				.attr("rel", "icon")
+				.attr("type", "image/svg+xml")
+				.attr("href", crate::style::FAVICON_PATH),
+		);
+		meta.add_head_node(leptoskit::web::html::style().raw_html(
+			leptoskit::web::RawHtml::trusted(crate::style::document_css()),
+		));
 	}
+
+	let navigation = use_context::<Navigation>().unwrap_or_else(|| init_console().0);
+	leptoskit::web::render(navigation.render())
 }

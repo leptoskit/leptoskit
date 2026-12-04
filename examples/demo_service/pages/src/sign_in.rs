@@ -8,7 +8,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use leptos::prelude::Effect;
 use leptoskit::aria::RadioGroup;
 use leptoskit::aria::Tabs;
 use leptoskit::auth::ErrorResponse;
@@ -25,6 +24,7 @@ use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutationHandle;
 use leptoskit::query::use_mutation;
+use leptoskit::reactive::Effect;
 use leptoskit::reactive::Memo;
 use leptoskit::rpc::FnError;
 
@@ -649,9 +649,7 @@ pub(crate) fn open(shell: &Shell, view: &Arc<SignIn>, state: &State) {
 		view: Arc::clone(view),
 		state: *state,
 	};
-	// `new_sync` runs on the multi-thread server runtime. `Effect::new`
-	// calls `spawn_local`, which panics there.
-	Effect::new_sync(move |_| {
+	Effect::new(move |_| {
 		let page = page.clone();
 		crate::spawn(async move {
 			page.load_inbox().await;

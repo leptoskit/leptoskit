@@ -18,7 +18,7 @@ use leptoskit_query::Retry;
 use leptoskit_query::now_ms;
 use leptoskit_query::try_sleep;
 use leptoskit_query::use_query_in;
-use reactive_graph::owner::Owner;
+use leptoskit_reactive::Owner;
 
 fn client() -> QueryClient {
 	QueryClient::new().with_defaults(
@@ -58,7 +58,7 @@ pub async fn without_timer() {
 		"no immediate retry loop"
 	);
 	// Let queued GC run. Missing timers must not be mistaken for expiry.
-	any_spawner::Executor::tick().await;
+	leptoskit_reactive::Executor::tick().await;
 	assert_eq!(
 		client.query_infos().len(),
 		1,
@@ -82,7 +82,7 @@ pub async fn with_timer() {
 	intervals(&client).await;
 	client.clear();
 	// Drain cancelled interval/GC futures before the host checks for leaks.
-	any_spawner::Executor::tick().await;
+	leptoskit_reactive::Executor::tick().await;
 }
 
 async fn intervals(client: &QueryClient) {

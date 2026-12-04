@@ -1,10 +1,9 @@
 //! Motion through the web renderer: which CSS a tree with motion emits, and
 //! that motion never changes what native platforms build.
-#![cfg(all(feature = "web", not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 use std::time::Duration;
 
-use leptos::prelude::RenderHtml;
 use leptoskit_native::Element;
 use leptoskit_native::NativeKind;
 use leptoskit_native::components::Text;
@@ -17,7 +16,7 @@ use leptoskit_native::motion::ViewPhase;
 use leptoskit_native::motion::ViewRange;
 
 fn html(element: Element) -> String {
-	leptoskit_native::web::render(element).to_html()
+	leptoskit_web::render_element_to_string(element)
 }
 
 fn rise() -> Motion {
@@ -138,13 +137,4 @@ fn motion_never_changes_what_native_platforms_build() {
 
 	let moving = View().motion(rise());
 	assert!(is_layout_only(NativeKind::View, &moving.props));
-}
-
-#[cfg(feature = "serde")]
-#[test]
-fn native_hosts_never_receive_motion() {
-	let element = Text("Hi").motion(rise()).timeline("stage");
-	let wire = serde_json::to_value(&element.props).unwrap();
-
-	assert_eq!(wire, serde_json::json!({ "text": "Hi" }));
 }

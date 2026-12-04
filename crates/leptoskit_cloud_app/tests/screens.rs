@@ -19,14 +19,14 @@ use leptoskit::auth::RenamePasskey;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
-use leptoskit::leptos::prelude::Owner;
-use leptoskit::leptos::prelude::untrack;
 use leptoskit::native::Color;
 use leptoskit::native::KeyPress;
 use leptoskit::native::NativeKind;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::QueryFilter;
+use leptoskit::reactive::Owner;
+use leptoskit::reactive::untrack;
 use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -78,16 +78,12 @@ const HEIGHT: f32 = 1600.0;
 /// run, so every screen draws from the cache the test filled.
 struct Still;
 
-impl any_spawner::CustomExecutor for Still {
-	fn spawn(&self, _task: any_spawner::PinnedFuture<()>) {}
-
-	fn spawn_local(&self, _task: any_spawner::PinnedLocalFuture<()>) {}
-
-	fn poll_local(&self) {}
+impl leptoskit::reactive::LocalCustomExecutor for Still {
+	fn spawn_local(&self, _task: leptoskit::reactive::PinnedLocalFuture<()>) {}
 }
 
 fn still() {
-	let _ = any_spawner::Executor::init_local_custom_executor(Still);
+	leptoskit::reactive::Executor::init_local_custom_executor(Still);
 }
 
 fn session() -> PublicSession {

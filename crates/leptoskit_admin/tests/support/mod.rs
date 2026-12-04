@@ -589,8 +589,18 @@ pub fn outline(html: &str) -> String {
 
 			let attribute = |key: &str| {
 				let needle = format!(" {key}=\"");
-				tag.split_once(&needle)
-					.map(|(_, value)| value.split('"').next().unwrap_or("").to_owned())
+				tag.split_once(&needle).map(|(_, value)| {
+					value
+						.split('"')
+						.next()
+						.unwrap_or("")
+						.replace("&amp;", "&")
+						.replace("&lt;", "<")
+						.replace("&gt;", ">")
+						.replace("&quot;", "\"")
+						.replace("&#39;", "'")
+						.replace("&#x27;", "'")
+				})
 			};
 			let mut parts = Vec::new();
 

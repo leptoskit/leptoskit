@@ -6,8 +6,8 @@
 //! person tapping it.
 
 use huddle_api::RetryTip;
-use leptoskit::leptos::prelude::WithValue;
 use leptoskit::prelude::*;
+use leptoskit::reactive::WithValue;
 use leptoskit_rpc::InboxNotice;
 
 use crate::huddle::Huddle;

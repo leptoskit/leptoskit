@@ -25,7 +25,6 @@ path = "src/bin/tui.rs"
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true, features = ["svg", "tui"] }
 leptoskit_native = { workspace = true }
 leptoskit_tui = { workspace = true }
@@ -55,9 +54,9 @@ objc2 = { workspace = true }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIButton", "UIControl", "UILabel", "UIResponder", "UIView", "UIViewController", "UIWindow"] }
 
 [features]
-web = ["dep:base64", "dep:leptos", "leptoskit/web"]
+web = ["dep:base64", "leptoskit/web"]
 # Mount the gallery when the browser loads the wasm client.
-csr = ["web", "dep:wasm-bindgen", "dep:web-sys"]
+csr = ["web", "leptoskit/csr", "dep:wasm-bindgen", "dep:web-sys"]
 
 [lints]
 workspace = true

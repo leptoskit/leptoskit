@@ -22,13 +22,7 @@ pub mod store;
 pub mod view;
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	move || leptoskit::web::render(store::read(view::screen))
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(App);
+	leptoskit_web::mount_element_to_body(|| store::read(view::screen)).forget();
 }

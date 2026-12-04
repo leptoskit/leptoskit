@@ -503,8 +503,6 @@ pub async fn serve_listener_with(
 	router: Router,
 	shutdown: GracefulShutdown,
 ) -> Result<(), ServeError> {
-	// Fails only when an executor is already set, which is the app's choice.
-	let _ = any_spawner::Executor::init_tokio();
 	leptoskit_reactive::Executor::init_tokio();
 	#[cfg(feature = "apm")]
 	let router = match leptoskit_apm::server::from_env()

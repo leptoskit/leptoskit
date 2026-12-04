@@ -5,7 +5,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;

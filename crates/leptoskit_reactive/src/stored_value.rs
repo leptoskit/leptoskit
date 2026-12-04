@@ -35,28 +35,28 @@ struct StoredInner<T> {
 ///
 /// Reading or writing a [`StoredValue`] never subscribes or notifies any
 /// reactive observer.
-pub struct StoredValue<T: 'static> {
+pub struct StoredValue<T> {
 	key: ArenaKey,
 	_marker: PhantomData<fn() -> T>,
 }
 
-impl<T: 'static> Clone for StoredValue<T> {
+impl<T> Clone for StoredValue<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for StoredValue<T> {}
+impl<T> Copy for StoredValue<T> {}
 
-impl<T: 'static> PartialEq for StoredValue<T> {
+impl<T> PartialEq for StoredValue<T> {
 	fn eq(&self, other: &Self) -> bool {
 		self.key == other.key
 	}
 }
 
-impl<T: 'static> Eq for StoredValue<T> {}
+impl<T> Eq for StoredValue<T> {}
 
-impl<T: 'static> std::hash::Hash for StoredValue<T> {
+impl<T> std::hash::Hash for StoredValue<T> {
 	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
 		self.key.hash(state);
 	}
@@ -93,7 +93,7 @@ impl<T: Default + Send + Sync + 'static> Default for StoredValue<T> {
 	}
 }
 
-impl<T: 'static> fmt::Debug for StoredValue<T> {
+impl<T> fmt::Debug for StoredValue<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("StoredValue")
 			.field(&crate::owner::arena_node_id(self.key))
@@ -271,19 +271,19 @@ thread_local! {
 
 /// Thread-local arena-owned `Copy` storage for `!Send` values (such as browser
 /// `web_sys` elements, event listeners, or `Closure`s).
-pub struct LocalStoredValue<T: 'static> {
+pub struct LocalStoredValue<T> {
 	slot: u32,
 	generation: u32,
 	_marker: PhantomData<*const T>,
 }
 
-impl<T: 'static> Clone for LocalStoredValue<T> {
+impl<T> Clone for LocalStoredValue<T> {
 	fn clone(&self) -> Self {
 		*self
 	}
 }
 
-impl<T: 'static> Copy for LocalStoredValue<T> {}
+impl<T> Copy for LocalStoredValue<T> {}
 
 impl<T: 'static> LocalStoredValue<T> {
 	/// Stores a `!Send` value in the current thread's arena, cleaned up with

@@ -8,9 +8,9 @@
 //! sheet says since when, and an invite code still lets them in.
 
 use leptoskit::db::Timestamp;
-use leptoskit::leptos::task::spawn_local;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
+use leptoskit::reactive::spawn_local;
 use leptoskit::rpc::FnError;
 use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::RedeemCloudInvite;

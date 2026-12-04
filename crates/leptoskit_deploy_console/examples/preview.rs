@@ -4,7 +4,6 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use base64::Engine as _;
-use leptos::prelude::RenderHtml;
 use leptoskit_deploy_console::model::Intent;
 use leptoskit_deploy_console::model::Model;
 use leptoskit_deploy_console::model::SchemaChange;
@@ -13,9 +12,7 @@ use leptoskit_deploy_console::model::Target;
 use leptoskit_deploy_console::view;
 
 fn render(model: &Model, sheets: &mut BTreeSet<String>) -> String {
-	let mut html = leptoskit::web::render(view::screen(model))
-		.to_html()
-		.replace("<!>", "");
+	let mut html = leptoskit_web::render_element_to_string(view::screen(model));
 
 	while let Some(start) = html.find("<style") {
 		let end = start

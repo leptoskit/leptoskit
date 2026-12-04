@@ -8,9 +8,6 @@
 
 use huddle_api::COLUMNS;
 use huddle_api::TaskCard;
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::Set;
 use leptoskit::prelude::*;
 
 use crate::huddle::Huddle;

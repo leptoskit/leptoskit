@@ -14,17 +14,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
-use axum::http::Request;
+use axum::http::Method;
 use axum::http::StatusCode;
+use axum::http::Uri;
 use axum::http::header;
 use axum::response::IntoResponse as _;
 use axum::response::Response;
-use leptos::config::LeptosOptions;
-use leptos::prelude::provide_context;
 use leptoskit_admin_pages::Model;
+use leptoskit_reactive::provide_context;
+use leptoskit_web::RequestParts;
+use leptoskit_web::ShellOptions;
+use leptoskit_web::SsrOptions;
 
 use crate::AdminError;
 
@@ -55,7 +57,7 @@ struct File {
 /// The built client, and how a page names it.
 #[derive(Clone)]
 pub(crate) struct Client {
-	options: LeptosOptions,
+	options: SsrOptions,
 	files: Arc<BTreeMap<String, File>>,
 }
 
@@ -244,34 +246,28 @@ impl Client {
 	/// shows at once, the model the client reads back, and the loader that
 	/// fetches the client.
 	pub(crate) async fn render(&self, model: Model) -> Response {
-		// The pages spawn their work on leptos's executor, which is tokio
-		// here. Setting it twice is refused, and that is fine.
-		let _ = any_spawner::Executor::init_tokio();
+		// The pages spawn their work on `leptoskit_reactive`'s executor, which
+		// is tokio here.
 		leptoskit_reactive::Executor::init_tokio();
-		let options = self.options.clone();
-		let handler = leptos_axum::render_app_async_with_context(
-			move || provide_context(model.clone()),
-			move || leptoskit_admin_pages::document(options.clone()),
-		);
-		// leptos reads the request for its router and for redirects; a page
-		// here is chosen by the route that called this, so it sees none of
-		// the admin's request.
-		let request = Request::builder()
-			.uri("/")
-			.body(Body::empty())
-			.unwrap_or_default();
+		let response = leptoskit_web::render_app_async_with_context(
+			self.options.clone(),
+			RequestParts::new(Method::GET, Uri::from_static("/"), HeaderMap::new()),
+			move || provide_context(model),
+			leptoskit_admin_pages::document,
+		)
+		.await;
 
-		crate::server::no_store(handler(request).await)
+		crate::server::no_store(response)
 	}
 }
 
-/// How leptos names the client in a page: `{BASE}/pkg/leptoskit_admin_pages.js`
+/// How the shell names the client in a page: `{BASE}/pkg/leptoskit_admin_pages.js`
 /// and its Wasm, from the admin's own origin.
-fn options() -> LeptosOptions {
-	LeptosOptions::builder()
-		.output_name(OUTPUT_NAME)
-		.site_pkg_dir(format!("{}/{PKG_DIR}", crate::BASE.trim_start_matches('/')))
-		.build()
+fn options() -> SsrOptions {
+	SsrOptions::new(
+		ShellOptions::new(OUTPUT_NAME)
+			.site_pkg_dir(format!("{}/{PKG_DIR}", crate::BASE.trim_start_matches('/'))),
+	)
 }
 
 fn failed(message: String) -> AdminError {

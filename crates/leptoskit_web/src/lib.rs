@@ -10,6 +10,7 @@
 
 #[cfg(feature = "axum")]
 pub mod axum;
+pub mod browser;
 pub mod dom;
 pub mod html;
 pub mod islands;
@@ -32,6 +33,15 @@ pub use crate::axum::redirect;
 pub use crate::axum::render_app_async;
 #[cfg(feature = "axum")]
 pub use crate::axum::render_app_async_with_context;
+#[cfg(feature = "axum")]
+pub use crate::axum::render_app_async_with_parts;
+pub use crate::browser::IntervalHandle;
+#[cfg(all(target_arch = "wasm32", feature = "csr", feature = "rive"))]
+pub use crate::browser::rive::provide_rive_runtime;
+pub use crate::browser::set_interval;
+pub use crate::browser::set_interval_with_handle;
+pub use crate::browser::set_timeout;
+pub use crate::browser::window_event_listener;
 pub use crate::dom::DomNodeId;
 pub use crate::dom::DomStats;
 pub use crate::dom::MemoryDom;
@@ -39,11 +49,17 @@ pub use crate::dom::MountedHandle;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use crate::dom::hydrate_body;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::hydrate_element_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::hydrate_html_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use crate::dom::hydrate_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use crate::dom::mount_element_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use crate::dom::mount_element_to_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::mount_html_to_body;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use crate::dom::mount_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
@@ -92,6 +108,19 @@ pub use crate::vdom::VIsland;
 pub use crate::vdom::VNode;
 pub use crate::vdom::compile_element;
 
+/// Converts a shared [`leptoskit_native::Element`] into a web [`HtmlNode`].
+#[must_use]
+pub fn render(element: leptoskit_native::Element) -> HtmlNode {
+	HtmlNode::native(element)
+}
+
+/// Evaluates a screen builder closure returning a shared
+/// [`leptoskit_native::Element`] into a web [`HtmlNode`].
+#[must_use]
+pub fn screen(view: impl FnOnce() -> leptoskit_native::Element) -> HtmlNode {
+	HtmlNode::native(view())
+}
+
 /// Commonly imported web runtime primitives.
 pub mod prelude {
 	#[cfg(feature = "axum")]
@@ -102,16 +131,27 @@ pub mod prelude {
 	pub use crate::axum::ResponseOptions;
 	#[cfg(feature = "axum")]
 	pub use crate::axum::redirect;
+	pub use crate::browser::IntervalHandle;
+	pub use crate::browser::set_interval;
+	pub use crate::browser::set_interval_with_handle;
+	pub use crate::browser::set_timeout;
+	pub use crate::browser::window_event_listener;
 	pub use crate::dom::MemoryDom;
 	pub use crate::dom::MountedHandle;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	pub use crate::dom::hydrate_body;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::hydrate_element_body;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::hydrate_html_body;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	pub use crate::dom::hydrate_to;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	pub use crate::dom::mount_element_to;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	pub use crate::dom::mount_element_to_body;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::mount_html_to_body;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	pub use crate::dom::mount_to;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
@@ -126,6 +166,8 @@ pub mod prelude {
 	pub use crate::islands::register_element_island;
 	pub use crate::islands::register_island;
 	pub use crate::islands::render_island;
+	pub use crate::render;
+	pub use crate::screen;
 	pub use crate::split::SplitLoaderError;
 	pub use crate::split::SplitState;
 	pub use crate::ssr::SsrOptions;

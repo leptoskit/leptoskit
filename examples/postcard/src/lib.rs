@@ -71,17 +71,14 @@ pub fn start() {
 		None => leptoskit_l10n::browser_locales(),
 	};
 
-	leptos::mount::mount_to_body(move || {
-		let app = PostcardApp::new(&preferred);
-		move || {
-			leptoskit::web::render(
-				View()
-					.with_style(|style| {
-						style.width = Dimension::Points(VIEWPORT.0);
-						style.height = Dimension::Points(VIEWPORT.1);
-					})
-					.child(app.render()),
-			)
-		}
-	});
+	let app = PostcardApp::new(&preferred);
+	leptoskit::web::mount_element_to_body(move || {
+		View()
+			.with_style(|style| {
+				style.width = Dimension::Points(VIEWPORT.0);
+				style.height = Dimension::Points(VIEWPORT.1);
+			})
+			.child(app.render())
+	})
+	.forget();
 }

@@ -1761,8 +1761,11 @@ mod browser {
 		view: impl Fn() -> VNode + Send + Sync + 'static,
 	) -> MountedHandle {
 		leptoskit_log::install();
+		crate::browser::install_platform_hooks();
 		let owner = Owner::new_root(None);
 		owner.with(move || {
+			let screen_state = ScreenState::new();
+			screen_state.provide();
 			let doc = SendWrapper::new(document());
 			let parent = SendWrapper::new(parent);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
@@ -1774,7 +1777,8 @@ mod browser {
 				}
 			});
 			RenderEffect::new(move |_| {
-				let next = view();
+				let next =
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &next) {
@@ -1786,6 +1790,7 @@ mod browser {
 					let _ = parent.append_child(&built.dom);
 					*slot = Some((next, built));
 				}
+				crate::browser::splash::lift_splash_after_render();
 				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
 			});
 		});
@@ -1803,10 +1808,12 @@ mod browser {
 	/// [`ScreenState`] (`remember`) and live `<style data-lk-styles>` adoption.
 	#[must_use]
 	pub fn mount_element_to(
-		parent: web_sys::Element,
+		parent: impl Into<web_sys::Element>,
 		view: impl Fn() -> Element + Send + Sync + 'static,
 	) -> MountedHandle {
+		let parent: web_sys::Element = parent.into();
 		leptoskit_log::install();
+		crate::browser::install_platform_hooks();
 		let owner = Owner::new_root(None);
 		owner.with(move || {
 			let screen_state = ScreenState::new();
@@ -1844,6 +1851,7 @@ mod browser {
 					let _ = parent.append_child(&built.dom);
 					*slot = Some((compiled.root, built));
 				}
+				crate::browser::splash::lift_splash_after_render();
 				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
 			});
 		});
@@ -1855,8 +1863,29 @@ mod browser {
 	pub fn mount_element_to_body(
 		view: impl Fn() -> Element + Send + Sync + 'static,
 	) -> MountedHandle {
+		crate::browser::shortcuts::listen();
 		let body: web_sys::Element = document().body().expect("document.body").into();
 		mount_element_to(body, view)
+	}
+
+	/// Mounts a reactive [`crate::html::HtmlNode`] closure directly into
+	/// `document.body`.
+	#[must_use]
+	pub fn mount_html_to_body(
+		view: impl Fn() -> crate::html::HtmlNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		crate::browser::shortcuts::listen();
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		mount_to(body, move || {
+			let node = view();
+			let mut stylesheets = Vec::new();
+			let mut scan = crate::vdom::TreeScan::default();
+			let vnode = crate::vdom::compile_html(&node, &mut stylesheets, &mut scan);
+			if !stylesheets.is_empty() {
+				sync_stylesheet(&document(), &stylesheets.join("\n"));
+			}
+			vnode
+		})
 	}
 
 	/// Hydrates SSR markup inside `parent` in a single pass, loading any
@@ -1867,16 +1896,21 @@ mod browser {
 		view: impl Fn() -> VNode + Send + Sync + 'static,
 	) -> MountedHandle {
 		leptoskit_log::install();
+		crate::browser::install_platform_hooks();
+		crate::browser::shortcuts::listen();
 		let doc = document();
 		let payload = read_hydration_payload(&doc);
 		let shared = MemorySharedContext::new_hydrate(payload);
 		let owner = Owner::new_root(Some(shared.clone()));
 		owner.with(move || {
+			let screen_state = ScreenState::new();
+			screen_state.provide();
 			let doc = SendWrapper::new(doc);
 			let parent = SendWrapper::new(parent);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
 			RenderEffect::new(move |_| {
-				let next = view();
+				let next =
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &next) {
@@ -1891,6 +1925,7 @@ mod browser {
 					*slot = Some((next, hydrated));
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
 				}
+				crate::browser::splash::lift_splash_after_render();
 			});
 		});
 		MountedHandle::new(owner)
@@ -1902,16 +1937,93 @@ mod browser {
 		let body: web_sys::Element = document().body().expect("document.body").into();
 		hydrate_to(body, view)
 	}
+
+	/// Hydrates a reactive [`Element`] screen closure inside `document.body`
+	/// with [`ScreenState`] (`remember`) and live `<style data-lk-styles>` adoption.
+	#[must_use]
+	pub fn hydrate_element_body(
+		view: impl Fn() -> Element + Send + Sync + 'static,
+	) -> MountedHandle {
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		leptoskit_log::install();
+		crate::browser::install_platform_hooks();
+		crate::browser::shortcuts::listen();
+		let doc = document();
+		let payload = read_hydration_payload(&doc);
+		let shared = MemorySharedContext::new_hydrate(payload);
+		let owner = Owner::new_root(Some(shared.clone()));
+		owner.with(move || {
+			let screen_state = ScreenState::new();
+			screen_state.provide();
+			let doc = SendWrapper::new(doc);
+			let parent = SendWrapper::new(body);
+			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			RenderEffect::new(move |_| {
+				let element =
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
+				let compiled = compile_element(element);
+				sync_stylesheet(&doc, &compiled.stylesheet);
+				let mut slot = state.borrow_mut();
+				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+					if let Some(patch) = diff_node(old_vnode, &compiled.root) {
+						apply_browser_patch(
+							&doc,
+							&parent,
+							browser_node,
+							patch,
+							old_vnode,
+							&compiled.root,
+						);
+					}
+					*old_vnode = compiled.root;
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+				} else {
+					let existing_first = parent.first_child();
+					let hydrated =
+						hydrate_browser_node(&doc, &parent, existing_first, &compiled.root);
+					shared.set_is_hydrating(false);
+					*slot = Some((compiled.root, hydrated));
+					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+				}
+				crate::browser::splash::lift_splash_after_render();
+			});
+		});
+		MountedHandle::new(owner)
+	}
+
+	/// Hydrates a reactive [`crate::html::HtmlNode`] closure inside
+	/// `document.body`.
+	#[must_use]
+	pub fn hydrate_html_body(
+		view: impl Fn() -> crate::html::HtmlNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		hydrate_body(move || {
+			let node = view();
+			let mut stylesheets = Vec::new();
+			let mut scan = crate::vdom::TreeScan::default();
+			let vnode = crate::vdom::compile_html(&node, &mut stylesheets, &mut scan);
+			if !stylesheets.is_empty() {
+				sync_stylesheet(&document(), &stylesheets.join("\n"));
+			}
+			vnode
+		})
+	}
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::hydrate_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::hydrate_element_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::hydrate_html_body;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::hydrate_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::mount_element_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::mount_element_to_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use browser::mount_html_to_body;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::mount_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]

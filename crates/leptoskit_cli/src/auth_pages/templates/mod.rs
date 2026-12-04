@@ -56,22 +56,24 @@ pub use device_code::DeviceCode;
 pub use devices::Devices;
 // leptoskit: idp
 use leptoskit::auth::client::use_auth;
-use leptoskit::leptos::prelude::Effect;
 // leptoskit: end idp
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-// leptoskit: idp
-use leptoskit::leptos::prelude::GetValue;
-// leptoskit: end idp
-use leptoskit::leptos::prelude::RwSignal;
-use leptoskit::leptos::prelude::Set;
-// leptoskit: idp
-use leptoskit::leptos::prelude::SetValue;
-use leptoskit::leptos::prelude::StoredValue;
-// leptoskit: end idp
-use leptoskit::leptos::prelude::provide_context;
-use leptoskit::leptos::prelude::use_context;
 use leptoskit::prelude::*;
+// leptoskit: idp
+use leptoskit::reactive::Effect;
+// leptoskit: end idp
+use leptoskit::reactive::Get;
+use leptoskit::reactive::GetUntracked;
+// leptoskit: idp
+use leptoskit::reactive::GetValue;
+// leptoskit: end idp
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
+// leptoskit: idp
+use leptoskit::reactive::SetValue;
+use leptoskit::reactive::StoredValue;
+// leptoskit: end idp
+use leptoskit::reactive::provide_context;
+use leptoskit::reactive::use_context;
 pub use security::Security;
 pub use sign_in::SignIn;
 

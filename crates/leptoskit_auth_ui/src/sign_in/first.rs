@@ -2,9 +2,6 @@
 //! passkey, or a wallet. And when a provider's address turned out to be
 //! another account's, the choice between that account and a new one.
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::Set;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::client::PasskeyMode;
@@ -24,6 +21,9 @@ use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::SuccessArgs;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::Set;
 
 use super::Problem;
 use super::SignInState;

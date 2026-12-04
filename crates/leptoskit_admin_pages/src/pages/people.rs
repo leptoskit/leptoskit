@@ -3,11 +3,11 @@
 
 use std::fmt::Write as _;
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::StoredValue;
 
 use crate::BASE;
 use crate::components;

@@ -16,11 +16,11 @@ pub mod sign_in;
 pub mod username;
 pub mod welcome;
 
-#[cfg(feature = "ssr")]
-use leptoskit::leptos::prelude::use_context;
-use leptoskit::leptos::task::spawn_local;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit::reactive::spawn_local;
+#[cfg(feature = "ssr")]
+use leptoskit::reactive::use_context;
 use leptoskit_router::Routable as _;
 
 use crate::components::Kind;
@@ -46,7 +46,7 @@ use crate::style;
 pub fn redirect(navigation: &Navigation, href: &str) {
 	#[cfg(feature = "ssr")]
 	if leptoskit::query::is_server() {
-		leptoskit::server::leptos_axum::redirect(href, false);
+		leptoskit::server::redirect(href);
 		return;
 	}
 
@@ -65,7 +65,7 @@ pub fn redirect(navigation: &Navigation, href: &str) {
 /// there's no response to set.
 pub fn respond_with(status: u16) {
 	#[cfg(feature = "ssr")]
-	if let Some(response) = use_context::<leptoskit::server::leptos_axum::ResponseOptions>()
+	if let Some(response) = use_context::<leptoskit::server::ResponseOptions>()
 		&& let Ok(status) = leptoskit::server::axum::http::StatusCode::from_u16(status)
 	{
 		response.set_status(status);

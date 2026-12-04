@@ -17,9 +17,6 @@ mod wallets;
 
 use std::sync::Arc;
 
-use leptos::prelude::Get;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::client::mfa;
@@ -37,6 +34,9 @@ use leptoskit_native::components::View;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use self::activity::ActivityState;
 use self::connected::ConnectedState;

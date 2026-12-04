@@ -15,7 +15,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-web = ["leptoskit/web", "dep:leptos"]
+web = ["leptoskit/web", "dep:leptoskit_web"]
 csr = ["web"]
 server = [
 	"web",
@@ -64,10 +64,10 @@ tower = { workspace = true, optional = true, features = ["util"] }
 url = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-leptos = { workspace = true, optional = true, features = ["ssr"] }
+leptoskit_web = { workspace = true, optional = true, features = ["ssr"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-leptos = { workspace = true, optional = true, features = ["csr"] }
+leptoskit_web = { workspace = true, optional = true, features = ["csr"] }
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]

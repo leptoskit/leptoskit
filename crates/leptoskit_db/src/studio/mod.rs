@@ -6,7 +6,7 @@
 //! a release build compiles none of it. It listens on a loopback address
 //! only, every request must carry the token generated for the run, and the
 //! `Host` must be that address, so other machines, other sites in the
-//! browser, and DNS rebinding can't reach it. Pages are leptos views
+//! browser, and DNS rebinding can't reach it. Pages are HTML views
 //! rendered on the server, with links and forms and no script.
 //!
 //! - **Viewing as someone.** Every read goes through the policy layer as the

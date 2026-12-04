@@ -96,28 +96,28 @@ fn csr_adds_no_features() {
 
 #[test]
 fn ssr_builds_the_server_with_ssr_and_the_client_with_hydrate() {
-	let server = package("app", &["ssr"], &[("leptos", None)]);
-	let client = package("app_client", &["hydrate"], &[("leptos", None)]);
+	let server = package("app", &["ssr"], &[("leptoskit", None)]);
+	let client = package("app_client", &["hydrate"], &[("leptoskit", None)]);
 	let features = render::mode_features(RenderMode::Ssr, &server, Some(&client)).expect("ssr");
 	assert_eq!(features.server, ["ssr"]);
 	assert_eq!(features.client, ["hydrate"]);
 }
 
 #[test]
-fn islands_turn_on_leptos_islands_under_its_local_name() {
-	let server = package("app", &["ssr"], &[("leptos", Some("lp"))]);
-	let client = package("app_client", &["hydrate"], &[("leptos", None)]);
+fn islands_turn_on_leptoskit_islands_under_its_local_name() {
+	let server = package("app", &["ssr"], &[("leptoskit", Some("kit"))]);
+	let client = package("app_client", &["hydrate"], &[("leptoskit", None)]);
 	let features =
 		render::mode_features(RenderMode::Islands, &server, Some(&client)).expect("islands");
-	assert_eq!(features.server, ["ssr", "lp/islands"]);
-	assert_eq!(features.client, ["hydrate", "leptos/islands"]);
+	assert_eq!(features.server, ["ssr", "kit/islands"]);
+	assert_eq!(features.client, ["hydrate", "leptoskit/islands"]);
 }
 
 #[test]
 fn a_server_without_a_client_only_gets_server_features() {
-	let server = package("app", &["ssr"], &[("leptos", None)]);
+	let server = package("app", &["ssr"], &[("leptoskit", None)]);
 	let features = render::mode_features(RenderMode::Islands, &server, None).expect("islands");
-	assert_eq!(features.server, ["ssr", "leptos/islands"]);
+	assert_eq!(features.server, ["ssr", "leptoskit/islands"]);
 	assert_eq!(features.client, [] as [String; 0]);
 }
 
@@ -141,32 +141,36 @@ fn missing_mode_features_name_the_package_and_the_fix() {
 }
 
 #[test]
-fn islands_need_a_direct_leptos_dependency() {
+fn islands_need_a_direct_leptoskit_dependency() {
 	let server = package("app", &["ssr"], &[]);
 	let error = render::mode_features(RenderMode::Islands, &server, None)
 		.unwrap_err()
 		.to_string();
 	assert!(
-		error.contains("depends on neither leptos nor leptoskit"),
+		error.contains("depends on neither leptoskit nor leptoskit_web"),
 		"{error}"
 	);
 }
 
-/// A package that reaches leptos through leptoskit alone turns islands on
-/// through leptoskit's forwarding feature, under whatever name it gives the
-/// dependency. A direct leptos dependency still wins when both are present.
+/// A package that depends on `leptoskit_web` directly turns islands on through
+/// `leptoskit_web/hydrate`, under whatever local name it gives the dependency.
+/// `leptoskit/islands` still wins when both are present.
 #[test]
-fn islands_reach_leptos_through_leptoskit_when_it_is_not_a_direct_dependency() {
-	let server = package("app", &["ssr"], &[("leptoskit", Some("kit"))]);
-	let client = package("app_client", &["hydrate"], &[("leptoskit", None)]);
+fn islands_fall_back_to_leptoskit_web_when_leptoskit_is_not_a_direct_dependency() {
+	let server = package("app", &["ssr"], &[("leptoskit_web", Some("web"))]);
+	let client = package("app_client", &["hydrate"], &[("leptoskit_web", None)]);
 	let features =
 		render::mode_features(RenderMode::Islands, &server, Some(&client)).expect("islands");
-	assert_eq!(features.server, ["ssr", "kit/islands"]);
-	assert_eq!(features.client, ["hydrate", "leptoskit/islands"]);
+	assert_eq!(features.server, ["ssr", "web/hydrate"]);
+	assert_eq!(features.client, ["hydrate", "leptoskit_web/hydrate"]);
 
-	let both = package("app", &["ssr"], &[("leptoskit", None), ("leptos", None)]);
+	let both = package(
+		"app",
+		&["ssr"],
+		&[("leptoskit_web", None), ("leptoskit", None)],
+	);
 	let features = render::mode_features(RenderMode::Islands, &both, None).expect("islands");
-	assert_eq!(features.server, ["ssr", "leptos/islands"]);
+	assert_eq!(features.server, ["ssr", "leptoskit/islands"]);
 }
 
 #[test]
@@ -214,6 +218,11 @@ fn site_env_points_leptos_at_the_built_site() {
 		env: LeptosEnv::Prod,
 	};
 	let vars: BTreeMap<&str, String> = site.vars().into_iter().collect();
+	assert_eq!(vars["LEPTOSKIT_OUTPUT_NAME"], "app");
+	assert_eq!(vars["LEPTOSKIT_SITE_ROOT"], "/project/dist");
+	assert_eq!(vars["LEPTOSKIT_SITE_PKG_DIR"], "pkg");
+	assert_eq!(vars["LEPTOSKIT_SITE_ADDR"], "127.0.0.1:3000");
+	assert_eq!(vars["LEPTOSKIT_ENV"], "PROD");
 	assert_eq!(vars["LEPTOS_OUTPUT_NAME"], "app");
 	assert_eq!(vars["LEPTOS_SITE_ROOT"], "/project/dist");
 	assert_eq!(vars["LEPTOS_SITE_PKG_DIR"], "pkg");

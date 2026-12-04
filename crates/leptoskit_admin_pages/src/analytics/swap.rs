@@ -13,18 +13,18 @@
 
 use std::collections::HashSet;
 
-use leptos::context::use_context;
-#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-use leptos::prelude::Effect;
-#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-use leptos::prelude::GetValue as _;
-#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-use leptos::prelude::SetValue as _;
-use leptos::prelude::StoredValue;
-use leptos::prelude::WithValue as _;
 use leptoskit::native::EventOutcome;
 use leptoskit::native::NativeEventSlot;
 use leptoskit::prelude::*;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use leptoskit_reactive::Effect;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use leptoskit_reactive::GetValue as _;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use leptoskit_reactive::SetValue as _;
+use leptoskit_reactive::StoredValue;
+use leptoskit_reactive::WithValue as _;
+use leptoskit_reactive::use_context;
 
 use crate::components::Line;
 use crate::model::Page;
@@ -64,14 +64,13 @@ impl Swap {
 		// `hydrate` is also on for a host `--all-features` build.
 		#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 		{
-			let handle = leptos::prelude::window_event_listener(leptos::ev::popstate, move |_| {
+			leptoskit_web::window_event_listener("popstate", move |_| {
 				if let Some(href) =
 					web_sys::window().and_then(|window| window.location().href().ok())
 				{
 					swap.go(href, false);
 				}
 			});
-			leptos::prelude::on_cleanup(move || handle.remove());
 			swap.reread();
 		}
 

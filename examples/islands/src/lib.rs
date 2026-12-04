@@ -1,17 +1,26 @@
-//! A leptos islands app built by leptoskit.
+//! A leptoskit islands app.
 //!
-//! Every page renders on the server. The wasm client carries only the
-//! `#[island]` components, and hydrates only the parts of the page they
-//! render: the prose around them never ships a byte of wasm.
+//! Every page renders on the server. The wasm client carries only the island
+//! components, and hydrates only the `<lk-island>` boundaries they render: the
+//! prose around them never ships a byte of wasm.
 
 pub mod app;
 #[cfg(feature = "ssr")]
 pub mod server;
 
-/// The client entry point: `HydrationScripts` calls it once the wasm loads.
-#[cfg(feature = "hydrate")]
+/// The client entry point: the shell loader calls it once the wasm loads in
+/// islands mode.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn hydrate_islands() {
+	console_error_panic_hook::set_once();
+	app::register_islands();
+	leptoskit::web::hydrate_islands();
+}
+
+/// Alias for callers that invoke the standard `hydrate` entry point.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
-	console_error_panic_hook::set_once();
-	leptos::mount::hydrate_islands();
+	hydrate_islands();
 }

@@ -20,9 +20,9 @@ use huddle_app::huddle::Huddle;
 use huddle_app::huddle::Pending;
 use huddle_app::huddle::Tab;
 use leptoskit::db::Id;
-use leptoskit::leptos::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::use_query_client;
+use leptoskit::reactive::prelude::*;
 use leptoskit_rpc::client::Args;
 use leptoskit_rpc::client::query_scope;
 use leptoskit_testing::Finder;
@@ -39,17 +39,11 @@ thread_local! {
 /// show what the test put in the cache.
 struct Pool;
 
-impl any_spawner::CustomExecutor for Pool {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit::reactive::LocalCustomExecutor for Pool {
+	fn spawn_local(&self, task: leptoskit::reactive::PinnedLocalFuture<()>) {
 		// While the thread ends, the pool is gone and the task is dropped.
 		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(task));
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Runs every task and effect that can make progress.
@@ -79,7 +73,7 @@ where
 
 fn huddle() -> (Owner, Shell) {
 	SPAWNER.with(|_| ());
-	let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+	leptoskit::reactive::Executor::init_local_custom_executor(Pool);
 	let owner = Owner::new();
 	let shell = owner.with(|| {
 		QueryClient::new().provide();

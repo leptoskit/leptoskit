@@ -2,10 +2,6 @@
 //! adding an address, found another account of the person's, what merging
 //! would move, and doing it.
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeMode;
@@ -30,6 +26,10 @@ use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use crate::Element as Part;
 use crate::Messages;

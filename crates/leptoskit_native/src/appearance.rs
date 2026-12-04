@@ -142,6 +142,17 @@ fn choice() -> ArcRwSignal<Appearance> {
 	})
 }
 
+static CHANGE_HOOK: std::sync::OnceLock<fn(Appearance)> = std::sync::OnceLock::new();
+
+/// Registers a platform hook invoked whenever [`set`] updates the appearance
+/// (used by `leptoskit_web` to mirror the choice onto `<html>`).
+pub fn register_change_hook(hook: fn(Appearance)) {
+	let _ = CHANGE_HOOK.set(hook);
+	if CHOSEN.get() {
+		hook(get_untracked());
+	}
+}
+
 /// Shows `appearance` from now on: `dark:` utilities follow it instead of the
 /// device's setting, or follow the device again for [`Appearance::System`].
 ///
@@ -156,8 +167,9 @@ pub fn set(appearance: Appearance) {
 		choice.set(appearance);
 	}
 
-	#[cfg(all(feature = "web", target_arch = "wasm32"))]
-	mark_document(appearance);
+	if let Some(hook) = CHANGE_HOOK.get() {
+		hook(appearance);
+	}
 }
 
 /// The appearance the app chose with [`set`], or [`Appearance::System`]
@@ -181,34 +193,6 @@ pub fn get_untracked() -> Appearance {
 )]
 pub(crate) fn chosen() -> Option<Appearance> {
 	CHOSEN.get().then(get_untracked)
-}
-
-/// Puts the choice on the document's root element, where the utility
-/// stylesheet reads it.
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
-fn mark_document(appearance: Appearance) {
-	use wasm_bindgen::JsCast;
-
-	let Some(root) = web_sys::window()
-		.and_then(|window| window.document())
-		.and_then(|document| document.document_element())
-	else {
-		return;
-	};
-
-	let _ = match appearance {
-		Appearance::System => root.remove_attribute(ATTRIBUTE),
-		chosen => root.set_attribute(ATTRIBUTE, chosen.as_str()),
-	};
-
-	// The browser's own controls and scrollbars follow `color-scheme`.
-	if let Some(root) = root.dyn_ref::<web_sys::HtmlElement>() {
-		let style = root.style();
-		let _ = match appearance {
-			Appearance::System => style.remove_property("color-scheme").map(drop),
-			chosen => style.set_property("color-scheme", chosen.as_str()),
-		};
-	}
 }
 
 #[cfg(test)]

@@ -15,8 +15,8 @@ use common::owned;
 use common::quiet_client;
 use common::settle;
 use common::wait_for;
-use leptos::prelude::*;
 use leptoskit_query::*;
+use leptoskit_reactive::prelude::*;
 
 fn doubler(calls: Counter) -> QueryScope<u32, u32, Boom> {
 	QueryScope::new(move |key: u32| {

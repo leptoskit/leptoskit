@@ -4,11 +4,11 @@
 //! Its controls change it in place ([`Swap`](crate::analytics::swap::Swap));
 //! Save and Add to dashboard ask through the confirm sheet.
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::SetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::native::FocusRequest;
 use leptoskit::prelude::*;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::SetValue as _;
+use leptoskit_reactive::StoredValue;
 use serde_json::json;
 
 use crate::BASE;

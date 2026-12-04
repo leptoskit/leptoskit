@@ -83,7 +83,7 @@ impl CommandBlock {
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 	let text = text.to_owned();
-	leptos::task::spawn_local(async move {
+	leptoskit::reactive::spawn_local(async move {
 		if leptoskit_plugin_clipboard::web::write_text(&text)
 			.await
 			.is_err()
@@ -93,19 +93,13 @@ pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 		}
 
 		copied.set(Some(text.clone()));
-		let shown = text.clone();
 		let reset = move || {
-			if copied.with_untracked(|copied| copied.as_deref() == Some(shown.as_str())) {
+			if copied.with_untracked(|copied| copied.as_deref() == Some(text.as_str())) {
 				copied.set(None);
 			}
 		};
 
-		// Without a timer, "Copied" would never go, so it goes now.
-		if leptos::prelude::set_timeout(reset, COPIED_FOR).is_err()
-			&& copied.with_untracked(|copied| copied.as_deref() == Some(text.as_str()))
-		{
-			copied.set(None);
-		}
+		leptoskit::web::set_timeout(reset, COPIED_FOR);
 	});
 }
 

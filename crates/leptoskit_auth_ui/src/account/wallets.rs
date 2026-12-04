@@ -2,9 +2,6 @@
 //! person's profile or not, and signing in with them or not, when the
 //! server takes wallets.
 
-use leptos::prelude::Get;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::UpdateWallet;
 use leptoskit_auth::Wallet;
@@ -32,6 +29,9 @@ use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::SuccessArgs;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use super::merge::short;
 use crate::Element as Part;

@@ -13,7 +13,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-web = ["leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen"]
+web = ["leptoskit/web", "leptoskit_router/web", "dep:wasm-bindgen"]
 native = ["leptoskit/guest"]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]
@@ -21,9 +21,9 @@ macos = ["native", "leptoskit/macos"]
 windows = ["native", "leptoskit/windows"]
 linux = ["native", "leptoskit/linux"]
 tui = ["native", "leptoskit/tui"]
-csr = ["web", "leptos/csr"]
-hydrate = ["web", "leptos/hydrate"]
-ssr = ["web", "leptos/ssr", "leptoskit_router/ssr"]
+csr = ["web", "leptoskit/csr"]
+hydrate = ["web", "leptoskit/hydrate"]
+ssr = ["web", "leptoskit/ssr", "leptoskit_router/ssr"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
 devtools = ["leptoskit/devtools"]
 # The browser extension: `leptoskit build --platform extension`.
@@ -33,9 +33,6 @@ extension = ["csr", "leptoskit/extension"]
 snapshotted_shared = { path = "../snapshotted_shared" }
 leptoskit = { version = "=[version]", default-features = false }
 leptoskit_router = { version = "=[version]", default-features = false }
-# Holds app state the file-router pages read through context.
-reactive_graph = "0.3.0-rc0"
-leptos = { version = "0.9.0-rc0", default-features = false, optional = true }
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }
 

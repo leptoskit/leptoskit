@@ -6,8 +6,6 @@
 //! which sends the same key again, so it's stored once however many times
 //! it reaches the server.
 
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::Set;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 

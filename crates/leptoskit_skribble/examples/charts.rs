@@ -10,11 +10,10 @@
 
 use std::path::PathBuf;
 
-use leptos::prelude::RenderHtml;
 use leptoskit::prelude::*;
-use leptoskit_native::web::render;
 use leptoskit_skribble::charts::*;
 use leptoskit_skribble::*;
+use leptoskit_web::render_element_to_string;
 
 /// Illustrative prices, generated without any randomness so every run of the
 /// example draws the same page.
@@ -164,7 +163,7 @@ fn main() -> std::io::Result<()> {
 	let path = std::env::args_os()
 		.nth(1)
 		.map_or_else(|| PathBuf::from("charts.html"), PathBuf::from);
-	let body = render(page()).to_html();
+	let body = render(page());
 	let page = format!(
 		"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
 		 content=\"width=device-width, initial-scale=1\"><title>skribble charts for \

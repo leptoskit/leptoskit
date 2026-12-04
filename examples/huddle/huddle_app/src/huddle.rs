@@ -18,10 +18,10 @@ use huddle_api::TipView;
 use huddle_db::Channel;
 use leptoskit::auth::Account;
 use leptoskit::db::Id;
-use leptoskit::leptos::prelude::*;
 use leptoskit::query::MutationHandle;
 use leptoskit::query::QueryHandle;
 use leptoskit::query::use_mutation;
+use leptoskit::reactive::prelude::*;
 use leptoskit_rpc::FnError;
 use leptoskit_rpc::client::InboxHandle;
 use leptoskit_rpc::client::mutation_scope;
@@ -234,7 +234,7 @@ impl Huddle {
 	fn deliver(&self, channel: Id<Channel>, body: String, client_key: String) {
 		let pending = self.pending;
 		let key = client_key.clone();
-		any_spawner::Executor::spawn_local(async move {
+		spawn_local(async move {
 			let sent = leptoskit_rpc::client::call(huddle_api::SendMessage {
 				channel,
 				body,
@@ -274,7 +274,7 @@ impl Huddle {
 	{
 		let problem = self.problem;
 		problem.set(None);
-		any_spawner::Executor::spawn_local(async move {
+		spawn_local(async move {
 			if let Err(error) = leptoskit_rpc::client::call(op).await {
 				problem.set(Some(error.message().to_owned()));
 			}

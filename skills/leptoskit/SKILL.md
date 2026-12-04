@@ -5,7 +5,7 @@ description: Build, run, test, and release apps made with leptoskit, the Rust to
 
 # leptoskit
 
-A leptoskit app is one tree of components (`View`, `Text`, `Button`, …) styled with built-in Tailwind classes. The same screens render on the web through leptos, as native widgets on iOS, Android, macOS, Windows, and Linux, in the terminal, and as a browser extension. `leptoskit.toml` at the project root says which platforms the app targets.
+A leptoskit app is one tree of components (`View`, `Text`, `Button`, …) styled with built-in Tailwind classes. The same screens render directly to the DOM on the web (with Async SSR, single-pass hydration, and partial-hydration islands), as native widgets on iOS, Android, macOS, Windows, and Linux, in the terminal, and as a browser extension. `leptoskit.toml` at the project root says which platforms the app targets.
 
 The `leptoskit` command (or `lk`) does the work. Run it from the project root. `leptoskit --help` and `leptoskit <command> --help` describe every flag.
 
@@ -167,8 +167,8 @@ Return `Element` when the caller will pass the component into `.child(…)`. `im
 - Animate with Tailwind (`transition duration-300`, `translate-y-4`, `animate-spin`, `starting:opacity-0`) or with `.transition(…)`, `.entering(…)`, `.exiting(…)`, and `.layout_transition(…)` from `leptoskit::native::animation`. Change the value once; the platform animates it, so never step an animation from a timer in the guest.
 - Handlers: `.on_press(|| …)`, `.on_change(|text: &str| …)`, `.on_toggle(|checked| …)`, `.on_value_change(|value| …)`.
 - State that changes in place: hold it in a `RwSignal` and pass a closure, `Text(move || count.get().to_string())` or `.background(move || phase.get().colour())`. Writing the signal updates that node, including from an event handler. A list is `For(move || items.get(), |item| item.id, |item| row(item))` and a condition is `Show(move || open.get(), || panel())`; either one rebuilds its own children. `leptoskit::guest::spawn` runs a task, and the runtime polls it.
-- State a screen keeps for itself, such as a chosen filter or a typed field: `let filter = remember(|| Filter::All);`, never `RwSignal::new` in the screen body, which a rebuild runs again and resets. Rows that move use `remember_keyed(&row.id, || …)`. In the browser, render with `leptoskit::web::screen(move || app())` so the values survive rebuilds there too. A query read on a screen fetches once even though the rebuild its data causes runs `use_query` again.
-- State with many fields: `#[derive(Store)]` on the struct plus `ArcStore` from `leptoskit::store` (the derive needs `reactive_stores` in Cargo.toml). Each field is its own signal — `store.title().get()` subscribes to that field only — and with `#[derive(Patch)]`, `store.patch(next)` notifies only the fields that changed. Handles that must never notify stay in a `StoredValue`.
+- State a screen keeps for itself, such as a chosen filter or a typed field: `let filter = remember(|| Filter::All);`, never `RwSignal::new` in the screen body, which a rebuild runs again and resets. Rows that move use `remember_keyed(&row.id, || …)`. In the browser, mount with `leptoskit::web::mount_element_to_body(move || app()).forget()` (or `hydrate_element_body`) so the values survive rebuilds there too. A query read on a screen fetches once even though the rebuild its data causes runs `use_query` again.
+- State with many fields: `#[derive(Store)]` on the struct plus `ArcStore` from `leptoskit::store` (built right into `leptoskit` — no extra crate needed). Each field is its own signal — `store.title().get()` subscribes to that field only — and with `#[derive(Patch)]`, `store.patch(next)` notifies only the fields that changed. Handles that must never notify stay in a `StoredValue`.
 - Accessibility: `.accessibility_label("…")`, `.role(Role::…)`. Give anything a test needs to find a stable `.test_id("…")`.
 
 ## Check your work

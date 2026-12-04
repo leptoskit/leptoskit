@@ -16,7 +16,6 @@ resolver = "2"
 # matches the versions the repository itself pins.
 [workspace.dependencies]
 js-sys = "0.3"
-leptos = { version = "0.9.0-rc0", default-features = false }
 leptoskit = { path = "../../crates/leptoskit" }
 leptoskit_router = { path = "../../crates/leptoskit_router" }
 leptoskit_testing = { path = "../../crates/leptoskit_testing" }
@@ -34,16 +33,15 @@ wasm-bindgen-cli = { version = "0.2.129", bins = ["wasm-bindgen", "wasm-bindgen-
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-# Run in a browser: the leptos web renderer, and the router following the
+# Run in a browser: the leptoskit web renderer, and the router following the
 # address bar and the back button.
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true }
 leptoskit_router = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 
 [features]
 default = []
-web = ["dep:leptos", "dep:wasm-bindgen", "leptoskit/web", "leptoskit_router/web"]
+web = ["dep:wasm-bindgen", "leptoskit/web", "leptoskit/csr", "leptoskit_router/web"]
 # Run as a native Wasm guest: one platform feature per destination, exactly as
 # `leptoskit build --platform <platform>` enables it.
 native = ["leptoskit/guest"]

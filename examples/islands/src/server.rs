@@ -1,28 +1,28 @@
-//! The server's routes: every page rendered by leptos, the built site behind
-//! them, and the limits that keep one bad request from costing more than one
-//! request's worth of time and memory.
+//! The server's routes: every page rendered by leptoskit, the built site
+//! behind them, and the limits that keep one bad request from costing more
+//! than one request's worth of time and memory.
 //!
 //! Everything here comes through `leptoskit::server`: `axum`, `tower`,
-//! `tower_http`, and `leptos_axum` are re-exported there, so the example has
-//! no server dependency of its own.
+//! `tower_http`, and `leptoskit_web`'s Axum integration are re-exported there,
+//! so the example has no server dependency of its own.
 
+use std::net::SocketAddr;
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use leptos::prelude::*;
+use leptoskit::server::LeptoskitRoutes;
 use leptoskit::server::axum::BoxError;
 use leptoskit::server::axum::Router;
 use leptoskit::server::axum::error_handling::HandleErrorLayer;
 use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::routing::get;
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
 use leptoskit::server::tower::ServiceBuilder;
 use leptoskit::server::tower::limit::GlobalConcurrencyLimitLayer;
 use leptoskit::server::tower_http::limit::RequestBodyLimitLayer;
 use leptoskit::server::tower_http::timeout::TimeoutLayer;
-
-use crate::app::App;
-use crate::app::shell;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
 /// How long a render or server function may take before the client gets a
 /// `408` instead of a connection held open.
@@ -36,20 +36,55 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// `503` immediately rather than queueing work it cannot finish in time.
 pub const MAX_IN_FLIGHT: usize = 512;
 
-/// Renders every route of [`App`] into [`shell`], answers the load balancer at
-/// `/_leptoskit/health`, and serves anything else from `options.site_root`:
-/// the wasm, its chunks, and the stylesheet. Every request is [`bounded`].
-pub fn router(options: LeptosOptions) -> Router {
-	let site_root = std::path::PathBuf::from(options.site_root.as_ref());
-	let routes = generate_route_list(App);
+/// Server runtime configuration read from the `LEPTOSKIT_*` / `LEPTOS_*`
+/// environment variables set by `leptoskit dev` and `leptoskit serve`.
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+	/// Client bundle loader options (`output_name`, `site_pkg_dir`, `islands`).
+	pub shell: ShellOptions,
+	/// Directory containing built static files (wasm, js, stylesheets).
+	pub site_root: PathBuf,
+	/// TCP address the server listens on.
+	pub site_addr: SocketAddr,
+}
+
+impl ServerConfig {
+	/// Reads server configuration from `LEPTOSKIT_*` (falling back to legacy
+	/// `LEPTOS_*`) environment variables.
+	#[must_use]
+	pub fn from_env() -> Self {
+		let mut shell = ShellOptions::from_env().islands(true);
+		if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
+			&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
+		{
+			shell.output_name = "islands_example".to_owned();
+		}
+		let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+			.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+			.map_or_else(|_| PathBuf::from("target/site"), PathBuf::from);
+		let site_addr = std::env::var("LEPTOSKIT_SITE_ADDR")
+			.or_else(|_| std::env::var("LEPTOS_SITE_ADDR"))
+			.ok()
+			.and_then(|addr| addr.parse().ok())
+			.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 3000)));
+		Self {
+			shell,
+			site_root,
+			site_addr,
+		}
+	}
+}
+
+/// Renders the `/` and `/lab` island routes, answers the load balancer at
+/// `/_leptoskit/health`, and serves anything else from `site_root`: the wasm,
+/// its chunks, and the stylesheet. Every request is [`bounded`].
+pub fn router(options: ShellOptions, site_root: &Path) -> Router {
+	let ssr = SsrOptions::new(options.islands(true)).timeout(REQUEST_TIMEOUT);
 	let app = Router::new()
 		.route("/_leptoskit/health", get(|| async { "ok" }))
-		.leptos_routes(&options, routes, {
-			let options = options.clone();
-			move || shell(options.clone())
-		})
-		.fallback_service(leptoskit::server::static_files(&site_root))
-		.with_state(options);
+		.leptoskit_routes(ssr.clone(), ["/"], crate::app::notes_page)
+		.leptoskit_routes(ssr, ["/lab"], crate::app::lab_page)
+		.fallback_service(leptoskit::server::static_files(site_root));
 	bounded(app)
 }
 

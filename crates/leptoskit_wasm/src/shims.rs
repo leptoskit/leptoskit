@@ -1,15 +1,12 @@
 //! Tolerated wasm-bindgen runtime shims.
 //!
-//! A native guest's dependency graph can link wasm-bindgen runtime imports
-//! even when the guest never calls a browser API: upstream `reactive_graph`,
-//! which the file router brings into guests, keeps an `#[allow(unused)]`
-//! console-warn helper behind an unconditional `wasm32-unknown-unknown`
-//! dependency on web-sys, and rustc emits an import for every linked extern.
-//! `leptos` itself turns on `any_spawner`'s wasm-bindgen executor and
-//! `server_fn`'s browser client unconditionally, so a guest that uses its
-//! signals links js-sys futures and stream glue too. Those imports are
-//! reachable only through function tables and wasm-bindgen's own exports,
-//! which JavaScript calls; nothing a native host calls reaches them.
+//! A native guest's third-party dependency graph can still link wasm-bindgen
+//! runtime imports even when the guest never calls a browser API, and rustc
+//! emits an import for every linked extern. Pure leptoskit guests built on
+//! `leptoskit_reactive` and `leptoskit_native` emit zero wasm-bindgen imports,
+//! while this defensive shim table keeps guests with third-party crates that
+//! reference wasm-bindgen helpers from failing instantiation when those
+//! browser-only paths are never called.
 //!
 //! The interpreter resolves a small set of shims that do something harmless
 //! (discard, report through the host, or grow the notional externref

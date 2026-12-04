@@ -16,8 +16,9 @@ use axum::response::Html;
 use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::get;
-use leptoskit::leptos::html;
-use leptoskit::leptos::prelude::*;
+use leptoskit::reactive::Owner;
+use leptoskit::web::RawHtml;
+use leptoskit::web::html;
 use tower_http::services::ServeDir;
 use tower_http::services::ServeFile;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -239,49 +240,80 @@ pub const LANDING_FONTS: [&str; 2] = [
 /// action its absent backend could not honor.
 pub fn landing_html(origin: &str, mode: Mode) -> String {
 	let owner = Owner::new();
-	owner.with(|| {
+	let html = owner.with(|| {
 		let title = "LeptosKit — One tree. Every screen. Your cloud.";
 		let description = "Build interfaces, typed backends, databases and deployments in one \
 		                   Rust codebase. Real native widgets. Your choice of cloud.";
-		let page = html::html().lang("en").child((
-			html::head().child((
-				html::meta().charset("utf-8"),
-				html::meta()
-					.name("viewport")
-					.content("width=device-width, initial-scale=1"),
-				html::meta().name("description").content(description),
-				html::meta().name("color-scheme").content("light dark"),
-				html::script().src("/docs/_leptoskit/theme.js"),
-				html::title().child(title),
-				html::link()
-					.rel("canonical")
-					.href(format!("{}/", origin.trim_end_matches('/'))),
-				html::link().rel("icon").href("/docs/assets/mark.svg"),
-				// The page's lettering is small subsets of the book's fonts,
-				// fetched beside the stylesheets so text draws in its own
-				// hand on the first paint.
-				LANDING_FONTS.map(|font| {
-					html::link()
-						.rel("preload")
-						.href(font)
-						.r#as("font")
-						.r#type("font/woff2")
-						.crossorigin("")
-				}),
-				html::link()
-					.rel("stylesheet")
-					.href("/docs/theme/skribble.css"),
-				html::link().rel("stylesheet").href("/landing.css"),
-				html::script().r#type("module").src("/landing.mjs"),
-			)),
-			html::body().child((
-				leptoskit::web::render(crate::landing::screen(mode)),
-				html::noscript().child(
-					"The documentation and links work without JavaScript. Enable JavaScript to \
-					 try the interactive component example.",
-				),
-			)),
-		));
-		format!("<!doctype html>{}", page.to_html())
-	})
+		let body = leptoskit::web::render_element_to_string(crate::landing::screen(mode));
+		let page = html::html()
+			.attr("lang", "en")
+			.child(
+				html::head()
+					.child(html::meta().attr("charset", "utf-8"))
+					.child(
+						html::meta()
+							.attr("name", "viewport")
+							.attr("content", "width=device-width, initial-scale=1"),
+					)
+					.child(
+						html::meta()
+							.attr("name", "description")
+							.attr("content", description),
+					)
+					.child(
+						html::meta()
+							.attr("name", "color-scheme")
+							.attr("content", "light dark"),
+					)
+					.child(html::script().attr("src", "/docs/_leptoskit/theme.js"))
+					.child(html::title().text(title))
+					.child(
+						html::link()
+							.attr("rel", "canonical")
+							.attr("href", format!("{}/", origin.trim_end_matches('/'))),
+					)
+					.child(
+						html::link()
+							.attr("rel", "icon")
+							.attr("href", "/docs/assets/mark.svg"),
+					)
+					// The page's lettering is small subsets of the book's fonts,
+					// fetched beside the stylesheets so text draws in its own
+					// hand on the first paint.
+					.children(LANDING_FONTS.map(|font| {
+						html::link()
+							.attr("rel", "preload")
+							.attr("href", font)
+							.attr("as", "font")
+							.attr("type", "font/woff2")
+							.attr("crossorigin", "")
+					}))
+					.child(
+						html::link()
+							.attr("rel", "stylesheet")
+							.attr("href", "/docs/theme/skribble.css"),
+					)
+					.child(
+						html::link()
+							.attr("rel", "stylesheet")
+							.attr("href", "/landing.css"),
+					)
+					.child(
+						html::script()
+							.attr("type", "module")
+							.attr("src", "/landing.mjs"),
+					),
+			)
+			.child(
+				html::body()
+					.raw_html(RawHtml::trusted(body))
+					.child(html::noscript().text(
+						"The documentation and links work without JavaScript. Enable JavaScript \
+						 to try the interactive component example.",
+					)),
+			);
+		format!("<!doctype html>{}", page.to_html_string())
+	});
+	owner.dispose();
+	html
 }

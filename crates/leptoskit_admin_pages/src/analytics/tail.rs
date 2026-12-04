@@ -47,7 +47,7 @@ impl Tail {
 
 	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 	fn follow(self, events: bool) {
-		use leptos::prelude::Effect;
+		use leptoskit_reactive::Effect;
 
 		use crate::ops::Live;
 
@@ -55,7 +55,7 @@ impl Tail {
 		let stream = leptoskit::rpc::use_stream(move || crate::ops::AnalyticsLive { events });
 
 		Effect::new(move |_| {
-			let items = leptos::prelude::Get::get(&stream.items());
+			let items = stream.items().get();
 
 			if items.is_empty() {
 				return;
@@ -135,6 +135,6 @@ impl Tail {
 	/// The page's tail, when the shell opened one.
 	#[must_use]
 	pub fn current() -> Option<Self> {
-		leptos::context::use_context::<Self>()
+		leptoskit_reactive::use_context::<Self>()
 	}
 }

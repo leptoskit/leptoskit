@@ -1,10 +1,11 @@
 //! <!-- {=kitSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Start here. A web build enables `web` and renders through leptos; a native
-//! build enables a platform backend and commits the same tree as real widgets.
-//! Features add routing, queries, forms, localization, database, auth,
-//! extensions, and `DevTools` only when the app asks for them, so the meta
-//! crate stays a front door rather than a bundle of everything.
+//! Start here. A web build enables `web` (or `csr`/`hydrate`/`ssr`/`islands`)
+//! and renders through `leptoskit_web`; a native build enables a platform
+//! backend and commits the same tree as real widgets. Features add routing,
+//! queries, forms, localization, database, auth, extensions, and `DevTools`
+//! only when the app asks for them, so the meta crate stays a front door
+//! rather than a bundle of everything.
 //!
 //! <!-- {/kitSummary} -->
 //!
@@ -14,7 +15,12 @@
 //! - [`config`] — the `leptoskit.toml` project configuration;
 //! - [`secrets`] — values supplied by Monosecret or a trusted host, including
 //!   native Wasm guests, without linking secret providers or a resolver;
-//! - [`plugin`] — the plugin system, including full leptos plugin support;
+//! - [`plugin`] — the plugin system;
+//! - [`reactive`] — the fine-grained reactive graph, field stores, scoped
+//!   executor, and causal flight recorder;
+//! - `web` — the owned zero-Tachys DOM renderer, Async SSR, single-pass
+//!   hydrator, islands, and HTML builder (behind `web`, `csr`, `hydrate`,
+//!   `islands`, or `ssr`);
 //! - `hooks` — cross-platform reactive primitives, behind the `use` feature;
 //! - [`yoga`] — the from-scratch flexbox and CSS grid layout engine;
 //! - [`native`] — the React Native-style native renderer;
@@ -25,12 +31,8 @@
 //! - [`wasm`] — the on-device wasm runtime host behind code push;
 //! - [`codepush`] — over-the-air releases, manifests, and binary deltas;
 //! - `server` — the Axum server toolkit, with `axum`, `tokio`, `tower`,
-//!   `tower_http`, and `leptos_axum` re-exported so a deployment depends on
-//!   `leptoskit` alone (the `server` feature);
-//! - `leptos`, `leptos_router`, and `leptos_meta` — re-exported behind the
-//!   `leptos` feature, which the `csr`, `hydrate`, `ssr`, and `islands`
-//!   features forward to, so an app picks its render mode without naming leptos
-//!   in its own manifest;
+//!   `tower_http`, and `leptoskit_web::axum` re-exported so a deployment
+//!   depends on `leptoskit` alone (the `server` feature);
 //! - `query` — cached, deduplicated async state in the style of React Query:
 //!   queries, infinite queries, and mutations (the `query` feature).
 //! - `aria` — headless accessible components: disclosure, toggle buttons, tabs,
@@ -339,10 +341,17 @@ pub mod devtools {
 	pub use leptoskit_devtools::*;
 }
 
-#[cfg(feature = "web")]
+#[cfg(any(
+	feature = "web",
+	feature = "csr",
+	feature = "hydrate",
+	feature = "islands",
+	feature = "ssr"
+))]
 pub mod web {
-	//! Leptos rendering for the shared component tree.
-	pub use leptoskit_native::web::*;
+	//! Owned zero-Tachys DOM renderer, Async SSR, single-pass hydrator,
+	//! partial-hydration islands, HTML builder, and browser helpers.
+	pub use leptoskit_web::*;
 }
 
 #[cfg(all(feature = "android", target_os = "android"))]
@@ -415,22 +424,17 @@ pub mod codepush {
 	pub use leptoskit_codepush::*;
 }
 
-#[cfg(feature = "leptos")]
-pub use leptos;
-#[cfg(feature = "leptos")]
-pub use leptos_meta;
-#[cfg(feature = "leptos")]
-pub use leptos_router;
-
 #[cfg(feature = "server")]
 pub mod server {
 	//! The Axum server toolkit, and the crates every deployment is built
 	//! from.
 	//!
 	//! A server binary that depends on `leptoskit` with the `server` feature
-	//! needs no `axum`, `tokio`, `tower`, `tower-http`, or `leptos_axum` of
-	//! its own: they are all here, at the versions leptoskit was built
-	//! against, and `tokio` carries the features `#[tokio::main]` needs.
+	//! needs no `axum`, `tokio`, `tower`, or `tower-http` of its own: they are
+	//! all here, at the versions leptoskit was built against, alongside
+	//! `leptoskit_web`'s direct Axum SSR helpers (`LeptoskitRoutes`,
+	//! `render_app_async`, `ResponseOptions`, `redirect`), and `tokio` carries
+	//! the features `#[tokio::main]` needs.
 	//!
 	//! ```no_run
 	//! use leptoskit::server::axum::Router;
@@ -445,8 +449,8 @@ pub mod server {
 	//! 	leptoskit::server::serve_router("127.0.0.1:3000".parse().expect("address"), app).await
 	//! }
 	//! ```
-	pub use leptos_axum;
 	pub use leptoskit_axum::*;
+	pub use leptoskit_web::axum::*;
 }
 
 #[cfg(feature = "server")]

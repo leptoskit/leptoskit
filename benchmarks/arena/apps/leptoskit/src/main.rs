@@ -2,29 +2,34 @@
 //! crates.
 //!
 //! Everything the server is built from comes through `leptoskit::server`:
-//! `axum`, `tokio`, and `leptos_axum` are re-exported there, so this package
-//! depends on `leptoskit` alone.
+//! `axum`, `tokio`, and `LeptoskitRoutes` are re-exported there, so this
+//! package depends on `leptoskit` alone.
 
-use arena_app::App;
+use std::net::SocketAddr;
+
 use arena_app::shell;
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
+use leptoskit::server::LeptoskitRoutes as _;
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-	let mut options = leptoskit::leptos::config::get_configuration(None)?.leptos_options;
-	options.output_name = "arena_app".into();
+	let mut shell_options = ShellOptions::from_env();
+	shell_options.output_name = "arena_app".to_owned();
 
-	if std::env::var_os("LEPTOS_SITE_ROOT").is_none() {
-		options.site_root = "dist".into();
-	}
+	let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+		.unwrap_or_else(|_| "dist".to_owned());
+	let address: SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ADDR"))
+		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
+		.parse()?;
 
-	let address = options.site_addr;
-	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
-	let assets_dir = format!("{}/assets", options.site_root);
-	let routes = generate_route_list(App);
-	let app_options = options.clone();
+	let package_dir = format!("{site_root}/{}", shell_options.site_pkg_dir);
+	let assets_dir = format!("{site_root}/assets");
+	let ssr = SsrOptions::new(shell_options);
+
 	// The built files are served with their precompressed brotli and gzip
 	// copies when the browser accepts them.
 	let app = arena_backend::router()
@@ -36,8 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			"/assets",
 			leptoskit::server::static_files(assets_dir.as_ref()),
 		)
-		.leptos_routes(&options, routes, move || shell(app_options.clone()))
-		.with_state(options);
+		.leptoskit_routes(ssr, ["/"], shell);
 	let listener = tokio::net::TcpListener::bind(address).await?;
 
 	println!("listening on http://{address}");

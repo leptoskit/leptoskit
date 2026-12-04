@@ -13,10 +13,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::SetValue as _;
-use leptos::prelude::StoredValue;
-use leptos::prelude::WithValue as _;
 use leptoskit::aria::ComboBox;
 use leptoskit::aria::ComboBoxOption;
 use leptoskit::aria::ComboBoxPick;
@@ -30,6 +26,10 @@ use leptoskit::native::FontWeight;
 use leptoskit::native::TextSpan;
 use leptoskit::prelude::*;
 use leptoskit_notifications::SendTarget;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::SetValue as _;
+use leptoskit_reactive::StoredValue;
+use leptoskit_reactive::WithValue as _;
 
 use super::INPUT;
 use super::Standing;
@@ -273,9 +273,7 @@ impl Writing {
 		wash.set(Some((before, after)));
 
 		#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-		if leptos::prelude::set_timeout(clear, WASH_FOR).is_err() {
-			wash.set(None);
-		}
+		leptoskit_web::set_timeout(clear, WASH_FOR);
 	}
 
 	/// Asks the service how many people the audience reaches now, once

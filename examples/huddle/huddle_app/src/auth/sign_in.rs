@@ -41,12 +41,6 @@ use leptoskit::auth::client::use_wallet_settings;
 use leptoskit::auth::client::verify_code;
 use leptoskit::auth::client::wallet_apps;
 use leptoskit::auth::client::wallet_sign_in;
-use leptoskit::leptos::prelude::Effect;
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::RwSignal;
-use leptoskit::leptos::prelude::Set;
-use leptoskit::leptos::prelude::Update;
 use leptoskit::prelude::*;
 use leptoskit::query::ErrorArgs;
 use leptoskit::query::MutateCallbacks;
@@ -56,6 +50,7 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
+use leptoskit::reactive::Effect;
 
 /// The sign-in screen's state. It's `Copy`, so handlers capture it freely.
 #[derive(Clone, Copy)]
@@ -728,7 +723,7 @@ fn hold_off(wait: RwSignal<u64>, error: &ErrorResponse) {
 		return;
 	}
 
-	any_spawner::Executor::spawn_local(async move {
+	leptoskit::reactive::spawn_local(async move {
 		while wait.try_get_untracked().is_some_and(|left| left > 0) {
 			leptoskit::query::sleep(Duration::from_secs(1)).await;
 			wait.try_update(|left| *left = left.saturating_sub(1));
@@ -901,10 +896,10 @@ mod tests {
 	// from this module. They share the binary with the room's tokio test, so
 	// they run on the same executor instead of installing their own.
 
-	use leptoskit::leptos::prelude::Owner;
 	use leptoskit::query::QueryClient;
 	use leptoskit::query::QueryDefaults;
 	use leptoskit::query::RetryPolicy;
+	use leptoskit::reactive::Owner;
 	use leptoskit_testing::Finder;
 	use leptoskit_testing::Queries;
 	use leptoskit_testing::WidgetTester;
@@ -950,14 +945,14 @@ mod tests {
 	/// Runs every queued effect and call to rest.
 	async fn settle() {
 		for _ in 0..8 {
-			any_spawner::Executor::tick().await;
+			leptoskit::reactive::Executor::tick().await;
 			tokio::task::yield_now().await;
 		}
 	}
 
 	#[tokio::test]
 	async fn the_code_step_checks_and_sends_again() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let (owner, sign_in, client) = fixture();
@@ -1025,7 +1020,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn the_second_step_names_every_factor_it_offers() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let (owner, sign_in, client) = fixture();
@@ -1103,7 +1098,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn an_email_already_in_use_offers_both_ways_forward() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let (owner, sign_in, client) = fixture();
@@ -1148,7 +1143,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_returning_provider_says_how_it_ended() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let (owner, sign_in, client) = fixture();
@@ -1188,7 +1183,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_waiting_screen_counts_down_and_says_so() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let (owner, sign_in, client) = fixture();
@@ -1226,10 +1221,17 @@ mod tests {
 
 	#[tokio::test]
 	async fn an_unmounted_screen_does_not_claim_to_know() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
-				let (owner, sign_in, client) = fixture();
+				let owner =
+					Owner::new_root(Some(leptoskit::reactive::MemorySharedContext::new_ssr()));
+				let (sign_in, client) = owner.with(|| {
+					let client = QueryClient::new()
+						.with_defaults(QueryDefaults::new().with_retry(RetryPolicy::Never));
+					client.provide();
+					(SignIn::default(), client)
+				});
 				let session: PublicSession = serde_json::from_value(serde_json::json!({
 					"id": "0192f3c4-0000-7000-8000-000000000090",
 					"account_id": "0192f3c4-0000-7000-8000-000000000091",

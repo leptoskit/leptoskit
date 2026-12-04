@@ -194,7 +194,7 @@ fn builds_the_app_and_its_services_in_one_invocation() {
 #[test]
 fn features_are_qualified_by_package() {
 	assert_eq!(qualify("app", "ssr"), "app/ssr");
-	assert_eq!(qualify("app", "leptos/islands"), "leptos/islands");
+	assert_eq!(qualify("app", "leptoskit/islands"), "leptoskit/islands");
 }
 
 #[test]

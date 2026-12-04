@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 # The guest compiles only for wasm32; the host build is an empty crate.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-any_spawner = { workspace = true }
+leptoskit_reactive = { workspace = true }
 futures = { workspace = true, features = ["executor"] }
 leptoskit_bridge = { workspace = true, features = ["guest"] }
 leptoskit_notifications = { workspace = true, features = ["native"] }

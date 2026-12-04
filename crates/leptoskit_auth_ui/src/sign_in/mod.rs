@@ -19,11 +19,6 @@ mod wait;
 
 use std::sync::Arc;
 
-use leptos::prelude::Effect;
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::PasswordSettings;
 use leptoskit_auth::ProviderInfo;
@@ -72,6 +67,11 @@ use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Effect;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 pub use self::second::SecondStep;
 use self::wait::Wait;

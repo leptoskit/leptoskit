@@ -5,9 +5,9 @@
 //! in-process, as the server does for a request. A browser build of the same
 //! functions calls them over HTTP, on the routes the spec lists.
 
-use leptos::prelude::ServerFnError;
-use leptos::server;
 use leptoskit::rpc::api;
+use leptoskit::rpc::server_fn::ServerFnError;
+use leptoskit::rpc::server_fn::server;
 
 use crate::harbor::BookingError;
 use crate::harbor::HARBOUR;

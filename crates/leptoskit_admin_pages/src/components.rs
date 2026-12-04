@@ -349,7 +349,7 @@ impl Notes {
 	}
 
 	fn current() -> Option<Self> {
-		leptos::context::use_context::<Self>()
+		leptoskit_reactive::use_context::<Self>()
 	}
 
 	fn dismissed(self, id: &str) -> bool {

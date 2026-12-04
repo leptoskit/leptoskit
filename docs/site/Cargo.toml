@@ -12,8 +12,8 @@ description = "The leptoskit documentation site: the book in docs/src, built wit
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-leptos = { workspace = true }
 leptoskit_docs = { workspace = true }
+leptoskit_web = { workspace = true }
 skribble_rough = { workspace = true }
 
 [dev-dependencies]

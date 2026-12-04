@@ -44,10 +44,8 @@ tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 js-sys = { workspace = true }
-leptos = { workspace = true, features = ["csr"] }
 leptoskit_query = { workspace = true, features = ["browser"] }
 leptoskit_reactive = { workspace = true, features = ["wasm-bindgen"] }
-leptoskit_native = { workspace = true, features = ["web"] }
 wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = ["CustomEvent", "Document", "HtmlElement"] }
 

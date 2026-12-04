@@ -6,9 +6,6 @@
 //! `Modal` should, so the headless outline lists it; the backends hide it.
 
 use insta::assert_snapshot;
-use leptos::prelude::Owner;
-use leptos::prelude::Set;
-use leptos::prelude::untrack;
 use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::ProviderOutcome;
@@ -16,6 +13,9 @@ use leptoskit_auth::client;
 use leptoskit_native::NativeKind;
 use leptoskit_native::components::Text;
 use leptoskit_query::QueryClient;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
 use serde_json::Value;
@@ -32,12 +32,10 @@ use crate::screens;
 /// draws from the cache the test filled.
 struct Still;
 
-impl any_spawner::CustomExecutor for Still {
-	fn spawn(&self, _task: any_spawner::PinnedFuture<()>) {}
+impl leptoskit_reactive::CustomExecutor for Still {
+	fn spawn(&self, _task: leptoskit_reactive::PinnedFuture<()>) {}
 
-	fn spawn_local(&self, _task: any_spawner::PinnedLocalFuture<()>) {}
-
-	fn poll_local(&self) {}
+	fn spawn_local(&self, _task: leptoskit_reactive::PinnedLocalFuture<()>) {}
 }
 
 fn from<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -271,7 +269,7 @@ struct Screen {
 
 impl Screen {
 	fn open(world: &World, account: impl Fn() -> Account + 'static) -> Self {
-		let _ = any_spawner::Executor::init_local_custom_executor(Still);
+		leptoskit_reactive::Executor::init_custom_executor(Still);
 		let owner = Owner::new();
 		owner.with(|| {
 			let cache = QueryClient::new();

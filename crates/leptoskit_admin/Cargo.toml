@@ -17,8 +17,6 @@ name = "leptoskit-admin"
 path = "src/main.rs"
 
 [dependencies]
-# The pages' work runs on leptos's executor, which is tokio here.
-any_spawner = { workspace = true, features = ["tokio"] }
 anyhow = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
@@ -28,8 +26,6 @@ futures = { workspace = true }
 # notifications service schedules: the same version and time zone data the
 # service itself carries.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
-leptos = { workspace = true, features = ["ssr"] }
-leptos_axum = { workspace = true }
 leptoskit = { workspace = true, features = ["web", "apm", "db"] }
 leptoskit_admin_pages = { workspace = true, features = ["ssr"] }
 # The analytics service's reads, without the service itself, and `typed`
@@ -47,6 +43,7 @@ leptoskit_deploy_console = { workspace = true, features = ["server", "host"] }
 leptoskit_notifications = { workspace = true }
 leptoskit_reactive = { workspace = true, features = ["tokio"] }
 leptoskit_rpc = { workspace = true, features = ["axum", "live-streams", "services"] }
+leptoskit_web = { workspace = true, features = ["axum"] }
 reqwest = { workspace = true, features = ["rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

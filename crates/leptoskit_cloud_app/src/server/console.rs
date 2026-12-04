@@ -7,19 +7,21 @@
 //! sign-in and the device flow in process through those layers' request
 //! extensions.
 
-use std::path::Path;
 use std::path::PathBuf;
 
-use leptos::config::LeptosOptions;
-use leptos::prelude::provide_context;
+use leptoskit::server::LeptoskitRoutes as _;
 use leptoskit::server::axum::Router;
+use leptoskit::server::axum::body::Body;
 use leptoskit::server::axum::http::HeaderValue;
+use leptoskit::server::axum::http::Request;
 use leptoskit::server::axum::http::header;
 use leptoskit::server::axum::response::IntoResponse;
 use leptoskit::server::axum::routing::get;
-use leptoskit::server::leptos_axum::LeptosRoutes as _;
+use leptoskit::server::render_app_async_with_parts;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
-use crate::app::shell;
+use crate::app::render_ssr;
 use crate::routes;
 use crate::style;
 
@@ -34,25 +36,17 @@ const MONO: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Latin
 const HAND: &[u8] = include_bytes!("../../assets/fonts/SkribbleNotoSketch-Latin.woff2");
 const FAVICON: &[u8] = include_bytes!("../../assets/favicon.svg");
 
-/// The leptos options the console renders with. `site` is the directory the
-/// client build wrote, holding `pkg/`.
+/// The SSR shell options the console renders with.
 #[must_use]
-pub fn options(site: Option<&Path>) -> LeptosOptions {
-	LeptosOptions::builder()
-		.output_name(OUTPUT_NAME)
-		.site_root(site.map_or_else(
-			|| "target/site".to_owned(),
-			|site| site.display().to_string(),
-		))
-		.site_pkg_dir(PKG_PATH)
-		.build()
+pub fn options() -> SsrOptions {
+	SsrOptions::new(ShellOptions::new(OUTPUT_NAME).site_pkg_dir(PKG_PATH))
 }
 
 /// The console's routes, unlayered: the binary layers them with the rest of
 /// its own routes (`super::router`). `site` holds the client build's
 /// `pkg/`; without one, pages render but don't hydrate.
 pub fn routes(site: Option<PathBuf>) -> Router {
-	let options = options(site.as_deref());
+	let options = options();
 	// The not-found page's catch-all can't sit beside `/{org}` in axum's
 	// route table, so any address no page claims falls back to rendering,
 	// and the router answers it with the not-found page and a 404.
@@ -61,22 +55,21 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 		.map(|path| axum_path(path))
 		.filter(|path| !path.contains("{*"))
 		.collect();
-	let render = leptoskit::server::leptos_axum::render_app_async_with_context(
-		{
-			let options = options.clone();
-			move || provide_context(options.clone())
-		},
-		{
-			let options = options.clone();
-			move || shell(options.clone())
-		},
-	);
-	let mut router = Router::<LeptosOptions>::new()
-		.leptos_routes(&options, leptoskit_router::ssr::route_listings(pages), {
-			let options = options.clone();
-			move || shell(options.clone())
-		})
-		.fallback(render)
+	let fallback_options = options.clone();
+	let fallback = move |request: Request<Body>| {
+		let options = fallback_options.clone();
+		async move {
+			let (parts, _) = request.into_parts();
+			render_app_async_with_parts(options, parts, || {}, render_ssr).await
+		}
+	};
+	let mut router = Router::new()
+		.leptoskit_routes(
+			options,
+			leptoskit_router::ssr::route_listings(pages),
+			render_ssr,
+		)
+		.fallback(fallback)
 		.route(style::FAVICON_PATH, get(|| async { favicon() }))
 		.route(
 			&format!("{}/{}", style::FONT_PATH, style::MONO_FONT),
@@ -94,11 +87,9 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 		);
 	}
 
-	router
-		.layer(leptoskit::server::axum::middleware::map_response(
-			private_pages,
-		))
-		.with_state(options)
+	router.layer(leptoskit::server::axum::middleware::map_response(
+		private_pages,
+	))
 }
 
 /// Marks every rendered page `private, no-store`: a page carries the signed-in
@@ -127,8 +118,7 @@ async fn private_pages(
 }
 
 /// `path` with each `:name` segment written `{name}`, as axum 0.8 captures
-/// them. `leptoskit_router`'s `axum_path` still writes the older `:name`,
-/// which `leptos_axum` 0.9 refuses at startup.
+/// them.
 fn axum_path(path: &str) -> String {
 	path.split('/')
 		.map(|segment| {
@@ -153,8 +143,8 @@ fn font(bytes: &'static [u8]) -> impl IntoResponse {
 	)
 }
 
-/// The console's mark, linked by [`shell`] and served whether or not a client
-/// build is installed.
+/// The console's mark, linked by [`render_ssr`] and served whether or not a
+/// client build is installed.
 fn favicon() -> impl IntoResponse {
 	(
 		[

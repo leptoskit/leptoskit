@@ -106,7 +106,7 @@ const ROUTES: [(&str, Option<&str>, Option<&str>); 7] = [
 ];
 
 /// The `leptoskit` features the screens use.
-const CLIENT_FEATURES: [&str; 3] = ["auth", "leptos", "query"];
+const CLIENT_FEATURES: [&str; 2] = ["auth", "query"];
 
 /// The `[auth]` table added to a `leptoskit.toml` that has none.
 const AUTH_TABLE: &str = "

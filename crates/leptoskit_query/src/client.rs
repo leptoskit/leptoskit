@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use futures::future::join_all;
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 use parking_lot::RwLock;
 
@@ -51,7 +51,7 @@ use crate::state::QueryState;
 /// [`use_query_client`].
 ///
 /// ```
-/// use leptos::prelude::*;
+/// use leptoskit_reactive::prelude::*;
 /// use leptoskit_query::QueryClient;
 ///
 /// #[component]
@@ -128,7 +128,7 @@ impl QueryClient {
 	/// focus and network events.
 	///
 	/// ```
-	/// # use leptos::prelude::*;
+	/// # use leptoskit_reactive::prelude::*;
 	/// # use leptoskit_query::QueryClient;
 	/// #[component]
 	/// fn App() -> impl IntoView {
@@ -721,14 +721,8 @@ pub fn use_query_client() -> QueryClient {
 ///
 /// Equivalent to calling [`QueryClient::provide`] at the top of a component;
 /// use whichever reads better.
-// Component props are always passed by value.
-#[allow(clippy::needless_pass_by_value)]
-#[component]
-pub fn QueryClientProvider(
-	/// The client to provide.
-	client: QueryClient,
-	children: Children,
-) -> impl IntoView {
+#[allow(non_snake_case, clippy::needless_pass_by_value)]
+pub fn QueryClientProvider<V>(client: QueryClient, children: impl FnOnce() -> V) -> V {
 	client.provide();
 	children()
 }

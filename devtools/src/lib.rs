@@ -19,19 +19,12 @@ pub mod panel;
 pub mod store;
 pub mod view;
 
-/// The interface, drawn again whenever the model changes.
-#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	move || leptoskit::web::render(view::page())
-}
-
 /// Mounts the interface when the page loads its Wasm module. The extension's
 /// pages start the panel instead, through `entry!`.
 #[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(App);
+	leptoskit_web::mount_element_to_body(view::page).forget();
 	hub::start();
 }
 

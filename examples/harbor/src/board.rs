@@ -137,7 +137,6 @@ pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>
 #[derive(Clone)]
 pub struct Board {
 	owner: Owner,
-	query_owner: reactive_graph::owner::Owner,
 	client: QueryClient,
 	clock: RwSignal<Duration>,
 	days: UseCycleListReturn<u16>,
@@ -154,56 +153,52 @@ impl Board {
 	/// A board over `storage`, where it keeps the pinned route.
 	pub fn new(storage: MemoryStorage<Option<String>>) -> Self {
 		let owner = Owner::new();
-		let query_owner = reactive_graph::owner::Owner::new();
 		owner.with(|| {
-			query_owner.with(|| {
-				let client = QueryClient::new().with_defaults(
-					QueryDefaults::new()
-						.with_refetch_on_window_focus(RefetchOn::Never)
-						.with_refetch_on_reconnect(RefetchOn::Never)
-						.with_network_mode(NetworkMode::Always),
-				);
-				client.provide();
+			let client = QueryClient::new().with_defaults(
+				QueryDefaults::new()
+					.with_refetch_on_window_focus(RefetchOn::Never)
+					.with_refetch_on_reconnect(RefetchOn::Never)
+					.with_network_mode(NetworkMode::Always),
+			);
+			client.provide();
 
-				let clock = RwSignal::new(OPENING);
-				let ticking: Clock = clock.into();
-				let days = use_cycle_list((1..=DAYS).collect::<Vec<_>>());
-				let day = days.state;
-				let search = RwSignal::new(String::new());
-				let departures = use_query_with(
-					sailings(),
-					move || day.get().unwrap_or(1),
-					// Paging between days keeps the last day's board until the
-					// next one lands, instead of flashing empty.
-					QueryObserverOptions::new().keep_previous_data(),
-				);
+			let clock = RwSignal::new(OPENING);
+			let ticking: Clock = clock.into();
+			let days = use_cycle_list((1..=DAYS).collect::<Vec<_>>());
+			let day = days.state;
+			let search = RwSignal::new(String::new());
+			let departures = use_query_with(
+				sailings(),
+				move || day.get().unwrap_or(1),
+				// Paging between days keeps the last day's board until the
+				// next one lands, instead of flashing empty.
+				QueryObserverOptions::new().keep_previous_data(),
+			);
 
-				// A departures board reads the day again on its own, for as long
-				// as the owner lives.
-				use_interval_fn(
-					ticking,
-					move || {
-						departures.refetch();
-					},
-					REFRESH,
-				);
+			// A departures board reads the day again on its own, for as long
+			// as the owner lives.
+			use_interval_fn(
+				ticking,
+				move || {
+					departures.refetch();
+				},
+				REFRESH,
+			);
 
-				Self {
-					searched: signal_debounced(search, ticking, SEARCH_DELAY).into(),
-					departed: use_toggle(false),
-					pinned: use_storage(storage, "pinned-route", None)
-						.unwrap_or_else(|never| match never {}),
-					log: use_infinite_query(log(), || ()),
-					book: use_mutation(booking()),
-					owner: owner.clone(),
-					query_owner: query_owner.clone(),
-					client,
-					clock,
-					days,
-					search,
-					departures,
-				}
-			})
+			Self {
+				searched: signal_debounced(search, ticking, SEARCH_DELAY).into(),
+				departed: use_toggle(false),
+				pinned: use_storage(storage, "pinned-route", None)
+					.unwrap_or_else(|never| match never {}),
+				log: use_infinite_query(log(), || ()),
+				book: use_mutation(booking()),
+				owner: owner.clone(),
+				client,
+				clock,
+				days,
+				search,
+				departures,
+			}
 		})
 	}
 
@@ -231,7 +226,7 @@ impl Board {
 
 	/// The board for the current state.
 	pub fn render(&self) -> Element {
-		self.owner.with(|| self.query_owner.with(|| Screen(self)))
+		self.owner.with(|| Screen(self))
 	}
 }
 
@@ -256,8 +251,8 @@ fn Header(board: &Board) -> Element {
 		seconds % 60
 	);
 	// Announced while anything loads, and gone when nothing does.
-	let updating = (reactive_graph::traits::Get::get(&use_is_fetching()) > 0)
-		.then(|| Status("Updating…").class("text-sm text-slate-500"));
+	let updating =
+		(use_is_fetching().get() > 0).then(|| Status("Updating…").class("text-sm text-slate-500"));
 
 	View()
 		.class("flex-row items-center gap-4")

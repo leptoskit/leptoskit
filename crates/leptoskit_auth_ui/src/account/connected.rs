@@ -1,9 +1,6 @@
 //! "Connected accounts": the providers the person signs in with, such as
 //! Google or GitHub, connecting another, and disconnecting one.
 
-use leptos::prelude::Get;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Identity;
 use leptoskit_auth::IdentityInfo;
@@ -27,6 +24,9 @@ use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use super::emails::EmailsState;
 use crate::Element as Part;

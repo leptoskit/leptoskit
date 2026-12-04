@@ -12,15 +12,15 @@ description = "Testing Library queries and widget-test actions for leptoskit com
 
 [dependencies]
 js-sys = { workspace = true }
-leptos = { workspace = true }
-leptoskit_native = { workspace = true, features = ["web"] }
+leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true, features = ["wasm-bindgen"] }
 leptoskit_testing = { workspace = true }
+leptoskit_web = { workspace = true, features = ["csr"] }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "Element", "Event", "EventInit", "HtmlCollection", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "Node", "NodeList", "Performance", "Window"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-leptos = { workspace = true, features = ["csr"] }
 leptoskit = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 

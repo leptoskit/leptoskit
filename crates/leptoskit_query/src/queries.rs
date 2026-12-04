@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 
 use crate::client::use_query_client;
 use crate::handle::QueryHandle;
@@ -70,7 +70,7 @@ where
 		self.len() == 0
 	}
 
-	fn with_handles<R>(&self, read: impl FnOnce(&[QueryHandle<T, E>]) -> R) -> R {
+	fn with_handles<R>(self, read: impl FnOnce(&[QueryHandle<T, E>]) -> R) -> R {
 		// Handles are `Copy`, so cloning the list out is a cheap way to read
 		// it even after the owner is gone.
 		let handles = self.handles();
@@ -137,7 +137,7 @@ where
 /// A handle whose position no longer has a key reads as disposed.
 ///
 /// ```
-/// # use leptos::prelude::*;
+/// # use leptoskit_reactive::prelude::*;
 /// # use leptoskit_query::*;
 /// # #[derive(Clone, Debug)] struct User;
 /// # #[derive(Clone, Debug)] struct ApiError;
@@ -179,7 +179,7 @@ where
 			}
 		}
 		for (index, key) in keys.into_iter().enumerate() {
-			if let Some(observer) = current.get(index).and_then(QueryHandle::observer) {
+			if let Some(observer) = current.get(index).copied().and_then(QueryHandle::observer) {
 				observer.bind(&scope, Some(key));
 				continue;
 			}
@@ -208,6 +208,7 @@ where
 			for observer in cell
 				.get_untracked()
 				.iter()
+				.copied()
 				.filter_map(QueryHandle::observer)
 			{
 				observer.track_rebind_sources();
@@ -220,6 +221,7 @@ where
 			for observer in cell
 				.get_untracked()
 				.iter()
+				.copied()
 				.filter_map(QueryHandle::observer)
 			{
 				observer.unbind();

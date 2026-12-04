@@ -17,17 +17,11 @@ thread_local! {
 
 struct Pool;
 
-impl any_spawner::CustomExecutor for Pool {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit::reactive::LocalCustomExecutor for Pool {
+	fn spawn_local(&self, task: leptoskit::reactive::PinnedLocalFuture<()>) {
 		// Only fails once the pool is gone, when nothing runs any more.
 		let _ = SPAWNER.with(|spawner| spawner.spawn_local(task));
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Installs the executor; the first call wins.
@@ -35,7 +29,7 @@ pub fn start() {
 	// Take the spawner now: tasks spawned while the pool runs can't borrow
 	// it then.
 	SPAWNER.with(|_| ());
-	let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+	leptoskit::reactive::Executor::init_local_custom_executor(Pool);
 }
 
 /// Runs every task that can make progress, then settles what it wrote.

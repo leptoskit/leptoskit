@@ -13,73 +13,62 @@ pub use services::Counter;
 
 /// Renders the portable application tree for any host.
 pub fn screen(state: &Counter) -> leptoskit::prelude::Element {
-	reactive_graph::owner::provide_context(state.clone());
+	leptoskit::reactive::provide_context(state.clone());
 	routes::Navigation::new(routes::Route::Home).render()
 }
 
 /// The browser and server adapter for the same application tree.
 #[cfg(feature = "web")]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
-
-	let changed = RwSignal::new(0_u32);
-	let state = Counter::default()
-		.on_change(move || changed.update(|value| *value = value.wrapping_add(1)));
-	reactive_graph::owner::provide_context(state.clone());
-	let navigation = {
-		#[cfg(target_arch = "wasm32")]
-		{
-			routes::Navigation::from_browser()
-				.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			#[cfg(feature = "ssr")]
+#[allow(non_snake_case)]
+pub fn App() -> leptoskit::web::HtmlNode {
+	let _state = leptoskit::reactive::use_context::<Counter>().unwrap_or_else(|| {
+		let state = Counter::default();
+		leptoskit::reactive::provide_context(state.clone());
+		state
+	});
+	let navigation = leptoskit::reactive::use_context::<routes::Navigation>().unwrap_or_else(|| {
+		let navigation = {
+			#[cfg(target_arch = "wasm32")]
 			{
-				leptoskit_router::ssr::navigation_from_request::<routes::Route>()
+				routes::Navigation::from_browser()
 					.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
 			}
-			#[cfg(not(feature = "ssr"))]
+			#[cfg(not(target_arch = "wasm32"))]
 			{
-				routes::Navigation::new(routes::Route::Home)
-			}
-		}
-	};
-
-	Suspense(
-		SuspenseProps::builder()
-			.children(TypedChildren::to_children(move || {
-				move || {
-					changed.get();
-					leptoskit::web::render(navigation.render())
+				#[cfg(feature = "ssr")]
+				{
+					leptoskit_router::ssr::navigation_from_request::<routes::Route>()
+						.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
 				}
-			}))
-			.build(),
-	)
+				#[cfg(not(feature = "ssr"))]
+				{
+					routes::Navigation::new(routes::Route::Home)
+				}
+			}
+		};
+		leptoskit::reactive::provide_context(navigation.clone());
+		navigation
+	});
+
+	leptoskit::web::render(navigation.render())
 }
 
-/// The complete HTML document sent by the SSR server.
+/// Document `<head>` metadata and application body sent by the SSR server.
 #[cfg(feature = "web")]
-pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
-
-	leptos::view! {
-		<!DOCTYPE html>
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<meta name="viewport" content="width=device-width, initial-scale=1" />
-				<link rel="icon" href="data:," />
-				<title>"snapshotted"</title>
-				<HydrationScripts options />
-				<style>{include_str!("../../assets/app.css")}</style>
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+pub fn shell() -> leptoskit::web::HtmlNode {
+	if let Some(meta) = leptoskit::web::MetaContext::current() {
+		meta.set_title("snapshotted");
+		meta.add_link(
+			leptoskit::web::html::link()
+				.attr("rel", "icon")
+				.attr("href", "data:,"),
+		);
+		meta.add_head_node(leptoskit::web::html::style().raw_html(
+			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
+		));
 	}
+
+	App()
 }
 
 /// Hydrates server markup when the document's hydration script calls it.
@@ -88,7 +77,16 @@ pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::In
 pub fn hydrate() {
 	#[cfg(feature = "devtools")]
 	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptos::mount::hydrate_body(App);
+	let root = std::sync::OnceLock::new();
+	leptoskit::web::hydrate_html_body(move || {
+		let owner = root.get_or_init(|| {
+			leptoskit::reactive::Owner::new_root(
+				leptoskit::reactive::Owner::current_shared_context(),
+			)
+		});
+		owner.with(App)
+	})
+	.forget();
 }
 
 /// Mounts the CSR application when the browser loads its Wasm module.
@@ -97,7 +95,12 @@ pub fn hydrate() {
 pub fn start() {
 	#[cfg(feature = "devtools")]
 	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptos::mount::mount_to_body(App);
+	let root = std::sync::OnceLock::new();
+	leptoskit::web::mount_html_to_body(move || {
+		let owner = root.get_or_init(|| leptoskit::reactive::Owner::new_root(None));
+		owner.with(App)
+	})
+	.forget();
 }
 
 /// Mounts the same application in the native Wasm runtime.
@@ -108,7 +111,7 @@ pub extern "C" fn leptoskit_main() {
 	let navigation = routes::Navigation::new(routes::Route::Home);
 	navigation.bind_system_back();
 	leptoskit::guest::mount(move || {
-		reactive_graph::owner::provide_context(state.clone());
+		leptoskit::reactive::provide_context(state.clone());
 		navigation.render()
 	});
 }

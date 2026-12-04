@@ -15,9 +15,9 @@
 use std::fmt;
 use std::mem;
 
-use leptos::prelude::ArcTrigger;
-use leptos::prelude::Notify;
-use leptos::prelude::Track;
+use leptoskit_reactive::ArcTrigger;
+use leptoskit_reactive::Notify;
+use leptoskit_reactive::Track;
 use parking_lot::RwLock;
 
 /// A fine-grained reactive value safe to read and write concurrently across

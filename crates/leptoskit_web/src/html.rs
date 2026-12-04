@@ -484,6 +484,28 @@ html_tag_fn!(
 	th => "th",
 	td => "td",
 	noscript => "noscript",
+	blockquote => "blockquote",
+	del => "del",
+	details => "details",
+	summary => "summary",
+	figure => "figure",
+	figcaption => "figcaption",
+	dl => "dl",
+	dt => "dt",
+	dd => "dd",
+	sup => "sup",
+	sub => "sub",
+	small => "small",
+	mark => "mark",
+	abbr => "abbr",
+	kbd => "kbd",
+	time => "time",
+	fieldset => "fieldset",
+	legend => "legend",
+	iframe => "iframe",
+	video => "video",
+	audio => "audio",
+	source => "source",
 );
 
 /// Creates an `<svg>` element in the SVG namespace.
@@ -535,6 +557,28 @@ impl ShellOptions {
 	pub fn new(output_name: impl Into<String>) -> Self {
 		Self {
 			output_name: output_name.into(),
+			..Self::default()
+		}
+	}
+
+	/// Reads bundle options from `LEPTOSKIT_*` (falling back to legacy
+	/// `LEPTOS_*`) environment variables set by `leptoskit dev` / `leptoskit
+	/// build`.
+	#[must_use]
+	pub fn from_env() -> Self {
+		let output_name = std::env::var("LEPTOSKIT_OUTPUT_NAME")
+			.or_else(|_| std::env::var("LEPTOS_OUTPUT_NAME"))
+			.unwrap_or_else(|_| String::from("app"));
+		let site_pkg_dir = std::env::var("LEPTOSKIT_SITE_PKG_DIR")
+			.or_else(|_| std::env::var("LEPTOS_SITE_PKG_DIR"))
+			.unwrap_or_else(|_| String::from("pkg"));
+		let islands = std::env::var("LEPTOSKIT_ISLANDS")
+			.or_else(|_| std::env::var("LEPTOS_ISLANDS"))
+			.is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+		Self {
+			output_name,
+			site_pkg_dir,
+			islands,
 			..Self::default()
 		}
 	}
@@ -712,6 +756,11 @@ impl MetaContext {
 	/// Appends an arbitrary custom node into `<head>`.
 	pub fn add_head_node(&self, node: impl Into<HtmlNode>) {
 		self.inner.lock().extra_head.push(node.into());
+	}
+
+	/// Clears collected metadata (used before a settled Async SSR re-render).
+	pub fn clear(&self) {
+		*self.inner.lock() = MetaState::default();
 	}
 
 	/// Returns the current title, if set.

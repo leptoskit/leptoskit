@@ -343,7 +343,7 @@ pub fn mount() -> Notebook {
 			wasm_bindgen_futures::spawn_local(notebook.recount());
 		}
 	});
-	leptos::mount::mount_to_body(move || leptoskit::web::screen(move || Sketchnote(notebook)));
+	leptoskit::web::mount_element_to_body(move || Sketchnote(notebook)).forget();
 
 	notebook
 }

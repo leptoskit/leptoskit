@@ -14,7 +14,6 @@ description = "Fine-grained push-pull reactive graph, stores, scoped async execu
 
 [dependencies]
 parking_lot = { workspace = true }
-reactive_graph = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 tokio = { workspace = true, features = ["rt"], optional = true }
 
@@ -26,9 +25,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [features]
 default = []
-# Transitional bridge so Leptos closures track `leptoskit_reactive` reads and
-# share context/cleanup during the phased migration. Never enabled on native guests.
-leptos-bridge = ["dep:reactive_graph"]
 # Serde serialization for graph snapshots, causal reports, and flight recorder records.
 serde = ["dep:serde"]
 # Tokio task spawning for `executor::init_tokio`.

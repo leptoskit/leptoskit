@@ -347,7 +347,7 @@ fn generated_application_shares_behavior_and_selects_platform_overrides() {
 		fs::read_to_string(project.join("dist/pkg/counter_app.js")).expect("browser bindings");
 	assert!(
 		glue.contains("export function hydrate("),
-		"Leptos HydrationScripts requires a named hydrate export"
+		"ShellOptions::hydration_scripts requires a named hydrate export"
 	);
 	assert_server(&project);
 	// The published API, read from the server binary: the backend's health

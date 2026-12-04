@@ -17,12 +17,10 @@ description = "Huddle's interface: one tree of components for the browser and th
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-any_spawner = { workspace = true }
 futures = { workspace = true, features = ["executor"] }
 huddle_api = { path = "../huddle_api" }
 huddle_db = { path = "../huddle_db" }
-leptos = { workspace = true, optional = true }
-leptoskit = { workspace = true, features = ["auth", "db", "leptos", "query", "rpc"] }
+leptoskit = { workspace = true, features = ["auth", "db", "query", "rpc"] }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 serde_json = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
@@ -32,9 +30,9 @@ leptoskit_testing = { workspace = true }
 
 [features]
 default = []
-# The browser: the leptos web renderer, `fetch`, and the browser WebSocket.
-web = ["dep:leptos", "dep:wasm-bindgen", "leptoskit/web", "huddle_api/web"]
-csr = ["web", "leptos/csr"]
+# The browser: the leptoskit_web renderer, `fetch`, and the browser WebSocket.
+web = ["dep:wasm-bindgen", "leptoskit/web", "leptoskit/csr", "huddle_api/web"]
+csr = ["web"]
 # A native app's Wasm guest: the HTTP and WebSocket plugins, and an executor
 # the app keeps itself.
 native = ["leptoskit/guest", "huddle_api/guest"]
@@ -48,5 +46,5 @@ devtools = ["leptoskit/devtools"]
 workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-any_spawner = { workspace = true, features = ["tokio"] }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
