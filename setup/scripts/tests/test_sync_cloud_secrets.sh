@@ -206,11 +206,15 @@ patch)
 				reduce ($add // [])[] as $e ($base // [];
 					if any(.[]; .name == $e.name) then map(if .name == $e.name then $e else . end)
 					else . + [$e] end);
+			def merge_annotations($base; $add):
+				(($base // {}) + ($add // {})) | with_entries(select(.value != null));
 			.deployments[$k] |= (
-				.metadata.generation = ((.metadata.generation // 1) + 1)
-				| .status.observedGeneration = .metadata.generation
-				| .metadata.annotations = ((.metadata.annotations // {}) + ($p[0].metadata.annotations // {}))
-				| .spec.template.metadata.annotations = ((.spec.template.metadata.annotations // {}) + ($p[0].spec.template.metadata.annotations // {}))
+				(if ($p[0] | has("spec")) then
+					.metadata.generation = ((.metadata.generation // 1) + 1)
+					| .status.observedGeneration = .metadata.generation
+				else . end)
+				| .metadata.annotations = merge_annotations(.metadata.annotations; $p[0].metadata.annotations)
+				| .spec.template.metadata.annotations = merge_annotations(.spec.template.metadata.annotations; $p[0].spec.template.metadata.annotations)
 				| .spec.template.spec.containers |= (
 					. as $cs
 					| reduce ($p[0].spec.template.spec.containers // [])[] as $pc ($cs;
@@ -248,11 +252,15 @@ cat >"$work/bin/fake-notifier" <<'FAKE_NOTIFIER'
 set -euo pipefail
 mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 auth_file="$1"
-event_file="$2"
+second_arg="$2"
 [ "$(mode_of "$auth_file")" = "600" ] || { printf 'auth file mode not 600\n' >&2; exit 97; }
-[ "$(mode_of "$event_file")" = "600" ] || { printf 'event file mode not 600\n' >&2; exit 97; }
 jq -e '(.smtp_url | type == "string" and length > 0) and (.mail_from | type == "string" and length > 0)' "$auth_file" >/dev/null
-cat "$event_file" >>"$FAKE_NOTIFY_LOG"
+if [ "$second_arg" = "--verify-connectivity" ]; then
+	printf 'PASS verified TLS SMTP connectivity and auth (scheme=smtps, port=465; zero email sent)\n'
+	exit 0
+fi
+[ "$(mode_of "$second_arg")" = "600" ] || { printf 'event file mode not 600\n' >&2; exit 97; }
+cat "$second_arg" >>"$FAKE_NOTIFY_LOG"
 printf '\n' >>"$FAKE_NOTIFY_LOG"
 printf 'PASS delivered runtime secret change alert via TLS SMTP\n'
 FAKE_NOTIFIER
@@ -336,6 +344,7 @@ run_sync() {
 		LK_DEPLOY_KUBECONFIG="${TEST_KUBECONFIG:-$valid_mtls_kubeconfig}" \
 		LK_DEPLOY_PREFLIGHT="${TEST_PREFLIGHT:-0}" \
 		LK_DEPLOY_VERIFY_READYZ="${TEST_VERIFY_READYZ:-1}" \
+		LK_DEPLOY_VERIFY_SMTP="${TEST_VERIFY_SMTP:-0}" \
 		LK_DEPLOY_NOTIFY_ON_CHANGE="${TEST_NOTIFY_ON_CHANGE:-1}" \
 		LK_DEPLOY_ALERT_EMAIL="${TEST_ALERT_EMAIL:-ops@example.com}" \
 		LK_RUNTIME_AUTH_KEYS="${TEST_AUTH:-$CANARY_AUTH}" \
@@ -354,22 +363,28 @@ run_sync() {
 	done
 }
 
-# --- Test 1: Initial sync patches both Secrets, injects SMTP refs, stamps resourceVersions & audit annotations, notifies, checks /readyz ---
+# --- Test 1: Initial sync patches both Secrets, injects SMTP refs, stamps resourceVersions & audit annotations, notifies, clears pending alert, checks /readyz ---
 setup_case "initial-and-incremental"
 initial_image="$(jq -r '.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image' "$case_dir/state.json")"
+gen_before_1="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 run_sync
+gen_after_1="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 expected_initial="$(printf '%s\n' \
 	"patch secret leptoskit-cloud-control/control-secrets" \
 	"patch secret leptoskit-cloud-control/object-storage" \
+	"patch deployment leptoskit-cloud-control/control" \
 	"patch deployment leptoskit-cloud-control/control")"
 if [ "$rc" -eq 0 ] &&
 	[ "$(cat "$case_dir/mutations.log")" = "$expected_initial" ] &&
+	[ "$gen_after_1" -eq $((gen_before_1 + 1)) ] &&
 	jq -e --arg img "$initial_image" '
 		(.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image == $img)
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "11")
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] == "21")
 		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_AUTH_KEYS,LEPTOSKIT_CLOUD_VAULT_KEYS,LEPTOSKIT_CLOUD_SMTP_URL,LEPTOSKIT_CLOUD_MAIL_FROM,LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID,LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY")
 		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-sync-at"] // "") | length > 0)
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)
 		and (.secrets["leptoskit-cloud-control/control-secrets"].data["unrelated-oauth"] == "Yz0z")
 		and (.secrets["leptoskit-cloud-control/control-app"].data.uri == "Zz03")
 	' "$case_dir/state.json" >/dev/null &&
@@ -387,7 +402,7 @@ if [ "$rc" -eq 0 ] &&
 	' "$case_dir/notify.log" >/dev/null &&
 	grep -Fq "LEPTOSKIT_CLOUD_MAIL_FROM" "$case_dir/summary.md" &&
 	grep -Fxq "https://console.example.com/readyz" "$case_dir/curl.log"; then
-	pass_case "Initial sync patches Secrets, stamps opaque resourceVersions + audit annotations, sends change alert, leaves image untouched, and verifies /readyz"
+	pass_case "Initial sync patches Secrets, stamps opaque resourceVersions + audit annotations, sends change alert, clears pending metadata, leaves image untouched, and verifies /readyz"
 else
 	fail_case "Initial sync failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
@@ -404,31 +419,107 @@ else
 	fail_case "Idempotent no-op failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 3: Updating ONLY mail-from patches ONLY control-secrets, rolls control, and alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM ---
+# --- Test 3: Updating ONLY mail-from patches ONLY control-secrets, rolls control, alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM, and clears pending alert metadata ---
 : >"$case_dir/mutations.log"
 : >"$case_dir/curl.log"
 : >"$case_dir/notify.log"
 : >"$case_dir/summary.md"
+gen_before_3="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 TEST_MAIL="$CANARY_MAIL_V2" run_sync
+gen_after_3="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 expected_mail_update="$(printf '%s\n' \
 	"patch secret leptoskit-cloud-control/control-secrets" \
+	"patch deployment leptoskit-cloud-control/control" \
 	"patch deployment leptoskit-cloud-control/control")"
 expected_mail_b64="$(printf '%s' "$CANARY_MAIL_V2" | base64 | tr -d '\n')"
 if [ "$rc" -eq 0 ] &&
 	[ "$(cat "$case_dir/mutations.log")" = "$expected_mail_update" ] &&
+	[ "$gen_after_3" -eq $((gen_before_3 + 1)) ] &&
 	jq -e --arg b64 "$expected_mail_b64" --arg img "$initial_image" '
 		(.secrets["leptoskit-cloud-control/control-secrets"].data["mail-from"] == $b64)
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "12")
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] == "21")
 		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)
 		and (.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image == $img)
 	' "$case_dir/state.json" >/dev/null &&
 	jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"]' "$case_dir/notify.log" >/dev/null &&
 	grep -Fq '`LEPTOSKIT_CLOUD_MAIL_FROM`' "$case_dir/summary.md" &&
 	! grep -Fq "noreply@leptoskit.dev" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log" "$case_dir/notify.log" "$case_dir/summary.md"; then
-	pass_case "Updating mail-from patches only control-secrets, bumps control-secret-rv, alerts only LEPTOSKIT_CLOUD_MAIL_FROM, and leaks nothing"
+	pass_case "Updating mail-from patches only control-secrets, bumps control-secret-rv, alerts only LEPTOSKIT_CLOUD_MAIL_FROM, clears pending metadata, and leaks nothing"
 else
 	fail_case "mail-from update failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3b: Failed notify (ConnectionRefusedError) after Secret + Deployment patch is delivered on no-drift retry (needs_rollout=no) without pod restarts ---
+cat >"$work/bin/failing-notifier" <<'FAILING_NOTIFIER'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'notify_cloud_secret_change: failed to deliver alert email (scheme=smtps, port=465, error=ConnectionRefusedError)\n' >&2
+exit 1
+FAILING_NOTIFIER
+chmod +x "$work/bin/failing-notifier"
+
+: >"$case_dir/mutations.log"
+: >"$case_dir/curl.log"
+: >"$case_dir/notify.log"
+: >"$case_dir/summary.md"
+TEST_MAIL="LeptosKit Cloud <retry-sync@example.com>" TEST_NOTIFIER="$work/bin/failing-notifier" run_sync
+gen_after_fail_3b="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
+if [ "$rc" -ne 0 ] &&
+	grep -Fq "ConnectionRefusedError" "$case_dir/stderr.log" &&
+	grep -Fq "FAIL [notify] could not deliver private runtime secret change alert" "$case_dir/stderr.log" &&
+	jq -e '
+		(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] // "") | length > 0)
+	' "$case_dir/state.json" >/dev/null; then
+	# Immediate no-drift retry (needs_rollout=no): MUST deliver pending alert and clear pending metadata with zero pod restarts!
+	: >"$case_dir/mutations.log"
+	: >"$case_dir/curl.log"
+	: >"$case_dir/notify.log"
+	: >"$case_dir/summary.md"
+	TEST_MAIL="LeptosKit Cloud <retry-sync@example.com>" run_sync
+	gen_after_retry_3b="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
+	if [ "$rc" -eq 0 ] &&
+		[ "$gen_after_retry_3b" -eq "$gen_after_fail_3b" ] &&
+		[ "$(cat "$case_dir/mutations.log")" = "patch deployment leptoskit-cloud-control/control" ] &&
+		[ ! -s "$case_dir/curl.log" ] &&
+		jq -e '(.source == "sync-cloud-secrets") and (.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"])' "$case_dir/notify.log" >/dev/null &&
+		jq -e '
+			((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)
+			and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)
+		' "$case_dir/state.json" >/dev/null; then
+		# Subsequent no-drift run MUST perform zero mutations and send zero alerts.
+		: >"$case_dir/mutations.log"
+		: >"$case_dir/notify.log"
+		TEST_MAIL="LeptosKit Cloud <retry-sync@example.com>" run_sync
+		if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] && [ ! -s "$case_dir/notify.log" ]; then
+			pass_case "Failed sync notify preserves pending alert across no-drift retry (needs_rollout=no), clears metadata without pod restarts, and subsequent run sends zero alerts"
+		else
+			fail_case "Post-retry no-drift sync produced unexpected mutations or alerts (rc=$rc): $(cat "$case_dir/mutations.log")"
+		fi
+	else
+		fail_case "No-drift sync retry failed to deliver/clear pending alert (rc=$rc, gen=$gen_after_fail_3b->$gen_after_retry_3b): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Failed sync notify did not persist pending alert annotation (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3c: Tampered pending alert annotation is sanitized against the 6-var allowlist on no-drift sync ---
+jq '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] = "LEPTOSKIT_CLOUD_VAULT_KEYS,NOT_ALLOWED_VAR,bad\nBcc:evil@example.com"' \
+	"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+TEST_MAIL="LeptosKit Cloud <retry-sync@example.com>" run_sync
+if [ "$rc" -eq 0 ] &&
+	jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_VAULT_KEYS"]' "$case_dir/notify.log" >/dev/null &&
+	! grep -Fq "NOT_ALLOWED_VAR" "$case_dir/notify.log" "$case_dir/stdout.log" "$case_dir/stderr.log" &&
+	! grep -Fq "Bcc:" "$case_dir/notify.log" "$case_dir/stdout.log" "$case_dir/stderr.log" &&
+	jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)' "$case_dir/state.json" >/dev/null; then
+	pass_case "Tampered pending alert annotation is strictly allowlist-sanitized on no-drift sync"
+else
+	fail_case "Tampered pending alert sanitization on sync failed (rc=$rc): $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 4: Dry-run performs server dry-runs with zero persisted mutations and zero alert emails ---
@@ -508,6 +599,279 @@ else
 	fail_case "notify_cloud_secret_change.py unit check failed: $(cat "$notify_case/render.err" 2>/dev/null || true)"
 fi
 
+# --- Test 5c: Real local Python TLS (SMTP_SSL & STARTTLS) mock SMTP server tests for --verify-connectivity + sync preflight ---
+smtp_case="$work/cases/notifier-live-tls-mock"
+mkdir -p "$smtp_case"
+cat >"$smtp_case/ca.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3_ca
+prompt = no
+[dn]
+CN = smtp-test-ca
+[v3_ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+EOF
+cat >"$smtp_case/ext.cnf" <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+subjectAltName=DNS:localhost,IP:127.0.0.1
+EOF
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+	-config "$smtp_case/ca.cnf" \
+	-keyout "$smtp_case/smtp-ca.key" -out "$smtp_case/smtp-ca.crt" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes \
+	-subj "/CN=localhost" \
+	-keyout "$smtp_case/smtp-srv.key" -out "$smtp_case/smtp-srv.csr" >/dev/null 2>&1
+openssl x509 -req -in "$smtp_case/smtp-srv.csr" \
+	-CA "$smtp_case/smtp-ca.crt" -CAkey "$smtp_case/smtp-ca.key" -CAcreateserial \
+	-extfile "$smtp_case/ext.cnf" -days 1 \
+	-out "$smtp_case/smtp-srv.crt" >/dev/null 2>&1
+
+cat >"$smtp_case/mock_smtp.py" <<'MOCK_SMTP'
+import base64
+import json
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+
+notifier_script, ca_crt, srv_crt, srv_key, case_dir = sys.argv[1:6]
+EXPECT_USER = "mockuser"
+EXPECT_PASS = "MOCK-SECRET-SMTP-PASS-999"
+
+
+def run_server(mode: str, commands_out: list[str]):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=srv_crt, keyfile=srv_key)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.listen(5)
+
+    stop_event = threading.Event()
+
+    def handle_conn(raw_conn):
+        conn = raw_conn
+        try:
+            conn.settimeout(5.0)
+            if mode == "smtps":
+                conn = ctx.wrap_socket(conn, server_side=True)
+                tls_active = True
+            else:
+                tls_active = False
+            conn.sendall(b"220 localhost ESMTP\r\n")
+            buf = b""
+            while True:
+                while b"\r\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    buf += chunk
+                line_bytes, buf = buf.split(b"\r\n", 1)
+                line = line_bytes.decode("utf-8", errors="replace")
+                parts = line.split()
+                if not parts:
+                    continue
+                verb = parts[0].upper()
+                commands_out.append(verb)
+                if verb == "EHLO":
+                    if tls_active:
+                        conn.sendall(b"250-localhost\r\n250 AUTH PLAIN\r\n")
+                    else:
+                        conn.sendall(b"250-localhost\r\n250 STARTTLS\r\n")
+                elif verb == "STARTTLS" and not tls_active:
+                    conn.sendall(b"220 Ready to start TLS\r\n")
+                    conn = ctx.wrap_socket(conn, server_side=True)
+                    tls_active = True
+                    buf = b""
+                elif verb == "AUTH":
+                    mech = parts[1].upper() if len(parts) > 1 else ""
+                    if mech == "PLAIN":
+                        b64_payload = parts[2] if len(parts) > 2 else ""
+                        if not b64_payload:
+                            conn.sendall(b"334 \r\n")
+                            while b"\r\n" not in buf:
+                                buf += conn.recv(4096)
+                            b64_line, buf = buf.split(b"\r\n", 1)
+                            b64_payload = b64_line.decode("utf-8").strip()
+                        decoded = base64.b64decode(b64_payload).decode("utf-8")
+                        creds = decoded.split("\x00")
+                        if len(creds) == 3 and creds[1] == EXPECT_USER and creds[2] == EXPECT_PASS:
+                            conn.sendall(b"235 2.7.0 Authentication successful\r\n")
+                        else:
+                            conn.sendall(b"535 5.7.8 Authentication credentials invalid\r\n")
+                    else:
+                        conn.sendall(b"504 Unrecognized authentication type\r\n")
+                elif verb == "NOOP":
+                    conn.sendall(b"250 OK\r\n")
+                elif verb == "QUIT":
+                    conn.sendall(b"221 Bye\r\n")
+                    return
+                else:
+                    conn.sendall(b"500 Unexpected command\r\n")
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def serve():
+        sock.settimeout(0.2)
+        while not stop_event.is_set():
+            try:
+                c, _ = sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            t = threading.Thread(target=handle_conn, args=(c,), daemon=True)
+            t.start()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return sock, port, stop_event, thread
+
+
+def write_auth(name: str, url: str) -> str:
+    import os
+    path = f"{case_dir}/{name}.json"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"smtp_url": url, "mail_from": "LeptosKit Cloud <cloud@example.com>"}, fh)
+    os.chmod(path, 0o600)
+    return path
+
+
+def run_probe(auth_path: str):
+    import os
+    env = os.environ.copy()
+    env["SSL_CERT_FILE"] = ca_crt
+    return subprocess.run(
+        [notifier_script, auth_path, "--verify-connectivity"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def assert_no_leaks(text: str):
+    for secret in (EXPECT_USER, EXPECT_PASS, "127.0.0.1", "localhost"):
+        assert secret not in text, f"leaked {secret!r} in output: {text!r}"
+
+
+# 1. SMTP_SSL (smtps://) success: TLS + EHLO + AUTH + NOOP + QUIT, zero MAIL/RCPT/DATA
+smtps_cmds: list[str] = []
+s1, p1, stop1, t1 = run_server("smtps", smtps_cmds)
+try:
+    auth1 = write_auth("auth-smtps", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@127.0.0.1:{p1}")
+    res1 = run_probe(auth1)
+    assert res1.returncode == 0, f"smtps probe failed: {res1.stderr}"
+    assert f"scheme=smtps, port={p1}" in res1.stdout, res1.stdout
+    assert "zero email sent" in res1.stdout, res1.stdout
+    assert_no_leaks(res1.stdout + res1.stderr)
+    for required in ("EHLO", "AUTH", "NOOP", "QUIT"):
+        assert required in smtps_cmds, f"missing {required} in {smtps_cmds}"
+    for forbidden in ("MAIL", "RCPT", "DATA"):
+        assert forbidden not in smtps_cmds, f"unexpected {forbidden} in {smtps_cmds}"
+
+    # 2. Bad password against SMTP_SSL: fails with code=535 and leaks neither creds nor host
+    auth_bad = write_auth("auth-bad", f"smtps://{EXPECT_USER}:WRONG-PASS-CANARY@127.0.0.1:{p1}")
+    res_bad = run_probe(auth_bad)
+    assert res_bad.returncode != 0, "expected bad auth to fail"
+    assert f"scheme=smtps, port={p1}, code=535" in res_bad.stderr, res_bad.stderr
+    assert "WRONG-PASS-CANARY" not in (res_bad.stdout + res_bad.stderr)
+    assert_no_leaks(res_bad.stdout + res_bad.stderr)
+finally:
+    stop1.set()
+    s1.close()
+    t1.join(timeout=2)
+
+# 3. STARTTLS (smtp://...?tls=required) success: EHLO + STARTTLS + EHLO + AUTH + NOOP + QUIT, zero MAIL/RCPT/DATA
+starttls_cmds: list[str] = []
+s2, p2, stop2, t2 = run_server("starttls", starttls_cmds)
+try:
+    auth2 = write_auth(
+        "auth-starttls",
+        f"smtp://{EXPECT_USER}:{EXPECT_PASS}@localhost:{p2}?tls=required",
+    )
+    res2 = run_probe(auth2)
+    assert res2.returncode == 0, f"starttls probe failed: {res2.stderr}"
+    assert f"scheme=smtp+starttls, port={p2}" in res2.stdout, res2.stdout
+    assert "zero email sent" in res2.stdout, res2.stdout
+    assert_no_leaks(res2.stdout + res2.stderr)
+    for required in ("EHLO", "STARTTLS", "AUTH", "NOOP", "QUIT"):
+        assert required in starttls_cmds, f"missing {required} in {starttls_cmds}"
+    for forbidden in ("MAIL", "RCPT", "DATA"):
+        assert forbidden not in starttls_cmds, f"unexpected {forbidden} in {starttls_cmds}"
+finally:
+    stop2.set()
+    s2.close()
+    t2.join(timeout=2)
+
+# 4. ConnectionRefusedError on closed port: reports scheme, port, ConnectionRefusedError without leaking host or creds
+closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+closed.bind(("127.0.0.1", 0))
+closed_port = closed.getsockname()[1]
+closed.close()
+auth_closed = write_auth(
+    "auth-closed", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@127.0.0.1:{closed_port}"
+)
+res_closed = run_probe(auth_closed)
+assert res_closed.returncode != 0, "expected closed port to fail"
+assert (
+    f"scheme=smtps, port={closed_port}, error=ConnectionRefusedError" in res_closed.stderr
+), res_closed.stderr
+assert_no_leaks(res_closed.stdout + res_closed.stderr)
+print(f"OK {closed_port}")
+MOCK_SMTP
+
+if mock_out="$(python3 "$smtp_case/mock_smtp.py" "$notifier_script" "$smtp_case/smtp-ca.crt" "$smtp_case/smtp-srv.crt" "$smtp_case/smtp-srv.key" "$smtp_case" 2>"$smtp_case/mock.err")"; then
+	closed_port="${mock_out#OK }"
+	# Also verify end-to-end sync_cloud_secrets.sh with LK_DEPLOY_VERIFY_SMTP=1:
+	# 1. Preflight + closed port fails at [preflight: smtp] with zero mutations.
+	setup_case "sync-smtp-preflight-fail"
+	cp "$case_dir/state.json" "$case_dir/before.json"
+	TEST_PREFLIGHT=1 TEST_VERIFY_SMTP=1 TEST_NOTIFIER="$notifier_script" \
+		TEST_SMTP="smtps://cloud:CANARY-SYNC-SMTP-PASS@127.0.0.1:${closed_port}" run_sync
+	if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+		cmp -s "$case_dir/before.json" "$case_dir/state.json" &&
+		grep -Fq "FAIL [preflight: smtp]" "$case_dir/stderr.log" &&
+		grep -Fq "ConnectionRefusedError" "$case_dir/stderr.log" &&
+		! grep -Fq "127.0.0.1" "$case_dir/stdout.log" "$case_dir/stderr.log"; then
+		# 2. Live sync with LK_DEPLOY_VERIFY_SMTP=1 + closed port ALSO halts BEFORE mutating Secrets/Deployment!
+		TEST_PREFLIGHT=0 TEST_VERIFY_SMTP=1 TEST_NOTIFIER="$notifier_script" \
+			TEST_SMTP="smtps://cloud:CANARY-SYNC-SMTP-PASS@127.0.0.1:${closed_port}" run_sync
+		if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+			cmp -s "$case_dir/before.json" "$case_dir/state.json" &&
+			grep -Fq "FAIL [preflight: smtp]" "$case_dir/stderr.log"; then
+			# 3. Preflight with LK_DEPLOY_VERIFY_SMTP=1 + working fake-notifier succeeds with zero mutations and zero alerts!
+			TEST_PREFLIGHT=1 TEST_VERIFY_SMTP=1 run_sync
+			if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] && [ ! -s "$case_dir/notify.log" ] &&
+				grep -Fq "PASS verified TLS SMTP connectivity and auth" "$case_dir/stdout.log"; then
+				pass_case "Real local TLS (SMTP_SSL & STARTTLS) mock server verifies --verify-connectivity (EHLO/AUTH/NOOP/QUIT, zero mail, safe diagnostics on bad auth/ConnectionRefusedError) and sync preflight gating"
+			else
+				fail_case "Sync preflight with working SMTP verifier failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+			fi
+		else
+			fail_case "Live sync with LK_DEPLOY_VERIFY_SMTP=1 did not halt before mutation (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "Sync preflight SMTP refusal check failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Real local TLS mock SMTP server test failed: $(cat "$smtp_case/mock.err" 2>/dev/null || true)"
+fi
+
 # --- Test 6: Workflow static security invariants on sync-cloud-secrets.yml ---
 wf_ok=yes
 grep -Fq "group: cloud-production" "$sync_workflow" || {
@@ -534,12 +898,20 @@ grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$sync_workflow" || {
 	fail_case "sync workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"
 	wf_ok=no
 }
+grep -Fq 'LK_DEPLOY_VERIFY_SMTP: "1"' "$sync_workflow" || {
+	fail_case "sync workflow must enable LK_DEPLOY_VERIFY_SMTP"
+	wf_ok=no
+}
 grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$sync_workflow" || {
 	fail_case "sync workflow must wire vars.LEPTOSKIT_CLOUD_ALERT_EMAIL"
 	wf_ok=no
 }
 grep -Fq "LK_DEPLOY_NOTIFY_ON_CHANGE:" "$deploy_workflow" || {
 	fail_case "deploy workflow must configure LK_DEPLOY_NOTIFY_ON_CHANGE"
+	wf_ok=no
+}
+grep -Fq 'LK_DEPLOY_VERIFY_SMTP: "1"' "$deploy_workflow" || {
+	fail_case "deploy workflow must enable LK_DEPLOY_VERIFY_SMTP"
 	wf_ok=no
 }
 grep -Fq "vars.LEPTOSKIT_CLOUD_ALERT_EMAIL" "$deploy_workflow" || {

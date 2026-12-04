@@ -248,18 +248,22 @@ patch)
 				reduce ($add // [])[] as $e ($base // [];
 					if any(.[]; .name == $e.name) then map(if .name == $e.name then $e else . end)
 					else . + [$e] end);
+			def merge_annotations($base; $add):
+				(($base // {}) + ($add // {})) | with_entries(select(.value != null));
 			.[$b][$k] |= (
-				.metadata.generation = ((.metadata.generation // 1) + 1)
-				| .status.observedGeneration = .metadata.generation
-				| (if $b == "statefulsets" then
-					.status.currentRevision = ("rev-" + (.metadata.generation | tostring))
-					| .status.updateRevision = ("rev-" + (.metadata.generation | tostring))
-					| .status.currentReplicas = (.spec.replicas // 1)
-					| .status.updatedReplicas = (.spec.replicas // 1)
-					| .status.readyReplicas = (.spec.replicas // 1)
-				   else . end)
-				| .metadata.annotations = ((.metadata.annotations // {}) + ($p[0].metadata.annotations // {}))
-				| .spec.template.metadata.annotations = ((.spec.template.metadata.annotations // {}) + ($p[0].spec.template.metadata.annotations // {}))
+				(if ($p[0] | has("spec")) then
+					.metadata.generation = ((.metadata.generation // 1) + 1)
+					| .status.observedGeneration = .metadata.generation
+					| (if $b == "statefulsets" then
+						.status.currentRevision = ("rev-" + (.metadata.generation | tostring))
+						| .status.updateRevision = ("rev-" + (.metadata.generation | tostring))
+						| .status.currentReplicas = (.spec.replicas // 1)
+						| .status.updatedReplicas = (.spec.replicas // 1)
+						| .status.readyReplicas = (.spec.replicas // 1)
+					   else . end)
+				else . end)
+				| .metadata.annotations = merge_annotations(.metadata.annotations; $p[0].metadata.annotations)
+				| .spec.template.metadata.annotations = merge_annotations(.spec.template.metadata.annotations; $p[0].spec.template.metadata.annotations)
 				| .spec.template.spec.containers |= (
 					. as $cs
 					| reduce ($p[0].spec.template.spec.containers // [])[] as $pc ($cs;
@@ -427,13 +431,14 @@ run_adapter() {
 		LK_DEPLOY_KUBECONFIG="$kc" \
 		LK_DEPLOY_PREFLIGHT="$preflight" \
 		LK_DEPLOY_VERIFY_READYZ="$verify_readyz" \
+		LK_DEPLOY_VERIFY_SMTP="${TEST_VERIFY_SMTP:-0}" \
 		LK_DEPLOY_NOTIFY_ON_CHANGE="${TEST_NOTIFY_ON_CHANGE:-0}" \
 		LK_DEPLOY_ALERT_EMAIL="${TEST_ALERT_EMAIL:-}" \
 		LK_RUNTIME_AUTH_KEYS="$CANARY_AUTH" \
 		LK_RUNTIME_VAULT_KEYS="$CANARY_VAULT" \
 		LK_RUNTIME_S3_ACCESS_KEY_ID="$CANARY_S3_ID" \
 		LK_RUNTIME_S3_SECRET_ACCESS_KEY="$CANARY_S3_SECRET" \
-		LK_RUNTIME_SMTP_URL="$CANARY_SMTP" \
+		LK_RUNTIME_SMTP_URL="${TEST_SMTP:-$CANARY_SMTP}" \
 		LK_RUNTIME_MAIL_FROM="${TEST_MAIL_FROM:-$CANARY_MAIL}" \
 		RELEASE_TAG="$tag" \
 		RELEASE_SHA="${TEST_RELEASE_SHA:-$DEFAULT_RELEASE_SHA}" \
@@ -570,22 +575,100 @@ else
 	fail_case "Idempotent replay failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
 fi
 
-# --- Test 3b: Updating mail-from on same-release replay patches control-secrets, rolls control, stamps audit annotation, and alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM ---
+# --- Test 3b: Updating mail-from on same-release replay patches control-secrets, rolls control, stamps audit annotation, alerts ONLY LEPTOSKIT_CLOUD_MAIL_FROM, and clears pending alert metadata ---
 : >"$case_dir/mutations.log"
 : >"$case_dir/notify.log"
+gen_before_3b="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" TEST_STEP_SUMMARY="$case_dir/summary.md" TEST_MAIL_FROM="LeptosKit Cloud <updated@example.com>" run_adapter
+gen_after_3b="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
+expected_3b_mutations="$(printf '%s\n' \
+	"patch secret leptoskit-cloud-control/control-secrets" \
+	"patch deployment leptoskit-cloud-control/control" \
+	"patch deployment leptoskit-cloud-control/control" \
+	"patch deployment leptoskit-cloud-control/control")"
 if [ "$rc" -eq 0 ] &&
-	[ "$(cat "$case_dir/mutations.log")" = "$(printf '%s\n' "patch secret leptoskit-cloud-control/control-secrets" "patch deployment leptoskit-cloud-control/control")" ] &&
+	[ "$(cat "$case_dir/mutations.log")" = "$expected_3b_mutations" ] &&
+	[ "$gen_after_3b" -eq $((gen_before_3b + 1)) ] &&
 	jq -e '
 		(.deployments["leptoskit-cloud-control/control"].spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] == "3")
 		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/last-secret-changed-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)
 	' "$case_dir/state.json" >/dev/null &&
 	jq -e '(.source == "deploy-cloud-release") and (.release_tag == "v0.4.0") and (.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"])' "$case_dir/notify.log" >/dev/null &&
 	grep -Fq '`LEPTOSKIT_CLOUD_MAIL_FROM`' "$case_dir/summary.md" &&
 	! grep -Fq "updated@example.com" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log" "$case_dir/notify.log" "$case_dir/summary.md"; then
-	pass_case "Same-release replay with updated mail-from patches control-secrets, rolls Deployment/control, records audit annotation, and alerts LEPTOSKIT_CLOUD_MAIL_FROM"
+	pass_case "Same-release replay with updated mail-from patches control-secrets, rolls Deployment/control, records audit annotation, alerts LEPTOSKIT_CLOUD_MAIL_FROM, and clears pending alert metadata"
 else
 	fail_case "Same-release mail-from update failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3c: Observed notify ConnectionRefusedError after Secret + Deployment patch is preserved and delivered on no-drift retry without pod restarts ---
+cat >"$work/bin/failing-notifier" <<'FAILING_NOTIFIER'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'notify_cloud_secret_change: failed to deliver alert email (scheme=smtps, port=465, error=ConnectionRefusedError)\n' >&2
+exit 1
+FAILING_NOTIFIER
+chmod +x "$work/bin/failing-notifier"
+
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/failing-notifier" TEST_MAIL_FROM="LeptosKit Cloud <retry-test@example.com>" run_adapter
+gen_after_failed_notify="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
+if [ "$rc" -ne 0 ] &&
+	grep -Fq "ConnectionRefusedError" "$case_dir/stderr.log" &&
+	grep -Fq "FAIL [notify] could not deliver private runtime secret change alert" "$case_dir/stderr.log" &&
+	jq -e '
+		(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM")
+		and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] // "") | length > 0)
+	' "$case_dir/state.json" >/dev/null; then
+	# Immediate no-drift retry: Secret already matches, workloads already up to date -> MUST deliver pending alert and clear annotation without restarting pods!
+	: >"$case_dir/mutations.log"
+	: >"$case_dir/notify.log"
+	TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" TEST_MAIL_FROM="LeptosKit Cloud <retry-test@example.com>" run_adapter
+	gen_after_retry="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
+	if [ "$rc" -eq 0 ] &&
+		[ "$gen_after_retry" -eq "$gen_after_failed_notify" ] &&
+		[ "$(cat "$case_dir/mutations.log")" = "patch deployment leptoskit-cloud-control/control" ] &&
+		jq -e '(.source == "deploy-cloud-release") and (.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"])' "$case_dir/notify.log" >/dev/null &&
+		jq -e '
+			((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)
+			and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)
+		' "$case_dir/state.json" >/dev/null; then
+		# Subsequent no-drift run MUST perform zero mutations and send zero alerts.
+		: >"$case_dir/mutations.log"
+		: >"$case_dir/notify.log"
+		TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" TEST_MAIL_FROM="LeptosKit Cloud <retry-test@example.com>" run_adapter
+		if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] && [ ! -s "$case_dir/notify.log" ]; then
+			pass_case "Failed notify preserves pending alert across no-drift retry, clears metadata without pod restarts, and subsequent run sends zero alerts"
+		else
+			fail_case "Post-retry no-drift deploy sent unexpected mutations or alerts (rc=$rc): $(cat "$case_dir/mutations.log")"
+		fi
+	else
+		fail_case "No-drift retry failed to deliver/clear pending alert (rc=$rc, gen=$gen_after_failed_notify->$gen_after_retry): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Failed notify did not persist pending alert annotation (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3d: Tampered pending alert annotation is sanitized against the 6-var allowlist and unioned with newly changed vars ---
+jq '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] = "LEPTOSKIT_CLOUD_MAIL_FROM,EVIL_INJECTED_VAR,foo\nBcc:evil@example.com"
+	| .deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] = "not-a-timestamp"' \
+	"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" TEST_NOTIFIER="$work/bin/fake-notifier" \
+	TEST_SMTP="smtps://cloud:ROTATED-SMTP-PASS@smtp.example.com:465" TEST_MAIL_FROM="LeptosKit Cloud <retry-test@example.com>" run_adapter
+if [ "$rc" -eq 0 ] &&
+	jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_SMTP_URL", "LEPTOSKIT_CLOUD_MAIL_FROM"]' "$case_dir/notify.log" >/dev/null &&
+	! grep -Fq "ROTATED-SMTP-PASS" "$case_dir/notify.log" "$case_dir/stdout.log" "$case_dir/stderr.log" "$case_dir/calls.log" &&
+	! grep -Fq "EVIL_INJECTED_VAR" "$case_dir/notify.log" "$case_dir/stdout.log" "$case_dir/stderr.log" &&
+	! grep -Fq "Bcc:" "$case_dir/notify.log" "$case_dir/stdout.log" "$case_dir/stderr.log" &&
+	jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)' "$case_dir/state.json" >/dev/null; then
+	pass_case "Tampered pending alert annotation is strictly allowlist-sanitized and unioned with newly changed env vars"
+else
+	fail_case "Tampered pending alert sanitization failed (rc=$rc): $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 4: Stale tag guard fails before any Secret patch, Job create, or Deployment patch ---
@@ -611,6 +694,31 @@ if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
 	pass_case "LK_DEPLOY_PREFLIGHT=1 runs server dry-runs with zero persisted mutations"
 else
 	fail_case "Preflight failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 5b: LK_DEPLOY_VERIFY_SMTP=1 fails preflight and live rollout BEFORE any cluster mutation when SMTP refuses connection ---
+setup_case "smtp-preflight-refused"
+closed_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); print(p)')"
+cp "$case_dir/state.json" "$case_dir/before.json"
+TEST_PREFLIGHT=1 TEST_VERIFY_SMTP=1 TEST_SMTP="smtps://cloud:CANARY-SMTP-PASS@127.0.0.1:${closed_port}" run_adapter
+if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+	cmp -s "$case_dir/before.json" "$case_dir/state.json" &&
+	grep -Fq "ConnectionRefusedError" "$case_dir/stderr.log" &&
+	grep -Fq "scheme=smtps, port=${closed_port}" "$case_dir/stderr.log" &&
+	grep -Fq "FAIL [preflight: smtp]" "$case_dir/stderr.log" &&
+	! grep -Fq "127.0.0.1" "$case_dir/stdout.log" "$case_dir/stderr.log"; then
+	# Live rollout with LK_DEPLOY_VERIFY_SMTP=1 + LK_DEPLOY_NOTIFY_ON_CHANGE=1 also halts BEFORE mutating Secrets/Deployments!
+	TEST_PREFLIGHT=0 TEST_VERIFY_SMTP=1 TEST_NOTIFY_ON_CHANGE=1 TEST_ALERT_EMAIL="ops@example.com" \
+		TEST_SMTP="smtps://cloud:CANARY-SMTP-PASS@127.0.0.1:${closed_port}" run_adapter
+	if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+		cmp -s "$case_dir/before.json" "$case_dir/state.json" &&
+		grep -Fq "FAIL [preflight: smtp]" "$case_dir/stderr.log"; then
+		pass_case "LK_DEPLOY_VERIFY_SMTP=1 catches ConnectionRefusedError in preflight and live rollout before any cluster mutation without leaking host or credentials"
+	else
+		fail_case "Live SMTP preflight did not halt before mutation (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Preflight SMTP refusal check failed (rc=$rc): $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 6: Active migration Job waited on without duplicate; failed & mismatched Jobs stop ---

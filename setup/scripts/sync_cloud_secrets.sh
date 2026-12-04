@@ -19,6 +19,7 @@
 #   LK_RUNTIME_MAIL_FROM              verified sign-in mail sender
 #   LK_DEPLOY_PREFLIGHT               optional 0|1 (1 = server-side dry-run only)
 #   LK_DEPLOY_VERIFY_READYZ           optional 0|1 (1 = probe https://<origin>/readyz after rollout)
+#   LK_DEPLOY_VERIFY_SMTP             optional 0|1 (1 = verify TLS SMTP connectivity & auth with zero email sent during preflight, and before Secret mutation when an alert is due)
 #   LK_DEPLOY_NOTIFY_ON_CHANGE        optional 0|1 (1 = send private TLS email alert when env vars change)
 #   LK_DEPLOY_ALERT_EMAIL             optional recipient email (falls back to LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL)
 #
@@ -94,6 +95,12 @@ if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
 	[[ "$READYZ_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_READYZ_SLEEP_SECONDS must not be negative"
 fi
 
+verify_smtp="${LK_DEPLOY_VERIFY_SMTP:-0}"
+case "$verify_smtp" in
+0 | 1) ;;
+*) fail "LK_DEPLOY_VERIFY_SMTP must be 0 or 1" ;;
+esac
+
 notify_on_change="${LK_DEPLOY_NOTIFY_ON_CHANGE:-0}"
 case "$notify_on_change" in
 0 | 1) ;;
@@ -104,7 +111,7 @@ if [ -n "$alert_email" ]; then
 	alert_email_re='^[^[:space:]<>@]+@[^[:space:]<>@]+\.[^[:space:]<>@]+$'
 	[[ "$alert_email" =~ $alert_email_re ]] || fail "LK_DEPLOY_ALERT_EMAIL must be a bare email address"
 fi
-if [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; then
+if [ "$verify_smtp" = 1 ] || { [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; }; then
 	[ -x "$NOTIFIER_CMD" ] || fail "secret change notifier is not executable: $NOTIFIER_CMD"
 fi
 
@@ -308,6 +315,22 @@ def missing_smtp_refs($env; $secret; $require_present):
 		  elif $it.valueFrom.secretKeyRef.optional == true then error($p[0] + " must not mark its Secret optional")
 		  elif ($it.valueFrom.secretKeyRef.name != $secret) or ($it.valueFrom.secretKeyRef.key != $p[1]) then error($p[0] + " must reference " + $secret + "/" + $p[1])
 		  else . end);
+def allowed_env_vars: [
+	"LEPTOSKIT_CLOUD_AUTH_KEYS",
+	"LEPTOSKIT_CLOUD_VAULT_KEYS",
+	"LEPTOSKIT_CLOUD_SMTP_URL",
+	"LEPTOSKIT_CLOUD_MAIL_FROM",
+	"LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID",
+	"LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY"
+];
+def sanitize_env_csv($raw):
+	if ($raw | type) != "string" or $raw == "" then []
+	else
+		($raw | split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))) as $parts
+		| [allowed_env_vars[] as $v | select(($parts | index($v)) != null) | $v]
+	end;
+def valid_utc_timestamp($raw):
+	if ($raw | type) == "string" and ($raw | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) then $raw else "" end;
 '
 
 # 1. Inspect Deployment/control (read-only) and discover Secret names.
@@ -354,6 +377,8 @@ if ! control_meta="$(
 			control_image: $c.image,
 			live_control_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] // ""),
 			live_hot_s3_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] // ""),
+			pending_alert_env_vars: sanitize_env_csv(.metadata.annotations["leptoskit.dev/pending-secret-alert-env"] // ""),
+			pending_alert_at: valid_utc_timestamp(.metadata.annotations["leptoskit.dev/pending-secret-alert-at"] // ""),
 			missing_smtp: $missing_smtp
 		}
 	' "$work/control.json" 2>"$work/control-meta.err"
@@ -373,7 +398,17 @@ bootstrap_operator_email="$(jq -r '.bootstrap_operator_email' <<<"$control_meta"
 control_image="$(jq -r '.control_image' <<<"$control_meta")"
 live_control_secret_rv="$(jq -r '.live_control_secret_rv' <<<"$control_meta")"
 live_hot_s3_secret_rv="$(jq -r '.live_hot_s3_secret_rv' <<<"$control_meta")"
+pending_alert_env_json="$(jq -c '.pending_alert_env_vars' <<<"$control_meta")"
+pending_alert_env_csv="$(jq -r '.pending_alert_env_vars | join(",")' <<<"$control_meta")"
+pending_alert_at="$(jq -r '.pending_alert_at' <<<"$control_meta")"
 missing_smtp_count="$(jq -r '.missing_smtp | length' <<<"$control_meta")"
+alert_recipient="$alert_email"
+if [ -z "$alert_recipient" ] && [ -n "$bootstrap_operator_email" ]; then
+	alert_recipient="$bootstrap_operator_email"
+fi
+if [ -n "$pending_alert_env_csv" ]; then
+	note "detected pending runtime secret alert on Deployment/$CONTROL_NAMESPACE/control: $pending_alert_env_csv"
+fi
 
 if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
 	[[ "$control_origin" =~ ^https://[^/@[:space:]]+(/.*)?$ ]] ||
@@ -437,7 +472,7 @@ base64_value() { printf '%s' "$1" | base64 | tr -d '\n'; }
 control_secret_patch="$work/control-secret.patch.json"
 hot_secret_patch="$work/hot-secret.patch.json"
 notify_auth_file="$work/notify-auth.json"
-if [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; then
+if [ "$verify_smtp" = 1 ] || { [ "$notify_on_change" = 1 ] && [ "$preflight" = 0 ]; }; then
 	# Builtin printf pipes credentials over stdin so they never enter subprocess argv.
 	printf '%s\n%s\n' "$smtp_url" "$mail_from" |
 		jq -Rn '[inputs] | {smtp_url: .[0], mail_from: .[1]}' >"$notify_auth_file"
@@ -513,11 +548,13 @@ if secret_key_differs "$hot_live_file" "$hot_patch_file" "$s3_secret_field"; the
 fi
 
 changed_env_csv=""
+changed_env_json="[]"
 if [ "${#changed_env_vars[@]}" -gt 0 ]; then
 	changed_env_csv="$(
 		IFS=','
 		printf '%s' "${changed_env_vars[*]}"
 	)"
+	changed_env_json="$(printf '%s\n' "${changed_env_vars[@]}" | jq -R . | jq -s .)"
 	note "detected changed runtime env vars: $changed_env_csv"
 else
 	note "no runtime env vars changed"
@@ -528,6 +565,12 @@ hot_s3_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/hot-secret.li
 [ -n "$control_secret_rv" ] || fail "Secret/$CONTROL_NAMESPACE/$control_secret has no metadata.resourceVersion"
 [ -n "$hot_s3_secret_rv" ] || fail "Secret/$CONTROL_NAMESPACE/$hot_s3_secret has no metadata.resourceVersion"
 sync_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+alert_env_json="$(jq -nc --argjson pending "$pending_alert_env_json" --argjson changed "$changed_env_json" "$JQ_LIB"'
+	($pending + $changed) as $combined
+	| [allowed_env_vars[] as $v | select(($combined | index($v)) != null) | $v]
+')"
+alert_env_csv="$(jq -r 'join(",")' <<<"$alert_env_json")"
+alert_timestamp="${pending_alert_at:-$sync_timestamp}"
 
 rm -f -- "$work/control-secret.live.json" "$work/hot-secret.live.json"
 
@@ -546,18 +589,34 @@ patch_secret() {
 
 build_control_patch() {
 	local c_rv="$1" s_rv="$2" dest="$3"
+	local pending_env="" pending_ts=""
+	if [ "$notify_on_change" = 1 ] && [ -n "$alert_recipient" ] && [ -n "$alert_env_csv" ]; then
+		pending_env="$alert_env_csv"
+		pending_ts="$alert_timestamp"
+	fi
 	jq -nc \
 		--arg c_rv "$c_rv" \
 		--arg s_rv "$s_rv" \
 		--arg changed "$changed_env_csv" \
 		--arg ts "$sync_timestamp" \
+		--arg pending_env "$pending_env" \
+		--arg pending_ts "$pending_ts" \
 		--argjson missing_smtp "$(jq -c '.missing_smtp' <<<"$control_meta")" '
-		(if $changed != "" then
-			{metadata: {annotations: {
-				"leptoskit.dev/last-secret-changed-env": $changed,
-				"leptoskit.dev/last-secret-sync-at": $ts
-			}}}
-		else {} end)
+		(
+			(if $changed != "" then
+				{
+					"leptoskit.dev/last-secret-changed-env": $changed,
+					"leptoskit.dev/last-secret-sync-at": $ts
+				}
+			else {} end)
+			+ (if $pending_env != "" then
+				{
+					"leptoskit.dev/pending-secret-alert-env": $pending_env,
+					"leptoskit.dev/pending-secret-alert-at": $pending_ts
+				}
+			else {} end)
+		) as $meta_ann
+		| (if ($meta_ann | length) > 0 then {metadata: {annotations: $meta_ann}} else {} end)
 		+ {
 			spec: {
 				template: ({
@@ -576,6 +635,75 @@ build_control_patch() {
 	chmod 600 "$dest"
 }
 
+verify_smtp_preflight() {
+	stage="preflight: smtp"
+	if ! "$NOTIFIER_CMD" "$notify_auth_file" --verify-connectivity; then
+		rm -f -- "$notify_auth_file"
+		fail "TLS SMTP connectivity preflight failed; no Secret or Deployment was changed"
+	fi
+}
+
+clear_pending_alert_annotations() {
+	local patch_file="$work/pending-alert-clear.patch.json"
+	cat >"$patch_file" <<'EOF'
+{"metadata":{"annotations":{"leptoskit.dev/pending-secret-alert-env":null,"leptoskit.dev/pending-secret-alert-at":null}}}
+EOF
+	chmod 600 "$patch_file"
+	if ! kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=merge \
+		--patch-file "$patch_file" >/dev/null 2>"$work/pending-alert-clear.err"; then
+		cat "$work/pending-alert-clear.err" >&2
+		fail "delivered runtime secret change alert, but could not clear pending alert metadata on Deployment/$CONTROL_NAMESPACE/control"
+	fi
+	rm -f -- "$patch_file"
+}
+
+deliver_and_clear_alert() {
+	stage="notify"
+	if [ -z "$alert_recipient" ]; then
+		if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+			printf '::warning::Runtime env vars changed (%s), but no alert recipient is set (configure repository variable LEPTOSKIT_CLOUD_ALERT_EMAIL).\n' "$alert_env_csv"
+		else
+			note "WARN: runtime env vars changed ($alert_env_csv), but no alert recipient is set"
+		fi
+		return 0
+	fi
+	local run_url="" notify_event_file="$work/notify-event.json"
+	if [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+		run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+	fi
+	jq -nc \
+		--arg recipient "$alert_recipient" \
+		--arg source "sync-cloud-secrets" \
+		--arg origin "$control_origin" \
+		--arg trigger "${GITHUB_EVENT_NAME:-manual}" \
+		--arg actor "${GITHUB_ACTOR:-}" \
+		--arg run_url "$run_url" \
+		--arg timestamp "$alert_timestamp" \
+		--arg c_rv "$control_secret_rv" \
+		--arg s_rv "$hot_s3_secret_rv" \
+		--argjson changed "$alert_env_json" \
+		'{
+			recipient: $recipient,
+			source: $source,
+			control_origin: $origin,
+			trigger: $trigger,
+			actor: $actor,
+			run_url: $run_url,
+			timestamp: $timestamp,
+			control_secret_rv: $c_rv,
+			hot_s3_secret_rv: $s_rv,
+			changed_env_vars: $changed
+		}' >"$notify_event_file"
+	chmod 600 "$notify_event_file"
+	if ! "$NOTIFIER_CMD" "$notify_auth_file" "$notify_event_file"; then
+		rm -f -- "$notify_auth_file" "$notify_event_file"
+		fail "could not deliver private runtime secret change alert"
+	fi
+	rm -f -- "$notify_event_file"
+	clear_pending_alert_annotations
+	pass "cleared pending runtime secret alert metadata on Deployment/$CONTROL_NAMESPACE/control"
+}
+
 write_audit_summary() {
 	local mode_label="$1" status_label="$2"
 	summary "### Cloud runtime secret sync (${mode_label})"
@@ -584,6 +712,9 @@ write_audit_summary() {
 	summary "| --- | --- |"
 	summary "| Status | \`${status_label}\` |"
 	summary "| Changed env vars | ${changed_env_csv:+\`${changed_env_csv}\`}${changed_env_csv:-none} |"
+	if [ -n "$pending_alert_env_csv" ]; then
+		summary "| Pending alert env vars | \`${pending_alert_env_csv}\` |"
+	fi
 	summary "| Control Secret RV | \`${control_secret_rv}\` |"
 	summary "| Hot S3 Secret RV | \`${hot_s3_secret_rv}\` |"
 	summary "| Timestamp (UTC) | \`${sync_timestamp}\` |"
@@ -622,8 +753,20 @@ if [ "$preflight" = 1 ]; then
 		note "preflight: Deployment/$CONTROL_NAMESPACE/control already matches current Secret resourceVersions (no rollout needed)"
 		write_audit_summary "dry-run" "in sync"
 	fi
+	if [ -n "$pending_alert_env_csv" ]; then
+		note "preflight: Deployment/$CONTROL_NAMESPACE/control has a pending secret change alert ($pending_alert_env_csv)"
+	fi
+	if [ "$verify_smtp" = 1 ]; then
+		verify_smtp_preflight
+	fi
+	rm -f -- "$notify_auth_file"
 	pass "preflight succeeded; no Secret or Deployment was changed"
 	exit 0
+fi
+
+# Verify TLS SMTP connectivity & auth before mutating Secrets or Deployment when an alert is due.
+if [ "$verify_smtp" = 1 ] && [ "$notify_on_change" = 1 ] && [ -n "$alert_env_csv" ] && [ -n "$alert_recipient" ]; then
+	verify_smtp_preflight
 fi
 
 # 5. Patch only Secrets whose target fields actually changed, then read back
@@ -678,6 +821,16 @@ if [ "$control_secret_changed" = yes ] || [ "$hot_s3_secret_changed" = yes ] ||
 fi
 
 if [ "$needs_rollout" = no ]; then
+	if [ -n "$alert_env_csv" ] && [ "$notify_on_change" = 1 ]; then
+		if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+			printf '::notice::Delivering pending Cloud production runtime env var alert: %s\n' "$alert_env_csv"
+		fi
+		write_audit_summary "live" "in sync (delivering pending alert)"
+		deliver_and_clear_alert
+		rm -f -- "$notify_auth_file"
+		pass "runtime Secrets and Deployment/$CONTROL_NAMESPACE/control are already in sync; delivered pending alert (no rollout needed)"
+		exit 0
+	fi
 	rm -f -- "$notify_auth_file"
 	write_audit_summary "live" "in sync (no changes)"
 	pass "runtime Secrets and Deployment/$CONTROL_NAMESPACE/control are already in sync (no rollout needed)"
@@ -762,61 +915,18 @@ if [ "$verify_readyz" = 1 ]; then
 fi
 
 # 7. Audit notice, job summary, and private TLS email notification on change.
-if [ -n "$changed_env_csv" ]; then
+if [ -n "$alert_env_csv" ]; then
 	if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
-		printf '::notice::Cloud production runtime env vars changed: %s\n' "$changed_env_csv"
+		if [ -n "$changed_env_csv" ]; then
+			printf '::notice::Cloud production runtime env vars changed: %s\n' "$alert_env_csv"
+		else
+			printf '::notice::Delivering pending Cloud production runtime env var alert: %s\n' "$alert_env_csv"
+		fi
 	fi
 	write_audit_summary "live" "updated"
 
 	if [ "$notify_on_change" = 1 ]; then
-		stage="notify"
-		recipient="$alert_email"
-		if [ -z "$recipient" ] && [ -n "$bootstrap_operator_email" ]; then
-			recipient="$bootstrap_operator_email"
-		fi
-		if [ -z "$recipient" ]; then
-			if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
-				printf '::warning::Runtime env vars changed (%s), but no alert recipient is set (configure repository variable LEPTOSKIT_CLOUD_ALERT_EMAIL).\n' "$changed_env_csv"
-			else
-				note "WARN: runtime env vars changed ($changed_env_csv), but no alert recipient is set"
-			fi
-		else
-			run_url=""
-			if [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
-				run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-			fi
-			changed_json="$(printf '%s\n' "${changed_env_vars[@]}" | jq -R . | jq -s .)"
-			notify_event_file="$work/notify-event.json"
-			jq -nc \
-				--arg recipient "$recipient" \
-				--arg source "sync-cloud-secrets" \
-				--arg origin "$control_origin" \
-				--arg trigger "${GITHUB_EVENT_NAME:-manual}" \
-				--arg actor "${GITHUB_ACTOR:-}" \
-				--arg run_url "$run_url" \
-				--arg timestamp "$sync_timestamp" \
-				--arg c_rv "$control_secret_rv" \
-				--arg s_rv "$hot_s3_secret_rv" \
-				--argjson changed "$changed_json" \
-				'{
-					recipient: $recipient,
-					source: $source,
-					control_origin: $origin,
-					trigger: $trigger,
-					actor: $actor,
-					run_url: $run_url,
-					timestamp: $timestamp,
-					control_secret_rv: $c_rv,
-					hot_s3_secret_rv: $s_rv,
-					changed_env_vars: $changed
-				}' >"$notify_event_file"
-			chmod 600 "$notify_event_file"
-			if ! "$NOTIFIER_CMD" "$notify_auth_file" "$notify_event_file"; then
-				rm -f -- "$notify_auth_file" "$notify_event_file"
-				fail "could not deliver private runtime secret change alert"
-			fi
-			rm -f -- "$notify_event_file"
-		fi
+		deliver_and_clear_alert
 	fi
 else
 	write_audit_summary "live" "rolled (annotations/SMTP refs aligned)"
