@@ -6,7 +6,9 @@
 //! it supplied runs. Synchronous plugins answer inline on the runner's
 //! thread, worker plugins on a small pool of threads, and async plugins on
 //! the shared runtime. Off-thread results wait in a channel until the next
-//! pump, so the guest only ever runs on the runner's thread.
+//! pump, so the guest only ever runs on the runner's thread. A runner with a
+//! display frame clock offers it with [`PluginHost::enable_frames`] and
+//! resolves the guest's waits with [`PluginHost::frame`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
+use leptoskit_bridge::Bytes;
 use leptoskit_bridge::CallId;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
@@ -22,6 +25,9 @@ use leptoskit_bridge::Plugin;
 use leptoskit_bridge::PluginId;
 use leptoskit_bridge::Reply;
 use leptoskit_bridge::Request;
+use leptoskit_bridge::frame::FRAME_PLUGIN;
+use leptoskit_bridge::frame::Frame;
+use leptoskit_bridge::frame::NEXT_FRAME;
 use leptoskit_native::NativeBackend;
 use leptoskit_wasm::WasmError;
 use leptoskit_wasm::WasmHost;
@@ -46,6 +52,10 @@ pub struct PluginHost {
 	async_host: super::AsyncHost,
 	pool: Option<WorkerPool>,
 	running: BTreeMap<u64, Running>,
+	/// The display frame clock, once [`Self::enable_frames`] offered it.
+	frames: Option<PluginId>,
+	/// The guest's calls waiting for the next display frame.
+	frame_waiters: Vec<CallId>,
 	/// Tells results from before [`Self::reset`] apart from current ones.
 	generation: u64,
 	finished: mpsc::Sender<Finished>,
@@ -90,6 +100,8 @@ impl PluginHost {
 			async_host: super::AsyncHost::default(),
 			pool: None,
 			running: BTreeMap::new(),
+			frames: None,
+			frame_waiters: Vec::new(),
 			generation: 0,
 			finished,
 			results,
@@ -154,6 +166,70 @@ impl PluginHost {
 		self.async_host.install(host.plugins(), plugin)
 	}
 
+	/// Offers the guest the display frame clock that
+	/// `leptoskit::guest::next_frame` waits on. Call it before starting the
+	/// guest, and only from a runner that calls [`Self::frame`] on each
+	/// display frame while [`Self::wants_frame`] holds. Offering it again
+	/// returns the same plugin.
+	///
+	/// # Errors
+	/// The bridge's error when another plugin took the clock's name.
+	pub fn enable_frames<B: NativeBackend>(
+		&mut self,
+		host: &mut WasmHost<B>,
+	) -> Result<PluginId, Error> {
+		if let Some(id) = self.frames {
+			return Ok(id);
+		}
+
+		let id = register(host, FRAME_PLUGIN, &[NEXT_FRAME])?;
+		self.frames = Some(id);
+		Ok(id)
+	}
+
+	/// Whether a guest call waits for the next display frame. The runner
+	/// keeps its frame callback running while this holds and stops it
+	/// otherwise, so an idle app draws no frames.
+	#[must_use]
+	pub fn wants_frame(&self) -> bool {
+		!self.frame_waiters.is_empty()
+	}
+
+	/// Resolves every call waiting for a display frame with `frame`, then
+	/// lets the guest run and answers the calls it makes meanwhile, so what
+	/// it renders is committed in the same frame.
+	///
+	/// # Errors
+	/// A guest trap while it reads the replies.
+	pub fn frame<B: NativeBackend>(
+		&mut self,
+		host: &mut WasmHost<B>,
+		frame: Frame,
+	) -> Result<(), WasmError> {
+		let waiting = std::mem::take(&mut self.frame_waiters);
+
+		if waiting.is_empty() {
+			return Ok(());
+		}
+
+		let payload = Bytes::copy_from_slice(&frame.encode());
+		let mut completed = false;
+
+		for id in waiting {
+			// A call the guest cancelled meanwhile has no slot left.
+			completed |= host.plugins().complete(id, Ok(payload.clone())).is_ok();
+		}
+
+		if completed {
+			match host.wake_plugins() {
+				Ok(()) | Err(WasmError::MissingExport(_)) => {}
+				Err(error) => return Err(error),
+			}
+		}
+
+		self.pump(host)
+	}
+
 	/// Cancels every running call and forgets every plugin, before the runner
 	/// replaces its guest. Install the plugins again into the new guest.
 	/// Results of the cancelled calls are dropped when they arrive.
@@ -164,6 +240,8 @@ impl PluginHost {
 
 		self.plugins.clear();
 		self.workers.clear();
+		self.frames = None;
+		self.frame_waiters.clear();
 		#[cfg(feature = "async-host")]
 		{
 			self.async_host = super::AsyncHost::default();
@@ -214,12 +292,18 @@ impl PluginHost {
 		}
 	}
 
-	/// Stops the calls the guest cancelled. Timers are the host's own.
+	/// Stops the calls the guest cancelled. Timers are the host's own, and a
+	/// frame wait is dropped before the next frame.
 	fn cancel<B: NativeBackend>(&mut self, host: &mut WasmHost<B>) {
 		while let Some(id) = host
 			.take_routed_cancellation()
 			.or_else(|| host.plugins().next_cancelled())
 		{
+			if let Some(index) = self.frame_waiters.iter().position(|waiter| *waiter == id) {
+				self.frame_waiters.swap_remove(index);
+				continue;
+			}
+
 			if host.cancel_timer(id) {
 				continue;
 			}
@@ -254,6 +338,13 @@ impl PluginHost {
 
 	/// Starts one call. Returns whether it completed inline.
 	fn dispatch<B: NativeBackend>(&mut self, host: &mut WasmHost<B>, request: Request) -> bool {
+		if self.frames == Some(request.plugin) {
+			// [`Self::frame`] answers it on the next display frame.
+			self.frame_waiters.push(request.id);
+
+			return false;
+		}
+
 		if let Some(plugin) = self.plugins.get_mut(&request.plugin.0) {
 			let (name, methods) = (plugin.name(), plugin.methods());
 			let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -94,6 +94,8 @@ pub use leptoskit_bridge::AppleOwnerKind;
 pub use leptoskit_bridge::AppleOwnerResolver;
 pub use leptoskit_bridge::PlatformContext;
 pub use leptoskit_bridge::ReleasePlatformContext;
+/// One display frame, which [`PluginHost::frame`] hands the guest.
+pub use leptoskit_bridge::frame::Frame;
 
 /// Borrowed UTF-8 directory paths and optional platform host handles used
 /// during app creation.
@@ -652,7 +654,7 @@ impl App {
 
 	/// Delivers a display frame to every waiting guest call, then lets the
 	/// guest run, so whatever it renders is committed in this callback.
-	pub fn frame(&mut self, frame: leptoskit_bridge::frame::Frame) -> Result<(), Error> {
+	pub fn frame(&mut self, frame: Frame) -> Result<(), Error> {
 		let waiting = std::mem::take(&mut self.frame_waiters);
 
 		if waiting.is_empty() {
@@ -922,7 +924,7 @@ impl App {
 
 	/// Delivers a display frame to the guest calls waiting for one, then lets
 	/// the guest run.
-	fn deliver_frame(&mut self, frame: leptoskit_bridge::frame::Frame) -> i32 {
+	fn deliver_frame(&mut self, frame: Frame) -> i32 {
 		if let Err(error) = self.frame(frame) {
 			self.fail(format!("deliver a display frame: {error:?}"));
 
@@ -1680,7 +1682,7 @@ pub unsafe extern "C" fn lk_app_frame(app: *mut App, timestamp_ns: u64, period_n
 	let Some(app) = (unsafe { app.as_mut() }) else {
 		return -1;
 	};
-	app.deliver_frame(leptoskit_bridge::frame::Frame {
+	app.deliver_frame(Frame {
 		timestamp_ns,
 		period_ns,
 	})

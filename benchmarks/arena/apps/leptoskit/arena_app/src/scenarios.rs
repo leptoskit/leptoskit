@@ -146,8 +146,8 @@ async fn mount(host: Host, arena: &Arena) -> Result<Report, String> {
 	}
 	report.note(
 		"timed from the state change to the next display-frame callback after the native widgets \
-		 were updated (CADisplayLink, Choreographer, or requestAnimationFrame), read back on the \
-		 host clock; leptoskit has no after-commit or after-frame hook of its own",
+		 were updated (CADisplayLink, Choreographer, GTK's frame clock, or requestAnimationFrame), \
+		 read back on the host clock; leptoskit has no after-commit or after-frame hook of its own",
 	);
 	report.note(
 		"the row check reads the element tree the guest committed; the guest cannot read native \
@@ -332,7 +332,8 @@ async fn ticker(host: Host, arena: &Arena) -> Result<Report, String> {
 	if cfg!(feature = "native") {
 		report.note(
 			"frames come from leptoskit::guest::next_frame, which the host resolves from \
-			 CADisplayLink or Choreographer and renders within the same callback",
+			 CADisplayLink, Choreographer, or GTK's frame clock and renders within the same \
+			 callback",
 		);
 	}
 
