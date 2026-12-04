@@ -3036,10 +3036,11 @@ mod tests {
 		}
 	}
 
-	/// Release builds for Android run the guest as machine code, when the
-	/// bridge can; debug builds and every other bridge host interpret it.
+	/// Release builds for Android and macOS run the guest as machine code,
+	/// when the bridge can; debug builds and every other bridge host
+	/// interpret it.
 	#[test]
-	fn only_android_releases_package_the_guest_as_machine_code() {
+	fn only_android_and_macos_releases_package_the_guest_as_machine_code() {
 		let root = Path::new("/app");
 		let mut registry = host_registry();
 		let compiled = |registry: &registry::Registry, target, release| {
@@ -3052,6 +3053,7 @@ mod tests {
 			Target::AndroidX86_64,
 			Target::Wearos,
 			Target::Quest,
+			Target::Macos,
 		] {
 			assert!(compiled(&registry, target, true), "{target:?}");
 			assert!(!compiled(&registry, target, false), "{target:?} debug");
@@ -3065,12 +3067,7 @@ mod tests {
 			);
 		}
 
-		for target in [
-			Target::Macos,
-			Target::Ios,
-			Target::IosSimulator,
-			Target::Harmonyos,
-		] {
+		for target in [Target::Ios, Target::IosSimulator, Target::Harmonyos] {
 			assert!(!compiled(&registry, target, true), "{target:?}");
 			assert_eq!(
 				machine_code::bridge_package(root, &registry, target, true),

@@ -12,12 +12,14 @@ use super::registry::Registry;
 
 /// The host feature that runs the guest as machine code, for the builds
 /// that package it beside a host that loads its guest through
-/// `leptoskit_bridge_ffi`: release builds for Android, whose bridge has the
-/// `compiled` feature. The Apple hosts interpret the guest: iOS forbids the
-/// executable memory machine code needs, and macOS waits on its hardened
-/// runtime's rules.
+/// `leptoskit_bridge_ffi`: release builds for Android and macOS, whose bridge
+/// has the `compiled` feature. A distributed Mac app runs under the hardened
+/// runtime, so `leptoskit publish macos` signs it with the entitlement that
+/// allows the executable memory machine code needs
+/// ([`crate::native::desktop::distribution_entitlements`]). iOS forbids that
+/// memory, so the other Apple hosts interpret the guest.
 pub(super) fn bridge_feature(registry: &Registry, target: Target, release: bool) -> Option<&str> {
-	(release && target.is_android())
+	(release && (target.is_android() || target == Target::Macos))
 		.then_some(registry.compiled_feature.as_deref())
 		.flatten()
 }

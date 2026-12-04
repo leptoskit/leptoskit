@@ -206,7 +206,7 @@ leptoskit publish macos --submit # also attach them to the release v<app.version
 This runs on a Mac with Xcode and the Developer ID certificate in its keychain. It builds the app in release mode, and then, on a copy in `.leptoskit/publish/macos/`:
 
 1. sets its version to `app.version` (and its build number, with `--build-number <n>`);
-2. signs the Safari extension inside it, then the app, with the hardened runtime and a secure timestamp;
+2. signs the Safari extension inside it, then the app, with the hardened runtime and a secure timestamp. The app's entitlements let it run your app's machine code (`com.apple.security.cs.allow-unsigned-executable-memory`), which the hardened runtime otherwise refuses;
 3. makes a `.dmg`, signs it, and sends it to Apple's notary service, which takes a few minutes. If Apple refuses it, the error gives the `xcrun notarytool log` command that shows why;
 4. staples Apple's ticket to the `.dmg` and the app, so they open without a network connection, and zips the app.
 
