@@ -68,6 +68,12 @@ nav [rail] label="Admin"
     span [rail-label]
       "Audiences"
   span [rail-label]
+    "ACCOUNTS"
+  a label="Users" href=/_leptoskit/admin/users
+    <vector>
+    span [rail-label]
+      "Users"
+  span [rail-label]
     "INFRASTRUCTURE"
   a label="notes-production" href=/_leptoskit/admin/infra/projects/notes-production/overview current=page
     <vector>
@@ -193,6 +199,9 @@ nav [tab-bar] label="Areas"
   a label="Messaging" href=/_leptoskit/admin/notifications
     <vector>
     "Messaging"
+  a label="Users" href=/_leptoskit/admin/users
+    <vector>
+    "Users"
   a label="Infra" href=/_leptoskit/admin/infra/projects/notes-production/overview current=page
     <vector>
     "Infra"

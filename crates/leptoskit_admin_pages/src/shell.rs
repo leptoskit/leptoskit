@@ -68,6 +68,7 @@ const ICON_PEOPLE: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c0-4 4-6 8-6
 const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
 const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
                               5a3 3 0 0 1 0 6|M18 14c2 .6 3 2.4 3 5";
+const ICON_USERS: &str = "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z|M9.5 12l2 2 3.5-4";
 const ICON_SERVER: &str = "M4 4h16v7H4z|M4 13h16v7H4z|M8 7.5h.01|M8 16.5h.01";
 const ICON_HEALTH: &str = "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z";
 const ICON_CLOCK: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 7v5l3 2";
@@ -274,6 +275,13 @@ pub fn rail(viewer: &Viewer, section: &Section) -> Element {
 			ICON_AUDIENCES,
 			*section == Section::Audiences,
 		))
+		.child(group("Accounts"))
+		.child(item(
+			"Users",
+			format!("{BASE}/users"),
+			ICON_USERS,
+			*section == Section::Users,
+		))
 		.child(group("Infrastructure"));
 
 	if viewer.projects.is_empty() {
@@ -333,7 +341,7 @@ pub fn rail(viewer: &Viewer, section: &Section) -> Element {
 		))
 }
 
-/// The phone's bottom bar: the four areas, and `search`, the control that
+/// The phone's bottom bar: the five areas, and `search`, the control that
 /// opens search.
 pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 	let area = |label: &str, href: String, icon_path, on: bool| {
@@ -369,6 +377,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 			| Section::People
 	);
 	let messaging = matches!(section, Section::Notifications | Section::Audiences);
+	let users = *section == Section::Users;
 	let learn = matches!(section, Section::Learn | Section::Glossary);
 	let infra_href = match viewer.projects.first() {
 		Some(project) if viewer.projects.len() == 1 => {
@@ -397,11 +406,12 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 			ICON_BELL,
 			messaging,
 		))
+		.child(area("Users", format!("{BASE}/users"), ICON_USERS, users))
 		.child(area(
 			"Infra",
 			infra_href,
 			ICON_SERVER,
-			!analytics && !messaging && !learn,
+			!analytics && !messaging && !users && !learn,
 		))
 		.child(area("Learn", format!("{BASE}/learn"), ICON_LEARN, learn))
 		.child(search)
@@ -529,6 +539,7 @@ pub fn search_targets(viewer: &Viewer) -> Vec<Target> {
 		target("People", "/analytics/people"),
 		target("Notifications", "/notifications"),
 		target("Audiences", "/notifications/audiences"),
+		target("Users", "/users"),
 	];
 
 	if viewer.projects.is_empty() {
@@ -743,19 +754,7 @@ impl Shell {
 				viewer,
 				search_open().on_press(move || find.find()),
 			))
-			.children(
-				self.page
-					.with(|page| {
-						matches!(
-							page,
-							Page::Project(_)
-								| Page::Person(_) | Page::Insight(_)
-								| Page::Notifications(_) | Page::NotificationResults(_)
-								| Page::Composer(_)
-						)
-					})
-					.then(|| self.confirm.view()),
-			)
+			.children(self.page.with(asks).then(|| self.confirm.view()))
 	}
 
 	fn top_bar(&self) -> Element {
@@ -983,6 +982,35 @@ impl Shell {
 		}
 
 		menu
+	}
+}
+
+/// Whether `page` has actions that ask first, and so needs the confirm
+/// sheet. Every page says, so a new page with actions can't forget it.
+fn asks(page: &Page) -> bool {
+	match page {
+		Page::Project(_)
+		| Page::Person(_)
+		| Page::Insight(_)
+		| Page::Notifications(_)
+		| Page::NotificationResults(_)
+		| Page::Composer(_)
+		| Page::User(_) => true,
+		Page::Glossary
+		| Page::Learn(_)
+		| Page::Lesson(_)
+		| Page::Projects(_)
+		| Page::Operation(_)
+		| Page::Library(_)
+		| Page::People(_)
+		| Page::Live(_)
+		| Page::Web(_)
+		| Page::Dashboard(_)
+		| Page::Actors(_)
+		| Page::Notice(_)
+		| Page::Audiences(_)
+		| Page::Users(_)
+		| Page::SignIn(_) => false,
 	}
 }
 

@@ -72,6 +72,12 @@ struct Serve {
 	/// A role that lets an account in. Repeat to accept several.
 	#[arg(long = "role", default_value = "admin")]
 	roles: Vec<String>,
+	/// Asks the main site for the `operate` scope, which the Users area
+	/// needs to look people up and act on their accounts. Register the
+	/// admin with it at the main site first: one that didn't refuses the
+	/// sign-in.
+	#[arg(long)]
+	operate: bool,
 	/// Which deployment this admin watches.
 	#[arg(long, default_value = "production")]
 	environment: Environment,
@@ -122,6 +128,7 @@ fn run(serve: Serve) -> Result<()> {
 		client_id,
 		main_site_name,
 		roles,
+		operate,
 		environment,
 		app_name,
 		analytics_url,
@@ -137,7 +144,7 @@ fn run(serve: Serve) -> Result<()> {
 	let data = host::data_directory(data)?;
 	let lock = host::directory_lock(&data)?;
 	let service = host::open_service(&data, project, &url)?;
-	let mut site = MainSite::new(main_site, client_id, secret);
+	let mut site = MainSite::new(main_site, client_id, secret).operate(operate);
 
 	if let Some(name) = main_site_name {
 		site = site.name(name);
