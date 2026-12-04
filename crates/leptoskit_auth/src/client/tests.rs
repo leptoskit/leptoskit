@@ -819,6 +819,60 @@ async fn a_browser_uses_a_password_with_its_cookie() {
 
 #[cfg(feature = "password")]
 #[tokio::test]
+async fn a_password_sign_in_lets_the_password_manager_save_a_passkey() {
+	let server = Server::new().await;
+	let page = Page::default();
+	let upgrades = || page.upgrades.lock().unwrap().len();
+	uses_a_password(&server, || server.browser_on(&page)).await;
+	// The password sign-in and the reset asked; the emailed codes didn't.
+	assert_eq!(upgrades(), 2);
+	assert_eq!(
+		page.upgrades.lock().unwrap()[0],
+		(
+			"/auth/passkey/upgrade/options".to_owned(),
+			"/auth/passkey/upgrade".to_owned()
+		)
+	);
+
+	// With a second step, once it's done.
+	let laptop = server.browser_on(&page);
+	let codes = turns_on(&server, &laptop).await;
+	laptop
+		.api
+		.set_password(GOOD_PASSWORD.to_owned())
+		.await
+		.unwrap();
+	let phone = server.browser_on(&page);
+	let step = phone
+		.api
+		.sign_in_with_password(EmailPassword {
+			email: ADA.to_owned(),
+			password: GOOD_PASSWORD.to_owned(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SecondFactor(_)), "{step:?}");
+	assert_eq!(upgrades(), 2);
+	phone.api.complete_sign_in(codes[0].clone()).await.unwrap();
+	assert_eq!(upgrades(), 3);
+
+	// An emailed code's second step doesn't ask.
+	let tablet = server.browser_on(&page);
+	tablet.api.send_code(ADA.to_owned()).await.unwrap();
+	tablet
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	tablet.api.complete_sign_in(codes[1].clone()).await.unwrap();
+	assert_eq!(upgrades(), 3);
+}
+
+#[cfg(feature = "password")]
+#[tokio::test]
 async fn a_native_app_uses_a_password_with_tokens() {
 	let server = Server::new().await;
 	uses_a_password(&server, || server.native().device()).await;
@@ -1726,6 +1780,8 @@ struct Page {
 	signalled: Arc<Mutex<Vec<String>>>,
 	/// The passkeys the passkey manager was told no account has.
 	forgotten: Arc<Mutex<Vec<(String, String)>>>,
+	/// Where the password manager was asked to save a passkey on its own.
+	upgrades: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Page {
@@ -1832,6 +1888,13 @@ impl protocol::Platform for Page {
 			.lock()
 			.unwrap()
 			.push((rp_id.to_owned(), credential_id.to_owned()));
+	}
+
+	fn upgrade_to_passkey(&self, options_url: String, finish_url: String) {
+		self.upgrades
+			.lock()
+			.unwrap()
+			.push((options_url, finish_url));
 	}
 
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {

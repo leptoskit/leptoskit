@@ -1278,6 +1278,9 @@ fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
 	assert!(!quiet.auth.expect("auth").new_sign_in_email);
 	let kept = load("auth_kept", "[auth]\naccount_deletion = false\n").expect("load");
 	assert!(!kept.auth.expect("auth").account_deletion);
+	assert!(auth.automatic_passkeys, "on unless turned off");
+	let asked = load("auth_asked", "[auth]\nautomatic_passkeys = false\n").expect("load");
+	assert!(!asked.auth.expect("auth").automatic_passkeys);
 }
 
 #[test]

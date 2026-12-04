@@ -365,7 +365,9 @@ pub struct MfaStatus {
 	pub totp: bool,
 	/// How many unused recovery codes are left.
 	pub recovery_codes: u32,
-	/// How many passkeys the account has.
+	/// How many passkeys can be the second step: every one the account has,
+	/// except while its only passkeys are ones the password manager saved
+	/// on its own ([`PasskeyInfo::automatic`]), when none can.
 	#[serde(default)]
 	pub passkeys: u32,
 	/// Whether the account must have a second factor, as `[auth] mfa` or
@@ -636,6 +638,11 @@ pub struct PasskeyInfo {
 	/// Whether it's synced to their other devices, such as through a
 	/// password manager.
 	pub backed_up: bool,
+	/// Whether their password manager saved it on its own, right after a
+	/// password sign-in. It signs in, but only becomes a second step once
+	/// they add a passkey themselves or turn on an authenticator app.
+	#[serde(default)]
+	pub automatic: bool,
 	/// When it was added.
 	pub created_at: Timestamp,
 	/// When it last signed in or confirmed it's them.
@@ -730,7 +737,8 @@ impl std::fmt::Debug for PasskeyAssertion {
 }
 
 /// The body of `POST /auth/passkey/register`: the new passkey, and what to
-/// call it.
+/// call it. `POST /auth/passkey/upgrade` takes it too, without a name: a
+/// passkey the password manager saved on its own is named after it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AddPasskey {
 	/// What `navigator.credentials.create` returned.

@@ -63,7 +63,8 @@ impl Auth {
 
 		builder = locate(builder, auth.location_headers)?
 			.new_sign_in_notices(auth.new_sign_in_email)
-			.account_deletion(auth.account_deletion);
+			.account_deletion(auth.account_deletion)
+			.automatic_passkeys(auth.automatic_passkeys);
 
 		builder = builder.mfa(MfaPolicy {
 			required: auth.mfa == AuthMfa::Required,

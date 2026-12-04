@@ -196,6 +196,7 @@ impl Auth {
 	/// | `POST /auth/passkey/second-factor/…` | the second step with a passkey: `options`, then it |
 	/// | `POST /auth/passkey/step-up/…`       | step-up with a passkey: `options`, then it         |
 	/// | `POST /auth/passkey/register/…`      | adds a passkey: `options`, then it ([`AddPasskey`]) |
+	/// | `POST /auth/passkey/upgrade/…`       | the password manager saves one: `options`, then it |
 	/// | `GET /auth/passkeys`                 | the account's passkeys ([`PasskeyInfo`])            |
 	/// | `POST /auth/passkeys/rename`         | renames one ([`RenamePasskey`])                     |
 	/// | `POST /auth/passkeys/remove`         | removes one, after step-up ([`RemovePasskey`])      |
@@ -313,6 +314,11 @@ impl Auth {
 					post(passkey_register_options),
 				)
 				.route("/auth/passkey/register", post(passkey_register))
+				.route(
+					"/auth/passkey/upgrade/options",
+					post(passkey_upgrade_options),
+				)
+				.route("/auth/passkey/upgrade", post(passkey_upgrade))
 				.route("/auth/passkeys", get(passkeys))
 				.route("/auth/passkeys/rename", post(rename_passkey))
 				.route("/auth/passkeys/remove", post(remove_passkey))
@@ -1734,6 +1740,25 @@ async fn passkey_register(
 		recovery_codes: added.recovery_codes,
 	};
 	Ok(Auth::rotated_response(response, cookie))
+}
+
+async fn passkey_upgrade_options(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<crate::CreationChallengeResponse>, AuthError> {
+	Ok(Json(auth.begin_passkey_upgrade(&me).await?))
+}
+
+async fn passkey_upgrade(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<AddPasskey>,
+) -> Result<Json<PasskeyInfo>, AuthError> {
+	Ok(Json(
+		auth.finish_passkey_upgrade(&me, &body.credential, &request)
+			.await?,
+	))
 }
 
 async fn passkeys(

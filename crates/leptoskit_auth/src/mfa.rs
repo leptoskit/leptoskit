@@ -232,10 +232,7 @@ impl Auth {
 			.filter(|code| code.account_id.eq(account) & code.used_at.is_null())
 			.count(db)
 			.await?;
-		let passkeys = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(db)
-			.await?;
+		let passkeys = second_step_passkeys(db, account, totp).await?;
 		let password = crate::Password::query()
 			.filter(|password| password.account_id.eq(account))
 			.count(db)
@@ -268,11 +265,11 @@ impl Auth {
 				.await?
 				.is_none()
 				.then_some("set up an authenticator app before choosing it"),
-			Factor::Passkey => (Passkey::query()
-				.filter(|passkey| passkey.account_id.eq(me.account))
-				.count(db)
-				.await? == 0)
-				.then_some("add a passkey before choosing it"),
+			Factor::Passkey => {
+				let totp = confirmed_totp(db, me.account).await?.is_some();
+				(second_step_passkeys(db, me.account, totp).await? == 0)
+					.then_some("add a passkey before choosing it")
+			}
 			Factor::RecoveryCode => Some(
 				"backup codes stand in when the other factors are lost, so they can't come first",
 			),
@@ -321,11 +318,8 @@ impl Auth {
 		account: Id<Account>,
 	) -> Result<Vec<Factor>> {
 		let mut factors = Vec::new();
-		let passkey = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(connection)
-			.await? > 0;
 		let totp = confirmed_totp(connection, account).await?.is_some();
+		let passkey = second_step_passkeys(connection, account, totp).await? > 0;
 
 		if passkey {
 			factors.push(Factor::Passkey);
@@ -1177,12 +1171,9 @@ impl Auth {
 		tx: &Tx,
 		account: Id<Account>,
 	) -> Result<()> {
-		let passkeys = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(tx)
-			.await?;
+		let totp = confirmed_totp(tx, account).await?.is_some();
 
-		if passkeys == 0 && confirmed_totp(tx, account).await?.is_none() {
+		if !totp && second_step_passkeys(tx, account, totp).await? == 0 {
 			RecoveryCode::query()
 				.filter(|code| code.account_id.eq(account))
 				.delete(tx)
@@ -1378,6 +1369,29 @@ impl Auth {
 			Err(_) => send.await,
 		}
 	}
+}
+
+/// How many of the account's passkeys can be its second step: every one,
+/// once the account has a second step the person chose (a passkey they
+/// added, or an authenticator app, `totp`), and none while its only
+/// passkeys are ones the password manager saved on its own. Those sign in,
+/// but turning on two-step verification without the person seeing it would
+/// leave them a step they never set up, with no backup codes for it.
+pub(crate) async fn second_step_passkeys(
+	connection: &impl Connection,
+	account: Id<Account>,
+	totp: bool,
+) -> Result<u64> {
+	let all = Passkey::query()
+		.filter(|passkey| passkey.account_id.eq(account))
+		.count(connection)
+		.await?;
+	let chosen = totp
+		|| Passkey::query()
+			.filter(|passkey| passkey.account_id.eq(account) & passkey.automatic.eq(false))
+			.count(connection)
+			.await? > 0;
+	Ok(if chosen { all } else { 0 })
 }
 
 /// The factor the person chose to be asked for first, if they did.

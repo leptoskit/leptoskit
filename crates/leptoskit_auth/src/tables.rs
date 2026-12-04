@@ -417,6 +417,12 @@ pub struct Passkey {
 	/// Whether it's synced to other devices, such as through a password
 	/// manager, rather than bound to one.
 	pub backed_up: bool,
+	/// Whether the password manager saved it on its own, right after a
+	/// password sign-in, without the person seeing it made. It signs in,
+	/// but only becomes a second step once the account has one the person
+	/// chose: a passkey they added, or an authenticator app.
+	#[db(default = false)]
+	pub automatic: bool,
 	/// When it last signed in or confirmed it's them.
 	pub last_used_at: Option<Timestamp>,
 	#[db(created_at)]

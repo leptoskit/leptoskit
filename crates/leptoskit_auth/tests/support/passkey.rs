@@ -28,6 +28,11 @@ pub struct SoftPasskey {
 	/// Whether assertions say the user was verified, as a PIN or
 	/// biometrics does.
 	pub user_verified: bool,
+	/// Whether new passkeys are saved on their own, as a password manager
+	/// does after a password sign-in: no one present, no one verified.
+	pub unattended: bool,
+	/// The attestation format new passkeys answer with: `none` unless set.
+	pub format: &'static str,
 	/// The AAGUID new passkeys carry: all zeros, as a device that won't
 	/// say what it is sends, unless set.
 	pub aaguid: [u8; 16],
@@ -55,6 +60,8 @@ impl SoftPasskey {
 			credentials: Vec::new(),
 			synced: false,
 			user_verified: true,
+			unattended: false,
+			format: "none",
 			aaguid: [0; 16],
 		}
 	}
@@ -89,7 +96,8 @@ impl SoftPasskey {
 		cose.extend_from_slice(y);
 
 		let mut auth_data = digest(&SHA256, rp_id.as_bytes()).as_ref().to_vec();
-		auth_data.push(UP | UV | AT | self.backup_flags());
+		let attended = if self.unattended { 0 } else { UP | UV };
+		auth_data.push(attended | AT | self.backup_flags());
 		auth_data.extend_from_slice(&0_u32.to_be_bytes());
 		auth_data.extend_from_slice(&self.aaguid);
 		auth_data.extend_from_slice(&u16::try_from(id.len()).unwrap().to_be_bytes());
@@ -98,7 +106,7 @@ impl SoftPasskey {
 
 		let mut attestation = vec![0xa3];
 		attestation.extend(text("fmt"));
-		attestation.extend(text("none"));
+		attestation.extend(text(self.format));
 		attestation.extend(text("attStmt"));
 		attestation.push(0xa0);
 		attestation.extend(text("authData"));
