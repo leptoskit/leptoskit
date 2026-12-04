@@ -585,11 +585,11 @@ where
 ///
 /// The key closure may return `K` or `Option<K>`; `None` disables the query
 /// until a key is available. The handle rebinds whenever the key changes and
-/// unsubscribes when the component unmounts.
+/// unsubscribes when its owner is disposed.
 ///
 /// ```
-/// use leptoskit_reactive::prelude::*;
 /// use leptoskit_query::*;
+/// use leptoskit_reactive::prelude::*;
 ///
 /// # #[derive(Clone, Debug)] struct Todo { title: String }
 /// # #[derive(Clone, Debug)] struct ApiError;
@@ -598,13 +598,11 @@ where
 /// 	QueryScope::new(|id| async move { fetch_todo(id).await })
 /// }
 ///
-/// #[component]
-/// fn TodoView(id: RwSignal<u32>) -> impl IntoView {
+/// // A screen is a function that runs under a reactive owner. It returns a
+/// // closure for the renderer: each call subscribes to what it reads.
+/// fn todo_view(id: RwSignal<u32>) -> impl Fn() -> String {
 /// 	let todo = use_query(todo(), move || id.get());
-/// 	view! {
-/// 		<Show when=move || todo.is_loading()>"Loading…"</Show>
-/// 		{move || todo.data().map(|todo| todo.title)}
-/// 	}
+/// 	move || todo.data().map_or_else(|| "Loading…".to_owned(), |todo| todo.title)
 /// }
 /// ```
 #[track_caller]

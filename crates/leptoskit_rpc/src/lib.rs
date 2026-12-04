@@ -31,15 +31,14 @@
 //!   [`spec`] module, behind the `ssr` feature).
 //!
 //! ```no_run
-//! use leptos::prelude::*;
 //! use leptoskit_rpc::FnError;
 //! use leptoskit_rpc::RetryPolicy;
+//! use leptoskit_rpc::ServerFnError;
 //! use leptoskit_rpc::mutation;
 //! use leptoskit_rpc::query;
 //!
 //! # async fn list_todos() -> Result<Vec<String>, ServerFnError> { unimplemented!() }
 //! # async fn create_todo(title: String) -> Result<(), ServerFnError> { unimplemented!() }
-//! # use leptos::prelude::ServerFnError;
 //! // Reads retry automatically and stay reactive.
 //! let todos = query(RetryPolicy::aggressive(), || {
 //! 	async { list_todos().await.map_err(FnError::from) }

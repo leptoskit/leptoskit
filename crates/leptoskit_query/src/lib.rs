@@ -48,27 +48,29 @@
 //! 		})
 //! }
 //!
-//! #[component]
-//! fn App() -> impl IntoView {
+//! // Where the app starts, inside the runtime's root owner: one client for
+//! // every screen below it.
+//! fn app() {
 //! 	QueryClient::new().provide();
-//! 	view! { <TodoView id=RwSignal::new(1) /> }
 //! }
 //!
-//! #[component]
-//! fn TodoView(id: RwSignal<u32>) -> impl IntoView {
+//! // A screen reads the handle's signals; the renderer decides how to draw
+//! // loading, data, and error states.
+//! fn todo_view(id: RwSignal<u32>) -> impl Fn() -> Option<String> {
 //! 	let todo = use_query(todo(), move || id.get());
-//! 	let rename = use_mutation(rename());
-//! 	view! {
-//! 		<Show when=move || todo.is_loading()>"Loading…"</Show>
-//! 		<p>{move || todo.data().map(|todo| todo.title)}</p>
-//! 		<button
-//! 			disabled=move || rename.is_pending()
-//! 			on:click=move |_| rename.mutate((id.get(), "Done".to_owned()))
-//! 		>
-//! 			"Rename"
-//! 		</button>
-//! 	}
+//! 	// `todo.is_loading()` and `todo.error()` are signals too.
+//! 	move || todo.data().map(|todo| todo.title)
 //! }
+//!
+//! // Event handlers run the mutation. While it is pending the handle says so,
+//! // so the button can disable itself.
+//! fn rename_button(id: RwSignal<u32>) -> impl Fn() {
+//! 	let rename = use_mutation(rename());
+//! 	move || rename.mutate((id.get(), "Done".to_owned()))
+//! }
+//! # fn main() {
+//! # 	Owner::new().with(app);
+//! # }
 //! ```
 //!
 //! # Feature map

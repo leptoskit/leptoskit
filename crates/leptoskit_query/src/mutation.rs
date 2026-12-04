@@ -1120,26 +1120,22 @@ fn schedule_gc<V, T, E, C>(
 	}
 }
 
-/// A handle to run a [`MutationScope`] from a component.
+/// A handle to run a [`MutationScope`] from a reactive scope.
 ///
 /// ```
-/// # use leptoskit_reactive::prelude::*;
 /// # use leptoskit_query::*;
+/// # use leptoskit_reactive::prelude::*;
 /// # #[derive(Clone, Debug)] struct Todo;
 /// # #[derive(Clone, Debug)] struct ApiError;
 /// # async fn create_todo(title: String) -> Result<Todo, ApiError> { let _ = title; Ok(Todo) }
 /// # fn add_todo() -> MutationScope<String, Todo, ApiError> { MutationScope::new(|title: String| async move { create_todo(title).await }) }
-/// #[component]
-/// fn AddTodo() -> impl IntoView {
+///
+/// // The screen keeps the handle; `mutate` starts the call and the signals
+/// // report `is_pending`, `data`, and `error` wherever it draws the button.
+/// fn add_todo_screen() -> MutationHandle<String, Todo, ApiError> {
 /// 	let add = use_mutation(add_todo());
-/// 	view! {
-/// 		<button
-/// 			disabled=move || add.is_pending()
-/// 			on:click=move |_| add.mutate("Buy milk".to_owned())
-/// 		>
-/// 			"Add"
-/// 		</button>
-/// 	}
+/// 	// add.mutate("Buy milk".to_owned());
+/// 	add
 /// }
 /// ```
 #[track_caller]
