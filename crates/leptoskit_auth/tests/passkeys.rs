@@ -25,6 +25,7 @@ use leptoskit_auth::Mailbox;
 use leptoskit_auth::MfaPolicy;
 use leptoskit_auth::Passkey;
 use leptoskit_auth::PasskeyInfo;
+use leptoskit_auth::PasskeySignals;
 use leptoskit_auth::RecoveryCode;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::Roles;
@@ -308,7 +309,8 @@ async fn passkeys_from_other_sites_cloned_keys_and_strangers_are_refused() {
 			Err(AuthError::PasskeyFailed)
 		));
 
-		// A passkey nobody registered, and a token for no ceremony.
+		// A passkey nobody registered, which the device's passkey manager
+		// can stop offering, and a token for no ceremony.
 		let mut stranger = SoftPasskey::new(ORIGIN);
 		let other = sign_in_elsewhere(&db).await;
 		let options = Auth::builder(&db, Keys::single("test", [7; 32]))
@@ -325,7 +327,7 @@ async fn passkeys_from_other_sites_cloned_keys_and_strangers_are_refused() {
 		assert!(matches!(
 			auth.finish_passkey_sign_in(&challenge.token, &assertion, &request())
 				.await,
-			Err(AuthError::PasskeyFailed)
+			Err(AuthError::UnknownPasskey)
 		));
 		assert!(matches!(
 			auth.finish_passkey_sign_in(
@@ -625,6 +627,10 @@ async fn passkeys_need_an_origin_and_a_fresh_session() {
 		Err(AuthError::Config(message)) if message.contains("[auth] origin")
 	));
 	assert!(matches!(
+		no_origin.passkey_signals(me.account).await,
+		Err(AuthError::Config(message)) if message.contains("[auth] origin")
+	));
+	assert!(matches!(
 		Auth::builder(&db, Keys::single("test", [7; 32]))
 			.origin("not a url")
 			.mailer(mailbox.clone())
@@ -820,6 +826,84 @@ async fn a_second_passkey_keeps_the_codes_and_trims_its_name() {
 			.await
 			.unwrap();
 		assert!(confirmed.recovery_codes.is_none());
+	}
+}
+
+#[tokio::test]
+async fn the_passkey_manager_hears_which_passkeys_remain() {
+	use base64::Engine as _;
+	use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox);
+		let mut device = SoftPasskey::new(ORIGIN);
+		let me = sign_in(&auth, &mailbox, "ada@example.com")
+			.await
+			.signed_in();
+
+		// Before any passkey: none to offer, under the account's own user
+		// handle and address.
+		assert_eq!(
+			auth.passkey_signals(me.account).await.unwrap(),
+			PasskeySignals {
+				rp_id: "notes.example".into(),
+				user_ids: vec![URL_SAFE_NO_PAD.encode(me.account.uuid().as_bytes())],
+				credential_ids: Vec::new(),
+				name: "ada@example.com".into(),
+			}
+		);
+
+		// Each passkey, oldest first, by the id the device gave it.
+		let options = auth.begin_passkey_registration(&me).await.unwrap();
+		let laptop = device.register(&options);
+		let first = auth
+			.finish_passkey_registration(&me, &laptop, None, &request())
+			.await
+			.unwrap();
+		let me = first.sign_in.signed_in();
+		let options = auth.begin_passkey_registration(&me).await.unwrap();
+		let phone = device.register(&options);
+		let second = auth
+			.finish_passkey_registration(&me, &phone, None, &request())
+			.await
+			.unwrap();
+		let me = second.sign_in.signed_in();
+		assert_eq!(
+			auth.passkey_signals(me.account)
+				.await
+				.unwrap()
+				.credential_ids,
+			[laptop.id.clone(), phone.id.clone()]
+		);
+
+		// Once one is removed, it's gone from the list, and signing in with
+		// it says no account has it, so the device can stop offering it.
+		auth.remove_passkey(&me, first.passkey.id, &request())
+			.await
+			.unwrap();
+		assert_eq!(
+			auth.passkey_signals(me.account)
+				.await
+				.unwrap()
+				.credential_ids,
+			std::slice::from_ref(&phone.id)
+		);
+		let challenge = auth.begin_passkey_sign_in(&request()).await.unwrap();
+		let assertion = device.sign_with(0, &challenge.options);
+		assert_eq!(assertion.id, laptop.id);
+		assert!(matches!(
+			auth.finish_passkey_sign_in(&challenge.token, &assertion, &request())
+				.await,
+			Err(AuthError::UnknownPasskey)
+		));
+		let challenge = auth.begin_passkey_sign_in(&request()).await.unwrap();
+		let assertion = device.sign_with(1, &challenge.options);
+		auth.finish_passkey_sign_in(&challenge.token, &assertion, &request())
+			.await
+			.unwrap();
 	}
 }
 

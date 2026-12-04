@@ -63,6 +63,7 @@ use crate::PasskeyAddedResponse;
 use crate::PasskeyAssertion;
 use crate::PasskeyInfo;
 use crate::PasskeyOptions;
+use crate::PasskeySignals;
 use crate::PasskeyStep;
 use crate::ProveWallet;
 use crate::ProviderFinished;
@@ -198,6 +199,7 @@ impl Auth {
 	/// | `GET /auth/passkeys`                 | the account's passkeys ([`PasskeyInfo`])            |
 	/// | `POST /auth/passkeys/rename`         | renames one ([`RenamePasskey`])                     |
 	/// | `POST /auth/passkeys/remove`         | removes one, after step-up ([`RemovePasskey`])      |
+	/// | `GET /auth/passkeys/signals`         | for the passkey manager ([`PasskeySignals`])        |
 	/// | `GET /auth/providers`                | third-party providers ([`ProviderInfo`])            |
 	/// | `POST /auth/oauth/start`             | signs in with one ([`StartProviderRequest`])        |
 	/// | `POST /auth/oauth/link`              | connects one to the account, likewise              |
@@ -313,7 +315,8 @@ impl Auth {
 				.route("/auth/passkey/register", post(passkey_register))
 				.route("/auth/passkeys", get(passkeys))
 				.route("/auth/passkeys/rename", post(rename_passkey))
-				.route("/auth/passkeys/remove", post(remove_passkey));
+				.route("/auth/passkeys/remove", post(remove_passkey))
+				.route("/auth/passkeys/signals", get(passkey_signals));
 		}
 
 		if wallet {
@@ -852,6 +855,7 @@ impl AuthError {
 			Self::NotEnrolled => (StatusCode::CONFLICT, "not_enrolled"),
 			Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
 			Self::PasskeyFailed => (StatusCode::BAD_REQUEST, "passkey_failed"),
+			Self::UnknownPasskey => (StatusCode::NOT_FOUND, "unknown_passkey"),
 			Self::LastSignInMethod => (StatusCode::CONFLICT, "last_sign_in_method"),
 			Self::AlreadyAdded => (StatusCode::CONFLICT, "already_added"),
 			Self::PrimaryEmail => (StatusCode::CONFLICT, "primary_email"),
@@ -1737,6 +1741,13 @@ async fn passkeys(
 	Enrolling(me): Enrolling,
 ) -> Result<Json<Vec<PasskeyInfo>>, AuthError> {
 	Ok(Json(auth.passkeys(me.account).await?))
+}
+
+async fn passkey_signals(
+	State(auth): State<Auth>,
+	Enrolling(me): Enrolling,
+) -> Result<Json<PasskeySignals>, AuthError> {
+	Ok(Json(auth.passkey_signals(me.account).await?))
 }
 
 async fn rename_passkey(

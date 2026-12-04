@@ -274,7 +274,9 @@ impl SignIn {
 			.children(
 				self.passkey
 					.error()
-					.filter(|_| self.asked_for_passkey.get())
+					// A passkey picked from the email field's suggestions
+					// that failed says why too.
+					.filter(|error| self.asked_for_passkey.get() || error.passkey_was_chosen())
 					.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
 			);
 

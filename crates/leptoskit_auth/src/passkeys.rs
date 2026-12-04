@@ -486,9 +486,11 @@ mod ceremonies {
 	use crate::Challenge;
 	use crate::CreationChallengeResponse;
 	use crate::EventKind;
+	use crate::MergedAccount;
 	use crate::NewPasskey;
 	use crate::Passkey;
 	use crate::PasskeyInfo;
+	use crate::PasskeySignals;
 	use crate::PublicKeyCredential;
 	use crate::Purpose;
 	use crate::RecoveryCode;
@@ -710,6 +712,56 @@ mod ceremonies {
 			Ok(added)
 		}
 
+		/// What the signed-in person's passkey manager needs to keep its
+		/// list of their passkeys for this site true: every passkey the
+		/// account has, the user handles they carry, and the name they show.
+		/// [`PasskeySignals`] says how a device uses it.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::Config`] without an origin to be the relying party,
+		/// or when the database fails.
+		pub async fn passkey_signals(&self, account: Id<Account>) -> Result<PasskeySignals> {
+			use base64::Engine as _;
+			use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+			self.webauthn()?;
+			let rp_id = self
+				.inner
+				.origin
+				.as_deref()
+				.and_then(|origin| Url::parse(origin).ok())
+				.and_then(|url| url.host_str().map(str::to_owned))
+				.ok_or_else(|| AuthError::Config("passkeys need `[auth] origin`".into()))?;
+			let db = &self.inner.db;
+			let credential_ids = Passkey::query()
+				.filter(|row| row.account_id.eq(account))
+				.order_by(|row| row.created_at.asc())
+				.all(db)
+				.await?
+				.into_iter()
+				.map(|row| URL_SAFE_NO_PAD.encode(row.credential_id))
+				.collect();
+			let merged = MergedAccount::query()
+				.filter(|row| row.survivor_id.eq(account))
+				.order_by(|row| row.merged_at.asc())
+				.all(db)
+				.await?;
+			let user_ids = std::iter::once(account)
+				.chain(merged.into_iter().map(|row| row.absorbed_id))
+				.map(|account| URL_SAFE_NO_PAD.encode(account.uuid().as_bytes()))
+				.collect();
+			let name = crate::mfa::primary_email(db, account)
+				.await?
+				.unwrap_or_else(|| self.inner.app_name.clone());
+			Ok(PasskeySignals {
+				rp_id,
+				user_ids,
+				credential_ids,
+				name,
+			})
+		}
+
 		/// Starts signing in with a passkey, without a username: the device
 		/// offers the person's passkeys for this site, in a dialog or in
 		/// the username field's autofill. Keep the [`PasskeyChallenge`]'s
@@ -775,15 +827,19 @@ mod ceremonies {
 			let (user, credential_id) = webauthn
 				.identify_discoverable_authentication(credential)
 				.map_err(|_| AuthError::PasskeyFailed)?;
+			// A passkey no account has anymore is worth saying so about: the
+			// device's passkey manager can stop offering it.
 			let row = Passkey::query()
 				.filter(|row| row.credential_id.eq(credential_id.to_vec()))
 				.first(db)
 				.await?
-				.ok_or(AuthError::PasskeyFailed)?;
+				.ok_or(AuthError::UnknownPasskey)?;
 
-			// The device says whose passkey it is; it must be the account the
-			// passkey was registered to.
-			if row.account_id.uuid() != user {
+			// The device says whose passkey it is: the account it was added
+			// to, or one since merged into it, which brought it along.
+			if row.account_id.uuid() != user
+				&& self.resolve_merged(Id::from_uuid(user)).await? != row.account_id
+			{
 				return Err(AuthError::PasskeyFailed);
 			}
 
@@ -1017,6 +1073,7 @@ mod unsupported {
 	use crate::Auth;
 	use crate::AuthError;
 	use crate::CreationChallengeResponse;
+	use crate::PasskeySignals;
 	use crate::PublicKeyCredential;
 	use crate::RegisterPublicKeyCredential;
 	use crate::RequestChallengeResponse;
@@ -1049,6 +1106,10 @@ mod unsupported {
 			_name: Option<&str>,
 			_request: &RequestInfo,
 		) -> Result<PasskeyAdded> {
+			Err(OFF)
+		}
+
+		pub async fn passkey_signals(&self, _account: Id<Account>) -> Result<PasskeySignals> {
 			Err(OFF)
 		}
 

@@ -2,6 +2,7 @@
 //! passkey, or a wallet. And when a provider's address turned out to be
 //! another account's, the choice between that account and a new one.
 
+use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::client::PasskeyMode;
@@ -252,7 +253,10 @@ impl SignInState {
 				move || this.use_password(true),
 			)
 		}));
-		way.extend(self.passkey.error().filter(|_| asked).map(|error| {
+		// A passkey picked from the email field's suggestions that failed
+		// says why too.
+		let shown = |error: &ErrorResponse| asked || error.passkey_was_chosen();
+		way.extend(self.passkey.error().filter(shown).map(|error| {
 			Alert(messages.passkey_failed(&error)).class(appearance.class(Part::Alert))
 		}));
 

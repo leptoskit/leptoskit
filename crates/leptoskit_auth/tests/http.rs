@@ -1636,7 +1636,65 @@ async fn a_browser_signs_in_with_a_passkey_through_its_cookie() {
 	let cookie = app.sign_in("ada@example.com").await;
 	let mut device = passkey::SoftPasskey::new(ORIGIN);
 
-	register(&app, &cookie, &mut device).await;
+	let (cookie, _) = register(&app, &cookie, &mut device).await;
+
+	// What the browser's passkey manager hears: the passkeys there are, and
+	// the name they show.
+	let signals = app
+		.call("GET", "/auth/passkeys/signals", None, Some(&cookie))
+		.await;
+	assert_eq!(signals.status(), StatusCode::OK);
+	let signals: leptoskit_auth::PasskeySignals = body(signals).await;
+	assert_eq!(signals.rp_id, "notes.example");
+	assert_eq!(signals.credential_ids.len(), 1);
+	assert_eq!(signals.name, "ada@example.com");
+	assert_eq!(
+		app.call("GET", "/auth/passkeys/signals", None, None)
+			.await
+			.status(),
+		StatusCode::UNAUTHORIZED
+	);
+
+	// A passkey no account has is worth saying so about.
+	let mut stranger = passkey::SoftPasskey::new(ORIGIN);
+	let options: leptoskit_auth::CreationChallengeResponse = body(
+		app.call(
+			"POST",
+			"/auth/passkey/register/options",
+			None,
+			Some(&cookie),
+		)
+		.await,
+	)
+	.await;
+	stranger.register(&options);
+	let started = app
+		.call(
+			"POST",
+			"/auth/passkey/sign-in/options",
+			Some(json!({})),
+			None,
+		)
+		.await;
+	let ceremony = set_cookies(&started)[0]
+		.split(';')
+		.next()
+		.unwrap()
+		.to_owned();
+	let started: leptoskit_auth::PasskeyOptions = body(started).await;
+	let unknown = app
+		.call(
+			"POST",
+			"/auth/passkey/sign-in",
+			Some(json!({ "credential": stranger.sign(&started.options) })),
+			Some(&ceremony),
+		)
+		.await;
+	assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+	assert_eq!(
+		body::<ErrorResponse>(unknown).await.error,
+		"unknown_passkey"
+	);
 
 	// Signing in: the ceremony's token goes in an `HttpOnly` cookie, never
 	// the body, and goes once it's used.
