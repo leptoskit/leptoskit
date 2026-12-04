@@ -197,7 +197,8 @@ pub fn scoped_sheet(
 	styles_active: bool,
 	motion: &str,
 ) -> String {
-	let selector = format!("[data-lk-style=\"{scope}\"]");
+	// Elements carry their scope as a class.
+	let selector = format!(".{scope}");
 	let base_rule = if base.is_empty() {
 		String::new()
 	} else {

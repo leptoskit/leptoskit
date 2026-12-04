@@ -78,8 +78,8 @@ fn motion_has_a_scope_of_its_own_and_leaves_the_style_scope_alone() {
 	let moving = html(Text("Hello").class("p-4").motion(rise()));
 
 	assert_eq!(
-		attribute(&plain, "data-lk-style"),
-		attribute(&moving, "data-lk-style"),
+		attribute(&plain, "class"),
+		attribute(&moving, "class"),
 		"moving elements share their look's sheet"
 	);
 	assert!(!plain.contains("animation"), "no motion, no animation");
