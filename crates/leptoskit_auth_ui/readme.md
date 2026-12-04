@@ -71,7 +71,7 @@ With the `idp` feature, when the app lets other apps sign in with it, two more s
 - **`Consent`** names the app that asks, the host it's served from when it names itself by a URL, what it may do, and where the person goes back to. It warns when the answer goes back to their own device, where any app could be listening, and allowing or cancelling sends them back.
 - **`DeviceCode`** takes the code a CLI or a TV shows, or reads it from the link, then names the app and asks the person to check that the device shows the same code.
 
-`Account` then lists the apps the person let use their account on its Security page, with Disconnect, and `SignIn::return_to` takes the sign-in page's `?return_to=`, to go back to `/oauth/authorize` once someone signs in.
+`Account` then lists the apps the person let use their account on its Security page, with Disconnect, and, with `.developer_apps()` when the server's developer portal is on, the apps they registered themselves on a Developers page. `SignIn::return_to` takes the sign-in page's `?return_to=`, to go back to `/oauth/authorize` once someone signs in.
 
 ## Use it
 
