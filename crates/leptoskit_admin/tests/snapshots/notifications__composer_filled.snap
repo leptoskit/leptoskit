@@ -197,7 +197,7 @@ main [main]
           "Now, as soon as it's sent"
         div [review:who-may]
           "Who may"
-          "Your account may send this. Sending to everyone, or to more than 10,000 people, needs the notifications.broadcast role, which your account doesn't have."
+          "Your account may send this. Sending to everyone, to everyone except some people, or to more than 10,000 people, needs the notifications.broadcast role, which your account doesn't have."
         div [review:workings]
           "Workings"
           div [review-workings:write]
