@@ -28,7 +28,6 @@ use crate::secrets;
 use crate::tokens::Extras;
 use crate::tokens::finish;
 use crate::tokens::required;
-use crate::tokens::split_scopes;
 use crate::tokens::usable;
 
 /// Seconds a device waits between polls, until it's told to slow down.
@@ -69,7 +68,7 @@ impl Idp {
 			));
 		}
 
-		let scopes = split_scopes(scope.unwrap_or_default());
+		let scopes = crate::tokens::person_scopes(scope.unwrap_or_default());
 
 		if scopes.is_empty() {
 			return Err(IdpError::invalid_scope("ask for at least one scope"));

@@ -43,9 +43,16 @@ use crate::jwt::ID_TOKEN_TYPE;
 use crate::jwt::Signer;
 use crate::secrets;
 
-/// The scopes about a person, which an app acting as itself can't have.
-pub(crate) const PERSON_SCOPES: [&str; 5] =
-	["openid", "profile", "email", "roles", "offline_access"];
+/// The scopes about a person, or for acting as one, which an app acting as
+/// itself can't have.
+pub(crate) const PERSON_SCOPES: [&str; 6] = [
+	"openid",
+	"profile",
+	"email",
+	"roles",
+	"offline_access",
+	leptoskit_auth::OPERATE_SCOPE,
+];
 
 /// The form of `POST /oauth/token`. Its `Debug` leaves out the code, the
 /// verifier, the device code, the refresh token, the secret and the
@@ -1186,6 +1193,18 @@ fn sign(signer: &Signer, typ: &str, claims: &Value) -> Result<String> {
 /// Space-separated scopes, without empties or repeats, in the order given.
 /// Linear in the input: a client sends the list, so a long one can't make
 /// it quadratic.
+/// OpenID Connect's scope for a refresh token. Every app gets one with a
+/// person's sign-in here, so asking for it asks for nothing more.
+pub(crate) const OFFLINE_ACCESS: &str = "offline_access";
+
+/// The scopes an app asked for on a person's behalf, without
+/// [`OFFLINE_ACCESS`], which is already granted.
+pub(crate) fn person_scopes(scopes: &str) -> Vec<String> {
+	let mut scopes = split_scopes(scopes);
+	scopes.retain(|scope| scope != OFFLINE_ACCESS);
+	scopes
+}
+
 pub(crate) fn split_scopes(scopes: &str) -> Vec<String> {
 	let mut seen = std::collections::HashSet::new();
 	scopes

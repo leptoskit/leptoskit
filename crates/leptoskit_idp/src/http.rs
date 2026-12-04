@@ -358,8 +358,13 @@ where
 				Ok(access) => access,
 				Err(refused) => return Ok(*refused),
 			};
-			let required =
-				leptoskit_rpc::spec::scopes_for(request.method(), &path).unwrap_or_default();
+			// The operator routes take the operator's own token, with the
+			// `operate` scope: the admin's Users area calls them.
+			let required: &[&str] = if path.starts_with("/auth/operator/") {
+				&[leptoskit_auth::OPERATE_SCOPE]
+			} else {
+				leptoskit_rpc::spec::scopes_for(request.method(), &path).unwrap_or_default()
+			};
 			let granted = required
 				.iter()
 				.all(|scope| access.scopes.iter().any(|granted| granted == scope));
