@@ -101,11 +101,15 @@ impl From<Wallet> for WalletInfo {
 
 impl Auth {
 	/// Whether wallets work here, whether they may sign in, and the
-	/// cluster messages name.
+	/// cluster messages name. Off while
+	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
+	/// leaves them out.
 	pub fn wallet_settings(&self) -> WalletSettings {
+		let allowed = self.allows_method("wallet");
+
 		WalletSettings {
-			enabled: cfg!(feature = "solana") && self.inner.origin.is_some(),
-			sign_in: self.wallet_sign_in_enabled(),
+			enabled: allowed && cfg!(feature = "solana") && self.inner.origin.is_some(),
+			sign_in: allowed && self.wallet_sign_in_enabled(),
 			chain_id: self.inner.solana.chain_id.clone(),
 		}
 	}

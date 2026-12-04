@@ -10,21 +10,14 @@
 use std::sync::Arc;
 
 use leptoskit::auth::ErrorResponse;
-use leptoskit::auth::IdentityInfo;
-use leptoskit::auth::Passkey;
-use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
-use leptoskit::auth::RenamePasskey;
-use leptoskit::auth::Session;
 use leptoskit::auth::StartProvider;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::EmailCode;
-use leptoskit::auth::client::PasskeyAdded;
 use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
 use leptoskit::auth::client::WalletApp;
-use leptoskit::db::Id;
 use leptoskit::idp::DeviceDecision;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::prelude::*;
@@ -237,69 +230,12 @@ pub struct UsernameState {
 	pub rename: MutationHandle<RenameOrganization, OrganizationSummary, FnError>,
 }
 
-/// The account page's reads and its one action.
+/// The account page's one action of its own: the drop-in panel keeps the
+/// rest.
 #[derive(Clone, Copy)]
 pub struct AccountState {
-	/// The providers connected to the account.
-	pub identities: QueryHandle<Vec<IdentityInfo>, ErrorResponse>,
-	/// Its passkeys.
-	pub passkeys: QueryHandle<Vec<PasskeyInfo>, ErrorResponse>,
-	/// Where it's signed in.
-	pub devices: QueryHandle<Vec<leptoskit::auth::Device>, ErrorResponse>,
-	/// Adding a passkey.
-	pub add_passkey: MutationHandle<Option<String>, PasskeyAdded, ErrorResponse>,
-	/// Renaming one.
-	pub rename_passkey: MutationHandle<RenamePasskey, (), ErrorResponse>,
-	/// Removing one.
-	pub remove_passkey: MutationHandle<Id<Passkey>, (), ErrorResponse>,
-	/// What the passkey list is in the middle of: naming a new passkey,
-	/// renaming one, or asking before removing one.
-	pub passkey_edit: RwSignal<PasskeyEdit>,
-	/// What's wrong with a typed passkey name, found before anything is sent.
-	pub passkey_problem: RwSignal<Option<String>>,
-	/// The control keyboard focus goes back to when a passkey field or
-	/// question closes.
-	pub passkey_return: RwSignal<Option<PasskeyControl>>,
-	/// Moves keyboard focus into a passkey field when it opens, and back to
-	/// `passkey_return` when it closes.
-	pub passkey_focus: FocusRequest,
-	/// Signing another device out.
-	pub revoke_device: MutationHandle<Id<Session>, bool, ErrorResponse>,
-	/// Connecting GitHub or Google.
-	pub link_provider: MutationHandle<StartProvider, (), ErrorResponse>,
 	/// Signing out of this device.
 	pub sign_out: MutationHandle<(), (), ErrorResponse>,
-}
-
-/// What the account page's passkey list is in the middle of.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum PasskeyEdit {
-	/// Nothing: the list and the "Add a passkey" button.
-	#[default]
-	Idle,
-	/// Naming a new passkey before the browser asks for it: the name as
-	/// typed.
-	Naming(String),
-	/// Renaming `id`: the name as typed.
-	Renaming {
-		/// The passkey.
-		id: Id<Passkey>,
-		/// Its new name, as typed.
-		name: String,
-	},
-	/// Asking before removing this passkey.
-	Removing(Id<Passkey>),
-}
-
-/// A passkey control keyboard focus can go back to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PasskeyControl {
-	/// "Add a passkey".
-	Add,
-	/// A passkey's rename button.
-	Rename(Id<Passkey>),
-	/// A passkey's remove button.
-	Remove(Id<Passkey>),
 }
 
 /// The billing page's reads and actions.
@@ -839,44 +775,8 @@ pub fn organization_renamed(
 }
 
 impl AccountState {
-	/// The account page's reads, asked on `/account` only, in this order.
-	fn new(navigation: &Navigation) -> Self {
-		let on_account = {
-			let navigation = navigation.clone();
-			move || matches!(navigation.current(), Route::Account).then_some(())
-		};
-
+	fn new() -> Self {
 		Self {
-			identities: use_query_with(
-				leptoskit::auth::client::identities()
-					.with_ssr()
-					.with_ssr_errors(),
-				on_account.clone(),
-				QueryObserverOptions::default(),
-			),
-			passkeys: use_query_with(
-				leptoskit::auth::client::passkeys()
-					.with_ssr()
-					.with_ssr_errors(),
-				on_account.clone(),
-				QueryObserverOptions::default(),
-			),
-			devices: use_query_with(
-				leptoskit::auth::client::devices()
-					.with_ssr()
-					.with_ssr_errors(),
-				on_account,
-				QueryObserverOptions::default(),
-			),
-			add_passkey: use_mutation(leptoskit::auth::client::add_passkey()),
-			rename_passkey: use_mutation(leptoskit::auth::client::rename_passkey()),
-			remove_passkey: use_mutation(leptoskit::auth::client::remove_passkey()),
-			passkey_edit: RwSignal::new(PasskeyEdit::Idle),
-			passkey_problem: RwSignal::new(None),
-			passkey_return: RwSignal::new(None),
-			passkey_focus: FocusRequest::new(),
-			revoke_device: use_mutation(leptoskit::auth::client::revoke_device()),
-			link_provider: use_mutation(leptoskit::auth::client::link_provider()),
 			sign_out: use_mutation(leptoskit::auth::client::sign_out_mutation()),
 		}
 	}
@@ -1031,7 +931,7 @@ impl Console {
 			QueryObserverOptions::default(),
 		);
 		let device = DeviceFlow::new(navigation);
-		let account = AccountState::new(navigation);
+		let account = AccountState::new();
 		let billing = BillingState::new(navigation);
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
@@ -1110,10 +1010,12 @@ impl Console {
 		}
 	}
 
-	/// Shares the state with every screen beneath the current owner.
+	/// Shares the state with every screen beneath the current owner, and
+	/// gets the drop-in account panel ready in the console's look.
 	#[must_use]
 	pub fn provide(self) -> Self {
 		provide_context(self);
+		leptoskit::auth_ui::provide(crate::screens::account::appearance());
 		self
 	}
 

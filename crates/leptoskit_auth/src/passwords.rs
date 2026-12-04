@@ -160,15 +160,18 @@ fn problem(
 }
 
 impl Auth {
-	/// Whether people may use passwords here, and the rules for new ones.
+	/// Whether people may use passwords here, and the rules for new ones:
+	/// off unless they're turned on and
+	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
+	/// allows them.
 	pub fn password_settings(&self) -> PasswordSettings {
 		match self.password_options() {
-			Ok(options) => PasswordSettings {
+			Ok(options) if self.allows_method("password") => PasswordSettings {
 				enabled: true,
 				min_length: options.min_length,
 				max_length: MAX_LENGTH,
 			},
-			Err(_) => PasswordSettings::default(),
+			_ => PasswordSettings::default(),
 		}
 	}
 

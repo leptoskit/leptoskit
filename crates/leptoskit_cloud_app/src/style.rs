@@ -66,6 +66,28 @@ pub const TOKENS: &[Token] = &[
 	token("info", "#4d4558", "#c9c0d0"),
 ];
 
+/// The sign-in screens' colours (`leptoskit::auth_ui`'s roles, read from
+/// `--lk-auth-<role>`) as the console's tokens, so the account page's
+/// drop-in panel is drawn in the console's paper and ink, and follows its
+/// light and dark switch.
+pub const AUTH_ROLES: &[(&str, &str)] = &[
+	("background", "paper"),
+	("foreground", "ink"),
+	("card", "surface"),
+	("card-foreground", "ink"),
+	("muted", "sunken"),
+	("muted-foreground", "ink-2"),
+	("primary", "button"),
+	("primary-foreground", "button-text"),
+	("secondary", "sunken"),
+	("secondary-foreground", "ink"),
+	("destructive", "bad"),
+	("destructive-foreground", "surface"),
+	("success", "good"),
+	("border", "line"),
+	("input", "control-line"),
+];
+
 /// The faces: Skribble Noto Sketch for everything you read, and Skribble
 /// Mono for code, identifiers, figures, capitals labels and stamps. Each
 /// falls back to the system's face for the characters its subset leaves
@@ -119,8 +141,16 @@ fn declarations(appearance: Appearance) -> String {
 pub fn tokens_css() -> String {
 	let light = declarations(Appearance::Light);
 	let dark = declarations(Appearance::Dark);
+	// The sign-in screens' roles name the console's tokens, which change
+	// with the appearance, so they're declared once.
+	let roles = AUTH_ROLES
+		.iter()
+		.fold(String::new(), |mut css, (role, token)| {
+			let _ = write!(css, "--lk-auth-{role}:var(--cloud-{token});");
+			css
+		});
 	format!(
-		":root{{{FONTS}{light}color-scheme:light}}@media \
+		":root{{{FONTS}{roles}{light}color-scheme:light}}@media \
 		 (prefers-color-scheme:dark){{:root:not([data-lk-appearance=light]){{{dark}color-scheme:\
 		 dark}}}}:root[data-lk-appearance=dark]{{{dark}color-scheme:dark}}"
 	)
@@ -157,6 +187,16 @@ pub fn install(appearance: Appearance) {
 	for token in TOKENS {
 		if let Some(color) = Color::hex(token.value(appearance)) {
 			Theme::set_color(format!("--cloud-{}", token.name), color);
+		}
+	}
+
+	for (role, name) in AUTH_ROLES {
+		if let Some(color) = TOKENS
+			.iter()
+			.find(|token| token.name == *name)
+			.and_then(|token| Color::hex(token.value(appearance)))
+		{
+			Theme::set_color(format!("--lk-auth-{role}"), color);
 		}
 	}
 }

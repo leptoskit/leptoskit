@@ -1,0 +1,42 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"ana"                                        #16111f on #fffdf8 18.22
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"A"                                          #16111f on #f3ede4 15.91
+"ana"                                        #16111f on #fffdf8 18.22
+"Filter projects"                            #4d4558 on #fffdf8  8.95
+"/"                                          #6e6578 on #fffdf8  5.44
+"Projects"                                   #4d4558 on #fffdf8  8.95
+"New project"                                #4d4558 on #fffdf8  8.95
+"Billing"                                    #4d4558 on #fffdf8  8.95
+"Account"                                    #16111f on #fffdf8 18.22
+"Manage your account info."                  #4d4558 on #fffdf8  8.95
+"Security"                                   #16111f on #fffdf8 18.22
+"Passkeys"                                   #16111f on #fffdf8 18.22
+"Sign in with your fingerprint, face, or "   #4d4558 on #fffdf8  8.95
+"iCloud Keychain"                            #16111f on #fffdf8 18.22
+"Created 18 November 2026 · last used 20 "   #4d4558 on #fffdf8  8.95
+"Synced to your other devices"               #4d4558 on #fffdf8  8.95
+"YubiKey 5"                                  #16111f on #fffdf8 18.22
+"Created 19 November 2026 · not used yet"    #4d4558 on #fffdf8  8.95
+"On one device"                              #4d4558 on #fffdf8  8.95
+"Two-step verification"                      #16111f on #fffdf8 18.22
+"A second step after your email or passwo"   #4d4558 on #fffdf8  8.95
+"Authenticator app"                          #16111f on #fffdf8 18.22
+"Codes from an app such as 1Password, Goo"   #4d4558 on #fffdf8  8.95
+"Backup codes"                               #16111f on #fffdf8 18.22
+"None left. Make new ones in case you los"   #4d4558 on #fffdf8  8.95
+"Active devices"                             #16111f on #fffdf8 18.22
+"Where you're signed in. Sign out of any "   #4d4558 on #fffdf8  8.95
+"Firefox 133 on macOS"                       #16111f on #fffdf8 18.22
+"This device"                                #4d4558 on #fffdf8  8.95
+"Signed in 18 November 2026 · last used 1"   #4d4558 on #fffdf8  8.95
+"lk cloud 0.9.0 on ana-mbp"                  #16111f on #fffdf8 18.22
+"Signed in 18 November 2026 · last used 2"   #4d4558 on #fffdf8  8.95
+"Recent activity"                            #16111f on #fffdf8 18.22
+"Sign-ins and changes to your account, ne"   #4d4558 on #fffdf8  8.95
+"Signed in"                                  #16111f on #fffdf8 18.22
+"18 November 2026, 09:00 UTC · Firefox 13"   #4d4558 on #fffdf8  8.95
+"Sign out"                                   #b8233f on #fffdf8  6.17

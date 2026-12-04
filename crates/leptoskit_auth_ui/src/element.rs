@@ -248,8 +248,13 @@ impl Element {
 			| Self::SectionHeader
 			| Self::Menu => "flex-col",
 			Self::Section => "flex-col md:flex-row",
-			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
-			Self::RowHeading => "flex-row flex-wrap items-center",
+			// Beside the navigation or a section's title they take the rest
+			// of the row; stacked under it, they're as tall as what they hold.
+			Self::SectionBody | Self::PageBody => "flex-col md:flex-1",
+			// A row's actions go under its words once the words would be
+			// narrower than RowText's minimum, rather than squeeze them.
+			Self::Row | Self::RowHeading => "flex-row flex-wrap items-center",
+			Self::RowText => "flex-col flex-1 min-w-[180px]",
 			Self::Codes => "flex-row flex-wrap",
 			Self::ProviderRow => "flex-row flex-wrap justify-center",
 			Self::Input | Self::CodeInput => "w-full",
@@ -261,7 +266,6 @@ impl Element {
 			| Self::Footer => "flex-row items-center justify-center",
 			Self::LinkButton
 			| Self::Divider
-			| Self::Row
 			| Self::RowActions
 			| Self::Badge
 			| Self::UserButton

@@ -34,8 +34,9 @@ bin-dir = "{ bin }{ binary-ext }"
 chrono = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 getrandom = { workspace = true, optional = true }
-# The console: components, sign-in, the device flow, queries, and operations.
-leptoskit = { workspace = true, features = ["auth", "idp", "query", "rpc"] }
+# The console: components, sign-in and the account panel, the device flow,
+# queries, and operations.
+leptoskit = { workspace = true, features = ["auth", "auth-ui", "idp", "query", "rpc"] }
 leptoskit_auth = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 # The control plane's operations, as types the console calls. `server` adds

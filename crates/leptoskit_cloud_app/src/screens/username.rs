@@ -1,5 +1,5 @@
-//! The username on the account page's "You" card: the slug of the person's
-//! own organisation, and the inline field that changes it
+//! The username at the top of the account page's Profile: the slug of the
+//! person's own organisation, and the inline field that changes it
 //! (`docs/agents/cloud-design.md` §14.5).
 
 use leptoskit::native::Role;
@@ -103,11 +103,10 @@ fn row(console: &Console, username: &Username) -> Element {
 	let state = console.username;
 	let current = username.slug.clone();
 
+	// The section's heading names it, so the row is the value, in the mono
+	// face identifiers take, and Edit beside it.
 	View()
 		.class("flex-row flex-wrap items-center gap-3")
-		.child(Text("Username").class(style::SECONDARY))
-		// The body size, so the value sits on the label's line at its size,
-		// in the mono face identifiers take.
 		.child(
 			Text(username.slug.clone())
 				.class(style::BODY)
