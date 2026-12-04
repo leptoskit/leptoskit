@@ -911,6 +911,26 @@ fn fill_account(client: &QueryClient) {
 		.expect("an account fixture"),
 	);
 	client.set_query_data(&client::identities(), (), Vec::new());
+	// The CLI, signed in with a code: it's an app that uses the account.
+	client.set_query_data(
+		&leptoskit::idp::client::connected_apps(),
+		(),
+		serde_json::from_value(json!([{
+			"app": { "client_id": "lk-cli", "name": "LeptosKit CLI" },
+			"scopes": [
+				{ "name": "openid", "description": "Sign you in with your account." },
+				{ "name": "email", "description": "See your email address." },
+				{
+					"name": "cloud",
+					"description": "Act as you in the cloud: see and change your organisations, \
+					                projects, environments, and tokens.",
+				},
+			],
+			"connected_at": "2026-11-18T09:05:00Z",
+			"last_used_at": "2026-12-03T17:00:00Z",
+		}]))
+		.expect("an account fixture"),
+	);
 	client.set_query_data(&client::merge_offer(), (), None);
 	client.set_query_data(&client::wallets(), (), Vec::new());
 	client.set_query_data(
@@ -1029,6 +1049,7 @@ fn account_s_security_page_lists_passkeys_and_where_you_re_signed_in() {
 		"iCloud Keychain",
 		"YubiKey 5",
 		"lk cloud 0.9.0 on ana-mbp",
+		"button \"Disconnect LeptosKit CLI\"",
 		"button \"Delete account\"",
 	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");

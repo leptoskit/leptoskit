@@ -259,7 +259,39 @@ impl World {
 			ActivityQuery::default(),
 			from(self.activity.clone()),
 		);
+		#[cfg(feature = "idp")]
+		fill_apps(cache);
 	}
+}
+
+/// The apps that use the account.
+#[cfg(feature = "idp")]
+fn fill_apps(cache: &QueryClient) {
+	cache.set_query_data(
+		&leptoskit_idp::client::connected_apps(),
+		(),
+		from(json!([
+			{
+				"app": {
+					"client_id": "https://editor.example/client.json",
+					"name": "Editor",
+					"site": "editor.example",
+				},
+				"scopes": [
+					{ "name": "openid", "description": "Sign you in with your account." },
+					{ "name": "email", "description": "See your email address." },
+				],
+				"connected_at": "2026-11-20T09:00:00Z",
+				"last_used_at": "2026-12-03T18:00:00Z",
+			},
+			{
+				"app": { "client_id": "cli", "name": "Notes CLI" },
+				"scopes": [{ "name": "notes:read", "description": "" }],
+				"connected_at": "2026-12-01T09:00:00Z",
+				"last_used_at": null,
+			},
+		])),
+	);
 }
 
 struct Screen {
@@ -333,7 +365,35 @@ fn the_security_page_lists_devices_and_activity() {
 	let mut screen = Screen::open(&World::default(), Account::new);
 	screen.tap(NativeKind::Button, "Security");
 
+	#[cfg(not(feature = "idp"))]
 	assert_snapshot!(screen.tester.semantics());
+	// The apps that use the account come after its devices.
+	#[cfg(feature = "idp")]
+	assert_snapshot!(
+		"the_security_page_lists_devices_apps_and_activity",
+		screen.tester.semantics()
+	);
+}
+
+#[cfg(feature = "idp")]
+#[test]
+fn a_connected_app_can_be_disconnected() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	assert!(screen.has(&Finder::text("From editor.example")));
+	assert!(screen.has(&Finder::text(
+		"Sign you in with your account. See your email address."
+	)));
+	assert!(screen.has(&Finder::text("Last used 3 December 2026")));
+	assert!(screen.has(&Finder::text("Connected 1 December 2026")));
+	assert!(screen.has(&Finder::text("notes:read")));
+	screen.tap(NativeKind::Button, "Disconnect Notes CLI");
+
+	assert!(
+		!screen.enabled(NativeKind::Button, "Disconnect Editor"),
+		"one at a time"
+	);
 }
 
 #[test]

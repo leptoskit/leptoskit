@@ -1630,12 +1630,26 @@ async fn signing_in_for_an_app_that_asked_for_a_fresh_sign_in_is_fresh_at_the_pr
 			ProviderOutcome::Failed("provider".into())
 		);
 
+		// The sign-in page, coming back to finish a second step before going
+		// on to the request, asks the same.
+		let through_sign_in = format!(
+			"/sign-in?return_to={}",
+			url::form_urlencoded::byte_serialize(back_to.as_bytes()).collect::<String>()
+		);
+		let mut ada = Browser::default();
+		let started = ada.start_for(&app, "company", &through_sign_in).await;
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		assert_eq!(query_values(&url, "prompt"), ["login"]);
+		assert_eq!(query_values(&url, "max_age"), ["120"]);
+
 		// Anywhere else, or a request that asked for neither, signs in as
 		// it always has.
 		for elsewhere in [
 			"/home?max_age=5&login_after=sealed",
 			"/oauth/authorize/x?max_age=5",
 			"/oauth/authorize?client_id=cli",
+			"/sign-in?return_to=%2Fhome%3Fmax_age%3D5%26login_after%3Dsealed",
+			"/sign-in?max_age=5&login_after=sealed",
 		] {
 			let mut browser = Browser::default();
 			let started = browser.start_for(&app, "company", elsewhere).await;

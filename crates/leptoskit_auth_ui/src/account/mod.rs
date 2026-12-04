@@ -3,6 +3,8 @@
 //! adds.
 
 mod activity;
+#[cfg(feature = "idp")]
+mod apps;
 mod connected;
 mod delete;
 mod devices;
@@ -39,6 +41,8 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
 use self::activity::ActivityState;
+#[cfg(feature = "idp")]
+use self::apps::AppsState;
 use self::connected::ConnectedState;
 use self::delete::DeleteState;
 use self::devices::DevicesState;
@@ -56,9 +60,10 @@ use crate::use_messages;
 
 /// The account page, like Clerk's `<UserProfile />`: a Profile page with
 /// the person's email addresses, connected accounts and wallets, and
-/// merging in another account of theirs, and a Security page with their password,
-/// passkeys, authenticator app and backup codes, where they're signed in,
-/// what happened lately, and deleting the account. Changes that
+/// merging in another account of theirs, and a Security page with their
+/// password, passkeys, authenticator app and backup codes, where they're
+/// signed in, the apps they let use their account (with the `idp`
+/// feature), what happened lately, and deleting the account. Changes that
 /// need fresh proof ask for it ("Confirm it's you") and then go through.
 ///
 /// It reads the app's [`Appearance`](crate::Appearance) and
@@ -248,6 +253,8 @@ pub(crate) struct AccountState {
 	passkeys: PasskeysState,
 	two_step: TwoStepState,
 	devices: DevicesState,
+	#[cfg(feature = "idp")]
+	apps: AppsState,
 	activity: ActivityState,
 	delete: DeleteState,
 	showing: RwSignal<usize>,
@@ -282,6 +289,8 @@ impl AccountState {
 			passkeys: PasskeysState::new(proof, codes, on(SECURITY)),
 			two_step: TwoStepState::new(proof, mfa, codes),
 			devices: DevicesState::new(proof, on(SECURITY)),
+			#[cfg(feature = "idp")]
+			apps: AppsState::new(on(SECURITY)),
 			activity: ActivityState::new(on(SECURITY)),
 			delete: DeleteState::new(proof),
 			showing,
@@ -342,6 +351,12 @@ impl AccountState {
 
 	/// Security's sections, in order.
 	fn security(&self, delete: bool, deleted: Option<&Then>) -> Vec<Element> {
+		// The apps that use the account, where other apps may.
+		#[cfg(feature = "idp")]
+		let apps = Some(self.apps.view());
+		#[cfg(not(feature = "idp"))]
+		let apps = None;
+
 		self.password
 			.view()
 			.into_iter()
@@ -349,8 +364,9 @@ impl AccountState {
 				self.passkeys.view(),
 				self.two_step.view(),
 				self.devices.view(),
-				self.activity.view(),
 			])
+			.chain(apps)
+			.chain([self.activity.view()])
 			.chain(delete.then(|| self.delete.view(deleted.cloned())))
 			.collect()
 	}
