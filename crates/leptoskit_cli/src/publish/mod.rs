@@ -892,7 +892,7 @@ impl Session<'_> {
 		let out = self.root.join(OUTPUT).join("macos");
 		let version = apple_version(self.config);
 		let entitlements = out.join("SafariExtension.entitlements");
-		let app_entitlements = self.root.join(".leptoskit/macos/App.entitlements");
+		let app_entitlements = out.join("App.entitlements");
 		// A push-enabled app is checked for its provisioning profile here,
 		// before anything is built: without one embedded, macOS refuses to
 		// launch what this would sign and notarize.
@@ -911,13 +911,7 @@ impl Session<'_> {
 			identity: "",
 			safari_entitlements: crate::native::safari::configured(self.config)
 				.then_some(entitlements.as_path()),
-			entitlements: self
-				.config
-				.native
-				.macos
-				.aps_environment
-				.is_some()
-				.then_some(app_entitlements.as_path()),
+			entitlements: &app_entitlements,
 			provisioning_profile: profile.as_deref(),
 		};
 		let artifacts = plan.artifacts();
@@ -955,6 +949,10 @@ impl Session<'_> {
 			std::fs::create_dir_all(&out)?;
 
 			std::fs::write(&entitlements, crate::native::safari::ENTITLEMENTS)?;
+			std::fs::write(
+				&app_entitlements,
+				crate::native::desktop::distribution_entitlements(self.config)?,
+			)?;
 			let file = key.file(&out)?;
 			let artifacts = macos::distribute(
 				self.runner,

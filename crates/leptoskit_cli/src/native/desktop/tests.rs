@@ -732,3 +732,32 @@ fn macos_generates_location_plugin_in_default_and_foreground_only_modes() {
 			.unwrap();
 	assert_eq!(fg_registrant, default_registrant);
 }
+
+/// A distribution runs under the hardened runtime, so its entitlements let
+/// the guest's machine code map executable memory, and carry the APNs
+/// environment only when `aps-environment` opts the app into push.
+#[test]
+fn a_distribution_may_run_machine_code_and_claims_push_only_when_opted_in() {
+	let read = |config: &LeptoskitConfig| {
+		plist::Value::from_reader_xml(distribution_entitlements(config).unwrap().as_bytes())
+			.unwrap()
+			.into_dictionary()
+			.unwrap()
+	};
+
+	let local = read(&LeptoskitConfig::default());
+	assert_eq!(
+		local.get("com.apple.security.cs.allow-unsigned-executable-memory"),
+		Some(&plist::Value::Boolean(true))
+	);
+	assert_eq!(local.len(), 1, "{local:?}");
+
+	let mut config = LeptoskitConfig::default();
+	config.native.macos.aps_environment = Some(leptoskit_config::ApsEnvironment::Production);
+	let push = read(&config);
+	assert_eq!(
+		push.get("com.apple.developer.aps-environment"),
+		Some(&plist::Value::String("production".into()))
+	);
+	assert_eq!(push.len(), 2, "{push:?}");
+}

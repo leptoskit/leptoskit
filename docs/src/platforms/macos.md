@@ -18,6 +18,8 @@ open .leptoskit/macos/App.app
 
 The build compiles your app to WebAssembly, builds the AppKit host for your Mac's architecture, and assembles `.leptoskit/macos/App.app`. It signs the app ad hoc, which is enough to run it on your own Mac. To distribute it, `leptoskit publish macos` signs it with your Developer ID, notarizes it, and makes a `.dmg` and a `.zip`; see [Publishing to the stores](../guide/24-publishing.md#a-notarized-macos-download).
 
+A release build (`--release`) also compiles your app to machine code for the Mac it builds on, and the app runs that instead of interpreting its wasm. Debug builds always interpret. Under the hardened runtime that a notarized app runs with, machine code needs the `com.apple.security.cs.allow-unsigned-executable-memory` entitlement, so `leptoskit publish macos` signs the app with it.
+
 While you work, `leptoskit dev --platform macos` builds and opens the app, and replaces its interface in the same window each time you save. See [building and serving](../guide/04-building.md#leptoskit-dev).
 
 The `macos/` folder is yours: `App.swift` starts the app and owns its window, `Info.plist` holds its name and version, and `Cargo.toml` lists native Rust dependencies such as [runtime plugins](plugins.md). A plugin's third-party Swift dependencies come through Swift Package Manager and resolve automatically; CocoaPods libraries are iOS-only, because the macOS host builds with Swift packages.
