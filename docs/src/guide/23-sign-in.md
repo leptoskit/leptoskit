@@ -1235,7 +1235,31 @@ Each session works in one organization, or in none. Making or joining one switch
 
 Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, and invitations, each naming the organization.
 
-The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `POST /auth/session/organization`. They exist only when the app has organizations.
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
+
+### In the app
+
+The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()` and `my_invitations()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
+
+The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", and makes a new organization in a dialog:
+
+```rust
+use leptoskit::auth_ui::OrganizationSwitcher;
+
+fn header() -> Element {
+	View()
+		.class("flex-row items-center justify-between p-4")
+		.child(
+			OrganizationSwitcher::new()
+				.manage_organization(|| navigate("/organization"))
+				.on_switch(|_| navigate("/"))
+				.into_view(),
+		)
+		.child(UserButton::new().into_view())
+}
+```
+
+Turn off `personal_account(false)` when everything in the app belongs to an organization, and `create_organization(false)` when `self_serve` is off. It draws with the same appearance as the other screens, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
 
 ## Limits
 

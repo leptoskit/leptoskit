@@ -1847,6 +1847,15 @@ pub struct ActiveOrganization {
 	pub permissions: Vec<String>,
 }
 
+impl ActiveOrganization {
+	/// Whether the role lets them do `permission`, such as
+	/// `members:manage`. An owner may do everything.
+	#[must_use]
+	pub fn can(&self, permission: &str) -> bool {
+		self.role == OWNER_ROLE || self.permissions.iter().any(|known| known == permission)
+	}
+}
+
 impl From<OrganizationInfo> for ActiveOrganization {
 	fn from(info: OrganizationInfo) -> Self {
 		Self {
@@ -1903,11 +1912,17 @@ pub struct ChangeRole {
 }
 
 /// The body of `POST /auth/invitations/accept` and
-/// `GET /auth/invitations/link`: the token from an invitation's link.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `POST /auth/invitations/link`: the token from an invitation's link.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvitationToken {
 	/// The `invitation` parameter of the emailed link.
 	pub token: String,
+}
+
+impl std::fmt::Debug for InvitationToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("InvitationToken").finish_non_exhaustive()
+	}
 }
 
 /// The body of `POST /auth/session/organization`.

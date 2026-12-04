@@ -19,6 +19,7 @@ use crate::account::AccountState;
 use crate::idp::ConsentState;
 #[cfg(feature = "idp")]
 use crate::idp::DeviceState;
+use crate::organizations::SwitcherState;
 use crate::provide_appearance;
 use crate::sign_in::SignInState;
 use crate::user_button::UserButtonState;
@@ -30,6 +31,7 @@ struct Screens {
 	account: RwSignal<Option<AccountState>>,
 	sign_in: RwSignal<Option<SignInState>>,
 	user_button: RwSignal<Option<UserButtonState>>,
+	organization_switcher: RwSignal<Option<SwitcherState>>,
 	#[cfg(feature = "idp")]
 	consent: RwSignal<Option<ConsentState>>,
 	#[cfg(feature = "idp")]
@@ -56,6 +58,7 @@ pub fn provide(appearance: Appearance) {
 		account: RwSignal::new(None),
 		sign_in: RwSignal::new(None),
 		user_button: RwSignal::new(None),
+		organization_switcher: RwSignal::new(None),
 		#[cfg(feature = "idp")]
 		consent: RwSignal::new(None),
 		#[cfg(feature = "idp")]
@@ -101,6 +104,19 @@ pub(crate) fn user_button() -> UserButtonState {
 	let state = screens.owner.with(UserButtonState::new);
 	screens
 		.user_button
+		.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The organization switcher's state, made the first time it's shown.
+pub(crate) fn organization_switcher() -> SwitcherState {
+	let screens = screens();
+	if let Some(state) = screens.organization_switcher.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(SwitcherState::new);
+	screens
+		.organization_switcher
 		.update_untracked(|slot| *slot = Some(state));
 	state
 }

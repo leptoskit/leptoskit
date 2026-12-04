@@ -134,6 +134,10 @@ pub enum Element {
 	Avatar,
 	/// The button that opens the account menu.
 	UserButton,
+	/// The button that opens the organization menu.
+	OrganizationButton,
+	/// An organization's logo, or its initials.
+	OrganizationLogo,
 	/// The account menu.
 	Menu,
 	/// An entry in the menu, such as "Manage account".
@@ -221,6 +225,8 @@ impl Element {
 		Self::Codes,
 		Self::Avatar,
 		Self::UserButton,
+		Self::OrganizationButton,
+		Self::OrganizationLogo,
 		Self::Menu,
 		Self::MenuItem,
 		Self::MenuItemDanger,
@@ -278,6 +284,7 @@ impl Element {
 			| Self::RowActions
 			| Self::Badge
 			| Self::UserButton
+			| Self::OrganizationButton
 			| Self::MenuItem
 			| Self::MenuItemDanger
 			| Self::MenuHeader
@@ -286,7 +293,7 @@ impl Element {
 			| Self::NavigationItemActive => "flex-row items-center",
 			Self::DividerLine => "flex-1",
 			Self::Navigation => "flex-row md:flex-col",
-			Self::Avatar => "items-center justify-center overflow-hidden",
+			Self::Avatar | Self::OrganizationLogo => "items-center justify-center overflow-hidden",
 			Self::Dialog => "w-full max-w-[960px] max-h-[90vh] flex-col items-end",
 			Self::Overlay => "items-center justify-center",
 			Self::Logo
@@ -421,6 +428,13 @@ impl Element {
 			}
 			Self::UserButton => {
 				"gap-2 rounded-full text-sm font-medium text-foreground cursor-pointer hover:opacity-90"
+			}
+			Self::OrganizationButton => {
+				"gap-2 rounded-control px-2 py-1.5 text-sm font-medium text-foreground \
+				 cursor-pointer hover:bg-muted"
+			}
+			Self::OrganizationLogo => {
+				"h-8 w-8 rounded-control bg-primary text-xs font-semibold text-primary-foreground"
 			}
 			Self::Menu => "min-w-[240px] gap-1 rounded-card border border-border bg-card p-1",
 			Self::MenuItem => {

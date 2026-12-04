@@ -2848,7 +2848,10 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 			"/auth/invitations/{invitation}/decline",
 			post(decline_invitation),
 		)
-		.route("/auth/session/organization", post(choose_organization))
+		.route(
+			"/auth/session/organization",
+			get(active_organization).post(choose_organization),
+		)
 }
 
 #[cfg(feature = "organizations")]
@@ -3025,6 +3028,18 @@ async fn decline_invitation(
 ) -> Result<StatusCode, AuthError> {
 	auth.decline_invitation(&me, invitation).await?;
 	Ok(StatusCode::NO_CONTENT)
+}
+
+/// The organization the session works in: none when signed out.
+#[cfg(feature = "organizations")]
+async fn active_organization(
+	State(auth): State<Auth>,
+	Extension(current): Extension<CurrentSession>,
+) -> Result<Json<Option<crate::ActiveOrganization>>, AuthError> {
+	Ok(Json(match &current.signed_in {
+		Some(me) => auth.active_organization(me).await?,
+		None => None,
+	}))
 }
 
 #[cfg(feature = "organizations")]

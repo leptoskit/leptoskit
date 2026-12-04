@@ -285,6 +285,8 @@ impl Http for Plugin {
 					method: match request.method {
 						super::protocol::Method::Get => Method::Get,
 						super::protocol::Method::Post => Method::Post,
+						super::protocol::Method::Patch => Method::Patch,
+						super::protocol::Method::Delete => Method::Delete,
 					},
 
 					url: request.url,

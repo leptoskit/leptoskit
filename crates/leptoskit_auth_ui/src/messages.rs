@@ -861,6 +861,63 @@ pub trait Messages: Send + Sync + 'static {
 		"Close".to_owned()
 	}
 
+	// The organization switcher.
+	/// What the button that opens the organization menu is called to a
+	/// screen reader, and the menu itself.
+	fn organization_menu(&self) -> String {
+		"Organization menu".to_owned()
+	}
+	/// Working in no organization: the person's own things.
+	fn personal_account(&self) -> String {
+		"Personal account".to_owned()
+	}
+	/// The switcher's button when the app has no personal account and none
+	/// is chosen yet.
+	fn choose_organization(&self) -> String {
+		"Choose an organization".to_owned()
+	}
+	/// A role's name, such as "Admin" for `admin`. The app's own roles are
+	/// shown as they're named, with a capital.
+	fn organization_role(&self, role: &str) -> String {
+		sentence(&role.replace(['_', '-'], " "))
+			.trim_end_matches('.')
+			.to_owned()
+	}
+	fn create_organization(&self) -> String {
+		"Create organization".to_owned()
+	}
+	fn create_organization_description(&self) -> String {
+		"A place to work together. You'll be its owner, and can invite others.".to_owned()
+	}
+	fn organization_name_label(&self) -> String {
+		"Name".to_owned()
+	}
+	fn organization_slug_label(&self) -> String {
+		"Short name".to_owned()
+	}
+	fn organization_slug_hint(&self) -> String {
+		"Lowercase letters, digits and dashes, used in links. Leave it empty to make one from \
+		 the name."
+			.to_owned()
+	}
+	fn create(&self) -> String {
+		"Create".to_owned()
+	}
+	fn manage_organization(&self) -> String {
+		"Manage organization".to_owned()
+	}
+	/// Invitations waiting for the person, in the organization menu.
+	fn my_invitations_title(&self) -> String {
+		"Invitations".to_owned()
+	}
+	/// An invitation in the menu: the organization and the role it gives.
+	fn invited_as(&self, role: &str) -> String {
+		format!("As {}", article_with(&self.organization_role(role)))
+	}
+	fn join(&self) -> String {
+		"Join".to_owned()
+	}
+
 	// Another app asking to use the account (the `idp` feature).
 	/// The consent page's title before it knows which app is asking: the
 	/// app's name, from the layout.
@@ -1119,6 +1176,13 @@ pub fn sentence(message: &str) -> String {
 	}
 
 	sentence
+}
+
+/// "a member", or "an admin".
+fn article_with(role: &str) -> String {
+	let lower = role.to_lowercase();
+	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);
+	format!("{} {lower}", if vowel { "an" } else { "a" })
 }
 
 fn activity(kind: EventKind, detail: Option<&str>) -> String {

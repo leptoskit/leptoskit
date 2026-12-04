@@ -35,6 +35,11 @@
 //! calls that need a wallet to sign until a native wallet adapter exists,
 //! and manages linked wallets like any other device.
 //!
+//! Organizations are the same everywhere too: [`use_organizations`] and
+//! [`use_active_organization`] say which the person is in and which the
+//! session works in; [`create_organization`], [`choose_organization`],
+//! [`invite_member`], [`accept_invitation`] and the rest change them.
+//!
 //! Every target speaks the `/auth` routes. What differs is where the
 //! session lives, and the client picks that itself:
 //!
@@ -61,6 +66,7 @@ pub use protocol::Method;
 use serde::Deserialize;
 use serde::Serialize;
 
+pub use self::organizations::*;
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
 use crate::Activity;
@@ -105,6 +111,7 @@ mod browser;
 	all(feature = "guest", target_arch = "wasm32"),
 ))]
 mod native;
+mod organizations;
 mod protocol;
 mod qr;
 #[cfg(feature = "ssr")]
@@ -459,6 +466,30 @@ pub(crate) trait Api: Send + Sync + 'static {
 	/// How this device signed in last, kept on the device only.
 	fn last_sign_in(&self) -> Pending<'_, Option<SignInMethod>> {
 		Box::pin(std::future::ready(Ok(None)))
+	}
+	fn organizations(&self) -> Pending<'_, Vec<crate::OrganizationInfo>> {
+		Box::pin(remote::organizations(self))
+	}
+	fn active_organization(&self) -> Pending<'_, Option<crate::ActiveOrganization>> {
+		Box::pin(remote::active_organization(self))
+	}
+	fn members(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::MemberInfo>> {
+		Box::pin(remote::members(self, organization))
+	}
+	fn organization_invitations(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::InvitationInfo>> {
+		Box::pin(remote::organization_invitations(self, organization))
+	}
+	fn my_invitations(&self) -> Pending<'_, Vec<crate::PendingInvitation>> {
+		Box::pin(remote::my_invitations(self))
+	}
+	fn invitation(&self, token: String) -> Pending<'_, crate::PendingInvitation> {
+		Box::pin(remote::invitation(self, token))
 	}
 	fn send(&self, method: Method, path: String, body: Option<String>)
 	-> Pending<'_, HttpResponse>;

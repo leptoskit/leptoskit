@@ -17,6 +17,10 @@
 //!   Clerk's `<UserButton />`. Its menu shows their name and address,
 //!   "Manage account", which opens [`Account`] in a dialog or goes where the
 //!   app says, the app's own entries, and "Sign out".
+//! - **[`OrganizationSwitcher`]**: the organization the session works in,
+//!   like Clerk's `<OrganizationSwitcher />`. Its menu switches to another
+//!   of the person's organizations or to their personal account, joins one
+//!   they were invited to, and makes a new one.
 //! - **`Consent`** and **`DeviceCode`**, with the `idp` feature: the
 //!   screens "Sign in with your app" needs. Another app asks to use the
 //!   person's account, or a CLI or a TV shows a code to type here, and
@@ -75,6 +79,7 @@ mod layout;
 mod marks;
 mod merge;
 mod messages;
+mod organizations;
 mod parts;
 mod proof;
 mod screens;
@@ -101,6 +106,7 @@ pub use messages::Messages;
 pub use messages::provide_messages;
 pub use messages::sentence;
 pub use messages::use_messages;
+pub use organizations::OrganizationSwitcher;
 pub use screens::provide;
 pub use sign_in::SecondStep;
 pub use sign_in::SignIn;
