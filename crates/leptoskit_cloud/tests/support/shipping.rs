@@ -5,9 +5,12 @@
 
 use leptoskit_cloud::server::DEFAULT_REGION;
 use leptoskit_cloud::tables::DataKey;
+use leptoskit_cloud::tables::Environment;
 use leptoskit_cloud::tables::Job;
 use leptoskit_cloud::tables::LogChunk;
 use leptoskit_cloud::tables::SourceArchive;
+use leptoskit_cloud::workers::JobKind;
+use leptoskit_db::Id;
 use serde_json::Value;
 use serde_json::json;
 use sha2::Digest as _;
@@ -1577,6 +1580,208 @@ pub async fn deleting_an_environment_tears_it_down(app: &App) {
 		.expect(200);
 	let clusters = app.call("clusters", json!({}), shop.as_ops()).await;
 	assert_eq!(clusters.expect(200).json()[0]["environments"], 0);
+}
+
+/// Waking a hibernated environment queues a resume release pointing at rows
+/// only the environment has: deleting it while that release still waits
+/// abandons the release, and the cluster's worker goes on to the removal and
+/// everything queued behind it, instead of failing every claim for good.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "hibernation, wake, delete, and the queue that outlives them"
+)]
+pub async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(app: &App) {
+	use leptoskit_cloud::operator::JobState;
+
+	let shop = Shop::open(app).await;
+	// Sleeping environments keep sleeping in their plan, so the idle
+	// hibernation sweeper can take them.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": { "runtime_class": "gvisor", "wakes_sleeping": true },
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+	super::billing::put_on(&shop, "pro").await;
+	app.call(
+		"create_environment",
+		json!({ "organization": shop.org, "project": "notes", "name": "staging", "kind": "staging" }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+
+	// A secret set before the deploy is named by the saved release spec, so
+	// claiming the resume release reads its secrets, and its deployment.
+	app.call(
+		"set_secret",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"name": "API_KEY",
+			"value": "wake-up-value",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+
+	// Ship `staging` asleep at zero replicas.
+	let digest = shop.upload(b"a sleeper").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"source": { "kind": "upload", "archive": digest },
+			"config": {
+				"cloud": { "environments": { "staging": {
+					"size": "xs", "min": 0, "max": 1, "sleep": "when-idle",
+				} } },
+				"app": {},
+			},
+			"host": "ana-laptop",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, b"img", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	// Idle for twenty days and asleep at zero replicas, the sweep hibernates
+	// it.
+	let old = (leptoskit_db::now() - chrono::TimeDelta::days(20)).to_rfc3339();
+	app.system()
+		.run_script(&format!(
+			"UPDATE \"environment_placements\" SET \"updated_at\" = '{old}';UPDATE \
+			 \"deployments\" SET \"updated_at\" = '{old}';"
+		))
+		.await
+		.expect("backdate placements and deployments");
+	let listed = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let staging = listed.as_array().expect("array")[0]["environment"].clone();
+	shop.cluster
+		.call(
+			"report_status_batch",
+			json!({ "items": [{
+				"environment": staging["environment"]["id"],
+				"observed": {
+					"environment": staging,
+					"processes": [{
+						"name": "app",
+						"ready_replicas": 0,
+						"desired_replicas": 0,
+						"image": "registry.example.test/app@sha256:aa",
+						"state": "Sleeping",
+					}],
+				},
+			}] }),
+		)
+		.await
+		.expect(200);
+	let swept = shop.sweep().await;
+	assert_eq!(swept.hibernated, 1, "{swept:?}");
+	let suspend = shop.cluster.take().await;
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Waking queues a resume release, and nobody takes it.
+	let woken = app
+		.call(
+			"wake_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(woken, json!({ "queued": true, "environment": "staging" }));
+	let environment = Environment::query()
+		.filter(|row| row.name.eq("staging"))
+		.one(&app.system())
+		.await
+		.expect("the environment");
+	assert_eq!(
+		resume_release_state(app, environment.id).await,
+		Some(JobState::Queued),
+	);
+
+	// Deleting while the resume release waits abandons it, and the removal
+	// is what the cluster's worker is given next.
+	app.call(
+		"delete_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"confirm": "staging",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		resume_release_state(app, environment.id).await,
+		Some(JobState::Abandoned),
+		"the resume release of a removed environment is abandoned, not left \
+		 queued",
+	);
+	let destroy = shop.cluster.take().await;
+	assert_eq!(destroy["input"]["kind"], "destroy_environment", "{destroy}");
+	shop.cluster
+		.finish(
+			&destroy,
+			json!({ "kind": "destroy_environment", "result": "destroyed" }),
+		)
+		.await
+		.expect(200);
+
+	// Nothing waits behind it, and the removal took the environment with it.
+	assert!(shop.cluster.claim().await.is_none());
+	let clusters = app.call("clusters", json!({}), shop.as_ops()).await;
+	assert_eq!(clusters.expect(200).json()[0]["environments"], 0);
+}
+
+/// The state of the one resume `Release` job of `environment`, if it has one.
+async fn resume_release_state(
+	app: &App,
+	environment: Id<Environment>,
+) -> Option<leptoskit_cloud::operator::JobState> {
+	Job::query()
+		.filter(|job| job.environment_id.eq(Some(environment)) & job.kind.eq(JobKind::Release))
+		.order_by(|job| job.created_at.desc())
+		.first(&app.system())
+		.await
+		.expect("the resume release")
+		.map(|job| job.state)
 }
 
 /// Build logs come in order, a page at a time, from attempt to attempt;
