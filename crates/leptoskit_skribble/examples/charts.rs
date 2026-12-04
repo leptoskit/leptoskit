@@ -163,7 +163,7 @@ fn main() -> std::io::Result<()> {
 	let path = std::env::args_os()
 		.nth(1)
 		.map_or_else(|| PathBuf::from("charts.html"), PathBuf::from);
-	let body = render(page());
+	let body = render_element_to_string(page());
 	let page = format!(
 		"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
 		 content=\"width=device-width, initial-scale=1\"><title>skribble charts for \
