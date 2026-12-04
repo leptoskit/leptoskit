@@ -46,8 +46,10 @@ fn without_devtools_attributes(html: &str) -> String {
 	let mut rest = html;
 
 	while let Some(start) = rest.find(" data-lk-") {
+		// A name ends at its value, or at the next attribute or the tag's end
+		// for a bare attribute such as `data-lk-style`.
 		let name_end = rest[start + 1..]
-			.find('=')
+			.find(['=', ' ', '>'])
 			.map_or(rest.len(), |at| start + 1 + at);
 		let name = &rest[start + 1..name_end];
 		if !matches!(
