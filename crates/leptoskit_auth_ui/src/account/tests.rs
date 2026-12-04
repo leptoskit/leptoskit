@@ -264,9 +264,47 @@ impl World {
 	}
 }
 
+/// The apps the person registered in the developer portal.
+#[cfg(feature = "idp")]
+fn developer_apps() -> Value {
+	json!([
+		{
+			"client_id": "notes-web",
+			"name": "Notes",
+			"auth_method": "client_secret_basic",
+			"grant_types": ["authorization_code"],
+			"id_token_alg": "ES256",
+			"redirect_uris": ["https://notes.example/auth/callback"],
+			"post_logout_redirect_uris": [],
+			"scopes": ["openid", "email"],
+			"first_party": false,
+			"introspection": false,
+			"created_at": "2026-11-20T09:00:00Z",
+		},
+		{
+			"client_id": "notes-cli",
+			"name": "Notes CLI",
+			"auth_method": "none",
+			"grant_types": ["authorization_code"],
+			"id_token_alg": "ES256",
+			"redirect_uris": ["http://127.0.0.1/callback"],
+			"post_logout_redirect_uris": [],
+			"scopes": [],
+			"first_party": false,
+			"introspection": false,
+			"created_at": "2026-11-20T09:00:00Z",
+		},
+	])
+}
+
 /// The apps that use the account.
 #[cfg(feature = "idp")]
 fn fill_apps(cache: &QueryClient) {
+	cache.set_query_data(
+		&leptoskit_idp::client::my_apps(),
+		(),
+		from(developer_apps()),
+	);
 	cache.set_query_data(
 		&leptoskit_idp::client::connected_apps(),
 		(),
@@ -702,6 +740,103 @@ fn app_pages_follow_security() {
 
 	assert!(screen.has(&Finder::text("You're on the Pro plan.")));
 	assert!(!screen.has(&Finder::text("ada@example.com")));
+}
+
+#[cfg(feature = "idp")]
+#[test]
+fn the_developers_page_lists_the_apps_registered() {
+	let mut screen = Screen::open(&World::default(), || {
+		Account::new()
+			.developer_apps()
+			.page("Billing", || Text("You're on the Pro plan."))
+	});
+	screen.tap(NativeKind::Button, "Developers");
+
+	assert_snapshot!(screen.tester.semantics());
+	// An app without a secret has none to replace.
+	assert!(screen.has(&Finder::role(NativeKind::Button, "New secret for Notes")));
+	assert!(!screen.has(&Finder::role(
+		NativeKind::Button,
+		"New secret for Notes CLI"
+	)));
+
+	// The app's own pages come after it.
+	screen.tap(NativeKind::Button, "Billing");
+	assert!(screen.has(&Finder::text("You're on the Pro plan.")));
+	assert!(
+		!Screen::open(&World::default(), Account::new)
+			.has(&Finder::role(NativeKind::Button, "Developers")),
+		"off unless the app turns it on"
+	);
+}
+
+#[cfg(feature = "idp")]
+#[test]
+fn replacing_a_secret_or_deleting_an_app_asks_first() {
+	let mut screen = Screen::open(&World::default(), || Account::new().developer_apps());
+	screen.tap(NativeKind::Button, "Developers");
+
+	screen.tap(NativeKind::Button, "Delete Notes");
+	assert!(screen.has(&Finder::text(
+		"Delete Notes? Everyone signed in with it is signed out, and it can't sign anyone in again."
+	)));
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Delete Notes")));
+
+	screen.tap(NativeKind::Button, "New secret for Notes");
+	assert!(screen.has(&Finder::text(
+		"The secret Notes has now stops working as soon as there's a new one."
+	)));
+	screen.tap(NativeKind::Button, "New secret");
+	assert!(
+		!screen.enabled(NativeKind::Button, "Delete Notes CLI"),
+		"one change at a time"
+	);
+}
+
+#[cfg(feature = "idp")]
+#[test]
+fn registering_an_app_needs_a_name_and_an_address() {
+	let mut screen = Screen::open(&World::default(), || Account::new().developer_apps());
+	screen.tap(NativeKind::Button, "Developers");
+
+	screen.tap(NativeKind::Button, "Register with a secret");
+	assert!(screen.has(&Finder::text("Give the app a name.")));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("App name"), "Docs")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Register with a secret");
+	assert!(screen.has(&Finder::text(
+		"Add the address the app's sign-in comes back to."
+	)));
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("Redirect URI"),
+			"https://docs.example/auth/callback",
+		)
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Register without a secret");
+	assert!(!screen.has(&Finder::text("Give the app a name.")));
+	assert!(!screen.enabled(NativeKind::Button, "Working…"), "sending");
+
+	// The new secret shows once, until it's copied.
+	let made: leptoskit_idp::RegisteredApp = from(json!({
+		"app": developer_apps()[0],
+		"secret": "s3cr3t",
+	}));
+	let state = screen.state();
+	screen.owner.with(|| state.developers.show_secret(made));
+	screen.tester.pump();
+	assert!(screen.has(&Finder::text("s3cr3t")));
+	assert!(screen.has(&Finder::text(
+		"Copy the secret for Notes now: it won't be shown again."
+	)));
+	screen.tap(NativeKind::Button, "I've copied it");
+	assert!(!screen.has(&Finder::text("s3cr3t")));
 }
 
 #[test]

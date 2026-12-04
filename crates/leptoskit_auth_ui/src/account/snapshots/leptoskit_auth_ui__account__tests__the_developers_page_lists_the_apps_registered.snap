@@ -1,0 +1,37 @@
+---
+source: crates/leptoskit_auth_ui/src/account/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Account"
+text "Manage your account info."
+navigation "Account"
+  button "Profile"
+  button "Security"
+  button "Developers" [current=page]
+  button "Billing"
+region "Developers"
+  heading(2) "Developers"
+  heading(3) "Your apps"
+  text "Apps of yours that sign people in with their account here. Each person decides what one may do."
+  text "Notes"
+  text "Client ID: notes-web"
+  text "Comes back to https://notes.example/auth/callback"
+  text "May ask for: openid email"
+  button "New secret for Notes"
+  button "Delete Notes"
+  text "Notes CLI"
+  text "Client ID: notes-cli"
+  text "Comes back to http://127.0.0.1/callback"
+  button "Delete Notes CLI"
+  heading(3) "Register an app"
+  text "Sign people in to an app of yours with their account here."
+  text "App name"
+  textbox "App name" [required=true]
+  text "Redirect URI"
+  textbox "Redirect URI" [required=true]
+  text "Scopes"
+  textbox "Scopes"
+  text "Separate scopes with spaces. An app on a server keeps a secret; one in a browser or on a phone can't, so it registers without one and uses PKCE."
+  button "Register with a secret"
+  button "Register without a secret"
+dialog "Confirm it's you"

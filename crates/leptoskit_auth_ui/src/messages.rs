@@ -928,6 +928,97 @@ pub trait Messages: Send + Sync + 'static {
 		format!("Connected {date}")
 	}
 
+	// The apps the person registered, on the Developers page (the `idp`
+	// feature, with the server's developer portal on).
+	fn developers_page(&self) -> String {
+		"Developers".to_owned()
+	}
+	fn developer_apps_title(&self) -> String {
+		"Your apps".to_owned()
+	}
+	fn developer_apps_description(&self) -> String {
+		"Apps of yours that sign people in with their account here. Each person decides what \
+		 one may do."
+			.to_owned()
+	}
+	fn no_developer_apps(&self) -> String {
+		"You haven't registered an app.".to_owned()
+	}
+	fn client_id_detail(&self, client_id: &str) -> String {
+		format!("Client ID: {client_id}")
+	}
+	/// Where an app's sign-in comes back to: one of its redirect URIs.
+	fn app_redirects_to(&self, uri: &str) -> String {
+		format!("Comes back to {uri}")
+	}
+	fn app_may_ask_for(&self, scopes: &str) -> String {
+		format!("May ask for: {scopes}")
+	}
+	fn new_secret(&self) -> String {
+		"New secret".to_owned()
+	}
+	fn new_secret_label(&self, app: &str) -> String {
+		format!("New secret for {app}")
+	}
+	fn delete_app(&self) -> String {
+		"Delete".to_owned()
+	}
+	fn delete_app_label(&self, app: &str) -> String {
+		format!("Delete {app}")
+	}
+	fn confirm_new_secret(&self, app: &str) -> String {
+		format!("The secret {app} has now stops working as soon as there's a new one.")
+	}
+	fn confirm_delete_app(&self, app: &str) -> String {
+		format!(
+			"Delete {app}? Everyone signed in with it is signed out, and it can't sign anyone in again."
+		)
+	}
+	fn app_secret_once(&self, app: &str) -> String {
+		format!("Copy the secret for {app} now: it won't be shown again.")
+	}
+	fn client_id_label(&self) -> String {
+		"Client ID".to_owned()
+	}
+	fn client_secret_label(&self) -> String {
+		"Client secret".to_owned()
+	}
+	fn copied_secret(&self) -> String {
+		"I've copied it".to_owned()
+	}
+	fn register_app_title(&self) -> String {
+		"Register an app".to_owned()
+	}
+	fn register_app_description(&self) -> String {
+		"Sign people in to an app of yours with their account here.".to_owned()
+	}
+	fn app_name_label(&self) -> String {
+		"App name".to_owned()
+	}
+	fn redirect_uri_label(&self) -> String {
+		"Redirect URI".to_owned()
+	}
+	fn app_scopes_label(&self) -> String {
+		"Scopes".to_owned()
+	}
+	fn register_app_hint(&self) -> String {
+		"Separate scopes with spaces. An app on a server keeps a secret; one in a browser or on \
+		 a phone can't, so it registers without one and uses PKCE."
+			.to_owned()
+	}
+	fn app_name_missing(&self) -> String {
+		"Give the app a name.".to_owned()
+	}
+	fn redirect_uri_missing(&self) -> String {
+		"Add the address the app's sign-in comes back to.".to_owned()
+	}
+	fn register_with_secret(&self) -> String {
+		"Register with a secret".to_owned()
+	}
+	fn register_without_secret(&self) -> String {
+		"Register without a secret".to_owned()
+	}
+
 	// The sign-in screen, when it was opened to go somewhere afterwards,
 	// such as back to an app signing in with this one.
 	fn continue_signed_in(&self) -> String {

@@ -407,7 +407,13 @@ developer_portal = true
 apps_per_person = 10
 ```
 
-Signed-in people can then register, change, and delete apps of their own. `leptoskit generate auth --idp` writes a page for it; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
+Signed-in people can then register, change, and delete apps of their own. With the `auth-ui` feature, the drop-in account page has a Developers page for it, after Security: each app with its client ID, where it comes back to and what it may ask for, a form that registers another with or without a secret, and buttons that make a new secret or delete one, each asking first.
+
+```rust
+Account::new().developer_apps().into_view()
+```
+
+`leptoskit generate auth --idp` writes a page for it too; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
 
 - Each person sees only their own apps, and `leptoskit auth idp client list` shows only yours.
 - A portal app is never first-party, never skips consent, and can't introspect other apps' tokens; those stay for apps you register yourself.
