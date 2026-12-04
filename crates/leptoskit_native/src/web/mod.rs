@@ -40,6 +40,7 @@ use crate::element::HandlerEntry;
 
 mod bound;
 mod controls;
+mod keyed;
 mod labels;
 mod motion;
 mod overlay;
@@ -658,7 +659,7 @@ struct NodeParts {
 	text: String,
 	/// What a text-bearing element shows: its text, or its styled runs.
 	content: AnyView,
-	children: Vec<AnyView>,
+	children: keyed::Children,
 	enabled: bool,
 	/// The target of a pressable that renders as a link.
 	href: Option<String>,
@@ -881,6 +882,17 @@ fn render_node(
 
 	let custom_control = semantics::custom_control(kind, props.aria());
 
+	// Each child's key and kind, which match it to the node it had.
+	let slots = element
+		.children
+		.iter()
+		.map(|child| crate::keyed::Slot {
+			key: child.keying.key(),
+			kind: child.kind,
+		})
+		.collect();
+	let recycle = element.keying.recycles();
+
 	#[cfg(feature = "devtools")]
 	let children = {
 		let child_paths = path.children(&element.children);
@@ -915,6 +927,7 @@ fn render_node(
 			render_node(child, inherited, chain_slice, sheets, path, labels)
 		})
 		.collect::<Vec<_>>();
+	let children = keyed::Children::new(slots, children, recycle);
 	let focused = props.focused == Some(true);
 	let scroll = props.scroll_offset.map(scroll_target);
 	let focus_request = props.focus_request.as_ref().map(u64::to_string);
