@@ -73,6 +73,10 @@ pub enum Element {
 	ProviderButton,
 	/// A provider's mark inside its button.
 	ProviderIcon,
+	/// The provider buttons together, one under another.
+	Providers,
+	/// The provider buttons in a row, when they show as marks.
+	ProviderRow,
 	/// "or", between the providers and the form.
 	Divider,
 	/// The lines either side of the divider's text.
@@ -171,6 +175,8 @@ impl Element {
 		Self::LinkButton,
 		Self::ProviderButton,
 		Self::ProviderIcon,
+		Self::Providers,
+		Self::ProviderRow,
 		Self::Divider,
 		Self::DividerLine,
 		Self::DividerText,
@@ -220,12 +226,14 @@ impl Element {
 			| Self::SidebarHeader
 			| Self::Field
 			| Self::Form
+			| Self::Providers
 			| Self::SectionHeader
 			| Self::Menu => "flex-col",
 			Self::Section => "flex-col md:flex-row",
 			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
 			Self::RowHeading => "flex-row flex-wrap items-center",
 			Self::Codes => "flex-row flex-wrap",
+			Self::ProviderRow => "flex-row flex-wrap justify-center",
 			Self::Input | Self::CodeInput => "w-full",
 			Self::Alert | Self::Notice => "flex-row items-start",
 			Self::PrimaryButton
@@ -276,7 +284,12 @@ impl Element {
 		match self {
 			Self::Root => "",
 			Self::DividerLine => "h-px bg-border",
-			Self::SectionBody | Self::PageBody | Self::RowActions | Self::RowHeading => "gap-2",
+			Self::SectionBody
+			| Self::PageBody
+			| Self::RowActions
+			| Self::RowHeading
+			| Self::Providers
+			| Self::ProviderRow => "gap-2",
 			Self::RowText => "gap-0.5",
 			Self::Card => {
 				"gap-6 rounded-card border border-border bg-card p-8 text-card-foreground"
@@ -330,7 +343,7 @@ impl Element {
 			}
 			Self::ProviderIcon => "h-5 w-5",
 			Self::Divider => "gap-3",
-			Self::Footer => "gap-1 text-sm text-muted-foreground",
+			Self::Footer => "gap-4 text-sm text-muted-foreground",
 			Self::FooterLink => {
 				"text-sm font-medium text-card-foreground cursor-pointer hover:opacity-70"
 			}

@@ -2,6 +2,11 @@
 //! Tailwind classes. One screen renders in the browser and as native
 //! widgets on iOS, Android, macOS, Windows, and Linux.
 //!
+//! - **[`SignIn`]**: the sign-in screen, like Clerk's `<SignIn />`. An
+//!   email address and the code emailed to it, which also signs up a new
+//!   address; a passkey; "Continue with …" for each provider; a Solana
+//!   wallet; and the second step for an account with two-step
+//!   verification. [`SecondStep`] shows that step on its own.
 //! - **[`Account`]**: the account page, like Clerk's `<UserProfile />`. A
 //!   Profile page with the person's email addresses, and a Security page
 //!   with their active devices, recent activity, and deleting the account,
@@ -62,6 +67,7 @@ mod messages;
 mod parts;
 mod proof;
 mod screens;
+mod sign_in;
 mod variables;
 
 pub use account::Account;
@@ -80,6 +86,8 @@ pub use messages::provide_messages;
 pub use messages::sentence;
 pub use messages::use_messages;
 pub use screens::provide;
+pub use sign_in::SecondStep;
+pub use sign_in::SignIn;
 pub use variables::IntoColor;
 pub use variables::Role;
 pub use variables::Variables;
