@@ -29,7 +29,7 @@ devtools = ["leptoskit/devtools"]
 
 [dependencies]
 snapshotted_shared = { path = "../snapshotted_shared" }
-leptoskit = { version = "=[version]", default-features = false, features = ["query", "rpc", "auth"] }
+leptoskit = { version = "=[version]", default-features = false, features = ["query", "rpc", "auth", "auth-ui"] }
 leptoskit_router = { version = "=[version]", default-features = false }
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }

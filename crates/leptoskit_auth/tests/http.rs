@@ -758,6 +758,34 @@ async fn signing_out_everywhere_ends_every_session() {
 }
 
 #[tokio::test]
+async fn a_server_without_passwords_or_wallets_says_so_and_has_none_of_their_routes() {
+	let app = app(|builder| builder.sign_in_methods(["email"])).await;
+
+	let passwords: Value = body(app.call("GET", "/auth/password/config", None, None).await).await;
+	assert_eq!(passwords["enabled"], false);
+	let wallets: Value = body(app.call("GET", "/auth/wallets/config", None, None).await).await;
+	assert_eq!(
+		(&wallets["enabled"], &wallets["sign_in"]),
+		(&json!(false), &json!(false))
+	);
+
+	for (method, path) in [
+		("POST", "/auth/password/sign-in"),
+		("POST", "/auth/password"),
+		("GET", "/auth/wallets"),
+		("POST", "/auth/wallets/sign-in/options"),
+		("GET", "/auth/passkeys"),
+	] {
+		let body = (method == "POST").then(|| json!({}));
+		assert_eq!(
+			app.call(method, path, body, None).await.status(),
+			StatusCode::NOT_FOUND,
+			"{method} {path}"
+		);
+	}
+}
+
+#[tokio::test]
 async fn development_has_a_mailbox_and_signs_in_without_codes() {
 	let app = app(|builder| builder.dev_mailbox().dev_sign_in()).await;
 

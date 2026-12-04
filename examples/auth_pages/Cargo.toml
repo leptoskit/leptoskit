@@ -8,10 +8,10 @@ license.workspace = true
 publish = false
 repository.workspace = true
 rust-version.workspace = true
-description = "The screens and routes `leptoskit generate auth --idp` writes, compiled and rendered headlessly so the templates can't drift from the hooks."
+description = "The screens and routes `leptoskit generate auth` writes, ejected with `--idp` and mounted without it, compiled and rendered headlessly so the templates can't drift from the hooks."
 
 [dependencies]
-leptoskit = { workspace = true, features = ["auth", "idp", "query"] }
+leptoskit = { workspace = true, features = ["auth", "auth-ui", "idp", "query"] }
 leptoskit_router = { workspace = true }
 
 [dev-dependencies]

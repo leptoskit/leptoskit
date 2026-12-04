@@ -391,7 +391,7 @@ fn deleted_toggle(
 	path: &str,
 	state: &[(&str, String)],
 	with_deleted: bool,
-) -> HtmlNode {
+) -> html::HtmlElement {
 	let mut params: Vec<(&str, String)> = state
 		.iter()
 		.filter(|(name, _)| *name != "deleted")
@@ -407,7 +407,6 @@ fn deleted_toggle(
 	html::a()
 		.attr("href", links.href(path, &params))
 		.text(label)
-		.into()
 }
 
 fn rows_view(

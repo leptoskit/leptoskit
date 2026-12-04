@@ -3,6 +3,9 @@
 //! breaks them fails here first. The templates are the `--idp` version; the
 //! generator leaves those lines out without the flag. Each route file is a
 //! module of its own here, where the file router would gather them.
+//!
+//! [`mounted`] is the module a plain `leptoskit generate auth` writes in
+//! their place, which mounts `leptoskit::auth_ui`'s drop-in screens.
 
 // The screens are the app's code once written, held to the app's lints
 // rather than to this repository's pedantic ones: they match on a query's
@@ -10,6 +13,10 @@
 #[allow(clippy::manual_let_else, clippy::trivially_copy_pass_by_ref)]
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mod.rs"]
 pub mod auth;
+#[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mounted.rs"]
+pub mod mounted;
+#[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/route_account.rs"]
+pub mod route_account;
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/route_connected_apps.rs"]
 pub mod route_connected_apps;
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/route_consent.rs"]

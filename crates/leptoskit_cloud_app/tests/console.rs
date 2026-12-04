@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 
+use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
 use leptoskit_cloud::server::Control;
@@ -154,6 +155,14 @@ impl Console {
 	}
 
 	async fn start_with_options(github: bool, invite_only: bool) -> Self {
+		Self::start_with(github, invite_only, None).await
+	}
+
+	async fn start_with(
+		github: bool,
+		invite_only: bool,
+		location_headers: Option<EdgeHeaders>,
+	) -> Self {
 		let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
 			.await
@@ -191,6 +200,7 @@ impl Console {
 				rate_limits: leptoskit_cloud::server::RateLimits::default(),
 				distributed_throttle: false,
 				client_ip_header: None,
+				location_headers,
 				shipping: ShippingSettings::default(),
 				invite_only,
 				trial: None,
@@ -539,9 +549,6 @@ const QUERIES_IN_ORDER: &[&str] = &[
 	"rpc:whoami",
 	"rpc:organizations",
 	"leptoskit_idp::client::device_request",
-	"leptoskit_auth::client::identities",
-	"leptoskit_auth::client::passkeys",
-	"leptoskit_auth::client::devices",
 	"rpc:subscription",
 	"rpc:plans",
 	"rpc:usage",
@@ -664,6 +671,59 @@ async fn sign_in_offers_only_the_methods_the_server_set_up() {
 	let github = page.text.find("Continue with GitHub").expect("GitHub");
 	let email = page.text.find("Email me a code").expect("email");
 	assert!(github < email, "GitHub comes first");
+}
+
+#[tokio::test]
+async fn devices_show_the_place_the_edge_says_they_signed_in_from() {
+	let _one = one_server().await;
+	let console = Console::start_with(false, false, Some(EdgeHeaders::cloudflare())).await;
+	console
+		.post_json(
+			"/auth/email/send",
+			&json!({ "email": "ana@example.com" }),
+			None,
+		)
+		.await
+		.expect(204);
+	let mail = console
+		.mailbox
+		.latest_to("ana@example.com")
+		.expect("a code was mailed");
+	let code = mail.subject.rsplit(' ').next().expect("a code").to_owned();
+	let verified = console
+		.client
+		.post(format!("{}/auth/email/verify", console.origin))
+		.header("origin", &console.origin)
+		.header("cf-ipcity", "S%C3%A3o Paulo")
+		.header("cf-ipcountry", "BR")
+		.json(&json!({ "email": "ana@example.com", "code": code }))
+		.send()
+		.await
+		.expect("verify the code");
+	assert_eq!(verified.status().as_u16(), 200);
+	let cookie = verified
+		.headers()
+		.get("set-cookie")
+		.and_then(|value| value.to_str().ok())
+		.and_then(|value| value.split(';').next())
+		.expect("a session cookie")
+		.to_owned();
+
+	let devices = console
+		.send(
+			console
+				.client
+				.get(format!("{}/auth/sessions", console.origin))
+				.header("cookie", &cookie),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		devices[0]["place"],
+		json!({ "city": "São Paulo", "country": "BR" }),
+		"{devices}"
+	);
 }
 
 #[tokio::test]

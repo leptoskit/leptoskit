@@ -7,7 +7,7 @@ text "Manage your account info."
 navigation "Account"
   button "Profile" [current=page]
   button "Security"
-main "Profile"
+region "Profile"
   heading(2) "Profile"
   heading(3) "Email addresses"
   text "Codes and notices about your account go to the primary one."

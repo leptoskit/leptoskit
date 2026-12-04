@@ -32,6 +32,7 @@ use super::ShippingSettings;
 use super::identity::CloudIdentify;
 use super::jobs;
 use super::jobs::Swept;
+use super::leaving::Leaving;
 use super::storage::ObjectStore;
 use super::storage::StorageConfig;
 use crate::OAuthScope;
@@ -159,6 +160,10 @@ pub struct ControlConfig {
 	/// `None` when clients connect directly, and the connection's address
 	/// is used.
 	pub client_ip_header: Option<String>,
+	/// The headers an edge network in front of the control plane says
+	/// where a request came from in, for the devices on the account page.
+	/// `None` shows their address and no place.
+	pub location_headers: Option<leptoskit_auth::EdgeHeaders>,
 	/// Leases, addresses, retention, and the storage cap.
 	pub shipping: ShippingSettings,
 	/// When `true`, new accounts cannot create personal or team organisations
@@ -801,10 +806,9 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
 ///
-/// People can't delete their own accounts here yet: organisations keep
-/// their members without a foreign key, and a personal organisation can
-/// hold projects and billing, so deleting an account must first deal with
-/// those. The console's account page brings that.
+/// People delete their own accounts from the console's account page. Cloud
+/// keeps its members without a foreign key, so [`Leaving`] deals with their
+/// organisations first, or refuses and says what has to happen before.
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
 	let mut methods = vec!["email", "passkey", "wallet"];
 	let mut builder = Auth::builder(db, config.keys.clone())
@@ -812,7 +816,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.origin(origin)
 		.mailer(config.mailer.clone())
 		.email_renderer(super::emails::CloudEmailRenderer)
-		.account_deletion(false)
+		.on_delete_account::<Leaving>()
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),
@@ -832,6 +836,10 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 
 	if let Some(header) = &config.client_ip_header {
 		builder = builder.client_ip_header(header);
+	}
+
+	if let Some(headers) = &config.location_headers {
+		builder = builder.locate(headers.clone());
 	}
 
 	if config.dev.is_some() {

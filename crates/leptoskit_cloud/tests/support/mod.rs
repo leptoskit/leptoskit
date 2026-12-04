@@ -15,6 +15,7 @@ pub mod databases;
 pub mod domains;
 pub mod grants;
 pub mod invites;
+pub mod leaving;
 pub mod limits;
 pub mod notifications;
 pub mod publishing;
@@ -316,6 +317,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 		rate_limits: unlimited(),
 		distributed_throttle: false,
 		client_ip_header: None,
+		location_headers: None,
 		shipping: test_settings(),
 		invite_only: false,
 		trial: None,

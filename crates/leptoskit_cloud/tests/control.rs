@@ -11,6 +11,7 @@ mod support;
 
 use leptoskit_cloud::server::Control;
 use support::grants;
+use support::leaving;
 use support::scenarios;
 use support::waitlist;
 
@@ -67,6 +68,19 @@ async fn the_cli_signs_in_with_the_device_flow() {
 #[tokio::test]
 async fn operators_are_granted_on_the_command_line() {
 	scenarios::operators_are_granted_on_the_command_line(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn deleting_an_account_takes_its_own_organization_and_leaves_others() {
+	leaving::deleting_an_account_takes_its_own_organization_and_leaves_others(
+		&support::app().await,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn an_account_that_must_hand_things_over_first_says_what() {
+	leaving::an_account_that_must_hand_things_over_first_says_what(&support::app().await).await;
 }
 
 /// The CLI's client is registered once, however often the server starts.

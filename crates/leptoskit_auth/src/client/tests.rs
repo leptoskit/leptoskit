@@ -2227,6 +2227,39 @@ async fn a_browser_is_sent_to_the_provider_with_a_binding_cookie() {
 	assert_eq!(refused.error, "signed_out");
 }
 
+#[test]
+fn connecting_a_provider_comes_back_to_the_page_it_started_on() {
+	let start = |redirect_to: Option<&str>| StartProvider {
+		provider: "github".into(),
+		redirect_to: redirect_to.map(Into::into),
+		prompt: None,
+	};
+	let here = || Some("/account".to_owned());
+
+	assert_eq!(
+		protocol::comes_back(start(None), true, here)
+			.redirect_to
+			.as_deref(),
+		Some("/account")
+	);
+	// The app's own place wins, and signing in keeps the server's default.
+	assert_eq!(
+		protocol::comes_back(start(Some("/settings")), true, here)
+			.redirect_to
+			.as_deref(),
+		Some("/settings")
+	);
+	assert_eq!(
+		protocol::comes_back(start(None), false, here).redirect_to,
+		None
+	);
+	// Off the web there's no page to come back to.
+	assert_eq!(
+		protocol::comes_back(start(None), true, || None).redirect_to,
+		None
+	);
+}
+
 #[tokio::test]
 async fn the_passkey_and_provider_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;
