@@ -37,6 +37,9 @@ mod imp {
 	#[derive(Default)]
 	pub struct Frame {
 		pub(super) children: RefCell<Vec<Child>>,
+		/// The index of the child placed last. Layout reports children in
+		/// order, so the next one to place is usually just after it.
+		pub(super) placed: Cell<usize>,
 		pub(super) props: RefCell<NativeProps>,
 		pub(super) extent: Cell<Option<(i32, i32)>>,
 		pub(super) resize: RefCell<Option<ResizeListener>>,
@@ -581,15 +584,21 @@ impl Frame {
 	}
 
 	pub fn position(&self, widget: &impl IsA<gtk::Widget>, rect: graphene::Rect) {
-		if let Some(child) = self
-			.imp()
-			.children
-			.borrow_mut()
-			.iter_mut()
-			.find(|child| child.widget == *widget.as_ref())
-		{
-			child.rect = rect;
+		let imp = self.imp();
+		let mut children = imp.children.borrow_mut();
+		// Start after the child placed last and wrap around: placing the
+		// children of a long list in order then finds each at once.
+		let start = imp.placed.get().saturating_add(1).min(children.len());
+		let found = (start..children.len())
+			.chain(0..start)
+			.find(|&index| children[index].widget == *widget.as_ref());
+
+		if let Some(index) = found {
+			children[index].rect = rect;
+			imp.placed.set(index);
 		}
+
+		drop(children);
 		self.queue_allocate();
 	}
 
