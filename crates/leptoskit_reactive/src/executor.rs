@@ -63,6 +63,23 @@ impl Executor {
 		LOCAL_EXECUTOR.with_borrow_mut(|slot| *slot = Some(Box::new(executor)));
 	}
 
+	/// Installs a thread-local [`LocalCustomExecutor`] only when none is
+	/// currently installed on this thread.
+	///
+	/// Returns `true` when `executor` was installed, or `false` when an
+	/// existing local executor was left in place. Framework defaults such as
+	/// the native guest runtime's built-in pool use this so they do not
+	/// replace a custom executor installed by the application.
+	pub fn try_init_local_custom_executor(executor: impl LocalCustomExecutor) -> bool {
+		LOCAL_EXECUTOR.with_borrow_mut(|slot| {
+			if slot.is_some() {
+				return false;
+			}
+			*slot = Some(Box::new(executor));
+			true
+		})
+	}
+
 	/// Clears the thread-local executor (useful in tests).
 	pub fn clear_local_executor() {
 		LOCAL_EXECUTOR.with_borrow_mut(|slot| *slot = None);
