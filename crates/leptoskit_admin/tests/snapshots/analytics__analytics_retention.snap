@@ -11,15 +11,15 @@ main [main]
       "Add to dashboard"
     button [save-insight]
       "Save"
-    a label="Last 7 days" href=/_leptoskit/admin/analytics/retention?days=7&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up
+    a label="Last 7 days" href=/_leptoskit/admin/analytics/retention?days=7&kind=first&period=week&return=note_created&start=signed_up
       "Last 7 days"
-    a label="Last 14 days" href=/_leptoskit/admin/analytics/retention?days=14&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up
+    a label="Last 14 days" href=/_leptoskit/admin/analytics/retention?days=14&kind=first&period=week&return=note_created&start=signed_up
       "Last 14 days"
-    a label="Last 30 days" href=/_leptoskit/admin/analytics/retention?days=30&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up
+    a label="Last 30 days" href=/_leptoskit/admin/analytics/retention?days=30&kind=first&period=week&return=note_created&start=signed_up
       "Last 30 days"
-    a label="Last 90 days" href=/_leptoskit/admin/analytics/retention?days=90&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up
+    a label="Last 90 days" href=/_leptoskit/admin/analytics/retention?days=90&kind=first&period=week&return=note_created&start=signed_up
       "Last 90 days"
-    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02 current=page
+    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=signed_up&to=2026-11-02 current=page
       "5 Oct – 1 Nov"
     div [builder]
       "People who did"
@@ -28,22 +28,22 @@ main [main]
       button [menu-toggle]
         "Change ▾"
       div [menu-panel] role=menu
-        a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=%24pageview&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=%24pageview&to=2026-11-02
           "$pageview"
           "20"
-        a [menu-item] role=menuitem label="note_created" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="note_created" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=note_created&to=2026-11-02
           "note_created"
           "struct · 11"
-        a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=%24identify&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=%24identify&to=2026-11-02
           "$identify"
           "6"
-        a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=checkout_started&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=checkout_started&to=2026-11-02
           "checkout_started"
           "struct · 4"
-        a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=payment_submitted&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=payment_submitted&to=2026-11-02
           "payment_submitted"
           "struct · 3"
-        a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=checkout_completed&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=checkout_completed&to=2026-11-02
           "checkout_completed"
           "struct · 2"
       "and came back to do"
@@ -52,35 +52,35 @@ main [main]
       button [menu-toggle]
         "Change ▾"
       div [menu-panel] role=menu
-        a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=%24pageview&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=%24pageview&start=signed_up&to=2026-11-02
           "$pageview"
           "20"
-        a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=signed_up&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=signed_up&start=signed_up&to=2026-11-02
           "signed_up"
           "struct · 6"
-        a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=%24identify&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=%24identify&start=signed_up&to=2026-11-02
           "$identify"
           "6"
-        a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=checkout_started&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=checkout_started&start=signed_up&to=2026-11-02
           "checkout_started"
           "struct · 4"
-        a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=payment_submitted&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=payment_submitted&start=signed_up&to=2026-11-02
           "payment_submitted"
           "struct · 3"
-        a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=checkout_completed&amp;start=signed_up&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=checkout_completed&start=signed_up&to=2026-11-02
           "checkout_completed"
           "struct · 2"
       "Counts"
       div role=group label="Counts"
-        a label="First time" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02 current=page
+        a label="First time" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=signed_up&to=2026-11-02 current=page
           "First time"
-        a label="Every time" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=recurring&amp;period=week&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02
+        a label="Every time" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=recurring&period=week&return=note_created&start=signed_up&to=2026-11-02
           "Every time"
       "Period"
       div role=group label="Period"
-        a label="Day" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=day&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02
+        a label="Day" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=day&return=note_created&start=signed_up&to=2026-11-02
           "Day"
-        a label="Week" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02 current=page
+        a label="Week" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=signed_up&to=2026-11-02 current=page
           "Week"
       div [note:retention-cells]
         "Each row is the people who started in that period. Press a cell to see who came back."
@@ -110,25 +110,25 @@ main [main]
           "0%"
         "5 Oct"
         "3"
-        a [retention-cell] label="Show the 3 people from the 5 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 3 people from the 5 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "100%"
-        a [retention-cell] label="Show the 2 people from the 5 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 2 people from the 5 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "67%"
-        a [retention-cell] label="Show the 1 person from the 5 Oct cohort who came back in week 2" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 1 person from the 5 Oct cohort who came back in week 2" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A0%2C%22return_period%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "33%"
         "0%"
         "12 Oct"
         "2"
-        a [retention-cell] label="Show the 2 people from the 12 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A1%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 2 people from the 12 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A1%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "100%"
-        a [retention-cell] label="Show the 1 person from the 12 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A1%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 1 person from the 12 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A1%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "50%"
         "0%"
         "19 Oct"
         "1"
-        a [retention-cell] label="Show the 1 person from the 19 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A2%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 1 person from the 19 Oct cohort who came back in week 0" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A2%2C%22return_period%22%3A0%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "100%"
-        a [retention-cell] label="Show the 1 person from the 19 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A2%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [retention-cell] label="Show the 1 person from the 19 Oct cohort who came back in week 1" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Fretention%3Ffrom%3D2026-10-05%26kind%3Dfirst%26period%3Dweek%26return%3Dnote_created%26start%3Dsigned_up%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22retention%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22start_event%22%3A%22signed_up%22%2C%22return_event%22%3A%22note_created%22%2C%22retention_kind%22%3A%22first_time%22%2C%22period%22%3A%22week%22%7D%2C%22point%22%3A%7B%22point%22%3A%22retention_cell%22%2C%22start_period%22%3A2%2C%22return_period%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "100%"
         "26 Oct"
         "0"

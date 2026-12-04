@@ -34,7 +34,7 @@ div [composer-audience]
     "'news.product' in topics && !(user.plan == 'pro' && has(user.beta))"
     "The grammar the service reads: 'news.sports' in topics, user.plan == 'pro', device.platform == 'apns', has(user.beta), with &&, ||, ! and brackets."
   div [condition]
-    span [condition-text] label="Condition: 'news.product' in topics &amp;&amp; !(user.plan == 'pro' &amp;&amp; has(user.beta))"
+    span [condition-text] label="Condition: 'news.product' in topics && !(user.plan == 'pro' && has(user.beta))"
       "'news.product' in topics && !(user.plan == 'pro' && has(user.beta))"
     button [copy] label="Copy the condition"
       "Copy"

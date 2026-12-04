@@ -11,15 +11,15 @@ main [main]
       "Add to dashboard"
     button [save-insight]
       "Save"
-    a label="Last 7 days" href=/_leptoskit/admin/analytics/funnels?days=7&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;window=14
+    a label="Last 7 days" href=/_leptoskit/admin/analytics/funnels?days=7&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&window=14
       "Last 7 days"
-    a label="Last 14 days" href=/_leptoskit/admin/analytics/funnels?days=14&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;window=14
+    a label="Last 14 days" href=/_leptoskit/admin/analytics/funnels?days=14&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&window=14
       "Last 14 days"
-    a label="Last 30 days" href=/_leptoskit/admin/analytics/funnels?days=30&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;window=14
+    a label="Last 30 days" href=/_leptoskit/admin/analytics/funnels?days=30&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&window=14
       "Last 30 days"
-    a label="Last 90 days" href=/_leptoskit/admin/analytics/funnels?days=90&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;window=14
+    a label="Last 90 days" href=/_leptoskit/admin/analytics/funnels?days=90&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&window=14
       "Last 90 days"
-    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14 current=page
+    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14 current=page
       "5 Oct – 1 Nov"
     div [builder]
       "Steps"
@@ -28,85 +28,85 @@ main [main]
           "1"
           "checkout_started"
           "struct"
-          a label="Remove step 1" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=payment_submitted&amp;s1=checkout_completed&amp;to=2026-11-02&amp;window=14
+          a label="Remove step 1" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=payment_submitted&s1=checkout_completed&to=2026-11-02&window=14
             "×"
         div [step:1]
           "2"
           "payment_submitted"
           "struct"
-          a label="Remove step 2" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=checkout_completed&amp;to=2026-11-02&amp;window=14
+          a label="Remove step 2" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=checkout_completed&to=2026-11-02&window=14
             "×"
         div [step:2]
           "3"
           "checkout_completed"
           "struct"
-          a label="Remove step 3" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;to=2026-11-02&amp;window=14
+          a label="Remove step 3" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&to=2026-11-02&window=14
             "×"
         button [menu-toggle]
           "+ Add step"
         div [menu-panel] role=menu
-          a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=%24pageview&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=%24pageview&to=2026-11-02&window=14
             "$pageview"
             "20"
-          a [menu-item] role=menuitem label="note_created" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=note_created&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="note_created" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=note_created&to=2026-11-02&window=14
             "note_created"
             "struct · 11"
-          a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=signed_up&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=signed_up&to=2026-11-02&window=14
             "signed_up"
             "struct · 6"
-          a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=%24identify&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=%24identify&to=2026-11-02&window=14
             "$identify"
             "6"
-          a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=checkout_started&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=checkout_started&to=2026-11-02&window=14
             "checkout_started"
             "struct · 4"
-          a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=payment_submitted&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=payment_submitted&to=2026-11-02&window=14
             "payment_submitted"
             "struct · 3"
-          a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;s3=checkout_completed&amp;to=2026-11-02&amp;window=14
+          a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&s3=checkout_completed&to=2026-11-02&window=14
             "checkout_completed"
             "struct · 2"
       "Converted within"
       div role=group label="Converted within"
-        a label="1 day" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=1
+        a label="1 day" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=1
           "1 day"
-        a label="7 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=7
+        a label="7 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=7
           "7 days"
-        a label="14 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14 current=page
+        a label="14 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14 current=page
           "14 days"
-        a label="30 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=30
+        a label="30 days" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=30
           "30 days"
       "Order"
       div role=group label="Order"
-        a label="In order" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14 current=page
+        a label="In order" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14 current=page
           "In order"
-        a label="Strictly" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=strict&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a label="Strictly" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=strict&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Strictly"
-        a label="Any order" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=any&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a label="Any order" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=any&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Any order"
       "Breakdown"
       button [menu-toggle]
         "None ▾"
       div [menu-panel] role=menu
-        a [menu-item] role=menuitem label="None" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="None" href=/_leptoskit/admin/analytics/funnels?from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "None"
-        a [menu-item] role=menuitem label="plan (from checkout_started)" href=/_leptoskit/admin/analytics/funnels?by=plan&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="plan (from checkout_started)" href=/_leptoskit/admin/analytics/funnels?by=plan&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "plan (from checkout_started)"
-        a [menu-item] role=menuitem label="seats (from checkout_started)" href=/_leptoskit/admin/analytics/funnels?by=seats&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="seats (from checkout_started)" href=/_leptoskit/admin/analytics/funnels?by=seats&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "seats (from checkout_started)"
-        a [menu-item] role=menuitem label="Channel (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Achannel&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Channel (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Achannel&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Channel (session)"
-        a [menu-item] role=menuitem label="Browser (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Abrowser&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Browser (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Abrowser&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Browser (session)"
-        a [menu-item] role=menuitem label="Operating system (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Aos&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Operating system (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Aos&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Operating system (session)"
-        a [menu-item] role=menuitem label="Device (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Adevice_type&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Device (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Adevice_type&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Device (session)"
-        a [menu-item] role=menuitem label="Referrer (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Areferrer_domain&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Referrer (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Areferrer_domain&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Referrer (session)"
-        a [menu-item] role=menuitem label="UTM source (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Autm_source&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="UTM source (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Autm_source&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "UTM source (session)"
-        a [menu-item] role=menuitem label="Entry page (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Aentry_pathname&amp;from=2026-10-05&amp;order=ordered&amp;s0=checkout_started&amp;s1=payment_submitted&amp;s2=checkout_completed&amp;to=2026-11-02&amp;window=14
+        a [menu-item] role=menuitem label="Entry page (session)" href=/_leptoskit/admin/analytics/funnels?by=session%3Aentry_pathname&from=2026-10-05&order=ordered&s0=checkout_started&s1=payment_submitted&s2=checkout_completed&to=2026-11-02&window=14
           "Entry page (session)"
       div [note:funnel-drop-off]
         "Press the hatched part of a column to see exactly who stopped there."
@@ -126,19 +126,19 @@ main [main]
         "2 of 4 people · median 8m 00s to convert"
       div [funnel-chart] role=img label="1. checkout_started: 4, 2. payment_submitted: 3, 3. checkout_completed: 2"
         "4"
-        a [funnel-step] label="Show the 4 people who reached checkout_started" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [funnel-step] label="Show the 4 people who reached checkout_started" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
         "1. checkout_started"
         "↘ 75.0%"
         "3"
-        a [funnel-drop-off] label="Show the 1 person who dropped off before payment_submitted" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_drop_off%22%2C%22after%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [funnel-drop-off] label="Show the 1 person who dropped off before payment_submitted" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_drop_off%22%2C%22after%22%3A1%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           <vector>
-        a [funnel-step] label="Show the 3 people who reached payment_submitted" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [funnel-step] label="Show the 3 people who reached payment_submitted" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
         "2. payment_submitted"
         "↘ 66.7%"
         "2"
-        a [funnel-drop-off] label="Show the 1 person who dropped off before checkout_completed" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_drop_off%22%2C%22after%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [funnel-drop-off] label="Show the 1 person who dropped off before checkout_completed" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_drop_off%22%2C%22after%22%3A2%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           <vector>
-        a [funnel-step] label="Show the 2 people who reached checkout_completed" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A3%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a [funnel-step] label="Show the 2 people who reached checkout_completed" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ffunnels%3Ffrom%3D2026-10-05%26order%3Dordered%26s0%3Dcheckout_started%26s1%3Dpayment_submitted%26s2%3Dcheckout_completed%26to%3D2026-11-02%26window%3D14&q=%7B%22query%22%3A%7B%22kind%22%3A%22funnels%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22steps%22%3A%5B%22checkout_started%22%2C%22payment_submitted%22%2C%22checkout_completed%22%5D%2C%22window_seconds%22%3A1209600%2C%22order%22%3A%22ordered%22%7D%2C%22point%22%3A%7B%22point%22%3A%22funnel_step%22%2C%22step%22%3A3%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
         "3. checkout_completed"
 aside [drawer-aside] label="Workings"
   div [drawer:funnels] label="Workings: checkout_started → checkout_completed · Funnels insight · live"
