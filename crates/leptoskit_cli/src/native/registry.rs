@@ -208,6 +208,12 @@ pub struct Plugin {
 	pub windows: Option<PlatformRegistration>,
 	pub linux: Option<PlatformRegistration>,
 	pub tui: Option<PlatformRegistration>,
+	/// Platform requirements that apply only when the plugin runs in the
+	/// background: `[package.metadata.leptoskit.runtime.background]`. Merged
+	/// into the plugin's requirements by default, and omitted when the app sets
+	/// `foreground-only = true` under `[native.plugin-options.<name>]`.
+	#[serde(default)]
+	pub background: Option<BackgroundRequirements>,
 	#[serde(skip)]
 	pub directory: PathBuf,
 	#[serde(skip)]
@@ -300,6 +306,29 @@ pub struct AndroidIntentFilter {
 pub struct ApplePod {
 	pub name: String,
 	pub version: Option<String>,
+}
+
+/// Platform requirements that apply only to background operation:
+/// `[package.metadata.leptoskit.runtime.background]`. Merged into the
+/// plugin's top-level requirements unless the app opts out with
+/// `foreground-only = true` under `[native.plugin-options.<name>]`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct BackgroundRequirements {
+	#[serde(default)]
+	pub apple_usage_descriptions: Vec<String>,
+	#[serde(default)]
+	pub apple_background_modes: Vec<String>,
+	#[serde(default)]
+	pub android_permissions: Vec<String>,
+}
+
+impl BackgroundRequirements {
+	fn is_empty(&self) -> bool {
+		self.apple_usage_descriptions.is_empty()
+			&& self.apple_background_modes.is_empty()
+			&& self.android_permissions.is_empty()
+	}
 }
 
 /// Native code needed by a selected plugin, without a registered capability.
@@ -502,6 +531,15 @@ fn resolve_metadata(
 	config: &leptoskit_config::LeptoskitConfig,
 ) -> Result<Registry> {
 	resolve_for_target(metadata, config, None)
+}
+
+#[cfg(test)]
+pub(super) fn apply_options(
+	plugin: &mut Plugin,
+	config: &leptoskit_config::LeptoskitConfig,
+) -> Result<()> {
+	let name = plugin.name.clone();
+	configure_plugin(plugin, config, &name)
 }
 
 /// Resolve the selected plugins. With a target, the plugins it can't run are
@@ -887,6 +925,15 @@ fn validate_plugin(plugin: &Plugin, alias: &str) -> Result<()> {
 
 	validate_apple_background(plugin)?;
 
+	if let Some(background) = &plugin.background {
+		anyhow::ensure!(
+			!background.is_empty(),
+			"runtime.background in plugin {} must declare at least one usage description, \
+			 background mode, or Android permission",
+			plugin.name
+		);
+	}
+
 	if let Some(name) = &plugin.harmonyos_type {
 		anyhow::ensure!(identifier(name, "_"), "invalid ArkTS plugin type");
 	}
@@ -984,7 +1031,12 @@ fn validate_android_paths(plugin: &Plugin) -> Result<()> {
 		);
 	}
 
-	for permission in &plugin.android_permissions {
+	for permission in plugin.android_permissions.iter().chain(
+		plugin
+			.background
+			.iter()
+			.flat_map(|background| &background.android_permissions),
+	) {
 		anyhow::ensure!(type_path(permission, "."), "invalid Android permission");
 	}
 
@@ -1137,7 +1189,12 @@ fn background_mode(value: &str) -> bool {
 }
 
 fn validate_apple_background(plugin: &Plugin) -> Result<()> {
-	for mode in &plugin.apple_background_modes {
+	for mode in plugin.apple_background_modes.iter().chain(
+		plugin
+			.background
+			.iter()
+			.flat_map(|background| &background.apple_background_modes),
+	) {
 		anyhow::ensure!(
 			background_mode(mode),
 			"invalid Apple background mode in plugin {}: {mode}",
@@ -1234,7 +1291,12 @@ fn validate_activity(activity: &AndroidActivity) -> Result<()> {
 }
 
 fn validate_usage_descriptions(plugin: &Plugin) -> Result<()> {
-	for key in &plugin.apple_usage_descriptions {
+	for key in plugin.apple_usage_descriptions.iter().chain(
+		plugin
+			.background
+			.iter()
+			.flat_map(|background| &background.apple_usage_descriptions),
+	) {
 		anyhow::ensure!(
 			key.starts_with("NS")
 				&& key.ends_with("UsageDescription")

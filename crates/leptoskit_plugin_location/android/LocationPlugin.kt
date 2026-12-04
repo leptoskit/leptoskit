@@ -176,16 +176,36 @@ class LocationPlugin(
         return arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
-    /** Whether the manifest declares every permission a prompt would ask for. */
+    /** Permissions declared in the installed app's manifest. */
     @Suppress("DEPRECATION")
+    private fun declaredPermissions(): Array<String> =
+        appContext.packageManager
+            .getPackageInfo(appContext.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions
+            .orEmpty()
+
+    /** Whether the manifest declares every permission a prompt would ask for. */
     private fun requireDeclared(permissions: Array<String>) {
-        val declared =
-            appContext.packageManager
-                .getPackageInfo(appContext.packageName, PackageManager.GET_PERMISSIONS)
-                .requestedPermissions
-                .orEmpty()
+        val declared = declaredPermissions()
 
         if (permissions.any { it !in declared }) throw PluginException(PluginException.INVALID_ARGUMENT)
+    }
+
+    /**
+     * Refuses background requests when the host manifest was generated in
+     * foreground-only mode (without background location permissions).
+     */
+    private fun requireBackgroundDeclared(operation: String) {
+        try {
+            requireBackgroundLocationDeclared(declaredPermissions())
+        } catch (error: PluginException) {
+            Log.w(
+                TAG,
+                "$operation refused: host was generated for foreground-only location; " +
+                    "omit foreground-only from [native.plugin-options.location] to enable background location",
+            )
+            throw error
+        }
     }
 
     /** Waits for the host's answer and reports the scope it left behind. */
@@ -218,6 +238,8 @@ class LocationPlugin(
      */
     private suspend fun requestBackgroundPermission(payload: ByteBuffer): ByteArray {
         if (payload.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
+
+        requireBackgroundDeclared("background permission")
 
         val fine = granted(Manifest.permission.ACCESS_FINE_LOCATION)
         val coarse = granted(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -273,6 +295,10 @@ class LocationPlugin(
 
     /** Starts continuous updates into the bounded buffer. */
     private fun startUpdates(options: UpdateOptions): ByteArray {
+        if (options.background) {
+            requireBackgroundDeclared("background updates")
+        }
+
         if (updating) throw PluginException(PluginException.BUSY)
 
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION) &&
@@ -749,6 +775,28 @@ internal fun permitsLocationDelivery(
     authorized: Boolean,
     precise: Boolean,
 ): Boolean = authorized && (!startedPrecise || precise)
+
+/** Android 14+ permission required for a location-typed foreground service. */
+internal const val FOREGROUND_SERVICE_LOCATION_PERMISSION = "android.permission.FOREGROUND_SERVICE_LOCATION"
+
+/**
+ * Whether the app manifest declares the permissions background location needs.
+ * A foreground-only host omits `ACCESS_BACKGROUND_LOCATION` and
+ * `FOREGROUND_SERVICE_LOCATION`.
+ */
+internal fun backgroundLocationDeclared(declared: Array<String>): Boolean =
+    Manifest.permission.ACCESS_BACKGROUND_LOCATION in declared &&
+        FOREGROUND_SERVICE_LOCATION_PERMISSION in declared
+
+/**
+ * Refuses background location requests when the host manifest was generated
+ * without background location permissions.
+ */
+internal fun requireBackgroundLocationDeclared(declared: Array<String>) {
+    if (!backgroundLocationDeclared(declared)) {
+        throw PluginException(PluginException.UNAVAILABLE)
+    }
+}
 
 /** Fixes a native update buffer keeps before dropping the oldest. */
 internal const val UPDATE_BUFFER_CAPACITY = 64
