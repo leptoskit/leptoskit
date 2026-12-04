@@ -41,11 +41,23 @@ pub(super) fn drain_dirty() -> Vec<i64> {
 	DIRTY.with_borrow_mut(std::mem::take)
 }
 
+/// How many signals a slot follows before a new build of its node starts
+/// it over: a label built again with closures that read other signals each
+/// time would otherwise collect them all.
+const KEPT_SOURCES: usize = 16;
+
+/// The bindings a slot reads.
+struct Reads {
+	text: Option<Binding<String>>,
+	background: Option<Binding<Color>>,
+}
+
 /// The subscription for one bound node.
 pub(super) struct BindingSlot {
 	id: i64,
-	text: Option<Binding<String>>,
-	background: Option<Binding<Color>>,
+	/// Behind a lock because a subscriber must be `Sync`; the guest has one
+	/// thread.
+	reads: Mutex<Reads>,
 	/// Whether the node is listed in [`DIRTY`]. The guest has one thread;
 	/// the flag is atomic because a subscriber must be `Sync`.
 	queued: AtomicBool,
@@ -63,8 +75,10 @@ impl BindingSlot {
 			);
 			Self {
 				id,
-				text: bindings.text.clone(),
-				background: bindings.background.clone(),
+				reads: Mutex::new(Reads {
+					text: bindings.text.clone(),
+					background: bindings.background.clone(),
+				}),
 				queued: AtomicBool::new(false),
 				sources: Mutex::new(Vec::new()),
 				this: subscriber,
@@ -75,8 +89,37 @@ impl BindingSlot {
 	/// Whether this slot subscribed `bindings` rather than the ones an
 	/// earlier build of the node had.
 	pub(super) fn reads(&self, bindings: &Bindings) -> bool {
-		same(self.text.as_ref(), bindings.text.as_ref())
-			&& same(self.background.as_ref(), bindings.background.as_ref())
+		let reads = self.lock_reads();
+		same(reads.text.as_ref(), bindings.text.as_ref())
+			&& same(reads.background.as_ref(), bindings.background.as_ref())
+	}
+
+	/// Follows the bindings a new build of the node made, keeping the
+	/// signals the old ones read: a view built again after every event makes
+	/// new closures that mostly read the same signals, and subscribing them
+	/// afresh each time cost a tap a third more. The caller reads the slot
+	/// next, which subscribes whatever else the new bindings read.
+	pub(super) fn rebind(&self, bindings: &Bindings) {
+		*self.lock_reads() = Reads {
+			text: bindings.text.clone(),
+			background: bindings.background.clone(),
+		};
+
+		let crowded = self
+			.sources
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.len() > KEPT_SOURCES;
+
+		if crowded {
+			self.clear();
+		}
+	}
+
+	fn lock_reads(&self) -> std::sync::MutexGuard<'_, Reads> {
+		self.reads
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
 	}
 
 	/// Whether a signal the bindings read changed since they were read.
@@ -91,10 +134,15 @@ impl BindingSlot {
 	/// depends on, which costs a read and sends nothing.
 	pub(super) fn read(&self) -> (Option<String>, Option<Color>) {
 		self.queued.store(false, Ordering::Relaxed);
+		// The closures run without the lock, so a binding may read anything.
+		let (text, background) = {
+			let reads = self.lock_reads();
+			(reads.text.clone(), reads.background.clone())
+		};
 		self.this.with_observer(|| {
 			(
-				self.text.as_ref().map(Binding::read),
-				self.background.as_ref().map(Binding::read),
+				text.as_ref().map(Binding::read),
+				background.as_ref().map(Binding::read),
 			)
 		})
 	}

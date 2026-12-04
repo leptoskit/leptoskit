@@ -659,18 +659,21 @@ impl Tree {
 				continue;
 			}
 
-			let subscribed = node
-				.binding
-				.as_ref()
-				.filter(|slot| slot.reads(bindings))
-				.cloned();
-			let slot = match subscribed {
-				// Read since its signals last changed, perhaps earlier in
-				// this refresh.
-				Some(slot) if !slot.queued() => continue,
-				Some(slot) => slot,
-				// New, or built again with bindings that may read other
-				// signals.
+			let slot = match node.binding.clone() {
+				Some(slot) if slot.reads(bindings) => {
+					// Read since its signals last changed, perhaps earlier
+					// in this refresh.
+					if !slot.queued() {
+						continue;
+					}
+
+					slot
+				}
+				// Built again with bindings that may read other signals.
+				Some(slot) => {
+					slot.rebind(bindings);
+					slot
+				}
 				None => {
 					let slot = BindingSlot::new(id, bindings);
 					node.binding = Some(std::sync::Arc::clone(&slot));
