@@ -46,6 +46,7 @@ mod overlay;
 #[cfg(feature = "rive")]
 mod rive;
 mod semantics;
+mod sheet;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod shortcuts;
 mod styles;
@@ -306,6 +307,7 @@ pub fn render(mut element: Element) -> AnyView {
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
+	let adopting = sheet::begin();
 	let mut sheets = BTreeMap::new();
 	let mut labels = labels::Labels::default();
 	let mut scan = TreeScan::default();
@@ -319,7 +321,7 @@ pub fn render(mut element: Element) -> AnyView {
 		&labels,
 	);
 	let mut css = crate::Theme::css();
-	let scope = root_scope(&sheets);
+	let scope = render_root_scope(&sheets);
 	let defaults = styles::defaults();
 	let sheets_len: usize = sheets.values().map(String::len).sum();
 	css.reserve(defaults.len() + sheets_len + 96);
@@ -330,8 +332,12 @@ pub fn render(mut element: Element) -> AnyView {
 	)
 	.expect("write to String");
 
-	for sheet in sheets.into_values() {
-		css.push_str(&sheet);
+	if adopting {
+		css.push_str(&sheet::adopt(sheets));
+	} else {
+		for sheet in sheets.into_values() {
+			css.push_str(&sheet);
+		}
 	}
 
 	if scan.wants_focus {
@@ -753,7 +759,9 @@ fn render_node(
 		styles_active,
 	);
 
-	if !sheets.contains_key(&scope) {
+	let classes = class_attribute(&scope, element.classes().classes());
+
+	if !sheets.contains_key(&scope) && !sheet::known(&scope) {
 		let sheet = scoped_sheet(
 			&scope,
 			&base,
@@ -769,7 +777,7 @@ fn render_node(
 		#[cfg(target_arch = "wasm32")]
 		{
 			intern_style(&scope);
-			intern_style(element.classes().classes());
+			intern_style(&classes);
 		}
 	}
 
@@ -779,6 +787,7 @@ fn render_node(
 
 	if let Some(motion_scope) = &motion_scope
 		&& !sheets.contains_key(motion_scope)
+		&& !sheet::known(motion_scope)
 	{
 		let selector = format!("[data-lk-motion=\"{motion_scope}\"]");
 		sheets.insert(
@@ -787,7 +796,9 @@ fn render_node(
 		);
 	}
 
-	if let Some((name, keyframes)) = motion.keyframes {
+	if let Some((name, keyframes)) = motion.keyframes
+		&& !sheet::known(&name)
+	{
 		sheets.entry(name).or_insert(keyframes);
 	}
 
@@ -814,7 +825,6 @@ fn render_node(
 		chain
 	});
 	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
-	let classes = element.classes().classes().to_owned();
 	let kind = element.kind;
 	let mut props = element.props;
 	let id = props.id.take();
@@ -910,7 +920,7 @@ fn render_node(
 	let focus_request = props.focus_request.as_ref().map(u64::to_string);
 	let reveal = props.reveal.map(reveal_target);
 	// Every sheet is in by now: the children's were added above.
-	let render_scope = root.then(|| root_scope(sheets));
+	let render_scope = root.then(|| render_root_scope(sheets));
 	let scroll_chain = chain_slice
 		.iter()
 		.any(|group| {
@@ -1121,6 +1131,17 @@ fn root_scope(sheets: &BTreeMap<String, String>) -> String {
 	short_scope("lk-r", hasher.finish())
 }
 
+/// The root scope of this render. Where the document's sheet holds the
+/// scopes, every render follows the same defaults with the same scope, since
+/// the document's sheet follows them all; otherwise [`root_scope`].
+fn render_root_scope(sheets: &BTreeMap<String, String>) -> String {
+	if sheet::adopting() {
+		short_scope("lk-r", scope_hash(styles::defaults().as_bytes()))
+	} else {
+		root_scope(sheets)
+	}
+}
+
 /// `prefix` and 64 bits of `digest` in hex: unique enough within
 /// one document, and short, since every element carries its scope.
 fn short_scope(prefix: &str, digest: u64) -> String {
@@ -1149,7 +1170,14 @@ fn scoped_sheet(
 	styles_active: bool,
 	motion: &str,
 ) -> String {
-	let selector = format!("[data-lk-style=\"{scope}\"]");
+	// Where the document's sheet holds the scopes, the scope is a class: the
+	// browser finds a class's rules by its name, but tries every rule on an
+	// attribute's name for each element, and a long list adds thousands.
+	let selector = if sheet::adopting() {
+		format!(".{scope}")
+	} else {
+		format!("[data-lk-style=\"{scope}\"]")
+	};
 	let base = if base.is_empty() {
 		String::new()
 	} else {
@@ -1160,6 +1188,18 @@ fn scoped_sheet(
 		classes.css_scoped(&selector),
 		styles::control(&selector, kind, styles_active),
 	)
+}
+
+/// The element's `class`: its own classes, after its scope where the
+/// document's sheet selects scopes by class.
+fn class_attribute(scope: &str, classes: &str) -> String {
+	if !sheet::adopting() {
+		classes.to_owned()
+	} else if classes.is_empty() {
+		scope.to_owned()
+	} else {
+		format!("{scope} {classes}")
+	}
 }
 
 /// The target of a pressable that is a link: an `<a>` the browser can open
