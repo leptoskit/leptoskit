@@ -776,6 +776,13 @@
 						"null"
 					]
 				},
+				"resources": {
+					"description": "Other servers it issues tokens for, such as an MCP server: a path on\nthe issuer's origin, such as `/mcp`, or an https URL. An app that names\none as its `resource` (RFC 8707) gets tokens only that server takes.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
 				"rsa_key_env": {
 					"description": "The environment variable holding an RSA private key, as PEM, for apps\nthat need RS256 ID tokens. Without it every token is ES256.",
 					"type": [

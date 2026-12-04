@@ -3792,6 +3792,11 @@ pub struct AuthIdpConfig {
 	/// issuer.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub audience: Option<String>,
+	/// Other servers it issues tokens for, such as an MCP server: a path on
+	/// the issuer's origin, such as `/mcp`, or an https URL. An app that names
+	/// one as its `resource` (RFC 8707) gets tokens only that server takes.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub resources: Vec<String>,
 	/// The page signed-out people sign in on before an app may sign them in.
 	pub sign_in_page: String,
 	/// The page that asks people whether an app may sign them in.
@@ -3836,6 +3841,7 @@ impl Default for AuthIdpConfig {
 		Self {
 			issuer: None,
 			audience: None,
+			resources: Vec::new(),
 			sign_in_page: "/sign-in".to_owned(),
 			consent_page: "/consent".to_owned(),
 			signed_out_page: "/".to_owned(),

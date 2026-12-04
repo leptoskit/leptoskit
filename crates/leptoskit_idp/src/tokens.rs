@@ -89,6 +89,11 @@ pub struct TokenRequest {
 	/// The app's signed assertion, with `private_key_jwt`.
 	#[serde(default)]
 	pub client_assertion: Option<String>,
+	/// The server the tokens are for (RFC 8707): with a code, a device code
+	/// or a refresh token, the one it was asked for, if named; for an app
+	/// acting as itself, the provider's audience or a server it registered.
+	#[serde(default)]
+	pub resource: Option<String>,
 	/// The RFC 7638 thumbprint of the key of a DPoP proof the request came
 	/// with, already checked: the new access token is bound to it. The
 	/// token endpoint sets it from the `DPoP` header; a form can't.
@@ -102,6 +107,7 @@ impl fmt::Debug for TokenRequest {
 			.field("grant_type", &self.grant_type)
 			.field("client_id", &self.client_id)
 			.field("scope", &self.scope)
+			.field("resource", &self.resource)
 			.field("dpop_jkt", &self.dpop_jkt)
 			.finish_non_exhaustive()
 	}
@@ -121,6 +127,9 @@ pub struct AccessToken {
 	pub subject: String,
 	/// What the token may do.
 	pub scopes: Vec<String>,
+	/// The server it's for: the provider's audience, or the resource the
+	/// app named (RFC 8707).
+	pub audience: String,
 	/// When the person last proved who they are.
 	pub auth_time: Timestamp,
 	/// When it was issued.
@@ -323,6 +332,11 @@ impl Idp {
 			));
 		}
 
+		self.same_target(
+			request.resource.as_deref(),
+			authorization.resource.as_deref(),
+		)?;
+
 		// Signing may create a key, and claims read the app's tables, each on
 		// a connection of its own, so they happen before the transaction holds
 		// one: SQLite in memory has only one.
@@ -363,6 +377,7 @@ impl Idp {
 					authorization.id_token_claims.0.clone(),
 					authorization.auth_time,
 					request.dpop_jkt.as_deref(),
+					authorization.resource.clone(),
 				)
 				.await?;
 			Authorization::update()
@@ -414,9 +429,10 @@ impl Idp {
 /// The refresh grant.
 impl Idp {
 	/// A new refresh-token family for `account`'s sign-in with `client`,
-	/// under their grant. A public app that sent a DPoP proof, whose key is
-	/// `dpop`, gets refresh tokens bound to that key (RFC 9449 §5): a
-	/// confidential app's are bound by its own authentication instead.
+	/// under their grant, whose access tokens are for `resource`, or the
+	/// audience. A public app that sent a DPoP proof, whose key is `dpop`,
+	/// gets refresh tokens bound to that key (RFC 9449 §5): a confidential
+	/// app's are bound by its own authentication instead.
 	#[allow(clippy::too_many_arguments)]
 	pub(crate) async fn start_family(
 		&self,
@@ -427,6 +443,7 @@ impl Idp {
 		id_token_claims: Vec<String>,
 		auth_time: Timestamp,
 		dpop: Option<&str>,
+		resource: Option<String>,
 	) -> Result<Family> {
 		let grant = Grant::query()
 			.filter(|grant| grant.account_id.eq(account) & grant.client_id.eq(client.id))
@@ -445,6 +462,7 @@ impl Idp {
 			jkt: dpop
 				.filter(|_| client.auth_method == ClientAuth::None)
 				.map(str::to_owned),
+			resource,
 		}
 		.insert(tx)
 		.await?)
@@ -496,6 +514,8 @@ impl Idp {
 		if family.revoked_at.is_some() || family.expires_at <= now {
 			return Err(invalid());
 		}
+
+		self.same_target(request.resource.as_deref(), family.resource.as_deref())?;
 
 		let scopes = match request.scope.as_deref() {
 			None => family.scopes.0.clone(),
@@ -631,6 +651,8 @@ impl Idp {
 			)));
 		}
 
+		let resource = self.target(request.resource.as_deref())?;
+
 		let signers = self.signers(client).await?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
@@ -654,6 +676,7 @@ impl Idp {
 				expires_at: now + Self::lifetime(self.inner.lifetimes.access)?,
 				revoked_at: None,
 				jkt: None,
+				resource: resource.clone(),
 			}
 			.insert(&tx)
 			.await?;
@@ -724,7 +747,7 @@ impl Idp {
 		let mut access_claims = json!({
 			"iss": self.inner.issuer,
 			"sub": subject,
-			"aud": self.inner.audience,
+			"aud": self.audience_of(family.resource.as_deref()),
 			"client_id": client.client_id,
 			"iat": now.timestamp(),
 			"exp": (now + access_lifetime).timestamp(),
@@ -783,14 +806,45 @@ impl Idp {
 
 /// Reading a token back.
 impl Idp {
-	/// Checks an access token this provider issued: its signature, type,
-	/// issuer, audience and expiry, and that its family is live and its
-	/// person can still sign in. `None` for any token that fails.
+	/// Checks an access token this provider issued for your own API: its
+	/// signature, type, issuer, expiry, that its audience is the provider's
+	/// [audience](crate::IdpBuilder::audience), and that its family is live
+	/// and its person can still sign in. `None` for any token that fails,
+	/// including one for another server, such as an MCP server's.
 	///
 	/// # Errors
 	///
 	/// When the database fails.
 	pub async fn verify_access_token(&self, token: &str) -> Result<Option<AccessToken>> {
+		self.verified_access(token, Audience::Own).await
+	}
+
+	/// Checks an access token as [`Idp::verify_access_token`] does, but for
+	/// `resource`, a server this provider [issues tokens
+	/// for](crate::IdpBuilder::resource), such as `https://myapp.com/mcp`:
+	/// only a token whose audience is that server passes.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	pub async fn verify_access_token_for(
+		&self,
+		token: &str,
+		resource: &str,
+	) -> Result<Option<AccessToken>> {
+		let Some(resource) = crate::resource::canonical(resource) else {
+			return Ok(None);
+		};
+		self.verified_access(token, Audience::Resource(&resource))
+			.await
+	}
+
+	/// Checks an access token whose audience is `audience`.
+	pub(crate) async fn verified_access(
+		&self,
+		token: &str,
+		audience: Audience<'_>,
+	) -> Result<Option<AccessToken>> {
 		let Some(claims) = self.verified_claims(token, ACCESS_TOKEN_TYPE).await? else {
 			return Ok(None);
 		};
@@ -807,10 +861,15 @@ impl Idp {
 			return Ok(None);
 		};
 
-		if text("iss") != Some(self.inner.issuer.as_str())
-			|| text("aud") != Some(self.inner.audience.as_str())
-			|| exp.timestamp() <= now
-		{
+		let Some(aud) = text("aud").filter(|aud| match audience {
+			Audience::Own => *aud == self.inner.audience,
+			Audience::Resource(resource) => *aud == resource,
+			Audience::Any => self.issues_for(aud),
+		}) else {
+			return Ok(None);
+		};
+
+		if text("iss") != Some(self.inner.issuer.as_str()) || exp.timestamp() <= now {
 			return Ok(None);
 		}
 
@@ -839,6 +898,7 @@ impl Idp {
 			client_id: client.client_id,
 			subject: text("sub").unwrap_or_default().to_owned(),
 			scopes: split_scopes(text("scope").unwrap_or_default()),
+			audience: aud.to_owned(),
 			auth_time,
 			issued_at: iat,
 			expires_at: exp,
@@ -1004,7 +1064,7 @@ impl Idp {
 
 		let may_see = |client: &Client| caller.introspection || client.id == caller.id;
 
-		if let Some(access) = self.verify_access_token(token).await? {
+		if let Some(access) = self.verified_access(token, Audience::Any).await? {
 			let Some(client) = self.client(&access.client_id).await? else {
 				return Ok(Introspection::default());
 			};
@@ -1028,7 +1088,7 @@ impl Idp {
 				exp: Some(access.expires_at.timestamp()),
 				iat: Some(access.issued_at.timestamp()),
 				iss: Some(self.inner.issuer.clone()),
-				aud: Some(self.inner.audience.clone()),
+				aud: Some(access.audience),
 				cnf: access.jkt.map(|jkt| json!({ "jkt": jkt })),
 			});
 		}
@@ -1103,6 +1163,18 @@ impl Idp {
 			_ => Ok(None),
 		}
 	}
+}
+
+/// Which audience an access token must name to pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Audience<'a> {
+	/// The provider's own: your API's.
+	Own,
+	/// This resource, canonical.
+	Resource(&'a str),
+	/// Any this provider issues tokens for, for its own endpoints, such as
+	/// `userinfo` and introspection.
+	Any,
 }
 
 /// Signs a token, as the protocol's own error if the key can't.

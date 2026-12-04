@@ -80,6 +80,7 @@ device_page = "/device" # where people enter a CLI's or a TV's code
 | ------------------------ | ---------- | -------------------------------------------------------------------------------------------------- |
 | `issuer`                 | `origin`   | The address apps discover you at. Leave it to `[auth] origin` unless your sign-in lives elsewhere. |
 | `audience`               | the issuer | What access tokens name as their audience: your API's origin, if it isn't the issuer.              |
+| `resources`              | none       | Other servers tokens can be for, such as `"/mcp"` or `"https://api.notes.example"`.                |
 | `sign_in_page`           | `/sign-in` | Where signed-out people sign in first.                                                             |
 | `consent_page`           | `/consent` | Where people answer an app.                                                                        |
 | `signed_out_page`        | `/`        | Where people land after an app signs them out, if it named nowhere it registered.                  |
@@ -219,7 +220,7 @@ The hooks behave the same on every platform. In the browser they send the sessio
 
 ## What the other app does
 
-The other app sees a standard OpenID Connect provider, so any OAuth 2.1 or OIDC client library works. It discovers everything from `https://notes.example/.well-known/openid-configuration`:
+The other app sees a standard OpenID Connect provider, so any OAuth 2.1 or OIDC client library works. It discovers everything from `https://notes.example/.well-known/openid-configuration`, or from `/.well-known/oauth-authorization-server` (RFC 8414), which MCP clients read and which serves the same document:
 
 | Route                                   | Does                                                                                           |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -247,11 +248,20 @@ Apps authenticate to the token endpoints with their secret (HTTP Basic, or in th
 
 `auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
 
+**Asking for a token for one server.** Your provider issues tokens for your API, its `audience`. An app that calls another server of yours, such as an MCP server at `https://notes.example/mcp`, names it as the `resource` (RFC 8707) when it asks, and gets tokens whose `aud` is that server, which your API and every other server refuse. A stolen or leaked token then works only where it was meant to. List the servers in `resources`, as a path on your origin or an `https` URL:
+
+```toml
+[auth.idp]
+resources = ["/mcp"]
+```
+
+The `resource` goes to `/oauth/authorize`, `/oauth/par` or `/oauth/device_authorization`, and the code, device code or refresh token keeps it: the app may repeat it at `/oauth/token`, but can't trade one server's grant for another's tokens. An app acting as itself names it at `/oauth/token`. Spelling doesn't matter (`HTTPS://Notes.Example/mcp/` is `https://notes.example/mcp`), but a server you didn't list, one with a query or a fragment, or a relative path is refused with `invalid_target`. Without a `resource`, tokens are your API's, as before. The server checks a token with `idp.verify_access_token_for(token, "https://notes.example/mcp")`, which takes only tokens for it; `verify_access_token`, and every `#[api]` function, take only your API's. Your provider's own `userinfo` and `/oauth/introspect` read a token for any of them, and introspection's `aud` says which. Discovery lists your API and these servers as `protected_resources`.
+
 **Asking for claims in the ID token.** By default an ID token says only who signed in; the rest comes from `userinfo`. An app that wants, say, the email address in the ID token itself passes the `claims` parameter, such as `{"id_token":{"email":null}}`. Only claims the granted scopes release appear, so asking can't reveal more than `userinfo` would.
 
 The answer to a code carries three tokens:
 
-- **An access token**, a JWT that works for 10 minutes. The app sends it to your API as `Authorization: Bearer …`. Your server checks it on every call, including whether the person has since disconnected the app, and resource servers elsewhere can check its signature against the JWKS.
+- **An access token**, a JWT that works for 10 minutes, for your API or the server the app named. The app sends it to your API as `Authorization: Bearer …`. Your server checks it on every call, including whether the person has since disconnected the app, and resource servers elsewhere can check its signature against the JWKS.
 - **A refresh token**, which trades for a new set before the access token runs out. Each one works once. If one is used twice, someone has a copy, so every token from that sign-in stops working and the app must ask the person again.
 - **An ID token**, with `openid`: a signed statement of who signed in, for the app itself.
 
@@ -470,5 +480,6 @@ Every other way to sign in is off: its routes answer 404, and the sign-in pages 
 ## What isn't there yet
 
 - PKCE is required for every app, including confidential ones. Some older libraries, and the OpenID Foundation's basic certification tests, sign in without it; those can't use your provider yet.
+- A request names one `resource`; RFC 8707 also lets a token be for several servers at once.
 - Binding an authorization code to a DPoP key at `/oauth/authorize` (`dpop_jkt`) and server-provided DPoP nonces.
 - The generated CLI keeps its tokens in a file in your config directory, not in the operating system's keychain.

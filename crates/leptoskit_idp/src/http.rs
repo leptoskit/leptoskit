@@ -65,11 +65,13 @@ use crate::NewApp;
 use crate::OAuthError;
 use crate::TokenRequest;
 use crate::dpop::Expected;
+use crate::tokens::Audience;
 
 /// The routes the layer serves itself, outside the session layer: they
 /// read no cookie, so apps on other sites may call them.
-const ENDPOINTS: [&str; 8] = [
+const ENDPOINTS: [&str; 9] = [
 	"/.well-known/openid-configuration",
+	"/.well-known/oauth-authorization-server",
 	"/oauth/jwks",
 	"/oauth/token",
 	"/oauth/userinfo",
@@ -147,6 +149,7 @@ impl Idp {
 	/// | Route                                   | Does                                  |
 	/// | --------------------------------------- | ------------------------------------- |
 	/// | `GET /.well-known/openid-configuration` | discovery                             |
+	/// | `GET /.well-known/oauth-authorization-server` | the same, as RFC 8414 metadata  |
 	/// | `GET /oauth/jwks`                       | the public signing keys               |
 	/// | `POST /oauth/token`                     | trades codes and refresh tokens       |
 	/// | `GET`/`POST /oauth/userinfo`            | claims about the signed-in person     |
@@ -181,6 +184,7 @@ impl Idp {
 			idp: self.clone(),
 			endpoints: Router::new()
 				.route("/.well-known/openid-configuration", get(discovery))
+				.route("/.well-known/oauth-authorization-server", get(discovery))
 				.route("/oauth/jwks", get(jwks))
 				.route("/oauth/token", post(token))
 				.route("/oauth/userinfo", get(userinfo).post(userinfo))
@@ -308,13 +312,19 @@ where
 			};
 			let scheme = presented.scheme;
 			let path = request.uri().path().to_owned();
-			let access =
-				match check_access(&idp, request.method(), &path, request.headers(), presented)
-					.await
-				{
-					Ok(access) => access,
-					Err(refused) => return Ok(*refused),
-				};
+			let access = match check_access(
+				&idp,
+				Audience::Own,
+				request.method(),
+				&path,
+				request.headers(),
+				presented,
+			)
+			.await
+			{
+				Ok(access) => access,
+				Err(refused) => return Ok(*refused),
+			};
 			let required =
 				leptoskit_rpc::spec::scopes_for(request.method(), &path).unwrap_or_default();
 
@@ -405,12 +415,13 @@ fn dpop_proof(headers: &HeaderMap) -> Result<Option<&str>, IdpError> {
 		.map_err(|_| crate::dpop::invalid("it must be a compact JWT"))
 }
 
-/// Checks the access token a request to `path` presents: its signature and
-/// family, and for a token bound to a key, that it came as `DPoP` with a
-/// proof that key signed for this request. A bound token sent as `Bearer`,
-/// or a bearer token sent as `DPoP`, is refused.
+/// Checks the access token a request to `path` presents: its signature,
+/// family and `audience`, and for a token bound to a key, that it came as
+/// `DPoP` with a proof that key signed for this request. A bound token sent
+/// as `Bearer`, or a bearer token sent as `DPoP`, is refused.
 async fn check_access(
 	idp: &Idp,
+	audience: Audience<'_>,
 	method: &Method,
 	path: &str,
 	headers: &HeaderMap,
@@ -419,7 +430,7 @@ async fn check_access(
 	let scheme = presented.scheme;
 	let refuse = |code: &str| challenge(scheme, StatusCode::UNAUTHORIZED, code, None);
 
-	let access = match idp.verify_access_token(&presented.token).await {
+	let access = match idp.verified_access(&presented.token, audience).await {
 		Ok(Some(access)) => access,
 		Ok(None) => return Err(Box::new(refuse("invalid_token"))),
 		Err(error) => return Err(Box::new(json_error(&error))),
@@ -1009,7 +1020,18 @@ async fn userinfo(State(idp): State<Idp>, method: Method, headers: HeaderMap) ->
 	};
 	let scheme = presented.scheme;
 
-	let access = match check_access(&idp, &method, "/oauth/userinfo", &headers, presented).await {
+	// Any token this provider issued, for whichever server: what it may
+	// read here is what its scopes say.
+	let access = match check_access(
+		&idp,
+		Audience::Any,
+		&method,
+		"/oauth/userinfo",
+		&headers,
+		presented,
+	)
+	.await
+	{
 		Ok(access) => access,
 		Err(refused) => return *refused,
 	};
@@ -1134,6 +1156,8 @@ async fn par(
 struct DeviceForm {
 	#[serde(default)]
 	scope: Option<String>,
+	#[serde(default)]
+	resource: Option<String>,
 	#[serde(flatten)]
 	client: ClientForm,
 }
@@ -1153,7 +1177,11 @@ async fn device_authorization(
 	};
 
 	match idp
-		.authorize_device(&credentials, form.scope.as_deref())
+		.authorize_device(
+			&credentials,
+			form.scope.as_deref(),
+			form.resource.as_deref(),
+		)
 		.await
 	{
 		Ok(device) => no_store(Json(device).into_response()),

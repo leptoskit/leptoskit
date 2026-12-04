@@ -44,18 +44,21 @@ const LOOKUPS: Limit = Limit::new(20, Duration::from_mins(15));
 impl Idp {
 	/// Answers `POST /oauth/device_authorization`: starts a sign-in for a
 	/// device, which shows the user code and polls `/oauth/token` with the
-	/// device code.
+	/// device code. `resource` names the server its tokens are for (RFC
+	/// 8707), when not the provider's audience.
 	///
 	/// # Errors
 	///
 	/// `invalid_client` when the app doesn't authenticate as it registered;
 	/// `unauthorized_client` when it isn't registered for the device flow;
-	/// `invalid_scope` for a scope it may not ask for; or when the database
+	/// `invalid_scope` for a scope it may not ask for; `invalid_target` for
+	/// a resource this provider issues no tokens for; or when the database
 	/// fails.
 	pub async fn authorize_device(
 		&self,
 		credentials: &ClientCredentials,
 		scope: Option<&str>,
+		resource: Option<&str>,
 	) -> Result<DeviceAuthorization> {
 		let client = self.authenticate(credentials).await?;
 
@@ -81,6 +84,7 @@ impl Idp {
 			)));
 		}
 
+		let resource = self.target(resource)?;
 		let now = leptoskit_db::now();
 		let lifetime = Self::lifetime(self.inner.lifetimes.device_code)?;
 		// Codes are kept a day past expiry, so a replayed one still ends what
@@ -101,6 +105,7 @@ impl Idp {
 				device_hash: secrets::hash(&device_code),
 				user_code_hash: secrets::hash(&normalized),
 				scopes: Json(scopes.clone()),
+				resource: resource.clone(),
 				account_id: None,
 				auth_time: None,
 				approved: None,
@@ -258,6 +263,8 @@ impl Idp {
 			));
 		}
 
+		self.same_target(request.resource.as_deref(), device.resource.as_deref())?;
+
 		let too_soon = device
 			.polled_at
 			.is_some_and(|polled| (now - polled).num_seconds() < i64::from(device.interval));
@@ -321,6 +328,7 @@ impl Idp {
 					Vec::new(),
 					auth_time,
 					request.dpop_jkt.as_deref(),
+					device.resource.clone(),
 				)
 				.await?;
 			DeviceCode::update()
