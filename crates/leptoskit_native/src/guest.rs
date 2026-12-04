@@ -9,6 +9,8 @@
 //! native Wasm bundles, never browser bundles.
 
 #[cfg(any(target_arch = "wasm32", test))]
+mod binding;
+#[cfg(any(target_arch = "wasm32", test))]
 mod compare;
 #[cfg(any(target_arch = "wasm32", test))]
 mod region;

@@ -11,9 +11,11 @@
 //! [`Element::text_from`](crate::Element::text_from) and
 //! [`Element::background_from`](crate::Element::background_from) bind one
 //! element's value to a closure that reads a [`RwSignal`]. The host keeps the
-//! node; a refresh reads each binding, sends the nodes whose value actually
-//! changed, and commits once. The change is proportional to the nodes that
-//! changed, and the application writes its state the way it does on the web.
+//! node; a refresh reads again the bindings whose signals changed, sends the
+//! nodes whose value actually changed, and commits once. The change is
+//! proportional to the nodes that changed, and the application writes its
+//! state the way it does on the web. A binding follows the signals it reads:
+//! state kept outside one reaches the screen when the view is built again.
 
 #![allow(
 	clippy::missing_const_for_thread_local,
@@ -136,6 +138,16 @@ impl<T> Binding<T> {
 	/// The current value.
 	pub fn read(&self) -> T {
 		(self.0)()
+	}
+
+	/// Whether `other` is this binding, rather than one made by another
+	/// build of the same element.
+	#[cfg_attr(
+		not(all(feature = "guest", any(target_arch = "wasm32", test))),
+		allow(dead_code, reason = "only the wasm guest runtime calls this")
+	)]
+	pub(crate) fn same(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.0, &other.0)
 	}
 }
 

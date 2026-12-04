@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use super::binding::BindingSlot;
 use super::region::RegionSlot;
 use super::region::drain_dirty;
 use crate::Element;
@@ -35,6 +36,8 @@ struct Node {
 	key: Option<crate::keyed::Key>,
 	/// Whether the element's style is the default, so the host was sent none.
 	default_style: bool,
+	/// The signals the element's bindings read, once a refresh read them.
+	binding: Option<std::sync::Arc<BindingSlot>>,
 }
 
 impl Node {
@@ -56,7 +59,55 @@ struct BuildOp {
 	wire: Option<(u32, u32)>,
 }
 
+/// Up to this many bound nodes, a refresh reads every binding. Reading a
+/// few closures costs less than following the signals they read: the
+/// follower makes every write to those signals queue the node, and every
+/// read of them record it, which the interpreter runs as guest code. A
+/// starter counter's tap cost half again as much. Past it, a refresh reads
+/// only the bindings whose signals changed, so a screen of many labels pays
+/// for the ones that changed rather than for all of them.
+const READ_EVERY_BINDING_UP_TO: usize = 16;
+
 /// The guest retains handlers and the host retains the corresponding wire tree.
+/// The nodes that read application state.
+#[derive(Default)]
+struct Bound {
+	/// Every bound node id, in build order.
+	ids: Vec<i64>,
+	/// Bound node ids built since the last refresh. Once the bindings follow
+	/// their signals, a refresh reads these to subscribe them, and
+	/// afterwards visits a node only when a signal its bindings read
+	/// changes.
+	unread: Vec<i64>,
+}
+
+impl Bound {
+	fn push(&mut self, id: i64) {
+		self.ids.push(id);
+		self.unread.push(id);
+	}
+
+	/// Forgets every bound node, for an update that lists them afresh.
+	fn clear(&mut self) {
+		self.ids.clear();
+		self.unread.clear();
+	}
+
+	fn is_empty(&self) -> bool {
+		self.ids.is_empty()
+	}
+
+	fn len(&self) -> usize {
+		self.ids.len()
+	}
+
+	/// Keeps the nodes `keep` accepts. A refresh skips an unread node that
+	/// left the tree, and an id is never used twice.
+	fn retain(&mut self, keep: impl FnMut(&i64) -> bool) {
+		self.ids.retain(keep);
+	}
+}
+
 #[derive(Default)]
 pub(super) struct Tree {
 	nodes: HashMap<i64, Node, FastHash>,
@@ -70,9 +121,13 @@ pub(super) struct Tree {
 	/// Reusable DFS stack for [`Self::evict_subtree`] and
 	/// [`Self::evict_slice`].
 	evict_stack: Vec<i64>,
-	/// Node ids that read application state: what a refresh visits, so it
-	/// costs the values that changed rather than the size of the tree.
-	bound: Vec<i64>,
+	/// Node ids that read application state.
+	bound: Bound,
+	/// Whether the bound nodes' bindings follow the signals they read, which
+	/// pays off once there are more than [`READ_EVERY_BINDING_UP_TO`].
+	subscribed: bool,
+	/// Whether they ever did, so a follower may be left on a node.
+	followed: bool,
 	/// Shared staging buffer for serialized wire payloads during one commit.
 	wire_arena: Vec<u8>,
 	/// Staged build-order operations for the current `update` or `splice`.
@@ -125,6 +180,51 @@ fn same_style(node: &Node, style: &leptoskit_yoga::Style, default: bool) -> bool
 
 /// Encodes one node's wire payload into `wire_arena` and returns its byte
 /// range.
+/// Puts a bound node's values on it and sends them to the host, when they
+/// changed. Returns whether they did.
+fn send_bound(
+	node: &mut Node,
+	id: i64,
+	text: Option<String>,
+	background: Option<crate::props::Color>,
+	wire_arena: &mut Vec<u8>,
+	host: &mut impl Host,
+) -> bool {
+	let mut changed = false;
+
+	if let Some(text) = text
+		&& node.element.props.text.as_deref() != Some(text.as_str())
+	{
+		node.element.props.text = Some(text);
+		changed = true;
+	}
+
+	if let Some(background) = background
+		&& node.element.props.background != Some(background)
+	{
+		node.element.props.background = Some(background);
+		changed = true;
+	}
+
+	if changed {
+		wire_arena.clear();
+		crate::wire::encode_binary_into(
+			wire_arena,
+			&node.element.props,
+			sent_style(&node.element.style, node.default_style),
+			node.element.classes().classes(),
+			false,
+			None,
+			// The host kept the source from the node's first render.
+			None,
+			None,
+		);
+		host.props(id, wire_arena);
+	}
+
+	changed
+}
+
 fn encode_node_wire(
 	wire_arena: &mut Vec<u8>,
 	element: &Element,
@@ -595,58 +695,24 @@ impl Tree {
 	///
 	/// This is the update path for
 	/// [`Element::text_from`](crate::Element::text_from)
-	/// and [`Element::background_from`](crate::Element::background_from):
-	/// reading each binding is a signal read, and a node is encoded only when
-	/// its value actually differs, so a frame costs the nodes that changed
-	/// rather than every element in the tree.
+	/// and [`Element::background_from`](crate::Element::background_from).
+	/// A refresh of a few bound nodes reads every binding. Past
+	/// [`READ_EVERY_BINDING_UP_TO`], it reads the bindings of the nodes
+	/// built since the last one, which subscribes them, and of the nodes
+	/// whose bindings read a signal that changed since. A node is encoded
+	/// only when its value actually differs.
 	pub(super) fn refresh_reactive(&mut self, host: &mut impl Host) -> bool {
-		let mut changed = false;
+		let subscribe = self.bound.len() > READ_EVERY_BINDING_UP_TO;
 
-		for index in 0..self.bound.len() {
-			let id = self.bound[index];
-			let node = self.nodes.get_mut(&id).expect("every bound id has a node");
-			let text = node.element.bindings().text.as_ref().map(Binding::read);
-			let background = node
-				.element
-				.bindings()
-				.background
-				.as_ref()
-				.map(Binding::read);
-			let mut node_changed = false;
-
-			if let Some(text) = text
-				&& node.element.props.text.as_deref() != Some(text.as_str())
-			{
-				node.element.props.text = Some(text);
-				node_changed = true;
-			}
-
-			if let Some(background) = background
-				&& node.element.props.background != Some(background)
-			{
-				node.element.props.background = Some(background);
-				node_changed = true;
-			}
-
-			if !node_changed {
-				continue;
-			}
-
-			self.wire_arena.clear();
-			crate::wire::encode_binary_into(
-				&mut self.wire_arena,
-				&node.element.props,
-				sent_style(&node.element.style, node.default_style),
-				node.element.classes().classes(),
-				false,
-				None,
-				// The host kept the source from the node's first render.
-				None,
-				None,
-			);
-			host.props(id, &self.wire_arena);
-			changed = true;
+		if subscribe != self.subscribed {
+			self.follow_bindings(subscribe);
 		}
+
+		let changed = if subscribe {
+			self.refresh_followed(host)
+		} else {
+			self.refresh_every_binding(host)
+		};
 
 		if changed {
 			self.wire_arena.clear();
@@ -654,6 +720,105 @@ impl Tree {
 		}
 
 		changed
+	}
+
+	/// Reads every bound node's bindings.
+	fn refresh_every_binding(&mut self, host: &mut impl Host) -> bool {
+		self.bound.unread.clear();
+
+		if self.followed {
+			// A follower left on a node built again without bindings may
+			// still queue it.
+			super::binding::discard_dirty();
+		}
+
+		let mut changed = false;
+
+		for index in 0..self.bound.ids.len() {
+			let id = self.bound.ids[index];
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			let bindings = node.element.bindings();
+			let text = bindings.text.as_ref().map(Binding::read);
+			let background = bindings.background.as_ref().map(Binding::read);
+			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+		}
+
+		changed
+	}
+
+	/// Reads the bindings of the nodes built since the last refresh, which
+	/// subscribes them, and of the nodes whose signals changed since.
+	fn refresh_followed(&mut self, host: &mut impl Host) -> bool {
+		let mut changed = false;
+		let mut visit = std::mem::take(&mut self.bound.unread);
+		super::binding::drain_dirty_into(&mut visit);
+
+		for &id in &visit {
+			// A node evicted since it was listed has nothing to send.
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			let bindings = node.element.bindings();
+
+			if bindings.is_empty() {
+				// Built again without bindings: stop following them.
+				node.binding = None;
+				continue;
+			}
+
+			let (text, background) = match &node.binding {
+				Some(slot) if slot.reads(bindings) => {
+					// Read since its signals last changed, perhaps earlier
+					// in this refresh.
+					if !slot.queued() {
+						continue;
+					}
+
+					slot.read()
+				}
+				// Built again with bindings that may read other signals.
+				Some(slot) => {
+					slot.rebind(bindings);
+					slot.read()
+				}
+				None => {
+					let slot = BindingSlot::new(id, bindings);
+					let values = slot.read();
+					node.binding = Some(slot);
+					values
+				}
+			};
+			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+		}
+
+		// Keep the list's buffer for the next frame's nodes.
+		visit.clear();
+		if self.bound.unread.is_empty() {
+			self.bound.unread = visit;
+		}
+
+		changed
+	}
+
+	/// Starts following the bound nodes' signals, or stops: a screen that
+	/// grew past [`READ_EVERY_BINDING_UP_TO`] subscribes every bound node
+	/// at its next refresh, and one that shrank drops their followers.
+	fn follow_bindings(&mut self, subscribe: bool) {
+		self.subscribed = subscribe;
+		self.followed |= subscribe;
+
+		if subscribe {
+			self.bound.unread.clone_from(&self.bound.ids);
+			return;
+		}
+
+		for id in &self.bound.ids {
+			if let Some(node) = self.nodes.get_mut(id) {
+				node.binding = None;
+			}
+		}
 	}
 
 	/// Reconciles `element` into `self.nodes` in place, reusing existing
@@ -725,15 +890,13 @@ impl Tree {
 			self.evict_subtree(old_id);
 		}
 
-		let id = if let Some(id) = reused {
-			id
-		} else {
+		let id = reused.unwrap_or_else(|| {
 			self.next_id = self
 				.next_id
 				.checked_add(1)
 				.expect("guest node ids exhausted");
 			self.next_id
-		};
+		});
 		self.order.push(id);
 		let op_index = self.build_ops.len();
 		self.build_ops.push(BuildOp {
@@ -821,6 +984,7 @@ impl Tree {
 					children,
 					key,
 					default_style,
+					binding: None,
 				},
 			);
 		} else {
@@ -993,6 +1157,7 @@ impl Tree {
 				children,
 				key,
 				default_style,
+				binding: None,
 			},
 		);
 		id

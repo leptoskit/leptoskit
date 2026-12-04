@@ -63,7 +63,7 @@ pub(super) struct Request {
 
 impl TextSizes {
 	/// Sizes in one generation.
-	const GENERATION: usize = 512;
+	const GENERATION: usize = 2048;
 	/// Bytes of text in one generation, which bounds it when one text is
 	/// measured under many requests.
 	const GENERATION_BYTES: usize = 64 * 1024;
@@ -95,9 +95,7 @@ impl TextSizes {
 	/// Keeps the size measured for `text` under `request`, where a lookup
 	/// of them found none.
 	pub(super) fn insert(&mut self, slot: Slot, text: &str, request: Request, size: Size<f32>) {
-		if self.current.sizes.capacity() == 0 {
-			self.current.sizes.reserve(Self::GENERATION);
-		} else if self.current.sizes.len() >= Self::GENERATION
+		if self.current.sizes.len() >= Self::GENERATION
 			|| self.current.texts.len() >= Self::GENERATION_BYTES
 		{
 			std::mem::swap(&mut self.current, &mut self.previous);
