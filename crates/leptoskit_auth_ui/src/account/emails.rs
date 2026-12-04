@@ -293,6 +293,14 @@ impl EmailsState {
 		self.adding.set(Adding::Closed);
 	}
 
+	/// Starts adding `email`, such as one a connected account gave: sends
+	/// it a code, and asks for it.
+	pub(crate) fn add_address(&self, email: &str) {
+		self.open();
+		self.address.set(email.to_owned());
+		self.send();
+	}
+
 	/// Sends a code to the address typed.
 	fn send(&self) {
 		let email = self.address.get_untracked().trim().to_owned();

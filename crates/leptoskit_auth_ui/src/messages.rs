@@ -30,6 +30,8 @@ use std::sync::LazyLock;
 use leptoskit_auth::DeviceKind;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::EventKind;
+use leptoskit_auth::MergeData;
+use leptoskit_auth::MergeFate;
 use leptoskit_db::Timestamp;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
@@ -131,6 +133,191 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn remove_email_label(&self, email: &str) -> String {
 		format!("Remove {email}")
+	}
+
+	// Connected accounts.
+	fn connected_title(&self) -> String {
+		"Connected accounts".to_owned()
+	}
+	fn connected_description(&self) -> String {
+		"Sign in with these as well as your email address.".to_owned()
+	}
+	fn no_connected(&self) -> String {
+		"No accounts connected yet.".to_owned()
+	}
+	fn connect_provider(&self, provider: &str) -> String {
+		format!("Connect {provider}")
+	}
+	/// Who the person is there, and when it was connected, such as
+	/// "ada@example.com · connected 4 December 2026".
+	fn identity_detail(&self, who: Option<&str>, connected: &str) -> String {
+		match who {
+			Some(who) => format!("{who} · connected {connected}"),
+			None => format!("Connected {connected}"),
+		}
+	}
+	fn disconnect(&self) -> String {
+		"Disconnect".to_owned()
+	}
+	fn disconnect_label(&self, provider: &str) -> String {
+		format!("Disconnect {provider}")
+	}
+	/// Offers to add an address a provider gave but doesn't vouch for.
+	fn add_provider_email(&self, email: &str) -> String {
+		format!("Add {email}")
+	}
+	fn provider_linked(&self) -> String {
+		"It's connected.".to_owned()
+	}
+	fn provider_already_linked(&self) -> String {
+		"That account was already connected.".to_owned()
+	}
+	/// Connecting a provider failed with the error code `code`.
+	fn provider_failed(&self, code: &str) -> String {
+		match code {
+			"cancelled" | "access_denied" => "Connecting was cancelled.",
+			"sign_in_expired" => "That took too long. Try again.",
+			"unknown_provider" => "That sign-in isn't set up.",
+			_ => "Connecting that account didn't work. Try again.",
+		}
+		.to_owned()
+	}
+
+	// Merging another account in.
+	/// When connecting found another account; `wallet` when it was a
+	/// wallet.
+	fn merge_title(&self, wallet: bool) -> String {
+		if wallet {
+			"That wallet already has its own account"
+		} else {
+			"You already have another account here"
+		}
+		.to_owned()
+	}
+	/// When the other account was made, and what merging moves here.
+	fn merge_description(&self, created: &str, moves: &[String]) -> String {
+		format!(
+			"It was created on {created}. Merging moves its sign-in methods here ({}) and \
+			 deletes it. This can't be undone.",
+			moves.join(", ")
+		)
+	}
+	fn merge_passkeys(&self, count: u32) -> String {
+		match count {
+			1 => "1 passkey".to_owned(),
+			count => format!("{count} passkeys"),
+		}
+	}
+	fn merge_bring_data(&self) -> String {
+		"Bring its data here".to_owned()
+	}
+	fn merge_move_login(&self) -> String {
+		"Move only how it signs in".to_owned()
+	}
+	fn merge_drops_data(&self) -> String {
+		"Its data is deleted with it.".to_owned()
+	}
+	fn merge_no_data(&self) -> String {
+		"It has no data here to bring.".to_owned()
+	}
+	/// What bringing its data does to one kind of thing, such as "Moves 12
+	/// posts.".
+	fn merge_data(&self, data: &MergeData) -> String {
+		let what = format!("{} {}", data.count, data.label);
+		match data.fate {
+			MergeFate::Moves => format!("Moves {what}."),
+			MergeFate::MovesUnlessDuplicate => {
+				format!("Moves {what}, except what you already have.")
+			}
+			MergeFate::NewestStays => format!("Keeps the newer of the two {}.", data.label),
+			MergeFate::Dropped => format!("Drops {what}, since yours stay."),
+			MergeFate::AppDecides => format!("Combines {what} with yours."),
+		}
+	}
+	fn merge_code_label(&self) -> String {
+		"A code from the other account's authenticator app, or one of its backup codes".to_owned()
+	}
+	fn merge_use_passkey(&self) -> String {
+		"Use its passkey".to_owned()
+	}
+	fn merge_accounts(&self) -> String {
+		"Merge accounts".to_owned()
+	}
+	fn merge_needs_factor(&self) -> String {
+		"Enter a code from the other account's authenticator app, or use its passkey.".to_owned()
+	}
+	fn merged(&self) -> String {
+		"The accounts are merged.".to_owned()
+	}
+
+	// Wallets.
+	fn wallets_title(&self) -> String {
+		"Wallets".to_owned()
+	}
+	fn wallets_description(&self) -> String {
+		"Link a Solana wallet to show it's yours. Your wallet signs a message for this site, and \
+		 nothing is sent on-chain. Linked wallets stay private unless you show them."
+			.to_owned()
+	}
+	fn wallet_public(&self, public: bool) -> String {
+		if public { "Public" } else { "Private" }.to_owned()
+	}
+	fn wallet_can_sign_in(&self) -> String {
+		"Can sign in".to_owned()
+	}
+	fn show_wallet(&self) -> String {
+		"Show".to_owned()
+	}
+	fn hide_wallet(&self) -> String {
+		"Hide".to_owned()
+	}
+	fn show_wallet_label(&self, wallet: &str, shown: bool) -> String {
+		if shown {
+			format!("Hide {wallet} from your profile")
+		} else {
+			format!("Show {wallet} on your profile")
+		}
+	}
+	fn wallet_sign_in(&self, on: bool) -> String {
+		if on {
+			"Stop signing in"
+		} else {
+			"Sign in with it"
+		}
+		.to_owned()
+	}
+	fn wallet_sign_in_label(&self, wallet: &str, on: bool) -> String {
+		if on {
+			format!("Stop signing in with {wallet}")
+		} else {
+			format!("Sign in with {wallet}")
+		}
+	}
+	fn unlink(&self) -> String {
+		"Unlink".to_owned()
+	}
+	fn unlink_label(&self, wallet: &str) -> String {
+		format!("Unlink {wallet}")
+	}
+	fn link_wallet(&self, app: &str) -> String {
+		format!("Link {app}")
+	}
+	fn waiting_for_wallet(&self) -> String {
+		"Waiting for your wallet…".to_owned()
+	}
+	fn no_wallet_apps(&self) -> String {
+		"Install a Solana wallet, such as Phantom or Solflare, to link one here.".to_owned()
+	}
+	fn wallets_unsupported(&self) -> String {
+		"Linking a wallet works in the browser for now.".to_owned()
+	}
+	fn wallet_linked(&self, again: bool) -> String {
+		if again {
+			"That wallet was already linked."
+		} else {
+			"It's linked."
+		}
+		.to_owned()
 	}
 
 	// Password.

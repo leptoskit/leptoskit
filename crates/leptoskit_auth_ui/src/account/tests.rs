@@ -11,6 +11,7 @@ use leptos::prelude::Set;
 use leptos::prelude::untrack;
 use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::client;
 use leptoskit_native::NativeKind;
 use leptoskit_native::components::Text;
@@ -60,7 +61,10 @@ fn session() -> Value {
 }
 
 /// What the cache holds before the page is drawn.
-#[allow(clippy::struct_excessive_bools, reason = "each is one fact about the account")]
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "each is one fact about the account"
+)]
 struct World {
 	signed_in: bool,
 	passkeys: u32,
@@ -69,6 +73,12 @@ struct World {
 	passwords: bool,
 	/// Whether the person has one.
 	password: bool,
+	/// Whether the server takes wallets.
+	wallets: bool,
+	/// The wallet apps the device offers.
+	wallet_apps: Value,
+	/// Another account of the person's, found by connecting.
+	merge: Value,
 	activity: Value,
 }
 
@@ -80,6 +90,9 @@ impl Default for World {
 			totp: true,
 			passwords: true,
 			password: false,
+			wallets: true,
+			wallet_apps: json!([{ "name": "Phantom", "icon": "data:,", "sign_in": true }]),
+			merge: Value::Null,
 			activity: json!([
 				{
 					"id": "00000000-0000-4000-8000-0000000000e2",
@@ -143,6 +156,64 @@ impl World {
 			})
 			.collect();
 		cache.set_query_data(&client::passkeys(), (), from(Value::Array(passkeys)));
+		cache.set_query_data(
+			&client::identities(),
+			(),
+			from(json!([
+				{
+					"id": "00000000-0000-4000-8000-0000000000c1",
+					"provider": "google",
+					"provider_name": "Google",
+					"name": "Ada Lovelace",
+					"email": "ada@example.com",
+					"email_confirmed": true,
+					"created_at": "2026-11-18T09:00:00Z",
+					"last_used_at": "2026-12-03T09:00:00Z",
+				},
+				{
+					"id": "00000000-0000-4000-8000-0000000000c2",
+					"provider": "github",
+					"provider_name": "GitHub",
+					"name": null,
+					"email": "ada@users.example",
+					"email_confirmed": false,
+					"created_at": "2026-11-25T09:00:00Z",
+					"last_used_at": null,
+				},
+			])),
+		);
+		cache.set_query_data(
+			&client::providers(),
+			(),
+			from(json!([
+				{ "id": "google", "name": "Google" },
+				{ "id": "github", "name": "GitHub" },
+				{ "id": "apple", "name": "Apple" },
+			])),
+		);
+		cache.set_query_data(&client::merge_offer(), (), from(self.merge.clone()));
+		cache.set_query_data(
+			&client::wallet_settings(),
+			(),
+			from(json!({ "enabled": self.wallets, "sign_in": true, "chain_id": "solana:mainnet" })),
+		);
+		cache.set_query_data(
+			&client::wallets(),
+			(),
+			from(json!([
+				{
+					"id": "00000000-0000-4000-8000-0000000000d1",
+					"chain": "solana",
+					"address": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+					"label": null,
+					"can_sign_in": true,
+					"is_public": false,
+					"verified_at": "2026-11-30T09:00:00Z",
+					"last_proved_at": "2026-11-30T09:00:00Z",
+				},
+			])),
+		);
+		cache.set_query_data(&client::wallet_apps(), (), from(self.wallet_apps.clone()));
 		cache.set_query_data(
 			&client::emails(),
 			(),
@@ -431,6 +502,123 @@ fn new_backup_codes_show_once() {
 	screen.tap(NativeKind::Button, "I've saved them");
 	assert!(!screen.has(&Finder::text("K7QMR-2XDPA")));
 	assert!(screen.has(&Finder::text("10 left. Each one works once.")));
+}
+
+#[test]
+fn an_unvouched_address_from_a_provider_can_be_added() {
+	let screen = Screen::open(&World::default(), Account::new);
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Add ada@users.example")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Add ada@example.com")));
+}
+
+#[test]
+fn a_failed_connection_says_why() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen
+		.state()
+		.connected
+		.outcome
+		.set(Some(ProviderOutcome::Failed("cancelled".to_owned())));
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::text("Connecting was cancelled.")));
+}
+
+#[test]
+fn another_account_can_be_merged_in() {
+	let world = World {
+		merge: json!({
+			"provider": "github",
+			"created_at": "2026-10-01T09:00:00Z",
+			"emails": ["ada@users.example"],
+			"identities": ["GitHub"],
+			"passkeys": 2,
+			"wallets": [],
+			"data": [
+				{ "label": "posts", "count": 12, "fate": "moves" },
+				{ "label": "drafts", "count": 3, "fate": "dropped" },
+			],
+			"second_factor": ["totp", "passkey"],
+			"modes": ["bring_data", "move_login"],
+			"expires_in": 600,
+		}),
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+
+	assert_snapshot!(screen.tester.semantics());
+
+	let bring = Finder::role(NativeKind::Pressable, "Bring its data here");
+	let pressed = |screen: &Screen, finder: &Finder| {
+		screen
+			.tester
+			.find(finder)
+			.expect("the choice")
+			.props
+			.aria()
+			.pressed
+	};
+	assert_eq!(
+		pressed(&screen, &bring),
+		Some(leptoskit_native::Tristate::True)
+	);
+
+	screen
+		.tester
+		.tap(&Finder::role(
+			NativeKind::Pressable,
+			"Move only how it signs in",
+		))
+		.expect("choosing");
+	assert_eq!(
+		pressed(&screen, &bring),
+		Some(leptoskit_native::Tristate::False)
+	);
+}
+
+#[test]
+fn wallets_show_whether_they_are_public_and_sign_in() {
+	let screen = Screen::open(&World::default(), Account::new);
+
+	assert!(screen.has(&Finder::text("7xKX…gAsU")));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Show 7xKX…gAsU on your profile"
+	)));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Stop signing in with 7xKX…gAsU"
+	)));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Link Phantom")));
+}
+
+#[test]
+fn wallets_follow_the_server_and_the_device() {
+	let world = World {
+		wallets: false,
+		..World::default()
+	};
+	let screen = Screen::open(&world, Account::new);
+	assert!(!screen.has(&Finder::text("Wallets")));
+
+	let world = World {
+		wallet_apps: json!([]),
+		..World::default()
+	};
+	let screen = Screen::open(&world, Account::new);
+	assert!(screen.has(&Finder::text(
+		"Install a Solana wallet, such as Phantom or Solflare, to link one here."
+	)));
+}
+
+#[test]
+fn the_app_adds_its_profile_details() {
+	let screen = Screen::open(&World::default(), || {
+		Account::new().profile_details(|| Text("Ada Lovelace"))
+	});
+
+	assert!(screen.has(&Finder::text("Ada Lovelace")));
 }
 
 #[test]

@@ -1,0 +1,288 @@
+//! Merging another account in: when connecting a provider or a wallet, or
+//! adding an address, found another account of the person's, what merging
+//! would move, and doing it.
+
+use leptos::prelude::Get;
+use leptos::prelude::GetUntracked;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::Factor;
+use leptoskit_auth::MergeMode;
+use leptoskit_auth::MergeOffer;
+use leptoskit_auth::client::MergeInput;
+use leptoskit_auth::client::cancel_merge;
+use leptoskit_auth::client::merge_accounts;
+use leptoskit_auth::client::merge_offer;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::components::Alert;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Pressable;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::ErrorArgs;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
+use leptoskit_query::use_mutation;
+use leptoskit_query::use_query_with;
+
+use crate::Element as Part;
+use crate::Messages;
+use crate::parts::field;
+use crate::parts::problem;
+use crate::parts::section;
+use crate::proof::Proof;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// What went wrong with merging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Problem {
+	/// The other account has two-step verification, and neither a code
+	/// nor its passkey came.
+	NeedsFactor,
+	/// The server refused.
+	Refused(ErrorResponse),
+}
+
+/// The merge offer's state.
+#[derive(Clone, Copy)]
+pub(crate) struct MergeState {
+	proof: Proof,
+	offer: QueryHandle<Option<MergeOffer>, ErrorResponse>,
+	merge: MutationHandle<MergeInput, (), ErrorResponse>,
+	cancel: MutationHandle<(), (), ErrorResponse>,
+	mode: RwSignal<Option<MergeMode>>,
+	code: RwSignal<String>,
+	merged: RwSignal<bool>,
+	problem: RwSignal<Option<Problem>>,
+}
+
+impl MergeState {
+	pub(crate) fn new(proof: Proof, enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		Self {
+			proof,
+			offer: use_query_with(
+				merge_offer(),
+				|| (),
+				QueryObserverOptions::default().with_enabled(enabled),
+			),
+			merge: use_mutation(merge_accounts()),
+			cancel: use_mutation(cancel_merge()),
+			mode: RwSignal::new(None),
+			code: RwSignal::new(String::new()),
+			merged: RwSignal::new(false),
+			problem: RwSignal::new(None),
+		}
+	}
+
+	/// The offer, while there is one, or that the accounts merged.
+	pub(crate) fn view(&self) -> Option<Element> {
+		let appearance = use_appearance();
+		let messages = use_messages();
+
+		let Some(offer) = self.offer.data().flatten() else {
+			return self
+				.merged
+				.get()
+				.then(|| Status(messages.merged()).class(appearance.class(Part::Notice)));
+		};
+
+		let this = *self;
+		let merging = self.merge.is_pending();
+		let needs_code = offer
+			.second_factor
+			.iter()
+			.any(|factor| matches!(factor, Factor::Totp | Factor::RecoveryCode));
+		let needs_passkey = offer.second_factor.contains(&Factor::Passkey);
+		let mode = self.mode(&offer);
+		let mut moves = offer.emails.clone();
+		moves.extend(offer.identities.iter().cloned());
+		moves.extend(offer.wallets.iter().map(|wallet| short(wallet.as_str())));
+		if offer.passkeys > 0 {
+			moves.push(messages.merge_passkeys(offer.passkeys));
+		}
+
+		let mut body = Vec::new();
+
+		if offer.modes.len() > 1 {
+			body.push(
+				View()
+					.class(appearance.class(Part::Form))
+					.children(offer.modes.iter().map(|&choice| {
+						let chosen = choice == mode;
+						let label = match choice {
+							MergeMode::BringData => messages.merge_bring_data(),
+							MergeMode::MoveLogin => messages.merge_move_login(),
+						};
+						let detail = detail(messages.as_ref(), &offer, choice);
+						let pick = self.mode;
+
+						Pressable(label.clone())
+							.aria_pressed(chosen)
+							.aria_description(detail.clone())
+							.on_press(move || pick.set(Some(choice)))
+							.class(appearance.class(if chosen {
+								Part::ChoiceSelected
+							} else {
+								Part::Choice
+							}))
+							.child(Text(label).class(appearance.class(Part::RowTitle)))
+							.child(Text(detail).class(appearance.class(Part::RowDetail)))
+					})),
+			);
+		} else {
+			body.push(
+				Text(detail(messages.as_ref(), &offer, mode)).class(appearance.class(Part::Hint)),
+			);
+		}
+
+		if needs_code {
+			let code = self.code;
+			let label = messages.merge_code_label();
+			body.push(field(
+				label.clone(),
+				TextInput()
+					.aria_label(label)
+					.keyboard(Keyboard::Text)
+					.autocomplete("one-time-code")
+					.value(code.get_untracked())
+					.on_change(move |text| code.set(text.to_owned()))
+					.class(appearance.class(Part::CodeInput)),
+			));
+		}
+
+		body.extend(match self.problem.get() {
+			Some(Problem::NeedsFactor) => {
+				Some(Alert(messages.merge_needs_factor()).class(appearance.class(Part::Alert)))
+			}
+			Some(Problem::Refused(error)) => problem(Some(error)),
+			None => None,
+		});
+
+		body.push(
+			View()
+				.class(appearance.class(Part::RowActions))
+				.child(
+					Button(if merging {
+						messages.working()
+					} else {
+						messages.merge_accounts()
+					})
+					.enabled(!merging)
+					.aria_busy(merging)
+					.on_press(move || this.merge(false))
+					.class(appearance.class(Part::DangerButton)),
+				)
+				.children(needs_passkey.then(|| {
+					Button(messages.merge_use_passkey())
+						.enabled(!merging)
+						.on_press(move || this.merge(true))
+						.class(appearance.class(Part::SecondaryButton))
+				}))
+				.child(
+					Button(messages.cancel())
+						.enabled(!merging)
+						.on_press(move || this.drop_offer())
+						.class(appearance.class(Part::LinkButton)),
+				),
+		);
+
+		Some(section(
+			messages.merge_title(offer.provider == "solana"),
+			messages.merge_description(&messages.date(offer.created_at), &moves),
+			body,
+		))
+	}
+
+	/// The mode the person chose, or the offer's first, which brings the
+	/// data along when the app allows it.
+	fn mode(&self, offer: &MergeOffer) -> MergeMode {
+		self.mode
+			.get()
+			.filter(|mode| offer.modes.contains(mode))
+			.or_else(|| offer.modes.first().copied())
+			.unwrap_or(MergeMode::MoveLogin)
+	}
+
+	/// Merges the other account in, with its code or passkey when it has
+	/// two-step verification.
+	fn merge(&self, passkey: bool) {
+		if self.merge.is_pending() {
+			return;
+		}
+		let Some(offer) = self.offer.data().flatten() else {
+			return;
+		};
+		let this = *self;
+		let code = self.code.get_untracked().trim().to_owned();
+		let mode = self.mode(&offer);
+		let other_has_factor = !offer.second_factor.is_empty();
+		self.problem.set(None);
+		self.merge.mutate_with(
+			MergeInput {
+				mode: Some(mode),
+				confirm: true,
+				code: (!code.is_empty()).then_some(code),
+				passkey,
+			},
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.code.set(String::new());
+					this.merged.set(true);
+				})
+				.on_error(move |args: ErrorArgs<ErrorResponse, MergeInput, ()>| {
+					let missing = args.error.error == "step_up_required"
+						&& other_has_factor
+						&& !passkey && args.variables.code.is_none();
+
+					if missing {
+						this.problem.set(Some(Problem::NeedsFactor));
+					} else if args.error.error != "cancelled"
+						&& !this.proof.refused(&args.error, move || this.merge(passkey))
+					{
+						this.problem.set(Some(Problem::Refused(args.error)));
+					}
+				}),
+		);
+	}
+
+	fn drop_offer(&self) {
+		self.code.set(String::new());
+		self.problem.set(None);
+		self.cancel.mutate(());
+	}
+}
+
+/// What a mode does with the other account's data.
+fn detail(messages: &dyn Messages, offer: &MergeOffer, mode: MergeMode) -> String {
+	match mode {
+		MergeMode::MoveLogin => messages.merge_drops_data(),
+		MergeMode::BringData if offer.data.is_empty() => messages.merge_no_data(),
+		MergeMode::BringData => offer
+			.data
+			.iter()
+			.map(|data| messages.merge_data(data))
+			.collect::<Vec<_>>()
+			.join(" "),
+	}
+}
+
+/// A long address as its first and last four characters, such as
+/// "7xKX…gAsU".
+pub(crate) fn short(address: &str) -> String {
+	let characters: Vec<char> = address.chars().collect();
+
+	if characters.len() <= 10 {
+		return address.to_owned();
+	}
+
+	let start: String = characters[..4].iter().collect();
+	let end: String = characters[characters.len() - 4..].iter().collect();
+	format!("{start}…{end}")
+}
