@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Writes sign-in screens into this app: an email-and-code sign-in screen and a "where you're signed in" screen, on the headless auth client, so they work on the web and in native apps.
+Puts sign-in screens in this app: the drop-in sign-in screen, account page, and user button from `leptoskit::auth_ui`, mounted from `src/auth/mod.rs`, where you restyle them with Tailwind classes. They work on the web and in native apps.
 
 Also adds `[auth]` to leptoskit.toml, the leptoskit features the screens use, the file router's routes when the app has one, and the server's sign-in module when it has a server and a database. Running it again changes nothing; a file you've edited is kept.
 
@@ -13,7 +13,10 @@ Options:
           Select a named target from the root leptoskit.toml
 
       --idp
-          Also the "Sign in with your app" screens: consent, entering a device's code, connected apps, and the developer portal, with `[auth.idp]` and the provider's builder on the server
+          Also the "Sign in with your app" screens: consent, entering a device's code, connected apps, and the developer portal, with `[auth.idp]` and the provider's builder on the server. Their source is written into the app, as with `--eject`
+
+      --eject
+          Write the screens' source into `src/auth/`, to change every line, in place of the drop-in screens
 
       --force
           Replace files that differ from the templates

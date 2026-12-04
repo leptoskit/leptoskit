@@ -1550,8 +1550,14 @@ impl NativeApp {
 		self.nodes()
 			.into_iter()
 			.find(|&node| {
-				surface.kind(node) == NativeKind::Button
-					&& surface.props(node).text.as_deref() == Some(label)
+				let props = surface.props(node);
+				match surface.kind(node) {
+					NativeKind::Button => props.text.as_deref() == Some(label),
+					// A pressable is named by its label, such as the user
+					// button's "Account menu".
+					NativeKind::Pressable => props.accessibility_label.as_deref() == Some(label),
+					_ => false,
+				}
 			})
 			.unwrap_or_else(|| panic!("no {label:?} button in:\n{}", self.text()))
 	}
@@ -1715,9 +1721,9 @@ fn latest_code(address: &str) -> String {
 /// development mailbox.
 fn sign_in(app: &mut NativeApp, address: &str, email: &str) {
 	app.type_into("you@example.com", email);
-	app.press("Email me a code");
+	app.press("Continue");
 	app.settle();
-	app.assert_text(&format!("Check {email} for a code."));
+	app.assert_text(&format!("We sent a code to {email}."));
 
 	let code = latest_code(address);
 	app.type_into("ABCD-EFGH", &code);
@@ -1726,15 +1732,23 @@ fn sign_in(app: &mut NativeApp, address: &str, email: &str) {
 	app.assert_no_text("Checking whether you're signed in…");
 }
 
+/// Signs out from the user button's menu.
+fn sign_out(app: &mut NativeApp) {
+	app.press("Account menu");
+	app.settle();
+	app.press("Sign out");
+	app.settle();
+}
+
 /// A rate-limited address on a guest with no timer: the screen must keep the
 /// server's message and leave a manual retry usable, not count down time it
 /// cannot measure.
 fn exercise_rate_limit(app: &mut NativeApp, _address: &str) {
 	let email = "rate-limit@example.com";
 	app.type_into("you@example.com", email);
-	app.press("Email me a code");
+	app.press("Continue");
 	app.settle();
-	app.assert_text(&format!("Check {email} for a code."));
+	app.assert_text(&format!("We sent a code to {email}."));
 
 	// The address may ask for five codes; the sixth is refused.
 	for _ in 0..4 {
@@ -1762,7 +1776,7 @@ fn exercise_rate_limit(app: &mut NativeApp, _address: &str) {
 
 	app.press("Use a different address");
 	app.settle();
-	app.assert_text("Email me a code");
+	app.assert_text("Continue");
 }
 
 /// The database scaffold's actual journey: the real optimized guest loads
@@ -1868,7 +1882,7 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	app.start();
 	app.assert_text("Checking whether you're signed in…");
 	app.settle();
-	app.assert_text("Email me a code");
+	app.assert_text("Continue");
 
 	exercise_rate_limit(&mut app, address);
 
@@ -1882,9 +1896,8 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	app.assert_text("ada native note");
 
 	// Signing out drops the screen and its rows.
-	app.press("Sign out");
-	app.settle();
-	app.assert_text("Email me a code");
+	sign_out(&mut app);
+	app.assert_text("Continue");
 	app.assert_no_text("ada native note");
 
 	// Another account starts empty, not with the previous account's rows.
@@ -1908,8 +1921,7 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 		}
 	});
 	assert_eq!(app.held.len(), 1);
-	app.press("Sign out");
-	app.settle();
+	sign_out(&mut app);
 	let late = app.release(0);
 	assert!(
 		matches!(late, Ok(()) | Err(BridgeError::InvalidCall)),
@@ -1917,7 +1929,7 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	);
 	app.settle();
 
-	app.assert_text("Email me a code");
+	app.assert_text("Continue");
 	app.assert_no_text("bob native note");
 
 	// Back as Ada: only Ada's rows, never Bob's.
@@ -1938,8 +1950,7 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	});
 	app.assert_text("Saving…");
 	assert_eq!(app.held.len(), 1);
-	app.press("Sign out");
-	app.settle();
+	sign_out(&mut app);
 	let late = app.release(0);
 
 	assert!(
@@ -1947,7 +1958,7 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 		"a late save reply: {late:?}"
 	);
 	app.settle();
-	app.assert_text("Email me a code");
+	app.assert_text("Continue");
 	app.assert_no_text("late ada note");
 
 	// Bob again: no Ada rows, and the app still handles events after the late

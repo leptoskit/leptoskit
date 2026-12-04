@@ -175,6 +175,15 @@ impl Screens {
 			.child(View().class("flex-1 items-center").child(body))
 	}
 
+	/// The signed-in person's account: where they're signed in, then their
+	/// security settings, as an `/account` route shows it.
+	pub fn account(&self) -> Element {
+		View()
+			.class("w-full items-center gap-6")
+			.child(self.devices.screen())
+			.child(self.security.screen())
+	}
+
 	/// Who's signed in, and the way to their devices, their security
 	/// settings, and out.
 	fn account_bar(&self) -> Element {

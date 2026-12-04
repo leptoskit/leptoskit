@@ -573,9 +573,10 @@ pub enum GenerateCommand {
 		#[arg(long)]
 		bridge_path: Option<String>,
 	},
-	/// Writes sign-in screens into this app: an email-and-code sign-in
-	/// screen and a "where you're signed in" screen, on the headless auth
-	/// client, so they work on the web and in native apps.
+	/// Puts sign-in screens in this app: the drop-in sign-in screen, account
+	/// page, and user button from `leptoskit::auth_ui`, mounted from
+	/// `src/auth/mod.rs`, where you restyle them with Tailwind classes. They
+	/// work on the web and in native apps.
 	///
 	/// Also adds `[auth]` to leptoskit.toml, the leptoskit features the
 	/// screens use, the file router's routes when the app has one, and the
@@ -584,9 +585,14 @@ pub enum GenerateCommand {
 	Auth {
 		/// Also the "Sign in with your app" screens: consent, entering a
 		/// device's code, connected apps, and the developer portal, with
-		/// `[auth.idp]` and the provider's builder on the server.
+		/// `[auth.idp]` and the provider's builder on the server. Their source
+		/// is written into the app, as with `--eject`.
 		#[arg(long)]
 		idp: bool,
+		/// Write the screens' source into `src/auth/`, to change every line,
+		/// in place of the drop-in screens.
+		#[arg(long)]
+		eject: bool,
 		/// Replace files that differ from the templates.
 		#[arg(long)]
 		force: bool,
@@ -1079,7 +1085,9 @@ fn generate_command(kind: GenerateCommand) -> anyhow::Result<()> {
 				quiet: false,
 			})
 		}
-		GenerateCommand::Auth { idp, force } => crate::auth_pages::run(idp, force),
+		GenerateCommand::Auth { idp, eject, force } => {
+			crate::auth_pages::run(crate::auth_pages::Options { idp, eject, force })
+		}
 		GenerateCommand::Plugin {
 			path,
 			name,

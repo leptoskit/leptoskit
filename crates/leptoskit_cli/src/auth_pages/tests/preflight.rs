@@ -33,7 +33,19 @@ fn module_conflicts_fail_before_any_generator_write_even_with_force() {
 		fs::write(path.join(entry), text).unwrap();
 		let before = files(path);
 		let config = LeptoskitConfig::load_from(path).unwrap();
-		assert!(generate(path, &config, false, true).is_err(), "{text}");
+		assert!(
+			generate(
+				path,
+				&config,
+				Options {
+					idp: false,
+					eject: true,
+					force: true
+				}
+			)
+			.is_err(),
+			"{text}"
+		);
 		assert_eq!(files(path), before, "{text}");
 	}
 }
@@ -46,7 +58,16 @@ fn a_directory_server_module_is_not_shadowed_by_a_generated_file() {
 	fs::write(path.join("src/sign_in/mod.rs"), "// app owned").unwrap();
 	let before = files(path);
 	let config = LeptoskitConfig::load_from(path).unwrap();
-	let error = generate(path, &config, false, true).unwrap_err();
+	let error = generate(
+		path,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: true,
+		},
+	)
+	.unwrap_err();
 	// With the host's separator: Windows joins onto a verbatim path with `\\`.
 	let module = Path::new("sign_in").join("mod.rs");
 	assert!(

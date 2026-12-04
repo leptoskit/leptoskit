@@ -462,14 +462,15 @@ fn auth_scaffold_is_pinned() {
 		);
 	}
 
-	for page in ["mod.rs", "sign_in.rs", "devices.rs"] {
-		assert!(
-			project
-				.join("snapshotted_app/src/auth")
-				.join(page)
-				.is_file()
-		);
-	}
+	// The drop-in screens, mounted from one module.
+	let screens = project.join("snapshotted_app/src/auth");
+	assert!(screens.join("mod.rs").is_file());
+	assert!(!screens.join("sign_in.rs").exists());
+	assert!(
+		project
+			.join("snapshotted_app/src/routes/account.rs")
+			.is_file()
+	);
 
 	// The scaffold is already wired, so the generator finds nothing to do.
 	let output = leptoskit(&project, &["generate", "auth"]);
@@ -534,9 +535,6 @@ fn generate_auth_is_pinned() {
 	);
 	for file in [
 		"snapshotted_app/src/auth/mod.rs",
-		"snapshotted_app/src/auth/sign_in.rs",
-		"snapshotted_app/src/auth/devices.rs",
-		"snapshotted_app/src/auth/security.rs",
 		"snapshotted_app/src/lib.rs",
 		"snapshotted_app/Cargo.toml",
 		"src/sign_in.rs",
@@ -558,8 +556,48 @@ fn generate_auth_is_pinned() {
 	);
 }
 
-/// `generate auth` with `[auth.passwords]` on: the screens with their
-/// password fields, and the server's `auth-passwords` feature.
+/// `generate auth --eject` on a new web scaffold: the screens' source.
+#[test]
+fn generate_auth_eject_is_pinned() {
+	let _version = with_cli_version_masked().bind_to_scope();
+	let scratch = Scratch::new("snap-generate-auth-eject");
+	let output = leptoskit(&scratch.path, &["new", "snapshotted", "--db", "sqlite"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	let project = scratch.path.join("snapshotted");
+
+	let output = leptoskit(&project, &["generate", "auth", "--eject"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	insta::assert_snapshot!(
+		"generate_auth_eject__stdout",
+		normalize(&stdout(&output), &project)
+	);
+	for file in [
+		"snapshotted_app/src/auth/mod.rs",
+		"snapshotted_app/src/auth/sign_in.rs",
+		"snapshotted_app/src/auth/devices.rs",
+		"snapshotted_app/src/auth/security.rs",
+	] {
+		let contents = std::fs::read_to_string(project.join(file))
+			.unwrap_or_else(|error| panic!("read {file}: {error}"));
+		insta::assert_snapshot!(
+			format!("generate_auth_eject__{}", file.replace(['/', '\\'], "_")),
+			contents
+		);
+	}
+
+	// A plain run afterwards keeps the ejected screens.
+	let output = leptoskit(&project, &["generate", "auth"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert!(stdout(&output).contains("so they stay ejected"));
+	assert!(
+		!project
+			.join("snapshotted_app/src/routes/account.rs")
+			.exists()
+	);
+}
+
+/// `generate auth --eject` with `[auth.passwords]` on: the screens with
+/// their password fields, and the server's `auth-passwords` feature.
 #[test]
 fn generate_auth_with_passwords_is_pinned() {
 	let _version = with_cli_version_masked().bind_to_scope();
@@ -575,7 +613,7 @@ fn generate_auth_with_passwords_is_pinned() {
 	)
 	.unwrap();
 
-	let output = leptoskit(&project, &["generate", "auth"]);
+	let output = leptoskit(&project, &["generate", "auth", "--eject"]);
 	assert!(output.status.success(), "{}", stderr(&output));
 	insta::assert_snapshot!(
 		"generate_auth_passwords__stdout",

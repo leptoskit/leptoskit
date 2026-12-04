@@ -1004,9 +1004,9 @@ fn database_files(
 	Ok(())
 }
 
-/// Puts the sign-in screens in front of the app, and gives the server its
-/// sign-in module. With the file router on, also writes `/sign-in`,
-/// `/devices`, and `/security` under `src/routes/` so `generate auth` finds
+/// Puts the drop-in sign-in screens in front of the app, and gives the
+/// server its sign-in module. With the file router on, also writes
+/// `/sign-in` and `/account` under `src/routes/` so `generate auth` finds
 /// nothing left to do.
 fn auth_files(files: &mut Vec<(String, String)>, name: &str) -> Result<()> {
 	let app = format!("{name}_app");
@@ -1082,7 +1082,7 @@ fn auth_readme(name: &str) -> String {
 		r#"
 ## Sign-in
 
-The app starts on a sign-in screen: an email address, then a code emailed to it. The same two steps create an account for a new address, and each new account gets a row in `{name}_db`'s `User` table. Once signed in, the bar at the top shows where you're signed in and signs you out.
+The app starts on a sign-in screen: an email address, then a code emailed to it. The same two steps create an account for a new address, and each new account gets a row in `{name}_db`'s `User` table. Once signed in, the button at the top opens a menu to manage your account or sign out.
 
 The server needs its keys before it starts. Store them with Monosecret; `leptoskit dev` resolves them from the generated manifest:
 
@@ -1092,7 +1092,7 @@ monosecret set AUTH_ENCRYPTION_KEYS --provider keyring "$(date +%Y-%m):$(openssl
 
 Before you deploy, set `origin` in `[auth]` to your site's URL, such as `https://myapp.com`, and say how to send email in `[auth.mail]`. In a debug build, emails aren't sent: open `/_leptoskit/mail` to read them, or sign in to any address without a code by posting `{{ "email": "ada@example.com" }}` to `/auth/dev/sign-in`. Release builds have neither, and refuse to start without `[auth.mail]`.
 
-The screens live in `{name}_app/src/auth/` and are yours to restyle. They work the same in the browser and in native apps. A native app finds the server at `SERVER` in `{name}_app/src/lib.rs`. It reaches it through the `http` plugin and keeps its refresh token with `secure-store`; both are granted in `[native]` in `leptoskit.toml`, and the HTTP plugin may reach the development server. Before you ship, set `SERVER` to your site's origin and put that origin in `[native.plugin-options.http] origins`. The Linux, Windows, and terminal runners can't host plugins yet, so there the screens answer that sign-in isn't set up.
+The screens are leptoskit's drop-in ones, mounted from `{name}_app/src/auth/mod.rs`: restyle them in its `appearance()`, or run `leptoskit generate auth --eject` to own their source. They work the same in the browser and in native apps. A native app finds the server at `SERVER` in `{name}_app/src/lib.rs`. It reaches it through the `http` plugin and keeps its refresh token with `secure-store`; both are granted in `[native]` in `leptoskit.toml`, and the HTTP plugin may reach the development server. Before you ship, set `SERVER` to your site's origin and put that origin in `[native.plugin-options.http] origins`. The Linux, Windows, and terminal runners can't host plugins yet, so there the screens answer that sign-in isn't set up.
 
 ## Notes and accounts
 
@@ -1290,7 +1290,7 @@ strip = "none"
 /// uses the auth client.
 fn app_manifest(name: &str, sdk: Option<&Utf8Path>, auth: bool, database: bool) -> Result<String> {
 	let features: &[&str] = match (auth, database) {
-		(true, _) => &["auth", "query", "rpc"],
+		(true, _) => &["auth", "auth-ui", "query", "rpc"],
 		(false, true) => &["query", "rpc"],
 		(false, false) => &[],
 	};
