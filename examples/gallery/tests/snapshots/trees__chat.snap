@@ -2,24 +2,24 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [flex-col h-full w-full] #cab7baf53dd9
-  View [flex-col] #12336bf9aa4f
-    View [flex-row gap-3 items-center pb-3 pl-3 pr-4 pt-safe-offset-3] #d6827ff42fef
+View [flex-col h-full w-full] #5a34ea38da28
+  View [flex-col] #d10e57728f82
+    View [flex-row gap-3 items-center pb-3 pl-3 pr-4 pt-safe-offset-3] #63df140e7e3e
       Text "‹" [font-normal text-[34px]] #179ca8767ab0
       Image [h-10 rounded-[20px] w-10] #793ecbf6b2a5
-      View [flex-col gap-0.5] #66a20fca6e9a
+      View [flex-col gap-0.5] #ad63a51cf3d0
         Text "Kemi Adeyemi" #72064878dd7c
-        View [flex-row gap-1.5 items-center] #20b9248e7baa
+        View [flex-row gap-1.5 items-center] #6a47bf598345
           View #8d75f0b33031
           Text "Active now" #ed614e987983
       View [flex-1] #90f54fdad3da
-      View [h-9 items-center justify-center rounded-[18px] w-9] #5df3d00a9578
+      View [h-9 items-center justify-center rounded-[18px] w-9] #ad79df953202
         View [h-3 rounded-[3px] w-[17px]] #8fc521f3987d
-      View [h-9 items-center justify-center rounded-[18px] w-9] #5df3d00a9578
+      View [h-9 items-center justify-center rounded-[18px] w-9] #ad79df953202
         View [h-3.5 rounded-[7px] w-3.5] #b902d9beb0d7
     View [h-[1px]] #27314d64f06c
   ScrollView [flex-1] #a9e6d9290f31
-    View [flex-col gap-0.5 px-4 py-3] #c4f5bde63c57
+    View [flex-col gap-0.5 px-4 py-3] #7f5a9c694785
       View [pb-2] #aeccde1eaf22
         Text "Today 9:41" [text-center] #af478702a69d
       View [max-w-[75%] px-3 py-2 rounded-[18px]] #db93b9f03364
@@ -36,14 +36,14 @@ View [flex-col h-full w-full] #cab7baf53dd9
       View [max-w-[75%] mt-2 px-3 py-2 rounded-[18px]] #b7e858ffbd3e
         Text "10 works. I'll save you a coffee ☕\u{fe0f}" #af7972a0c7aa
       Text "Read 9:44" [mt-1 self-end] #b028eb334ecf
-      View [flex-row gap-1 items-center mt-2 p-3.5 rounded-[18px] self-start] #ebdbef9be774
+      View [flex-row gap-1 items-center mt-2 p-3.5 rounded-[18px] self-start] #e3b2254093fb
         View [opacity-[0.9]] #fcf341f0e33a
         View [opacity-[0.6]] #bb84b17254f8
         View [opacity-[0.35]] #2e8ae265321e
-  View [flex-col] #12336bf9aa4f
+  View [flex-col] #d10e57728f82
     View [h-[1px]] #27314d64f06c
-    View [flex-row gap-2 items-center pb-safe-offset-2 pt-2 px-3] #a3193ab62a42
+    View [flex-row gap-2 items-center pb-safe-offset-2 pt-2 px-3] #d1942ae3f8ba
       Button "+" [font-normal h-9 rounded-[18px] text-[22px] w-9] #07ff2ba99081
-      View [flex-1 flex-row h-9 items-center px-3.5 py-0 rounded-[18px]] #8e1d75e15ece
+      View [flex-1 flex-row h-9 items-center px-3.5 py-0 rounded-[18px]] #fe83fa8ef890
         TextInput [bg-[#00000000] flex-1 h-5] #88f6343b7c72
       Button "↑" [font-bold h-9 rounded-[18px] text-[18px] w-9] #3771514d5461

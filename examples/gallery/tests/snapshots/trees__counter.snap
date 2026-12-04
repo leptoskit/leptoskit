@@ -3,23 +3,23 @@ source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
 ScrollView [h-full w-full] #2c4b1c973bb9
-  View [flex-col gap-6 min-h-full pb-safe-offset-4 pt-safe-offset-4 px-6] #4c1e668e3d5c
-    View [flex-col gap-1] #81f4ab639380
+  View [flex-col gap-6 min-h-full pb-safe-offset-4 pt-safe-offset-4 px-6] #04ebf9e262f0
+    View [flex-col gap-1] #16d25e181987
       Text "LEPTOSKIT" #90a07eff3db9
       Text "Daily taps" #fb7381ac4ceb
     View [flex-1] #90f54fdad3da
-    View [flex-col gap-2 items-center px-6 py-8 rounded-[28px]] #83f7c02a2361
+    View [flex-col gap-2 items-center px-6 py-8 rounded-[28px]] #6d223396fcd8
       Text "TODAY" #48e7a23973d0
       Text "12" [font-bold text-[112px]] #6210f5b615e4
       Text "8 taps to go" #6a71f4efe152
-      View [flex-col gap-2 pt-4 self-stretch] #e48470abbaf5
+      View [flex-col gap-2 pt-4 self-stretch] #a54ac960bdb9
         View [h-2 rounded-[4px]] #e1b9062c9992
           View [h-full rounded-[4px]] #529e5317a3a6
-        View [flex-row items-center justify-between] #1fe517d19d29
+        View [flex-row items-center justify-between] #3d23b514a1bc
           Text "12 of 20" #57f93469d0d7
           Text "60%" #720dbf87a7f2
     View [flex-1] #90f54fdad3da
-    View [flex-row gap-3 items-center] #aec040daa415
+    View [flex-row gap-3 items-center] #23f76705e661
       Button "−" [font-medium h-16 rounded-[32px] text-[28px] w-16] #607fbffaad31
       Button "Add one" [flex-1 font-semibold h-16 rounded-[32px] text-[#ffffff] text-[17px]] #aad937841aca
     Button "Reset" [h-11] #0aea9837a6fb
