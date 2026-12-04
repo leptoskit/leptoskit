@@ -237,7 +237,7 @@ async fn only_the_app_sends_and_cancels() {
 	.await;
 	assert_eq!(status, 404, "an unknown key cancels nothing: {body}");
 
-	let stored = rows(&service, "SELECT count(*) FROM notifications").await;
+	let stored = rows(&service, "SELECT count(*) FROM notification_messages").await;
 	assert_eq!(text(&stored[0][0]), "1", "the refused calls stored nothing");
 }
 
@@ -466,7 +466,7 @@ async fn a_retried_send_answers_once_across_a_restart() {
 	// The first process: connect, migrate, serve, send.
 	let db = Db::connect(&url).await.expect("the database opens");
 	let applied = db.migrate(MIGRATIONS).await.expect("migrations apply");
-	assert_eq!(applied.len(), 14, "the migrations apply: {applied:?}");
+	assert_eq!(applied.len(), 15, "the migrations apply: {applied:?}");
 	let first = start(db).await;
 	let (status, body) = send(
 		&first,
@@ -503,7 +503,7 @@ async fn a_retried_send_answers_once_across_a_restart() {
 	assert!(again.duplicate, "the restart is recognised");
 	assert_eq!(again.delivered, 2, "the stored counts come back");
 
-	let stored = rows(&restarted, "SELECT count(*) FROM notifications").await;
+	let stored = rows(&restarted, "SELECT count(*) FROM notification_messages").await;
 	assert_eq!(text(&stored[0][0]), "2", "no second copy was written");
 }
 
@@ -672,7 +672,7 @@ async fn the_same_key_with_a_different_intent_is_a_conflict() {
 	let (status, body) = send(&service, "one-send", spec("news", "First"), &[BOB]).await;
 	assert_eq!(status, 409, "{body}");
 
-	let stored = rows(&service, "SELECT title, person FROM notifications").await;
+	let stored = rows(&service, "SELECT title, person FROM notification_messages").await;
 	assert_eq!(stored.len(), 1, "nothing conflicting was written");
 	assert_eq!(text(&stored[0][0]), "First");
 }
@@ -799,7 +799,7 @@ async fn bounds_are_enforced() {
 		assert_eq!(status, 400, "{name} is refused: {body}");
 	}
 
-	let stored = rows(&service, "SELECT count(*) FROM notifications").await;
+	let stored = rows(&service, "SELECT count(*) FROM notification_messages").await;
 	assert_eq!(text(&stored[0][0]), "0", "nothing was stored");
 }
 
@@ -852,8 +852,8 @@ async fn scheduled_visibility_and_cancelling_before_it_is_due() {
 
 	let cancelled = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'scheduled' AND cancelled_at IS NOT \
-		 NULL",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'scheduled' AND cancelled_at \
+		 IS NOT NULL",
 	)
 	.await;
 	assert_eq!(
@@ -1148,7 +1148,7 @@ async fn concurrent_sends_with_one_key_fan_out_once() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'race'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'race'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "2", "one row per person, once");
@@ -1170,9 +1170,9 @@ async fn the_migrations_build_the_service_tables() {
 	let names: Vec<String> = tables.iter().map(|row| text(&row[0])).collect();
 
 	for expected in [
-		"notifications",
-		"sends",
-		"category_preferences",
+		"notification_messages",
+		"notification_sends",
+		"notification_category_preferences",
 		// The packs the service's own runtime needs: mutations' receipts,
 		// jobs, and inbox, and the live log its queries follow.
 		"rpc_receipts",
@@ -1193,7 +1193,8 @@ async fn the_migrations_build_the_service_tables() {
 
 	let sends = rows(
 		&service,
-		"SELECT idempotency_key, delivered, skipped_opted_out, length(intent) FROM sends",
+		"SELECT idempotency_key, delivered, skipped_opted_out, length(intent) FROM \
+		 notification_sends",
 	)
 	.await;
 	assert_eq!(sends.len(), 1, "{sends:?}");

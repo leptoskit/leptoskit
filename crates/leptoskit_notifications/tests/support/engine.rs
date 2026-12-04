@@ -202,7 +202,7 @@ pub async fn a_lost_batch_keeps_the_fanout_going(address: std::net::SocketAddr, 
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(DISTINCT person) FROM notifications WHERE send_key = 'raced'"
+			"SELECT count(DISTINCT person) FROM notification_messages WHERE send_key = 'raced'"
 		)
 		.await,
 		1_100,
@@ -211,7 +211,7 @@ pub async fn a_lost_batch_keeps_the_fanout_going(address: std::net::SocketAddr, 
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(*) FROM notifications WHERE send_key = 'raced'"
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'raced'"
 		)
 		.await,
 		1_100,
@@ -280,7 +280,7 @@ pub async fn a_large_cancel_is_batched(address: std::net::SocketAddr, db: &Db) {
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(*) FROM notifications WHERE send_key = 'big-cancel'"
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'big-cancel'"
 		)
 		.await,
 		1_000,
@@ -302,8 +302,8 @@ pub async fn a_large_cancel_is_batched(address: std::net::SocketAddr, db: &Db) {
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(*) FROM notifications WHERE send_key = 'big-cancel' AND cancelled_at IS \
-			 NOT NULL"
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'big-cancel' AND \
+			 cancelled_at IS NOT NULL"
 		)
 		.await,
 		0,
@@ -316,8 +316,8 @@ pub async fn a_large_cancel_is_batched(address: std::net::SocketAddr, db: &Db) {
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(*) FROM notifications WHERE send_key = 'big-cancel' AND cancelled_at IS \
-			 NULL"
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'big-cancel' AND \
+			 cancelled_at IS NULL"
 		)
 		.await,
 		0,
@@ -326,7 +326,7 @@ pub async fn a_large_cancel_is_batched(address: std::net::SocketAddr, db: &Db) {
 	assert_eq!(
 		count(
 			db,
-			"SELECT count(*) FROM notifications WHERE send_key = 'big-cancel'"
+			"SELECT count(*) FROM notification_messages WHERE send_key = 'big-cancel'"
 		)
 		.await,
 		1_000,

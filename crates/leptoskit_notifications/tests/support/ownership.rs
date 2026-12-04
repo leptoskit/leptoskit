@@ -277,14 +277,14 @@ async fn everything_about(db: &Db, person: Uuid) -> Vec<(&'static str, i64)> {
 	let mut held_in = Vec::new();
 
 	for table in [
-		"notifications",
+		"notification_messages",
 		"push_endpoints",
 		"push_deliveries",
-		"category_preferences",
+		"notification_category_preferences",
 		"topic_subscriptions",
 		"person_attributes",
 		"audience_members",
-		"wakes",
+		"notification_wakes",
 	] {
 		held_in.push((table, held(db, table, person).await));
 	}
@@ -579,14 +579,14 @@ pub async fn forgetting_erases_everything(address: std::net::SocketAddr, db: &Db
 	assert_eq!(
 		before,
 		vec![
-			("notifications", 3),
+			("notification_messages", 3),
 			("push_endpoints", 1),
 			("push_deliveries", 3),
-			("category_preferences", 1),
+			("notification_category_preferences", 1),
 			("topic_subscriptions", 1),
 			("person_attributes", 1),
 			("audience_members", 1),
-			("wakes", 1),
+			("notification_wakes", 1),
 		],
 		"alice is held in every table"
 	);
@@ -661,8 +661,12 @@ pub async fn forgetting_erases_everything(address: std::net::SocketAddr, db: &Db
 	}
 
 	super::engine::drain(db).await;
-	assert_eq!(held(db, "notifications", ALICE).await, 0);
-	assert_eq!(held(db, "notifications", BOB).await, 6, "bob got all three");
+	assert_eq!(held(db, "notification_messages", ALICE).await, 0);
+	assert_eq!(
+		held(db, "notification_messages", BOB).await,
+		6,
+		"bob got all three"
+	);
 
 	// A launch that renews a standing enrollment registers nobody either.
 	// Bob was forgotten by a version that left his endpoint behind: his
@@ -720,8 +724,8 @@ async fn seed_history(db: &Db, person: Uuid, endpoint: Uuid, count: u128) {
 		rows(
 			db,
 			format!(
-				"INSERT INTO notifications (id, send_key, person, category, title, body, data, \
-				 visible_at, created_at, kind) VALUES {}",
+				"INSERT INTO notification_messages (id, send_key, person, category, title, body, \
+				 data, visible_at, created_at, kind) VALUES {}",
 				notifications.join(", ")
 			),
 		)
@@ -758,13 +762,13 @@ pub async fn forgetting_a_long_history_is_batched(address: std::net::SocketAddr,
 	let endpoint = enroll(address, ALICE, &apns(0xD1)).await;
 	seed_history(db, ALICE, endpoint, 1_250).await;
 
-	assert_eq!(held(db, "notifications", ALICE).await, 1_250);
+	assert_eq!(held(db, "notification_messages", ALICE).await, 1_250);
 	assert_eq!(held(db, "push_deliveries", ALICE).await, 1_250);
 
 	ok(address, "forget_person", json!({ "person": ALICE }), None).await;
 
 	assert_eq!(
-		held(db, "notifications", ALICE).await,
+		held(db, "notification_messages", ALICE).await,
 		750,
 		"the call's own transaction erases one batch, not the whole history"
 	);
@@ -786,7 +790,7 @@ pub async fn forgetting_a_long_history_is_batched(address: std::net::SocketAddr,
 		"every delivery of the erased history is gone"
 	);
 	assert_eq!(
-		held(db, "notifications", ALICE).await,
+		held(db, "notification_messages", ALICE).await,
 		1,
 		"the job erases the rest, and leaves what was sent afterwards"
 	);

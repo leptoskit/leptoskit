@@ -506,7 +506,7 @@ async fn a_scheduled_send_appears_on_an_open_inbox_without_any_other_write() {
 	assert_eq!(badge, json!(1), "the badge counts it: {badge}");
 
 	// The wake did land: one row for alice, from the job that carried it.
-	let wakes = rows(&service, "SELECT count(*) FROM wakes").await;
+	let wakes = rows(&service, "SELECT count(*) FROM notification_wakes").await;
 	assert_eq!(text(&wakes[0][0]), "1", "one wake row, one person");
 }
 
@@ -792,9 +792,9 @@ async fn wake_jobs_survive_a_restart_and_drain_once_without_spinning() {
 	assert_eq!(page["items"][0]["title"], "Waited");
 
 	// And no busy loop: the wake row is written once and stays.
-	let written = rows(&second, "SELECT woken_at FROM wakes").await;
+	let written = rows(&second, "SELECT woken_at FROM notification_wakes").await;
 	tokio::time::sleep(Duration::from_secs(2)).await;
-	let again = rows(&second, "SELECT woken_at FROM wakes").await;
+	let again = rows(&second, "SELECT woken_at FROM notification_wakes").await;
 	assert_eq!(
 		text(&written[0][0]),
 		text(&again[0][0]),

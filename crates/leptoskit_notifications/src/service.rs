@@ -750,7 +750,7 @@ fn send_counts_read(dialect: leptoskit_db::Dialect, send_key: &str) -> Statement
 	Statement::new(
 		format!(
 			"SELECT count(*), count(\"read_at\"), count(\"opened_at\"), count(\"dismissed_at\"), \
-			 count(\"cancelled_at\") FROM \"notifications\" WHERE \"send_key\" = {}",
+			 count(\"cancelled_at\") FROM \"notification_messages\" WHERE \"send_key\" = {}",
 			placeholder(dialect, 1)
 		),
 		vec![leptoskit_db::Value::Text(send_key.to_owned())],
@@ -786,9 +786,10 @@ pub(crate) async fn inbox_counts(
 }
 
 /// Reads the person's wake row, so the queries that follow it carry
-/// `wakes` in their read set: the wake job at a schedule's turning point
-/// writes that row, and their open subscriptions re-run with a fresh
-/// `now`. The row's value is never used — only its change matters.
+/// `notification_wakes` in their read set: the wake job at a schedule's
+/// turning point writes that row, and their open subscriptions re-run
+/// with a fresh `now`. The row's value is never used — only its change
+/// matters.
 ///
 /// # Errors
 ///

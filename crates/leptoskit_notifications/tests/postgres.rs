@@ -208,7 +208,9 @@ async fn concurrent_preferences_land_on_one_committed_row() {
 
 	let stored = rows(
 		&service,
-		&format!("SELECT opted_out FROM category_preferences WHERE person = '{ALICE}'"),
+		&format!(
+			"SELECT opted_out FROM notification_category_preferences WHERE person = '{ALICE}'"
+		),
 	)
 	.await;
 	assert_eq!(stored.len(), 1, "one row, not two: {stored:?}");
@@ -229,7 +231,9 @@ async fn concurrent_preferences_land_on_one_committed_row() {
 
 	let stored = rows(
 		&service,
-		&format!("SELECT opted_out FROM category_preferences WHERE person = '{ALICE}'"),
+		&format!(
+			"SELECT opted_out FROM notification_category_preferences WHERE person = '{ALICE}'"
+		),
 	)
 	.await;
 	assert_eq!(stored.len(), 1, "{stored:?}");
@@ -271,7 +275,7 @@ async fn concurrent_sends_with_one_key_fan_out_once() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'race'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'race'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "2", "one row per person, once");
@@ -368,7 +372,8 @@ async fn a_topic_send_reaches_its_audience_once_on_postgres() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'pg-topic'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'pg-topic'",
 	)
 	.await;
 	assert_eq!(
@@ -470,7 +475,8 @@ async fn an_everyone_send_walks_the_registry_once_on_postgres() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'pg-everyone'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'pg-everyone'",
 	)
 	.await;
 	assert_eq!(
