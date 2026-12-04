@@ -22,6 +22,7 @@ use wasm_bindgen::JsCast;
 
 use super::Handlers;
 use super::dispatch;
+use super::keyed::Children;
 use crate::NativeEvent;
 use crate::NativeKind;
 use crate::Overlay;
@@ -45,7 +46,7 @@ const fn state(open: bool) -> &'static str {
 pub(super) fn element(
 	kind: NativeKind,
 	overlay: Option<Overlay>,
-	children: Vec<AnyView>,
+	children: Children,
 	chain: &[Handlers],
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
@@ -66,7 +67,7 @@ pub(super) fn element(
 /// `open`: `showModal()` and `close()` own that attribute.
 fn modal(
 	overlay: Overlay,
-	children: Vec<AnyView>,
+	children: Children,
 	handlers: Handlers,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
@@ -120,7 +121,7 @@ fn modal(
 /// press outside it. The app hears either as a request to dismiss.
 fn popover(
 	overlay: Overlay,
-	children: Vec<AnyView>,
+	children: Children,
 	handlers: Handlers,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {

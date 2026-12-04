@@ -18,12 +18,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use leptos::either::Either;
-use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::Attribute;
 use leptos::tachys::html::attribute::custom::custom_attribute;
-use leptos::tachys::html::event::on;
 use wasm_bindgen::JsCast;
 
 use crate::Capitalize;
@@ -40,12 +38,15 @@ use crate::element::HandlerEntry;
 
 mod bound;
 mod controls;
+mod keyed;
 mod labels;
+mod listen;
 mod motion;
 mod overlay;
 #[cfg(feature = "rive")]
 mod rive;
 mod semantics;
+mod sheet;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod shortcuts;
 mod styles;
@@ -306,20 +307,24 @@ pub fn render(mut element: Element) -> AnyView {
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
+	let adopting = sheet::begin();
 	let mut sheets = BTreeMap::new();
 	let mut labels = labels::Labels::default();
 	let mut scan = TreeScan::default();
 	scan_tree(&element, &mut labels, &mut scan);
 	let root = render_node(
 		element,
-		Inherited::ROOT,
+		Inherited {
+			radios: scan.radios,
+			..Inherited::ROOT
+		},
 		&[],
 		&mut sheets,
 		&NodePath::root(),
 		&labels,
 	);
 	let mut css = crate::Theme::css();
-	let scope = root_scope(&sheets);
+	let scope = render_root_scope(&sheets);
 	let defaults = styles::defaults();
 	let sheets_len: usize = sheets.values().map(String::len).sum();
 	css.reserve(defaults.len() + sheets_len + 96);
@@ -330,8 +335,12 @@ pub fn render(mut element: Element) -> AnyView {
 	)
 	.expect("write to String");
 
-	for sheet in sheets.into_values() {
-		css.push_str(&sheet);
+	if adopting {
+		css.push_str(&sheet::adopt(sheets));
+	} else {
+		for sheet in sheets.into_values() {
+			css.push_str(&sheet);
+		}
 	}
 
 	if scan.wants_focus {
@@ -402,10 +411,15 @@ pub(crate) fn lift_splash() {
 
 /// Post-render browser work discovered in one pass over the element tree.
 #[derive(Default)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent flags one walk of the tree collects"
+)]
 struct TreeScan {
 	wants_focus: bool,
 	scrolls: bool,
 	reveals: bool,
+	radios: bool,
 }
 
 /// Collects label targets and post-render focus/scroll/reveal flags in one
@@ -421,6 +435,10 @@ fn scan_tree(element: &Element, labels: &mut labels::Labels, scan: &mut TreeScan
 
 	if element.props.reveal.is_some() {
 		scan.reveals = true;
+	}
+
+	if element.kind == NativeKind::Radio {
+		scan.radios = true;
 	}
 
 	labels.record(element);
@@ -652,7 +670,7 @@ struct NodeParts {
 	text: String,
 	/// What a text-bearing element shows: its text, or its styled runs.
 	content: AnyView,
-	children: Vec<AnyView>,
+	children: keyed::Children,
 	enabled: bool,
 	/// The target of a pressable that renders as a link.
 	href: Option<String>,
@@ -663,6 +681,10 @@ struct NodeParts {
 
 /// What a node takes from its parent while rendering.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent facts a parent hands each child"
+)]
 struct Inherited {
 	/// Whether this is the render root.
 	root: bool,
@@ -672,6 +694,8 @@ struct Inherited {
 	hidden: bool,
 	/// How much later a staggering parent starts this node's timed motion.
 	stagger: std::time::Duration,
+	/// Whether the render root holds radios, which it names on each render.
+	radios: bool,
 }
 
 impl Inherited {
@@ -680,6 +704,7 @@ impl Inherited {
 		enabled: true,
 		hidden: false,
 		stagger: std::time::Duration::ZERO,
+		radios: false,
 	};
 }
 
@@ -713,6 +738,7 @@ fn render_node(
 		enabled: parent_enabled,
 		hidden: parent_hidden,
 		stagger,
+		radios,
 	} = inherited;
 
 	let devtools = path.attributes(&element);
@@ -753,7 +779,9 @@ fn render_node(
 		styles_active,
 	);
 
-	if !sheets.contains_key(&scope) {
+	let classes = class_attribute(&scope, element.classes().classes());
+
+	if !sheets.contains_key(&scope) && !sheet::known(&scope) {
 		let sheet = scoped_sheet(
 			&scope,
 			&base,
@@ -769,7 +797,7 @@ fn render_node(
 		#[cfg(target_arch = "wasm32")]
 		{
 			intern_style(&scope);
-			intern_style(element.classes().classes());
+			intern_style(&classes);
 		}
 	}
 
@@ -779,6 +807,7 @@ fn render_node(
 
 	if let Some(motion_scope) = &motion_scope
 		&& !sheets.contains_key(motion_scope)
+		&& !sheet::known(motion_scope)
 	{
 		let selector = format!("[data-lk-motion=\"{motion_scope}\"]");
 		sheets.insert(
@@ -787,7 +816,9 @@ fn render_node(
 		);
 	}
 
-	if let Some((name, keyframes)) = motion.keyframes {
+	if let Some((name, keyframes)) = motion.keyframes
+		&& !sheet::known(&name)
+	{
 		sheets.entry(name).or_insert(keyframes);
 	}
 
@@ -814,7 +845,6 @@ fn render_node(
 		chain
 	});
 	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
-	let classes = element.classes().classes().to_owned();
 	let kind = element.kind;
 	let mut props = element.props;
 	let id = props.id.take();
@@ -871,6 +901,17 @@ fn render_node(
 
 	let custom_control = semantics::custom_control(kind, props.aria());
 
+	// Each child's key and kind, which match it to the node it had.
+	let slots = element
+		.children
+		.iter()
+		.map(|child| crate::keyed::Slot {
+			key: child.keying.key(),
+			kind: child.kind,
+		})
+		.collect();
+	let recycle = element.keying.recycles();
+
 	#[cfg(feature = "devtools")]
 	let children = {
 		let child_paths = path.children(&element.children);
@@ -885,6 +926,7 @@ fn render_node(
 					enabled,
 					hidden,
 					stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+					radios: false,
 				};
 				render_node(child, inherited, chain_slice, sheets, &child_path, labels)
 			})
@@ -901,16 +943,18 @@ fn render_node(
 				enabled,
 				hidden,
 				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+				radios: false,
 			};
 			render_node(child, inherited, chain_slice, sheets, path, labels)
 		})
 		.collect::<Vec<_>>();
+	let children = keyed::Children::new(slots, children, recycle);
 	let focused = props.focused == Some(true);
 	let scroll = props.scroll_offset.map(scroll_target);
 	let focus_request = props.focus_request.as_ref().map(u64::to_string);
 	let reveal = props.reveal.map(reveal_target);
 	// Every sheet is in by now: the children's were added above.
-	let render_scope = root.then(|| root_scope(sheets));
+	let render_scope = root.then(|| render_root_scope(sheets));
 	let scroll_chain = chain_slice
 		.iter()
 		.any(|group| {
@@ -993,11 +1037,15 @@ fn render_node(
 
 	if root {
 		node.directive(
-			|element: web_sys::Element| {
-				controls::scope_root(&element);
-				controls::enable_touch_active(&element);
+			|element: web_sys::Element, radios: bool| {
+				// A rebuilt root keeps its scope and its touch listener, so
+				// only new radios need naming.
+				if radios || !element.has_attribute(controls::RADIO_SCOPE) {
+					controls::scope_root(&element);
+					controls::enable_touch_active(&element);
+				}
 			},
-			(),
+			radios,
 		)
 		.into_any()
 	} else {
@@ -1121,6 +1169,17 @@ fn root_scope(sheets: &BTreeMap<String, String>) -> String {
 	short_scope("lk-r", hasher.finish())
 }
 
+/// The root scope of this render. Where the document's sheet holds the
+/// scopes, every render follows the same defaults with the same scope, since
+/// the document's sheet follows them all; otherwise [`root_scope`].
+fn render_root_scope(sheets: &BTreeMap<String, String>) -> String {
+	if sheet::adopting() {
+		short_scope("lk-r", scope_hash(styles::defaults().as_bytes()))
+	} else {
+		root_scope(sheets)
+	}
+}
+
 /// `prefix` and 64 bits of `digest` in hex: unique enough within
 /// one document, and short, since every element carries its scope.
 fn short_scope(prefix: &str, digest: u64) -> String {
@@ -1149,7 +1208,14 @@ fn scoped_sheet(
 	styles_active: bool,
 	motion: &str,
 ) -> String {
-	let selector = format!("[data-lk-style=\"{scope}\"]");
+	// Where the document's sheet holds the scopes, the scope is a class: the
+	// browser finds a class's rules by its name, but tries every rule on an
+	// attribute's name for each element, and a long list adds thousands.
+	let selector = if sheet::adopting() {
+		format!(".{scope}")
+	} else {
+		format!("[data-lk-style=\"{scope}\"]")
+	};
 	let base = if base.is_empty() {
 		String::new()
 	} else {
@@ -1160,6 +1226,18 @@ fn scoped_sheet(
 		classes.css_scoped(&selector),
 		styles::control(&selector, kind, styles_active),
 	)
+}
+
+/// The element's `class`: its own classes, after its scope where the
+/// document's sheet selects scopes by class.
+fn class_attribute(scope: &str, classes: &str) -> String {
+	if !sheet::adopting() {
+		classes.to_owned()
+	} else if classes.is_empty() {
+		scope.to_owned()
+	} else {
+		format!("{scope} {classes}")
+	}
 }
 
 /// The target of a pressable that is a link: an `<a>` the browser can open
@@ -1189,7 +1267,9 @@ fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
 }
 
 /// The DOM listeners a node carries, attached only for event slots the node
-/// (or its scroll ancestor chain) actually handles.
+/// (or its scroll ancestor chain) actually handles. Each stays attached while
+/// the node is rebuilt and calls the handlers of the latest render
+/// ([`listen`]).
 fn listeners(
 	handlers: Option<Handlers>,
 	scroll_chain: Option<Vec<Handlers>>,
@@ -1222,7 +1302,9 @@ fn listeners(
 
 	let click = if has_press {
 		let press = Arc::clone(handlers.as_ref().expect("press handler present"));
-		Either::Left(on(ev::click, move |event| {
+		Either::Left(listen::listen("click", move |event| {
+			let event: web_sys::MouseEvent = event.unchecked_into();
+
 			if !controls::interactive(&event) || controls::typed_target(&event) {
 				return;
 			}
@@ -1243,14 +1325,14 @@ fn listeners(
 
 	let keydown = if listens_for_keys || has_submit || (custom_control && has_press) {
 		let keys = Arc::clone(handlers.as_ref().expect("keydown handler present"));
-		Either::Left(on(ev::keydown, move |event| {
+		Either::Left(listen::listen("keydown", move |event| {
 			on_keydown(
 				keys.as_ref(),
 				keys.as_ref(),
 				keys.as_ref(),
 				listens_for_keys,
 				custom_control,
-				&event,
+				event.unchecked_ref(),
 			);
 		}))
 	} else {
@@ -1259,12 +1341,12 @@ fn listeners(
 
 	let focusin = if has_focus {
 		let focus = Arc::clone(handlers.as_ref().expect("focus handler present"));
-		Either::Left(on(ev::focusin, move |event| {
-			if !controls::interactive(event.as_ref()) {
+		Either::Left(listen::listen("focusin", move |event| {
+			if !controls::interactive(&event) {
 				return;
 			}
 
-			dispatch(&focus, &NativeEvent::Focus, event.as_ref());
+			dispatch(&focus, &NativeEvent::Focus, &event);
 		}))
 	} else {
 		Either::Right(())
@@ -1272,19 +1354,19 @@ fn listeners(
 
 	let focusout = if has_blur {
 		let blur = handlers.expect("blur handler present");
-		Either::Left(on(ev::focusout, move |event| {
-			if !controls::interactive(event.as_ref()) {
+		Either::Left(listen::listen("focusout", move |event| {
+			if !controls::interactive(&event) {
 				return;
 			}
 
-			dispatch(&blur, &NativeEvent::Blur, event.as_ref());
+			dispatch(&blur, &NativeEvent::Blur, &event);
 		}))
 	} else {
 		Either::Right(())
 	};
 
 	let scroll = match scroll_chain {
-		Some(scroll_chain) => Either::Left(on(ev::scroll, move |event| {
+		Some(scroll_chain) => Either::Left(listen::listen("scroll", move |event| {
 			on_scroll(&scroll_chain, &event);
 		})),
 		None => Either::Right(()),
@@ -1762,9 +1844,9 @@ fn text_input(
 		.value(value.clone())
 		.attr("data-lk-value", value)
 		.directive(controls::restore_input, ())
-		.on(ev::input, move |event| {
+		.add_any_attr(listen::listen("input", move |event| {
 			controls::text_event(&event, &chain);
-		})
+		}))
 		.add_any_attr(attrs)
 		.into_any()
 }
@@ -1799,9 +1881,9 @@ fn text_area(
 		.prop("value", value.clone())
 		.attr("data-lk-value", value.clone())
 		.directive(controls::restore_input, ())
-		.on(ev::input, move |event| {
+		.add_any_attr(listen::listen("input", move |event| {
 			controls::text_event(&event, &chain);
-		})
+		}))
 		.child(value)
 		.add_any_attr(attrs)
 		.into_any()
