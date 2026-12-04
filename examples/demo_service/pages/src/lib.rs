@@ -26,6 +26,11 @@ use leptos::prelude::*;
 use leptoskit::hooks::Clock;
 use leptoskit::hooks::use_clock;
 use leptoskit::prelude::Element;
+use leptoskit::reactive::Get as LkGet;
+use leptoskit::reactive::Memo as LkMemo;
+use leptoskit::reactive::RwSignal as LkRwSignal;
+use leptoskit::reactive::Set as LkSet;
+use leptoskit::reactive::Signal as LkSignal;
 
 use crate::model::Context;
 use crate::model::Page;
@@ -42,13 +47,13 @@ pub(crate) struct Shell {
 	/// on the browser's first pass, so both word the countdown the same.
 	clock: Clock,
 	/// Whether less than ten minutes remain.
-	late: Signal<bool>,
+	late: LkSignal<bool>,
 	/// Whether the "What's real?" panel is open.
-	band_open: RwSignal<bool>,
+	band_open: LkRwSignal<bool>,
 	/// Whether the new-day dialog is open.
-	reset_open: RwSignal<bool>,
+	reset_open: LkRwSignal<bool>,
 	/// What the polite status region says.
-	announcement: RwSignal<String>,
+	announcement: LkRwSignal<String>,
 }
 
 impl Shell {
@@ -57,16 +62,16 @@ impl Shell {
 		let clock = use_clock(Duration::from_secs(1));
 		let late = {
 			let context = Arc::clone(&context);
-			Memo::new(move |_| model::is_late(seconds_after(&context, clock.get())))
+			LkMemo::new(move |_| model::is_late(seconds_after(&context, LkGet::get(&clock))))
 		};
 
 		Self {
 			context,
 			clock,
 			late: late.into(),
-			band_open: RwSignal::new(false),
-			reset_open: RwSignal::new(false),
-			announcement: RwSignal::new(String::new()),
+			band_open: LkRwSignal::new(false),
+			reset_open: LkRwSignal::new(false),
+			announcement: LkRwSignal::new(String::new()),
 		}
 	}
 
@@ -75,7 +80,7 @@ impl Shell {
 	fn seconds_to_reset(&self) -> impl Fn() -> i64 + Clone + Send + Sync + 'static {
 		let context = Arc::clone(&self.context);
 		let clock = self.clock;
-		move || seconds_after(&context, clock.get())
+		move || seconds_after(&context, LkGet::get(&clock))
 	}
 
 	/// Tells a screen reader `message` without moving focus. The region is
@@ -83,10 +88,10 @@ impl Shell {
 	fn announce(&self, message: &str) {
 		let announcement = self.announcement;
 		let message = message.to_owned();
-		announcement.set(String::new());
+		LkSet::set(&announcement, String::new());
 		spawn(async move {
 			leptoskit::query::sleep(Duration::from_millis(30)).await;
-			announcement.try_set(message);
+			LkSet::try_set(&announcement, message);
 		});
 	}
 }
@@ -260,7 +265,7 @@ fn watch_generation(shell: &Shell) {
 
 		if another && !told.get_untracked() {
 			told.set(true);
-			reset_open.set(true);
+			LkSet::set(&reset_open, true);
 		}
 	});
 }
