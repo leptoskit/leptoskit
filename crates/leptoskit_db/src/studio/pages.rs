@@ -404,7 +404,9 @@ fn deleted_toggle(
 		"Show soft-deleted rows"
 	};
 
-	html::a().attr("href", links.href(path, &params)).text(label)
+	html::a()
+		.attr("href", links.href(path, &params))
+		.text(label)
 }
 
 fn rows_view(
