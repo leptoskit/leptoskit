@@ -1,16 +1,16 @@
 error[E0277]: the trait bound `Unschematic: JsonSchema` is not satisfied
-  --> tests/ui/argument_without_schema.rs:14:25
+  --> tests/ui/argument_without_schema.rs:15:25
    |
-12 | #[api]
+13 | #[api]
    | ------ required by a bound introduced by this call
-13 | #[server]
-14 | pub async fn save(item: Unschematic) -> Result<(), ServerFnError> {
+14 | #[server]
+15 | pub async fn save(item: Unschematic) -> Result<(), ServerFnError> {
    |                         ^^^^^^^^^^^ unsatisfied trait bound
    |
 help: the trait `JsonSchema` is not implemented for `Unschematic`
-  --> tests/ui/argument_without_schema.rs:8:1
+  --> tests/ui/argument_without_schema.rs:9:1
    |
- 8 | pub struct Unschematic {
+ 9 | pub struct Unschematic {
    | ^^^^^^^^^^^^^^^^^^^^^^
    = help: the following other types implement trait `JsonSchema`:
              &'a T
