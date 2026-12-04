@@ -34,9 +34,15 @@ local! {
 	static DIRTY: std::cell::RefCell<Vec<i64>> = std::cell::RefCell::new(Vec::new());
 }
 
-/// Node ids whose bindings may read a new value now.
-pub(super) fn drain_dirty() -> Vec<i64> {
-	DIRTY.with_borrow_mut(std::mem::take)
+/// Moves into `ids` the node ids whose bindings may read a new value now,
+/// keeping both lists' buffers for the next frame.
+pub(super) fn drain_dirty_into(ids: &mut Vec<i64>) {
+	DIRTY.with_borrow_mut(|dirty| ids.append(dirty));
+}
+
+/// Forgets the queued node ids, for a refresh that reads every binding.
+pub(super) fn discard_dirty() {
+	DIRTY.with_borrow_mut(Vec::clear);
 }
 
 /// How many signals a slot follows before a new build of its node starts
@@ -132,15 +138,13 @@ impl BindingSlot {
 	/// depends on, which costs a read and sends nothing.
 	pub(super) fn read(&self) -> (Option<String>, Option<Color>) {
 		self.queued.store(false, Ordering::Relaxed);
-		// The closures run without the lock, so a binding may read anything.
-		let (text, background) = {
-			let reads = self.lock_reads();
-			(reads.text.clone(), reads.background.clone())
-		};
+		// Only the tree takes the lock, between reads, so holding it while
+		// the closures run leaves them free to read or write any signal.
+		let reads = self.lock_reads();
 		self.this.with_observer(|| {
 			(
-				text.as_ref().map(Binding::read),
-				background.as_ref().map(Binding::read),
+				reads.text.as_ref().map(Binding::read),
+				reads.background.as_ref().map(Binding::read),
 			)
 		})
 	}
