@@ -159,6 +159,10 @@ pub struct ControlConfig {
 	/// `None` when clients connect directly, and the connection's address
 	/// is used.
 	pub client_ip_header: Option<String>,
+	/// The headers an edge network in front of the control plane says
+	/// where a request came from in, for the devices on the account page.
+	/// `None` shows their address and no place.
+	pub location_headers: Option<leptoskit_auth::EdgeHeaders>,
 	/// Leases, addresses, retention, and the storage cap.
 	pub shipping: ShippingSettings,
 	/// When `true`, new accounts cannot create personal or team organisations
@@ -832,6 +836,10 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 
 	if let Some(header) = &config.client_ip_header {
 		builder = builder.client_ip_header(header);
+	}
+
+	if let Some(headers) = &config.location_headers {
+		builder = builder.locate(headers.clone());
 	}
 
 	if config.dev.is_some() {
