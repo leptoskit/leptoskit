@@ -167,7 +167,7 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		passwords: AuthPasswordsConfig {
 			enabled: true,
 			min_length: 20,
-			breach_check: false,
+			..AuthPasswordsConfig::default()
 		},
 		..AuthConfig::default()
 	});

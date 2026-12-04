@@ -46,6 +46,19 @@ impl Auth {
 	/// [`AuthError::Mail`] when the mailer fails.
 	pub async fn send_email_code(&self, address: &str, request: &RequestInfo) -> Result<()> {
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
+		self.send_code(&address, request, false).await
+	}
+
+	/// Sends `address` a code that signs in to its account, within the
+	/// limits on codes: the sign-in code, or for `new_device` the one that
+	/// confirms a password sign-in on a device the account hasn't used,
+	/// which says which device.
+	pub(crate) async fn send_code(
+		&self,
+		address: &Email,
+		request: &RequestInfo,
+		new_device: bool,
+	) -> Result<()> {
 		let limits = self.inner.limits;
 
 		if let Some(ip) = request.limit_ip_text() {
@@ -60,12 +73,12 @@ impl Auth {
 		.await?;
 
 		let code = secrets::generate_code()?;
-		let hash = self.code_hash(&address, &code);
+		let hash = self.code_hash(address, &code);
 		let ttl = self.inner.codes.lifetime;
 		let expires_at = leptoskit_db::now() + crate::sessions::lifetime(ttl)?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			retire_codes(&tx, &address).await?;
+			retire_codes(&tx, address).await?;
 			NewChallenge {
 				purpose: Purpose::EmailCode,
 				subject: address.to_string(),
@@ -77,23 +90,33 @@ impl Auth {
 			}
 			.insert(&tx)
 			.await?;
-			let account = account_for(&tx, &address).await?;
+			let account = account_for(&tx, address).await?;
 			record(&tx, account, EventKind::CodeSent, request).await
 		}
 		.await;
 		finish(tx, result).await?;
 
 		let minutes = ttl.as_secs().div_ceil(60);
-		let rendered = self
-			.inner
-			.email_renderer
-			.sign_in_code(&crate::SignInCodeEmail {
-				app_name: &self.inner.app_name,
-				origin: self.inner.origin.as_deref(),
-				recipient: address.as_str(),
-				code: &code,
-				expires_minutes: minutes,
-			});
+		let info = crate::SignInCodeEmail {
+			app_name: &self.inner.app_name,
+			origin: self.inner.origin.as_deref(),
+			recipient: address.as_str(),
+			code: &code,
+			expires_minutes: minutes,
+		};
+		let words = &self.inner.email_renderer;
+		let rendered = if new_device {
+			let (device, place) = crate::sessions::device_words(request);
+			let ip = request.ip_text();
+			words.new_device_code(&crate::NewDeviceCodeEmail {
+				code: info,
+				device: &device,
+				place: place.as_deref(),
+				ip: ip.as_deref(),
+			})
+		} else {
+			words.sign_in_code(&info)
+		};
 		self.inner
 			.mailer
 			.send(Mail {

@@ -325,6 +325,7 @@ impl super::protocol::Platform for Browser {
 				method: super::protocol::Method::Get,
 				url,
 				authorization: None,
+				device: None,
 				body: None,
 			};
 			let Ok(response) = fetch(request).await else {
@@ -385,6 +386,7 @@ impl super::protocol::Platform for Browser {
 				method: Method::Post,
 				url: options_url,
 				authorization: None,
+				device: None,
 				body: None,
 			})
 			.await
@@ -414,6 +416,7 @@ impl super::protocol::Platform for Browser {
 				method: Method::Post,
 				url: finish_url,
 				authorization: None,
+				device: None,
 				body: Some(body),
 			})
 			.await

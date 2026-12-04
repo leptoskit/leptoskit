@@ -698,6 +698,26 @@ fn a_forgotten_password_is_reset_with_a_code() {
 }
 
 #[test]
+fn a_password_on_a_new_device_asks_for_the_emailed_code() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.using_password.set(true);
+		state.new_device.set(true);
+		state.sent_to.set(Some("ada@example.com".to_owned()));
+	});
+
+	assert!(screen.has(&Finder::text(
+		"This device is new to your account, so we sent a code to ada@example.com to confirm \
+		 it's you."
+	)));
+	assert!(screen.has(&Finder::label("Code")));
+
+	screen.tap(NativeKind::Button, "Use a different address");
+	assert!(!screen.state().new_device.get_untracked());
+	assert!(!screen.has(&Finder::label("Code")));
+}
+
+#[test]
 fn without_passwords_there_is_no_password_way() {
 	let world = World {
 		passwords: false,

@@ -25,11 +25,14 @@ use crate::Transport;
 /// most: a request sent just before then still arrives in time.
 const RENEW_EARLY_MS: u64 = 60_000;
 
-/// Where the refresh token is kept between runs.
+/// Where the refresh token is kept between runs, and the device's key,
+/// which stays when the person signs out.
 pub(crate) trait SecretStore: Send + Sync + 'static {
 	fn get(&self) -> BoxFuture<'_, Result<Option<String>, ErrorResponse>>;
 	fn set(&self, refresh_token: String) -> BoxFuture<'_, Result<(), ErrorResponse>>;
 	fn delete(&self) -> BoxFuture<'_, Result<(), ErrorResponse>>;
+	fn device_key(&self) -> BoxFuture<'_, Result<Option<String>, ErrorResponse>>;
+	fn set_device_key(&self, key: String) -> BoxFuture<'_, Result<(), ErrorResponse>>;
 }
 
 /// The access token, and when to trade it, in milliseconds since the epoch.
@@ -49,6 +52,8 @@ pub(crate) struct TokenKeeper<S> {
 	/// Held while a trade is in flight, so concurrent requests wait for it
 	/// instead of starting their own.
 	renewing: futures::lock::Mutex<()>,
+	/// The device's key, once read from the store or given at sign-in.
+	device: Mutex<Option<String>>,
 }
 
 impl<S: SecretStore> TokenKeeper<S> {
@@ -61,6 +66,7 @@ impl<S: SecretStore> TokenKeeper<S> {
 			access: Mutex::new(None),
 			second_factor: Mutex::new(None),
 			renewing: futures::lock::Mutex::new(()),
+			device: Mutex::new(None),
 		}
 	}
 
@@ -88,6 +94,13 @@ impl<S: SecretStore> TokenKeeper<S> {
 	}
 
 	async fn hold(&self, tokens: Tokens) -> Result<(), ErrorResponse> {
+		if let Some(key) = tokens.device_key {
+			// A device without its key is only asked to confirm itself
+			// again, so a store that won't keep it costs no sign-in.
+			let _ = self.store.set_device_key(key.clone()).await;
+			*self.device.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
+		}
+
 		let lifetime = tokens.expires_in.saturating_mul(1000);
 		let early = RENEW_EARLY_MS.min(lifetime / 2);
 		*self.access() = Some(Access {
@@ -193,6 +206,27 @@ impl<S: SecretStore> Credentials for TokenKeeper<S> {
 	fn forget(&self) -> BoxFuture<'_, ()> {
 		self.hold_second_factor(None);
 		Box::pin(self.clear())
+	}
+
+	fn device_key(&self) -> BoxFuture<'_, Option<String>> {
+		Box::pin(async move {
+			let held = self
+				.device
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.clone();
+
+			if held.is_some() {
+				return held;
+			}
+
+			let stored = self.store.device_key().await.ok().flatten();
+			self.device
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.clone_from(&stored);
+			stored
+		})
 	}
 
 	fn hold_second_factor(&self, token: Option<String>) {
@@ -301,8 +335,13 @@ mod keychain {
 	use super::*;
 
 	fn store() -> Result<(SecureStore, Key<'static>), ErrorResponse> {
+		entry("refresh_token")
+	}
+
+	/// The secure store, and the entry `name` of sign-in's.
+	fn entry(name: &'static str) -> Result<(SecureStore, Key<'static>), ErrorResponse> {
 		let store = SecureStore::new().map_err(failed)?;
-		let key = Key::new("leptoskit.auth", "refresh_token").map_err(failed)?;
+		let key = Key::new("leptoskit.auth", name).map_err(failed)?;
 		Ok((store, key))
 	}
 
@@ -341,6 +380,21 @@ mod keychain {
 			Box::pin(async {
 				let (store, key) = store()?;
 				store.delete(key).await.map_err(failed)
+			})
+		}
+
+		fn device_key(&self) -> BoxFuture<'_, Result<Option<String>, ErrorResponse>> {
+			Box::pin(async {
+				let (store, key) = entry("device_key")?;
+				let secret = store.get(key).await.map_err(failed)?;
+				Ok(secret.and_then(|secret| String::from_utf8(secret.to_vec()).ok()))
+			})
+		}
+
+		fn set_device_key(&self, device_key: String) -> BoxFuture<'_, Result<(), ErrorResponse>> {
+			Box::pin(async move {
+				let (store, key) = entry("device_key")?;
+				store.set(key, device_key.as_bytes()).await.map_err(failed)
 			})
 		}
 	}

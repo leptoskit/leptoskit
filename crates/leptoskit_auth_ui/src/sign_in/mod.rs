@@ -276,6 +276,9 @@ pub(crate) struct SignInState {
 	using_password: RwSignal<bool>,
 	/// Whether the code the screen asks for resets a forgotten password.
 	resetting: RwSignal<bool>,
+	/// Whether the code the screen asks for confirms a password on a device
+	/// the account hasn't used.
+	new_device: RwSignal<bool>,
 	password_settings: QueryHandle<PasswordSettings, ErrorResponse>,
 	with_password: MutationHandle<EmailPassword, SignInStep, ErrorResponse>,
 	reset: MutationHandle<PasswordReset, SignInStep, ErrorResponse>,
@@ -388,6 +391,7 @@ impl SignInState {
 			password: RwSignal::new(String::new()),
 			using_password: RwSignal::new(false),
 			resetting: RwSignal::new(false),
+			new_device: RwSignal::new(false),
 			password_settings: use_query_with(
 				password_settings(),
 				|| (),
@@ -537,7 +541,11 @@ impl SignInState {
 			Step::Code(email) => (
 				header(
 					messages.check_email_title(),
-					Status(messages.check_email(&email)),
+					Status(if self.new_device.get() {
+						messages.confirm_new_device(&email)
+					} else {
+						messages.check_email(&email)
+					}),
 				),
 				self.code_step(),
 			),
@@ -669,6 +677,7 @@ impl SignInState {
 		self.passkey_second.reset();
 		self.password.set(String::new());
 		self.resetting.set(false);
+		self.new_device.set(false);
 		self.with_password.reset();
 		self.reset.reset();
 	}

@@ -139,6 +139,12 @@ pub enum AuthError {
 	/// never said.
 	#[error("that email and password didn't match")]
 	InvalidPassword,
+	/// The password was right, but this device hasn't signed in to the
+	/// account before, and the account has no second step: a code went to
+	/// the address, and [`Auth::verify_email_code`](crate::Auth) with it
+	/// signs in. A stolen password alone signs in on no new device.
+	#[error("this device is new to your account, so we emailed you a code to confirm it's you")]
+	NewDevice,
 	/// A new password breaks a rule.
 	#[error("{0}")]
 	WeakPassword(PasswordProblem),

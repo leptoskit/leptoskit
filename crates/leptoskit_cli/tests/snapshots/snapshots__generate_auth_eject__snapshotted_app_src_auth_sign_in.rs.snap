@@ -417,14 +417,11 @@ impl SignIn {
 			seconds => format!("Try again in {seconds} s"),
 		};
 
+		let status = format!("Check {email} for a code. It works for 10 minutes.");
+
 		View()
 			.class("gap-3")
-			.child(
-				Status(format!(
-					"Check {email} for a code. It works for 10 minutes."
-				))
-				.class("text-sm text-slate-300"),
-			)
+			.child(Status(status).class("text-sm text-slate-300"))
 			.child(Text("Code").class("text-sm font-semibold"))
 			.child(
 				TextInput()

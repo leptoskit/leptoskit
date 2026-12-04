@@ -3285,6 +3285,11 @@ pub struct AuthPasswordsConfig {
 	/// SHA-1 hash are sent, never the password.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub breach_check: bool,
+	/// Whether a password on a device that hasn't signed in to the account
+	/// before also asks for a code emailed to the address, when the account
+	/// has no second step. On by default, so a password stolen or reused
+	/// elsewhere signs in on no one else's device.
+	pub confirm_new_devices: bool,
 }
 
 impl Default for AuthPasswordsConfig {
@@ -3293,6 +3298,7 @@ impl Default for AuthPasswordsConfig {
 			enabled: false,
 			min_length: 15,
 			breach_check: false,
+			confirm_new_devices: true,
 		}
 	}
 }

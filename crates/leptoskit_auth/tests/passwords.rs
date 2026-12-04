@@ -29,6 +29,7 @@ use leptoskit_auth::Password;
 use leptoskit_auth::PasswordOptions;
 use leptoskit_auth::PasswordProblem;
 use leptoskit_auth::RequestInfo;
+use leptoskit_auth::SessionToken;
 use leptoskit_auth::SignIn;
 use leptoskit_auth::SignInStep;
 use leptoskit_db::Connection;
@@ -57,10 +58,13 @@ async fn databases(cluster: Option<&PostgresCluster>) -> Vec<Db> {
 	databases
 }
 
+/// A request from the browser these tests sign in from, which keeps its
+/// device cookie.
 fn request() -> RequestInfo {
 	RequestInfo {
 		ip: Some("203.0.113.9".parse().unwrap()),
 		user_agent: Some("Firefox/131.0".into()),
+		device_key: Some(SessionToken::new("the-browser-these-tests-use")),
 		..RequestInfo::default()
 	}
 }
@@ -248,6 +252,195 @@ async fn people_set_a_password_and_sign_in_with_it() {
 		] {
 			assert!(kinds.contains(&kind), "{kind:?}");
 		}
+	}
+}
+
+/// A request from another browser: `key` is its device cookie, or `None`
+/// for a private window, which keeps none.
+fn from_another_browser(key: Option<&str>) -> RequestInfo {
+	RequestInfo {
+		ip: Some("198.51.100.4".parse().unwrap()),
+		user_agent: Some(
+			"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+			 Chrome/133.0.0.0 Safari/537.36"
+				.into(),
+		),
+		place: Some(leptoskit_auth::Place {
+			city: Some("Lagos".into()),
+			country: Some("NG".into()),
+		}),
+		device_key: key.map(SessionToken::new),
+		..RequestInfo::default()
+	}
+}
+
+#[tokio::test]
+async fn a_password_on_a_new_device_also_asks_for_an_emailed_code() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox, Some(PasswordOptions::default()));
+		let me = sign_in(&auth, &mailbox, "grace@example.com").await;
+		let account = me.session.account_id;
+		auth.set_password(&me.signed_in(), GOOD, &request())
+			.await
+			.unwrap();
+
+		// The browser that signed up signs in with the password alone.
+		let sent = mailbox.messages().len();
+		auth.sign_in_with_password("grace@example.com", GOOD, &request())
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap();
+		assert_eq!(mailbox.messages().len(), sent, "nothing emailed");
+
+		// A wrong password from anywhere emails nothing either.
+		let office = from_another_browser(Some("office-browser"));
+		assert!(matches!(
+			auth.sign_in_with_password("grace@example.com", "a guess, and a wrong one", &office)
+				.await,
+			Err(AuthError::InvalidPassword)
+		));
+		assert_eq!(mailbox.messages().len(), sent);
+
+		// The right one on another browser emails a code that says which
+		// device, and where, and the code signs in there.
+		let refused = auth
+			.sign_in_with_password("grace@example.com", GOOD, &office)
+			.await
+			.unwrap_err();
+		assert!(matches!(refused, AuthError::NewDevice), "{refused}");
+		let mail = mailbox.latest_to("grace@example.com").unwrap();
+		assert!(
+			mail.subject
+				.starts_with("Confirm it's you signing in to Notes App: ")
+		);
+		assert!(
+			mail.text.contains(
+				"with your password on Chrome 133 on Windows near Lagos, NG (198.51.100.4)"
+			),
+			"{}",
+			mail.text
+		);
+		assert!(mail.text.contains("change your password"));
+		let office_session = auth
+			.verify_email_code(
+				"grace@example.com",
+				&code(&mailbox, "grace@example.com"),
+				&office,
+			)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap();
+		assert_eq!(office_session.session.account_id, account);
+
+		// From then on that browser is known.
+		auth.sign_in_with_password("grace@example.com", GOOD, &office)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap();
+
+		// A private window keeps no cookie, so it's new each time.
+		let private = from_another_browser(None);
+
+		for _ in 0..2 {
+			assert!(matches!(
+				auth.sign_in_with_password("grace@example.com", GOOD, &private)
+					.await,
+				Err(AuthError::NewDevice)
+			));
+		}
+
+		// A native app without a key is new; the code gives it one, which
+		// it sends from then on.
+		let app = RequestInfo {
+			transport: leptoskit_auth::Transport::Bearer,
+			device_name: Some("Grace's iPad".into()),
+			device_key: None,
+			..from_another_browser(None)
+		};
+		assert!(matches!(
+			auth.sign_in_with_password("grace@example.com", GOOD, &app)
+				.await,
+			Err(AuthError::NewDevice)
+		));
+		assert!(
+			mailbox
+				.latest_to("grace@example.com")
+				.unwrap()
+				.text
+				.contains("on Grace's iPad near Lagos")
+		);
+		let tokens = auth
+			.verify_email_code(
+				"grace@example.com",
+				&code(&mailbox, "grace@example.com"),
+				&app,
+			)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap()
+			.tokens()
+			.unwrap();
+		let key = tokens.device_key.expect("a new device gets its key");
+		let known = RequestInfo {
+			device_key: Some(SessionToken::new(key)),
+			..app.clone()
+		};
+		let again = auth
+			.sign_in_with_password("grace@example.com", GOOD, &known)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap();
+		assert!(
+			again.tokens().unwrap().device_key.is_none(),
+			"a device keeps the key it has"
+		);
+
+		// With a second step, that's what a new device is asked for instead.
+		let setup = auth.begin_totp(&office_session.signed_in()).await.unwrap();
+		auth.confirm_totp(
+			&office_session.signed_in(),
+			&totp(&setup.secret, 0),
+			&office,
+		)
+		.await
+		.unwrap();
+		let sent = mailbox.messages().len();
+		assert!(matches!(
+			auth.sign_in_with_password("grace@example.com", GOOD, &private)
+				.await
+				.unwrap(),
+			SignInStep::SecondFactor(_)
+		));
+		assert_eq!(mailbox.messages().len(), sent);
+
+		// An app that turns it off lets the password alone sign in anywhere.
+		let trusting = self::auth(
+			&db,
+			&mailbox,
+			Some(PasswordOptions {
+				confirm_new_devices: false,
+				..PasswordOptions::default()
+			}),
+		);
+		let ada = sign_in(&trusting, &mailbox, "ada@example.com").await;
+		trusting
+			.set_password(&ada.signed_in(), GOOD, &request())
+			.await
+			.unwrap();
+		trusting
+			.sign_in_with_password("ada@example.com", GOOD, &private)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap();
 	}
 }
 
@@ -686,28 +879,20 @@ async fn the_routes_sign_in_with_a_cookie_and_name_what_went_wrong() {
 	.await
 	.unwrap();
 	assert_eq!(json(wrong).await["error"], "invalid_password");
+
+	// The browser that signed up keeps its device cookie, and signs in with
+	// the password alone.
+	let device = named_cookie(&verified, "__Host-device=");
 	let signed_in = call(
 		"POST",
 		"/auth/password/sign-in",
 		serde_json::json!({ "email": "ada@example.com", "password": GOOD }),
-		None,
+		Some(&device),
 	)
 	.await
 	.unwrap();
 	assert_eq!(signed_in.status(), StatusCode::OK);
 	assert!(session_cookie(&signed_in).starts_with("__Host-session="));
-	let bearer = json(
-		call(
-			"POST",
-			"/auth/password/sign-in",
-			serde_json::json!({ "email": "ada@example.com", "password": GOOD, "transport": "bearer" }),
-			None,
-		)
-		.await
-		.unwrap(),
-	)
-	.await;
-	assert!(bearer["tokens"]["refresh_token"].is_string(), "{bearer}");
 
 	auth.send_email_code("ada@example.com", &request())
 		.await
@@ -738,6 +923,136 @@ async fn the_routes_sign_in_with_a_cookie_and_name_what_went_wrong() {
 		"signed_out",
 		"the reset ended that session"
 	);
+}
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn the_routes_confirm_a_new_device_with_an_emailed_code() {
+	use axum::body::Body;
+	use axum::http::Request;
+	use axum::http::StatusCode;
+	use axum::http::header;
+	use http_body_util::BodyExt;
+	use tower::ServiceExt;
+
+	let db = leptoskit_db::testing::sqlite().await;
+	let mailbox = Mailbox::new();
+	let auth = Auth::builder(&db, Keys::single("test", [7; 32]))
+		.origin("https://notes.example")
+		.mailer(mailbox.clone())
+		.passwords(PasswordOptions::default())
+		.build()
+		.unwrap();
+	let me = sign_in(&auth, &mailbox, "ada@example.com").await;
+	auth.set_password(&me.signed_in(), GOOD, &request())
+		.await
+		.unwrap();
+	let router = axum::Router::new().merge(auth.router()).layer(auth.layer());
+	// As a browser with `cookie`, or as a native app with `key` when it
+	// says `bearer`.
+	let post = |path: &str, body: serde_json::Value, cookie: Option<&str>, key: Option<&str>| {
+		let mut request = Request::builder()
+			.method("POST")
+			.uri(path)
+			.header(header::ORIGIN, "https://notes.example")
+			.header(header::CONTENT_TYPE, "application/json");
+
+		if let Some(cookie) = cookie {
+			request = request.header(header::COOKIE, cookie);
+		}
+
+		if let Some(key) = key {
+			request = request.header(leptoskit_auth::DEVICE_KEY_HEADER, key);
+		}
+
+		router
+			.clone()
+			.oneshot(request.body(Body::from(body.to_string())).unwrap())
+	};
+	let json = |response: axum::response::Response| async move {
+		let bytes = response.into_body().collect().await.unwrap().to_bytes();
+		serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default()
+	};
+	let password = serde_json::json!({ "email": "ada@example.com", "password": GOOD });
+	let emailed = |transport: &str| {
+		serde_json::json!({
+			"email": "ada@example.com",
+			"code": code(&mailbox, "ada@example.com"),
+			"transport": transport,
+		})
+	};
+
+	// A browser without its device cookie is asked for the code the
+	// password just emailed.
+	let refused = post("/auth/password/sign-in", password.clone(), None, None)
+		.await
+		.unwrap();
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	assert_eq!(json(refused).await["error"], "new_device");
+	assert!(
+		mailbox
+			.latest_to("ada@example.com")
+			.unwrap()
+			.subject
+			.starts_with("Confirm it's you signing in to")
+	);
+	let confirmed = post("/auth/email/verify", emailed("cookie"), None, None)
+		.await
+		.unwrap();
+	assert_eq!(confirmed.status(), StatusCode::OK);
+	let device = named_cookie(&confirmed, "__Host-device=");
+	let again = post(
+		"/auth/password/sign-in",
+		password.clone(),
+		Some(&device),
+		None,
+	)
+	.await
+	.unwrap();
+	assert_eq!(again.status(), StatusCode::OK);
+
+	// A native app is too, and is given a device key to send from then on.
+	let mut native = password.clone();
+	native["transport"] = "bearer".into();
+	let refused = post("/auth/password/sign-in", native.clone(), None, None)
+		.await
+		.unwrap();
+	assert_eq!(json(refused).await["error"], "new_device");
+	let tokens = json(
+		post("/auth/email/verify", emailed("bearer"), None, None)
+			.await
+			.unwrap(),
+	)
+	.await;
+	let key = tokens["tokens"]["device_key"].as_str().unwrap().to_owned();
+	let signed_in = json(
+		post("/auth/password/sign-in", native, None, Some(&key))
+			.await
+			.unwrap(),
+	)
+	.await;
+	assert!(
+		signed_in["tokens"]["refresh_token"].is_string(),
+		"{signed_in}"
+	);
+	assert!(
+		signed_in["tokens"].get("device_key").is_none(),
+		"a device keeps the key it has: {signed_in}"
+	);
+}
+
+/// The cookie a response sets whose name and `=` begin `prefix`.
+#[cfg(feature = "axum")]
+fn named_cookie(response: &axum::response::Response, prefix: &str) -> String {
+	response
+		.headers()
+		.get_all(axum::http::header::SET_COOKIE)
+		.iter()
+		.filter_map(|value| value.to_str().ok())
+		.filter_map(|value| value.split(';').next())
+		.find(|cookie| cookie.starts_with(prefix))
+		.unwrap()
+		.to_owned()
 }
 
 #[cfg(feature = "axum")]

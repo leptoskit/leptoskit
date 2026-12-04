@@ -217,6 +217,8 @@ pub use mail::Mailbox;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mailer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::NewDeviceCodeEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::RenderedMail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::SecurityNoticeEmail;

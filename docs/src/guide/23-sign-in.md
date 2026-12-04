@@ -408,7 +408,7 @@ The details follow the device: once a minute at most, a request from a new addre
 
 When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
 
-- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app is known by its device name and `User-Agent`.
+- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app keeps a key like it in the secure store, given at its first sign-in and sent as the `leptoskit-device` header; one that has none yet, such as an app built before it got one, is known by its device name and `User-Agent`.
 - **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](#serve-sign-in).
 - An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
 
@@ -706,6 +706,7 @@ Some people expect a password, and some apps have audiences that do. Passwords a
 enabled = true
 min_length = 15 # the default; 8 is only enough when everyone has two-step verification
 breach_check = false # the default; see below
+confirm_new_devices = true # the default; see "On a new device"
 ```
 
 Turn on the `auth-passwords` feature on your server's `leptoskit` dependency. `AuthBuilder::passwords(auth::PasswordOptions { … })` does the same in code.
@@ -719,7 +720,7 @@ auth.set_password(&me, "correct horse battery staple", &request).await?;
 let step = auth.sign_in_with_password("ada@example.com", "correct horse battery staple", &request).await?;
 ```
 
-`sign_in_with_password` answers like an emailed code: a session, or the second step when the account has two-step verification. A password is one factor, so two-step verification and step-up work as they do after an emailed code. `remove_password(&me, …)` turns it off again; the account keeps its other ways to sign in. The routes are `POST /auth/password/sign-in`, `POST /auth/password` (set or change), `POST /auth/password/remove`, `POST /auth/password/reset`, and `GET /auth/password/config`, which says whether passwords are on and how long they must be.
+`sign_in_with_password` answers like an emailed code: a session, or the second step when the account has two-step verification. On a device the account hasn't used, it may ask for an emailed code too: see [On a new device](#on-a-new-device). A password is one factor, so two-step verification and step-up work as they do after an emailed code. `remove_password(&me, …)` turns it off again; the account keeps its other ways to sign in. The routes are `POST /auth/password/sign-in`, `POST /auth/password` (set or change), `POST /auth/password/remove`, `POST /auth/password/reset`, and `GET /auth/password/config`, which says whether passwords are on and how long they must be.
 
 ### From the app
 
@@ -735,7 +736,7 @@ let sign_in = use_mutation(sign_in_with_password());
 sign_in.mutate(EmailPassword { email, password });   // SignInStep, as `verify_code()` answers
 ```
 
-`set_password()` and `remove_password()` change the signed-in person's password, answering `step_up_required` or `reauthenticate` when their sign-in isn't fresh, as turning on an authenticator does; `reset_password()` takes a `PasswordReset { email, code, password }`, with the code from `send_code()`. Errors are `invalid_password`, `weak_password` (its message says what's wrong), and `rate_limited`.
+`set_password()` and `remove_password()` change the signed-in person's password, answering `step_up_required` or `reauthenticate` when their sign-in isn't fresh, as turning on an authenticator does; `reset_password()` takes a `PasswordReset { email, code, password }`, with the code from `send_code()`. Errors are `invalid_password`, `new_device` (below), `weak_password` (its message says what's wrong), and `rate_limited`.
 
 | Platform                 | Passwords                                                                                                                                           |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -747,6 +748,17 @@ sign_in.mutate(EmailPassword { email, password });   // SignInStep, as `verify_c
 | Server rendering         | `password_settings()` reads in process; the others run in the browser and answer `server`                                                           |
 
 When `[auth.passwords] enabled` is set, `leptoskit generate auth` turns on `auth-passwords` for your server and gives its screens password fields. The sign-in screen offers **Sign in with a password**, and **Forgot your password?** resets one with an emailed code. The security screen sets, changes, and removes the password, with the server's minimum length beside the field. The fields are `PasswordInput`s, which hide what's typed on the web and in every native app, marked `current-password` or `new-password` so the browser's or the system's password manager fills and saves them. If you turn passwords on after generating the screens, run `leptoskit generate auth` again: it adds the fields to screens you haven't changed, and leaves the ones you have alone unless you pass `--force`.
+
+### On a new device
+
+Passwords get reused, phished, and leaked from other sites, and a leaked list gets tried against every app at once. So when the right password signs in on a device that hasn't signed in to the account before, and the account has no second step, the server emails the address a code and answers `AuthError::NewDevice` (`new_device`, "this device is new to your account, so we emailed you a code to confirm it's you"), as [Clerk](https://clerk.com/docs/guides/secure/device-trust) does. The code is an ordinary sign-in code: `verify_email_code` (or the client's `verify_code()`) with it signs in, and the device is known from then on, signed in or not. The email names the device and roughly where it was, such as "Chrome 133 on Windows near Lagos, NG", so someone who didn't sign in learns their password is known and is told to change it.
+
+A device is known when one of the account's sessions, current or ended, came from it:
+
+- A browser is known by its device cookie (`__Host-device`), which it's given at its first sign-in and keeps after signing out. A private window, or a browser whose cookies were cleared, is new each time.
+- A native app is given a device key at its first sign-in, in `Tokens::device_key`. The client keeps it in the secure store beside the refresh token, past signing out, and sends it with each request as the `leptoskit-device` header.
+
+An account with two-step verification is asked for that instead, so nothing is emailed; passkeys, providers, and emailed codes are never asked. The drop-in and generated sign-in screens move to the code by themselves, saying why. To let a password sign in alone anywhere, set `confirm_new_devices = false`, or `PasswordOptions { confirm_new_devices: false, … }`.
 
 ### The rules
 
@@ -776,6 +788,7 @@ The new password is checked before the code is used, so a refused one leaves the
 - A wrong password and an address without an account or a password answer the same, `invalid_password`, in the same time.
 - Each address gets 10 tries every 15 minutes. After 20 wrong passwords in a day, signing in with a password is paused for an hour for that address, whether or not it has an account, and the account's owner is emailed. Emailed codes, passkeys, and providers keep working, so nobody can lock someone out by guessing.
 - Changing a password ends the account's other sessions; a reset ends all of them. Each change emails the account.
+- A password signs in alone only on a device the account knows, unless the account has two-step verification or the app turns that off. Elsewhere it emails a code, within the same limits as sign-in codes, and only for the right password, so a guess emails nothing.
 
 ## Sign in with other sites
 
