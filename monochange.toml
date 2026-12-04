@@ -216,6 +216,7 @@ packages = [
 	"leptoskit_db",
 	"leptoskit_email",
 	"leptoskit_auth",
+	"leptoskit_auth_ui",
 	"leptoskit_idp",
 	"leptoskit_notifications",
 	"leptoskit_cloud",
@@ -820,6 +821,10 @@ type = "cargo"
 
 [package.leptoskit_auth]
 path = "crates/leptoskit_auth"
+type = "cargo"
+
+[package.leptoskit_auth_ui]
+path = "crates/leptoskit_auth_ui"
 type = "cargo"
 
 [package.leptoskit_idp]

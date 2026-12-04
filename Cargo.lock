@@ -5788,6 +5788,7 @@ dependencies = [
  "leptoskit_appkit",
  "leptoskit_aria",
  "leptoskit_auth",
+ "leptoskit_auth_ui",
  "leptoskit_axum",
  "leptoskit_bridge",
  "leptoskit_codepush",
@@ -6141,6 +6142,14 @@ dependencies = [
  "web-sys",
  "webauthn-rs",
  "webauthn-rs-proto",
+]
+
+[[package]]
+name = "leptoskit_auth_ui"
+version = "0.4.0"
+dependencies = [
+ "leptoskit_native",
+ "leptoskit_reactive",
 ]
 
 [[package]]

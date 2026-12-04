@@ -24,6 +24,7 @@ leptoskit_agent_ui = { workspace = true, optional = true }
 leptoskit_apm = { workspace = true, optional = true }
 leptoskit_aria = { workspace = true, optional = true }
 leptoskit_auth = { workspace = true, optional = true }
+leptoskit_auth_ui = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_codepush = { workspace = true, optional = true }
@@ -226,6 +227,9 @@ db-vector = ["db", "leptoskit_db/vector"]
 ## server-function guards, and the client's reads during server rendering.
 ## `web` and `guest` pick how the client reaches the server.
 auth = ["db", "dep:leptoskit_auth", "leptoskit_auth/client"]
+## Drop-in sign-in and account screens, restyled with Tailwind classes:
+## `leptoskit::auth_ui`.
+auth-ui = ["auth", "dep:leptoskit_auth_ui"]
 ## Sign in with your app: `leptoskit::idp`, an OAuth 2.1 and OpenID Connect
 ## provider with the `idp` schema pack. Its server side follows `db-server`,
 ## `db-postgres`, and `db-sqlite`, like `auth`, and `server` adds the `/oauth`

@@ -573,6 +573,14 @@ pub mod auth {
 	pub use leptoskit_auth::*;
 }
 
+#[cfg(feature = "auth-ui")]
+pub mod auth_ui {
+	//! Drop-in sign-in and account screens, and the `Appearance` they draw
+	//! with: colour roles, more Tailwind classes for any part, or none of
+	//! the default look.
+	pub use leptoskit_auth_ui::*;
+}
+
 #[cfg(feature = "idp")]
 pub mod idp {
 	//! Sign in with your app: an OAuth 2.1 and OpenID Connect provider, with
