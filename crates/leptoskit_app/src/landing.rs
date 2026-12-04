@@ -107,52 +107,18 @@ const PLATFORMS: [Platform; 8] = [
 	},
 ];
 
-/// The example component a line at a time, as `view!` markup and as the
-/// builder call that line becomes, with the index in [`Platform::widgets`]
-/// of the widget the call adds. Markup takes more lines than the calls, so
-/// some lines have none. The hero's card and the stage's map both show it.
-const TREE_LINES: [(&str, Option<(&str, usize)>); 7] = [
-	("<View>", Some(("View()", 0))),
-	(
-		"  <Heading aria_level=3>",
-		Some(("  .child(Heading(3, \"Little wins\"))", 1)),
-	),
-	("    \"Little wins\"", None),
-	("  </Heading>", None),
-	(
-		"  <Text>{shipped}</Text>",
-		Some(("  .child(Text(shipped))", 2)),
-	),
-	(
-		"  <Button>\"One more idea\"</Button>",
-		Some(("  .child(Button(\"One more idea\"))", 3)),
-	),
-	("</View>", None),
+/// The example component a line at a time, as builder calls, each with the
+/// index in [`Platform::widgets`] of the widget the call adds. The hero's card
+/// and the stage's map both show it.
+const TREE_LINES: [(&str, usize); 4] = [
+	("View()", 0),
+	("  .child(Heading(3, \"Little wins\"))", 1),
+	("  .child(Text(shipped))", 2),
+	("  .child(Button(\"One more idea\"))", 3),
 ];
 
-/// The live example's code, as the source panel shows it in markup.
-const SOURCE_MARKUP: &str = "let count = RwSignal::new(0);
-let shipped = count.get();
-let pop = Motion::enter(Pose::new().scale(1.35))
-  .spring(Spring::BOUNCY)
-  .key(shipped);
-
-view! {
-  <View>
-    <Heading aria_level=3>\"Little wins\"</Heading>
-    <Text motion=pop>
-      {format!(\"{shipped} ideas shipped\")}
-    </Text>
-    <Button
-      on:press=move || count.update(|n| *n += 1)
-    >
-      \"One more idea\"
-    </Button>
-  </View>
-}";
-
-/// The same code, as the source panel shows it in builder calls.
-const SOURCE_BUILDER: &str = "let count = RwSignal::new(0);
+/// The live example's code, as the source panel shows it.
+const SOURCE: &str = "let count = RwSignal::new(0);
 let shipped = count.get();
 let pop = Motion::enter(Pose::new().scale(1.35))
   .spring(Spring::BOUNCY)
@@ -169,18 +135,9 @@ View()
       .on_press(move || count.update(|n| *n += 1)),
   )";
 
-/// The example component's tree as `view!` markup.
-fn tree_markup() -> String {
-	TREE_LINES.map(|(markup, _)| markup).join("\n")
-}
-
-/// The example component's tree as builder calls.
-fn tree_builder() -> String {
-	TREE_LINES
-		.iter()
-		.filter_map(|(_, builder)| builder.map(|(code, _)| code))
-		.collect::<Vec<_>>()
-		.join("\n")
+/// The example component's tree, a call a line.
+fn tree() -> String {
+	TREE_LINES.map(|(code, _)| code).join("\n")
 }
 
 /// The stage's scroll timeline, which every part of the morph follows.
@@ -323,27 +280,6 @@ fn text(id: &str, content: &str) -> Element {
 
 fn link(id: &str, label: &str, href: &str) -> Element {
 	Pressable(label).id(id).href(href).child(Text(label))
-}
-
-/// A choice between the code samples' two styles: `view!` markup, which
-/// the page shows first, and builder calls. `landing.mjs` wires every switch
-/// to every sample. The root's `data-code-style`, which the head's script
-/// sets before the first paint, picks the sample and the option shown as
-/// chosen, and without it the switch stays hidden.
-fn style_switch(id: &str) -> Element {
-	let option = |style: &str, label: &str, checked: bool| {
-		Button(label)
-			.id(format!("{id}-{style}"))
-			.role(Role::Radio)
-			.aria_checked(checked)
-			.tab_index(if checked { 0 } else { -1 })
-	};
-	View()
-		.id(id)
-		.role(Role::RadioGroup)
-		.aria_label("Code style")
-		.child(option("markup", "Markup", true))
-		.child(option("builder", "Builder", false))
 }
 
 /// A section's eyebrow, title, and description. Each `\n`-separated line of
@@ -533,8 +469,7 @@ fn fan() -> Element {
 						.delay(ms(160)),
 				)
 				.child(text("fan-tree-label", "ONE COMPONENT TREE"))
-				.child(text("fan-tree-markup", &tree_markup()))
-				.child(text("fan-tree-builder", &tree_builder())),
+				.child(text("fan-tree-code", &tree())),
 		)
 }
 
@@ -631,10 +566,9 @@ fn stage() -> Element {
 	)
 }
 
-/// The component's tree beside what each platform makes of it, a line at a
-/// time, in either code style. It draws what the scenes' captions say, so
-/// assistive technology reads the captions instead, and meets only the code
-/// style switch here.
+/// The component's tree beside what each platform makes of it, a call at a
+/// time. It draws what the scenes' captions say, so assistive technology
+/// reads the captions instead.
 fn widget_map() -> Element {
 	let mut map = View().id("widget-map").child(
 		View()
@@ -642,8 +576,7 @@ fn widget_map() -> Element {
 			.child(
 				View()
 					.id("map-head-code")
-					.child(text("map-head-tree", "ONE RUST TREE").aria_hidden(true))
-					.child(style_switch("map-style")),
+					.child(text("map-head-tree", "ONE RUST TREE").aria_hidden(true)),
 			)
 			.child(
 				View()
@@ -654,23 +587,16 @@ fn widget_map() -> Element {
 			),
 	);
 
-	for (row, (markup, builder)) in TREE_LINES.into_iter().enumerate() {
-		// Lines only markup has hide with it, by their own prefix.
-		let id = match builder {
-			Some(_) => format!("map-row-{row}"),
-			None => format!("map-extra-{row}"),
-		};
+	for (row, (code, widget)) in TREE_LINES.into_iter().enumerate() {
+		let id = format!("map-row-{row}");
 
 		map = map.child(
 			View()
 				.id(id.clone())
 				.aria_hidden(true)
-				.child(text(&format!("{id}-markup"), markup))
-				.children(builder.into_iter().flat_map(|(code, widget)| {
-					[
-						text(&format!("{id}-builder"), code),
-						swapping(&id, move |platform| platform.widgets[widget].to_owned()),
-					]
+				.child(text(&format!("{id}-call"), code))
+				.child(swapping(&id, move |platform| {
+					platform.widgets[widget].to_owned()
 				})),
 		);
 	}
@@ -783,11 +709,9 @@ fn studio() -> Element {
 						.child(
 							View()
 								.id("source-head")
-								.child(text("source-caption", "ONE RUST COMPONENT"))
-								.child(style_switch("source-style")),
+								.child(text("source-caption", "ONE RUST COMPONENT")),
 						)
-						.child(text("source-markup", SOURCE_MARKUP))
-						.child(text("source-builder", SOURCE_BUILDER))
+						.child(text("source-code", SOURCE))
 						.child(link(
 							"source-guide",
 							"Learn the component model ↗",
@@ -1223,14 +1147,12 @@ mod tests {
 		assert_eq!(tokens(shown), tokens(built), "the page shows other code");
 	}
 
-	// `view!` markup no longer builds, so only the builder samples are
-	// checked against code that compiles.
 	#[test]
 	fn the_tree_the_page_shows_builds() {
 		Owner::new().with(|| {
 			let shipped = "3 ideas shipped";
 			let tree = shown!(
-				&tree_builder(),
+				&tree(),
 				View()
 					.child(Heading(3, "Little wins"))
 					.child(Text(shipped))
@@ -1242,10 +1164,7 @@ mod tests {
 
 	#[test]
 	fn every_call_in_the_tree_sits_beside_the_widget_it_adds() {
-		let widgets: Vec<usize> = TREE_LINES
-			.iter()
-			.filter_map(|(_, builder)| builder.map(|(_, widget)| widget))
-			.collect();
+		let widgets: Vec<usize> = TREE_LINES.iter().map(|(_, widget)| *widget).collect();
 
 		for platform in &PLATFORMS {
 			assert_eq!(widgets, (0..platform.widgets.len()).collect::<Vec<_>>());
@@ -1255,8 +1174,8 @@ mod tests {
 	#[test]
 	fn the_live_example_the_page_shows_builds() {
 		Owner::new().with(|| {
-			let builder = shown!(
-				SOURCE_BUILDER,
+			let example = shown!(
+				SOURCE,
 				let count = RwSignal::new(0);
 				let shipped = count.get();
 				let pop = Motion::enter(Pose::new().scale(1.35))
@@ -1274,7 +1193,7 @@ mod tests {
 							.on_press(move || count.update(|n| *n += 1)),
 					)
 			);
-			assert_eq!(builder.children.len(), 3);
+			assert_eq!(example.children.len(), 3);
 		});
 	}
 
