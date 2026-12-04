@@ -13,6 +13,7 @@ mod notifications;
 mod people;
 mod project;
 mod signin;
+mod users;
 mod web;
 
 use leptoskit::prelude::Element;
@@ -71,6 +72,24 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 					return shell.frame(content(&shell.model.page));
 				};
 				shell.frame(people::person(person, Some(actions)))
+			})
+		}
+		Page::Users(users) => {
+			let search = users::Search::new(users);
+			Box::new(move || {
+				let Page::Users(users) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(users::list(users, Some(search)))
+			})
+		}
+		Page::User(user) => {
+			let actions = users::Actions::new(user, shell.confirm, shell.notice);
+			Box::new(move || {
+				let Page::User(user) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(users::user(user, Some(actions)))
 			})
 		}
 		Page::Live(live) => {
@@ -191,6 +210,8 @@ pub fn content(page: &Page) -> Element {
 		Page::NotificationResults(results) => notifications::results(results, None),
 		Page::Audiences(audiences) => notifications::audiences(audiences, None),
 		Page::Composer(composer) => compose::page(composer, None),
+		Page::Users(users) => users::list(users, None),
+		Page::User(user) => users::user(user, None),
 		// Drawn by `screen_of`, which knows the viewer.
 		Page::SignIn(_) => {
 			leptoskit::prelude::Text("Sign in to see this page.").class(crate::style::MUTED)

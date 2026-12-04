@@ -47,8 +47,11 @@ pub struct Ask {
 	/// What the field holds when the sheet opens.
 	pub value: String,
 	/// The choices, each a value and its label; the field is for the one
-	/// whose value is empty.
+	/// whose value is empty, or for every one with `every_choice`.
 	pub choices: Vec<(String, String)>,
+	/// Whether the field is for every choice, such as a reason asked
+	/// whichever period is chosen.
+	pub every_choice: bool,
 }
 
 /// What the person answered.
@@ -80,6 +83,7 @@ impl Ask {
 			download: None,
 			value: String::new(),
 			choices: Vec::new(),
+			every_choice: false,
 		}
 	}
 
@@ -102,12 +106,22 @@ impl Ask {
 		self
 	}
 
+	/// Keeps the field, and its rule, for every choice rather than only
+	/// the one whose value is empty.
+	#[must_use]
+	pub fn for_every_choice(mut self) -> Self {
+		self.every_choice = true;
+		self
+	}
+
 	/// Whether the field is for `choice`: always, without choices.
 	#[must_use]
 	pub fn field_for(&self, choice: usize) -> bool {
-		self.choices
-			.get(choice)
-			.is_none_or(|(value, _)| value.is_empty())
+		self.every_choice
+			|| self
+				.choices
+				.get(choice)
+				.is_none_or(|(value, _)| value.is_empty())
 	}
 
 	/// Asks the person to type `expected` before the button works.

@@ -66,6 +66,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.merge(analytics::routes::router())
 		.merge(crate::notifications::routes::router())
 		.merge(crate::notifications::compose::router())
+		.merge(crate::users::router())
 		.merge(crate::live::router(&admin))
 		.merge(auth.router())
 		.layer(Extension(admin))

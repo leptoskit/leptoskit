@@ -20,6 +20,7 @@ pub mod notifications;
 pub mod people;
 pub mod project;
 pub mod signin;
+pub mod users;
 
 /// Which environment the admin acts on, shown as the pill in the top bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +139,7 @@ pub enum Section {
 	People,
 	Notifications,
 	Audiences,
+	Users,
 	Projects,
 	Project(String),
 	ProjectHealth(String),
@@ -339,6 +341,10 @@ pub enum Page {
 	Audiences(Box<notifications::Audiences>),
 	/// One draft, written in the composer.
 	Composer(Box<notifications::Composer>),
+	/// The main site's accounts, searched.
+	Users(Box<users::Users>),
+	/// One account at the main site.
+	User(Box<users::User>),
 	/// Signing in, or being refused: the one page without the shell.
 	SignIn(Box<signin::SignIn>),
 }
@@ -367,6 +373,8 @@ impl Page {
 			Self::NotificationResults(results) => &results.title,
 			Self::Audiences(_) => "Audiences",
 			Self::Composer(composer) => &composer.title,
+			Self::Users(_) => "Users",
+			Self::User(user) => &user.name,
 			Self::SignIn(sign_in) => match sign_in.outcome {
 				signin::Outcome::Refused(_) => "Not an admin",
 				_ => "Sign in",
@@ -394,6 +402,8 @@ impl Page {
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
 			Self::Person(person) => std::slice::from_ref(&person.drawer),
+			Self::Users(users) => std::slice::from_ref(&users.drawer),
+			Self::User(user) => std::slice::from_ref(&user.drawer),
 			Self::Insight(insight) => std::slice::from_ref(&insight.drawer),
 			Self::Live(live) => std::slice::from_ref(&live.drawer),
 			Self::Operation(operation) => std::slice::from_ref(&operation.drawer),
@@ -420,6 +430,7 @@ impl Page {
 				Section::Notifications
 			}
 			Self::Audiences(_) => Section::Audiences,
+			Self::Users(_) | Self::User(_) => Section::Users,
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
 			Self::Project(project) => match project.tab {
 				project::Tab::Health => Section::ProjectHealth(project.id.clone()),

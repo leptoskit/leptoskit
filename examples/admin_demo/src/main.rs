@@ -137,7 +137,11 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 	let site = main_site::start(store.clone(), &data).await?;
 	let admin = Admin::builder("Notes")
 		.origin(ADMIN)
-		.main_site(MainSite::new(MAIN_SITE, site.client_id, site.client_secret).name("Notes"))
+		.main_site(
+			MainSite::new(MAIN_SITE, site.client_id, site.client_secret)
+				.name("Notes")
+				.operate(true),
+		)
 		.keys(Keys::single("admin-demo", [7; 32]))
 		.data_dir(data.join("admin"))
 		.control(service.clone())
