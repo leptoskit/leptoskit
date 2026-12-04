@@ -1,15 +1,15 @@
 //! Real application generation journey.
 use super::*;
 
-/// The whole flow on a real leptos app: build the server, export its spec by
+/// The whole flow on a real server app: build the server, export its spec by
 /// running it, generate every client, and compile the Rust and CLI crates.
 ///
-/// Ignored by default because it fetches leptos from the registry and builds
-/// it several times. Run it with
+/// Ignored by default because it runs full Cargo builds of the fixture server
+/// and generated clients. Run it with
 /// `cargo nextest run --package leptoskit_cli --run-ignored only --
 /// fns_end_to_end`.
 #[test]
-#[ignore = "needs a registry fetch and a full leptos build"]
+#[ignore = "runs full server and generated-client builds"]
 fn fns_end_to_end_exports_generates_and_checks() {
 	let scratch = Scratch::new("e2e");
 	let root = &scratch.path;
@@ -83,13 +83,12 @@ path = "src/main.rs"
 required-features = ["ssr"]
 
 [dependencies]
-leptos = "0.9.0-rc0"
 leptoskit_rpc = {{ path = "{fns}" }}
 schemars = "1"
 serde = {{ version = "1", features = ["derive"] }}
 
 [features]
-ssr = ["leptos/ssr", "leptoskit_rpc/ssr"]
+ssr = ["leptoskit_rpc/ssr"]
 
 [workspace]
 "#,
@@ -101,8 +100,9 @@ ssr = ["leptos/ssr", "leptoskit_rpc/ssr"]
 	std::fs::write(
 		root.join("src/lib.rs"),
 		r#"pub mod api {
-	use leptos::prelude::*;
 	use leptoskit_rpc::api;
+	use leptoskit_rpc::server_fn::ServerFnError;
+	use leptoskit_rpc::server_fn::server;
 	use schemars::JsonSchema;
 	use serde::{Deserialize, Serialize};
 

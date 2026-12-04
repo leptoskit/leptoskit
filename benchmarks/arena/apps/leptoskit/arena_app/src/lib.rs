@@ -41,47 +41,40 @@ pub fn start(arena: &Arena, scenario: Scenario) {
 	let _ = (arena, scenario);
 }
 
-/// The browser and server adapter for the same application tree.
+/// Renders the server-side document body and `<head>` metadata for SSR. The
+/// arena builds the web app in CSR mode (`app.render = "csr"`), so a static
+/// `dist/` serves it; the server stays buildable for `render = "ssr"`.
 #[cfg(feature = "web")]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
+pub fn shell() -> leptoskit::web::HtmlNode {
+	leptoskit::web::set_title("arena");
+	if let Some(meta) = leptoskit::web::MetaContext::current() {
+		meta.add_link(
+			leptoskit::web::html::link()
+				.attr("rel", "icon")
+				.attr("href", "data:,"),
+		);
+		meta.add_head_node(leptoskit::web::html::style().raw_html(
+			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
+		));
+	}
+	let arena = Arena::default();
+	leptoskit::web::render(screen(&arena))
+}
+
+#[cfg(all(target_arch = "wasm32", any(feature = "csr", feature = "hydrate")))]
+fn web_view() -> impl Fn() -> leptoskit::prelude::Element + Send + Sync + 'static {
+	use leptoskit::reactive::Get as _;
+	use leptoskit::reactive::RwSignal;
+	use leptoskit::reactive::Update as _;
 
 	let changed = RwSignal::new(0_u32);
-	let arena =
-		Arena::default().on_change(move || changed.update(|value| *value = value.wrapping_add(1)));
-
-	#[cfg(target_arch = "wasm32")]
+	let arena = Arena::default()
+		.on_change(move || changed.update(|value| *value = value.wrapping_add(1)));
 	runtime::spawn(scenarios::launch(arena.clone()));
 
 	move || {
 		changed.get();
-		leptoskit::web::render(screen(&arena))
-	}
-}
-
-/// The complete HTML document the scaffold's SSR server sends. The arena
-/// builds the web app in CSR mode (`app.render = "csr"`), so a static
-/// `dist/` serves it; the server stays buildable for `render = "ssr"`.
-#[cfg(feature = "web")]
-pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
-
-	leptos::view! {
-		<!DOCTYPE html>
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<meta name="viewport" content="width=device-width, initial-scale=1" />
-				<link rel="icon" href="data:," />
-				<title>"arena"</title>
-				<HydrationScripts options />
-				<style>{include_str!("../../assets/app.css")}</style>
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+		screen(&arena)
 	}
 }
 
@@ -89,14 +82,14 @@ pub fn shell(options: leptos::config::LeptosOptions) -> impl leptos::prelude::In
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
-	leptos::mount::hydrate_body(App);
+	leptoskit::web::hydrate_element_body(web_view()).forget();
 }
 
 /// Mounts the CSR application when the browser loads its Wasm module.
-#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "hydrate")))]
+#[cfg(all(target_arch = "wasm32", feature = "csr", not(feature = "hydrate")))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start_web() {
-	leptos::mount::mount_to_body(App);
+	leptoskit::web::mount_element_to_body(web_view()).forget();
 }
 
 /// Spawns the scenario drivers on each destination's executor.

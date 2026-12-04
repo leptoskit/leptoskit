@@ -1,6 +1,3 @@
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::RwSignal;
-use leptoskit::leptos::prelude::Update;
 use leptoskit::prelude::*;
 
 pub fn app() -> impl Fn() -> Element {

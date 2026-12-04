@@ -340,18 +340,18 @@ pub(crate) fn boot_document(name: &str, html: &str) -> Vec<String> {
 fn boot_shell(name: &str, source: &str) -> Vec<String> {
 	let mut problems = Vec::new();
 	let scripts = source.matches("<script").count();
-	let hydration = source.matches("HydrationScripts").count();
+	let shells = source.matches("pub fn shell(").count();
 
 	if scripts != 0 {
 		problems.push(format!(
-			"{name}: {scripts} <script tags; the shell's boot budget is 0 (hydration is a \
-			 component)"
+			"{name}: {scripts} <script tags; the shell's boot budget is 0 (hydration scripts are \
+			 emitted by leptoskit::web::ShellOptions)"
 		));
 	}
 
-	if hydration != 1 {
+	if shells != 1 {
 		problems.push(format!(
-			"{name}: {hydration} HydrationScripts; the boot budget is 1"
+			"{name}: {shells} `pub fn shell(` definitions; the boot budget is 1"
 		));
 	}
 

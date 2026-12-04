@@ -17,6 +17,7 @@ axum = { workspace = true, optional = true }
 leptoskit_log = { workspace = true }
 leptoskit_native = { workspace = true }
 leptoskit_reactive = { workspace = true }
+leptoskit_rive = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -40,6 +41,7 @@ web-sys = { workspace = true, optional = true, features = [
 	"EventTarget",
 	"FocusEvent",
 	"HtmlButtonElement",
+	"HtmlCanvasElement",
 	"HtmlDialogElement",
 	"HtmlElement",
 	"HtmlHeadElement",
@@ -50,6 +52,7 @@ web-sys = { workspace = true, optional = true, features = [
 	"KeyboardEvent",
 	"MediaQueryList",
 	"MouseEvent",
+	"Navigator",
 	"Node",
 	"NodeList",
 	"ScrollBehavior",
@@ -58,12 +61,17 @@ web-sys = { workspace = true, optional = true, features = [
 	"ScrollToOptions",
 	"Text",
 	"Window",
+	"console",
 ] }
 
 [dev-dependencies]
 http-body-util = "0.1"
+leptoskit_rive = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tower = { workspace = true, features = ["util"] }
+
+[[example]]
+name = "grid_parity_probe"
 
 [features]
 default = []
@@ -83,8 +91,12 @@ hydrate = ["csr"]
 ssr = ["dep:tokio", "leptoskit_reactive/tokio"]
 # Direct Axum router integration (`render_app_async`, `LeptoskitRoutes`, `ResponseOptions`).
 axum = ["ssr", "dep:axum"]
+# Emit DevTools picking and source-location attributes (`data-lk-node`, `data-lk-key`, etc.).
+devtools = ["leptoskit_native/devtools"]
 # Unified fallible Wasm code splitting helpers.
 split = ["dep:wasm_split_helpers"]
+# Rive canvas runtime support in the browser (never compiles the native C++ Rive runtime).
+rive = ["dep:leptoskit_rive", "leptoskit_rive/web", "leptoskit_native/rive-web"]
 
 [lints]
 workspace = true

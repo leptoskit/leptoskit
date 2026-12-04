@@ -10,5 +10,5 @@ publish = false
 
 [dependencies]
 snapshotted_shared = { path = "../snapshotted_shared" }
-leptos = { version = "0.9.0-rc0", default-features = false }
 leptoskit = { version = "=[version]", default-features = false, features = ["server", "rpc-ssr"] }
+leptoskit_rpc = { version = "=[version]", default-features = false, features = ["ssr"] }

@@ -2,9 +2,6 @@
 //! browser, where it was last used from, and when, so the person can sign
 //! out any they don't recognise.
 
-use leptos::prelude::Get;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::Device;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Place;
@@ -21,6 +18,9 @@ use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use crate::Element as Part;
 use crate::Messages;

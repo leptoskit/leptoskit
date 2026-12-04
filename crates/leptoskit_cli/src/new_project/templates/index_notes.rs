@@ -13,7 +13,7 @@ pub struct Home;
 /// Builds the notes screen for every destination.
 #[component]
 pub fn Page() -> Element {
-	let notes = reactive_graph::owner::use_context::<Notes>()
+	let notes = leptoskit::reactive::use_context::<Notes>()
 		.expect("the app entry provides Notes before rendering routes");
 	notes.screen()
 }

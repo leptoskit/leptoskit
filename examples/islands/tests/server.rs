@@ -1,5 +1,5 @@
 //! The server end to end: requests through the axum router, rendered by
-//! leptos the way `leptoskit serve` runs it.
+//! leptoskit the way `leptoskit serve` runs it.
 
 #![cfg(feature = "ssr")]
 
@@ -12,7 +12,6 @@ use islands_example::server::MAX_BODY_BYTES;
 use islands_example::server::MAX_IN_FLIGHT;
 use islands_example::server::bounded;
 use islands_example::server::router;
-use leptos::prelude::LeptosOptions;
 use leptoskit::server::axum;
 use leptoskit::server::axum::Router;
 use leptoskit::server::axum::body::Body;
@@ -21,6 +20,7 @@ use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::http::header;
 use leptoskit::server::tokio;
 use leptoskit::server::tower::util::ServiceExt;
+use leptoskit::web::ShellOptions;
 
 /// A built site: the stylesheet the shell links to, in a directory of its
 /// own that is removed afterwards.
@@ -37,11 +37,8 @@ impl Site {
 		Self { root }
 	}
 
-	fn options(&self) -> LeptosOptions {
-		LeptosOptions::builder()
-			.output_name("islands_example")
-			.site_root(self.root.to_string_lossy().into_owned())
-			.build()
+	fn options(&self) -> ShellOptions {
+		ShellOptions::new("islands_example").islands(true)
 	}
 }
 
@@ -54,7 +51,7 @@ impl Drop for Site {
 /// The status, content type, and body of a GET.
 async fn get(site: &Site, path: &str) -> (StatusCode, String, String) {
 	let request = Request::get(path).body(Body::empty()).expect("request");
-	let response = router(site.options())
+	let response = router(site.options(), &site.root)
 		.oneshot(request)
 		.await
 		.expect("the router is infallible");
@@ -91,7 +88,7 @@ async fn the_notes_page_is_a_whole_document_with_one_island() {
 
 	// Only the clap counter hydrates, with its props serialized for the
 	// client.
-	assert_eq!(html.matches("<leptos-island").count(), 1, "{html}");
+	assert_eq!(html.matches("<lk-island").count(), 1, "{html}");
 	assert!(html.contains(r#"<span class="count">3</span>"#), "{html}");
 	// The hydration scripts load the islands client.
 	assert!(html.contains("islands_example"), "{html}");
@@ -103,19 +100,19 @@ async fn the_lab_renders_its_lazy_mixer() {
 	let (status, _, html) = get(&site, "/lab").await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(html.contains("This island loaded on demand."), "{html}");
-	assert_eq!(html.matches("<leptos-island").count(), 1, "{html}");
+	assert_eq!(html.matches("<lk-island").count(), 1, "{html}");
+	assert!(html.contains(r#"data-lk-lazy="true""#), "{html}");
 	assert_eq!(html.matches(r#"type="range""#).count(), 3, "{html}");
 }
 
-/// `leptos_routes` registers only the app's own paths, so anything else
-/// reaches the static files and is a plain 404, never the app's
-/// `<Routes fallback>`.
+/// `leptoskit_routes` registers only the app's own paths, so anything else
+/// reaches the static files and is a plain 404.
 #[tokio::test]
 async fn unknown_paths_are_not_found() {
 	let site = Site::new("fallback");
 	let (status, _, body) = get(&site, "/nowhere").await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
-	assert!(!body.contains("<leptos-island"), "{body}");
+	assert!(!body.contains("<lk-island"), "{body}");
 }
 
 #[tokio::test]
@@ -145,7 +142,7 @@ async fn oversized_bodies_are_refused_before_they_are_read() {
 		.header(header::CONTENT_LENGTH, (MAX_BODY_BYTES + 1).to_string())
 		.body(Body::empty())
 		.expect("request");
-	let response = router(site.options())
+	let response = router(site.options(), &site.root)
 		.oneshot(request)
 		.await
 		.expect("the router is infallible");

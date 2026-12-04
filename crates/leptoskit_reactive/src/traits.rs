@@ -110,6 +110,32 @@ pub trait Update {
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool;
 }
 
+/// Mutates a reactive value in place without notifying subscribers.
+pub trait UpdateUntracked: Update {
+	/// Mutates the value in place without notifying subscribers.
+	#[track_caller]
+	fn update_untracked(&self, fun: impl FnOnce(&mut Self::Value)) {
+		let _ = self.maybe_update(|value| {
+			fun(value);
+			false
+		});
+	}
+
+	/// Mutates the value in place without notifying subscribers, returning
+	/// `None` if disposed.
+	#[track_caller]
+	fn try_update_untracked<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
+		let mut out = None;
+		let _ = self.maybe_update(|value| {
+			out = Some(fun(value));
+			false
+		});
+		out
+	}
+}
+
+impl<T: Update + ?Sized> UpdateUntracked for T {}
+
 /// Explicitly disposes an arena-owned reactive handle.
 pub trait Dispose {
 	/// Disposes this node and drops its stored value.

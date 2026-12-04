@@ -6,17 +6,18 @@ expression: contents
 //! crates.
 //!
 //! Everything the server is built from comes through `leptoskit::server`:
-//! `axum`, `tokio`, and `leptos_axum` are re-exported there, so this package
-//! depends on `leptoskit` alone.
+//! `axum`, `tokio`, and `LeptoskitRoutes` are re-exported there, so this
+//! package depends on `leptoskit` alone.
 
-use snapshotted_app::App;
 use snapshotted_app::routes;
 use snapshotted_app::shell;
 use leptoskit::rpc::server::Roles;
 use leptoskit::server::GracefulShutdown;
+use leptoskit::server::LeptoskitRoutes as _;
 use leptoskit::server::Readiness;
-use leptoskit::server::leptos_axum::LeptosRoutes;
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -36,12 +37,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// share a route.
 	leptoskit::rpc::spec::export_if_requested();
 
-	let mut options = leptoskit::leptos::config::get_configuration(None)?.leptos_options;
-	options.output_name = "snapshotted_app".into();
-
-	if std::env::var_os("LEPTOS_SITE_ROOT").is_none() {
-		options.site_root = "dist".into();
+	let mut shell_options = ShellOptions::from_env();
+	if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
+		&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
+	{
+		shell_options.output_name = "snapshotted_app".into();
 	}
+
+	let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+		.unwrap_or_else(|_| "dist".to_owned());
+	let address: std::net::SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
+		.or_else(|_| std::env::var("LEPTOS_SITE_ADDR"))
+		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
+		.parse()?;
 
 	// `--role` (or `LEPTOSKIT_ROLE`) picks which parts of the app this
 	// process runs, every one unless it says: `web` serves the pages and the
@@ -49,9 +58,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// workers and replication capture once the app has them, so one binary
 	// can run as any part of a larger deployment.
 	let roles = Roles::from_env_and_args()?;
-	let address = options.site_addr;
-	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
-	let assets_dir = format!("{}/assets", options.site_root);
+	let package_dir = format!("{site_root}/{}", shell_options.site_pkg_dir);
+	let assets_dir = format!("{site_root}/assets");
+	let ssr = SsrOptions::new(shell_options);
 	// `/readyz` answers 200 once every check passes, so a load balancer only
 	// sends traffic to an instance that can serve it. It checks only what
 	// this process runs.
@@ -92,7 +101,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	}
 
 	let routes = leptoskit_router::ssr::route_listings(routes::axum_route_list());
-	let app_options = options.clone();
 	// The pages and the API, with the `web` role. The built files are served
 	// with their precompressed brotli and gzip copies when the browser
 	// accepts them. Every process answers `/healthz` and `/readyz`.
@@ -106,8 +114,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 				"/assets",
 				leptoskit::server::static_files(assets_dir.as_ref()),
 			)
-			.leptos_routes(&options, routes, move || shell(app_options.clone()))
-			.with_state(options)
+			.leptoskit_routes(ssr, routes, shell)
 	} else {
 		leptoskit::server::axum::Router::new()
 	};

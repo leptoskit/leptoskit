@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use leptos::context::provide_context;
 use leptoskit::aria::Menu;
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::client::sign_out_mutation;
@@ -26,6 +25,7 @@ use leptoskit::query::MutationHandle;
 use leptoskit::query::use_mutation;
 use leptoskit::shortcut::Shortcut;
 use leptoskit::shortcut::use_shortcut;
+use leptoskit_reactive::provide_context;
 
 use crate::BASE;
 use crate::analytics::tail::Tail;
@@ -1133,7 +1133,7 @@ mod tests {
 
 	#[test]
 	fn every_class_the_shell_uses_compiles() {
-		let owner = leptos::prelude::Owner::new();
+		let owner = leptoskit_reactive::Owner::new();
 		owner.with(|| {
 			leptoskit::query::QueryClient::new().provide();
 			let shell = Shell::new(Model {

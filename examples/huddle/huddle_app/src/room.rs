@@ -10,8 +10,8 @@ use huddle_api::Person;
 use huddle_api::Signal;
 use huddle_db::Channel;
 use leptoskit::db::Id;
-use leptoskit::leptos::prelude::*;
 use leptoskit::query::QueryHandle;
+use leptoskit::reactive::prelude::*;
 use leptoskit_rpc::FnError;
 use leptoskit_rpc::client::ChannelEvent;
 
@@ -83,7 +83,7 @@ impl Room {
 			};
 			let (key, events) = live.join(huddle_api::Room { channel }, Some(here));
 			room.key.set_value(Some(key));
-			any_spawner::Executor::spawn_local(room.follow(events));
+			spawn_local(room.follow(events));
 		});
 
 		room
@@ -127,7 +127,7 @@ impl Room {
 				// In the browser this wakes the screen when the indicator
 				// expires; native renders on its next turn either way.
 				let tick = self.tick;
-				any_spawner::Executor::spawn_local(async move {
+				spawn_local(async move {
 					leptoskit::query::sleep(std::time::Duration::from_millis(TYPING_MS)).await;
 					tick.update(|tick| *tick += 1);
 				});
@@ -230,7 +230,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn presence_and_typing_follow_events_without_showing_stale_or_duplicate_people() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit::reactive::Executor::init_tokio();
 		tokio::task::LocalSet::new()
 			.run_until(async {
 				let owner = Owner::new();

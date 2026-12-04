@@ -17,7 +17,7 @@
 //!   `Scroll` reaches the feed's own scroll handler, the way a platform's
 //!   scroll view reports a move, and the feed renders the window at the new
 //!   offset.
-//! - `web` renders the same screens through the leptos DOM renderer, with a
+//! - `web` renders the same screens through the `leptoskit_web` DOM renderer, with a
 //!   `step` export the browser harness calls by name.
 #![cfg(target_arch = "wasm32")]
 #![cfg_attr(feature = "guest", allow(unsafe_code))] // Exported C names form the interpreter's entry points.

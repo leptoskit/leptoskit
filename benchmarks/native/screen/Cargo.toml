@@ -17,14 +17,15 @@ crate-type = ["cdylib"]
 default = ["guest"]
 # The native Wasm guest the native-layer bench embeds.
 guest = ["leptoskit_native/guest", "leptoskit_native/allocator"]
-# The same screens in the browser, through the leptos DOM renderer.
-web = ["leptoskit_native/web", "dep:leptos", "dep:wasm-bindgen", "dep:web-sys"]
+# The same screens in the browser, through the leptoskit_web DOM renderer.
+web = ["dep:leptoskit_reactive", "dep:leptoskit_web", "dep:wasm-bindgen", "dep:web-sys"]
 
 # The guest compiles only for wasm32; the host build is an empty crate.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_virtual = { workspace = true }
+leptoskit_web = { workspace = true, features = ["csr"], optional = true }
 leptoskit_yoga = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, features = ["Window"], optional = true }

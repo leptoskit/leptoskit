@@ -1225,9 +1225,6 @@ fn assert_their_own(notes: Option<[(u16, String); 7]>) {
 /// The generated native guest imports none of the browser APIs the query
 /// cache and sign-in client use there (timers, the clock, `navigator`, the
 /// window, `fetch`, event listeners), and takes the host's clock.
-///
-/// `leptos` itself still links js-sys's futures and stream glue; the
-/// interpreter links those to traps, since nothing a host calls reaches them.
 fn assert_native_guest_module(wasm: &[u8]) {
 	let engine = wasmi::Engine::default();
 	let module = wasmi::Module::new(&engine, wasm).unwrap();

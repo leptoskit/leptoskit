@@ -13,7 +13,9 @@ use crate::Counter;
 
 /// Renders a surface. This app has one screen, so every surface shows it.
 pub fn main(_surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
-	use leptos::prelude::*;
+	use leptoskit::reactive::Get as _;
+	use leptoskit::reactive::RwSignal;
+	use leptoskit::reactive::Update as _;
 
 	let changed = RwSignal::new(0_u32);
 	let state = Counter::default()
@@ -22,7 +24,7 @@ pub fn main(_surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
 
 	move || {
 		changed.get();
-		reactive_graph::owner::provide_context(state.clone());
+		leptoskit::reactive::provide_context(state.clone());
 		navigation.render()
 	}
 }

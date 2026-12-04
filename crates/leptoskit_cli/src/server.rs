@@ -69,32 +69,34 @@ pub struct SiteEnv {
 }
 
 impl SiteEnv {
-	/// The variables `leptos_config::get_configuration` reads.
-	///
-	/// `LEPTOS_OUTPUT_NAME` is set at run time only. leptos checks at compile
-	/// time whether it was set then, and when it was not, `HydrationScripts`
-	/// loads `pkg/<name>_bg.wasm`: exactly the file leptoskit writes.
+	/// The environment variables the SSR server reads (`LEPTOSKIT_*` alongside
+	/// legacy `LEPTOS_*` aliases for compatibility with existing tooling).
 	#[must_use]
 	pub fn vars(&self) -> Vec<(&'static str, String)> {
+		let env = match self.env {
+			LeptosEnv::Dev => "DEV",
+			LeptosEnv::Prod => "PROD",
+		};
+		let site_root = self.site_root.display().to_string();
+		let address = self.address.to_string();
 		vec![
+			("LEPTOSKIT_OUTPUT_NAME", self.output_name.clone()),
+			("LEPTOSKIT_SITE_ROOT", site_root.clone()),
+			("LEPTOSKIT_SITE_PKG_DIR", PKG_DIR.to_owned()),
+			("LEPTOSKIT_SITE_ADDR", address.clone()),
+			("LEPTOSKIT_ENV", env.to_owned()),
 			("LEPTOS_OUTPUT_NAME", self.output_name.clone()),
-			("LEPTOS_SITE_ROOT", self.site_root.display().to_string()),
+			("LEPTOS_SITE_ROOT", site_root),
 			("LEPTOS_SITE_PKG_DIR", PKG_DIR.to_owned()),
-			("LEPTOS_SITE_ADDR", self.address.to_string()),
-			(
-				"LEPTOS_ENV",
-				match self.env {
-					LeptosEnv::Dev => "DEV",
-					LeptosEnv::Prod => "PROD",
-				}
-				.to_owned(),
-			),
+			("LEPTOS_SITE_ADDR", address),
+			("LEPTOS_ENV", env.to_owned()),
 		]
 	}
 }
 
-/// The `LEPTOS_OUTPUT_NAME` for a build: the client's library name, which
-/// names its `pkg/` files, or the app name when there is no client to load.
+/// The `LEPTOSKIT_OUTPUT_NAME` / `LEPTOS_OUTPUT_NAME` for a build: the client's
+/// library name, which names its `pkg/` files, or the app name when there is no
+/// client to load.
 #[must_use]
 pub fn output_name(client: Option<&ClientInfo>, app_name: &str) -> String {
 	client.map_or_else(

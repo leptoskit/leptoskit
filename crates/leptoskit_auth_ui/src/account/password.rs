@@ -1,10 +1,6 @@
 //! "Password": setting one, changing it, or removing it, when the server
 //! takes passwords.
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::MfaStatus;
 use leptoskit_auth::PasswordSettings;
@@ -24,6 +20,10 @@ use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use crate::Element as Part;
 use crate::Messages;

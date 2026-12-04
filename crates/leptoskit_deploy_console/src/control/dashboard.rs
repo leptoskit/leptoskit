@@ -1,4 +1,3 @@
-use leptos::prelude::RenderHtml as _;
 use leptoskit::prelude::*;
 
 use super::*;
@@ -8,7 +7,7 @@ const QUIET: &str = "text-sm text-slate-500 dark:text-slate-400";
 const BUTTON: &str = "rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700";
 
 pub(crate) fn html(overview: Option<&Overview>, store: &Store) -> String {
-	let body = leptoskit::web::render(screen(overview, store)).to_html();
+	let body = leptoskit_web::render_element_to_string(screen(overview, store));
 	format!(
 		r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LeptosKit Deploy</title><style>body{{margin:0;font-family:system-ui;background:#f8fafc;color:#0f172a}}main{{max-width:1100px;margin:auto;padding:24px}}button{{cursor:pointer}}button[aria-pressed=true]{{background:#e2e8f0;border-color:#64748b}}input{{min-height:40px}}p{{overflow-wrap:anywhere}}@media(prefers-color-scheme:dark){{body{{background:#020617;color:#f1f5f9}}button[aria-pressed=true]{{background:#1e293b;border-color:#94a3b8}}}}</style><script type="module" src="/console.mjs"></script></head><body><main>{body}</main></body></html>"#
 	)

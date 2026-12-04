@@ -1,14 +1,17 @@
 //! Markdown to HTML, snapshotted fixture by fixture, and every way a document
 //! can be wrong.
 
-use leptos::prelude::*;
+use leptoskit_docs::Children;
 use leptoskit_docs::Components;
 use leptoskit_docs::Document;
 use leptoskit_docs::Heading;
+use leptoskit_docs::HtmlNode;
 use leptoskit_docs::Link;
 use leptoskit_docs::PropError;
 use leptoskit_docs::Renderer;
 use leptoskit_docs::render_to_html;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::html;
 
 /// One block element per line, so snapshot diffs point at what changed.
 fn pretty(html: &str) -> String {
@@ -81,29 +84,34 @@ fn snapshot(source: &str, components: &Components) -> String {
 	)
 }
 
-#[component]
-fn Badge(tone: String, count: u32, pill: bool, children: Children) -> impl IntoView {
-	view! {
-		<span class="badge" data-tone=tone data-pill=pill.then_some("")>
-			{children()} <b>{count}</b>
-		</span>
-	}
+fn badge(tone: &str, count: u32, pill: bool, children: Children) -> HtmlNode {
+	html::span()
+		.attr("data-tone", tone)
+		.attr_opt("data-pill", pill.then_some(""))
+		.class("badge")
+		.child(children())
+		.child(HtmlElement::new("b").text(count.to_string()))
+		.into()
 }
 
 fn custom_components() -> Components {
 	Components::new()
 		.with("Badge", |props, children| {
-			let tone = props.require("tone")?.to_owned();
+			let tone = props.require("tone")?;
 			let count = props.parse("count")?.unwrap_or(0);
 			let pill = props.parse("pill")?.unwrap_or(false);
-			Ok(view! { <Badge tone count pill>{children()}</Badge> }.into_any())
+			Ok(badge(tone, count, pill, children))
 		})
 		.with("Feature", |props, _children| {
-			let title = props.require("title")?.to_owned();
+			let title = props.require("title")?;
 			let href = props
 				.url("href")
 				.ok_or_else(|| PropError::new("<Feature> needs an `href`"))??;
-			Ok(view! { <a class="feature" href=href>{title}</a> }.into_any())
+			Ok(html::a()
+				.attr("href", href)
+				.class("feature")
+				.text(title)
+				.into())
 		})
 }
 
@@ -228,7 +236,7 @@ fn describes_the_document() {
 		"code blocks stay out of search"
 	);
 
-	let html = rendered.view.to_html();
+	let html = rendered.view.to_html_string();
 	assert!(html.contains("href=\"/rewritten/guide/next.md\""), "{html}");
 	assert!(html.contains("src=\"/rewritten/assets/dot.svg\""), "{html}");
 }
@@ -252,7 +260,7 @@ fn records_links_in_component_props_and_html() {
 		.collect();
 
 	assert_eq!(urls, ["a.md#x", "b.png", "c.md"]);
-	let html = rendered.view.to_html();
+	let html = rendered.view.to_html_string();
 	assert!(
 		html.contains("href=\"a.html#x\"") && html.contains("href=\"c.html\""),
 		"{html}"

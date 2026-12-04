@@ -11,12 +11,11 @@
 
 use std::path::PathBuf;
 
-use leptos::prelude::RenderHtml;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use leptoskit_native::web::render;
 use leptoskit_skribble::Theme;
 use leptoskit_skribble::*;
+use leptoskit_web::render_element_to_string;
 
 /// A numbered section heading, with the number circled by hand.
 #[component]
@@ -373,7 +372,7 @@ fn main() -> std::io::Result<()> {
 	let path = std::env::args_os()
 		.nth(1)
 		.map_or_else(|| PathBuf::from("notebook.html"), PathBuf::from);
-	let body = render(notebook()).to_html();
+	let body = render(notebook());
 	let page = format!(
 		"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
 		 content=\"width=device-width, initial-scale=1\"><title>skribble for \

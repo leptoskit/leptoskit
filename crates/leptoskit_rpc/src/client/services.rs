@@ -620,7 +620,7 @@ impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 		if !self.as_app && crate::service::forwards_identity(self.service, &*self.lookup) {
 			// The request being rendered, read before the first await, while
 			// its context is current.
-			let parts = leptos::prelude::use_context::<http::request::Parts>();
+			let parts = leptoskit_reactive::use_context::<http::request::Parts>();
 			let (service, lookup, http) =
 				(self.service, Arc::clone(&self.lookup), self.http.clone());
 			return Box::pin(async move {

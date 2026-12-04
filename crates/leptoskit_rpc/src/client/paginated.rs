@@ -8,9 +8,7 @@
 
 use std::sync::Arc;
 
-use any_spawner::Executor;
 use futures::StreamExt;
-use leptos::prelude::*;
 use leptoskit_query::InfiniteData;
 use leptoskit_query::InfiniteQueryFnContext;
 use leptoskit_query::InfiniteQueryHandle;
@@ -20,6 +18,8 @@ use leptoskit_query::QueryClient;
 use leptoskit_query::StaleTime;
 use leptoskit_query::use_infinite_query;
 use leptoskit_query::use_query_client;
+use leptoskit_reactive::Executor;
+use leptoskit_reactive::prelude::*;
 use serde_json::Value;
 
 use super::Args;

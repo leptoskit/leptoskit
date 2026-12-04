@@ -202,6 +202,26 @@ pub fn action(
 	operation_macro(OperationKind::Action, args, item)
 }
 
+/// Declares an owned HTTP server function implementing
+/// `leptoskit_rpc::server_fn::ServerFn`.
+///
+/// Works stand-alone or underneath `#[api]` without any external `leptos` or
+/// `server_fn` dependency.
+#[proc_macro_attribute]
+pub fn server(
+	args: proc_macro::TokenStream,
+	item: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+	let item = TokenStream::from(item);
+	match expand_server_macro(args.into(), item.clone()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => {
+			let compile_error = error.to_compile_error();
+			quote!(#compile_error #item).into()
+		}
+	}
+}
+
 /// Declares a stream: an `async fn` returning items over time, sent over
 /// the live connection only as fast as the client takes them.
 ///
@@ -547,11 +567,14 @@ struct ServerArgs {
 	args: Punctuated<ServerArg, Token![,]>,
 	struct_name: Option<Ident>,
 	has_endpoint: bool,
+	endpoint: Option<String>,
+	prefix: Option<String>,
+	encoding: Option<String>,
 	positional: bool,
 	input: Option<Type>,
 	output: Option<Type>,
 	protocol: Option<Type>,
-	/// `custom = Wrapper`: leptos implements `ServerFn` for `Wrapper<Struct>`.
+	/// `custom = Wrapper`: implements `ServerFn` for `Wrapper<Struct>`.
 	custom: Option<Path>,
 }
 
@@ -599,7 +622,9 @@ impl ServerArgs {
 			}
 			"endpoint" => {
 				self.has_endpoint = true;
-				input.parse::<LitStr>()?.into_token_stream()
+				let lit: LitStr = input.parse()?;
+				self.endpoint = Some(lit.value());
+				lit.into_token_stream()
 			}
 			"input" | "output" | "protocol" => {
 				let codec: Type = input.parse()?;
@@ -617,7 +642,16 @@ impl ServerArgs {
 				self.custom = Some(wrapper.clone());
 				wrapper.into_token_stream()
 			}
-			"prefix" | "encoding" => input.parse::<LitStr>()?.into_token_stream(),
+			"prefix" => {
+				let lit: LitStr = input.parse()?;
+				self.prefix = Some(lit.value());
+				lit.into_token_stream()
+			}
+			"encoding" => {
+				let lit: LitStr = input.parse()?;
+				self.encoding = Some(lit.value());
+				lit.into_token_stream()
+			}
 			"impl_from" | "impl_deref" => input.parse::<syn::LitBool>()?.into_token_stream(),
 			"input_derive" => input.parse::<syn::ExprTuple>()?.into_token_stream(),
 			_ => input.parse::<Expr>()?.into_token_stream(),
@@ -645,8 +679,14 @@ impl ServerArgs {
 			let text: LitStr = input.parse()?;
 			self.positional = true;
 
-			if position == 4 {
-				self.has_endpoint = true;
+			match position {
+				2 => self.prefix = Some(text.value()),
+				3 => self.encoding = Some(text.value()),
+				4 => {
+					self.has_endpoint = true;
+					self.endpoint = Some(text.value());
+				}
+				_ => {}
 			}
 
 			Ok(ServerArg::Positional(text.into_token_stream()))
@@ -662,6 +702,169 @@ impl ServerArgs {
 			.flatten()
 			.find_map(|codec| unsupported_codec(codec.to_token_stream()))
 	}
+}
+
+/// Expands owned `#[server]` into a serializable argument struct, a
+/// `leptoskit_rpc::server_fn::ServerFn` implementation, and the async handler
+/// function itself (with `#[server(...)]` parameter attributes stripped).
+fn expand_server_macro(
+	args_tokens: TokenStream,
+	item_tokens: TokenStream,
+) -> syn::Result<TokenStream> {
+	let server_args = ServerArgs::parse(args_tokens)?;
+	let mut function: ItemFn = syn::parse2(item_tokens)?;
+
+	let fn_ident = function.sig.ident.clone();
+	let fn_name = fn_ident.to_string();
+	let vis = function.vis.clone();
+
+	let struct_ident = server_args.struct_name.clone().unwrap_or_else(|| {
+		let struct_name = Converter::new()
+			.from_case(Case::Snake)
+			.to_case(Case::UpperCamel)
+			.convert(fn_name.strip_prefix("r#").unwrap_or(&fn_name));
+		Ident::new(&struct_name, fn_ident.span())
+	});
+
+	let prefix = server_args.prefix.as_deref().unwrap_or("/api");
+	let endpoint = server_args
+		.endpoint
+		.as_deref()
+		.unwrap_or_else(|| fn_name.strip_prefix("r#").unwrap_or(&fn_name));
+	let full_path = if prefix.is_empty() || prefix == "/" {
+		format!("/{}", endpoint.trim_start_matches('/'))
+	} else {
+		format!(
+			"{}/{}",
+			prefix.trim_end_matches('/'),
+			endpoint.trim_start_matches('/')
+		)
+	};
+	let path_lit = LitStr::new(&full_path, Span::call_site());
+
+	let (output_ty, error_ty) = extract_result_types(&function.sig.output);
+
+	let protocol_ty: Type = if let Some(protocol) = &server_args.protocol {
+		protocol.clone()
+	} else {
+		let input_ty: Type = if let Some(input) = &server_args.input {
+			input.clone()
+		} else {
+			match server_args.encoding.as_deref() {
+				Some("GetUrl" | "GetJson") => {
+					syn::parse_quote!(::leptoskit_rpc::server_fn::codec::GetUrl)
+				}
+				Some("Json") => syn::parse_quote!(::leptoskit_rpc::server_fn::codec::Json),
+				_ => syn::parse_quote!(::leptoskit_rpc::server_fn::codec::PostUrl),
+			}
+		};
+		let output_codec: Type = server_args
+			.output
+			.clone()
+			.unwrap_or_else(|| syn::parse_quote!(::leptoskit_rpc::server_fn::codec::Json));
+		syn::parse_quote!(::leptoskit_rpc::server_fn::Http<#input_ty, #output_codec>)
+	};
+
+	let mut struct_fields = Vec::new();
+	for arg in &mut function.sig.inputs {
+		let FnArg::Typed(typed) = arg else {
+			continue;
+		};
+		let ident = match &*typed.pat {
+			Pat::Ident(pat_ident) => pat_ident.ident.clone(),
+			_ => continue,
+		};
+		let unraw = ident.unraw();
+		let (wire_name, required, skipped) = server_param(typed, &unraw)?;
+		let default_fn = server_default_fn(typed)?;
+		let doc_attrs: Vec<_> = typed
+			.attrs
+			.iter()
+			.filter(|attr| attr.path().is_ident("doc"))
+			.cloned()
+			.collect();
+		typed
+			.attrs
+			.retain(|attr| !attr.path().is_ident("server") && !attr.path().is_ident("doc"));
+		if skipped {
+			continue;
+		}
+		let ty = &typed.ty;
+		let default_attr = if let Some(path) = default_fn {
+			let lit = LitStr::new(&path, ident.span());
+			quote!(#[serde(default = #lit)])
+		} else if !required {
+			quote!(#[serde(default)])
+		} else {
+			TokenStream::new()
+		};
+		let rename_attr = if unraw == wire_name.as_str() {
+			TokenStream::new()
+		} else {
+			let wire_lit = LitStr::new(&wire_name, ident.span());
+			quote!(#[serde(rename = #wire_lit)])
+		};
+		struct_fields.push(quote! {
+			#(#doc_attrs)*
+			#default_attr
+			#rename_attr
+			pub #ident: #ty
+		});
+	}
+
+	let server_fn_target: Type = match &server_args.custom {
+		Some(wrapper) => syn::parse_quote!(#wrapper<#struct_ident>),
+		None => syn::parse_quote!(#struct_ident),
+	};
+
+	Ok(quote! {
+		#[derive(
+			::core::fmt::Debug,
+			::core::clone::Clone,
+			::leptoskit_rpc::__private::serde::Serialize,
+			::leptoskit_rpc::__private::serde::Deserialize,
+		)]
+		#[serde(crate = "::leptoskit_rpc::__private::serde")]
+		#vis struct #struct_ident {
+			#(#struct_fields),*
+		}
+
+		impl ::leptoskit_rpc::__private::ServerFn for #server_fn_target {
+			const PATH: &'static str = #path_lit;
+			type Output = #output_ty;
+			type Error = #error_ty;
+			type Protocol = #protocol_ty;
+		}
+
+		#function
+	})
+}
+
+fn extract_result_types(output: &syn::ReturnType) -> (Type, Type) {
+	let syn::ReturnType::Type(_, ty) = output else {
+		return (
+			syn::parse_quote!(()),
+			syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError),
+		);
+	};
+	if let Type::Path(type_path) = ty.as_ref()
+		&& let Some(segment) = type_path.path.segments.last()
+		&& let syn::PathArguments::AngleBracketed(angle) = &segment.arguments
+	{
+		let mut types = angle.args.iter().filter_map(|arg| match arg {
+			syn::GenericArgument::Type(t) => Some(t.clone()),
+			_ => None,
+		});
+		let ok = types.next().unwrap_or_else(|| syn::parse_quote!(()));
+		let err = types
+			.next()
+			.unwrap_or_else(|| syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError));
+		return (ok, err);
+	}
+	(
+		(**ty).clone(),
+		syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError),
+	)
 }
 
 /// Codecs and protocols with no HTTP request/response shape a generated
@@ -1539,6 +1742,27 @@ fn server_param(typed: &PatType, ident: &Ident) -> syn::Result<(String, bool, bo
 	}
 
 	Ok((wire_name, required, skipped))
+}
+
+/// Extracts `fn_name` from `#[server(default = "fn_name")]`, if present.
+fn server_default_fn(typed: &PatType) -> syn::Result<Option<String>> {
+	for attr in &typed.attrs {
+		if !attr.path().is_ident("server") {
+			continue;
+		}
+		let Meta::List(list) = &attr.meta else {
+			continue;
+		};
+		let metas = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(list.tokens.clone())?;
+		for meta in metas {
+			if let Meta::NameValue(pair) = meta
+				&& pair.path.is_ident("default")
+			{
+				return Ok(Some(string_value(&pair.value, "default")?.value()));
+			}
+		}
+	}
+	Ok(None)
 }
 
 /// One `#[server(...)]` option on an argument.

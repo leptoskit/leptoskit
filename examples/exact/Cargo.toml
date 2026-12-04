@@ -15,15 +15,14 @@ description = "The Exact showcase apps, rebuilt as leptoskit screens."
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true, features = ["virtual"] }
 leptoskit_testing = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
 
 [features]
-web = ["dep:leptos", "leptoskit/web"]
-csr = ["web", "dep:wasm-bindgen", "dep:web-sys"]
+web = ["leptoskit/web"]
+csr = ["web", "leptoskit/csr", "dep:wasm-bindgen", "dep:web-sys"]
 
 [lints]
 workspace = true

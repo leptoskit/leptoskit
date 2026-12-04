@@ -20,8 +20,9 @@ thiserror = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
-leptos = { workspace = true, features = ["csr"] }
-leptoskit_native = { workspace = true, features = ["web"] }
+leptoskit_log = { workspace = true }
+leptoskit_native = { workspace = true }
+leptoskit_web = { workspace = true, features = ["csr"] }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 # The developer tools panel frames leptoskit's DevTools hub.

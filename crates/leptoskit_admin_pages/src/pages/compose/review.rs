@@ -8,10 +8,10 @@
 //! confirmed, and a broadcast without a fresh sign-in is sent to the main
 //! site to sign in, and back here.
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::StoredValue;
 
 use super::Standing;
 use super::Writing;

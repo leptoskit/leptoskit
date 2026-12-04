@@ -73,12 +73,12 @@ pub fn Turntable() -> Element {
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(|| leptoskit::web::render(Turntable()));
+	leptoskit::web::mount_element_to_body(Turntable).forget();
 	wasm_bindgen_futures::spawn_local(async {
 		let scene = Scene::new(SCENE);
 		build(&scene);
 		if let Err(error) = scene.flush().await {
-			leptos::logging::error!("the turntable could not start: {error}");
+			leptoskit_log::error!("the turntable could not start: {error}");
 		}
 	});
 }

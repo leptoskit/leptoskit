@@ -11,7 +11,7 @@ use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::Set;
 
 /// Shared counter state. The count is a signal, so the label that reads it
-/// updates in place; `on_change` is how the browser asks leptos to render.
+/// updates in place; `on_change` notifies any external render hook.
 #[derive(Clone)]
 pub struct Counter {
 	value: RwSignal<i32>,

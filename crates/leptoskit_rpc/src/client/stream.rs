@@ -1,8 +1,8 @@
 //! `use_stream`: a stream's items on screen as they arrive.
 
-use any_spawner::Executor;
 use futures::StreamExt;
-use leptos::prelude::*;
+use leptoskit_reactive::Executor;
+use leptoskit_reactive::prelude::*;
 
 use super::FnError;
 use super::live::StreamEvent;

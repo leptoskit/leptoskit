@@ -103,7 +103,9 @@ pub fn render_to_string(view: impl FnOnce() -> HtmlNode) -> String {
 	let html = owner.with(|| {
 		let _meta = MetaContext::provide();
 		let _suspense = SuspenseContext::provide();
-		let node = view();
+		let screen_state = leptoskit_native::remember::ScreenState::new();
+		screen_state.provide();
+		let node = leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(view));
 		let mut stylesheets = Vec::new();
 		let mut scan = TreeScan::default();
 		let vnode = compile_html(&node, &mut stylesheets, &mut scan);
@@ -132,8 +134,10 @@ pub fn render_document_sync(
 	let output = owner.with(|| {
 		let meta = MetaContext::provide();
 		let _suspense = SuspenseContext::provide();
+		let screen_state = leptoskit_native::remember::ScreenState::new();
+		screen_state.provide();
 		provide_ctx();
-		let node = app();
+		let node = leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(app));
 		assemble_document(options, &meta, &shared, &node, true)
 	});
 	owner.dispose();
@@ -168,12 +172,14 @@ where
 	let shared = MemorySharedContext::new_ssr();
 	let owner = Owner::new_root(Some(shared.clone()));
 
-	let (meta, suspense, first_pass) = owner.with(|| {
+	let (meta, suspense, screen_state, first_pass) = owner.with(|| {
 		let meta = MetaContext::provide();
 		let suspense = SuspenseContext::provide();
+		let screen_state = leptoskit_native::remember::ScreenState::new();
+		screen_state.provide();
 		provide_ctx();
-		let node = app();
-		(meta, suspense, node)
+		let node = leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&app));
+		(meta, suspense, screen_state, node)
 	});
 
 	let has_pending = shared.pending_async_tasks() > 0 || suspense.pending_untracked() > 0;
@@ -195,7 +201,13 @@ where
 		let settled = tokio::time::timeout(options.timeout, wait_fut)
 			.await
 			.is_ok();
-		let rerendered = owner.with(&app);
+		// Pass 1 already registered every async hydration payload; pass 2 only
+		// re-renders settled state into HTML without duplicating hydration
+		// slots, head tags, or kicking off a second SSR fetch.
+		shared.set_is_hydrating(false);
+		meta.clear();
+		let rerendered = owner
+			.with(|| leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&app)));
 		(rerendered, settled)
 	} else {
 		(first_pass, true)

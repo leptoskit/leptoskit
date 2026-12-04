@@ -16,7 +16,7 @@ pub struct Home;
 /// for a newly signed-in account is being built.
 #[component]
 pub fn Page() -> Element {
-	let shell = reactive_graph::owner::use_context::<Shell>()
+	let shell = leptoskit::reactive::use_context::<Shell>()
 		.expect("the app entry provides Shell before rendering routes");
 	match shell.notes() {
 		Some(notes) => notes.screen(),

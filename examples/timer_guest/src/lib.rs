@@ -25,7 +25,7 @@ mod queries;
 use futures::executor::LocalPool;
 use futures::executor::LocalSpawner;
 use futures::task::LocalSpawnExt as _;
-use reactive_graph::owner::Owner;
+use leptoskit_reactive::Owner;
 
 thread_local! {
 	static POOL: RefCell<LocalPool> = RefCell::new(LocalPool::new());
@@ -46,7 +46,7 @@ pub extern "C" fn leptoskit_main() {
 	}));
 	SPAWNER.with(|_| ());
 	OWNER.with(Owner::set);
-	any_spawner::Executor::init_local_custom_executor(Executor).expect("install executor");
+	leptoskit_reactive::Executor::init_local_custom_executor(Executor);
 	SPAWNER.with(|spawner| {
 		spawner
 			.spawn_local(async {
@@ -105,16 +105,10 @@ pub extern "C" fn leptoskit_event(_id: i64, _kind: i32, _ptr: i32, _len: i32) ->
 
 struct Executor;
 
-impl any_spawner::CustomExecutor for Executor {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit_reactive::LocalCustomExecutor for Executor {
+	fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
 		SPAWNER
 			.with(|spawner| spawner.spawn_local(task))
 			.expect("spawn query");
 	}
-
-	fn poll_local(&self) {}
 }

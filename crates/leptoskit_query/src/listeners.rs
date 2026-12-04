@@ -6,7 +6,7 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use leptos::prelude::ScopedFuture;
+use leptoskit_reactive::ScopedFuture;
 use parking_lot::Mutex;
 
 type Listener<A> = Arc<dyn Fn(&A) + Send + Sync>;
@@ -107,7 +107,7 @@ impl std::fmt::Debug for Subscription {
 pub(crate) fn spawn(fut: impl Future<Output = ()> + Send + 'static) {
 	let fut = ScopedFuture::new_untracked(fut);
 	#[cfg(not(target_family = "wasm"))]
-	any_spawner::Executor::spawn(fut);
+	leptoskit_reactive::Executor::spawn(fut);
 	#[cfg(target_family = "wasm")]
-	any_spawner::Executor::spawn_local(fut);
+	leptoskit_reactive::Executor::spawn_local(fut);
 }

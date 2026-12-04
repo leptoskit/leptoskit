@@ -114,7 +114,7 @@ mod reads {
 		};
 		let current = leptoskit_auth::current_session().map_err(|_| outside())?;
 		let parts =
-			leptos::prelude::use_context::<axum::http::request::Parts>().ok_or_else(outside)?;
+			leptoskit_reactive::use_context::<axum::http::request::Parts>().ok_or_else(outside)?;
 		let idp =
 			parts.extensions.get::<Idp>().cloned().ok_or_else(|| {
 				super::error("config", "add `idp.layer()` to the server's router")

@@ -16,7 +16,6 @@ description = "Postcard, a card home from a trip in five languages: the worked e
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true }
 # The generated `src/l10n.rs` calls into the runtime directly.
 leptoskit_l10n = { workspace = true }
@@ -38,10 +37,10 @@ leptoskit = { workspace = true, features = ["gtk"] }
 leptoskit_l10n_codegen = { workspace = true }
 
 [features]
-# The browser: leptos renders the same screen, which `web/index.html` loads.
-web = ["dep:leptos", "leptoskit/web", "leptoskit_l10n/web"]
+# The browser: leptoskit_web renders the same screen, which `web/index.html` loads.
+web = ["leptoskit/web", "leptoskit_l10n/web"]
 # Mount the postcard when the browser loads the Wasm client.
-csr = ["web", "dep:wasm-bindgen", "dep:web-sys"]
+csr = ["web", "leptoskit/csr", "dep:wasm-bindgen", "dep:web-sys"]
 
 [lints]
 workspace = true

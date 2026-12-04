@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
-use leptos::prelude::Update;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_query::BoxFuture;
 use leptoskit_query::SleepError;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::Update;
 
 /// The countdown after a `rate_limited` answer.
 #[derive(Clone, Copy)]
@@ -79,7 +79,7 @@ impl Wait {
 			.update(|generation| *generation = generation.wrapping_add(1));
 		let generation = self.generation.get_untracked();
 
-		leptos::task::spawn_local(count_down(*self, generation, leptoskit_query::try_sleep));
+		leptoskit_reactive::spawn_local(count_down(*self, generation, leptoskit_query::try_sleep));
 	}
 
 	/// Stops counting, such as when the person starts over with another

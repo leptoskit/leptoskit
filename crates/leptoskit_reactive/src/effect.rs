@@ -297,9 +297,23 @@ impl<T: 'static> Copy for Effect<T> {}
 impl<T: Send + Sync + 'static> Effect<T> {
 	/// Creates a new reactive effect that runs on client/native targets and
 	/// re-runs whenever its tracked dependencies change.
+	///
+	/// Unlike [`Effect::new_isomorphic`], client effects never run during SSR
+	/// (`!shared_context.is_browser()`) and defer their initial run past the
+	/// first hydration pass (`shared_context.is_hydrating()`) so server HTML
+	/// and the browser's first render agree.
 	#[track_caller]
 	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
-		Self::create(NodeKind::Effect, false, Location::caller(), fun)
+		let loc = Location::caller();
+		if let Some(shared) = Owner::current_shared_context() {
+			if !shared.is_browser() {
+				return Self::create_inert(NodeKind::Effect, loc, fun);
+			}
+			if shared.is_hydrating() {
+				return Self::create_deferred(NodeKind::Effect, false, loc, fun);
+			}
+		}
+		Self::create(NodeKind::Effect, false, loc, fun)
 	}
 
 	/// Creates an isomorphic effect that also runs during SSR.
@@ -318,6 +332,41 @@ impl<T: Send + Sync + 'static> Effect<T> {
 		let inner = EffectInner::new(id, kind, immediate, loc, fun);
 		let key = arena_insert(id, kind, Some(loc), Arc::clone(&inner));
 		inner.execute(graph::current_tx());
+		Self {
+			key,
+			_marker: PhantomData,
+		}
+	}
+
+	fn create_inert(
+		kind: NodeKind,
+		loc: &'static Location<'static>,
+		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
+	) -> Self {
+		let id = NodeId::next();
+		let inner = EffectInner::new(id, kind, false, loc, fun);
+		let key = arena_insert(id, kind, Some(loc), inner);
+		Self {
+			key,
+			_marker: PhantomData,
+		}
+	}
+
+	fn create_deferred(
+		kind: NodeKind,
+		immediate: bool,
+		loc: &'static Location<'static>,
+		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
+	) -> Self {
+		let id = NodeId::next();
+		let inner = EffectInner::new(id, kind, immediate, loc, fun);
+		let key = arena_insert(id, kind, Some(loc), Arc::clone(&inner));
+		let weak = Arc::downgrade(&inner);
+		crate::executor::Executor::spawn_local(async move {
+			if let Some(inner) = weak.upgrade() {
+				inner.execute(graph::current_tx());
+			}
+		});
 		Self {
 			key,
 			_marker: PhantomData,
@@ -367,6 +416,15 @@ impl ImmediateEffect {
 		let key = arena_insert(id, NodeKind::ImmediateEffect, Some(loc), Arc::clone(&inner));
 		inner.execute(graph::current_tx());
 		Self { key }
+	}
+
+	/// Creates a synchronous immediate effect owned by the current [`Owner`].
+	///
+	/// Alias for [`Self::new`]; `leptoskit_reactive` runs immediate effects
+	/// consistently on both server and client targets.
+	#[track_caller]
+	pub fn new_isomorphic(fun: impl Fn() + Send + Sync + 'static) -> Self {
+		Self::new(fun)
 	}
 
 	/// Stable node id.

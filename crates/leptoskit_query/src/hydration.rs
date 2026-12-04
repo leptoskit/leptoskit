@@ -102,5 +102,5 @@ pub(crate) fn to_script_safe_json(value: &impl Serialize) -> serde_json::Result<
 /// all count as the client.
 #[must_use]
 pub fn is_server() -> bool {
-	leptos::prelude::Owner::current_shared_context().is_some_and(|context| !context.is_browser())
+	leptoskit_reactive::Owner::current_shared_context().is_some_and(|context| !context.is_browser())
 }

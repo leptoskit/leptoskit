@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
-use leptos::prelude::ServerFnError;
 use leptoskit_rpc::FnError;
 use leptoskit_rpc::RetryPolicy;
+use leptoskit_rpc::ServerFnError;
 use leptoskit_rpc::call_with_retry;
 
 #[test]

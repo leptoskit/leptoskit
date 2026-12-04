@@ -39,6 +39,13 @@ pub const HTML_DISMISS: &str = "leptoskitDismissSplash";
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static DISMISSED: AtomicBool = AtomicBool::new(false);
+static DISMISS_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Registers a platform hook invoked by [`dismiss`] (used by `leptoskit_web`
+/// to fade out the HTML launch screen).
+pub fn register_dismiss_hook(hook: fn()) {
+	let _ = DISMISS_HOOK.set(hook);
+}
 
 /// Keep the splash overlay visible after the OS / HTML splash would end.
 pub fn hold() {
@@ -54,8 +61,9 @@ pub fn hold() {
 pub fn dismiss() {
 	DISMISSED.store(true, Ordering::SeqCst);
 	HELD.store(false, Ordering::SeqCst);
-	#[cfg(feature = "web")]
-	crate::web::lift_splash();
+	if let Some(hook) = DISMISS_HOOK.get() {
+		hook();
+	}
 }
 
 /// Whether [`hold`] is active and [`dismiss`] has not run yet.
@@ -101,20 +109,5 @@ mod tests {
 		assert!(!is_held());
 		dismiss();
 		assert!(!visible());
-	}
-
-	/// The renderer imports the page's fade-out by a literal name, which
-	/// wasm-bindgen needs; it must be the one the CLI defines.
-	#[test]
-	fn the_renderer_imports_the_fade_out_the_cli_defines() {
-		let renderer = include_str!("web/mod.rs");
-		assert!(
-			renderer.contains(&format!("js_name = {HTML_DISMISS},")),
-			"web/mod.rs must import window.{HTML_DISMISS}"
-		);
-		assert!(
-			renderer.contains("crate::splash::HTML_ID"),
-			"web/mod.rs must look the splash up by splash::HTML_ID"
-		);
 	}
 }

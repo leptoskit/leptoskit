@@ -9,9 +9,6 @@
 
 use huddle_api::Person;
 use huddle_api::TipView;
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::Set;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 

@@ -42,23 +42,24 @@ Lowercase tags (`<figure>`, `<kbd>`) are plain HTML, and GitHub alerts (`> [!WAR
 Components are leptos components. Register them by tag name, read their attributes from `Props`, and render their children:
 
 ```rust
-use leptos::prelude::*;
+use leptoskit_docs::Children;
 use leptoskit_docs::Components;
+use leptoskit_docs::HtmlNode;
 use leptoskit_docs::Site;
+use leptoskit_web::html;
 
-#[component]
-fn Badge(tone: String, children: Children) -> impl IntoView {
-	view! {
-		<span class="badge" data-tone=tone>
-			{children()}
-		</span>
-	}
+fn badge(tone: &str, children: Children) -> HtmlNode {
+	html::span()
+		.attr("data-tone", tone)
+		.class("badge")
+		.child(children())
+		.into()
 }
 
 fn main() -> Result<(), leptoskit_docs::Error> {
 	let components = Components::new().with("Badge", |props, children| {
-		let tone = props.get("tone").unwrap_or("ember").to_owned();
-		Ok(view! { <Badge tone>{children()}</Badge> }.into_any())
+		let tone = props.get("tone").unwrap_or("ember");
+		Ok(badge(tone, children))
 	});
 
 	Site::new("docs/src")

@@ -10,8 +10,8 @@
 //! }
 //! ```
 
-use leptos::prelude::use_context;
 use leptoskit_db::Db;
+use leptoskit_reactive::use_context;
 
 use crate::Auth;
 use crate::AuthError;
@@ -131,8 +131,8 @@ pub(crate) fn extension<T: Clone + Send + Sync + 'static>() -> Result<T, AuthErr
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
 	use axum::http::Request;
-	use leptos::prelude::Owner;
-	use leptos::prelude::provide_context;
+	use leptoskit_reactive::Owner;
+	use leptoskit_reactive::provide_context;
 
 	use super::*;
 	use crate::Aal;

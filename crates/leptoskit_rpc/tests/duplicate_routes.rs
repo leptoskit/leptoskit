@@ -3,15 +3,16 @@
 //! start rather than lose a function.
 #![cfg(feature = "ssr")]
 // `#[server]` functions are async by contract, awaited or not.
-#![allow(clippy::unused_async)]
+#![allow(clippy::unused_async, dead_code)]
 
 use std::process::Command;
 
 use leptoskit_rpc::spec;
 
 mod todos {
-	use leptos::prelude::*;
 	use leptoskit_rpc::api;
+	use leptoskit_rpc::server_fn::ServerFnError;
+	use leptoskit_rpc::server_fn::server;
 
 	/// Lists todos.
 	#[api]
@@ -22,8 +23,9 @@ mod todos {
 }
 
 mod notes {
-	use leptos::prelude::*;
 	use leptoskit_rpc::api;
+	use leptoskit_rpc::server_fn::ServerFnError;
+	use leptoskit_rpc::server_fn::server;
 
 	/// Lists notes.
 	#[api]

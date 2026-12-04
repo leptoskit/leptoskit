@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 repository.workspace = true
 rust-version.workspace = true
-description = "A leptos islands app built by leptoskit: every page renders on the server, and only its islands ship wasm."
+description = "A leptoskit islands app: every page renders on the server, and only its islands ship wasm."
 
 # One crate is both sides: the library is the wasm client (`hydrate`), and
 # the binary is the server (`ssr`). `leptoskit build` picks each side's
@@ -23,25 +23,28 @@ required-features = ["ssr"]
 
 [dependencies]
 console_error_panic_hook = { workspace = true, optional = true }
-# `render = "islands"` turns `islands` on for leptoskit's builds; it is here
-# too so `cargo check` and rust-analyzer compile `#[island]` the same way.
-# leptos stays a dependency of its own because its macros expand to
-# `::leptos::` paths, which only a direct dependency resolves.
-leptos = { workspace = true, features = ["islands"] }
-leptos_router = { workspace = true }
-# The whole server stack: axum, tokio, tower, tower-http, and leptos_axum
-# come re-exported through `leptoskit::server`.
-leptoskit = { workspace = true, features = ["server"], optional = true }
+# `render = "islands"` turns `leptoskit/islands` on for leptoskit's builds;
+# the UI primitives, reactive graph, and server stack (`leptoskit::server`
+# under `ssr`) all come through `leptoskit`.
+leptoskit = { workspace = true }
+leptoskit_web = { workspace = true }
 # Island props cross from server to client as JSON.
 serde = { workspace = true, features = ["derive"] }
-wasm-bindgen = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1"
 
 [features]
-ssr = ["dep:leptoskit", "leptos/ssr", "leptos_router/ssr"]
-hydrate = ["dep:console_error_panic_hook", "leptos/hydrate"]
+ssr = ["leptoskit/server", "leptoskit_web/axum"]
+hydrate = [
+	"dep:console_error_panic_hook",
+	"dep:wasm-bindgen",
+	"leptoskit/hydrate",
+	"leptoskit/islands",
+	"leptoskit_web/hydrate",
+]
 
 [lints]
 workspace = true

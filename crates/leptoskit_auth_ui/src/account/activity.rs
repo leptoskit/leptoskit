@@ -1,9 +1,6 @@
 //! "Recent activity": what happened to the account lately, newest first,
 //! each with when, the browser, and where it came from.
 
-use leptos::prelude::Get;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
 use leptoskit_auth::Activity;
 use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
@@ -17,6 +14,9 @@ use leptoskit_native::components::View;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
 
 use super::devices::browser_name;
 use super::devices::whereabouts;

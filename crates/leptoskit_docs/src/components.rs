@@ -3,14 +3,18 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use leptos::prelude::*;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::html;
 
 use crate::Props;
 use crate::props::PropError;
 
+/// The rendered children passed to a [`Component`], lazily produced once.
+pub type Children = Box<dyn FnOnce() -> HtmlNode>;
+
 /// A component a document can use: it reads its [`Props`] and renders its
 /// children, the Markdown between its opening and closing tags.
-pub type Component = dyn Fn(&Props<'_>, Children) -> Result<AnyView, PropError> + Send + Sync;
+pub type Component = dyn Fn(&Props<'_>, Children) -> Result<HtmlNode, PropError> + Send + Sync;
 
 /// The components documents can use, by tag name.
 ///
@@ -23,20 +27,19 @@ pub type Component = dyn Fn(&Props<'_>, Children) -> Result<AnyView, PropError> 
 /// - `<Tabs>` holding `<Tab label="…">`: alternatives such as one command per
 ///   platform. Tabs with the same label switch together across the page.
 ///
-/// Register your own leptos components with [`Components::with`]:
+/// Register your own components with [`Components::with`]:
 ///
 /// ```
-/// use leptos::prelude::*;
+/// use leptoskit_docs::Children;
 /// use leptoskit_docs::Components;
+/// use leptoskit_docs::HtmlNode;
+/// use leptoskit_web::html;
 ///
-/// #[component]
-/// fn Kbd(children: Children) -> impl IntoView {
-/// 	view! { <kbd class="kbd">{children()}</kbd> }
+/// fn kbd(children: Children) -> HtmlNode {
+/// 	html::kbd().class("kbd").child(children()).into()
 /// }
 ///
-/// let components = Components::new().with("Kbd", |_props, children| {
-/// 	Ok(view! { <Kbd>{children()}</Kbd> }.into_any())
-/// });
+/// let components = Components::new().with("Kbd", |_props, children| Ok(kbd(children)));
 ///
 /// let html =
 /// 	leptoskit_docs::render_to_html("Press <Kbd>⌘K</Kbd> to search.", &components).unwrap();
@@ -57,37 +60,43 @@ impl Components {
 				Ok(callout(kind, title, children()))
 			})
 			.with("Steps", |_props, children| {
-				Ok(view! { <div class="lk-steps">{children()}</div> }.into_any())
+				Ok(html::div().class("lk-steps").child(children()).into())
 			})
 			.with("Cards", |_props, children| {
-				Ok(view! { <div class="lk-cards">{children()}</div> }.into_any())
+				Ok(html::div().class("lk-cards").child(children()).into())
 			})
 			.with("Card", |props, children| {
-				let title = props.require("title")?.to_owned();
-				let body = view! {
-					<span class="lk-card-title">{title}</span>
-					<span class="lk-card-body">{children()}</span>
-				};
+				let title = props.require("title")?;
+				let body = HtmlNode::fragment([
+					html::span().class("lk-card-title").text(title).into(),
+					html::span().class("lk-card-body").child(children()).into(),
+				]);
 
 				Ok(match props.url("href") {
-					Some(Ok(href)) => view! { <a class="lk-card" href=href>{body}</a> }.into_any(),
+					Some(Ok(href)) => html::a()
+						.attr("href", href)
+						.class("lk-card")
+						.child(body)
+						.into(),
 					Some(Err(error)) => return Err(error),
-					None => view! { <div class="lk-card">{body}</div> }.into_any(),
+					None => html::div().class("lk-card").child(body).into(),
 				})
 			})
 			.with("Tabs", |_props, children| {
-				Ok(view! { <div class="lk-tabs" data-lk-tabs="">{children()}</div> }.into_any())
+				Ok(html::div()
+					.attr("data-lk-tabs", "")
+					.class("lk-tabs")
+					.child(children())
+					.into())
 			})
 			.with("Tab", |props, children| {
-				let label = props.require("label")?.to_owned();
-				let data_label = label.clone();
-				Ok(view! {
-					<section class="lk-tab" data-label=data_label>
-						<p class="lk-tab-label">{label}</p>
-						{children()}
-					</section>
-				}
-				.into_any())
+				let label = props.require("label")?;
+				Ok(html::section()
+					.attr("data-label", label)
+					.class("lk-tab")
+					.child(html::p().class("lk-tab-label").text(label))
+					.child(children())
+					.into())
 			})
 	}
 
@@ -108,7 +117,7 @@ impl Components {
 	#[must_use]
 	pub fn with<F>(mut self, name: impl Into<String>, component: F) -> Self
 	where
-		F: Fn(&Props<'_>, Children) -> Result<AnyView, PropError> + Send + Sync + 'static,
+		F: Fn(&Props<'_>, Children) -> Result<HtmlNode, PropError> + Send + Sync + 'static,
 	{
 		let name = name.into();
 		assert!(
@@ -189,15 +198,14 @@ impl FromStr for CalloutKind {
 	}
 }
 
-pub(crate) fn callout(kind: CalloutKind, title: Option<String>, body: AnyView) -> AnyView {
+pub(crate) fn callout(kind: CalloutKind, title: Option<String>, body: HtmlNode) -> HtmlNode {
 	let title = title.unwrap_or_else(|| kind.title().to_owned());
-	view! {
-		<aside class="lk-callout" data-kind=kind.as_str()>
-			<p class="lk-callout-title">{title}</p>
-			<div class="lk-callout-body">{body}</div>
-		</aside>
-	}
-	.into_any()
+	html::aside()
+		.attr("data-kind", kind.as_str())
+		.class("lk-callout")
+		.child(html::p().class("lk-callout-title").text(title))
+		.child(html::div().class("lk-callout-body").child(body))
+		.into()
 }
 
 #[cfg(test)]

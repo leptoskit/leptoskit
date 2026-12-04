@@ -16,8 +16,8 @@ use common::owned;
 use common::quiet_client;
 use common::settle;
 use common::wait_for;
-use leptos::prelude::*;
 use leptoskit_query::*;
+use leptoskit_reactive::prelude::*;
 
 /// A scope whose fetcher doubles the key and counts calls.
 fn doubler(calls: Counter) -> QueryScope<u32, u32, Boom> {
@@ -1431,7 +1431,7 @@ fn a_watcher_may_cancel_a_fetch_as_it_starts() {
 			drop(query.refetch());
 			wait_for("cancelled", || !query.is_fetching()).await;
 			assert_eq!(query.data(), Some(2));
-			drop(watcher);
+			watcher.dispose();
 			owner.cleanup();
 		});
 		done.send(()).unwrap();

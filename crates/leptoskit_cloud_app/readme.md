@@ -115,4 +115,4 @@ Sign-in offers email codes, passkeys, and Solana wallets always, and GitHub and 
 
 ## The console
 
-Built with `ssr`, the server also renders the console: leptoskit components in file routes under `src/routes/`, hydrated in the browser by the library built with `hydrate` for `wasm32-unknown-unknown`. There is no hand-written JavaScript; the only script on a page is leptos's loader for the Wasm. `docs/agents/cloud.md` says how to build the client and run both.
+Built with `ssr`, the server also renders the console: leptoskit components in file routes under `src/routes/`, hydrated in the browser by the library built with `hydrate` for `wasm32-unknown-unknown`. There is no hand-written JavaScript; the only script on a page is leptoskit's loader for the Wasm. `docs/agents/cloud.md` says how to build the client and run both.

@@ -2,7 +2,7 @@
 //! the browser can measure against.
 //!
 //! ```sh
-//! cargo run -p leptoskit_native --example grid_parity_probe --features web -- \
+//! cargo run -p leptoskit_web --example grid_parity_probe -- \
 //!   /tmp/grid-parity
 //! ```
 
@@ -12,12 +12,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use leptos::prelude::RenderHtml;
 use leptoskit_native::Element;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::components::View;
-use leptoskit_native::web::render;
+use leptoskit_web::render_element_to_string;
 use leptoskit_yoga::NodeId;
 
 struct Fixture {
@@ -367,7 +366,7 @@ h2{margin:0 0 12px;font-size:16px;}
 
 		write_frames(&mut native, &surface, root, 1);
 
-		let html = render(fixture.tree).to_html();
+		let html = render_element_to_string(fixture.tree);
 		let _ = writeln!(
 			index,
 			"<section data-fixture=\"{name}\"><h2>{name} ({w}×{h})</h2><div class=\"probe\" \

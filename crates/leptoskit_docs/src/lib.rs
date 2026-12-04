@@ -19,8 +19,8 @@
 //! </Callout>
 //! ```
 //!
-//! [`Document::parse`] reads the source, [`render`] turns it into a leptos
-//! [`AnyView`](leptos::prelude::AnyView) with the [`Components`] you register,
+//! [`Document::parse`] reads the source, [`render`] turns it into an
+//! [`HtmlNode`] with the [`Components`] you register,
 //! and [`Site`] builds a whole book of documents, laid out by an mdBook-style
 //! `SUMMARY.md`, into static HTML with navigation, search, and checked links.
 //!
@@ -50,11 +50,13 @@ mod serve;
 mod site;
 mod summary;
 
+pub use components::Children;
 pub use components::Component;
 pub use components::Components;
 pub use diagnostic::Diagnostic;
 pub use diagnostic::Error;
 pub use document::Document;
+pub use leptoskit_web::HtmlNode;
 pub use props::PropError;
 pub use props::Props;
 pub use render::Heading;

@@ -25,7 +25,7 @@ async fn main() -> Result<(), TestError> {
 	// Writes the spec and exits when `leptoskit rpc` asks for it, and refuses
 	// to start when two functions share a route.
 	leptoskit::rpc::spec::export_if_requested();
-	any_spawner::Executor::init_tokio().ok();
+	leptoskit::reactive::Executor::init_tokio();
 	let board = Board::new(MemoryStorage::default());
 	let render = board.clone();
 	let mut tester = WidgetTester::new(move || render.render(), VIEWPORT.0, VIEWPORT.1)?;
@@ -62,7 +62,7 @@ async fn main() -> Result<(), TestError> {
 /// Lets the queries and bookings land, renders, and prints the screen.
 async fn step(board: &Board, tester: &mut WidgetTester, title: &str) {
 	loop {
-		any_spawner::Executor::tick().await;
+		leptoskit::reactive::Executor::tick().await;
 		tokio::time::sleep(Duration::from_millis(5)).await;
 
 		if board.is_settled() {

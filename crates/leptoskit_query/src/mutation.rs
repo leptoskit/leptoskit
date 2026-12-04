@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use futures::FutureExt;
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 
 use crate::cancel::CancelToken;
@@ -641,11 +641,11 @@ where
 		}
 	}
 
-	fn inner(&self) -> Option<Arc<MutationHandleInner<V, T, E, C>>> {
+	fn inner(self) -> Option<Arc<MutationHandleInner<V, T, E, C>>> {
 		self.inner.try_get_value()
 	}
 
-	fn expect_inner(&self) -> Arc<MutationHandleInner<V, T, E, C>> {
+	fn expect_inner(self) -> Arc<MutationHandleInner<V, T, E, C>> {
 		self.inner()
 			.expect("this MutationHandle belongs to a component that has been disposed")
 	}
@@ -748,7 +748,7 @@ where
 	}
 
 	// ---- reading -----------------------------------------------------------
-	fn with_current<R>(&self, read: impl FnOnce(Option<&Arc<Mutation<V, T, E, C>>>) -> R) -> R {
+	fn with_current<R>(self, read: impl FnOnce(Option<&Arc<Mutation<V, T, E, C>>>) -> R) -> R {
 		let current = self.inner().and_then(|inner| inner.current.get());
 		read(current.as_ref())
 	}
@@ -1123,7 +1123,7 @@ fn schedule_gc<V, T, E, C>(
 /// A handle to run a [`MutationScope`] from a component.
 ///
 /// ```
-/// # use leptos::prelude::*;
+/// # use leptoskit_reactive::prelude::*;
 /// # use leptoskit_query::*;
 /// # #[derive(Clone, Debug)] struct Todo;
 /// # #[derive(Clone, Debug)] struct ApiError;

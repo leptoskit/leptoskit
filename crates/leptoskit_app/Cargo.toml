@@ -27,14 +27,14 @@ required-features = ["site"]
 default = []
 web = [
 	"leptoskit/web",
+	"leptoskit/csr",
 	"leptoskit_reactive/wasm-bindgen",
-	"dep:leptos",
 	"dep:wasm-bindgen",
 	"leptoskit_plugin_http/browser",
 	"dep:web-sys",
 	"dep:leptoskit_plugin_clipboard",
 ]
-csr = ["web", "leptos/csr"]
+csr = ["web"]
 native = [
 	"dep:sha2",
 	"dep:url",
@@ -73,7 +73,6 @@ tokio = { workspace = true, optional = true, features = ["macros", "rt-multi-thr
 tower-http = { workspace = true, optional = true, features = ["fs", "set-header"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-leptos = { workspace = true, optional = true }
 leptoskit_plugin_clipboard = { workspace = true, optional = true }
 leptoskit_plugin_http = { workspace = true, default-features = false, optional = true }
 leptoskit_plugin_linking = { workspace = true, optional = true }

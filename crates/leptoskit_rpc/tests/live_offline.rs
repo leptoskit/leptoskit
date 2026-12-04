@@ -3,9 +3,9 @@
 
 #![cfg(all(feature = "live", feature = "sqlite"))]
 
-use leptos::prelude::Get as _;
-use leptos::prelude::Owner;
-use leptos::prelude::ScopedFuture;
+use leptoskit_reactive::Get as _;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::ScopedFuture;
 use leptoskit_rpc as rpc;
 use leptoskit_rpc::client::ClientConfig;
 
@@ -56,7 +56,7 @@ pub async fn offline_add(cx: &rpc::MutationCx, body: String) -> rpc::Result<()> 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn live_hooks_without_a_connection_use_the_ordinary_client() {
-	any_spawner::Executor::init_tokio().expect("Tokio executor");
+	leptoskit_reactive::Executor::init_tokio();
 	let db = leptoskit_db::testing::sqlite().await;
 
 	tokio::task::LocalSet::new()

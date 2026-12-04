@@ -10,7 +10,7 @@ import init, { step } from "./pkg/leptoskit_bench_screen.js";
 const ITEM_HEIGHT = 72;
 const FEED_ITEMS = 10_000;
 
-/** A macrotask: every microtask the step queued, leptos's render included, has run. */
+/** A macrotask: every microtask the step queued, leptoskit's render included, has run. */
 const macrotask = () =>
 	new Promise((resolve) => {
 		const channel = new MessageChannel();

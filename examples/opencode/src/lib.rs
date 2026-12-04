@@ -61,8 +61,6 @@ pub fn screen(navigation: &routes::Navigation) -> Element {
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	use leptos::prelude::*;
-
 	/// The window's size in the terminal's 8×16 cells.
 	fn cells(window: &web_sys::Window) -> (u16, u16) {
 		let size = |value: Result<wasm_bindgen::JsValue, _>, cell: f64| {
@@ -75,18 +73,25 @@ pub fn start() {
 	}
 
 	let store = Store::current();
-	let (cols, rows) = cells(&window());
-	store.resize(cols, rows);
+	if let Some(window) = web_sys::window() {
+		let (cols, rows) = cells(&window);
+		store.resize(cols, rows);
+	}
 	let navigation = routes::Navigation::from_browser()
 		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home));
 
-	mount_to_body(move || {
-		let _resize = window_event_listener(leptos::ev::resize, move |_| {
-			let (cols, rows) = cells(&window());
-			store.resize(cols, rows);
+	let owner = leptoskit::reactive::Owner::new_root(None);
+	owner.with(move || {
+		leptoskit::web::window_event_listener("resize", move |_| {
+			if let Some(window) = web_sys::window() {
+				let (cols, rows) = cells(&window);
+				store.resize(cols, rows);
+			}
 		});
-		move || leptoskit::web::render(screen(&navigation))
 	});
+	std::mem::forget(owner);
+
+	leptoskit::web::mount_element_to_body(move || screen(&navigation)).forget();
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]

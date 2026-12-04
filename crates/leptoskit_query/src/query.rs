@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::Shared;
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 
 use crate::cache::CacheEvent;
@@ -591,37 +591,39 @@ where
 		// status belongs to whatever came after it.
 		let superseded = self.fetch_generation.load(Ordering::SeqCst) != generation;
 
-		match settled {
-			_ if superseded => {}
-			Settled::Success(data) => {
-				*self.settled_at.lock() = Some(now_ms());
-				self.on_success(data);
+		batch(|| {
+			match settled {
+				_ if superseded => {}
+				Settled::Success(data) => {
+					*self.settled_at.lock() = Some(now_ms());
+					self.on_success(data);
+				}
+				Settled::Error(error) => {
+					*self.settled_at.lock() = Some(now_ms());
+					self.on_error(error, direction);
+				}
+				Settled::Cancelled => {
+					Self::set_signal(&self.signals.error, revert.error);
+					Self::set_signal(&self.signals.failure_reason, revert.failure_reason);
+					self.update_meta(|meta| meta.failure_count = revert.failure_count);
+				}
 			}
-			Settled::Error(error) => {
-				*self.settled_at.lock() = Some(now_ms());
-				self.on_error(error, direction);
-			}
-			Settled::Cancelled => {
-				Self::set_signal(&self.signals.error, revert.error);
-				Self::set_signal(&self.signals.failure_reason, revert.failure_reason);
-				self.update_meta(|meta| meta.failure_count = revert.failure_count);
-			}
-		}
 
-		if !superseded {
-			let mut in_flight = self.in_flight.lock();
+			if !superseded {
+				let mut in_flight = self.in_flight.lock();
 
-			if in_flight
-				.as_ref()
-				.is_some_and(|current| current.generation == generation)
-			{
-				*in_flight = None;
+				if in_flight
+					.as_ref()
+					.is_some_and(|current| current.generation == generation)
+				{
+					*in_flight = None;
+				}
+				drop(in_flight);
+				self.set_fetch_status(FetchStatus::Idle);
+
+				self.update_meta(|meta| meta.fetch_direction = None);
 			}
-			drop(in_flight);
-			self.set_fetch_status(FetchStatus::Idle);
-
-			self.update_meta(|meta| meta.fetch_direction = None);
-		}
+		});
 
 		if self.observers.lock().is_empty() {
 			self.schedule_gc();

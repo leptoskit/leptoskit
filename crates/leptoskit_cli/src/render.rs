@@ -1,11 +1,11 @@
 //! Render modes: the cargo features each side of a web build gets.
 //!
-//! leptos apps switch rendering through cargo features, by a convention the
-//! whole ecosystem shares: the server package has an `ssr` feature, the wasm
-//! client a `hydrate` feature, and islands are the `islands` feature of
-//! `leptos` itself. `app.render` picks the mode once, in `leptoskit.toml`,
-//! and the build turns it into features for each side, so the server and the
-//! client can never disagree about how the page renders.
+//! Apps switch rendering through cargo features: the server package has an
+//! `ssr` feature, the wasm client a `hydrate` feature, and islands enable
+//! `leptoskit/islands` (or `leptoskit_web/hydrate`). `app.render` picks the
+//! mode once, in `leptoskit.toml`, and the build turns it into features for
+//! each side, so the server and the client can never disagree about how the
+//! page renders.
 
 use anyhow::Result;
 use leptoskit_config::RenderMode;
@@ -33,8 +33,8 @@ pub struct ModeFeatures {
 ///
 /// Returns an error naming the missing piece when a package cannot render in
 /// `mode`: a server-rendering mode needs the server's `ssr` feature and the
-/// client's `hydrate` feature, and islands need both packages to reach
-/// `leptos`, directly or through `leptoskit`.
+/// client's `hydrate` feature, and islands need both packages to depend on
+/// `leptoskit` or `leptoskit_web`.
 pub fn mode_features(
 	mode: RenderMode,
 	server: &MetadataPackage,
@@ -75,28 +75,29 @@ fn required_feature(
 	anyhow::ensure!(
 		package.declares_feature(feature),
 		"app.render = \"{mode}\" builds the {side} package `{name}` with its `{feature}` feature, \
-		 but `{name}` declares no such feature; add `{feature} = [\"leptoskit/{feature}\"]` (or \
-		 `[\"leptos/{feature}\"]`, plus your other {side}-only dependencies) under [features] in \
-		 its Cargo.toml, or set app.render = \"csr\"",
+		 but `{name}` declares no such feature; add `{feature} = [\"leptoskit/{feature}\"]` (plus \
+		 your other {side}-only dependencies) under [features] in its Cargo.toml, or set \
+		 app.render = \"csr\"",
 		name = package.name,
 	);
 	Ok(feature.to_owned())
 }
 
-/// The `islands` feature of leptos, spelled with the package's own name for
-/// the dependency it reaches leptos through: `leptos` itself when the package
-/// depends on it directly, otherwise `leptoskit`, whose `islands` feature
-/// forwards to it.
+/// The islands hydration feature, spelled with the package's own name for the
+/// dependency it reaches the web runtime through: `leptoskit/islands` when the
+/// package depends on `leptoskit`, otherwise `leptoskit_web/hydrate`.
 fn islands_feature(package: &MetadataPackage) -> Result<String> {
-	let via = package
-		.dependency_key("leptos")
-		.or_else(|| package.dependency_key("leptoskit"))
-		.ok_or_else(|| {
-			anyhow::anyhow!(
-				"app.render = \"islands\" turns on `leptos/islands` for `{}`, but it depends on \
-				 neither leptos nor leptoskit directly; add one of them to its [dependencies]",
-				package.name
-			)
-		})?;
-	Ok(format!("{via}/islands"))
+	if let Some(via) = package.dependency_key("leptoskit") {
+		return Ok(format!("{via}/islands"));
+	}
+
+	if let Some(via) = package.dependency_key("leptoskit_web") {
+		return Ok(format!("{via}/hydrate"));
+	}
+
+	anyhow::bail!(
+		"app.render = \"islands\" turns on islands hydration for `{}`, but it depends on neither \
+		 leptoskit nor leptoskit_web directly; add one of them to its [dependencies]",
+		package.name
+	);
 }

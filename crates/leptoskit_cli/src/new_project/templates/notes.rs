@@ -11,11 +11,11 @@
 use __CRATE___shared::AddNote;
 use __CRATE___shared::Notes as NotesQuery;
 use __CRATE___shared::PublicNote;
-use leptoskit::leptos::prelude::GetUntracked;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::For;
 use leptoskit::prelude::Get;
+use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Heading;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::Set;

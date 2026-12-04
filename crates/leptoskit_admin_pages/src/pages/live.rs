@@ -2,13 +2,13 @@
 //! starts with the latest events the server read, then adds each one the
 //! admin's stream brings at the top.
 
-#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-use leptos::prelude::Effect;
-use leptos::prelude::GetValue as _;
-use leptos::prelude::SetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use leptoskit_reactive::Effect;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::SetValue as _;
+use leptoskit_reactive::StoredValue;
 
 use crate::analytics::format;
 use crate::analytics::tail::Tail;

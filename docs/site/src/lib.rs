@@ -7,12 +7,15 @@ pub mod play;
 use std::path::Path;
 use std::path::PathBuf;
 
-use leptos::prelude::*;
+use leptoskit_docs::Children;
 use leptoskit_docs::Components;
+use leptoskit_docs::HtmlNode;
 use leptoskit_docs::PropError;
 use leptoskit_docs::Props;
 use leptoskit_docs::Server;
 use leptoskit_docs::Site;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::html;
 
 /// Where the site is published: the public domain's documentation root.
 pub const URL: &str = "https://leptoskit.dev/docs/";
@@ -69,61 +72,73 @@ pub fn components() -> Components {
 			let start = props
 				.url("start")
 				.ok_or_else(|| PropError::new("<Hero> needs a `start` link"))??;
-			Ok(view! { <Hero start>{children()}</Hero> }.into_any())
+			Ok(hero(start, children))
 		})
 		.with("Gallery", |_props, children| {
-			Ok(view! { <div class="lk-gallery">{children()}</div> }.into_any())
+			Ok(html::div().class("lk-gallery").child(children()).into())
 		})
 		.with("Shot", shot)
 		.with("Play", player)
 		.with("Swatches", |_props, children| {
-			Ok(view! { <div class="lk-swatches">{children()}</div> }.into_any())
+			Ok(html::div().class("lk-swatches").child(children()).into())
 		})
 		.with("Swatch", |props, _children| {
-			let name = props.require("name")?.to_owned();
-			let color = props.require("color")?.to_owned();
-			Ok(view! { <Swatch name color /> }.into_any())
+			let name = props.require("name")?;
+			let color = props.require("color")?;
+			Ok(swatch(name, color))
 		})
 		.with("Logos", |_props, children| {
-			Ok(view! { <div class="lk-logos">{children()}</div> }.into_any())
+			Ok(html::div().class("lk-logos").child(children()).into())
 		})
 		.with("Logo", |props, _children| {
 			let src = props
 				.url("src")
 				.ok_or_else(|| PropError::new("<Logo> needs a `src` image"))??;
-			let label = props.require("label")?.to_owned();
+			let label = props.require("label")?;
 			let ink = props.parse("ink")?.unwrap_or(false);
-			Ok(view! { <Logo src label ink /> }.into_any())
+			Ok(logo(src, label, ink))
 		})
 }
 
-#[component]
-fn Hero(start: String, children: Children) -> impl IntoView {
-	view! {
-		<section class="lk-hero">
-			<div class="lk-hero-mark" aria-hidden="true">
-				<span class="lk-box lk-box-tall" />
-				<span class="lk-box lk-box-square" />
-				<span class="lk-box lk-box-slot" />
-				<span class="lk-box lk-box-ota" />
-			</div>
-			<div class="lk-hero-copy">
-				{children()}
-				<p class="lk-hero-actions">
-					<a class="lk-button lk-button-primary" href=start>"Get started"</a>
-					<a class="lk-button" href=REPOSITORY>"Source on GitHub"</a>
-				</p>
-			</div>
-		</section>
-	}
+fn hero(start: String, children: Children) -> HtmlNode {
+	html::section()
+		.class("lk-hero")
+		.child(
+			html::div()
+				.class("lk-hero-mark")
+				.attr("aria-hidden", "true")
+				.child(html::span().class("lk-box lk-box-tall"))
+				.child(html::span().class("lk-box lk-box-square"))
+				.child(html::span().class("lk-box lk-box-slot"))
+				.child(html::span().class("lk-box lk-box-ota")),
+		)
+		.child(
+			html::div().class("lk-hero-copy").child(children()).child(
+				html::p()
+					.class("lk-hero-actions")
+					.child(
+						html::a()
+							.attr("href", start)
+							.class("lk-button lk-button-primary")
+							.text("Get started"),
+					)
+					.child(
+						html::a()
+							.attr("href", REPOSITORY)
+							.class("lk-button")
+							.text("Source on GitHub"),
+					),
+			),
+		)
+		.into()
 }
 
-fn shot(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
+fn shot(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> {
 	let src = props
 		.url("src")
 		.ok_or_else(|| PropError::new("<Shot> needs a `src` image"))??;
-	let alt = props.require("alt")?.to_owned();
-	let title = props.require("title")?.to_owned();
+	let alt = props.require("alt")?;
+	let title = props.require("title")?;
 	let wide = props.parse("wide")?.unwrap_or(false);
 	let (width, height) = if wide {
 		("1200", "800")
@@ -131,31 +146,48 @@ fn shot(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
 		("390", "844")
 	};
 
-	Ok(view! {
-		<figure class=if wide {
+	Ok(html::figure()
+		.class(if wide {
 			"lk-shot lk-shot-wide"
 		} else {
 			"lk-shot"
-		}>
-			<img src=src alt=alt loading="lazy" width=width height=height />
-			<figcaption>
-				<strong>{title}</strong>
-				{children()}
-			</figcaption>
-		</figure>
-	}
-	.into_any())
+		})
+		.child(
+			html::img()
+				.attr("src", src)
+				.attr("alt", alt)
+				.attr("loading", "lazy")
+				.attr("width", width)
+				.attr("height", height),
+		)
+		.child(
+			html::figcaption()
+				.child(html::strong().text(title))
+				.child(children()),
+		)
+		.into())
 }
 
 /// The phone viewport, in CSS pixels, that players use unless told
 /// otherwise: the gallery's phone screens and Field are laid out for it.
 const PHONE: (u32, u32) = (390, 844);
 
+struct PlayerStage<'a> {
+	title: &'a str,
+	description: &'a str,
+	description_id: &'a str,
+	source: String,
+	sandbox: &'static str,
+	width: u32,
+	height: u32,
+	native: Option<String>,
+}
+
 /// A player: the example's web build, loaded into a sandboxed frame by
 /// `theme/play.js` as it nears the viewport, laid out at its own `width` and
 /// `height` and scaled to the column, so it never shifts the page. Without
 /// JavaScript, which the apps need anyway, the native render shows instead.
-fn player(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
+fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> {
 	let name = props.require("app")?;
 	let example = play::example(name).ok_or_else(|| {
 		PropError::new(format!(
@@ -173,8 +205,8 @@ fn player(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
 			"`start=\"{start}\"` on <Play> must be a query string such as `?screen=chat`"
 		)));
 	}
-	let title = props.require("title")?.to_owned();
-	let description = props.require("description")?.to_owned();
+	let title = props.require("title")?;
+	let description = props.require("description")?;
 
 	let width = props.parse::<u32>("width")?.unwrap_or(PHONE.0);
 	let height = props.parse::<u32>("height")?.unwrap_or(PHONE.1);
@@ -186,7 +218,7 @@ fn player(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
 	}
 
 	let native = props.url("native").transpose()?;
-	let bar = player_bar(&title, native.is_some());
+	let bar = player_bar(title, native.is_some());
 
 	let id = format!(
 		"lk-play-{}",
@@ -208,169 +240,201 @@ fn player(props: &Props<'_>, children: Children) -> Result<AnyView, PropError> {
 		"lk-play"
 	};
 
-	let source = format!("{}/{}/{start}", play::DIRECTORY, example.name);
-	let native_image = native.clone().map(|source| {
-		view! {
-			<img
-				class="lk-play-native"
-				data-src=source
-				alt=description.clone()
-				width=width
-				height=height
-				hidden
-			/>
-		}
+	let stage = player_stage(PlayerStage {
+		title,
+		description,
+		description_id: &description_id,
+		source: format!("{}/{}/{start}", play::DIRECTORY, example.name),
+		sandbox: example.sandbox(),
+		width,
+		height,
+		native,
+	});
+
+	Ok(html::figure()
+		.id(id)
+		.attr("data-lk-play", "")
+		.attr("data-width", width.to_string())
+		.attr("data-height", height.to_string())
+		.attr("style", format!("--lk-play-width: {width}px;"))
+		.class(class)
+		.child(html::div().class("lk-play-device").child(bar).child(stage))
+		.child(
+			html::figcaption()
+				.child(html::strong().text(title))
+				.text(" ")
+				.child(html::span().id(description_id).text(description))
+				.text(" ")
+				.child(children()),
+		)
+		.into())
+}
+
+fn player_stage(stage: PlayerStage<'_>) -> HtmlElement {
+	let width_str = stage.width.to_string();
+	let height_str = stage.height.to_string();
+	let native_image = stage.native.as_deref().map(|source| {
+		html::img()
+			.attr("data-src", source)
+			.attr("alt", stage.description)
+			.attr("width", &width_str)
+			.attr("height", &height_str)
+			.bool_attr("hidden", true)
+			.class("lk-play-native")
 	});
 	// The apps need JavaScript, so without it the native render stands in.
-	let fallback = match native {
-		Some(source) => view! {
-			<noscript>
-				<img
-					class="lk-play-native"
-					src=source
-					alt=description.clone()
-					width=width
-					height=height
-				/>
-			</noscript>
-		}
-		.into_any(),
-		None => view! {
-			<noscript>
-				<p class="lk-play-message">{format!("{title} plays here with JavaScript on.")}</p>
-			</noscript>
-		}
-		.into_any(),
+	let fallback = match stage.native {
+		Some(source) => html::noscript().child(
+			html::img()
+				.attr("src", source)
+				.attr("alt", stage.description)
+				.attr("width", &width_str)
+				.attr("height", &height_str)
+				.class("lk-play-native"),
+		),
+		None => html::noscript().child(
+			html::p()
+				.class("lk-play-message")
+				.text(format!("{} plays here with JavaScript on.", stage.title)),
+		),
 	};
 
-	Ok(view! {
-		<figure
-			class=class
-			id=id.clone()
-			data-lk-play=""
-			data-width=width
-			data-height=height
-			style=format!("--lk-play-width: {width}px")
-		>
-			<div class="lk-play-device">
-				{bar}
-				<div class="lk-play-stage" style=format!("aspect-ratio: {width} / {height}")>
-					<div class="lk-play-skeleton" aria-hidden="true">
-						<span />
-						<span />
-						<span />
-						<span />
-					</div>
-					<iframe
-						class="lk-play-frame"
-						title=format!("{title}, playable")
-						aria-describedby=description_id.clone()
-						data-src=source
-						sandbox=example.sandbox()
-						referrerpolicy="no-referrer"
-						width=width
-						height=height
-					/>
-					{native_image}
-					{fallback}
-					<p class="lk-play-status" role="status" data-lk-play-status="" />
-				</div>
-			</div>
-			<figcaption>
-				<strong>{title.clone()}</strong>
-				" "
-				<span id=description_id>{description.clone()}</span>
-				" "
-				{children()}
-			</figcaption>
-		</figure>
-	}
-	.into_any())
+	html::div()
+		.attr(
+			"style",
+			format!("aspect-ratio: {} / {};", stage.width, stage.height),
+		)
+		.class("lk-play-stage")
+		.child(
+			html::div()
+				.class("lk-play-skeleton")
+				.attr("aria-hidden", "true")
+				.child(html::span())
+				.child(html::span())
+				.child(html::span())
+				.child(html::span()),
+		)
+		.child(
+			html::iframe()
+				.attr("title", format!("{}, playable", stage.title))
+				.attr("aria-describedby", stage.description_id)
+				.attr("data-src", stage.source)
+				.attr("sandbox", stage.sandbox)
+				.attr("referrerpolicy", "no-referrer")
+				.attr("width", width_str)
+				.attr("height", height_str)
+				.class("lk-play-frame"),
+		)
+		.child_opt(native_image)
+		.child(fallback)
+		.child(
+			html::p()
+				.class("lk-play-status")
+				.attr("role", "status")
+				.attr("data-lk-play-status", ""),
+		)
+}
+
+fn icon_svg(path_d: &'static str) -> HtmlElement {
+	html::svg()
+		.attr("viewBox", "0 0 24 24")
+		.attr("width", "18")
+		.attr("height", "18")
+		.attr("aria-hidden", "true")
+		.child(html::path().attr("d", path_d))
 }
 
 /// A player's toolbar: back through the app's own history, what renders it
 /// and, with a native render, the switch to it, then reload and open in a new
 /// tab. `theme/play.js` enables the controls once it runs.
-fn player_bar(title: &str, native: bool) -> impl IntoView {
+fn player_bar(title: &str, native: bool) -> HtmlElement {
 	let switch = native.then(|| {
-		view! {
-			<span class="lk-play-switch" role="group" aria-label=format!("{title}: renderer")>
-				<button type="button" data-lk-play-view="web" aria-pressed="true" disabled>
-					"Web"
-				</button>
-				<button type="button" data-lk-play-view="native" aria-pressed="false" disabled>
-					"AppKit"
-				</button>
-			</span>
-		}
+		html::span()
+			.attr("role", "group")
+			.attr("aria-label", format!("{title}: renderer"))
+			.class("lk-play-switch")
+			.child(
+				html::button()
+					.attr("type", "button")
+					.attr("data-lk-play-view", "web")
+					.attr("aria-pressed", "true")
+					.bool_attr("disabled", true)
+					.text("Web"),
+			)
+			.child(
+				html::button()
+					.attr("type", "button")
+					.attr("data-lk-play-view", "native")
+					.attr("aria-pressed", "false")
+					.bool_attr("disabled", true)
+					.text("AppKit"),
+			)
 	});
-	view! {
-		<div class="lk-play-bar">
-			<button
-				type="button"
-				class="lk-icon-button"
-				data-lk-play-back=""
-				aria-label=format!("Back in {title}")
-				title="Back"
-				disabled
-			>
-				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-					<path d="M15 5l-7 7 7 7" />
-				</svg>
-			</button>
-			<span class="lk-play-label" data-lk-play-label="">"Web build, in your browser"</span>
-			{switch}
-			<button
-				type="button"
-				class="lk-icon-button"
-				data-lk-play-reload=""
-				aria-label=format!("Reload {title}")
-				title="Reload"
-				disabled
-			>
-				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-					<path d="M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4" />
-				</svg>
-			</button>
-			<a
-				class="lk-icon-button"
-				data-lk-play-open=""
-				target="_blank"
-				rel="noopener"
-				aria-label=format!("Open {title} in a new tab")
-				title="Open in a new tab"
-			>
-				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-					<path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5" />
-				</svg>
-			</a>
-		</div>
-	}
+
+	html::div()
+		.class("lk-play-bar")
+		.child(
+			html::button()
+				.attr("type", "button")
+				.attr("data-lk-play-back", "")
+				.attr("aria-label", format!("Back in {title}"))
+				.attr("title", "Back")
+				.bool_attr("disabled", true)
+				.class("lk-icon-button")
+				.child(icon_svg("M15 5l-7 7 7 7")),
+		)
+		.child(
+			html::span()
+				.class("lk-play-label")
+				.attr("data-lk-play-label", "")
+				.text("Web build, in your browser"),
+		)
+		.child_opt(switch)
+		.child(
+			html::button()
+				.attr("type", "button")
+				.attr("data-lk-play-reload", "")
+				.attr("aria-label", format!("Reload {title}"))
+				.attr("title", "Reload")
+				.bool_attr("disabled", true)
+				.class("lk-icon-button")
+				.child(icon_svg("M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4")),
+		)
+		.child(
+			html::a()
+				.attr("data-lk-play-open", "")
+				.attr("target", "_blank")
+				.attr("rel", "noopener")
+				.attr("aria-label", format!("Open {title} in a new tab"))
+				.attr("title", "Open in a new tab")
+				.class("lk-icon-button")
+				.child(icon_svg("M14 5h5v5M19 5l-8 8M17 14v5H5V7h5")),
+		)
 }
 
-#[component]
-fn Swatch(name: String, color: String) -> impl IntoView {
-	view! {
-		<div class="lk-swatch">
-			<span class="lk-swatch-chip" style=format!("background: {color}") />
-			<strong>{name}</strong>
-			<code>{color.clone()}</code>
-		</div>
-	}
+fn swatch(name: &str, color: &str) -> HtmlNode {
+	html::div()
+		.class("lk-swatch")
+		.child(
+			html::span()
+				.attr("style", format!("background: {color};"))
+				.class("lk-swatch-chip"),
+		)
+		.child(html::strong().text(name))
+		.child(html::code().text(color))
+		.into()
 }
 
-#[component]
-fn Logo(src: String, label: String, ink: bool) -> impl IntoView {
-	view! {
-		<figure class=if ink {
+fn logo(src: String, label: &str, ink: bool) -> HtmlNode {
+	html::figure()
+		.class(if ink {
 			"lk-logo-tile lk-on-ink"
 		} else {
 			"lk-logo-tile"
-		}>
-			<img src=src alt="" />
-			<figcaption>{label}</figcaption>
-		</figure>
-	}
+		})
+		.child(html::img().attr("src", src).attr("alt", ""))
+		.child(html::figcaption().text(label))
+		.into()
 }
 
 /// Build or serve the leptoskit documentation site.

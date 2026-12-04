@@ -1,13 +1,15 @@
 //! The page around every chapter: header, chapter navigation, table of
 //! contents, pager, and search dialog.
 
-use leptos::prelude::*;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::RawHtml;
+use leptoskit_web::html;
 
 use crate::Heading;
 use crate::Site;
 use crate::Summary;
 use crate::SummaryItem;
-use crate::render::to_static_html;
 use crate::site::ASSETS;
 use crate::site::output_path;
 use crate::summary::Chapter;
@@ -38,7 +40,7 @@ pub(crate) struct Page<'a> {
 	pub(crate) headings: &'a [Heading],
 	pub(crate) previous: Option<&'a Neighbour<'a>>,
 	pub(crate) next: Option<&'a Neighbour<'a>>,
-	pub(crate) body: AnyView,
+	pub(crate) body: HtmlNode,
 }
 
 /// The whole HTML document for one page.
@@ -59,28 +61,48 @@ pub(crate) fn page(page: Page<'_>) -> String {
 	let edit = edit_link(site, source);
 	let pages = pager(&root, previous, next);
 
-	let html = view! {
-		<html lang="en" data-root=root.clone() data-live-reload=site.live_reload.then_some("")>
-			<head>{head(site, output, &root, &title, description)}</head>
-			<body>
-				<a class="lk-skip" href="#content">"Skip to content"</a>
-				{header(site, &root)}
-				<div class="lk-layout">
-					<aside class="lk-sidebar" id="lk-sidebar">
-						<nav aria-label="Chapters">{navigation(summary, output, &root)}</nav>
-					</aside>
-					<main class="lk-main" id="content">
-						<article class="lk-article">{body}</article>
-						<footer class="lk-page-footer">{edit} {pages}</footer>
-					</main>
-					{contents(headings)}
-				</div>
-				{search_dialog()}
-			</body>
-		</html>
-	};
+	let document = html::html()
+		.attr("lang", "en")
+		.attr("data-root", &root)
+		.attr_opt("data-live-reload", site.live_reload.then_some(""))
+		.child(head(site, output, &root, &title, description))
+		.child(
+			html::body()
+				.child(
+					html::a()
+						.class("lk-skip")
+						.attr("href", "#content")
+						.text("Skip to content"),
+				)
+				.child(header(site, &root))
+				.child(
+					html::div()
+						.class("lk-layout")
+						.child(
+							html::aside().id("lk-sidebar").class("lk-sidebar").child(
+								html::nav()
+									.attr("aria-label", "Chapters")
+									.child(navigation(summary, output, &root)),
+							),
+						)
+						.child(
+							html::main()
+								.id("content")
+								.class("lk-main")
+								.child(html::article().class("lk-article").child(body))
+								.child(
+									html::footer()
+										.class("lk-page-footer")
+										.child_opt(edit)
+										.child_opt(pages),
+								),
+						)
+						.child_opt(contents(headings)),
+				)
+				.child(search_dialog()),
+		);
 
-	format!("<!DOCTYPE html>{}", to_static_html(html))
+	format!("<!DOCTYPE html>{}", document.to_html_string())
 }
 
 /// The document's `<head>`: title, description, and the Open Graph tags link
@@ -91,7 +113,7 @@ fn head(
 	root: &str,
 	title: &str,
 	description: Option<String>,
-) -> impl IntoView {
+) -> HtmlElement {
 	let at = |path: &str| format!("{root}{path}");
 	let is_home = output == "index.html";
 	let document_title = if is_home || title == site.title {
@@ -120,124 +142,171 @@ fn head(
 		None => None,
 	};
 
-	view! {
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>{document_title.clone()}</title>
-		<meta name="description" content=description.clone() />
-		<meta name="color-scheme" content="light dark" />
-		{open_graph("og:type", "website".to_owned())}
-		{open_graph("og:site_name", site.title.clone())}
-		{open_graph("og:title", document_title)}
-		{open_graph("og:description", description)}
-		{address.clone().map(|address| {
-			view! {
-				<link rel="canonical" href=address.clone() />
-				{open_graph("og:url", address)}
-			}
-		})}
-		{social_image.map(|image| {
-			view! {
-				{open_graph("og:image", image)}
-				<meta name="twitter:card" content="summary_large_image" />
-			}
-		})}
-		{site
-			.favicon
-			.as_ref()
-			.map(|icon| view! { <link rel="icon" href=at(icon) /> })}
-		{site.external_fonts.then(|| {
-			view! {
-				<link rel="preconnect" href="https://fonts.googleapis.com" />
-				<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-				<link rel="stylesheet" href=FONTS />
-			}
-		})}
-		<script src=at(&format!("{ASSETS}/theme.js")) />
-		<link rel="stylesheet" href=at(&format!("{ASSETS}/site.css")) />
-		{site
-			.stylesheets
-			.iter()
-			.map(|sheet| view! { <link rel="stylesheet" href=at(sheet) /> })
-			.collect::<Vec<_>>()}
-		<script src=at(&format!("{ASSETS}/site.js")) defer=true />
-		{site
-			.scripts
-			.iter()
-			.map(|script| view! { <script src=at(script) defer=true /> })
-			.collect::<Vec<_>>()}
+	let mut head = html::head()
+		.child(html::meta().attr("charset", "utf-8"))
+		.child(
+			html::meta()
+				.attr("name", "viewport")
+				.attr("content", "width=device-width, initial-scale=1"),
+		)
+		.child(html::title().text(document_title.clone()))
+		.child(
+			html::meta()
+				.attr("name", "description")
+				.attr("content", description.clone()),
+		)
+		.child(
+			html::meta()
+				.attr("name", "color-scheme")
+				.attr("content", "light dark"),
+		)
+		.child(open_graph("og:type", "website"))
+		.child(open_graph("og:site_name", &site.title))
+		.child(open_graph("og:title", document_title))
+		.child(open_graph("og:description", description));
+
+	if let Some(address) = address {
+		head = head
+			.child(html::link().attr("rel", "canonical").attr("href", &address))
+			.child(open_graph("og:url", address));
 	}
+
+	if let Some(image) = social_image {
+		head = head.child(open_graph("og:image", image)).child(
+			html::meta()
+				.attr("name", "twitter:card")
+				.attr("content", "summary_large_image"),
+		);
+	}
+
+	if let Some(icon) = &site.favicon {
+		head = head.child(html::link().attr("rel", "icon").attr("href", at(icon)));
+	}
+
+	if site.external_fonts {
+		head = head
+			.child(
+				html::link()
+					.attr("rel", "preconnect")
+					.attr("href", "https://fonts.googleapis.com"),
+			)
+			.child(
+				html::link()
+					.attr("rel", "preconnect")
+					.attr("href", "https://fonts.gstatic.com")
+					.attr("crossorigin", ""),
+			)
+			.child(html::link().attr("rel", "stylesheet").attr("href", FONTS));
+	}
+
+	head.child(html::script().attr("src", at(&format!("{ASSETS}/theme.js"))))
+		.child(
+			html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", at(&format!("{ASSETS}/site.css"))),
+		)
+		.children(site.stylesheets.iter().map(|sheet| {
+			html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", at(sheet))
+		}))
+		.child(
+			html::script()
+				.attr("src", at(&format!("{ASSETS}/site.js")))
+				.bool_attr("defer", true),
+		)
+		.children(site.scripts.iter().map(|script| {
+			html::script()
+				.attr("src", at(script))
+				.bool_attr("defer", true)
+		}))
 }
 
 /// The bar across the top: the chapter menu, the site's brand, search, the
 /// repository link, and the theme switch.
-fn header(site: &Site, root: &str) -> impl IntoView {
+fn header(site: &Site, root: &str) -> HtmlElement {
 	let at = |path: &str| format!("{root}{path}");
 
-	let brand = match &site.logo {
-		Some((light, dark)) => view! {
-			<img class="lk-logo lk-logo-light" src=at(light) alt=site.title.clone() />
-			<img class="lk-logo lk-logo-dark" src=at(dark) alt=site.title.clone() />
-		}
-		.into_any(),
-		None => view! { <span class="lk-brand-name">{site.title.clone()}</span> }.into_any(),
+	let brand: HtmlNode = match &site.logo {
+		Some((light, dark)) => HtmlNode::fragment([
+			html::img()
+				.attr("src", at(light))
+				.attr("alt", &site.title)
+				.class("lk-logo lk-logo-light")
+				.into(),
+			html::img()
+				.attr("src", at(dark))
+				.attr("alt", &site.title)
+				.class("lk-logo lk-logo-dark")
+				.into(),
+		]),
+		None => html::span().class("lk-brand-name").text(&site.title).into(),
 	};
 
 	let home = site.home.clone().unwrap_or_else(|| at("index.html"));
 
 	let repository = site.repository.as_ref().map(|repository| {
-		view! {
-			<a
-				class="lk-icon-button"
-				href=repository.clone()
-				aria-label="Repository"
-				inner_html=REPOSITORY_ICON
-			/>
-		}
+		html::a()
+			.attr("href", repository)
+			.attr("aria-label", "Repository")
+			.class("lk-icon-button")
+			.raw_html(RawHtml::trusted(REPOSITORY_ICON))
 	});
 
-	view! {
-		<header class="lk-header">
-			<button
-				class="lk-icon-button lk-menu"
-				type="button"
-				aria-label="Chapters"
-				aria-controls="lk-sidebar"
-				aria-expanded="false"
-				data-lk-menu=""
-				inner_html=MENU_ICON
-			/>
-			<a class="lk-brand" href=home>{brand}</a>
-			<div class="lk-header-actions">
-				<button class="lk-search-button" type="button" data-lk-search-open="" hidden=true>
-					<span class="lk-search-icon" inner_html=SEARCH_ICON />
-					<span class="lk-search-hint">"Search"</span>
-					<kbd>"/"</kbd>
-				</button>
-				{repository}
-				<button
-					class="lk-icon-button lk-theme"
-					type="button"
-					aria-label="Switch between light and dark"
-					data-lk-theme=""
-					hidden=true
-					inner_html=THEME_ICON
-				/>
-			</div>
-		</header>
-	}
+	html::header()
+		.class("lk-header")
+		.child(
+			html::button()
+				.attr("type", "button")
+				.attr("aria-label", "Chapters")
+				.attr("aria-controls", "lk-sidebar")
+				.attr("aria-expanded", "false")
+				.attr("data-lk-menu", "")
+				.class("lk-icon-button lk-menu")
+				.raw_html(RawHtml::trusted(MENU_ICON)),
+		)
+		.child(html::a().attr("href", home).class("lk-brand").child(brand))
+		.child(
+			html::div()
+				.class("lk-header-actions")
+				.child(
+					html::button()
+						.attr("type", "button")
+						.attr("data-lk-search-open", "")
+						.bool_attr("hidden", true)
+						.class("lk-search-button")
+						.child(
+							html::span()
+								.class("lk-search-icon")
+								.raw_html(RawHtml::trusted(SEARCH_ICON)),
+						)
+						.child(html::span().class("lk-search-hint").text("Search"))
+						.child(html::kbd().text("/")),
+				)
+				.child_opt(repository)
+				.child(
+					html::button()
+						.attr("type", "button")
+						.attr("aria-label", "Switch between light and dark")
+						.attr("data-lk-theme", "")
+						.bool_attr("hidden", true)
+						.class("lk-icon-button lk-theme")
+						.raw_html(RawHtml::trusted(THEME_ICON)),
+				),
+		)
 }
 
 /// The link to the chapter's source in the site's repository, when the site
 /// has an edit URL and the page has a source.
-fn edit_link(site: &Site, source: Option<&str>) -> impl IntoView {
+fn edit_link(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
 	site.edit_url
 		.as_ref()
 		.zip(source)
 		.map(|(template, source)| {
-			view! {
-				<a class="lk-edit" href=template.replace("{path}", source)>"Edit this page"</a>
-			}
+			html::a()
+				.attr("href", template.replace("{path}", source))
+				.class("lk-edit")
+				.text("Edit this page")
 		})
 }
 
@@ -246,43 +315,53 @@ fn pager(
 	root: &str,
 	previous: Option<&Neighbour<'_>>,
 	next: Option<&Neighbour<'_>>,
-) -> impl IntoView {
+) -> Option<HtmlElement> {
 	(previous.is_some() || next.is_some()).then(|| {
 		let link = |neighbour: &Neighbour<'_>, class: &'static str, label: &'static str| {
-			view! {
-				<a class=class href=format!("{root}{}", neighbour.output)>
-					<span class="lk-pager-label">{label}</span>
-					<span class="lk-pager-title">{neighbour.title.to_owned()}</span>
-				</a>
-			}
+			html::a()
+				.attr("href", format!("{root}{}", neighbour.output))
+				.class(class)
+				.child(html::span().class("lk-pager-label").text(label))
+				.child(html::span().class("lk-pager-title").text(neighbour.title))
 		};
-		view! {
-			<nav class="lk-pager" aria-label="Pages">
-				{previous.map(|neighbour| link(neighbour, "lk-pager-previous", "Previous"))}
-				{next.map(|neighbour| link(neighbour, "lk-pager-next", "Next"))}
-			</nav>
-		}
+		html::nav()
+			.attr("aria-label", "Pages")
+			.class("lk-pager")
+			.child_opt(previous.map(|neighbour| link(neighbour, "lk-pager-previous", "Previous")))
+			.child_opt(next.map(|neighbour| link(neighbour, "lk-pager-next", "Next")))
 	})
 }
 
 /// The search dialog `site.js` opens, empty until it loads the index.
-fn search_dialog() -> impl IntoView {
-	view! {
-		<dialog class="lk-search" data-lk-search="" aria-label="Search">
-			<div class="lk-search-field">
-				<span class="lk-search-icon" inner_html=SEARCH_ICON />
-				<input
-					type="search"
-					placeholder="Search the docs"
-					aria-label="Search the docs"
-					autocomplete="off"
-					spellcheck="false"
-				/>
-				<kbd>"esc"</kbd>
-			</div>
-			<ol class="lk-search-results" role="listbox" aria-label="Results" />
-		</dialog>
-	}
+fn search_dialog() -> HtmlElement {
+	HtmlElement::new("dialog")
+		.attr("data-lk-search", "")
+		.attr("aria-label", "Search")
+		.class("lk-search")
+		.child(
+			html::div()
+				.class("lk-search-field")
+				.child(
+					html::span()
+						.class("lk-search-icon")
+						.raw_html(RawHtml::trusted(SEARCH_ICON)),
+				)
+				.child(
+					html::input()
+						.attr("type", "search")
+						.attr("placeholder", "Search the docs")
+						.attr("aria-label", "Search the docs")
+						.attr("autocomplete", "off")
+						.attr("spellcheck", "false"),
+				)
+				.child(html::kbd().text("esc")),
+		)
+		.child(
+			html::ol()
+				.class("lk-search-results")
+				.attr("role", "listbox")
+				.attr("aria-label", "Results"),
+		)
 }
 
 /// The page GitHub Pages and most static hosts serve for a missing address.
@@ -300,28 +379,34 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 		headings: &[],
 		previous: None,
 		next: None,
-		body: view! {
-			<h1>"Page not found"</h1>
-			<p>
-				"Nothing lives at this address. It may have moved when the docs were reorganised."
-			</p>
-			<p>
-				<a href=home>"Back to the start"</a>
-			</p>
-		}
-		.into_any(),
+		body: HtmlNode::fragment([
+			html::h1().text("Page not found").into(),
+			html::p()
+				.text(
+					"Nothing lives at this address. It may have moved when the docs were \
+					 reorganised.",
+				)
+				.into(),
+			html::p()
+				.child(html::a().attr("href", home).text("Back to the start"))
+				.into(),
+		]),
 	})
 }
 
 /// The chapter list, with the current page marked.
-fn navigation(summary: &Summary, current: &str, root: &str) -> AnyView {
+fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 	let mut groups = Vec::new();
 	let mut chapters = Vec::new();
 
-	let flush = |chapters: &mut Vec<AnyView>, groups: &mut Vec<AnyView>| {
+	let flush = |chapters: &mut Vec<HtmlElement>, groups: &mut Vec<HtmlNode>| {
 		if !chapters.is_empty() {
-			groups
-				.push(view! { <ul class="lk-nav-list">{std::mem::take(chapters)}</ul> }.into_any());
+			groups.push(
+				html::ul()
+					.class("lk-nav-list")
+					.children(std::mem::take(chapters))
+					.into(),
+			);
 		}
 	};
 
@@ -330,81 +415,74 @@ fn navigation(summary: &Summary, current: &str, root: &str) -> AnyView {
 			SummaryItem::Chapter(chapter) => chapters.push(nav_chapter(chapter, current, root)),
 			SummaryItem::Part(title) => {
 				flush(&mut chapters, &mut groups);
-				groups.push(view! { <p class="lk-nav-part">{title.clone()}</p> }.into_any());
+				groups.push(html::p().class("lk-nav-part").text(title).into());
 			}
 			SummaryItem::Separator => {
 				flush(&mut chapters, &mut groups);
-				groups.push(view! { <hr class="lk-nav-separator" /> }.into_any());
+				groups.push(html::hr().class("lk-nav-separator").into());
 			}
 		}
 	}
 
 	flush(&mut chapters, &mut groups);
 
-	groups.into_any()
+	HtmlNode::Fragment(groups)
 }
 
-fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> AnyView {
+fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	let link = match &chapter.path {
 		Some(source) => {
 			let output = output_path(source);
 			let current = (output == current).then_some("page");
-			view! {
-				<a href=format!("{root}{output}") aria-current=current>{chapter.title.clone()}</a>
-			}
-			.into_any()
+			html::a()
+				.attr("href", format!("{root}{output}"))
+				.attr_opt("aria-current", current)
+				.text(&chapter.title)
 		}
-		None => view! { <span class="lk-nav-draft">{chapter.title.clone()}</span> }.into_any(),
+		None => html::span().class("lk-nav-draft").text(&chapter.title),
 	};
 
 	let children = (!chapter.children.is_empty()).then(|| {
-		let children = chapter
-			.children
-			.iter()
-			.map(|child| nav_chapter(child, current, root))
-			.collect::<Vec<_>>();
-		view! { <ul>{children}</ul> }
+		html::ul().children(
+			chapter
+				.children
+				.iter()
+				.map(|child| nav_chapter(child, current, root)),
+		)
 	});
 
-	view! { <li>{link} {children}</li> }.into_any()
+	html::li().child(link).child_opt(children)
 }
 
 /// "On this page": the page's second- and third-level headings, when there
 /// are enough to be worth listing.
-fn contents(headings: &[Heading]) -> Option<AnyView> {
+fn contents(headings: &[Heading]) -> Option<HtmlElement> {
 	let entries = headings
 		.iter()
 		.filter(|heading| matches!(heading.depth, 2 | 3))
 		.collect::<Vec<_>>();
 
 	(entries.len() >= 2).then(|| {
-		let items = entries
-			.into_iter()
-			.map(|heading| {
-				view! {
-					<li class=format!("lk-toc-{}", heading.depth)>
-						<a href=format!("#{}", heading.id)>{heading.text.clone()}</a>
-					</li>
-				}
-			})
-			.collect::<Vec<_>>();
+		let items = entries.into_iter().map(|heading| {
+			html::li().class(format!("lk-toc-{}", heading.depth)).child(
+				html::a()
+					.attr("href", format!("#{}", heading.id))
+					.text(&heading.text),
+			)
+		});
 
-		view! {
-			<aside class="lk-toc">
-				<nav aria-label="On this page">
-					<p class="lk-toc-title">"On this page"</p>
-					<ul>{items}</ul>
-				</nav>
-			</aside>
-		}
-		.into_any()
+		html::aside().class("lk-toc").child(
+			html::nav()
+				.attr("aria-label", "On this page")
+				.child(html::p().class("lk-toc-title").text("On this page"))
+				.child(html::ul().children(items)),
+		)
 	})
 }
 
-/// An Open Graph `<meta property="…">`. `property` is not an attribute the
-/// `view!` macro knows, so it is added by name.
-fn open_graph(property: &'static str, content: String) -> impl IntoView {
-	leptos::html::meta().content(content).add_any_attr(
-		leptos::tachys::html::attribute::custom::custom_attribute("property", property),
-	)
+/// An Open Graph `<meta property="…">`.
+fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement {
+	html::meta()
+		.attr("content", content)
+		.attr("property", property)
 }

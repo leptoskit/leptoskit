@@ -6,14 +6,18 @@ expression: contents
 //!
 //! The app's queries and mutations are declared in `snapshotted_shared`, so the
 //! browser and the native apps call them by name; their bodies compile only
-//! here, on the server, through that crate's `server` feature. The backend's
-//! own server functions, such as [`rpc::health`], are served by the server's
-//! `leptos_routes`.
+//! here, on the server, through that crate's `server` feature. [`router`]
+//! mounts those operations alongside the backend's own endpoints such as
+//! `GET /api/health`.
 
 use leptoskit::db::Db;
 use leptoskit::rpc::server::RateLimit;
 use leptoskit::rpc::server::Server;
 use leptoskit::server::axum;
+use leptoskit::server::axum::Json;
+use leptoskit::server::axum::http::StatusCode;
+use leptoskit::server::axum::response::IntoResponse;
+use leptoskit::server::axum::routing::get;
 
 // Linking the shared crate registers its queries and mutations, for the
 // routes below and for the spec `leptoskit rpc generate` exports.
@@ -42,5 +46,14 @@ pub fn router<S>(operations: &Server) -> axum::Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
-	operations.router()
+	operations
+		.router()
+		.route("/api/health", get(health_handler))
+}
+
+async fn health_handler() -> impl IntoResponse {
+	match rpc::health().await {
+		Ok(health) => Json(health).into_response(),
+		Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.ser().body).into_response(),
+	}
 }

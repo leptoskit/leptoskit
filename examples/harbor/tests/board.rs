@@ -21,7 +21,7 @@ use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
 
 async fn mount(storage: MemoryStorage<Option<String>>) -> Result<(Board, WidgetTester), TestError> {
-	any_spawner::Executor::init_tokio().ok();
+	leptoskit::reactive::Executor::init_tokio();
 	let board = Board::new(storage);
 	let render = board.clone();
 	let mut tester = WidgetTester::new(move || render.render(), VIEWPORT.0, VIEWPORT.1)?;
@@ -31,7 +31,7 @@ async fn mount(storage: MemoryStorage<Option<String>>) -> Result<(Board, WidgetT
 
 /// Lets the executor run spawned work for a moment, then renders.
 async fn tick(tester: &mut WidgetTester) {
-	any_spawner::Executor::tick().await;
+	leptoskit::reactive::Executor::tick().await;
 	tokio::time::sleep(Duration::from_millis(5)).await;
 	tester.pump();
 }

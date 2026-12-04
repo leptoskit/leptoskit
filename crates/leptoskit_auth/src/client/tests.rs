@@ -965,13 +965,13 @@ async fn an_unreachable_server_keeps_a_native_apps_refresh_token() {
 #[tokio::test]
 async fn failed_sign_out_updates_the_session_query_when_local_credentials_are_gone() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 
@@ -1117,14 +1117,14 @@ static INSTALLED: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
 #[tokio::test]
 async fn the_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 
@@ -1254,14 +1254,14 @@ async fn totp_code(server: &Server, account: Id<Account>, offset: i64) -> String
 #[tokio::test]
 async fn the_two_step_and_password_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let server = Server::new().await;
@@ -1417,9 +1417,9 @@ fn total(
 async fn server_rendering_reads_the_requests_session() {
 	use axum::Json;
 	use axum::routing::get;
-	use leptos::prelude::Owner;
-	use leptos::prelude::provide_context;
-	use leptos::reactive::computed::ScopedFuture;
+	use leptoskit_reactive::Owner;
+	use leptoskit_reactive::ScopedFuture;
+	use leptoskit_reactive::provide_context;
 
 	use super::server::Server as Rendering;
 
@@ -2138,14 +2138,14 @@ async fn a_browser_is_sent_to_the_provider_with_a_binding_cookie() {
 #[tokio::test]
 async fn the_passkey_and_provider_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let server = Server::new().await;
@@ -2486,14 +2486,14 @@ async fn a_native_app_manages_wallets_but_cannot_ask_one_to_sign_yet() {
 #[tokio::test]
 async fn the_wallet_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let server = Server::new().await;
@@ -2809,14 +2809,14 @@ fn provider(id: &str) -> StartProvider {
 #[tokio::test]
 async fn the_passkey_scopes_sign_in_and_finish_their_steps() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let (server, idp) = provider_server().await;
@@ -2901,14 +2901,14 @@ async fn the_passkey_scopes_sign_in_and_finish_their_steps() {
 #[tokio::test]
 async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let (server, idp) = provider_server().await;
@@ -3012,14 +3012,14 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 #[tokio::test]
 async fn a_provider_window_closed_by_the_person_is_a_cancellation() {
 	let _turn = INSTALLED.lock().await;
-	use leptos::prelude::Owner;
 	use leptoskit_query::NetworkMode;
 	use leptoskit_query::QueryClient;
 	use leptoskit_query::QueryDefaults;
 	use leptoskit_query::RefetchOn;
 	use leptoskit_query::use_mutation_in;
+	use leptoskit_reactive::Owner;
 
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let (server, idp) = provider_server().await;

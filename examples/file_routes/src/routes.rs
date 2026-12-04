@@ -422,7 +422,7 @@ impl ::leptoskit_router::Routable for Route {
 		}
 	}
 }
-/// Paths for `leptos_axum::LeptosRoutes::leptos_routes`.
+/// Paths for `leptoskit::server::LeptoskitRoutes::leptoskit_routes`.
 #[allow(
 	dead_code,
 	reason = "client-rendered apps do not need the SSR route list"

@@ -25,22 +25,20 @@ struct Draft(leptoskit::reactive::ArcRwSignal<String>);
 /// A note's identifier in the URL.
 pub type NoteId = u64;
 
-/// The browser application: the address bar picks the first route, and links
-/// and the back button move through history.
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	leptoskit::reactive::provide_context(Draft::default());
-	let navigation = routes::Navigation::from_browser()
-		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Today));
-	move || leptoskit::web::render(navigation.render())
-}
-
-/// Mounts the browser application when the page loads its Wasm module.
+/// Mounts the browser application when the page loads its Wasm module: the
+/// address bar picks the first route, and links and the back button move
+/// through history.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(App);
+	let draft = Draft::default();
+	let navigation = routes::Navigation::from_browser()
+		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Today));
+	leptoskit::web::mount_element_to_body(move || {
+		leptoskit::reactive::provide_context(draft.clone());
+		navigation.render()
+	})
+	.forget();
 }
 
 /// Mounts the same application in the native Wasm runtime.

@@ -43,27 +43,24 @@ The host rebuilds the tree when application state changes. The surface retains u
 
 ## Web rendering
 
-Enable `leptoskit`'s optional `web` feature and select the appropriate Leptos rendering feature for your target. Render the same function from a reactive closure:
+Enable `leptoskit`'s `web` (or `csr`/`hydrate`/`ssr`) feature and mount the same screen function directly to the browser DOM:
 
 ```rust
-use leptos::prelude::Get;
-use leptos::prelude::IntoView;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Update;
+use leptoskit::prelude::*;
 
-#[leptos::component]
-pub fn BrowserRoot() -> impl IntoView {
+pub fn mount_browser_root() {
 	let count = RwSignal::new(0usize);
-	move || {
-		leptoskit::web::render(Counter(
+	leptoskit::web::mount_element_to_body(move || {
+		Counter(
 			count.get(),
 			move || count.update(|count| *count += 1),
-		))
-	}
+		)
+	})
+	.forget();
 }
 ```
 
-The web renderer maps the shared controls to DOM elements and connects the shared event handlers. Leptos handles DOM reconciliation, server rendering, and hydration. Browser media queries update responsive classes without rebuilding the tree. Yoga computes native frames. The browser computes web layout. Font metrics and unsupported CSS behavior can differ between them.
+The owned `leptoskit_web` renderer maps the shared controls to semantic DOM elements, connects the shared event handlers, and handles fine-grained keyed reconciliation, Async SSR, and single-pass hydration directly on top of `leptoskit_reactive`. Browser media queries update responsive classes without rebuilding the tree. Yoga computes native frames. The browser computes web layout. Font metrics and unsupported CSS behavior can differ between them.
 
 ## Platform boundaries
 
@@ -78,9 +75,10 @@ The screen tree is shared. The host still owns its window, run loop, viewport, a
 | Layer                             | Shared implementation                     |
 | --------------------------------- | ----------------------------------------- |
 | Components and callbacks          | `leptoskit::components` and `Element`     |
+| Reactive graph and stores         | `leptoskit_reactive`                      |
 | Tailwind parsing and declarations | `leptoskit_native::tailwind`              |
 | Native layout and reconciliation  | `leptoskit_yoga` and `leptoskit_native`   |
-| Browser rendering                 | Optional `leptoskit::web`, using Leptos   |
+| Browser DOM, SSR, and islands     | `leptoskit_web` (re-exported at `leptoskit::web`) |
 | Native wasm runtime and updates   | `leptoskit_wasm` and `leptoskit_codepush` |
 | Configuration                     | `leptoskit_config`                        |
 

@@ -3,14 +3,14 @@
 //! A handle is TanStack's `useQuery` result, made `Copy` like a leptos signal.
 //! Every accessor is a reactive read, so `todos.data()` inside a view closure
 //! subscribes that closure to the data — and to nothing else. Awaiting the
-//! handle inside a [`Suspend`](leptos::prelude::Suspend) resolves when the
+//! handle inside a [`Suspend`](leptoskit_reactive::Suspend) resolves when the
 //! first load finishes, which is `useSuspenseQuery`.
 
 use std::fmt;
 use std::future::IntoFuture;
 use std::sync::Arc;
 
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 
 use crate::awaitable::Refetch;
 use crate::client::QueryClient;
@@ -292,7 +292,7 @@ where
 		}
 	}
 
-	pub(crate) fn observer(&self) -> Option<Arc<Observer<T, E>>> {
+	pub(crate) fn observer(self) -> Option<Arc<Observer<T, E>>> {
 		self.observer.try_get_value()
 	}
 
@@ -302,7 +302,7 @@ where
 		self.observer.dispose();
 	}
 
-	pub(crate) fn current_query(&self) -> Option<Access<T, E>> {
+	pub(crate) fn current_query(self) -> Option<Access<T, E>> {
 		self.observer()
 			.and_then(|observer| observer.current_query())
 	}
@@ -338,7 +338,7 @@ where
 	/// A derived signal over the data, TanStack's `select`.
 	///
 	/// ```
-	/// # use leptos::prelude::*;
+	/// # use leptoskit_reactive::prelude::*;
 	/// # use leptoskit_query::*;
 	/// # fn demo(todos: QueryHandle<Vec<String>, String>) {
 	/// let count: Signal<Option<usize>> = todos.select(|todos| todos.len());
@@ -588,7 +588,7 @@ where
 /// unsubscribes when the component unmounts.
 ///
 /// ```
-/// use leptos::prelude::*;
+/// use leptoskit_reactive::prelude::*;
 /// use leptoskit_query::*;
 ///
 /// # #[derive(Clone, Debug)] struct Todo { title: String }

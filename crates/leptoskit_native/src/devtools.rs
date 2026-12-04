@@ -47,7 +47,9 @@ pub enum Origin<'a> {
 }
 
 impl Origin<'static> {
-	pub(crate) fn of(source: Option<&'static Location<'static>>, kind: NativeKind) -> Self {
+	/// Builds an [`Origin`] from a captured source location and element kind.
+	#[must_use]
+	pub fn of(source: Option<&'static Location<'static>>, kind: NativeKind) -> Self {
 		match source {
 			Some(location) => Self::Source(location.file(), location.line(), location.column()),
 			None => Self::Kind(kind),

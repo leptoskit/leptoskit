@@ -11,8 +11,8 @@ use std::time::Duration;
 use common::Boom;
 use common::quiet_client;
 use common::wait_for;
-use leptos::prelude::*;
 use leptoskit_query::*;
+use leptoskit_reactive::prelude::*;
 
 /// A scope whose data counts how many times it was produced.
 fn counter(name: &'static str, codec: bool, calls: Arc<AtomicU32>) -> QueryScope<(), u32, Boom> {

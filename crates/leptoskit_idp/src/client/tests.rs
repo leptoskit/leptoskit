@@ -13,7 +13,6 @@ use axum::http::Request;
 use axum::http::header;
 use axum::routing::get;
 use http_body_util::BodyExt;
-use leptos::prelude::Owner;
 use leptoskit_auth::Auth;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
@@ -25,6 +24,7 @@ use leptoskit_query::QueryClient;
 use leptoskit_query::QueryDefaults;
 use leptoskit_query::RefetchOn;
 use leptoskit_query::use_mutation_in;
+use leptoskit_reactive::Owner;
 use tower::ServiceExt;
 
 use super::*;
@@ -228,7 +228,7 @@ fn query_client() -> QueryClient {
 
 #[tokio::test]
 async fn the_scopes_drive_every_screen_over_the_routes() {
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	owner.set();
 	let server = Server::new().await;
@@ -393,8 +393,8 @@ async fn the_scopes_drive_every_screen_over_the_routes() {
 #[cfg(feature = "ssr")]
 #[tokio::test]
 async fn server_rendering_reads_the_requests_session() {
-	use leptos::prelude::provide_context;
-	use leptos::reactive::computed::ScopedFuture;
+	use leptoskit_reactive::ScopedFuture;
+	use leptoskit_reactive::provide_context;
 
 	use super::server::Server as Rendering;
 

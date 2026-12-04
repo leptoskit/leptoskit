@@ -1,11 +1,6 @@
 //! "Two-step verification": the authenticator app, set up from a QR code,
 //! and the backup codes that stand in for it.
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
-use leptos::prelude::With;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::MfaStatus;
 use leptoskit_auth::RecoveryCodes;
@@ -33,6 +28,11 @@ use leptoskit_query::MutationHandle;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::SuccessArgs;
 use leptoskit_query::use_mutation;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
 
 use crate::Element as Part;
 use crate::parts::field;

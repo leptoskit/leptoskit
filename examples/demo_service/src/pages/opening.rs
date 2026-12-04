@@ -81,7 +81,7 @@ fn render() -> String {
 				),
 		);
 
-	let body = leptos::prelude::RenderHtml::to_html(leptoskit::web::render(tree));
+	let body = leptoskit::web::render_element_to_string(tree);
 	format!(
 		"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
 		 content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><meta \

@@ -1,6 +1,5 @@
-#![cfg(all(feature = "web", not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
-use leptos::prelude::RenderHtml;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Color;
 use leptoskit_native::Element;
@@ -20,15 +19,15 @@ mod href_targets;
 /// Server markup, without the `DevTools` attributes: those name where each
 /// element was created, so they change with every edit, and these tests are
 /// about what renders.
-struct Markup(leptos::prelude::AnyView);
+struct Markup(String);
 
 impl Markup {
 	#[expect(
 		clippy::wrong_self_convention,
-		reason = "it stands in for `RenderHtml::to_html`, which the tests call"
+		reason = "it mirrors the existing test helper signature"
 	)]
 	fn to_html(self) -> String {
-		let html = self.0.to_html();
+		let html = self.0;
 
 		if cfg!(feature = "devtools") {
 			without_devtools_attributes(&html)
@@ -39,7 +38,7 @@ impl Markup {
 }
 
 fn render(element: Element) -> Markup {
-	Markup(leptoskit_native::web::render(element))
+	Markup(leptoskit_web::render_element_to_string(element))
 }
 
 fn without_devtools_attributes(html: &str) -> String {
@@ -78,7 +77,7 @@ fn without_devtools_attributes(html: &str) -> String {
 
 #[test]
 fn devtools_builds_mark_nodes_for_picking() {
-	let html = leptoskit_native::web::render(View().child(Text("Hi"))).to_html();
+	let html = leptoskit_web::render_element_to_string(View().child(Text("Hi")));
 	assert_eq!(html.contains(" data-lk-key=\""), cfg!(feature = "devtools"));
 	assert_eq!(
 		html.contains(" data-lk-node=\""),
@@ -1257,4 +1256,34 @@ fn a_modal_is_a_dialog_and_a_popover_carries_the_popover_attribute() {
 		closed.contains(":not([open]){display:none!important;}"),
 		"{closed}"
 	);
+}
+
+#[test]
+fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
+	use std::num::NonZeroU8;
+
+	use leptoskit_native::components::helpers::Align;
+	use leptoskit_native::components::helpers::Alignment;
+	use leptoskit_native::components::helpers::ClipRRect;
+	use leptoskit_native::components::helpers::Column;
+	use leptoskit_native::components::helpers::GridView;
+	use leptoskit_native::components::helpers::Stack;
+	use leptoskit_yoga::Direction;
+
+	let tree = Column().children([
+		Stack([Text("back"), Text("front")]),
+		GridView(NonZeroU8::new(2).unwrap()).children([Text("one"), Text("two")]),
+		ClipRRect(8.0).expect("radius").child(Text("clipped")),
+		Align(Alignment::TopStart)
+			.with_style(|style| style.direction = Direction::Rtl)
+			.child(Text("RTL")),
+	]);
+	let html = render(tree).to_html();
+	assert!(
+		html.contains("grid-column-start:1;grid-column-end:2;grid-row-start:1;grid-row-end:2;")
+	);
+	assert!(html.contains("grid-template-columns:minmax(0px,1fr) minmax(0px,1fr);"));
+	assert!(html.contains("overflow:auto;"));
+	assert!(html.contains("border-radius:8px;"));
+	assert!(html.contains("direction:rtl;"));
 }

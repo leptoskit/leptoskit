@@ -143,6 +143,14 @@ impl Drop for Registration {
 	}
 }
 
+static LISTEN_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Registers a platform hook called when a shortcut is registered so browser
+/// runtimes can attach their window `keydown` listener lazily.
+pub fn register_listen_hook(hook: fn()) {
+	let _ = LISTEN_HOOK.set(hook);
+}
+
 /// Runs `run` when the person presses `shortcut`, wherever focus is.
 ///
 /// Call it in a component or a screen's build: each call site holds one
@@ -167,8 +175,9 @@ pub fn use_shortcut(shortcut: Shortcut, run: impl Fn() + 'static) {
 		}
 	});
 
-	#[cfg(all(feature = "web", target_arch = "wasm32"))]
-	crate::web::shortcuts::listen();
+	if let Some(hook) = LISTEN_HOOK.get() {
+		hook();
+	}
 }
 
 /// Runs the latest shortcut that `press` matches, and says whether one did.

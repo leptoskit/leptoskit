@@ -283,7 +283,14 @@ pub fn compile_element(mut element: Element) -> CompiledTree {
 	let mut scan = TreeScan::default();
 	scan_element_tree(&element, &mut labels, &mut scan);
 
-	let mut root = compile_element_node(element, Inherited::ROOT, &[], &mut sheets, &labels);
+	let mut root = compile_element_node(
+		element,
+		Inherited::ROOT,
+		&[],
+		&mut sheets,
+		&labels,
+		&NodePath::root(),
+	);
 	let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
 	if let VNode::Element(ref mut el) = root {
 		el.set_attr("data-lk-root", root_scope.clone());
@@ -436,7 +443,9 @@ fn compile_element_node(
 	ancestors: &[Handlers],
 	sheets: &mut BTreeMap<String, String>,
 	labels: &Labels,
+	path: &NodePath,
 ) -> VNode {
+	let devtools = path.attributes(&element);
 	let base = styles::delta_for(&element, inherited.root);
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
@@ -476,6 +485,11 @@ fn compile_element_node(
 	if let Some((name, keyframes)) = motion.keyframes {
 		sheets.entry(name).or_insert(keyframes);
 	}
+	if element.props.draws_own_focus() || element.props.focus_indicator().is_some() {
+		sheets
+			.entry(styles::DRAWN_FOCUS_SCOPE.to_owned())
+			.or_insert_with(|| styles::DRAWN_FOCUS.to_owned());
+	}
 
 	let child_stagger = element
 		.props
@@ -502,6 +516,14 @@ fn compile_element_node(
 	let id = props.id.take();
 	announce_read_only(kind, &mut props);
 	let test_id = props.test_id().map(str::to_owned);
+	let focus_ring = props.draws_own_focus().then(|| String::from("drawn"));
+	let focus_indicator = props.focus_indicator().map(|shows| {
+		match shows {
+			leptoskit_native::FocusIndicator::WhileFocused => "focused",
+			leptoskit_native::FocusIndicator::WhileFocusVisible => "focus-visible",
+		}
+		.to_owned()
+	});
 	let enabled = inherited.enabled && props.enabled.unwrap_or(true);
 	let href = link_href(kind, &mut props);
 	let is_link = href.is_some();
@@ -547,6 +569,9 @@ fn compile_element_node(
 		Vec::new()
 	};
 
+	#[cfg(feature = "devtools")]
+	let child_paths = path.children(&element.children);
+
 	let child_nodes: Vec<VNode> = element
 		.children
 		.into_iter()
@@ -558,7 +583,11 @@ fn compile_element_node(
 				hidden,
 				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
 			};
-			compile_element_node(child, next, chain_slice, sheets, labels)
+			#[cfg(feature = "devtools")]
+			let child_path = &child_paths[index];
+			#[cfg(not(feature = "devtools"))]
+			let child_path = path;
+			compile_element_node(child, next, chain_slice, sheets, labels, child_path)
 		})
 		.collect();
 
@@ -614,6 +643,11 @@ fn compile_element_node(
 
 	out.set_attr("data-lk-style", scope);
 	out.set_attr_opt("data-lk-motion", motion_scope);
+	out.set_attr_opt("data-lk-node", devtools.node);
+	out.set_attr_opt("data-lk-key", devtools.key);
+	out.set_attr_opt("data-lk-source", devtools.source);
+	out.set_attr_opt("data-lk-kind", devtools.kind);
+	out.set_attr_opt("data-lk-component", devtools.component.map(str::to_owned));
 	if focused {
 		out.set_attr("data-lk-focus", "true");
 	}
@@ -629,6 +663,8 @@ fn compile_element_node(
 		out.set_attr("aria-disabled", "true");
 	}
 	out.set_attr_opt("data-testid", test_id);
+	out.set_attr_opt("data-lk-focus-ring", focus_ring);
+	out.set_attr_opt("data-lk-focus-indicator", focus_indicator);
 	for (name, value) in semantic_attrs {
 		out.set_attr(name, value);
 	}
@@ -651,7 +687,6 @@ fn compile_span(span: TextSpan) -> VNode {
 #[expect(
 	clippy::too_many_arguments,
 	clippy::too_many_lines,
-	clippy::cognitive_complexity,
 	reason = "exhaustive match across NativeKind variants keeps tag construction flat"
 )]
 fn build_typed_velement(
@@ -778,14 +813,7 @@ fn build_typed_velement(
 				rare.canvist_editor.map(|e| e.to_string()),
 			);
 			el.set_attr_opt("data-lk-placeholder", rare.placeholder);
-			el.set_attr(
-				"data-lk-read-only",
-				if rare.read_only == Some(true) {
-					"true"
-				} else {
-					"false"
-				},
-			);
+			el.set_bool_attr("data-lk-read-only", rare.read_only == Some(true));
 			el
 		}
 		NativeKind::TextArea => {
@@ -1360,4 +1388,168 @@ fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> std::collections:
 		cur = prev[idx];
 	}
 	result
+}
+
+/// Where a node sits, for the `DevTools` attributes: its path from the
+/// render root, and its cross-platform match key.
+struct NodePath {
+	#[cfg(feature = "devtools")]
+	path: String,
+	#[cfg(feature = "devtools")]
+	key: u64,
+}
+
+/// The `DevTools` attributes of one node; all `None` without the feature.
+#[derive(Default)]
+struct DevtoolsAttributes {
+	node: Option<String>,
+	key: Option<String>,
+	source: Option<String>,
+	kind: Option<String>,
+	component: Option<&'static str>,
+}
+
+impl NodePath {
+	fn root() -> Self {
+		Self {
+			#[cfg(feature = "devtools")]
+			path: String::new(),
+			#[cfg(feature = "devtools")]
+			key: leptoskit_native::devtools::ROOT,
+		}
+	}
+
+	/// Each child's path, in order.
+	#[cfg(feature = "devtools")]
+	fn children(&self, children: &[Element]) -> Vec<Self> {
+		use leptoskit_native::devtools::Origin;
+
+		let origins: Vec<Origin> = children
+			.iter()
+			.map(|child| Origin::of(child.source_location(), child.kind))
+			.collect();
+		let ordinals = leptoskit_native::devtools::ordinals(origins.iter().copied());
+		origins
+			.into_iter()
+			.zip(ordinals)
+			.enumerate()
+			.map(|(index, (origin, ordinal))| Self {
+				path: format!("{}.{index}", self.path),
+				key: leptoskit_native::devtools::child(self.key, origin, ordinal),
+			})
+			.collect()
+	}
+
+	#[cfg_attr(
+		not(feature = "devtools"),
+		expect(
+			clippy::unused_self,
+			reason = "the attributes exist only with the devtools feature"
+		)
+	)]
+	fn attributes(&self, element: &Element) -> DevtoolsAttributes {
+		#[cfg(feature = "devtools")]
+		{
+			DevtoolsAttributes {
+				node: Some(self.path.clone()),
+				key: Some(leptoskit_native::devtools::format(self.key)),
+				source: element.source_location().map(|location| {
+					format!(
+						"{}:{}:{}",
+						location.file(),
+						location.line(),
+						location.column()
+					)
+				}),
+				kind: Some(format!("{:?}", element.kind)),
+				component: element.component_name(),
+			}
+		}
+		#[cfg(not(feature = "devtools"))]
+		{
+			let _ = element;
+			DevtoolsAttributes::default()
+		}
+	}
+}
+
+#[cfg(test)]
+mod devtools_tests {
+	use super::*;
+
+	fn tree() -> Element {
+		let card = |title: &str| Element::view().child(Element::text(title));
+		Element::view()
+			.child(Element::text("Clips"))
+			.child(card("first"))
+			.child(card("second"))
+	}
+
+	#[test]
+	fn attributes_appear_only_with_the_feature() {
+		let element = tree();
+		let attributes = NodePath::root().attributes(&element);
+		#[cfg(feature = "devtools")]
+		{
+			assert_eq!(attributes.node.as_deref(), Some(""));
+			assert_eq!(attributes.kind.as_deref(), Some("View"));
+			assert!(
+				attributes
+					.source
+					.is_some_and(|source| source.contains("vdom.rs"))
+			);
+			assert_eq!(attributes.key.map(|key| key.len()), Some(16));
+		}
+
+		#[cfg(not(feature = "devtools"))]
+		assert!(attributes.node.is_none() && attributes.key.is_none());
+		#[cfg(feature = "devtools")]
+		{
+			let paths = NodePath::root().children(&element.children);
+			assert_eq!(
+				paths
+					.iter()
+					.map(|path| path.path.as_str())
+					.collect::<Vec<_>>(),
+				[".0", ".1", ".2"]
+			);
+		}
+	}
+
+	/// The web and native builds name each element the same way, so a node
+	/// picked in one finds its twin in the other.
+	#[cfg(feature = "devtools")]
+	#[test]
+	fn web_keys_match_native_keys() {
+		fn web_keys(element: &Element, path: &NodePath, keys: &mut Vec<String>) {
+			keys.push(leptoskit_native::devtools::format(path.key));
+
+			for (child, path) in element
+				.children
+				.iter()
+				.zip(path.children(&element.children))
+			{
+				web_keys(child, &path, keys);
+			}
+		}
+
+		let element = tree();
+		let mut web = Vec::new();
+		web_keys(&element, &NodePath::root(), &mut web);
+
+		let mut surface =
+			leptoskit_native::NativeSurface::new(leptoskit_native::HeadlessBackend::new());
+		surface.set_viewport(320.0, 480.0);
+		surface.set_root(&element);
+		let native: Vec<String> = surface
+			.devtools_tree()
+			.nodes
+			.into_iter()
+			.map(|node| node.key.0)
+			.collect();
+
+		assert_eq!(web, native);
+		let unique: std::collections::BTreeSet<_> = web.iter().collect();
+		assert_eq!(unique.len(), web.len(), "every node has its own key");
+	}
 }

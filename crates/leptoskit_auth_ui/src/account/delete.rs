@@ -1,12 +1,6 @@
 //! "Delete account": deleting the account for good, once the person types
 //! a phrase that says they mean it.
 
-use leptos::prelude::Get;
-use leptos::prelude::GetUntracked;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set;
-use leptos::prelude::With;
-use leptos::prelude::WithUntracked;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::client::delete_account;
 use leptoskit_native::Element;
@@ -16,6 +10,12 @@ use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::use_mutation;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
+use leptoskit_reactive::WithUntracked;
 
 use crate::Element as Part;
 use crate::Messages;

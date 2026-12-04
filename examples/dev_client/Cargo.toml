@@ -10,7 +10,6 @@ members = ["android", "ios"]
 resolver = "2"
 
 [workspace.dependencies]
-leptos = { version = "0.9.0-rc0", default-features = false }
 leptoskit = { path = "../../crates/leptoskit" }
 leptoskit_plugin_dev_client = { path = "../../crates/leptoskit_plugin_dev_client" }
 leptoskit_router = { path = "../../crates/leptoskit_router" }
@@ -21,7 +20,6 @@ wasm-bindgen = "0.2"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true }
 leptoskit_plugin_dev_client = { workspace = true }
 leptoskit_router = { workspace = true }
@@ -29,7 +27,7 @@ wasm-bindgen = { workspace = true, optional = true }
 
 [features]
 default = []
-web = ["dep:leptos", "dep:wasm-bindgen", "leptoskit/web", "leptoskit_router/web"]
+web = ["dep:wasm-bindgen", "leptoskit/web", "leptoskit/csr", "leptoskit_router/web"]
 native = ["leptoskit/guest", "leptoskit_plugin_dev_client/guest"]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]

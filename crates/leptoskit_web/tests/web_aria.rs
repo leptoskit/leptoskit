@@ -1,7 +1,6 @@
 //! Server-rendered ARIA: attributes, semantic elements, and inherited hiding.
-#![cfg(all(feature = "web", not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
-use leptos::prelude::RenderHtml;
 use leptoskit_native::Current;
 use leptoskit_native::Element;
 use leptoskit_native::HasPopup;
@@ -23,10 +22,9 @@ use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_native::components::helpers::Divider;
 use leptoskit_native::components::helpers::VerticalDivider;
-use leptoskit_native::web::render;
 
 fn html(element: Element) -> String {
-	render(element).to_html()
+	leptoskit_web::render_element_to_string(element)
 }
 
 #[test]
@@ -40,7 +38,7 @@ fn heading_status_alert_and_divider_helpers_render_semantics() {
 	]));
 
 	assert!(page.contains("<h2"));
-	assert!(page.contains("Profile<!></h2>"));
+	assert!(page.contains("Profile</h2>"));
 	assert!(!page.contains("role=\"heading\""));
 	assert!(page.contains("role=\"status\""));
 	assert!(page.contains("Saved 3 items"));
@@ -80,7 +78,7 @@ fn structural_roles_render_their_html_elements_without_redundant_roles() {
 
 	assert!(page.contains("<main"));
 	assert!(page.contains("<h2"));
-	assert!(page.contains("Profile<!></h2>"));
+	assert!(page.contains("Profile</h2>"));
 	assert!(page.contains("role=\"heading\" aria-level=\"7\""));
 	assert!(page.contains("<span") && page.contains("role=\"heading\">Unlevelled"));
 	assert!(!page.contains("aria-level=\"2\""));
@@ -97,7 +95,7 @@ fn structural_roles_render_their_html_elements_without_redundant_roles() {
 	assert!(page.contains("role=\"region\""));
 
 	assert!(page.contains("<search"));
-	assert!(page.contains("<p ") && page.contains(">Prose<!>"));
+	assert!(page.contains("<p ") && page.contains(">Prose<"));
 	assert!(page.contains("<hr"));
 	assert!(page.contains("role=\"separator\""));
 	assert!(!page.contains("role=\"main\""));
@@ -367,16 +365,18 @@ fn every_semantic_container_and_label_renders_its_typed_element() {
 #[test]
 fn web_renderer_never_uses_tachys_custom_elements() {
 	let sources = [
-		("web/mod.rs", include_str!("../src/web/mod.rs")),
-		("web/controls.rs", include_str!("../src/web/controls.rs")),
-		("web/overlay.rs", include_str!("../src/web/overlay.rs")),
-		("web/semantics.rs", include_str!("../src/web/semantics.rs")),
-		("web/vector.rs", include_str!("../src/web/vector.rs")),
+		("vdom.rs", include_str!("../src/vdom.rs")),
+		("dom.rs", include_str!("../src/dom.rs")),
+		("semantics.rs", include_str!("../src/semantics.rs")),
+		("html.rs", include_str!("../src/html.rs")),
+		("styles.rs", include_str!("../src/styles.rs")),
 	];
 	for (name, source) in sources {
 		assert!(
-			!source.contains("element::custom") && !source.contains("html::custom("),
-			"{name} must use typed tachys html::* elements, never tachys custom()"
+			!source.contains("element::custom")
+				&& !source.contains("html::custom(")
+				&& !source.contains("leptos::"),
+			"{name} must use leptoskit_web's owned DOM/VDOM elements, never tachys or external leptos"
 		);
 	}
 }

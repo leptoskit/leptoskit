@@ -1529,6 +1529,7 @@ dependencies = [
  "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_wasm",
+ "leptoskit_web",
  "leptoskit_yoga",
  "monosecret",
  "wasm_split_helpers",
@@ -1801,6 +1802,20 @@ dependencies = [
  "thiserror",
  "wasmi",
  "wasmi_core",
+]
+
+[[package]]
+name = "leptoskit_web"
+version = "0.4.0"
+dependencies = [
+ "leptoskit_log",
+ "leptoskit_native",
+ "leptoskit_reactive",
+ "leptoskit_rive",
+ "leptoskit_yoga",
+ "parking_lot",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

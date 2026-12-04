@@ -4,9 +4,9 @@ The browser is leptoskit's home platform: the interface compiles to wasm, the se
 
 ## What a web app looks like
 
-Application screens can use the [shared component builders](../guide/07-shared-components.md) instead of HTML elements. Enable `leptoskit`'s optional `web` feature and pass the same `Element` tree used by a native surface to `leptoskit::web::render`. Wrap that call in a reactive Leptos closure when the tree reads signals. The adapter creates semantic DOM controls and emits the built-in Tailwind stylesheet, including responsive and dark-mode media queries.
+Application screens use the [shared component builders](../guide/07-shared-components.md) directly. Enable `leptoskit`'s `web` (or `csr`/`hydrate`/`ssr`/`islands`) feature and mount the same `Element` tree used by a native surface with `leptoskit::web::mount_element_to_body` or `leptoskit::web::hydrate_element_body` (calling `.forget()` at the top-level browser entry point). `leptoskit_web` creates semantic DOM controls, reconciles updates directly against the DOM, and emits the built-in Tailwind stylesheet, including responsive and dark-mode media queries.
 
-A leptoskit web project is a leptos workspace: a `cdylib` crate for the client (wasm), a binary crate for the server, and a `leptoskit.toml`:
+A leptoskit web project is a Rust workspace with a `cdylib` crate for the client (wasm), a binary crate for the server, and a `leptoskit.toml`:
 
 ```toml
 [app]
@@ -48,7 +48,7 @@ The build turns `[theme.fonts]` into `leptoskit-fonts.css` beside `index.html` a
 leptoskit build --release --platform web --out dist
 ```
 
-The pipeline does cargo-leptos' job, kept fast (the [build guide](../guide/04-building.md) has the details). cargo compiles the server and the wasm client and decides for itself what to recompile. wasm-bindgen then runs in process, keyed on the compiled wasm's content hash, so an unchanged compile skips it. `wasm-opt` runs only on release builds, and only when its input changed.
+The pipeline compiles the server and the wasm client and lets Cargo decide what to recompile (the [build guide](../guide/04-building.md) has the details). `wasm-bindgen` runs in process, keyed on the compiled wasm's content hash, so an unchanged compile skips it. `wasm-opt` runs only on release builds, and only when its input changed.
 
 The output lands in `dist/`: `dist/pkg/` holds the wasm-bindgen glue and the bound wasm, next to the files from `web/` and, under `dist/assets/`, your shared `assets/`. The server binary stays in cargo's target directory.
 
@@ -66,13 +66,13 @@ One process runs the watcher, the cached build pipeline, and the dev server toge
 leptoskit serve
 ```
 
-Static assets with their precompressed brotli and gzip copies, an SPA fallback to `index.html`, and a health check at `/_leptoskit/health`. The code push registry is a separate server: `leptoskit codepush serve`. SSR and leptos server functions mount through `leptos_axum` in your server binary; Axum is the one supported server.
+Static assets with their precompressed brotli and gzip copies, an SPA fallback to `index.html`, and a health check at `/_leptoskit/health`. The code push registry is a separate server: `leptoskit codepush serve`. SSR routes and RPC handlers mount directly onto Axum through `leptoskit::server::LeptoskitRoutes` and `leptoskit::rpc`; Axum is the one supported server.
 
 ## SSR and server functions
 
-`app.render` picks how pages render: `"csr"` in the browser, `"ssr"` on the server with full hydration, or `"islands"` on the server with only the interactive islands hydrated. In the server-rendering modes, leptoskit builds the server with its `ssr` feature and the client with its `hydrate` feature, then `leptoskit dev` and `leptoskit serve` run your server binary with the `LEPTOS_*` environment set. The [small bundles guide](../guide/09-small-bundles.md) shows a complete islands app.
+`app.render` picks how pages render: `"csr"` in the browser, `"ssr"` on the server with full single-pass hydration, or `"islands"` on the server with only the interactive islands hydrated. In the server-rendering modes, leptoskit builds the server with its `ssr` feature and the client with its `hydrate` feature, then `leptoskit dev` and `leptoskit serve` run your server binary with the `LEPTOSKIT_*` environment set. The [small bundles guide](../guide/09-small-bundles.md) shows a complete islands app.
 
-Server-side rendering runs in your server binary with the standard leptos toolchain, and `leptoskit_rpc` wraps the client side of server functions with retry and error classification so "offline" and "invalid input" stop looking identical in the UI:
+Server-side rendering runs directly in your server binary through `leptoskit_web`, and `leptoskit_rpc` wraps the client side of server functions with retry and error classification so "offline" and "invalid input" stop looking identical in the UI:
 
 ```rust,ignore
 let todos = query(RetryPolicy::reads(), || async {

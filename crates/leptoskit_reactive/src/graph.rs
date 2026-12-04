@@ -457,11 +457,6 @@ pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySour
 		source.add_subscriber(subscriber.clone());
 		subscriber.add_source(any_source());
 	} else {
-		#[cfg(feature = "leptos-bridge")]
-		if UNTRACK_DEPTH.get() == 0 {
-			crate::leptos_bridge::track(source, any_source);
-		}
-		#[cfg(not(feature = "leptos-bridge"))]
 		let _ = (source, any_source);
 	}
 }
