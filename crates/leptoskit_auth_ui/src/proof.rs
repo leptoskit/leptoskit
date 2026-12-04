@@ -30,6 +30,7 @@ use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
+use leptoskit_query::ErrorArgs;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::QueryHandle;
@@ -254,7 +255,12 @@ impl Proof {
 			(),
 			MutateCallbacks::new()
 				.on_success(move |_| this.proven())
-				.on_error(move |args| this.problem.set(Some(args.error))),
+				.on_error(move |args: ErrorArgs<ErrorResponse, (), ()>| {
+					// Closing the passkey prompt isn't a problem to show.
+					if args.error.error != "cancelled" {
+						this.problem.set(Some(args.error));
+					}
+				}),
 		);
 	}
 

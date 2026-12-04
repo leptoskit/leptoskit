@@ -6,8 +6,11 @@ mod activity;
 mod delete;
 mod devices;
 mod emails;
+mod passkeys;
+mod password;
 #[cfg(test)]
 mod tests;
+mod two_step;
 
 use std::sync::Arc;
 
@@ -36,6 +39,9 @@ use self::activity::ActivityState;
 use self::delete::DeleteState;
 use self::devices::DevicesState;
 use self::emails::EmailsState;
+use self::passkeys::PasskeysState;
+use self::password::PasswordState;
+use self::two_step::TwoStepState;
 use crate::Element as Part;
 use crate::proof::Proof;
 use crate::screens;
@@ -43,8 +49,9 @@ use crate::use_appearance;
 use crate::use_messages;
 
 /// The account page, like Clerk's `<UserProfile />`: a Profile page with
-/// the person's email addresses, and a Security page with where they're
-/// signed in, what happened lately, and deleting the account. Changes that
+/// the person's email addresses, and a Security page with their password,
+/// passkeys, authenticator app and backup codes, where they're signed in,
+/// what happened lately, and deleting the account. Changes that
 /// need fresh proof ask for it ("Confirm it's you") and then go through.
 ///
 /// It reads the app's [`Appearance`](crate::Appearance) and
@@ -196,6 +203,9 @@ pub(crate) struct AccountState {
 	session: QueryHandle<Option<PublicSession>, ErrorResponse>,
 	proof: Proof,
 	emails: EmailsState,
+	password: PasswordState,
+	passkeys: PasskeysState,
+	two_step: TwoStepState,
 	devices: DevicesState,
 	activity: ActivityState,
 	delete: DeleteState,
@@ -216,11 +226,16 @@ impl AccountState {
 			QueryObserverOptions::default().with_enabled(signed_in),
 		);
 		let proof = Proof::new(mfa);
+		// Backup codes a new second factor brought, shown once.
+		let codes = RwSignal::new(None);
 
 		Self {
 			session,
 			proof,
 			emails: EmailsState::new(proof, on(PROFILE)),
+			password: PasswordState::new(proof, mfa, on(SECURITY)),
+			passkeys: PasskeysState::new(proof, codes, on(SECURITY)),
+			two_step: TwoStepState::new(proof, mfa, codes),
 			devices: DevicesState::new(proof, on(SECURITY)),
 			activity: ActivityState::new(on(SECURITY)),
 			delete: DeleteState::new(proof),
@@ -277,6 +292,9 @@ impl AccountState {
 	fn security(&self, delete: bool) -> Element {
 		View()
 			.class(use_appearance().class(Part::PageBody))
+			.children(self.password.view())
+			.child(self.passkeys.view())
+			.child(self.two_step.view())
 			.child(self.devices.view())
 			.child(self.activity.view())
 			.children(delete.then(|| self.delete.view()))

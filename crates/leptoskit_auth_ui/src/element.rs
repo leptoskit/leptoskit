@@ -115,6 +115,13 @@ pub enum Element {
 	RowActions,
 	/// A small label on a row, such as "Primary" or "This device".
 	Badge,
+	/// A code to scan, such as the authenticator app's setup link.
+	QrCode,
+	/// A key or code to copy by hand, such as the authenticator app's setup
+	/// key or one backup code.
+	Secret,
+	/// The backup codes, shown once.
+	Codes,
 	/// A person's picture, or their initials.
 	Avatar,
 	/// The button that opens the account menu.
@@ -180,6 +187,9 @@ impl Element {
 		Self::RowDetail,
 		Self::RowActions,
 		Self::Badge,
+		Self::QrCode,
+		Self::Secret,
+		Self::Codes,
 		Self::Avatar,
 		Self::UserButton,
 		Self::Menu,
@@ -207,6 +217,7 @@ impl Element {
 			Self::Section => "flex-col md:flex-row",
 			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
 			Self::RowHeading => "flex-row flex-wrap items-center",
+			Self::Codes => "flex-row flex-wrap",
 			Self::Input | Self::CodeInput => "w-full",
 			Self::Alert | Self::Notice => "flex-row items-start",
 			Self::PrimaryButton
@@ -242,7 +253,9 @@ impl Element {
 			| Self::RowTitle
 			| Self::RowDetail
 			| Self::Loading
-			| Self::Empty => "",
+			| Self::Empty
+			| Self::QrCode
+			| Self::Secret => "",
 		}
 	}
 
@@ -330,6 +343,9 @@ impl Element {
 				"rounded-full border border-border px-2 py-0.5 text-xs font-medium \
 				 text-muted-foreground"
 			}
+			Self::QrCode => "h-48 w-48 bg-white",
+			Self::Secret => "font-mono text-sm font-medium tracking-wider text-card-foreground",
+			Self::Codes => "gap-x-6 gap-y-2 rounded-control border border-border bg-muted p-4",
 			Self::Avatar => {
 				"h-8 w-8 rounded-full bg-muted text-xs font-semibold text-muted-foreground"
 			}

@@ -7,6 +7,7 @@
 
 use insta::assert_snapshot;
 use leptos::prelude::Owner;
+use leptos::prelude::Set;
 use leptos::prelude::untrack;
 use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
@@ -59,10 +60,15 @@ fn session() -> Value {
 }
 
 /// What the cache holds before the page is drawn.
+#[allow(clippy::struct_excessive_bools, reason = "each is one fact about the account")]
 struct World {
 	signed_in: bool,
 	passkeys: u32,
 	totp: bool,
+	/// Whether the server takes passwords.
+	passwords: bool,
+	/// Whether the person has one.
+	password: bool,
 	activity: Value,
 }
 
@@ -72,6 +78,8 @@ impl Default for World {
 			signed_in: true,
 			passkeys: 1,
 			totp: true,
+			passwords: true,
+			password: false,
 			activity: json!([
 				{
 					"id": "00000000-0000-4000-8000-0000000000e2",
@@ -115,9 +123,26 @@ impl World {
 				"recovery_codes": if self.totp { 10 } else { 0 },
 				"passkeys": self.passkeys,
 				"required": false,
-				"password": false,
+				"password": self.password,
 			})),
 		);
+		cache.set_query_data(
+			&client::password_settings(),
+			(),
+			from(json!({ "enabled": self.passwords, "min_length": 8, "max_length": 64 })),
+		);
+		let passkeys: Vec<Value> = (0..self.passkeys)
+			.map(|index| {
+				json!({
+					"id": format!("00000000-0000-4000-8000-0000000000b{index}"),
+					"name": if index == 0 { "1Password".to_owned() } else { format!("Passkey {index}") },
+					"backed_up": index == 0,
+					"created_at": "2026-12-01T10:00:00Z",
+					"last_used_at": (index == 0).then_some("2026-12-03T17:05:00Z"),
+				})
+			})
+			.collect();
+		cache.set_query_data(&client::passkeys(), (), from(Value::Array(passkeys)));
 		cache.set_query_data(
 			&client::emails(),
 			(),
@@ -257,6 +282,155 @@ fn adding_an_address_waits_for_one() {
 	screen.tap(NativeKind::Button, "Cancel");
 	assert!(!screen.has(&Finder::label("Email address")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Add an email address")));
+}
+
+#[test]
+fn a_new_password_is_checked_before_it_is_sent() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	screen.tap(NativeKind::Button, "Set a password");
+	assert!(screen.has(&Finder::text(
+		"Use at least 8 characters. A few unrelated words make a strong password that's easy to \
+		 remember."
+	)));
+
+	screen.tap(NativeKind::Button, "Save");
+	assert!(screen.has(&Finder::text("Enter a new password.")));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Password"), "short")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Save");
+	assert!(screen.has(&Finder::text("Use at least 8 characters.")));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Set a password")));
+}
+
+#[test]
+fn a_password_can_be_changed_or_removed() {
+	let world = World {
+		password: true,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	assert!(screen.has(&Finder::text("Your password is set.")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Remove password")));
+
+	screen.tap(NativeKind::Button, "Change password");
+	assert!(screen.has(&Finder::label("New password")));
+}
+
+#[test]
+fn the_password_section_follows_the_server() {
+	let world = World {
+		passwords: false,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	assert!(!screen.has(&Finder::text("Password")));
+	assert!(screen.has(&Finder::text("Passkeys")));
+}
+
+#[test]
+fn a_passkey_is_renamed_in_place() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	screen.tap(NativeKind::Button, "Rename 1Password");
+
+	let field = screen
+		.tester
+		.find(&Finder::label("Passkey name"))
+		.expect("the name field");
+	assert_eq!(field.props.value.as_deref(), Some("1Password"));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Passkey name"), "  ")
+		.expect("typing");
+	assert!(!screen.enabled(NativeKind::Button, "Save"));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Passkey name"), "Work laptop")
+		.expect("typing");
+	assert!(screen.enabled(NativeKind::Button, "Save"));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Rename 1Password")));
+}
+
+#[test]
+fn no_passkeys_says_so() {
+	let world = World {
+		passkeys: 0,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	assert!(screen.has(&Finder::text("No passkeys yet.")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Add a passkey")));
+}
+
+#[test]
+fn setting_up_the_app_shows_its_code_and_key() {
+	let world = World {
+		totp: false,
+		passkeys: 0,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Set up an authenticator app"
+	)));
+	assert!(!screen.has(&Finder::text("Backup codes")));
+
+	screen.state().two_step.setup.set(Some(from(json!({
+		"secret": "JBSWY3DPEHPK3PXPJBSWY3DP",
+		"uri": "otpauth://totp/Acme:ada@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Acme",
+	}))));
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::label("QR code for your authenticator app")));
+	assert!(screen.has(&Finder::text("JBSW Y3DP EHPK 3PXP JBSW Y3DP")));
+	assert!(!screen.enabled(NativeKind::Button, "Turn on"));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Code from the app"), "123456")
+		.expect("typing");
+	assert!(screen.enabled(NativeKind::Button, "Turn on"));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Set up an authenticator app"
+	)));
+}
+
+#[test]
+fn new_backup_codes_show_once() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	screen.state().two_step.codes.set(Some(vec![
+		"K7QMR-2XDPA".to_owned(),
+		"9WTBC-HF3QE".to_owned(),
+	]));
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::text("K7QMR-2XDPA")));
+	assert!(screen.has(&Finder::text("9WTBC-HF3QE")));
+
+	screen.tap(NativeKind::Button, "I've saved them");
+	assert!(!screen.has(&Finder::text("K7QMR-2XDPA")));
+	assert!(screen.has(&Finder::text("10 left. Each one works once.")));
 }
 
 #[test]

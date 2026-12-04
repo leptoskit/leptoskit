@@ -133,6 +133,174 @@ pub trait Messages: Send + Sync + 'static {
 		format!("Remove {email}")
 	}
 
+	// Password.
+	fn password_title(&self) -> String {
+		"Password".to_owned()
+	}
+	fn password_description(&self) -> String {
+		"Sign in with your email address and a password, instead of a code.".to_owned()
+	}
+	fn password_on(&self) -> String {
+		"Your password is set.".to_owned()
+	}
+	fn set_password(&self) -> String {
+		"Set a password".to_owned()
+	}
+	fn change_password(&self) -> String {
+		"Change password".to_owned()
+	}
+	fn remove_password(&self) -> String {
+		"Remove password".to_owned()
+	}
+	/// The field's label, for a first password or a new one.
+	fn password_label(&self, changing: bool) -> String {
+		if changing { "New password" } else { "Password" }.to_owned()
+	}
+	/// What makes a good password, under the field.
+	fn password_rules(&self, min_length: u32) -> String {
+		format!(
+			"Use at least {min_length} characters. A few unrelated words make a strong password \
+			 that's easy to remember."
+		)
+	}
+	fn password_missing(&self) -> String {
+		"Enter a new password.".to_owned()
+	}
+	fn password_too_short(&self, min_length: u32) -> String {
+		format!("Use at least {min_length} characters.")
+	}
+	fn password_too_long(&self, max_length: u32) -> String {
+		format!("Use at most {max_length} characters.")
+	}
+	fn save(&self) -> String {
+		"Save".to_owned()
+	}
+	/// After saving, for a first password or a new one.
+	fn password_saved(&self, changed: bool) -> String {
+		if changed {
+			"Your password is changed, and your other devices are signed out."
+		} else {
+			"Your password is set."
+		}
+		.to_owned()
+	}
+	fn password_removed(&self) -> String {
+		"Your password is removed.".to_owned()
+	}
+
+	// Passkeys.
+	fn passkeys_title(&self) -> String {
+		"Passkeys".to_owned()
+	}
+	fn passkeys_description(&self) -> String {
+		"Sign in with your fingerprint, face, or screen lock. A passkey only works on this site, \
+		 so it can't be phished."
+			.to_owned()
+	}
+	fn no_passkeys(&self) -> String {
+		"No passkeys yet.".to_owned()
+	}
+	fn add_passkey(&self) -> String {
+		"Add a passkey".to_owned()
+	}
+	fn waiting_for_passkey(&self) -> String {
+		"Waiting for your passkey…".to_owned()
+	}
+	/// When a passkey was added, and last used, such as "Created 4
+	/// December 2026 · last used 5 December 2026".
+	fn passkey_times(&self, created: &str, last_used: Option<&str>) -> String {
+		match last_used {
+			Some(last_used) => format!("Created {created} · last used {last_used}"),
+			None => format!("Created {created} · not used yet"),
+		}
+	}
+	/// Whether a passkey is synced, such as through a password manager.
+	fn passkey_synced(&self, synced: bool) -> String {
+		if synced {
+			"Synced to your other devices"
+		} else {
+			"On one device"
+		}
+		.to_owned()
+	}
+	fn rename(&self) -> String {
+		"Rename".to_owned()
+	}
+	fn passkey_name_label(&self) -> String {
+		"Passkey name".to_owned()
+	}
+	fn rename_passkey_label(&self, name: &str) -> String {
+		format!("Rename {name}")
+	}
+	fn remove_passkey_label(&self, name: &str) -> String {
+		format!("Remove {name}")
+	}
+
+	// Two-step verification.
+	fn two_step_title(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	fn two_step_description(&self) -> String {
+		"A second step after your email or password, so a stolen password isn't enough.".to_owned()
+	}
+	fn authenticator_app(&self) -> String {
+		"Authenticator app".to_owned()
+	}
+	fn authenticator_detail(&self) -> String {
+		"Codes from an app such as 1Password, Google Authenticator, or Authy.".to_owned()
+	}
+	fn set_up_authenticator(&self) -> String {
+		"Set up an authenticator app".to_owned()
+	}
+	fn scan_code(&self) -> String {
+		"Scan this code with your authenticator app, or add an account in it and type the key \
+		 below."
+			.to_owned()
+	}
+	fn qr_code_label(&self) -> String {
+		"QR code for your authenticator app".to_owned()
+	}
+	fn setup_key_label(&self) -> String {
+		"Setup key".to_owned()
+	}
+	fn app_code_label(&self) -> String {
+		"Code from the app".to_owned()
+	}
+	fn turn_on(&self) -> String {
+		"Turn on".to_owned()
+	}
+	fn turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	fn turn_off_authenticator_label(&self) -> String {
+		"Turn off the authenticator app".to_owned()
+	}
+	fn backup_codes(&self) -> String {
+		"Backup codes".to_owned()
+	}
+	/// How many backup codes are left.
+	fn backup_codes_left(&self, left: u32) -> String {
+		match left {
+			0 => "None left. Make new ones in case you lose your phone or passkey.".to_owned(),
+			1 => "1 left. Each one works once.".to_owned(),
+			left => format!("{left} left. Each one works once."),
+		}
+	}
+	fn make_new_codes(&self) -> String {
+		"Make new codes".to_owned()
+	}
+	fn make_new_codes_hint(&self) -> String {
+		"The old ones stop working.".to_owned()
+	}
+	fn save_codes(&self) -> String {
+		"Save these backup codes somewhere safe, such as a password manager. Each one works once \
+		 if you lose your phone or passkey. You won't see them again."
+			.to_owned()
+	}
+	fn saved_codes(&self) -> String {
+		"I've saved them".to_owned()
+	}
+
 	// Devices.
 	fn devices_title(&self) -> String {
 		"Active devices".to_owned()
