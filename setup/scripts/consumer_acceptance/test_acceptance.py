@@ -100,6 +100,11 @@ class Packages(unittest.TestCase):
                 manifest["patch"]["crates-io"]["leptoskit"]["path"],
                 str(packages["leptoskit"]["path"]),
             )
+            source = (directory / "src/lib.rs").read_text()
+            self.assertNotIn("leptoskit::leptos", source)
+            if "web" in features:
+                self.assertIn("pub fn page() -> leptoskit::web::HtmlNode", source)
+                self.assertIn("leptoskit::web::render(screen())", source)
 
 
 class Graph(unittest.TestCase):
