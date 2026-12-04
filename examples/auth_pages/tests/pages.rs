@@ -841,6 +841,20 @@ async fn linked_wallet_controls_explain_visibility_and_report_refused_changes() 
 	}).await;
 }
 
+/// A device the server knows only the label of.
+fn device(session: PublicSession) -> leptoskit::auth::Device {
+	leptoskit::auth::Device {
+		session,
+		current: false,
+		browser: None,
+		browser_version: None,
+		os: None,
+		kind: leptoskit::auth::DeviceKind::Unknown,
+		ip_address: None,
+		place: None,
+	}
+}
+
 #[tokio::test]
 async fn the_device_list_marks_this_device_and_reports_failed_sign_outs() {
 	local(|| async {
@@ -863,15 +877,15 @@ async fn the_device_list_marks_this_device_and_reports_failed_sign_outs() {
 						leptoskit::auth::Device {
 							session: current,
 							current: true,
+							browser: Some("Chrome".into()),
+							browser_version: Some("131.0.0.0".into()),
+							os: Some("macOS".into()),
+							kind: leptoskit::auth::DeviceKind::Desktop,
+							ip_address: Some("203.0.113.9".into()),
+							place: leptoskit::auth::Place::new(Some("Lagos"), Some("NG")),
 						},
-						leptoskit::auth::Device {
-							session: other,
-							current: false,
-						},
-						leptoskit::auth::Device {
-							session: unknown,
-							current: false,
-						},
+						device(other),
+						device(unknown),
 					],
 				);
 			},
@@ -881,7 +895,8 @@ async fn the_device_list_marks_this_device_and_reports_failed_sign_outs() {
 		.await;
 		for expected in [
 			"This device",
-			"This laptop",
+			"Chrome 131 on macOS",
+			"Lagos, NG · 203.0.113.9",
 			"Lost phone",
 			"An unknown device",
 		] {

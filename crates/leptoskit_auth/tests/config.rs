@@ -22,6 +22,7 @@ use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::http::Request;
 use axum::http::StatusCode;
+use axum::routing::get;
 use axum::routing::post;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -29,8 +30,10 @@ use hmac::Hmac;
 use hmac::Mac;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthError;
+use leptoskit_auth::Place;
 use leptoskit_auth::RequestInfo;
 use leptoskit_config::AuthConfig;
+use leptoskit_config::AuthLocationHeaders;
 use leptoskit_config::AuthMailConfig;
 use leptoskit_config::LeptoskitConfig;
 use serde_json::Value;
@@ -121,6 +124,7 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		keys_env: "LEPTOSKIT_AUTH_CONFIG_TEST_KEYS".into(),
 		origin: Some("https://notes.example".into()),
 		client_ip_header: Some("fly-client-ip".into()),
+		location_headers: Some(AuthLocationHeaders::Vercel),
 		..AuthConfig::default()
 	};
 
@@ -145,6 +149,31 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		.await
 		.unwrap();
 	assert_eq!(page.status(), StatusCode::OK);
+
+	// The edge named says roughly where each request came from.
+	let place = Router::new()
+		.route(
+			"/where",
+			get(|request: RequestInfo| async move { format!("{:?}", request.place) }),
+		)
+		.layer(auth.layer())
+		.oneshot(
+			Request::builder()
+				.uri("/where")
+				.header("x-vercel-ip-city", "S%C3%A3o%20Paulo")
+				.header("x-vercel-ip-country", "BR")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	let place = axum::body::to_bytes(place.into_body(), usize::MAX)
+		.await
+		.unwrap();
+	assert_eq!(
+		String::from_utf8_lossy(&place),
+		format!("{:?}", Place::new(Some("S\u{e3}o Paulo"), Some("BR")))
+	);
 
 	// A webhook gets each email, signed.
 	let (url, received) = receiver(StatusCode::NO_CONTENT).await;

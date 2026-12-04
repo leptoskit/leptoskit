@@ -61,6 +61,8 @@ impl Auth {
 			builder = builder.client_ip_header(header);
 		}
 
+		builder = locate(builder, auth.location_headers)?;
+
 		builder = builder.mfa(MfaPolicy {
 			required: auth.mfa == AuthMfa::Required,
 			required_for: auth.required_for.clone(),
@@ -267,4 +269,39 @@ fn development_mailbox(_builder: AuthBuilder) -> Result<AuthBuilder> {
 
 fn env(name: &str) -> Result<String> {
 	std::env::var(name).map_err(|_| AuthError::Config(format!("set {name}")))
+}
+
+#[cfg(feature = "axum")]
+#[allow(
+	clippy::unnecessary_wraps,
+	reason = "without the `axum` feature it refuses instead"
+)]
+fn locate(
+	builder: AuthBuilder,
+	headers: Option<leptoskit_config::AuthLocationHeaders>,
+) -> Result<AuthBuilder> {
+	use leptoskit_config::AuthLocationHeaders;
+
+	Ok(match headers {
+		Some(AuthLocationHeaders::Cloudflare) => builder.locate(crate::EdgeHeaders::cloudflare()),
+		Some(AuthLocationHeaders::Vercel) => builder.locate(crate::EdgeHeaders::vercel()),
+		Some(AuthLocationHeaders::Cloudfront) => builder.locate(crate::EdgeHeaders::cloudfront()),
+		None => builder,
+	})
+}
+
+#[cfg(not(feature = "axum"))]
+fn locate(
+	builder: AuthBuilder,
+	headers: Option<leptoskit_config::AuthLocationHeaders>,
+) -> Result<AuthBuilder> {
+	if headers.is_some() {
+		return Err(AuthError::Config(
+			"[auth] location_headers are read by the HTTP routes; turn on leptoskit_auth's \
+			 `axum` feature"
+				.into(),
+		));
+	}
+
+	Ok(builder)
 }

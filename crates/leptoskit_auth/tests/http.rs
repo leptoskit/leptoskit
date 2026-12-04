@@ -24,6 +24,8 @@ use axum::routing::post;
 use http_body_util::BodyExt;
 use leptoskit_auth::Auth;
 use leptoskit_auth::Device;
+use leptoskit_auth::DeviceKind;
+use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Event;
 use leptoskit_auth::Factor;
@@ -32,6 +34,7 @@ use leptoskit_auth::Limit;
 use leptoskit_auth::Limits;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::MfaStatus;
+use leptoskit_auth::Place;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::Session;
 use leptoskit_auth::SessionResponse;
@@ -398,12 +401,12 @@ async fn a_browser_and_a_native_app_see_each_other_as_devices() {
 		.collect();
 	seen.sort_unstable();
 	assert_eq!(seen, [("Ada's iPhone", false), ("Unknown device", true)]);
-	let phone_id = devices
-		.iter()
-		.find(|device| !device.current)
-		.unwrap()
-		.session
-		.id;
+	let listed = devices.iter().find(|device| !device.current).unwrap();
+	// An app's session says it's an app, not which browser it is.
+	assert_eq!(listed.kind, DeviceKind::App);
+	assert_eq!(listed.os.as_deref(), Some("iOS"));
+	assert_eq!(listed.browser, None);
+	let phone_id = listed.session.id;
 
 	// The laptop ends the phone's session; its refresh token dies with it.
 	let revoked = app
@@ -894,6 +897,148 @@ async fn the_client_address_comes_from_the_peer_or_a_trusted_header() {
 			"{sent:?}"
 		);
 	}
+}
+
+/// A request from a browser at `ip`, with the edge's word on where that is.
+fn located(
+	method: &str,
+	path: &str,
+	ip: &str,
+	place: Option<(&str, &str)>,
+	cookie: Option<&str>,
+	body: Option<Value>,
+) -> Request<Body> {
+	let mut builder = browser(method, path, body.is_some())
+		.header(header::USER_AGENT, CHROME_ON_MAC)
+		.header("cf-connecting-ip", ip);
+
+	if let Some((city, country)) = place {
+		builder = builder
+			.header("cf-ipcity", city)
+			.header("cf-ipcountry", country);
+	}
+
+	if let Some(cookie) = cookie {
+		builder = builder.header(header::COOKIE, cookie);
+	}
+
+	with_body(builder, body)
+}
+
+const CHROME_ON_MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
+                             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+#[tokio::test]
+async fn devices_say_which_browser_and_roughly_where() {
+	let app = app(|builder| {
+		builder
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	let lagos = Some(("Lagos", "NG"));
+	let sent = app
+		.send(located(
+			"POST",
+			"/auth/email/send",
+			"203.0.113.9",
+			lagos,
+			None,
+			Some(json!({ "email": "ada@example.com" })),
+		))
+		.await;
+	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
+	let verified = app
+		.send(located(
+			"POST",
+			"/auth/email/verify",
+			"203.0.113.9",
+			lagos,
+			None,
+			Some(json!({ "email": "ada@example.com", "code": app.code("ada@example.com") })),
+		))
+		.await;
+	let cookie = session_cookie(&verified);
+	let devices = async |ip: &str, place: Option<(&str, &str)>| -> Device {
+		let listed: Vec<Device> = body(
+			app.send(located(
+				"GET",
+				"/auth/sessions",
+				ip,
+				place,
+				Some(&cookie),
+				None,
+			))
+			.await,
+		)
+		.await;
+		assert_eq!(listed.len(), 1);
+		listed.into_iter().next().unwrap()
+	};
+
+	let laptop = devices("203.0.113.9", lagos).await;
+	assert_eq!(laptop.session.device, "Chrome on macOS");
+	assert_eq!(laptop.browser.as_deref(), Some("Chrome"));
+	assert_eq!(laptop.browser_version.as_deref(), Some("131.0.0.0"));
+	assert_eq!(laptop.os.as_deref(), Some("macOS"));
+	assert_eq!(laptop.kind, DeviceKind::Desktop);
+	assert_eq!(laptop.ip_address.as_deref(), Some("203.0.113.9"));
+	assert_eq!(
+		laptop.place,
+		Place::new(Some("Lagos"), Some("NG")),
+		"the edge says where"
+	);
+
+	// Within the minute, a new address isn't noted yet.
+	let zurich = Some(("Z\u{fc}rich", "CH"));
+	let soon = devices("198.51.100.4", zurich).await;
+	assert_eq!(soon.ip_address.as_deref(), Some("203.0.113.9"));
+
+	// Once it's been a minute, the next request notes where it came from.
+	let a_while_ago = async || {
+		use leptoskit_db::Connection;
+
+		// Only the sqlite tests run here.
+		app.db
+			.system("test: age a session")
+			.execute(leptoskit_db::Statement {
+				sql: "UPDATE auth_sessions SET last_seen_at = ?1".into(),
+				args: vec![leptoskit_db::Value::Timestamp(
+					leptoskit_db::now() - chrono::TimeDelta::minutes(2),
+				)],
+			})
+			.await
+			.unwrap();
+	};
+	a_while_ago().await;
+	let moved = devices("198.51.100.4", zurich).await;
+	assert_eq!(moved.ip_address.as_deref(), Some("198.51.100.4"));
+	assert_eq!(moved.place, Place::new(Some("Z\u{fc}rich"), Some("CH")));
+
+	// A browser that has updated shows its new version.
+	a_while_ago().await;
+	let mut updated = located(
+		"GET",
+		"/auth/sessions",
+		"198.51.100.4",
+		zurich,
+		Some(&cookie),
+		None,
+	);
+	updated.headers_mut().insert(
+		header::USER_AGENT,
+		CHROME_ON_MAC.replace("131.0", "132.0").parse().unwrap(),
+	);
+	let listed: Vec<Device> = body(app.send(updated).await).await;
+	assert_eq!(listed[0].browser_version.as_deref(), Some("132.0.0.0"));
+	assert_eq!(listed[0].place, moved.place, "the same address stays put");
+
+	// An address the edge can't place clears the old place, so a city never
+	// names an address it wasn't seen at.
+	a_while_ago().await;
+	let unplaced = devices("192.0.2.44", None).await;
+	assert_eq!(unplaced.ip_address.as_deref(), Some("192.0.2.44"));
+	assert_eq!(unplaced.place, None);
 }
 
 /// Every `Set-Cookie` a response sends, as `name=value`.
