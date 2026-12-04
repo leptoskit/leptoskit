@@ -3,8 +3,9 @@
 //! The native guest opens a render with the memoized elements its committed
 //! tree holds. A `memo` call whose call site and dependencies hash to one of
 //! them returns a stand-in instead of building, and the tree keeps the
-//! committed subtree in its place. Everywhere else the set is empty and
-//! every `memo` builds.
+//! committed subtree in its place. A renderer that keeps what it showed,
+//! such as the web renderer, opens a render the same way with [`keep`].
+//! Everywhere else the set is empty and every `memo` builds.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -54,6 +55,51 @@ crate::local::local! {
 		kept: HashMap::with_hasher(FastHash::new()),
 		number: 0,
 	});
+}
+
+/// A memoized element a renderer showed, which its next render may keep:
+/// see [`Element::shown_memo`](crate::Element::shown_memo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+	pub(crate) hash: u64,
+	pub(crate) kind: NativeKind,
+	pub(crate) keying: crate::keyed::Keying,
+}
+
+impl Shown {
+	/// The hash of the element's call site and dependencies, the same as
+	/// [`Element::memo_hash`](crate::Element::memo_hash).
+	#[must_use]
+	pub const fn hash(&self) -> u64 {
+		self.hash
+	}
+}
+
+/// Opens a render in which an [`Element::memo`](crate::Element::memo) call
+/// that names one of `shown` returns a stand-in for it instead of building.
+/// The renderer puts what it showed in the stand-in's place. Close the render
+/// with [`release`] once the screen is built.
+pub fn keep(shown: impl IntoIterator<Item = Shown>) {
+	let mut kept = Memos::with_hasher(FastHash::new());
+	kept.extend(shown.into_iter().map(|shown| {
+		(
+			shown.hash,
+			Kept {
+				id: 0,
+				kind: shown.kind,
+				keying: shown.keying,
+				bound: false,
+				claimed: 0,
+			},
+		)
+	}));
+	begin(kept);
+}
+
+/// Closes a render [`keep`] opened, so every `memo` builds again.
+pub fn release() {
+	close();
+	end();
 }
 
 /// The node to keep in place of building the element `hash` names, or

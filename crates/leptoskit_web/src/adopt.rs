@@ -11,7 +11,6 @@
 //! put while the scopes below it change.
 
 use std::collections::BTreeMap;
-use std::collections::HashSet;
 
 use js_sys::Array;
 use js_sys::Reflect;
@@ -19,6 +18,7 @@ use wasm_bindgen::JsValue;
 use web_sys::CssStyleSheet;
 
 use crate::styles;
+use crate::styles::ScopeSet;
 
 /// Scopes the sheets hold before they start again: a screen whose styles
 /// change on every frame, such as an animated colour, would otherwise grow
@@ -56,7 +56,9 @@ pub(crate) struct RootStyles {
 	/// The theme and base defaults last written.
 	base: String,
 	/// Scopes already in the document.
-	scopes: HashSet<String>,
+	scopes: ScopeSet,
+	/// Whether the last render holds a subtree the next one may keep.
+	holds: bool,
 	target: Target,
 }
 
@@ -74,7 +76,8 @@ impl RootStyles {
 		Self {
 			scope: None,
 			base: String::new(),
-			scopes: HashSet::new(),
+			scopes: ScopeSet::default(),
+			holds: false,
 			target,
 		}
 	}
@@ -94,8 +97,21 @@ impl RootStyles {
 
 	/// The scopes already in the document, whose CSS a render need not
 	/// build again: none where one `<style>` element holds everything.
-	pub(crate) fn known(&self) -> Option<&HashSet<String>> {
+	pub(crate) fn known(&self) -> Option<&ScopeSet> {
 		matches!(self.target, Target::Adopted { .. }).then_some(&self.scopes)
+	}
+
+	/// Whether the last render holds a subtree a render may keep, and every
+	/// scope a past render added is still in the document, so it may keep
+	/// the subtree without building its CSS again.
+	pub(crate) fn keeps(&self) -> bool {
+		self.holds && matches!(self.target, Target::Adopted { .. }) && !self.scopes.is_empty()
+	}
+
+	/// Records whether the render just compiled holds a subtree the next one
+	/// may keep.
+	pub(crate) const fn hold(&mut self, keepable: bool) {
+		self.holds = keepable;
 	}
 
 	/// The root's scope: the one its first render's `sheets` give.
@@ -189,6 +205,7 @@ impl RootStyles {
 		}
 		self.scopes.clear();
 		self.base.clear();
+		self.holds = false;
 	}
 }
 

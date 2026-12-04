@@ -69,7 +69,7 @@ MemoVirtualList(
 .expect("a fixed estimate is valid")
 ```
 
-`deps` must name everything the row shows: like a stale dependency list in React's `useMemo`, a missing one shows a stale row. Renderers other than the native guest build every item every time, so the choice changes how much work a frame does, never what it shows.
+`deps` must name everything the row shows: like a stale dependency list in React's `useMemo`, a missing one shows a stale row. The web renderer keeps unchanged rows too, unless a row holds something tied to the rest of the screen, such as an input, an id, or a value bound with `text_from`. Other renderers build every item every time, so there the choice changes how much work a frame does, never what it shows.
 
 ## Scrolls that keep the window
 

@@ -2,7 +2,10 @@
 //! rendering for `leptoskit_native::Element` without Tachys.
 
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::hash::BuildHasherDefault;
+use std::hash::Hasher;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -91,6 +94,31 @@ impl ScopeHasher {
 	}
 }
 
+/// A set of scope identifiers, hashed with [`ScopeHasher`]: the identifiers
+/// are short and already hashes, so `SipHash` only adds work.
+pub(crate) type ScopeSet = HashSet<String, BuildHasherDefault<KeyHasher>>;
+
+/// [`ScopeHasher`] as a [`Hasher`], for [`ScopeSet`].
+pub(crate) struct KeyHasher(u64);
+
+impl Default for KeyHasher {
+	fn default() -> Self {
+		Self(ScopeHasher::OFFSET)
+	}
+}
+
+impl Hasher for KeyHasher {
+	fn write(&mut self, bytes: &[u8]) {
+		let mut hasher = ScopeHasher(self.0);
+		hasher.update(bytes);
+		self.0 = hasher.0;
+	}
+
+	fn finish(&self) -> u64 {
+		ScopeHasher(self.0).finish()
+	}
+}
+
 /// Computes the deterministic 64-bit scope hash of `bytes`.
 #[inline]
 #[must_use]
@@ -101,9 +129,12 @@ pub fn scope_hash(bytes: &[u8]) -> u64 {
 }
 
 fn short_scope(prefix: &str, digest: u64) -> String {
+	const HEX: &[u8; 16] = b"0123456789abcdef";
 	let mut scope = String::with_capacity(prefix.len() + 16);
 	scope.push_str(prefix);
-	let _ = write!(scope, "{digest:016x}");
+	for shift in (0..16).rev() {
+		scope.push(char::from(HEX[(digest >> (shift * 4)) as usize & 0xf]));
+	}
 	scope
 }
 
