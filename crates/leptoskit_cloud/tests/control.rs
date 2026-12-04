@@ -12,6 +12,7 @@ mod support;
 use leptoskit_cloud::server::Control;
 use support::grants;
 use support::leaving;
+use support::merging;
 use support::scenarios;
 use support::waitlist;
 
@@ -81,6 +82,14 @@ async fn deleting_an_account_takes_its_own_organization_and_leaves_others() {
 #[tokio::test]
 async fn an_account_that_must_hand_things_over_first_says_what() {
 	leaving::an_account_that_must_hand_things_over_first_says_what(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() {
+	merging::merging_an_account_retires_its_credentials_and_moves_its_memberships(
+		&support::app().await,
+	)
+	.await;
 }
 
 /// The CLI's client is registered once, however often the server starts.

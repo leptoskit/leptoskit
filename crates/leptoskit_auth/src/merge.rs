@@ -54,7 +54,12 @@ pub trait OnMerge {
 
 	/// Copies what's worth keeping from the absorbed account's rows in the
 	/// tables keyed by the account, such as its `User`, onto the survivor's.
-	/// They're deleted with the account afterwards. Does nothing by default.
+	/// They're deleted with the account afterwards. Runs in the merge's
+	/// transaction in both modes: "bring its data" calls it after the
+	/// schema's tables have moved, and "move only the login" calls it on
+	/// its own, so an app whose rows the schema can't see — kept without a
+	/// foreign key, say — resolves them here too, before the account goes.
+	/// Does nothing by default.
 	fn merge_profile(
 		tx: &Tx,
 		survivor: Id<Account>,
@@ -89,9 +94,9 @@ type CustomHook =
 /// An app's [`OnMerge`], as functions.
 #[derive(Clone, Copy)]
 pub(crate) struct MergeHooks {
-	summary: SummaryHook,
-	profile: ProfileHook,
-	custom: CustomHook,
+	pub(crate) summary: SummaryHook,
+	pub(crate) profile: ProfileHook,
+	pub(crate) custom: CustomHook,
 }
 
 impl MergeHooks {
