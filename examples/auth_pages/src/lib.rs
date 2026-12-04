@@ -5,7 +5,8 @@
 //! module of its own here, where the file router would gather them.
 //!
 //! [`mounted`] is the module a plain `leptoskit generate auth` writes in
-//! their place, which mounts `leptoskit::auth_ui`'s drop-in screens.
+//! their place, which mounts `leptoskit::auth_ui`'s drop-in screens, and the
+//! `mounted_*` routes are the ones it adds with `--idp`.
 
 // The screens are the app's code once written, held to the app's lints
 // rather than to this repository's pedantic ones: they match on a query's
@@ -15,6 +16,12 @@
 pub mod auth;
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mounted.rs"]
 pub mod mounted;
+#[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mounted_consent.rs"]
+pub mod mounted_consent;
+#[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mounted_device.rs"]
+pub mod mounted_device;
+#[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/mounted_sign_in_idp.rs"]
+pub mod mounted_sign_in_idp;
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/route_account.rs"]
 pub mod route_account;
 #[path = "../../../crates/leptoskit_cli/src/auth_pages/templates/route_connected_apps.rs"]

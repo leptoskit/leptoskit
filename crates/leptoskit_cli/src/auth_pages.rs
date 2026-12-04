@@ -3,9 +3,9 @@
 //! code. `leptoskit new --auth` writes the same files.
 //!
 //! By default the screens are `leptoskit::auth_ui`'s drop-in ones, mounted
-//! from one small module the app restyles. `--eject` writes their source
-//! into the app instead, as does `--idp`, whose screens have no drop-in
-//! version yet, and a run in an app that ejected them before.
+//! from one small module the app restyles, with `--idp` adding the consent
+//! and device pages. `--eject` writes their source into the app instead, as
+//! does a run in an app that ejected them before.
 //!
 //! Every write is idempotent. A file that already matches is left alone; a
 //! file that differs is the app's to keep unless `--force` replaces it; and
@@ -31,15 +31,29 @@ const MOUNTED: (&str, &str) = (
 );
 
 /// The route files that mount the drop-in screens, relative to the routes
-/// directory.
-const MOUNTED_ROUTES: [(&str, &str); 2] = [
+/// directory: the file, its template, and its `--idp` template, or `None`
+/// when it's only for `--idp`. The connected and developer apps are pages of
+/// the account.
+const MOUNTED_ROUTES: [(&str, Option<&str>, Option<&str>); 4] = [
 	(
 		"sign-in.rs",
-		include_str!("auth_pages/templates/route_sign_in.rs"),
+		Some(include_str!("auth_pages/templates/route_sign_in.rs")),
+		Some(include_str!("auth_pages/templates/mounted_sign_in_idp.rs")),
 	),
 	(
 		"account.rs",
-		include_str!("auth_pages/templates/route_account.rs"),
+		Some(include_str!("auth_pages/templates/route_account.rs")),
+		None,
+	),
+	(
+		"consent.rs",
+		None,
+		Some(include_str!("auth_pages/templates/mounted_consent.rs")),
+	),
+	(
+		"device.rs",
+		None,
+		Some(include_str!("auth_pages/templates/mounted_device.rs")),
 	),
 ];
 
@@ -157,8 +171,7 @@ const IDP_TABLE: &str = "
 pub(crate) struct Mode {
 	/// The screens' source, for `--eject`, in place of the drop-in screens.
 	pub(crate) eject: bool,
-	/// The "Sign in with your app" screens, for `--idp`. They have no
-	/// drop-in version yet, so they're always ejected.
+	/// The "Sign in with your app" screens, for `--idp`.
 	pub(crate) idp: bool,
 	/// Password sign-in, reset, and settings in the ejected screens, for
 	/// `[auth.passwords] enabled`. The drop-in screens ask the server.
@@ -190,7 +203,7 @@ impl Mode {
 	/// Whether the screens' source is written, rather than the drop-in
 	/// screens mounted.
 	const fn ejected(self) -> bool {
-		self.eject || self.idp
+		self.eject
 	}
 
 	/// Whether this mode writes every part `other` does.
@@ -258,14 +271,13 @@ pub(crate) fn pages(mode: Mode) -> Vec<(&'static str, String)> {
 
 /// The route files, relative to the routes directory, in `mode`.
 pub(crate) fn routes(mode: Mode) -> Vec<(&'static str, String)> {
-	if !mode.ejected() {
-		return MOUNTED_ROUTES
-			.iter()
-			.map(|(file, template)| (*file, render(template, mode)))
-			.collect();
-	}
+	let table: &[_] = if mode.ejected() {
+		&ROUTES
+	} else {
+		&MOUNTED_ROUTES
+	};
 
-	ROUTES
+	table
 		.iter()
 		.filter_map(|(file, base, with_idp)| {
 			let template = if mode.idp { with_idp.or(*base) } else { *base };
@@ -511,7 +523,7 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 		});
 	}
 
-	if idp && !client_source.calls.navigate {
+	if idp && mode.ejected() && !client_source.calls.navigate {
 		report.next.push(format!(
 			"In {}, after `auth::provide()`, say how the screens leave the app, such as back to \
 			 an app asking for consent: `auth::screens().navigate_with(|address| ...)`, with \
@@ -672,10 +684,11 @@ fn routes_dir(root: &Path, config: &LeptoskitConfig) -> Option<PathBuf> {
 	Some(root.join(dir))
 }
 
-/// Adds `/sign-in`, `/devices`, and `/security` to the file router, and for
-/// `--idp` `/consent`, `/device`, `/connected-apps`, and `/developer-apps`,
-/// unless the app already has routes by those names, then brings the
-/// generated module up to date.
+/// Adds `/sign-in` and `/account` to the file router, and for `--idp`
+/// `/consent` and `/device`; ejected, `/sign-in`, `/devices`, and
+/// `/security`, and for `--idp` `/consent`, `/device`, `/connected-apps`,
+/// and `/developer-apps`. Routes the app already has by those names stay,
+/// and the generated module is brought up to date.
 fn add_routes(
 	root: &Path,
 	config: &LeptoskitConfig,

@@ -143,3 +143,51 @@ async fn the_account_page_needs_someone_signed_in() {
 		})
 		.await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn idp_mounts_the_drop_in_consent_device_and_sign_in_pages() {
+	use auth_pages_example::mounted_consent;
+	use auth_pages_example::mounted_device;
+	use auth_pages_example::mounted_sign_in_idp;
+
+	tokio::task::LocalSet::new()
+		.run_until(async {
+			let consent = show(true, || {
+				mounted_consent::page(&mounted_consent::Consent { request: None })
+			})
+			.await;
+			assert!(
+				consent
+					.semantics()
+					.contains("This page needs the request an app sent you here with."),
+				"{}",
+				consent.semantics()
+			);
+
+			let device = show(true, || {
+				mounted_device::page(&mounted_device::Device { user_code: None })
+			})
+			.await;
+			assert!(
+				device.semantics().contains("Connect a device"),
+				"{}",
+				device.semantics()
+			);
+
+			// Someone already signed in is asked before going back.
+			let sign_in = show(true, || {
+				mounted_sign_in_idp::page(&mounted_sign_in_idp::SignIn {
+					return_to: Some("/oauth/authorize?client_id=partner".to_owned()),
+				})
+			})
+			.await;
+			assert!(
+				!sign_in
+					.find_all(&Finder::role(NativeKind::Button, "Sign in as someone else"))
+					.is_empty(),
+				"{}",
+				sign_in.semantics()
+			);
+		})
+		.await;
+}

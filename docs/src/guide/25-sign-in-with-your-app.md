@@ -2,7 +2,7 @@
 
 Once people have accounts in your app, other apps start asking for them: a partner's site wants a "Sign in with Notes" button, your own command-line tool wants to act for its user, or someone builds an integration on your API. Handing them passwords or long-lived API keys is how accounts get stolen. The safe way is OAuth and OpenID Connect: the other app sends the person to you, you ask them what to allow, and the app gets short-lived tokens that can do only that.
 
-`leptoskit::idp` makes your app that provider. It builds on [sign-in](23-sign-in.md): the same accounts, the same sessions, the same database. You declare what other apps may do as typed scopes, mark the server functions each scope opens, and design the consent screen yourself. A partner's token then calls those functions as the person who said yes, so your [access policies](22-database.md) apply to it unchanged.
+`leptoskit::idp` makes your app that provider. It builds on [sign-in](23-sign-in.md): the same accounts, the same sessions, the same database. You declare what other apps may do as typed scopes, mark the server functions each scope opens, and use the drop-in consent screen or design your own. `leptoskit auth idp enable` sets it up ([the screens](#build-the-consent-page)); the sections below explain each part. A partner's token then calls those functions as the person who said yes, so your [access policies](22-database.md) apply to it unchanged.
 
 The provider runs on your server. The apps that sign in with yours can be another website, a single-page app, a native app on iOS, Android, macOS, Windows, or Linux, a command-line tool or a TV with no browser at all, or another server acting on its own. Your sign-in, consent, and device pages are pages of your own app, built from the same hooks on the web and in your native apps.
 
@@ -174,38 +174,27 @@ When someone signs in through another app, `/oauth/authorize` checks the request
 - signed in, and the app is asking for something they haven't allowed yet, to your consent page with `?request=…`;
 - already allowed, straight back to the app with a code.
 
-The fastest start is to let the CLI write the screens, then restyle them. `--idp` adds four screens to the [sign-in screens](23-sign-in.md#start-from-a-template):
+The fastest start is one command, which turns the provider on and mounts its screens beside the [sign-in screens](23-sign-in.md#start-from-a-template), for you to restyle:
 
 ```sh
-leptoskit generate auth --idp
+leptoskit auth idp enable    # the same as `leptoskit generate auth --idp`
 ```
 
-- **Consent**, at `/consent`: the app's name, what it asks for in your scopes' own sentences, and Allow and Cancel. Either answer goes back to the app.
-- **Connect a device**, at `/device`: the code field, then the app the code belongs to and what it asks for.
-- **Connected apps**, at `/connected-apps` and as a tab in the account bar: each app, what it may do, when it was last used, and Disconnect.
-- **Your apps**, at `/developer-apps`: the developer portal's list, a form to register an app, and buttons that make a new secret or delete one.
+- **Consent**, at `/consent`: the app's name and, for an app that signs in by URL, the host it's served from; what it asks for in your scopes' own sentences; a warning when it sends people back to their own device; and Allow and Cancel. Either answer goes back to the app, with a link in case the browser doesn't go by itself.
+- **Connect a device**, at `/device`: the code field, or the code from the device's link, then the app the code belongs to and what it asks for.
+- **Sign-in**, at `/sign-in`, now takes `?return_to=`, so someone sent to sign in by `/oauth/authorize` goes back to it once they're in, by any method. Only a path on your own site is followed. Someone who's already signed in is asked whether to go on or to sign in as someone else, so an app that asks people to sign in again can't send them round in a loop.
+- **Connected apps**, on the account page's Security tab, after the person's devices: each app, what it may do, when it was last used, and Disconnect.
 
-With `--idp`, `/sign-in` also takes `?return_to=`, so someone sent to sign in by `/oauth/authorize` goes back to it once they're in. Only a path on your own site is followed. Someone who's already signed in is asked whether to go on or to sign in as someone else, so an app that asks people to sign in again can't send them round in a loop.
+They're `leptoskit::auth_ui`'s drop-in screens, in the same look as sign-in, restyled by the same `Appearance` and reworded by the same `Messages`. Someone who isn't signed in sees `SignIn` first. They go back to the app with `leptoskit::auth::client::go_to`, a full page load in the browser; a native app never shows them, since apps signing in with yours open your site in a browser.
 
 It also adds `[auth.idp]` to `leptoskit.toml`, the `idp` feature, and, when your app has a server, a `sign_in::provider` function that builds the provider from the config for you to add your scopes and claims to. Running it with `--idp` on an app that already has the sign-in screens brings the files you haven't changed up to date; running it without `--idp` later never takes the screens away.
 
-The screens draw the same on the web and in your native apps, but the consent and sign-in screens sometimes leave your app: back to the app that asked, or on to `/oauth/authorize`. Say how once, after `auth::provide()`. In the browser it's a full page load:
-
-```rust
-auth::screens().navigate_with(|address| {
-	if let Some(window) = web_sys::window() {
-		let _ = window.location().assign(address);
-	}
-});
-```
-
-A native app doesn't need it: apps signing in with yours open your site in a browser, so these screens only ever run there.
-
-**The drop-in screens.** With the `auth-ui` and `idp` features, `leptoskit::auth_ui` has the consent and device screens ready-made, in the same look as the [drop-in sign-in screens](23-sign-in.md#start-from-a-template), restyled by the same `Appearance` and reworded by the same `Messages`. Mount them at your `consent_page` and `device_page`, with the query each is opened with:
+**Mounting them yourself.** Without the file router, mount them at your `consent_page`, `device_page`, and `sign_in_page`, with the query each is opened with:
 
 ```rust
 use leptoskit::auth_ui::Consent;
 use leptoskit::auth_ui::DeviceCode;
+use leptoskit::auth_ui::SignIn;
 
 fn consent(route: &ConsentRoute) -> Element {
 	Consent::new(route.request.as_deref()).into_view() // ?request=
@@ -214,13 +203,7 @@ fn consent(route: &ConsentRoute) -> Element {
 fn device(route: &DeviceRoute) -> Element {
 	DeviceCode::new(route.user_code.as_deref()).into_view() // ?user_code=
 }
-```
 
-`Consent` names the app and, for an app that signs in by URL, the host it's served from; lists what it asks for; warns when it sends people back to their own device; and goes back to the app after either answer, with a link in case the browser doesn't go by itself. `DeviceCode` takes the code, or reads it from the device's link, then asks the same way. Someone who isn't signed in sees `SignIn` first. Both go back with `leptoskit::auth::client::go_to`, so they need no `navigate_with`.
-
-The drop-in `SignIn` takes the sign-in page's `?return_to=` too, and goes there once someone signs in, by any method:
-
-```rust
 fn sign_in(route: &SignInRoute) -> Element {
 	SignIn::new()
 		.redirect_to("/sign-in")
@@ -229,7 +212,17 @@ fn sign_in(route: &SignInRoute) -> Element {
 }
 ```
 
-It follows only a path on your own site, and asks someone already signed in whether to continue or to sign in as someone else. A provider sign-in comes back to `redirect_to` with the same `?return_to=`, so a second step is finished on your sign-in page before going on, and the provider is still asked for the request's `max_age`. With the `idp` feature, the drop-in `Account` lists the person's connected apps on its Security page, after their devices, each with what it may do, when it was last used, and Disconnect.
+A provider sign-in comes back to `redirect_to` with the same `?return_to=`, so a second step is finished on your sign-in page before going on, and the provider is still asked for the request's `max_age`. With the `idp` feature, the drop-in `Account` lists the connected apps by itself.
+
+**Ejected screens.** `leptoskit generate auth --idp --eject` writes the screens' source into `src/auth/` instead, with **Connected apps** at `/connected-apps` and as a tab in the account bar, and **Your apps**, the developer portal, at `/developer-apps`. The ejected consent and sign-in screens leave your app through a function you give once, after `auth::provide()`. In the browser it's a full page load:
+
+```rust
+auth::screens().navigate_with(|address| {
+	if let Some(window) = web_sys::window() {
+		let _ = window.location().assign(address);
+	}
+});
+```
 
 Each page is built on hooks from `leptoskit::idp::client`, which you can use directly instead. The consent page reads the request and posts the answer:
 
@@ -316,7 +309,7 @@ Their ID tokens are then RS256; access tokens stay ES256. The RSA key lives in t
 
 A command-line tool or a TV app can't show your sign-in page, and asking people to paste a token into a terminal teaches them to paste tokens. The device flow fixes that: the device shows a short code, the person enters it on their phone or computer, where they're already signed in, approves, and the device gets tokens.
 
-Register the device app with `--grant device`, and `--public`, since a CLI on someone's laptop can't keep a secret. Then build the page people enter the code on, at `device_page`. `leptoskit generate auth --idp` writes one; the hooks are `use_device_request` and `decide_device`:
+Register the device app with `--grant device`, and `--public`, since a CLI on someone's laptop can't keep a secret. Then build the page people enter the code on, at `device_page`. `leptoskit generate auth --idp` mounts the drop-in `DeviceCode` there; the hooks are `use_device_request` and `decide_device`:
 
 ```rust
 use leptoskit::idp::DeviceDecision;
@@ -388,7 +381,7 @@ A nightly export job, or a partner's backend, has no person to sign in: it acts 
 
 ## Let people see and disconnect apps
 
-People should be able to see which apps they let in, and take that back. The drop-in `Account` lists them on its Security page with the `idp` feature, and `leptoskit generate auth --idp` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
+People should be able to see which apps they let in, and take that back. The drop-in `Account` lists them on its Security page with the `idp` feature, and `leptoskit generate auth --idp --eject` writes a "Connected apps" page; the hooks are `use_connected_apps` and `disconnect_app`, over these routes:
 
 | Route                       | Body              | Does                                                                     |
 | --------------------------- | ----------------- | ------------------------------------------------------------------------ |
@@ -413,7 +406,7 @@ Signed-in people can then register, change, and delete apps of their own. With t
 Account::new().developer_apps().into_view()
 ```
 
-`leptoskit generate auth --idp` writes a page for it too; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
+`leptoskit generate auth --idp --eject` writes a page for it instead; the hooks are `use_my_apps`, `register_app`, `update_app`, `rotate_app_secret`, and `delete_app`, over `/oauth/apps`.
 
 - Each person sees only their own apps, and `leptoskit auth idp client list` shows only yours.
 - A portal app is never first-party, never skips consent, and can't introspect other apps' tokens; those stay for apps you register yourself.
