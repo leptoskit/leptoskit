@@ -1372,8 +1372,6 @@ in
       description = "Validate the release configuration and changesets.";
       binary = "bash";
     };
-    # Not wired into lint:all or lint:push yet: the devenv-pinned monochange
-    # predates the `[ci]` schema fields used by `monochange/actions/ci`.
     "lint:ci" = {
       exec = ''
         set -euo pipefail

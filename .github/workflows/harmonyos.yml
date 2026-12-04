@@ -33,12 +33,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .monochange/ci-memory.json
-          key: monochange-ci-memory-${{ github.run_id }}-${{ github.run_attempt }}-gate
-          restore-keys: monochange-ci-memory-
+          key: monochange-ci-memory-verified-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            monochange-ci-memory-verified-
+            monochange-ci-memory-
 
       - name: decide which jobs must run
         id: gate
-        uses: monochange/actions/ci@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
+        uses: monochange/actions/ci@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
         with:
           on-error: run-all
 

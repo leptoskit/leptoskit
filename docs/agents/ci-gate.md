@@ -23,10 +23,8 @@ Even when a branch override forces every job to run on `main`, the `gate` job in
 2. List only the job's root Cargo packages with the exact features the job builds (`"crate"` for `--all-features`, `{ name = "crate" }` for default features, and `default_features = false` for `--no-default-features`). Use `"*"` only when the job builds the entire workspace (such as `clippy.sh` or `linux-shards`).
 3. List non-Cargo inputs the workspace graph does not own in `paths` (scripts the job executes, standalone workspaces like `examples/file_routes/**`, `examples/dev_client/**`, `devtools/**`, Dockerfiles, `.swiftlint.yml`, `setup/native-ui/**`, `setup/harmonyos/**`). Files inside a crate directory already belong to that crate.
 4. Wire `needs: gate` and the matching `if:` expression onto the job in its workflow file, and add the job id to `ci-verify.needs` if it belongs to `main-verification.yml`.
-5. Validate the configuration with `devenv shell lint:ci` (once devenv's `monochange` catches up with the action's schema).
+5. Validate the configuration with `devenv shell lint:ci`.
 
-## Local `lint:ci` limitation
+## Local `lint:ci`
 
-`devenv shell lint:ci` runs `monochange ci check` across all five workflows. It is left out of `lint:all` and `lint:push` because no released monochange parses this `[ci]` table yet: 0.23.0 stops with `unknown field`, and so do the older versions that `devenv.lock`, `release.yml`, and `publish.yml` pin. Add it to both once those pins reach a release that does.
-
-Until then every `monochange` command fails on this configuration, so `lint:releases` and the release rehearsal fail too. In the gate, `on-error: run-all` keeps the `always` jobs running and the default-skip jobs stay skipped.
+`devenv shell lint:ci` runs `monochange ci check` across all five workflows. It is not part of `lint:all` or `lint:push`, so run it directly when changing `[ci]` or a gated workflow.
