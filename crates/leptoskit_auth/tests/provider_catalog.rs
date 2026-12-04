@@ -26,6 +26,7 @@ use axum::response::Response;
 use http_body_util::BodyExt;
 use leptoskit_auth::Auth;
 use leptoskit_auth::EmailAddress;
+use leptoskit_auth::EmailTrust;
 use leptoskit_auth::Identity;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
@@ -49,38 +50,48 @@ struct App {
 }
 
 fn app(db: &Db) -> App {
+	app_trusting(db, None)
+}
+
+/// The app, with every provider's [`EmailTrust`] set to `trust` when it's
+/// given, and each one's own default otherwise.
+fn app_trusting(db: &Db, trust: Option<EmailTrust>) -> App {
 	let idp = FakeIdp::new();
+	let trusting = |provider: Provider| match trust {
+		Some(trust) => provider.email_trust(trust),
+		None => provider,
+	};
 	let auth = Auth::builder(db, Keys::single("test", [5; 32]))
 		.app_name("Notes")
 		.origin(ORIGIN)
 		.mailer(Mailbox::new())
-		.provider(Provider::facebook(
+		.provider(trusting(Provider::facebook(
 			"facebook-client",
 			SECRET,
 			leptoskit_auth::FACEBOOK_GRAPH_VERSION,
-		))
-		.provider(Provider::x("x-client", SECRET))
-		.provider(Provider::discord("discord-client", SECRET))
-		.provider(Provider::linkedin("linkedin-client", SECRET))
-		.provider(
+		)))
+		.provider(trusting(Provider::x("x-client", SECRET)))
+		.provider(trusting(Provider::discord("discord-client", SECRET)))
+		.provider(trusting(Provider::linkedin("linkedin-client", SECRET)))
+		.provider(trusting(
 			Provider::gitlab(
 				"gitlab-client",
 				Some(SECRET.into()),
 				leptoskit_auth::GITLAB_COM,
 			)
 			.unwrap(),
-		)
-		.provider(Provider::slack("slack-client", SECRET))
-		.provider(Provider::twitch("twitch-client", SECRET))
-		.provider(Provider::spotify("spotify-client", SECRET))
-		.provider(Provider::reddit("reddit-client", SECRET))
-		.provider(Provider::amazon("amazon-client", SECRET))
-		.provider(Provider::dropbox("dropbox-client", SECRET))
-		.provider(Provider::bitbucket("bitbucket-client", SECRET))
-		.provider(Provider::notion("notion-client", SECRET))
-		.provider(Provider::zoom("zoom-client", SECRET))
-		.provider(Provider::tiktok("tiktok-key", SECRET))
-		.provider(Provider::yahoo("yahoo-client", SECRET))
+		))
+		.provider(trusting(Provider::slack("slack-client", SECRET)))
+		.provider(trusting(Provider::twitch("twitch-client", SECRET)))
+		.provider(trusting(Provider::spotify("spotify-client", SECRET)))
+		.provider(trusting(Provider::reddit("reddit-client", SECRET)))
+		.provider(trusting(Provider::amazon("amazon-client", SECRET)))
+		.provider(trusting(Provider::dropbox("dropbox-client", SECRET)))
+		.provider(trusting(Provider::bitbucket("bitbucket-client", SECRET)))
+		.provider(trusting(Provider::notion("notion-client", SECRET)))
+		.provider(trusting(Provider::zoom("zoom-client", SECRET)))
+		.provider(trusting(Provider::tiktok("tiktok-key", SECRET)))
+		.provider(trusting(Provider::yahoo("yahoo-client", SECRET)))
 		.provider_http(idp.clone())
 		.build()
 		.unwrap();
@@ -205,7 +216,9 @@ struct Fixture {
 	subject: &'static str,
 	/// Its name, or username when it has no name.
 	name: &'static str,
-	/// The address the account gets: only one the provider vouched for.
+	/// The address the account gets when its flag is believed
+	/// (`EmailTrust::Verified`): only one the provider says it checked. By
+	/// default none of these providers vouches for any.
 	trusted: Option<&'static str>,
 }
 
@@ -398,64 +411,66 @@ fn third_fixtures() -> Vec<Fixture> {
 #[tokio::test]
 async fn each_provider_signs_people_up_with_only_the_addresses_it_vouches_for() {
 	let cluster = PostgresCluster::start();
-	let mut databases = vec![Db::connect("sqlite::memory:").await.unwrap()];
 
-	if let Some(cluster) = &cluster {
-		databases.push(Db::connect(&cluster.database()).await.unwrap());
-	}
+	// By default, none of them vouches for an address; believing their
+	// flags, each vouches for the one it says it checked.
+	for trust in [None, Some(EmailTrust::Verified)] {
+		let mut databases = vec![Db::connect("sqlite::memory:").await.unwrap()];
 
-	for db in databases {
-		leptoskit_db::testing::create_tables(&db).await.unwrap();
-		let app = app(&db);
-		let system = db.system("test");
-
-		for fixture in fixtures() {
-			let provider = fixture.provider;
-			let mut browser = Browser::default();
-			let (outcome, _) = browser
-				.sign_in(&app, provider, fixture.claims.clone())
-				.await;
-			assert_eq!(outcome, ProviderOutcome::SignedIn, "{provider}");
-			let account = browser.account(&app).await;
-			let identity = Identity::query()
-				.filter(|identity| identity.account_id.eq(account))
-				.first(&system)
-				.await
-				.unwrap()
-				.unwrap();
-			assert_eq!(identity.provider, provider);
-
-			assert_eq!(identity.subject, fixture.subject, "{provider}");
-			assert_eq!(identity.name.as_deref(), Some(fixture.name), "{provider}");
-			assert_eq!(
-				identity.email_verified,
-				fixture.trusted.is_some(),
-				"{provider}"
-			);
-			let emails: Vec<String> = EmailAddress::query()
-				.filter(|email| email.account_id.eq(account))
-				.all(&system)
-				.await
-				.unwrap()
-				.into_iter()
-				.map(|email| email.address.to_string())
-				.collect();
-			assert_eq!(
-				emails,
-				fixture
-					.trusted
-					.into_iter()
-					.map(str::to_owned)
-					.collect::<Vec<_>>(),
-				"{provider}"
-			);
-
-			// The same person again signs in to the same account.
-			let mut again = Browser::default();
-			let (outcome, _) = again.sign_in(&app, provider, fixture.claims).await;
-			assert_eq!(outcome, ProviderOutcome::SignedIn, "{provider}");
-			assert_eq!(again.account(&app).await, account, "{provider}");
+		if let Some(cluster) = &cluster {
+			databases.push(Db::connect(&cluster.database()).await.unwrap());
 		}
+
+		for db in databases {
+			signs_up_each(&db, trust).await;
+		}
+	}
+}
+
+async fn signs_up_each(db: &Db, trust: Option<EmailTrust>) {
+	leptoskit_db::testing::create_tables(db).await.unwrap();
+	let app = app_trusting(db, trust);
+	let system = db.system("test");
+
+	for fixture in fixtures() {
+		let trusted = fixture.trusted.filter(|_| trust.is_some());
+		let provider = fixture.provider;
+		let mut browser = Browser::default();
+		let (outcome, _) = browser
+			.sign_in(&app, provider, fixture.claims.clone())
+			.await;
+		assert_eq!(outcome, ProviderOutcome::SignedIn, "{provider}");
+		let account = browser.account(&app).await;
+		let identity = Identity::query()
+			.filter(|identity| identity.account_id.eq(account))
+			.first(&system)
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(identity.provider, provider);
+
+		assert_eq!(identity.subject, fixture.subject, "{provider}");
+		assert_eq!(identity.name.as_deref(), Some(fixture.name), "{provider}");
+		assert_eq!(identity.email_verified, trusted.is_some(), "{provider}");
+		let emails: Vec<String> = EmailAddress::query()
+			.filter(|email| email.account_id.eq(account))
+			.all(&system)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|email| email.address.to_string())
+			.collect();
+		assert_eq!(
+			emails,
+			trusted.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+			"{provider}"
+		);
+
+		// The same person again signs in to the same account.
+		let mut again = Browser::default();
+		let (outcome, _) = again.sign_in(&app, provider, fixture.claims).await;
+		assert_eq!(outcome, ProviderOutcome::SignedIn, "{provider}");
+		assert_eq!(again.account(&app).await, account, "{provider}");
 	}
 }
 

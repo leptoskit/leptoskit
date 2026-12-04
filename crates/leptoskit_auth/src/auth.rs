@@ -439,8 +439,9 @@ impl AuthBuilder {
 	///
 	/// [`AuthError::Config`] without a mailer, when roles require a second
 	/// factor but nothing reads them, when the origin can't be a passkey
-	/// relying party, or when a provider trusts an `auth_time` it can't give
-	/// (`Provider::trust_auth_time` on one without ID tokens).
+	/// relying party, when a provider trusts an `auth_time` it can't give
+	/// (`Provider::trust_auth_time` on one without ID tokens), or when one
+	/// that hosts no addresses is `EmailTrust::Authoritative`.
 	pub fn build(self) -> Result<Auth> {
 		let mailer = self.mailer.ok_or_else(|| {
 			AuthError::Config("set a mailer, such as `Mailbox::new()` in development".into())
@@ -1015,6 +1016,7 @@ impl Auth {
 	}
 
 	/// Whether the provider `id` may still sign people in here.
+	#[cfg(feature = "oauth")]
 	pub(crate) fn allows_provider(&self, id: &str) -> bool {
 		self.inner.methods.as_ref().is_none_or(|methods| {
 			methods.iter().any(|named| {

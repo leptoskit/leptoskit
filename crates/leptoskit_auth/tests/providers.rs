@@ -1,8 +1,8 @@
 //! Third-party sign-in through the real routes, against a fake identity
 //! provider served from memory: the generic OpenID Connect client, Google,
-//! Apple, Microsoft, and GitHub; forged and replayed answers; linking,
-//! unlinking, and merging accounts; and fresh sign-ins, with `max_age`
-//! and `auth_time`.
+//! Apple, Microsoft, and GitHub; forged and replayed answers; which
+//! addresses each vouches for; linking, unlinking, and merging accounts;
+//! and fresh sign-ins, with `max_age` and `auth_time`.
 
 #![cfg(all(
 	feature = "postgres",
@@ -31,6 +31,7 @@ use leptoskit_auth::Account;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthError;
 use leptoskit_auth::EmailAddress;
+use leptoskit_auth::EmailTrust;
 use leptoskit_auth::Factor;
 use leptoskit_auth::Identity;
 use leptoskit_auth::IdentityInfo;
@@ -80,6 +81,11 @@ struct App {
 }
 
 fn app(db: &Db) -> App {
+	app_with(db, |provider| provider)
+}
+
+/// The app, with its GitHub and Microsoft providers changed by `adjust`.
+fn app_with(db: &Db, adjust: fn(Provider) -> Provider) -> App {
 	let idp = FakeIdp::new();
 	let (pem, public) = oidc::apple_key();
 	idp.trust_apple_key(public);
@@ -96,11 +102,17 @@ fn app(db: &Db) -> App {
 				"notes-client",
 				Some(SECRET.into()),
 			)
-			.unwrap(),
+			.unwrap()
+			// The company's own sign-in, whose checked addresses it believes.
+			.email_trust(EmailTrust::Verified),
 		)
 		.provider(Provider::google("google-client", SECRET))
-		.provider(Provider::github("github-client", SECRET))
-		.provider(Provider::microsoft("microsoft-client", SECRET, "common"))
+		.provider(adjust(Provider::github("github-client", SECRET)))
+		.provider(adjust(Provider::microsoft(
+			"microsoft-client",
+			SECRET,
+			"common",
+		)))
 		.provider(Provider::apple("com.notes.web", "TEAM1", "KEY1", &pem).unwrap())
 		.provider_http(idp.clone())
 		.build()
@@ -233,6 +245,43 @@ fn outcome(location: &str) -> ProviderOutcome {
 
 fn person(sub: &str, email: &str, verified: bool) -> Value {
 	json!({ "sub": sub, "email": email, "email_verified": verified, "name": "Ada Lovelace" })
+}
+
+/// `claims` from a Google Workspace account, whose address Google hosts.
+fn workspace(mut claims: Value) -> Value {
+	claims["hd"] = "example.com".into();
+	claims
+}
+
+/// Adds `address` to the browser's account, with the code sent to it.
+async fn confirm_address(app: &App, browser: &mut Browser, address: &str) {
+	let sent = browser
+		.post(app, "/auth/emails", json!({ "email": address }))
+		.await;
+	assert_eq!(
+		sent.status(),
+		StatusCode::NO_CONTENT,
+		"{}",
+		text(sent).await
+	);
+	let code = app
+		.mailbox
+		.latest_to(address)
+		.unwrap()
+		.subject
+		.rsplit(' ')
+		.next()
+		.unwrap()
+		.to_owned();
+	let confirmed = browser
+		.post(
+			app,
+			"/auth/emails/confirm",
+			json!({ "email": address, "code": code }),
+		)
+		.await;
+	assert_eq!(confirmed.status(), StatusCode::OK);
+	assert_eq!(json_body(confirmed).await["outcome"], "added");
 }
 
 async fn account_of(browser: &mut Browser, app: &App) -> Id<Account> {
@@ -687,7 +736,8 @@ async fn google_github_microsoft_and_apple_each_work_their_own_way() {
 		.await;
 	assert_eq!(outcome(&location), ProviderOutcome::SignedIn);
 
-	// GitHub: OAuth 2, then the verified primary address from its API.
+	// GitHub: OAuth 2, then the primary address from its API. GitHub
+	// checked it once but doesn't host it, so it isn't vouched for.
 	let mut github = Browser::default();
 	let claims = json!({
 		"user": { "id": 42, "login": "linus", "name": null },
@@ -707,8 +757,8 @@ async fn google_github_microsoft_and_apple_each_work_their_own_way() {
 		.unwrap();
 	assert_eq!(identity.subject, "42");
 	assert_eq!(identity.name.as_deref(), Some("linus"));
-
-	assert!(identity.email_verified);
+	assert_eq!(identity.email.as_deref(), Some("linus@example.com"));
+	assert!(!identity.email_verified);
 
 	// Microsoft: the email claim is never vouched for, so it isn't stored
 	// as the account's, and can't collide with anyone's.
@@ -811,7 +861,10 @@ async fn google_github_microsoft_and_apple_each_work_their_own_way() {
 		.unwrap()
 		.unwrap();
 	assert_eq!(identity.name.as_deref(), Some("Ada Lovelace"));
-	assert!(identity.email_verified, "Apple's \"true\" is a string");
+	assert!(
+		identity.email_verified,
+		"Apple's \"true\" is a string, and it hosts its relay"
+	);
 }
 
 #[tokio::test]
@@ -829,7 +882,7 @@ async fn an_address_another_account_has_never_signs_in_to_it() {
 			&app,
 			"google",
 			false,
-			person("g-ada", "ada@example.com", true),
+			workspace(person("g-ada", "ada@example.com", true)),
 		)
 		.await;
 	assert_eq!(outcome(&location), ProviderOutcome::EmailInUse);
@@ -872,18 +925,15 @@ async fn connecting_disconnecting_and_merging_accounts() {
 		});
 		old.through(&app, "github", false, github.clone()).await;
 		let absorbed = account_of(&mut old, &app).await;
+		// GitHub doesn't vouch for the address, so they confirmed it.
+		confirm_address(&app, &mut old, "ada@work.example").await;
 
 		// Today they sign up with email, and connect Google, then GitHub.
 		let mut browser = Browser::default();
 		email_sign_in(&app, &mut browser, "ada@example.com").await;
 		let survivor = account_of(&mut browser, &app).await;
 		let location = browser
-			.through(
-				&app,
-				"google",
-				true,
-				person("g-1", "ada@gmail.example", true),
-			)
+			.through(&app, "google", true, person("g-1", "ada@gmail.com", true))
 			.await;
 		assert_eq!(location, "/home?auth=linked");
 		assert!(
@@ -894,12 +944,7 @@ async fn connecting_disconnecting_and_merging_accounts() {
 				.contains("Google was connected")
 		);
 		let location = browser
-			.through(
-				&app,
-				"google",
-				true,
-				person("g-1", "ada@gmail.example", true),
-			)
+			.through(&app, "google", true, person("g-1", "ada@gmail.com", true))
 			.await;
 		assert_eq!(outcome(&location), ProviderOutcome::AlreadyLinked);
 
@@ -1041,7 +1086,7 @@ async fn the_last_way_to_sign_in_stays_and_merges_respect_two_step() {
 			&app,
 			"google",
 			true,
-			person("g-grace", "grace@gmail.example", true),
+			person("g-grace", "grace@gmail.com", true),
 		)
 		.await;
 	assert_eq!(outcome(&linked), ProviderOutcome::Linked);
@@ -1053,7 +1098,7 @@ async fn the_last_way_to_sign_in_stays_and_merges_respect_two_step() {
 			&app,
 			"google",
 			false,
-			person("g-grace", "grace@gmail.example", true),
+			person("g-grace", "grace@gmail.com", true),
 		)
 		.await;
 	assert_eq!(
@@ -1070,7 +1115,7 @@ async fn the_last_way_to_sign_in_stays_and_merges_respect_two_step() {
 			&app,
 			"google",
 			true,
-			person("g-grace", "grace@gmail.example", true),
+			person("g-grace", "grace@gmail.com", true),
 		)
 		.await;
 	assert_eq!(outcome(&location), ProviderOutcome::Merge);
@@ -1626,4 +1671,159 @@ async fn trusting_auth_time_needs_a_provider_that_issues_id_tokens() {
 
 	assert!(build(Provider::github("github-client", SECRET)).is_ok());
 	assert!(build(Provider::google("google-client", SECRET).trust_auth_time(true)).is_ok());
+}
+
+/// The addresses `account` has confirmed.
+async fn addresses(db: &Db, account: Id<Account>) -> Vec<String> {
+	EmailAddress::query()
+		.filter(|email| email.account_id.eq(account) & email.verified_at.is_not_null())
+		.all(&db.system("test"))
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|email| email.address.to_string())
+		.collect()
+}
+
+/// Signs `claims` up with `provider`, and says which addresses the new
+/// account got.
+async fn signs_up_with(app: &App, db: &Db, provider: &str, claims: Value) -> Vec<String> {
+	let mut browser = Browser::default();
+	let location = browser.through(app, provider, false, claims).await;
+	assert_eq!(outcome(&location), ProviderOutcome::SignedIn, "{provider}");
+	addresses(db, account_of(&mut browser, app).await).await
+}
+
+#[tokio::test]
+async fn google_vouches_only_for_the_addresses_it_hosts() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let app = app(&db);
+
+	// A Gmail address, which Google checked.
+	assert_eq!(
+		signs_up_with(&app, &db, "google", person("g-1", "ada@gmail.com", true)).await,
+		["ada@gmail.com"]
+	);
+	assert_eq!(
+		signs_up_with(
+			&app,
+			&db,
+			"google",
+			person("g-2", "bo@GoogleMail.com", true)
+		)
+		.await,
+		["bo@googlemail.com"]
+	);
+	// Not one it says it didn't check.
+	assert!(
+		signs_up_with(&app, &db, "google", person("g-3", "cy@gmail.com", false))
+			.await
+			.is_empty()
+	);
+	// A Google Workspace account's, which names its domain in `hd`.
+	assert_eq!(
+		signs_up_with(
+			&app,
+			&db,
+			"google",
+			workspace(person("g-4", "dee@example.com", true))
+		)
+		.await,
+		["dee@example.com"]
+	);
+
+	// Another address, which Google checked once, when the account was
+	// made, waits on the connected account until a code confirms it.
+	let mut browser = Browser::default();
+	let location = browser
+		.through(
+			&app,
+			"google",
+			false,
+			person("g-5", "eve@example.com", true),
+		)
+		.await;
+	assert_eq!(outcome(&location), ProviderOutcome::SignedIn);
+	let account = account_of(&mut browser, &app).await;
+	assert!(addresses(&db, account).await.is_empty());
+	let identities = identities_of(&app, &mut browser).await;
+	assert_eq!(identities[0].email.as_deref(), Some("eve@example.com"));
+	assert!(!identities[0].email_confirmed);
+
+	confirm_address(&app, &mut browser, "eve@example.com").await;
+	assert_eq!(addresses(&db, account).await, ["eve@example.com"]);
+	assert!(identities_of(&app, &mut browser).await[0].email_confirmed);
+}
+
+async fn identities_of(app: &App, browser: &mut Browser) -> Vec<IdentityInfo> {
+	serde_json::from_value(json_body(browser.get(app, "/auth/identities").await).await).unwrap()
+}
+
+#[tokio::test]
+async fn other_providers_vouch_only_when_the_app_believes_them() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let app = app_with(&db, |provider| provider.email_trust(EmailTrust::Verified));
+	let github = |id: u64, address: &str| {
+		json!({
+			"user": { "id": id, "login": "linus", "name": null },
+			"emails": [{ "email": address, "primary": true, "verified": true }],
+		})
+	};
+
+	// GitHub's `verified` flag, believed.
+	assert_eq!(
+		signs_up_with(&app, &db, "github", github(1, "linus@example.com")).await,
+		["linus@example.com"]
+	);
+
+	// Microsoft's tokens have no `email_verified`: `xms_edov` is what says
+	// the address's domain is the tenant's own.
+	let microsoft = |sub: &str, address: &str| {
+		json!({
+			"sub": sub,
+			"tid": "72f988bf-86f1-41af-91ab-2d7cd011db47",
+			"email": address,
+			"email_verified": true,
+		})
+	};
+	assert!(
+		signs_up_with(
+			&app,
+			&db,
+			"microsoft",
+			microsoft("m-1", "grace@example.com")
+		)
+		.await
+		.is_empty()
+	);
+	let mut owned = microsoft("m-2", "hopper@example.com");
+	owned["xms_edov"] = true.into();
+	assert_eq!(
+		signs_up_with(&app, &db, "microsoft", owned).await,
+		["hopper@example.com"]
+	);
+
+	// Only Google and Apple host the addresses they vouch for.
+	let build = |provider: Provider| {
+		Auth::builder(&db, Keys::single("test", [3; 32]))
+			.app_name("Notes")
+			.origin(ORIGIN)
+			.mailer(Mailbox::new())
+			.provider(provider)
+			.build()
+	};
+
+	match build(Provider::github("github-client", SECRET).email_trust(EmailTrust::Authoritative)) {
+		Err(AuthError::Config(message)) => {
+			assert!(message.contains("github"), "{message}");
+		}
+		Err(error) => panic!("{error}"),
+		Ok(_) => panic!("GitHub hosts no addresses"),
+	}
+
+	assert!(
+		build(Provider::google("google-client", SECRET).email_trust(EmailTrust::Never)).is_ok()
+	);
 }

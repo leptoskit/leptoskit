@@ -20,7 +20,7 @@ Lets people sign in through any OpenID Connect provider: Okta, Auth0, Keycloak, 
 
 ## What sign-in gets
 
-leptoskit reads the issuer's discovery document, `/.well-known/openid-configuration`, which must name exactly the configured issuer and `https` endpoints, and checks each ID token against the keys it publishes. The issuer must be `https`, or `http` on `localhost` for a provider you run locally. An email address is stored as verified only when the token's `email_verified` says so.
+leptoskit reads the issuer's discovery document, `/.well-known/openid-configuration`, which must name exactly the configured issuer and `https` endpoints, and checks each ID token against the keys it publishes. The issuer must be `https`, or `http` on `localhost` for a provider you run locally. By default its addresses aren't believed, since an administrator can usually set anyone's: each waits on the connected account until the person confirms it with an emailed code. For your own company's sign-in, whose addresses you trust, set `email_trust = "verified"` and an address joins the account when the token's `email_verified` says it was checked; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 

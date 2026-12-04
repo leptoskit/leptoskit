@@ -376,18 +376,58 @@ fn passwords(auth: &leptoskit_config::AuthConfig) -> Vec<Finding> {
 	findings
 }
 
-/// The providers that never vouch for an email address: what they give is
-/// kept on the connected account, never as the account's own.
-const UNVOUCHED_EMAIL: &[&str] = &[
-	"microsoft",
-	"facebook",
-	"x",
-	"spotify",
-	"reddit",
-	"amazon",
-	"notion",
-	"tiktok",
+/// Providers that never say whether they checked an address, so no
+/// `email_trust` makes them vouch for one.
+const NO_EMAIL_FLAG: &[&str] = &[
+	"facebook", "x", "spotify", "reddit", "amazon", "notion", "tiktok",
 ];
+
+/// What `doctor` says about which of a provider's addresses count.
+fn email_trust(
+	id: &str,
+	provider: &leptoskit_config::AuthProviderConfig,
+	kind: &str,
+) -> Vec<Finding> {
+	use leptoskit_config::AuthEmailTrust;
+
+	let trust = provider.email_trust.unwrap_or(match kind {
+		"google" | "apple" => AuthEmailTrust::Authoritative,
+		_ => AuthEmailTrust::Never,
+	});
+
+	if NO_EMAIL_FLAG.contains(&kind) {
+		let mut findings = vec![ok(format!(
+			"{id}: {kind} never vouches for email addresses, so its address waits for the \
+			 person to confirm it with a code, and never matches another account"
+		))];
+
+		if trust == AuthEmailTrust::Verified {
+			findings.push(warning(format!(
+				"{id}: email_trust = \"verified\" changes nothing: {kind} never says whether it \
+				 checked an address"
+			)));
+		}
+
+		return findings;
+	}
+
+	vec![ok(match trust {
+		AuthEmailTrust::Authoritative => {
+			format!("{id}: {kind} vouches only for the addresses it hosts and says it checked")
+		}
+		AuthEmailTrust::Verified if kind == "microsoft" => format!(
+			"{id}: addresses count when the token's xms_edov says so, which the app \
+			 registration must ask for as an optional claim"
+		),
+		AuthEmailTrust::Verified => {
+			format!("{id}: every address {kind} says it checked joins accounts confirmed")
+		}
+		AuthEmailTrust::Never => format!(
+			"{id}: {kind}'s addresses wait for the person to confirm them with a code; \
+			 email_trust = \"verified\" believes its flag"
+		),
+	})]
+}
 
 /// What `doctor` says about one provider beyond its variables and age.
 fn provider_notes(
@@ -398,12 +438,7 @@ fn provider_notes(
 ) -> Vec<Finding> {
 	let mut findings = Vec::new();
 
-	if UNVOUCHED_EMAIL.contains(&kind) {
-		findings.push(ok(format!(
-			"{id}: {kind} never vouches for email addresses, so accounts made with it start \
-			 without one, and its address never matches another account"
-		)));
-	}
+	findings.extend(email_trust(id, provider, kind));
 
 	if kind == "facebook" {
 		let pinned = leptoskit_auth::FACEBOOK_GRAPH_VERSION;
@@ -1117,6 +1152,30 @@ mod tests {
 			"{report}"
 		);
 		assert!(!report.contains("slack: slack never vouches"), "{report}");
+		assert!(
+			report.contains("slack: slack's addresses wait for the person to confirm them"),
+			"{report}"
+		);
+		let trusting = load(
+			"[auth]\n\n[auth.providers.google]\nclient_id_env = \"G_ID\"\nclient_secret_env = \
+			 \"G_SECRET\"\n\n[auth.providers.github]\nclient_id_env = \
+			 \"H_ID\"\nclient_secret_env = \"H_SECRET\"\nemail_trust = \"verified\"\n\n[auth.\
+			 providers.x]\nclient_id_env = \"X_ID\"\nclient_secret_env = \"X_SECRET\"\nemail_trust \
+			 = \"verified\"\n",
+		);
+		let trust = super::report(&doctor(&trusting, env(&[]), false));
+		assert!(
+			trust.contains("google: google vouches only for the addresses it hosts"),
+			"{trust}"
+		);
+		assert!(
+			trust.contains("github: every address github says it checked"),
+			"{trust}"
+		);
+		assert!(
+			trust.contains("warning  x: email_trust = \"verified\" changes nothing"),
+			"{trust}"
+		);
 		let reddit = load(
 			"[app]\nname = \"notes\"\n\n[auth]\n\n[auth.providers.reddit]\nclient_id_env = \
 			 \"R_ID\"\nclient_secret_env = \"R_SECRET\"\n",

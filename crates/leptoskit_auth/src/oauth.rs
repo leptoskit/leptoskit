@@ -105,6 +105,8 @@ pub struct Provider {
 	/// `auth_time`, when the person last authenticated at the provider,
 	/// rather than by when they came back here. Off by default.
 	pub(crate) trust_auth_time: bool,
+	/// Which of its addresses count as the person's own.
+	pub(crate) email_trust: EmailTrust,
 	quirks: Quirks,
 }
 
@@ -134,6 +136,82 @@ pub(crate) enum Flavor {
 	Microsoft { tenant: String },
 	/// Fixed endpoints, whose issuer (if it issues ID tokens) is fixed too.
 	Fixed,
+}
+
+/// Which of a provider's addresses count as the person's own.
+///
+/// An address the provider vouches for joins a new account already
+/// confirmed, and a sign-up whose address another account has asks first
+/// ([`ProviderOutcome::EmailInUse`](crate::ProviderOutcome::EmailInUse)).
+/// Any other address is kept on the connected account, for display, until
+/// the person confirms it with a code ([`Auth::add_email`]). Either way, a
+/// matching address never signs anyone in to another account.
+///
+/// Google and Apple are [`Authoritative`](Self::Authoritative) unless set
+/// otherwise, and every other provider is [`Never`](Self::Never). A provider
+/// that checked an address once, when the account was made, still says so
+/// long after the mailbox changed hands, and some let an administrator set
+/// any address: believing them lets someone claim an address before its
+/// owner signs up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EmailTrust {
+	/// Only addresses the provider hosts itself, which it says it checked:
+	/// at Google, a Gmail address or a Google Workspace account's (one with
+	/// `hd`), as [Google advises]; at Apple, an iCloud address (`icloud.com`,
+	/// `me.com`, `mac.com`) or a Hide My Email one
+	/// (`privaterelay.appleid.com`). Only Google and Apple have this.
+	///
+	/// [Google advises]: https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+	Authoritative,
+	/// Any address the provider says it checked: its ID token's
+	/// `email_verified`, or its API's flag. Microsoft's ID tokens have no
+	/// `email_verified`; for Microsoft this reads `xms_edov`, which Microsoft
+	/// sends only when the app registration asks for that optional claim.
+	Verified,
+	/// None.
+	Never,
+}
+
+/// The addresses a provider hosts, so that it's
+/// [`Authoritative`](EmailTrust::Authoritative) for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hosts {
+	/// Gmail, and Google Workspace accounts, which carry `hd`.
+	Google,
+	/// iCloud, and Hide My Email's relay.
+	Apple,
+}
+
+impl Hosts {
+	/// Whether it hosts `address`, by the ID token's `claims`.
+	fn hosts(
+		self,
+		address: &str,
+		claims: Option<&serde_json::Map<String, serde_json::Value>>,
+	) -> bool {
+		let domain = address
+			.rsplit_once('@')
+			.map(|(_, domain)| domain.to_ascii_lowercase())
+			.unwrap_or_default();
+
+		match self {
+			// "Using the email, email_verified and hd fields, you can
+			// determine if Google hosts and is authoritative for an email
+			// address": a `@gmail.com` address, or a Workspace account, whose
+			// token names its domain in `hd`.
+			Self::Google => {
+				matches!(domain.as_str(), "gmail.com" | "googlemail.com")
+					|| claims
+						.and_then(|claims| claims.get("hd"))
+						.and_then(serde_json::Value::as_str)
+						.is_some_and(|hd| !hd.is_empty())
+			}
+			Self::Apple => matches!(
+				domain.as_str(),
+				"privaterelay.appleid.com" | "icloud.com" | "me.com" | "mac.com"
+			),
+		}
+	}
 }
 
 /// How a provider differs from plain OpenID Connect with a client secret in
@@ -197,10 +275,8 @@ pub(crate) enum Identify {
 }
 
 /// What an ID token needs beyond the standard checks.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct IdTokenRules {
-	/// Whether its `email_verified` is believed. Microsoft's never is.
-	trust_email: bool,
 	/// Whether it may leave out the nonce, which LinkedIn's always does. Its
 	/// token still comes straight from the token endpoint, for a code bound
 	/// to this browser by `state`; a nonce it does send must match.
@@ -209,16 +285,6 @@ pub(crate) struct IdTokenRules {
 	/// identity is `{claim}:{sub}`, and a token without the claim is
 	/// refused.
 	scope_claim: Option<&'static str>,
-}
-
-impl Default for IdTokenRules {
-	fn default() -> Self {
-		Self {
-			trust_email: true,
-			nonce_optional: false,
-			scope_claim: None,
-		}
-	}
 }
 
 /// What a sign-in asks for to get a refresh token, for a provider whose
@@ -356,6 +422,7 @@ impl Provider {
 			store_tokens: false,
 			userinfo: false,
 			trust_auth_time: false,
+			email_trust: EmailTrust::Authoritative,
 			quirks: Quirks {
 				select_account: true,
 				offline: Offline::Param("access_type", "offline"),
@@ -408,6 +475,7 @@ impl Provider {
 			store_tokens: false,
 			userinfo: false,
 			trust_auth_time: false,
+			email_trust: EmailTrust::Authoritative,
 			quirks: Quirks::default(),
 		})
 	}
@@ -438,11 +506,8 @@ impl Provider {
 			store_tokens: false,
 			userinfo: false,
 			trust_auth_time: false,
+			email_trust: EmailTrust::Never,
 			quirks: Quirks {
-				identify: Identify::IdToken(IdTokenRules {
-					trust_email: false,
-					..IdTokenRules::default()
-				}),
 				select_account: true,
 				offline: Offline::Scope("offline_access"),
 				..Quirks::default()
@@ -469,6 +534,7 @@ impl Provider {
 			store_tokens: false,
 			userinfo: false,
 			trust_auth_time: false,
+			email_trust: EmailTrust::Never,
 			quirks: Quirks {
 				identify: Identify::Api(Box::new(ApiProfile::github())),
 				select_account: true,
@@ -521,6 +587,7 @@ impl Provider {
 			store_tokens: false,
 			userinfo: false,
 			trust_auth_time: false,
+			email_trust: EmailTrust::Never,
 			quirks: Quirks {
 				select_account: true,
 				offline: Offline::Scope("offline_access"),
@@ -594,7 +661,53 @@ impl Provider {
 			)));
 		}
 
+		if self.email_trust == EmailTrust::Authoritative && self.hosts().is_none() {
+			return Err(AuthError::Config(format!(
+				"`{}` hosts no addresses leptoskit knows, so it can't be `authoritative` for \
+				 any: only Google and Apple are. Use `verified` to believe its flag",
+				self.id
+			)));
+		}
+
 		Ok(())
+	}
+
+	/// Which of its addresses count as the person's own: see
+	/// [`EmailTrust`]. `build()` refuses
+	/// [`Authoritative`](EmailTrust::Authoritative) for any provider but
+	/// Google and Apple.
+	#[must_use]
+	pub fn email_trust(mut self, trust: EmailTrust) -> Self {
+		self.email_trust = trust;
+		self
+	}
+
+	/// The addresses it hosts, when leptoskit knows them.
+	fn hosts(&self) -> Option<Hosts> {
+		match self.flavor {
+			Flavor::Google => Some(Hosts::Google),
+			Flavor::Apple => Some(Hosts::Apple),
+			Flavor::Oidc { .. } | Flavor::Microsoft { .. } | Flavor::Fixed => None,
+		}
+	}
+
+	/// Whether it vouches for the address in `profile`, which it `claimed`
+	/// to have checked, by its [`EmailTrust`].
+	pub(crate) fn vouches(&self, profile: &ProviderProfile, claimed: bool) -> bool {
+		let Some(address) = profile.email.as_deref() else {
+			return false;
+		};
+
+		match self.email_trust {
+			EmailTrust::Never => false,
+			EmailTrust::Verified => claimed,
+			EmailTrust::Authoritative => {
+				claimed
+					&& self
+						.hosts()
+						.is_some_and(|hosts| hosts.hosts(address, profile.claims.as_ref()))
+			}
+		}
 	}
 
 	/// Shows it to people as `name`, such as "Company SSO".
@@ -2129,10 +2242,11 @@ impl Auth {
 			expected.now,
 		)?;
 		let claims_map = id_token_claims(&claims);
-		let profile = ProviderProfile {
+		let claimed = claims.email_verified.is_some_and(|flag| flag.is_true());
+		let mut profile = ProviderProfile {
 			subject: claims.sub.clone(),
 			email: claims.email.clone(),
-			email_verified: claims.email_verified.is_some_and(|flag| flag.is_true()),
+			email_verified: false,
 			name: claims
 				.name
 				.clone()
@@ -2143,6 +2257,7 @@ impl Auth {
 			grant: None,
 			authenticated_at,
 		};
+		profile.email_verified = provider.vouches(&profile, claimed);
 		Ok((flow, profile))
 	}
 
@@ -2227,7 +2342,9 @@ impl Auth {
 
 				let access = text("access_token")
 					.ok_or_else(|| AuthError::Provider("no access token".into()))?;
-				api.read(providers, &access, &tokens, user_agent).await?
+				let mut profile = api.read(providers, &access, &tokens, user_agent).await?;
+				profile.email_verified = provider.vouches(&profile, profile.email_verified);
+				profile
 			}
 			Identify::IdToken(rules) => {
 				let id_token =
@@ -2276,14 +2393,22 @@ impl Auth {
 						.and_then(serde_json::Value::as_str)
 						.map(str::to_owned)
 				};
+				// Microsoft's tokens have no `email_verified`: `xms_edov` says
+				// the address's domain belongs to the person's tenant.
+				let flag = if matches!(provider.flavor, Flavor::Microsoft { .. }) {
+					"xms_edov"
+				} else {
+					"email_verified"
+				};
+				let claimed = merged.get(flag).is_some_and(|value| {
+					value
+						.as_bool()
+						.unwrap_or_else(|| value.as_str() == Some("true"))
+				});
 				let mut profile = ProviderProfile {
 					subject,
 					email: field("email"),
-					email_verified: rules.trust_email
-						&& merged.get("email_verified").is_some_and(|flag| {
-							flag.as_bool()
-								.unwrap_or_else(|| flag.as_str() == Some("true"))
-						}),
+					email_verified: false,
 					name: field("name").or_else(|| given_and_family_name(&merged)),
 					preferred_username: field("preferred_username"),
 					picture: field("picture"),
@@ -2296,6 +2421,7 @@ impl Auth {
 					profile.name = params.user.as_deref().and_then(apple_name);
 				}
 
+				profile.email_verified = provider.vouches(&profile, claimed);
 				profile
 			}
 		};
@@ -2640,6 +2766,76 @@ mod tests {
 			x: None,
 			y: None,
 		}
+	}
+
+	#[test]
+	fn each_trust_vouches_for_its_own_addresses() {
+		let profile = |email: &str, hd: Option<&str>| {
+			let mut claims = serde_json::Map::new();
+
+			if let Some(hd) = hd {
+				claims.insert("hd".into(), hd.into());
+			}
+
+			ProviderProfile {
+				email: Some(email.to_owned()),
+				claims: Some(claims),
+				..ProviderProfile::default()
+			}
+		};
+		let google = Provider::google("client", "secret");
+		let gmail = profile("ada@Gmail.com", None);
+		let elsewhere = profile("ada@example.com", None);
+		let workspace = profile("ada@example.com", Some("example.com"));
+
+		// Google: Gmail and Workspace addresses it says it checked.
+		assert!(google.vouches(&gmail, true));
+		assert!(google.vouches(&workspace, true));
+		assert!(!google.vouches(&gmail, false), "it must say it checked");
+		assert!(
+			!google.vouches(&elsewhere, true),
+			"checked once, not hosted"
+		);
+		assert!(
+			!google.vouches(&profile("ada@example.com", Some("")), true),
+			"an empty `hd` names no Workspace"
+		);
+		assert!(
+			!google.vouches(&ProviderProfile::default(), true),
+			"no address"
+		);
+
+		// Believing its flag, or nothing.
+		let verified = Provider::google("client", "secret").email_trust(EmailTrust::Verified);
+		assert!(verified.vouches(&elsewhere, true));
+		assert!(!verified.vouches(&elsewhere, false));
+		let never = Provider::google("client", "secret").email_trust(EmailTrust::Never);
+		assert!(!never.vouches(&gmail, true));
+
+		// Apple: iCloud and Hide My Email, never a third-party address.
+		for address in [
+			"x7@privaterelay.appleid.com",
+			"ada@icloud.com",
+			"ada@me.com",
+			"ada@Mac.com",
+		] {
+			assert!(Hosts::Apple.hosts(address, None), "{address}");
+		}
+
+		assert!(!Hosts::Apple.hosts("ada@gmail.com", None));
+		assert!(!Hosts::Apple.hosts("ada@icloud.com.example", None));
+		assert!(!Hosts::Google.hosts("ada@gmail.com.example", None));
+
+		// The rest host nothing, so `build()` refuses them `Authoritative`.
+		assert!(Provider::github("c", "s").check_config().is_ok());
+		assert!(
+			Provider::github("c", "s")
+				.email_trust(EmailTrust::Authoritative)
+				.check_config()
+				.is_err()
+		);
+		assert_eq!(Provider::github("c", "s").email_trust, EmailTrust::Never);
+		assert_eq!(google.email_trust, EmailTrust::Authoritative);
 	}
 
 	#[test]

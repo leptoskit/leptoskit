@@ -664,6 +664,13 @@ impl Auth {
 			.order_by(|identity| identity.created_at.desc())
 			.all(&self.inner.db)
 			.await?;
+		let confirmed: Vec<Email> = EmailAddress::query()
+			.filter(|email| email.account_id.eq(account) & email.verified_at.is_not_null())
+			.all(&self.inner.db)
+			.await?
+			.into_iter()
+			.map(|email| email.address)
+			.collect();
 		Ok(identities
 			.into_iter()
 			.map(|identity| IdentityInfo {
@@ -671,6 +678,11 @@ impl Auth {
 				provider_name: self.provider_display_name(&identity.provider),
 				provider: identity.provider,
 				name: identity.name,
+				email_confirmed: identity
+					.email
+					.as_deref()
+					.and_then(|address| Email::parse(address).ok())
+					.is_some_and(|address| confirmed.contains(&address)),
 				email: identity.email,
 				created_at: identity.created_at,
 				last_used_at: identity.last_used_at,

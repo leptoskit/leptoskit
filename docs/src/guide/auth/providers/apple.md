@@ -21,7 +21,7 @@ Lets people sign in with their Apple Account. The App Store expects an app that 
 
 ## What sign-in gets
 
-A stable ID for the person and their email address, which Apple vouches for. It may be a private relay address that forwards to them, such as `x7…@privaterelay.appleid.com`. Apple sends the person's name only the first time they sign in, so leptoskit stores it then.
+A stable ID for the person and their email address. Apple vouches for its own addresses, at `icloud.com`, `me.com`, and `mac.com`, and for a Hide My Email relay address that forwards to the person, such as `x7…@privaterelay.appleid.com`: those join the account confirmed. An Apple Account can also use another provider's address, which Apple checked only once, when the account was made, so that one waits on the connected account until the person confirms it with an emailed code; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for). Apple sends the person's name only the first time they sign in, so leptoskit stores it then.
 
 Apple doesn't take a fixed client secret: leptoskit signs a short one for each sign-in with your `.p8` key, so there's nothing to rotate. Apple sends people back by posting a form from its own site; leptoskit answers that post with a page that posts it again from your site, where the sign-in's cookie is sent, and only then signs anyone in.
 

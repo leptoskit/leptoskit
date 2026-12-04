@@ -22,7 +22,9 @@ The address must be `https`, or `http` on `localhost` for a GitLab you run local
 
 ## What sign-in gets
 
-GitLab's OpenID Connect ID token: the person's GitLab user ID, their name, username, and picture, and their email address with GitLab's `email_verified` flag. Two GitLab instances are two different providers: give each its own ID, such as `[auth.providers.work-gitlab]` with `kind = "gitlab"`.
+GitLab's OpenID Connect ID token: the person's GitLab user ID, their name, username, and picture, and their email address with GitLab's `email_verified` flag. By default leptoskit doesn't believe that flag: GitLab checked the address once, when the account was made, but doesn't host it, and a self-managed GitLab's administrator can set any address. So the address waits on the connected account until the person confirms it with an emailed code. To believe GitLab's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+
+Two GitLab instances are two different providers: give each its own ID, such as `[auth.providers.work-gitlab]` with `kind = "gitlab"`.
 
 ## Platforms
 

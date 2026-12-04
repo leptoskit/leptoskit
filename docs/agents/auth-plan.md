@@ -184,7 +184,7 @@ The client flow:
 
 1. Signing in with a `(provider, subject)` that's already known signs in to that account.
 2. A new `(provider, subject)` always creates a new account. If its email matches an existing account, the user is told, and is offered a way to connect the two ([Linking and merging](#linking-unlinking-and-merging-accounts)). Accounts are **never linked automatically** (decision A3).
-3. A provider's email is stored as verified only if the provider asserts verification (`email_verified`, GitHub's `/user/emails` `verified` flag, and so on). Even then, it's never used to link accounts automatically.
+3. A provider's email is stored as verified only when the provider vouches for it by its `email_trust` ([auth-best-in-class.md](auth-best-in-class.md) §3): by default Google and Apple for the addresses they host, and no other provider; `verified` believes a provider's own flag (`email_verified`, GitHub's `/user/emails` `verified`, Microsoft's `xms_edov`). Even then, it's never used to link accounts automatically.
 
 **Providers** (decision A6). Each provider is a data definition (endpoints, scopes, claim mapping, quirks) plus a docs page with setup steps, plus a fixture test. None needs bespoke flow code unless noted.
 

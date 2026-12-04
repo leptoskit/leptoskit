@@ -657,6 +657,26 @@
 			},
 			"additionalProperties": false
 		},
+		"AuthEmailTrust": {
+			"description": "Which of a sign-in provider's addresses count as the person's own.",
+			"oneOf": [
+				{
+					"description": "Only addresses it hosts itself and says it checked: Gmail and Google\nWorkspace addresses at Google, iCloud and Hide My Email addresses at\nApple. Only `google` and `apple` have this.",
+					"type": "string",
+					"const": "authoritative"
+				},
+				{
+					"description": "Any address it says it checked, with its `email_verified` flag (or\nMicrosoft's `xms_edov`), even one it checked only when the account\nwas made.",
+					"type": "string",
+					"const": "verified"
+				},
+				{
+					"description": "None.",
+					"type": "string",
+					"const": "never"
+				}
+			]
+		},
 		"AuthIdpConfig": {
 			"description": "\"Sign in with your app\", through `leptoskit::idp`: an OAuth 2.1 and\nOpenID Connect provider, so other apps sign people in with yours. The\nscopes and claims it offers come from the app's code; this table holds\nwhere its pages are and how long its tokens last.",
 			"type": "object",
@@ -857,6 +877,17 @@
 					"type": [
 						"string",
 						"null"
+					]
+				},
+				"email_trust": {
+					"description": "Which of its addresses count as the person's own, joining a new\naccount already confirmed; any other is confirmed with a code first.\nDefaults to `authoritative` for Google and Apple, and `never` for\nevery other provider.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthEmailTrust"
+						},
+						{
+							"type": "null"
+						}
 					]
 				},
 				"issuer": {

@@ -162,6 +162,14 @@ fn providers(mut builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 			provider = provider.userinfo(true);
 		}
 
+		if let Some(trust) = config.email_trust {
+			provider = provider.email_trust(match trust {
+				leptoskit_config::AuthEmailTrust::Authoritative => crate::EmailTrust::Authoritative,
+				leptoskit_config::AuthEmailTrust::Verified => crate::EmailTrust::Verified,
+				leptoskit_config::AuthEmailTrust::Never => crate::EmailTrust::Never,
+			});
+		}
+
 		builder = builder.provider(provider);
 	}
 

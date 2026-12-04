@@ -28,6 +28,7 @@ use axum::http::header;
 use axum::response::Response;
 use http_body_util::BodyExt;
 use leptoskit_auth::Auth;
+use leptoskit_auth::EmailTrust;
 use leptoskit_auth::Factor;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
@@ -89,7 +90,9 @@ fn app(db: &Db) -> App {
 				"notes-client",
 				Some(SECRET.into()),
 			)
-			.unwrap(),
+			.unwrap()
+			// The company's own sign-in, whose checked addresses it believes.
+			.email_trust(EmailTrust::Verified),
 		)
 		.provider(Provider::google("google-client", SECRET))
 		.provider(Provider::apple("com.notes.web", "TEAM1", "KEY1", &pem).unwrap())
@@ -506,7 +509,10 @@ async fn refusals_second_factors_and_taken_addresses_reach_the_app() {
 		let (url, token) = rival
 			.start(&app, "/auth/oauth/start", "google", LOOPBACK)
 			.await;
-		let returned = browse(&app, "google", &url, person("g-5", "dee@example.com")).await;
+		// A Google Workspace account, so Google vouches for the address.
+		let mut workspace = person("g-5", "dee@example.com");
+		workspace["hd"] = "example.com".into();
+		let returned = browse(&app, "google", &url, workspace).await;
 		let finished = rival.finish(&app, "google", &token, &returned).await;
 		let finished = rival.signed_in(finished).await;
 		assert_eq!(finished.outcome, ProviderOutcome::EmailInUse);
@@ -556,7 +562,7 @@ async fn a_signed_in_app_connects_a_provider() {
 	let (url, token) = native
 		.start(&app, "/auth/oauth/link", "google", LOOPBACK)
 		.await;
-	let returned = browse(&app, "google", &url, person("g-6", "fay@gmail.example")).await;
+	let returned = browse(&app, "google", &url, person("g-6", "fay@gmail.com")).await;
 	let finished = native.finish(&app, "google", &token, &returned).await;
 	let finished: ProviderFinished = serde_json::from_value(json_body(finished).await).unwrap();
 	assert_eq!(finished.outcome, ProviderOutcome::Linked);
