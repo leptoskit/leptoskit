@@ -4,10 +4,11 @@
 //! The archive comes from a customer, so every entry is treated as hostile:
 //! paths must be relative with no `..`, only files, directories, and
 //! symlinks are accepted, the bounds are counted from the headers before any
-//! byte is written, and symlinks are created last, after every file, so no
-//! write can pass through one. Each symlink is followed through the
-//! archive's other symlinks, on the archive's own paths, before it is
-//! created. Nothing here runs a program.
+//! byte is written and against everything the stream decompresses to, and
+//! symlinks are created last, after every file, so no write can pass through
+//! one. Each symlink is followed through the archive's other symlinks, on
+//! the archive's own paths, before it is created. Nothing here runs a
+//! program.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -105,6 +106,10 @@ pub enum UnpackError {
 		/// The limit.
 		limit: u64,
 	},
+	/// More decompressed bytes than [`Limits::max_bytes`] allows, however
+	/// many entries they belong to.
+	#[error("the archive inflates past the decompressed-byte limit")]
+	TooInflated,
 	/// A symlink on a platform that can't make one here.
 	#[error("the archive has the symlink `{0}`, and this platform unpacks only on Unix")]
 	LinksUnsupported(String),
@@ -123,11 +128,16 @@ pub fn unpack(
 	limits: &Limits,
 ) -> Result<Unpacked, UnpackError> {
 	prepare(destination)?;
-	let mut archive = tar::Archive::new(GzDecoder::new(reader));
+	// The reader counts what the stream decompressed to, so `tar`'s skips
+	// and metadata buffers count too.
+	let mut archive = tar::Archive::new(Bounded {
+		inner: GzDecoder::new(reader),
+		remaining: decompression_bound(limits),
+	});
 	let mut state = State::default();
 
 	for entry in archive.entries()? {
-		let mut entry = entry?;
+		let mut entry = entry.map_err(limit_or_io)?;
 		let path =
 			String::from_utf8(entry.path_bytes().into_owned()).map_err(|_| UnpackError::NotUtf8)?;
 		// A directory entry may end with `/`.
@@ -146,12 +156,16 @@ pub fn unpack(
 
 		match kind {
 			tar::EntryType::Directory => {
-				state.count_entry(limits)?;
+				// `tar` still reads the declared payload to reach the next
+				// header, so it counts like a file's.
+				state.count_file(&path, entry.size(), limits)?;
 				std::fs::create_dir_all(destination.join(&path))?;
 				state.directories.insert(path);
 			}
 			tar::EntryType::Regular | tar::EntryType::Continuous => {
-				let size = entry.header().size()?;
+				// `entry.size()` follows a PAX `size` record; the header's
+				// field alone would hide what `tar` really carries.
+				let size = entry.size();
 				state.count_file(&path, size, limits)?;
 				let target = destination.join(&path);
 
@@ -161,7 +175,8 @@ pub fn unpack(
 
 				// `create_new` refuses an existing path, symlink or not.
 				let mut file = File::create_new(&target)?;
-				let written = io::copy(&mut (&mut entry).take(size), &mut file)?;
+				let written =
+					io::copy(&mut (&mut entry).take(size), &mut file).map_err(limit_or_io)?;
 
 				if written != size {
 					return Err(io::Error::new(
@@ -182,7 +197,15 @@ pub fn unpack(
 					.transpose()
 					.map_err(|_| UnpackError::NotUtf8)?
 					.unwrap_or_default();
-				state.count_entry(limits)?;
+
+				if target.len() >= MAX_LINK_TARGET_BYTES {
+					return Err(UnpackError::Path {
+						path,
+						reason: "has a symlink target of 4096 or more bytes",
+					});
+				}
+
+				state.count_file(&path, entry.size(), limits)?;
 				state.links.insert(path.clone(), target);
 				state.files.push(path);
 			}
@@ -196,6 +219,80 @@ pub fn unpack(
 	}
 
 	state.finish(destination)
+}
+
+/// A tar block, the unit headers and padding come in.
+const BLOCK_BYTES: u64 = 512;
+
+/// What one entry adds to the decompressed stream beyond the payload
+/// [`Limits::max_file_bytes`] already bounds: two header blocks, its own
+/// and a PAX header's for a long name or link target, each with the
+/// padding to a block boundary, and `PATH_MAX` of room in the PAX record.
+const ENTRY_OVERHEAD_BYTES: u64 = 4 * BLOCK_BYTES + 4096;
+
+/// The end-of-archive marker blocks and the record padding a tar writer
+/// may close with.
+const END_OVERHEAD_BYTES: u64 = 20 * BLOCK_BYTES;
+
+/// The most bytes one archive may decompress to: the payloads
+/// [`Limits::max_bytes`] bounds, plus every entry's headers and the
+/// archive's end, so [`Limits`] hold whatever `tar` reads, not only the
+/// entries it yields.
+fn decompression_bound(limits: &Limits) -> u64 {
+	limits
+		.max_bytes
+		.saturating_add(limits.max_files.saturating_mul(ENTRY_OVERHEAD_BYTES))
+		.saturating_add(END_OVERHEAD_BYTES)
+}
+
+/// The most bytes a symlink's target may take, as `PATH_MAX` bounds it on
+/// every platform: the operating system would refuse the link anyway, but
+/// only after the whole archive was read. The reason string in [`unpack`]
+/// names this number.
+const MAX_LINK_TARGET_BYTES: usize = 4096;
+
+/// Reads at most `remaining` decompressed bytes, so an archive can't
+/// inflate past [`decompression_bound`] however far `tar` skips or
+/// buffers.
+struct Bounded<R> {
+	inner: R,
+	remaining: u64,
+}
+
+impl<R: Read> Read for Bounded<R> {
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		let read = self.inner.read(buf)?;
+
+		if read as u64 > self.remaining {
+			return Err(io::Error::new(
+				io::ErrorKind::FileTooLarge,
+				TooInflatedError,
+			));
+		}
+
+		self.remaining -= read as u64;
+		Ok(read)
+	}
+}
+
+/// The accounting reader's refusal, so [`limit_or_io`] can tell it from an
+/// I/O failure after it crossed `GzDecoder` and `tar`.
+#[derive(Debug, thiserror::Error)]
+#[error("the archive inflates past the decompressed-byte limit")]
+struct TooInflatedError;
+
+/// Puts [`UnpackError::TooInflated`] back together after it crossed
+/// `GzDecoder` and `tar`, which move plain I/O errors; every other failure
+/// stays an [`UnpackError::Io`].
+fn limit_or_io(error: io::Error) -> UnpackError {
+	if matches!(
+		error.get_ref(),
+		Some(inner) if inner.is::<TooInflatedError>()
+	) {
+		UnpackError::TooInflated
+	} else {
+		error.into()
+	}
 }
 
 /// Makes `destination`, or checks that it is an empty directory.
