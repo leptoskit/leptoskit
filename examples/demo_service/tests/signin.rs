@@ -1146,8 +1146,8 @@ async fn caps_hold_under_concurrency_across_two_instances() -> Result<()> {
 
 	// Concurrent same-IP mints across both instances: the per-IP cap
 	// holds exactly, with Retry-After on every refusal.
-	let same_ip: Vec<(StatusCode, bool)> = join_all((0..8).map(|index| {
-		let router = if index % 2 == 0 {
+	let same_ip: Vec<(StatusCode, bool)> = join_all((0..8_u32).map(|index| {
+		let router = if index.is_multiple_of(2) {
 			first.router.clone()
 		} else {
 			second.clone()
@@ -1193,8 +1193,8 @@ async fn caps_hold_under_concurrency_across_two_instances() -> Result<()> {
 	);
 
 	// Distinct IPs mint up to the day cap; everything after is 503 full.
-	let distinct: Vec<StatusCode> = join_all((0..12).map(|index| {
-		let router = if index % 2 == 0 {
+	let distinct: Vec<StatusCode> = join_all((0..12_u32).map(|index| {
+		let router = if index.is_multiple_of(2) {
 			first.router.clone()
 		} else {
 			second.clone()

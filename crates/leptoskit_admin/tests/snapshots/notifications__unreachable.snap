@@ -1,0 +1,13 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "screen(&html, Some(&url))"
+---
+main [main]
+  div [notice] role=status
+  div [notifications-unreachable]
+    "Notifications"
+    "What your app sends: to an inbox on every device, and as a push where the person has one."
+    "The notifications service didn't answer"
+    "✕ Not connected"
+    "The notifications service at http://127.0.0.1:<port> didn't answer: couldn't reach the service: error sending request for url (http://127.0.0.1:<port>/_leptoskit/services/notifications/rpc/notifications_overview). Check that it's running and that the admin can reach its private URL."
+    "Nothing on this page is guessed, so it shows nothing until the service answers. Reload once it's back."

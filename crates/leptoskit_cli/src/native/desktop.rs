@@ -332,6 +332,37 @@ pub(crate) fn entitlements_path(root: &Path) -> Option<std::path::PathBuf> {
 	path.is_file().then_some(path)
 }
 
+/// The key that lets a hardened-runtime app map memory it wrote as
+/// executable, which Wasmtime needs to run the guest's machine code: it has
+/// no `MAP_JIT` support (bytecodealliance/wasmtime#11989), which the
+/// narrower `com.apple.security.cs.allow-jit` would cover.
+const EXECUTABLE_MEMORY: &str = "com.apple.security.cs.allow-unsigned-executable-memory";
+
+/// The entitlements `leptoskit publish macos` signs the app with: the
+/// executable memory a release build's machine code needs under the
+/// hardened runtime, and the APNs environment when `[native.macos]
+/// aps-environment` opts the app into push. A local build is signed
+/// without the hardened runtime, so it needs neither for machine code.
+///
+/// # Errors
+///
+/// When the property list can't be written.
+pub(crate) fn distribution_entitlements(config: &LeptoskitConfig) -> Result<String> {
+	let mut dictionary = plist::Dictionary::new();
+	dictionary.insert(EXECUTABLE_MEMORY.into(), plist::Value::Boolean(true));
+
+	if let Some(environment) = config.native.macos.aps_environment {
+		dictionary.insert(
+			"com.apple.developer.aps-environment".into(),
+			plist::Value::String(environment.as_str().into()),
+		);
+	}
+
+	let mut xml = Vec::new();
+	plist::Value::Dictionary(dictionary).to_writer_xml(&mut xml)?;
+	Ok(String::from_utf8(xml)?)
+}
+
 /// Writes `.leptoskit/macos/App.entitlements` with the APNs environment when
 /// `[native.macos] aps-environment` opts the app into push, and removes a
 /// stale one when it doesn't, so apps that never opted in generate — and

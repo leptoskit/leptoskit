@@ -62,13 +62,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		clock,
 	)?;
 
-	for index in 0..120 {
+	for index in 0..120_u32 {
 		analytics.record(
 			SeriesKey {
 				source: Source::Backend,
 				signal: Signal::Http,
 				operation: "/api/notes".into(),
-				outcome: if index % 30 == 0 {
+				outcome: if index.is_multiple_of(30) {
 					Outcome::ServerError
 				} else {
 					Outcome::Ok

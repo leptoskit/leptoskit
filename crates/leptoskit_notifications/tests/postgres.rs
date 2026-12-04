@@ -208,7 +208,9 @@ async fn concurrent_preferences_land_on_one_committed_row() {
 
 	let stored = rows(
 		&service,
-		&format!("SELECT opted_out FROM category_preferences WHERE person = '{ALICE}'"),
+		&format!(
+			"SELECT opted_out FROM notification_category_preferences WHERE person = '{ALICE}'"
+		),
 	)
 	.await;
 	assert_eq!(stored.len(), 1, "one row, not two: {stored:?}");
@@ -229,7 +231,9 @@ async fn concurrent_preferences_land_on_one_committed_row() {
 
 	let stored = rows(
 		&service,
-		&format!("SELECT opted_out FROM category_preferences WHERE person = '{ALICE}'"),
+		&format!(
+			"SELECT opted_out FROM notification_category_preferences WHERE person = '{ALICE}'"
+		),
 	)
 	.await;
 	assert_eq!(stored.len(), 1, "{stored:?}");
@@ -271,7 +275,7 @@ async fn concurrent_sends_with_one_key_fan_out_once() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'race'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'race'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "2", "one row per person, once");
@@ -368,7 +372,8 @@ async fn a_topic_send_reaches_its_audience_once_on_postgres() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'pg-topic'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'pg-topic'",
 	)
 	.await;
 	assert_eq!(
@@ -470,7 +475,8 @@ async fn an_everyone_send_walks_the_registry_once_on_postgres() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'pg-everyone'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'pg-everyone'",
 	)
 	.await;
 	assert_eq!(
@@ -732,8 +738,7 @@ async fn concurrent_enrollments_of_one_credential_land_on_one_endpoint() {
 		fn post(
 			&self,
 			_request: WireRequest,
-		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>>
-		{
+		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>> {
 			Box::pin(async { Err(WireError::Unreachable) })
 		}
 	}
@@ -978,21 +983,19 @@ async fn the_device_details_migration_reverses_and_reapplies_on_postgres() {
 	db.migrate(through).await.expect("migrations apply");
 	let last: &str = &through[position].name;
 
-	let columns = |db: Db| {
-		async move {
-			db.fetch(Statement {
-				sql: "SELECT column_name FROM information_schema.columns WHERE table_name = \
+	let columns = |db: Db| async move {
+		db.fetch(Statement {
+			sql: "SELECT column_name FROM information_schema.columns WHERE table_name = \
 				      'push_endpoints' AND column_name IN ('locale', 'time_zone', 'app_version') \
 				      ORDER BY column_name"
-					.into(),
-				args: Vec::new(),
-			})
-			.await
-			.expect("a read")
-			.iter()
-			.map(|row| text(&row[0]))
-			.collect::<Vec<_>>()
-		}
+				.into(),
+			args: Vec::new(),
+		})
+		.await
+		.expect("a read")
+		.iter()
+		.map(|row| text(&row[0]))
+		.collect::<Vec<_>>()
 	};
 	let endpoint = Uuid::from_u128(0xE0E0);
 	db.execute(Statement {
@@ -1054,8 +1057,7 @@ async fn apns_service(db: Db) -> Service {
 		fn post(
 			&self,
 			_request: WireRequest,
-		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>>
-		{
+		) -> std::pin::Pin<Box<dyn Future<Output = Result<WireResponse, WireError>> + Send>> {
 			Box::pin(async { Err(WireError::Unreachable) })
 		}
 	}
@@ -1669,6 +1671,28 @@ async fn a_pruned_send_leaves_the_list_on_postgres() {
 		return;
 	};
 	composer::a_pruned_send_leaves_the_list(&composer_service(&postgres, false).await).await;
+}
+
+/// Sends are filtered by origin and counted on Postgres too, where a
+/// pattern match ignores case.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn sends_are_filtered_by_origin_and_counted_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	composer::sends_are_filtered_by_origin_and_counted(&composer_service(&postgres, false).await)
+		.await;
+}
+
+/// Several sends are counted at once on Postgres too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn several_sends_are_counted_at_once_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	composer::several_sends_are_counted_at_once(&composer_service(&postgres, false).await).await;
 }
 
 /// The overview counts what the service knows on Postgres too.

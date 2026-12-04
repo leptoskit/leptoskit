@@ -89,13 +89,11 @@ fn specification(input: HttpInput) -> ApiSpec {
 		),
 	]
 	.into_iter()
-	.map(|(name, schema, required)| {
-		ApiParam {
-			name: name.into(),
-			docs: String::new(),
-			schema,
-			required,
-		}
+	.map(|(name, schema, required)| ApiParam {
+		name: name.into(),
+		docs: String::new(),
+		schema,
+		required,
 	})
 	.collect();
 	spec
@@ -226,13 +224,11 @@ fn check_generated(language: TargetLanguage) {
 
 fn run_generated(language: TargetLanguage, directory: &std::path::Path) -> std::process::Output {
 	match language {
-		TargetLanguage::Python => {
-			Command::new("python3")
-				.args(["-c", include_str!("fixtures/query_wire.py")])
-				.current_dir(directory)
-				.output()
-				.unwrap()
-		}
+		TargetLanguage::Python => Command::new("python3")
+			.args(["-c", include_str!("fixtures/query_wire.py")])
+			.current_dir(directory)
+			.output()
+			.unwrap(),
 		TargetLanguage::TypeScript => {
 			std::fs::write(
 				directory.join("probe.ts"),

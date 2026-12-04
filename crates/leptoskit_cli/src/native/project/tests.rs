@@ -30,9 +30,40 @@ fn metadata_registry(root: &Path, metadata: &[serde_json::Value]) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
+}
+
+/// A release build's registrant embeds the guest's machine code and
+/// creates the app with it; every other build's creates it from the wasm
+/// alone.
+#[test]
+fn a_registrant_embeds_the_machine_code_a_release_build_packaged() {
+	let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+		"leptoskit-registrant-machine-code-{}",
+		std::process::id()
+	));
+	std::fs::create_dir_all(&root).unwrap();
+	let registry = metadata_registry(&root, &[]);
+	let package = root.join(".leptoskit/android/app.cwasm");
+
+	let packaged = rust_registrant(&registry, Target::Android, Some(&package)).unwrap();
+	assert!(
+		packaged.contains("leptoskit_bridge_ffi::app::create_packaged_with_context("),
+		"{packaged}"
+	);
+	assert!(
+		packaged.contains(&format!("include_bytes!({:?})", package.to_str().unwrap())),
+		"{packaged}"
+	);
+
+	let interpreted = rust_registrant(&registry, Target::Android, None).unwrap();
+	assert!(interpreted.contains("leptoskit_bridge_ffi::app::create_with_context("));
+	assert!(!interpreted.contains("include_bytes!"));
+
+	std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -293,6 +324,7 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -307,6 +339,55 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 	assert!(source.contains("_ context: NativePluginContext"));
 	assert!(source.contains("OwnedPlugin(context: context)"));
 	assert!(source.contains("PlainPlugin()"));
+	std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The camera's metadata asks for no presentation context, so the generated
+/// registrant constructs it with the `init()` its Swift ships.
+#[test]
+fn the_camera_plugin_registers_without_a_presentation_context() {
+	let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+		"leptoskit-camera-registrant-{}",
+		std::process::id()
+	));
+	let bridge = root.join("sdk/leptoskit_bridge_ffi");
+	write(&bridge.join("Package.swift"), "// bridge").unwrap();
+	let manifest =
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_camera/Cargo.toml");
+	let document: toml::Value =
+		toml::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+	let mut plugin: super::super::registry::Plugin = serde_json::from_value(
+		serde_json::to_value(document["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.unwrap(),
+	)
+	.unwrap();
+	plugin.directory = manifest.parent().unwrap().to_path_buf();
+	plugin.package_name = "leptoskit_plugin_camera".into();
+	let registry = Registry {
+		package: "demo".into(),
+		plugins: vec![plugin],
+		support: vec![],
+		bridge,
+		target: root.join("target"),
+		host_features: vec![],
+		devtools_feature: None,
+		compiled_feature: None,
+		missing: Vec::new(),
+		scene3d: false,
+	};
+	ios::generate(
+		&root,
+		&leptoskit_config::LeptoskitConfig::default(),
+		&registry,
+	)
+	.unwrap();
+	let source =
+		std::fs::read_to_string(root.join(".leptoskit/ios/GeneratedPlugins.swift")).unwrap();
+	assert!(source.contains("CameraPlugin()"), "{source}");
+	assert!(
+		!source.contains("CameraPlugin(context: context)"),
+		"{source}"
+	);
 	std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -613,6 +694,7 @@ fn host_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -953,6 +1035,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1026,6 +1109,7 @@ fn the_aps_environment_entitlement_is_a_string_that_comes_and_goes_with_the_sett
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -1381,4 +1465,280 @@ fn the_android_push_configuration_names_what_is_missing() {
 	assert!(error.contains("apply(plugin = plugin)"), "{error}");
 	assert!(error.contains("as a script"), "{error}");
 	assert!(!root.join(".leptoskit").exists());
+}
+
+/// Loads the real `leptoskit_plugin_location` runtime metadata and applies
+/// `[native.plugin-options.location]` from `config`.
+fn location_plugin_for(
+	root: &Path,
+	config: &leptoskit_config::LeptoskitConfig,
+) -> super::super::registry::Plugin {
+	let manifest: toml::Table = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_location/Cargo.toml"),
+	)
+	.expect("read location Cargo.toml")
+	.parse()
+	.expect("parse location Cargo.toml");
+	let runtime =
+		serde_json::to_value(manifest["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.expect("location runtime metadata");
+	let directory = root.join("sdk/leptoskit_plugin_location");
+	fixture(&directory.join("Package.swift"), "// location package");
+	fixture(
+		&directory.join("android/LocationPlugin.kt"),
+		"// location kotlin",
+	);
+	let mut plugin = plugin(runtime, &directory, "leptoskit_plugin_location");
+	super::super::registry::apply_options(&mut plugin, config).expect("apply location options");
+	plugin
+}
+
+/// iOS location generation across all three configurations:
+/// - setting omitted: requires both purpose strings and adds `location` to
+///   `UIBackgroundModes` (unchanged default);
+/// - `foreground-only = true`: requires only `NSLocationWhenInUseUsageDescription`
+///   and omits the `location` background mode;
+/// - `foreground-only = false`: matches the omitted default byte for byte.
+#[test]
+fn ios_location_generation_covers_default_foreground_only_and_explicit_background() {
+	let directory = tempfile::tempdir().unwrap();
+	let root = directory.path().canonicalize().unwrap();
+	let bridge = root.join("sdk/leptoskit_bridge_ffi");
+	fixture(&bridge.join("Package.swift"), "// bridge");
+	fixture(&root.join("hosts/ios/App.swift"), "// app");
+
+	let write_plist = |entries: &[(&str, &str)]| {
+		let mut dict = plist::Dictionary::new();
+		for (key, value) in entries {
+			dict.insert((*key).into(), plist::Value::String((*value).into()));
+		}
+		let path = root.join("hosts/ios/Info.plist");
+		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+		plist::Value::Dictionary(dict).to_file_xml(&path).unwrap();
+	};
+	let build_registry = |config: &leptoskit_config::LeptoskitConfig| Registry {
+		package: "demo".into(),
+		plugins: vec![location_plugin_for(&root, config)],
+		support: vec![],
+		bridge: bridge.clone(),
+		target: root.join("target"),
+		host_features: vec![],
+		devtools_feature: None,
+		compiled_feature: None,
+		missing: Vec::new(),
+		scene3d: false,
+	};
+	let generated_plist_path = root.join(".leptoskit/ios/Info.plist");
+
+	// 1. Default (setting omitted): missing the Always purpose string fails,
+	// and providing both generates `UIBackgroundModes = ["location"]`.
+	let mut default_config = leptoskit_config::LeptoskitConfig::default();
+	default_config.native.plugins = vec!["location".into()];
+	write_plist(&[("NSLocationWhenInUseUsageDescription", "Show nearby places.")]);
+	let error = generate(
+		&root,
+		&default_config,
+		&build_registry(&default_config),
+		Target::IosSimulator,
+		false,
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(
+		error.contains("NSLocationAlwaysAndWhenInUseUsageDescription"),
+		"{error}"
+	);
+
+	write_plist(&[
+		("NSLocationWhenInUseUsageDescription", "Show nearby places."),
+		(
+			"NSLocationAlwaysAndWhenInUseUsageDescription",
+			"Track routes in the background.",
+		),
+	]);
+	generate(
+		&root,
+		&default_config,
+		&build_registry(&default_config),
+		Target::IosSimulator,
+		false,
+	)
+	.unwrap();
+	let default_bytes = std::fs::read(&generated_plist_path).unwrap();
+	let default_plist = plist::Value::from_file(&generated_plist_path)
+		.unwrap()
+		.into_dictionary()
+		.unwrap();
+	assert!(default_plist.contains_key("NSLocationWhenInUseUsageDescription"));
+	assert!(default_plist.contains_key("NSLocationAlwaysAndWhenInUseUsageDescription"));
+	assert_eq!(
+		default_plist.get("UIBackgroundModes"),
+		Some(&plist::Value::Array(vec![plist::Value::String(
+			"location".into()
+		)]))
+	);
+
+	// 2. Explicit `foreground-only = true`: only WhenInUse is required, and
+	// `UIBackgroundModes` does not get `location`.
+	let mut fg_config = default_config.clone();
+	fg_config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = true").unwrap(),
+	);
+	write_plist(&[("NSLocationWhenInUseUsageDescription", "Show nearby places.")]);
+	generate(
+		&root,
+		&fg_config,
+		&build_registry(&fg_config),
+		Target::IosSimulator,
+		false,
+	)
+	.unwrap();
+	let fg_plist = plist::Value::from_file(&generated_plist_path)
+		.unwrap()
+		.into_dictionary()
+		.unwrap();
+	assert!(fg_plist.contains_key("NSLocationWhenInUseUsageDescription"));
+	assert!(!fg_plist.contains_key("NSLocationAlwaysAndWhenInUseUsageDescription"));
+	assert!(!fg_plist.contains_key("UIBackgroundModes"));
+
+	// 3. Explicit `foreground-only = false`: generates identically to the
+	// omitted default.
+	let mut bg_config = default_config;
+	bg_config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = false").unwrap(),
+	);
+	write_plist(&[
+		("NSLocationWhenInUseUsageDescription", "Show nearby places."),
+		(
+			"NSLocationAlwaysAndWhenInUseUsageDescription",
+			"Track routes in the background.",
+		),
+	]);
+	generate(
+		&root,
+		&bg_config,
+		&build_registry(&bg_config),
+		Target::IosSimulator,
+		false,
+	)
+	.unwrap();
+	assert_eq!(std::fs::read(&generated_plist_path).unwrap(), default_bytes);
+}
+
+/// Android location generation across all three configurations:
+/// - setting omitted: merges all four location permissions (unchanged default);
+/// - `foreground-only = true`: merges only coarse and fine location permissions
+///   and omits `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION`;
+/// - `foreground-only = false`: matches the omitted default byte for byte.
+#[test]
+fn android_location_generation_covers_default_foreground_only_and_explicit_background() {
+	let directory = tempfile::tempdir().unwrap();
+	let root = directory.path().canonicalize().unwrap();
+	let bridge = root.join("bridge");
+	for source in platform_sources::ANDROID {
+		fixture(&bridge.join(source), "// bridge source");
+	}
+	for source in [
+		"android/NativePlugin.kt",
+		"android/proguard-rules.pro",
+		"mobile/LeptosKitView.kt",
+	] {
+		fixture(&bridge.join(source), "// bridge fixture");
+	}
+	fixture(
+		&root.join("hosts/android/app/src/main/AndroidManifest.xml"),
+		"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>",
+	);
+	let build_registry = |config: &leptoskit_config::LeptoskitConfig| Registry {
+		package: "demo".into(),
+		plugins: vec![location_plugin_for(&root, config)],
+		support: vec![],
+		bridge: bridge.clone(),
+		target: root.join("target"),
+		host_features: vec![],
+		devtools_feature: None,
+		compiled_feature: None,
+		missing: Vec::new(),
+		scene3d: false,
+	};
+	let manifest_path = root.join(".leptoskit/android/AndroidManifest.xml");
+
+	// 1. Default (setting omitted): all four permissions.
+	let mut default_config = leptoskit_config::LeptoskitConfig::default();
+	default_config.native.plugins = vec!["location".into()];
+	generate(
+		&root,
+		&default_config,
+		&build_registry(&default_config),
+		Target::Android,
+		false,
+	)
+	.unwrap();
+	let default_manifest = std::fs::read_to_string(&manifest_path).unwrap();
+	for permission in [
+		"android.permission.ACCESS_COARSE_LOCATION",
+		"android.permission.ACCESS_FINE_LOCATION",
+		"android.permission.ACCESS_BACKGROUND_LOCATION",
+		"android.permission.FOREGROUND_SERVICE_LOCATION",
+	] {
+		assert!(
+			default_manifest.contains(permission),
+			"default manifest missing {permission}:\n{default_manifest}"
+		);
+	}
+
+	// 2. Explicit `foreground-only = true`: only coarse and fine permissions.
+	let mut fg_config = default_config.clone();
+	fg_config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = true").unwrap(),
+	);
+	generate(
+		&root,
+		&fg_config,
+		&build_registry(&fg_config),
+		Target::Android,
+		false,
+	)
+	.unwrap();
+	let fg_manifest = std::fs::read_to_string(&manifest_path).unwrap();
+	for permission in [
+		"android.permission.ACCESS_COARSE_LOCATION",
+		"android.permission.ACCESS_FINE_LOCATION",
+	] {
+		assert!(
+			fg_manifest.contains(permission),
+			"foreground-only manifest missing {permission}:\n{fg_manifest}"
+		);
+	}
+	for omitted in [
+		"android.permission.ACCESS_BACKGROUND_LOCATION",
+		"android.permission.FOREGROUND_SERVICE_LOCATION",
+	] {
+		assert!(
+			!fg_manifest.contains(omitted),
+			"foreground-only manifest unexpectedly includes {omitted}:\n{fg_manifest}"
+		);
+	}
+
+	// 3. Explicit `foreground-only = false`: byte-for-byte identical to omitted.
+	let mut bg_config = default_config;
+	bg_config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = false").unwrap(),
+	);
+	generate(
+		&root,
+		&bg_config,
+		&build_registry(&bg_config),
+		Target::Android,
+		false,
+	)
+	.unwrap();
+	assert_eq!(
+		std::fs::read_to_string(&manifest_path).unwrap(),
+		default_manifest
+	);
 }

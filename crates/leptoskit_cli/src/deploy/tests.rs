@@ -145,8 +145,7 @@ fn split_roles_are_pinned() {
 		.replace(
 			"dialect = \"postgres\"\n",
 			"dialect = \"postgres\"\nreplica_url_envs = [\"DATABASE_REPLICA_URL\"]\n",
-		)
-		+ "\n[rpc.live]\nrelay_url_env = \"NATS_URL\"\n";
+		) + "\n[rpc.live]\nrelay_url_env = \"NATS_URL\"\n";
 	write(root.path(), "leptoskit.toml", &toml);
 	let config = LeptoskitConfig::from_toml(&toml, root.path()).unwrap();
 	let report = generate_with(root.path(), &config, Target::Kubernetes, false, true).unwrap();
@@ -587,11 +586,10 @@ fn workspace_paths_with_spaces_are_quoted_and_kept_inside_the_context() {
 	let root = tempfile::tempdir().unwrap();
 	let config = nested_project(root.path(), "my app");
 	let app = root.path().join("apps/my app");
-	let toolchain = std::fs::read_to_string(
-		Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml"),
-	)
-	.unwrap();
+	let toolchain_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+	let toolchain = std::fs::read_to_string(&toolchain_file).unwrap();
 	write(&app, "rust-toolchain.toml", &toolchain);
+	let rust_version = super::toolchain_channel(&toolchain_file).unwrap_or_else(|| "1".to_owned());
 	let project = Project::read(&app, &config).unwrap();
 	assert_eq!(project.app_dir, "apps/my app");
 	assert_eq!(
@@ -599,7 +597,7 @@ fn workspace_paths_with_spaces_are_quoted_and_kept_inside_the_context() {
 		Some("apps/my app/rust-toolchain.toml")
 	);
 
-	assert_eq!(project.rust_version, "1");
+	assert_eq!(project.rust_version, rust_version);
 	assert_eq!(
 		project.docker_build_command(),
 		"docker build -f 'apps/my app/Dockerfile' -t huddle ."

@@ -1,15 +1,18 @@
-// The native-layer benchmark harness: builds the wasm guest and the
+// The native-layer benchmark harness: builds the wasm guests and the
 // `leptoskit_bench` binary for the host or a device target, runs it — on the
-// host directly, on an iOS simulator or Android emulator through
-// `leptoskit test run` — and writes one BenchmarkRun JSON.
+// host directly, on an Android device or emulator through adb, on a booted
+// iOS simulator through `simctl spawn` — and writes one BenchmarkRun JSON.
 //
 // Usage:
 //   deno run -A benchmarks/scripts/native_bench.ts --out run.json \
 //     [--repo <checkout>] [--platform host|ios|android] [--device <udid|serial>] \
-//     [--cli <leptoskit binary>] [--runs 15] [--warmup 2] [--subject native-host] \
+//     [--runs 15] [--warmup 2] [--subject native-host] \
 //     [--android-ndk <dir>] [--android-arch aarch64|x86_64]
 //
-// Comparing two checkouts on the host:
+// `--build-only` builds every binary and stops, so a CI job can compile
+// before it boots an emulator and measure after.
+//
+// Comparing two checkouts, on any platform:
 //   deno run -A benchmarks/scripts/native_bench.ts --out head.json --subject head \
 //     --base-repo <base checkout> --base-out base.json [--rounds 5]
 //
@@ -26,6 +29,7 @@
 // macOS, the system LLVM's on Linux (`LIBCLANG_PATH` overrides discovery).
 
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
 	aggregate,
@@ -179,6 +183,19 @@ function findNdk(explicit: string | undefined): string {
 	return `${sdk}/ndk/${versions[versions.length - 1]}`;
 }
 
+/**
+ * How the guests are compiled: the way `lk` builds an app's native guest for
+ * release (fat LTO, one codegen unit), so the interpreter runs the code an
+ * app ships. Cargo's default sixteen units also move a guest's instruction
+ * counts by a percent or two whenever an edit repartitions them.
+ */
+const GUEST_PROFILE = [
+	"--config",
+	"profile.release.lto=true",
+	"--config",
+	"profile.release.codegen-units=1",
+];
+
 /** Builds the guest and the bench in `repo`; returns the bench binary path. */
 function build(repo: string, target: Target, targetDir: string): string {
 	const cargoEnv = {
@@ -202,6 +219,7 @@ function build(repo: string, target: Target, targetDir: string): string {
 			"--release",
 			"--target",
 			"wasm32-unknown-unknown",
+			...GUEST_PROFILE,
 			...guests,
 		],
 		{ cwd: repo, env: cargoEnv },
@@ -287,6 +305,53 @@ function joinRuns(runs: BenchmarkRun[]): BenchmarkRun {
 	};
 }
 
+/** Runs a built bench binary with arguments and returns its run. */
+type Runner = (binary: string, args: string[]) => Promise<BenchmarkRun>;
+
+/** Runs the binary on this machine, writing its JSON to a scratch file. */
+function hostRunner(scratch: string): Runner {
+	let serial = 0;
+
+	return async (binary, args) => {
+		serial += 1;
+		const out = `${scratch}/run-${serial}.json`;
+		run([binary, ...args, "--out", out]);
+		return JSON.parse(await Deno.readTextFile(out)) as BenchmarkRun;
+	};
+}
+
+/**
+ * Pushes each binary to an Android device once and runs it there through
+ * adb; the JSON comes back on stdout between the bench's markers.
+ */
+function androidRunner(serial: string): Runner {
+	const adb = (args: string[]) => run(["adb", "-s", serial, ...args]);
+	const pushed = new Map<string, string>();
+	run(["adb", "-s", serial, "wait-for-device"]);
+
+	return (binary, args) => {
+		let remote = pushed.get(binary);
+
+		if (!remote) {
+			remote = `/data/local/tmp/leptoskit-bench-${pushed.size}`;
+			adb(["push", binary, remote]);
+			adb(["shell", `chmod 700 ${remote}`]);
+			pushed.set(binary, remote);
+		}
+
+		const stdout = adb(["shell", [remote, ...args].join(" ")]);
+		return Promise.resolve(JSON.parse(extractJson(stdout)) as BenchmarkRun);
+	};
+}
+
+/** Runs each binary inside a booted iOS simulator with `simctl spawn`. */
+function iosRunner(udid: string): Runner {
+	return (binary, args) => {
+		const stdout = run(["xcrun", "simctl", "spawn", udid, binary, ...args]);
+		return Promise.resolve(JSON.parse(extractJson(stdout)) as BenchmarkRun);
+	};
+}
+
 /**
  * Measures `head` and `base` in alternating rounds of `runs / rounds` samples
  * each, reversing the order every round so a steady drift in the runner's
@@ -294,32 +359,33 @@ function joinRuns(runs: BenchmarkRun[]): BenchmarkRun {
  */
 async function compare(
 	sides: { binary: string; subject: string; out: string }[],
+	runner: Runner,
 	runs: number,
 	warmup: number,
 	rounds: number,
+	only: string | undefined,
 ): Promise<void> {
 	const perRound = Math.ceil(runs / rounds);
 	const collected = sides.map((): BenchmarkRun[] => []);
-	const scratch = await Deno.makeTempDir({ prefix: "leptoskit-bench-pair-" });
 
 	for (let round = 0; round < rounds; round += 1) {
-		const order = round % 2 === 0 ? [0, 1] : [1, 0];
+		const order = sides.map((_, index) => index);
+
+		if (round % 2 === 1) order.reverse();
 
 		for (const index of order) {
 			const side = sides[index];
-			const out = `${scratch}/${side.subject}-${round}.json`;
-			run([
-				side.binary,
-				"--runs",
-				String(perRound),
-				"--warmup",
-				String(warmup),
-				"--subject",
-				side.subject,
-				"--out",
-				out,
-			]);
-			collected[index].push(JSON.parse(await Deno.readTextFile(out)));
+			collected[index].push(
+				await runner(side.binary, [
+					"--runs",
+					String(perRound),
+					"--warmup",
+					String(warmup),
+					"--subject",
+					side.subject,
+					...(only ? ["--only", only] : []),
+				]),
+			);
 		}
 	}
 
@@ -330,26 +396,26 @@ async function compare(
 		);
 		log(`wrote ${side.out} (${rounds} interleaved rounds)`);
 	}
-
-	await Deno.remove(scratch, { recursive: true });
 }
 
 async function main(): Promise<void> {
 	const args: CliArguments = parseArguments(Deno.args);
 	const out = requireString(args, "out");
-	const repo = optionalString(args, "repo") ?? REPO_ROOT;
+	const repo = resolve(optionalString(args, "repo") ?? REPO_ROOT);
 	const platform = (optionalString(args, "platform") ?? "host") as Platform;
 	const runs = optionalNumber(args, "runs") ?? 15;
 	const warmup = optionalNumber(args, "warmup") ?? 2;
 	const subject = optionalString(args, "subject") ?? `native-${platform}`;
 	const device = optionalString(args, "device");
+	const only = optionalString(args, "only");
+	// Absolute, because the bench's build script reads the guest paths from
+	// its own package directory.
+	const targetDir = resolve(
+		optionalString(args, "target-dir") ?? `${repo}/target`,
+	);
 
-	const cli = optionalString(args, "cli") ??
-		`${REPO_ROOT}/target/release/leptoskit`;
-	const targetDir = optionalString(args, "target-dir") ?? `${repo}/target`;
-
-	if (platform !== "host" && optionalString(args, "base-repo")) {
-		fail("--base-repo compares on the host only");
+	if (platform !== "host" && !device && !args.flags.has("build-only")) {
+		fail(`--device is required for --platform ${platform}`);
 	}
 
 	const target = platform === "ios"
@@ -363,86 +429,50 @@ async function main(): Promise<void> {
 				| undefined) ?? "aarch64",
 		)
 		: hostTarget();
-	const binary = build(repo, target, targetDir);
-	const benchArgs = [
-		"--runs",
-		String(runs),
-		"--warmup",
-		String(warmup),
-		"--subject",
-		subject,
-	];
+	const sides = [{ binary: build(repo, target, targetDir), subject, out }];
+	const baseRepoArgument = optionalString(args, "base-repo");
+	const baseRepo = baseRepoArgument ? resolve(baseRepoArgument) : undefined;
 
-	if (platform === "host") {
-		const baseRepo = optionalString(args, "base-repo");
-
-		if (baseRepo) {
-			const baseBinary = build(
+	if (baseRepo) {
+		sides.push({
+			binary: build(
 				baseRepo,
 				target,
-				optionalString(args, "base-target-dir") ?? `${baseRepo}/target`,
-			);
-			await compare(
-				[
-					{ binary, subject, out },
-					{
-						binary: baseBinary,
-						subject: optionalString(args, "base-subject") ?? "base",
-						out: requireString(args, "base-out"),
-					},
-				],
-				runs,
-				warmup,
-				optionalNumber(args, "rounds") ?? 5,
-			);
+				resolve(
+					optionalString(args, "base-target-dir") ?? `${baseRepo}/target`,
+				),
+			),
+			subject: optionalString(args, "base-subject") ?? "base",
+			out: requireString(args, "base-out"),
+		});
+	}
 
-			return;
-		}
-
-		run([binary, ...benchArgs, "--out", out]);
-		log(`wrote ${out}`);
-
+	// CI builds before the emulator boots, then measures once it has: the
+	// second build finds nothing to do.
+	if (args.flags.has("build-only")) {
+		log(`built ${sides.map((side) => side.binary).join(", ")}`);
 		return;
 	}
 
-	if (!device) {
-		fail(`--device is required for --platform ${platform}`);
+	const scratch = await Deno.makeTempDir({ prefix: "leptoskit-bench-" });
+	const runner = platform === "android"
+		? androidRunner(device!)
+		: platform === "ios"
+		? iosRunner(device!)
+		: hostRunner(scratch);
+
+	try {
+		await compare(
+			sides,
+			runner,
+			runs,
+			warmup,
+			baseRepo ? optionalNumber(args, "rounds") ?? 5 : 1,
+			only,
+		);
+	} finally {
+		await Deno.remove(scratch, { recursive: true });
 	}
-
-	const artifacts = await Deno.makeTempDir({
-		prefix: "leptoskit-bench-device-",
-	});
-	run([
-		cli,
-		"test",
-		"run",
-		"--platform",
-		platform,
-		"--device",
-		device,
-		"--binary",
-		binary,
-		"--artifacts",
-		artifacts,
-		"--",
-		...benchArgs,
-	]);
-	// The runner writes one directory per run with the test step's stdout log.
-	let stdout = "";
-
-	for (const runDir of Deno.readDirSync(artifacts)) {
-		for (const entry of Deno.readDirSync(`${artifacts}/${runDir.name}`)) {
-			if (entry.name.endsWith("-test.stdout.log")) {
-				stdout += await Deno.readTextFile(
-					`${artifacts}/${runDir.name}/${entry.name}`,
-				);
-			}
-		}
-	}
-
-	await Deno.writeTextFile(out, extractJson(stdout) + "\n");
-	await Deno.remove(artifacts, { recursive: true });
-	log(`wrote ${out} (${platform}, device ${device})`);
 }
 
 await main();

@@ -308,25 +308,19 @@ fn params(signature: &syn::Signature) -> Vec<Param> {
 	signature
 		.inputs
 		.iter()
-		.map(|input| {
-			match input {
-				syn::FnArg::Typed(typed) => {
-					Param {
-						name: match typed.pat.as_ref() {
-							syn::Pat::Ident(ident) => ident.ident.to_string(),
-							pattern => quote::ToTokens::to_token_stream(pattern).to_string(),
-						},
+		.map(|input| match input {
+			syn::FnArg::Typed(typed) => Param {
+				name: match typed.pat.as_ref() {
+					syn::Pat::Ident(ident) => ident.ident.to_string(),
+					pattern => quote::ToTokens::to_token_stream(pattern).to_string(),
+				},
 
-						by_ref: matches!(typed.ty.as_ref(), Type::Reference(_)),
-					}
-				}
-				syn::FnArg::Receiver(_) => {
-					Param {
-						name: "self".to_owned(),
-						by_ref: true,
-					}
-				}
-			}
+				by_ref: matches!(typed.ty.as_ref(), Type::Reference(_)),
+			},
+			syn::FnArg::Receiver(_) => Param {
+				name: "self".to_owned(),
+				by_ref: true,
+			},
 		})
 		.collect()
 }
@@ -391,15 +385,13 @@ fn field_kind(field: &syn::Field) -> Result<FieldKind, Problem> {
 	match (wrapper_name(&field.ty), default) {
 		(Some("Option"), false) => Ok(FieldKind::Optional),
 		(Some("Vec"), false) => Ok(FieldKind::Many),
-		(Some(wrapper), true) => {
-			Err((
-				Some(field.ty.span().start().line),
-				format!(
-					"`#[route(default)]` is for required values; an empty `{wrapper}` is already \
+		(Some(wrapper), true) => Err((
+			Some(field.ty.span().start().line),
+			format!(
+				"`#[route(default)]` is for required values; an empty `{wrapper}` is already \
 					 the default"
-				),
-			))
-		}
+			),
+		)),
 		(_, true) => Ok(FieldKind::OneOrDefault),
 		(_, false) => Ok(FieldKind::One),
 	}

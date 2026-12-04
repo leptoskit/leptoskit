@@ -11,9 +11,11 @@
 //! [`Element::text_from`](crate::Element::text_from) and
 //! [`Element::background_from`](crate::Element::background_from) bind one
 //! element's value to a closure that reads a [`RwSignal`]. The host keeps the
-//! node; a refresh reads each binding, sends the nodes whose value actually
-//! changed, and commits once. The change is proportional to the nodes that
-//! changed, and the application writes its state the way it does on the web.
+//! node; a refresh reads again the bindings whose signals changed, sends the
+//! nodes whose value actually changed, and commits once. The change is
+//! proportional to the nodes that changed, and the application writes its
+//! state the way it does on the web. A binding follows the signals it reads:
+//! state kept outside one reaches the screen when the view is built again.
 
 #![allow(
 	clippy::missing_const_for_thread_local,
@@ -26,22 +28,46 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-pub use reactive_graph::signal::RwSignal;
-pub use reactive_graph::traits::Get;
-pub use reactive_graph::traits::GetUntracked;
-pub use reactive_graph::traits::Set;
-pub use reactive_graph::traits::Update;
-pub use reactive_graph::traits::With;
-pub use reactive_graph::traits::WithUntracked;
+pub use leptoskit_reactive::ArcMemo;
+pub use leptoskit_reactive::ArcReadSignal;
+pub use leptoskit_reactive::ArcRwSignal;
+pub use leptoskit_reactive::ArcTrigger;
+pub use leptoskit_reactive::ArcWriteSignal;
+pub use leptoskit_reactive::Dispose;
+pub use leptoskit_reactive::Effect;
+pub use leptoskit_reactive::Get;
+pub use leptoskit_reactive::GetUntracked;
+pub use leptoskit_reactive::GetValue;
+pub use leptoskit_reactive::Memo;
+pub use leptoskit_reactive::Notify;
+pub use leptoskit_reactive::Owner;
+pub use leptoskit_reactive::ReadSignal;
+pub use leptoskit_reactive::RenderEffect;
+pub use leptoskit_reactive::RwSignal;
+pub use leptoskit_reactive::Set;
+pub use leptoskit_reactive::SetValue;
+pub use leptoskit_reactive::Signal;
+pub use leptoskit_reactive::StoredValue;
+pub use leptoskit_reactive::Track;
+pub use leptoskit_reactive::Trigger;
+pub use leptoskit_reactive::Update;
+pub use leptoskit_reactive::UpdateValue;
+pub use leptoskit_reactive::With;
+pub use leptoskit_reactive::WithUntracked;
+pub use leptoskit_reactive::WithValue;
+pub use leptoskit_reactive::WriteSignal;
+pub use leptoskit_reactive::batch;
+pub use leptoskit_reactive::expect_context;
+pub use leptoskit_reactive::on_cleanup;
+pub use leptoskit_reactive::provide_context;
+pub use leptoskit_reactive::signal;
+pub use leptoskit_reactive::untrack;
+pub use leptoskit_reactive::use_context;
 
 use crate::Element;
 use crate::props::Color;
 
 thread_local! {
-	/// How many guest renders are on the stack. A binding read inside one does
-	/// not subscribe the screen: the refresh visits bindings on its own, and a
-	/// subscription here would rebuild the screen to change a label.
-	static GUEST_RENDER: Cell<u32> = const { Cell::new(0) };
 	/// How many render scopes that will immediately evaluate `For`/`Show`
 	/// regions themselves are on the stack, so `region_element` skips its
 	/// eager fallback evaluation and avoids building every row twice.
@@ -53,19 +79,16 @@ thread_local! {
 /// Renderers that evaluate `element.region` themselves (the native guest tree
 /// and the web renderer) wrap tree construction in this scope so each region
 /// builds its children once instead of twice.
-#[cfg_attr(
-	not(feature = "web"),
-	allow(dead_code, reason = "only the web renderer calls this directly")
-)]
-pub(crate) fn defer_regions_scope<T>(build: impl FnOnce() -> T) -> T {
+#[doc(hidden)]
+pub fn defer_regions_scope<T>(build: impl FnOnce() -> T) -> T {
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_add(1)));
 	let value = build();
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_sub(1)));
 	value
 }
 
-/// Runs `build` as a guest render, so binding reads stay untracked and regions
-/// defer evaluation until the guest tree subscribes them.
+/// Runs `build` as a guest render, so regions defer evaluation until the
+/// guest tree subscribes them.
 ///
 /// Only the guest runtime calls it. A non-guest build has no guest modules, so
 /// the function looks unused there.
@@ -74,26 +97,20 @@ pub(crate) fn defer_regions_scope<T>(build: impl FnOnce() -> T) -> T {
 	allow(dead_code, reason = "only the wasm guest runtime calls this")
 )]
 pub(crate) fn guest_render_scope<T>(build: impl FnOnce() -> T) -> T {
-	GUEST_RENDER.with(|depth| depth.set(depth.get().saturating_add(1)));
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_add(1)));
 	let value = build();
 	DEFER_REGIONS.with(|depth| depth.set(depth.get().saturating_sub(1)));
-	GUEST_RENDER.with(|depth| depth.set(depth.get().saturating_sub(1)));
 	value
 }
 
-/// The current value of a binding.
+/// The value of a binding when its element is built.
 ///
-/// Outside a guest render the read is tracked, which is how the web renderer
-/// hears that the screen depends on the signal. Inside one it is not: the
-/// guest refreshes bindings itself, and the screen subscribes only to signals
-/// it reads directly.
+/// The read is untracked: each renderer subscribes the bound node itself (the
+/// guest refreshes its bindings, the web renderer rewrites the node), so the
+/// screen subscribes only to signals it reads directly, and changing a label
+/// does not rebuild the screen around it.
 pub(crate) fn read_binding<T>(binding: &Binding<T>) -> T {
-	if GUEST_RENDER.with(Cell::get) > 0 {
-		reactive_graph::graph::untrack(|| binding.read())
-	} else {
-		binding.read()
-	}
+	untrack(|| binding.read())
 }
 
 /// A value read from application state on demand.
@@ -111,6 +128,16 @@ impl<T> Binding<T> {
 	/// The current value.
 	pub fn read(&self) -> T {
 		(self.0)()
+	}
+
+	/// Whether `other` is this binding, rather than one made by another
+	/// build of the same element.
+	#[cfg_attr(
+		not(all(feature = "guest", any(target_arch = "wasm32", test))),
+		allow(dead_code, reason = "only the wasm guest runtime calls this")
+	)]
+	pub(crate) fn same(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.0, &other.0)
 	}
 }
 
@@ -147,17 +174,25 @@ impl Bindings {
 	}
 }
 
+/// What a [`Region`] runs to build its children, each with the key it is
+/// reused by.
+pub(crate) type RegionRender = Arc<Box<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>>;
+
 /// A container whose children are rebuilt when the signals `render` reads
 /// change. The guest patches that container; the rest of the screen stays.
+///
+/// The closure sits behind one more box so that the region is a thin
+/// pointer: every element has room for one, and a wide pointer would make
+/// each element 8 bytes larger.
 #[derive(Clone)]
 pub(crate) struct Region {
-	render: Arc<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>,
+	render: RegionRender,
 }
 
 impl Region {
 	fn new(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'static) -> Self {
 		Self {
-			render: Arc::new(render),
+			render: Arc::new(Box::new(render)),
 		}
 	}
 
@@ -174,7 +209,7 @@ impl Region {
 		not(all(feature = "guest", any(target_arch = "wasm32", test))),
 		allow(dead_code, reason = "only the wasm guest runtime calls this")
 	)]
-	pub(crate) fn into_render(self) -> Arc<dyn Fn() -> Vec<(u64, Element)> + Send + Sync> {
+	pub(crate) fn into_render(self) -> RegionRender {
 		self.render
 	}
 }
@@ -194,7 +229,7 @@ fn region_element(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'stat
 	let mut element = Element::view();
 
 	if DEFER_REGIONS.with(Cell::get) == 0 {
-		let initial = reactive_graph::graph::untrack(|| region.render());
+		let initial = untrack(|| region.render());
 		element.children = initial.into_iter().map(|(_, child)| child).collect();
 	}
 

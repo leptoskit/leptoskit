@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 use std::fmt::Display;
 
-use reactive_graph::prelude::*;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::prelude::*;
 
 /// Convert a reactive value to its display representation.
 pub fn use_to_string<T>(value: impl With<Value = T> + Send + Sync + 'static) -> Signal<String>

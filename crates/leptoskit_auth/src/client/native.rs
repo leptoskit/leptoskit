@@ -240,11 +240,9 @@ impl Http for Plugin {
 			let headers = request
 				.headers()
 				.into_iter()
-				.map(|(name, value)| {
-					Header {
-						name: name.to_owned(),
-						value: value.as_bytes().to_vec(),
-					}
+				.map(|(name, value)| Header {
+					name: name.to_owned(),
+					value: value.as_bytes().to_vec(),
 				})
 				.collect();
 			let plugin = HttpClient::connect().map_err(http_failed)?;
@@ -275,21 +273,17 @@ fn http_failed(failure: leptoskit_bridge::Error) -> ErrorResponse {
 	use leptoskit_bridge::Error;
 
 	match failure {
-		Error::Unavailable => {
-			error(
-				"config",
-				"sign-in needs the HTTP plugin, which this build doesn't have: grant \"http\" in \
+		Error::Unavailable => error(
+			"config",
+			"sign-in needs the HTTP plugin, which this build doesn't have: grant \"http\" in \
 				 `[native] plugins` (the Linux, Windows, and terminal runners can't host plugins \
 				 yet)",
-			)
-		}
-		Error::PermissionDenied => {
-			error(
-				"config",
-				"the HTTP plugin doesn't allow the server's origin: add it to \
+		),
+		Error::PermissionDenied => error(
+			"config",
+			"the HTTP plugin doesn't allow the server's origin: add it to \
 				 `[native.plugin-options.http] origins`",
-			)
-		}
+		),
 		_ => error("network", "couldn't reach the server; try again"),
 	}
 }
@@ -314,14 +308,12 @@ mod keychain {
 
 	fn failed(failure: leptoskit_bridge::Error) -> ErrorResponse {
 		match failure {
-			leptoskit_bridge::Error::Unavailable => {
-				error(
-					"config",
-					"sign-in needs the secure store, which this build doesn't have: grant \
+			leptoskit_bridge::Error::Unavailable => error(
+				"config",
+				"sign-in needs the secure store, which this build doesn't have: grant \
 					 \"secure-store\" in `[native] plugins` (the Linux, Windows, and terminal \
 					 runners can't host plugins yet)",
-				)
-			}
+			),
 			_ => error("storage", "couldn't use the device's secure store"),
 		}
 	}
@@ -393,18 +385,14 @@ mod system {
 		match failure {
 			Error::Cancelled => error("cancelled", "it was closed before it finished"),
 			Error::Busy => error("cancelled", "another sign-in is already open"),
-			Error::Unavailable => {
-				error(
-					"unsupported",
-					"this device can't do that; sign in another way",
-				)
-			}
-			Error::PermissionDenied => {
-				error(
-					"config",
-					"the plugin isn't granted that; check `[native] plugins`",
-				)
-			}
+			Error::Unavailable => error(
+				"unsupported",
+				"this device can't do that; sign in another way",
+			),
+			Error::PermissionDenied => error(
+				"config",
+				"the plugin isn't granted that; check `[native] plugins`",
+			),
 			_ => error(otherwise, "the device couldn't finish it; try again"),
 		}
 	}

@@ -17,6 +17,7 @@ use crate::NewPushedRequest;
 use crate::PushedAuthorization;
 use crate::PushedRequest;
 use crate::Result;
+use crate::authorize::LOGIN_AFTER_LIFETIME;
 use crate::clients::redirect_matches;
 use crate::secrets;
 
@@ -83,6 +84,8 @@ impl Idp {
 		let handle = secrets::token()?;
 		let stored = AuthorizeRequest {
 			client_id: Some(client_id),
+			// Only this server says when someone was asked to sign in again.
+			login_after: None,
 			..request.clone()
 		};
 
@@ -133,26 +136,51 @@ impl Idp {
 		}))
 	}
 
-	/// A pushed `prompt=login` comes back from signing in as a five-minute
-	/// `max_age`, so it doesn't ask again forever.
-	pub(crate) async fn settle_pushed_prompt(&self, pushed: Id<PushedRequest>) -> Result<()> {
+	/// Asks for a pushed request to be signed in to again: its row keeps
+	/// `login_after`, the moment it asked, so any sign-in since satisfies
+	/// it and none from before does. A pushed `prompt=login` (`login`)
+	/// also comes back as a five-minute `max_age`, or the app's own when
+	/// it's shorter. The row lives at least as long as the `login_after`.
+	///
+	/// Returns the `max_age` and `login_after` it now holds, for the way
+	/// back to repeat to your sign-in page, or `None` when the row is gone.
+	pub(crate) async fn settle_pushed_prompt(
+		&self,
+		pushed: Id<PushedRequest>,
+		login: bool,
+	) -> Result<Option<(Option<String>, String)>> {
 		let Some(row) = PushedRequest::find(&self.inner.db, pushed).await? else {
-			return Ok(());
+			return Ok(None);
 		};
 		let Ok(mut request) = serde_json::from_value::<AuthorizeRequest>(row.request.0) else {
-			return Ok(());
+			return Ok(None);
 		};
-		request.prompt = None;
-		request.max_age = Some("300".into());
 
-		if let Ok(request) = serde_json::to_value(&request) {
-			PushedRequest::update()
-				.filter(|candidate| candidate.id.eq(pushed))
-				.set(|candidate| candidate.request, Json(request))
-				.run(&self.inner.db)
-				.await?;
+		if login {
+			let asked = request
+				.max_age
+				.as_deref()
+				.and_then(|max_age| max_age.parse::<i64>().ok())
+				.filter(|max_age| *max_age >= 0);
+			request.prompt = None;
+			request.max_age = Some(crate::authorize::settled_max_age(asked));
 		}
 
-		Ok(())
+		request.login_after = None;
+		let login_after = self.seal_login_after(&request)?;
+		request.login_after = Some(login_after.clone());
+		let stored = serde_json::to_value(&request)
+			.map_err(|_| IdpError::invalid_request("the request can't be kept"))?;
+		let expires_at = row
+			.expires_at
+			.max(leptoskit_db::now() + chrono::TimeDelta::seconds(LOGIN_AFTER_LIFETIME));
+		PushedRequest::update()
+			.filter(|candidate| candidate.id.eq(pushed))
+			.set(|candidate| candidate.request, Json(stored))
+			.set(|candidate| candidate.expires_at, expires_at)
+			.run(&self.inner.db)
+			.await?;
+
+		Ok(Some((request.max_age, login_after)))
 	}
 }

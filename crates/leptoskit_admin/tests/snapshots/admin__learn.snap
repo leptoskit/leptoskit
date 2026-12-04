@@ -7,9 +7,9 @@ main [main]
   "Learn"
   "Short lessons that check your real project, not a quiz."
   div [progress-mark] role=img label="Your mark: 0 of 3 pieces"
-  "1 down. 10 to go."
+  "1 down. 16 to go."
   span [progress]
-    "Finish a track and a piece of the mark lands. Analytics 0 of 6 · Infrastructure 1 of 5"
+    "Finish a track and a piece of the mark lands. Analytics 0 of 6 · Infrastructure 1 of 5 · Notifications 0 of 6"
   div [up-next]
     "Up next"
     "5 min · Infrastructure"
@@ -55,6 +55,40 @@ main [main]
       "Check: you read a query's SQL in its Workings"
       "3 min"
     "These lessons check your real analytics, which the admin can't read: either no analytics service is connected, or it didn't answer. Analytics says which."
+    div [learn-notifications]
+      "Notifications"
+      "0/6"
+      a [lesson:write-a-draft] label="Write a draft: to do" href=/_leptoskit/admin/learn/notifications/write-a-draft
+        "○"
+        "Write a draft"
+        "Check: a draft of yours has a title"
+        "4 min"
+      a [lesson:address-it] label="Address it: to do" href=/_leptoskit/admin/learn/notifications/address-it
+        "○"
+        "Address it"
+        "Check: a draft of yours has an audience"
+        "4 min"
+      a [lesson:read-the-workings] label="Read its Workings: to do" href=/_leptoskit/admin/learn/notifications/read-the-workings
+        "○"
+        "Read its Workings"
+        "Check: you opened a notification's Workings"
+        "3 min"
+      a [lesson:test-on-your-device] label="Send a test to your own device: to do" href=/_leptoskit/admin/learn/notifications/test-on-your-device
+        "○"
+        "Send a test to your own device"
+        "Check: you sent a test to your own device"
+        "3 min"
+      a [lesson:schedule-or-launch] label="Schedule or send it: to do" href=/_leptoskit/admin/learn/notifications/schedule-or-launch
+        "○"
+        "Schedule or send it"
+        "Check: you launched a campaign"
+        "5 min"
+      a [lesson:read-the-results] label="Read its results: to do" href=/_leptoskit/admin/learn/notifications/read-the-results
+        "○"
+        "Read its results"
+        "Check: you read a send's results"
+        "4 min"
+      "These lessons check your real notifications, and the admin isn't connected to a notifications service: set LEPTOSKIT_SERVICE_NOTIFICATIONS_URL and LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN where it runs."
     "Infrastructure"
     "1/5"
     a [lesson:what-infra-describes] label="What [infra] describes: done" href=/_leptoskit/admin/learn/infrastructure/what-infra-describes

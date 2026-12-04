@@ -253,11 +253,9 @@ pub(crate) fn conjunction(conditions: impl IntoIterator<Item = Option<Expr>>) ->
 /// `column IS NULL`, for a table that soft-deletes into `column`, unless
 /// the read keeps deleted rows.
 pub(crate) fn not_deleted(column: Option<&'static str>, with_deleted: bool) -> Option<Expr> {
-	column.filter(|_| !with_deleted).map(|column| {
-		Expr::Null {
-			column,
-			negated: false,
-		}
+	column.filter(|_| !with_deleted).map(|column| Expr::Null {
+		column,
+		negated: false,
 	})
 }
 
@@ -288,14 +286,12 @@ pub(crate) fn decorrelate(condition: &Expr) -> Expr {
 			comparison,
 			table,
 			other,
-		} => {
-			Expr::Correlated {
-				column,
-				comparison: *comparison,
-				table: table.clone(),
-				other,
-			}
-		}
+		} => Expr::Correlated {
+			column,
+			comparison: *comparison,
+			table: table.clone(),
+			other,
+		},
 		Expr::And(left, right) => decorrelate(left) & decorrelate(right),
 		Expr::Or(left, right) => decorrelate(left) | decorrelate(right),
 		Expr::Not(inner) => !decorrelate(inner),
@@ -482,13 +478,11 @@ mod tests {
 
 	#[test]
 	fn other_rows_columns_become_correlated_wherever_they_are() {
-		let other = || {
-			Expr::CompareColumn {
-				column: "floor",
-				comparison: Comparison::Less,
-				table: rooms(),
-				other: "floor",
-			}
+		let other = || Expr::CompareColumn {
+			column: "floor",
+			comparison: Comparison::Less,
+			table: rooms(),
+			other: "floor",
 		};
 		let correlated = Expr::Correlated {
 			column: "floor",
@@ -538,15 +532,13 @@ mod tests {
 		let image = |floor: i64| {
 			serde_json::Map::from_iter([("floor".to_owned(), serde_json::json!(floor))])
 		};
-		let change = |op, old: Option<i64>, new: Option<i64>| {
-			Change {
-				table: rooms(),
-				op,
-				key: vec!["1".to_owned()],
-				old: old.map(image),
-				new: new.map(image),
-				changed: Vec::new(),
-			}
+		let change = |op, old: Option<i64>, new: Option<i64>| Change {
+			table: rooms(),
+			op,
+			key: vec!["1".to_owned()],
+			old: old.map(image),
+			new: new.map(image),
+			changed: Vec::new(),
 		};
 
 		assert!(entry.could_change(&change(ChangeOp::Insert, None, Some(3)), Dialect::Sqlite));
@@ -585,15 +577,13 @@ mod tests {
 	#[test]
 	fn only_a_write_to_the_reads_own_table_can_change_it() {
 		let image = || serde_json::Map::from_iter([("floor".to_owned(), serde_json::json!(1))]);
-		let change = |table: TableName| {
-			crate::live::Change {
-				table,
-				op: ChangeOp::Insert,
-				key: vec!["1".to_owned()],
-				old: None,
-				new: Some(image()),
-				changed: Vec::new(),
-			}
+		let change = |table: TableName| crate::live::Change {
+			table,
+			op: ChangeOp::Insert,
+			key: vec!["1".to_owned()],
+			old: None,
+			new: Some(image()),
+			changed: Vec::new(),
 		};
 
 		let entry = ReadEntry::new(rooms(), ReadKind::Rows, Expr::always());

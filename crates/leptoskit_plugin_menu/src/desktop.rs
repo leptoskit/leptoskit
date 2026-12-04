@@ -272,35 +272,31 @@ impl DesktopMenu {
 				label,
 				enabled,
 				accelerator,
-			} => {
-				(
-					id,
-					Box::new(muda::MenuItem::with_id(
-						format!("leptoskit.menu.{serial}.{id}"),
-						label,
-						*enabled,
-						parse(accelerator.as_deref())?,
-					)),
-				)
-			}
+			} => (
+				id,
+				Box::new(muda::MenuItem::with_id(
+					format!("leptoskit.menu.{serial}.{id}"),
+					label,
+					*enabled,
+					parse(accelerator.as_deref())?,
+				)),
+			),
 			Item::Check {
 				id,
 				label,
 				enabled,
 				checked,
 				accelerator,
-			} => {
-				(
-					id,
-					Box::new(muda::CheckMenuItem::with_id(
-						format!("leptoskit.menu.{serial}.{id}"),
-						label,
-						*enabled,
-						*checked,
-						parse(accelerator.as_deref())?,
-					)),
-				)
-			}
+			} => (
+				id,
+				Box::new(muda::CheckMenuItem::with_id(
+					format!("leptoskit.menu.{serial}.{id}"),
+					label,
+					*enabled,
+					*checked,
+					parse(accelerator.as_deref())?,
+				)),
+			),
 			Item::Radio {
 				id,
 				label,
@@ -308,18 +304,16 @@ impl DesktopMenu {
 				selected,
 				accelerator,
 				..
-			} => {
-				(
-					id,
-					Box::new(muda::CheckMenuItem::with_id(
-						format!("leptoskit.menu.{serial}.{id}"),
-						label,
-						*enabled,
-						*selected,
-						parse(accelerator.as_deref())?,
-					)),
-				)
-			}
+			} => (
+				id,
+				Box::new(muda::CheckMenuItem::with_id(
+					format!("leptoskit.menu.{serial}.{id}"),
+					label,
+					*enabled,
+					*selected,
+					parse(accelerator.as_deref())?,
+				)),
+			),
 			Item::Predefined { role, label } => {
 				return Ok(Box::new(predefined_item(*role, label.as_deref())));
 			}
@@ -479,10 +473,8 @@ mod tests {
 		)
 		.unwrap();
 		assert_eq!(menu.native_menu().items().len(), 3);
-		let event = |id: &str| {
-			muda::MenuEvent {
-				id: menu.local[id].clone().into(),
-			}
+		let event = |id: &str| muda::MenuEvent {
+			id: menu.local[id].clone().into(),
 		};
 
 		assert_eq!(

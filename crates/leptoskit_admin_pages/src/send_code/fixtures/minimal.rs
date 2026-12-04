@@ -1,0 +1,30 @@
+call_as_app(leptoskit_notifications::Send {
+    idempotency_key: "campaign:7d0c6f0e-4b8a-4e8e-9d55-0b5d1f2b9c11:r3".into(),
+    spec: leptoskit_notifications::SendSpec {
+        category: "news".into(),
+        title: "Half price today".into(),
+        body: "Everything in the shop, today only.".into(),
+        data: None,
+        visible_at: None,
+        expires_at: None,
+        options: leptoskit_notifications::MessageOptions {
+            kind: leptoskit_notifications::MessageKind::Notification,
+            priority: None,
+            image: None,
+            sound: None,
+            badge: None,
+            link: None,
+            collapse_key: None,
+            push_ttl: None,
+            android: None,
+            apple: None,
+            web: None,
+        },
+        variants: std::collections::BTreeMap::new(),
+        local_time: None,
+        label: None,
+    },
+    target: leptoskit_notifications::SendTarget::Topic("news".into()),
+    validate_only: false,
+})
+.await?

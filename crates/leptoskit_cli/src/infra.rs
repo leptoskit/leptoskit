@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
 
-mod analytics;
+pub(crate) mod apm;
 pub(crate) mod approvals;
 mod build;
 mod ci;
@@ -60,8 +60,11 @@ pub enum InfraCommand {
 	},
 	/// Reproduce and package a backend without rebuilding it in the image.
 	BuildVerified(Box<verified::Args>),
-	/// Queries read-only JSON evidence from one app instance, not a fleet
+	/// Queries read-only APM evidence from one app instance, not a fleet
 	/// total.
+	Apm,
+	/// The old name of `apm`, accepted until the next release.
+	#[command(hide = true)]
 	Analytics,
 	/// Prints the versioned capability catalog, enabled plugins and bindings as
 	/// JSON.
@@ -177,8 +180,7 @@ impl InfraCommand {
 		matches!(
 			self,
 			Self::Generate { .. }
-				| Self::Plan
-				| Self::Apply { .. }
+				| Self::Plan | Self::Apply { .. }
 				| Self::Output
 				| Self::Status
 				| Self::Unlock { .. }
@@ -310,7 +312,14 @@ fn run_managed(command: InfraCommand, config: &LeptoskitConfig, root: &Path) -> 
 		InfraCommand::Release { command } => graph::release::run(root, config, &command),
 		InfraCommand::Graph { unit } => graph::print(config, &unit),
 		InfraCommand::BuildVerified(args) => verified::run(&args),
-		InfraCommand::Analytics => analytics::query(infra),
+		InfraCommand::Apm => apm::query(infra),
+		InfraCommand::Analytics => {
+			eprintln!(
+				"warning: `lk infra analytics` is now `lk infra apm`; the old name works until \
+				 the next release"
+			);
+			apm::query(infra)
+		}
 		InfraCommand::Plugins => {
 			println!(
 				"{}",
@@ -617,6 +626,10 @@ fn settings(config: &LeptoskitConfig) -> Result<&InfraConfig> {
 
 	if let Some(problem) = infra.problem() {
 		anyhow::bail!(problem);
+	}
+
+	if let Some(renamed) = infra.plugins.renamed() {
+		eprintln!("warning: {renamed}");
 	}
 
 	if infra.external.is_some() {
@@ -968,12 +981,10 @@ fn service_schemas(
 		// A service that keeps its tables some other way has no migrations,
 		// and so an empty history.
 		let schema = match &service.migrations {
-			Some(directory) if directory.is_dir() => {
-				leptoskit_db::load_migrations(directory)?
-					.iter()
-					.map(|m| (m.name.to_string(), m.checksum.to_string()))
-					.collect()
-			}
+			Some(directory) if directory.is_dir() => leptoskit_db::load_migrations(directory)?
+				.iter()
+				.map(|m| (m.name.to_string(), m.checksum.to_string()))
+				.collect(),
 			_ => Vec::new(),
 		};
 		schemas.insert(service.name.clone(), ServiceSchema::of(schema)?);

@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
+use leptoskit_native::Keyboard;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeEventSlot;
 use leptoskit_native::NativeSurface;
@@ -271,6 +272,91 @@ fn an_application_rewrite_replaces_the_draft() {
 	// The application keeps the raw draft but renders it uppercased.
 	assert_eq!(value.lock().unwrap().as_str(), "a");
 	assert!(sink.lines()[0].starts_with('A'));
+}
+
+/// A date or time field the application keeps in `value`.
+fn date_screen(
+	value: &Arc<Mutex<String>>,
+	keyboard: Keyboard,
+) -> impl FnMut() -> Element + 'static {
+	let value = Arc::clone(value);
+
+	move || {
+		let current = value.lock().unwrap().clone();
+		TextInput()
+			.keyboard(keyboard)
+			.min("2026-12-02T09:00")
+			.accessibility_label("When")
+			.value(current)
+			.on_change({
+				let value = Arc::clone(&value);
+				move |next: &str| next.clone_into(&mut value.lock().unwrap())
+			})
+			.class("w-20")
+	}
+}
+
+#[test]
+fn an_empty_date_field_shows_its_format() {
+	let value = shared(String::new());
+	let sink = session(date_screen(&value, Keyboard::DateTime), Vec::new(), 24, 2);
+
+	assert!(
+		sink.lines()[0].starts_with("YYYY-MM-DDTHH:MM"),
+		"{:?}",
+		sink.lines()
+	);
+}
+
+#[test]
+fn a_date_field_takes_only_the_characters_and_length_of_its_format() {
+	let value = shared(String::new());
+	let mut events = vec![plain(KeyCode::Tab)];
+	// Letters, spaces and slashes are refused; so is a character past the
+	// format's sixteen.
+	events.extend("2026-12-24xT18:30 /7".chars().map(char));
+	let sink = session(date_screen(&value, Keyboard::DateTime), events, 24, 2);
+
+	assert_eq!(value.lock().unwrap().as_str(), "2026-12-24T18:30");
+	assert!(sink.lines()[0].starts_with("2026-12-24T18:30"));
+	assert_eq!(
+		Keyboard::DateTime.check(&value.lock().unwrap(), Some("2026-12-02T09:00"), None),
+		Ok(())
+	);
+}
+
+#[test]
+fn a_date_and_a_time_field_refuse_each_others_separators() {
+	let date = shared(String::new());
+	let mut events = vec![plain(KeyCode::Tab)];
+	events.extend("2026:12-02T".chars().map(char));
+	session(date_screen(&date, Keyboard::Date), events, 24, 2);
+	assert_eq!(date.lock().unwrap().as_str(), "202612-02");
+
+	let time = shared(String::new());
+	let mut events = vec![plain(KeyCode::Tab)];
+	events.extend("09-:30:5".chars().map(char));
+	session(date_screen(&time, Keyboard::Time), events, 24, 2);
+	assert_eq!(time.lock().unwrap().as_str(), "09:30");
+}
+
+#[test]
+fn a_date_value_the_app_sets_round_trips_through_an_edit() {
+	let value = shared("2026-12-24T18:30".to_owned());
+	let sink = session(
+		date_screen(&value, Keyboard::DateTime),
+		vec![
+			plain(KeyCode::Tab),
+			plain(KeyCode::End),
+			plain(KeyCode::Backspace),
+			char('5'),
+		],
+		24,
+		2,
+	);
+
+	assert_eq!(value.lock().unwrap().as_str(), "2026-12-24T18:35");
+	assert!(sink.lines()[0].starts_with("2026-12-24T18:35"));
 }
 
 fn area_screen(

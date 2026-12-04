@@ -18,6 +18,11 @@
 			"executable": ".leptoskit/macos/App.app/Contents/MacOS/App",
 			"artifact": ".leptoskit/macos/App.app"
 		},
+		"linux": {
+			"build": "set -euo pipefail; root=\"$(git rev-parse --show-toplevel)\"; export CARGO_BUILD_JOBS=\"${CARGO_BUILD_JOBS:-4}\" CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none; cargo build --release --manifest-path \"$root/Cargo.toml\" -p leptoskit_cli --bin leptoskit; \"$root/target/release/leptoskit\" native build linux --release",
+			"executable": ".leptoskit/linux/app/arena",
+			"artifact": ".leptoskit/linux/app"
+		},
 		"web": {
 			"build": "set -euo pipefail; root=\"$(git rev-parse --show-toplevel)\"; export CARGO_BUILD_JOBS=\"${CARGO_BUILD_JOBS:-4}\" CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none; cargo build --release --manifest-path \"$root/Cargo.toml\" -p leptoskit_cli --bin leptoskit; \"$root/target/release/leptoskit\" build --platform web --release",
 			"dist": "dist"

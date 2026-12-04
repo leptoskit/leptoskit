@@ -432,18 +432,25 @@ fn wait_after_phase(
 			)?;
 		}
 		"30-database" => {
-			kubectl(
-				runner,
-				kubeconfig,
-				&[
-					"-n".into(),
-					"database".into(),
-					"wait".into(),
-					"--for=condition=Ready".into(),
-					"cluster/shared".into(),
-					"--timeout=600s".into(),
-				],
-			)?;
+			for shard in 1..=config.postgres.shards {
+				let cluster_name = if shard == 1 {
+					"shared".to_owned()
+				} else {
+					format!("shared-{shard}")
+				};
+				kubectl(
+					runner,
+					kubeconfig,
+					&[
+						"-n".into(),
+						"database".into(),
+						"wait".into(),
+						"--for=condition=Ready".into(),
+						format!("cluster/{cluster_name}"),
+						"--timeout=600s".into(),
+					],
+				)?;
+			}
 		}
 		"50-control-plane" => {
 			kubectl(

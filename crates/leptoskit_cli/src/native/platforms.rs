@@ -230,12 +230,10 @@ fn package_horizon(
 	let destination = match out {
 		Some(path) if path.is_absolute() => path.to_path_buf(),
 		Some(path) => root.join(path),
-		None => {
-			root.join(".leptoskit/horizon").join(format!(
-				"{}-{}-mhcp.zip",
-				config.app.name, config.app.version
-			))
-		}
+		None => root.join(".leptoskit/horizon").join(format!(
+			"{}-{}-mhcp.zip",
+			config.app.name, config.app.version
+		)),
 	};
 	let max_bytes = max_mb
 		.checked_mul(1024 * 1024)
@@ -301,11 +299,9 @@ pub fn package_horizon_dir(
 	if !report.is_valid() {
 		let messages: Vec<String> = report
 			.errors()
-			.map(|issue| {
-				match &issue.path {
-					Some(path) => format!("[{}] ({path}) {}", issue.code, issue.message),
-					None => format!("[{}] {}", issue.code, issue.message),
-				}
+			.map(|issue| match &issue.path {
+				Some(path) => format!("[{}] ({path}) {}", issue.code, issue.message),
+				None => format!("[{}] {}", issue.code, issue.message),
 			})
 			.collect();
 		anyhow::bail!(

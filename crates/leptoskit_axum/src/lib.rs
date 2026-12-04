@@ -118,12 +118,13 @@ impl ServeOptions {
 	}
 
 	fn socket_address(&self) -> Result<SocketAddr, ServeError> {
-		let ip = self.address.parse::<IpAddr>().map_err(|source| {
-			ServeError::InvalidAddress {
+		let ip = self
+			.address
+			.parse::<IpAddr>()
+			.map_err(|source| ServeError::InvalidAddress {
 				address: self.address.clone(),
 				source,
-			}
-		})?;
+			})?;
 		Ok(SocketAddr::new(ip, self.port))
 	}
 }
@@ -335,13 +336,11 @@ mod spa_fallback {
 
 				response
 			}
-			Err(_) => {
-				(
-					StatusCode::INTERNAL_SERVER_ERROR,
-					"could not read index.html",
-				)
-					.into_response()
-			}
+			Err(_) => (
+				StatusCode::INTERNAL_SERVER_ERROR,
+				"could not read index.html",
+			)
+				.into_response(),
 		}
 	}
 
@@ -506,6 +505,7 @@ pub async fn serve_listener_with(
 ) -> Result<(), ServeError> {
 	// Fails only when an executor is already set, which is the app's choice.
 	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	#[cfg(feature = "apm")]
 	let router = match leptoskit_apm::server::from_env()
 		.map_err(|error| ServeError::Serve(error.to_string()))?

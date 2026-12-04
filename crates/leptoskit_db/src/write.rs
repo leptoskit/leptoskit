@@ -120,11 +120,9 @@ async fn unique_slug<T: Table>(
 		.fetch(sql.finish())
 		.await?
 		.into_iter()
-		.filter_map(|row| {
-			match row.into_iter().next() {
-				Some(Value::Text(slug)) => Some(slug),
-				_ => None,
-			}
+		.filter_map(|row| match row.into_iter().next() {
+			Some(Value::Text(slug)) => Some(slug),
+			_ => None,
 		})
 		.collect();
 
@@ -193,15 +191,13 @@ fn unchanged<T: Table>(before: &[Value], after: &[Value], columns: &[&str]) -> R
 		.iter()
 		.find(|column| before[position::<T>(column)] != after[position::<T>(column)])
 	{
-		Some(column) => {
-			Err(DbError::ReadOnly {
-				table: T::flat_name(),
-				message: format!(
-					"a `before_write` hook changed `{column}`, which picks the `{}` row to write",
-					T::flat_name()
-				),
-			})
-		}
+		Some(column) => Err(DbError::ReadOnly {
+			table: T::flat_name(),
+			message: format!(
+				"a `before_write` hook changed `{column}`, which picks the `{}` row to write",
+				T::flat_name()
+			),
+		}),
 		None => Ok(()),
 	}
 }
@@ -516,12 +512,10 @@ fn upserted<T: Table>(old: &[Value], new: &[Value], target: &[&'static str]) -> 
 fn conflict_condition<T: Table>(values: &[Value], target: &[&'static str]) -> Expr {
 	let matches = target
 		.iter()
-		.map(|column| {
-			Expr::Compare {
-				column,
-				comparison: Comparison::Equal,
-				value: values[position::<T>(column)].clone(),
-			}
+		.map(|column| Expr::Compare {
+			column,
+			comparison: Comparison::Equal,
+			value: values[position::<T>(column)].clone(),
 		})
 		.reduce(|left, right| left & right)
 		.unwrap_or_else(Expr::never);
@@ -656,11 +650,9 @@ pub async fn save<T: Table>(connection: &impl Connection, row: &mut T) -> Result
 
 	let stored = match check {
 		None => write_save::<T>(connection, &values, None, false).await?,
-		Some(check) => {
-			atomically!(connection, |tx| {
-				checked_save::<T>(tx, &values, &check).await
-			})?
-		}
+		Some(check) => atomically!(connection, |tx| {
+			checked_save::<T>(tx, &values, &check).await
+		})?,
 	};
 
 	// The database recomputed its generated columns, so the row takes them,
@@ -1076,10 +1068,8 @@ fn insert_statement<T: Table>(sql: &mut Sql, values: Vec<Value>) {
 async fn returning<T: Table>(connection: &impl Connection, mut sql: Sql) -> Result<T> {
 	sql.push(" RETURNING ").columns(T::COLUMNS);
 	let row = connection.fetch(sql.finish()).await?.into_iter().next();
-	let row = row.ok_or_else(|| {
-		DbError::NotFound {
-			table: T::flat_name(),
-		}
+	let row = row.ok_or_else(|| DbError::NotFound {
+		table: T::flat_name(),
 	})?;
 	Ok(T::from_values(row)?)
 }

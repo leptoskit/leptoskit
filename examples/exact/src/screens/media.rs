@@ -14,21 +14,36 @@ pub fn Recorder() -> Element {
 	let on = recording.get();
 	let label = if on { "Stop" } else { "Record" };
 	let status = if on { "Recording" } else { "Ready" };
-	view! {
-		<Frame title="Recorder">
-			<Note text="The microphone, as a button. Nothing is written to disk." />
-			<Card>
-				<Text class="text-base font-semibold text-slate-900">{status}</Text>
-				<View class="flex-row gap-1 items-end h-8">
-					<View class="w-2 h-3 bg-indigo-500" />
-					<View class="w-2 h-6 bg-indigo-500" />
-					<View class="w-2 h-4 bg-indigo-500" />
-					<View class="w-2 h-7 bg-indigo-500" />
-				</View>
-				<Choice label=label on_press=move || recording.set(!on) />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Recorder")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("The microphone, as a button. Nothing is written to disk.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(Text(status).class("text-base font-semibold text-slate-900"))
+						.child(
+							View()
+								.class("flex-row gap-1 items-end h-8")
+								.child(View().class("w-2 h-3 bg-indigo-500"))
+								.child(View().class("w-2 h-6 bg-indigo-500"))
+								.child(View().class("w-2 h-4 bg-indigo-500"))
+								.child(View().class("w-2 h-7 bg-indigo-500")),
+						)
+						.child(
+							Choice::builder()
+								.label(label)
+								.on_press(move || recording.set(!on))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 /// Rotate and crop, as choices rather than a native gesture module.
@@ -38,19 +53,50 @@ pub fn PhotoEditor() -> Element {
 	let crop = remember(|| "Free");
 	let quarter = turns.get() % 4;
 	let frame = crop.get();
-	view! {
-		<Frame title="Photo editor">
-			<Note text="Rotate, then pick a crop. The picture is a stand-in." />
-			<View class="h-[180px] items-center justify-center rounded-xl bg-slate-200">
-				<Text class="text-sm text-slate-900">{format!("Turn {quarter} · {frame}")}</Text>
-			</View>
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="Rotate" on_press=move || turns.update(|value| *value += 1) />
-				<Choice label="Square" on_press=move || crop.set("Square") />
-				<Choice label="Wide" on_press=move || crop.set("Wide") />
-			</View>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Photo editor")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Rotate, then pick a crop. The picture is a stand-in.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("h-[180px] items-center justify-center rounded-xl bg-slate-200")
+						.child(
+							Text(format!("Turn {quarter} · {frame}"))
+								.class("text-sm text-slate-900"),
+						),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("Rotate")
+								.on_press(move || turns.update(|value| *value += 1))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Square")
+								.on_press(move || crop.set("Square"))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Wide")
+								.on_press(move || crop.set("Wide"))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 /// A clip that shrinks when the keyboard is open.
@@ -62,18 +108,45 @@ pub fn VideoPlayer() -> Element {
 	let keys = keyboard.get();
 	let stage = if keys { "h-[96px]" } else { "h-[200px]" };
 	let play_label = if play { "Pause" } else { "Play" };
-	view! {
-		<Frame title="Video player">
-			<Note text="The clip shrinks when the keyboard opens." />
-			<View class=format!("{stage} items-center justify-center rounded-xl bg-slate-900")>
-				<Text class="text-sm text-white">{if play { "Playing" } else { "Paused" }}</Text>
-			</View>
-			<View class="flex-row gap-2">
-				<Choice label=play_label on_press=move || playing.set(!play) />
-				<Choice label="Keyboard" on_press=move || keyboard.set(!keys) />
-			</View>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Video player")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("The clip shrinks when the keyboard opens.")
+						.build(),
+				)
+				.with(
+					View()
+						.class(format!(
+							"{stage} items-center justify-center rounded-xl bg-slate-900"
+						))
+						.child(
+							Text(if play { "Playing" } else { "Paused" })
+								.class("text-sm text-white"),
+						),
+				)
+				.with(
+					View()
+						.class("flex-row gap-2")
+						.child(
+							Choice::builder()
+								.label(play_label)
+								.on_press(move || playing.set(!play))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Keyboard")
+								.on_press(move || keyboard.set(!keys))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 /// Animated images and a keyframe you can start.
@@ -81,23 +154,39 @@ pub fn VideoPlayer() -> Element {
 pub fn MotionGallery() -> Element {
 	let playing = remember(|| false);
 	let on = playing.get();
-	view! {
-		<Frame title="Motion gallery">
-			<Note text="GIF, WebP, and a CSS keyframe, compared by playing one." />
-			<Card>
-				<Text class="text-sm text-slate-900">"GIF · a looping frame"</Text>
-				<Text class="text-sm text-slate-900">"WebP · one still, then motion"</Text>
-				<Text class="text-sm font-semibold text-slate-900">
-					{if on {
-						"Keyframe running"
-					} else {
-						"Keyframe resting"
-					}}
-				</Text>
-				<Choice label="Play keyframe" on_press=move || playing.set(true) />
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Motion gallery")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("GIF, WebP, and a CSS keyframe, compared by playing one.")
+						.build(),
+				)
+				.with(
+					Card()
+						.child(Text("GIF · a looping frame").class("text-sm text-slate-900"))
+						.child(
+							Text("WebP · one still, then motion").class("text-sm text-slate-900"),
+						)
+						.child(
+							Text(if on {
+								"Keyframe running"
+							} else {
+								"Keyframe resting"
+							})
+							.class("text-sm font-semibold text-slate-900"),
+						)
+						.child(
+							Choice::builder()
+								.label("Play keyframe")
+								.on_press(move || playing.set(true))
+								.build()
+								.into_view(),
+						),
+				),
+		)
+		.build()
 }
 
 const CANVAS_PAGES: [&str; 3] = ["Filled rects", "An arc", "Filled text"];
@@ -107,23 +196,54 @@ const CANVAS_PAGES: [&str; 3] = ["Filled rects", "An arc", "Filled text"];
 pub fn CanvasGallery() -> Element {
 	let page = remember(|| 0_usize);
 	let index = page.get();
-	view! {
-		<Frame title="Canvas gallery">
-			<Note text="Rects, an arc, and text: the canvas pages, as views." />
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="Rects" on_press=move || page.set(0) />
-				<Choice label="Arc" on_press=move || page.set(1) />
-				<Choice label="Text" on_press=move || page.set(2) />
-			</View>
-			<Card>
-				<Text class="text-sm font-semibold text-slate-900">{CANVAS_PAGES[index]}</Text>
-				<View class="flex-row gap-2">
-					<View class="w-8 h-8 bg-indigo-500" />
-					<View class="w-8 h-8 rounded-full bg-slate-900" />
-				</View>
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("Canvas gallery")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("Rects, an arc, and text: the canvas pages, as views.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("Rects")
+								.on_press(move || page.set(0))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Arc")
+								.on_press(move || page.set(1))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Text")
+								.on_press(move || page.set(2))
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					Card()
+						.child(
+							Text(CANVAS_PAGES[index]).class("text-sm font-semibold text-slate-900"),
+						)
+						.child(
+							View()
+								.class("flex-row gap-2")
+								.child(View().class("w-8 h-8 bg-indigo-500"))
+								.child(View().class("w-8 h-8 rounded-full bg-slate-900")),
+						),
+				),
+		)
+		.build()
 }
 
 const SVG_PAGES: [&str; 3] = ["Rectangle", "Circle", "Path"];
@@ -133,17 +253,45 @@ const SVG_PAGES: [&str; 3] = ["Rectangle", "Circle", "Path"];
 pub fn SvgGallery() -> Element {
 	let page = remember(|| 0_usize);
 	let index = page.get();
-	view! {
-		<Frame title="SVG gallery">
-			<Note text="One page per SVG feature. These three are the start." />
-			<View class="flex-row flex-wrap gap-2">
-				<Choice label="Rectangle" on_press=move || page.set(0) />
-				<Choice label="Circle" on_press=move || page.set(1) />
-				<Choice label="Path" on_press=move || page.set(2) />
-			</View>
-			<Card>
-				<Text class="text-sm font-semibold text-slate-900">{SVG_PAGES[index]}</Text>
-			</Card>
-		</Frame>
-	}
+	Frame::builder()
+		.title("SVG gallery")
+		.children(
+			Fragment::new()
+				.with(
+					Note::builder()
+						.text("One page per SVG feature. These three are the start.")
+						.build(),
+				)
+				.with(
+					View()
+						.class("flex-row flex-wrap gap-2")
+						.child(
+							Choice::builder()
+								.label("Rectangle")
+								.on_press(move || page.set(0))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Circle")
+								.on_press(move || page.set(1))
+								.build()
+								.into_view(),
+						)
+						.child(
+							Choice::builder()
+								.label("Path")
+								.on_press(move || page.set(2))
+								.build()
+								.into_view(),
+						),
+				)
+				.with(
+					Card().child(
+						Text(SVG_PAGES[index]).class("text-sm font-semibold text-slate-900"),
+					),
+				),
+		)
+		.build()
 }

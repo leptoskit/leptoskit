@@ -18,7 +18,6 @@ devtools = ["leptoskit/devtools", "dep:leptoskit_router"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptoskit = { workspace = true, features = ["guest", "use"] }
 leptoskit_router = { workspace = true, optional = true }
-reactive_graph = { workspace = true }
 
 [lints]
 workspace = true

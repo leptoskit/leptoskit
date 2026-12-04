@@ -371,28 +371,22 @@ impl Locator {
 	/// Resolves the locator for a web session.
 	pub(crate) fn web(&self) -> Selector {
 		match self {
-			Self::AccessibilityId(value) => {
-				Selector::new(
-					"xpath",
-					format!(
-						"//*[@aria-label={} or @data-testid={}]",
-						crate::webdriver::xpath_literal(value),
-						crate::webdriver::xpath_literal(value)
-					),
-				)
-			}
-			Self::Text(value) => {
-				Selector::new(
-					"xpath",
-					format!("//*[text()={}]", crate::webdriver::xpath_literal(value)),
-				)
-			}
-			Self::Id(value) => {
-				Selector::new(
-					"xpath",
-					format!("//*[@id={}]", crate::webdriver::xpath_literal(value)),
-				)
-			}
+			Self::AccessibilityId(value) => Selector::new(
+				"xpath",
+				format!(
+					"//*[@aria-label={} or @data-testid={}]",
+					crate::webdriver::xpath_literal(value),
+					crate::webdriver::xpath_literal(value)
+				),
+			),
+			Self::Text(value) => Selector::new(
+				"xpath",
+				format!("//*[text()={}]", crate::webdriver::xpath_literal(value)),
+			),
+			Self::Id(value) => Selector::new(
+				"xpath",
+				format!("//*[@id={}]", crate::webdriver::xpath_literal(value)),
+			),
 			Self::Css(value) => Selector::new("css selector", value.clone()),
 			Self::Xpath(value) => Selector::new("xpath", value.clone()),
 		}

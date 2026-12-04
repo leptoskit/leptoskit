@@ -259,12 +259,10 @@ pub fn from_context(context: &AppContext, options_json: &str) -> Result<XrPlugin
 
 	let lifecycle = context.lifecycle.clone();
 	let runtime = match &options.replay {
-		Some(path) => {
-			XrRuntime::with_lifecycle(
-				replay(&context.data_dir, path, options.replay_loop)?,
-				lifecycle,
-			)
-		}
+		Some(path) => XrRuntime::with_lifecycle(
+			replay(&context.data_dir, path, options.replay_loop)?,
+			lifecycle,
+		),
 		None => XrRuntime::with_lifecycle(platform_backend(context, immersive.as_ref()), lifecycle),
 	};
 

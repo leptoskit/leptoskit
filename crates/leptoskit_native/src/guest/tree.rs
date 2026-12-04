@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use super::binding::BindingSlot;
 use super::region::RegionSlot;
 use super::region::drain_dirty;
 use crate::Element;
@@ -28,10 +29,24 @@ struct Node {
 	element: Element,
 	parent: Option<i64>,
 	children: Vec<i64>,
-	/// The key a [`For`](crate::reactive::For) or
-	/// [`Show`](crate::reactive::Show) reuses this node by. `None` for a
-	/// node that was not built as one of their children.
-	key: Option<u64>,
+	/// The key a rebuild reuses this node by: the element's own
+	/// [`key`](crate::Element::key), or the one a
+	/// [`For`](crate::reactive::For) or [`Show`](crate::reactive::Show)
+	/// gave it. `None` for a node matched by position.
+	key: Option<crate::keyed::Key>,
+	/// Whether the element's style is the default, so the host was sent none.
+	default_style: bool,
+	/// The signals the element's bindings read, once a refresh read them.
+	binding: Option<std::sync::Arc<BindingSlot>>,
+}
+
+impl Node {
+	/// Makes `element`, whose style `default_style` says is the default or
+	/// not, the one this node shows.
+	fn show(&mut self, element: Element, default_style: bool) {
+		self.element = element;
+		self.default_style = default_style;
+	}
 }
 
 /// Staged host mutation metadata recorded in build order so `publish`/`splice`
@@ -44,7 +59,55 @@ struct BuildOp {
 	wire: Option<(u32, u32)>,
 }
 
+/// Up to this many bound nodes, a refresh reads every binding. Reading a
+/// few closures costs less than following the signals they read: the
+/// follower makes every write to those signals queue the node, and every
+/// read of them record it, which the interpreter runs as guest code. A
+/// starter counter's tap cost half again as much. Past it, a refresh reads
+/// only the bindings whose signals changed, so a screen of many labels pays
+/// for the ones that changed rather than for all of them.
+const READ_EVERY_BINDING_UP_TO: usize = 16;
+
 /// The guest retains handlers and the host retains the corresponding wire tree.
+/// The nodes that read application state.
+#[derive(Default)]
+struct Bound {
+	/// Every bound node id, in build order.
+	ids: Vec<i64>,
+	/// Bound node ids built since the last refresh. Once the bindings follow
+	/// their signals, a refresh reads these to subscribe them, and
+	/// afterwards visits a node only when a signal its bindings read
+	/// changes.
+	unread: Vec<i64>,
+}
+
+impl Bound {
+	fn push(&mut self, id: i64) {
+		self.ids.push(id);
+		self.unread.push(id);
+	}
+
+	/// Forgets every bound node, for an update that lists them afresh.
+	fn clear(&mut self) {
+		self.ids.clear();
+		self.unread.clear();
+	}
+
+	fn is_empty(&self) -> bool {
+		self.ids.is_empty()
+	}
+
+	fn len(&self) -> usize {
+		self.ids.len()
+	}
+
+	/// Keeps the nodes `keep` accepts. A refresh skips an unread node that
+	/// left the tree, and an id is never used twice.
+	fn retain(&mut self, keep: impl FnMut(&i64) -> bool) {
+		self.ids.retain(keep);
+	}
+}
+
 #[derive(Default)]
 pub(super) struct Tree {
 	nodes: HashMap<i64, Node, FastHash>,
@@ -58,9 +121,13 @@ pub(super) struct Tree {
 	/// Reusable DFS stack for [`Self::evict_subtree`] and
 	/// [`Self::evict_slice`].
 	evict_stack: Vec<i64>,
-	/// Node ids that read application state: what a refresh visits, so it
-	/// costs the values that changed rather than the size of the tree.
-	bound: Vec<i64>,
+	/// Node ids that read application state.
+	bound: Bound,
+	/// Whether the bound nodes' bindings follow the signals they read, which
+	/// pays off once there are more than [`READ_EVERY_BINDING_UP_TO`].
+	subscribed: bool,
+	/// Whether they ever did, so a follower may be left on a node.
+	followed: bool,
 	/// Shared staging buffer for serialized wire payloads during one commit.
 	wire_arena: Vec<u8>,
 	/// Staged build-order operations for the current `update` or `splice`.
@@ -69,6 +136,13 @@ pub(super) struct Tree {
 	next_id: i64,
 	/// Regions subscribed on this tree, keyed by the node that owns them.
 	regions: HashMap<i64, std::sync::Arc<RegionSlot>, FastHash>,
+	/// The [`memo`](Element::memo) elements a render may skip, by hash: each
+	/// one's node, holding no region beneath it. A render borrows the map
+	/// whole, for [`memo::skip`](crate::memo::skip).
+	memos: crate::memo::Memos,
+	/// Skipped elements whose node was evicted before the stand-in reached
+	/// it, rebuilt from the committed copy, for the stand-in to build.
+	rescued: HashMap<u64, Element, FastHash>,
 }
 
 /// Whether a node kept in place is now built somewhere else in the source,
@@ -88,18 +162,73 @@ fn moved(previous: &Element, element: &Element) -> bool {
 }
 
 /// The style to send: none at all when it is the default.
-fn sent_style(style: &leptoskit_yoga::Style) -> Option<&leptoskit_yoga::Style> {
-	thread_local! {
-		static DEFAULT: leptoskit_yoga::Style = leptoskit_yoga::Style::default();
+fn sent_style(style: &leptoskit_yoga::Style, default: bool) -> Option<&leptoskit_yoga::Style> {
+	(!default).then_some(style)
+}
+
+/// Whether a rebuilt element's style matches its node's, given whether each
+/// is the default. Most styles are, since classes carry an element's look:
+/// the new one's check against the default, which encoding reuses, then
+/// stands in for a field-by-field comparison with the old one.
+fn same_style(node: &Node, style: &leptoskit_yoga::Style, default: bool) -> bool {
+	if node.default_style || default {
+		node.default_style == default
+	} else {
+		node.element.style == *style
 	}
-	DEFAULT.with(|default| style != default).then_some(style)
 }
 
 /// Encodes one node's wire payload into `wire_arena` and returns its byte
 /// range.
+/// Puts a bound node's values on it and sends them to the host, when they
+/// changed. Returns whether they did.
+fn send_bound(
+	node: &mut Node,
+	id: i64,
+	text: Option<String>,
+	background: Option<crate::props::Color>,
+	wire_arena: &mut Vec<u8>,
+	host: &mut impl Host,
+) -> bool {
+	let mut changed = false;
+
+	if let Some(text) = text
+		&& node.element.props.text.as_deref() != Some(text.as_str())
+	{
+		node.element.props.text = Some(text);
+		changed = true;
+	}
+
+	if let Some(background) = background
+		&& node.element.props.background != Some(background)
+	{
+		node.element.props.background = Some(background);
+		changed = true;
+	}
+
+	if changed {
+		wire_arena.clear();
+		crate::wire::encode_binary_into(
+			wire_arena,
+			&node.element.props,
+			sent_style(&node.element.style, node.default_style),
+			node.element.classes().classes(),
+			false,
+			None,
+			// The host kept the source from the node's first render.
+			None,
+			None,
+		);
+		host.props(id, wire_arena);
+	}
+
+	changed
+}
+
 fn encode_node_wire(
 	wire_arena: &mut Vec<u8>,
 	element: &Element,
+	default_style: bool,
 	prev_rive: Option<&leptoskit_rive::Playback>,
 ) -> (u32, u32) {
 	// Reuse only this node's previously transmitted scene. The host
@@ -131,7 +260,7 @@ fn encode_node_wire(
 	crate::wire::encode_binary_into(
 		wire_arena,
 		&element.props,
-		sent_style(&element.style),
+		sent_style(&element.style, default_style),
 		element.classes().classes(),
 		retained.is_some(),
 		rive_inputs,
@@ -153,6 +282,20 @@ impl Tree {
 		!self.bound.is_empty() || !self.regions.is_empty()
 	}
 
+	/// The memoized elements a render may skip, lent to
+	/// [`memo::begin`](crate::memo::begin) until
+	/// [`Self::restore_memos`] takes them back.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn take_memos(&mut self) -> crate::memo::Memos {
+		std::mem::take(&mut self.memos)
+	}
+
+	/// Takes back the memoized elements [`Self::take_memos`] lent a render.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn restore_memos(&mut self, memos: crate::memo::Memos) {
+		self.memos = memos;
+	}
+
 	/// Validates and prepares the complete tree before mutating the host.
 	pub(super) fn update(&mut self, element: Element, host: &mut impl Host) {
 		element
@@ -166,6 +309,7 @@ impl Tree {
 		self.regions.clear();
 		let prev_root = self.root;
 		self.root = Some(self.build_in_place(element, None, prev_root, 1));
+		self.rescued.clear();
 		self.publish_in_place(host);
 		self.wire_arena.clear();
 		self.build_ops.clear();
@@ -222,6 +366,10 @@ impl Tree {
 
 		for &id in &replaced {
 			if let Some(node) = self.nodes.remove(&id) {
+				if let Some(memo) = node.element.memo {
+					forget_memo(&mut self.memos, id, memo.hash());
+				}
+
 				old.nodes.insert(id, node);
 			}
 
@@ -236,7 +384,7 @@ impl Tree {
 			self.bound.retain(|id| !gone.contains(id));
 		}
 
-		let old_keys: HashMap<u64, i64, FastHash> = previous_children
+		let old_keys: HashMap<crate::keyed::Key, i64, FastHash> = previous_children
 			.iter()
 			.filter_map(|id| {
 				old.nodes
@@ -249,18 +397,17 @@ impl Tree {
 		self.wire_arena.clear();
 		let mut child_ids = Vec::with_capacity(children.len());
 
-		for (key, child) in children {
-			let previous = old_keys.get(&key).copied().filter(|id| {
-				old.nodes
-					.get(id)
-					.is_some_and(|node| node.element.kind == child.kind)
-			});
+		for child in keyed_children(children) {
+			let previous = child
+				.keying
+				.key()
+				.and_then(|key| old_keys.get(&key).copied())
+				.filter(|id| {
+					old.nodes
+						.get(id)
+						.is_some_and(|node| node.element.kind == child.kind)
+				});
 			let id = self.build(child, Some(parent), previous, &old, child_depth);
-
-			if let Some(node) = self.nodes.get_mut(&id) {
-				node.key = Some(key);
-			}
-
 			child_ids.push(id);
 		}
 
@@ -332,10 +479,183 @@ impl Tree {
 	fn drain_evict_stack(&mut self) {
 		while let Some(id) = self.evict_stack.pop() {
 			if let Some(node) = self.nodes.remove(&id) {
+				if node.element.memo.is_some() {
+					self.release_evicted_memo(id, &node);
+				}
+
 				self.removed.push(id);
 				self.evict_stack.extend(node.children.iter().rev().copied());
 			}
 		}
+	}
+
+	/// Drops the memo entry of an evicted node `id`, first copying what it
+	/// showed for a stand-in later in this render that still needs it.
+	///
+	/// Out of line: inlined, the copy weighs on every evicted node, memo or
+	/// not, in the native guest's interpreter.
+	#[inline(never)]
+	fn release_evicted_memo(&mut self, id: i64, node: &Node) {
+		let Some(memo) = node.element.memo else {
+			return;
+		};
+
+		if forget_memo(&mut self.memos, id, memo.hash())
+			.is_some_and(|kept| crate::memo::claimed(&kept))
+		{
+			let mut element = node.element.clone();
+			element.children = node
+				.children
+				.iter()
+				.map(|&child| self.committed_element(child))
+				.collect();
+			self.rescued.insert(memo.hash(), element);
+		}
+	}
+
+	/// Drops the memo entry `hash` of a reused node `id` that is about to
+	/// show something other than its memo element, first copying what it
+	/// showed, with its `children`, for a stand-in still on its way to it.
+	///
+	/// A recycled row lands here each time it shows another item, so the
+	/// usual path probes the memo map alone.
+	#[inline(never)]
+	fn release_memo(&mut self, id: i64, hash: u64, children: &[i64]) {
+		if forget_memo(&mut self.memos, id, hash).is_some_and(|kept| crate::memo::claimed(&kept)) {
+			let mut element = self.nodes[&id].element.clone();
+			element.children = children
+				.iter()
+				.map(|&child| self.committed_element(child))
+				.collect();
+			self.rescued.insert(hash, element);
+		}
+	}
+
+	/// The committed subtree under `id` as an element, the way it was built.
+	fn committed_element(&self, id: i64) -> Element {
+		let node = &self.nodes[&id];
+		let mut element = node.element.clone();
+		element.children = node
+			.children
+			.iter()
+			.map(|&child| self.committed_element(child))
+			.collect();
+		element
+	}
+
+	/// Puts back in `self.bound` the nodes under a kept `id` that bind a
+	/// value, since an update starts that list afresh.
+	fn enlist_bound(&mut self, id: i64) {
+		let mut pending = vec![id];
+
+		while let Some(id) = pending.pop() {
+			let node = &self.nodes[&id];
+
+			if !node.element.bindings().is_empty() {
+				self.bound.push(id);
+			}
+
+			pending.extend(node.children.iter().copied());
+		}
+	}
+
+	/// Reconciles `element` into the tree; an element that
+	/// [`memo`](Element::memo) skipped keeps the committed node it stands
+	/// for.
+	///
+	/// Inlined so the element moves straight from its parent's list into
+	/// the build: a separate call would copy every element once more.
+	#[expect(
+		clippy::inline_always,
+		reason = "a call that is not inlined copies every element it builds once more"
+	)]
+	#[inline(always)]
+	fn build_in_place(
+		&mut self,
+		element: Element,
+		parent: Option<i64>,
+		previous: Option<i64>,
+		depth: usize,
+	) -> i64 {
+		match element.memo {
+			None => self.build_node(element, parent, previous, depth),
+			Some(memo) => self.build_memo(memo, element, parent, previous, depth),
+		}
+	}
+
+	/// Builds a [`memo`](Element::memo) element, or keeps the node a skipped
+	/// one stands for, and records it for the next render to skip.
+	#[cold]
+	#[inline(never)]
+	fn build_memo(
+		&mut self,
+		memo: crate::element::Memo,
+		element: Element,
+		parent: Option<i64>,
+		previous: Option<i64>,
+		depth: usize,
+	) -> i64 {
+		let element = if memo.skipped() {
+			if let Some(id) = previous
+				&& let Some(&kept) = self.memos.get(&memo.hash())
+				&& kept.id == id
+				&& let Some(node) = self.nodes.get_mut(&id)
+			{
+				node.parent = parent;
+				self.order.push(id);
+
+				if kept.bound {
+					self.enlist_bound(id);
+				}
+
+				element.release();
+				return id;
+			}
+
+			// The stand-in landed somewhere other than its node: build what
+			// it stood for there.
+			self.rescued.remove(&memo.hash()).unwrap_or_else(|| {
+				let kept = self
+					.memos
+					.get(&memo.hash())
+					.expect("a skipped element names a committed one");
+				self.committed_element(kept.id)
+			})
+		} else {
+			element
+		};
+
+		let regions = self.regions.len();
+		let bound = self.bound.len();
+		let kind = element.kind;
+		let keying = element.keying;
+		let id = self.build_node(element, parent, previous, depth);
+
+		// Only a subtree without regions can be kept: a region subscribes
+		// as it builds.
+		if self.regions.len() == regions {
+			let kept = crate::memo::Kept {
+				id,
+				kind,
+				keying,
+				bound: self.bound.len() > bound,
+				claimed: 0,
+			};
+
+			// An entry this render claimed stays claimed when its element is
+			// built again elsewhere.
+			match self.memos.entry(memo.hash()) {
+				std::collections::hash_map::Entry::Occupied(mut entry) => {
+					let claimed = entry.get().claimed;
+					entry.insert(crate::memo::Kept { claimed, ..kept });
+				}
+				std::collections::hash_map::Entry::Vacant(entry) => {
+					entry.insert(kept);
+				}
+			}
+		}
+
+		id
 	}
 
 	/// Sends evicted deletes (leaves and trailing siblings first so the host
@@ -375,58 +695,24 @@ impl Tree {
 	///
 	/// This is the update path for
 	/// [`Element::text_from`](crate::Element::text_from)
-	/// and [`Element::background_from`](crate::Element::background_from):
-	/// reading each binding is a signal read, and a node is encoded only when
-	/// its value actually differs, so a frame costs the nodes that changed
-	/// rather than every element in the tree.
+	/// and [`Element::background_from`](crate::Element::background_from).
+	/// A refresh of a few bound nodes reads every binding. Past
+	/// [`READ_EVERY_BINDING_UP_TO`], it reads the bindings of the nodes
+	/// built since the last one, which subscribes them, and of the nodes
+	/// whose bindings read a signal that changed since. A node is encoded
+	/// only when its value actually differs.
 	pub(super) fn refresh_reactive(&mut self, host: &mut impl Host) -> bool {
-		let mut changed = false;
+		let subscribe = self.bound.len() > READ_EVERY_BINDING_UP_TO;
 
-		for index in 0..self.bound.len() {
-			let id = self.bound[index];
-			let node = self.nodes.get_mut(&id).expect("every bound id has a node");
-			let text = node.element.bindings().text.as_ref().map(Binding::read);
-			let background = node
-				.element
-				.bindings()
-				.background
-				.as_ref()
-				.map(Binding::read);
-			let mut node_changed = false;
-
-			if let Some(text) = text
-				&& node.element.props.text.as_deref() != Some(text.as_str())
-			{
-				node.element.props.text = Some(text);
-				node_changed = true;
-			}
-
-			if let Some(background) = background
-				&& node.element.props.background != Some(background)
-			{
-				node.element.props.background = Some(background);
-				node_changed = true;
-			}
-
-			if !node_changed {
-				continue;
-			}
-
-			self.wire_arena.clear();
-			crate::wire::encode_binary_into(
-				&mut self.wire_arena,
-				&node.element.props,
-				sent_style(&node.element.style),
-				node.element.classes().classes(),
-				false,
-				None,
-				// The host kept the source from the node's first render.
-				None,
-				None,
-			);
-			host.props(id, &self.wire_arena);
-			changed = true;
+		if subscribe != self.subscribed {
+			self.follow_bindings(subscribe);
 		}
+
+		let changed = if subscribe {
+			self.refresh_followed(host)
+		} else {
+			self.refresh_every_binding(host)
+		};
 
 		if changed {
 			self.wire_arena.clear();
@@ -436,10 +722,109 @@ impl Tree {
 		changed
 	}
 
+	/// Reads every bound node's bindings.
+	fn refresh_every_binding(&mut self, host: &mut impl Host) -> bool {
+		self.bound.unread.clear();
+
+		if self.followed {
+			// A follower left on a node built again without bindings may
+			// still queue it.
+			super::binding::discard_dirty();
+		}
+
+		let mut changed = false;
+
+		for index in 0..self.bound.ids.len() {
+			let id = self.bound.ids[index];
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			let bindings = node.element.bindings();
+			let text = bindings.text.as_ref().map(Binding::read);
+			let background = bindings.background.as_ref().map(Binding::read);
+			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+		}
+
+		changed
+	}
+
+	/// Reads the bindings of the nodes built since the last refresh, which
+	/// subscribes them, and of the nodes whose signals changed since.
+	fn refresh_followed(&mut self, host: &mut impl Host) -> bool {
+		let mut changed = false;
+		let mut visit = std::mem::take(&mut self.bound.unread);
+		super::binding::drain_dirty_into(&mut visit);
+
+		for &id in &visit {
+			// A node evicted since it was listed has nothing to send.
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			let bindings = node.element.bindings();
+
+			if bindings.is_empty() {
+				// Built again without bindings: stop following them.
+				node.binding = None;
+				continue;
+			}
+
+			let (text, background) = match &node.binding {
+				Some(slot) if slot.reads(bindings) => {
+					// Read since its signals last changed, perhaps earlier
+					// in this refresh.
+					if !slot.queued() {
+						continue;
+					}
+
+					slot.read()
+				}
+				// Built again with bindings that may read other signals.
+				Some(slot) => {
+					slot.rebind(bindings);
+					slot.read()
+				}
+				None => {
+					let slot = BindingSlot::new(id, bindings);
+					let values = slot.read();
+					node.binding = Some(slot);
+					values
+				}
+			};
+			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+		}
+
+		// Keep the list's buffer for the next frame's nodes.
+		visit.clear();
+		if self.bound.unread.is_empty() {
+			self.bound.unread = visit;
+		}
+
+		changed
+	}
+
+	/// Starts following the bound nodes' signals, or stops: a screen that
+	/// grew past [`READ_EVERY_BINDING_UP_TO`] subscribes every bound node
+	/// at its next refresh, and one that shrank drops their followers.
+	fn follow_bindings(&mut self, subscribe: bool) {
+		self.subscribed = subscribe;
+		self.followed |= subscribe;
+
+		if subscribe {
+			self.bound.unread.clone_from(&self.bound.ids);
+			return;
+		}
+
+		for id in &self.bound.ids {
+			if let Some(node) = self.nodes.get_mut(id) {
+				node.binding = None;
+			}
+		}
+	}
+
 	/// Reconciles `element` into `self.nodes` in place, reusing existing
 	/// same-kind node slots and child `Vec`s without allocating a replacement
 	/// map.
-	fn build_in_place(
+	fn build_node(
 		&mut self,
 		mut element: Element,
 		parent: Option<i64>,
@@ -460,21 +845,23 @@ impl Tree {
 			&& node.children.is_empty()
 		{
 			node.parent = parent;
-			node.key = None;
+			node.key = element.keying.key();
 			self.order.push(prev_id);
 
 			if !element.bindings().is_empty() {
 				self.bound.push(prev_id);
 			}
 
+			let default_style = element.style.is_default();
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element);
 
 			if changed {
 				let prev_rive = node.element.props.rive.as_deref();
-				let wire = encode_node_wire(&mut self.wire_arena, &element, prev_rive);
+				let wire =
+					encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive);
 				self.build_ops.push(BuildOp {
 					id: prev_id,
 					kind,
@@ -484,7 +871,11 @@ impl Tree {
 				});
 			}
 
-			node.element = element;
+			if node.element.memo != element.memo {
+				release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
+			}
+
+			node.show(element, default_style);
 			return prev_id;
 		}
 
@@ -499,15 +890,13 @@ impl Tree {
 			self.evict_subtree(old_id);
 		}
 
-		let id = if let Some(id) = reused {
-			id
-		} else {
+		let id = reused.unwrap_or_else(|| {
 			self.next_id = self
 				.next_id
 				.checked_add(1)
 				.expect("guest node ids exhausted");
 			self.next_id
-		};
+		});
 		self.order.push(id);
 		let op_index = self.build_ops.len();
 		self.build_ops.push(BuildOp {
@@ -522,13 +911,9 @@ impl Tree {
 			self.bound.push(id);
 		}
 
-		let mut child_keys = Vec::new();
-
 		if let Some(region) = element.region.clone() {
 			let slot = RegionSlot::new(id, region);
-			let produced = slot.evaluate();
-			child_keys = produced.iter().map(|(key, _)| *key).collect();
-			element.children = produced.into_iter().map(|(_, child)| child).collect();
+			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);
 		}
 
@@ -536,76 +921,155 @@ impl Tree {
 			Vec::new()
 		} else {
 			let node = self.nodes.get_mut(&id).expect("reused node exists");
-			std::mem::take(&mut node.children)
+			let children = std::mem::take(&mut node.children);
+
+			if let Some(memo) = node.element.memo
+				&& node.element.memo != element.memo
+			{
+				self.release_memo(id, memo.hash(), &children);
+			}
+
+			children
 		};
 		let raw_children = std::mem::take(&mut element.children);
 		let old_len = children.len();
 		let new_len = raw_children.len();
 		let mut children_changed = is_new || old_len != new_len;
-		children.reserve(new_len.saturating_sub(old_len));
 
-		for (index, child) in raw_children.into_iter().enumerate() {
-			let previous_child = (index < old_len).then(|| children[index]);
-			let child_id = self.build_in_place(child, Some(id), previous_child, depth + 1);
+		if self.any_keyed(&children, &raw_children) {
+			let recycle = element.keying.recycles();
+			let next = self.build_keyed_children(id, &children, raw_children, recycle, depth);
+			children_changed |= next != children;
+			children = next;
+		} else {
+			children.reserve(new_len.saturating_sub(old_len));
 
-			if index < old_len {
-				if children[index] != child_id {
-					children_changed = true;
-					children[index] = child_id;
+			for (index, child) in raw_children.into_iter().enumerate() {
+				let previous_child = (index < old_len).then(|| children[index]);
+				let child_id = self.build_in_place(child, Some(id), previous_child, depth + 1);
+
+				if index < old_len {
+					if children[index] != child_id {
+						children_changed = true;
+						children[index] = child_id;
+					}
+				} else {
+					children.push(child_id);
 				}
-			} else {
-				children.push(child_id);
 			}
-		}
 
-		if old_len > new_len {
-			self.evict_slice(&children[new_len..old_len]);
-		}
+			if old_len > new_len {
+				self.evict_slice(&children[new_len..old_len]);
+			}
 
-		children.truncate(new_len);
+			children.truncate(new_len);
+		}
 
 		if children.is_empty() {
 			children_changed = false;
 		}
 
-		for (child, key) in children.iter().zip(child_keys) {
-			if let Some(node) = self.nodes.get_mut(child) {
-				node.key = Some(key);
-			}
-		}
+		let default_style = element.style.is_default();
 
 		if is_new {
-			let wire = Some(encode_node_wire(&mut self.wire_arena, &element, None));
+			let wire = encode_node_wire(&mut self.wire_arena, &element, default_style, None);
 			self.build_ops[op_index].children_changed = children_changed;
-			self.build_ops[op_index].wire = wire;
+			self.build_ops[op_index].wire = Some(wire);
+			let key = element.keying.key();
 			self.nodes.insert(
 				id,
 				Node {
 					element,
 					parent,
 					children,
-					key: None,
+					key,
+					default_style,
+					binding: None,
 				},
 			);
 		} else {
 			let node = self.nodes.get_mut(&id).expect("reused node exists");
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element);
 			let wire = changed.then(|| {
 				let prev_rive = node.element.props.rive.as_deref();
-				encode_node_wire(&mut self.wire_arena, &element, prev_rive)
+				encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
 			});
 			self.build_ops[op_index].children_changed = children_changed;
 			self.build_ops[op_index].wire = wire;
-			node.element = element;
+			node.key = element.keying.key();
+			node.show(element, default_style);
 			node.parent = parent;
 			node.children = children;
-			node.key = None;
 		}
 
 		id
+	}
+
+	/// Whether any of the `previous` children or the `next` ones has a key,
+	/// so the children match by key rather than by position.
+	fn any_keyed(&self, previous: &[i64], next: &[Element]) -> bool {
+		next.iter().any(|child| child.keying.key().is_some())
+			|| previous
+				.iter()
+				.any(|child| self.nodes.get(child).is_some_and(|node| node.key.is_some()))
+	}
+
+	/// Builds the children of `parent`, reusing a previous child that has
+	/// the same key, and an unkeyed one that kept its position; with
+	/// `recycle`, a previous child nothing claimed goes to a new child of its
+	/// kind. A keyed row that moved keeps its node, so the host moves it
+	/// rather than rewriting every row between its old and new place.
+	fn build_keyed_children(
+		&mut self,
+		parent: i64,
+		previous: &[i64],
+		children: Vec<Element>,
+		recycle: bool,
+		depth: usize,
+	) -> Vec<i64> {
+		let slots: Vec<crate::keyed::Slot> = previous
+			.iter()
+			.map(|id| {
+				let node = &self.nodes[id];
+				crate::keyed::Slot {
+					key: node.key,
+					kind: node.element.kind,
+				}
+			})
+			.collect();
+		let wanted: Vec<crate::keyed::Slot> = children
+			.iter()
+			.map(|child| crate::keyed::Slot {
+				key: child.keying.key(),
+				kind: child.kind,
+			})
+			.collect();
+		let plan = crate::keyed::plan(&slots, &wanted, recycle);
+		let mut claimed = vec![false; previous.len()];
+		let mut next = Vec::with_capacity(children.len());
+
+		for (child, reuse) in children.into_iter().zip(plan) {
+			let reused = reuse.map(|index| {
+				claimed[index] = true;
+				previous[index]
+			});
+			next.push(self.build_in_place(child, Some(parent), reused, depth + 1));
+		}
+
+		let dropped: Vec<i64> = previous
+			.iter()
+			.zip(claimed)
+			.filter_map(|(&id, claimed)| (!claimed).then_some(id))
+			.collect();
+
+		if !dropped.is_empty() {
+			self.evict_slice(&dropped);
+		}
+
+		next
 	}
 
 	/// Reuses the host renderer's positional, same-kind identity convention
@@ -652,13 +1116,9 @@ impl Tree {
 		// A region subscribes here, so a later write queues this node. The
 		// read is its own observer: it must not subscribe the screen that is
 		// being built around it.
-		let mut child_keys = Vec::new();
-
 		if let Some(region) = element.region.clone() {
 			let slot = RegionSlot::new(id, region);
-			let produced = slot.evaluate();
-			child_keys = produced.iter().map(|(key, _)| *key).collect();
-			element.children = produced.into_iter().map(|(_, child)| child).collect();
+			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);
 		}
 
@@ -671,35 +1131,33 @@ impl Tree {
 			})
 			.collect();
 
-		for (child, key) in children.iter().zip(child_keys) {
-			if let Some(node) = self.nodes.get_mut(child) {
-				node.key = Some(key);
-			}
-		}
-
 		let children_changed =
 			previous.is_none_or(|(_, node)| node.children != children) && !children.is_empty();
 
 		// Comparing shared drawings avoids serializing unchanged paths.
+		let default_style = element.style.is_default();
 		let changed = previous.is_none_or(|(_, node)| {
 			!node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
-				|| node.element.style != element.style
+				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element)
 		});
 		let wire = changed.then(|| {
 			let prev_rive = previous.and_then(|(_, node)| node.element.props.rive.as_deref());
-			encode_node_wire(&mut self.wire_arena, &element, prev_rive)
+			encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
 		});
 		self.build_ops[op_index].children_changed = children_changed;
 		self.build_ops[op_index].wire = wire;
+		let key = element.keying.key();
 		self.nodes.insert(
 			id,
 			Node {
 				element,
 				parent,
 				children,
-				key: None,
+				key,
+				default_style,
+				binding: None,
 			},
 		);
 		id
@@ -773,7 +1231,90 @@ pub(super) fn invoke(event: &NativeEvent, handlers: &[Vec<HandlerEntry>]) -> Eve
 }
 
 /// Interprets only the payload schema belonging to the selected ABI event.
+/// The offsets of a scroll payload in the exact shape hosts send,
+/// `{"x":<number>,"y":<number>}`, read without a JSON parser: a scroll step
+/// sends one, and the general parser costs several times the reading inside
+/// the native guest's interpreter. Any other shape returns `None`, for the
+/// caller to parse as JSON.
+fn scroll_offsets(payload: &[u8]) -> Option<(f32, f32)> {
+	let rest = payload.strip_prefix(b"{\"x\":")?;
+	let rest = rest.strip_suffix(b"}")?;
+	let split = rest.iter().position(|&byte| byte == b',')?;
+	let (x, y) = rest.split_at(split);
+	let y = y.strip_prefix(b",\"y\":")?;
+	let number = |bytes: &[u8]| {
+		plain_f32(bytes).or_else(|| std::str::from_utf8(bytes).ok()?.parse::<f32>().ok())
+	};
+	Some((number(x)?, number(y)?))
+}
+
+/// A number written as plain digits with an optional sign and fraction,
+/// `-?[0-9]+(\.[0-9]+)?`, when one division converts it exactly: its digits
+/// read as an integer fit an `f32`'s mantissa, and its scale is a power of
+/// ten an `f32` holds, so the quotient is the correctly rounded value, as
+/// the full parser would find it (Clinger's fast path). Scroll offsets are
+/// written this way; anything else is `None`, for the full parser.
+fn plain_f32(bytes: &[u8]) -> Option<f32> {
+	/// The powers of ten an `f32` holds exactly.
+	const SCALES: [f32; 11] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
+
+	let (negative, digits) = match bytes.split_first()? {
+		(b'-', rest) => (true, rest),
+		_ => (false, bytes),
+	};
+	let (whole, fraction) = match digits.iter().position(|&byte| byte == b'.') {
+		Some(point) => (&digits[..point], &digits[point + 1..]),
+		None => (digits, &[][..]),
+	};
+
+	if whole.is_empty() || (fraction.is_empty() && whole.len() < digits.len()) {
+		return None;
+	}
+
+	let mut mantissa = 0u32;
+
+	for &byte in whole.iter().chain(fraction) {
+		if !byte.is_ascii_digit() {
+			return None;
+		}
+
+		mantissa = mantissa * 10 + u32::from(byte - b'0');
+
+		if mantissa > 1 << f32::MANTISSA_DIGITS {
+			return None;
+		}
+	}
+
+	#[expect(clippy::cast_precision_loss, reason = "the mantissa fits in 24 bits")]
+	let value = mantissa as f32 / *SCALES.get(fraction.len())?;
+	Some(if negative { -value } else { value })
+}
+
 pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
+	match kind {
+		0 => Some(NativeEvent::Press),
+		3 => Some(NativeEvent::Focus),
+		4 => Some(NativeEvent::Blur),
+		5 => {
+			let (x, y) = scroll_offsets(payload).or_else(|| scroll_json(payload))?;
+
+			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
+				offset_x: x,
+				offset_y: y,
+			})
+		}
+		9 => Some(NativeEvent::Dismiss),
+		_ => decode_json_event(kind, payload),
+	}
+}
+
+/// The events whose payload is JSON: text, toggles, values, and keys.
+///
+/// They stay out of [`decode_event`] because the interpreter translates a
+/// function whole the first time it runs: a press, the first event most
+/// screens see, would otherwise translate a JSON parser it never uses.
+#[inline(never)]
+fn decode_json_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	#[derive(Deserialize)]
 	struct Text {
 		value: String,
@@ -789,14 +1330,7 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 		value: f64,
 	}
 
-	#[derive(Deserialize)]
-	struct Scroll {
-		x: f32,
-		y: f32,
-	}
-
 	match kind {
-		0 => Some(NativeEvent::Press),
 		1 | 2 => {
 			let Text { value } = serde_json::from_slice(payload).ok()?;
 
@@ -804,16 +1338,6 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				NativeEvent::Change { value }
 			} else {
 				NativeEvent::Submit { value }
-			})
-		}
-		3 => Some(NativeEvent::Focus),
-		4 => Some(NativeEvent::Blur),
-		5 => {
-			let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
-
-			(x.is_finite() && y.is_finite()).then_some(NativeEvent::Scroll {
-				offset_x: x,
-				offset_y: y,
 			})
 		}
 		6 => {
@@ -827,21 +1351,33 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				.then_some(NativeEvent::ValueChange { value })
 		}
 		8 => serde_json::from_slice(payload).ok().map(NativeEvent::Key),
-		9 => Some(NativeEvent::Dismiss),
 		_ => None,
 	}
+}
+
+/// A scroll payload [`scroll_offsets`] does not read, through the full JSON
+/// parser, kept out of [`decode_event`] for the same reason as
+/// [`decode_json_event`].
+#[inline(never)]
+fn scroll_json(payload: &[u8]) -> Option<(f32, f32)> {
+	#[derive(Deserialize)]
+	struct Scroll {
+		x: f32,
+		y: f32,
+	}
+
+	let Scroll { x, y } = serde_json::from_slice(payload).ok()?;
+	Some((x, y))
 }
 
 /// Applies controlled-widget proposal rules before application handlers run.
 fn normalize_event(element: &Element, event: NativeEvent) -> Option<NativeEvent> {
 	match event {
-		NativeEvent::Toggle { checked } => {
-			(matches!(
-				element.kind,
-				NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio
-			) && (element.kind != NativeKind::Radio || checked))
-				.then_some(event)
-		}
+		NativeEvent::Toggle { checked } => (matches!(
+			element.kind,
+			NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio
+		) && (element.kind != NativeKind::Radio || checked))
+			.then_some(event),
 		NativeEvent::ValueChange { value } => {
 			if element.kind != NativeKind::Slider {
 				return None;
@@ -856,6 +1392,51 @@ fn normalize_event(element: &Element, event: NativeEvent) -> Option<NativeEvent>
 		}
 		_ => Some(event),
 	}
+}
+
+/// Drops the memo entry of a leaf `id` about to show something other than
+/// its memo element `committed`, first copying it for a stand-in still on its
+/// way to it.
+#[cold]
+#[inline(never)]
+fn release_leaf_memo(
+	memos: &mut crate::memo::Memos,
+	rescued: &mut HashMap<u64, Element, FastHash>,
+	id: i64,
+	committed: &Element,
+) {
+	if let Some(memo) = committed.memo
+		&& forget_memo(memos, id, memo.hash()).is_some_and(|kept| crate::memo::claimed(&kept))
+	{
+		rescued.insert(memo.hash(), committed.clone());
+	}
+}
+
+/// Drops the memo entry `hash` when it names the node `id`, which committed
+/// that memo element. Returns the entry it dropped.
+fn forget_memo(memos: &mut crate::memo::Memos, id: i64, hash: u64) -> Option<crate::memo::Kept> {
+	// One probe for the usual case, the entry naming `id`; `entry` would
+	// also reserve room for an insert this never makes.
+	match memos.remove(&hash) {
+		Some(kept) if kept.id == id => Some(kept),
+		Some(other) => {
+			memos.insert(hash, other);
+			None
+		}
+		None => None,
+	}
+}
+
+/// A region's children, each carrying the key the region gave it in place of
+/// any it had: the region's key is the one its updates reuse a child by.
+fn keyed_children(produced: Vec<(u64, Element)>) -> Vec<Element> {
+	produced
+		.into_iter()
+		.map(|(key, mut child)| {
+			child.keying = child.keying.with_key(key);
+			child
+		})
+		.collect()
 }
 
 /// Every node under `parent`, not including it, in the order a build visits
@@ -894,6 +1475,7 @@ fn depth_of(tree: &Tree, id: i64) -> usize {
 }
 
 /// The codes of the native UI ABI, independent of enum declaration order.
+#[inline]
 fn kind_code(kind: NativeKind) -> i32 {
 	crate::wire::kind_code(kind)
 		.unwrap_or_else(|| panic!("custom widget `{kind}` has no native guest ABI code"))

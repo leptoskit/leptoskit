@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use leptoskit_auth::Account;
-use leptoskit_auth::Mail;
 use leptoskit_auth::Mailer as _;
 use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
@@ -15,6 +14,7 @@ use super::authorize;
 use super::identity::Caller;
 use super::identity::caller;
 use super::identity::client;
+use super::jobs;
 use super::secret;
 use super::services;
 use crate::access::Permission;
@@ -26,6 +26,7 @@ use crate::account::OrganizationSummary;
 use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
 use crate::tables::ApiToken;
+use crate::tables::Deployment;
 use crate::tables::Invitation;
 use crate::tables::Membership;
 use crate::tables::NewInvitation;
@@ -59,28 +60,24 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 	let organizations = visible_organizations(cx.db(), caller).await?;
 
 	let (email, operator, token) = match caller {
-		Caller::Person { .. } => {
-			(
-				super::primary_email(services.db(), account).await?,
-				super::is_operator(cx.db(), account).await?,
-				None,
-			)
-		}
+		Caller::Person { .. } => (
+			super::primary_email(services.db(), account).await?,
+			super::is_operator(cx.db(), account).await?,
+			None,
+		),
 		Caller::Token(token) => {
 			let organization = Organization::query()
 				.filter(|row| row.id.eq(token.organization))
 				.one(cx.db())
 				.await?;
 			let project = match token.project {
-				Some(project) => {
-					Some(
-						Project::query()
-							.filter(|row| row.id.eq(project))
-							.one(cx.db())
-							.await?
-							.slug,
-					)
-				}
+				Some(project) => Some(
+					Project::query()
+						.filter(|row| row.id.eq(project))
+						.one(cx.db())
+						.await?
+						.slug,
+				),
 				None => None,
 			};
 			(
@@ -105,6 +102,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		}
 		_ => true,
 	};
+	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -112,6 +110,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		via: caller.via(),
 		operator,
 		admitted,
+		waitlisted,
 		organizations,
 		token,
 	})
@@ -143,10 +142,12 @@ async fn visible_organizations(
 			continue;
 		}
 
-		let organization = Organization::query()
+		let mut organization = Organization::query()
 			.filter(|row| row.id.eq(membership.organization_id))
 			.one(db)
 			.await?;
+		// The plan in force now, not one an ended grant left behind.
+		super::plans::current(db, [&mut organization]).await?;
 		out.push(summary(&organization, membership.role));
 	}
 
@@ -246,6 +247,107 @@ pub(crate) async fn create_organization(
 	.await?;
 
 	Ok(summary(&organization, Role::Owner))
+}
+
+pub(crate) async fn rename_organization(
+	cx: &rpc::MutationCx,
+	organization: &str,
+	slug: Option<String>,
+	name: Option<String>,
+) -> rpc::Result<OrganizationSummary> {
+	let access = authorize::organization(
+		cx.tx(),
+		cx.context(),
+		organization,
+		Permission::ManageOwners,
+	)
+	.await?;
+
+	if slug.is_none() && name.is_none() {
+		return Err(rpc::Error::invalid(
+			"nothing_to_change: give a new slug, a new name, or both",
+		));
+	}
+
+	if let Some(slug) = &slug {
+		check_organization_slug(slug)?;
+	}
+
+	let name = name.as_deref().map(check_name).transpose()?;
+	let mut row = access.organization.clone();
+	let old_slug = row.slug.clone();
+	let old_name = row.name.clone();
+	let new_slug = slug.unwrap_or_else(|| old_slug.clone());
+	let new_name = name.unwrap_or_else(|| old_name.clone());
+
+	if new_slug == old_slug && new_name == old_name {
+		return Ok(summary(&row, access.role));
+	}
+
+	if new_slug != old_slug {
+		refuse_while_deploying(cx.tx(), &row).await?;
+	}
+
+	row.slug.clone_from(&new_slug);
+	row.name.clone_from(&new_name);
+	row.save(cx.tx())
+		.await
+		.map_err(|error| slug_taken(error, &new_slug))?;
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"organization.rename",
+		Some(row.id),
+		None,
+		Some(rename_target(&old_slug, &new_slug, &old_name, &new_name)),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(summary(&row, access.role))
+}
+
+/// `Conflict` (`deployment_in_flight`) while a deployment of `organization`
+/// is queued, building, or rolling out: its build and release were queued
+/// naming the old slug, and its sheet and logs would answer under one that
+/// no longer finds it.
+async fn refuse_while_deploying(
+	db: &impl leptoskit_db::Read,
+	organization: &Organization,
+) -> rpc::Result<()> {
+	let organization_id = organization.id;
+
+	if let Some(row) = Deployment::query()
+		.filter(|row| {
+			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
+		})
+		.first(db)
+		.await?
+	{
+		return Err(rpc::Error::conflict(format!(
+			"deployment_in_flight: deployment #{} is {}; wait for it, or cancel it, before \
+			 changing the slug",
+			row.number,
+			row.state.0.name()
+		)));
+	}
+
+	Ok(())
+}
+
+/// What the audit log says a rename changed.
+fn rename_target(old_slug: &str, new_slug: &str, old_name: &str, new_name: &str) -> String {
+	let mut changes = Vec::new();
+
+	if old_slug != new_slug {
+		changes.push(format!("slug {old_slug} -> {new_slug}"));
+	}
+
+	if old_name != new_name {
+		changes.push(format!("name {old_name:?} -> {new_name:?}"));
+	}
+
+	changes.join("; ")
 }
 
 /// A unique violation on a slug as `Conflict` (`slug_taken`); anything else
@@ -454,17 +556,16 @@ pub(crate) async fn invite_member(
 	// may read (only a person invites). Nobody else's address is read here:
 	// that would take a second connection while this transaction holds one.
 	let inviter = super::primary_email(cx.tx(), access.caller.account()).await?;
-	let mail = Mail {
-		to: email,
-		subject: format!("Join {} on LeptosKit Cloud", access.organization.name),
-		text: invitation_text(
-			inviter.as_deref(),
-			&access.organization.name,
-			role,
-			&format!("{}/invitations/{token}", services.origin()),
-			invitation.expires_at,
-		),
-	};
+	let link = format!("{}/invitations/{token}", services.origin());
+	let mail = super::emails::organization_invitation_mail(
+		email,
+		inviter.as_deref(),
+		&access.organization.name,
+		role,
+		services.origin(),
+		&link,
+		invitation.expires_at,
+	);
 	let mailer = services.mailer().clone();
 	// The mail goes once the invitation exists, and never for a retried
 	// run. A failure to send is the mailer's to log; the invitation can be
@@ -474,28 +575,6 @@ pub(crate) async fn invite_member(
 	});
 
 	Ok(pending_of(&invitation))
-}
-
-/// The plain-text body of an invitation.
-fn invitation_text(
-	inviter: Option<&str>,
-	organization: &str,
-	role: Role,
-	link: &str,
-	expires_at: leptoskit_db::Timestamp,
-) -> String {
-	let who = inviter.unwrap_or("Someone");
-	format!(
-		"{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.\n\nTo \
-		 accept, open this link and sign in with this address:\n\n{link}\n\nThe link works once, \
-		 until {expires}. If you weren't expecting this, you can ignore it.\n",
-		article = if role == Role::Owner || role == Role::Admin {
-			"an"
-		} else {
-			"a"
-		},
-		expires = expires_at.format("%-d %B %Y, %H:%M UTC"),
-	)
 }
 
 fn pending_of(invitation: &Invitation) -> PendingInvitation {
@@ -582,7 +661,8 @@ pub(crate) async fn accept_invitation(
 		));
 	}
 
-	// Someone already in keeps their role.
+	// Someone already in keeps their role. An acceptance racing this one to
+	// the membership retries, and answers as accepting again does.
 	let role = if let Some(existing) = membership_of(cx.tx(), organization.id, account).await? {
 		existing.role
 	} else {
@@ -592,7 +672,8 @@ pub(crate) async fn accept_invitation(
 			role: invitation.role,
 		}
 		.insert(cx.tx())
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		invitation.role
 	};
 
@@ -615,7 +696,9 @@ pub(crate) async fn accept_invitation(
 			invite_id: None,
 		}
 		.insert(cx.tx())
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(cx.tx(), account).await?;
 	}
 
 	audit::record(
@@ -661,18 +744,56 @@ pub(crate) async fn redeem_cloud_invite(
 	}
 
 	let client_desc = client(cx.context());
-	let existing_grant = crate::tables::CloudGrant::query()
-		.filter(|row| row.account_id.eq(account))
-		.first(tx)
-		.await?;
+	let services = services(cx.context())?;
+	let already_admitted =
+		!services.invite_only() || super::personal::is_admitted(tx, account).await?;
+	// An invite that grants a plan gives the new organisation that plan
+	// instead of the trial.
+	let trial = super::plans::carried(services, &invite).is_none();
 
 	// Redeeming the exact same invite again is idempotent, even if the invite
-	// has since reached its use cap.
-	if existing_grant
-		.as_ref()
-		.is_some_and(|grant| grant.invite_id == Some(invite.id))
-	{
-		let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+	// has since reached its use cap, expired, or been revoked, or if the plan
+	// grant it gave has since ended.
+	if super::plans::redeemed_by(tx, account, invite.id).await? {
+		let org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
+		return Ok(summary(&org, Role::Owner));
+	}
+
+	// An admission naming this invite is proof the caller redeemed it: an
+	// earlier release admitted them with it, spending a use, without
+	// recording the redemption or giving the plan it carries. Record it now,
+	// spend no second use, and give the plan they were promised where it may
+	// be given.
+	if admitted_with(tx, account, invite.id).await? {
+		super::plans::record_redemption(tx, invite.id, account).await?;
+		let mut org =
+			super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
+		let woke = match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
+			super::plans::OfferOutcome::Applied { woke } => {
+				audit::record(
+					tx,
+					&Actor::from(caller),
+					"cloud_invite.redeem",
+					Some(org.id),
+					None,
+					Some(format!(
+						"{} (lki_{}), granting {} to an earlier admission",
+						invite.id, invite.prefix, org.plan
+					)),
+					&client_desc,
+				)
+				.await?;
+				woke
+			}
+			super::plans::OfferOutcome::NoPlan
+			| super::plans::OfferOutcome::KeptExisting { .. } => false,
+		};
+
+		if woke {
+			let waker = services.clone();
+			cx.after_commit(async move { jobs::wake(&waker) });
+		}
+
 		return Ok(summary(&org, Role::Owner));
 	}
 
@@ -696,35 +817,80 @@ pub(crate) async fn redeem_cloud_invite(
 		}
 	}
 
-	let org = super::personal::ensure_in_tx(tx, account, &client_desc).await?;
+	let mut org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
+	let (granted_plan, woke) =
+		match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
+			super::plans::OfferOutcome::Applied { woke } => (true, woke),
+			super::plans::OfferOutcome::KeptExisting {
+				current_plan,
+				offered_plan: invite_plan,
+			} if already_admitted => {
+				return Err(rpc::Error::conflict(format!(
+					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
+					 invite's `{invite_plan}` plan wasn't applied",
+					org.slug
+				)));
+			}
+			super::plans::OfferOutcome::NoPlan
+			| super::plans::OfferOutcome::KeptExisting { .. } => (false, false),
+		};
 
-	// Only consume an invite use and create a grant if the caller isn't
-	// already granted access.
-	if existing_grant.is_none() {
-		crate::tables::CloudInvite::update()
-			.filter(|row| row.id.eq(invite.id))
-			.set(|row| row.uses, invite.uses + 1)
-			.run(tx)
-			.await?;
+	let admitted_now = !already_admitted;
+	if admitted_now {
 		crate::tables::NewCloudGrant {
 			account_id: account,
 			invite_id: Some(invite.id),
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
+		super::waitlist::admitted_otherwise(tx, account).await?;
+	}
+
+	// An invite is used and permanently recorded as redeemed only when it
+	// admitted the caller or gave their organisation its plan.
+	if admitted_now || granted_plan {
+		super::plans::record_redemption(tx, invite.id, account).await?;
+		crate::tables::CloudInvite::update()
+			.filter(|row| row.id.eq(invite.id))
+			.set(|row| row.uses, invite.uses + 1)
+			.run(tx)
+			.await?;
 		audit::record(
 			tx,
 			&Actor::from(caller),
 			"cloud_invite.redeem",
 			Some(org.id),
 			None,
-			Some(format!("{} (lki_{})", invite.id, invite.prefix)),
+			Some(match (&invite.plan, granted_plan) {
+				(Some(plan), true) => {
+					format!("{} (lki_{}), granting {plan}", invite.id, invite.prefix)
+				}
+				_ => format!("{} (lki_{})", invite.id, invite.prefix),
+			}),
 			&client_desc,
 		)
 		.await?;
 	}
 
+	if woke {
+		let waker = services.clone();
+		cx.after_commit(async move { jobs::wake(&waker) });
+	}
+
 	Ok(summary(&org, Role::Owner))
+}
+
+/// Whether `account` was admitted to the cloud with `invite`.
+async fn admitted_with(
+	tx: &leptoskit_db::Tx,
+	account: Id<Account>,
+	invite: Id<crate::tables::CloudInvite>,
+) -> leptoskit_db::Result<bool> {
+	crate::tables::CloudGrant::query()
+		.filter(|row| row.account_id.eq(account) & row.invite_id.eq(Some(invite)))
+		.exists(tx)
+		.await
 }
 
 async fn membership_of(

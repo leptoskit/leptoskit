@@ -93,11 +93,9 @@ impl Catalogue {
 			return Ok(());
 		}
 		let placeholders: Vec<String> = (1..=missing.len())
-			.map(|number| {
-				match db.dialect() {
-					leptoskit_db::Dialect::Postgres => format!("${number}"),
-					leptoskit_db::Dialect::Sqlite => format!("?{number}"),
-				}
+			.map(|number| match db.dialect() {
+				leptoskit_db::Dialect::Postgres => format!("${number}"),
+				leptoskit_db::Dialect::Sqlite => format!("?{number}"),
 			})
 			.collect();
 		let rows = db
@@ -218,11 +216,9 @@ impl Catalogue {
 			.collect();
 		for chunk in ids.chunks(500) {
 			let placeholders: Vec<String> = (2..chunk.len() + 2)
-				.map(|number| {
-					match db.dialect() {
-						leptoskit_db::Dialect::Postgres => format!("${number}"),
-						leptoskit_db::Dialect::Sqlite => format!("?{number}"),
-					}
+				.map(|number| match db.dialect() {
+					leptoskit_db::Dialect::Postgres => format!("${number}"),
+					leptoskit_db::Dialect::Sqlite => format!("?{number}"),
 				})
 				.collect();
 			let mut args = vec![DbValue::Timestamp(now)];
@@ -283,8 +279,7 @@ fn validate(schema: &SchemaInput) -> Result<(), String> {
 				.fields
 				.iter()
 				.filter(|(other, _)| other == field)
-				.count()
-				> 1
+				.count() > 1
 		{
 			return Err(format!("`{name}` has a field that isn't valid: {field:?}"));
 		}

@@ -253,7 +253,8 @@ pub enum Permission {
 	/// Invite people, list and revoke invitations, and change or remove
 	/// members below owner.
 	ManageMembers,
-	/// Make someone an owner, or demote or remove an owner.
+	/// Make someone an owner, or demote or remove an owner; rename the
+	/// organisation.
 	ManageOwners,
 	/// List, create, and revoke API tokens.
 	ManageTokens,
@@ -405,6 +406,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("organizations", Requirement::SignedIn),
 	("create_organization", Requirement::Person),
 	(
+		"rename_organization",
+		Requirement::Organization(Permission::ManageOwners),
+	),
+	(
 		"members",
 		Requirement::Organization(Permission::ViewOrganization),
 	),
@@ -414,6 +419,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	),
 	("accept_invitation", Requirement::Person),
 	("redeem_cloud_invite", Requirement::Person),
+	("join_waitlist", Requirement::Person),
 	(
 		"invitations",
 		Requirement::Organization(Permission::ManageMembers),
@@ -620,6 +626,11 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("issue_cloud_invite", Requirement::Operator),
 	("cloud_invites", Requirement::Operator),
 	("revoke_cloud_invite", Requirement::Operator),
+	("grant_plan", Requirement::Operator),
+	("revoke_plan_grant", Requirement::Operator),
+	("plan_grants", Requirement::Operator),
+	("waitlist", Requirement::Operator),
+	("admit_from_waitlist", Requirement::Operator),
 	("solana_collectible_subscriptions", Requirement::Operator),
 	("reserve_solana_collection", Requirement::Operator),
 	("reconcile_solana_collections", Requirement::Operator),

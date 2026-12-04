@@ -42,6 +42,7 @@ use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
 use leptoskit_devtools_protocol::NamedValue;
+use leptoskit_devtools_protocol::ReactiveGraphSnapshot;
 use leptoskit_devtools_protocol::Snapshot;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::Value;
@@ -83,6 +84,7 @@ pub(crate) enum Slot {
 	Mutation(String),
 	Form(String),
 	State(String),
+	ReactiveGraph,
 }
 
 /// A value as the hub was last sent it.
@@ -90,6 +92,7 @@ pub(crate) enum Slot {
 pub(crate) enum Reported {
 	Route(String),
 	Value(Value),
+	ReactiveGraph(Box<ReactiveGraphSnapshot>),
 }
 
 /// The values one source holds, collected in the agent's flush.
@@ -202,6 +205,7 @@ pub(crate) fn capabilities() -> Vec<Capability> {
 		Capability::Navigation,
 		Capability::State,
 		Capability::Editing,
+		Capability::ReactiveGraph,
 	];
 
 	if cfg!(feature = "form") {
@@ -342,6 +346,7 @@ pub(crate) fn snapshot(tree: Tree) -> Snapshot {
 		state: Vec::new(),
 		calls: Vec::new(),
 		rpc: Vec::new(),
+		reactive_graph: crate::reactive::current_snapshot().map(Box::new),
 	};
 	REGISTRY.with_borrow(|registry| fill(&mut snapshot, &registry.reported));
 	snapshot
@@ -350,11 +355,9 @@ pub(crate) fn snapshot(tree: Tree) -> Snapshot {
 /// Puts `values` in the snapshot's route and value lists.
 pub(crate) fn fill(snapshot: &mut Snapshot, values: &BTreeMap<Slot, Reported>) {
 	for (slot, reported) in values {
-		let named = |name: &String, value: &Value| {
-			NamedValue {
-				name: name.clone(),
-				value: value.clone(),
-			}
+		let named = |name: &String, value: &Value| NamedValue {
+			name: name.clone(),
+			value: value.clone(),
 		};
 
 		match (slot, reported) {
@@ -370,6 +373,9 @@ pub(crate) fn fill(snapshot: &mut Snapshot, values: &BTreeMap<Slot, Reported>) {
 			}
 			(Slot::State(name), Reported::Value(value)) => {
 				snapshot.state.push(named(name, value));
+			}
+			(Slot::ReactiveGraph, Reported::ReactiveGraph(graph)) => {
+				snapshot.reactive_graph = Some(graph.clone());
 			}
 			_ => {}
 		}
@@ -396,6 +402,11 @@ pub(crate) fn values(snapshot: Snapshot) -> Vec<Event> {
 		.chain(named(snapshot.mutations, Slot::Mutation))
 		.chain(named(snapshot.forms, Slot::Form))
 		.chain(named(snapshot.state, Slot::State))
+		.chain(
+			snapshot
+				.reactive_graph
+				.map(|graph| Event::ReactiveGraph { graph }),
+		)
 		.collect()
 }
 
@@ -409,6 +420,9 @@ pub(crate) fn values(snapshot: Snapshot) -> Vec<Event> {
 pub(crate) fn slot_of(event: Event) -> Option<(Slot, Reported)> {
 	let slot = match event {
 		Event::RouteChanged { route } => return Some((Slot::Route, Reported::Route(route))),
+		Event::ReactiveGraph { graph } => {
+			return Some((Slot::ReactiveGraph, Reported::ReactiveGraph(graph)));
+		}
 		Event::QueryChanged { key, value } => (Slot::Query(key), value),
 		Event::MutationChanged { key, value } => (Slot::Mutation(key), value),
 		Event::FormChanged { name, value } => (Slot::Form(name), value),
@@ -518,35 +532,28 @@ impl Registry {
 /// The event that reports `value` in `slot`.
 pub(crate) fn event(slot: &Slot, value: &Reported) -> Option<Event> {
 	let event = match (slot, value) {
-		(Slot::Route, Reported::Route(route)) => {
-			Event::RouteChanged {
-				route: route.clone(),
-			}
-		}
-		(Slot::Query(key), Reported::Value(value)) => {
-			Event::QueryChanged {
-				key: key.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::Mutation(key), Reported::Value(value)) => {
-			Event::MutationChanged {
-				key: key.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::Form(name), Reported::Value(value)) => {
-			Event::FormChanged {
-				name: name.clone(),
-				value: value.clone(),
-			}
-		}
-		(Slot::State(name), Reported::Value(value)) => {
-			Event::StateChanged {
-				name: name.clone(),
-				value: value.clone(),
-			}
-		}
+		(Slot::Route, Reported::Route(route)) => Event::RouteChanged {
+			route: route.clone(),
+		},
+		(Slot::Query(key), Reported::Value(value)) => Event::QueryChanged {
+			key: key.clone(),
+			value: value.clone(),
+		},
+		(Slot::Mutation(key), Reported::Value(value)) => Event::MutationChanged {
+			key: key.clone(),
+			value: value.clone(),
+		},
+		(Slot::Form(name), Reported::Value(value)) => Event::FormChanged {
+			name: name.clone(),
+			value: value.clone(),
+		},
+		(Slot::State(name), Reported::Value(value)) => Event::StateChanged {
+			name: name.clone(),
+			value: value.clone(),
+		},
+		(Slot::ReactiveGraph, Reported::ReactiveGraph(graph)) => Event::ReactiveGraph {
+			graph: graph.clone(),
+		},
 		_ => return None,
 	};
 

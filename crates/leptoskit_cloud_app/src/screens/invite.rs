@@ -1,22 +1,33 @@
-//! `/invitations`: redeem an invite code to enter an invite-only cloud.
+//! `/invitations`: redeem an invite code to enter an invite-only cloud, or
+//! join the waitlist.
 //!
 //! Shown to a signed-in person whose account is not yet admitted
 //! (`whoami.admitted == false`). Redeeming calls `redeem_cloud_invite`,
 //! refreshes `whoami` and `organizations`, and moves them into the console.
+//! Joining calls `join_waitlist`; while they wait (`whoami.waitlisted`) the
+//! sheet says since when, and an invite code still lets them in.
 
+use leptoskit::db::Timestamp;
+use leptoskit::leptos::task::spawn_local;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::rpc::FnError;
+use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::RedeemCloudInvite;
 use leptoskit_router::Routable as _;
 
+use super::account::date;
 use super::account::leave;
 use super::masthead;
 use super::redirect;
 use crate::components::CommandBlock;
 use crate::components::Kind;
+use crate::components::Stamp;
+use crate::components::StampSize;
+use crate::components::Tone;
 use crate::components::block_button;
 use crate::components::focus_ring;
+use crate::components::notice;
 use crate::components::plain_button;
 use crate::components::problem;
 use crate::components::sheet;
@@ -26,6 +37,7 @@ use crate::console::Load;
 use crate::console::Who;
 use crate::console::first_organization;
 use crate::console::rpc_problem;
+use crate::data::plan_name;
 use crate::routes::Invitations;
 use crate::routes::Navigation;
 use crate::routes::Org;
@@ -45,6 +57,76 @@ pub struct InviteSheet {
 	pub signing_out: bool,
 	/// Validation or server error shown inline under the field.
 	pub problem: Option<String>,
+	/// Why the invite's plan wasn't applied, under the field: a note, not an
+	/// error, since nothing they did was wrong and the code wasn't used up.
+	pub plan_note: Option<String>,
+	/// Where they stand on the waitlist.
+	pub waitlist: Waitlist,
+	/// When they joined it, once the page knows.
+	pub joined_at: Option<Timestamp>,
+	/// Why joining the waitlist failed, under its button.
+	pub join_problem: Option<String>,
+}
+
+/// Where someone stands on the waitlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waitlist {
+	/// Not on it: the sheet offers it under the invite code.
+	Open,
+	/// Joining it.
+	Joining,
+	/// On it.
+	Waiting,
+}
+
+/// What to say when joining the waitlist fails.
+#[must_use]
+pub fn join_problem(error: &FnError) -> String {
+	match error {
+		FnError::Network(_) => {
+			"We couldn't reach the server. Check your connection and try again.".to_owned()
+		}
+		other => {
+			let message = rpc_problem(other);
+			if message.starts_with("email_required:") {
+				"Your account has no verified email address, and that's where we'd tell you you're \
+				 in. Sign in with an email code first."
+					.to_owned()
+			} else if message.starts_with("person_required:") {
+				"Join the waitlist while signed in as a person, not an API token.".to_owned()
+			} else if message.starts_with("waitlist_closed:") {
+				"This cloud isn't invite-only any more, so there's no waitlist. Reload the page to \
+				 come in."
+					.to_owned()
+			} else {
+				message
+			}
+		}
+	}
+}
+
+/// The server's `plan_not_applied` answer as a plain note: which plan the
+/// organisation keeps, which the invite carried, and that the code wasn't
+/// used up.
+#[must_use]
+pub fn plan_not_applied(message: &str) -> String {
+	// "plan_not_applied: `ana` is already on the `pro` plan, so this invite's
+	// `staff` plan wasn't applied": the names sit between backticks.
+	let named: Vec<&str> = message.split('`').skip(1).step_by(2).collect();
+
+	if let [_, current, offered] = named.as_slice() {
+		format!(
+			"Your organisation is already on the {} plan, so this invite's {} plan wasn't \
+			 applied. The code wasn't used up.",
+			plan_name(current),
+			plan_name(offered)
+		)
+	} else {
+		let sentence = message
+			.split_once(": ")
+			.map_or(message, |(_, sentence)| sentence);
+		format!("{sentence}. The code wasn't used up.")
+	}
 }
 
 /// What to say when redeeming an invite code fails.
@@ -74,9 +156,15 @@ pub fn invite_problem(error: &FnError) -> String {
 }
 
 impl InviteSheet {
-	/// The sheet the console's state calls for.
+	/// The sheet the console's state calls for. `waitlisted` is what
+	/// `whoami` says.
 	#[must_use]
-	pub fn read(console: &Console, prefill: Option<&str>, email: Option<String>) -> Self {
+	pub fn read(
+		console: &Console,
+		prefill: Option<&str>,
+		email: Option<String>,
+		waitlisted: bool,
+	) -> Self {
 		let flow = console.invite;
 		let typed = flow.code.get();
 		let code = if typed.is_empty() {
@@ -84,9 +172,14 @@ impl InviteSheet {
 		} else {
 			typed
 		};
-		let action_problem = flow
-			.redeem
-			.error()
+		let redeem_error = flow.redeem.error();
+		let plan_note = redeem_error
+			.as_ref()
+			.map(rpc_problem)
+			.filter(|message| message.starts_with("plan_not_applied:"))
+			.map(|message| plan_not_applied(&message));
+		let action_problem = redeem_error
+			.filter(|_| plan_note.is_none())
 			.map(|error| invite_problem(&error))
 			.or_else(|| {
 				console
@@ -96,14 +189,47 @@ impl InviteSheet {
 					.map(|error| crate::console::auth_problem(&error))
 			});
 
+		let place = flow.join.data();
+		let waitlist = if waitlisted || place.as_ref().is_some_and(|place| !place.admitted) {
+			Waitlist::Waiting
+		} else if flow.join.is_pending() {
+			Waitlist::Joining
+		} else {
+			Waitlist::Open
+		};
+
 		Self {
 			email,
 			code,
 			redeeming: flow.redeem.is_pending(),
 			signing_out: console.account.sign_out.is_pending(),
 			problem: flow.problem.get().or(action_problem),
+			plan_note,
+			waitlist,
+			joined_at: place.and_then(|place| place.joined_at),
+			join_problem: flow.join.error().map(|error| join_problem(&error)),
 		}
 	}
+}
+
+/// Someone waiting whose joining date the page doesn't know: asks once, in
+/// the browser, by joining again, which changes nothing for someone on the
+/// list and answers when they joined (`whoami` says only that they wait).
+fn ask_when_they_joined(console: &Console, state: &InviteSheet) {
+	let flow = console.invite;
+
+	if !console.mounted.get() || state.waitlist != Waitlist::Waiting || state.joined_at.is_some() {
+		return;
+	}
+
+	spawn_local(async move {
+		if flow.asked_place.get_untracked() {
+			return;
+		}
+
+		flow.asked_place.set(true);
+		flow.join.mutate(JoinWaitlist {});
+	});
 }
 
 /// `/invitations`.
@@ -132,7 +258,14 @@ pub fn page(route: &Invitations, navigation: &Navigation) -> Element {
 		Load::Ready(me) => me,
 	};
 
-	if me.admitted {
+	// Joining can answer that they're in already, before `whoami` says so.
+	let in_already = console
+		.invite
+		.join
+		.data()
+		.is_some_and(|place| place.admitted);
+
+	if me.admitted || in_already {
 		let href = first_organization(&me).map_or_else(
 			|| "/organizations".to_owned(),
 			|org| format!("/{}", org.slug),
@@ -148,7 +281,7 @@ pub fn page(route: &Invitations, navigation: &Navigation) -> Element {
 	view(
 		&console,
 		navigation,
-		&InviteSheet::read(&console, route.code.as_deref(), me.email),
+		&InviteSheet::read(&console, route.code.as_deref(), me.email, me.waitlisted),
 	)
 }
 
@@ -207,6 +340,101 @@ pub fn view(console: &Console, navigation: &Navigation, state: &InviteSheet) -> 
 		}
 	};
 
+	ask_when_they_joined(&console, state);
+
+	let field = invite_field(&console, state, submit.clone());
+	let redeem = focus_ring(
+		console.focus,
+		"invite-redeem",
+		block_button(
+			"Redeem invite",
+			state.redeeming.then_some("Redeeming…"),
+			submit,
+		),
+	)
+	.class("w-full");
+	let sign_out = focus_ring(
+		console.focus,
+		"invite-sign-out",
+		plain_button(
+			Kind::Quiet,
+			"Sign out",
+			state.signing_out.then_some("Signing out…"),
+			sign_out,
+		),
+	);
+	let to = state
+		.email
+		.as_deref()
+		.map_or_else(|| "you".to_owned(), str::to_owned);
+
+	let body = match state.waitlist {
+		Waitlist::Waiting => waiting(state, &to, field, redeem, sign_out),
+		Waitlist::Open | Waitlist::Joining => open(&console, state, &to, field, redeem, sign_out),
+	};
+
+	sheet(body).test_id("invite")
+}
+
+/// The sheet while they wait: since when, where the mail goes, and the code,
+/// which still lets them in.
+fn waiting(
+	state: &InviteSheet,
+	to: &str,
+	field: Element,
+	redeem: Element,
+	sign_out: Element,
+) -> Vec<Element> {
+	let joined = state.joined_at.as_ref().map(date);
+	let sentence = joined.as_ref().map_or_else(
+		|| format!("We'll write to {to} when you're in."),
+		|joined| format!("You joined on {joined}. We'll write to {to} when you're in."),
+	);
+	let stamp_label = joined.as_ref().map_or_else(
+		|| "Waiting".to_owned(),
+		|joined| format!("Waiting since {joined}"),
+	);
+
+	vec![
+		masthead(),
+		View()
+			.class("flex-col gap-3")
+			.child(Heading(1, "You're on the waitlist.").class(style::DISPLAY))
+			.child(Text(sentence).class(style::SECONDARY))
+			.child(
+				Stamp {
+					words: "WAITING".to_owned(),
+					label: stamp_label,
+					tone: Tone::Info,
+					seed: "waitlist".to_owned(),
+					size: StampSize::Sheet,
+				}
+				.build(),
+			),
+		sheet_rule(),
+		Text("Have an invite code? It lets you in now.").class(style::SECONDARY),
+		field,
+		redeem,
+		sign_out,
+	]
+}
+
+/// The sheet before they've joined: the code first, then the waitlist,
+/// quieter, under it.
+fn open(
+	console: &Console,
+	state: &InviteSheet,
+	to: &str,
+	field: Element,
+	redeem: Element,
+	sign_out: Element,
+) -> Vec<Element> {
+	let flow = console.invite;
+	let join = move || {
+		flow.join.reset();
+		flow.join.mutate(JoinWaitlist {});
+	};
+	let joining = state.waitlist == Waitlist::Joining;
 	let intro = match &state.email {
 		Some(email) => {
 			format!(
@@ -219,24 +447,14 @@ pub fn view(console: &Console, navigation: &Navigation, state: &InviteSheet) -> 
 		}
 	};
 
-	sheet([
+	vec![
 		masthead(),
 		View()
 			.class("flex-col gap-2")
 			.child(Heading(1, "Enter your invite code.").class(style::DISPLAY))
 			.child(Text(intro).class(style::SECONDARY)),
-		invite_field(&console, state, submit.clone()),
-		focus_ring(
-			console.focus,
-			"invite-redeem",
-			block_button(
-				"Redeem invite",
-				state.redeeming.then_some("Redeeming…"),
-				submit,
-			),
-		)
-		.class("w-full"),
-		sheet_rule(),
+		field,
+		redeem,
 		View()
 			.class("flex-col gap-2 w-full")
 			.child(Text("Or redeem from your terminal:").class(style::SECONDARY))
@@ -246,18 +464,29 @@ pub fn view(console: &Console, navigation: &Navigation, state: &InviteSheet) -> 
 				}
 				.build(console.copied),
 			),
-		focus_ring(
-			console.focus,
-			"invite-sign-out",
-			plain_button(
-				Kind::Quiet,
-				"Sign out",
-				state.signing_out.then_some("Signing out…"),
-				sign_out,
-			),
-		),
-	])
-	.test_id("invite")
+		sheet_rule(),
+		View()
+			.class("flex-col gap-3 w-full")
+			.test_id("invite-waitlist")
+			.child(
+				Text(format!(
+					"No code? Join the waitlist, and we'll write to {to} when you're in."
+				))
+				.class(style::SECONDARY),
+			)
+			.child(focus_ring(
+				console.focus,
+				"invite-join-waitlist",
+				plain_button(
+					Kind::Secondary,
+					"Join the waitlist",
+					joining.then_some("Joining…"),
+					join,
+				),
+			))
+			.children(state.join_problem.clone().map(problem)),
+		sign_out,
+	]
 }
 
 /// The labelled invite-code input with its inline accessible error alert.
@@ -281,7 +510,8 @@ fn invite_field(
 		} else {
 			style::INPUT
 		})
-		.class("w-full font-mono")
+		.class("w-full")
+		.class(style::MONO)
 		.on_change(move |text: &str| {
 			flow.problem.set(None);
 			flow.redeem.reset();
@@ -324,6 +554,7 @@ fn invite_field(
 				.as_ref()
 				.map(|text| problem(text.clone()).id("invite-code-error")),
 		)
+		.children(state.plan_note.clone().map(notice))
 }
 
 #[cfg(test)]
@@ -350,6 +581,37 @@ mod tests {
 		);
 		assert_eq!(
 			invite_problem(&FnError::Network("offline".to_owned())),
+			"We couldn't reach the server. Check your connection and try again."
+		);
+	}
+
+	#[test]
+	fn a_plan_that_was_not_applied_is_a_plain_note() {
+		assert_eq!(
+			plan_not_applied(
+				"plan_not_applied: `ana` is already on the `pro` plan, so this invite's `staff` \
+				 plan wasn't applied"
+			),
+			"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
+			 applied. The code wasn't used up."
+		);
+		assert_eq!(
+			plan_not_applied("plan_not_applied: something else"),
+			"something else. The code wasn't used up."
+		);
+	}
+
+	#[test]
+	fn waitlist_errors_become_plain_sentences() {
+		assert_eq!(
+			join_problem(&FnError::Server(
+				"email_required: verify an email address first".to_owned()
+			)),
+			"Your account has no verified email address, and that's where we'd tell you you're \
+			 in. Sign in with an email code first."
+		);
+		assert_eq!(
+			join_problem(&FnError::Network("offline".to_owned())),
 			"We couldn't reach the server. Check your connection and try again."
 		);
 	}

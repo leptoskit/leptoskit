@@ -103,11 +103,9 @@ pub async fn sdk_notes(cx: &rpc::QueryCx, prefix: String) -> rpc::Result<Vec<Sdk
 	Ok(notes
 		.into_iter()
 		.filter(|note| note.body.starts_with(&prefix))
-		.map(|note| {
-			SdkNote {
-				id: note.id.to_string(),
-				body: note.body,
-			}
+		.map(|note| SdkNote {
+			id: note.id.to_string(),
+			body: note.body,
 		})
 		.collect())
 }

@@ -438,8 +438,7 @@ impl Model {
 		self.sessions.insert(id.clone(), Live::new(info));
 
 		if self.wanted.as_ref() == Some(&id)
-			|| reload
-			|| (self.current.is_none() && self.may_choose())
+			|| reload || (self.current.is_none() && self.may_choose())
 		{
 			self.show(&id);
 		}
@@ -943,6 +942,7 @@ pub(crate) mod tests {
 				state: Vec::new(),
 				calls: Vec::new(),
 				rpc: Vec::new(),
+				reactive_graph: None,
 			},
 		}
 	}

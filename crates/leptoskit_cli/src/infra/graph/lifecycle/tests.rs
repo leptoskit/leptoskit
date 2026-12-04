@@ -55,11 +55,9 @@ impl Engine for Fake {
 		}
 
 		match args[0] {
-			"version" => {
-				Ok(serde_json::to_vec(
-					&serde_json::json!({"terraform_version":self.version.unwrap_or("1.13.9"),"platform":"darwin_arm64"}),
-				)?)
-			}
+			"version" => Ok(serde_json::to_vec(
+				&serde_json::json!({"terraform_version":self.version.unwrap_or("1.13.9"),"platform":"darwin_arm64"}),
+			)?),
 			"workspace" => Ok(self.workspace.unwrap_or("default").as_bytes().to_vec()),
 			"init" => {
 				fs::write(dir.join(".terraform.lock.hcl"), b"locked providers")?;
@@ -69,11 +67,9 @@ impl Engine for Fake {
 				fs::write(dir.join(PLAN), [0, 255, 128, 42])?;
 				Ok(Vec::new())
 			}
-			"show" => {
-				Ok(serde_json::to_vec(&self.plan.clone().unwrap_or_else(
-					|| serde_json::json!({"format_version":"1.2","resource_changes":[]}),
-				))?)
-			}
+			"show" => Ok(serde_json::to_vec(&self.plan.clone().unwrap_or_else(
+				|| serde_json::json!({"format_version":"1.2","resource_changes":[]}),
+			))?),
 			_ => Ok(Vec::new()),
 		}
 	}
@@ -97,8 +93,7 @@ fn saved_graph_plan_is_bound_and_consumed_once() {
 			fs::metadata(dir.join(RECEIPT))
 				.unwrap()
 				.permissions()
-				.mode()
-				& 0o777,
+				.mode() & 0o777,
 			0o600
 		);
 		assert_eq!(

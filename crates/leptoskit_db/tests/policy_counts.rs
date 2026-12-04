@@ -166,16 +166,16 @@ fn spec() -> impl Strategy<Value = Spec> {
 				0..teams,
 			)
 		})
-		.prop_map(|(teams, people, members, projects, viewer, insert_team)| {
-			Spec {
+		.prop_map(
+			|(teams, people, members, projects, viewer, insert_team)| Spec {
 				teams,
 				people,
 				members,
 				projects,
 				viewer,
 				insert_team,
-			}
-		})
+			},
+		)
 }
 
 /// The rules, in plain Rust.
@@ -513,12 +513,10 @@ async fn counts_cap_how_many_rows_there_are() {
 		};
 		let seeded = seed(&db, &spec).await;
 		let ada = db.with_context(Context::new().with(Viewer(seeded.people[0])));
-		let new = || {
-			NewProject {
-				team_id: seeded.teams[0],
-				name: "one more".into(),
-				public: false,
-			}
+		let new = || NewProject {
+			team_id: seeded.teams[0],
+			name: "one more".into(),
+			public: false,
 		};
 
 		new().insert(&ada).await.unwrap();

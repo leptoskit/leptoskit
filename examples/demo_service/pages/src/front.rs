@@ -71,46 +71,38 @@ pub(crate) fn problem_of(error: &leptoskit::rpc::FnError, seconds_to_reset: i64)
 	use leptoskit::rpc::FnError;
 
 	match error {
-		FnError::Network(_) => {
-			Problem {
-				tone: Tone::Bad,
-				title: "Couldn't reach Notes.",
-				body: "Check your connection and try again.".to_owned(),
-				full: false,
-			}
-		}
+		FnError::Network(_) => Problem {
+			tone: Tone::Bad,
+			title: "Couldn't reach Notes.",
+			body: "Check your connection and try again.".to_owned(),
+			full: false,
+		},
 		FnError::Refused {
 			code, retry_after, ..
-		} if code == leptoskit::rpc::RATE_LIMITED => {
-			Problem {
-				tone: Tone::Warn,
-				title: "That's a lot of new people from your network.",
-				body: format!(
-					"The demo hands out a few an hour to each network. Try again {}.",
-					wait_words(*retry_after)
-				),
-				full: false,
-			}
-		}
-		FnError::Refused { code, .. } if code == crate::ops::FULL => {
-			Problem {
-				tone: Tone::Warn,
-				title: "Today's demo is full.",
-				body: format!(
-					"It has handed out all of today's people. It opens again at 00:00 UTC, in {}.",
-					countdown_text(seconds_to_reset)
-				),
-				full: true,
-			}
-		}
-		_ => {
-			Problem {
-				tone: Tone::Bad,
-				title: "That choice didn't go through.",
-				body: "Reload the page and try again.".to_owned(),
-				full: false,
-			}
-		}
+		} if code == leptoskit::rpc::RATE_LIMITED => Problem {
+			tone: Tone::Warn,
+			title: "That's a lot of new people from your network.",
+			body: format!(
+				"The demo hands out a few an hour to each network. Try again {}.",
+				wait_words(*retry_after)
+			),
+			full: false,
+		},
+		FnError::Refused { code, .. } if code == crate::ops::FULL => Problem {
+			tone: Tone::Warn,
+			title: "Today's demo is full.",
+			body: format!(
+				"It has handed out all of today's people. It opens again at 00:00 UTC, in {}.",
+				countdown_text(seconds_to_reset)
+			),
+			full: true,
+		},
+		_ => Problem {
+			tone: Tone::Bad,
+			title: "That choice didn't go through.",
+			body: "Reload the page and try again.".to_owned(),
+			full: false,
+		},
 	}
 }
 
@@ -165,17 +157,14 @@ fn notices(door: &Door, front: Front) -> Vec<Element> {
 	let signed_in = door.people.iter().find(|person| person.signed_in);
 
 	if let Some(person) = signed_in {
-		let notes = view! {
-			<Pressable
-				href="/notes"
-				test_id="go-notes"
-				aria_label="Go to your notes"
-				class="self-start text-sm font-semibold  text-[var(--admin-ink-2)] \
-				       cursor-pointer"
-			>
-				<Text>"Go to your notes"</Text>
-			</Pressable>
-		};
+		let notes = Pressable("Go to your notes")
+			.href("/notes")
+			.test_id("go-notes")
+			.class(
+				"self-start text-sm font-semibold  text-[var(--admin-ink-2)] \
+				       cursor-pointer",
+			)
+			.child(Text("Go to your notes"));
 		notices.push(chrome::status(
 			Tone::Good,
 			"notice-signed-in",
@@ -192,17 +181,22 @@ fn notices(door: &Door, front: Front) -> Vec<Element> {
 			.people
 			.iter()
 			.map(|person| {
-				view! {
-					<Pressable
-						href=sign_in_href(person.persona.slug(), &door.return_to)
-						test_id=format!("welcome-back:{}", person.persona.slug())
-						aria_label=format!("Sign in as {} #{}", person.first_name(), person.tag)
-						class="self-start min-h-[28px] text-sm font-semibold  \
-						       text-[var(--admin-ink-2)] cursor-pointer"
-					>
-						<Text>{format!("Sign in as {} #{}", person.first_name(), person.tag)}</Text>
-					</Pressable>
-				}
+				Pressable(format!(
+					"Sign in as {} #{}",
+					person.first_name(),
+					person.tag
+				))
+				.href(sign_in_href(person.persona.slug(), &door.return_to))
+				.test_id(format!("welcome-back:{}", person.persona.slug()))
+				.class(
+					"self-start min-h-[28px] text-sm font-semibold  \
+						       text-[var(--admin-ink-2)] cursor-pointer",
+				)
+				.child(Text(format!(
+					"Sign in as {} #{}",
+					person.first_name(),
+					person.tag
+				)))
 			})
 			.collect::<Vec<_>>();
 		let (title, body) = if matches!(door.notice, Notice::SignedOut) {
@@ -242,16 +236,14 @@ fn notices(door: &Door, front: Front) -> Vec<Element> {
 			Vec::new(),
 		)
 	});
-	notices.push(view! {
-		<View
-			class="flex-col gap-3"
-			test_id="mint-notice"
-			role=Role::Group
-			aria_label="Notices from choosing a person"
-		>
-			{problem}
-		</View>
-	});
+	notices.push(
+		View()
+			.class("flex-col gap-3")
+			.test_id("mint-notice")
+			.role(Role::Group)
+			.aria_label("Notices from choosing a person")
+			.children(Fragment::new().with(problem)),
+	);
 
 	notices
 }
@@ -311,87 +303,92 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 			} else {
 				"bg-[var(--admin-line-strong)]"
 			};
-			view! {
-				<View class="flex-row items-start gap-2 py-0.5" role=Role::ListItem>
-					<View
-						class=format!("mt-[7px] h-[7px] w-[7px] shrink-0 rounded-sm {dot}")
-						aria_hidden=true
-					/>
-					<Text class="flex-1 text-[13.5px] leading-normal text-[var(--admin-ink-2)]">
-						{text}
-					</Text>
-				</View>
-			}
+			View()
+				.class("flex-row items-start gap-2 py-0.5")
+				.role(Role::ListItem)
+				.child(
+					View()
+						.class(format!(
+							"mt-[7px] h-[7px] w-[7px] shrink-0 rounded-sm {dot}"
+						))
+						.aria_hidden(true),
+				)
+				.child(
+					Text(text)
+						.class("flex-1 text-[13.5px] leading-normal text-[var(--admin-ink-2)]"),
+				)
 		})
 		.collect::<Vec<_>>();
 
 	let button = if ada {
 		chrome::raised(
-			view! {
-				<Button
-					class=format!("{} w-full", chrome::BUTTON_PRIMARY)
-					test_id="mint:ada"
-					enabled=!disabled
-					on:press=press
-				>
-					"Continue as Ada"
-				</Button>
-			},
+			Button("Continue as Ada")
+				.class(format!("{} w-full", chrome::BUTTON_PRIMARY))
+				.test_id("mint:ada")
+				.enabled(!disabled)
+				.on_press(press),
 			false,
 		)
 	} else {
-		view! {
-			<Button
-				class=format!("{} self-start", chrome::BUTTON_SECONDARY)
-				test_id="mint:grace"
-				enabled=!disabled
-				on:press=press
-			>
-				"Continue as Grace"
-			</Button>
-		}
+		Button("Continue as Grace")
+			.class(format!("{} self-start", chrome::BUTTON_SECONDARY))
+			.test_id("mint:grace")
+			.enabled(!disabled)
+			.on_press(press)
 	};
 
-	view! {
-		<View
-			class="flex-col gap-3.5 rounded-xl border border-[var(--admin-line)] \
-			       bg-[var(--admin-surface)] p-5"
-			role=Role::Article
-			aria_labelled_by=[heading_id.clone()]
-		>
-			<View class="flex-row items-center gap-3">
-				<View
-					class=format!(
-						"h-11 w-11 shrink-0 items-center justify-center rounded-xl {avatar}"
-					)
-					aria_hidden=true
-				>
-					<Text class="text-[19px] font-bold">
-						{name.chars().next().map(String::from).unwrap_or_default()}
-					</Text>
-				</View>
-				<View class="flex-col items-start gap-1.5">
-					<Heading
-						aria_level=2
-						id=heading_id
-						class="text-xl font-bold leading-none text-[var(--admin-ink)]"
-					>
-						{name}
-					</Heading>
-					<View class=format!(
-						"rounded-full border px-2.5 py-px bg-[var(--admin-surface)] {chip}"
-					)>
-						<Text class="text-xs">{role}</Text>
-					</View>
-				</View>
-			</View>
-			<Text class=chrome::SECONDARY>{blurb}</Text>
-			<View class="flex-col gap-1" role=Role::List aria_label=format!("What {name} can do")>
-				{items}
-			</View>
-			<View class="mt-auto pt-1" test_id=format!("persona-actions:{persona}")>{button}</View>
-		</View>
-	}
+	View()
+		.class(
+			"flex-col gap-3.5 rounded-xl border border-[var(--admin-line)] \
+			       bg-[var(--admin-surface)] p-5",
+		)
+		.role(Role::Article)
+		.aria_labelled_by([heading_id.clone()])
+		.child(
+			View()
+				.class("flex-row items-center gap-3")
+				.child(
+					View()
+						.class(format!(
+							"h-11 w-11 shrink-0 items-center justify-center rounded-xl {avatar}"
+						))
+						.aria_hidden(true)
+						.child(
+							Text(name.chars().next().map(String::from).unwrap_or_default())
+								.class("text-[19px] font-bold"),
+						),
+				)
+				.child(
+					View()
+						.class("flex-col items-start gap-1.5")
+						.child(
+							Heading(2, name)
+								.id(heading_id)
+								.class("text-xl font-bold leading-none text-[var(--admin-ink)]"),
+						)
+						.child(
+							View()
+								.class(format!(
+									"rounded-full border px-2.5 py-px bg-[var(--admin-surface)] {chip}"
+								))
+								.child(Text(role).class("text-xs")),
+						),
+				),
+		)
+		.child(Text(blurb).class(chrome::SECONDARY))
+		.child(
+			View()
+				.class("flex-col gap-1")
+				.role(Role::List)
+				.aria_label(format!("What {name} can do"))
+				.children(Fragment::new().with(items)),
+		)
+		.child(
+			View()
+				.class("mt-auto pt-1")
+				.test_id(format!("persona-actions:{persona}"))
+				.children(Fragment::new().with(button)),
+		)
 }
 
 /// "Notes → signs you in to → Notes admin", with the Workings drawer that
@@ -409,85 +406,101 @@ fn route(door: &Door, front: Front) -> Element {
 		 bg-[var(--admin-underside)] p-4"
 	};
 	let node = |host: &str, name: &str, what: &str| {
-		view! {
-			<View class="flex-1 min-w-0 flex-col gap-0.5 rounded-xl border border-[var(--admin-line)] \
-				       bg-[var(--admin-surface)] px-4 py-3.5">
-				<Text class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)] ">
-					{host.to_owned()}
-				</Text>
-				<Text class="text-[15px] font-semibold text-[var(--admin-ink)]">
-					{name.to_owned()}
-				</Text>
-				<Text class="text-[13px] text-[var(--admin-ink-2)]">{what.to_owned()}</Text>
-			</View>
-		}
+		View()
+			.class(
+				"flex-1 min-w-0 flex-col gap-0.5 rounded-xl border border-[var(--admin-line)] \
+					       bg-[var(--admin-surface)] px-4 py-3.5",
+			)
+			.child(
+				Text(host.to_owned())
+					.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)] "),
+			)
+			.child(Text(name.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink)]"))
+			.child(Text(what.to_owned()).class("text-[13px] text-[var(--admin-ink-2)]"))
 	};
 
-	view! {
-		<View class="flex-col gap-3" role=Role::Region aria_labelled_by=["route-title"]>
-			<View class="flex-row flex-wrap items-center gap-3">
-				<Heading
-					aria_level=2
-					id="route-title"
-					class="text-[13px] font-semibold text-[var(--admin-ink-2)]"
-				>
-					"How sign-in travels"
-				</Heading>
-				<Button
-					test_id="route-toggle"
-					aria_expanded=open
-					aria_controls=["route-workings"]
-					on:press=move || route_open.update(|open| *open = !*open)
-					class="flex-row items-center gap-1.5 rounded-full border border-[var(--admin-mint)]/50 \
-					       bg-[var(--admin-mint-wash)] py-0.5 pl-1.5 pr-2.5 text-xs font-semibold \
-					       text-[var(--admin-mint-text)] cursor-pointer min-h-[28px]"
-				>
-					<View
-						class="h-3 w-3 shrink-0 rounded-[3px] bg-[var(--admin-mint)] -rotate-12"
-						aria_hidden=true
-					/>
-					<Text>"Workings"</Text>
-				</Button>
-			</View>
-			<View class="flex-col gap-3 md:flex-row md:items-stretch" test_id="route">
-				{node(
+	View()
+		.class("flex-col gap-3")
+		.role(Role::Region)
+		.aria_labelled_by(["route-title"])
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3")
+				.child(
+					Heading(2, "How sign-in travels")
+						.id("route-title")
+						.class("text-[13px] font-semibold text-[var(--admin-ink-2)]"),
+				)
+				.child(
+					Button("")
+						.test_id("route-toggle")
+						.aria_expanded(open)
+						.aria_controls(["route-workings"])
+						.on_press(move || route_open.update(|open| *open = !*open))
+						.class(
+							"flex-row items-center gap-1.5 rounded-full border border-[var(--admin-mint)]/50 \
+							       bg-[var(--admin-mint-wash)] py-0.5 pl-1.5 pr-2.5 text-xs font-semibold \
+							       text-[var(--admin-mint-text)] cursor-pointer min-h-[28px]",
+						)
+						.child(
+							View()
+								.class(
+									"h-3 w-3 shrink-0 rounded-[3px] bg-[var(--admin-mint)] -rotate-12",
+								)
+								.aria_hidden(true),
+						)
+						.child(Text("Workings")),
+				),
+		)
+		.child(
+			View()
+				.class("flex-col gap-3 md:flex-row md:items-stretch")
+				.test_id("route")
+				.child(node(
 					&door.context.site_host,
 					"Notes",
 					"Accounts, sign-in codes, roles",
-				)}
-				<View
-					class="shrink-0 flex-col items-center justify-center gap-1 px-2 py-1 text-center \
-					       md:w-[150px]"
-					aria_label="signs you in to, with OpenID Connect"
-				>
-					<Text
-						class="text-xs font-semibold text-[var(--admin-mint-text)]"
-						aria_hidden=true
-					>
-						"signs you in to"
-					</Text>
-					<Text
-						class="text-lg font-semibold leading-none text-[var(--admin-mint)]"
-						aria_hidden=true
-						test_id="route-arrow"
-					>
-						"→"
-					</Text>
-					<Text
-						class="font-[var(--admin-font-mono)] text-[11.5px] text-[var(--admin-ink-3)]"
-						aria_hidden=true
-					>
-						"OpenID Connect"
-					</Text>
-				</View>
-				{node(
+				))
+				.child(
+					View()
+						.class(
+							"shrink-0 flex-col items-center justify-center gap-1 px-2 py-1 text-center \
+							       md:w-[150px]",
+						)
+						.aria_label("signs you in to, with OpenID Connect")
+						.child(
+							Text("signs you in to")
+								.class("text-xs font-semibold text-[var(--admin-mint-text)]")
+								.aria_hidden(true),
+						)
+						.child(
+							Text("→")
+								.class(
+									"text-lg font-semibold leading-none text-[var(--admin-mint)]",
+								)
+								.aria_hidden(true)
+								.test_id("route-arrow"),
+						)
+						.child(
+							Text("OpenID Connect")
+								.class(
+									"font-[var(--admin-font-mono)] text-[11.5px] text-[var(--admin-ink-3)]",
+								)
+								.aria_hidden(true),
+						),
+				)
+				.child(node(
 					&door.context.admin_host,
 					"Notes admin",
 					"Analytics, saved insights, simulated infrastructure",
-				)}
-			</View>
-			<View id="route-workings" test_id="route-workings" class=workings_class>
-				{chrome::rich(
+				)),
+		)
+		.child(
+			View()
+				.id("route-workings")
+				.test_id("route-workings")
+				.class(workings_class)
+				.child(chrome::rich(
 					"text-[13.5px] leading-relaxed text-[#c9c0d0]",
 					&[
 						(
@@ -505,81 +518,94 @@ fn route(door: &Door, front: Front) -> Element {
 							false,
 						),
 					],
-				)}
-			</View>
-		</View>
-	}
+				)),
+		)
 }
 
 fn body(shell: &Shell, door: &Door, front: Front) -> Element {
-	view! {
-		<View
-			id="main"
-			role=Role::Main
-			tab_index=-1
-			class=format!("{} flex-col gap-8 py-8 md:py-10", chrome::COLUMN)
-		>
-			{notices(door, front)}
-			<View class="flex-col items-start gap-4">
-				<View class="flex-row items-center gap-2 rounded-full border border-[var(--admin-line-strong)] \
-					       bg-[var(--admin-surface)] py-0.5 pl-2 pr-3">
-					{chrome::mark(16.0)}
-					<Text class="text-[12.5px] font-semibold text-[var(--admin-ink-2)]">
-						"A leptoskit demo"
-					</Text>
-				</View>
-				<Heading
-					aria_level=1
-					id="front-title"
-					tab_index=-1
-					class="max-w-[620px] text-3xl font-bold leading-[1.1] tracking-tight md:text-5xl \
-					       text-[var(--admin-ink)]"
-				>
-					"Be Ada or Grace for a day."
-				</Heading>
-				<Text class="max-w-[560px] text-base leading-relaxed text-[var(--admin-ink-2)] md:text-[17px]">
-					"Notes is a small note-taking app built with leptoskit, with a real admin beside \
-					 it. Pick a person, sign in with a real emailed code, and see how the admin \
-					 decides who gets in."
-				</Text>
-			</View>
-			<View
-				class="grid grid-cols-1 gap-4 md:grid-cols-2"
-				role=Role::Group
-				aria_label="Choose who to be"
-			>
-				{persona_card(shell, front, door, Persona::Ada)}
-				{persona_card(shell, front, door, Persona::Grace)}
-			</View>
-			<Text class=format!("max-w-[700px] {}", chrome::MUTED)>
+	View()
+		.id("main")
+		.role(Role::Main)
+		.tab_index(-1)
+		.class(format!("{} flex-col gap-8 py-8 md:py-10", chrome::COLUMN))
+		.children(notices(door, front))
+		.child(
+			View()
+				.class("flex-col items-start gap-4")
+				.child(
+					View()
+						.class(
+							"flex-row items-center gap-2 rounded-full border border-[var(--admin-line-strong)] \
+								       bg-[var(--admin-surface)] py-0.5 pl-2 pr-3",
+						)
+						.child(chrome::mark(16.0))
+						.child(
+							Text("A leptoskit demo")
+								.class("text-[12.5px] font-semibold text-[var(--admin-ink-2)]"),
+						),
+				)
+				.child(
+					Heading(1, "Be Ada or Grace for a day.")
+						.id("front-title")
+						.tab_index(-1)
+						.class(
+							"max-w-[620px] text-3xl font-bold leading-[1.1] tracking-tight md:text-5xl \
+							       text-[var(--admin-ink)]",
+						),
+				)
+				.child(
+					Text(
+						"Notes is a small note-taking app built with leptoskit, with a real admin beside \
+											 it. Pick a person, sign in with a real emailed code, and see how the admin \
+											 decides who gets in.",
+					)
+					.class(
+						"max-w-[560px] text-base leading-relaxed text-[var(--admin-ink-2)] md:text-[17px]",
+					),
+				),
+		)
+		.child(
+			View()
+				.class("grid grid-cols-1 gap-4 md:grid-cols-2")
+				.role(Role::Group)
+				.aria_label("Choose who to be")
+				.child(persona_card(shell, front, door, Persona::Ada))
+				.child(persona_card(shell, front, door, Persona::Grace)),
+		)
+		.child(
+			Text(
 				"You get your own Ada or Grace: a made-up account at a made-up address that only \
-				 this browser can sign in to. Nobody else shares it, and it's gone at 00:00 UTC."
-			</Text>
-			{route(door, front)}
-		</View>
-	}
+								 this browser can sign in to. Nobody else shares it, and it's gone at 00:00 UTC.",
+			)
+			.class(format!("max-w-[700px] {}", chrome::MUTED)),
+		)
+		.child(route(door, front))
 }
 
 /// The front door.
 pub(crate) fn page(shell: &Shell, door: &Door, front: Front) -> Element {
-	let right = vec![view! {
-		<Pressable
-			href=format!("/sign-in?return_to={}", query_value(&door.return_to))
-			test_id="app-bar-sign-in"
-			aria_label="Sign in"
-			class="min-h-[44px] flex-row items-center px-2 text-sm font-semibold \
-			       text-[var(--admin-ink-2)] cursor-pointer"
-		>
-			<Text>"Sign in"</Text>
-		</Pressable>
-	}];
+	let right = vec![
+		Pressable("Sign in")
+			.href(format!(
+				"/sign-in?return_to={}",
+				query_value(&door.return_to)
+			))
+			.test_id("app-bar-sign-in")
+			.class(
+				"min-h-[44px] flex-row items-center px-2 text-sm font-semibold \
+			       text-[var(--admin-ink-2)] cursor-pointer",
+			)
+			.child(Text("Sign in")),
+	];
 
-	view! {
-		<View class=chrome::PAGE>
-			{chrome::skip_link()} {chrome::band(shell)} {chrome::app_bar(right)}
-			{body(shell, door, front)} {chrome::reset_dialog(shell)} {chrome::announcer(shell)}
-		</View>
-	}
+	View()
+		.class(chrome::PAGE)
+		.child(chrome::skip_link())
+		.child(chrome::band(shell))
+		.child(chrome::app_bar(right))
+		.child(body(shell, door, front))
+		.child(chrome::reset_dialog(shell))
+		.child(chrome::announcer(shell))
 }
 
 /// What a visitor without scripts gets: the same choice as a plain form

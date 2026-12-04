@@ -204,13 +204,11 @@ fn print_ops() -> Vec<Op> {
 /// Eased transforms, and clips that ease their crossfade or start at a
 /// phase.
 fn motion_ops() -> Vec<Op> {
-	let ease = |easing| {
-		Op::EaseTransform {
-			node: NodeId(3),
-			transform: Transform::from_translation(0.5, 0.0, -1.0).with_yaw(1.25),
-			seconds: 0.4,
-			easing,
-		}
+	let ease = |easing| Op::EaseTransform {
+		node: NodeId(3),
+		transform: Transform::from_translation(0.5, 0.0, -1.0).with_yaw(1.25),
+		seconds: 0.4,
+		easing,
 	};
 
 	vec![
@@ -528,7 +526,7 @@ fn random_and_mutated_batches_never_panic() {
 		let length = next() as usize % 64;
 		let mut noise: Vec<u8> = (0..length).map(|_| next() as u8).collect();
 
-		if noise.len() >= 5 && next() % 2 == 0 {
+		if noise.len() >= 5 && next().is_multiple_of(2) {
 			noise[..4].copy_from_slice(OPS_MAGIC);
 			noise[4] = VERSION;
 		}

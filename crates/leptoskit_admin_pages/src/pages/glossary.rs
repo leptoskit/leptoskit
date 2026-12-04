@@ -87,6 +87,45 @@ const ANALYTICS_GLOSSARY: &[(&str, &str)] = &[
 	),
 ];
 
+const NOTIFICATIONS_GLOSSARY: &[(&str, &str)] = &[
+	(
+		"Topic",
+		"A name people are subscribed to, such as news.sports. A send to a topic reaches its \
+		 subscribers now and as the fanout reaches them.",
+	),
+	(
+		"Condition",
+		"A sentence over topics, attributes and devices, such as 'news' in topics && user.plan == \
+		 'pro'. A send to one reaches whoever it holds for.",
+	),
+	(
+		"Registry",
+		"Everyone the notifications service knows: someone your server gave an attribute or a \
+		 topic, who set a preference, or whose device enrolled. Everyone means the registry, not \
+		 every account.",
+	),
+	(
+		"Fanout",
+		"Writing a send's inbox rows and pushes in batches of 500, walking a topic's subscribers \
+		 or the registry, until the whole audience has its rows.",
+	),
+	(
+		"Opt-out",
+		"A person turning off a category. A send in that category skips them, so they're the part \
+		 lost before the inbox.",
+	),
+	(
+		"Provider acceptance",
+		"APNs, FCM or Web Push taking a push. Accepted means the provider has it, not that the \
+		 device showed it or anyone saw it.",
+	),
+	(
+		"Silent message",
+		"A data message your app's code receives without showing anything. It writes no inbox \
+		 row, carries no sound, image or link, and browsers aren't sent one.",
+	),
+];
+
 fn terms(entries: &[(&'static str, &'static str)]) -> Element {
 	let mut list = View().class("flex-col gap-3");
 
@@ -110,6 +149,12 @@ pub(crate) fn content() -> Element {
 		.child(
 			components::card("Analytics")
 				.child(terms(ANALYTICS_GLOSSARY))
+				.build(),
+		)
+		.child(
+			components::card("Notifications")
+				.test_id("glossary-notifications")
+				.child(terms(NOTIFICATIONS_GLOSSARY))
 				.build(),
 		)
 		.child(

@@ -43,8 +43,14 @@ use sha2::Sha256;
 /// the site database and the `roles` scope to the admin's registered
 /// client. Format 3 adds private notes. Format 4 accounts for the linked
 /// Cloud invite and metering tables. Format 5 adds Solana settlement records.
-/// Format 6 includes the shared rate-limit windows.
-pub const GENERATION_FORMAT: u32 = 6;
+/// Format 6 includes the shared rate-limit windows. Format 7 includes Cloud
+/// plan grants. Format 8 includes the Cloud waitlist. Format 9 includes the
+/// Cloud control environment snapshots. Format 10 includes the sign-in
+/// changes (more email addresses, and the sessions' device details and
+/// device keys) and the notifications service's prefixed table names.
+/// Format 11 includes where each sign-in event happened, and the indexes
+/// that page an account's recent activity.
+pub const GENERATION_FORMAT: u32 = 11;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";
@@ -151,18 +157,14 @@ impl Published {
 	pub fn read_if_present(dir: &Path) -> Result<Option<Self>> {
 		let path = dir.join(FILE);
 		match std::fs::read(&path) {
-			Ok(bytes) => {
-				serde_json::from_slice(&bytes)
-					.with_context(|| format!("parsing {}", path.display()))
-					.map(Some)
-			}
+			Ok(bytes) => serde_json::from_slice(&bytes)
+				.with_context(|| format!("parsing {}", path.display()))
+				.map(Some),
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-			Err(error) => {
-				Err(anyhow::Error::new(error).context(format!(
-					"reading {} to recognize the generation",
-					path.display()
-				)))
-			}
+			Err(error) => Err(anyhow::Error::new(error).context(format!(
+				"reading {} to recognize the generation",
+				path.display()
+			))),
 		}
 	}
 

@@ -348,18 +348,16 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	};
 
 	let (name, version) = match &extension {
-		Some(extension) => {
-			(
-				extension.manifest["name"]
-					.as_str()
-					.unwrap_or_default()
-					.to_owned(),
-				extension.manifest["version"]
-					.as_str()
-					.unwrap_or_default()
-					.to_owned(),
-			)
-		}
+		Some(extension) => (
+			extension.manifest["name"]
+				.as_str()
+				.unwrap_or_default()
+				.to_owned(),
+			extension.manifest["version"]
+				.as_str()
+				.unwrap_or_default()
+				.to_owned(),
+		),
 		None => (display_name(&config), apple_version(&config)),
 	};
 
@@ -894,7 +892,7 @@ impl Session<'_> {
 		let out = self.root.join(OUTPUT).join("macos");
 		let version = apple_version(self.config);
 		let entitlements = out.join("SafariExtension.entitlements");
-		let app_entitlements = self.root.join(".leptoskit/macos/App.entitlements");
+		let app_entitlements = out.join("App.entitlements");
 		// A push-enabled app is checked for its provisioning profile here,
 		// before anything is built: without one embedded, macOS refuses to
 		// launch what this would sign and notarize.
@@ -913,13 +911,7 @@ impl Session<'_> {
 			identity: "",
 			safari_entitlements: crate::native::safari::configured(self.config)
 				.then_some(entitlements.as_path()),
-			entitlements: self
-				.config
-				.native
-				.macos
-				.aps_environment
-				.is_some()
-				.then_some(app_entitlements.as_path()),
+			entitlements: &app_entitlements,
 			provisioning_profile: profile.as_deref(),
 		};
 		let artifacts = plan.artifacts();
@@ -957,6 +949,10 @@ impl Session<'_> {
 			std::fs::create_dir_all(&out)?;
 
 			std::fs::write(&entitlements, crate::native::safari::ENTITLEMENTS)?;
+			std::fs::write(
+				&app_entitlements,
+				crate::native::desktop::distribution_entitlements(self.config)?,
+			)?;
 			let file = key.file(&out)?;
 			let artifacts = macos::distribute(
 				self.runner,
@@ -1043,12 +1039,10 @@ impl Session<'_> {
 		let screenshots = images::load(self.root, "play")?;
 		// Google Play's listing icon: 512 pixels, from app.icon.
 		let icon = match &self.config.app.icon {
-			Some(path) => {
-				Some(
-					crate::icons::Icon::load(&self.root.join(path))
-						.with_context(|| format!("app.icon {}", path.display()))?,
-				)
-			}
+			Some(path) => Some(
+				crate::icons::Icon::load(&self.root.join(path))
+					.with_context(|| format!("app.icon {}", path.display()))?,
+			),
 			None => None,
 		};
 
@@ -2568,25 +2562,21 @@ fn homepage(store: &Store) -> String {
 /// and how many it holds, or how to make them.
 fn browser_screenshots(root: &Path) -> Field {
 	match images::count(root, "chrome-1280x800") {
-		0 => {
-			field(
-				"Screenshots",
-				format!(
-					"({})",
-					capture(root, &["chrome-1280x800"], "the chrome-1280x800 size")
-				),
-			)
-		}
-		count => {
-			field(
-				"Screenshots",
-				format!(
-					"upload store/screenshots/chrome-1280x800/*.png ({count} {}, made by \
+		0 => field(
+			"Screenshots",
+			format!(
+				"({})",
+				capture(root, &["chrome-1280x800"], "the chrome-1280x800 size")
+			),
+		),
+		count => field(
+			"Screenshots",
+			format!(
+				"upload store/screenshots/chrome-1280x800/*.png ({count} {}, made by \
 					 `leptoskit publish screenshots`)",
-					if count == 1 { "file" } else { "files" }
-				),
-			)
-		}
+				if count == 1 { "file" } else { "files" }
+			),
+		),
 	}
 }
 

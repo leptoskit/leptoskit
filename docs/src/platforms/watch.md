@@ -33,24 +33,22 @@ fn steps_wear() -> WatchApp {
 		.page(
 			WatchPage::new(
 				"home",
-				view! {
-					<View class="items-center justify-center gap-2 p-2">
-						<Text class="text-sm">"Steps"</Text>
-						<Text class="text-2xl font-bold">"8,432"</Text>
-						<Button>"Open"</Button>
-					</View>
-				},
+				View()
+					.class("items-center justify-center gap-2 p-2")
+					.child(Text("Steps").class("text-sm"))
+					.child(Text("8,432").class("text-2xl font-bold"))
+					.child(Button("Open")),
 			)
 			.title("Steps"),
 		)
 		.tile(WatchTile::new(
 			"steps-tile",
-			view! { <Text>"8.4k"</Text> },
+			Text("8.4k"),
 		))
 		.complication(WatchComplication::new(
 			"steps-face",
 			ComplicationFamily::CircularSmall,
-			view! { <Text>"8k"</Text> },
+			Text("8k"),
 		))
 }
 ```

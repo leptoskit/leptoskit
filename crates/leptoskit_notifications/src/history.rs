@@ -7,7 +7,10 @@
 //! shows, and how far it got. [`list_sends`] answers a page of
 //! [`SendEntry`] rows for that, and [`send_report`](crate::send_report)
 //! adds the same description — and the push deliveries by platform and
-//! state, and reads by the hour — to one send's counts.
+//! state, and reads by the hour — to one send's counts. [`count_sends`]
+//! says how many sends a filter holds, and [`send_counts`] answers the
+//! counts of a page of sends in one call, so a list need not ask for a
+//! report per row.
 //!
 //! Nothing here names a person. A recipients send stores how many people
 //! it named, never who; a topic, condition, or everyone send stores its
@@ -20,8 +23,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::InboxCounts;
 use crate::LocalTime;
 use crate::MessageKind;
+use crate::SendProgress;
 use crate::SendState;
 use crate::push::DeliveryReason;
 use crate::push::PushPlatform;
@@ -38,6 +43,50 @@ pub const MAX_PINNED_SENDS: u32 = 5 * MAX_SENDS_PAGE;
 /// a week of them.
 pub const MAX_REPORT_HOURS: usize = 7 * 24;
 
+/// What [`count_sends`] stops at: a filter holding more sends than this
+/// answers this many and [`Count::exact`](crate::catalogue::Count) `false`.
+pub const SENDS_COUNT_CAP: u32 = 10_000;
+
+/// The most sends one call of [`send_counts`] counts: a page of the list.
+pub const MAX_COUNTED_SENDS: usize = MAX_SENDS_PAGE as usize;
+
+/// The prefix of every key [`launch_key`](crate::campaign::launch_key)
+/// makes, which tells a campaign's send from one the app's server made.
+pub const CAMPAIGN_KEY_PREFIX: &str = "campaign:";
+
+/// Where a send came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SendOrigin {
+	/// A campaign's launch: a send whose idempotency key starts with
+	/// [`CAMPAIGN_KEY_PREFIX`], as every key
+	/// [`launch_key`](crate::campaign::launch_key) makes does. The prefix
+	/// is matched without regard to letter case, so keep it out of the
+	/// keys your own server sends with.
+	Campaign,
+	/// Every other send: what the app's server made with
+	/// [`send`](fn@crate::send), recurring sends included.
+	Server,
+}
+
+impl SendOrigin {
+	/// Where the send keyed `idempotency_key` came from, by the rule
+	/// [`SendFilter::from_origin`] filters with.
+	#[must_use]
+	pub fn of_key(idempotency_key: &str) -> Self {
+		let prefix = CAMPAIGN_KEY_PREFIX.len();
+
+		if idempotency_key
+			.get(..prefix)
+			.is_some_and(|start| start.eq_ignore_ascii_case(CAMPAIGN_KEY_PREFIX))
+		{
+			Self::Campaign
+		} else {
+			Self::Server
+		}
+	}
+}
+
 /// Which sends [`list_sends`] answers. Every field narrows the list; the
 /// default is every send in the history.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -46,6 +95,9 @@ pub struct SendFilter {
 	/// Only sends in this state.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub state: Option<SendState>,
+	/// Only sends from here: a campaign's launches, or the server's own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub origin: Option<SendOrigin>,
 }
 
 impl SendFilter {
@@ -59,6 +111,13 @@ impl SendFilter {
 	#[must_use]
 	pub fn in_state(mut self, state: SendState) -> Self {
 		self.state = Some(state);
+		self
+	}
+
+	/// Only sends from `origin`.
+	#[must_use]
+	pub fn from_origin(mut self, origin: SendOrigin) -> Self {
+		self.origin = Some(origin);
 		self
 	}
 }
@@ -76,6 +135,8 @@ pub enum TargetKind {
 	Condition,
 	/// Everyone the service knows.
 	Everyone,
+	/// Everyone the service knows but who a condition matched.
+	EveryoneExcept,
 }
 
 /// Who a send was for, without naming anyone: the kind of audience, the
@@ -85,8 +146,9 @@ pub enum TargetKind {
 pub struct TargetSummary {
 	/// The kind of audience.
 	pub kind: TargetKind,
-	/// The topic's name, or the condition as it was sent. `None` for
-	/// recipients and everyone.
+	/// The topic's name, or the condition as it was sent — for everyone
+	/// except, the condition of who was left out. `None` for recipients and
+	/// everyone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub text: Option<String>,
 	/// How many people a recipients send named, after duplicates
@@ -187,6 +249,19 @@ pub struct ReasonCount {
 	pub count: u32,
 }
 
+/// One send's counts, as [`send_counts`] answers them: the same progress
+/// and inbox counts [`send_report`](crate::send_report) answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct CountedSend {
+	/// The send's idempotency key.
+	pub key: String,
+	/// Where it stands, and what it delivered and skipped.
+	pub progress: SendProgress,
+	/// What became of its rows, counted over the rows still stored.
+	pub inbox: InboxCounts,
+}
+
 /// How many of a send's rows were first read within one hour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HourCount {
@@ -227,4 +302,69 @@ pub async fn list_sends(
 	}
 
 	crate::service::history::list(cx.db(), &page, &filter).await
+}
+
+/// How many sends the history holds that `filter` keeps, up to
+/// [`SENDS_COUNT_CAP`]: a filter holding more answers that many, with
+/// [`Count::exact`](crate::catalogue::Count) `false`. So a tab can say how
+/// many it holds, at a cost that stops at the cap however long the
+/// history is.
+///
+/// Only the app may call it: [`rpc::client::call_as_app`] from server code.
+///
+/// # Errors
+///
+/// [`rpc::Error::Forbidden`] from anywhere but the app's server.
+#[rpc::query(service = "notifications")]
+pub async fn count_sends(
+	cx: &rpc::QueryCx,
+	#[serde(default)] filter: SendFilter,
+) -> rpc::Result<crate::catalogue::Count> {
+	if cx.identity().caller.as_deref() != Some(rpc::server::APP_CALLER) {
+		return Err(rpc::Error::forbidden(
+			"only the app counts sends: call this from its server, with the service's token",
+		));
+	}
+
+	crate::service::history::count(cx.db(), &filter).await
+}
+
+/// The counts of up to [`MAX_COUNTED_SENDS`] sends at once, in the order
+/// asked: each one's progress and what became of its rows, the same
+/// counts [`send_report`](crate::send_report) answers. A key asked twice
+/// is answered once, and a key no send holds is left out.
+///
+/// The inbox counts are one read over the asked sends' own rows, through
+/// the index that leads with the send's key, so the cost is in step with
+/// the size of those sends: ask for the page someone is looking at.
+///
+/// Only the app may call it: [`rpc::client::call_as_app`] from server code.
+///
+/// # Errors
+///
+/// [`rpc::Error::Forbidden`] from anywhere but the app's server, and
+/// [`rpc::Error::Invalid`] for more than [`MAX_COUNTED_SENDS`] keys or a
+/// malformed one.
+#[rpc::query(service = "notifications")]
+pub async fn send_counts(
+	cx: &rpc::QueryCx,
+	idempotency_keys: Vec<String>,
+) -> rpc::Result<Vec<CountedSend>> {
+	if cx.identity().caller.as_deref() != Some(rpc::server::APP_CALLER) {
+		return Err(rpc::Error::forbidden(
+			"only the app counts sends: call this from its server, with the service's token",
+		));
+	}
+
+	if idempotency_keys.len() > MAX_COUNTED_SENDS {
+		return Err(rpc::Error::invalid(format!(
+			"one call counts at most {MAX_COUNTED_SENDS} sends"
+		)));
+	}
+
+	for key in &idempotency_keys {
+		crate::check_key(key).map_err(rpc::Error::invalid)?;
+	}
+
+	crate::service::history::counted(cx.db(), &idempotency_keys).await
 }

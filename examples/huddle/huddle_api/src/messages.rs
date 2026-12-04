@@ -42,11 +42,9 @@ pub async fn messages(
 	let limit = u64::from(limit.clamp(1, 200));
 
 	let older_than = match before {
-		Some(id) => {
-			huddle_db::Message::find(cx.db(), id)
-				.await?
-				.map(|message| message.created_at)
-		}
+		Some(id) => huddle_db::Message::find(cx.db(), id)
+			.await?
+			.map(|message| message.created_at),
 		None => None,
 	};
 
@@ -77,18 +75,16 @@ pub async fn messages(
 
 	Ok(rows
 		.into_iter()
-		.map(|message| {
-			MessageView {
-				id: message.id,
-				author: names
-					.get(&message.author_id)
-					.cloned()
-					.unwrap_or_else(|| "Someone".to_owned()),
-				author_id: message.author_id,
-				body: message.body,
-				client_key: message.client_key,
-				sent_at: message.created_at.to_rfc3339(),
-			}
+		.map(|message| MessageView {
+			id: message.id,
+			author: names
+				.get(&message.author_id)
+				.cloned()
+				.unwrap_or_else(|| "Someone".to_owned()),
+			author_id: message.author_id,
+			body: message.body,
+			client_key: message.client_key,
+			sent_at: message.created_at.to_rfc3339(),
 		})
 		.collect())
 }

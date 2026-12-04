@@ -471,14 +471,12 @@ mod tests {
 			position: PhysicalPosition::new(10.0, 20.0),
 			size: PhysicalSize::new(22, 24),
 		};
-		let click = |button, button_state| {
-			TrayIconEvent::Click {
-				id: "owned".into(),
-				position: PhysicalPosition::new(1.5, 2.5),
-				rect,
-				button,
-				button_state,
-			}
+		let click = |button, button_state| TrayIconEvent::Click {
+			id: "owned".into(),
+			position: PhysicalPosition::new(1.5, 2.5),
+			rect,
+			button,
+			button_state,
 		};
 		let pressed = convert(&click(MouseButton::Left, MouseButtonState::Down), id).unwrap();
 		assert_eq!(pressed.kind, EventKind::Pressed(Button::Left));

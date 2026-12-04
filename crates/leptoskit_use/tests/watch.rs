@@ -1,12 +1,9 @@
+use leptoskit_reactive::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 
 use leptoskit_use::*;
 use parking_lot::Mutex;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::signal::RwSignal;
 
 #[test]
 fn watch_observes_changes_pauses_resumes_and_stops_permanently() {

@@ -114,11 +114,9 @@ fn word_style(
 	next: Option<char>,
 	macro_call: bool,
 ) -> Style {
-	let plain = |color| {
-		Style {
-			color: Some(color),
-			italic: false,
-		}
+	let plain = |color| Style {
+		color: Some(color),
+		italic: false,
 	};
 
 	if macro_call || (KEYWORDS.contains(&word) && word != "fn") {
@@ -142,12 +140,10 @@ fn word_style(
 		}
 
 		_ if word.starts_with(char::is_uppercase) => plain(theme::TYPE),
-		_ => {
-			Style {
-				color: None,
-				italic: false,
-			}
-		}
+		_ => Style {
+			color: None,
+			italic: false,
+		},
 	}
 }
 

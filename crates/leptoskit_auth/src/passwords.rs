@@ -90,10 +90,6 @@ pub(crate) enum Then {
 }
 
 impl Then {
-	pub(crate) fn seal(&self) -> Result<Vec<u8>> {
-		serde_json::to_vec(self).map_err(|_| AuthError::Config("a reset couldn't be stored".into()))
-	}
-
 	pub(crate) fn open(bytes: &[u8]) -> Result<Self> {
 		serde_json::from_slice(bytes).map_err(|_| AuthError::SignInExpired)
 	}
@@ -167,13 +163,11 @@ impl Auth {
 	/// Whether people may use passwords here, and the rules for new ones.
 	pub fn password_settings(&self) -> PasswordSettings {
 		match self.password_options() {
-			Ok(options) => {
-				PasswordSettings {
-					enabled: true,
-					min_length: options.min_length,
-					max_length: MAX_LENGTH,
-				}
-			}
+			Ok(options) => PasswordSettings {
+				enabled: true,
+				min_length: options.min_length,
+				max_length: MAX_LENGTH,
+			},
 			Err(_) => PasswordSettings::default(),
 		}
 	}
@@ -454,7 +448,7 @@ impl Auth {
 				self.check_gate(&tx, &attempt).await?;
 				let then = Then::ResetPassword { hash };
 				let challenge = self
-					.second_factor_challenge(&tx, account, factors, Some(&then))
+					.second_factor_challenge(&tx, account, factors, Some(then), None)
 					.await?;
 
 				return Ok((SignInStep::SecondFactor(challenge), account, false));
@@ -541,11 +535,9 @@ impl Auth {
 			.await?;
 
 		match pause {
-			Some(pause) => {
-				Err(AuthError::RateLimited {
-					retry_after: (pause.expires_at - now).to_std().unwrap_or_default(),
-				})
-			}
+			Some(pause) => Err(AuthError::RateLimited {
+				retry_after: (pause.expires_at - now).to_std().unwrap_or_default(),
+			}),
 			None => Ok(()),
 		}
 	}

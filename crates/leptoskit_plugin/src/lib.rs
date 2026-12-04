@@ -433,12 +433,12 @@ impl PluginRegistry {
 		command: &str,
 		args: &[String],
 	) -> Result<i32, PluginError> {
-		let plugin = self.by_namespace(namespace).ok_or_else(|| {
-			PluginError::Hook {
+		let plugin = self
+			.by_namespace(namespace)
+			.ok_or_else(|| PluginError::Hook {
 				plugin: namespace.to_owned(),
 				message: format!("no plugin with the namespace `{namespace}` is active"),
-			}
-		})?;
+			})?;
 		let declared = plugin.commands();
 
 		if !declared.iter().any(|declared| declared.name == command) {

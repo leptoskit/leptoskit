@@ -277,11 +277,9 @@ async fn a_keyed_call_is_sent_again_with_the_same_key_when_the_network_drops_it(
 
 #[test]
 fn answers_decode_as_values_or_classified_errors() {
-	let response = |status: u16, body: &str| {
-		HttpResponse {
-			status,
-			body: body.as_bytes().to_vec(),
-		}
+	let response = |status: u16, body: &str| HttpResponse {
+		status,
+		body: body.as_bytes().to_vec(),
 	};
 	assert_eq!(decode(&response(200, "")), Ok(json!(null)));
 	assert_eq!(decode(&response(200, "[1]")), Ok(json!([1])));
@@ -392,12 +390,10 @@ async fn keys_are_long_random_and_fresh() {
 async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
 	use super::services::FromEnvironment;
 
-	let lookup = |name: &str| {
-		match name {
-			"LEPTOSKIT_SERVICE_EVENT_STORE_URL" => Some("http://127.0.0.1:3100/".to_owned()),
-			"LEPTOSKIT_SERVICE_EVENT_STORE_TOKEN" => Some("t0k3n".to_owned()),
-			_ => None,
-		}
+	let lookup = |name: &str| match name {
+		"LEPTOSKIT_SERVICE_EVENT_STORE_URL" => Some("http://127.0.0.1:3100/".to_owned()),
+		"LEPTOSKIT_SERVICE_EVENT_STORE_TOKEN" => Some("t0k3n".to_owned()),
+		_ => None,
 	};
 
 	// What `call`, the query scopes and the server's rendering send: no

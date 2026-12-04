@@ -1,5 +1,6 @@
-//! Operator-only `lk cloud operator` CLI commands: cloud invite administration
-//! and local-keypair Solana Subscriptions pull collection.
+//! Operator-only `lk cloud operator` CLI commands: cloud invite
+//! administration, plan grants, the waitlist, and local-keypair Solana
+//! Subscriptions pull collection.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -49,6 +50,17 @@ pub enum OperatorCommand {
 		#[command(subcommand)]
 		command: OperatorInviteCommand,
 	},
+	/// Puts organisations on a plan without payment, for a while or until
+	/// revoked.
+	Plan {
+		#[command(subcommand)]
+		command: OperatorPlanCommand,
+	},
+	/// Lets people in from an invite-only cloud's waitlist.
+	Waitlist {
+		#[command(subcommand)]
+		command: OperatorWaitlistCommand,
+	},
 	/// Operates on-chain Solana Subscriptions collection.
 	Solana {
 		#[command(subcommand)]
@@ -73,6 +85,14 @@ pub enum OperatorInviteCommand {
 		/// Days until this invite expires.
 		#[arg(long)]
 		expires_in_days: Option<u32>,
+		/// A plan the redeemer's organisation is granted, such as `pro`,
+		/// replacing a trial or expired grant. An organisation already on a
+		/// live non-trial grant or a running subscription keeps its plan.
+		#[arg(long)]
+		plan: Option<String>,
+		/// Days the granted plan lasts; without it, until revoked.
+		#[arg(long, requires = "plan")]
+		plan_days: Option<u32>,
 	},
 	/// Lists all cloud invites, newest first.
 	List,
@@ -80,6 +100,54 @@ pub enum OperatorInviteCommand {
 	Revoke {
 		/// Invite UUID from `lk cloud operator invite list`.
 		id: uuid::Uuid,
+	},
+}
+
+/// Operator plan grant commands.
+#[derive(Debug, Subcommand)]
+pub enum OperatorPlanCommand {
+	/// Grants an organisation a plan from the price catalogue, in place of
+	/// any grant it has.
+	Grant {
+		/// The organisation's slug.
+		organization: String,
+		/// The plan, such as `pro`, or a plan priced by agreement.
+		#[arg(long)]
+		plan: String,
+		/// Days the grant lasts; without it, until revoked.
+		#[arg(long)]
+		days: Option<u32>,
+		/// Why it was granted, for the audit log and the listing.
+		#[arg(long, default_value = "")]
+		note: String,
+	},
+	/// Ends an organisation's grant now.
+	Revoke {
+		/// The organisation's slug.
+		organization: String,
+	},
+	/// Lists the live grants, the soonest to end first.
+	List,
+}
+
+/// Operator waitlist commands.
+#[derive(Debug, Subcommand)]
+pub enum OperatorWaitlistCommand {
+	/// Lists everyone on the waitlist, oldest first, those let in included.
+	List,
+	/// Lets someone in: admits their account, makes their personal
+	/// organisation on `--plan` (or the trial when none is named), and mails
+	/// them.
+	Admit {
+		/// The entry's ID, from `lk cloud operator waitlist list`.
+		entry: uuid::Uuid,
+		/// A plan their organisation is granted, such as `pro`, in place of
+		/// the trial.
+		#[arg(long)]
+		plan: Option<String>,
+		/// Days the granted plan lasts; without it, until revoked.
+		#[arg(long, requires = "plan")]
+		days: Option<u32>,
 	},
 }
 
@@ -109,7 +177,46 @@ pub enum OperatorSolanaCommand {
 pub(super) fn run(command: &OperatorCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	match command {
 		OperatorCommand::Invite { command } => run_invite(command, context),
+		OperatorCommand::Plan { command } => run_plan(command, context),
+		OperatorCommand::Waitlist { command } => run_waitlist(command, context),
 		OperatorCommand::Solana { command } => run_solana(command, args, context),
+	}
+}
+
+fn run_plan(command: &OperatorPlanCommand, context: &Context) -> Result<Value> {
+	match command {
+		OperatorPlanCommand::Grant {
+			organization,
+			plan,
+			days,
+			note,
+		} => value(context.client.grant_plan(operator::GrantPlan {
+			organization: organization.clone(),
+			plan: plan.clone(),
+			days: *days,
+			note: note.clone(),
+		})?),
+		OperatorPlanCommand::Revoke { organization } => value(context.client.revoke_plan_grant(
+			operator::RevokePlanGrant {
+				organization: organization.clone(),
+			},
+		)?),
+		OperatorPlanCommand::List => value(context.client.plan_grants(operator::PlanGrants {})?),
+	}
+}
+
+fn run_waitlist(command: &OperatorWaitlistCommand, context: &Context) -> Result<Value> {
+	match command {
+		OperatorWaitlistCommand::List => value(context.client.waitlist(operator::Waitlist {})?),
+		OperatorWaitlistCommand::Admit { entry, plan, days } => value(
+			context
+				.client
+				.admit_from_waitlist(operator::AdmitFromWaitlist {
+					entry: *entry,
+					plan: plan.clone(),
+					days: *days,
+				})?,
+		),
 	}
 }
 
@@ -120,28 +227,28 @@ fn run_invite(command: &OperatorInviteCommand, context: &Context) -> Result<Valu
 			note,
 			max_uses,
 			expires_in_days,
-		} => {
-			value(
-				context
-					.client
-					.issue_cloud_invite(operator::IssueCloudInvite {
-						email: email.clone(),
-						note: note.clone(),
-						max_uses: *max_uses,
-						expires_in_days: *expires_in_days,
-					})?,
-			)
-		}
+			plan,
+			plan_days,
+		} => value(
+			context
+				.client
+				.issue_cloud_invite(operator::IssueCloudInvite {
+					email: email.clone(),
+					note: note.clone(),
+					max_uses: *max_uses,
+					expires_in_days: *expires_in_days,
+					plan: plan.clone(),
+					plan_days: *plan_days,
+				})?,
+		),
 		OperatorInviteCommand::List => {
 			value(context.client.cloud_invites(operator::CloudInvites {})?)
 		}
-		OperatorInviteCommand::Revoke { id } => {
-			value(
-				context
-					.client
-					.revoke_cloud_invite(operator::RevokeCloudInvite { invite: *id })?,
-			)
-		}
+		OperatorInviteCommand::Revoke { id } => value(
+			context
+				.client
+				.revoke_cloud_invite(operator::RevokeCloudInvite { invite: *id })?,
+		),
 	}
 }
 
@@ -155,15 +262,13 @@ fn run_solana(
 			keypair,
 			rpc,
 			dry_run,
-		} => {
-			collect_solana(
-				keypair,
-				rpc.as_deref(),
-				args.org.as_deref(),
-				*dry_run,
-				context,
-			)
-		}
+		} => collect_solana(
+			keypair,
+			rpc.as_deref(),
+			args.org.as_deref(),
+			*dry_run,
+			context,
+		),
 	}
 }
 
@@ -565,7 +670,7 @@ fn process_collectible(
 	context
 		.client
 		.reserve_solana_collection(operator::ReserveSolanaCollection {
-			organization: item.organization_slug.clone(),
+			organization_id: item.organization_id,
 			quote_fingerprint: item.fingerprint()?,
 			attempt: operator::SolanaCollectionAttempt {
 				billing_period: item.billing_period.clone(),
@@ -586,7 +691,7 @@ fn process_collectible(
 	let receipt = context
 		.client
 		.record_solana_collection(operator::RecordSolanaCollection {
-			organization: item.organization_slug.clone(),
+			organization_id: item.organization_id,
 			billing_period: item.billing_period.clone(),
 			tx_signature,
 			amount_atomic: pull.pull_amount,
@@ -757,6 +862,8 @@ fn get_latest_blockhash(rpc_url: &url::Url) -> Result<String> {
 pub(super) fn format_output(command: &OperatorCommand, value: &Value) -> String {
 	match command {
 		OperatorCommand::Invite { command } => format_invite(command, value),
+		OperatorCommand::Plan { command } => format_plan(command, value),
+		OperatorCommand::Waitlist { command } => format_waitlist(command, value),
 		OperatorCommand::Solana {
 			command: OperatorSolanaCommand::Collect { .. },
 		} => format_collect(value),
@@ -783,6 +890,9 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 			}
 			if let Some(note) = invite["note"].as_str().filter(|n| !n.is_empty()) {
 				let _ = write!(out, "\nNote: {}", printable(note));
+			}
+			if let Some(plan) = invite["plan"].as_str() {
+				let _ = write!(out, "\nGrants: {}", granted_for(plan, &invite["plan_days"]));
 			}
 			out
 		}
@@ -827,6 +937,135 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 				printable(id),
 				printable(prefix)
 			)
+		}
+	}
+}
+
+/// `plan`, and for how long: `pro for 30 days`, or `pro until revoked`.
+fn granted_for(plan: &str, days: &Value) -> String {
+	match days.as_u64() {
+		Some(1) => format!("{} for 1 day", printable(plan)),
+		Some(days) => format!("{} for {days} days", printable(plan)),
+		None => format!("{} until revoked", printable(plan)),
+	}
+}
+
+/// One grant: its organisation, plan, kind, and end.
+fn grant_line(grant: &Value) -> String {
+	let organization = grant["organization"].as_str().unwrap_or("?");
+	let plan = grant["plan"].as_str().unwrap_or("?");
+	let kind = if grant["trial"].as_bool().unwrap_or(false) {
+		"trial"
+	} else if grant["invite"].is_string() {
+		"invite"
+	} else {
+		"grant"
+	};
+	let ends = grant["expires_at"].as_str().unwrap_or("never");
+	let note = grant["note"].as_str().unwrap_or("");
+	format!(
+		"{}\t{}\t{kind}\t{}\t{}",
+		printable(organization),
+		printable(plan),
+		printable(ends),
+		printable(note)
+	)
+}
+
+fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
+	let organization = value["organization"].as_str().unwrap_or("?");
+	let plan = value["plan"].as_str().unwrap_or("?");
+
+	match command {
+		OperatorPlanCommand::Grant { .. } => {
+			let until = value["expires_at"].as_str().map_or_else(
+				|| "until revoked".to_owned(),
+				|end| format!("until {}", printable(end)),
+			);
+			format!(
+				"Granted `{}` the {} plan {until}.",
+				printable(organization),
+				printable(plan)
+			)
+		}
+		OperatorPlanCommand::Revoke { .. } => {
+			format!(
+				"Revoked `{}`'s grant of the {} plan.",
+				printable(organization),
+				printable(plan)
+			)
+		}
+		OperatorPlanCommand::List => {
+			let Some(grants) = value.as_array().filter(|grants| !grants.is_empty()) else {
+				return "No plan grants.".to_owned();
+			};
+			let mut out = String::from("ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE");
+
+			for grant in grants {
+				let _ = write!(out, "\n{}", grant_line(grant));
+			}
+
+			out
+		}
+	}
+}
+
+fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {
+	match command {
+		OperatorWaitlistCommand::List => {
+			let Some(entries) = value.as_array().filter(|entries| !entries.is_empty()) else {
+				return "Nobody is on the waitlist.".to_owned();
+			};
+			let mut out = String::from("ID\tEMAIL\tJOINED\tADMITTED");
+
+			for entry in entries {
+				let admitted = entry["admitted_at"].as_str().unwrap_or("waiting");
+				let _ = write!(
+					out,
+					"\n{}\t{}\t{}\t{}",
+					printable(entry["id"].as_str().unwrap_or("?")),
+					printable(entry["email"].as_str().unwrap_or("?")),
+					printable(entry["joined_at"].as_str().unwrap_or("?")),
+					printable(admitted)
+				);
+			}
+
+			out
+		}
+		OperatorWaitlistCommand::Admit { plan, days, .. } => {
+			let email = printable(value["email"].as_str().unwrap_or("?"));
+
+			match value["skipped"]["reason"].as_str() {
+				Some("already_in") => {
+					return format!(
+						"{email} was in already, another way: marked their entry, granted \
+						 nothing, and mailed nobody."
+					);
+				}
+				Some("plan_kept") => {
+					let current =
+						printable(value["skipped"]["current_plan"].as_str().unwrap_or("?"));
+					let named = plan
+						.as_deref()
+						.map_or("the named plan".to_owned(), printable);
+					return format!(
+						"Let {email} in, and mailed them. Their organisation keeps its {current} \
+						 plan, so {named} wasn't granted."
+					);
+				}
+				_ => {}
+			}
+
+			match plan {
+				Some(plan) => {
+					let days = days.map_or(Value::Null, Value::from);
+					format!(
+						"Let {email} in on {}, and mailed them.",
+						granted_for(plan, &days)
+					)
+				}
+				None => format!("Let {email} in, and mailed them."),
+			}
 		}
 	}
 }

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::signal::WriteSignal;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::WriteSignal;
+use leptoskit_reactive::prelude::*;
 
 use crate::Action;
 

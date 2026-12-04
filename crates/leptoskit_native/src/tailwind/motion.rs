@@ -78,8 +78,37 @@ impl Preset {
 
 type Parsed = Result<(u16, Vec<Declaration>), String>;
 
+/// What every motion utility starts with, after any `-`.
+const PREFIXES: [&str; 8] = [
+	"translate-",
+	"scale-",
+	"rotate-",
+	"transition",
+	"ease-",
+	"animate-",
+	"duration-",
+	"delay-",
+];
+
 /// Parses a motion utility, or returns `None` when `utility` is not one.
+///
+/// Most utilities are not, and the parse runs for each before the families
+/// after it. The interpreter translates a function whole the first time it
+/// runs, so the prefix check stays here and the parser itself is translated
+/// only by an app that uses motion.
+#[inline]
 pub(super) fn parse(utility: &str) -> Option<Parsed> {
+	let body = utility.strip_prefix('-').unwrap_or(utility);
+
+	if !PREFIXES.iter().any(|prefix| body.starts_with(prefix)) {
+		return None;
+	}
+
+	parse_motion(utility)
+}
+
+#[inline(never)]
+fn parse_motion(utility: &str) -> Option<Parsed> {
 	let negative = utility.starts_with('-');
 	let body = utility.strip_prefix('-').unwrap_or(utility);
 
@@ -208,12 +237,10 @@ fn transform(body: &str, negative: bool) -> Option<Parsed> {
 /// `95` is 95%; `[1.15]` is a factor and `[115%]` a percentage.
 fn scale(value: &str) -> Result<f32, String> {
 	match arbitrary(value) {
-		Some(value) => {
-			value.strip_suffix('%').map_or_else(
-				|| finite(value),
-				|percent| finite(percent).map(|percent| percent / 100.0),
-			)
-		}
+		Some(value) => value.strip_suffix('%').map_or_else(
+			|| finite(value),
+			|percent| finite(percent).map(|percent| percent / 100.0),
+		),
 		None => finite(value).map(|percent| percent / 100.0),
 	}
 	.and_then(|scale| {

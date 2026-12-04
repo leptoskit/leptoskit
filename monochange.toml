@@ -197,6 +197,8 @@ packages = [
 	"leptoskit_rpc_macros",
 	"leptoskit_rpc",
 	"leptoskit_query",
+	"leptoskit_reactive",
+	"leptoskit_web",
 	"leptoskit_virtual",
 	"leptoskit_table",
 	"leptoskit_skribble",
@@ -212,7 +214,9 @@ packages = [
 	"leptoskit_db_schema",
 	"leptoskit_db_macros",
 	"leptoskit_db",
+	"leptoskit_email",
 	"leptoskit_auth",
+	"leptoskit_auth_ui",
 	"leptoskit_idp",
 	"leptoskit_notifications",
 	"leptoskit_cloud",
@@ -231,6 +235,7 @@ packages = [
 	"leptoskit_cli",
 	"leptoskit_fmt",
 	"leptoskit_lint",
+	"solana_kit_leptoskit",
 	"leptoskit",
 ]
 tag = true
@@ -295,11 +300,6 @@ type = "cargo"
 # pinned to a git revision; declared so changesets can name it.
 [package.leptoskit_canvist]
 path = "crates/leptoskit_canvist"
-type = "cargo"
-
-# Publish with the release group once the SDK includes its Kotlin on crates.io.
-[package.solana_kit_leptoskit]
-path = "crates/solana_kit_leptoskit"
 type = "cargo"
 
 [package.leptoskit_game]
@@ -729,6 +729,14 @@ type = "cargo"
 path = "crates/leptoskit_query"
 type = "cargo"
 
+[package.leptoskit_reactive]
+path = "crates/leptoskit_reactive"
+type = "cargo"
+
+[package.leptoskit_web]
+path = "crates/leptoskit_web"
+type = "cargo"
+
 [package.leptoskit_tui]
 path = "crates/leptoskit_tui"
 
@@ -807,8 +815,16 @@ type = "cargo"
 path = "crates/leptoskit_db"
 type = "cargo"
 
+[package.leptoskit_email]
+path = "crates/leptoskit_email"
+type = "cargo"
+
 [package.leptoskit_auth]
 path = "crates/leptoskit_auth"
+type = "cargo"
+
+[package.leptoskit_auth_ui]
+path = "crates/leptoskit_auth_ui"
 type = "cargo"
 
 [package.leptoskit_idp]
@@ -869,6 +885,10 @@ type = "cargo"
 
 [package.leptoskit_lint]
 path = "crates/leptoskit_lint"
+type = "cargo"
+
+[package.solana_kit_leptoskit]
+path = "crates/solana_kit_leptoskit"
 type = "cargo"
 
 [package.leptoskit]

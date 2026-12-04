@@ -183,11 +183,9 @@ impl Hub {
 			state
 				.events
 				.iter()
-				.filter_map(|(session, event)| {
-					match event {
-						Event::Snapshot { snapshot } => Some((session.clone(), snapshot.clone())),
-						_ => None,
-					}
+				.filter_map(|(session, event)| match event {
+					Event::Snapshot { snapshot } => Some((session.clone(), snapshot.clone())),
+					_ => None,
 				})
 				.nth(index)
 		})
@@ -420,11 +418,9 @@ fn picked(hub: &Hub, index: usize) -> (NodeRef, leptoskit_devtools_protocol::Mat
 		state
 			.events
 			.iter()
-			.filter_map(|(_, event)| {
-				match event {
-					Event::Picked { node, key } => Some((node.clone(), key.clone())),
-					_ => None,
-				}
+			.filter_map(|(_, event)| match event {
+				Event::Picked { node, key } => Some((node.clone(), key.clone())),
+				_ => None,
 			})
 			.nth(index)
 	})
@@ -599,11 +595,9 @@ fn an_app_reports_its_tree_commits_and_commands_across_a_reload() {
 	// A press re-renders the guest: the text is patched and the commit sent.
 	press(app, id(&button));
 	let ops = hub.wait("the patch", |state| {
-		state.events.iter().find_map(|(_, event)| {
-			match event {
-				Event::TreePatch { patch } => Some(patch.ops.clone()),
-				_ => None,
-			}
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::TreePatch { patch } => Some(patch.ops.clone()),
+			_ => None,
 		})
 	});
 	assert!(

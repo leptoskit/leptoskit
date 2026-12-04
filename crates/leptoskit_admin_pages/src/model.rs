@@ -16,6 +16,7 @@ pub mod analytics;
 pub mod insight;
 pub mod library;
 pub mod live;
+pub mod notifications;
 pub mod people;
 pub mod project;
 pub mod signin;
@@ -135,6 +136,8 @@ pub enum Section {
 	Retention,
 	Library,
 	People,
+	Notifications,
+	Audiences,
 	Projects,
 	Project(String),
 	ProjectHealth(String),
@@ -213,6 +216,11 @@ pub struct LessonRow {
 	pub evidence: Option<String>,
 	/// The outcome it checks: `Check: you applied a plan`.
 	pub check: String,
+	/// What the viewer's account lacks to do it, when it lacks something:
+	/// `Needs the role that sends notifications, which your account
+	/// doesn't have.`
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub needs: Option<String>,
 }
 
 /// The first lesson whose outcome doesn't hold yet.
@@ -240,8 +248,30 @@ pub struct Learn {
 	pub infrastructure: Vec<LessonRow>,
 	/// Whether the admin could read analytics to check its lessons.
 	pub analytics_readable: bool,
+	/// The Notifications track, for a viewer who may read notifications.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications: Option<NotificationsTrack>,
 	/// `None` once every lesson holds.
 	pub up_next: Option<UpNext>,
+}
+
+/// The Notifications track: its lessons, checked against what the
+/// notifications service holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationsTrack {
+	pub rows: Vec<LessonRow>,
+	/// Why the admin can't check them, when it can't: which variables to
+	/// set, or that the service didn't answer.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub unreadable: Option<String>,
+}
+
+/// Where on a lesson's screen to look: a control's words, and its test id,
+/// such as `workings-tab:notification:address`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookFor {
+	pub words: String,
+	pub test_id: String,
 }
 
 /// One lesson's page.
@@ -259,6 +289,12 @@ pub struct Lesson {
 	pub target: String,
 	/// What shows the outcome holds, once it does.
 	pub evidence: Option<String>,
+	/// Where on that screen to look, when it's one control.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub look_for: Option<LookFor>,
+	/// What the viewer's account lacks to do it, when it lacks something.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub needs: Option<String>,
 }
 
 /// The pages this crate builds. Every other page is still rendered by
@@ -295,6 +331,14 @@ pub enum Page {
 	Actors(Box<analytics::Actors>),
 	/// What an analytics page says when it has nothing to read.
 	Notice(Box<analytics::Notice>),
+	/// The Messaging area's send list, with its figures.
+	Notifications(Box<notifications::Notifications>),
+	/// The results of one send: a campaign's, or the server's.
+	NotificationResults(Box<notifications::Results>),
+	/// What a send can be addressed to.
+	Audiences(Box<notifications::Audiences>),
+	/// One draft, written in the composer.
+	Composer(Box<notifications::Composer>),
 	/// Signing in, or being refused: the one page without the shell.
 	SignIn(Box<signin::SignIn>),
 }
@@ -319,12 +363,14 @@ impl Page {
 			Self::Dashboard(dashboard) => &dashboard.name,
 			Self::Actors(actors) => &actors.title,
 			Self::Notice(notice) => &notice.title,
-			Self::SignIn(sign_in) => {
-				match sign_in.outcome {
-					signin::Outcome::Refused(_) => "Not an admin",
-					_ => "Sign in",
-				}
-			}
+			Self::Notifications(_) => "Notifications",
+			Self::NotificationResults(results) => &results.title,
+			Self::Audiences(_) => "Audiences",
+			Self::Composer(composer) => &composer.title,
+			Self::SignIn(sign_in) => match sign_in.outcome {
+				signin::Outcome::Refused(_) => "Not an admin",
+				_ => "Sign in",
+			},
 		}
 	}
 
@@ -340,7 +386,11 @@ impl Page {
 			| Self::People(_)
 			| Self::Dashboard(_)
 			| Self::Notice(_)
+			| Self::Notifications(_)
+			| Self::Audiences(_)
 			| Self::SignIn(_) => &[],
+			Self::NotificationResults(results) => &results.drawers,
+			Self::Composer(composer) => &composer.drawers,
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
 			Self::Person(person) => std::slice::from_ref(&person.drawer),
@@ -366,14 +416,16 @@ impl Page {
 			Self::Actors(actors) => actors.section.clone(),
 			Self::Web(_) => Section::Overview,
 			Self::Notice(notice) => notice.section.clone(),
-			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
-			Self::Project(project) => {
-				match project.tab {
-					project::Tab::Health => Section::ProjectHealth(project.id.clone()),
-					project::Tab::Operations => Section::ProjectOperations(project.id.clone()),
-					_ => Section::Project(project.id.clone()),
-				}
+			Self::Notifications(_) | Self::NotificationResults(_) | Self::Composer(_) => {
+				Section::Notifications
 			}
+			Self::Audiences(_) => Section::Audiences,
+			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
+			Self::Project(project) => match project.tab {
+				project::Tab::Health => Section::ProjectHealth(project.id.clone()),
+				project::Tab::Operations => Section::ProjectOperations(project.id.clone()),
+				_ => Section::Project(project.id.clone()),
+			},
 		}
 	}
 }

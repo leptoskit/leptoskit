@@ -217,6 +217,28 @@ pub(crate) async fn display_name(db: &Db, account: Id<Account>) -> Result<String
 		}))
 }
 
+/// Who someone is at the main site: their account's id there, and the
+/// email and name it released, when the admin has them.
+pub(crate) async fn main_site_account(
+	db: &Db,
+	account: Id<Account>,
+) -> Result<Option<crate::MainSiteAccount>, AdminError> {
+	let db = db.system("admin: who is signed in");
+	let identity = Identity::query()
+		.filter(|identity| {
+			identity.account_id.eq(account) & identity.provider.eq(PROVIDER.to_owned())
+		})
+		.first(&db)
+		.await
+		.map_err(AdminError::database)?;
+
+	Ok(identity.map(|identity| crate::MainSiteAccount {
+		subject: identity.subject,
+		email: identity.email,
+		name: identity.name,
+	}))
+}
+
 /// Reads someone's preferences.
 pub(crate) async fn preferences(db: &Db, account: Id<Account>) -> Result<Preferences, AdminError> {
 	let db = db.system("admin: preferences");
@@ -334,15 +356,13 @@ pub(crate) async fn migrate(db: &Db, snapshot: &Path) -> Result<(), AdminError> 
 		.map_err(|error| AdminError::Database(error.to_string()))?
 		.without_rename_hints();
 	let previous = match std::fs::read(snapshot) {
-		Ok(bytes) => {
-			serde_json::from_slice::<Schema>(&bytes).map_err(|error| {
-				AdminError::Database(format!(
-					"{} isn't a schema snapshot ({error}); move the admin's database and it aside \
+		Ok(bytes) => serde_json::from_slice::<Schema>(&bytes).map_err(|error| {
+			AdminError::Database(format!(
+				"{} isn't a schema snapshot ({error}); move the admin's database and it aside \
 					 to start again",
-					snapshot.display()
-				))
-			})?
-		}
+				snapshot.display()
+			))
+		})?,
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Schema::empty(dialect),
 		Err(error) => return Err(AdminError::Io(error.to_string())),
 	};

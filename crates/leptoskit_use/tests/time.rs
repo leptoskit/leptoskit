@@ -1,13 +1,9 @@
+use leptoskit_reactive::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 
 use leptoskit_use::*;
 use parking_lot::Mutex;
-use reactive_graph::effect::ImmediateEffect;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::signal::RwSignal;
 
 fn ms(n: u64) -> Duration {
 	Duration::from_millis(n)
@@ -198,12 +194,12 @@ fn filtered_signals_do_not_notify_when_the_value_comes_back() {
 		let throttled = signal_throttled(source, clock, ms(10));
 		let notified = Arc::new(Mutex::new((0, 0)));
 		let log = Arc::clone(&notified);
-		let _debounced = ImmediateEffect::new_isomorphic(move || {
+		let _debounced = ImmediateEffect::new(move || {
 			debounced.track();
 			log.lock().0 += 1;
 		});
 		let log = Arc::clone(&notified);
-		let _throttled = ImmediateEffect::new_isomorphic(move || {
+		let _throttled = ImmediateEffect::new(move || {
 			throttled.track();
 			log.lock().1 += 1;
 		});

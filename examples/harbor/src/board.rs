@@ -35,14 +35,8 @@ use leptoskit::query::use_infinite_query;
 use leptoskit::query::use_is_fetching;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
+use leptoskit::reactive::prelude::*;
 use leptoskit::rpc::FnError;
-use reactive_graph::owner::Owner;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::GetUntracked;
-use reactive_graph::traits::Set;
-use reactive_graph::traits::Update;
-use reactive_graph::wrappers::read::Signal;
 
 use crate::api;
 use crate::harbor::DAYS;
@@ -82,12 +76,10 @@ pub fn sailings() -> QueryScope<u16, Vec<Sailing>, FnError> {
 /// The harbour master's log, a page at a time, newest first.
 pub fn log() -> InfiniteQueryScope<(), u32, LogPage, FnError> {
 	InfiniteQueryScope::new(
-		|context| {
-			async move {
-				api::harbor_log(context.page_param)
-					.await
-					.map_err(FnError::from)
-			}
+		|context| async move {
+			api::harbor_log(context.page_param)
+				.await
+				.map_err(FnError::from)
 		},
 		0,
 	)
@@ -97,8 +89,8 @@ pub fn log() -> InfiniteQueryScope<(), u32, LogPage, FnError> {
 /// Books a seat. The board drops the seat count at once and puts it back if
 /// the server refuses; either way it then reads the day again.
 pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>>> {
-	MutationScope::new(|booking: Booking| {
-		async move { api::book_seat(booking.sailing).await.map_err(FnError::from) }
+	MutationScope::new(|booking: Booking| async move {
+		api::book_seat(booking.sailing).await.map_err(FnError::from)
 	})
 	.with_on_mutate_sync(|args| {
 		let day = args.variables.day;
@@ -119,24 +111,20 @@ pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>
 		});
 		previous
 	})
-	.with_on_error(|args| {
-		match args.context {
-			Some(previous) => {
-				args.client
-					.set_query_data(&sailings(), args.variables.day, previous);
-			}
-			None => {
-				args.client
-					.remove_queries(QueryFilter::key(&sailings(), &args.variables.day));
-			}
+	.with_on_error(|args| match args.context {
+		Some(previous) => {
+			args.client
+				.set_query_data(&sailings(), args.variables.day, previous);
+		}
+		None => {
+			args.client
+				.remove_queries(QueryFilter::key(&sailings(), &args.variables.day));
 		}
 	})
-	.with_on_settled_async(|args| {
-		async move {
-			args.client
-				.invalidate_query(&sailings(), &args.variables.day)
-				.await;
-		}
+	.with_on_settled_async(|args| async move {
+		args.client
+			.invalidate_query(&sailings(), &args.variables.day)
+			.await;
 	})
 }
 
@@ -149,6 +137,7 @@ pub fn booking() -> MutationScope<Booking, Sailing, FnError, Option<Vec<Sailing>
 #[derive(Clone)]
 pub struct Board {
 	owner: Owner,
+	query_owner: reactive_graph::owner::Owner,
 	client: QueryClient,
 	clock: RwSignal<Duration>,
 	days: UseCycleListReturn<u16>,
@@ -165,52 +154,56 @@ impl Board {
 	/// A board over `storage`, where it keeps the pinned route.
 	pub fn new(storage: MemoryStorage<Option<String>>) -> Self {
 		let owner = Owner::new();
+		let query_owner = reactive_graph::owner::Owner::new();
 		owner.with(|| {
-			let client = QueryClient::new().with_defaults(
-				QueryDefaults::new()
-					.with_refetch_on_window_focus(RefetchOn::Never)
-					.with_refetch_on_reconnect(RefetchOn::Never)
-					.with_network_mode(NetworkMode::Always),
-			);
-			client.provide();
+			query_owner.with(|| {
+				let client = QueryClient::new().with_defaults(
+					QueryDefaults::new()
+						.with_refetch_on_window_focus(RefetchOn::Never)
+						.with_refetch_on_reconnect(RefetchOn::Never)
+						.with_network_mode(NetworkMode::Always),
+				);
+				client.provide();
 
-			let clock = RwSignal::new(OPENING);
-			let ticking: Clock = clock.into();
-			let days = use_cycle_list((1..=DAYS).collect::<Vec<_>>());
-			let day = days.state;
-			let search = RwSignal::new(String::new());
-			let departures = use_query_with(
-				sailings(),
-				move || day.get().unwrap_or(1),
-				// Paging between days keeps the last day's board until the
-				// next one lands, instead of flashing empty.
-				QueryObserverOptions::new().keep_previous_data(),
-			);
+				let clock = RwSignal::new(OPENING);
+				let ticking: Clock = clock.into();
+				let days = use_cycle_list((1..=DAYS).collect::<Vec<_>>());
+				let day = days.state;
+				let search = RwSignal::new(String::new());
+				let departures = use_query_with(
+					sailings(),
+					move || day.get().unwrap_or(1),
+					// Paging between days keeps the last day's board until the
+					// next one lands, instead of flashing empty.
+					QueryObserverOptions::new().keep_previous_data(),
+				);
 
-			// A departures board reads the day again on its own, for as long
-			// as the owner lives.
-			use_interval_fn(
-				ticking,
-				move || {
-					departures.refetch();
-				},
-				REFRESH,
-			);
+				// A departures board reads the day again on its own, for as long
+				// as the owner lives.
+				use_interval_fn(
+					ticking,
+					move || {
+						departures.refetch();
+					},
+					REFRESH,
+				);
 
-			Self {
-				searched: signal_debounced(search, ticking, SEARCH_DELAY).into(),
-				departed: use_toggle(false),
-				pinned: use_storage(storage, "pinned-route", None)
-					.unwrap_or_else(|never| match never {}),
-				log: use_infinite_query(log(), || ()),
-				book: use_mutation(booking()),
-				owner: owner.clone(),
-				client,
-				clock,
-				days,
-				search,
-				departures,
-			}
+				Self {
+					searched: signal_debounced(search, ticking, SEARCH_DELAY).into(),
+					departed: use_toggle(false),
+					pinned: use_storage(storage, "pinned-route", None)
+						.unwrap_or_else(|never| match never {}),
+					log: use_infinite_query(log(), || ()),
+					book: use_mutation(booking()),
+					owner: owner.clone(),
+					query_owner: query_owner.clone(),
+					client,
+					clock,
+					days,
+					search,
+					departures,
+				}
+			})
 		})
 	}
 
@@ -238,18 +231,18 @@ impl Board {
 
 	/// The board for the current state.
 	pub fn render(&self) -> Element {
-		self.owner.with(|| view! { <Screen board=self /> })
+		self.owner.with(|| self.query_owner.with(|| Screen(self)))
 	}
 }
 
 #[component]
 fn Screen(board: &Board) -> Element {
-	view! {
-		<View class="gap-4 p-6 w-full h-full bg-slate-50">
-			{view! { <Header board=board /> }} {view! { <Controls board=board /> }}
-			{view! { <Departures board=board /> }} {view! { <HarbourLog board=board /> }}
-		</View>
-	}
+	View()
+		.class("gap-4 p-6 w-full h-full bg-slate-50")
+		.child(Header(board))
+		.child(Controls(board))
+		.child(Departures(board))
+		.child(HarbourLog(board))
 }
 
 /// The title, the harbour clock, and whether anything is loading.
@@ -263,18 +256,16 @@ fn Header(board: &Board) -> Element {
 		seconds % 60
 	);
 	// Announced while anything loads, and gone when nothing does.
-	let updating = (use_is_fetching().get() > 0)
-		.then(|| view! { <Status class="text-sm text-slate-500">"Updating…"</Status> });
+	let updating = (reactive_graph::traits::Get::get(&use_is_fetching()) > 0)
+		.then(|| Status("Updating…").class("text-sm text-slate-500"));
 
-	view! {
-		<View class="flex-row items-center gap-4">
-			<Heading aria_level=1 class="flex-1 text-[28px] font-bold text-slate-900">
-				"Harbour departures"
-			</Heading>
-			{updating}
-			<Text class="text-[22px] font-semibold text-sky-800">{clock}</Text>
-		</View>
-	}
+	View()
+		.class("flex-row items-center gap-4")
+		.child(
+			Heading(1, "Harbour departures").class("flex-1 text-[28px] font-bold text-slate-900"),
+		)
+		.children(Fragment::new().with(updating))
+		.child(Text(clock).class("text-[22px] font-semibold text-sky-800"))
 }
 
 /// The day picker, the route search, and the departed toggle.
@@ -287,27 +278,28 @@ fn Controls(board: &Board) -> Element {
 	let showing = board.departed.value.get();
 	let toggle = board.departed.toggle.clone();
 
-	view! {
-		<View class="flex-row items-center gap-3">
-			<Button on:press=move || previous()>"Previous day"</Button>
-			<Text class="font-semibold">{format!("Day {day}")}</Text>
-			<Button on:press=move || next()>"Next day"</Button>
-			<TextInput
-				aria_label="Search routes"
-				placeholder="Search routes"
-				value=search.get_untracked()
-				on:change=move |text| search.set(text.to_owned())
-				class="flex-1 h-8 rounded-md px-2 bg-white"
-			/>
-			<Button aria_pressed=showing on:press=move || toggle()>
-				{if showing {
-					"Hide departed"
-				} else {
-					"Show departed"
-				}}
-			</Button>
-		</View>
-	}
+	View()
+		.class("flex-row items-center gap-3")
+		.child(Button("Previous day").on_press(move || previous()))
+		.child(Text(format!("Day {day}")).class("font-semibold"))
+		.child(Button("Next day").on_press(move || next()))
+		.child(
+			TextInput()
+				.aria_label("Search routes")
+				.placeholder("Search routes")
+				.value(search.get_untracked())
+				.on_change(move |text| search.set(text.to_owned()))
+				.class("flex-1 h-8 rounded-md px-2 bg-white"),
+		)
+		.child(
+			Button(if showing {
+				"Hide departed"
+			} else {
+				"Show departed"
+			})
+			.aria_pressed(showing)
+			.on_press(move || toggle()),
+		)
 }
 
 /// The classes of the card that holds the day's sailings.
@@ -318,19 +310,16 @@ const DEPARTURES_CLASS: &str = "gap-2 rounded-xl bg-white p-4";
 #[component]
 fn Departures(board: &Board) -> Element {
 	if board.departures.is_loading() {
-		return view! {
-			<View class=DEPARTURES_CLASS>
-				<Status>"Loading sailings…"</Status>
-			</View>
-		};
+		return View()
+			.class(DEPARTURES_CLASS)
+			.child(Status("Loading sailings…"));
 	}
 
 	if let Some(error) = board.departures.error() {
-		return view! {
-			<View class=DEPARTURES_CLASS>
-				<Alert>{format!("The board is unavailable: {}", error.message())}</Alert>
-			</View>
-		};
+		return View().class(DEPARTURES_CLASS).child(Alert(format!(
+			"The board is unavailable: {}",
+			error.message()
+		)));
 	}
 
 	let query = board.searched.get().to_lowercase();
@@ -348,31 +337,26 @@ fn Departures(board: &Board) -> Element {
 
 	let rows = sailings
 		.iter()
-		.map(|sailing| {
-			view! {
-				<Departure
-					board=board
-					sailing=sailing
-					pinned=pinned.as_deref() == Some(&sailing.route)
-				/>
-			}
-		})
+		.map(|sailing| Departure(board, sailing, pinned.as_deref() == Some(&sailing.route)))
 		.collect::<Fragment>();
 	let none_match = sailings
 		.is_empty()
-		.then(|| view! { <Text class="text-slate-500">"No sailings match."</Text> });
+		.then(|| Text("No sailings match.").class("text-slate-500"));
 	let booking_failed = board
 		.book
 		.error()
-		.map(|error| view! { <Alert>{format!("Booking failed: {}", error.message())}</Alert> });
+		.map(|error| Alert(format!("Booking failed: {}", error.message())));
 
-	view! {
-		<View class=DEPARTURES_CLASS>
-			<View role=Role::Table aria_label="Departures" class="gap-1">{rows}</View>
-			{none_match}
-			{booking_failed}
-		</View>
-	}
+	View()
+		.class(DEPARTURES_CLASS)
+		.child(
+			View()
+				.role(Role::Table)
+				.aria_label("Departures")
+				.class("gap-1")
+				.children(Fragment::new().with(rows)),
+		)
+		.children(Fragment::new().with(none_match).with(booking_failed))
 }
 
 /// One sailing's row.
@@ -411,20 +395,33 @@ fn Departure(board: &Board, sailing: &Sailing, pinned: bool) -> Element {
 		}
 	};
 
-	view! {
-		<View role=Role::Row class="flex-row items-center gap-3">
-			<Text role=Role::Cell class="w-[56px] font-semibold">{&sailing.departs}</Text>
-			<Text role=Role::Cell class="flex-1">{&sailing.route}</Text>
-			<Text role=Role::Cell class="w-[120px] text-slate-600">{status}</Text>
-			<Text role=Role::Cell class="w-[72px]">{seats}</Text>
-			<Button aria_label=format!("Book {}", sailing.route) enabled=bookable on:press=book>
-				"Book"
-			</Button>
-			<Button aria_label=format!("Pin {}", sailing.route) aria_pressed=pinned on:press=pin>
-				{if pinned { "★" } else { "☆" }}
-			</Button>
-		</View>
-	}
+	View()
+		.role(Role::Row)
+		.class("flex-row items-center gap-3")
+		.child(
+			Text(&sailing.departs)
+				.role(Role::Cell)
+				.class("w-[56px] font-semibold"),
+		)
+		.child(Text(&sailing.route).role(Role::Cell).class("flex-1"))
+		.child(
+			Text(status)
+				.role(Role::Cell)
+				.class("w-[120px] text-slate-600"),
+		)
+		.child(Text(seats).role(Role::Cell).class("w-[72px]"))
+		.child(
+			Button("Book")
+				.aria_label(format!("Book {}", sailing.route))
+				.enabled(bookable)
+				.on_press(book),
+		)
+		.child(
+			Button(if pinned { "★" } else { "☆" })
+				.aria_label(format!("Pin {}", sailing.route))
+				.aria_pressed(pinned)
+				.on_press(pin),
+		)
 }
 
 /// The harbour master's log, with older pages on request.
@@ -434,21 +431,18 @@ fn HarbourLog(board: &Board) -> Element {
 	let entries = log
 		.items_with(|page| &page.entries)
 		.into_iter()
-		.map(|entry| view! { <Text class="text-sm text-slate-700">{entry.text}</Text> })
+		.map(|entry| Text(entry.text).class("text-sm text-slate-700"))
 		.collect::<Fragment>();
 
-	view! {
-		<View class="gap-1 rounded-xl bg-white p-4">
-			<Heading aria_level=2 class="font-semibold">"Harbour log"</Heading>
-			{entries}
-			<Button
-				enabled=log.has_next_page() && !log.is_fetching_next_page()
-				on:press=move || {
+	View()
+		.class("gap-1 rounded-xl bg-white p-4")
+		.child(Heading(2, "Harbour log").class("font-semibold"))
+		.children(Fragment::new().with(entries))
+		.child(
+			Button("Earlier entries")
+				.enabled(log.has_next_page() && !log.is_fetching_next_page())
+				.on_press(move || {
 					log.fetch_next_page();
-				}
-			>
-				"Earlier entries"
-			</Button>
-		</View>
-	}
+				}),
+		)
 }

@@ -81,19 +81,15 @@ impl PublicKey {
 
 	fn verifies(&self, input: &[u8], signature: &[u8]) -> bool {
 		match self {
-			Self::Ec(key) => {
-				Signature::from_slice(signature)
-					.is_ok_and(|signature| key.verify(input, &signature).is_ok())
-			}
-			Self::Rsa { n, e } => {
-				RsaPublicKeyComponents { n, e }
-					.verify(
-						&ring::signature::RSA_PKCS1_2048_8192_SHA256,
-						input,
-						signature,
-					)
-					.is_ok()
-			}
+			Self::Ec(key) => Signature::from_slice(signature)
+				.is_ok_and(|signature| key.verify(input, &signature).is_ok()),
+			Self::Rsa { n, e } => RsaPublicKeyComponents { n, e }
+				.verify(
+					&ring::signature::RSA_PKCS1_2048_8192_SHA256,
+					input,
+					signature,
+				)
+				.is_ok(),
 		}
 	}
 

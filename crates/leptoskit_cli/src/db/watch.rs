@@ -348,11 +348,9 @@ pub(crate) fn classify(history: &History, target: &Schema) -> Change {
 	let steps = plan
 		.steps
 		.iter()
-		.map(|step| {
-			match step.risk() {
-				Risk::LosesData(reason) if deletes => format!("{step}: {reason}"),
-				_ => step.to_string(),
-			}
+		.map(|step| match step.risk() {
+			Risk::LosesData(reason) if deletes => format!("{step}: {reason}"),
+			_ => step.to_string(),
 		})
 		.collect();
 

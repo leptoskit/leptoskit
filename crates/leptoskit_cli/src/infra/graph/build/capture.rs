@@ -55,12 +55,10 @@ pub(super) fn selection(config: &LeptoskitConfig, names: &[String]) -> Result<Se
 	} else {
 		names
 			.iter()
-			.map(|name| {
-				match name.split_once('.') {
-					Some(("frontends", name)) => Ok(Unit::Frontend(name.into())),
-					Some(("services", name)) => Ok(Unit::Service(name.into())),
-					_ => anyhow::bail!("unit must be frontends.<name> or services.<name>"),
-				}
+			.map(|name| match name.split_once('.') {
+				Some(("frontends", name)) => Ok(Unit::Frontend(name.into())),
+				Some(("services", name)) => Ok(Unit::Service(name.into())),
+				_ => anyhow::bail!("unit must be frontends.<name> or services.<name>"),
 			})
 			.collect::<Result<Vec<_>>>()?
 	};

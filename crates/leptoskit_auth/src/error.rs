@@ -69,6 +69,17 @@ pub enum AuthError {
 	/// without the second factor it must have.
 	#[error("keep at least one way to sign in, and a second factor if your account needs one")]
 	LastSignInMethod,
+	/// The address is already on the signed-in account.
+	#[error("that address is already on your account")]
+	AlreadyAdded,
+	/// The primary address can't be removed while the account has others:
+	/// make another one primary first.
+	#[error("make another address primary before removing this one")]
+	PrimaryEmail,
+	/// The address is another account's, and email codes don't sign in
+	/// here, so proving it can't offer to merge that account.
+	#[error("that address is on another account")]
+	EmailInUse,
 	/// A name was empty.
 	#[error("enter a name")]
 	InvalidName,
@@ -115,6 +126,10 @@ pub enum AuthError {
 	/// the database's error are for the server's logs.
 	#[error("the other account's data couldn't move here: {0}")]
 	MergeConflict(String),
+	/// The app's [`OnDeleteAccount`](crate::OnDeleteAccount) refused to
+	/// let the account go yet, saying why.
+	#[error("{0}")]
+	DeleteRefused(String),
 	/// The email address and password didn't match an account's. Which of
 	/// the two was wrong, or whether the address has an account at all, is
 	/// never said.
@@ -142,6 +157,13 @@ pub enum AuthError {
 }
 
 impl AuthError {
+	/// Refuses to delete an account, from the app's
+	/// [`OnDeleteAccount`](crate::OnDeleteAccount): `reason` is what the
+	/// person is told, such as "hand your teams to someone else first".
+	pub fn delete_refused(reason: impl Into<String>) -> Self {
+		Self::DeleteRefused(reason.into())
+	}
+
 	/// Wraps an error from the app's sign-up hook.
 	pub fn sign_up(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
 		Self::SignUp(error.into())

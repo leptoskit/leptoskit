@@ -36,10 +36,11 @@ pub struct Plan<'a> {
 	pub identity: &'a str,
 	/// The Safari extension's entitlements, when the app carries it.
 	pub safari_entitlements: Option<&'a Path>,
-	/// The app's own entitlements, when `[native.macos] aps-environment`
-	/// opts it into push. Re-signing drops a built bundle's entitlements, so
-	/// the distribution passes them again.
-	pub entitlements: Option<&'a Path>,
+	/// The app's own entitlements
+	/// ([`crate::native::desktop::distribution_entitlements`]): the
+	/// executable memory its machine code needs under the hardened runtime,
+	/// and push when `[native.macos] aps-environment` opts it in.
+	pub entitlements: &'a Path,
 	/// The provisioning profile a push-enabled app embeds, from
 	/// `[native.macos] provisioning-profile`. Apple's push entitlement is
 	/// restricted: macOS launches an app that claims it only with a
@@ -188,7 +189,11 @@ pub fn distribute(runner: &dyn Runner, plan: &Plan<'_>, key: &KeyFile) -> Result
 		runner.run(&sign(plan.identity, &appex, Some(entitlements)))?;
 	}
 
-	runner.run(&sign(plan.identity, &artifacts.app, plan.entitlements))?;
+	runner.run(&sign(
+		plan.identity,
+		&artifacts.app,
+		Some(plan.entitlements),
+	))?;
 	runner.run(
 		&Tool::new("codesign")
 			.args(["--verify", "--strict", "--deep"])
@@ -313,7 +318,7 @@ mod tests {
 				build: None,
 				identity: "",
 				safari_entitlements: None,
-				entitlements: None,
+				entitlements: Path::new("/project/out/App.entitlements"),
 				provisioning_profile: None,
 			}
 			.artifacts()
@@ -360,7 +365,7 @@ mod tests {
 			build: Some(7),
 			identity: "Developer ID Application: Example (ABCDE12345)",
 			safari_entitlements: Some(&entitlements),
-			entitlements: Some(&app_entitlements),
+			entitlements: &app_entitlements,
 			provisioning_profile: Some(&profile),
 		};
 		let runner = CopyingRecorder {

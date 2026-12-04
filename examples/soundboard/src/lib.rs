@@ -7,7 +7,7 @@ use leptoskit::components::Button;
 use leptoskit::components::Text;
 use leptoskit::components::View;
 use leptoskit::guest::Error;
-use leptoskit::view;
+use leptoskit::reactive::prelude::*;
 use leptoskit_plugin_audio::Event;
 use leptoskit_plugin_audio::LoadMode;
 use leptoskit_plugin_audio::Play;
@@ -15,9 +15,6 @@ use leptoskit_plugin_audio::Sound;
 use leptoskit_plugin_audio::Source;
 use leptoskit_plugin_audio::Voice;
 use leptoskit_plugin_audio::guest::Audio;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
 
 /// Half a second of a 440 Hz tone, embedded so the example needs no assets.
 const STRIKE: &[u8] =
@@ -72,14 +69,11 @@ pub extern "C" fn leptoskit_main() {
 
 	leptoskit::guest::mount(move || {
 		let _scope = &owner;
-		view! {
-			<View>
-				<Text>{status.get()}</Text>
-				<Button on:press=on_strike>"Strike"</Button>
-				<Button on:press=on_count>"Count endings"</Button>
-				<Text>"Endings: " {endings.get()}</Text>
-			</View>
-		}
+		View()
+			.child(Text(status.get()))
+			.child(Button("Strike").on_press(on_strike))
+			.child(Button("Count endings").on_press(on_count))
+			.child(Text(format!("Endings: {}", endings.get())))
 	});
 }
 

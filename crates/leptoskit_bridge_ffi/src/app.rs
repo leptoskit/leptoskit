@@ -94,6 +94,8 @@ pub use leptoskit_bridge::AppleOwnerKind;
 pub use leptoskit_bridge::AppleOwnerResolver;
 pub use leptoskit_bridge::PlatformContext;
 pub use leptoskit_bridge::ReleasePlatformContext;
+/// One display frame, which [`PluginHost::frame`] hands the guest.
+pub use leptoskit_bridge::frame::Frame;
 
 /// Borrowed UTF-8 directory paths and optional platform host handles used
 /// during app creation.
@@ -190,6 +192,30 @@ pub unsafe fn create_with_context(
 	error: *mut Buffer,
 	install: impl FnOnce(&mut App, &AppContext) -> Result<(), Error>,
 ) -> *mut App {
+	// SAFETY: The caller upholds the same contract, and no machine code is
+	// given.
+	unsafe { create_packaged_with_context(wasm, len, &[], context, error, install) }
+}
+
+/// [`create_with_context`] for an app whose release build packaged its
+/// guest as machine code: `package`, which the registrant embeds. The guest
+/// runs that code when this build has the `compiled` feature and `wasm` is
+/// the guest it was compiled from. Otherwise, as for a guest code push
+/// delivered after the store build, or an empty `package`, it interprets
+/// `wasm`.
+///
+/// # Safety
+/// As for [`create_with_context`]. `package` is empty or what
+/// `leptoskit_wasm::package` produced for this app's build; see
+/// [`WasmHost::packaged`].
+pub unsafe fn create_packaged_with_context(
+	wasm: *const u8,
+	len: usize,
+	package: &[u8],
+	context: *const NativeAppContext,
+	error: *mut Buffer,
+	install: impl FnOnce(&mut App, &AppContext) -> Result<(), Error>,
+) -> *mut App {
 	// SAFETY: The caller provides the context pointer and path storage.
 	let context = unsafe {
 		context
@@ -197,9 +223,11 @@ pub unsafe fn create_with_context(
 			.ok_or(Error::InvalidArgument)
 			.and_then(|context| context.decode())
 	};
-	// SAFETY: Input/output buffers obey the same contract as create.
+	let package = (!package.is_empty()).then_some(package);
+	// SAFETY: Input/output buffers obey the same contract as create, and the
+	// caller vouches for `package`.
 	unsafe {
-		create_reporting(wasm, len, error, |app| {
+		create_reporting(wasm, len, package, error, |app| {
 			let context = context.map_err(|error| format!("app context: {error:?}"))?;
 			// The plugins read the state the host writes through the app.
 			app.lifecycle = context.lifecycle.clone();
@@ -257,26 +285,40 @@ pub struct App {
 impl App {
 	/// Loads a guest without running it. Install plugins before starting.
 	pub fn new(wasm: &[u8]) -> Result<Self, leptoskit_wasm::WasmError> {
+		// SAFETY: no machine code is given.
+		unsafe { Self::packaged(wasm, None) }
+	}
+
+	/// Loads a guest like [`Self::new`], running the machine code in
+	/// `package` when this build can and it was compiled from `wasm`; see
+	/// [`WasmHost::packaged`].
+	///
+	/// # Safety
+	/// `package`, when given, is what `leptoskit_wasm::package` produced and
+	/// the app packaged; its header is checked, but its code runs as it is.
+	pub unsafe fn packaged(
+		wasm: &[u8],
+		package: Option<&[u8]>,
+	) -> Result<Self, leptoskit_wasm::WasmError> {
 		leptoskit_log::install();
 		let backend = HeadlessBackend::new();
 		// Layout measures text with the platform's own fonts so the boxes it
 		// gives labels and buttons match what the native views draw.
 		#[cfg(target_os = "macos")]
-		let backend =
-			backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
+		let backend = backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
 		// The macOS, iOS and Android renderers present a `Modal` and a
 		// `Popover` in windows of their own, so they are told the real
 		// kinds. Every other host still draws them in place, as a `View`.
 		#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 		let backend = backend.presenting_overlays();
 		#[cfg(target_os = "ios")]
-		let backend =
-			backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
+		let backend = backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
 		#[cfg_attr(
 			not(all(feature = "devtools", not(target_arch = "wasm32"))),
 			expect(unused_mut, reason = "only DevTools observes the host's commits")
 		)]
-		let mut host = WasmHost::new(backend, wasm)?;
+		// SAFETY: The caller vouches for `package`.
+		let mut host = unsafe { WasmHost::packaged(backend, wasm, package) }?;
 		#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 		let devtools = devtools::Devtools::attach(&mut host);
 
@@ -612,7 +654,7 @@ impl App {
 
 	/// Delivers a display frame to every waiting guest call, then lets the
 	/// guest run, so whatever it renders is committed in this callback.
-	pub fn frame(&mut self, frame: leptoskit_bridge::frame::Frame) -> Result<(), Error> {
+	pub fn frame(&mut self, frame: Frame) -> Result<(), Error> {
 		let waiting = std::mem::take(&mut self.frame_waiters);
 
 		if waiting.is_empty() {
@@ -812,8 +854,7 @@ impl App {
 			|| matches!(
 				self.service,
 				Some(ServiceState::Deferred(_) | ServiceState::Failed)
-			)
-			|| !valid_viewport(width, height)
+			) || !valid_viewport(width, height)
 		{
 			self.fail("invalid viewport or application already started");
 
@@ -883,7 +924,7 @@ impl App {
 
 	/// Delivers a display frame to the guest calls waiting for one, then lets
 	/// the guest run.
-	fn deliver_frame(&mut self, frame: leptoskit_bridge::frame::Frame) -> i32 {
+	fn deliver_frame(&mut self, frame: Frame) -> i32 {
 		if let Err(error) = self.frame(frame) {
 			self.fail(format!("deliver a display frame: {error:?}"));
 
@@ -1250,19 +1291,21 @@ pub unsafe fn create(
 ) -> *mut App {
 	// SAFETY: The caller upholds this function's contract.
 	unsafe {
-		create_reporting(wasm, len, error, |app| {
+		create_reporting(wasm, len, None, error, |app| {
 			install(app).map_err(|error| app.registration_failure(error))
 		})
 	}
 }
 
-/// [`create`], with `install` describing its own failure.
+/// [`create`], with `install` describing its own failure, and the guest's
+/// machine code when the app packaged it.
 ///
 /// # Safety
-/// As for [`create`].
+/// As for [`create`], and `package` as for [`App::packaged`].
 unsafe fn create_reporting(
 	wasm: *const u8,
 	len: usize,
+	package: Option<&[u8]>,
 	error: *mut Buffer,
 	install: impl FnOnce(&mut App) -> Result<(), String>,
 ) -> *mut App {
@@ -1272,8 +1315,9 @@ unsafe fn create_reporting(
 	let result = if wasm.is_null() || len == 0 {
 		Err("empty application bundle".to_owned())
 	} else {
-		// SAFETY: The host lends the input for this call only.
-		App::new(unsafe { std::slice::from_raw_parts(wasm, len) })
+		// SAFETY: The host lends the input for this call only, and the caller
+		// vouches for `package`.
+		unsafe { App::packaged(std::slice::from_raw_parts(wasm, len), package) }
 			.map_err(|error| error.to_string())
 			.and_then(|mut app| {
 				install(&mut app)?;
@@ -1283,7 +1327,11 @@ unsafe fn create_reporting(
 
 	match result {
 		Ok(app) => {
-			log::info!(target: target::BRIDGE, "created the app from {len} bytes of Wasm");
+			let engine = match app.host.as_ref().map(WasmHost::engine) {
+				Some(leptoskit_wasm::Engine::Compiled) => "as machine code",
+				_ => "interpreted",
+			};
+			log::info!(target: target::BRIDGE, "created the app from {len} bytes of Wasm, {engine}");
 			Box::into_raw(Box::new(app))
 		}
 		Err(message) => {
@@ -1400,16 +1448,12 @@ unsafe fn decode_event(
 
 	Ok(match kind {
 		0 => NativeEvent::Press,
-		1 => {
-			NativeEvent::Change {
-				value: value.into(),
-			}
-		}
-		2 => {
-			NativeEvent::Submit {
-				value: value.into(),
-			}
-		}
+		1 => NativeEvent::Change {
+			value: value.into(),
+		},
+		2 => NativeEvent::Submit {
+			value: value.into(),
+		},
 		3 => NativeEvent::Focus,
 		4 => NativeEvent::Blur,
 		5 => {
@@ -1638,7 +1682,7 @@ pub unsafe extern "C" fn lk_app_frame(app: *mut App, timestamp_ns: u64, period_n
 	let Some(app) = (unsafe { app.as_mut() }) else {
 		return -1;
 	};
-	app.deliver_frame(leptoskit_bridge::frame::Frame {
+	app.deliver_frame(Frame {
 		timestamp_ns,
 		period_ns,
 	})

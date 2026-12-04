@@ -5,7 +5,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "LeptosKit Cloud"                            #f4efe8 on #221b2c 14.56
 "Check your email."                          #f4efe8 on #221b2c 14.56
 "We sent a code to ana@example.com."         #c9c0d0 on #221b2c  9.46
-"Code from the email"                        #9d93a8 on #221b2c  5.69
+"Code from the email"                        #c9c0d0 on #221b2c  9.46
 "Continue"                                   #16111f on #f4efe8 16.19
-"Use a different email"                      #c9c0d0 on #221b2c  9.46
-"Send another code"                          #c9c0d0 on #221b2c  9.46
+"Use a different email"                      #f4efe8 on #221b2c 14.56
+"Send another code"                          #f4efe8 on #221b2c 14.56

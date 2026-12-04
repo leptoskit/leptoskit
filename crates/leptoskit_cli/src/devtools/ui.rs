@@ -112,12 +112,10 @@ impl Interface {
 		match self {
 			Self::Local(dir) | Self::Downloaded(dir) => serve_file(dir, path),
 
-			Self::Missing(notice) if is_index(path) => {
-				page(
-					"text/html; charset=utf-8",
-					FALLBACK.replace(NOTICE, &format!("<p id=\"notice\">{notice}</p>")),
-				)
-			}
+			Self::Missing(notice) if is_index(path) => page(
+				"text/html; charset=utf-8",
+				FALLBACK.replace(NOTICE, &format!("<p id=\"notice\">{notice}</p>")),
+			),
 
 			Self::Missing(_) => StatusCode::NOT_FOUND.into_response(),
 		}

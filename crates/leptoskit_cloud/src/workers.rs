@@ -375,10 +375,24 @@ pub struct DeploymentRef {
 	pub number: u64,
 }
 
+/// Whose a build or a publish is, by ID. A worker names whatever it keeps
+/// from one job to the next by these, never by a slug: a slug can be given
+/// up and taken by another organisation, and an ID never changes hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct Tenant {
+	pub organization: Uuid,
+	pub project: Uuid,
+}
+
 /// `build_server`'s input: one archive to build into one image.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BuildServerInput {
 	pub deployment: DeploymentRef,
+	/// Whose build it is: the worker keys its build caches by this. A
+	/// control plane older than this field sends none, and a worker then
+	/// keys them by `deployment`'s slugs, as it did before.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive, to fetch and unpack with
 	/// `leptoskit_cloud::archive`.
 	pub archive: Download,
@@ -612,21 +626,17 @@ impl BuildOutcome {
 		}
 
 		match self {
-			Self::Succeeded(output) => {
-				Self::Succeeded(BuildServerOutput {
-					steps: steps(output.steps),
-					..output
-				})
-			}
+			Self::Succeeded(output) => Self::Succeeded(BuildServerOutput {
+				steps: steps(output.steps),
+				..output
+			}),
 			Self::Failed {
 				reason,
 				steps: reported,
-			} => {
-				Self::Failed {
-					reason,
-					steps: steps(reported),
-				}
-			}
+			} => Self::Failed {
+				reason,
+				steps: steps(reported),
+			},
 			Self::Stopped => Self::Stopped,
 		}
 	}
@@ -667,6 +677,10 @@ pub struct PublishInput {
 	pub organization: String,
 	pub project: String,
 	pub environment: String,
+	/// Whose publish it is, by ID. A control plane older than this field
+	/// sends none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tenant: Option<Tenant>,
 	/// The source archive, to fetch and unpack with
 	/// `leptoskit_cloud::archive`.
 	pub archive: Download,
@@ -853,6 +867,10 @@ pub struct DatabaseStep {
 	/// the environment's own namespace rather than on the shared server.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub dedicated: bool,
+	/// Optional shared Postgres shard name (e.g. `shared-2`) when the cluster
+	/// runs multiple shared Postgres shards. `None` targets the primary shard.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 }
 
 /// `release`'s input: the spec to apply, and what it does to the database.
@@ -902,6 +920,9 @@ pub struct DestroyEnvironmentInput {
 	/// may never have been made.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub database: Option<String>,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub database_shard: Option<String>,
 	/// The environment's hosted notifications database, by its name and
 	/// its role's: dropped with the environment, if it exists.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -932,6 +953,9 @@ pub struct BackupDatabaseInput {
 	pub environment: RuntimeValue<EnvironmentRef>,
 	/// The database's name on the server.
 	pub database: String,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 	/// The backup's ID, which names it in `database_backups`.
 	pub backup: Uuid,
 	pub expires_at: Timestamp,
@@ -995,6 +1019,9 @@ pub struct RestoreDatabaseInput {
 	pub environment: RuntimeValue<EnvironmentRef>,
 	/// The database's name on the server.
 	pub database: String,
+	/// Optional shared Postgres shard hosting [`database`](Self::database).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shard: Option<String>,
 	/// The backup to put back, by its ID and by where its worker said it
 	/// keeps it.
 	pub backup: Uuid,
@@ -1331,7 +1358,7 @@ pub async fn finish(
 	attempt: u32,
 	outcome: JobOutcome,
 ) -> rpc::Result<Finished> {
-	crate::server::workers::finish(cx, job, attempt, outcome).await
+	Box::pin(crate::server::workers::finish(cx, job, attempt, outcome)).await
 }
 
 /// A cluster worker's report of what its cluster runs for one environment,
@@ -1476,12 +1503,10 @@ mod tests {
 	#[test]
 	fn a_build_outcome_keeps_its_steps_inside_their_bounds() {
 		let steps: Vec<BuildStep> = (0..=MAX_BUILD_STEPS)
-			.map(|n| {
-				BuildStep {
-					name: format!("{n}{}", "z".repeat(MAX_BUILD_STEP_NAME)),
-					millis: 0,
-					cached_percent: None,
-				}
+			.map(|n| BuildStep {
+				name: format!("{n}{}", "z".repeat(MAX_BUILD_STEP_NAME)),
+				millis: 0,
+				cached_percent: None,
 			})
 			.collect();
 		let BuildOutcome::Failed { steps, .. } = BuildOutcome::Failed {

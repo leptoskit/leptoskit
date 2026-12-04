@@ -209,7 +209,7 @@ impl<const N: usize> BitVector<N> {
 	/// Refuses dimensions that aren't a positive multiple of 8, which
 	/// sqlite-vec needs, when the vector is made.
 	const WHOLE_BYTES: () = assert!(
-		N > 0 && N % 8 == 0,
+		N > 0 && N.is_multiple_of(8),
 		"a BitVector's dimensions are a positive multiple of 8"
 	);
 

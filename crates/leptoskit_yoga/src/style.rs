@@ -470,12 +470,8 @@ pub struct GridStyle {
 /// Defaults follow the React Native convention: `flex_direction: Column`,
 /// `align_items: Stretch`, and `flex_shrink: 0`, which is what a native app
 /// expects out of the box.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-	feature = "serde",
-	derive(serde::Serialize, serde::Deserialize),
-	serde(default)
-)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(default))]
 pub struct Style {
 	/// Box generation mode.
 	pub display: Display,
@@ -533,45 +529,238 @@ pub struct Style {
 	pub grid: Option<Box<GridStyle>>,
 }
 
-impl Default for Style {
-	fn default() -> Self {
-		Self {
-			display: Display::default(),
-			position: PositionType::default(),
-			direction: Direction::default(),
-			flex_direction: FlexDirection::Column,
-			justify_content: JustifyContent::default(),
-			align_items: Align::Stretch,
-			align_self: Align::default(),
-			align_content: Align::default(),
-			flex_wrap: FlexWrap::default(),
-			overflow: Overflow::default(),
-			box_sizing: BoxSizing::default(),
-			flex_grow: 0.0,
-			flex_shrink: 0.0,
-			flex_basis: Dimension::default(),
-			gap: Rect::default(),
-			width: Dimension::default(),
-			height: Dimension::default(),
-			min_width: Dimension::default(),
-			max_width: Dimension::default(),
-			min_height: Dimension::default(),
-			max_height: Dimension::default(),
-			aspect_ratio: None,
-			inset: Rect::default(),
-			// CSS margins default to zero, not `auto`, so unset margins never
-			// absorb free space.
-			margin: Rect {
-				top: Dimension::Points(0.0),
-				right: Dimension::Points(0.0),
-				bottom: Dimension::Points(0.0),
-				left: Dimension::Points(0.0),
-			},
-			padding: Rect::default(),
-			border: Rect::default(),
-			grid: None,
+/// Writes only the fields that differ from [`Style::default`]; reading fills
+/// the rest from it. A native guest sends an element's style this way, so a
+/// row that sets a position and an inset sends those two fields, not all
+/// twenty-seven, and the host parses as little.
+#[cfg(feature = "serde")]
+impl serde::Serialize for Style {
+	#[inline(never)]
+	#[allow(
+		clippy::float_cmp,
+		clippy::cognitive_complexity,
+		reason = "one flat check per field: only a field equal to its default is left out"
+	)]
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		use serde::ser::SerializeStruct;
+
+		// Destructured in full, so a new field cannot be left out.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+		let default = Self::default();
+
+		macro_rules! sparse {
+			($($field:ident),* $(,)?) => {{
+				$(let $field = (*$field != default.$field).then_some($field);)*
+				let len = 0 $(+ usize::from($field.is_some()))*;
+				let mut state = serializer.serialize_struct("Style", len)?;
+
+				$(
+					match $field {
+						Some(value) => state.serialize_field(stringify!($field), value)?,
+						None => state.skip_field(stringify!($field))?,
+					}
+				)*
+
+				state.end()
+			}};
 		}
+
+		sparse!(
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		)
 	}
+}
+
+impl Default for Style {
+	/// A copy of one constant: in a wasm interpreter, such as the native
+	/// guest's, one bulk copy costs less than a store for each field.
+	fn default() -> Self {
+		DEFAULT
+	}
+}
+
+/// [`Style::default`].
+pub(crate) const DEFAULT: Style = {
+	const AUTO: Rect<Dimension> = Rect {
+		top: Dimension::Auto,
+		right: Dimension::Auto,
+		bottom: Dimension::Auto,
+		left: Dimension::Auto,
+	};
+
+	Style {
+		display: Display::Flex,
+		position: PositionType::Relative,
+		direction: Direction::Ltr,
+		flex_direction: FlexDirection::Column,
+		justify_content: JustifyContent::FlexStart,
+		align_items: Align::Stretch,
+		align_self: Align::Auto,
+		align_content: Align::Auto,
+		flex_wrap: FlexWrap::NoWrap,
+		overflow: Overflow::Visible,
+		box_sizing: BoxSizing::BorderBox,
+		flex_grow: 0.0,
+		flex_shrink: 0.0,
+		flex_basis: Dimension::Auto,
+		gap: AUTO,
+		width: Dimension::Auto,
+		height: Dimension::Auto,
+		min_width: Dimension::Auto,
+		max_width: Dimension::Auto,
+		min_height: Dimension::Auto,
+		max_height: Dimension::Auto,
+		aspect_ratio: None,
+		inset: AUTO,
+		// CSS margins default to zero, not `auto`, so unset margins never
+		// absorb free space.
+		margin: Rect {
+			top: Dimension::Points(0.0),
+			right: Dimension::Points(0.0),
+			bottom: Dimension::Points(0.0),
+			left: Dimension::Points(0.0),
+		},
+		padding: AUTO,
+		border: Rect {
+			top: 0.0,
+			right: 0.0,
+			bottom: 0.0,
+			left: 0.0,
+		},
+		grid: None,
+	}
+};
+
+impl PartialEq for Style {
+	/// Compares field by field, as a derived comparison would, with each
+	/// rectangle's edges compared in place: a renderer compares the styles
+	/// of each element it keeps, and a call for every rectangle cost more
+	/// than its four comparisons inside the native guest's interpreter.
+	fn eq(&self, other: &Self) -> bool {
+		// Destructured in full, so a new field cannot be left out.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+
+		*display == other.display
+			&& *position == other.position
+			&& *direction == other.direction
+			&& *flex_direction == other.flex_direction
+			&& *justify_content == other.justify_content
+			&& *align_items == other.align_items
+			&& *align_self == other.align_self
+			&& *align_content == other.align_content
+			&& *flex_wrap == other.flex_wrap
+			&& *overflow == other.overflow
+			&& *box_sizing == other.box_sizing
+			&& *flex_grow == other.flex_grow
+			&& *flex_shrink == other.flex_shrink
+			&& *flex_basis == other.flex_basis
+			&& same_edges(gap, &other.gap)
+			&& *width == other.width
+			&& *height == other.height
+			&& *min_width == other.min_width
+			&& *max_width == other.max_width
+			&& *min_height == other.min_height
+			&& *max_height == other.max_height
+			&& *aspect_ratio == other.aspect_ratio
+			&& same_edges(inset, &other.inset)
+			&& same_edges(margin, &other.margin)
+			&& same_edges(padding, &other.padding)
+			&& same_edges(border, &other.border)
+			&& *grid == other.grid
+	}
+}
+
+/// Whether two rectangles have the same edges.
+#[inline(always)]
+#[expect(
+	clippy::inline_always,
+	reason = "a style comparison checks five rectangles, and a call for each cost more than its \
+	          four comparisons"
+)]
+fn same_edges<T: PartialEq>(a: &Rect<T>, b: &Rect<T>) -> bool {
+	a.top == b.top && a.right == b.right && a.bottom == b.bottom && a.left == b.left
 }
 
 impl Style {
@@ -581,5 +770,189 @@ impl Style {
 			flex_direction: FlexDirection::Row,
 			..Self::default()
 		}
+	}
+
+	/// Whether this is [`Style::default`], bit for bit.
+	///
+	/// Faster than `*self == Style::default()`: it compares each field with
+	/// a constant, without building a default, and stops at the first field
+	/// that differs. A renderer asks it of each element it sends. A length of
+	/// `-0.0` where the default has `0.0` is not the default here, so a
+	/// caller that skips default styles sends that one, which lays out the
+	/// same.
+	#[must_use]
+	pub fn is_default(&self) -> bool {
+		// Destructured in full, so a new field cannot be left out. The
+		// values match `Default`, which a test holds them to. Inside the
+		// native guest's interpreter, a branch on each field costs less than
+		// combining every comparison before one branch, even when every
+		// field is the default.
+		let Self {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = self;
+		let auto = |dimension: &Dimension| matches!(dimension, Dimension::Auto);
+		let all_auto = |rect: &Rect<Dimension>| {
+			auto(&rect.top) && auto(&rect.right) && auto(&rect.bottom) && auto(&rect.left)
+		};
+		let zero_points = |dimension: &Dimension| matches!(dimension, Dimension::Points(points) if points.to_bits() == 0);
+
+		(*display == Display::Flex)
+			&& (*position == PositionType::Relative)
+			&& (*direction == Direction::Ltr)
+			&& (*flex_direction == FlexDirection::Column)
+			&& (*justify_content == JustifyContent::FlexStart)
+			&& (*align_items == Align::Stretch)
+			&& (*align_self == Align::Auto)
+			&& (*align_content == Align::Auto)
+			&& (*flex_wrap == FlexWrap::NoWrap)
+			&& (*overflow == Overflow::Visible)
+			&& (*box_sizing == BoxSizing::BorderBox)
+			&& ((flex_grow.to_bits() | flex_shrink.to_bits()) == 0)
+			&& auto(flex_basis)
+			&& all_auto(gap)
+			&& auto(width)
+			&& auto(height)
+			&& auto(min_width)
+			&& auto(max_width)
+			&& auto(min_height)
+			&& auto(max_height)
+			&& aspect_ratio.is_none()
+			&& all_auto(inset)
+			&& zero_points(&margin.top)
+			&& zero_points(&margin.right)
+			&& zero_points(&margin.bottom)
+			&& zero_points(&margin.left)
+			&& all_auto(padding)
+			&& ((border.top.to_bits()
+				| border.right.to_bits()
+				| border.bottom.to_bits()
+				| border.left.to_bits())
+				== 0) && grid.is_none()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_default_style_is_default() {
+		assert!(Style::default().is_default());
+		assert!(!Style::row().is_default());
+	}
+
+	/// One change to each field.
+	const CHANGES: [fn(&mut Style); 27] = [
+		|style| style.display = Display::None,
+		|style| style.position = PositionType::Absolute,
+		|style| style.direction = Direction::Rtl,
+		|style| style.flex_direction = FlexDirection::Row,
+		|style| style.justify_content = JustifyContent::Center,
+		|style| style.align_items = Align::Center,
+		|style| style.align_self = Align::Center,
+		|style| style.align_content = Align::Center,
+		|style| style.flex_wrap = FlexWrap::Wrap,
+		|style| style.overflow = Overflow::Hidden,
+		|style| style.box_sizing = BoxSizing::ContentBox,
+		|style| style.flex_grow = 1.0,
+		|style| style.flex_shrink = 1.0,
+		|style| style.flex_basis = Dimension::Points(0.0),
+		|style| style.gap.left = Dimension::Points(0.0),
+		|style| style.width = Dimension::Percent(1.0),
+		|style| style.height = Dimension::Points(0.0),
+		|style| style.min_width = Dimension::Points(0.0),
+		|style| style.max_width = Dimension::Points(0.0),
+		|style| style.min_height = Dimension::Points(0.0),
+		|style| style.max_height = Dimension::Points(0.0),
+		|style| style.aspect_ratio = Some(1.0),
+		|style| style.inset.bottom = Dimension::Points(0.0),
+		|style| style.margin.right = Dimension::Auto,
+		|style| style.padding.top = Dimension::Points(0.0),
+		|style| style.border.left = 1.0,
+		|style| style.grid = Some(Box::default()),
+	];
+
+	#[test]
+	fn a_change_to_any_field_is_not_default() {
+		for (field, change) in CHANGES.iter().enumerate() {
+			let mut style = Style::default();
+			change(&mut style);
+			assert_ne!(style, Style::default(), "change {field} changes nothing");
+			assert!(
+				!style.is_default(),
+				"change {field} still reads as the default"
+			);
+		}
+	}
+
+	#[test]
+	fn a_change_to_any_edge_makes_styles_differ() {
+		let edges: [fn(&mut Rect<Dimension>); 4] = [
+			|rect| rect.top = Dimension::Points(1.0),
+			|rect| rect.right = Dimension::Points(1.0),
+			|rect| rect.bottom = Dimension::Points(1.0),
+			|rect| rect.left = Dimension::Points(1.0),
+		];
+		let rects: [fn(&mut Style) -> &mut Rect<Dimension>; 4] = [
+			|style| &mut style.gap,
+			|style| &mut style.inset,
+			|style| &mut style.margin,
+			|style| &mut style.padding,
+		];
+
+		for (rect, field) in rects.iter().enumerate() {
+			for (edge, change) in edges.iter().enumerate() {
+				let mut style = Style::default();
+				change(field(&mut style));
+				assert_ne!(style, Style::default(), "rect {rect}, edge {edge}");
+				assert_eq!(style, style.clone(), "rect {rect}, edge {edge}");
+			}
+		}
+
+		for edge in 0..4 {
+			let mut style = Style::default();
+			let border = [
+				&mut style.border.top,
+				&mut style.border.right,
+				&mut style.border.bottom,
+				&mut style.border.left,
+			];
+			*border.into_iter().nth(edge).expect("four edges") = 1.0;
+			assert_ne!(style, Style::default(), "border edge {edge}");
+		}
+	}
+
+	#[test]
+	fn negative_zero_lengths_are_not_the_default() {
+		let mut style = Style::default();
+		style.margin.top = Dimension::Points(-0.0);
+		assert_eq!(style, Style::default());
+		assert!(!style.is_default());
 	}
 }

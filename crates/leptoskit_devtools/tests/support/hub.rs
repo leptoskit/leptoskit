@@ -98,11 +98,9 @@ impl Hub {
 			state
 				.events
 				.iter()
-				.filter_map(|(session, event)| {
-					match event {
-						Event::Snapshot { snapshot } => Some((session.clone(), snapshot.clone())),
-						_ => None,
-					}
+				.filter_map(|(session, event)| match event {
+					Event::Snapshot { snapshot } => Some((session.clone(), snapshot.clone())),
+					_ => None,
 				})
 				.nth(index)
 		})

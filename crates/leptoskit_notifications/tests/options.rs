@@ -484,7 +484,7 @@ async fn a_data_send_pushes_without_surfacing() {
 	assert_eq!(
 		count(
 			&service,
-			"SELECT count(*) FROM notifications WHERE kind = 'data'"
+			"SELECT count(*) FROM notification_messages WHERE kind = 'data'"
 		)
 		.await,
 		2
@@ -492,7 +492,7 @@ async fn a_data_send_pushes_without_surfacing() {
 	assert_eq!(
 		count(
 			&service,
-			"SELECT count(*) FROM notifications WHERE kind = 'notification'"
+			"SELECT count(*) FROM notification_messages WHERE kind = 'notification'"
 		)
 		.await,
 		0
@@ -660,16 +660,14 @@ async fn a_topic_data_send_fans_out_invisibly() {
 	for _ in 0..300 {
 		if count(
 			&service,
-			"SELECT count(*) FROM notifications WHERE kind = 'data'",
+			"SELECT count(*) FROM notification_messages WHERE kind = 'data'",
 		)
-		.await
-			== 2
+		.await == 2
 			&& count(
 				&service,
 				"SELECT count(*) FROM push_deliveries WHERE state = 'accepted'",
 			)
-			.await
-				== 2
+			.await == 2
 		{
 			break;
 		}
@@ -680,7 +678,7 @@ async fn a_topic_data_send_fans_out_invisibly() {
 	assert_eq!(
 		count(
 			&service,
-			"SELECT count(*) FROM notifications WHERE kind = 'data'"
+			"SELECT count(*) FROM notification_messages WHERE kind = 'data'"
 		)
 		.await,
 		2,
@@ -755,14 +753,17 @@ async fn a_test_send_probes_once_and_writes_nothing() {
 
 	// Nothing was written: no inbox row, no delivery, no send.
 	assert_eq!(
-		count(&service, "SELECT count(*) FROM notifications").await,
+		count(&service, "SELECT count(*) FROM notification_messages").await,
 		0
 	);
 	assert_eq!(
 		count(&service, "SELECT count(*) FROM push_deliveries").await,
 		0
 	);
-	assert_eq!(count(&service, "SELECT count(*) FROM sends").await, 0);
+	assert_eq!(
+		count(&service, "SELECT count(*) FROM notification_sends").await,
+		0
+	);
 	assert_eq!(unread(&service, ALICE).await, 0);
 
 	// One endpoint probes one device.
@@ -941,7 +942,7 @@ async fn a_test_send_reports_each_endpoint_once() {
 		.unwrap_or_default();
 	assert_eq!(outcomes[0]["state"], "accepted", "{outcomes:?}");
 	assert_eq!(
-		count(&service, "SELECT count(*) FROM notifications").await,
+		count(&service, "SELECT count(*) FROM notification_messages").await,
 		0,
 		"a data test writes no row either"
 	);

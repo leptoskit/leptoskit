@@ -68,6 +68,117 @@ fn overscan_widens_both_sides_without_leaving_the_items() {
 }
 
 #[test]
+fn a_scroll_builds_as_far_ahead_as_it_last_moved() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0).with_overscan(3));
+	virtualizer.set_viewport(400.0);
+
+	// The first offset is a position, not a move: three items each side.
+	virtualizer.scroll_to(1_000.0);
+	assert_eq!(indexes(&virtualizer), (17..31).collect::<Vec<_>>());
+
+	// A move of 150 down builds the 150 below the viewport too, where the
+	// scroll view will be before the app hears of its next move, and keeps
+	// one item of overscan above. A moving list also builds as many items
+	// as the span can ever cross, so its window keeps one size whichever
+	// way the item edges fall.
+	virtualizer.scroll_to(1_150.0);
+	assert_eq!(indexes(&virtualizer), (22..38).collect::<Vec<_>>());
+
+	// Moving back up builds ahead above.
+	virtualizer.scroll_to(1_050.0);
+	assert_eq!(indexes(&virtualizer), (16..31).collect::<Vec<_>>());
+
+	// A move longer than the viewport is a jump: nothing ahead.
+	virtualizer.scroll_to(20_000.0);
+	assert_eq!(indexes(&virtualizer), (397..411).collect::<Vec<_>>());
+
+	// Coming to rest builds the plain window again.
+	virtualizer.scroll_to(20_100.0);
+	virtualizer.scroll_to(20_100.0);
+	assert_eq!(indexes(&virtualizer), (399..413).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_fresh_virtualizer_builds_nothing_ahead() {
+	// A screen that builds its virtualizer anew on every render reports a
+	// position each time, never a move.
+	let window = |offset: f64| {
+		let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0));
+		virtualizer.set_viewport(400.0);
+		virtualizer.scroll_to(offset);
+		indexes(&virtualizer)
+	};
+	assert_eq!(window(1_000.0), (20..28).collect::<Vec<_>>());
+	assert_eq!(window(1_150.0), (23..31).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_range_names_the_items_a_scroll_builds() {
+	// Uniform rows place the window by arithmetic, per-item estimates
+	// through the table; the range follows both, at rest and moving, ahead
+	// either way and on a jump.
+	let fixed = VirtualOptions::fixed(1000, 50.0).with_overscan(3);
+	let table = VirtualOptions {
+		estimate: Estimate::PerItem(Arc::new(|index: usize| 40.0 + (index % 3) as f64 * 10.0)),
+		overscan: 2,
+		..VirtualOptions::fixed(1000, 0.0)
+	};
+
+	for options in [fixed, table] {
+		let mut virtualizer = Virtualizer::new(options);
+		virtualizer.set_viewport(400.0);
+
+		for offset in [
+			0.0, 1_000.0, 1_010.0, 1_150.0, 1_050.0, 20_000.0, 20_100.0, 20_100.0, 0.0,
+		] {
+			virtualizer.scroll_to(offset);
+			let items = indexes(&virtualizer);
+			let range = virtualizer.range().expect("the estimate is valid");
+			assert_eq!(
+				range.map(Iterator::collect::<Vec<_>>),
+				Some(items),
+				"at {offset}"
+			);
+		}
+	}
+}
+
+#[test]
+fn a_scroll_inside_the_window_keeps_its_range() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1000, 50.0).with_overscan(3));
+	virtualizer.set_viewport(400.0);
+	virtualizer.scroll_to(1_000.0);
+	virtualizer.scroll_to(1_020.0);
+	let before = virtualizer.range();
+
+	// The same move again lands inside the items already built: nothing
+	// to render. Another 30 points brings in the next row.
+	virtualizer.scroll_to(1_040.0);
+	assert_eq!(virtualizer.range(), before);
+	virtualizer.scroll_to(1_070.0);
+	assert_ne!(virtualizer.range(), before);
+}
+
+#[test]
+fn a_list_that_builds_nothing_has_no_range() {
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10, 50.0));
+	virtualizer.scroll_to(0.0);
+	assert_eq!(virtualizer.range(), Ok(None), "no viewport yet");
+
+	let virtualizer = mounted(0, 50.0, 400.0, 0.0);
+	assert_eq!(virtualizer.range(), Ok(None), "no items");
+
+	let virtualizer = mounted(10, 0.0, 400.0, 0.0);
+	assert_eq!(
+		virtualizer.range(),
+		Err(InvalidEstimate {
+			index: 0,
+			value: 0.0
+		})
+	);
+}
+
+#[test]
 fn an_unknown_viewport_renders_nothing() {
 	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(10, 50.0));
 	virtualizer.scroll_to(0.0);
@@ -454,4 +565,105 @@ fn a_measurement_equal_to_its_estimate_resolves_nothing_again() {
 	virtualizer.measure(99_990, 60.0).unwrap();
 	assert_eq!(virtualizer.total_size().unwrap(), 100_000.0 * 50.0 + 10.0);
 	assert_eq!(calls.load(Ordering::Relaxed), 100_009);
+}
+
+#[test]
+fn a_uniform_list_resolves_without_a_table() {
+	// A trillion fixed rows: arithmetic places the window, where a table of
+	// every item would not fit in memory.
+	let virtualizer = mounted(1_000_000_000_000, 50.0, 400.0, 25_000_000_000_000.0);
+	assert_eq!(
+		indexes(&virtualizer),
+		(500_000_000_000..500_000_000_008).collect::<Vec<_>>()
+	);
+	assert_eq!(virtualizer.total_size(), Ok(50_000_000_000_000.0));
+	assert_eq!(
+		virtualizer.offset_for_index(999_999_999_999, Align::End),
+		Ok(49_999_999_999_600.0)
+	);
+}
+
+#[test]
+fn a_uniform_list_matches_the_table_it_skips() {
+	// The same sizes through a per-item estimate always build the table, so
+	// the two must agree at every offset, edges and item boundaries included.
+	// Each offset is reported twice, so the list is at rest there: a moving
+	// uniform list also keeps its window one size, which the table cannot.
+	for (size, overscan, padding_start, padding_end) in [
+		(72.0, 4, 0.0, 0.0),
+		(37.5, 0, 12.0, 30.0),
+		(0.25, 2, 0.0, 1.0),
+		(1_000.0, 1, 500.0, 0.0),
+	] {
+		let options = |estimate| VirtualOptions {
+			count: 200,
+			estimate,
+			overscan,
+			padding_start,
+			padding_end,
+		};
+		let mut uniform = Virtualizer::new(options(Estimate::Fixed(size)));
+		let mut table = Virtualizer::new(options(Estimate::PerItem(Arc::new(move |_| size))));
+
+		for viewport in [0.0, size / 2.0, size, size * 7.5, size * 400.0] {
+			uniform.set_viewport(viewport);
+			table.set_viewport(viewport);
+
+			for step in -4..(4 * 210) {
+				let offset = f64::from(step) * size / 4.0 + padding_start;
+				for _ in 0..2 {
+					uniform.scroll_to(offset);
+					table.scroll_to(offset);
+				}
+				assert_eq!(
+					uniform.items(),
+					table.items(),
+					"size {size}, viewport {viewport}, offset {offset}"
+				);
+			}
+
+			assert_eq!(uniform.total_size(), table.total_size());
+
+			for index in [0, 1, 99, 199] {
+				for align in [Align::Start, Align::Center, Align::End, Align::Auto] {
+					assert_eq!(
+						uniform.offset_for_index(index, align),
+						table.offset_for_index(index, align)
+					);
+				}
+			}
+		}
+	}
+}
+
+#[test]
+fn a_fixed_list_stays_uniform_until_a_size_differs() {
+	let mut virtualizer = mounted(100, 50.0, 200.0, 0.0);
+	// The size the estimate already gives changes nothing.
+	virtualizer.measure(3, 50.0).expect("index 3 is in range");
+	assert_eq!(virtualizer.total_size(), Ok(5_000.0));
+
+	// A different one moves every later item, as in a measured list.
+	virtualizer.measure(3, 80.0).expect("index 3 is in range");
+	assert_eq!(virtualizer.total_size(), Ok(5_030.0));
+	let items = virtualizer.items().expect("a fixed estimate is valid");
+	assert_eq!(items[3].size, 80.0);
+	assert_eq!(virtualizer.offset_for_index(4, Align::Start), Ok(230.0));
+}
+
+#[test]
+fn an_invalid_fixed_size_names_the_first_item() {
+	let virtualizer = mounted(10, 0.0, 400.0, 0.0);
+	assert_eq!(
+		virtualizer.items(),
+		Err(InvalidEstimate {
+			index: 0,
+			value: 0.0
+		})
+	);
+
+	// With no items there is nothing to size.
+	let virtualizer = mounted(0, 0.0, 400.0, 0.0);
+	assert_eq!(virtualizer.items(), Ok(Vec::new()));
+	assert_eq!(virtualizer.total_size(), Ok(0.0));
 }

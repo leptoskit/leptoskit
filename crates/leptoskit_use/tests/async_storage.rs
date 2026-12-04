@@ -1,3 +1,4 @@
+use leptoskit_reactive::prelude::*;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -13,8 +14,6 @@ use futures::executor::block_on;
 use futures::task::noop_waker_ref;
 use leptoskit_use::*;
 use parking_lot::Mutex;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {

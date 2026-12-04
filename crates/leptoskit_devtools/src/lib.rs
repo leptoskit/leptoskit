@@ -50,6 +50,7 @@ mod host;
 #[cfg(feature = "query")]
 mod query;
 
+mod reactive;
 mod registry;
 #[cfg(any(
 	test,
@@ -90,6 +91,9 @@ pub use host::loopback_hub;
 pub use host::snapshot;
 #[cfg(feature = "query")]
 pub use query::track_queries;
+pub use reactive::current_snapshot as reactive_graph_snapshot;
+pub use reactive::install_reactive_observer;
+pub use reactive::snapshot_from as reactive_graph_snapshot_from;
 pub use router::track_router;
 pub use state::expose;
 
@@ -113,12 +117,15 @@ pub const fn hub() -> Option<&'static str> {
 pub fn install(app: &str) {
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	if let Some(hub) = hub() {
+		let _ = install_reactive_observer();
 		web::install(hub, app);
 
 		return;
 	}
 
 	#[cfg(all(feature = "guest", target_arch = "wasm32"))]
-	guest::start();
+	if guest::start() {
+		let _ = install_reactive_observer();
+	}
 	let _ = app;
 }

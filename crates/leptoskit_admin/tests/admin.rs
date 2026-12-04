@@ -695,3 +695,300 @@ async fn simulation_is_clear_for_releases_health_and_backups() {
 		}
 	}
 }
+
+/// The value of `name` in a URL's query.
+fn query_param(url: &str, name: &str) -> Option<String> {
+	let url = url::Url::parse(url)
+		.or_else(|_| url::Url::parse(ADMIN).unwrap().join(url))
+		.unwrap();
+	url.query_pairs()
+		.find(|(key, _)| key == name)
+		.map(|(_, value)| value.into_owned())
+}
+
+/// The fresh sign-in route, asked to come back to `return_to`.
+fn fresh_route(return_to: &str) -> String {
+	let query = url::form_urlencoded::Serializer::new(String::new())
+		.append_pair("return_to", return_to)
+		.finish();
+	format!("{BASE}/sign-in/fresh?{query}")
+}
+
+/// Ada, an admin at the main site, who signed in there `minutes` ago and
+/// came to the admin just now.
+async fn ada_signed_in_there_ago(world: &World, minutes: i64) -> Browser {
+	let mut ada = Browser::default();
+	world.notes_sign_in(&mut ada, "ada@example.com").await;
+	world.promote("ada").await;
+	world.notes_signed_in_ago(minutes).await;
+	let to = world.continue_with_notes(&mut ada).await;
+	assert!(to.contains("auth=signed_in"), "{to}");
+	ada
+}
+
+#[tokio::test]
+async fn a_dangerous_action_can_ask_for_a_fresh_sign_in_at_the_main_site() {
+	let world = world().await;
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+
+	// She came to the admin just now, but signed in at the main site an
+	// hour ago: that isn't fresh.
+	let me = world.signed_in(&ada).await;
+	assert!(
+		!world
+			.handle
+			.signed_in_within(&me, leptoskit_admin::FRESH_SIGN_IN)
+	);
+	assert!(
+		world
+			.handle
+			.signed_in_within(&me, std::time::Duration::from_hours(2))
+	);
+
+	// The admin asks the main site to sign her in again, within five
+	// minutes, and to come back to where she was.
+	let back_to = format!("{BASE}/notifications/compose?audience=everyone");
+	let path = world.handle.fresh_sign_in_path(&back_to).unwrap();
+	assert!(
+		path.starts_with(&format!("{BASE}/sign-in/fresh?")),
+		"{path}"
+	);
+	assert_eq!(query_param(&path, "return_to"), Some(back_to.clone()));
+	let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
+	assert!(
+		url.starts_with(&format!("{NOTES}/oauth/authorize?")),
+		"{url}"
+	);
+	assert_eq!(query_param(&url, "max_age").as_deref(), Some("300"));
+	assert_eq!(query_param(&url, "prompt").as_deref(), Some("login"));
+
+	// The main site asks her to sign in again; she does, and comes back.
+	let to = location(&ada.get(&world.notes, NOTES, &url).await);
+	assert!(to.starts_with("/sign-in?"), "{to}");
+	let return_to = query_param(&to, "return_to").unwrap();
+	world.notes_sign_in(&mut ada, "ada@example.com").await;
+	let back = location(&ada.get(&world.notes, NOTES, &return_to).await);
+	assert!(
+		back.starts_with(&format!("{ADMIN}/auth/callback/main")),
+		"{back}"
+	);
+	let landed = location(&ada.get(&world.admin, ADMIN, &back).await);
+	assert_eq!(landed, format!("{back_to}&auth=signed_in"));
+
+	// Now she's fresh.
+	let me = world.signed_in(&ada).await;
+	assert!(
+		world
+			.handle
+			.signed_in_within(&me, leptoskit_admin::FRESH_SIGN_IN)
+	);
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_can_not_be_loosened_on_the_way() {
+	let world = world().await;
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+	let before = world.signed_in(&ada).await;
+
+	// Her browser drops `max_age` and `prompt` on the way, so the main
+	// site, not asked, answers at once with her hour-old sign-in.
+	let path = world
+		.handle
+		.fresh_sign_in_path(&format!("{BASE}/"))
+		.unwrap();
+	let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
+	let mut tampered = url::Url::parse(&url).unwrap();
+	let kept: Vec<(String, String)> = tampered
+		.query_pairs()
+		.into_owned()
+		.filter(|(key, _)| key != "max_age" && key != "prompt")
+		.collect();
+	tampered.query_pairs_mut().clear().extend_pairs(kept);
+	let back = location(&ada.get(&world.notes, NOTES, tampered.as_str()).await);
+	assert!(
+		back.starts_with(&format!("{ADMIN}/auth/callback/main")),
+		"{back}"
+	);
+
+	// The admin kept the five minutes it asked for, so it refuses, and
+	// she's still signed in as before: not fresh.
+	let landed = location(&ada.get(&world.admin, ADMIN, &back).await);
+	assert!(landed.contains("auth=error"), "{landed}");
+	assert!(landed.contains("auth_error=provider"), "{landed}");
+	let after = world.signed_in(&ada).await;
+	assert_eq!(after.session, before.session);
+	assert!(
+		!world
+			.handle
+			.signed_in_within(&after, leptoskit_admin::FRESH_SIGN_IN)
+	);
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_only_returns_to_the_admin() {
+	let world = world().await;
+
+	for elsewhere in [
+		"//evil.example/admin".to_owned(),
+		"https://evil.example/".to_owned(),
+		"/\\evil.example".to_owned(),
+		"\\\\evil.example".to_owned(),
+		"/auth/session".to_owned(),
+		"/".to_owned(),
+		String::new(),
+		format!("{BASE}evil"),
+		format!("{BASE}//evil.example"),
+		format!("{BASE}/../../auth/session"),
+		format!("{BASE}/%2e%2e/auth/session"),
+		format!("{BASE}/\\evil.example"),
+		format!("{BASE}/x\r\nSet-Cookie: a=b"),
+		format!("https://admin.example{BASE}/"),
+	] {
+		assert_eq!(
+			world.handle.fresh_sign_in_path(&elsewhere),
+			None,
+			"{elsewhere:?}"
+		);
+		let mut browser = Browser::default();
+		let response = browser
+			.get(&world.admin, ADMIN, &fresh_route(&elsewhere))
+			.await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{elsewhere:?}");
+		assert!(
+			browser.cookie(ADMIN, "__Host-provider").is_none(),
+			"{elsewhere:?}: no sign-in starts"
+		);
+	}
+
+	// From one of the admin's own pages, an admin's fresh sign-in starts.
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+
+	for page in [
+		format!("{BASE}/"),
+		BASE.to_owned(),
+		format!("{BASE}/notifications?audience=everyone#send"),
+	] {
+		let path = world.handle.fresh_sign_in_path(&page).unwrap();
+		let before = ada.cookie(ADMIN, "__Host-provider");
+		let url = location(&ada.follow(&world.admin, ADMIN, &path).await);
+		assert!(
+			url.starts_with(&format!("{NOTES}/oauth/authorize?")),
+			"{url}"
+		);
+		let binding = ada.cookie(ADMIN, "__Host-provider");
+		assert!(binding.is_some() && binding != before, "{page}");
+	}
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_starts_only_from_the_admins_own_pages() {
+	let world = world().await;
+	let mut ada = ada_signed_in_there_ago(&world, 60).await;
+	let path = world
+		.handle
+		.fresh_sign_in_path(&format!("{BASE}/notifications"))
+		.unwrap();
+	let page = format!("{ADMIN}{BASE}/notifications");
+
+	// Another site can't start one, by a link, a form, or an image: that
+	// would spend her sign-in attempts, or replace the sign-in she's in the
+	// middle of. Nor can a page that doesn't say where it came from.
+	for headers in [
+		vec![("sec-fetch-site", "cross-site")],
+		vec![("sec-fetch-site", "same-site")],
+		vec![("sec-fetch-site", "cross-site"), ("referer", page.as_str())],
+		vec![("sec-fetch-site", "nonsense")],
+		vec![],
+		vec![("origin", "https://evil.example")],
+		vec![("referer", "https://evil.example/admin")],
+		vec![("referer", "https://admin.example.evil.example/")],
+		vec![("origin", "null")],
+	] {
+		let before = ada.cookie(ADMIN, "__Host-provider");
+		let response = ada.get_with(&world.admin, ADMIN, &path, &headers).await;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN, "{headers:?}");
+		assert_eq!(
+			ada.cookie(ADMIN, "__Host-provider"),
+			before,
+			"{headers:?}: no sign-in starts"
+		);
+	}
+
+	// From the admin itself, or typed in the address bar, it starts.
+	for headers in [
+		vec![("sec-fetch-site", "same-origin")],
+		vec![("sec-fetch-site", "none")],
+		vec![("origin", ADMIN)],
+		vec![("referer", page.as_str())],
+	] {
+		let response = ada.get_with(&world.admin, ADMIN, &path, &headers).await;
+		let url = location(&response);
+		assert!(
+			url.starts_with(&format!("{NOTES}/oauth/authorize?")),
+			"{headers:?}: {url}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_is_only_for_someone_signed_in_to_the_admin() {
+	let world = world().await;
+	let path = world
+		.handle
+		.fresh_sign_in_path(&format!("{BASE}/"))
+		.unwrap();
+
+	// Signed out, it's sent to sign in first, and nothing starts.
+	let mut stranger = Browser::default();
+	let response = stranger.follow(&world.admin, ADMIN, &path).await;
+	assert!(
+		!location(&response).starts_with(NOTES),
+		"{}",
+		location(&response)
+	);
+	assert!(stranger.cookie(ADMIN, "__Host-provider").is_none());
+}
+
+#[tokio::test]
+async fn a_fresh_sign_in_returns_only_to_the_admin_whatever_the_encoding() {
+	let world = world().await;
+	let admin = url::Url::parse(ADMIN).unwrap();
+
+	// Encoded slashes, backslashes, and dots stay in the path, under the
+	// admin's own pages: no browser reads them as another site or folder.
+	for page in [
+		format!("{BASE}/%2f%2fevil.example"),
+		format!("{BASE}/%2F%2Fevil.example/x"),
+		format!("{BASE}/%5cevil.example"),
+		format!("{BASE}/%5C%5Cevil.example"),
+		format!("{BASE}/%252e%252e/auth/session"),
+		format!("{BASE}/x?to=%2f%2fevil.example"),
+	] {
+		let path = world
+			.handle
+			.fresh_sign_in_path(&page)
+			.unwrap_or_else(|| panic!("{page}"));
+		let return_to = query_param(&path, "return_to").unwrap();
+		assert_eq!(return_to, page);
+		let landed = admin.join(&return_to).unwrap();
+		assert_eq!(landed.origin(), admin.origin(), "{page}");
+		assert!(landed.path().starts_with(&format!("{BASE}/")), "{page}");
+	}
+
+	// Anything but plain ASCII is refused: a header can't carry it as it is,
+	// and some of it looks like a slash or a dot.
+	for page in [
+		format!("{BASE}/café"),
+		format!("{BASE}/\u{ff0f}evil.example"),
+		format!("{BASE}/\u{2215}evil.example"),
+		format!("{BASE}/\u{ff0e}\u{ff0e}/auth"),
+		format!("{BASE}/\u{3000}"),
+	] {
+		assert_eq!(world.handle.fresh_sign_in_path(&page), None, "{page:?}");
+		let mut browser = Browser::default();
+		let response = browser
+			.follow(&world.admin, ADMIN, &fresh_route(&page))
+			.await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{page:?}");
+	}
+}

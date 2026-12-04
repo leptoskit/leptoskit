@@ -1,0 +1,1363 @@
+//! Zero-Tachys virtual DOM tree, [`leptoskit_native::Element`] compiler, and
+//! minimal keyed/memoized reconciler.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::time::Duration;
+
+use leptoskit_native::Capitalize;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::LinkTarget;
+use leptoskit_native::NativeEventSlot;
+use leptoskit_native::NativeKind;
+use leptoskit_native::NativeProps;
+use leptoskit_native::Progress;
+use leptoskit_native::RevealRequest;
+use leptoskit_native::ScrollOffset;
+use leptoskit_native::SliderState;
+use leptoskit_native::TextSpan;
+use leptoskit_native::element::HandlerEntry;
+
+use crate::html::HtmlElement;
+use crate::html::HtmlNode;
+use crate::html::RawHtml;
+use crate::html::is_void_element;
+use crate::html::write_escaped_attr;
+use crate::html::write_escaped_text;
+use crate::semantics;
+use crate::semantics::Labels;
+use crate::semantics::Tag;
+use crate::styles;
+
+/// Shared immutable slice of native event handlers attached to a node.
+pub type Handlers = Arc<[HandlerEntry]>;
+
+/// Post-render browser work discovered while compiling an element tree.
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "four independent post-render browser scan flags, not a state machine"
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TreeScan {
+	/// Whether any element requested focus (`focused` or `focus_request`).
+	pub wants_focus: bool,
+	/// Whether any element declared an explicit `scroll_offset`.
+	pub scrolls: bool,
+	/// Whether any element declared a `reveal` request.
+	pub reveals: bool,
+	/// Whether the tree contains a `Modal` or `Popover` overlay.
+	pub has_overlays: bool,
+}
+
+impl TreeScan {
+	/// Combines another scan's flags into `self`.
+	pub const fn merge(&mut self, other: Self) {
+		self.wants_focus |= other.wants_focus;
+		self.scrolls |= other.scrolls;
+		self.reveals |= other.reveals;
+		self.has_overlays |= other.has_overlays;
+	}
+}
+
+/// A compiled [`leptoskit_native::Element`] tree ready for SSR or fine-grained
+/// DOM patching.
+#[derive(Clone)]
+pub struct CompiledTree {
+	/// Root virtual node.
+	pub root: VNode,
+	/// Deterministic root scope attribute (`data-lk-root`).
+	pub root_scope: String,
+	/// Deduplicated CSS stylesheet (`Theme::css()` + defaults + scoped rules).
+	pub stylesheet: String,
+	/// Post-render focus/scroll/reveal/overlay flags.
+	pub scan: TreeScan,
+}
+
+/// One node in the virtual DOM tree.
+#[derive(Clone)]
+pub enum VNode {
+	/// An HTML or SVG element.
+	Element(Box<VElement>),
+	/// An escaped text node.
+	Text(String),
+	/// Explicitly trusted raw HTML.
+	RawHtml(RawHtml),
+	/// A sequence of sibling nodes rendered inline.
+	Fragment(Vec<VNode>),
+	/// A partial-hydration island boundary (`<lk-island>`).
+	Island(VIsland),
+}
+
+impl VNode {
+	/// Returns the explicit reconciliation key of this node, if any.
+	#[must_use]
+	pub fn key(&self) -> Option<&str> {
+		match self {
+			Self::Element(el) => el.key.as_deref(),
+			Self::Island(island) => island.key.as_deref(),
+			Self::Text(_) | Self::RawHtml(_) | Self::Fragment(_) => None,
+		}
+	}
+
+	/// Serializes this virtual node directly into escaped HTML.
+	pub fn write_html(&self, out: &mut String) {
+		write_vnode_html(out, self);
+	}
+
+	/// Serializes this virtual node to an HTML `String`.
+	#[must_use]
+	pub fn to_html_string(&self) -> String {
+		let mut out = String::new();
+		self.write_html(&mut out);
+		out
+	}
+}
+
+impl std::fmt::Debug for VNode {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Element(el) => f.debug_tuple("Element").field(el).finish(),
+			Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+			Self::RawHtml(raw) => f.debug_tuple("RawHtml").field(raw).finish(),
+			Self::Fragment(nodes) => f.debug_tuple("Fragment").field(nodes).finish(),
+			Self::Island(island) => f.debug_tuple("Island").field(island).finish(),
+		}
+	}
+}
+
+/// A partial-hydration island node (`<lk-island>`).
+#[derive(Clone, Debug)]
+pub struct VIsland {
+	/// Registered island component name.
+	pub name: String,
+	/// JSON-serialized island props embedded in `data-lk-props`.
+	pub props_json: String,
+	/// Whether this island defers hydration until visible/requested.
+	pub lazy: bool,
+	/// Optional sibling key for keyed reconciliation.
+	pub key: Option<String>,
+	/// Server-rendered inner nodes (or hydrated live subtree).
+	pub children: Vec<VNode>,
+}
+
+/// One compiled HTML or SVG element node.
+#[derive(Clone)]
+pub struct VElement {
+	/// Lowercase HTML tag or case-sensitive SVG tag.
+	pub tag: Cow<'static, str>,
+	/// Optional XML namespace (`http://www.w3.org/2000/svg` for SVG).
+	pub namespace: Option<&'static str>,
+	/// Optional sibling reconciliation key.
+	pub key: Option<String>,
+	/// Optional `Element::memo` dependency hash enabling O(1) subtree skip.
+	pub memo_hash: Option<u64>,
+	/// HTML attributes in deterministic order (`None` = boolean attribute).
+	pub attrs: Vec<(Cow<'static, str>, Option<String>)>,
+	/// Live DOM properties synchronized on every update (such as controlled
+	/// input `value` and `checked`).
+	pub props: Vec<(Cow<'static, str>, String)>,
+	/// Event handlers registered directly on this element.
+	pub handlers: Option<Handlers>,
+	/// Ancestor + self handler chain for controlled inputs and overlays.
+	pub control_chain: Vec<Handlers>,
+	/// Ancestor + self handler chain when any ancestor listens for scroll.
+	pub scroll_chain: Option<Vec<Handlers>>,
+	/// Originating `NativeKind`, when compiled from `leptoskit_native::Element`.
+	pub kind: Option<NativeKind>,
+	/// Whether this element is a `Pressable` rendered as `<a href>`.
+	pub is_link: bool,
+	/// Whether this element is a custom interactive control (`role="button"`, etc.).
+	pub is_custom_control: bool,
+	/// Slider range/step state when `kind == Some(NativeKind::Slider)`.
+	pub slider: Option<SliderState>,
+	/// Whether this element is a render root requiring radio scoping and passive
+	/// touch listeners on browser mount.
+	pub is_root: bool,
+	/// Child virtual nodes in order.
+	pub children: Vec<VNode>,
+}
+
+impl std::fmt::Debug for VElement {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("VElement")
+			.field("tag", &self.tag)
+			.field("namespace", &self.namespace)
+			.field("key", &self.key)
+			.field("memo_hash", &self.memo_hash)
+			.field("attrs", &self.attrs)
+			.field("props", &self.props)
+			.field("children", &self.children)
+			.finish_non_exhaustive()
+	}
+}
+
+impl VElement {
+	/// Creates an empty [`VElement`] with tag name `tag`.
+	#[must_use]
+	pub fn new(tag: impl Into<Cow<'static, str>>) -> Self {
+		Self {
+			tag: tag.into(),
+			namespace: None,
+			key: None,
+			memo_hash: None,
+			attrs: Vec::new(),
+			props: Vec::new(),
+			handlers: None,
+			control_chain: Vec::new(),
+			scroll_chain: None,
+			kind: None,
+			is_link: false,
+			is_custom_control: false,
+			slider: None,
+			is_root: false,
+			children: Vec::new(),
+		}
+	}
+
+	/// Looks up an attribute value by name.
+	#[must_use]
+	pub fn attr(&self, name: &str) -> Option<&str> {
+		self.attrs
+			.iter()
+			.find(|(k, _)| k.as_ref() == name)
+			.map(|(_, v)| v.as_deref().unwrap_or(""))
+	}
+
+	fn set_attr(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<String>) {
+		let name = name.into();
+		let value = value.into();
+		if let Some(existing) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+			existing.1 = Some(value);
+		} else {
+			self.attrs.push((name, Some(value)));
+		}
+	}
+
+	fn set_attr_opt(&mut self, name: impl Into<Cow<'static, str>>, value: Option<String>) {
+		if let Some(value) = value {
+			self.set_attr(name, value);
+		}
+	}
+
+	fn set_bool_attr(&mut self, name: impl Into<Cow<'static, str>>, enabled: bool) {
+		if enabled {
+			let name = name.into();
+			if !self.attrs.iter().any(|(k, _)| *k == name) {
+				self.attrs.push((name, None));
+			}
+		}
+	}
+
+	fn set_prop(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<String>) {
+		let name = name.into();
+		let value = value.into();
+		if let Some(existing) = self.props.iter_mut().find(|(k, _)| *k == name) {
+			existing.1 = value;
+		} else {
+			self.props.push((name, value));
+		}
+	}
+}
+
+/// Compiles a shared [`leptoskit_native::Element`] tree into a [`CompiledTree`]
+/// with semantic HTML tags, ARIA attributes, `<label for>` wiring, inline SVG
+/// drawings, event handler chains, and a deduplicated scoped CSS stylesheet.
+///
+/// # Panics
+///
+/// Panics if [`Element::validate`] fails or a platform-specific `Custom`
+/// widget is encountered.
+#[must_use]
+pub fn compile_element(mut element: Element) -> CompiledTree {
+	element.expand_regions();
+	element
+		.validate()
+		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
+
+	let mut sheets = BTreeMap::new();
+	let mut labels = Labels::default();
+	let mut scan = TreeScan::default();
+	scan_element_tree(&element, &mut labels, &mut scan);
+
+	let mut root = compile_element_node(element, Inherited::ROOT, &[], &mut sheets, &labels);
+	let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
+	if let VNode::Element(ref mut el) = root {
+		el.set_attr("data-lk-root", root_scope.clone());
+		el.is_root = true;
+	}
+
+	CompiledTree {
+		root,
+		root_scope,
+		stylesheet,
+		scan,
+	}
+}
+
+/// Compiles an [`HtmlNode`] into a [`VNode`], collecting stylesheets and scan
+/// metadata from any embedded [`HtmlNode::Native`] elements.
+pub fn compile_html(node: &HtmlNode, stylesheets: &mut Vec<String>, scan: &mut TreeScan) -> VNode {
+	match node {
+		HtmlNode::Element(el) => {
+			VNode::Element(Box::new(compile_html_element(el, stylesheets, scan)))
+		}
+		HtmlNode::Text(text) => VNode::Text(text.clone()),
+		HtmlNode::Raw(raw) => VNode::RawHtml(raw.clone()),
+		HtmlNode::Fragment(children) => VNode::Fragment(
+			children
+				.iter()
+				.map(|child| compile_html(child, stylesheets, scan))
+				.collect(),
+		),
+		HtmlNode::Native(element) => {
+			let compiled = compile_element((**element).clone());
+			if !compiled.stylesheet.is_empty() {
+				stylesheets.push(compiled.stylesheet);
+			}
+			scan.merge(compiled.scan);
+			compiled.root
+		}
+	}
+}
+
+fn compile_html_element(
+	el: &HtmlElement,
+	stylesheets: &mut Vec<String>,
+	scan: &mut TreeScan,
+) -> VElement {
+	let mut out = VElement::new(el.tag.clone());
+	out.namespace = el.namespace;
+	for (name, value) in &el.attrs {
+		if name == "data-lk-key" {
+			out.key.clone_from(value);
+		}
+		out.attrs.push((Cow::Owned(name.clone()), value.clone()));
+	}
+	out.children = el
+		.children
+		.iter()
+		.map(|child| compile_html(child, stylesheets, scan))
+		.collect();
+	out
+}
+
+fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan) {
+	if element.props.focused == Some(true) || element.props.focus_request.is_some() {
+		scan.wants_focus = true;
+	}
+	if element.props.scroll_offset.is_some() {
+		scan.scrolls = true;
+	}
+	if element.props.reveal.is_some() {
+		scan.reveals = true;
+	}
+	if matches!(element.kind, NativeKind::Modal | NativeKind::Popover) {
+		scan.has_overlays = true;
+	}
+	labels.record(element);
+	for child in &element.children {
+		scan_element_tree(child, labels, scan);
+	}
+}
+
+#[derive(Clone, Copy)]
+struct Inherited {
+	root: bool,
+	enabled: bool,
+	hidden: bool,
+	stagger: Duration,
+}
+
+impl Inherited {
+	const ROOT: Self = Self {
+		root: true,
+		enabled: true,
+		hidden: false,
+		stagger: Duration::ZERO,
+	};
+}
+
+fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
+	if matches!(
+		kind,
+		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
+	) && props.read_only == Some(true)
+	{
+		let aria = props.aria_mut();
+		aria.read_only = aria.read_only.or(Some(true));
+	}
+}
+
+fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
+	const HINT: &str = "Opens in a new tab";
+	if kind != NativeKind::Pressable {
+		return None;
+	}
+	let href = props.href()?.to_owned();
+	if props.link_target() == LinkTarget::NewTab {
+		let aria = props.aria_mut();
+		aria.description = Some(match aria.description.take() {
+			Some(description) => format!("{description} {HINT}"),
+			None => HINT.to_owned(),
+		});
+	}
+	Some(href)
+}
+
+fn scroll_target(offset: ScrollOffset) -> String {
+	let animated = if offset.animated { " smooth" } else { "" };
+	format!("{} {}{animated}", offset.x, offset.y)
+}
+
+fn reveal_target(reveal: RevealRequest) -> String {
+	format!("{} {}", reveal.serial, reveal.align.as_str())
+}
+
+const fn capitalize_value(capitalize: Capitalize) -> &'static str {
+	match capitalize {
+		Capitalize::None => "none",
+		Capitalize::Words => "words",
+		Capitalize::Sentences => "sentences",
+		Capitalize::Characters => "characters",
+	}
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "single-pass element compilation covers every NativeKind without extra allocations"
+)]
+fn compile_element_node(
+	element: Element,
+	inherited: Inherited,
+	ancestors: &[Handlers],
+	sheets: &mut BTreeMap<String, String>,
+	labels: &Labels,
+) -> VNode {
+	let base = styles::delta_for(&element, inherited.root);
+	let styles_active = element.classes().active_class().is_some();
+	let motion = element
+		.props
+		.motion
+		.as_deref()
+		.map(|props| styles::motion_css(props, inherited.stagger))
+		.unwrap_or_default();
+	let scope = styles::style_scope(
+		&base,
+		element.classes().classes(),
+		element.kind,
+		styles_active,
+	);
+	if !sheets.contains_key(&scope) {
+		let sheet = styles::scoped_sheet(
+			&scope,
+			&base,
+			element.classes(),
+			element.kind,
+			styles_active,
+			&styles::motion_rules(&element.props),
+		);
+		sheets.insert(scope.clone(), sheet);
+	}
+
+	let motion_scope = (!motion.rules.is_empty()).then(|| styles::motion_scope(&motion.rules));
+	if let Some(mscope) = &motion_scope
+		&& !sheets.contains_key(mscope)
+	{
+		let selector = format!("[data-lk-motion=\"{mscope}\"]");
+		sheets.insert(
+			mscope.clone(),
+			motion.rules.replace(styles::MOTION_SELECTOR, &selector),
+		);
+	}
+	if let Some((name, keyframes)) = motion.keyframes {
+		sheets.entry(name).or_insert(keyframes);
+	}
+
+	let child_stagger = element
+		.props
+		.motion
+		.as_deref()
+		.and_then(|props| props.stagger)
+		.unwrap_or_default();
+
+	let element_key = element.element_key().map(|k| format!("{k:016x}"));
+	let memo_hash = element.memo_hash();
+	let handlers: Option<Handlers> =
+		(!element.handlers().is_empty()).then(|| element.handlers().to_vec().into());
+	let owned_chain: Option<Vec<Handlers>> = handlers.as_ref().map(|current| {
+		let mut chain = Vec::with_capacity(ancestors.len() + 1);
+		chain.extend_from_slice(ancestors);
+		chain.push(Arc::clone(current));
+		chain
+	});
+	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
+
+	let classes = element.classes().classes().to_owned();
+	let kind = element.kind;
+	let mut props = element.props;
+	let id = props.id.take();
+	announce_read_only(kind, &mut props);
+	let test_id = props.test_id().map(str::to_owned);
+	let enabled = inherited.enabled && props.enabled.unwrap_or(true);
+	let href = link_href(kind, &mut props);
+	let is_link = href.is_some();
+	let hidden = inherited.hidden || props.aria().hidden == Some(true);
+	let named = props.names_itself();
+	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
+	let tag = semantics::tag(kind, props.aria(), named, element.children.is_empty());
+	let label_for = labels.target(kind, tag, &props, id.as_deref());
+	let tag = if label_for.is_some() { Tag::Label } else { tag };
+	let label = props
+		.accessibility_label
+		.clone()
+		.or_else(|| (kind == NativeKind::ActivityIndicator).then(|| "Loading".to_owned()));
+	let custom_control = semantics::custom_control(kind, props.aria());
+	let focused = props.focused == Some(true);
+	let scroll = props.scroll_offset.map(scroll_target);
+	let focus_request = props.focus_request.as_ref().map(u64::to_string);
+	let reveal = props.reveal.map(reveal_target);
+
+	let scroll_chain = chain_slice
+		.iter()
+		.any(|group| {
+			group
+				.iter()
+				.any(|entry| entry.event == NativeEventSlot::Scroll)
+		})
+		.then(|| chain_slice.to_vec());
+	let needs_chain = matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::Switch
+			| NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+			| NativeKind::Modal
+			| NativeKind::Popover
+	);
+	let control_chain = if needs_chain {
+		chain_slice.to_vec()
+	} else {
+		Vec::new()
+	};
+
+	let child_nodes: Vec<VNode> = element
+		.children
+		.into_iter()
+		.enumerate()
+		.map(|(index, child)| {
+			let next = Inherited {
+				root: false,
+				enabled,
+				hidden,
+				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+			};
+			compile_element_node(child, next, chain_slice, sheets, labels)
+		})
+		.collect();
+
+	let semantic_attrs = semantics::attributes(
+		id,
+		props.aria(),
+		kind,
+		tag,
+		hidden || decorative,
+		custom_control,
+	);
+	let is_text_input = matches!(
+		kind,
+		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
+	);
+
+	let mut content_nodes = Vec::new();
+	let mut input_text = String::new();
+	if is_text_input {
+		input_text = props.text.take().unwrap_or_default();
+	} else if let Some(spans) = props
+		.rare
+		.get_mut_if_set()
+		.and_then(|rare| rare.spans.take())
+	{
+		content_nodes.extend(spans.into_iter().map(compile_span));
+	} else if let Some(text) = props.text.take()
+		&& !text.is_empty()
+	{
+		content_nodes.push(VNode::Text(text));
+	}
+
+	let mut out = build_typed_velement(
+		kind,
+		tag,
+		props,
+		input_text,
+		content_nodes,
+		child_nodes,
+		enabled,
+		href,
+		label.clone(),
+	);
+
+	out.key = element_key;
+	out.memo_hash = memo_hash;
+	out.handlers = handlers;
+	out.control_chain = control_chain;
+	out.scroll_chain = scroll_chain;
+	out.kind = Some(kind);
+	out.is_link = is_link;
+	out.is_custom_control = custom_control;
+
+	out.set_attr("data-lk-style", scope);
+	out.set_attr_opt("data-lk-motion", motion_scope);
+	if focused {
+		out.set_attr("data-lk-focus", "true");
+	}
+	out.set_attr_opt("data-lk-focus-request", focus_request);
+	out.set_attr_opt("data-lk-reveal", reveal);
+	out.set_attr_opt("data-lk-scroll", scroll);
+	out.set_attr_opt("for", label_for);
+	if !classes.is_empty() {
+		out.set_attr("class", classes);
+	}
+	out.set_attr_opt("aria-label", label);
+	if !enabled {
+		out.set_attr("aria-disabled", "true");
+	}
+	out.set_attr_opt("data-testid", test_id);
+	for (name, value) in semantic_attrs {
+		out.set_attr(name, value);
+	}
+
+	VNode::Element(Box::new(out))
+}
+
+fn compile_span(span: TextSpan) -> VNode {
+	let style = styles::span_css(&span);
+	let mut el = VElement::new("span");
+	if !style.is_empty() {
+		el.set_attr("style", style);
+	}
+	if !span.text.is_empty() {
+		el.children.push(VNode::Text(span.text));
+	}
+	VNode::Element(Box::new(el))
+}
+
+#[expect(
+	clippy::too_many_arguments,
+	clippy::too_many_lines,
+	clippy::cognitive_complexity,
+	reason = "exhaustive match across NativeKind variants keeps tag construction flat"
+)]
+fn build_typed_velement(
+	kind: NativeKind,
+	tag: Tag,
+	props: NativeProps,
+	input_text: String,
+	mut content_nodes: Vec<VNode>,
+	child_nodes: Vec<VNode>,
+	enabled: bool,
+	href: Option<String>,
+	label: Option<String>,
+) -> VElement {
+	match kind {
+		NativeKind::View | NativeKind::ScrollView => {
+			let mut el = VElement::new(tag.as_str());
+			if tag != Tag::Rule {
+				content_nodes.extend(child_nodes);
+				el.children = content_nodes;
+			}
+			el
+		}
+		NativeKind::Text | NativeKind::TextRun => {
+			let tag_name = match tag {
+				Tag::Heading(_) | Tag::Label => tag.as_str(),
+				_ => "span",
+			};
+			let mut el = VElement::new(tag_name);
+			content_nodes.extend(child_nodes);
+			el.children = content_nodes;
+			el
+		}
+		NativeKind::Button => {
+			let mut el = VElement::new("button");
+			el.set_attr("type", "button");
+			el.set_bool_attr("disabled", !enabled);
+			content_nodes.extend(child_nodes);
+			el.children = content_nodes;
+			el
+		}
+		NativeKind::Pressable => {
+			if let Some(href) = href {
+				let new_tab = enabled && props.link_target() == LinkTarget::NewTab;
+				let download = enabled
+					.then(|| props.download().map(str::to_owned))
+					.flatten();
+				let mut el = VElement::new("a");
+				if enabled {
+					el.set_attr("href", href);
+				}
+				if new_tab {
+					el.set_attr("target", "_blank");
+					el.set_attr("rel", "noopener noreferrer");
+				}
+				el.set_attr_opt("download", download);
+				el.children = child_nodes;
+				el
+			} else {
+				let mut el = VElement::new("button");
+				el.set_attr("type", "button");
+				el.set_bool_attr("disabled", !enabled);
+				el.children = child_nodes;
+				el
+			}
+		}
+		NativeKind::Image => {
+			let mut el = VElement::new("img");
+			el.set_attr(
+				"src",
+				leptoskit_native::asset::web_url(&props.source.unwrap_or_default()).into_owned(),
+			);
+			el.set_attr("alt", label.unwrap_or_default());
+			el
+		}
+		NativeKind::Rive => {
+			let mut el = VElement::new("canvas");
+			el.set_attr(
+				"data-lk-running",
+				if props.running == Some(true) {
+					"true"
+				} else {
+					"false"
+				},
+			);
+			el
+		}
+		NativeKind::Scene3d => {
+			let mut el = VElement::new("canvas");
+			el.set_attr_opt("data-lk-scene3d", props.scene3d.map(|s| s.to_string()));
+			el
+		}
+		NativeKind::Video => {
+			let mut el = VElement::new("video");
+			el.set_attr_opt("data-lk-video", props.video.map(|v| v.to_string()));
+			el.set_bool_attr("playsinline", true);
+			el
+		}
+		NativeKind::Camera => {
+			let mut el = VElement::new("video");
+			el.set_attr_opt("data-lk-camera", props.camera.map(|c| c.to_string()));
+			el.set_bool_attr("playsinline", true);
+			el.set_bool_attr("muted", true);
+			el.set_bool_attr("autoplay", true);
+			el
+		}
+		NativeKind::Map => {
+			let mut el = VElement::new("div");
+			el.set_attr_opt("data-lk-map", props.map.map(|m| m.to_string()));
+			el
+		}
+		NativeKind::LivePhoto => {
+			let mut el = VElement::new("div");
+			el.set_attr_opt(
+				"data-lk-live-photo",
+				props.live_photo.map(|p| p.to_string()),
+			);
+			el
+		}
+		NativeKind::CanvistEditor => {
+			let rare = props.rare.into_props();
+			let mut el = VElement::new("div");
+			el.set_attr_opt(
+				"data-lk-canvist-editor",
+				rare.canvist_editor.map(|e| e.to_string()),
+			);
+			el.set_attr_opt("data-lk-placeholder", rare.placeholder);
+			el.set_attr(
+				"data-lk-read-only",
+				if rare.read_only == Some(true) {
+					"true"
+				} else {
+					"false"
+				},
+			);
+			el
+		}
+		NativeKind::TextArea => {
+			let rare = props.rare.into_props();
+			let value = rare.value.unwrap_or(input_text);
+			let autocorrect = rare.autocorrect.is_some_and(|a| !a);
+			let mut el = VElement::new("textarea");
+			el.set_bool_attr("disabled", !enabled);
+			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
+			el.set_attr_opt("autocomplete", rare.autocomplete);
+			el.set_bool_attr("readonly", rare.read_only == Some(true));
+			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
+			el.set_attr_opt(
+				"autocapitalize",
+				rare.capitalize.map(|c| capitalize_value(c).to_owned()),
+			);
+			if autocorrect {
+				el.set_attr("autocorrect", "off");
+				el.set_attr("spellcheck", "false");
+			}
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value.clone());
+			if !value.is_empty() {
+				el.children.push(VNode::Text(value));
+			}
+			el
+		}
+		NativeKind::TextInput | NativeKind::PasswordInput => {
+			let (min, max) = if kind == NativeKind::TextInput {
+				(
+					props.min().map(str::to_owned),
+					props.max().map(str::to_owned),
+				)
+			} else {
+				(None, None)
+			};
+			let rare = props.rare.into_props();
+			let value = rare.value.unwrap_or(input_text);
+			let keyboard =
+				(kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
+			let (typed, input_mode) = match keyboard {
+				Some(Keyboard::Email) => (Some("email"), None),
+				Some(Keyboard::Phone) => (Some("tel"), None),
+				Some(Keyboard::Url) => (Some("url"), None),
+				Some(Keyboard::Search) => (Some("search"), None),
+				Some(Keyboard::Date) => (Some("date"), None),
+				Some(Keyboard::Time) => (Some("time"), None),
+				Some(Keyboard::DateTime) => (Some("datetime-local"), None),
+				Some(Keyboard::Number) => (None, Some("numeric")),
+				Some(Keyboard::Decimal) => (None, Some("decimal")),
+				_ => (None, None),
+			};
+			let input_type = typed.unwrap_or(if kind == NativeKind::PasswordInput {
+				"password"
+			} else {
+				"text"
+			});
+			let autocorrect =
+				kind != NativeKind::PasswordInput && rare.autocorrect.is_some_and(|a| !a);
+
+			let mut el = VElement::new("input");
+			el.set_attr("type", input_type);
+			el.set_bool_attr("disabled", !enabled);
+			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
+			el.set_attr_opt("autocomplete", rare.autocomplete);
+			el.set_attr_opt("inputmode", input_mode.map(str::to_owned));
+			el.set_attr_opt("min", min);
+			el.set_attr_opt("max", max);
+			el.set_bool_attr("readonly", rare.read_only == Some(true));
+			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
+			el.set_attr_opt(
+				"autocapitalize",
+				rare.capitalize
+					.filter(|_| kind == NativeKind::TextInput)
+					.map(|c| capitalize_value(c).to_owned()),
+			);
+			if autocorrect {
+				el.set_attr("autocorrect", "off");
+				el.set_attr("spellcheck", "false");
+			}
+			el.set_attr_opt(
+				"enterkeyhint",
+				rare.submit_label
+					.filter(|_| kind == NativeKind::TextInput)
+					.map(|s| s.wire_name().to_owned()),
+			);
+			el.set_attr("value", value.clone());
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value);
+			el
+		}
+		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
+			let checked = props.checked.unwrap_or(false);
+			let radio_group = if kind == NativeKind::Radio {
+				props.radio_group.as_ref().map(|g| g.name().to_owned())
+			} else {
+				None
+			};
+			let mut el = VElement::new("input");
+			el.set_attr(
+				"type",
+				if radio_group.is_some() {
+					"radio"
+				} else {
+					"checkbox"
+				},
+			);
+			if kind == NativeKind::Switch {
+				el.set_attr("role", "switch");
+			}
+			el.set_bool_attr("disabled", !enabled);
+			el.set_bool_attr("checked", checked);
+			let flag = if checked { "true" } else { "false" };
+			el.set_attr("data-lk-checked", flag);
+			el.set_prop("checked", flag);
+			el.set_attr_opt("data-lk-radio-group", radio_group);
+			el
+		}
+		NativeKind::Slider => {
+			let state = props.slider.unwrap_or_default();
+			let mut el = VElement::new("input");
+			el.set_attr("type", "range");
+			el.set_bool_attr("disabled", !enabled);
+			el.set_attr("min", state.min().to_string());
+			el.set_attr("max", state.max().to_string());
+			el.set_attr(
+				"step",
+				state
+					.step()
+					.map_or_else(|| "any".to_owned(), |s| s.to_string()),
+			);
+			let value = state.value().to_string();
+			el.set_attr("value", value.clone());
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value);
+			el.slider = Some(state);
+			el
+		}
+		NativeKind::LinearProgressIndicator => {
+			let mut el = VElement::new("progress");
+			el.set_attr("max", "1");
+			if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
+				el.set_attr("value", value.get().to_string());
+			}
+			el
+		}
+		NativeKind::ActivityIndicator => {
+			let running = props.running.unwrap_or(true);
+			let flag = if running { "true" } else { "false" };
+			let mut el = VElement::new("span");
+			el.set_attr("role", "progressbar");
+			if !running {
+				el.set_attr("aria-hidden", "true");
+			}
+			el.set_attr("aria-busy", flag);
+			el.set_attr("data-lk-running", flag);
+			el
+		}
+		NativeKind::Vector => {
+			let mut el = VElement::new("span");
+			if props.names_itself() && props.aria().role.is_none() {
+				el.set_attr("role", "img");
+			}
+			let svg = styles::vector_svg(props.drawing.as_ref());
+			let mut dummy_sheets = Vec::new();
+			let mut dummy_scan = TreeScan::default();
+			el.children
+				.push(VNode::Element(Box::new(compile_html_element(
+					&svg,
+					&mut dummy_sheets,
+					&mut dummy_scan,
+				))));
+			el
+		}
+		NativeKind::Modal => {
+			let overlay = props.rare.into_props().overlay.unwrap_or_default();
+			let mut el = VElement::new("dialog");
+			el.set_attr(
+				"data-lk-modal",
+				if overlay.open { "open" } else { "closed" },
+			);
+			el.set_attr_opt("data-lk-initial-focus", overlay.initial_focus);
+			if cfg!(not(target_arch = "wasm32")) && overlay.open {
+				el.set_attr("open", "");
+			}
+			el.children = child_nodes;
+			el
+		}
+		NativeKind::Popover => {
+			let overlay = props.rare.into_props().overlay.unwrap_or_default();
+			let mut el = VElement::new("div");
+			el.set_attr("popover", "auto");
+			el.set_attr(
+				"data-lk-popover",
+				if overlay.open { "open" } else { "closed" },
+			);
+			el.set_attr_opt("data-lk-anchor", overlay.anchor);
+			el.set_attr("data-lk-placement", overlay.placement.as_str());
+			el.set_attr_opt("data-lk-initial-focus", overlay.initial_focus);
+			el.children = child_nodes;
+			el
+		}
+		NativeKind::Custom(name) => {
+			panic!("leptoskit_web does not support platform-specific Custom widget `{name}`")
+		}
+	}
+}
+
+/// Serializes any [`VNode`] tree directly into HTML with automatic escaping.
+pub fn write_vnode_html(out: &mut String, node: &VNode) {
+	match node {
+		VNode::Element(el) => {
+			out.push('<');
+			out.push_str(&el.tag);
+			for (name, value) in &el.attrs {
+				out.push(' ');
+				out.push_str(name);
+				if let Some(value) = value {
+					out.push_str("=\"");
+					write_escaped_attr(out, value);
+					out.push('"');
+				}
+			}
+			out.push('>');
+			if is_void_element(&el.tag) && el.namespace.is_none() {
+				return;
+			}
+			for child in &el.children {
+				write_vnode_html(out, child);
+			}
+			let _ = write!(out, "</{}>", el.tag);
+		}
+		VNode::Text(text) => write_escaped_text(out, text),
+		VNode::RawHtml(raw) => out.push_str(raw.as_str()),
+		VNode::Fragment(children) => {
+			for child in children {
+				write_vnode_html(out, child);
+			}
+		}
+		VNode::Island(island) => {
+			out.push_str("<lk-island data-lk-island=\"");
+			write_escaped_attr(out, &island.name);
+			out.push_str("\" data-lk-props=\"");
+			write_escaped_attr(out, &island.props_json);
+			out.push('"');
+			if island.lazy {
+				out.push_str(" data-lk-lazy=\"true\"");
+			}
+			out.push('>');
+			for child in &island.children {
+				write_vnode_html(out, child);
+			}
+			out.push_str("</lk-island>");
+		}
+	}
+}
+
+/// One attribute diff operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttrPatch {
+	/// Set or update an attribute (`None` = boolean attribute).
+	Set(Cow<'static, str>, Option<String>),
+	/// Remove an attribute by name.
+	Remove(Cow<'static, str>),
+}
+
+/// One child-list reconciliation operation produced by [`diff_children`].
+#[derive(Clone, Debug)]
+pub enum ChildOp {
+	/// Reuse existing child at `old_index` in place and apply `patch` if any.
+	Keep {
+		/// Index in the previous child list.
+		old_index: usize,
+		/// Optional subtree patch to apply to this reused child.
+		patch: Option<Box<NodePatch>>,
+	},
+	/// Move existing child from `old_index` into `new_index` and apply `patch`.
+	Move {
+		/// Index in the previous child list.
+		old_index: usize,
+		/// Destination index in the new child list.
+		new_index: usize,
+		/// Optional subtree patch to apply to this moved child.
+		patch: Option<Box<NodePatch>>,
+	},
+	/// Insert a brand-new child at `new_index`.
+	Insert {
+		/// Destination index in the new child list.
+		new_index: usize,
+		/// Node to construct and insert.
+		node: VNode,
+	},
+	/// Replace the child at `old_index` with `node`.
+	Replace {
+		/// Index in the previous child list.
+		old_index: usize,
+		/// Replacement node.
+		node: VNode,
+	},
+	/// Remove the child at `old_index`.
+	Remove {
+		/// Index in the previous child list.
+		old_index: usize,
+	},
+}
+
+/// Minimal patch describing how to transform `old` into `new`.
+#[derive(Clone, Debug)]
+pub enum NodePatch {
+	/// Replace the entire node with `new`.
+	Replace(VNode),
+	/// Update text node contents in place.
+	SetText(String),
+	/// Update raw HTML contents in place.
+	SetRawHtml(RawHtml),
+	/// Patch an element in place (preserving DOM identity, focus, and selection).
+	PatchElement {
+		/// Attribute additions, updates, and removals.
+		attrs: Vec<AttrPatch>,
+		/// Live DOM properties to synchronize.
+		props: Vec<(Cow<'static, str>, String)>,
+		/// Whether event listener bindings changed or exist on the new element.
+		update_listeners: bool,
+		/// Updated handlers / chains if `update_listeners` is true.
+		new_handlers: Option<Handlers>,
+		/// Updated control chain for controlled inputs / overlays.
+		new_control_chain: Vec<Handlers>,
+		/// Updated scroll chain.
+		new_scroll_chain: Option<Vec<Handlers>>,
+		/// Updated slider state.
+		new_slider: Option<SliderState>,
+		/// Child reconciliation operations.
+		children: Vec<ChildOp>,
+	},
+	/// Patch a fragment's children in place.
+	PatchFragment(Vec<ChildOp>),
+	/// Patch an island's props or children in place.
+	PatchIsland {
+		/// Updated JSON props, if changed.
+		props_json: Option<String>,
+		/// Child reconciliation operations.
+		children: Vec<ChildOp>,
+	},
+}
+
+/// Computes the minimal [`NodePatch`] to transform `old` into `new`, returning
+/// `None` when the subtrees are equivalent (or share a matching `memo_hash`).
+#[must_use]
+pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
+	match (old, new) {
+		(VNode::Text(a), VNode::Text(b)) => (a != b).then(|| NodePatch::SetText(b.clone())),
+		(VNode::RawHtml(a), VNode::RawHtml(b)) => {
+			(a != b).then(|| NodePatch::SetRawHtml(b.clone()))
+		}
+		(VNode::Fragment(a), VNode::Fragment(b)) => {
+			let ops = diff_children(a, b);
+			let changed = ops
+				.iter()
+				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
+			changed.then_some(NodePatch::PatchFragment(ops))
+		}
+		(VNode::Island(a), VNode::Island(b)) if a.name == b.name && a.lazy == b.lazy => {
+			let props_json = (a.props_json != b.props_json).then(|| b.props_json.clone());
+			let ops = diff_children(&a.children, &b.children);
+			let children_changed = ops
+				.iter()
+				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
+			(props_json.is_some() || children_changed).then_some(NodePatch::PatchIsland {
+				props_json,
+				children: ops,
+			})
+		}
+		(VNode::Element(a), VNode::Element(b)) if a.tag == b.tag && a.namespace == b.namespace => {
+			// Fast O(1) subtree skip when `Element::memo` produced the same hash.
+			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
+				&& ha == hb
+			{
+				return None;
+			}
+
+			let attrs = diff_attrs(&a.attrs, &b.attrs);
+			let props = b.props.clone();
+			let props_changed = a.props != b.props || !b.props.is_empty();
+			let update_listeners = b.handlers.is_some()
+				|| a.handlers.is_some()
+				|| !b.control_chain.is_empty()
+				|| !a.control_chain.is_empty()
+				|| b.scroll_chain.is_some()
+				|| a.scroll_chain.is_some();
+			let children = diff_children(&a.children, &b.children);
+			let children_changed = children
+				.iter()
+				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
+
+			if attrs.is_empty() && !props_changed && !update_listeners && !children_changed {
+				return None;
+			}
+
+			Some(NodePatch::PatchElement {
+				attrs,
+				props,
+				update_listeners,
+				new_handlers: b.handlers.clone(),
+				new_control_chain: b.control_chain.clone(),
+				new_scroll_chain: b.scroll_chain.clone(),
+				new_slider: b.slider,
+				children,
+			})
+		}
+		_ => Some(NodePatch::Replace(new.clone())),
+	}
+}
+
+fn diff_attrs(
+	old: &[(Cow<'static, str>, Option<String>)],
+	new: &[(Cow<'static, str>, Option<String>)],
+) -> Vec<AttrPatch> {
+	let mut patches = Vec::new();
+	for (name, old_val) in old {
+		if !new.iter().any(|(k, _)| k == name) {
+			patches.push(AttrPatch::Remove(name.clone()));
+		} else if let Some((_, new_val)) = new.iter().find(|(k, _)| k == name)
+			&& new_val != old_val
+		{
+			patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
+		}
+	}
+	for (name, new_val) in new {
+		if !old.iter().any(|(k, _)| k == name) {
+			patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
+		}
+	}
+	patches
+}
+
+/// Diffs two child slices using keyed LIS reconciliation when keys are present,
+/// or positional reconciliation otherwise.
+#[must_use]
+pub fn diff_children(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
+	let has_keys = old.iter().any(|n| n.key().is_some()) || new.iter().any(|n| n.key().is_some());
+	if !has_keys {
+		return diff_unkeyed(old, new);
+	}
+	diff_keyed(old, new)
+}
+
+fn diff_unkeyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
+	let shared = old.len().min(new.len());
+	let mut ops = Vec::with_capacity(old.len().max(new.len()));
+
+	for i in 0..shared {
+		match diff_node(&old[i], &new[i]) {
+			Some(NodePatch::Replace(replacement)) => ops.push(ChildOp::Replace {
+				old_index: i,
+				node: replacement,
+			}),
+			patch => ops.push(ChildOp::Keep {
+				old_index: i,
+				patch: patch.map(Box::new),
+			}),
+		}
+	}
+
+	for old_index in shared..old.len() {
+		ops.push(ChildOp::Remove { old_index });
+	}
+	for (offset, node) in new[shared..].iter().enumerate() {
+		ops.push(ChildOp::Insert {
+			new_index: shared + offset,
+			node: node.clone(),
+		});
+	}
+
+	ops
+}
+
+fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
+	let mut old_by_key: HashMap<&str, usize> = HashMap::with_capacity(old.len());
+	for (idx, node) in old.iter().enumerate() {
+		if let Some(key) = node.key() {
+			old_by_key.insert(key, idx);
+		}
+	}
+
+	let mut matched_old = vec![false; old.len()];
+	let mut new_to_old: Vec<Option<usize>> = vec![None; new.len()];
+
+	for (new_idx, node) in new.iter().enumerate() {
+		if let Some(key) = node.key() {
+			if let Some(&old_idx) = old_by_key.get(key)
+				&& !matched_old[old_idx]
+			{
+				matched_old[old_idx] = true;
+				new_to_old[new_idx] = Some(old_idx);
+			}
+		} else if new_idx < old.len() && old[new_idx].key().is_none() && !matched_old[new_idx] {
+			matched_old[new_idx] = true;
+			new_to_old[new_idx] = Some(new_idx);
+		}
+	}
+
+	// Longest increasing subsequence of matched old indices stays fixed with 0 DOM moves.
+	let matched_seq: Vec<(usize, usize)> = new_to_old
+		.iter()
+		.enumerate()
+		.filter_map(|(new_idx, opt)| opt.map(|old_idx| (new_idx, old_idx)))
+		.collect();
+	let lis_new_indices = longest_increasing_subsequence(&matched_seq);
+
+	let mut ops = Vec::with_capacity(old.len() + new.len());
+	for (old_idx, used) in matched_old.iter().enumerate() {
+		if !used {
+			ops.push(ChildOp::Remove { old_index: old_idx });
+		}
+	}
+
+	for (new_idx, new_node) in new.iter().enumerate() {
+		match new_to_old[new_idx] {
+			Some(old_idx) => {
+				let patch = diff_node(&old[old_idx], new_node).map(Box::new);
+				if lis_new_indices.contains(&new_idx) {
+					ops.push(ChildOp::Keep {
+						old_index: old_idx,
+						patch,
+					});
+				} else {
+					ops.push(ChildOp::Move {
+						old_index: old_idx,
+						new_index: new_idx,
+						patch,
+					});
+				}
+			}
+			None => ops.push(ChildOp::Insert {
+				new_index: new_idx,
+				node: new_node.clone(),
+			}),
+		}
+	}
+
+	ops
+}
+
+/// Returns the set of `new_index` positions belonging to a longest strictly
+/// increasing subsequence of `old_index` values.
+fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> std::collections::HashSet<usize> {
+	let n = pairs.len();
+	let mut result = std::collections::HashSet::new();
+	if n == 0 {
+		return result;
+	}
+
+	let mut tails: Vec<usize> = Vec::with_capacity(n); // indices into `pairs`
+	let mut prev: Vec<Option<usize>> = vec![None; n];
+
+	for i in 0..n {
+		let val = pairs[i].1;
+		let pos = tails.partition_point(|&tail_i| pairs[tail_i].1 < val);
+		if pos > 0 {
+			prev[i] = Some(tails[pos - 1]);
+		}
+		if pos == tails.len() {
+			tails.push(i);
+		} else {
+			tails[pos] = i;
+		}
+	}
+
+	let mut cur = tails.last().copied();
+	while let Some(idx) = cur {
+		result.insert(pairs[idx].0);
+		cur = prev[idx];
+	}
+	result
+}

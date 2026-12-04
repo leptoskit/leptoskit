@@ -182,11 +182,9 @@ pub mod desktop {
 					open(&Link::decode(&payload)?)?;
 					Ok(Bytes::new())
 				}
-				CAN_OPEN => {
-					Ok(Bytes::copy_from_slice(
-						&u32::from(can_open(&Link::decode(&payload)?)?).to_le_bytes(),
-					))
-				}
+				CAN_OPEN => Ok(Bytes::copy_from_slice(
+					&u32::from(can_open(&Link::decode(&payload)?)?).to_le_bytes(),
+				)),
 
 				OPEN_SETTINGS => settings_reply(&payload),
 				_ => Err(Error::Unavailable),

@@ -245,15 +245,13 @@ impl Relay {
 	pub(crate) async fn names(&self, db: &Db) -> Result<&Names, RelayError> {
 		self.inner
 			.names
-			.get_or_try_init(|| {
-				async {
-					let name = match &self.inner.settings.name {
-						Some(name) => name.clone(),
-						None => database_name(db).await?,
-					};
+			.get_or_try_init(|| async {
+				let name = match &self.inner.settings.name {
+					Some(name) => name.clone(),
+					None => database_name(db).await?,
+				};
 
-					Ok(Names::new(&name))
-				}
+				Ok(Names::new(&name))
 			})
 			.await
 	}

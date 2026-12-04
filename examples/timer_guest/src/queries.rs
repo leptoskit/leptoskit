@@ -10,6 +10,7 @@ use leptoskit_query::GcTime;
 use leptoskit_query::NetworkMode;
 use leptoskit_query::QueryClient;
 use leptoskit_query::QueryDefaults;
+use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::QueryScope;
 use leptoskit_query::RefetchOn;
@@ -100,6 +101,11 @@ async fn intervals(client: &QueryClient) {
 	assert!(query.data().is_some());
 
 	FocusManager::set_focused(Some(false));
+	// A tick and this task's timer can wake in the same executor turn: the
+	// tick calls `fetch` first, while the spawned fetch that increments
+	// `calls` runs after this task has read it. Settle that refetch before
+	// recording the baseline, or it looks like background polling.
+	settle_fetch(&query).await;
 	let background = calls.load(Ordering::SeqCst);
 	try_sleep(Duration::from_millis(35))
 		.await
@@ -111,6 +117,10 @@ async fn intervals(client: &QueryClient) {
 	);
 	FocusManager::set_focused(Some(true));
 	wait_for_calls(&calls, background + 1).await;
+	// `calls` counts the fetcher, which runs when the spawned fetch first
+	// polls; `is_fetching` turns true as soon as the tick requests it. Settle
+	// a refetch requested while still mounted so the baseline includes it.
+	settle_fetch(&query).await;
 	owner.cleanup();
 	let unmounted = calls.load(Ordering::SeqCst);
 	try_sleep(Duration::from_millis(35))
@@ -121,6 +131,24 @@ async fn intervals(client: &QueryClient) {
 		unmounted,
 		"unmounted polling stops"
 	);
+}
+
+/// Waits for a refetch the interval already requested to finish, so `calls`
+/// counts it before the caller snapshots. Returns at once when none is in
+/// flight; callers must not await between this and their snapshot, or a new
+/// tick could start one.
+async fn settle_fetch(query: &QueryHandle<u32, &'static str>) {
+	for _ in 0..100 {
+		if !query.is_fetching() {
+			return;
+		}
+
+		try_sleep(Duration::from_millis(1))
+			.await
+			.expect("settle wait");
+	}
+
+	panic!("a requested refetch never settled");
 }
 
 async fn wait_for_calls(calls: &AtomicU32, minimum: u32) {

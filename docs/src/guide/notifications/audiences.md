@@ -90,11 +90,8 @@ pub fn BreakingNews() -> impl IntoView {
         });
     };
 
-    view! {
-        <Button on_press=toggle>
-            {move || if following() { "Stop following" } else { "Follow breaking news" }}
-        </Button>
-    }
+    Button(move || if following() { "Stop following" } else { "Follow breaking news" })
+        .on_press(toggle)
 }
 ```
 
@@ -173,7 +170,7 @@ Every attribute value the service stores can be written as a quoted value, the e
 
 Topic names need none of this — they can hold neither a space nor a quote — so a condition pasted from Firebase means exactly what it meant there. Parentheses and `!` can be opened at most 32 deep in the text, however little they group.
 
-One shape is refused outright: a condition that already holds for a person with no topics, no attributes, and no device, like `!('a' in topics)`, is an "everyone" audience in disguise — the plain target below says that with a name, so the condition grammar makes you use it. Everything else anchors on something: a topic, or an attribute predicate such as `user.plan == 'pro'`. Condition sends fan out like topic sends: same batches, same snapshot-as-reached, same idempotency. Which index a condition's fanout walks follows from its anchor — a condition that cannot match without one of its topics walks the topic's subscribers, and one anchored only on attributes walks the person registry below.
+One shape is refused outright: a condition that already holds for a person with no topics, no attributes, and no device, like `!('a' in topics)`, is an "everyone" audience in disguise — the plain targets below say that with a name, so the condition grammar makes you use them: `SendTarget::Everyone`, or `SendTarget::EveryoneExcept` for everyone but the people a condition matches. Everything else anchors on something: a topic, or an attribute predicate such as `user.plan == 'pro'`. Condition sends fan out like topic sends: same batches, same snapshot-as-reached, same idempotency. Which index a condition's fanout walks follows from its anchor — a condition that cannot match without one of its topics walks the topic's subscribers, and one anchored only on attributes walks the person registry below.
 
 ## Describe people with attributes
 
@@ -284,7 +281,32 @@ let count = call_as_app(leptoskit_notifications::Send {
 
 Treat this target with the respect a big lever deserves. It fans out in the same batches as any large send, so the service stays healthy however many people it knows — but every registered person gets a row, and every enrolled device gets a push, in one send. Two courtesies are built in: people who opted out of the send's category are skipped and counted, and `validate_only` (as above) answers how many people the send would reach right now, before anything is written. `forget_person` is the other half of this: a person your server forgot is not part of "everyone" anymore, whatever their history.
 
-Everyone is not a condition, and it can't be narrowed: `SendTarget::Everyone` is the whole registry, every time. When you want most people, say which ones — a condition over attributes — because a send to everyone is a promise to every person in it.
+Everyone is not a condition: `SendTarget::Everyone` is the whole registry, every time. When you want most people, say which ones — a condition over attributes — because a send to everyone is a promise to every person in it.
+
+### Everyone except some
+
+Sometimes the people to leave out are easier to name than the people to reach: everyone but those who already accepted the new terms, or everyone but the free plan. `SendTarget::EveryoneExcept` takes a condition, the same grammar as `SendTarget::Condition`, and reaches every registered person it doesn't match:
+
+```rust
+let count = call_as_app(leptoskit_notifications::Send {
+    idempotency_key: format!("terms-v{n}-reminder"),
+    spec: SendSpec {
+        category: "account".into(),
+        title: "Terms of service changed".into(),
+        body: "A reminder: the new terms take effect next week.".into(),
+        ..SendSpec::default()
+    },
+    target: SendTarget::EveryoneExcept(
+        "'terms.accepted' in topics || user.plan == 'free'".into(),
+    ),
+    validate_only: true,
+})
+.await?;
+```
+
+The condition must name something people hold, as any condition must; the send reaches the people `!(condition)` holds for, walking the whole registry as everyone does. It is judged the way a condition is, so a device predicate leaves out devices, not people: `SendTarget::EveryoneExcept("device.platform == 'apns'".into())` gives everyone their inbox row and pushes to every device that isn't Apple's. To leave out the people who own an iPhone instead, name what your server knows about them, with an attribute.
+
+It is as loud as everyone: a campaign launched, or a recurrence created, for either target needs `broadcast: true`, and the admin treats both as a broadcast whatever they count to.
 
 ## What a device says about itself
 

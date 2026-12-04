@@ -101,33 +101,38 @@ pub fn PaletteView(palette: &Palette, rows: u16, store: &Store) -> Element {
 
 	let shown = list.into_iter().skip(first).take(visible).map(RowView);
 
-	view! {
-		<View class="absolute inset-0 bg-[#00000096] items-center">
-			<View class=format!(
-				"mt-[{}px] w-[480px] max-w-full bg-[#141414] pt-4 pb-8 px-2",
-				rows / 4 * 16,
-			)>
-				<View class="flex-row justify-between px-6">
-					<Text class="font-bold">"Commands"</Text>
-					<Text class="text-[#808080]">"esc"</Text>
-				</View>
-				<View class="mt-4 px-6">
-					<TextInput
-						id="palette-search"
-						focused=true
-						class="bg-[#141414] text-[#eeeeee]"
-						placeholder="Search"
-						value=palette.query.clone()
-						aria_label="Search commands"
-						on:change=move |text| search.apply(Action::Search(text.to_owned()))
-					/>
-				</View>
-				<View class=format!("mt-4 h-[{}px]", visible * 16)>
-					{shown.collect::<Fragment>()}
-				</View>
-			</View>
-		</View>
-	}
+	View()
+		.class("absolute inset-0 bg-[#00000096] items-center")
+		.child(
+			View()
+				.class(format!(
+					"mt-[{}px] w-[480px] max-w-full bg-[#141414] pt-4 pb-8 px-2",
+					rows / 4 * 16,
+				))
+				.child(
+					View()
+						.class("flex-row justify-between px-6")
+						.child(Text("Commands").class("font-bold"))
+						.child(Text("esc").class("text-[#808080]")),
+				)
+				.child(
+					View().class("mt-4 px-6").child(
+						TextInput()
+							.id("palette-search")
+							.focused(true)
+							.class("bg-[#141414] text-[#eeeeee]")
+							.placeholder("Search")
+							.value(palette.query.clone())
+							.aria_label("Search commands")
+							.on_change(move |text| search.apply(Action::Search(text.to_owned()))),
+					),
+				)
+				.child(
+					View()
+						.class(format!("mt-4 h-[{}px]", visible * 16))
+						.children(shown.collect::<Fragment>()),
+				),
+		)
 }
 
 /// The list rows: each group's title, its commands, and a gap between groups.
@@ -157,32 +162,20 @@ fn rows_for(palette: &Palette) -> Vec<Row> {
 #[component]
 fn RowView(row: Row) -> Element {
 	match row {
-		Row::Group(title) => {
-			view! {
-				<View class="px-6">
-					<Text class="font-bold text-[#9d7cd8]">{title}</Text>
-				</View>
-			}
-		}
-		Row::Gap => view! { <View class="h-4" /> },
+		Row::Group(title) => View()
+			.class("px-6")
+			.child(Text(title).class("font-bold text-[#9d7cd8]")),
+		Row::Gap => View().class("h-4"),
 		Row::Command {
 			command,
 			selected: true,
-		} => {
-			view! {
-				<View class="flex-row justify-between px-6 bg-[#fab283] text-[#0a0a0a]">
-					<Text class="font-bold">{command.title}</Text>
-					<Text>{command.shortcut}</Text>
-				</View>
-			}
-		}
-		Row::Command { command, .. } => {
-			view! {
-				<View class="flex-row justify-between px-6">
-					<Text>{command.title}</Text>
-					<Text class="text-[#808080]">{command.shortcut}</Text>
-				</View>
-			}
-		}
+		} => View()
+			.class("flex-row justify-between px-6 bg-[#fab283] text-[#0a0a0a]")
+			.child(Text(command.title).class("font-bold"))
+			.child(Text(command.shortcut)),
+		Row::Command { command, .. } => View()
+			.class("flex-row justify-between px-6")
+			.child(Text(command.title))
+			.child(Text(command.shortcut).class("text-[#808080]")),
 	}
 }

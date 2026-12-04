@@ -92,8 +92,12 @@ pub fn App() -> impl IntoView {
 /// is up, for the offline chip. Offline counts only after the connection
 /// has been open: before that there's nothing to say.
 fn live(console: &Console) {
+	use leptoskit::reactive::GetUntracked as LkGetUntracked;
+	use leptoskit::reactive::Set as LkSet;
+
 	let console = *console;
-	Effect::new(move |_| console.mounted.set(true));
+	Effect::new(move |_| LkSet::set(&console.mounted, true));
+	crate::components::theme_toggle::start(&console);
 
 	let live = leptoskit::rpc::client::use_live_status();
 	let was_live = StoredValue::new(false);
@@ -108,8 +112,8 @@ fn live(console: &Console) {
 			LiveState::Connecting | LiveState::Offline => Connection::Fine,
 		};
 
-		if console.connection.get_untracked() != connection {
-			console.connection.set(connection);
+		if LkGetUntracked::get_untracked(&console.connection) != connection {
+			LkSet::set(&console.connection, connection);
 		}
 	});
 }

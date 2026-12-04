@@ -219,6 +219,10 @@ notifications_image = "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-notifications
 
 [scaling]
 invite_only = true
+# Every new personal organisation starts on a month of `pro`, unless the
+# invite it came in on grants a plan of its own.
+trial_plan = "pro"
+trial_days = 30
 control_plane_db_max_connections = 100
 traefik_daemonset = true
 cloudflared_replicas = 4

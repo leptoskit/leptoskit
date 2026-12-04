@@ -54,7 +54,6 @@ It decides which items a viewport intersects so a long list only builds the visi
 ## Use it
 
 ```rust
-use leptoskit::view;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_virtual::Axis;
@@ -70,13 +69,7 @@ let list = VirtualList(
 	&virtualizer,
 	Axis::Vertical,
 	|_offset| (),
-	|item| {
-		view! {
-			<View>
-				<Text>{format!("Contact {}", item.index)}</Text>
-			</View>
-		}
-	},
+	|item| View().child(Text(format!("Contact {}", item.index))),
 )
 .expect("a fixed estimate is valid");
 ```

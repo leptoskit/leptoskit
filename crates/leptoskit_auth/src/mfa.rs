@@ -3,6 +3,7 @@
 //! and step-up, which a sensitive action asks for even of someone already
 //! signed in.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::TimeDelta;
@@ -89,6 +90,37 @@ pub struct SecondFactorChallenge {
 	pub expires_at: Timestamp,
 }
 
+/// What the second step of signing in keeps sealed beside it: what to do
+/// once it succeeds, and when the first step proved who the person is, if
+/// that was before the step began.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecondStep {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	then: Option<crate::passwords::Then>,
+	/// Seconds since the epoch, such as a provider's `auth_time`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	authenticated_at: Option<i64>,
+}
+
+impl SecondStep {
+	fn seal(&self) -> Result<Vec<u8>> {
+		serde_json::to_vec(self)
+			.map_err(|_| AuthError::Config("a second step couldn't be stored".into()))
+	}
+
+	/// What [`SecondStep::seal`] made, or a step sealed before it existed,
+	/// which held only what to do next.
+	fn open(bytes: &[u8]) -> Result<Self> {
+		serde_json::from_slice(bytes).or_else(|_| {
+			Ok(Self {
+				then: Some(crate::passwords::Then::open(bytes)?),
+				authenticated_at: None,
+			})
+		})
+	}
+}
+
 /// An authenticator that was just turned on: the session, elevated and with
 /// a new token, and the recovery codes, when the account had none.
 #[derive(Debug)]
@@ -146,6 +178,24 @@ impl SignedIn {
 			&& self
 				.mfa_at
 				.is_some_and(|at| leptoskit_db::now() - at <= window)
+	}
+
+	/// Whether this session's owner proved who they are within `window`:
+	/// [`SignedIn::authenticated_at`] is no older. For a session a provider
+	/// signed in with `Provider::trust_auth_time`, or with a `max_age`,
+	/// that's when they last authenticated at the provider; otherwise it's
+	/// when the session started here.
+	///
+	/// ```ignore
+	/// if !me.authenticated_within(Duration::from_mins(5)) {
+	/// 	// Send them to sign in again before the dangerous action.
+	/// }
+	/// ```
+	pub fn authenticated_within(&self, window: Duration) -> bool {
+		let Ok(window) = TimeDelta::from_std(window) else {
+			return false;
+		};
+		leptoskit_db::now() - self.authenticated_at <= window
 	}
 
 	/// `Ok` when this session used a second factor within `window`, and
@@ -257,14 +307,16 @@ impl Auth {
 
 	/// Starts the second step of signing in to `account`, retiring any
 	/// earlier one. `then` is what to do once it succeeds besides signing
-	/// in, such as the new password of a reset that waits for it; it's
-	/// sealed with the step.
+	/// in, such as the new password of a reset that waits for it, and
+	/// `authenticated_at` when the first step happened earlier than now,
+	/// such as a provider's `auth_time`; both are sealed with the step.
 	pub(crate) async fn second_factor_challenge(
 		&self,
 		tx: &Tx,
 		account: Id<Account>,
 		factors: Vec<Factor>,
-		then: Option<&crate::passwords::Then>,
+		then: Option<crate::passwords::Then>,
+		authenticated_at: Option<Timestamp>,
 	) -> Result<SecondFactorChallenge> {
 		let now = leptoskit_db::now();
 		let token = SessionToken::generate()?;
@@ -280,13 +332,16 @@ impl Auth {
 			.await?;
 		let subject = account.to_string();
 		let hash = token.hash();
-		let state = then
-			.map(|then| {
-				let context =
-					crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
-				self.inner.keys.seal(&context, &then.seal()?)
-			})
-			.transpose()?;
+		let step = SecondStep {
+			then,
+			authenticated_at: authenticated_at.map(|at| at.timestamp()),
+		};
+		let state = if step.then.is_some() || step.authenticated_at.is_some() {
+			let context = crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
+			Some(self.inner.keys.seal(&context, &step.seal()?)?)
+		} else {
+			None
+		};
 		NewChallenge {
 			purpose: Purpose::SecondFactor,
 			subject,
@@ -346,12 +401,9 @@ impl Auth {
 		let subject = std::sync::OnceLock::new();
 		self.complete_second_step(
 			token,
-			|challenge| {
-				Proof::Passkey {
-					credential,
-					subject: subject
-						.get_or_init(|| crate::passkeys::second_factor_subject(challenge)),
-				}
+			|challenge| Proof::Passkey {
+				credential,
+				subject: subject.get_or_init(|| crate::passkeys::second_factor_subject(challenge)),
 			},
 			request,
 		)
@@ -474,26 +526,34 @@ impl Auth {
 			.await?
 			.ok_or(proof.refused())?;
 
+		// The session is dated by the first step: when the challenge began,
+		// or earlier, when a provider said the person authenticated there
+		// before that.
+		let mut authenticated_at = challenge.created_at;
+
 		if let Some(sealed) = &challenge.state {
 			let context = crate::passkeys::ceremony_context(
 				Purpose::SecondFactor,
 				&challenge.subject,
 				&challenge.secret_hash,
 			);
-			let then = crate::passwords::Then::open(&self.inner.keys.open(&context, sealed)?)?;
-			self.then(tx, account, then, request).await?;
+			let step = SecondStep::open(&self.inner.keys.open(&context, sealed)?)?;
+
+			if let Some(at) = step
+				.authenticated_at
+				.and_then(|seconds| Timestamp::from_timestamp(seconds, 0))
+			{
+				authenticated_at = authenticated_at.min(at);
+			}
+
+			if let Some(then) = step.then {
+				self.then(tx, account, then, request).await?;
+			}
 		}
 
 		let now = leptoskit_db::now();
 		let sign_in = self
-			.start_session(
-				tx,
-				account,
-				Aal::Two,
-				challenge.created_at,
-				Some(now),
-				request,
-			)
+			.start_session(tx, account, Aal::Two, authenticated_at, Some(now), request)
 			.await?;
 		record(tx, Some(account), EventKind::SignedIn, request).await?;
 
@@ -990,12 +1050,10 @@ impl Auth {
 
 		let (refresh, access_expires_at) = match request.transport {
 			Transport::Cookie => (None, None),
-			Transport::Bearer => {
-				(
-					Some(SessionToken::generate()?),
-					Some((now + self.access()?).min(session.expires_at)),
-				)
-			}
+			Transport::Bearer => (
+				Some(SessionToken::generate()?),
+				Some((now + self.access()?).min(session.expires_at)),
+			),
 		};
 
 		let changed = Session::update()
@@ -1023,6 +1081,7 @@ impl Auth {
 			refresh,
 			session: Session::get(connection, me.session).await?,
 			signed_up: false,
+			device_key: None,
 		})
 	}
 
@@ -1220,18 +1279,53 @@ impl Auth {
 	/// Emails the account's primary address about a change to how it signs
 	/// in. Best effort: the change has already happened and been recorded in
 	/// the audit trail, so a mailer failure doesn't undo or hide it.
+	///
+	/// On a Tokio runtime the mail is sent on its own task, so the answer
+	/// doesn't wait for the mail server: over SMTP that can take seconds,
+	/// which the person would spend looking at a page that seems stuck after
+	/// they've already confirmed.
 	pub(crate) async fn notify(&self, account: Id<Account>, subject: &str, text: &str) {
 		let Ok(Some(to)) = primary_email(&self.inner.db, account).await else {
 			return;
 		};
-		let app = &self.inner.app_name;
+		self.notify_address(to, subject, text).await;
+	}
+
+	/// [`Auth::notify`], to an address the account may no longer have,
+	/// such as one just removed.
+	pub(crate) async fn notify_address(&self, to: String, subject: &str, text: &str) {
+		let rendered = self
+			.inner
+			.email_renderer
+			.security_notice(&crate::SecurityNoticeEmail {
+				app_name: &self.inner.app_name,
+				origin: self.inner.origin.as_deref(),
+				recipient: &to,
+				title: subject,
+				message: text,
+			});
 		let mail = Mail {
 			to,
-			subject: format!("{app}: {subject}"),
-			text: text.to_owned(),
+			subject: rendered.subject,
+			text: rendered.text,
+			html: rendered.html,
 		};
-		// Nothing more can be done: the audit trail already holds the event.
-		let _ = self.inner.mailer.send(mail).await;
+		let mailer = Arc::clone(&self.inner.mailer);
+		let send = async move {
+			// Nothing more can be done: the audit trail already holds the
+			// event.
+			let _ = mailer.send(mail).await;
+		};
+
+		match tokio::runtime::Handle::try_current() {
+			Ok(runtime) => {
+				drop(runtime.spawn(send));
+				// A mailer that delivers at once, such as the development
+				// mailbox, has delivered before the answer goes.
+				tokio::task::yield_now().await;
+			}
+			Err(_) => send.await,
+		}
 	}
 }
 
@@ -1345,6 +1439,31 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn a_second_step_keeps_when_the_first_happened_and_reads_older_ones() {
+		let step = SecondStep {
+			then: Some(crate::passwords::Then::ResetPassword {
+				hash: "hash".into(),
+			}),
+			authenticated_at: Some(1_800_000_000),
+		};
+		let opened = SecondStep::open(&step.seal().unwrap()).unwrap();
+		assert_eq!(opened.authenticated_at, Some(1_800_000_000));
+		assert!(matches!(
+			opened.then,
+			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "hash"
+		));
+
+		// A step sealed before it kept a time held only what to do next.
+		let older = SecondStep::open(br#"{"ResetPassword":{"hash":"old"}}"#).unwrap();
+		assert_eq!(older.authenticated_at, None);
+		assert!(matches!(
+			older.then,
+			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "old"
+		));
+		assert!(SecondStep::open(b"nonsense").is_err());
+	}
+
+	#[test]
 	fn recovery_codes_are_readable_and_normalize_as_typed() {
 		let code = generate_recovery_code().unwrap();
 		assert_eq!(code.len(), RECOVERY_CODE_LENGTH + 1);
@@ -1368,14 +1487,12 @@ mod tests {
 	#[test]
 	fn step_up_needs_a_recent_second_factor() {
 		let now = leptoskit_db::now();
-		let me = |aal, minutes: Option<i64>| {
-			SignedIn {
-				account: Id::new(),
-				session: Id::new(),
-				aal,
-				authenticated_at: now,
-				mfa_at: minutes.map(|minutes| now - TimeDelta::minutes(minutes)),
-			}
+		let me = |aal, minutes: Option<i64>| SignedIn {
+			account: Id::new(),
+			session: Id::new(),
+			aal,
+			authenticated_at: now,
+			mfa_at: minutes.map(|minutes| now - TimeDelta::minutes(minutes)),
 		};
 
 		assert!(me(Aal::Two, Some(1)).stepped_up_within(STEP_UP_WINDOW));

@@ -21,7 +21,7 @@
 //! 	remember(|| "all")
 //! }
 //!
-//! # reactive_graph::owner::Owner::new().with(|| {
+//! # leptoskit_native::reactive::Owner::new().with(|| {
 //! // The renderer does this part: one state per mounted screen, one build per
 //! // redraw.
 //! let state = ScreenState::new();
@@ -58,11 +58,11 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
 
-use reactive_graph::owner::Owner;
-use reactive_graph::owner::provide_context;
-use reactive_graph::owner::use_context;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::Dispose;
+use leptoskit_reactive::Dispose;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
 
 use crate::reactive::hash_key;
 

@@ -275,11 +275,9 @@ async fn two_people_huddle() {
 	assert_eq!(sent, again);
 
 	let transition = grace_live
-		.frame(|frame| {
-			match frame {
-				ServerFrame::Transition(transition) => Some(transition.clone()),
-				_ => None,
-			}
+		.frame(|frame| match frame {
+			ServerFrame::Transition(transition) => Some(transition.clone()),
+			_ => None,
 		})
 		.await;
 	let ids: Vec<u32> = transition.updates.iter().map(|update| update.id).collect();
@@ -439,14 +437,10 @@ async fn two_people_huddle() {
 		})
 		.await;
 	let here = ada_live
-		.frame(|frame| {
-			match frame {
-				ServerFrame::Presence { members, .. } if members.len() == 2 => {
-					Some(members.clone())
-				}
+		.frame(|frame| match frame {
+			ServerFrame::Presence { members, .. } if members.len() == 2 => Some(members.clone()),
 
-				_ => None,
-			}
+			_ => None,
 		})
 		.await;
 	let names: Vec<&Value> = here.iter().map(|member| &member.state["name"]).collect();
@@ -459,11 +453,9 @@ async fn two_people_huddle() {
 		})
 		.await;
 	let typing = grace_live
-		.frame(|frame| {
-			match frame {
-				ServerFrame::Signal { message, .. } => Some(message.clone()),
-				_ => None,
-			}
+		.frame(|frame| match frame {
+			ServerFrame::Signal { message, .. } => Some(message.clone()),
+			_ => None,
 		})
 		.await;
 	assert_eq!(typing["type"], "typing");

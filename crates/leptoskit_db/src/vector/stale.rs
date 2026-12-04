@@ -111,13 +111,11 @@ impl<T: Table, V: VectorColumn> Col<T, V> {
 	/// [`Query::nearest`]; leave them out with `!a.embedding.is_stale()`.
 	pub fn is_stale(&self) -> Expr {
 		match sources_of::<T>(self.name()) {
-			Ok((source, sources)) => {
-				Expr::Stale(Box::new(Stale {
-					column: self.name(),
-					source,
-					sources,
-				}))
-			}
+			Ok((source, sources)) => Expr::Stale(Box::new(Stale {
+				column: self.name(),
+				source,
+				sources,
+			})),
 			Err(problem) => Expr::Invalid(problem),
 		}
 	}
@@ -173,11 +171,9 @@ impl<T: Table> Query<T> {
 			let values = row.to_values()?;
 			let sources: Vec<Option<&str>> = positions
 				.iter()
-				.map(|position| {
-					match &values[*position] {
-						Value::Text(text) => Some(text.as_str()),
-						_ => None,
-					}
+				.map(|position| match &values[*position] {
+					Value::Text(text) => Some(text.as_str()),
+					_ => None,
 				})
 				.collect();
 			texts.push(

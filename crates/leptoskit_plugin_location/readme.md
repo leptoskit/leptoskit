@@ -39,7 +39,19 @@ Foreground and background location acquisition using Apple CoreLocation, Android
 
 `request_background_permission` upgrades that grant for continuous background use: iOS asks for "Always" on top of "When In Use", and Android 10 and later ask for `ACCESS_BACKGROUND_LOCATION` as its own step after the foreground grant, exactly as the platform requires. Earlier Android versions grant background access implicitly with the foreground grant and the call just reports it. Calling it before the foreground grant fails; the reply reports the background scope on its own, so a denied background with a granted foreground reads as `Denied` plus an unknown accuracy.
 
-Apps own their permission declarations: iOS needs a nonempty `NSLocationWhenInUseUsageDescription` and `NSLocationAlwaysAndWhenInUseUsageDescription`; macOS needs `NSLocationUsageDescription` and the location entitlement when sandboxed. The plugin's registry metadata requires both iOS strings, adds `location` to `UIBackgroundModes`, and declares coarse/fine/background permissions plus `FOREGROUND_SERVICE_LOCATION` in the Android manifest; the runtime validates declarations before requesting access.
+Apps own their permission declarations. By default the plugin supports both foreground and background location: iOS requires nonempty `NSLocationWhenInUseUsageDescription` and `NSLocationAlwaysAndWhenInUseUsageDescription` strings in `ios/Info.plist` and merges `location` into `UIBackgroundModes`; Android declares `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`, and `FOREGROUND_SERVICE_LOCATION`; macOS uses `NSLocationUsageDescription` (and the location entitlement when sandboxed). The runtime validates declarations before requesting access.
+
+If your app only uses location while it is in the foreground, opt in to foreground-only mode in `leptoskit.toml`:
+
+```toml
+[native]
+plugins = ["location"]
+
+[native.plugin-options.location]
+foreground-only = true
+```
+
+With `foreground-only = true`, the generated iOS host requires only `NSLocationWhenInUseUsageDescription` and does not add `location` to `UIBackgroundModes`, and the generated Android manifest declares only `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION` (omitting `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION`). macOS keeps using `NSLocationUsageDescription`. In a foreground-only host, `request_background_permission` and `start_updates` with `background: true` return `Unavailable` instead of prompting or raising an OS exception, while `permission`, `request_permission`, `current`, `next`, and foreground `start_updates` behave unchanged. Leaving `[native.plugin-options.location]` out, or setting `foreground-only = false`, keeps the default foreground-and-background behaviour.
 
 `current(Options::new(high_accuracy, timeout_ms, maximum_age_ms)?)` obtains a bounded fix. Timeouts are 1–120,000ms, cache tolerance is 0–3,600,000ms, and zero cache tolerance requires a fresh timestamp. High accuracy is a hint, not a guarantee of precision. `next(options, previous_timestamp_ms)` waits for a strictly newer fix; repeated calls provide a demand-driven foreground watch. One request is allowed at a time. Cancellation, completion, close, and native backgrounding stop updates, release listeners, and cancel timers. This is not a lossless path recorder, geofencing API, or compass.
 

@@ -42,16 +42,14 @@ fn park() -> MapFeature {
 #[test]
 fn a_map_renders_with_its_name_and_its_own_size() {
 	let tester = mount(|| {
-		view! {
-			<WiredMap
-				camera=camera()
-				width=320.0
-				height=200.0
-				features=vec![park()]
-				pins=vec![MapPin::new(london(), "You are here")]
-				label="A sketch map"
-			/>
-		}
+		WiredMap::builder()
+			.camera(camera())
+			.width(320.0)
+			.height(200.0)
+			.features(vec![park()])
+			.pins(vec![MapPin::new(london(), "You are here")])
+			.label("A sketch map")
+			.build()
 	});
 	let map = tester
 		.find(&Finder::aria_role(Role::Img, "A sketch map"))
@@ -61,7 +59,13 @@ fn a_map_renders_with_its_name_and_its_own_size() {
 
 #[test]
 fn a_map_without_a_label_has_no_image_role() {
-	let tester = mount(|| view! { <WiredMap camera=camera() width=320.0 height=200.0 /> });
+	let tester = mount(|| {
+		WiredMap::builder()
+			.camera(camera())
+			.width(320.0)
+			.height(200.0)
+			.build()
+	});
 	let surface = tester.surface();
 	let map = surface.root().expect("a committed root");
 	let aria = surface.props(map).aria();
@@ -75,20 +79,18 @@ fn a_pressable_pin_is_a_button_that_fires_its_callback() {
 	let counter = Arc::clone(&presses);
 	let mut tester = mount(move || {
 		let counter = Arc::clone(&counter);
-		view! {
-			<WiredMap
-				camera=camera()
-				width=320.0
-				height=200.0
-				pins=vec![
-					MapPin::new(london(), "Favourite cafe")
-						.with_category(PinCategory::Coffee)
-						.with_on_press(move || {
-							counter.fetch_add(1, Ordering::SeqCst);
-						}),
-				]
-			/>
-		}
+		WiredMap::builder()
+			.camera(camera())
+			.width(320.0)
+			.height(200.0)
+			.pins(vec![
+				MapPin::new(london(), "Favourite cafe")
+					.with_category(PinCategory::Coffee)
+					.with_on_press(move || {
+						counter.fetch_add(1, Ordering::SeqCst);
+					}),
+			])
+			.build()
 	});
 
 	tester
@@ -100,14 +102,12 @@ fn a_pressable_pin_is_a_button_that_fires_its_callback() {
 #[test]
 fn a_pin_shows_its_short_label() {
 	let tester = mount(|| {
-		view! {
-			<WiredMap
-				camera=camera()
-				width=320.0
-				height=200.0
-				pins=vec![MapPin::new(london(), "Market stall")]
-			/>
-		}
+		WiredMap::builder()
+			.camera(camera())
+			.width(320.0)
+			.height(200.0)
+			.pins(vec![MapPin::new(london(), "Market stall")])
+			.build()
 	});
 	let label = tester
 		.find(&Finder::text("Market stall"))
@@ -126,16 +126,15 @@ fn zoom_controls_propose_a_closer_and_further_zoom() {
 	let mut tester = mount(move || {
 		let current = *shared.lock().unwrap_or_else(PoisonError::into_inner);
 		let update = Arc::clone(&shared);
-		view! {
-			<View>
-				<WiredMapZoomControls
-					zoom=current
-					on_zoom=move |next: f64| {
-						*update.lock().unwrap_or_else(PoisonError::into_inner) = next;
-					}
-				/>
-			</View>
-		}
+		View().child(
+			WiredMapZoomControls::builder()
+				.zoom(current)
+				.on_zoom(move |next: f64| {
+					*update.lock().unwrap_or_else(PoisonError::into_inner) = next;
+				})
+				.build()
+				.into_view(),
+		)
 	});
 
 	tester
@@ -156,22 +155,28 @@ fn a_new_camera_rebuilds_the_pins() {
 	let mut tester = mount(move || {
 		let camera = *shared.lock().unwrap_or_else(PoisonError::into_inner);
 		let update = Arc::clone(&shared);
-		view! {
-			<View>
-				<WiredMap
-					camera=camera
-					width=320.0
-					height=200.0
-					pins=vec![MapPin::new(LatLng::new(51.5090, -0.1250), "Corner shop")]
-				/>
-				<WiredMapZoomControls
-					zoom=camera.zoom
-					on_zoom=move |next: f64| {
+		View()
+			.child(
+				WiredMap::builder()
+					.camera(camera)
+					.width(320.0)
+					.height(200.0)
+					.pins(vec![MapPin::new(
+						LatLng::new(51.5090, -0.1250),
+						"Corner shop",
+					)])
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredMapZoomControls::builder()
+					.zoom(camera.zoom)
+					.on_zoom(move |next: f64| {
 						update.lock().unwrap_or_else(PoisonError::into_inner).zoom = next;
-					}
-				/>
-			</View>
-		}
+					})
+					.build()
+					.into_view(),
+			)
 	});
 	let finder = Finder::aria_role(Role::Img, "Corner shop");
 	let before = tester.find(&finder).expect("the pin").frame;
@@ -190,16 +195,15 @@ fn zoom_controls_stop_at_the_camera_limits() {
 	let mut tester = mount(move || {
 		let current = *shared.lock().unwrap_or_else(PoisonError::into_inner);
 		let update = Arc::clone(&shared);
-		view! {
-			<View>
-				<WiredMapZoomControls
-					zoom=current
-					on_zoom=move |next: f64| {
-						*update.lock().unwrap_or_else(PoisonError::into_inner) = next;
-					}
-				/>
-			</View>
-		}
+		View().child(
+			WiredMapZoomControls::builder()
+				.zoom(current)
+				.on_zoom(move |next: f64| {
+					*update.lock().unwrap_or_else(PoisonError::into_inner) = next;
+				})
+				.build()
+				.into_view(),
+		)
 	});
 	tester
 		.tap(&Finder::aria_role(Role::Button, "Zoom out"))
@@ -213,7 +217,12 @@ fn zoom_controls_stop_at_the_camera_limits() {
 #[test]
 fn a_map_with_no_features_or_pins_still_draws() {
 	let tester = mount(|| {
-		view! { <WiredMap camera=camera() width=200.0 height=120.0 label="Empty map" /> }
+		WiredMap::builder()
+			.camera(camera())
+			.width(200.0)
+			.height(120.0)
+			.label("Empty map")
+			.build()
 	});
 	tester
 		.find(&Finder::aria_role(Role::Img, "Empty map"))
@@ -222,13 +231,13 @@ fn a_map_with_no_features_or_pins_still_draws() {
 
 #[test]
 fn features_at_the_poles_and_across_the_antimeridian_build() {
-	let screen = view! {
-		<View>
-			<WiredMap
-				camera=Camera::new(LatLng::new(0.0, 180.0), 3.0)
-				width=320.0
-				height=200.0
-				features=vec![
+	let screen = View()
+		.child(
+			WiredMap::builder()
+				.camera(Camera::new(LatLng::new(0.0, 180.0), 3.0))
+				.width(320.0)
+				.height(200.0)
+				.features(vec![
 					MapFeature::area(vec![
 						LatLng::new(10.0, 179.0),
 						LatLng::new(10.0, -179.0),
@@ -236,16 +245,19 @@ fn features_at_the_poles_and_across_the_antimeridian_build() {
 					]),
 					MapFeature::route(vec![LatLng::new(90.0, 179.0), LatLng::new(-90.0, -179.0)]),
 					MapFeature::point(LatLng::new(90.0, 0.0)),
-				]
-			/>
-			<WiredMap
-				camera=Camera::new(london(), 13.0)
-				width=320.0
-				height=200.0
-				features=vec![MapFeature::area(vec![london(), london(), london()])]
-			/>
-		</View>
-	};
+				])
+				.build()
+				.into_view(),
+		)
+		.child(
+			WiredMap::builder()
+				.camera(Camera::new(london(), 13.0))
+				.width(320.0)
+				.height(200.0)
+				.features(vec![MapFeature::area(vec![london(), london(), london()])])
+				.build()
+				.into_view(),
+		);
 	screen
 		.validate()
 		.expect("every feature builds a valid tree");
@@ -254,43 +266,46 @@ fn features_at_the_poles_and_across_the_antimeridian_build() {
 #[test]
 fn every_seed_draws_without_overflowing() {
 	for seed in [i64::MIN, -1, 0, i64::MAX] {
-		let screen = view! {
-			<View>
-				<WiredMap
-					camera=camera()
-					width=320.0
-					height=200.0
-					seed=seed
-					features=vec![park()]
-					pins=vec![MapPin::new(london(), "Pin")]
-				/>
-				<WiredMapZoomControls zoom=3.0 seed=seed on_zoom=|_: f64| {} />
-			</View>
-		};
+		let screen = View()
+			.child(
+				WiredMap::builder()
+					.camera(camera())
+					.width(320.0)
+					.height(200.0)
+					.seed(seed)
+					.features(vec![park()])
+					.pins(vec![MapPin::new(london(), "Pin")])
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredMapZoomControls::builder()
+					.zoom(3.0)
+					.seed(seed)
+					.on_zoom(|_: f64| {})
+					.build()
+					.into_view(),
+			);
 		screen.validate().expect("every seed builds a valid tree");
 	}
 }
 
 #[test]
 fn plain_and_dark_paper_change_the_background() {
-	let plain = view! {
-		<WiredMap
-			camera=camera()
-			width=200.0
-			height=120.0
-			background=MapStyle::PLAIN
-			label="Plain map"
-		/>
-	};
-	let dark = view! {
-		<WiredMap
-			camera=camera()
-			width=200.0
-			height=120.0
-			background=MapStyle::DARK
-			label="Dark map"
-		/>
-	};
+	let plain = WiredMap::builder()
+		.camera(camera())
+		.width(200.0)
+		.height(120.0)
+		.background(MapStyle::PLAIN)
+		.label("Plain map")
+		.build();
+	let dark = WiredMap::builder()
+		.camera(camera())
+		.width(200.0)
+		.height(120.0)
+		.background(MapStyle::DARK)
+		.label("Dark map")
+		.build();
 	plain.validate().expect("plain paper");
 	dark.validate().expect("dark paper");
 }
@@ -298,11 +313,19 @@ fn plain_and_dark_paper_change_the_background() {
 #[test]
 #[should_panic(expected = "a map needs a positive, finite size")]
 fn a_map_rejects_a_size_it_cannot_draw_at() {
-	let _ = view! { <WiredMap camera=camera() width=f32::NAN height=200.0 /> };
+	let _ = WiredMap::builder()
+		.camera(camera())
+		.width(f32::NAN)
+		.height(200.0)
+		.build();
 }
 
 #[test]
 #[should_panic(expected = "zoom controls need a finite zoom and a positive step")]
 fn zoom_controls_reject_a_non_positive_step() {
-	let _ = view! { <WiredMapZoomControls zoom=3.0 step=0.0 on_zoom=|_: f64| {} /> };
+	let _ = WiredMapZoomControls::builder()
+		.zoom(3.0)
+		.step(0.0)
+		.on_zoom(|_: f64| {})
+		.build();
 }

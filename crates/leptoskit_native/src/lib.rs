@@ -30,12 +30,27 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "allocator")))]
+mod allocator;
 pub mod appearance;
+
+/// The native guest's allocator: free lists per size class over Rust's
+/// default, which spends a fifth of a rebuilt frame placing blocks.
+#[cfg(all(
+	target_arch = "wasm32",
+	feature = "allocator",
+	not(target_feature = "atomics")
+))]
+#[global_allocator]
+static ALLOCATOR: allocator::Allocator<std::alloc::System> =
+	allocator::Allocator::new(std::alloc::System);
+
 pub mod aria;
 pub mod asset;
 pub mod backend;
 pub mod components;
 pub mod controls;
+pub mod date_time;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod element;
@@ -46,7 +61,10 @@ pub mod gesture;
 pub mod splash;
 
 mod hash;
+mod keyed;
 mod links;
+mod local;
+mod memo;
 pub mod motion;
 pub mod overlay;
 pub mod props;
@@ -89,6 +107,7 @@ pub use controls::Progress;
 pub use controls::ProgressValue;
 pub use controls::RadioGroup;
 pub use controls::SliderState;
+pub use date_time::DateTimeError;
 pub use element::Element;
 pub use element::NativeEventSlot;
 pub use focus::FocusRequest;
@@ -119,6 +138,7 @@ pub use props::BorderWidths;
 pub use props::Capitalize;
 pub use props::Color;
 pub use props::EventOutcome;
+pub use props::FocusIndicator;
 pub use props::FontFamily;
 pub use props::FontWeight;
 pub use props::KeyPress;
@@ -129,6 +149,8 @@ pub use props::NativeEvent;
 pub use props::NativeKind;
 pub use props::NativeProps;
 pub use props::PropValue;
+pub use props::Rare;
+pub use props::RareProps;
 pub use props::ScrollOffset;
 pub use props::SharedTextMeasurer;
 pub use props::SubmitLabel;

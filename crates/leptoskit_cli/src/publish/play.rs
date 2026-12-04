@@ -450,8 +450,7 @@ mod tests {
 			Vec::<String>::new()
 		);
 
-		let old =
-			"android {\n    compileSdk = 35\n    defaultConfig {\n        targetSdk = 35\n        \
+		let old = "android {\n    compileSdk = 35\n    defaultConfig {\n        targetSdk = 35\n        \
 			 versionCode = 1\n    }\n}\n";
 		let problems = problems(old, Path::new("android/app/build.gradle.kts"));
 		assert_eq!(problems.len(), 3, "{problems:?}");

@@ -1,0 +1,30 @@
+call_as_app(leptoskit_notifications::Send {
+    idempotency_key: "weekly-summary".into(),
+    spec: leptoskit_notifications::SendSpec {
+        category: "summaries".into(),
+        title: "Your weekly summary".into(),
+        body: String::new(),
+        data: None,
+        visible_at: Some("2027-01-14T09:00:00Z".parse().expect("an RFC 3339 time")),
+        expires_at: Some("2027-01-15T09:00:00Z".parse().expect("an RFC 3339 time")),
+        options: leptoskit_notifications::MessageOptions {
+            kind: leptoskit_notifications::MessageKind::Notification,
+            priority: None,
+            image: None,
+            sound: None,
+            badge: None,
+            link: None,
+            collapse_key: None,
+            push_ttl: None,
+            android: None,
+            apple: None,
+            web: None,
+        },
+        variants: std::collections::BTreeMap::new(),
+        local_time: None,
+        label: None,
+    },
+    target: leptoskit_notifications::SendTarget::Everyone,
+    validate_only: false,
+})
+.await?

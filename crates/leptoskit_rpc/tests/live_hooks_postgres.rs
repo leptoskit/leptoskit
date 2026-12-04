@@ -16,5 +16,5 @@ async fn hooks_on_postgres() {
 		.await
 		.unwrap();
 	leptoskit_db::testing::create_tables(&db).await.unwrap();
-	live_hooks::hooks(db).await;
+	Box::pin(live_hooks::hooks(db)).await;
 }

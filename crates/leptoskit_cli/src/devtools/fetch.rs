@@ -58,15 +58,13 @@ impl Release {
 	/// This CLI's release, when it knows its archive's hash.
 	#[must_use]
 	pub fn current() -> Option<Self> {
-		expected_hash().map(|sha256| {
-			Self {
-				base: std::env::var(RELEASES_ENV)
-					.ok()
-					.filter(|base| !base.is_empty())
-					.unwrap_or_else(|| RELEASES.to_owned()),
-				version: env!("CARGO_PKG_VERSION").to_owned(),
-				sha256: sha256.to_owned(),
-			}
+		expected_hash().map(|sha256| Self {
+			base: std::env::var(RELEASES_ENV)
+				.ok()
+				.filter(|base| !base.is_empty())
+				.unwrap_or_else(|| RELEASES.to_owned()),
+			version: env!("CARGO_PKG_VERSION").to_owned(),
+			sha256: sha256.to_owned(),
 		})
 	}
 

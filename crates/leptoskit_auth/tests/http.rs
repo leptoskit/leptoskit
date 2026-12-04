@@ -22,16 +22,23 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 use http_body_util::BodyExt;
+use leptoskit_auth::Account;
+use leptoskit_auth::Activity;
 use leptoskit_auth::Auth;
 use leptoskit_auth::Device;
+use leptoskit_auth::DeviceKind;
+use leptoskit_auth::EdgeHeaders;
+use leptoskit_auth::EmailAddress;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Event;
+use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Limit;
 use leptoskit_auth::Limits;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::MfaStatus;
+use leptoskit_auth::Place;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::Session;
 use leptoskit_auth::SessionResponse;
@@ -77,8 +84,8 @@ async fn app(
 		)
 		.route(
 			"/visible-sessions",
-			get(|Extension(db): Extension<Db>| {
-				async move { Session::query().count(&db).await.unwrap().to_string() }
+			get(|Extension(db): Extension<Db>| async move {
+				Session::query().count(&db).await.unwrap().to_string()
 			}),
 		)
 		.route("/change", post(|| async { "changed" }))
@@ -283,26 +290,39 @@ fn native(method: &str, path: &str, access: Option<&str>, body: Option<Value>) -
 impl App {
 	/// Signs a native app in, returning its tokens.
 	async fn sign_in_native(&self, address: &str) -> Tokens {
+		self.sign_in_native_with(address, |builder| builder).await
+	}
+
+	/// Signs a native app in with requests `configure` adds headers to,
+	/// returning its tokens.
+	async fn sign_in_native_with(
+		&self,
+		address: &str,
+		configure: impl Fn(axum::http::request::Builder) -> axum::http::request::Builder,
+	) -> Tokens {
+		let call = |path: &str, body: Value| {
+			let (parts, body) = native("POST", path, None, Some(body)).into_parts();
+			let mut builder = Request::builder().method(parts.method).uri(parts.uri);
+
+			for (name, value) in &parts.headers {
+				builder = builder.header(name, value);
+			}
+
+			configure(builder).body(body).unwrap()
+		};
 		let sent = self
-			.send(native(
-				"POST",
-				"/auth/email/send",
-				None,
-				Some(json!({ "email": address })),
-			))
+			.send(call("/auth/email/send", json!({ "email": address })))
 			.await;
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let verified = self
-			.send(native(
-				"POST",
+			.send(call(
 				"/auth/email/verify",
-				None,
-				Some(json!({
+				json!({
 					"email": address,
 					"code": self.code(address),
 					"transport": "bearer",
 					"device_name": "Ada's iPhone",
-				})),
+				}),
 			))
 			.await;
 		assert_eq!(verified.status(), StatusCode::OK);
@@ -398,12 +418,12 @@ async fn a_browser_and_a_native_app_see_each_other_as_devices() {
 		.collect();
 	seen.sort_unstable();
 	assert_eq!(seen, [("Ada's iPhone", false), ("Unknown device", true)]);
-	let phone_id = devices
-		.iter()
-		.find(|device| !device.current)
-		.unwrap()
-		.session
-		.id;
+	let listed = devices.iter().find(|device| !device.current).unwrap();
+	// An app's session says it's an app, not which browser it is.
+	assert_eq!(listed.kind, DeviceKind::App);
+	assert_eq!(listed.os.as_deref(), Some("iOS"));
+	assert_eq!(listed.browser, None);
+	let phone_id = listed.session.id;
 
 	// The laptop ends the phone's session; its refresh token dies with it.
 	let revoked = app
@@ -894,6 +914,294 @@ async fn the_client_address_comes_from_the_peer_or_a_trusted_header() {
 			"{sent:?}"
 		);
 	}
+}
+
+/// A request from a browser at `ip`, with the edge's word on where that is.
+fn located(
+	method: &str,
+	path: &str,
+	ip: &str,
+	place: Option<(&str, &str)>,
+	cookie: Option<&str>,
+	body: Option<Value>,
+) -> Request<Body> {
+	let mut builder = browser(method, path, body.is_some())
+		.header(header::USER_AGENT, CHROME_ON_MAC)
+		.header("cf-connecting-ip", ip);
+
+	if let Some((city, country)) = place {
+		builder = builder
+			.header("cf-ipcity", city)
+			.header("cf-ipcountry", country);
+	}
+
+	if let Some(cookie) = cookie {
+		builder = builder.header(header::COOKIE, cookie);
+	}
+
+	with_body(builder, body)
+}
+
+const CHROME_ON_MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
+                             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+#[tokio::test]
+async fn devices_say_which_browser_and_roughly_where() {
+	let app = app(|builder| {
+		builder
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	let lagos = Some(("Lagos", "NG"));
+	let sent = app
+		.send(located(
+			"POST",
+			"/auth/email/send",
+			"203.0.113.9",
+			lagos,
+			None,
+			Some(json!({ "email": "ada@example.com" })),
+		))
+		.await;
+	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
+	let verified = app
+		.send(located(
+			"POST",
+			"/auth/email/verify",
+			"203.0.113.9",
+			lagos,
+			None,
+			Some(json!({ "email": "ada@example.com", "code": app.code("ada@example.com") })),
+		))
+		.await;
+	let cookie = session_cookie(&verified);
+	let devices = async |ip: &str, place: Option<(&str, &str)>| -> Device {
+		let listed: Vec<Device> = body(
+			app.send(located(
+				"GET",
+				"/auth/sessions",
+				ip,
+				place,
+				Some(&cookie),
+				None,
+			))
+			.await,
+		)
+		.await;
+		assert_eq!(listed.len(), 1);
+		listed.into_iter().next().unwrap()
+	};
+
+	let laptop = devices("203.0.113.9", lagos).await;
+	assert_eq!(laptop.session.device, "Chrome on macOS");
+	assert_eq!(laptop.browser.as_deref(), Some("Chrome"));
+	assert_eq!(laptop.browser_version.as_deref(), Some("131.0.0.0"));
+	assert_eq!(laptop.os.as_deref(), Some("macOS"));
+	assert_eq!(laptop.kind, DeviceKind::Desktop);
+	assert_eq!(laptop.ip_address.as_deref(), Some("203.0.113.9"));
+	assert_eq!(
+		laptop.place,
+		Place::new(Some("Lagos"), Some("NG")),
+		"the edge says where"
+	);
+
+	// Within the minute, a new address isn't noted yet.
+	let zurich = Some(("Z\u{fc}rich", "CH"));
+	let soon = devices("198.51.100.4", zurich).await;
+	assert_eq!(soon.ip_address.as_deref(), Some("203.0.113.9"));
+
+	// Once it's been a minute, the next request notes where it came from.
+	let a_while_ago = async || {
+		use leptoskit_db::Connection;
+
+		// Only the sqlite tests run here.
+		app.db
+			.system("test: age a session")
+			.execute(leptoskit_db::Statement {
+				sql: "UPDATE auth_sessions SET last_seen_at = ?1".into(),
+				args: vec![leptoskit_db::Value::Timestamp(
+					leptoskit_db::now() - chrono::TimeDelta::minutes(2),
+				)],
+			})
+			.await
+			.unwrap();
+	};
+	a_while_ago().await;
+	let moved = devices("198.51.100.4", zurich).await;
+	assert_eq!(moved.ip_address.as_deref(), Some("198.51.100.4"));
+	assert_eq!(moved.place, Place::new(Some("Z\u{fc}rich"), Some("CH")));
+
+	// A browser that has updated shows its new version.
+	a_while_ago().await;
+	let mut updated = located(
+		"GET",
+		"/auth/sessions",
+		"198.51.100.4",
+		zurich,
+		Some(&cookie),
+		None,
+	);
+	updated.headers_mut().insert(
+		header::USER_AGENT,
+		CHROME_ON_MAC.replace("131.0", "132.0").parse().unwrap(),
+	);
+	let listed: Vec<Device> = body(app.send(updated).await).await;
+	assert_eq!(listed[0].browser_version.as_deref(), Some("132.0.0.0"));
+	assert_eq!(listed[0].place, moved.place, "the same address stays put");
+
+	// An address the edge can't place clears the old place, so a city never
+	// names an address it wasn't seen at.
+	a_while_ago().await;
+	let unplaced = devices("192.0.2.44", None).await;
+	assert_eq!(unplaced.ip_address.as_deref(), Some("192.0.2.44"));
+	assert_eq!(unplaced.place, None);
+}
+
+#[tokio::test]
+async fn a_sign_in_from_a_new_device_on_a_new_network_is_emailed() {
+	let app = app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	// Signs Ada in from `ip`, in `place`, with the device cookie `device`
+	// if the browser has one, and returns the device cookie it keeps.
+	let sign_in = async |ip: &str, place: Option<(&str, &str)>, device: Option<&str>| {
+		let cookie = device.map(|key| format!("__Host-device={key}"));
+		let response = app
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				place,
+				cookie.as_deref(),
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		set_cookies(&response)
+			.into_iter()
+			.find_map(|cookie| {
+				let (pair, attributes) = cookie.split_once(';')?;
+				let key = pair.strip_prefix("__Host-device=")?;
+				assert!(attributes.contains("Max-Age=34560000"), "{attributes}");
+				Some(key.to_owned())
+			})
+			.expect("a device cookie")
+	};
+	let notices = || {
+		app.mailbox
+			.messages()
+			.into_iter()
+			.filter(|mail| mail.subject.contains("New sign-in"))
+			.collect::<Vec<_>>()
+	};
+
+	// The account's first sign-in is nobody's news.
+	let laptop = sign_in("203.0.113.9", Some(("Lagos", "NG")), None).await;
+	assert!(notices().is_empty());
+
+	// The same browser keeps its key, wherever it goes.
+	let again = sign_in("198.51.100.4", Some(("Z\u{fc}rich", "CH")), Some(&laptop)).await;
+	assert_eq!(again, laptop);
+	assert!(notices().is_empty());
+
+	// A new browser, on a network or in a city the account has used, is
+	// likely a new laptop at home or at work.
+	let home = sign_in("203.0.113.77", None, None).await;
+	assert_ne!(home, laptop, "a new browser gets its own key");
+	sign_in("192.0.2.5", Some(("Z\u{fc}rich", "CH")), None).await;
+	assert!(notices().is_empty());
+
+	// A new browser on a new network is worth an email.
+	sign_in("100.64.9.9", Some(("Paris", "FR")), None).await;
+	let notices = notices();
+	assert_eq!(notices.len(), 1);
+	assert_eq!(notices[0].to, "ada@example.com");
+	assert!(
+		notices[0]
+			.subject
+			.ends_with("New sign-in from Chrome 131 on macOS"),
+		"{}",
+		notices[0].subject
+	);
+	assert!(
+		notices[0].text.contains("near Paris, FR (100.64.9.9)"),
+		"{}",
+		notices[0].text
+	);
+
+	// An app can turn the email off.
+	let quiet = self::app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.new_sign_in_notices(false)
+	})
+	.await;
+	for ip in ["203.0.113.9", "100.64.9.9"] {
+		let response = quiet
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				None,
+				None,
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+	}
+	assert!(quiet.mailbox.messages().is_empty());
+}
+
+#[tokio::test]
+async fn a_native_app_is_known_by_its_name_and_agent() {
+	let app = app(|builder| builder.client_ip_header("CF-Connecting-IP")).await;
+	let from = |ip: &'static str| {
+		move |builder: axum::http::request::Builder| builder.header("cf-connecting-ip", ip)
+	};
+	app.sign_in_native_with("ada@example.com", from("203.0.113.9"))
+		.await;
+	// The same app somewhere new.
+	app.sign_in_native_with("ada@example.com", from("198.51.100.4"))
+		.await;
+	let notices = || {
+		app.mailbox
+			.messages()
+			.into_iter()
+			.filter(|mail| mail.subject.contains("New sign-in"))
+			.count()
+	};
+	assert_eq!(notices(), 0);
+
+	// A browser on yet another network is new.
+	let sent = app
+		.send(located(
+			"POST",
+			"/auth/email/send",
+			"100.64.9.9",
+			None,
+			None,
+			Some(json!({ "email": "ada@example.com" })),
+		))
+		.await;
+	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
+	let verified = app
+		.send(located(
+			"POST",
+			"/auth/email/verify",
+			"100.64.9.9",
+			None,
+			None,
+			Some(json!({ "email": "ada@example.com", "code": app.code("ada@example.com") })),
+		))
+		.await;
+	assert_eq!(verified.status(), StatusCode::OK);
+	assert_eq!(notices(), 1);
 }
 
 /// Every `Set-Cookie` a response sends, as `name=value`.
@@ -1764,4 +2072,312 @@ async fn a_delegated_request_is_the_granting_persons_from_any_site() {
 	let app = router.oneshot(post_to("/app")).await.unwrap();
 	assert_eq!(app.status(), StatusCode::OK);
 	assert_eq!(text(app).await, "worker");
+}
+
+/// Puts every session's sign-in, and any step-up, `minutes` in the past.
+async fn age_sign_ins(db: &Db, minutes: i64) {
+	use leptoskit_db::Connection;
+
+	db.system("test: age sign-ins")
+		.execute(leptoskit_db::Statement {
+			sql: "UPDATE auth_sessions SET authenticated_at = ?1, mfa_at = CASE WHEN mfa_at IS \
+			      NULL THEN NULL ELSE ?1 END"
+				.into(),
+			args: vec![leptoskit_db::Value::Timestamp(
+				leptoskit_db::now() - chrono::TimeDelta::minutes(minutes),
+			)],
+		})
+		.await
+		.unwrap();
+}
+
+/// Keeps the account of `keep@example.com`, as an app keeps the last owner
+/// of a team until someone else owns it.
+struct KeepOne;
+
+impl leptoskit_auth::OnDeleteAccount for KeepOne {
+	async fn on_delete_account(
+		tx: &leptoskit_db::Tx,
+		account: leptoskit_db::Id<Account>,
+	) -> leptoskit_auth::Result<()> {
+		let address = EmailAddress::query()
+			.filter(|email| email.account_id.eq(account))
+			.first(tx)
+			.await?
+			.map(|email| email.address.to_string());
+
+		if address.as_deref() == Some("keep@example.com") {
+			return Err(leptoskit_auth::AuthError::delete_refused(
+				"hand your teams to someone else first",
+			));
+		}
+
+		Ok(())
+	}
+}
+
+#[tokio::test]
+async fn people_delete_their_own_account_once_they_prove_its_them() {
+	let app = app(leptoskit_auth::AuthBuilder::on_delete_account::<KeepOne>).await;
+	let delete = async |cookie: &str| {
+		app.call("POST", "/auth/account/delete", None, Some(cookie))
+			.await
+	};
+	let laptop = app.sign_in("ada@example.com").await;
+	let phone = app.sign_in("ada@example.com").await;
+	let bob = app.sign_in("bob@example.com").await;
+
+	// A sign-in from an hour ago isn't proof enough.
+	age_sign_ins(&app.db, 60).await;
+	let stale = delete(&laptop).await;
+	assert_eq!(stale.status(), StatusCode::FORBIDDEN);
+	let stale: ErrorResponse = body(stale).await;
+	assert_eq!(stale.error, "reauthenticate");
+
+	// One from just now is.
+	let fresh = app.sign_in("ada@example.com").await;
+	let deleted = delete(&fresh).await;
+	assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+	assert!(
+		set_cookies(&deleted)
+			.iter()
+			.any(|cookie| cookie.starts_with("__Host-session=;") && cookie.contains("Max-Age=0")),
+		"{:?}",
+		set_cookies(&deleted)
+	);
+	for (cookie, status) in [
+		(&laptop, StatusCode::UNAUTHORIZED),
+		(&phone, StatusCode::UNAUTHORIZED),
+		(&fresh, StatusCode::UNAUTHORIZED),
+		(&bob, StatusCode::OK),
+	] {
+		assert_eq!(
+			app.call("GET", "/me", None, Some(cookie)).await.status(),
+			status
+		);
+	}
+
+	// Its methods and history went with it; one entry says it went.
+	let system = app.db.system("test");
+	assert_eq!(Account::query().count(&system).await.unwrap(), 1);
+	assert_eq!(EmailAddress::query().count(&system).await.unwrap(), 1);
+	let deleted = Event::query()
+		.filter(|event| event.kind.eq(EventKind::AccountDeleted))
+		.all(&system)
+		.await
+		.unwrap();
+	assert_eq!(deleted.len(), 1);
+	assert_eq!(deleted[0].account_id, None);
+	assert_eq!(
+		Event::query()
+			.filter(|event| event.kind.eq(EventKind::SignedIn))
+			.count(&system)
+			.await
+			.unwrap(),
+		1,
+		"only Bob's sign-in is left"
+	);
+	let goodbye = app.mailbox.latest_to("ada@example.com").unwrap();
+	assert!(
+		goodbye.subject.ends_with("Your account was deleted"),
+		"{}",
+		goodbye.subject
+	);
+
+	// The app can say no, and nothing goes.
+	let keep = app.sign_in("keep@example.com").await;
+	let refused = delete(&keep).await;
+	assert_eq!(refused.status(), StatusCode::CONFLICT);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "delete_refused");
+	assert_eq!(refused.message, "hand your teams to someone else first");
+	assert_eq!(
+		app.call("GET", "/me", None, Some(&keep)).await.status(),
+		StatusCode::OK
+	);
+
+	// Signing up again starts afresh.
+	let again = app.sign_in("ada@example.com").await;
+	let history: Vec<Activity> =
+		body(app.call("GET", "/auth/activity", None, Some(&again)).await).await;
+	let kinds = history.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds, [EventKind::SignedIn, EventKind::SignedUp]);
+}
+
+#[tokio::test]
+async fn an_account_with_a_second_factor_steps_up_to_delete_itself() {
+	let app = app(|builder| builder).await;
+	let cookie = app.sign_in("ada@example.com").await;
+	let codes = browser_turns_on(&app, &cookie).await;
+	let laptop = browser_second_step(&app, &codes).await;
+
+	// Signing in with two steps a while ago isn't enough.
+	age_sign_ins(&app.db, 60).await;
+	let refused = app
+		.call("POST", "/auth/account/delete", None, Some(&laptop))
+		.await;
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "step_up_required");
+
+	let stepped_up = app
+		.call(
+			"POST",
+			"/auth/step-up",
+			Some(json!({ "code": codes[2] })),
+			Some(&laptop),
+		)
+		.await;
+	assert_eq!(stepped_up.status(), StatusCode::OK);
+	let laptop = session_cookie(&stepped_up);
+	let deleted = app
+		.call("POST", "/auth/account/delete", None, Some(&laptop))
+		.await;
+	assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+	assert_eq!(
+		Account::query()
+			.count(&app.db.system("test"))
+			.await
+			.unwrap(),
+		0
+	);
+}
+
+#[tokio::test]
+async fn an_app_can_keep_people_from_deleting_their_own_account() {
+	let app = app(|builder| builder.account_deletion(false)).await;
+	let cookie = app.sign_in("ada@example.com").await;
+	let refused = app
+		.call("POST", "/auth/account/delete", None, Some(&cookie))
+		.await;
+	assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "unsupported");
+	assert_eq!(
+		app.call("GET", "/me", None, Some(&cookie)).await.status(),
+		StatusCode::OK
+	);
+
+	// Nobody signed in deletes nothing.
+	let anonymous = app.call("POST", "/auth/account/delete", None, None).await;
+	assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn recent_activity_says_what_happened_and_from_where() {
+	let app = app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	let sign_in = async |ip: &str, place: Option<(&str, &str)>| {
+		let response = app
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				place,
+				None,
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		session_cookie(&response)
+	};
+	let activity = async |cookie: &str, query: &str| -> Vec<Activity> {
+		let response = app
+			.call("GET", &format!("/auth/activity{query}"), None, Some(cookie))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		body(response).await
+	};
+
+	let laptop = sign_in("203.0.113.9", Some(("Lagos", "NG"))).await;
+	sign_in("198.51.100.4", None).await;
+	let bob = app.sign_in("bob@example.com").await;
+
+	// Newest first: two sign-ins, and the sign-up that came with the first.
+	let listed = activity(&laptop, "").await;
+	let kinds = listed.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(
+		kinds,
+		[
+			EventKind::SignedIn,
+			EventKind::SignedIn,
+			EventKind::SignedUp
+		]
+	);
+	assert_eq!(listed[0].ip_address.as_deref(), Some("198.51.100.4"));
+	assert_eq!(listed[0].place, None);
+	let first = &listed[1];
+	assert_eq!(first.browser.as_deref(), Some("Chrome"));
+	assert_eq!(first.browser_version.as_deref(), Some("131.0.0.0"));
+	assert_eq!(first.os.as_deref(), Some("macOS"));
+	assert_eq!(first.ip_address.as_deref(), Some("203.0.113.9"));
+	assert_eq!(first.place, Place::new(Some("Lagos"), Some("NG")));
+	assert!(listed[0].at >= first.at);
+
+	// Each person sees only their own.
+	let bobs = activity(&bob, "").await;
+	assert_eq!(bobs.len(), 2);
+	let response = app
+		.call(
+			"GET",
+			&format!("/auth/activity?before={}", listed[0].id),
+			None,
+			Some(&bob),
+		)
+		.await;
+	assert_eq!(response.status(), StatusCode::NOT_FOUND);
+	assert_eq!(
+		app.call("GET", "/auth/activity", None, None).await.status(),
+		StatusCode::UNAUTHORIZED
+	);
+
+	// Fifty at a time, then the ones before the last.
+	let me: leptoskit_db::Id<Account> = text(app.call("GET", "/me", None, Some(&laptop)).await)
+		.await
+		.parse()
+		.unwrap();
+	let system = app.db.system("test");
+	for _ in 0..55 {
+		use leptoskit_db::Connection;
+
+		// The tables' own writes are the crate's, so the test writes SQL.
+		system
+			.execute(leptoskit_db::Statement {
+				sql: "INSERT INTO auth_events (id, account_id, kind, created_at) VALUES (?1, ?2, \
+				      'code_sent', ?3)"
+					.into(),
+				args: vec![
+					leptoskit_db::Value::Uuid(leptoskit_db::Id::<Event>::new().uuid()),
+					leptoskit_db::Value::Uuid(me.uuid()),
+					leptoskit_db::Value::Timestamp(leptoskit_db::now()),
+				],
+			})
+			.await
+			.unwrap();
+	}
+	let page = activity(&laptop, "").await;
+	assert_eq!(page.len(), 50);
+	assert!(page.iter().all(|entry| entry.kind == EventKind::CodeSent));
+	let rest = activity(&laptop, &format!("?before={}", page[49].id)).await;
+	let kinds = rest.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds.len(), 8);
+	assert_eq!(
+		kinds[5..],
+		[
+			EventKind::SignedIn,
+			EventKind::SignedIn,
+			EventKind::SignedUp
+		]
+	);
+	assert!(page.iter().chain(&rest).all(|entry| {
+		page.iter()
+			.chain(&rest)
+			.filter(|other| other.id == entry.id)
+			.count() == 1
+	}));
 }

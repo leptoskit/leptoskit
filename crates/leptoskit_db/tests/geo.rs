@@ -401,45 +401,43 @@ async fn every_kind_of_shape_round_trips() {
 
 #[tokio::test]
 async fn shapes_nest_in_one_statement() {
-	on_both(|db| {
-		async move {
-			let ada = owner(&db, "ada").await;
-			let mut gallery = place(&db, ada, "gallery", trafalgar()).await;
-			gallery.spot = Some(Geo::new(point!(x: 530_000.0, y: 180_000.0)));
-			gallery.save(&db).await.unwrap();
-			place(
-				&db,
-				ada,
-				"museum",
-				Geography(point!(x: -0.1270, y: 51.5194)),
-			)
-			.await;
+	on_both(|db| async move {
+		let ada = owner(&db, "ada").await;
+		let mut gallery = place(&db, ada, "gallery", trafalgar()).await;
+		gallery.spot = Some(Geo::new(point!(x: 530_000.0, y: 180_000.0)));
+		gallery.save(&db).await.unwrap();
+		place(
+			&db,
+			ada,
+			"museum",
+			Geography(point!(x: -0.1270, y: 51.5194)),
+		)
+		.await;
 
-			let holdings: Holdings = Owner::query()
-				.filter(|owner| owner.id.eq(ada))
-				.shape()
-				.one(&db)
-				.await
-				.unwrap();
-			assert_eq!(
-				holdings,
-				Holdings {
-					name: "ada".into(),
-					places: vec![
-						Spot {
-							name: "gallery".into(),
-							location: trafalgar(),
-							spot: Some(Geo::new(point!(x: 530_000.0, y: 180_000.0))),
-						},
-						Spot {
-							name: "museum".into(),
-							location: Geography(point!(x: -0.1270, y: 51.5194)),
-							spot: None,
-						},
-					],
-				}
-			);
-		}
+		let holdings: Holdings = Owner::query()
+			.filter(|owner| owner.id.eq(ada))
+			.shape()
+			.one(&db)
+			.await
+			.unwrap();
+		assert_eq!(
+			holdings,
+			Holdings {
+				name: "ada".into(),
+				places: vec![
+					Spot {
+						name: "gallery".into(),
+						location: trafalgar(),
+						spot: Some(Geo::new(point!(x: 530_000.0, y: 180_000.0))),
+					},
+					Spot {
+						name: "museum".into(),
+						location: Geography(point!(x: -0.1270, y: 51.5194)),
+						spot: None,
+					},
+				],
+			}
+		);
 	})
 	.await;
 }
@@ -579,35 +577,33 @@ fn fixtures() -> Vec<Fixture> {
 
 #[tokio::test]
 async fn the_fixture_suite_agrees_on_both_databases() {
-	on_both(|db| {
-		async move {
-			for (name, shape) in plots() {
-				NewPlot {
-					name: name.into(),
-					shape: grid(shape.clone()),
-					indexed: grid(shape),
-				}
-				.insert(&db)
-				.await
-				.unwrap();
+	on_both(|db| async move {
+		for (name, shape) in plots() {
+			NewPlot {
+				name: name.into(),
+				shape: grid(shape.clone()),
+				indexed: grid(shape),
 			}
+			.insert(&db)
+			.await
+			.unwrap();
+		}
 
-			for fixture in fixtures() {
-				for indexed in [false, true] {
-					let found = Plot::query()
-						.filter(|plots| (fixture.query)(plots, indexed))
-						.all(&db)
-						.await
-						.unwrap_or_else(|error| panic!("{}: {error}", fixture.name));
-					assert_eq!(
-						names(&found, |plot| &plot.name),
-						fixture.expected,
-						"{} on {} ({})",
-						fixture.name,
-						db.dialect(),
-						if indexed { "indexed" } else { "unindexed" }
-					);
-				}
+		for fixture in fixtures() {
+			for indexed in [false, true] {
+				let found = Plot::query()
+					.filter(|plots| (fixture.query)(plots, indexed))
+					.all(&db)
+					.await
+					.unwrap_or_else(|error| panic!("{}: {error}", fixture.name));
+				assert_eq!(
+					names(&found, |plot| &plot.name),
+					fixture.expected,
+					"{} on {} ({})",
+					fixture.name,
+					db.dialect(),
+					if indexed { "indexed" } else { "unindexed" }
+				);
 			}
 		}
 	})
@@ -874,19 +870,17 @@ async fn nearest_and_spatial_reads_are_recorded() {
 }
 
 async fn index_contents(db: &Db, table: &str, column: &str) -> (i64, i64) {
-	let count = |sql: String| {
-		async move {
-			match db
-				.fetch(Statement {
-					sql,
-					args: Vec::new(),
-				})
-				.await
-				.unwrap()[0][0]
-			{
-				Value::Int(count) => count,
-				ref other => panic!("{other:?}"),
-			}
+	let count = |sql: String| async move {
+		match db
+			.fetch(Statement {
+				sql,
+				args: Vec::new(),
+			})
+			.await
+			.unwrap()[0][0]
+		{
+			Value::Int(count) => count,
+			ref other => panic!("{other:?}"),
 		}
 	};
 	(
@@ -1055,20 +1049,16 @@ async fn coordinates_and_validity_are_checked_everywhere() {
 			let gallery = place(&db, ada, "gallery", trafalgar()).await;
 
 			let bytes = match db.dialect() {
-				Dialect::Sqlite => {
-					leptoskit_db::geo::encode_gpkg(
-						&Geometry::MultiPolygon(MultiPolygon(vec![bow_tie])),
-						4326,
-					)
-					.unwrap()
-				}
-				Dialect::Postgres => {
-					leptoskit_db::geo::encode_ewkb(
-						&Geometry::MultiPolygon(MultiPolygon(vec![bow_tie])),
-						4326,
-					)
-					.unwrap()
-				}
+				Dialect::Sqlite => leptoskit_db::geo::encode_gpkg(
+					&Geometry::MultiPolygon(MultiPolygon(vec![bow_tie])),
+					4326,
+				)
+				.unwrap(),
+				Dialect::Postgres => leptoskit_db::geo::encode_ewkb(
+					&Geometry::MultiPolygon(MultiPolygon(vec![bow_tie])),
+					4326,
+				)
+				.unwrap(),
 			};
 
 			let sql = match db.dialect() {
@@ -1218,19 +1208,17 @@ async fn postgis_operations_run_on_postgres_and_fail_on_sqlite() {
 
 #[tokio::test]
 async fn audit_and_raw_reads_see_the_same_shape_on_both() {
-	on_both(|db| {
-		async move {
-			let ada = owner(&db, "ada").await;
-			place(&db, ada, "gallery", trafalgar()).await;
-			let entries = leptoskit_db::AuditEntry::for_table::<Place>()
-				.all(&db.system("reading the log"))
-				.await
-				.unwrap();
-			assert_eq!(entries.len(), 1);
-			let after = entries[0].after.as_ref().unwrap().0.clone();
-			let location = after["location"].clone();
-			assert!(location.is_string(), "{location}");
-		}
+	on_both(|db| async move {
+		let ada = owner(&db, "ada").await;
+		place(&db, ada, "gallery", trafalgar()).await;
+		let entries = leptoskit_db::AuditEntry::for_table::<Place>()
+			.all(&db.system("reading the log"))
+			.await
+			.unwrap();
+		assert_eq!(entries.len(), 1);
+		let after = entries[0].after.as_ref().unwrap().0.clone();
+		let location = after["location"].clone();
+		assert!(location.is_string(), "{location}");
 	})
 	.await;
 }
@@ -1276,14 +1264,12 @@ fn spec() -> impl Strategy<Value = Spec> {
 		(-20_000..20_000, -20_000..20_000),
 		prop::option::of((0..200, 0..200)),
 	)
-		.prop_map(|(owner, public, deleted, at, spot)| {
-			Placed {
-				owner,
-				public,
-				deleted,
-				at,
-				spot,
-			}
+		.prop_map(|(owner, public, deleted, at, spot)| Placed {
+			owner,
+			public,
+			deleted,
+			at,
+			spot,
 		});
 	let ask = prop_oneof![
 		((-20_000..20_000, -20_000..20_000), 0.0..2_500.0)

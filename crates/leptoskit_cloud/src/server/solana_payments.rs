@@ -1843,14 +1843,12 @@ fn evaluate_synced_item(
 		delegation.terms.amount,
 		accounts.get(&target.subscriber_ata),
 	) {
-		Ok(token) => {
-			SolanaSyncState::Active {
-				period_end,
-				cancel_at_period_end,
-				token_balance: token.amount,
-				delegated_amount: token.delegated_amount,
-			}
-		}
+		Ok(token) => SolanaSyncState::Active {
+			period_end,
+			cancel_at_period_end,
+			token_balance: token.amount,
+			delegated_amount: token.delegated_amount,
+		},
 		Err(error) => {
 			let reason = match error {
 				SolanaBillingError::TokenAccountNotFound(_) => {
@@ -1871,12 +1869,10 @@ fn evaluate_synced_item(
 				SolanaBillingError::InsufficientDelegatedAllowance {
 					required,
 					available,
-				} => {
-					SolanaCollectabilityIssue::InsufficientDelegatedAllowance {
-						required,
-						available,
-					}
-				}
+				} => SolanaCollectabilityIssue::InsufficientDelegatedAllowance {
+					required,
+					available,
+				},
 				_ => SolanaCollectabilityIssue::InvalidTokenAccountData,
 			};
 			SolanaSyncState::CollectabilityIssue {
@@ -2664,7 +2660,7 @@ mod tests {
 					.iter()
 					.enumerate()
 					.map(|(i, _)| {
-						if i % 2 == 0 {
+						if i.is_multiple_of(2) {
 							json!({
 								"owner": state.owner,
 								"lamports": 100 + i as u64,
@@ -2693,29 +2689,23 @@ mod tests {
 			"sendTransaction" => {
 				state.log.lock().await.push((method, 1));
 				match body["params"][0].as_str() {
-					Some("trigger_rpc_err") => {
-						(
-							StatusCode::OK,
-							Json(
-								json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32002, "message": "Transaction simulation failed"}}),
-							),
-						)
-					}
+					Some("trigger_rpc_err") => (
+						StatusCode::OK,
+						Json(
+							json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32002, "message": "Transaction simulation failed"}}),
+						),
+					),
 					Some("trigger_http_500") => {
 						(StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})))
 					}
-					Some("trigger_bad_result") => {
-						(
-							StatusCode::OK,
-							Json(json!({"jsonrpc": "2.0", "id": 1, "result": "not-a-64-byte-sig"})),
-						)
-					}
-					_ => {
-						(
-							StatusCode::OK,
-							Json(json!({"jsonrpc": "2.0", "id": 1, "result": state.sig})),
-						)
-					}
+					Some("trigger_bad_result") => (
+						StatusCode::OK,
+						Json(json!({"jsonrpc": "2.0", "id": 1, "result": "not-a-64-byte-sig"})),
+					),
+					_ => (
+						StatusCode::OK,
+						Json(json!({"jsonrpc": "2.0", "id": 1, "result": state.sig})),
+					),
 				}
 			}
 			_ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({}))),

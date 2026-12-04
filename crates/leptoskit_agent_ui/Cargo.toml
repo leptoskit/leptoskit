@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_agent_ui"
-version.workspace = true
+version = "0.4.0"
 authors.workspace = true
 categories = ["gui", "parser-implementations"]
 edition.workspace = true
@@ -14,9 +14,9 @@ description = "Interfaces an AI agent writes at runtime: Markdown with component
 
 [dependencies]
 leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_yoga = { workspace = true }
 markdown = { workspace = true }
-reactive_graph = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }

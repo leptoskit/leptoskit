@@ -193,17 +193,13 @@ fn edge(line: &str, secrets: &[String], edge: Edge) -> Option<usize> {
 		.filter_map(|secret| {
 			(MIN_SECRET..secret.len())
 				.rev()
-				.filter(|&length| {
-					match edge {
-						Edge::Start => secret.is_char_boundary(secret.len() - length),
-						Edge::End => secret.is_char_boundary(length),
-					}
+				.filter(|&length| match edge {
+					Edge::Start => secret.is_char_boundary(secret.len() - length),
+					Edge::End => secret.is_char_boundary(length),
 				})
-				.find(|&length| {
-					match edge {
-						Edge::Start => line.starts_with(&secret[secret.len() - length..]),
-						Edge::End => line.ends_with(&secret[..length]),
-					}
+				.find(|&length| match edge {
+					Edge::Start => line.starts_with(&secret[secret.len() - length..]),
+					Edge::End => line.ends_with(&secret[..length]),
 				})
 		})
 		.max()

@@ -22,6 +22,7 @@ pub(crate) mod desktop;
 mod guest_profile;
 mod harmonyos;
 mod lock;
+mod machine_code;
 mod manifest;
 mod platforms;
 mod project;
@@ -193,8 +194,7 @@ impl Target {
 		matches!(
 			self,
 			Self::Macos
-				| Self::Ios
-				| Self::IosSimulator
+				| Self::Ios | Self::IosSimulator
 				| Self::Android
 				| Self::AndroidX86_64
 				| Self::Quest
@@ -366,7 +366,7 @@ fn workspace_hosts_for(
 			lock = Some(lock::acquire(root)?);
 		}
 
-		project::registrant(root, config, &registry, target)?;
+		project::registrant(root, config, &registry, target, None)?;
 		hosts.written.push(path);
 	}
 
@@ -479,6 +479,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 		&bundle_dir,
 	)?;
 	write_capabilities(&generated.join("capabilities.json"), &contract)?;
+	package_bridge_machine_code(&root, &registry, target, release, &bundle_dir)?;
 
 	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
 		write_assets(&root, &config, target, &bundle_dir, release, &contract)?;
@@ -552,6 +553,30 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	Ok(())
 }
 
+/// Compiles the guest to machine code for a host that loads it through
+/// `leptoskit_bridge_ffi`, when the build packages it
+/// ([`machine_code::bridge_package`]), before the host compiles: its
+/// registrant embeds the file. A guest the compiler refuses gets an empty
+/// file, which the app treats as no machine code. Every other build
+/// removes the file an earlier one wrote.
+fn package_bridge_machine_code(
+	root: &Path,
+	registry: &registry::Registry,
+	target: Target,
+	release: bool,
+	bundle_dir: &Path,
+) -> Result<()> {
+	machine_code::remove(&generated_dir(root, target).join("app.cwasm"))?;
+
+	if let Some(package) = machine_code::bridge_package(root, registry, target, release)
+		&& !machine_code::write(&bundle_dir.join("app.wasm"), &package, target)?
+	{
+		std::fs::write(&package, []).with_context(|| format!("write {}", package.display()))?;
+	}
+
+	Ok(())
+}
+
 /// Builds a release signed for its store, and checks that it is.
 fn build_signed(
 	root: &Path,
@@ -614,11 +639,9 @@ fn run_bundle(out: &str, target: Option<Target>) -> Result<()> {
 	config.ensure_application_root()?;
 	let target = target
 		.map_or_else(
-			|| {
-				match config.app.default_platform {
-					Platform::Native => Ok(legacy_target(&root, &config)),
-					platform => Target::from_platform(platform),
-				}
+			|| match config.app.default_platform {
+				Platform::Native => Ok(legacy_target(&root, &config)),
+				platform => Target::from_platform(platform),
 			},
 			Ok,
 		)
@@ -774,9 +797,10 @@ fn host_library_command(
 	Ok(host)
 }
 
-/// The features a host build turns on: the plugins', and the `DevTools`
-/// agent's in a debug build that `leptoskit dev` runs with a hub. Release
-/// builds never get the agent (plan D4).
+/// The features a host build turns on: the plugins', the `DevTools`
+/// agent's in a debug build that `leptoskit dev` runs with a hub, and the
+/// one that runs the guest as machine code in a build that packages it.
+/// Release builds never get the agent (plan D4).
 fn host_features(
 	registry: &registry::Registry,
 	target: Target,
@@ -784,6 +808,10 @@ fn host_features(
 	devtools: bool,
 ) -> Vec<String> {
 	let mut features = registry.host_features.clone();
+
+	if let Some(feature) = machine_code::bridge_feature(registry, target, release) {
+		features.push(feature.to_owned());
+	}
 
 	if devtools
 		&& !release
@@ -1263,11 +1291,9 @@ fn hidden(name: &std::ffi::OsStr) -> bool {
 fn assets_destination(root: &Path, target: Target) -> PathBuf {
 	match target {
 		Target::Linux | Target::Windows => generated_dir(root, target).join("app").join(ASSETS),
-		Target::Harmonyos | Target::HarmonyosX86_64 => {
-			harmonyos::harmonyos_host_dir(root, target)
-				.join("entry/src/main/resources/rawfile")
-				.join(ASSETS)
-		}
+		Target::Harmonyos | Target::HarmonyosX86_64 => harmonyos::harmonyos_host_dir(root, target)
+			.join("entry/src/main/resources/rawfile")
+			.join(ASSETS),
 		_ => generated_dir(root, target).join("mobile").join(ASSETS),
 	}
 }
@@ -1345,11 +1371,12 @@ fn write_assets(
 
 /// Builds the native ABI guest without a platform shell or JavaScript glue.
 /// The guest always compiles for release — it is interpreted by wasmi, where a
-/// debug build is both slower and larger — with [`bundle.optimize`] picking
-/// the profile exactly as it does for the web client. `wasm-opt -Oz` runs
-/// only when the enclosing build is a release build, like the web client, and
-/// warns rather than fails when binaryen is missing: a machine that only
-/// builds for devices still prepares, bundles, and debugs native apps.
+/// debug build is both slower and larger — and a release build compiles it
+/// for speed whatever [`bundle.optimize`] says (see [`guest_profile`]).
+/// `wasm-opt` runs only when the enclosing build is a release build, like the
+/// web client, and warns rather than fails when binaryen is missing: a
+/// machine that only builds for devices still prepares, bundles, and debugs
+/// native apps.
 #[allow(clippy::too_many_arguments)]
 fn bundle(
 	root: &Path,
@@ -1510,19 +1537,15 @@ fn release_arguments(config: &LeptoskitConfig, host: bool) -> (String, Vec<Strin
 	match &config.bundle.cargo_profile {
 		Some(profile) => (profile.clone(), vec!["--profile".into(), profile.clone()]),
 
-		None if config.bundle.optimize == Optimize::Smallest && host => {
-			(
-				crate::wasm::HOST_SMALLEST_PROFILE.into(),
-				profile_arguments(crate::wasm::HOST_SMALLEST_PROFILE),
-			)
-		}
+		None if config.bundle.optimize == Optimize::Smallest && host => (
+			crate::wasm::HOST_SMALLEST_PROFILE.into(),
+			profile_arguments(crate::wasm::HOST_SMALLEST_PROFILE),
+		),
 
-		None if config.bundle.optimize == Optimize::Smallest => {
-			(
-				crate::wasm::SMALLEST_PROFILE.into(),
-				profile_arguments(crate::wasm::SMALLEST_PROFILE),
-			)
-		}
+		None if config.bundle.optimize == Optimize::Smallest => (
+			crate::wasm::SMALLEST_PROFILE.into(),
+			profile_arguments(crate::wasm::SMALLEST_PROFILE),
+		),
 
 		_ => ("release".into(), vec!["--release".into()]),
 	}
@@ -1985,21 +2008,20 @@ mod tests {
 			Platform::Windows,
 			Platform::Ios,
 		];
-		let registry = |target: Target| {
-			registry::Registry {
-				package: format!("app_{}", target.platform()),
-				plugins: Vec::new(),
-				support: Vec::new(),
-				bridge: root.join("bridge"),
-				target: root.join("target"),
-				host_features: vec![
-					"leptoskit_bridge_ffi/async-host".into(),
-					format!("leptoskit_plugin_{}/async-host", target.platform()),
-				],
-				devtools_feature: None,
-				missing: Vec::new(),
-				scene3d: false,
-			}
+		let registry = |target: Target| registry::Registry {
+			package: format!("app_{}", target.platform()),
+			plugins: Vec::new(),
+			support: Vec::new(),
+			bridge: root.join("bridge"),
+			target: root.join("target"),
+			host_features: vec![
+				"leptoskit_bridge_ffi/async-host".into(),
+				format!("leptoskit_plugin_{}/async-host", target.platform()),
+			],
+			devtools_feature: None,
+			compiled_feature: None,
+			missing: Vec::new(),
+			scene3d: false,
 		};
 		// Windows has a host crate but doesn't build here, the terminal isn't
 		// enabled, and iOS has no host crate.
@@ -2786,6 +2808,7 @@ mod tests {
 			target: PathBuf::from("target"),
 			host_features: vec!["leptoskit_bridge_ffi/async-host".into()],
 			devtools_feature: Some("leptoskit_bridge_ffi/devtools".into()),
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -3013,6 +3036,56 @@ mod tests {
 		}
 	}
 
+	/// Release builds for Android and macOS run the guest as machine code,
+	/// when the bridge can; debug builds and every other bridge host
+	/// interpret it.
+	#[test]
+	fn only_android_and_macos_releases_package_the_guest_as_machine_code() {
+		let root = Path::new("/app");
+		let mut registry = host_registry();
+		let compiled = |registry: &registry::Registry, target, release| {
+			host_features(registry, target, release, false)
+				.contains(&"leptoskit_bridge_ffi/compiled".to_owned())
+		};
+
+		for target in [
+			Target::Android,
+			Target::AndroidX86_64,
+			Target::Wearos,
+			Target::Quest,
+			Target::Macos,
+		] {
+			assert!(compiled(&registry, target, true), "{target:?}");
+			assert!(!compiled(&registry, target, false), "{target:?} debug");
+			assert_eq!(
+				machine_code::bridge_package(root, &registry, target, true),
+				Some(generated_dir(root, target).join("app.cwasm"))
+			);
+			assert_eq!(
+				machine_code::bridge_package(root, &registry, target, false),
+				None
+			);
+		}
+
+		for target in [Target::Ios, Target::IosSimulator, Target::Harmonyos] {
+			assert!(!compiled(&registry, target, true), "{target:?}");
+			assert_eq!(
+				machine_code::bridge_package(root, &registry, target, true),
+				None
+			);
+		}
+
+		registry.compiled_feature = None;
+		assert!(
+			!compiled(&registry, Target::Android, true),
+			"an older bridge interprets the guest"
+		);
+		assert_eq!(
+			machine_code::bridge_package(root, &registry, Target::Android, true),
+			None
+		);
+	}
+
 	fn host_registry() -> registry::Registry {
 		registry::Registry {
 			package: "app_host".into(),
@@ -3022,6 +3095,7 @@ mod tests {
 			target: PathBuf::from("target"),
 			host_features: vec!["leptoskit_bridge_ffi/async-host".into()],
 			devtools_feature: Some("leptoskit_bridge_ffi/devtools".into()),
+			compiled_feature: Some("leptoskit_bridge_ffi/compiled".into()),
 			missing: Vec::new(),
 			scene3d: false,
 		}

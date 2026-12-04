@@ -27,7 +27,7 @@ pub struct Account {
 }
 
 /// An email address an account has proved it receives mail at.
-#[table(name = "emails", pack = "auth")]
+#[table(name = "emails", pack = "auth", index(account_id))]
 #[policy(select, |email, cx| email.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct EmailAddress {
 	pub id: Id<Self>,
@@ -63,7 +63,13 @@ pub enum Aal {
 /// A browser holds one token, in a cookie. A native app holds two: a
 /// short-lived access token it sends with each request, and a refresh token
 /// that trades for a new pair and works once.
-#[table(name = "sessions", pack = "auth", public, live)]
+#[table(
+	name = "sessions",
+	pack = "auth",
+	public,
+	live,
+	index(account_id, created_at)
+)]
 #[policy(select, |session, cx| session.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct Session {
 	pub id: Id<Self>,
@@ -101,6 +107,24 @@ pub struct Session {
 	/// What signed in, such as "Firefox on macOS", for the list of devices.
 	#[db(max_len = 200)]
 	pub device: String,
+	/// The `User-Agent` it was last used with, which the list of devices
+	/// reads the browser, its version, and the operating system from.
+	#[db(max_len = 512, private)]
+	pub user_agent: Option<String>,
+	/// The IP address it was last used from.
+	#[db(max_len = 45, private)]
+	pub ip_address: Option<String>,
+	/// The city that address was in, when the server knew.
+	#[db(max_len = 100, private)]
+	pub city: Option<String>,
+	/// That address's country, as its ISO 3166-1 alpha-2 code.
+	#[db(max_len = 2, private)]
+	pub country: Option<String>,
+	/// The browser's device key, which it keeps in a cookie across its
+	/// sign-ins, so a new browser can be told from one that signed in
+	/// before. `None` for a native app.
+	#[db(secret)]
+	pub device_hash: Option<Vec<u8>>,
 	/// When it was signed out or revoked.
 	pub revoked_at: Option<Timestamp>,
 	#[db(created_at)]
@@ -143,6 +167,10 @@ pub enum Purpose {
 	/// account: password sign-in for it waits until this expires. Its
 	/// subject is the address.
 	PasswordPause,
+	/// A code sent to an address the signed-in account is adding. Its
+	/// subject is the account, and its secret covers the address too, so
+	/// the code proves only that address, for only that account.
+	AddEmail,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -267,11 +295,22 @@ pub enum EventKind {
 	/// a password was paused for a while, and its owner emailed. Other ways
 	/// to sign in still work.
 	PasswordPaused,
+	/// An email address was added, after a code sent to it came back.
+	EmailAdded,
+	/// An email address was removed.
+	EmailRemoved,
+	/// Another address became the one the account's mail goes to.
+	PrimaryEmailChanged,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
 /// credentials.
-#[table(name = "events", pack = "auth", index(created_at))]
+#[table(
+	name = "events",
+	pack = "auth",
+	index(created_at),
+	index(account_id, created_at)
+)]
 #[policy(select, |event, cx| event.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct Event {
 	pub id: Id<Self>,
@@ -286,6 +325,12 @@ pub struct Event {
 	pub ip: Option<String>,
 	#[db(max_len = 512, private)]
 	pub user_agent: Option<String>,
+	/// The city the request came from, when the server knew.
+	#[db(max_len = 100, private)]
+	pub city: Option<String>,
+	/// Its country, as its ISO 3166-1 alpha-2 code.
+	#[db(max_len = 2, private)]
+	pub country: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

@@ -5,9 +5,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use futures::lock::Mutex;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ReadSignal;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::ReadSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 use crate::MemoryStorage;
 use crate::Storage;
@@ -154,13 +154,12 @@ where
 					.map_err(AsyncStorageError::Backend)?;
 				self.initial.clone()
 			}
-			Operation::Reload => {
-				self.storage
-					.get_async(self.key.clone())
-					.await
-					.map_err(AsyncStorageError::Backend)?
-					.unwrap_or_else(|| self.initial.clone())
-			}
+			Operation::Reload => self
+				.storage
+				.get_async(self.key.clone())
+				.await
+				.map_err(AsyncStorageError::Backend)?
+				.unwrap_or_else(|| self.initial.clone()),
 		};
 
 		if self.value.try_set(next).is_some() {

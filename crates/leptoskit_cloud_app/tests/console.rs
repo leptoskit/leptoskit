@@ -174,11 +174,9 @@ impl Console {
 					leptoskit_cloud::server::DnsOverHttps::new("https://dns.invalid/dns-query")
 						.expect("a resolver"),
 				),
-				github: github.then(|| {
-					OAuthApp {
-						client_id: "github-client".to_owned(),
-						client_secret: "github-secret".to_owned(),
-					}
+				github: github.then(|| OAuthApp {
+					client_id: "github-client".to_owned(),
+					client_secret: "github-secret".to_owned(),
 				}),
 				google: None,
 				default_region: DEFAULT_REGION.to_owned(),
@@ -195,6 +193,8 @@ impl Console {
 				client_ip_header: None,
 				shipping: ShippingSettings::default(),
 				invite_only,
+				trial: None,
+				environment_variables: leptoskit_cloud::server::EnvironmentSnapshot::default(),
 				dev: None,
 			},
 		)

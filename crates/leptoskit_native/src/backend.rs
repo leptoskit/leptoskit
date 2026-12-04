@@ -25,15 +25,16 @@ pub enum Mutation {
 		id: NodeId,
 		/// The widget kind.
 		kind: NativeKind,
-		/// The initial properties.
-		props: NativeProps,
+		/// The initial properties, boxed so that the small mutations (layout,
+		/// insert, remove, delete) do not take a whole set of props' space.
+		props: Box<NativeProps>,
 	},
 	/// Updates a widget's properties.
 	UpdateProps {
 		/// The id of the widget.
 		id: NodeId,
-		/// The full replacement properties.
-		props: NativeProps,
+		/// The full replacement properties, boxed as in `Create`.
+		props: Box<NativeProps>,
 	},
 	/// Updates a widget's frame after layout.
 	UpdateLayout {
@@ -121,8 +122,8 @@ impl MutationList {
 	}
 
 	/// The widget this batch moves keyboard focus to: the last one created
-	/// or updated with a [`focus_request`](NativeProps::focus_request) that
-	/// the batch does not also delete.
+	/// or updated with a [`focus_request`](crate::RareProps::focus_request)
+	/// that the batch does not also delete.
 	///
 	/// The surface sends a request with the commit that makes it and leaves
 	/// it out of every later one, so a backend moves focus here once it has
@@ -350,10 +351,10 @@ impl NativeBackend for HeadlessBackend {
 	#[cfg(feature = "serde")]
 	fn limit_mutation_log(&mut self, bytes: usize) {
 		if let Some(budget) = &mut self.log_budget {
-			budget.restrict(bytes);
+			budget.restrict(bytes, &self.log);
 		} else {
 			let mut budget = limits::LogBudget::new(bytes);
-			budget.admit(&self.log);
+			budget.admit(&[], &self.log);
 			self.log_budget = Some(budget);
 		}
 	}
@@ -374,7 +375,7 @@ impl NativeBackend for HeadlessBackend {
 	fn apply(&mut self, mutations: &MutationList) {
 		#[cfg(feature = "serde")]
 		if let Some(budget) = &mut self.log_budget
-			&& !budget.admit(mutations.mutations())
+			&& !budget.admit(&self.log, mutations.mutations())
 		{
 			return;
 		}
@@ -389,7 +390,7 @@ impl NativeBackend for HeadlessBackend {
 	fn apply_owned(&mut self, mutations: MutationList) {
 		#[cfg(feature = "serde")]
 		if let Some(budget) = &mut self.log_budget
-			&& !budget.admit(mutations.mutations())
+			&& !budget.admit(&self.log, mutations.mutations())
 		{
 			return;
 		}
@@ -407,14 +408,14 @@ impl NativeBackend for HeadlessBackend {
 		self.log.push(Mutation::Create {
 			id,
 			kind,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		});
 	}
 
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
 		self.log.push(Mutation::UpdateProps {
 			id,
-			props: props.clone(),
+			props: Box::new(props.clone()),
 		});
 	}
 

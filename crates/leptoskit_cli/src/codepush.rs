@@ -47,16 +47,14 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			platform,
 			mandatory,
 			signing_key,
-		} => {
-			release(
-				&from,
-				&store,
-				&channel,
-				platform,
-				mandatory,
-				signing_key.as_deref(),
-			)
-		}
+		} => release(
+			&from,
+			&store,
+			&channel,
+			platform,
+			mandatory,
+			signing_key.as_deref(),
+		),
 		CodepushCommand::Keygen { out, approver } => keygen(&out, approver),
 		CodepushCommand::Approve {
 			release,
@@ -73,15 +71,13 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 		} => {
 			let target = match (release, version, build) {
 				(Some(path), ..) => approvals::Target::Container(path),
-				(None, Some(version), Some(build)) => {
-					approvals::Target::Store {
-						store,
-						channel,
-						platform,
-						version,
-						build,
-					}
-				}
+				(None, Some(version), Some(build)) => approvals::Target::Store {
+					store,
+					channel,
+					platform,
+					version,
+					build,
+				},
 				_ => anyhow::bail!("pass --release <PATH>, or --version and --build"),
 			};
 
@@ -287,10 +283,8 @@ fn load_key(
 	missing: impl FnOnce() -> String,
 ) -> Result<ReleaseSigningKey> {
 	let encoded = match path {
-		Some(path) => {
-			std::fs::read_to_string(path)
-				.with_context(|| format!("could not read the {what} {path}"))?
-		}
+		Some(path) => std::fs::read_to_string(path)
+			.with_context(|| format!("could not read the {what} {path}"))?,
 		None => std::env::var(variable).map_err(|_| anyhow::anyhow!(missing()))?,
 	};
 

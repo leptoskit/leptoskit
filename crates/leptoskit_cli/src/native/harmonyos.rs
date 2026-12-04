@@ -58,12 +58,12 @@ fn generate_plugins(host: &Path, registry: &Registry) -> Result<()> {
 	let selected: Vec<_> = registry
 		.implementations(Target::Harmonyos)?
 		.into_iter()
-		.filter_map(|(index, plugin, implementation)| {
-			match implementation.native() {
+		.filter_map(
+			|(index, plugin, implementation)| match implementation.native() {
 				Some(&Implementation::ArkTs { ty }) => Some((index, plugin, ty)),
 				_ => None,
-			}
-		})
+			},
+		)
 		.collect();
 
 	for &(index, plugin, kind) in &selected {
@@ -417,6 +417,7 @@ mod tests {
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -538,6 +539,7 @@ mod tests {
 			target: root.join("target"),
 			host_features: vec![],
 			devtools_feature: None,
+			compiled_feature: None,
 			missing: Vec::new(),
 			scene3d: false,
 		};

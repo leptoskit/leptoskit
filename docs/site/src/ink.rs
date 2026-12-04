@@ -65,14 +65,12 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 				"circle" => pen.ellipse(60.0, 60.0, 112.0, 112.0),
 				"rule" => pen.line(4.0, 6.0, 596.0, 6.0),
 				"edge" => pen.line(6.0, 4.0, 6.0, 596.0),
-				"underline" => {
-					pen.curve(&[
-						Point::new(3.0, 28.0),
-						Point::new(70.0, 25.0),
-						Point::new(140.0, 28.0),
-						Point::new(197.0, 23.0),
-					])
-				}
+				"underline" => pen.curve(&[
+					Point::new(3.0, 28.0),
+					Point::new(70.0, 25.0),
+					Point::new(140.0, 28.0),
+					Point::new(197.0, 23.0),
+				]),
 				_ => pen.rectangle(4.0, 4.0, width - 8.0, height - 8.0),
 			};
 

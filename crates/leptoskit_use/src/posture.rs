@@ -4,9 +4,9 @@ pub use leptoskit_plugin_posture::Hinge;
 pub use leptoskit_plugin_posture::LayoutMode;
 pub use leptoskit_plugin_posture::Posture;
 pub use leptoskit_plugin_posture::Region;
-use reactive_graph::computed::Memo;
-use reactive_graph::prelude::*;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::Memo;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::prelude::*;
 
 /// Reactive fold state derived from a host-supplied [`Posture`].
 ///

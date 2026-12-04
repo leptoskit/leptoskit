@@ -1,3 +1,4 @@
+use leptoskit_reactive::prelude::*;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,8 +11,6 @@ use futures::task::noop_waker;
 use leptoskit_use::AsyncState;
 use leptoskit_use::use_async_state;
 use parking_lot::Mutex;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 
 /// One fetch implementation shared by every scenario so the hook has a single
 /// generic instantiation in this binary: each call takes the next scripted

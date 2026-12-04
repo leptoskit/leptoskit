@@ -611,8 +611,7 @@ fn a_notifications_image_runs_the_clusters_hub_and_tells_its_worker() {
 	);
 	let dns = find("NetworkPolicy", "notifications-dns", "kube-system");
 	assert_eq!(
-		dns["spec"]["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"]
-			["kubernetes.io/metadata.name"],
+		dns["spec"]["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
 		"leptoskit-notifications"
 	);
 
@@ -1023,8 +1022,7 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		"RuntimeDefault"
 	);
 	assert_eq!(
-		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]
-			["allowPrivilegeEscalation"],
+		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]["allowPrivilegeEscalation"],
 		false
 	);
 	assert_eq!(
@@ -1113,4 +1111,81 @@ fn web_assets_public_url_wires_traefik_cdn_build_worker_and_tofu_r2_domain() {
 		tf["output"]["web_assets_public_url"]["value"],
 		"https://assets.example.com"
 	);
+}
+
+#[test]
+fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() {
+	// Single-shard baseline omits --postgres-shard flags and shard secrets.
+	let baseline = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let baseline_docs: Vec<Value> = addons::generate(&baseline)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let baseline_worker = baseline_docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "cluster-worker")
+		.expect("baseline cluster-worker");
+	let baseline_args: Vec<&str> =
+		baseline_worker["spec"]["template"]["spec"]["containers"][0]["args"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|v| v.as_str().unwrap())
+			.collect();
+	assert!(!baseline_args.contains(&"--postgres-shard"));
+
+	// Multi-shard (shards = 4) wires shared-2..shared-4 args, env vars, CA
+	// mounts, and required-secrets entries consistently.
+	let scale = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
+	let files = addons::generate(&scale).unwrap();
+	let eu1_docs: Vec<Value> = files
+		.iter()
+		.filter(|(path, _)| path.starts_with("eu/eu-1/addons/"))
+		.map(|(_, content)| serde_json::from_str(content).unwrap())
+		.collect();
+	assert_cluster_secret_inventory("eu/eu-1", &eu1_docs);
+
+	let worker = eu1_docs
+		.iter()
+		.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "cluster-worker")
+		.expect("scale-1m cluster-worker StatefulSet");
+	let container = &worker["spec"]["template"]["spec"]["containers"][0];
+	let args: Vec<&str> = container["args"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|v| v.as_str().unwrap())
+		.collect();
+	let env = container["env"].as_array().unwrap();
+	let mounts = container["volumeMounts"].as_array().unwrap();
+
+	for shard in 2..=4 {
+		let name = format!("shared-{shard}");
+		let ca_arg = format!("{name}=/etc/leptoskit/postgres-ca-{name}/ca.crt");
+		let env_name = format!("LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_SHARED_{shard}");
+		let secret_name = format!("cluster-worker-postgres-{name}");
+		assert!(
+			args.windows(2)
+				.any(|w| w == ["--postgres-shard", name.as_str()]),
+			"missing --postgres-shard {name} in {args:?}"
+		);
+		assert!(
+			args.windows(2)
+				.any(|w| w == ["--postgres-shard-ca", ca_arg.as_str()]),
+			"missing --postgres-shard-ca {ca_arg} in {args:?}"
+		);
+		assert!(
+			env.iter().any(|e| {
+				e["name"] == env_name && e["valueFrom"]["secretKeyRef"]["name"] == secret_name
+			}),
+			"missing env {env_name} -> {secret_name}"
+		);
+		assert!(
+			mounts
+				.iter()
+				.any(|m| m["name"] == format!("postgres-ca-{name}")),
+			"missing CA mount for {name}"
+		);
+	}
 }

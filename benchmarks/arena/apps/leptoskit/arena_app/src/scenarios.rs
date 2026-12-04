@@ -38,12 +38,10 @@ pub async fn launch(arena: Arena) {
 
 	match host.scenario().await {
 		Ok(None) => arena.update(|model| model.screen = Screen::Home),
-		Ok(Some(id)) => {
-			match Scenario::parse(&id) {
-				Some(scenario) => run(host, arena, scenario).await,
-				None => arena.update(|model| fail(model, format!("unknown scenario `{id}`"))),
-			}
-		}
+		Ok(Some(id)) => match Scenario::parse(&id) {
+			Some(scenario) => run(host, arena, scenario).await,
+			None => arena.update(|model| fail(model, format!("unknown scenario `{id}`"))),
+		},
 		Err(error) => arena.update(|model| fail(model, error)),
 	}
 }
@@ -128,7 +126,7 @@ async fn mount(host: Host, arena: &Arena) -> Result<Report, String> {
 		);
 		update.push(
 			step(host, arena, Change::Labels, |cards| {
-				for card in cards.iter().filter(|card| card.number % 10 == 0) {
+				for card in cards.iter().filter(|card| card.number.is_multiple_of(10)) {
 					card.marked.set(true);
 				}
 			})
@@ -148,8 +146,8 @@ async fn mount(host: Host, arena: &Arena) -> Result<Report, String> {
 	}
 	report.note(
 		"timed from the state change to the next display-frame callback after the native widgets \
-		 were updated (CADisplayLink, Choreographer, or requestAnimationFrame), read back on the \
-		 host clock; leptoskit has no after-commit or after-frame hook of its own",
+		 were updated (CADisplayLink, Choreographer, GTK's frame clock, or requestAnimationFrame), \
+		 read back on the host clock; leptoskit has no after-commit or after-frame hook of its own",
 	);
 	report.note(
 		"the row check reads the element tree the guest committed; the guest cannot read native \
@@ -226,13 +224,11 @@ async fn step(
 /// titles.
 fn check_cards(arena: &Arena) -> Result<(), String> {
 	let expected = match &arena.read().screen {
-		Screen::Cards(cards) => {
-			cards
-				.get()
-				.iter()
-				.map(routes::cards::title)
-				.collect::<Vec<_>>()
-		}
+		Screen::Cards(cards) => cards
+			.get()
+			.iter()
+			.map(routes::cards::title)
+			.collect::<Vec<_>>(),
 		_ => return Err("mount lost its cards".to_owned()),
 	};
 
@@ -336,7 +332,8 @@ async fn ticker(host: Host, arena: &Arena) -> Result<Report, String> {
 	if cfg!(feature = "native") {
 		report.note(
 			"frames come from leptoskit::guest::next_frame, which the host resolves from \
-			 CADisplayLink or Choreographer and renders within the same callback",
+			 CADisplayLink, Choreographer, or GTK's frame clock and renders within the same \
+			 callback",
 		);
 	}
 

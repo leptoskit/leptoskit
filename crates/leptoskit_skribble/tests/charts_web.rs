@@ -30,15 +30,15 @@ fn candles() -> Vec<Candle> {
 
 #[test]
 fn a_candlestick_chart_keeps_its_size_and_ink() {
-	let html = html(view! {
-		<WiredCandlestickChart
-			candles=candles()
-			width=320.0
-			height=200.0
-			show_volume=true
-			label="Price in US dollars"
-		/>
-	});
+	let html = html(
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(320.0)
+			.height(200.0)
+			.show_volume(true)
+			.label("Price in US dollars")
+			.build(),
+	);
 	assert!(
 		html.contains("aria-label=\"Price in US dollars\""),
 		"{html}"
@@ -62,7 +62,13 @@ fn a_candlestick_chart_keeps_its_size_and_ink() {
 
 #[test]
 fn ink_follows_dark_mode_through_its_text_colour() {
-	let html = html(view! { <WiredCandlestickChart candles=candles() width=240.0 height=140.0 /> });
+	let html = html(
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(240.0)
+			.height(140.0)
+			.build(),
+	);
 	assert!(html.contains("text-[#267755]"), "rising ink: {html}");
 	assert!(
 		html.contains("dark:text-[#85c7a0]"),
@@ -73,27 +79,38 @@ fn ink_follows_dark_mode_through_its_text_colour() {
 
 #[test]
 fn an_unlabelled_chart_is_hidden_from_assistive_technology() {
-	let html = html(view! { <WiredCandlestickChart candles=candles() width=240.0 height=140.0 /> });
+	let html = html(
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(240.0)
+			.height(140.0)
+			.build(),
+	);
 	assert!(!html.contains("role=\"img\""), "{html}");
 	assert!(html.contains("aria-hidden=\"true\""), "{html}");
 }
 
 #[test]
 fn line_and_bar_charts_server_render() {
-	let line = html(view! {
-		<WiredLineChart series=vec![1.0, 3.0, 2.0, 5.0] width=240.0 height=120.0 label="Revenue" />
-	});
+	let line = html(
+		WiredLineChart::builder()
+			.series(vec![1.0, 3.0, 2.0, 5.0])
+			.width(240.0)
+			.height(120.0)
+			.label("Revenue")
+			.build(),
+	);
 	assert!(line.contains("aria-label=\"Revenue\""), "{line}");
 	assert!(line.contains("viewBox=\"0 0 240 120\""), "{line}");
 
-	let bars = html(view! {
-		<WiredBarChart
-			bars=vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)]
-			width=240.0
-			height=140.0
-			label="Weekday change"
-		/>
-	});
+	let bars = html(
+		WiredBarChart::builder()
+			.bars(vec![("Mon".to_owned(), 4.0), ("Tue".to_owned(), -1.0)])
+			.width(240.0)
+			.height(140.0)
+			.label("Weekday change")
+			.build(),
+	);
 	assert!(bars.contains("aria-label=\"Weekday change\""), "{bars}");
 	assert!(bars.contains(">Mon<"), "a visible bar label: {bars}");
 	assert!(bars.contains(">Tue<"), "a visible bar label: {bars}");
@@ -102,34 +119,42 @@ fn line_and_bar_charts_server_render() {
 #[test]
 fn the_same_seed_is_byte_stable() {
 	let chart = || {
-		view! {
-			<WiredCandlestickChart
-				candles=candles()
-				width=320.0
-				height=200.0
-				overlays=vec![
-					Overlay::Sma(2),
-					Overlay::Bollinger {
-						period: 2,
-						deviations: 2.0,
-					},
-				]
-				show_volume=true
-				seed=7
-				label="Stable"
-			/>
-		}
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(320.0)
+			.height(200.0)
+			.overlays(vec![
+				Overlay::Sma(2),
+				Overlay::Bollinger {
+					period: 2,
+					deviations: 2.0,
+				},
+			])
+			.show_volume(true)
+			.seed(7)
+			.label("Stable")
+			.build()
 	};
 	assert_eq!(html(chart()), html(chart()));
 }
 
 #[test]
 fn a_different_seed_draws_different_ink() {
-	let first = html(view! {
-		<WiredCandlestickChart candles=candles() width=320.0 height=200.0 seed=1 />
-	});
-	let second = html(view! {
-		<WiredCandlestickChart candles=candles() width=320.0 height=200.0 seed=2 />
-	});
+	let first = html(
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(320.0)
+			.height(200.0)
+			.seed(1)
+			.build(),
+	);
+	let second = html(
+		WiredCandlestickChart::builder()
+			.candles(candles())
+			.width(320.0)
+			.height(200.0)
+			.seed(2)
+			.build(),
+	);
 	assert_ne!(first, second);
 }

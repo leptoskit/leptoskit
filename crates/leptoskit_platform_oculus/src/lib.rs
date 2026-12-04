@@ -73,12 +73,10 @@ impl PlatformExtension for Oculus {
 					"image",
 				]
 				.into_iter()
-				.map(|kind| {
-					WidgetCapability {
-						kind: kind.into(),
-						support: "partial".into(),
-						note: Some("planned for a foreign-headless Quest panel".into()),
-					}
+				.map(|kind| WidgetCapability {
+					kind: kind.into(),
+					support: "partial".into(),
+					note: Some("planned for a foreign-headless Quest panel".into()),
 				})
 				.collect(),
 				plugins: PluginHostCapabilities {

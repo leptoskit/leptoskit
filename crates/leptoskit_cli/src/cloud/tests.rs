@@ -113,21 +113,19 @@ fn cloud_origin_validation() {
 fn cloud_refresh_is_serialized_and_rotation_is_stored() {
 	let refreshes = Arc::new(Mutex::new(0));
 	let recorded = Arc::clone(&refreshes);
-	let server = server(move |path, authorization, body| {
-		match path {
-			"/identity/token" => {
-				assert!(body.contains("refresh_token=known-refresh"));
-				*recorded.lock().unwrap() += 1;
-				json_response(
-					json!({ "access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600 }),
-				)
-			}
-			"/rpc/organizations" => {
-				assert_eq!(authorization, "Bearer new-access");
-				json_response(json!([]))
-			}
-			_ => axum::http::StatusCode::NOT_FOUND.into_response(),
+	let server = server(move |path, authorization, body| match path {
+		"/identity/token" => {
+			assert!(body.contains("refresh_token=known-refresh"));
+			*recorded.lock().unwrap() += 1;
+			json_response(
+				json!({ "access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600 }),
+			)
 		}
+		"/rpc/organizations" => {
+			assert_eq!(authorization, "Bearer new-access");
+			json_response(json!([]))
+		}
+		_ => axum::http::StatusCode::NOT_FOUND.into_response(),
 	});
 	let directory = private_directory();
 	let store = Store::new(directory.path(), &server.url);
@@ -162,18 +160,14 @@ fn cloud_refreshes_once_after_unauthorized_and_ci_token_never_touches_storage() 
 			.unwrap()
 			.push((path.to_owned(), authorization.to_owned()));
 		match path {
-			"/identity/token" => {
-				json_response(
-					json!({"access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600}),
-				)
-			}
-			"/rpc/organizations" if authorization == "Bearer known-access" => {
-				(
-					axum::http::StatusCode::UNAUTHORIZED,
-					"ServerError|sign_in_required: denied",
-				)
-					.into_response()
-			}
+			"/identity/token" => json_response(
+				json!({"access_token": "new-access", "refresh_token": "rotated-refresh", "expires_in": 3600}),
+			),
+			"/rpc/organizations" if authorization == "Bearer known-access" => (
+				axum::http::StatusCode::UNAUTHORIZED,
+				"ServerError|sign_in_required: denied",
+			)
+				.into_response(),
 			"/rpc/organizations" => json_response(json!([])),
 			_ => axum::http::StatusCode::NOT_FOUND.into_response(),
 		}
@@ -330,25 +324,19 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 					.into_response();
 			}
 			match *count {
-				1 => {
-					(
-						axum::http::StatusCode::BAD_REQUEST,
-						axum::Json(json!({ "error": "authorization_pending" })),
-					)
-						.into_response()
-				}
-				2 => {
-					(
-						axum::http::StatusCode::BAD_REQUEST,
-						axum::Json(json!({ "error": "slow_down" })),
-					)
-						.into_response()
-				}
-				_ => {
-					json_response(
-						json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
-					)
-				}
+				1 => (
+					axum::http::StatusCode::BAD_REQUEST,
+					axum::Json(json!({ "error": "authorization_pending" })),
+				)
+					.into_response(),
+				2 => (
+					axum::http::StatusCode::BAD_REQUEST,
+					axum::Json(json!({ "error": "slow_down" })),
+				)
+					.into_response(),
+				_ => json_response(
+					json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
+				),
 			}
 		});
 		*origin.lock().unwrap() = server.url.clone();
@@ -406,6 +394,18 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			"organizations",
 			json!({}),
 			json!([organization.clone()]),
+		),
+		(
+			vec!["org", "rename", "team", "--slug", "crew"],
+			"rename_organization",
+			json!({"organization": "team", "slug": "crew", "name": null}),
+			organization.clone(),
+		),
+		(
+			vec!["org", "rename", "team", "--name", "Crew"],
+			"rename_organization",
+			json!({"organization": "team", "slug": null, "name": "Crew"}),
+			organization.clone(),
 		),
 		(
 			vec!["org", "create", "Team"],
@@ -1021,11 +1021,9 @@ fn cloud_publish_uploads_the_project_once_follows_the_log_and_prints_the_report(
 					"expires_at": "2026-11-18T00:00:00Z",
 				}}))
 			}
-			"/rpc/complete_upload" => {
-				json_response(
-					json!({"digest": digest, "size": 1, "verified_at": "2026-11-18T00:00:00Z", "expires_at": "2026-11-18T00:00:00Z"}),
-				)
-			}
+			"/rpc/complete_upload" => json_response(
+				json!({"digest": digest, "size": 1, "verified_at": "2026-11-18T00:00:00Z", "expires_at": "2026-11-18T00:00:00Z"}),
+			),
 			"/rpc/publish" => {
 				assert_eq!(
 					body,
@@ -1397,6 +1395,30 @@ fn cloud_invite_redeem_never_echoes_code_on_refusal() {
 	assert!(!error.to_string().contains(code), "{error}");
 }
 
+#[test]
+fn cloud_invite_redeem_plan_not_applied_names_current_plan_and_hides_code() {
+	let code = "lki_a1b2c3d4_00112233445566778899aabbccddeeff";
+	let server = server(move |path, _, _| {
+		assert_eq!(path, "/rpc/redeem_cloud_invite");
+		(
+			axum::http::StatusCode::CONFLICT,
+			format!(
+				"ServerError|plan_not_applied: `ana` is already on the `pro` plan, so this \
+				 invite's `team` plan wasn't applied ({code})"
+			),
+		)
+			.into_response()
+	});
+	let directory = private_directory();
+	let context = signed_in(&server, &directory, None);
+	let error = execute(&parsed(&["invite", "redeem", code]), &context).unwrap_err();
+	let rendered = error.to_string();
+	assert!(rendered.contains("already on the `pro` plan"), "{rendered}");
+	assert!(rendered.contains("lk cloud billing status"), "{rendered}");
+	assert!(!rendered.contains(code), "{rendered}");
+	assert!(!format!("{error:?}").contains(code), "{error:?}");
+}
+
 fn mock_solana_cloud_server(
 	wallet_expected: String,
 	blockhash_reply: String,
@@ -1425,25 +1447,23 @@ fn mock_solana_cloud_server(
 		assert_eq!(auth, "Bearer lkc_agent_billing_token");
 		let parsed: Value = serde_json::from_str(body).unwrap();
 		match path {
-			"/rpc/subscription" => {
-				json_response(json!({
-					"plan": "hobby",
-					"payments": false,
-					"sold": [],
-					"status": null,
-					"period_end": null,
-					"cancel_at_period_end": false,
-					"solana_payments": true,
-					"solana_sold": [{
-						"plan": "pro",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"plan_id": 1,
-						"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
-						"amount": 29_000_000,
-						"period_hours": 720
-					}]
-				}))
-			}
+			"/rpc/subscription" => json_response(json!({
+				"plan": "hobby",
+				"payments": false,
+				"sold": [],
+				"status": null,
+				"period_end": null,
+				"cancel_at_period_end": false,
+				"solana_payments": true,
+				"solana_sold": [{
+					"plan": "pro",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": leptoskit_cloud::solana::USDC_DEVNET_MINT,
+					"amount": 29_000_000,
+					"period_hours": 720
+				}]
+			})),
 			"/rpc/solana_subscription_prepare" => {
 				assert_eq!(parsed["subscriber"], wallet_expected);
 				assert_eq!(parsed["plan"], "pro");
@@ -1491,28 +1511,24 @@ fn mock_solana_cloud_server(
 					}
 				}))
 			}
-			"/rpc/solana_subscription_cancel_prepare" => {
-				json_response(json!({
-					"cluster": "devnet",
-					"rpc_url": rpc_url_reply,
-					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
-					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-					"recent_blockhash": blockhash_reply,
-					"instructions": [cancel_ix],
-				}))
-			}
-			"/rpc/solana_subscription_resume_prepare" => {
-				json_response(json!({
-					"cluster": "devnet",
-					"rpc_url": rpc_url_reply,
-					"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
-					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-					"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-					"recent_blockhash": blockhash_reply,
-					"instructions": [resume_ix],
-				}))
-			}
+			"/rpc/solana_subscription_cancel_prepare" => json_response(json!({
+				"cluster": "devnet",
+				"rpc_url": rpc_url_reply,
+				"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+				"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+				"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+				"recent_blockhash": blockhash_reply,
+				"instructions": [cancel_ix],
+			})),
+			"/rpc/solana_subscription_resume_prepare" => json_response(json!({
+				"cluster": "devnet",
+				"rpc_url": rpc_url_reply,
+				"program_id": leptoskit_cloud::solana::SUBSCRIPTIONS_PROGRAM_ID,
+				"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+				"subscription_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+				"recent_blockhash": blockhash_reply,
+				"instructions": [resume_ix],
+			})),
 			other => panic!("unexpected path: {other}"),
 		}
 	})
@@ -1746,20 +1762,18 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 					"code": code_reply,
 				}))
 			}
-			"/rpc/cloud_invites" => {
-				json_response(json!([{
-					"id": invite_id,
-					"prefix": "0123abcd",
-					"email": null,
-					"note": "beta cohort",
-					"max_uses": 25,
-					"uses": 3,
-					"expires_at": "2026-12-14T00:00:00Z",
-					"revoked_at": null,
-					"issued_by": uuid::Uuid::nil(),
-					"created_at": "2026-11-30T00:00:00Z",
-				}]))
-			}
+			"/rpc/cloud_invites" => json_response(json!([{
+				"id": invite_id,
+				"prefix": "0123abcd",
+				"email": null,
+				"note": "beta cohort",
+				"max_uses": 25,
+				"uses": 3,
+				"expires_at": "2026-12-14T00:00:00Z",
+				"revoked_at": null,
+				"issued_by": uuid::Uuid::nil(),
+				"created_at": "2026-11-30T00:00:00Z",
+			}])),
 			"/rpc/revoke_cloud_invite" => {
 				assert_eq!(parsed["invite"], invite_id.to_string());
 				json_response(json!({
@@ -1839,6 +1853,280 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 		let text = operator::format_output(command, &revoked);
 		assert!(text.contains("Revoked"), "{text}");
 	}
+	assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
+	let grant_id = uuid::Uuid::now_v7();
+	let grant = move |expires_at: Value| {
+		json!({
+			"id": grant_id,
+			"organization": "acme",
+			"plan": "pro",
+			"expires_at": expires_at,
+			"trial": false,
+			"note": "design partner",
+			"granted_by": uuid::Uuid::nil(),
+			"invite": null,
+			"created_at": "2026-12-01T00:00:00Z",
+		})
+	};
+	let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+	let seen_clone = Arc::clone(&seen);
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone.lock().unwrap().push(path.to_owned());
+		match path {
+			"/rpc/grant_plan" => {
+				assert_eq!(
+					parsed,
+					json!({
+						"organization": "acme",
+						"plan": "pro",
+						"days": 30,
+						"note": "design partner",
+					})
+				);
+				json_response(grant(json!("2026-12-31T00:00:00Z")))
+			}
+			"/rpc/revoke_plan_grant" => {
+				assert_eq!(parsed, json!({ "organization": "acme" }));
+				json_response(grant(json!("2026-12-31T00:00:00Z")))
+			}
+			"/rpc/plan_grants" => json_response(json!([grant(Value::Null), {
+				"id": uuid::Uuid::now_v7(),
+				"organization": "dan",
+				"plan": "pro",
+				"expires_at": "2026-12-31T00:00:00Z",
+				"trial": true,
+				"note": "",
+				"granted_by": null,
+				"invite": null,
+				"created_at": "2026-12-01T00:00:00Z",
+			}])),
+			"/rpc/issue_cloud_invite" => {
+				assert_eq!(parsed["plan"], "team");
+				assert_eq!(parsed["plan_days"], 30);
+				json_response(json!({
+					"invite": {
+						"id": uuid::Uuid::now_v7(),
+						"prefix": "0123abcd",
+						"email": null,
+						"note": "",
+						"max_uses": 1,
+						"uses": 0,
+						"expires_at": null,
+						"revoked_at": null,
+						"issued_by": uuid::Uuid::nil(),
+						"created_at": "2026-12-01T00:00:00Z",
+						"plan": "team",
+						"plan_days": 30,
+					},
+					"code": format!("lki_0123abcd_{}", "f".repeat(32)),
+				}))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let text = |args: &CloudArgs, value: &Value| match &args.command {
+		CloudCommand::Operator { command } => operator::format_output(command, value),
+		_ => unreachable!("an operator command"),
+	};
+
+	let grant_args = parsed(&[
+		"operator",
+		"plan",
+		"grant",
+		"acme",
+		"--plan",
+		"pro",
+		"--days",
+		"30",
+		"--note",
+		"design partner",
+	]);
+	let granted = execute(&grant_args, &ctx).unwrap();
+	assert_eq!(
+		text(&grant_args, &granted),
+		"Granted `acme` the pro plan until 2026-12-31T00:00:00Z."
+	);
+
+	let list_args = parsed(&["operator", "plan", "list"]);
+	let listed = execute(&list_args, &ctx).unwrap();
+	assert_eq!(
+		text(&list_args, &listed),
+		"ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE\nacme\tpro\tgrant\tnever\tdesign \
+		 partner\ndan\tpro\ttrial\t2026-12-31T00:00:00Z\t"
+	);
+	assert_eq!(text(&list_args, &json!([])), "No plan grants.");
+
+	let revoke_args = parsed(&["operator", "plan", "revoke", "acme"]);
+	let revoked = execute(&revoke_args, &ctx).unwrap();
+	assert_eq!(
+		text(&revoke_args, &revoked),
+		"Revoked `acme`'s grant of the pro plan."
+	);
+
+	let issue_args = parsed(&[
+		"operator",
+		"invite",
+		"issue",
+		"--plan",
+		"team",
+		"--plan-days",
+		"30",
+	]);
+	let issued = execute(&issue_args, &ctx).unwrap();
+	assert!(
+		text(&issue_args, &issued).ends_with("\nGrants: team for 30 days"),
+		"{}",
+		text(&issue_args, &issued)
+	);
+
+	// Days without a plan are refused before anything is sent.
+	let error = refused(&["operator", "invite", "issue", "--plan-days", "30"]);
+	assert!(error.contains("--plan"), "{error}");
+	assert_eq!(seen.lock().unwrap().len(), 4);
+}
+
+/// What clap says when it refuses `lk cloud <args>`.
+fn refused(args: &[&str]) -> String {
+	use clap::Parser as _;
+	crate::cli::Cli::try_parse_from(["lk", "cloud"].into_iter().chain(args.iter().copied()))
+		.map(|_| ())
+		.unwrap_err()
+		.to_string()
+}
+
+/// `lk cloud waitlist join` and `lk cloud operator waitlist list|admit`
+/// send what they say and print the answer.
+#[test]
+fn cloud_waitlist_is_joined_and_operators_let_people_in() {
+	let entry_id = uuid::Uuid::now_v7();
+	let entry = move |admitted_at: Value| {
+		json!({
+			"id": entry_id,
+			"account": uuid::Uuid::nil(),
+			"email": "dave@example.com",
+			"joined_at": "2026-12-01T00:00:00Z",
+			"admitted_at": admitted_at,
+			"admitted_by": null,
+		})
+	};
+	let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+	let seen_clone = Arc::clone(&seen);
+
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		seen_clone.lock().unwrap().push(path.to_owned());
+		match path {
+			"/rpc/join_waitlist" => {
+				assert_eq!(parsed, json!({}));
+				json_response(json!({ "admitted": false, "joined_at": "2026-12-01T00:00:00Z" }))
+			}
+			"/rpc/waitlist" => json_response(json!([entry(Value::Null)])),
+			"/rpc/admit_from_waitlist" => {
+				assert_eq!(
+					parsed,
+					json!({ "entry": entry_id, "plan": "pro", "days": 30 })
+				);
+				json_response(entry(json!("2026-12-02T00:00:00Z")))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+
+	let join_args = parsed(&["waitlist", "join"]);
+	let joined = execute(&join_args, &ctx).unwrap();
+	assert_eq!(
+		format_human(&join_args.command, &joined),
+		"You're on the waitlist, since 2026-12-01T00:00:00Z. You'll get a mail at your verified \
+		 address when an operator lets you in."
+	);
+	assert_eq!(
+		format_human(
+			&join_args.command,
+			&json!({ "admitted": true, "joined_at": null })
+		),
+		"You're in already: there is nothing to wait for."
+	);
+
+	let list_args = parsed(&["operator", "waitlist", "list"]);
+	let listed = execute(&list_args, &ctx).unwrap();
+	let entry_arg = entry_id.to_string();
+	let row = [
+		entry_arg.as_str(),
+		"dave@example.com",
+		"2026-12-01T00:00:00Z",
+		"waiting",
+	];
+	assert_eq!(
+		format_human(&list_args.command, &listed),
+		format!("ID\tEMAIL\tJOINED\tADMITTED\n{}", row.join("\t"))
+	);
+	assert_eq!(
+		format_human(&list_args.command, &json!([])),
+		"Nobody is on the waitlist."
+	);
+
+	let admit_args = parsed(&[
+		"operator", "waitlist", "admit", &entry_arg, "--plan", "pro", "--days", "30",
+	]);
+	let admitted = execute(&admit_args, &ctx).unwrap();
+	assert_eq!(
+		format_human(&admit_args.command, &admitted),
+		"Let dave@example.com in on pro for 30 days, and mailed them."
+	);
+	let plain_args = parsed(&["operator", "waitlist", "admit", &entry_arg]);
+	assert_eq!(
+		format_human(&plain_args.command, &admitted),
+		"Let dave@example.com in, and mailed them."
+	);
+	// What admitting left undone is said instead.
+	let mut already_in = admitted.clone();
+	already_in["skipped"] = json!({ "reason": "already_in" });
+	assert_eq!(
+		format_human(&admit_args.command, &already_in),
+		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
+		 mailed nobody."
+	);
+	let mut plan_kept = admitted.clone();
+	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
+	assert_eq!(
+		format_human(&admit_args.command, &plan_kept),
+		"Let dave@example.com in, and mailed them. Their organisation keeps its team plan, so pro \
+		 wasn't granted."
+	);
+	// The documented JSON carries it only when something was left undone.
+	assert!(admitted.get("skipped").is_none(), "{admitted}");
+
+	// Days without a plan are refused before anything is sent.
+	let error = refused(&["operator", "waitlist", "admit", &entry_arg, "--days", "30"]);
+	assert!(error.contains("--plan"), "{error}");
 	assert_eq!(seen.lock().unwrap().len(), 3);
 }
 
@@ -2041,34 +2329,28 @@ fn start_mock_solana_rpc(
 				let keys = req["params"][0].as_array().unwrap();
 				let values: Vec<Value> = keys
 					.iter()
-					.map(|key| {
-						match account_map.get(key.as_str().unwrap()) {
-							Some((owner, data)) => {
-								json!({
-									"owner": owner,
-									"lamports": 2_000_000,
-									"executable": false,
-									"data": [BASE64.encode(data), "base64"],
-								})
-							}
-							None => Value::Null,
+					.map(|key| match account_map.get(key.as_str().unwrap()) {
+						Some((owner, data)) => {
+							json!({
+								"owner": owner,
+								"lamports": 2_000_000,
+								"executable": false,
+								"data": [BASE64.encode(data), "base64"],
+							})
 						}
+						None => Value::Null,
 					})
 					.collect();
 				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": { "value": values } }))
 			}
-			"getLatestBlockhash" => {
-				json_response(json!({
-					"jsonrpc": "2.0",
-					"id": 1,
-					"result": { "value": { "blockhash": blockhash } },
-				}))
-			}
-			"getSignatureStatuses" => {
-				json_response(
-					json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
-				)
-			}
+			"getLatestBlockhash" => json_response(json!({
+				"jsonrpc": "2.0",
+				"id": 1,
+				"result": { "value": { "blockhash": blockhash } },
+			})),
+			"getSignatureStatuses" => json_response(
+				json!({"jsonrpc":"2.0","id":1,"result":{"value":[{"err":null,"confirmationStatus":"finalized"}]}}),
+			),
 			"sendTransaction" => {
 				let raw_tx = BASE64.decode(req["params"][0].as_str().unwrap()).unwrap();
 				assert_eq!(raw_tx[0], 1);
@@ -2126,39 +2408,47 @@ fn build_solana_collect_fixture() -> SolanaCollectFixture {
 		assert_eq!(auth, "Bearer known-access");
 		let parsed: Value = serde_json::from_str(body).unwrap();
 		match path {
-			"/rpc/solana_collectible_subscriptions" => {
-				json_response(json!([{
-					"organization_id": org_id,
-					"organization_slug": "acme",
-					"plan_slug": "pro",
-					"subscriber": accounts.subscriber.to_string(),
-					"plan_pda": accounts.plan_pda.to_string(),
-					"delegation_pda": accounts.delegation_pda.to_string(),
-					"authority_pda": accounts.authority_pda.to_string(),
-					"subscriber_ata": accounts.subscriber_ata.to_string(),
-					"mint": accounts.mint.to_string(),
-					"treasury": accounts.merchant.to_string(),
-					"treasury_ata": accounts.treasury_ata.to_string(),
-					"program_id": accounts.program_id.to_string(),
-					"token_program": accounts.token_program.to_string(),
-					"rpc_url": rpc_url_reply,
-					"cluster": "devnet",
-					"base_amount_atomic": 10_000,
-					"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
-					"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
-					"overage_amount_minor": 300,
-					"total_due_atomic": 13_000,
-					"spend_cap_minor": 5_000,
-					"next_pull_at": "2026-11-30T00:00:00Z",
-					"billing_period": "2026-11",
-					"last_pulled_at": null,
-				}]))
-			}
-			"/rpc/reserve_solana_collection" | "/rpc/reconcile_solana_collections" => {
+			"/rpc/solana_collectible_subscriptions" => json_response(json!([{
+				"organization_id": org_id,
+				"organization_slug": "acme",
+				"plan_slug": "pro",
+				"subscriber": accounts.subscriber.to_string(),
+				"plan_pda": accounts.plan_pda.to_string(),
+				"delegation_pda": accounts.delegation_pda.to_string(),
+				"authority_pda": accounts.authority_pda.to_string(),
+				"subscriber_ata": accounts.subscriber_ata.to_string(),
+				"mint": accounts.mint.to_string(),
+				"treasury": accounts.merchant.to_string(),
+				"treasury_ata": accounts.treasury_ata.to_string(),
+				"program_id": accounts.program_id.to_string(),
+				"token_program": accounts.token_program.to_string(),
+				"rpc_url": rpc_url_reply,
+				"cluster": "devnet",
+				"base_amount_atomic": 10_000,
+				"atomic_per_minor": 10, "currency": "usd", "monthly_minor": 1000, "authorized_pullers": [puller_addr.to_string()],
+				"init_id":99, "pulled_atomic": 0, "settled_atomic": 0, "settled_base_minor": 0, "period_start": accounts.period_start, "period_allowance_atomic": 20_000,
+				"overage_amount_minor": 300,
+				"total_due_atomic": 13_000,
+				"spend_cap_minor": 5_000,
+				"next_pull_at": "2026-11-30T00:00:00Z",
+				"billing_period": "2026-11",
+				"last_pulled_at": null,
+			}])),
+			"/rpc/reserve_solana_collection" => {
+				assert_eq!(parsed["organization_id"], json!(org_id));
+				assert!(
+					parsed.get("organization").is_none(),
+					"a reservation named by its slug"
+				);
 				json_response(json!(null))
 			}
+			"/rpc/reconcile_solana_collections" => json_response(json!(null)),
 			"/rpc/record_solana_collection" => {
-				assert_eq!(parsed["organization"], "acme");
+				assert_eq!(parsed["organization_id"], json!(org_id));
+				assert!(
+					parsed.get("organization").is_none(),
+					"a collection named by its slug"
+				);
 				assert_eq!(parsed["billing_period"], "2026-11");
 				let expected_sig = leptoskit_db::base58::encode(&signed.lock().unwrap()[0][1..65]);
 				assert_eq!(parsed["tx_signature"], expected_sig);
@@ -2583,4 +2873,30 @@ fn cloud_mcp_invite_redeem_requires_person_session_and_hides_code_on_error() {
 	assert_eq!(rejected["isError"], true);
 	let err_msg = rejected["content"][0]["text"].as_str().unwrap();
 	assert!(!err_msg.contains(bad_code), "{err_msg}");
+}
+
+#[test]
+fn a_rename_says_where_the_old_slug_is_still_written() {
+	let moved = rename_text("team", &json!({ "slug": "crew", "name": "Crew" }));
+	assert_eq!(
+		moved,
+		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to \"crew\" in any \
+		 leptoskit.toml that names \"team\", and use `--org crew` from now on: nothing answers to \
+		 `team` any more, and anyone may take it. Deployed environments keep their addresses."
+	);
+	assert_eq!(
+		rename_text("team", &json!({ "slug": "team", "name": "Crew" })),
+		"`team` is now called Crew."
+	);
+}
+
+#[test]
+fn a_rename_needs_a_slug_or_a_name() {
+	use clap::Parser as _;
+	let error = crate::cli::Cli::try_parse_from(["lk", "cloud", "org", "rename", "team"])
+		.expect_err("nothing to change");
+	assert_eq!(
+		error.kind(),
+		clap::error::ErrorKind::MissingRequiredArgument
+	);
 }

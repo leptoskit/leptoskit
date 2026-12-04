@@ -127,18 +127,16 @@ pub async fn tips(cx: &rpc::QueryCx) -> rpc::Result<Vec<TipView>> {
 	};
 	Ok(tips
 		.into_iter()
-		.map(|tip| {
-			TipView {
-				id: tip.id,
-				from: name(&tip.from_id),
-				from_id: tip.from_id,
-				to: name(&tip.to_id),
-				to_id: tip.to_id,
-				amount: tip.amount,
-				status: tip.status,
-				reason: tip.reason,
-				receipt: tip.receipt,
-			}
+		.map(|tip| TipView {
+			id: tip.id,
+			from: name(&tip.from_id),
+			from_id: tip.from_id,
+			to: name(&tip.to_id),
+			to_id: tip.to_id,
+			amount: tip.amount,
+			status: tip.status,
+			reason: tip.reason,
+			receipt: tip.receipt,
 		})
 		.collect())
 }

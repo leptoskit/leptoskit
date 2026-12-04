@@ -13,12 +13,15 @@
 //! [`components`], [`workings`], [`charts`], and the rail).
 
 pub mod analytics;
+pub mod audience;
 pub mod charts;
 pub mod components;
 pub mod confirm;
 pub mod model;
 pub mod ops;
 pub mod pages;
+pub mod send_code;
+pub mod send_workings;
 pub mod shell;
 pub mod style;
 pub mod workings;

@@ -9,8 +9,8 @@ use std::sync::PoisonError;
 
 use leptoskit_native::reactive::Get;
 use leptoskit_native::reactive::Set;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::GetUntracked;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::GetUntracked;
 
 use crate::expr::Budget;
 use crate::expr::Expr;
@@ -23,6 +23,7 @@ const MAX_FORMULA_CHAIN: u32 = 16;
 
 /// One variable.
 #[derive(Clone)]
+#[allow(variant_size_differences)]
 pub(crate) enum Variable {
 	/// Declared by the document with `<Var>`; inputs and buttons write it.
 	Input {
@@ -83,11 +84,9 @@ impl Store {
 
 				Declare::Ok
 			}
-			Some(Variable::Data(_)) => {
-				Declare::Refused(format!(
-					"`{name}` is the application's data and cannot be redeclared"
-				))
-			}
+			Some(Variable::Data(_)) => Declare::Refused(format!(
+				"`{name}` is the application's data and cannot be redeclared"
+			)),
 			Some(slot @ Variable::Formula(_)) => {
 				*slot = Variable::Input {
 					signal: ArcRwSignal::new(initial.clone()),
@@ -115,11 +114,9 @@ impl Store {
 		let mut variables = self.lock();
 
 		match variables.get(name) {
-			Some(Variable::Data(_)) => {
-				Declare::Refused(format!(
-					"`{name}` is the application's data and cannot be redeclared"
-				))
-			}
+			Some(Variable::Data(_)) => Declare::Refused(format!(
+				"`{name}` is the application's data and cannot be redeclared"
+			)),
 
 			None if variables.len() >= max => {
 				Declare::Refused(format!("a document is limited to {max} variables"))
@@ -152,16 +149,12 @@ impl Store {
 				Ok(())
 			}
 			Some(Variable::Formula(_)) => Err(format!("`{name}` is a formula and cannot be set")),
-			Some(Variable::Data(_)) => {
-				Err(format!(
-					"`{name}` is the application's data and cannot be set"
-				))
-			}
-			None => {
-				Err(format!(
-					"there is no variable `{name}`; declare it with <Var>"
-				))
-			}
+			Some(Variable::Data(_)) => Err(format!(
+				"`{name}` is the application's data and cannot be set"
+			)),
+			None => Err(format!(
+				"there is no variable `{name}`; declare it with <Var>"
+			)),
 		}
 	}
 
@@ -184,11 +177,9 @@ impl Store {
 	pub(crate) fn inputs(&self) -> BTreeMap<String, Value> {
 		self.lock()
 			.iter()
-			.filter_map(|(name, variable)| {
-				match variable {
-					Variable::Input { signal, .. } => Some((name.clone(), signal.get_untracked())),
-					_ => None,
-				}
+			.filter_map(|(name, variable)| match variable {
+				Variable::Input { signal, .. } => Some((name.clone(), signal.get_untracked())),
+				_ => None,
 			})
 			.collect()
 	}
@@ -197,11 +188,9 @@ impl Store {
 	pub(crate) fn data_summary(&self) -> BTreeMap<String, Value> {
 		self.lock()
 			.iter()
-			.filter_map(|(name, variable)| {
-				match variable {
-					Variable::Data(signal) => Some((name.clone(), signal.get_untracked())),
-					_ => None,
-				}
+			.filter_map(|(name, variable)| match variable {
+				Variable::Data(signal) => Some((name.clone(), signal.get_untracked())),
+				_ => None,
 			})
 			.collect()
 	}

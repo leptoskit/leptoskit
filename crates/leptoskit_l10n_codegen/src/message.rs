@@ -301,24 +301,18 @@ impl Parser {
 						self.expect(',', "`select` needs a comma and its forms after it")?;
 						self.select(name, in_plural).map(Part::Select)
 					}
-					"" => {
-						Err(self.error(format!(
-							"`{{{name},` needs `plural` or `select` after the comma"
-						)))
-					}
-					other => {
-						Err(self.error(format!(
-							"`{{{name}, {other}}}` is not supported: only `plural` and `select` \
+					"" => Err(self.error(format!(
+						"`{{{name},` needs `plural` or `select` after the comma"
+					))),
+					other => Err(self.error(format!(
+						"`{{{name}, {other}}}` is not supported: only `plural` and `select` \
 							 are"
-						)))
-					}
+					))),
 				}
 			}
-			_ => {
-				Err(self.error(format!(
-					"`{{{name}` needs `}}` to close it, or `, plural,` or `, select,` and forms"
-				)))
-			}
+			_ => Err(self.error(format!(
+				"`{{{name}` needs `}}` to close it, or `, plural,` or `, select,` and forms"
+			))),
 		}
 	}
 
@@ -374,11 +368,9 @@ impl Parser {
 		self.skip_whitespace();
 
 		match self.peek() {
-			None => {
-				Err(self.error(format!(
-					"`{{{arg}, {kind},` never closes; add `}}` after its forms"
-				)))
-			}
+			None => Err(self.error(format!(
+				"`{{{arg}, {kind},` never closes; add `}}` after its forms"
+			))),
 			Some('}') => {
 				self.position += 1;
 				Ok(true)

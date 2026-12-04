@@ -14,6 +14,10 @@ const VARIABLE: &str = "LEPTOSKIT_DEVTOOLS_UI_SHA256";
 const FILE: &str = "devtools-ui.sha256";
 
 fn main() {
+	// Before the hash's early return: the stack size must be emitted for
+	// every Windows build, with or without an embedded interface.
+	give_the_windows_binaries_a_large_stack();
+
 	println!("cargo::rerun-if-env-changed={VARIABLE}");
 	println!("cargo::rerun-if-changed={FILE}");
 
@@ -37,4 +41,22 @@ fn main() {
 		"{VARIABLE} (or {FILE}) must be a SHA-256 in hex, not {hash:?}"
 	);
 	println!("cargo::rustc-env=LEPTOSKIT_DEVTOOLS_UI_HASH={hash}");
+}
+
+/// Windows gives a process's main thread 1 MiB of stack, where Linux and
+/// macOS give it 8 MiB, and this debug build overflows the Windows one
+/// before the command does any work. The integration tests run the binary
+/// as a child, so the binaries are the targets that need the room.
+fn give_the_windows_binaries_a_large_stack() {
+	let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+	if target_os != "windows" {
+		return;
+	}
+
+	let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+	match target_env.as_str() {
+		"msvc" => println!("cargo::rustc-link-arg-bins=/STACK:8388608"),
+		"gnu" => println!("cargo::rustc-link-arg-bins=-Wl,--stack,8388608"),
+		_ => {}
+	}
 }

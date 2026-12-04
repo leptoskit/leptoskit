@@ -116,15 +116,29 @@ impl Activation {
 	}
 }
 
-/// An exclusive lock released by dropping the guard or exiting the process.
+/// An exclusive, process-lifetime claim on an application identity, released by
+/// dropping the guard or exiting the process.
+///
+/// The lock is released when the guard drops, not when the last descriptor
+/// closes: a child forked by a concurrent spawn inherits the descriptor with
+/// its lock and would otherwise keep the identity occupied until it execs.
 ///
 /// The lock file is deliberately retained after release. Deleting it would let
 /// processes lock separate inodes and both believe they own the same identity.
 #[derive(Debug)]
 pub struct InstanceGuard {
-	_file: File,
+	file: File,
 	directory: PathBuf,
 	identity: String,
+}
+
+impl Drop for InstanceGuard {
+	fn drop(&mut self) {
+		// Closing alone releases the lock unless another process still holds
+		// this open file description. Unlocking it directly releases the claim
+		// for every descriptor that inherited it.
+		let _ = FileExt::unlock(&self.file);
+	}
 }
 
 impl InstanceGuard {
@@ -197,13 +211,11 @@ impl InstanceGuard {
 		}
 
 		match FileExt::try_lock(&file) {
-			Ok(()) => {
-				Ok(Some(Self {
-					_file: file,
-					directory: directory.to_path_buf(),
-					identity: identity.to_owned(),
-				}))
-			}
+			Ok(()) => Ok(Some(Self {
+				file,
+				directory: directory.to_path_buf(),
+				identity: identity.to_owned(),
+			})),
 			Err(fs4::TryLockError::WouldBlock) => Ok(None),
 			Err(fs4::TryLockError::Error(error)) => Err(error),
 		}

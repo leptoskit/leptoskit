@@ -621,13 +621,11 @@ mod tests {
 	fn bounds_file_count_even_when_files_are_empty() {
 		let blob = gzip(b"");
 		let files = (0..=MAX_BUNDLE_FILES)
-			.map(|index| {
-				BundleFile {
-					path: format!("{index}.wasm"),
-					hash: hash_bytes(b""),
-					size: 0,
-					compressed_size: blob.len() as u64,
-				}
+			.map(|index| BundleFile {
+				path: format!("{index}.wasm"),
+				hash: hash_bytes(b""),
+				size: 0,
+				compressed_size: blob.len() as u64,
 			})
 			.collect();
 		let mut manifest = manifest(files);
@@ -657,13 +655,11 @@ mod tests {
 			let files = sizes
 				.into_iter()
 				.enumerate()
-				.map(|(index, size)| {
-					BundleFile {
-						path: format!("{index}.wasm"),
-						hash: hash_bytes(b""),
-						size,
-						compressed_size: 0,
-					}
+				.map(|(index, size)| BundleFile {
+					path: format!("{index}.wasm"),
+					hash: hash_bytes(b""),
+					size,
+					compressed_size: 0,
 				})
 				.collect();
 			// No gzip bytes: reaching the decoder would yield a different

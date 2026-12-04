@@ -16,6 +16,13 @@
 //     [--base-build base-build.json --head-build head-build.json] \
 //     [--pair "Native layers (host)|base-native.json|head-native.json"]... \
 //     --base-sha <sha> --head-sha <sha> --output comment.md
+//
+// One platform's section of the performance check, with neither runtime:
+//   deno run -A benchmarks/scripts/compare.ts --heading "Linux" \
+//     --pair "Base against head|base.json|head.json" --output section.md
+//
+// `--single "Title|head.json"` reports a run with nothing to compare it to
+// (a base that predates the benchmark); its gate metrics still fail.
 
 import {
 	type BenchmarkRun,
@@ -23,6 +30,7 @@ import {
 	fail,
 	formatMetric,
 	log,
+	type Metric,
 	optionalString,
 	parseArguments,
 	requireString,
@@ -32,6 +40,7 @@ import {
 	type Comparison,
 	directionEmoji,
 	loadPolicy,
+	type Spread,
 	statusEmoji,
 } from "./policy.ts";
 
@@ -41,6 +50,22 @@ function readRunSync(path: string): BenchmarkRun {
 	} catch (error) {
 		fail(`could not read benchmark run ${path}: ${(error as Error).message}`);
 	}
+}
+
+/** Both sides' fastest and slowest samples, when both runs recorded them. */
+function spread(
+	base: Metric | undefined,
+	head: Metric | undefined,
+): { base: Spread; head: Spread } | undefined {
+	const known = (metric: Metric | undefined): metric is Metric =>
+		Number.isFinite(metric?.min) && Number.isFinite(metric?.max);
+
+	return known(base) && known(head)
+		? {
+			base: { min: base.min, max: base.max },
+			head: { min: head.min, max: head.max },
+		}
+		: undefined;
 }
 
 function compareRuns(
@@ -66,11 +91,27 @@ function compareRuns(
 				baseMetric?.median,
 				headMetric?.median,
 				policy,
+				spread(baseMetric, headMetric),
 			),
 		);
 	}
 
 	return comparisons;
+}
+
+/** Where and how a run was measured, for the note under its table. */
+function environmentLine(run: BenchmarkRun): string {
+	const environment = run.environment;
+	const parts = [environment.platform];
+
+	if (environment.cpus) parts.push(`${environment.cpus} CPUs`);
+
+	if (environment.browser && environment.browser !== "n/a") {
+		parts.push(environment.browser);
+	}
+
+	parts.push(`${run.runs} samples per side`);
+	return `measured on ${parts.join(", ")}`;
 }
 
 /** Renders one comparison table: values, the direction-marked change, status. */
@@ -120,47 +161,58 @@ export function section(
 
 async function main(): Promise<void> {
 	const args: CliArguments = parseArguments(Deno.args);
-	const baseRuntimePath = requireString(args, "base-runtime");
-	const headRuntimePath = requireString(args, "head-runtime");
+	const baseRuntimePath = optionalString(args, "base-runtime");
+	const headRuntimePath = optionalString(args, "head-runtime");
 	const baseBuildPath = optionalString(args, "base-build");
 	const headBuildPath = optionalString(args, "head-build");
 	const baseSha = optionalString(args, "base-sha") ?? "base";
 	const headSha = optionalString(args, "head-sha") ?? "head";
 	const output = optionalString(args, "output");
+	// A heading of its own makes the report one section of a larger
+	// comment, such as one platform's part of the performance check.
+	const heading = optionalString(args, "heading");
 
 	const policy = await loadPolicy(
 		new URL("../policy.json", import.meta.url).pathname,
 	);
-	const baseRuntime = readRunSync(baseRuntimePath);
-	const headRuntime = readRunSync(headRuntimePath);
 
 	const baseShaShort = baseSha.slice(0, 7);
 	const headShaShort = headSha.slice(0, 7);
 
 	const missing = [];
-
-	if (Object.keys(headRuntime.metrics).length === 0) {
-		missing.push("head runtime");
-	}
-
-	if (Object.keys(baseRuntime.metrics).length === 0) {
-		missing.push("base runtime");
-	}
-
-	const sections: string[] = [
+	const sections: string[] = heading ? [`## ${heading}`, ""] : [
 		"## 📊 leptoskit benchmarks",
 		"",
-		`base \`${baseShaShort}\` → head \`${headShaShort}\` · runtime: headless Chromium, median of ${headRuntime.runs} runs · thresholds: \`benchmarks/policy.json\``,
+		`base \`${baseShaShort}\` → head \`${headShaShort}\` · thresholds: \`benchmarks/policy.json\``,
 		"",
 		"🟢 next to a change marks the good direction for that metric, 🟠 the bad one — throughput improves as it rises; timings, bytes, and memory as they fall.",
 		"",
 	];
+	let runtimeComparisons: Comparison[] = [];
 
-	const runtimeComparisons = compareRuns(baseRuntime, headRuntime, policy);
-	sections.push(
-		section("Runtime (browser)", "base", "head", runtimeComparisons),
-		"",
-	);
+	if (baseRuntimePath && headRuntimePath) {
+		const baseRuntime = readRunSync(baseRuntimePath);
+		const headRuntime = readRunSync(headRuntimePath);
+
+		if (Object.keys(headRuntime.metrics).length === 0) {
+			missing.push("head runtime");
+		}
+
+		if (Object.keys(baseRuntime.metrics).length === 0) {
+			missing.push("base runtime");
+		}
+
+		runtimeComparisons = compareRuns(baseRuntime, headRuntime, policy);
+		sections.push(
+			section(
+				`Runtime (browser, median of ${headRuntime.runs} runs)`,
+				"base",
+				"head",
+				runtimeComparisons,
+			),
+			"",
+		);
+	}
 
 	let buildComparisons: Comparison[] = [];
 
@@ -196,7 +248,12 @@ async function main(): Promise<void> {
 		const head = readRunSync(headPath);
 		const comparisons = compareRuns(base, head, policy);
 		pairComparisons.push(...comparisons);
-		sections.push(section(title, "base", "head", comparisons), "");
+		sections.push(
+			section(title, "base", "head", comparisons),
+			"",
+			`> ${environmentLine(head)}`,
+			"",
+		);
 
 		for (const note of head.notes ?? []) {
 			sections.push(`> ℹ️ ${note}`, "");
@@ -221,6 +278,24 @@ async function main(): Promise<void> {
 		}
 
 		const head = readRunSync(headPath);
+
+		// With nothing to compare against, a gate still has to hold.
+		for (const [id, metric] of Object.entries(head.metrics)) {
+			if (metric.class === "gate") {
+				pairComparisons.push(
+					classify(
+						id,
+						metric.label,
+						metric.unit,
+						"gate",
+						0,
+						metric.median,
+						policy,
+					),
+				);
+			}
+		}
+
 		const lines = [
 			`### ${title}`,
 			"",

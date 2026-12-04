@@ -185,7 +185,7 @@ fn press_phases_restyle_held_buttons_on_the_host_without_running_the_guest() {
 		host.take_mutations(),
 		[leptoskit_native::Mutation::UpdateProps {
 			id: button,
-			props: held.clone(),
+			props: Box::new(held.clone()),
 		}]
 	);
 

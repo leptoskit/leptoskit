@@ -112,7 +112,7 @@ fn scope<Q: Paginated>(page_size: u32) -> Scope<Q> {
 /// ```ignore
 /// let history = rpc::use_live_paginated(move |page| History { channel: channel.get(), page }, 50);
 /// let rows = move || history.items();
-/// let more = move || history.has_more().then(|| view! { <Button on_press=move || { history.load_more(); }>"Older"</Button> });
+/// let more = move || history.has_more().then(|| Button("Older").on_press(move || { history.load_more(); }));
 /// ```
 ///
 /// `args` builds the query for a page. The first page is fetched like any

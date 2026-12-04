@@ -31,7 +31,9 @@ pub struct SignedIn {
 	pub session: Id<Session>,
 	/// How strongly they proved who they are.
 	pub aal: Aal,
-	/// When they last proved it.
+	/// When they last proved it. For a session a provider signed in with
+	/// `Provider::trust_auth_time`, or with a `max_age`, that's when they
+	/// last authenticated at the provider, its ID token's `auth_time`.
 	pub authenticated_at: Timestamp,
 	/// When they last completed a second factor.
 	pub mfa_at: Option<Timestamp>,

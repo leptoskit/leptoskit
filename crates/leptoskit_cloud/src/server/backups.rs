@@ -126,18 +126,14 @@ fn restore_summary(job: &Job) -> Option<RestoreSummary> {
 	let (state, failure) = match job.state {
 		JobState::Queued | JobState::Leased => (RestoreState::Pending, None),
 		JobState::Unknown => (RestoreState::Unknown, None),
-		JobState::Done => {
-			match failed {
-				Some(reason) => (RestoreState::Failed, Some(reason)),
-				None => (RestoreState::Restored, None),
-			}
-		}
-		JobState::Abandoned => {
-			(
-				RestoreState::Failed,
-				Some("its cluster's worker didn't take it in time".to_owned()),
-			)
-		}
+		JobState::Done => match failed {
+			Some(reason) => (RestoreState::Failed, Some(reason)),
+			None => (RestoreState::Restored, None),
+		},
+		JobState::Abandoned => (
+			RestoreState::Failed,
+			Some("its cluster's worker didn't take it in time".to_owned()),
+		),
 	};
 	Some(RestoreSummary {
 		backup: input.backup,
@@ -356,6 +352,7 @@ pub(crate) async fn create_backup(
 					&environment,
 				)),
 				database: database.name.clone(),
+				shard: database.settings.0.shard.clone(),
 				backup: row.id.uuid(),
 				expires_at: row.expires_at,
 				max_bytes: Some(services(cx.context())?.shipping().settings.backup_cap),
@@ -557,6 +554,7 @@ pub(crate) async fn restore_backup(
 					&environment,
 				)),
 				database: database.name.clone(),
+				shard: database.settings.0.shard.clone(),
 				backup,
 				location,
 				safety_expires_at: now + keep(),
@@ -961,11 +959,9 @@ mod tests {
 
 	#[test]
 	fn a_location_is_short_and_printable() {
-		let taken = |location: &str| {
-			BackupTaken {
-				location: location.to_owned(),
-				bytes: 1,
-			}
+		let taken = |location: &str| BackupTaken {
+			location: location.to_owned(),
+			bytes: 1,
 		};
 		assert!(keepable(&taken("s3://dumps/env_ab/0192.dump")));
 		assert!(!keepable(&taken("")));

@@ -70,12 +70,10 @@ fn list_apps(accept: fn(&JsValue) -> bool) -> Result<Vec<WalletApp>, ErrorRespon
 		wallets
 			.iter()
 			.filter(|wallet| accept(wallet))
-			.map(|wallet| {
-				WalletApp {
-					name: text(wallet, "name").unwrap_or_default(),
-					icon: text(wallet, "icon").unwrap_or_default(),
-					sign_in: feature(wallet, SIGN_IN).is_some(),
-				}
+			.map(|wallet| WalletApp {
+				name: text(wallet, "name").unwrap_or_default(),
+				icon: text(wallet, "icon").unwrap_or_default(),
+				sign_in: feature(wallet, SIGN_IN).is_some(),
 			})
 			.collect()
 	});

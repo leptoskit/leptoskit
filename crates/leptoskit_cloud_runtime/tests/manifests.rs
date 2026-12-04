@@ -368,11 +368,9 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 	let objects = build(&spec, &cluster, &secrets);
 	let quota = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::ResourceQuota(quota) => quota.spec.as_ref()?.hard.as_ref(),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::ResourceQuota(quota) => quota.spec.as_ref()?.hard.as_ref(),
+			_ => None,
 		})
 		.expect("quota");
 	assert_eq!(quota["pods"].0, "2");
@@ -380,11 +378,9 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 	assert_eq!(quota["limits.memory"].0, "256Mi");
 	let deployment = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Deployment(deployment) => deployment.spec.as_ref(),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::Deployment(deployment) => deployment.spec.as_ref(),
+			_ => None,
 		})
 		.expect("deployment");
 	let rolling = deployment
@@ -605,18 +601,14 @@ fn every_spec_builds_the_same_manifests_the_same_way() {
 }
 
 fn pods_are_hardened(objects: &[Object]) -> bool {
-	objects.iter().all(|object| {
-		match object {
-			Object::Deployment(deployment) => {
-				deployment
-					.spec
-					.as_ref()
-					.map(|spec| &spec.template)
-					.and_then(|template| template.spec.as_ref())
-					.is_some_and(pod_is_hardened)
-			}
-			_ => true,
-		}
+	objects.iter().all(|object| match object {
+		Object::Deployment(deployment) => deployment
+			.spec
+			.as_ref()
+			.map(|spec| &spec.template)
+			.and_then(|template| template.spec.as_ref())
+			.is_some_and(pod_is_hardened),
+		_ => true,
 	})
 }
 
@@ -688,11 +680,9 @@ fn the_sleeper_wakes_on_its_routes() {
 	let objects = build(&spec, &cluster, &secrets);
 	let keda = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::ScaledObject(ScaledObject { spec: scaled, .. }) => Some(scaled),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::ScaledObject(ScaledObject { spec: scaled, .. }) => Some(scaled),
+			_ => None,
 		})
 		.expect("the sleeper scales from zero");
 	assert_eq!(keda.replicas_min, 0);
@@ -705,11 +695,9 @@ fn the_sleeper_wakes_on_its_routes() {
 	assert_eq!(trigger.kind, "external-push");
 	let route = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::InterceptorRoute(route) => Some(route),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::InterceptorRoute(route) => Some(route),
+			_ => None,
 		})
 		.unwrap();
 	assert_eq!(route.api_version, "http.keda.sh/v1beta1");
@@ -719,11 +707,9 @@ fn the_sleeper_wakes_on_its_routes() {
 	assert_eq!(route.spec.rules[0].paths[0].value, "/");
 	let ingress = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Ingress(ingress) => ingress.spec.as_ref(),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::Ingress(ingress) => ingress.spec.as_ref(),
+			_ => None,
 		})
 		.unwrap();
 	let backend = ingress.rules.as_ref().unwrap()[0]
@@ -739,15 +725,13 @@ fn the_sleeper_wakes_on_its_routes() {
 	assert_eq!(backend.port.as_ref().unwrap().number, Some(8080));
 	let external = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Service(service)
-					if service.metadata.name.as_deref() == Some("http-interceptor") =>
-				{
-					service.spec.as_ref()
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::Service(service)
+				if service.metadata.name.as_deref() == Some("http-interceptor") =>
+			{
+				service.spec.as_ref()
 			}
+			_ => None,
 		})
 		.unwrap();
 	assert_eq!(external.type_.as_deref(), Some("ExternalName"));
@@ -757,15 +741,13 @@ fn the_sleeper_wakes_on_its_routes() {
 	);
 	let policy = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::NetworkPolicy(policy)
-					if policy.metadata.name.as_deref() == Some("allow-from-ingress-app") =>
-				{
-					policy.spec.as_ref()
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::NetworkPolicy(policy)
+				if policy.metadata.name.as_deref() == Some("allow-from-ingress-app") =>
+			{
+				policy.spec.as_ref()
 			}
+			_ => None,
 		})
 		.unwrap();
 	let peers = policy.ingress.as_ref().unwrap()[0].from.as_ref().unwrap();
@@ -805,15 +787,13 @@ fn secret_changes_only_roll_processes_that_use_them() {
 		let template = |objects: &[Object]| {
 			objects
 				.iter()
-				.find_map(|object| {
-					match object {
-						Object::Deployment(deployment)
-							if deployment.metadata.name.as_deref() == Some(name) =>
-						{
-							Some(deployment.spec.as_ref().unwrap().template.clone())
-						}
-						_ => None,
+				.find_map(|object| match object {
+					Object::Deployment(deployment)
+						if deployment.metadata.name.as_deref() == Some(name) =>
+					{
+						Some(deployment.spec.as_ref().unwrap().template.clone())
 					}
+					_ => None,
 				})
 				.unwrap()
 		};
@@ -852,11 +832,9 @@ fn edge_terminated_custom_domains_skip_cert_manager_issuer() {
 	let objects = build(&spec, &profile, &secrets);
 	let ingress = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Ingress(ingress) => Some(ingress),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::Ingress(ingress) => Some(ingress),
+			_ => None,
 		})
 		.expect("ingress present");
 	assert!(ingress.metadata.annotations.is_none());
@@ -890,11 +868,9 @@ fn tenant_placement_tmp_limit_and_profile_json_round_trip() {
 	let objects = build(&spec, &decoded, &secrets);
 	let deployment = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Deployment(deployment) => Some(deployment),
-				_ => None,
-			}
+		.find_map(|object| match object {
+			Object::Deployment(deployment) => Some(deployment),
+			_ => None,
 		})
 		.expect("deployment present");
 	let pod_spec = deployment
@@ -998,15 +974,13 @@ fn a_route_to_a_platform_service_crosses_one_bridge() {
 	// namespace, on the hub's port.
 	let bridge = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Service(service)
-					if service.metadata.name.as_deref() == Some("notifications") =>
-				{
-					Some(service)
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::Service(service)
+				if service.metadata.name.as_deref() == Some("notifications") =>
+			{
+				Some(service)
 			}
+			_ => None,
 		})
 		.expect("a bridge to the hub");
 	let bridge_spec = bridge.spec.as_ref().expect("a spec");
@@ -1025,15 +999,13 @@ fn a_route_to_a_platform_service_crosses_one_bridge() {
 	// of it.
 	let door = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::NetworkPolicy(policy)
-					if policy.metadata.name.as_deref() == Some("allow-platform-notifications") =>
-				{
-					Some(policy)
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::NetworkPolicy(policy)
+				if policy.metadata.name.as_deref() == Some("allow-platform-notifications") =>
+			{
+				Some(policy)
 			}
+			_ => None,
 		})
 		.expect("a door to the hub");
 	let door_spec = door.spec.as_ref().expect("a spec");
@@ -1057,13 +1029,11 @@ fn a_route_to_a_platform_service_crosses_one_bridge() {
 	// bridge, on the hub's port, and everything else to the app as before.
 	let ingress = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::Ingress(ingress) if ingress.metadata.name.as_deref() == Some(&hostname) => {
-					Some(ingress)
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::Ingress(ingress) if ingress.metadata.name.as_deref() == Some(&hostname) => {
+				Some(ingress)
 			}
+			_ => None,
 		})
 		.expect("the hostname's Ingress");
 	let paths = &ingress.spec.as_ref().unwrap().rules.as_ref().unwrap()[0]
@@ -1108,15 +1078,13 @@ fn cert_manager_issued_route_emits_acme_http01_solver_policy() {
 	let objects = build(&spec, &profile, &secrets);
 	let solver = objects
 		.iter()
-		.find_map(|object| {
-			match object {
-				Object::NetworkPolicy(policy)
-					if policy.metadata.name.as_deref() == Some("allow-acme-http01-solver") =>
-				{
-					Some(policy)
-				}
-				_ => None,
+		.find_map(|object| match object {
+			Object::NetworkPolicy(policy)
+				if policy.metadata.name.as_deref() == Some("allow-acme-http01-solver") =>
+			{
+				Some(policy)
 			}
+			_ => None,
 		})
 		.expect("HTTP-01 solver policy emitted for cert-manager Issued routes");
 	let labels = solver
@@ -1328,11 +1296,9 @@ fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory(
 		manifests(spec, &cluster, &secrets)
 			.unwrap()
 			.into_iter()
-			.filter_map(|object| {
-				match object {
-					Object::Traefik(resource) => Some(resource),
-					_ => None,
-				}
+			.filter_map(|object| match object {
+				Object::Traefik(resource) => Some(resource),
+				_ => None,
 			})
 			.collect::<Vec<_>>()
 	};

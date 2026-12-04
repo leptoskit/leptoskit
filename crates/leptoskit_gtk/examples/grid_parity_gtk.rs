@@ -336,15 +336,26 @@ mod probe {
 		gtk: String,
 	}
 
+	/// Compares `id` and its descendants with their Yoga frames. `offset` is
+	/// where the views between `parent_view` and `id` that only arrange
+	/// their children, and so have no widget, put `id`'s parent.
 	fn collect_mismatches(
 		surface: &NativeSurface<GtkBackend>,
 		id: NodeId,
 		parent_view: &gtk::Widget,
+		offset: (f32, f32),
 		fixture: &str,
 		out: &mut Vec<Mismatch>,
 	) {
 		let layout = surface.layout(id);
-		let view = surface.backend().view(id).expect("gtk view");
+		let (x, y) = (offset.0 + layout.x, offset.1 + layout.y);
+		let Some(view) = surface.backend().view(id) else {
+			for child in surface.children(id) {
+				collect_mismatches(surface, *child, parent_view, (x, y), fixture, out);
+			}
+
+			return;
+		};
 		let test_id = surface.props(id).test_id().unwrap_or("").to_owned();
 		let width = view.width();
 		let height = view.height();
@@ -364,19 +375,19 @@ mod probe {
 		// Yoga frames are parent-relative; compare GTK bounds against the
 		// parent.
 		if let Some(bounds) = view.compute_bounds(parent_view)
-			&& ((bounds.x() - layout.x).abs() > 0.5 || (bounds.y() - layout.y).abs() > 0.5)
+			&& ((bounds.x() - x).abs() > 0.5 || (bounds.y() - y).abs() > 0.5)
 		{
 			out.push(Mismatch {
 				fixture: fixture.to_owned(),
 				test_id: test_id.clone(),
 				kind: "origin".into(),
-				yoga: format!("{},{}", layout.x, layout.y),
+				yoga: format!("{x},{y}"),
 				gtk: format!("{},{}", bounds.x(), bounds.y()),
 			});
 		}
 
 		for child in surface.children(id) {
-			collect_mismatches(surface, *child, &view, fixture, out);
+			collect_mismatches(surface, *child, &view, (0.0, 0.0), fixture, out);
 		}
 	}
 
@@ -465,7 +476,14 @@ mod probe {
 			}
 
 			for child in surface.children(root) {
-				collect_mismatches(&surface, *child, &root_view, fixture.name, &mut mismatches);
+				collect_mismatches(
+					&surface,
+					*child,
+					&root_view,
+					(0.0, 0.0),
+					fixture.name,
+					&mut mismatches,
+				);
 			}
 
 			if index > 0 {

@@ -58,6 +58,16 @@ nav [rail] label="Admin"
     span [rail-label]
       "People"
   span [rail-label]
+    "MESSAGING"
+  a label="Notifications" href=/_leptoskit/admin/notifications
+    <vector>
+    span [rail-label]
+      "Notifications"
+  a label="Audiences" href=/_leptoskit/admin/notifications/audiences
+    <vector>
+    span [rail-label]
+      "Audiences"
+  span [rail-label]
     "INFRASTRUCTURE"
   a label="notes-production" href=/_leptoskit/admin/infra/projects/notes-production/overview current=page
     <vector>
@@ -80,7 +90,7 @@ nav [rail] label="Admin"
     span [rail-label]
       "Your progress"
     span [rail-label]
-      "1/11"
+      "1/17"
   a label="Glossary" href=/_leptoskit/admin/learn/glossary
     <vector>
     span [rail-label]
@@ -180,6 +190,9 @@ nav [tab-bar] label="Areas"
   a label="Analytics" href=/_leptoskit/admin/analytics/overview
     <vector>
     "Analytics"
+  a label="Messaging" href=/_leptoskit/admin/notifications
+    <vector>
+    "Messaging"
   a label="Infra" href=/_leptoskit/admin/infra/projects/notes-production/overview current=page
     <vector>
     "Infra"

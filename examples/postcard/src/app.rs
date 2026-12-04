@@ -1,8 +1,8 @@
 //! The reactive scope the postcard lives in.
 
 use leptoskit::prelude::*;
+use leptoskit::reactive::Owner;
 use leptoskit_l10n::Locale;
-use reactive_graph::owner::Owner;
 
 use crate::l10n::L10n;
 use crate::screen::Screen;
@@ -53,6 +53,6 @@ impl PostcardApp {
 	/// The screen for the current language and trip.
 	pub fn render(&self) -> Element {
 		let trip = self.trip;
-		self.owner.with(|| view! { <Screen trip=trip /> })
+		self.owner.with(|| Screen::builder().trip(trip).build())
 	}
 }

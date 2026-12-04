@@ -16,13 +16,18 @@ use leptoskit_db::Url;
 use crate::Account;
 use crate::AuthError;
 use crate::DbRateLimiter;
+use crate::DefaultEmailRenderer;
+use crate::EmailRenderer;
 use crate::Keys;
 use crate::Limits;
 use crate::Mailer;
+use crate::Place;
 use crate::RateLimiter;
 use crate::Result;
+use crate::SessionToken;
 use crate::SignedIn;
 use crate::Transport;
+use crate::user_agent::Agent;
 
 /// Sign-in for one app: sessions, email codes, rate limits, and the audit
 /// trail, over the `auth` tables in the app's database.
@@ -47,8 +52,10 @@ pub(crate) struct Inner {
 	pub db: Db,
 	pub keys: Keys,
 	pub mailer: Arc<dyn Mailer>,
+	pub email_renderer: Arc<dyn EmailRenderer>,
 	pub limiter: Arc<dyn RateLimiter>,
 	pub sign_up: SignUpHook,
+	pub on_delete: DeleteHook,
 	pub app_name: String,
 	pub sessions: SessionLifetimes,
 	pub codes: CodeRules,
@@ -60,11 +67,19 @@ pub(crate) struct Inner {
 	/// The header a trusted proxy puts the client's IP address in.
 	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
 	pub client_ip_header: Option<String>,
+	/// What says roughly where a request came from.
+	#[cfg(feature = "axum")]
+	pub locate: Option<Arc<dyn crate::Locate>>,
 	/// The mailbox `/_leptoskit/mail` shows, in development.
 	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
 	pub dev_mailbox: Option<crate::Mailbox>,
 	/// Whether `/auth/dev/sign-in` signs anyone in without a code.
 	pub dev_sign_in: bool,
+	/// Whether a sign-in from a new device on a new network emails the
+	/// account.
+	pub new_sign_in_notices: bool,
+	/// Whether people may delete their own account.
+	pub account_deletion: bool,
 	/// Who must have a second factor.
 	pub mfa: MfaPolicy,
 	/// The app's roles for an account, for [`MfaPolicy::required_for`].
@@ -107,16 +122,22 @@ impl Auth {
 			db: db.system("auth: sign-in"),
 			keys,
 			mailer: None,
+			email_renderer: None,
 			limiter: None,
 			sign_up: |_, _, _| Box::pin(async { Ok(()) }),
+			on_delete: |_, _| Box::pin(async { Ok(()) }),
 			app_name: "this app".into(),
 			sessions: SessionLifetimes::default(),
 			codes: CodeRules::default(),
 			limits: Limits::default(),
 			origin: None,
 			client_ip_header: None,
+			#[cfg(feature = "axum")]
+			locate: None,
 			dev_mailbox: None,
 			dev_sign_in: false,
+			new_sign_in_notices: true,
+			account_deletion: true,
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
@@ -166,16 +187,22 @@ pub struct AuthBuilder {
 	db: Db,
 	keys: Keys,
 	mailer: Option<Arc<dyn Mailer>>,
+	email_renderer: Option<Arc<dyn EmailRenderer>>,
 	limiter: Option<Arc<dyn RateLimiter>>,
 	sign_up: SignUpHook,
+	on_delete: DeleteHook,
 	app_name: String,
 	sessions: SessionLifetimes,
 	codes: CodeRules,
 	limits: Limits,
 	origin: Option<String>,
 	client_ip_header: Option<String>,
+	#[cfg(feature = "axum")]
+	locate: Option<Arc<dyn crate::Locate>>,
 	dev_mailbox: Option<crate::Mailbox>,
 	dev_sign_in: bool,
+	new_sign_in_notices: bool,
+	account_deletion: bool,
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
@@ -212,6 +239,13 @@ impl AuthBuilder {
 	/// development and tests.
 	pub fn mailer(mut self, mailer: impl Mailer) -> Self {
 		self.mailer = Some(Arc::new(mailer));
+		self
+	}
+
+	/// Customizes the HTML and plain-text templates used for sign-in codes and
+	/// account security notices. Defaults to [`DefaultEmailRenderer`].
+	pub fn email_renderer(mut self, renderer: impl EmailRenderer) -> Self {
+		self.email_renderer = Some(Arc::new(renderer));
 		self
 	}
 
@@ -255,6 +289,34 @@ impl AuthBuilder {
 	/// come from its connection's address.
 	pub fn client_ip_header(mut self, header: impl Into<String>) -> Self {
 		self.client_ip_header = Some(header.into().to_ascii_lowercase());
+		self
+	}
+
+	/// Says roughly where each request came from, for the list of devices:
+	/// [`EdgeHeaders`](crate::EdgeHeaders) for the headers an edge network
+	/// such as Cloudflare sets, or a closure over an IP geolocation database.
+	/// Without one, devices show their IP address and no place.
+	#[cfg(feature = "axum")]
+	pub fn locate(mut self, locate: impl crate::Locate) -> Self {
+		self.locate = Some(Arc::new(locate));
+		self
+	}
+
+	/// Whether a sign-in from a browser or app the account hasn't used, on a
+	/// network it hasn't used either, emails the account's primary address,
+	/// so its owner hears of a sign-in that wasn't them. On by default.
+	pub fn new_sign_in_notices(mut self, on: bool) -> Self {
+		self.new_sign_in_notices = on;
+		self
+	}
+
+	/// Whether people may delete their own account, with
+	/// [`Auth::delete_own_account`] or `POST /auth/account/delete`. On by
+	/// default: Apple's and Google's app stores require an app that makes
+	/// accounts to let people delete them. Turned off, an administrator
+	/// still can, with [`Auth::delete_account`].
+	pub fn account_deletion(mut self, on: bool) -> Self {
+		self.account_deletion = on;
 		self
 	}
 
@@ -421,13 +483,23 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Runs `U::on_delete_account` whenever an account is deleted, in the
+	/// transaction that deletes it, so the app can deal with what doesn't
+	/// cascade from the account, or refuse.
+	pub fn on_delete_account<U: OnDeleteAccount + 'static>(mut self) -> Self {
+		self.on_delete = |tx, account| Box::pin(U::on_delete_account(tx, account));
+		self
+	}
+
 	/// The configured service.
 	///
 	/// # Errors
 	///
 	/// [`AuthError::Config`] without a mailer, when roles require a second
-	/// factor but nothing reads them, or when the origin can't be a passkey
-	/// relying party.
+	/// factor but nothing reads them, when the origin can't be a passkey
+	/// relying party, when a provider trusts an `auth_time` it can't give
+	/// (`Provider::trust_auth_time` on one without ID tokens), or when one
+	/// that hosts no addresses is `EmailTrust::Authoritative`.
 	pub fn build(self) -> Result<Auth> {
 		let mailer = self.mailer.ok_or_else(|| {
 			AuthError::Config("set a mailer, such as `Mailbox::new()` in development".into())
@@ -451,6 +523,11 @@ impl AuthBuilder {
 			.filter(|origin| !crate::passkeys::is_ip_origin(origin))
 			.map(|origin| crate::passkeys::relying_party(origin, &self.app_name, &self.native))
 			.transpose()?;
+		#[cfg(feature = "oauth")]
+		for provider in &self.providers {
+			provider.check_config()?;
+		}
+
 		#[cfg(feature = "oauth")]
 		let providers = crate::oauth::Providers::new(self.providers, self.provider_http);
 
@@ -484,6 +561,9 @@ impl AuthBuilder {
 			.passwords
 			.as_ref()
 			.and_then(|options| crate::passwords::breaches(options, self.breaches));
+		let email_renderer = self
+			.email_renderer
+			.unwrap_or_else(|| Arc::new(DefaultEmailRenderer));
 		let limiter = self
 			.limiter
 			.unwrap_or_else(|| Arc::new(DbRateLimiter::new(&self.db)));
@@ -493,16 +573,22 @@ impl AuthBuilder {
 				db: self.db,
 				keys: self.keys,
 				mailer,
+				email_renderer,
 				limiter,
 				sign_up: self.sign_up,
+				on_delete: self.on_delete,
 				app_name: self.app_name,
 				sessions: self.sessions,
 				codes: self.codes,
 				limits: self.limits,
 				origin: self.origin,
 				client_ip_header: self.client_ip_header,
+				#[cfg(feature = "axum")]
+				locate: self.locate,
 				dev_mailbox: self.dev_mailbox,
 				dev_sign_in: self.dev_sign_in,
+				new_sign_in_notices: self.new_sign_in_notices,
+				account_deletion: self.account_deletion,
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,
@@ -614,6 +700,13 @@ pub struct RequestInfo {
 	pub transport: Transport,
 	/// What a native app calls its device, such as "Ada's iPhone".
 	pub device_name: Option<String>,
+	/// Roughly where the request came from, when an edge network in front
+	/// of the server, or the app's [`Locate`](crate::Locate), says.
+	pub place: Option<Place>,
+	/// The browser's device key, from its device cookie: given at its first
+	/// sign-in here, it tells a browser that signed in before from a new
+	/// one.
+	pub device_key: Option<SessionToken>,
 }
 
 /// The longest device name kept, in characters.
@@ -633,29 +726,9 @@ impl RequestInfo {
 			return name.chars().take(DEVICE_NAME_LENGTH).collect();
 		}
 
-		let agent = self.user_agent.as_deref().unwrap_or_default();
-		let browser = [
-			("Edg/", "Edge"),
-			("Firefox/", "Firefox"),
-			("Chrome/", "Chrome"),
-			("Safari/", "Safari"),
-		]
-		.into_iter()
-		.find(|(marker, _)| agent.contains(marker))
-		.map(|(_, name)| name);
-		let system = [
-			("iPhone", "iOS"),
-			("iPad", "iPadOS"),
-			("Android", "Android"),
-			("Mac OS X", "macOS"),
-			("Windows", "Windows"),
-			("Linux", "Linux"),
-		]
-		.into_iter()
-		.find(|(marker, _)| agent.contains(marker))
-		.map(|(_, name)| name);
+		let agent = Agent::parse(self.user_agent.as_deref().unwrap_or_default());
 
-		match (browser, system) {
+		match (agent.browser, agent.os) {
 			(Some(browser), Some(system)) => format!("{browser} on {system}"),
 			(Some(name), None) | (None, Some(name)) => name.to_owned(),
 			(None, None) => "Unknown device".to_owned(),
@@ -737,6 +810,39 @@ pub trait OnSignUp {
 		account: Id<Account>,
 		profile: &Profile,
 	) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// Deals with the app's own rows for an account that's being deleted, or
+/// refuses. Runs in the transaction that deletes it, before the account
+/// goes: if it fails, nothing is deleted.
+///
+/// Rows whose foreign key to the account says `on_delete = cascade` go with
+/// it, and need nothing here. This is for the rest: rows to keep but
+/// anonymise, such as posts others replied to; rows the app links to the
+/// account without a foreign key; and accounts that mustn't go yet, such as
+/// the last owner of an organization others are in.
+///
+/// ```ignore
+/// impl auth::OnDeleteAccount for User {
+/// 	async fn on_delete_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
+/// 		if Team::query().filter(|team| team.owner_id.eq(account.into())).exists(tx).await? {
+/// 			return Err(auth::AuthError::delete_refused("hand your teams to someone else first"));
+/// 		}
+/// 		Post::update()
+/// 			.filter(|post| post.author_id.eq(Some(account.into())))
+/// 			.set(|post| post.author_id, None)
+/// 			.run(tx)
+/// 			.await?;
+/// 		Ok(())
+/// 	}
+/// }
+/// ```
+///
+/// The transaction bypasses policies.
+pub trait OnDeleteAccount {
+	/// Deals with the app's rows for `account`, or refuses with
+	/// [`AuthError::delete_refused`](crate::AuthError::delete_refused).
+	fn on_delete_account(tx: &Tx, account: Id<Account>) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// Who must have a second factor. The default asks no one: people turn
@@ -890,6 +996,9 @@ pub(crate) type SignUpHook = for<'a> fn(
 	&'a Profile,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
+pub(crate) type DeleteHook =
+	for<'a> fn(&'a Tx, Id<Account>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
 /// The ways an app may sign people in: emailed codes, passwords, passkeys,
 /// and wallets. Providers are named as `<kind>:<id>`, such as `oidc:main`.
 const CORE_METHODS: [&str; 4] = ["email", "password", "passkey", "wallet"];
@@ -952,11 +1061,9 @@ fn checked_methods(
 /// wallets too.
 pub fn context(signed_in: Option<SignedIn>) -> Context {
 	match signed_in {
-		Some(signed_in) => {
-			Context::new()
-				.with(leptoskit_db::Actor::of(signed_in.account))
-				.with(signed_in)
-		}
+		Some(signed_in) => Context::new()
+			.with(leptoskit_db::Actor::of(signed_in.account))
+			.with(signed_in),
 		None => Context::new(),
 	}
 }
@@ -985,7 +1092,8 @@ impl Auth {
 
 	/// Whether `method` — `email`, `password`, `passkey`, or `wallet` — is
 	/// still a way to sign in here, as [`AuthBuilder::sign_in_methods`]
-	/// named them.
+	/// named them. The HTTP routes ask, and so does confirming an address
+	/// another account has.
 	pub(crate) fn allows_method(&self, method: &str) -> bool {
 		self.inner
 			.methods
@@ -994,6 +1102,7 @@ impl Auth {
 	}
 
 	/// Whether the provider `id` may still sign people in here.
+	#[cfg(feature = "oauth")]
 	pub(crate) fn allows_provider(&self, id: &str) -> bool {
 		self.inner.methods.as_ref().is_none_or(|methods| {
 			methods.iter().any(|named| {

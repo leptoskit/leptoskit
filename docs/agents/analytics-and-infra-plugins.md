@@ -34,7 +34,7 @@ The [OTel Rust project](https://open-telemetry.github.io/opentelemetry-rust/) tr
 - An optional Axum mount with matched-route request timing, a read-only bearer API, same-origin browser ingestion, body/batch/rate limits, and explicit timers.
 - A browser ES module for page views, navigation duration, selected same-origin fetch duration/failure, and uncaught-error counts. Installing it and supplying route templates are explicit application steps. GPC/DNT disable collection.
 - Versioned JSON evidence with counts, limitations and conservative backend error-rate investigation findings. No finding authorizes an infra mutation.
-- `lk infra plugins` for the versioned built-in capability catalog and `lk infra analytics` for connected fleet history or a standalone instance's protected snapshot.
+- `lk infra plugins` for the versioned built-in capability catalog and `lk infra apm` for connected fleet history or a standalone instance's protected snapshot.
 
 The generated `plugins.json` is included in the saved plan fingerprint. Regenerating changed plugin intent or bindings invalidates an existing saved plan; applying infrastructure again requires a new plan. App binding changes take effect on the next deployment. The plugin adds app environment bindings, a server-only read credential reference, and the actual boot version for deployment and recovery. The generated CI workflow requests that credential only when enabled. No additional VM, container, provider resource, mandatory Redis, persistent volume or monitoring database is created by the analytics plugin.
 

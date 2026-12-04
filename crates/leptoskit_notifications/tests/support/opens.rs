@@ -119,7 +119,7 @@ async fn row_id(db: &Db, key: &str, who: Uuid) -> Uuid {
 	let rows = db
 		.fetch(Statement::new(
 			format!(
-				"SELECT id FROM notifications WHERE send_key = '{key}' AND person = {}",
+				"SELECT id FROM notification_messages WHERE send_key = '{key}' AND person = {}",
 				Sql(db.dialect()).uuid(who)
 			),
 			Vec::new(),
@@ -139,7 +139,7 @@ async fn opened_and_read(db: &Db, id: Uuid) -> (leptoskit_db::Value, leptoskit_d
 	let mut rows = db
 		.fetch(Statement::new(
 			format!(
-				"SELECT opened_at, read_at FROM notifications WHERE id = {}",
+				"SELECT opened_at, read_at FROM notification_messages WHERE id = {}",
 				Sql(db.dialect()).uuid(id)
 			),
 			Vec::new(),

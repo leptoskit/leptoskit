@@ -8,8 +8,8 @@
 
 use leptoskit::leptos::prelude::Get;
 use leptoskit::leptos::prelude::Set;
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
-use leptoskit::view;
 
 use crate::huddle::Huddle;
 use crate::huddle::Pending;
@@ -30,64 +30,72 @@ pub fn Panel(huddle: &Huddle) -> Element {
 	let rows: Fragment = messages
 		.into_iter()
 		.map(|message| {
-			view! {
-				<View class="flex-row gap-3 items-start">
-					{view! { <Avatar name=&message.author /> }}
-					<View class="flex-1 min-w-0 gap-0.5">
-						<Text class="text-sm font-semibold">{message.author}</Text>
-						<Text class="text-base">{message.body}</Text>
-					</View>
-				</View>
-			}
+			View()
+				.class("flex-row gap-3 items-start")
+				.child(Avatar::builder().name(&message.author).build())
+				.child(
+					View()
+						.class("flex-1 min-w-0 gap-0.5")
+						.child(Text(message.author).class("text-sm font-semibold"))
+						.child(Text(message.body).class("text-base")),
+				)
 		})
 		.collect();
 
 	let waiting: Fragment = pending
 		.into_iter()
-		.map(|message| view! { <PendingRow huddle=&huddle message=message /> })
+		.map(|message| PendingRow(&huddle, message))
 		.collect();
 
-	view! {
-		<View class="flex-1 gap-3">
-			<ScrollView class="flex-1 min-h-80 rounded-xl bg-slate-900 p-4">
-				<View class="gap-4">
-					{empty.then(|| {
-						view! { <Text class="text-slate-400">"No messages yet. Say hello."</Text> }
-					})}
-					{rows} {waiting}
-				</View>
-			</ScrollView>
-			<Status>
-				<Text class="text-xs text-slate-400 h-4">{typing.unwrap_or_default()}</Text>
-			</Status>
-			<View class="flex-row gap-2">
-				<TextInput
-					class="flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base"
-					value=draft.clone()
-					placeholder=format!("Message #{channel}")
-					accessibility_label=format!("Message #{channel}")
-					test_id="composer"
-					on:change=move |text: &str| {
-						huddle.draft.set(text.to_owned());
+	View()
+		.class("flex-1 gap-3")
+		.child(
+			ScrollView()
+				.class("flex-1 min-h-80 rounded-xl bg-slate-900 p-4")
+				.child(
+					View()
+						.class("gap-4")
+						.children(
+							empty.then(|| {
+								Text("No messages yet. Say hello.").class("text-slate-400")
+							}),
+						)
+						.children(Fragment::new().with(rows).with(waiting)),
+				),
+		)
+		.child(
+			View()
+				.role(Role::Status)
+				.child(Text(typing.unwrap_or_default()).class("text-xs text-slate-400 h-4")),
+		)
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(
+					TextInput()
+						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.value(draft.clone())
+						.placeholder(format!("Message #{channel}"))
+						.accessibility_label(format!("Message #{channel}"))
+						.test_id("composer")
+						.on_change(move |text: &str| {
+							huddle.draft.set(text.to_owned());
 
-						if text.is_empty() {
-							huddle.room.stopped_typing();
-						} else {
-							huddle.room.typing();
-						}
-					}
-				/>
-				<Button
-					class="rounded-lg bg-indigo-500 px-4 py-2 font-semibold"
-					enabled=!draft.trim().is_empty()
-					test_id="send"
-					on:press=move || huddle.send()
-				>
-					"Send"
-				</Button>
-			</View>
-		</View>
-	}
+							if text.is_empty() {
+								huddle.room.stopped_typing();
+							} else {
+								huddle.room.typing();
+							}
+						}),
+				)
+				.child(
+					Button("Send")
+						.class("rounded-lg bg-indigo-500 px-4 py-2 font-semibold")
+						.enabled(!draft.trim().is_empty())
+						.test_id("send")
+						.on_press(move || huddle.send()),
+				),
+		)
 }
 
 /// A message on its way, greyed: *Sending…*, or *Not sent* with Retry.
@@ -101,29 +109,32 @@ fn PendingRow(huddle: &Huddle, message: Pending) -> Element {
 		"Sending…"
 	};
 
-	view! {
-		<View class="flex-row gap-3 items-start opacity-50" aria_busy=!message.failed>
-			<Avatar name=&huddle
-				.me
-				.data()
-				.flatten()
-				.map(|me| me.name)
-				.unwrap_or_default() />
-			<View class="flex-1 min-w-0 gap-0.5">
-				<Text class="text-sm font-semibold">{state}</Text>
-				<Text class="text-base">{message.body}</Text>
-			</View>
-			{message.failed.then(|| {
-				view! {
-					<Button
-						class="rounded-lg bg-slate-700 px-3 py-1 text-sm"
-						accessibility_label="Send this message again"
-						on:press=move || huddle.resend(&key)
-					>
-						"Retry"
-					</Button>
-				}
-			})}
-		</View>
-	}
+	View()
+		.class("flex-row gap-3 items-start opacity-50")
+		.aria_busy(!message.failed)
+		.child(
+			Avatar::builder()
+				.name(
+					&huddle
+						.me
+						.data()
+						.flatten()
+						.map(|me| me.name)
+						.unwrap_or_default(),
+				)
+				.build()
+				.into_view(),
+		)
+		.child(
+			View()
+				.class("flex-1 min-w-0 gap-0.5")
+				.child(Text(state).class("text-sm font-semibold"))
+				.child(Text(message.body).class("text-base")),
+		)
+		.children(message.failed.then(|| {
+			Button("Retry")
+				.class("rounded-lg bg-slate-700 px-3 py-1 text-sm")
+				.accessibility_label("Send this message again")
+				.on_press(move || huddle.resend(&key))
+		}))
 }

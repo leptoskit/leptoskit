@@ -12,7 +12,6 @@ use leptoskit::leptos::prelude::Get;
 use leptoskit::leptos::prelude::GetUntracked;
 use leptoskit::leptos::prelude::Set;
 use leptoskit::prelude::*;
-use leptoskit::view;
 
 use crate::huddle::Huddle;
 
@@ -37,39 +36,43 @@ pub fn Panel(huddle: &Huddle) -> Element {
 				.filter(|card| card.column == *column)
 				.cloned()
 				.collect();
-			view! { <ColumnView huddle=&huddle index=index cards=&here /> }
+			ColumnView(&huddle, index, &here)
 		})
 		.collect();
 	let new_task = huddle.new_task.get();
 
-	view! {
-		<View class="flex-1 gap-3">
-			<View class="flex-row gap-2">
-				<TextInput
-					class="flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base"
-					value=new_task.clone()
-					placeholder="A new card"
-					accessibility_label="New card title"
-					on:change=move |text: &str| huddle.new_task.set(text.to_owned())
-				/>
-				<Button
-					class="rounded-lg bg-indigo-500 px-4 py-2 font-semibold"
-					enabled=!new_task.trim().is_empty()
-					on:press=move || {
-						let title = huddle.new_task.get_untracked();
-						huddle.new_task.set(String::new());
-						huddle.run(huddle_api::AddTask {
-							channel: huddle.selected.get_untracked(),
-							title,
-						});
-					}
-				>
-					"Add card"
-				</Button>
-			</View>
-			<View class="flex-col gap-3 lg:flex-row">{columns}</View>
-		</View>
-	}
+	View()
+		.class("flex-1 gap-3")
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(
+					TextInput()
+						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.value(new_task.clone())
+						.placeholder("A new card")
+						.accessibility_label("New card title")
+						.on_change(move |text: &str| huddle.new_task.set(text.to_owned())),
+				)
+				.child(
+					Button("Add card")
+						.class("rounded-lg bg-indigo-500 px-4 py-2 font-semibold")
+						.enabled(!new_task.trim().is_empty())
+						.on_press(move || {
+							let title = huddle.new_task.get_untracked();
+							huddle.new_task.set(String::new());
+							huddle.run(huddle_api::AddTask {
+								channel: huddle.selected.get_untracked(),
+								title,
+							});
+						}),
+				),
+		)
+		.child(
+			View()
+				.class("flex-col gap-3 lg:flex-row")
+				.children(Fragment::new().with(columns)),
+		)
 }
 
 #[component]
@@ -80,19 +83,17 @@ fn ColumnView(huddle: &Huddle, index: usize, cards: &[TaskCard]) -> Element {
 	let rows: Fragment = cards
 		.iter()
 		.enumerate()
-		.map(|(at, card)| {
-			view! { <CardView huddle=&huddle column=index at=at count=count card=card /> }
-		})
+		.map(|(at, card)| CardView(&huddle, index, at, count, card))
 		.collect();
 
-	view! {
-		<View class="flex-1 gap-2 rounded-xl bg-slate-900 p-3" accessibility_label=title(column)>
-			<Text class="text-sm font-semibold text-slate-300">
-				{format!("{} · {count}", title(column))}
-			</Text>
-			{rows}
-		</View>
-	}
+	View()
+		.class("flex-1 gap-2 rounded-xl bg-slate-900 p-3")
+		.accessibility_label(title(column))
+		.child(
+			Text(format!("{} · {count}", title(column)))
+				.class("text-sm font-semibold text-slate-300"),
+		)
+		.children(Fragment::new().with(rows))
 }
 
 #[component]
@@ -111,55 +112,41 @@ fn CardView(huddle: &Huddle, column: usize, at: usize, count: usize, card: &Task
 	let name = card.title.clone();
 	let button = "rounded-lg bg-slate-700 px-2 py-1 text-sm";
 
-	view! {
-		<View class="gap-2 rounded-lg bg-slate-800 p-3">
-			<Text class="text-base">{card.title.clone()}</Text>
-			<View class="flex-row gap-1">
-				{(column > 0).then(|| {
-					view! {
-						<Button
-							class=button
-							accessibility_label=format!("Move {name} to {}", title(COLUMNS[column - 1]))
-							on:press=to(column - 1, usize::MAX)
-						>
-							"←"
-						</Button>
-					}
-				})}
-				{(at > 0).then(|| {
-					view! {
-						<Button
-							class=button
-							accessibility_label=format!("Move {name} up")
-							on:press=to(column, at - 1)
-						>
-							"↑"
-						</Button>
-					}
-				})}
-				{(at + 1 < count).then(|| {
-					view! {
-						<Button
-							class=button
-							accessibility_label=format!("Move {name} down")
-							on:press=to(column, at + 1)
-						>
-							"↓"
-						</Button>
-					}
-				})}
-				{(column + 1 < COLUMNS.len()).then(|| {
-					view! {
-						<Button
-							class=button
-							accessibility_label=format!("Move {name} to {}", title(COLUMNS[column + 1]))
-							on:press=to(column + 1, usize::MAX)
-						>
-							"→"
-						</Button>
-					}
-				})}
-			</View>
-		</View>
-	}
+	View()
+		.class("gap-2 rounded-lg bg-slate-800 p-3")
+		.child(Text(card.title.clone()).class("text-base"))
+		.child(
+			View()
+				.class("flex-row gap-1")
+				.children((column > 0).then(|| {
+					Button("←")
+						.class(button)
+						.accessibility_label(format!(
+							"Move {name} to {}",
+							title(COLUMNS[column - 1])
+						))
+						.on_press(to(column - 1, usize::MAX))
+				}))
+				.children((at > 0).then(|| {
+					Button("↑")
+						.class(button)
+						.accessibility_label(format!("Move {name} up"))
+						.on_press(to(column, at - 1))
+				}))
+				.children((at + 1 < count).then(|| {
+					Button("↓")
+						.class(button)
+						.accessibility_label(format!("Move {name} down"))
+						.on_press(to(column, at + 1))
+				}))
+				.children((column + 1 < COLUMNS.len()).then(|| {
+					Button("→")
+						.class(button)
+						.accessibility_label(format!(
+							"Move {name} to {}",
+							title(COLUMNS[column + 1])
+						))
+						.on_press(to(column + 1, usize::MAX))
+				})),
+		)
 }

@@ -28,6 +28,9 @@ pub struct SoftPasskey {
 	/// Whether assertions say the user was verified, as a PIN or
 	/// biometrics does.
 	pub user_verified: bool,
+	/// The AAGUID new passkeys carry: all zeros, as a device that won't
+	/// say what it is sends, unless set.
+	pub aaguid: [u8; 16],
 }
 
 struct Credential {
@@ -52,6 +55,7 @@ impl SoftPasskey {
 			credentials: Vec::new(),
 			synced: false,
 			user_verified: true,
+			aaguid: [0; 16],
 		}
 	}
 
@@ -87,7 +91,7 @@ impl SoftPasskey {
 		let mut auth_data = digest(&SHA256, rp_id.as_bytes()).as_ref().to_vec();
 		auth_data.push(UP | UV | AT | self.backup_flags());
 		auth_data.extend_from_slice(&0_u32.to_be_bytes());
-		auth_data.extend_from_slice(&[0; 16]);
+		auth_data.extend_from_slice(&self.aaguid);
 		auth_data.extend_from_slice(&u16::try_from(id.len()).unwrap().to_be_bytes());
 		auth_data.extend_from_slice(&id);
 		auth_data.extend_from_slice(&cose);

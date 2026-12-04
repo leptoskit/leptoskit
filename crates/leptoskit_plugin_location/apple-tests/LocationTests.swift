@@ -204,3 +204,52 @@ func updateBatchesCarryDropCountsAndRecordsInOrder() throws {
     let ended = batch(dropped: 0, records: [])
     #expect(ended == Data([0, 0, 0, 0, 0, 0, 0, 0]))
 }
+
+@Test
+func foregroundOnlyInfoPlistRefusesBackgroundAuthorizationAndUpdates() throws {
+    let foregroundOnly: [String: Any] = [
+        "NSLocationWhenInUseUsageDescription": "Show nearby places while the app is open."
+    ]
+    #expect(hasUsageDescription("NSLocationWhenInUseUsageDescription", in: foregroundOnly))
+    #expect(!declaresBackgroundLocationMode(in: foregroundOnly))
+    #expect(throws: PluginError.unavailable) {
+        try requireBackgroundLocationAuthorization(in: foregroundOnly)
+    }
+    #expect(throws: PluginError.unavailable) {
+        try requireBackgroundLocationUpdates(in: foregroundOnly)
+    }
+
+    // Other background modes without `location` still refuse background updates and authorization.
+    let otherMode: [String: Any] = [
+        "NSLocationWhenInUseUsageDescription": "Show nearby places.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Track routes.",
+        "UIBackgroundModes": ["fetch"]
+    ]
+    #expect(!declaresBackgroundLocationMode(in: otherMode))
+    #expect(throws: PluginError.unavailable) {
+        try requireBackgroundLocationAuthorization(in: otherMode)
+    }
+    #expect(throws: PluginError.unavailable) {
+        try requireBackgroundLocationUpdates(in: otherMode)
+    }
+
+    // The location background mode without a nonempty Always description refuses authorization.
+    let missingAlways: [String: Any] = [
+        "NSLocationWhenInUseUsageDescription": "Show nearby places.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "   \n\t ",
+        "UIBackgroundModes": ["location"]
+    ]
+    #expect(throws: PluginError.unavailable) {
+        try requireBackgroundLocationAuthorization(in: missingAlways)
+    }
+
+    // The default host declares both purpose strings and the location background mode.
+    let full: [String: Any] = [
+        "NSLocationWhenInUseUsageDescription": "Show nearby places.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Track routes in the background.",
+        "UIBackgroundModes": ["fetch", "location"]
+    ]
+    #expect(declaresBackgroundLocationMode(in: full))
+    try requireBackgroundLocationAuthorization(in: full)
+    try requireBackgroundLocationUpdates(in: full)
+}

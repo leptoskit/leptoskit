@@ -19,7 +19,7 @@ fn model() -> Arc<Asset> {
 
 #[test]
 fn the_screen_is_valid() {
-	let screen: Element = view! { <Turntable /> };
+	let screen: Element = Turntable::builder().build();
 	screen.validate().unwrap();
 }
 

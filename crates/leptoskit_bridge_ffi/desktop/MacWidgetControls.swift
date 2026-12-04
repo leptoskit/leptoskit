@@ -98,8 +98,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
             text.isAutomaticSpellingCorrectionEnabled = false
             text.isContinuousSpellCheckingEnabled = false
         }
-        borderType = props.background == nil && props.borderWidth == nil && props.cornerRadius == nil
-            ? .bezelBorder : .noBorder
+        borderType = props.isCustomDrawn ? .noBorder : .bezelBorder
+        let ring: NSFocusRingType = props.drawsOwnFocus ? .none : .default
+        focusRingType = ring
+        text.focusRingType = ring
         needsLayout = true
     }
 

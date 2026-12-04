@@ -231,12 +231,10 @@ impl Presented {
 		popover: bool,
 		view: &UIView,
 	) -> Self {
-		let dismissal = || {
-			Dismissal {
-				node,
-				sink: Rc::clone(sink),
-				popover,
-			}
+		let dismissal = || Dismissal {
+			node,
+			sink: Rc::clone(sink),
+			popover,
 		};
 		let controller = OverlayController::new(mtm, dismissal());
 		let delegate = PresentationDelegate::new(mtm, dismissal());

@@ -176,11 +176,9 @@ pub fn source_fingerprint(sources: &[Option<&str>]) -> String {
 /// the statement's own row when `None`). SQLite computes the hash with
 /// `lk_sha256`, which the database layer registers on every connection.
 pub fn source_fingerprint_sql(dialect: Dialect, row: Option<&str>, sources: &[String]) -> String {
-	let column = |name: &str| {
-		match row {
-			Some(row) => format!("{row}.{}", quote_identifier(name)),
-			None => quote_identifier(name),
-		}
+	let column = |name: &str| match row {
+		Some(row) => format!("{row}.{}", quote_identifier(name)),
+		None => quote_identifier(name),
 	};
 	let parts: Vec<String> = sources
 		.iter()

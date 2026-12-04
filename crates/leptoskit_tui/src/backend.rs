@@ -565,12 +565,10 @@ impl TuiBackend {
 	/// the backend's proposal and clamping it otherwise.
 	pub(crate) fn commit_draft(&mut self, id: NodeId, value: &str) {
 		let chars = value.chars().count();
-		let draft = self.drafts[id.index()].get_or_insert_with(|| {
-			Draft {
-				value: String::new(),
-				caret: 0,
-				emitted: None,
-			}
+		let draft = self.drafts[id.index()].get_or_insert_with(|| Draft {
+			value: String::new(),
+			caret: 0,
+			emitted: None,
 		});
 
 		if draft.value != value && draft.emitted.as_deref() != Some(value) {
@@ -810,7 +808,11 @@ mod tests {
 			unreachable!();
 		};
 		let props = NativeProps {
-			value: Some("hello".into()),
+			rare: leptoskit_native::RareProps {
+				value: Some("hello".into()),
+				..leptoskit_native::RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
 		};
 

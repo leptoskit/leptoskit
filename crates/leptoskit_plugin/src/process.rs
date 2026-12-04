@@ -160,21 +160,17 @@ impl ProcessPlugin {
 			commands: reply
 				.commands
 				.into_iter()
-				.map(|command| {
-					PluginCommand {
-						name: command.name,
-						about: command.about,
-						flags: command
-							.flags
-							.into_iter()
-							.map(|flag| {
-								PluginFlag {
-									name: flag.name,
-									help: flag.help,
-								}
-							})
-							.collect(),
-					}
+				.map(|command| PluginCommand {
+					name: command.name,
+					about: command.about,
+					flags: command
+						.flags
+						.into_iter()
+						.map(|flag| PluginFlag {
+							name: flag.name,
+							help: flag.help,
+						})
+						.collect(),
 				})
 				.collect(),
 			..plugin
@@ -372,11 +368,38 @@ mod tests {
 		);
 		let path =
 			std::env::temp_dir().join(format!("leptoskit-plugin-{tag}-{}.sh", std::process::id()));
-		std::fs::write(&path, script).expect("write the plugin script");
-		use std::os::unix::fs::PermissionsExt as _;
-		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-			.expect("make the plugin executable");
+		write_script(&path, &script);
 		(tag.to_owned(), path.display().to_string())
+	}
+
+	/// Writes `script` to `path` as an executable, from a child shell so that
+	/// this process never holds a handle open for writing to it.
+	///
+	/// The tests run in parallel, and each one starts plugin processes. A
+	/// child started while this process holds a writable handle on a script
+	/// inherits that handle and keeps it until it execs, and running the
+	/// script in that window fails with "Text file busy" (`ETXTBSY`). Renaming
+	/// a finished file into place would not help: the inherited handle pins
+	/// the file itself, not its name.
+	fn write_script(path: &Path, script: &str) {
+		let mut writer = StdCommand::new("sh")
+			.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+			.arg(path)
+			.stdin(Stdio::piped())
+			.spawn()
+			.expect("start a shell to write the plugin script");
+		writer
+			.stdin
+			.take()
+			.expect("stdin is piped")
+			.write_all(script.as_bytes())
+			.expect("send the plugin script");
+		let status = writer.wait().expect("the shell writes the plugin script");
+		assert!(
+			status.success(),
+			"writing {} failed: {status}",
+			path.display()
+		);
 	}
 
 	#[test]
@@ -432,9 +455,7 @@ mod tests {
 	fn broken_replies_name_the_plugin() {
 		let path =
 			std::env::temp_dir().join(format!("leptoskit-plugin-broken-{}.sh", std::process::id()));
-		std::fs::write(&path, "#!/bin/sh\ncat > /dev/null\necho 'not json'\n").expect("write");
-		use std::os::unix::fs::PermissionsExt as _;
-		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+		write_script(&path, "#!/bin/sh\ncat > /dev/null\necho 'not json'\n");
 		let error = ProcessPlugin::probe("broken", &path.display().to_string(), Value::Null)
 			.expect_err("the reply is not JSON");
 		assert!(error.to_string().contains("broken"), "{error}");
@@ -453,10 +474,7 @@ mod tests {
 			envelope.display()
 		);
 		let path = directory.join("plugin.sh");
-		std::fs::write(&path, script).expect("write the plugin script");
-		use std::os::unix::fs::PermissionsExt as _;
-		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-			.expect("make the plugin executable");
+		write_script(&path, &script);
 		(path.display().to_string(), envelope)
 	}
 

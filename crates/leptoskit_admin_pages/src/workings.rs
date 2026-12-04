@@ -144,6 +144,11 @@ pub struct Workings {
 	change_target: RwSignal<Option<String>>,
 	/// Scrolls that line into the drawer's view.
 	change_reveal: Reveal,
+	/// The station a card's mint tab opened the drawer at, as
+	/// `drawer|station`.
+	station: RwSignal<Option<String>>,
+	/// Scrolls that station into the drawer's view.
+	station_reveal: Reveal,
 }
 
 /// How long a Copy button says "Copied".
@@ -168,18 +173,20 @@ impl Workings {
 			change: RwSignal::new(String::new()),
 			change_target: RwSignal::new(None),
 			change_reveal: Reveal::new(),
+			station: RwSignal::new(None),
+			station_reveal: Reveal::new(),
 		}
 	}
 
 	/// Notes drawer `id`'s mint tab, which gets focus back when the drawer
 	/// closes and nothing else opened it.
 	pub(crate) fn register_tab(&self, id: &str, tab: FocusRequest) {
-		self.tabs.update_value(|tabs| {
-			match tabs.iter_mut().find(|(known, _)| known == id) {
+		self.tabs.update_value(
+			|tabs| match tabs.iter_mut().find(|(known, _)| known == id) {
 				Some(known) => known.1 = tab,
 				None => tabs.push((id.to_owned(), tab)),
-			}
-		});
+			},
+		);
 	}
 
 	/// The page's drawers, when the page runs as this crate's.
@@ -195,13 +202,58 @@ impl Workings {
 		self.open.with(|open| open.as_deref() == Some(id))
 	}
 
+	/// Whether drawer `id` is open, without rebuilding anything when that
+	/// changes.
+	fn is_open_untracked(&self, id: &str) -> bool {
+		self.open.with_untracked(|open| open.as_deref() == Some(id))
+	}
+
 	/// Opens drawer `id` and moves focus to its Close button; `from` gets
 	/// focus back when it closes.
 	pub fn show(&self, id: &str, from: Option<FocusRequest>) {
+		// Reading a notification's Workings is a Learn lesson.
+		if id == crate::send_workings::DRAWER && !self.is_open_untracked(id) {
+			crate::shell::preference(r#"{"kind":"use_note","note":"notification-workings"}"#);
+		}
+
 		self.linked.set(None);
 		self.open.set(Some(id.to_owned()));
 		self.opener.set(from);
 		self.close.request();
+	}
+
+	/// Opens drawer `id` at `station`: opened on a phone, and scrolled to
+	/// elsewhere. `from` gets focus back when it closes.
+	pub fn show_station(&self, id: &str, station: &str, from: Option<FocusRequest>) {
+		let key = station_key(id, station);
+		self.show(id, from);
+		self.open_station(&key);
+		self.station.set(Some(key));
+		self.station_reveal.request();
+	}
+
+	/// Opens drawer `id` at `station`, or closes it when it is open there.
+	pub fn toggle_station_of(&self, id: &str, station: &str, from: Option<FocusRequest>) {
+		let key = station_key(id, station);
+
+		if self.open.with_untracked(|open| open.as_deref() == Some(id))
+			&& self
+				.station
+				.with_untracked(|open| open.as_deref() == Some(key.as_str()))
+		{
+			self.hide();
+		} else {
+			self.show_station(id, station, from);
+		}
+	}
+
+	/// Whether drawer `id` is open at `station`.
+	#[must_use]
+	pub fn is_open_at(&self, id: &str, station: &str) -> bool {
+		self.is_open(id)
+			&& self
+				.station
+				.with(|open| open.as_deref() == Some(station_key(id, station).as_str()))
 	}
 
 	/// Opens the plan's drawer with the lines that declare `key` marked, and
@@ -283,6 +335,7 @@ impl Workings {
 		let open = self.open.get_untracked();
 		self.open.set(None);
 		self.linked.set(None);
+		self.station.set(None);
 		self.change.set(String::new());
 		self.change_target.set(None);
 
@@ -329,6 +382,11 @@ impl Workings {
 		// Before the drawer takes focus.
 		browser::remember_focus();
 		self.show(&id, None);
+	}
+
+	/// Whether a station is the one a card's mint tab opened the drawer at.
+	fn is_target(&self, key: &str) -> bool {
+		self.station.with(|open| open.as_deref() == Some(key))
 	}
 
 	/// Whether a station is open on a phone, where stations start as headers.
@@ -403,6 +461,11 @@ fn copy(text: String, copied: RwSignal<Option<String>>, notice: Option<RwSignal<
 	copied.set(Some(text));
 }
 
+/// `drawer|station`, the key a station is opened and targeted by.
+fn station_key(drawer: &str, station: &str) -> String {
+	format!("{drawer}|{}", station.to_lowercase())
+}
+
 /// The text Copy gives for `lines`.
 #[must_use]
 pub fn text_of(lines: &[Line]) -> String {
@@ -473,10 +536,21 @@ pub fn panel(drawer: &Drawer) -> Element {
 		.child(close);
 
 	let count = drawer.stations.len();
-	let analytics = drawer
-		.stations
-		.first()
-		.is_some_and(|station| station.name == "Emit");
+	let first = drawer.stations.first().map(|station| station.name.as_str());
+	let (guide, href) = match first {
+		Some("Emit") => (
+			"Open the product analytics guide",
+			"https://leptoskit.dev/docs/guide/40-product-analytics.html",
+		),
+		Some("Write") => (
+			"Open the notifications guide",
+			"https://leptoskit.dev/docs/guide/notifications/sending.html",
+		),
+		_ => (
+			"Open the infrastructure guide",
+			"https://leptoskit.dev/docs/guide/24-deploying.html",
+		),
+	};
 	let mut rail = View().class("flex-col px-5 pb-6 pt-1.5");
 
 	for (index, station) in drawer.stations.iter().enumerate() {
@@ -519,21 +593,15 @@ pub fn panel(drawer: &Drawer) -> Element {
 						.class("flex-row flex-wrap gap-2 px-5 pb-6 pl-12")
 						.child(copy_all)
 						.child(
-							Pressable(if analytics {
-								"Open the product analytics guide"
-							} else {
-								"Open the infrastructure guide"
-							})
-							.href(if analytics {
-								"https://leptoskit.dev/docs/guide/40-product-analytics.html"
-							} else {
-								"https://leptoskit.dev/docs/guide/24-deploying.html"
-							})
-							.class(
-								"rounded-lg border border-[#4a3f58] px-3 py-1.5 cursor-pointer \
-								 hover:border-[#c9c0d0]",
-							)
-							.child(Text("Open docs").class("text-xs font-semibold text-[#c9c0d0]")),
+							Pressable(guide)
+								.href(href)
+								.class(
+									"rounded-lg border border-[#4a3f58] px-3 py-1.5 \
+									 cursor-pointer hover:border-[#c9c0d0]",
+								)
+								.child(
+									Text("Open docs").class("text-xs font-semibold text-[#c9c0d0]"),
+								),
 						),
 				),
 		)
@@ -541,7 +609,7 @@ pub fn panel(drawer: &Drawer) -> Element {
 
 fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> Element {
 	let workings = Workings::current();
-	let key = format!("{drawer}|{}", station.name.to_lowercase());
+	let key = station_key(drawer, &station.name);
 	let open = workings.is_some_and(|workings| workings.station_open(&key));
 	// The rail runs from the first dot to the last.
 	let line = match (index, count) {
@@ -555,11 +623,21 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 
 	let mut view = View()
 		.class("relative flex-col gap-2 pb-1.5 pl-7 pt-4")
-		.test_id(format!("station:{}", station.name.to_lowercase()));
+		.test_id(format!(
+			"station:{}",
+			station.name.to_lowercase().replace(' ', "-")
+		));
 
 	// A station whose code the last builder change changed says so.
 	if station.changed() {
 		view = view.aria_description("changed");
+	}
+
+	// The station a card's mint tab opened the drawer at scrolls into view.
+	if let Some(workings) = workings
+		&& workings.is_target(&key)
+	{
+		view = view.reveal_on(workings.station_reveal, ScrollAlign::Start);
 	}
 
 	if let Some(line) = line {
@@ -656,12 +734,10 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 			view.child(list)
 		}
 		Body::Tabs(tabs) => view.children(ask_tabs(drawer, station, tabs)),
-		Body::Missing(reason) => {
-			view.child(components::prose(reason).class(
-				"rounded-[10px] border border-[var(--admin-underside-line)] px-3 py-2 text-[13px] \
+		Body::Missing(reason) => view.child(components::prose(reason).class(
+			"rounded-[10px] border border-[var(--admin-underside-line)] px-3 py-2 text-[13px] \
 				 text-[#9d93a8]",
-			))
-		}
+		)),
 	}
 }
 
@@ -677,11 +753,9 @@ fn ask_tabs(drawer: &str, station: &Station, tabs: &[Tab]) -> [Element; 2] {
 		return live_ask_tabs(workings, drawer, station, tabs);
 	}
 
-	let selected = |index: usize, tab: &Tab| {
-		match workings {
-			Some(workings) => workings.ask.with(|ask| *ask == tab.name.to_lowercase()),
-			None => index == 0,
-		}
+	let selected = |index: usize, tab: &Tab| match workings {
+		Some(workings) => workings.ask.with(|ask| *ask == tab.name.to_lowercase()),
+		None => index == 0,
 	};
 	let mut row = View()
 		.class("flex-row gap-1.5")
@@ -826,6 +900,7 @@ pub fn aside(drawers: &[Drawer]) -> Element {
 mod browser {
 	#[cfg(feature = "hydrate")]
 	thread_local! {
+		#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 		static REMEMBERED: std::cell::RefCell<Option<web_sys::HtmlElement>> =
 			const { std::cell::RefCell::new(None) };
 	}

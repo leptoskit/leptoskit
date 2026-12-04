@@ -5,7 +5,8 @@
 //! jobs, log chunks, and what clusters report; variables, secrets and the
 //! keys they are sealed with, and the leases that say where a secret's
 //! value went; managed databases and the backups taken of them; what each
-//! organisation used each month, and its spend cap.
+//! organisation used each month, and its spend cap; and the plans granted
+//! to organisations without payment.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
@@ -871,6 +872,12 @@ pub struct BillingAccount {
 	/// subscription.
 	#[db(max_len = 88)]
 	pub solana_tx_signature: Option<String>,
+	/// The plan the followed subscription pays for, as last heard, while it
+	/// isn't over. Kept apart from `organizations.plan`, which a
+	/// [`PlanGrant`] can hold above it: when the grant ends, the
+	/// organisation goes back to this plan.
+	#[db(max_len = 40)]
+	pub subscribed_plan: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -1007,6 +1014,11 @@ pub struct CloudInvite {
 	pub revoked_at: Option<Timestamp>,
 	#[db(no_foreign_key)]
 	pub issued_by: Id<Account>,
+	/// The plan a redeemer's personal organisation is granted, if any.
+	#[db(max_len = 40)]
+	pub plan: Option<String>,
+	/// How many days that grant runs; `None` with a plan runs until revoked.
+	pub plan_days: Option<i64>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -1020,6 +1032,94 @@ pub struct CloudGrant {
 	pub account_id: Id<Account>,
 	#[db(no_foreign_key)]
 	pub invite_id: Option<Id<CloudInvite>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// Records permanently that `account_id` redeemed `invite_id`, whether to be
+/// admitted or to receive the plan the invite carries. Kept after any plan
+/// grant expires or is revoked so one account redeems a given invite at most
+/// once.
+#[table(name = "cloud_invite_redemptions", unique(invite_id, account_id))]
+pub struct CloudInviteRedemption {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub invite_id: Id<CloudInvite>,
+	#[db(no_foreign_key)]
+	pub account_id: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// A signed-in person without an invite who asked to be let in to an
+/// invite-only cloud. One per account. Kept once they are in, with when and
+/// by which operator, so the list shows who came in this way.
+#[table(name = "waitlist_entries")]
+pub struct WaitlistEntry {
+	pub id: Id<Self>,
+	#[db(unique, no_foreign_key)]
+	pub account_id: Id<Account>,
+	/// The verified address they joined with, where the admission is
+	/// mailed.
+	#[db(max_len = 320)]
+	pub email: String,
+	#[db(created_at)]
+	pub joined_at: Timestamp,
+	/// When they were let in; `None` while they wait.
+	pub admitted_at: Option<Timestamp>,
+	/// The operator who let them in; `None` while they wait, or when they
+	/// came in another way, by an invite or an organisation's invitation.
+	#[db(no_foreign_key)]
+	pub admitted_by: Option<Id<Account>>,
+}
+
+/// An organisation put on a named plan without payment, until
+/// `expires_at` or until it is revoked: by an operator, by a redeemed
+/// invite that carries a plan, or as the trial a new personal organisation
+/// gets. One at a time; a grant that ends is deleted, and the audit log
+/// keeps what it was. While it lasts it decides the organisation's plan,
+/// above any subscription (`server::plans`).
+#[table(name = "plan_grants", index(expires_at))]
+pub struct PlanGrant {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// A plan in the catalogue, such as `pro`.
+	#[db(min_len = 1, max_len = 40)]
+	pub plan: String,
+	/// When it ends; `None` runs until it is revoked.
+	pub expires_at: Option<Timestamp>,
+	/// Whether it is the trial every new personal organisation gets.
+	pub trial: bool,
+	#[db(max_len = 200)]
+	pub note: String,
+	/// The operator who granted it, or who issued the invite it came with.
+	/// `None` for a trial.
+	#[db(no_foreign_key)]
+	pub granted_by: Option<Id<Account>>,
+	/// The invite it came with, when it came with one.
+	#[db(no_foreign_key)]
+	pub invite_id: Option<Id<CloudInvite>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// A calendar month (UTC) in which an organisation held a plan grant at
+/// any moment. No metered overage is charged for it
+/// (`server::plans::held_grant`). One row per organisation and month,
+/// written when a grant is put, for the month that is running while a grant
+/// lives, and for every month a grant spanned when it ends; never deleted
+/// when the grant is.
+#[table(name = "grant_months", unique(organization_id, month))]
+pub struct GrantMonth {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// `YYYY-MM`, as metering writes a month.
+	#[db(min_len = 7, max_len = 7)]
+	pub month: String,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -1078,4 +1178,35 @@ pub struct RateLimitWindow {
 	pub window_start_secs: i64,
 	pub expires_at_secs: i64,
 	pub hits: i64,
+}
+
+/// Last-seen vault-keyed HMAC fingerprints of the control plane's environment
+/// variables, used to detect additions, modifications, or removals across
+/// restarts and email all cloud operators with a warning. Never stores raw
+/// variable values.
+#[table(name = "control_env_snapshots")]
+pub struct ControlEnvSnapshot {
+	pub id: Id<Self>,
+	/// Singleton slot key (`control`) so concurrent replicas coordinate on one
+	/// row.
+	#[db(unique, min_len = 1, max_len = 32)]
+	pub slot: String,
+	/// ID of the vault key used to derive the HMAC key for `fingerprints`.
+	#[db(min_len = 1, max_len = 64)]
+	pub key_id: String,
+	/// Hex-encoded HMAC-SHA256 of a fixed domain constant under `key_id`,
+	/// verifying the same key material is present before comparing entries.
+	#[db(min_len = 64, max_len = 64)]
+	pub key_check: String,
+	/// Map of environment variable name to hex-encoded vault-keyed HMAC-SHA256
+	/// of `(name, value)`. Never holds values.
+	pub fingerprints: Json<std::collections::BTreeMap<String, String>>,
+	/// Bumped on every write so concurrent replicas racing during a rollout
+	/// deduplicate change alerts through optimistic concurrency.
+	#[db(version)]
+	pub revision: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
 }

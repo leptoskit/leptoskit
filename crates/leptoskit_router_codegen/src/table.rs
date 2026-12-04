@@ -246,16 +246,12 @@ fn directory_layout(
 				continue;
 			}
 			"children" => Prop::Children,
-			"route" => {
-				Prop::Route {
-					by_ref: param.by_ref,
-				}
-			}
-			"navigation" => {
-				Prop::Navigation {
-					by_ref: param.by_ref,
-				}
-			}
+			"route" => Prop::Route {
+				by_ref: param.by_ref,
+			},
+			"navigation" => Prop::Navigation {
+				by_ref: param.by_ref,
+			},
 
 			name => {
 				problems.push((
@@ -563,12 +559,10 @@ fn page_export<'a>(
 /// its line.
 fn missing_export(exports: &Exports, component: Component, message: &str) -> Problem {
 	match exports.private.get(&component) {
-		Some((name, line)) => {
-			(
-				Some(*line),
-				format!("`{name}` must be `pub` for the router to use it"),
-			)
-		}
+		Some((name, line)) => (
+			Some(*line),
+			format!("`{name}` must be `pub` for the router to use it"),
+		),
 		None => (None, message.to_owned()),
 	}
 }
@@ -608,12 +602,10 @@ fn check_struct(route: &RouteStruct, segments: &[Segment], problems: &mut Vec<Pr
 			Segment::OptionalParam(_) => {
 				(FieldKind::Optional, "may be absent, so it is an `Option`")
 			}
-			Segment::Rest(_) | Segment::OptionalRest(_) => {
-				(
-					FieldKind::Many,
-					"holds every remaining segment, so it is a `Vec`",
-				)
-			}
+			Segment::Rest(_) | Segment::OptionalRest(_) => (
+				FieldKind::Many,
+				"holds every remaining segment, so it is a `Vec`",
+			),
 			Segment::Static(_) => continue,
 		};
 
@@ -729,11 +721,9 @@ fn written(segment: &Segment) -> String {
 fn derived_name(segments: &[Segment], suffix: &str) -> String {
 	let name: String = segments
 		.iter()
-		.filter_map(|segment| {
-			match segment {
-				Segment::Static(text) => Some(name::pascal_case(text)),
-				_ => None,
-			}
+		.filter_map(|segment| match segment {
+			Segment::Static(text) => Some(name::pascal_case(text)),
+			_ => None,
 		})
 		.collect();
 
@@ -813,11 +803,9 @@ fn shapes(segments: &[Segment]) -> Vec<Shape> {
 fn shape_key(segments: &[Segment]) -> (Vec<u8>, Vec<String>) {
 	let (mut ranks, texts): (Vec<u8>, Vec<String>) = segments
 		.iter()
-		.map(|segment| {
-			match segment {
-				Segment::Static(text) => (segment.rank(), text.clone()),
-				_ => (segment.rank(), String::new()),
-			}
+		.map(|segment| match segment {
+			Segment::Static(text) => (segment.rank(), text.clone()),
+			_ => (segment.rank(), String::new()),
 		})
 		.unzip();
 

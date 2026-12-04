@@ -294,21 +294,17 @@ pub(crate) async fn build_ended(
 		return Ok(());
 	};
 	let project = match (job.deployment_id, job.environment_id) {
-		(Some(id), _) => {
-			Deployment::query()
-				.filter(|row| row.id.eq(id))
-				.first(tx)
-				.await?
-				.map(|row| row.project_id)
-		}
+		(Some(id), _) => Deployment::query()
+			.filter(|row| row.id.eq(id))
+			.first(tx)
+			.await?
+			.map(|row| row.project_id),
 		// A publish has no deployment: its environment says whose it is.
-		(None, Some(id)) => {
-			Environment::query()
-				.filter(|row| row.id.eq(id))
-				.first(tx)
-				.await?
-				.map(|row| row.project_id)
-		}
+		(None, Some(id)) => Environment::query()
+			.filter(|row| row.id.eq(id))
+			.first(tx)
+			.await?
+			.map(|row| row.project_id),
 		(None, None) => None,
 	};
 	// A job that needs a Mac ran on one.
@@ -522,11 +518,9 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 	let mut cursor: Option<Id<SourceArchive>> = None;
 	loop {
 		let batch = SourceArchive::query()
-			.filter(|row| {
-				match cursor {
-					Some(after) => row.id.gt(after),
-					None => row.id.is_not_null(),
-				}
+			.filter(|row| match cursor {
+				Some(after) => row.id.gt(after),
+				None => row.id.is_not_null(),
 			})
 			.order_by(|row| row.id.asc())
 			.limit(ID_CHUNK as u64)
@@ -551,11 +545,9 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 	let mut log_cursor: Option<Id<LogUsage>> = None;
 	loop {
 		let batch = LogUsage::query()
-			.filter(|row| {
-				match log_cursor {
-					Some(after) => row.id.gt(after),
-					None => row.id.is_not_null(),
-				}
+			.filter(|row| match log_cursor {
+				Some(after) => row.id.gt(after),
+				None => row.id.is_not_null(),
 			})
 			.order_by(|row| row.id.asc())
 			.limit(ID_CHUNK as u64)

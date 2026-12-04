@@ -240,11 +240,9 @@ fn created(surface: &mut NativeSurface<HeadlessBackend>) -> Vec<NativeKind> {
 		.backend_mut()
 		.take_log()
 		.into_iter()
-		.filter_map(|mutation| {
-			match mutation {
-				Mutation::Create { kind, .. } => Some(kind),
-				_ => None,
-			}
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { kind, .. } => Some(kind),
+			_ => None,
 		})
 		.collect()
 }

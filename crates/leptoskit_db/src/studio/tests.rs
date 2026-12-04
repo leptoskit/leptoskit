@@ -123,11 +123,9 @@ fn tokens_are_compared_whole() {
 fn vectors_show_as_their_type_and_first_values() {
 	use leptoskit_db_schema::VectorElement;
 
-	let vector = |element, dimensions| {
-		ColumnType::Vector {
-			element,
-			dimensions,
-		}
+	let vector = |element, dimensions| ColumnType::Vector {
+		element,
+		dimensions,
 	};
 	// Four floats are 16 bytes, which aren't a UUID here.
 	let floats: Vec<u8> = [0.5_f32, -1.0, 2.0, 3.0]

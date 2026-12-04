@@ -934,9 +934,9 @@ async fn the_cap_holds_across_two_handles_racing() -> Result<()> {
 	let mut ada = Browser::default();
 	sign_in(&mut ada, &harness.site, "ada").await;
 
-	let answers = join_all((0..30).map(|index| {
+	let answers = join_all((0..30_u32).map(|index| {
 		let mut browser = ada.clone();
-		let router = if index % 2 == 0 {
+		let router = if index.is_multiple_of(2) {
 			harness.site.clone()
 		} else {
 			second.clone()

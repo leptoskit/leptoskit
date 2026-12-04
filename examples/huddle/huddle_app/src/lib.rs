@@ -15,7 +15,6 @@ pub mod ui;
 use leptoskit::component;
 use leptoskit::leptos::prelude::*;
 use leptoskit::prelude::Element;
-use leptoskit::view;
 
 use crate::auth::SignIn;
 use crate::huddle::Huddle;
@@ -54,22 +53,20 @@ pub fn provide() -> Shell {
 	// follows the sign-in by itself: the auth client tells it, and it reads
 	// every query, channel and stream as the new person, without a reload.
 	let signed_in = StoredValue::new(None::<Owner>);
-	Effect::new(move |_| {
-		match shell.sign_in.known() {
-			Some(true) if shell.huddle.get_untracked().is_none() => {
-				let child = owner.child();
-				shell.huddle.set(Some(child.with(Huddle::new)));
-				signed_in.set_value(Some(child));
-			}
-
-			Some(false) => {
-				if let Some(child) = signed_in.try_update_value(Option::take).flatten() {
-					shell.huddle.set(None);
-					child.cleanup();
-				}
-			}
-			_ => {}
+	Effect::new(move |_| match shell.sign_in.known() {
+		Some(true) if shell.huddle.get_untracked().is_none() => {
+			let child = owner.child();
+			shell.huddle.set(Some(child.with(Huddle::new)));
+			signed_in.set_value(Some(child));
 		}
+
+		Some(false) => {
+			if let Some(child) = signed_in.try_update_value(Option::take).flatten() {
+				shell.huddle.set(None);
+				child.cleanup();
+			}
+		}
+		_ => {}
 	});
 
 	// A refused live session needs the auth query checked again. A network
@@ -105,9 +102,9 @@ pub fn Screen(shell: &Shell) -> Element {
 	let shell = *shell;
 
 	if let Some(huddle) = shell.huddle.get().filter(|_| shell.sign_in.is_signed_in()) {
-		leptoskit::view! { <ui::Screen shell=&shell huddle=&huddle /> }
+		ui::Screen(&shell, &huddle)
 	} else {
-		view! { <auth::Screen sign_in=shell.sign_in /> }
+		auth::Screen(shell.sign_in)
 	}
 }
 
@@ -116,7 +113,7 @@ pub fn Screen(shell: &Shell) -> Element {
 #[leptos::component]
 pub fn App() -> impl IntoView {
 	let shell = provide();
-	move || leptoskit::web::render(view! { <Screen shell=&shell /> })
+	move || leptoskit::web::render(Screen(&shell))
 }
 
 /// Mounts the app when the browser loads its Wasm module.

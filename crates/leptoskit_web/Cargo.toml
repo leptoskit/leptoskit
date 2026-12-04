@@ -1,0 +1,90 @@
+[package]
+name = "leptoskit_web"
+version = "0.4.0"
+authors.workspace = true
+categories = ["gui", "web-programming", "wasm"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["web", "ssr", "hydration", "islands", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Zero-Tachys fine-grained DOM renderer, Async SSR, single-pass hydrator, islands, lightweight HTML builder, and Axum integration for leptoskit."
+
+[dependencies]
+axum = { workspace = true, optional = true }
+leptoskit_log = { workspace = true }
+leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true }
+leptoskit_yoga = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time"], optional = true }
+wasm_split_helpers = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true, optional = true }
+send_wrapper = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = [
+	"AddEventListenerOptions",
+	"Comment",
+	"CssStyleDeclaration",
+	"Document",
+	"DomRect",
+	"Element",
+	"Event",
+	"EventTarget",
+	"FocusEvent",
+	"HtmlButtonElement",
+	"HtmlDialogElement",
+	"HtmlElement",
+	"HtmlHeadElement",
+	"HtmlInputElement",
+	"HtmlSelectElement",
+	"HtmlTextAreaElement",
+	"InputEvent",
+	"KeyboardEvent",
+	"MediaQueryList",
+	"MouseEvent",
+	"Node",
+	"NodeList",
+	"ScrollBehavior",
+	"ScrollIntoViewOptions",
+	"ScrollLogicalPosition",
+	"ScrollToOptions",
+	"Text",
+	"Window",
+] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tower = { workspace = true, features = ["util"] }
+
+[features]
+default = []
+# Browser CSR rendering via direct web-sys DOM patching (never enabled on native Wasm guests).
+csr = [
+	"dep:js-sys",
+	"dep:send_wrapper",
+	"dep:wasm-bindgen",
+	"dep:wasm-bindgen-futures",
+	"dep:web-sys",
+	"leptoskit_log/web",
+	"leptoskit_reactive/wasm-bindgen",
+]
+# Browser single-pass hydration and island hydration.
+hydrate = ["csr"]
+# Server-side rendering, Async SSR suspense settlement, and hydration payload emission.
+ssr = ["dep:tokio", "leptoskit_reactive/tokio"]
+# Direct Axum router integration (`render_app_async`, `LeptoskitRoutes`, `ResponseOptions`).
+axum = ["ssr", "dep:axum"]
+# Unified fallible Wasm code splitting helpers.
+split = ["dep:wasm_split_helpers"]
+
+[lints]
+workspace = true

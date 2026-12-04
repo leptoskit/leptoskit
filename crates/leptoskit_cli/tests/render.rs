@@ -76,12 +76,10 @@ fn package(
 			.collect::<BTreeMap<_, _>>(),
 		dependencies: dependencies
 			.iter()
-			.map(|(name, rename)| {
-				MetadataDependency {
-					path: None,
-					name: (*name).to_owned(),
-					rename: rename.map(str::to_owned),
-				}
+			.map(|(name, rename)| MetadataDependency {
+				path: None,
+				name: (*name).to_owned(),
+				rename: rename.map(str::to_owned),
 			})
 			.collect(),
 		metadata: serde_json::Value::Null,

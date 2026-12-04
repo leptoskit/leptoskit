@@ -295,21 +295,17 @@ pub struct ResolvedService {
 /// whatever the table is called, so any other key would misroute them.
 fn check_manifest_name(name: &str, manifest: &ServiceManifest) -> Result<(), String> {
 	match manifest.name.as_deref() {
-		None => {
-			Err(format!(
-				"services.{name}: the package's [package.metadata.leptoskit.service] has no \
+		None => Err(format!(
+			"services.{name}: the package's [package.metadata.leptoskit.service] has no \
 				 `name`; add `name = \"…\"` with the `service = \"…\"` its operations are \
 				 declared with"
-			))
-		}
+		)),
 
-		Some(declared) if declared != name => {
-			Err(format!(
-				"services.{name}: the package's [package.metadata.leptoskit.service] names the \
+		Some(declared) if declared != name => Err(format!(
+			"services.{name}: the package's [package.metadata.leptoskit.service] names the \
 				 service `{declared}`, and its operations route by that name; rename the table to \
 				 [services.{declared}]"
-			))
-		}
+		)),
 
 		Some(_) => Ok(()),
 	}
@@ -1140,11 +1136,9 @@ mod tests {
 
 	#[test]
 	fn the_manifest_must_name_the_service_the_table_does() {
-		let named = |name: Option<&str>| {
-			ServiceManifest {
-				name: name.map(str::to_owned),
-				..ServiceManifest::default()
-			}
+		let named = |name: Option<&str>| ServiceManifest {
+			name: name.map(str::to_owned),
+			..ServiceManifest::default()
 		};
 		let config = table("package = 'a'");
 		assert!(

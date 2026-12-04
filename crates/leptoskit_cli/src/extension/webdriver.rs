@@ -161,12 +161,11 @@ impl Driver {
 		let mut response = match (method, body) {
 			("GET", _) => self.agent.get(&url).call()?,
 			("DELETE", _) => self.agent.delete(&url).call()?,
-			(_, body) => {
-				self.agent
-					.post(&url)
-					.header("content-type", "application/json")
-					.send(serde_json::to_vec(&body.unwrap_or_else(|| json!({})))?)?
-			}
+			(_, body) => self
+				.agent
+				.post(&url)
+				.header("content-type", "application/json")
+				.send(serde_json::to_vec(&body.unwrap_or_else(|| json!({})))?)?,
 		};
 
 		let value: Value = serde_json::from_str(&response.body_mut().read_to_string()?)?;

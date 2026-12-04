@@ -1,0 +1,558 @@
+//! Low-level push-pull dependency graph, observer tracking, batching, and cycle
+//! detection.
+
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::panic::Location;
+use std::sync::Arc;
+use std::sync::Weak;
+
+use crate::flight_recorder;
+use crate::flight_recorder::FlightEventKind;
+use crate::id::NodeId;
+use crate::id::NodeKind;
+use crate::id::SourceSite;
+use crate::id::TxId;
+use crate::observer;
+use crate::observer::CycleStep;
+
+/// Maximum memo recursion depth before reporting a reactive cycle.
+const MAX_EVAL_DEPTH: usize = 64;
+
+/// Maximum effect flush passes per transaction before reporting an infinite
+/// loop.
+const MAX_FLUSH_PASSES: usize = 100;
+
+/// A node participating in the reactive push-pull graph.
+pub trait ReactiveNode: Send + Sync {
+	/// Stable node identity for graph observation and forensics.
+	fn node_id(&self) -> NodeId {
+		NodeId(0)
+	}
+
+	/// Node kind for diagnostics.
+	fn node_kind(&self) -> NodeKind {
+		NodeKind::CustomSubscriber
+	}
+
+	/// Source location where this node was created, if captured.
+	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
+		None
+	}
+
+	/// Marks this node as definitely needing re-evaluation.
+	fn mark_dirty(&self);
+
+	/// Marks this node as possibly stale (an indirect upstream changed).
+	fn mark_check(&self);
+
+	/// Propagates `mark_check` to downstream subscribers.
+	fn mark_subscribers_check(&self);
+
+	/// Re-evaluates if dirty/check; returns `true` if the node's output
+	/// changed.
+	fn update_if_necessary(&self) -> bool;
+}
+
+/// An upstream reactive source that subscribers can depend on.
+pub trait Source: ReactiveNode {
+	/// Registers `subscriber` as depending on this source.
+	fn add_subscriber(&self, subscriber: AnySubscriber);
+
+	/// Unregisters `subscriber` from this source.
+	fn remove_subscriber(&self, subscriber: &AnySubscriber);
+
+	/// Removes all subscribers from this source.
+	fn clear_subscribers(&self);
+}
+
+/// A downstream reactive subscriber (memo, effect, or renderer binding).
+pub trait Subscriber: ReactiveNode {
+	/// Records `source` as an upstream dependency of this subscriber.
+	fn add_source(&self, source: AnySource);
+
+	/// Removes this subscriber from all recorded upstream sources.
+	fn clear_sources(&self, subscriber: &AnySubscriber);
+}
+
+/// Type-erased weak handle to a [`Source`], identified by pointer address.
+#[derive(Clone)]
+pub struct AnySource(pub usize, pub Weak<dyn Source + Send + Sync>);
+
+impl AnySource {
+	/// Returns the source's [`NodeId`] if still alive.
+	#[must_use]
+	pub fn node_id(&self) -> Option<NodeId> {
+		self.1.upgrade().map(|src| src.node_id())
+	}
+
+	/// Re-evaluates the source if necessary.
+	#[must_use]
+	pub fn update_if_necessary(&self) -> bool {
+		self.1
+			.upgrade()
+			.is_some_and(|src| src.update_if_necessary())
+	}
+
+	/// Removes `subscriber` from this source if still alive.
+	pub fn remove_subscriber(&self, subscriber: &AnySubscriber) {
+		if let Some(src) = self.1.upgrade() {
+			src.remove_subscriber(subscriber);
+		}
+	}
+}
+
+impl PartialEq for AnySource {
+	fn eq(&self, other: &Self) -> bool {
+		self.0 == other.0
+	}
+}
+
+impl Eq for AnySource {}
+
+/// Type-erased weak handle to a [`Subscriber`], identified by pointer address.
+#[derive(Clone)]
+pub struct AnySubscriber(pub usize, pub Weak<dyn Subscriber + Send + Sync>);
+
+impl AnySubscriber {
+	/// Returns the subscriber's [`NodeId`] if still alive.
+	#[must_use]
+	pub fn node_id(&self) -> Option<NodeId> {
+		self.1.upgrade().map(|sub| sub.node_id())
+	}
+
+	/// Records `source` on this subscriber if still alive.
+	pub fn add_source(&self, source: AnySource) {
+		if let Some(sub) = self.1.upgrade() {
+			sub.add_source(source);
+		}
+	}
+
+	/// Marks this subscriber dirty if still alive.
+	pub fn mark_dirty(&self) {
+		if let Some(sub) = self.1.upgrade() {
+			sub.mark_dirty();
+		}
+	}
+
+	/// Marks this subscriber check if still alive.
+	pub fn mark_check(&self) {
+		if let Some(sub) = self.1.upgrade() {
+			sub.mark_check();
+		}
+	}
+
+	/// Runs `fun` with this subscriber installed as the active observer.
+	pub fn with_observer<T>(&self, fun: impl FnOnce() -> T) -> T {
+		with_active_observer(Some(self.clone()), fun)
+	}
+}
+
+impl PartialEq for AnySubscriber {
+	fn eq(&self, other: &Self) -> bool {
+		self.0 == other.0
+	}
+}
+
+impl Eq for AnySubscriber {}
+
+/// Converts a concrete source into an [`AnySource`].
+pub trait ToAnySource {
+	/// Returns the type-erased weak source handle.
+	fn to_any_source(&self) -> AnySource;
+}
+
+/// Converts a concrete subscriber into an [`AnySubscriber`].
+pub trait ToAnySubscriber {
+	/// Returns the type-erased weak subscriber handle.
+	fn to_any_subscriber(&self) -> AnySubscriber;
+}
+
+/// Runs a closure while a subscriber is installed as the active reactive
+/// observer.
+pub trait WithObserver {
+	/// Runs `fun` with `self` tracking every reactive read made inside it.
+	fn with_observer<T>(&self, fun: impl FnOnce() -> T) -> T;
+}
+
+impl WithObserver for AnySubscriber {
+	fn with_observer<T>(&self, fun: impl FnOnce() -> T) -> T {
+		with_active_observer(Some(self.clone()), fun)
+	}
+}
+
+/// A queued effect callback awaiting flush at the end of a write or [`batch`].
+pub(crate) trait ScheduledEffect: Send + Sync {
+	fn node_id(&self) -> NodeId;
+	fn node_kind(&self) -> NodeKind;
+	fn defined_at(&self) -> Option<&'static Location<'static>>;
+	fn run_scheduled(&self, tx: TxId);
+}
+
+thread_local! {
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static ACTIVE_OBSERVER: RefCell<Option<AnySubscriber>> = const { RefCell::new(None) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static UNTRACK_DEPTH: Cell<u32> = const { Cell::new(0) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static BATCH_DEPTH: Cell<u32> = const { Cell::new(0) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static CURRENT_TX: Cell<TxId> = const { Cell::new(TxId::ZERO) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static FLUSHING: Cell<bool> = const { Cell::new(false) };
+	static PENDING_IMMEDIATE: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
+		const { RefCell::new(VecDeque::new()) };
+	static PENDING_EFFECTS: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
+		const { RefCell::new(VecDeque::new()) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static EVAL_STACK: RefCell<Vec<CycleStep>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ObserverGuard {
+	previous: Option<AnySubscriber>,
+}
+
+impl Drop for ObserverGuard {
+	fn drop(&mut self) {
+		ACTIVE_OBSERVER.with_borrow_mut(|slot| *slot = self.previous.take());
+	}
+}
+
+struct UntrackGuard;
+
+impl Drop for UntrackGuard {
+	fn drop(&mut self) {
+		UNTRACK_DEPTH.set(UNTRACK_DEPTH.get().saturating_sub(1));
+	}
+}
+
+/// Installs `next` as the thread-local reactive observer for the duration of
+/// `fun`.
+pub(crate) fn with_active_observer<T>(next: Option<AnySubscriber>, fun: impl FnOnce() -> T) -> T {
+	let previous = ACTIVE_OBSERVER.with_borrow_mut(|slot| std::mem::replace(slot, next));
+	let _guard = ObserverGuard { previous };
+	fun()
+}
+
+/// Returns the currently active observer, if any.
+#[must_use]
+pub fn current_observer() -> Option<AnySubscriber> {
+	ACTIVE_OBSERVER.with_borrow(Clone::clone)
+}
+
+/// Returns the [`NodeId`] of the currently executing observer, if any.
+#[must_use]
+pub fn current_observer_id() -> Option<NodeId> {
+	ACTIVE_OBSERVER.with_borrow(|obs| obs.as_ref().and_then(AnySubscriber::node_id))
+}
+
+/// Runs `fun` without tracking any reactive reads performed inside it.
+pub fn untrack<T>(fun: impl FnOnce() -> T) -> T {
+	UNTRACK_DEPTH.set(UNTRACK_DEPTH.get().saturating_add(1));
+	let _untrack_guard = UntrackGuard;
+	with_active_observer(None, fun)
+}
+
+/// Returns the active reactive transaction id on this thread.
+#[must_use]
+pub fn current_tx() -> TxId {
+	CURRENT_TX.get()
+}
+
+/// Starts a fresh transaction if none is currently active in a batch, otherwise
+/// reuses the batch's transaction id.
+pub(crate) fn begin_write_tx() -> (TxId, bool) {
+	if BATCH_DEPTH.get() > 0 {
+		let tx = CURRENT_TX.get();
+		if tx != TxId::ZERO {
+			return (tx, false);
+		}
+		let fresh = TxId::next();
+		CURRENT_TX.set(fresh);
+		return (fresh, false);
+	}
+	let fresh = TxId::next();
+	CURRENT_TX.set(fresh);
+	(fresh, true)
+}
+
+/// Ends a single write outside a batch, flushing queued effects.
+pub(crate) fn finish_write_tx(should_flush: bool) {
+	if should_flush {
+		flush_effects();
+	}
+}
+
+struct BatchGuard {
+	outermost: bool,
+}
+
+impl Drop for BatchGuard {
+	fn drop(&mut self) {
+		BATCH_DEPTH.set(BATCH_DEPTH.get().saturating_sub(1));
+		if self.outermost {
+			flush_effects();
+		}
+	}
+}
+
+/// Batches multiple signal writes so subscribed effects flush once when `fun`
+/// finishes.
+pub fn batch<T>(fun: impl FnOnce() -> T) -> T {
+	let depth = BATCH_DEPTH.get();
+	let outermost = depth == 0;
+	if outermost {
+		CURRENT_TX.set(TxId::next());
+	}
+	BATCH_DEPTH.set(depth.saturating_add(1));
+	let _guard = BatchGuard { outermost };
+	fun()
+}
+
+/// Queues a scheduled effect to run when the current write or [`batch`]
+/// settles.
+pub(crate) fn schedule_effect(effect: Weak<dyn ScheduledEffect>, immediate: bool) {
+	if immediate {
+		PENDING_IMMEDIATE.with_borrow_mut(|queue| queue.push_back(effect));
+		if BATCH_DEPTH.get() == 0 && !FLUSHING.get() {
+			flush_effects();
+		}
+	} else {
+		PENDING_EFFECTS.with_borrow_mut(|queue| queue.push_back(effect));
+	}
+}
+
+struct FlushGuard;
+
+impl Drop for FlushGuard {
+	fn drop(&mut self) {
+		FLUSHING.set(false);
+	}
+}
+
+/// Flushes all pending effects synchronously, detecting infinite reactive
+/// loops.
+pub fn flush_effects() {
+	if FLUSHING.get() || BATCH_DEPTH.get() > 0 {
+		return;
+	}
+	FLUSHING.set(true);
+	let _guard = FlushGuard;
+
+	let mut passes = 0_usize;
+	let mut trace: Vec<CycleStep> = Vec::new();
+
+	loop {
+		let next = PENDING_IMMEDIATE
+			.with_borrow_mut(VecDeque::pop_front)
+			.or_else(|| PENDING_EFFECTS.with_borrow_mut(VecDeque::pop_front));
+
+		let Some(weak) = next else {
+			break;
+		};
+		let Some(effect) = weak.upgrade() else {
+			continue;
+		};
+
+		passes += 1;
+		if passes > MAX_FLUSH_PASSES {
+			PENDING_IMMEDIATE.with_borrow_mut(VecDeque::clear);
+			PENDING_EFFECTS.with_borrow_mut(VecDeque::clear);
+			report_cycle(&trace, "infinite reactive effect loop");
+		}
+
+		if passes > MAX_FLUSH_PASSES.saturating_sub(16) {
+			trace.push(CycleStep {
+				node: effect.node_id(),
+				kind: effect.node_kind(),
+				defined_at: effect.defined_at().map(SourceSite::from_location),
+			});
+		}
+
+		let tx = CURRENT_TX.get();
+		effect.run_scheduled(tx);
+	}
+}
+
+/// Guard pushed while evaluating a memo to detect cyclic dependencies (`A -> B
+/// -> A`).
+pub(crate) struct EvalGuard;
+
+impl Drop for EvalGuard {
+	fn drop(&mut self) {
+		EVAL_STACK.with_borrow_mut(Vec::pop);
+	}
+}
+
+/// Enters memo evaluation, panicking with a full causal cycle report if `node`
+/// is already active on this thread's evaluation stack.
+pub(crate) fn enter_eval(
+	node: NodeId,
+	kind: NodeKind,
+	defined_at: Option<&'static Location<'static>>,
+) -> EvalGuard {
+	let step = CycleStep {
+		node,
+		kind,
+		defined_at: defined_at.map(SourceSite::from_location),
+	};
+	let cycle: Option<Vec<CycleStep>> = EVAL_STACK.with_borrow_mut(|stack| {
+		if let Some(pos) = stack.iter().position(|existing| existing.node == node) {
+			let mut cycle = stack[pos..].to_vec();
+			cycle.push(step.clone());
+			return Some(cycle);
+		}
+		if stack.len() >= MAX_EVAL_DEPTH {
+			let mut cycle = stack.clone();
+			cycle.push(step.clone());
+			return Some(cycle);
+		}
+		stack.push(step);
+		None
+	});
+
+	if let Some(steps) = cycle {
+		report_cycle(&steps, "reactive dependency cycle");
+	}
+
+	EvalGuard
+}
+
+#[cold]
+fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
+	observer::emit_cycle_detected(steps);
+	flight_recorder::record(
+		FlightEventKind::CycleDetected,
+		current_tx(),
+		steps.first().map(|s| s.node),
+		None,
+		Some(label),
+	);
+	let mut msg = format!("{label} detected ({} steps):\n", steps.len());
+	for step in steps {
+		match &step.defined_at {
+			Some(site) => {
+				let _ = writeln!(msg, "  -> {} ({}) @ {site}", step.kind, step.node);
+			}
+			None => {
+				let _ = writeln!(msg, "  -> {} ({})", step.kind, step.node);
+			}
+		}
+	}
+	panic!("{msg}");
+}
+
+/// Records an edge between `source` and the active observer (if any).
+///
+/// `any_source` is a trait object so that one copy of this function serves
+/// every signal and memo type.
+pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySource) {
+	if let Some(subscriber) = current_observer() {
+		let src_id = source.node_id();
+		if let Some(sub_id) = subscriber.node_id() {
+			observer::emit_subscribed(src_id, sub_id);
+		}
+		source.add_subscriber(subscriber.clone());
+		subscriber.add_source(any_source());
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		if UNTRACK_DEPTH.get() == 0 {
+			crate::leptos_bridge::track(source, any_source);
+		}
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = (source, any_source);
+	}
+}
+
+/// Measures execution duration cleanly off `wasm32` (`Instant::now` panics on
+/// `wasm32-unknown-unknown`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Timer(std::time::Instant);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Timer {
+	#[inline]
+	pub(crate) fn start() -> Self {
+		Self(std::time::Instant::now())
+	}
+
+	#[inline]
+	pub(crate) fn elapsed_ns(self) -> u64 {
+		u64::try_from(self.0.elapsed().as_nanos()).unwrap_or(u64::MAX)
+	}
+}
+
+/// No-op timer on `wasm32-unknown-unknown` where `std::time::Instant::now` is
+/// unavailable.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Timer;
+
+#[cfg(target_arch = "wasm32")]
+impl Timer {
+	#[inline]
+	pub(crate) const fn start() -> Self {
+		Self
+	}
+
+	#[inline]
+	#[allow(clippy::unused_self)]
+	pub(crate) const fn elapsed_ns(self) -> u64 {
+		0
+	}
+}
+
+/// Shared subscriber list helper used by signals, triggers, and memos.
+#[derive(Default)]
+pub(crate) struct SubscriberSet {
+	subscribers: Vec<AnySubscriber>,
+}
+
+impl SubscriberSet {
+	pub(crate) fn add(&mut self, subscriber: AnySubscriber) {
+		if !self
+			.subscribers
+			.iter()
+			.any(|existing| existing == &subscriber)
+		{
+			self.subscribers.push(subscriber);
+		}
+	}
+
+	pub(crate) fn remove(&mut self, source_id: NodeId, subscriber: &AnySubscriber) {
+		let before = self.subscribers.len();
+		self.subscribers.retain(|existing| existing != subscriber);
+		if self.subscribers.len() < before
+			&& let Some(sub_id) = subscriber.node_id()
+		{
+			observer::emit_unsubscribed(source_id, sub_id);
+		}
+	}
+
+	pub(crate) fn clear(&mut self, source_id: NodeId) {
+		if observer::has_observer() {
+			for sub in &self.subscribers {
+				if let Some(sub_id) = sub.node_id() {
+					observer::emit_unsubscribed(source_id, sub_id);
+				}
+			}
+		}
+		self.subscribers.clear();
+	}
+
+	/// Clones live subscribers and prunes dropped weak references.
+	pub(crate) fn snapshot_live(&mut self) -> Vec<AnySubscriber> {
+		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
+		self.subscribers.clone()
+	}
+}
+
+/// Convenience helper: builds an [`AnySource`] from an `Arc<T>`.
+pub(crate) fn arc_as_any_source<T: Source + 'static>(arc: &Arc<T>) -> AnySource {
+	let weak = Arc::downgrade(arc);
+	AnySource(
+		Arc::as_ptr(arc) as usize,
+		weak as Weak<dyn Source + Send + Sync>,
+	)
+}

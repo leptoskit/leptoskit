@@ -4,30 +4,30 @@ expression: desktop.tree()
 ---
 scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
-    view text=None label=None value=None frame=(416.0,64.0,448.0,481.7) visible=true enabled=true
-      view text=None label=None value=None frame=(416.0,64.0,448.0,481.7) visible=true enabled=true
-      view text=None label=None value=None frame=(416.0,64.0,448.0,481.7) visible=true enabled=true
+    view text=None label=None value=None frame=(416.0,64.0,448.0,515.2) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,515.2) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,515.2) visible=true enabled=true
         view text=None label=None value=None frame=(449.0,97.0,382.0,20.0) visible=true enabled=true
           view text=None label=None value=None frame=(449.0,97.0,20.0,20.0) visible=true enabled=true
             view text=None label=None value=None frame=(449.0,99.9,7.9,17.1) visible=true enabled=true
             view text=None label=None value=None frame=(459.0,109.1,7.9,7.9) visible=true enabled=true
             view text=None label=None value=None frame=(459.7,97.0,7.9,7.9) visible=true enabled=true
-          text text=Some("LeptosKit Cloud") label=None value=None frame=(477.0,99.0,120.0,16.0) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,137.0,382.0,120.4) visible=true enabled=true
+          text text=Some("LeptosKit Cloud") label=None value=None frame=(477.0,98.0,154.3,18.0) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,137.0,382.0,147.4) visible=true enabled=true
           text text=Some("Hello, ana.") label=None value=None frame=(449.0,137.0,382.0,41.4) visible=true enabled=true
-          text text=Some("Your projects live at cloud.example.test/ana.") label=None value=None frame=(449.0,186.4,382.0,21.0) visible=true enabled=true
-          text text=Some("You're on Hobby, and nothing here can charge you until you add a card.") label=None value=None frame=(449.0,215.4,382.0,42.0) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,277.4,382.0,1.0) visible=true enabled=true
-        text text=Some("Do you have a leptoskit app already?") label=None value=None frame=(449.0,298.4,382.0,18.3) visible=true enabled=true
-        view text=None label=Some("Do you have a leptoskit app already?") value=None frame=(449.0,336.7,382.0,108.0) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,336.7,270.0,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(451.0,338.7,266.0,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(451.0,338.7,266.0,44.0) visible=true enabled=true
-              pressable text=None label=Some("Yes, ship it from my terminal") value=None frame=(451.0,338.7,266.0,44.0) visible=true enabled=true
-                text text=Some("Yes, ship it from my terminal") label=None value=None frame=(468.0,352.7,232.0,16.0) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,396.7,222.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Not yet, ship a starter") value=None frame=(451.0,398.7,218.0,44.0) visible=true enabled=true
-              text text=Some("Not yet, ship a starter") label=None value=None frame=(468.0,412.7,184.0,16.0) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,464.7,164.0,48.0) visible=true enabled=true
-          pressable text=None label=Some("Look around first") value=None frame=(451.0,466.7,160.0,44.0) visible=true enabled=true
-            text text=Some("Look around first") label=None value=None frame=(463.0,480.7,136.0,16.0) visible=true enabled=true
+          text text=Some("Your projects live at cloud.example.test/ana.") label=None value=None frame=(449.0,186.4,382.0,45.0) visible=true enabled=true
+          text text=Some("You're on Hobby, and nothing here can charge you until you add a card.") label=None value=None frame=(449.0,239.4,382.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,304.4,382.0,1.0) visible=true enabled=true
+        text text=Some("Do you have a leptoskit app already?") label=None value=None frame=(449.0,325.4,382.0,24.8) visible=true enabled=true
+        view text=None label=Some("Do you have a leptoskit app already?") value=None frame=(449.0,370.1,382.0,108.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,370.1,286.6,48.0) visible=true enabled=true
+            view text=None label=None value=None frame=(451.0,372.1,282.6,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(451.0,372.1,282.6,44.0) visible=true enabled=true
+              pressable text=None label=Some("Yes, ship it from my terminal") value=None frame=(451.0,372.1,282.6,44.0) visible=true enabled=true
+                text text=Some("Yes, ship it from my terminal") label=None value=None frame=(468.0,385.6,248.6,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,430.1,235.1,48.0) visible=true enabled=true
+            pressable text=None label=Some("Not yet, ship a starter") value=None frame=(451.0,432.1,231.1,44.0) visible=true enabled=true
+              text text=Some("Not yet, ship a starter") label=None value=None frame=(468.0,445.6,197.1,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,498.1,173.7,48.0) visible=true enabled=true
+          pressable text=None label=Some("Look around first") value=None frame=(451.0,500.1,169.7,44.0) visible=true enabled=true
+            text text=Some("Look around first") label=None value=None frame=(463.0,513.6,145.7,17.1) visible=true enabled=true

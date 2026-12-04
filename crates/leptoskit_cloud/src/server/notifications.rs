@@ -148,11 +148,9 @@ fn state(row: &NotificationTenant) -> TenantState {
 
 	match row.hub_state.as_deref() {
 		Some(SERVING) => TenantState::Serving,
-		Some(FAILED) => {
-			TenantState::Failed {
-				reason: row.hub_reason.clone().unwrap_or_default(),
-			}
-		}
+		Some(FAILED) => TenantState::Failed {
+			reason: row.hub_reason.clone().unwrap_or_default(),
+		},
 		_ => TenantState::Waiting,
 	}
 }
@@ -340,13 +338,11 @@ fn next(row: &NotificationTenant) -> Option<Sealed<'_>> {
 		&row.next_sealed_password,
 		&row.next_sealed_token,
 	) {
-		(Some(version), Some(password), Some(token)) => {
-			Some(Sealed {
-				version,
-				password,
-				token,
-			})
-		}
+		(Some(version), Some(password), Some(token)) => Some(Sealed {
+			version,
+			password,
+			token,
+		}),
 		_ => None,
 	}
 }
@@ -429,16 +425,17 @@ pub(crate) async fn step(
 	db: &impl leptoskit_db::Read,
 	environment: Id<Environment>,
 ) -> leptoskit_db::Result<Option<DatabaseStep>> {
-	Ok(for_environment(db, environment).await?.map(|row| {
-		DatabaseStep {
+	Ok(for_environment(db, environment)
+		.await?
+		.map(|row| DatabaseStep {
 			role: row.database.clone(),
 			name: row.database,
 			size: DatabaseSize::Shared,
 			backups: Backups::Daily,
 			storage_limit_bytes: None,
 			dedicated: false,
-		}
-	}))
+			shard: None,
+		}))
 }
 
 /// A release of `environment` was applied: when it uses hosted
@@ -514,8 +511,7 @@ pub(crate) async fn release_ended(
 		if let Some(mut row) = NotificationTenant::query()
 			.filter(|row| row.id.eq(tenant))
 			.first(tx)
-			.await?
-			&& row.next_version == Some(lease.version)
+			.await? && row.next_version == Some(lease.version)
 		{
 			row.version = row.version.saturating_add(1);
 			row.save(tx).await?;
@@ -818,14 +814,12 @@ pub(crate) async fn credentials(
 	let version = sealed.version;
 	let opened = open(db, &key, &row, &sealed, cluster).await?;
 	Ok(match opened {
-		Ok((url, token)) => {
-			Ok(Credentials {
-				row,
-				version,
-				url,
-				token,
-			})
-		}
+		Ok((url, token)) => Ok(Credentials {
+			row,
+			version,
+			url,
+			token,
+		}),
 		Err(why) => Err(why),
 	})
 }
@@ -1153,17 +1147,13 @@ async fn config(
 		Err(why) => return Ok(Err(why)),
 	};
 	let next = match next(row) {
-		Some(sealed) => {
-			match open(tx, &key, row, &sealed, cluster).await? {
-				Ok((database_url, token)) => {
-					Some(NextSecrets {
-						database_url,
-						token,
-					})
-				}
-				Err(why) => return Ok(Err(why)),
-			}
-		}
+		Some(sealed) => match open(tx, &key, row, &sealed, cluster).await? {
+			Ok((database_url, token)) => Some(NextSecrets {
+				database_url,
+				token,
+			}),
+			Err(why) => return Ok(Err(why)),
+		},
 		None => None,
 	};
 	let mut settings: BTreeMap<String, String> = Variable::query()
@@ -1531,13 +1521,11 @@ mod tests {
 	#[test]
 	fn a_report_is_bounded() {
 		let tenant = Uuid::from_u128(1);
-		let count = |after: Option<&str>, until: &str, pushes: u64| {
-			UsageReport {
-				tenant,
-				after: after.map(str::to_owned),
-				until: until.to_owned(),
-				pushes,
-			}
+		let count = |after: Option<&str>, until: &str, pushes: u64| UsageReport {
+			tenant,
+			after: after.map(str::to_owned),
+			until: until.to_owned(),
+			pushes,
 		};
 		assert!(check_report(&[], &[count(None, "a", 3)]).is_ok());
 		assert!(check_report(&[], &[count(Some("a"), "a", 3)]).is_err());

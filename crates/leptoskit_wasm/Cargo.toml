@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_wasm"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["wasm", "gui"]
 edition.workspace = true
@@ -25,6 +25,8 @@ serde_path_to_error = { workspace = true }
 thiserror = { workspace = true }
 wasmi = { workspace = true }
 wasmi_core = { workspace = true }
+wasmtime = { workspace = true, optional = true, features = ["runtime", "std"] }
+xxhash-rust = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The native analytics client's guest acceptance (`tests/analytics_guest.rs`):
@@ -42,6 +44,21 @@ wasmi = { workspace = true, features = ["wat"] }
 
 [features]
 rive = ["leptoskit_native/rive"]
+# Runs a guest compiled to machine code when the app was built
+# (`WasmHost::from_precompiled`) on Wasmtime's runtime. Interpreting stays
+# available for code push and for platforms without executable memory.
+compiled = ["dep:wasmtime", "dep:xxhash-rust"]
+# Compiles guests for `compiled` (`precompile`), for build tools rather than
+# apps: it adds Wasmtime's compiler for every target, and reads the wasm text
+# format as wasmi's tests do. With it, `LEPTOSKIT_WASM_ENGINE=compiled` runs
+# every host on the compiled engine, so a test suite covers both.
+precompile = [
+	"compiled",
+	"wasmtime/all-arch",
+	"wasmtime/cranelift",
+	"wasmtime/parallel-compilation",
+	"wasmtime/wat",
+]
 
 [lints]
 workspace = true

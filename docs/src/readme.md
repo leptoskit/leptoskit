@@ -45,15 +45,15 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Welcome(name: &str, on_start: impl Fn() + Send + Sync + 'static) -> Element {
-	view! {
-		<View class="gap-4 rounded-2xl bg-white p-6 dark:bg-slate-900">
-			<Text class="text-2xl font-bold">{format!("Hello, {name}")}</Text>
-			<Text class="text-slate-500">"Your interface, everywhere."</Text>
-			<Button class="rounded-lg bg-rose-500 px-4 py-2 text-white" on:press=on_start>
-				"Start"
-			</Button>
-		</View>
-	}
+	View()
+		.class("gap-4 rounded-2xl bg-white p-6 dark:bg-slate-900")
+		.child(Text(format!("Hello, {name}")).class("text-2xl font-bold"))
+		.child(Text("Your interface, everywhere.").class("text-slate-500"))
+		.child(
+			Button("Start")
+				.class("rounded-lg bg-rose-500 px-4 py-2 text-white")
+				.on_press(on_start),
+		)
 }
 ```
 
@@ -119,6 +119,10 @@ Native filesystem, SQLite, and secure-store plugins enforce aggregate storage bu
 
 The web pipeline: cached builds, `wasm-opt`, server rendering, islands, and Axum serving. The layout engine and the renderer. Native backends for macOS, iOS, Android, Linux, Windows, and the terminal that draw every built-in component, checked in CI on a real Mac, an iOS simulator, an Android emulator, a Linux desktop, a Windows desktop, and headless terminal sessions. Generated apps for all of those platforms. The Wasm runtime and code push, from a signed release to a verified, staged update on iOS and Android, optionally gated on independent source approvals. File routes, server functions, queries, translations, and the testing tools.
 
+[Generated Mac apps](platforms/macos.md#receive-dropped-files) can accept files dropped on their window through the native document picker.
+
+[Generated iOS apps](platforms/ios.md) lay out the main screen above the docked keyboard and scroll the focused editor into view when the viewport shrinks.
+
 </Callout>
 
 <Callout kind="important" title="Known gaps">
@@ -127,6 +131,7 @@ The web pipeline: cached builds, `wasm-opt`, server rendering, islands, and Axum
 - **iOS:** iOS has no native checkbox or radio button, so `Checkbox` and `Radio` are drawn with `UIButton`. VoiceOver gets fewer roles than macOS, and no expanded or collapsed state. [Live Activities](platforms/ios.md#live-activities-and-the-dynamic-island) wire ActivityKit start/update/end, Dynamic Island slots, stale dates/relevance, and iOS 17.2+ push-to-start tokens on iOS (plus Android 16+ Live Updates on Android); the iOS app still supplies `NSSupportsLiveActivities`, a Widget Extension for `LeptosKitLiveActivityAttributes`, and Push Notifications when using push tokens.
 - **Android backend:** a `Custom` widget kind with no registered native implementation is an empty container, as on the other platforms. TalkBack gets a smaller set of roles than macOS. Fold posture, dual-pane, and tabletop layouts work through the `posture` plugin; per-hinge angles on multi-hinge devices and live foldable-emulator checks are still thin — see [Foldable phones](guide/21-foldable-phones.md). The [`device-policy`](platforms/plugin-inventory.md#device-management) plugin covers Device Admin lock, password rules, camera disable, and confirmed wipe on Android only; apps own the receiver and least-privilege policy XML, and Google Play still constrains distribution. Device Owner / Android Management enrollment is not included.
 - **Overlays:** `Modal` and `Popover` are presented by every platform: a `<dialog>` and a `popover` element on the web, drawn over the screen in the terminal, a sheet and an `NSPopover` on macOS, a form sheet and a system popover on iOS, a dialog and a popup window on Android, a modal window and a GTK popover on Linux, and owned popup windows on Windows. Dimming, placement and what asks to dismiss differ by platform. See [Show a dialog or a menu above the screen](guide/07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen).
+- **Combobox:** `leptoskit_aria`'s `ComboBox`, a text field with a list of options filtered as you type, works on the web and, for its keys, in the terminal. The native platforms deliver it no key presses, so only typing and a press on an option work there; no native screen reader is told which option is active; and on Android and Windows the list's own window takes focus from the field. It has not been run on any native platform. See [ComboBox](guide/16-accessible-components.md#combobox).
 - **Linux:** live regions update their text but are not announced, because announcements need GTK 4.14 and leptoskit supports GTK 4.6. A `TextArea` shows no placeholder, because GTK's text view has none.
 - **Windows:** `Switch` is drawn as a checkbox. Rounded corners are cut with a window region, so their edges are not smoothed, and borders stay rectangular inside them. Accessibility has no expanded or collapsed state. A `Vector` with no background takes clicks only where it has ink. A `TextArea` shows no placeholder.
 - **Desktop shell plugin:** invocation limits and cancellation clean up Unix process groups and Windows Job Objects. Unix commands that deliberately leave their group need additional host containment. Windows retains capacity when a member's termination cannot be confirmed; see the [plugin inventory](platforms/plugin-inventory.md).

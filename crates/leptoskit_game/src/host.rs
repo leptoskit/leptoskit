@@ -283,18 +283,14 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), Er
 	if let Some(parent) = path.parent()
 		&& !parent.as_os_str().is_empty()
 	{
-		std::fs::create_dir_all(parent).map_err(|source| {
-			Error::Write {
-				path: path.to_path_buf(),
-				source,
-			}
-		})?;
-	}
-	let file = std::fs::File::create(path).map_err(|source| {
-		Error::Write {
+		std::fs::create_dir_all(parent).map_err(|source| Error::Write {
 			path: path.to_path_buf(),
 			source,
-		}
+		})?;
+	}
+	let file = std::fs::File::create(path).map_err(|source| Error::Write {
+		path: path.to_path_buf(),
+		source,
 	})?;
 	let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
 	encoder.set_color(png::ColorType::Rgba);
@@ -302,11 +298,9 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), Er
 	encoder
 		.write_header()
 		.and_then(|mut writer| writer.write_image_data(rgba))
-		.map_err(|error| {
-			Error::Encode {
-				path: path.to_path_buf(),
-				message: error.to_string(),
-			}
+		.map_err(|error| Error::Encode {
+			path: path.to_path_buf(),
+			message: error.to_string(),
 		})
 }
 

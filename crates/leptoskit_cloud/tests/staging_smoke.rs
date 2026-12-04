@@ -842,11 +842,11 @@ async fn verify_solana_overage_collection(
 	let pull_sig = leptoskit_db::base58::encode(&[0x22u8; 64]);
 	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
 	let amount_atomic = 30_500;
-	app.call("reserve_solana_collection", json!({"organization":org,"quote_fingerprint":serde_json::from_value::<leptoskit_cloud::operator::CollectibleSolanaSubscription>(due.clone()).unwrap().fingerprint().unwrap(),"attempt":{"billing_period":period,"tx_signature":pull_sig,"blockhash":blockhash,"amount_atomic":amount_atomic,"overage_minor":150}}),As::Session(ops)).await.expect(200);
+	app.call("reserve_solana_collection", json!({"organization_id":due["organization_id"],"quote_fingerprint":serde_json::from_value::<leptoskit_cloud::operator::CollectibleSolanaSubscription>(due.clone()).unwrap().fingerprint().unwrap(),"attempt":{"billing_period":period,"tx_signature":pull_sig,"blockhash":blockhash,"amount_atomic":amount_atomic,"overage_minor":150}}),As::Session(ops)).await.expect(200);
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 3, 0, amount_atomic);
 	solana.seed_collection(&blockhash, subscriber, &pull_sig, amount_atomic);
 	let record_args = json!({
-		"organization": org,
+		"organization_id": due["organization_id"],
 		"billing_period": period,
 		"tx_signature": pull_sig,
 		"amount_atomic": amount_atomic,

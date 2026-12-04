@@ -7,16 +7,12 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Stage() -> Element {
-	view! {
-		<View
-			class="h-64 w-full bg-slate-100"
-			gesture=Gesture::pan().on_update(|event| {
-				let _ = event.translation_x;
-			})
-		>
-			<Text>"Drag"</Text>
-		</View>
-	}
+	View()
+		.class("h-64 w-full bg-slate-100")
+		.gesture(Gesture::pan().on_update(|event| {
+			let _ = event.translation_x;
+		}))
+		.child(Text("Drag"))
 }
 ```
 
@@ -46,14 +42,10 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Photo() -> Element {
-	view! {
-		<View
-			class="h-64 w-64"
-			gesture=Gesture::pinch().simultaneous(Gesture::rotation())
-		>
-			<Text>"Pinch"</Text>
-		</View>
-	}
+	View()
+		.class("h-64 w-64")
+		.gesture(Gesture::pinch().simultaneous(Gesture::rotation()))
+		.child(Text("Pinch"))
 }
 ```
 
@@ -64,11 +56,10 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Card() -> Element {
-	view! {
-		<View class="h-24 w-full" gesture=Gesture::pan().exclusive(Gesture::tap())>
-			<Text>"Card"</Text>
-		</View>
-	}
+	View()
+		.class("h-24 w-full")
+		.gesture(Gesture::pan().exclusive(Gesture::tap()))
+		.child(Text("Card"))
 }
 ```
 
@@ -87,13 +78,10 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Drawer() -> Element {
-	view! {
-		<View class="h-full w-full" gesture=Gesture::pan().horizontal().blocks_native()>
-			<ScrollView class="h-full w-full">
-				<Text>"Rows"</Text>
-			</ScrollView>
-		</View>
-	}
+	View()
+		.class("h-full w-full")
+		.gesture(Gesture::pan().horizontal().blocks_native())
+		.child(ScrollView().class("h-full w-full").child(Text("Rows")))
 }
 ```
 

@@ -50,6 +50,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(BASE, get(home))
 		.route(&at("/"), get(home))
 		.route(&at("/sign-in"), get(sign_in))
+		.route(&at(crate::fresh::PATH), get(crate::fresh::start))
 		.route(&at("/infra/projects"), get(projects))
 		.route(&at("/infra/projects/{id}"), get(project_home))
 		.route(&at("/infra/projects/{id}/{tab}"), get(project))
@@ -63,6 +64,8 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(&at("/assets/sketch.woff2"), get(|| async { font(SKETCH) }))
 		.route(&at("/assets/mono.woff2"), get(|| async { font(MONO) }))
 		.merge(analytics::routes::router())
+		.merge(crate::notifications::routes::router())
+		.merge(crate::notifications::compose::router())
 		.merge(crate::live::router(&admin))
 		.merge(auth.router())
 		.layer(Extension(admin))
@@ -98,7 +101,12 @@ pub(crate) fn no_store(mut response: Response) -> Response {
 
 /// A signed-in admin, or the response that turns everyone else away.
 pub(crate) struct Gate {
+	/// Their account at the main site, as the admin's sessions name it.
+	pub account: leptoskit_db::Id<leptoskit_auth::Account>,
 	pub who: String,
+	/// The roles the main site released for them at sign-in, which the
+	/// admin's capabilities are checked against.
+	pub roles: Vec<String>,
 	pub preferences: access::Preferences,
 }
 
@@ -135,7 +143,12 @@ pub(crate) async fn gate(
 		.await
 		.map_err(|error| failure(&error.to_string()))?;
 
-	Ok(Gate { who, preferences })
+	Ok(Gate {
+		account: me.account,
+		who,
+		roles,
+		preferences,
+	})
 }
 
 /// Whether an API caller is a signed-in admin.
@@ -221,6 +234,38 @@ pub(crate) async fn analytics_facts(admin: &Admin) -> Option<analytics::Facts> {
 	connection.facts().await.ok()
 }
 
+/// What the Notifications track is checked against for the person `gate`
+/// let in: nothing for someone who may not read notifications, before the
+/// service is asked anything.
+pub(crate) async fn messaging(admin: &Admin, gate: &Gate) -> learn::Messaging {
+	use crate::NotificationCapability;
+	use crate::learn::MessagingState;
+
+	let may = |capability| admin.may(&gate.roles, capability);
+	let state = if may(NotificationCapability::Read) {
+		match admin.inner().notifications.as_ref() {
+			None => MessagingState::NotConfigured,
+			Some(connection) => {
+				match crate::notifications::compose::recorded_as(admin, gate.account).await {
+					Err(error) => MessagingState::Unreadable(error.to_string()),
+					Ok((_, who)) => match connection.learn_facts(&who).await {
+						Ok(facts) => MessagingState::Read(Box::new(facts)),
+						Err(failure) => MessagingState::Unreadable(failure.0),
+					},
+				}
+			}
+		}
+	} else {
+		MessagingState::Hidden
+	};
+
+	learn::Messaging {
+		state,
+		may_compose: may(NotificationCapability::Compose),
+		may_send: may(NotificationCapability::Send),
+	}
+}
+
 /// Who is looking at a signed-in screen, and how they like the admin.
 fn viewer(admin: &Admin, gate: &Gate, headers: &HeaderMap, proof: &learn::Proof<'_>) -> Viewer {
 	let inner = admin.inner();
@@ -251,13 +296,11 @@ async fn home(Extension(admin): Extension<Admin>, me: Option<SignedIn>) -> Respo
 
 	let states = states(&admin).await.unwrap_or_default();
 	match states.as_slice() {
-		[only] => {
-			Redirect::to(&format!(
-				"{BASE}/infra/projects/{}/overview",
-				only.project.id
-			))
-			.into_response()
-		}
+		[only] => Redirect::to(&format!(
+			"{BASE}/infra/projects/{}/overview",
+			only.project.id
+		))
+		.into_response(),
 		_ => Redirect::to(&format!("{BASE}/infra/projects")).into_response(),
 	}
 }
@@ -288,14 +331,12 @@ async fn sign_in(
 
 	let outcome = match query.auth_error.as_deref() {
 		Some("not_allowed") => signin::Outcome::Refused(None),
-		Some(code) => {
-			signin::Outcome::Failed(
-				code.chars()
-					.filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-					.take(64)
-					.collect(),
-			)
-		}
+		Some(code) => signin::Outcome::Failed(
+			code.chars()
+				.filter(|character| character.is_ascii_alphanumeric() || *character == '_')
+				.take(64)
+				.collect(),
+		),
 		None => signin::Outcome::Ready,
 	};
 	signin::render(&admin, outcome, &headers).await
@@ -320,12 +361,14 @@ async fn hydrated_screen(
 		Err(error) => return failure(&format!("the control service didn't answer: {error}")),
 	};
 	let facts = analytics_facts(admin).await;
+	let messaging = messaging(admin, &gate).await;
 	let proof = learn::Proof {
 		states: &states,
 		now: now(),
 		facts: facts.as_ref(),
 		preferences: &gate.preferences,
 		simulated: admin.inner().simulated_infrastructure,
+		notifications: &messaging,
 	};
 	let Some(page) = page(&proof) else {
 		return not_found();
@@ -480,40 +523,30 @@ impl ActionRequest {
 
 		Ok(match self.kind.as_str() {
 			"plan" => Action::Plan,
-			"apply" => {
-				Action::Apply {
-					plan_id: self
-						.plan_id
-						.clone()
-						.ok_or("Apply needs the plan to apply.")?,
-				}
-			}
-			"deploy" => {
-				Action::Deploy {
-					version: version()?,
-					setup: false,
-					maintenance: false,
-				}
-			}
-			"first_release" => {
-				Action::Deploy {
-					version: version()?,
-					setup: true,
-					maintenance: false,
-				}
-			}
-			"maintenance" => {
-				Action::Deploy {
-					version: version()?,
-					setup: false,
-					maintenance: true,
-				}
-			}
-			"rollback" => {
-				Action::Rollback {
-					version: version()?,
-				}
-			}
+			"apply" => Action::Apply {
+				plan_id: self
+					.plan_id
+					.clone()
+					.ok_or("Apply needs the plan to apply.")?,
+			},
+			"deploy" => Action::Deploy {
+				version: version()?,
+				setup: false,
+				maintenance: false,
+			},
+			"first_release" => Action::Deploy {
+				version: version()?,
+				setup: true,
+				maintenance: false,
+			},
+			"maintenance" => Action::Deploy {
+				version: version()?,
+				setup: false,
+				maintenance: true,
+			},
+			"rollback" => Action::Rollback {
+				version: version()?,
+			},
 			"status" => Action::Status,
 			"backup" => Action::Backup,
 			other => return Err(format!("`{other}` isn't an action the admin knows.")),
@@ -591,27 +624,21 @@ pub(crate) fn enqueue(
 
 	match service.enqueue(&owner, project, &intent) {
 		Ok(operation) => Ok(operation.id),
-		Err(EnqueueError::Forbidden) => {
-			Err(problem(
-				StatusCode::FORBIDDEN,
-				"forbidden",
-				"The control service refused this action.",
-			))
-		}
-		Err(EnqueueError::Rejected(rejection)) => {
-			Err(problem(
-				StatusCode::CONFLICT,
-				rejection.code(),
-				explain(rejection),
-			))
-		}
-		Err(EnqueueError::Storage(error)) => {
-			Err(problem(
-				StatusCode::SERVICE_UNAVAILABLE,
-				"storage",
-				&error.to_string(),
-			))
-		}
+		Err(EnqueueError::Forbidden) => Err(problem(
+			StatusCode::FORBIDDEN,
+			"forbidden",
+			"The control service refused this action.",
+		)),
+		Err(EnqueueError::Rejected(rejection)) => Err(problem(
+			StatusCode::CONFLICT,
+			rejection.code(),
+			explain(rejection),
+		)),
+		Err(EnqueueError::Storage(error)) => Err(problem(
+			StatusCode::SERVICE_UNAVAILABLE,
+			"storage",
+			&error.to_string(),
+		)),
 	}
 }
 
@@ -634,17 +661,13 @@ async fn action(
 	};
 
 	match enqueue(&service, &who, &project, &request) {
-		Ok(id) => {
-			no_store(
-				(
-					StatusCode::ACCEPTED,
-					Json(
-						json!({ "operation": id, "href": format!("{BASE}/infra/operations/{id}") }),
-					),
-				)
-					.into_response(),
+		Ok(id) => no_store(
+			(
+				StatusCode::ACCEPTED,
+				Json(json!({ "operation": id, "href": format!("{BASE}/infra/operations/{id}") })),
 			)
-		}
+				.into_response(),
+		),
 		Err(response) => response,
 	}
 }
@@ -660,29 +683,25 @@ async fn preferences(
 	};
 
 	match access::change(&admin.inner().db, me.account, change).await {
-		Ok(preferences) => {
-			no_store(
-				Json(json!({
-					"workings_mode": preferences.workings_mode,
-					"notes": preferences
-						.notes
-						.iter()
-						.map(|(id, state)| (id.clone(), state.showing()))
-						.collect::<HashMap<_, _>>(),
-				}))
-				.into_response(),
-			)
-		}
+		Ok(preferences) => no_store(
+			Json(json!({
+				"workings_mode": preferences.workings_mode,
+				"notes": preferences
+					.notes
+					.iter()
+					.map(|(id, state)| (id.clone(), state.showing()))
+					.collect::<HashMap<_, _>>(),
+			}))
+			.into_response(),
+		),
 		Err(crate::AdminError::Invalid(message)) => {
 			problem(StatusCode::BAD_REQUEST, "invalid", &message)
 		}
-		Err(error) => {
-			problem(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"database",
-				&error.to_string(),
-			)
-		}
+		Err(error) => problem(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			"database",
+			&error.to_string(),
+		),
 	}
 }
 

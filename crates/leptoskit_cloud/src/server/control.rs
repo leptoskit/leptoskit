@@ -165,6 +165,15 @@ pub struct ControlConfig {
 	/// until admitted by an operator, a redeemed invite code, or an accepted
 	/// organisation invitation.
 	pub invite_only: bool,
+	/// The trial every new personal organisation starts with: a grant of a
+	/// catalogue plan for some days, unless the invite its owner redeems
+	/// carries its own plan. `None` starts everyone on the plan everyone
+	/// starts on.
+	pub trial: Option<super::plans::Trial>,
+	/// Tracked control-plane environment variables (`name -> value`) used to
+	/// detect changes across restarts and email all cloud operators with a
+	/// warning. Leave empty to skip startup environment-change monitoring.
+	pub environment_variables: super::EnvironmentSnapshot,
 	/// Development mode, in debug builds only.
 	pub dev: Option<DevMode>,
 }
@@ -188,6 +197,9 @@ pub enum ControlError {
 	/// The live socket couldn't start.
 	#[error("live: {0}")]
 	Live(String),
+	/// A startup database query failed.
+	#[error("database: {0}")]
+	Db(#[from] leptoskit_db::DbError),
 }
 
 /// The control plane, built: its sign-in, its OAuth provider, and its
@@ -249,6 +261,7 @@ impl Control {
 		check_apps_domain(&config.apps_domain)?;
 		check_registry(&config.registry)?;
 		check_catalogue(config.catalogue.as_ref())?;
+		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
 		check_payments(config.payments.as_ref(), config.catalogue.as_ref())?;
 		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
 		let store = ObjectStore::new(&config.storage, &origin)
@@ -300,6 +313,7 @@ impl Control {
 				apps_domain: config.apps_domain.clone(),
 				registry: config.registry.trim_end_matches('/').to_owned(),
 				catalogue: config.catalogue.clone(),
+				trial: config.trial.clone(),
 				settings: config.shipping,
 				jobs: jobs_notify,
 				_jobs_listener: jobs_listener,
@@ -360,11 +374,31 @@ impl Control {
 		// session layer then carries.
 		let router = router.layer(auth.layer()).layer(idp.layer());
 
+		// Asks the payment provider about every running subscription once,
+		// in the background: the first metered export waits for it, and the
+		// provider being away doesn't keep the control plane from starting.
+		if config.payments.is_some() {
+			let services = services.clone();
+			tokio::spawn(async move {
+				super::subscriptions::reconcile_at_start(&services).await;
+			});
+		}
+
 		let sweeper = if services.shipping().settings.run_sweeper {
 			Some(Sweeper(tokio::spawn(sweep_forever(services.clone()))))
 		} else {
 			None
 		};
+
+		super::env_monitor::check_and_notify(
+			db,
+			&config.vault,
+			&config.mailer,
+			&origin,
+			&config.environment_variables,
+			config.dev.is_some(),
+		)
+		.await?;
 
 		Ok(Self {
 			auth,
@@ -416,6 +450,38 @@ impl Control {
 	pub async fn sweep(&self) -> leptoskit_rpc::Result<Swept> {
 		jobs::sweep(&self.services).await
 	}
+
+	/// Runs limit enforcement's last step for the placement `placement`
+	/// alone, as a sweep runs it once it has found the environment within
+	/// its plan and cap again: the step decides again, in its own
+	/// transaction, by what is in force then. Answers whether it queued the
+	/// wake. Tests use it to change what the sweep decided by before the
+	/// step runs.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	#[doc(hidden)]
+	pub async fn resume_placement(&self, placement: uuid::Uuid) -> leptoskit_rpc::Result<bool> {
+		super::billing::try_resume_placement(&self.services, leptoskit_db::Id::from_uuid(placement))
+			.await
+	}
+
+	/// [`Control::resume_placement`]'s twin for putting an environment to
+	/// sleep: the step decides again whether it is over its cap or its
+	/// plan's limits. Answers whether it queued the sleep.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	#[doc(hidden)]
+	pub async fn suspend_placement(&self, placement: uuid::Uuid) -> leptoskit_rpc::Result<bool> {
+		super::billing::try_suspend_placement(
+			&self.services,
+			leptoskit_db::Id::from_uuid(placement),
+		)
+		.await
+	}
 }
 
 /// `Config` when `catalogue` lacks the plan every organisation starts on:
@@ -433,6 +499,37 @@ fn check_catalogue(catalogue: Option<&Catalogue>) -> Result<(), ControlError> {
 		}
 		_ => Ok(()),
 	}
+}
+
+/// `Config` when the trial names a plan the catalogue doesn't have, or a
+/// length out of `1..=MAX_GRANT_DAYS`: every new personal organisation
+/// would be unpriced, and so unlimited, or never get it.
+fn check_trial(
+	trial: Option<&super::plans::Trial>,
+	catalogue: Option<&Catalogue>,
+) -> Result<(), ControlError> {
+	let Some(trial) = trial else {
+		return Ok(());
+	};
+
+	if catalogue
+		.and_then(|catalogue| catalogue.plan(&trial.plan))
+		.is_none()
+	{
+		return Err(ControlError::Config(format!(
+			"the trial's plan `{}` isn't in the price catalogue",
+			trial.plan
+		)));
+	}
+
+	if !(1..=crate::operator::MAX_GRANT_DAYS).contains(&trial.days) {
+		return Err(ControlError::Config(format!(
+			"a trial runs between 1 and {} days",
+			crate::operator::MAX_GRANT_DAYS
+		)));
+	}
+
+	Ok(())
 }
 
 /// The shortest secret for the provider's events that is taken.
@@ -703,12 +800,19 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
+///
+/// People can't delete their own accounts here yet: organisations keep
+/// their members without a foreign key, and a personal organisation can
+/// hold projects and billing, so deleting an account must first deal with
+/// those. The console's account page brings that.
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
 	let mut methods = vec!["email", "passkey", "wallet"];
 	let mut builder = Auth::builder(db, config.keys.clone())
 		.app_name("LeptosKit Cloud")
 		.origin(origin)
 		.mailer(config.mailer.clone())
+		.email_renderer(super::emails::CloudEmailRenderer)
+		.account_deletion(false)
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),
@@ -758,33 +862,79 @@ fn dev_sign_in(
 }
 
 /// `GET /_leptoskit/mail`: every email kept, newest first, as plain text.
+/// `GET /_leptoskit/mail/preview`: the same emails rendered with HTML previews.
 fn dev_routes(dev: &DevMode) -> Router {
 	let mailbox = dev.mailbox.clone();
-	Router::new().route(
-		"/_leptoskit/mail",
-		get(move || {
-			let mailbox = mailbox.clone();
-			async move {
-				let mut out = String::new();
+	let preview_mailbox = dev.mailbox.clone();
+	Router::new()
+		.route(
+			"/_leptoskit/mail",
+			get(move || {
+				let mailbox = mailbox.clone();
+				async move {
+					let mut out = String::new();
 
-				for mail in mailbox.messages().iter().rev() {
-					for part in [
-						"To: ",
-						mail.to.as_str(),
-						"\nSubject: ",
-						mail.subject.as_str(),
-						"\n\n",
-						mail.text.as_str(),
-						"\n\n----\n\n",
-					] {
-						out.push_str(part);
+					for mail in mailbox.messages().iter().rev() {
+						for part in [
+							"To: ",
+							mail.to.as_str(),
+							"\nSubject: ",
+							mail.subject.as_str(),
+							"\n\n",
+							mail.text.as_str(),
+							"\n\n----\n\n",
+						] {
+							out.push_str(part);
+						}
 					}
-				}
 
-				out
-			}
-		}),
-	)
+					out
+				}
+			}),
+		)
+		.route(
+			"/_leptoskit/mail/preview",
+			get(move || {
+				let mailbox = preview_mailbox.clone();
+				async move {
+					use std::fmt::Write as _;
+
+					let mut page = String::from(
+						"<!doctype html><meta charset=utf-8><title>LeptosKit Cloud \
+						 Mailbox</title><style>body{font:15px \
+						 system-ui;background:#faf6f0;color:#16111f;max-width:52rem;margin:2rem \
+						 auto;padding:0 1rem}article{background:#fffdf8;border:1px solid \
+						 #e8e0d4;border-radius:12px;padding:1.25rem;margin-bottom:1.\
+						 5rem}iframe{width:100%;min-height:560px;border:1px solid \
+						 #e8e0d4;border-radius:8px;background:#faf6f0}pre{white-space:pre-wrap;\
+						 background:#f3ede4;padding:1rem;border-radius:8px}</style><h1>LeptosKit \
+						 Cloud Mailbox</h1>",
+					);
+					for mail in mailbox.messages().iter().rev() {
+						let _ = write!(
+							page,
+							"<article><p><strong>To:</strong> {}</p><h2>{}</h2>",
+							leptoskit_email::escape::escape_html(&mail.to),
+							leptoskit_email::escape::escape_html(&mail.subject),
+						);
+						if let Some(html) = &mail.html {
+							let _ = write!(
+								page,
+								"<iframe sandbox=\"\" srcdoc=\"{}\"></iframe>",
+								leptoskit_email::escape::escape_attr(html),
+							);
+						}
+						let _ = write!(
+							page,
+							"<details><summary>Plain-text \
+							 fallback</summary><pre>{}</pre></details></article>",
+							leptoskit_email::escape::escape_html(&mail.text),
+						);
+					}
+					leptoskit_axum::axum::response::Html(page)
+				}
+			}),
+		)
 }
 
 /// The CLI's client ID: the oldest first-party client named

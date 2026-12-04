@@ -68,6 +68,18 @@ private func settle() async {
     for _ in 0..<20 { await Task.yield() }
 }
 
+/// Polls `condition` on the main actor until it holds or `timeout` passes, so
+/// work that finishes on the clock is awaited instead of guessed at. A loaded
+/// runner can delay a queued task well past the interval a test sleeps for.
+@MainActor
+private func wait(until condition: @MainActor () -> Bool, timeout: Duration = .seconds(2)) async {
+    let deadline = ContinuousClock.now + timeout
+
+    while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
 private func request(_ milliseconds: UInt32) -> Data {
     withUnsafeBytes(of: milliseconds.littleEndian) { Data($0) }
 }
@@ -249,7 +261,8 @@ func aStreamStopsWhenItsReaderStopsAsking() async throws {
     _ = try await first.value
     #expect(source.running(.magnetometer))
 
-    try await Task.sleep(for: .milliseconds(120))
+    // The linger lapses on its own; wait for it rather than sleeping a guessed delay.
+    await wait(until: { !source.running(.magnetometer) && !channel.streaming })
     #expect(!source.running(.magnetometer))
     #expect(!channel.streaming)
 }

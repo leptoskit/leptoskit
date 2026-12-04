@@ -7,7 +7,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "A"                                          #16111f on #f3ede4 15.91
 "Acme"                                       #16111f on #fffdf8 18.22
 "Switch"                                     #4d4558 on #fffdf8  8.95
-"Filter projects"                            #6e6578 on #fffdf8  5.44
+"Filter projects"                            #4d4558 on #fffdf8  8.95
 "/"                                          #6e6578 on #fffdf8  5.44
 "Projects"                                   #4d4558 on #fffdf8  8.95
 "PROJECTS"                                   #6e6578 on #fffdf8  5.44

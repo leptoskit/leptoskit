@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_plugin_secure_store"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -64,7 +64,7 @@ keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust",
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", not(target_env = "ohos"))))'.dev-dependencies]
 futures = { workspace = true }
-reactive_graph = { workspace = true }
+leptoskit_reactive = { workspace = true }
 
 [lints]
 workspace = true

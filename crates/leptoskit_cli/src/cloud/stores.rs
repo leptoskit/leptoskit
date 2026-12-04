@@ -256,38 +256,32 @@ pub(super) fn report_text(report: &PublishReport) -> String {
 		stores: report
 			.stores
 			.iter()
-			.map(|status| {
-				steps::Status {
-					store: line(&status.store),
-					summary: printable(&status.summary),
-				}
+			.map(|status| steps::Status {
+				store: line(&status.store),
+				summary: printable(&status.summary),
 			})
 			.collect(),
 		steps: report
 			.steps
 			.iter()
-			.map(|step| {
-				steps::Step {
-					store: line(&step.store),
-					by: match step.by {
-						StepTaker::Agent => steps::Who::Agent,
-						StepTaker::Person => steps::Who::Person,
-					},
-					what: printable(&step.what),
-					url: step.url.as_deref().map(line),
-					enter: step
-						.enter
-						.iter()
-						.map(|field| {
-							steps::Field {
-								label: line(&field.label),
-								value: printable(&field.value),
-							}
-						})
-						.collect(),
-					why: printable(&step.why),
-					done_when: printable(&step.done_when),
-				}
+			.map(|step| steps::Step {
+				store: line(&step.store),
+				by: match step.by {
+					StepTaker::Agent => steps::Who::Agent,
+					StepTaker::Person => steps::Who::Person,
+				},
+				what: printable(&step.what),
+				url: step.url.as_deref().map(line),
+				enter: step
+					.enter
+					.iter()
+					.map(|field| steps::Field {
+						label: line(&field.label),
+						value: printable(&field.value),
+					})
+					.collect(),
+				why: printable(&step.why),
+				done_when: printable(&step.done_when),
 			})
 			.collect(),
 	}

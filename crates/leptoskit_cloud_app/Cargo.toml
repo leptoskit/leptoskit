@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_cloud_app"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["command-line-utilities", "web-programming"]
 edition.workspace = true
@@ -30,6 +30,8 @@ pkg-fmt = "tgz"
 bin-dir = "{ bin }{ binary-ext }"
 
 [dependencies]
+# The time now, to say which invites have expired on the operator screen.
+chrono = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 getrandom = { workspace = true, optional = true }
 # The console's renderer and leptos adapter. Pages are server-rendered only
@@ -47,6 +49,8 @@ leptoskit_router = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 url = { workspace = true, optional = true }
+# Invite, waitlist entry and grant IDs, as the operator operations name them.
+uuid = { workspace = true }
 
 # The browser's side of `hydrate`: the wasm entry point, the task executor,
 # panics in the console, and the clipboard.
@@ -54,6 +58,8 @@ url = { workspace = true, optional = true }
 any_spawner = { workspace = true, optional = true, features = ["wasm-bindgen"] }
 console_error_panic_hook = { workspace = true, optional = true }
 leptoskit_plugin_clipboard = { workspace = true, optional = true }
+# The device's light or dark setting, and the appearance the browser keeps.
+leptoskit_use = { workspace = true, optional = true, features = ["local-storage", "web"] }
 wasm-bindgen = { workspace = true, optional = true }
 # The address bar's host, and a full reload after signing out.
 web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
@@ -104,6 +110,7 @@ hydrate = [
 	"dep:any_spawner",
 	"dep:console_error_panic_hook",
 	"dep:leptoskit_plugin_clipboard",
+	"dep:leptoskit_use",
 	"dep:wasm-bindgen",
 	"dep:web-sys",
 	"leptos/hydrate",

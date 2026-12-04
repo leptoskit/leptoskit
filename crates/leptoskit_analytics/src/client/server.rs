@@ -94,7 +94,9 @@ struct Shared {
 	sending: tokio::sync::Mutex<()>,
 	wake: tokio::sync::Notify,
 	url: String,
-	/// Where the event catalogue's `register_events` operation is.
+	/// Where the event catalogue's `register_events` operation is. Only
+	/// typed events (`derive`) are registered.
+	#[cfg(feature = "derive")]
 	register_url: String,
 	token: Option<String>,
 	http: reqwest::Client,
@@ -147,6 +149,7 @@ impl Analytics {
 				"{}/_leptoskit/services/{SERVICE}/v1/batch",
 				url.trim_end_matches('/')
 			),
+			#[cfg(feature = "derive")]
 			register_url: format!(
 				"{}/_leptoskit/services/{SERVICE}/api/register_events",
 				url.trim_end_matches('/')

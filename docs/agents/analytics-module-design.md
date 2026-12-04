@@ -1,6 +1,13 @@
 # Design brief: analytics and the admin as installable modules
 
-Written 19 November 2026, against `main` at `baadbbc`. **Status: proposed, waiting for the owner.** No code follows from this until the owner answers the questions at the end.
+Written 19 November 2026, against `main` at `baadbbc`. **Status: accepted on 2 December 2026.** The owner took the recommendations:
+
+1. The APM infra plugin and its bindings are renamed to `apm`, with one release of warnings on the old names.
+2. No recommendation was made here, so apps keep depending on `leptoskit_analytics` directly, as they do for notifications. `leptoskit` gets no `analytics` re-export.
+3. The admin becomes its own binary, (b) below, so `leptoskit_admin` and `leptoskit_admin_pages` are published.
+4. The scope is the order of work below. No `lk add analytics`.
+
+Progress: all five steps are done: the `ops` feature (#1095, fixed by #1097), the APM rename (#1098), the admin's own `leptoskit-admin` binary (#1100, #1102), whose published crate carries the pages' Wasm client (#1103), the dependency test (#1104), and the acceptance journey (#1105), which project acceptance runs before each release. Step 5 dropped the facade's `analytics` alias once 0.4.0, the release that still carried it, was cut. The old `[infra.plugins.analytics]` table, `LEPTOSKIT_ANALYTICS_*` bindings and `lk infra analytics` command, which #1098 still accepts with a warning, are due to go the same way.
 
 ## The decision this serves
 

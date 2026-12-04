@@ -375,7 +375,7 @@ pub(crate) fn ceremony_context<'a>(
 		Purpose::WalletProof => b"wallet-proof",
 		Purpose::WalletSignIn => b"wallet-sign-in",
 		Purpose::PasswordPause => b"password-pause",
-		Purpose::EmailCode | Purpose::SecondFactor => b"code",
+		Purpose::EmailCode | Purpose::SecondFactor | Purpose::AddEmail => b"code",
 	};
 
 	[b"ceremony", purpose, subject.as_bytes(), hash]
@@ -386,6 +386,44 @@ pub(crate) fn ceremony_context<'a>(
 pub(crate) fn passkey_name(name: &str) -> Option<String> {
 	let name = name.trim();
 	(!name.is_empty()).then(|| name.chars().take(NAME_LENGTH).collect())
+}
+
+/// What a new passkey is called when the person didn't name it: its
+/// provider, such as "1Password" or "Apple Passwords", when its AAGUID is
+/// known, and otherwise the device that added it.
+pub(crate) fn default_passkey_name(aaguid: Option<[u8; 16]>, request: &RequestInfo) -> String {
+	aaguid
+		.and_then(crate::passkey_provider)
+		.map_or_else(|| format!("Passkey on {}", request.device()), str::to_owned)
+}
+
+/// The AAGUID in a new passkey's attestation object, which names the
+/// authenticator model or passkey provider that made it. `None` when the
+/// object doesn't parse or carries no attested credential data. Read only
+/// after `webauthn-rs` has checked the registration, so this is a label,
+/// never a security decision.
+#[cfg(feature = "passkey")]
+pub(crate) fn attested_aaguid(attestation_object: &[u8]) -> Option<[u8; 16]> {
+	/// The one member of the attestation object needed here.
+	#[derive(serde::Deserialize)]
+	struct Attestation<'a> {
+		#[serde(rename = "authData", borrow)]
+		auth_data: &'a [u8],
+	}
+
+	/// The attested credential data flag in the authenticator data's flags.
+	const ATTESTED: u8 = 0x40;
+	// The RP ID hash (32 bytes), the flags (1), and the sign count (4) come
+	// first; the AAGUID follows them.
+	const AAGUID: std::ops::Range<usize> = 37..53;
+
+	let attestation: Attestation<'_> = serde_cbor_2::from_slice(attestation_object).ok()?;
+	let data = attestation.auth_data;
+	let flags = *data.get(32)?;
+
+	(flags & ATTESTED != 0)
+		.then(|| data.get(AAGUID)?.try_into().ok())
+		.flatten()
 }
 
 /// The subject of the passkey ceremony for the second step `challenge`.
@@ -622,11 +660,12 @@ mod ceremonies {
 				let had_codes = RecoveryCode::query()
 					.filter(|code| code.account_id.eq(me.account) & code.used_at.is_null())
 					.count(&tx)
-					.await?
-					> 0;
-				let name = name
-					.and_then(passkey_name)
-					.unwrap_or_else(|| format!("Passkey on {}", request.device()));
+					.await? > 0;
+				let name = name.and_then(passkey_name).unwrap_or_else(|| {
+					let aaguid =
+						super::attested_aaguid(credential.response.attestation_object.as_ref());
+					super::default_passkey_name(aaguid, request)
+				});
 				let row = NewPasskey {
 					account_id: me.account,
 					credential_id: key.cred_id().to_vec(),
@@ -1062,6 +1101,105 @@ mod unsupported {
 			_credential: &PublicKeyCredential,
 		) -> Result<Checked> {
 			Err(OFF)
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::default_passkey_name;
+	use crate::RequestInfo;
+
+	/// Safari on a Mac, as the device list names it.
+	fn mac() -> RequestInfo {
+		RequestInfo {
+			user_agent: Some(
+				"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like \
+				 Gecko) Version/18.0 Safari/605.1.15"
+					.into(),
+			),
+			..RequestInfo::default()
+		}
+	}
+
+	#[test]
+	fn a_known_provider_names_the_passkey() {
+		let one_password = 0xbada5566_a7aa_401f_bd96_45619a55120d_u128.to_be_bytes();
+
+		assert_eq!(
+			default_passkey_name(Some(one_password), &mac()),
+			"1Password"
+		);
+	}
+
+	#[test]
+	fn otherwise_the_device_names_it() {
+		assert_eq!(
+			default_passkey_name(None, &mac()),
+			"Passkey on Safari on macOS"
+		);
+		assert_eq!(
+			default_passkey_name(Some([0; 16]), &mac()),
+			"Passkey on Safari on macOS"
+		);
+	}
+
+	#[cfg(feature = "passkey")]
+	mod attestation {
+		use super::super::attested_aaguid;
+
+		/// A CBOR attestation object in the `none` format around
+		/// `auth_data`.
+		fn attestation(auth_data: &[u8]) -> Vec<u8> {
+			let mut out = vec![0xa3];
+			for (key, value) in [("fmt", "none"), ("attStmt", "")] {
+				out.push(0x60 | u8::try_from(key.len()).unwrap());
+				out.extend_from_slice(key.as_bytes());
+				if value.is_empty() {
+					out.push(0xa0);
+				} else {
+					out.push(0x60 | u8::try_from(value.len()).unwrap());
+					out.extend_from_slice(value.as_bytes());
+				}
+			}
+			out.push(0x68);
+			out.extend_from_slice(b"authData");
+			out.push(0x58);
+			out.push(u8::try_from(auth_data.len()).unwrap());
+			out.extend_from_slice(auth_data);
+			out
+		}
+
+		/// Authenticator data with `flags` and, after the sign count,
+		/// `aaguid`.
+		fn auth_data(flags: u8, aaguid: [u8; 16]) -> Vec<u8> {
+			let mut data = vec![7; 32];
+			data.push(flags);
+			data.extend_from_slice(&0_u32.to_be_bytes());
+			data.extend_from_slice(&aaguid);
+			data.extend_from_slice(&[0, 1, 9]);
+			data
+		}
+
+		#[test]
+		fn reads_the_aaguid_of_attested_credential_data() {
+			let aaguid = [3; 16];
+
+			assert_eq!(
+				attested_aaguid(&attestation(&auth_data(0x45, aaguid))),
+				Some(aaguid)
+			);
+		}
+
+		#[test]
+		fn finds_none_without_attested_data_or_in_garbage() {
+			assert_eq!(
+				attested_aaguid(&attestation(&auth_data(0x05, [3; 16]))),
+				None
+			);
+			assert_eq!(attested_aaguid(&attestation(&[0x45; 20])), None);
+			assert_eq!(attested_aaguid(b"not cbor"), None);
+			assert_eq!(attested_aaguid(&[]), None);
 		}
 	}
 }

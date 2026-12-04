@@ -11,6 +11,7 @@ use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::Plugin;
 use leptoskit_bridge::PluginId;
+use leptoskit_bridge::frame::Frame;
 use leptoskit_bridge_ffi::app::PluginHost;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_wasm::WasmHost;
@@ -195,6 +196,77 @@ fn a_busy_guest_yields_to_the_event_loop() {
 
 	plugins.pump(&mut host).unwrap();
 	assert!(ids.iter().all(|id| reply(&mut host, *id).is_some()));
+}
+
+#[test]
+fn the_frame_clock_answers_waits_on_the_next_frame() {
+	let (mut host, mut plugins, _wakes) = host();
+	let clock = plugins.enable_frames(&mut host).unwrap();
+	assert_eq!(plugins.enable_frames(&mut host).unwrap(), clock);
+	let frame = Frame {
+		timestamp_ns: 5_000_000,
+		period_ns: 16_666_667,
+	};
+	assert!(!plugins.wants_frame());
+
+	let first = call(&mut host, clock, b"");
+	let second = call(&mut host, clock, b"");
+	plugins.pump(&mut host).unwrap();
+	assert_eq!(
+		reply(&mut host, first),
+		None,
+		"nothing answers before a frame"
+	);
+	assert!(plugins.wants_frame());
+
+	plugins.frame(&mut host, frame).unwrap();
+
+	for id in [first, second] {
+		assert_eq!(reply(&mut host, id), Some(Ok(frame.encode().to_vec())));
+	}
+	assert!(
+		!plugins.wants_frame(),
+		"every wait resolved on the same frame"
+	);
+}
+
+#[test]
+fn a_cancelled_frame_wait_is_dropped_before_the_frame() {
+	let (mut host, mut plugins, _wakes) = host();
+	let clock = plugins.enable_frames(&mut host).unwrap();
+	let id = call(&mut host, clock, b"");
+	plugins.pump(&mut host).unwrap();
+
+	host.plugins().cancel(id).unwrap();
+	plugins.pump(&mut host).unwrap();
+	assert!(!plugins.wants_frame());
+
+	plugins
+		.frame(
+			&mut host,
+			Frame {
+				timestamp_ns: 1,
+				period_ns: 0,
+			},
+		)
+		.unwrap();
+	assert_eq!(host.plugins().result(id), Err(Error::InvalidCall));
+}
+
+#[test]
+fn a_reset_forgets_the_frame_clock_and_its_waits() {
+	let (mut host, mut plugins, _wakes) = host();
+	let clock = plugins.enable_frames(&mut host).unwrap();
+	call(&mut host, clock, b"");
+	plugins.pump(&mut host).unwrap();
+
+	plugins.reset();
+
+	assert!(!plugins.wants_frame());
+	let replaced = WasmHost::new(HeadlessBackend::new(), GUEST).unwrap();
+	host = replaced;
+	host.start(320.0, 480.0).unwrap();
+	plugins.enable_frames(&mut host).unwrap();
 }
 
 #[cfg(feature = "async-host")]

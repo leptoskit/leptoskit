@@ -41,14 +41,10 @@ fn rive_markup_builds_the_same_named_scene_as_the_builder() {
 	use leptoskit::rive::Asset;
 	use leptoskit::rive::Playback;
 	let content = Playback::new(Asset::new(b"RIVE\x07\x00\x00\x00").unwrap());
-	let markup = view! {
-		<Rive
-			rive_playback=content.clone()
-			aria_label="Upload progress"
-			running=true
-			class="w-32 h-32"
-		/>
-	};
+	let markup = Rive(content.clone())
+		.aria_label("Upload progress")
+		.running(true)
+		.class("w-32 h-32");
 	let builder = Rive(content)
 		.aria_label("Upload progress")
 		.running(true)
@@ -61,14 +57,18 @@ fn rive_markup_builds_the_same_named_scene_as_the_builder() {
 fn markup_matches_the_builder_calls() {
 	let count = 3;
 	let ink = Color::rgba(22, 17, 31, 255);
-	let markup = view! {
-		<View class="flex-col gap-2 p-4" background=ink>
-			<Text class="font-semibold text-[17px]">"Count: " {count}</Text>
-			<Button class="rounded-lg" border=(1.0, ink) enabled=false>"Add one"</Button>
-			<TextInput placeholder="Name" value="Ada" />
-			<Image source="avatar.png" accessibility_label="Ada" />
-		</View>
-	};
+	let markup = View()
+		.class("flex-col gap-2 p-4")
+		.background(ink)
+		.child(Text(format!("Count: {count}")).class("font-semibold text-[17px]"))
+		.child(
+			Button("Add one")
+				.class("rounded-lg")
+				.border(1.0, ink)
+				.enabled(false),
+		)
+		.child(TextInput().placeholder("Name").value("Ada"))
+		.child(Image("avatar.png").accessibility_label("Ada"));
 	let builders = View()
 		.class("flex-col gap-2 p-4")
 		.background(ink)
@@ -89,23 +89,18 @@ fn markup_matches_the_builder_calls() {
 fn controls_take_their_values_as_props() {
 	let group = RadioGroup::new("size").unwrap();
 	let slider = SliderState::new(0.0, 1.0, 0.5, Some(0.1)).unwrap();
-	let markup = view! {
-		<View>
-			<Switch checked />
-			<Checkbox checked=false />
-			<Radio radio_group=group.clone() checked accessibility_label="Small" />
-			<Slider slider=slider />
-			<LinearProgressIndicator progress=Progress::Indeterminate />
-			<ActivityIndicator running=false />
-			<PasswordInput placeholder="Password" />
-			<TextArea placeholder="Notes" max_length=200 />
-			<CanvistEditor editor=3 placeholder="Write a note…" />
-			<Pressable accessibility_label="Open">
-				<Text>"Open"</Text>
-			</Pressable>
-			<ScrollView class="flex-1" />
-		</View>
-	};
+	let markup = View()
+		.child(Switch(true))
+		.child(Checkbox(false))
+		.child(Radio(group.clone(), true).accessibility_label("Small"))
+		.child(Slider(slider))
+		.child(LinearProgressIndicator(Progress::Indeterminate))
+		.child(ActivityIndicator(false))
+		.child(PasswordInput().placeholder("Password"))
+		.child(TextArea().placeholder("Notes").max_length(200))
+		.child(CanvistEditor(3).placeholder("Write a note…"))
+		.child(Pressable("Open").child(Text("Open")))
+		.child(ScrollView().class("flex-1"));
 	let builders = View().children([
 		Switch(true),
 		Checkbox(false),
@@ -126,12 +121,9 @@ fn controls_take_their_values_as_props() {
 
 #[test]
 fn live_regions_take_their_text_as_content() {
-	let markup = view! {
-		<View>
-			<Status class="text-sm">"Saved"</Status>
-			<Alert>"Offline"</Alert>
-		</View>
-	};
+	let markup = View()
+		.child(Status("Saved").class("text-sm"))
+		.child(Alert("Offline"));
 	let builders = View()
 		.child(Status("Saved").class("text-sm"))
 		.child(Alert("Offline"));
@@ -141,11 +133,7 @@ fn live_regions_take_their_text_as_content() {
 
 #[test]
 fn helpers_with_paths_are_tags() {
-	let markup = view! {
-		<Card>
-			<helpers::Divider />
-		</Card>
-	};
+	let markup = Card().child(helpers::Divider());
 	assert_eq!(outline(&markup), outline(&Card().child(helpers::Divider())));
 }
 
@@ -157,21 +145,19 @@ fn handlers_fire_from_markup() {
 	let change_count = Arc::clone(&changes);
 	let mut surface = NativeSurface::new(HeadlessBackend::new());
 	surface.set_viewport(390.0, 844.0);
-	surface.set_root(&view! {
-		<View>
-			<Button on:press=move || {
+	surface.set_root(
+		&View()
+			.child(Button("Tap").on_press(move || {
 				counter.fetch_add(1, Ordering::SeqCst);
-			}>
-				"Tap"
-			</Button>
-			<TextInput
-				placeholder="Name"
-				on:change=move |value: &str| {
-					change_count.fetch_add(value.len(), Ordering::SeqCst);
-				}
-			/>
-		</View>
-	});
+			}))
+			.child(
+				TextInput()
+					.placeholder("Name")
+					.on_change(move |value: &str| {
+						change_count.fetch_add(value.len(), Ordering::SeqCst);
+					}),
+			),
+	);
 
 	let root = surface.root().expect("a mounted root");
 	let [button, input] = surface.children(root) else {
@@ -194,20 +180,19 @@ fn handlers_fire_from_markup() {
 fn children_can_be_optional_repeated_or_closures() {
 	let names = ["Ada", "Grace"];
 	let unread = Some(2);
-	let markup = view! {
-		<View>
-			{names
-				.iter()
-				.map(|name| view! { <Text>{*name}</Text> })
-				.collect::<Fragment>()}
-			{unread.map(|count| view! { <Text>{count}" unread"</Text> })} {None::<Element>}
-			{move || "from a closure"} <>"in a fragment"</>
-			{
-				let shout = "!";
-				shout.repeat(2)
-			}
-		</View>
-	};
+	let markup = View()
+		.children(names.iter().map(|name| Text(*name)).collect::<Fragment>())
+		.children(unread.map(|count| Text(format!("{count} unread"))))
+		.children(
+			Fragment::new()
+				.with(None::<Element>)
+				.with(move || "from a closure"),
+		)
+		.child(Text("in a fragment"))
+		.children(Fragment::new().with({
+			let shout = "!";
+			shout.repeat(2)
+		}));
 	let texts = markup
 		.children
 		.iter()
@@ -229,13 +214,10 @@ fn children_can_be_optional_repeated_or_closures() {
 
 #[test]
 fn several_roots_make_a_fragment() {
-	let fragment: Fragment = view! {
-		<Text>"one"</Text>
-		<Text>"two"</Text>
-	};
+	let fragment: Fragment = Fragment::new().with(Text("one")).with(Text("two"));
 	assert_eq!(fragment.len(), 2);
 
-	let empty: Fragment = view! {};
+	let empty: Fragment = Fragment::new();
 	assert!(empty.is_empty());
 }
 
@@ -261,35 +243,34 @@ fn Row(
 
 #[test]
 fn components_take_named_props() {
-	let markup = view! {
-		<Row title="Wi-Fi" detail="On".to_owned() tags=vec!["fast"]>
-			<Switch checked />
-		</Row>
-	};
+	let built = Row::builder()
+		.title("Wi-Fi")
+		.detail("On".to_owned())
+		.tags(vec!["fast"])
+		.children(Fragment::new().with(Switch(true)))
+		.build()
+		.into_view();
 	let positional = Row(
 		"Wi-Fi".to_owned(),
 		Some("On".to_owned()),
 		1,
 		vec!["fast"],
-		view! {
-			<>
-				<Switch checked />
-			</>
-		},
+		Fragment::new().with(Switch(true)),
 	)
 	.into_view();
 
-	assert_eq!(outline(&markup), outline(&positional));
+	assert_eq!(outline(&built), outline(&positional));
 }
 
 #[test]
 fn optional_props_fall_back_to_their_defaults() {
-	let markup = view! {
-		<Row title="Bluetooth" weight=3>
-			<></>
-		</Row>
-	};
-	let texts = markup
+	let built = Row::builder()
+		.title("Bluetooth")
+		.weight(3)
+		.children(Fragment::new())
+		.build()
+		.into_view();
+	let texts = built
 		.children
 		.iter()
 		.map(|child| child.props.text.clone().unwrap_or_default())
@@ -310,11 +291,9 @@ fn Greeting<T: std::fmt::Display + 'static>(
 #[test]
 fn components_keep_generics_and_borrowed_props() {
 	let name = String::from("Ada");
-	let markup = view! {
-		<Greeting name=&name count=3_u8 format=|name, count| format!("{name} has {count}") />
-	};
-	assert_eq!(markup.props.text.as_deref(), Some("Ada has 3"));
-	assert_eq!(markup.kind, NativeKind::Text);
+	let built = Greeting(&name, 3_u8, |name, count| format!("{name} has {count}"));
+	assert_eq!(built.props.text.as_deref(), Some("Ada has 3"));
+	assert_eq!(built.kind, NativeKind::Text);
 }
 
 mod screens {
@@ -329,19 +308,19 @@ mod screens {
 
 #[test]
 fn components_are_called_through_paths() {
-	let markup = view! { <screens::Banner message="Saved" /> };
-	assert_eq!(markup.props.text.as_deref(), Some("Saved"));
-	assert_eq!(markup.classes().classes(), "font-bold");
+	let built = screens::Banner::builder()
+		.message("Saved")
+		.build()
+		.into_view();
+	assert_eq!(built.props.text.as_deref(), Some("Saved"));
+	assert_eq!(built.classes().classes(), "font-bold");
 }
 
 #[test]
 fn components_and_markup_nest() {
-	let markup = view! {
-		<View>
-			<screens::Banner message="Top" />
-			{screens::Banner("Positional".to_owned())}
-		</View>
-	};
+	let markup = View()
+		.child(screens::Banner("Top".into()).into_view())
+		.child(screens::Banner("Positional".to_owned()).into_view());
 	assert_eq!(markup.children.len(), 2);
 	assert_eq!(markup.children[1].props.text.as_deref(), Some("Positional"));
 }
@@ -354,24 +333,22 @@ fn Meter(value: u8, #[prop(optional)] r#type: Option<&'static str>) -> Element {
 
 #[test]
 fn props_may_share_names_with_builder_internals() {
-	let markup = view! { <Meter r#type="volume" value=7 /> };
+	let markup = Meter(7, Some("volume"));
 	assert_eq!(markup.props.text.as_deref(), Some("volume: 7"));
-	assert_eq!(
-		view! { <Meter value=2 /> }.props.text.as_deref(),
-		Some("level: 2")
-	);
+	assert_eq!(Meter(2, None).props.text.as_deref(), Some("level: 2"));
 }
 
 #[test]
 fn a_field_names_its_label_by_id() {
-	let markup = view! {
-		<View>
-			<Text id="email-label">"Email"</Text>
-			<TextInput id="email" aria_labelled_by=["email-label"] />
-			<Checkbox id="remember" checked=false aria_labelled_by=["remember-label"] />
-			<Text id="remember-label">"Remember me"</Text>
-		</View>
-	};
+	let markup = View()
+		.child(Text("Email").id("email-label"))
+		.child(TextInput().id("email").aria_labelled_by(["email-label"]))
+		.child(
+			Checkbox(false)
+				.id("remember")
+				.aria_labelled_by(["remember-label"]),
+		)
+		.child(Text("Remember me").id("remember-label"));
 	let builders = View().children([
 		Text("Email").id("email-label"),
 		TextInput().id("email").aria_labelled_by(["email-label"]),
@@ -387,15 +364,12 @@ fn a_field_names_its_label_by_id() {
 
 #[test]
 fn a_field_takes_focus_from_a_request() {
-	reactive_graph::owner::Owner::new().with(|| {
+	leptoskit::reactive::Owner::new().with(|| {
 		let to_code = FocusRequest::new();
 		let screen = move || {
-			view! {
-				<View>
-					<Button on:press=move || to_code.request()>"Send code"</Button>
-					<TextInput aria_label="Code" focus_on=to_code />
-				</View>
-			}
+			View()
+				.child(Button("Send code").on_press(move || to_code.request()))
+				.child(TextInput().aria_label("Code").focus_on(to_code))
 		};
 		assert_eq!(screen().children[1].props.focus_request, None);
 
@@ -410,15 +384,12 @@ fn a_field_takes_focus_from_a_request() {
 
 #[test]
 fn an_element_is_revealed_from_a_request() {
-	reactive_graph::owner::Owner::new().with(|| {
+	leptoskit::reactive::Owner::new().with(|| {
 		let to_notice = Reveal::new();
 		let screen = move || {
-			view! {
-				<ScrollView>
-					<Button on:press=move || to_notice.request()>"Save"</Button>
-					<Text reveal_on=(to_notice, ScrollAlign::Center)>"Saved."</Text>
-				</ScrollView>
-			}
+			ScrollView()
+				.child(Button("Save").on_press(move || to_notice.request()))
+				.child(Text("Saved.").reveal_on(to_notice, ScrollAlign::Center))
 		};
 		assert_eq!(screen().children[1].props.reveal, None);
 

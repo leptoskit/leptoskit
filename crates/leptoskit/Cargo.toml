@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["wasm", "web-programming", "gui"]
 documentation = "https://docs.rs/leptoskit"
@@ -24,12 +24,14 @@ leptoskit_agent_ui = { workspace = true, optional = true }
 leptoskit_apm = { workspace = true, optional = true }
 leptoskit_aria = { workspace = true, optional = true }
 leptoskit_auth = { workspace = true, optional = true }
+leptoskit_auth_ui = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_codepush = { workspace = true, optional = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
 leptoskit_devtools = { workspace = true, optional = true, default-features = false }
+leptoskit_email = { workspace = true, optional = true }
 leptoskit_extension = { workspace = true, optional = true }
 leptoskit_form = { workspace = true, optional = true }
 leptoskit_game = { workspace = true, optional = true }
@@ -47,6 +49,7 @@ leptoskit_plugin_menu = { workspace = true, optional = true }
 leptoskit_plugin_updater = { workspace = true, optional = true }
 leptoskit_plugin_window_state = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_rive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 leptoskit_service_worker = { workspace = true, optional = true }
@@ -60,7 +63,7 @@ leptoskit_watchos = { workspace = true, optional = true }
 leptoskit_wearos = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
-reactive_stores = { workspace = true }
+wasm_split_helpers = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 leptoskit_android = { workspace = true, optional = true }
@@ -77,13 +80,8 @@ leptoskit_uikit = { workspace = true, optional = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 leptoskit_windows = { workspace = true, optional = true }
 
-[dev-dependencies]
-reactive_graph = { workspace = true }
-
 [features]
 default = []
-# The old name of `apm`, kept for one release.
-analytics = ["apm"]
 android = ["dep:leptoskit_android"]
 # Route metrics and request correlation inside the app's own process.
 apm = ["dep:leptoskit_apm", "leptoskit_axum?/apm"]
@@ -93,14 +91,16 @@ codepush = ["dep:leptoskit_codepush"]
 # The code push HTTP client, which also follows `leptoskit dev` in desktop
 # runners.
 codepush-http = ["codepush", "leptoskit_codepush/http"]
+# Responsive, cross-client HTML email components and plain-text rendering: `leptoskit::email`.
+email = ["dep:leptoskit_email"]
 form = ["dep:leptoskit_form", "aria", "leptoskit_devtools?/form"]
 # leptos, leptos_router, and leptos_meta, re-exported so an app reaches them
 # through leptoskit at the versions it was built against. The render-mode
 # features forward to them, following the leptos convention.
-leptos = ["dep:leptos", "dep:leptos_meta", "dep:leptos_router"]
+leptos = ["dep:leptos", "dep:leptos_meta", "dep:leptos_router", "leptoskit_reactive/leptos-bridge"]
 # Browser builds also give the query cache its browser clock and timers.
-csr = ["leptos", "leptos/csr", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
-hydrate = ["leptos", "leptos/hydrate", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
+csr = ["leptos", "leptos/csr", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
+hydrate = ["leptos", "leptos/hydrate", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
 islands = ["leptos", "leptos/islands"]
 ssr = ["leptos", "leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
 # The server toolkit with the crates every deployment links: axum, tokio,
@@ -109,6 +109,7 @@ server = [
 	"leptoskit_apm?/server",
 	"dep:leptoskit_axum",
 	"dep:leptos_axum",
+	"leptoskit_reactive/tokio",
 	"ssr",
 	"leptoskit_auth?/ssr",
 	"leptoskit_idp?/axum",
@@ -147,6 +148,7 @@ agent-ui = ["dep:leptoskit_agent_ui"]
 # nothing browser-only is linked.
 guest = [
 	"leptoskit_native/guest",
+	"leptoskit_native/allocator",
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/guest",
 	"leptoskit_auth?/guest",
@@ -225,6 +227,9 @@ db-vector = ["db", "leptoskit_db/vector"]
 ## server-function guards, and the client's reads during server rendering.
 ## `web` and `guest` pick how the client reaches the server.
 auth = ["db", "dep:leptoskit_auth", "leptoskit_auth/client"]
+## Drop-in sign-in and account screens, restyled with Tailwind classes:
+## `leptoskit::auth_ui`.
+auth-ui = ["auth", "dep:leptoskit_auth_ui"]
 ## Sign in with your app: `leptoskit::idp`, an OAuth 2.1 and OpenID Connect
 ## provider with the `idp` schema pack. Its server side follows `db-server`,
 ## `db-postgres`, and `db-sqlite`, like `auth`, and `server` adds the `/oauth`
@@ -255,14 +260,11 @@ auth-passwords = ["auth", "leptoskit_auth/password"]
 auth-solana = ["auth", "leptoskit_auth/solana"]
 linux = ["gtk"]
 macos = ["appkit"]
-# leptos's `nightly` feature, for its macro and renderer. Requires a nightly
-# compiler; a no-op on stable.
-nightly = ["leptos?/nightly"]
 ## Durable notifications: `leptoskit::notifications`, the send format the
 ## app's server uses and the inbox operations its screens call. The service
 ## itself is `leptoskit_notifications`'s `service` feature.
 notifications = ["dep:leptoskit_notifications"]
-query = ["dep:leptoskit_query", "leptoskit_devtools?/query"]
+query = ["dep:leptoskit_query", "leptoskit_reactive/leptos-bridge", "leptoskit_devtools?/query"]
 rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_wasm?/rive"]
 uikit = ["dep:leptoskit_uikit"]
 use = ["dep:leptoskit_use"]
@@ -273,6 +275,10 @@ storage = ["use", "leptoskit_use/local-storage"]
 # Import SVG documents into `Vector` drawings with `Drawing::parse_svg`.
 svg = ["leptoskit_native/svg"]
 wasm = ["dep:leptoskit_wasm", "leptoskit_native/serde"]
+# Runs a guest `leptoskit build` compiled to machine code, on Wasmtime, when
+# the runner finds it packaged; see `leptoskit::wasm::WasmHost::packaged`.
+# `leptoskit build` turns it on for release builds of the desktop runners.
+compiled = ["wasm", "leptoskit_wasm/compiled"]
 # The DevTools agents: `leptoskit dev` turns this on in development builds of
 # apps that declare `devtools = ["leptoskit/devtools"]`, and never in
 # `leptoskit build`. See `leptoskit::devtools::install`. With `query` or
@@ -287,6 +293,7 @@ devtools = [
 ]
 web = [
 	"leptoskit_native/web",
+	"leptoskit_reactive/wasm-bindgen",
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/web",
 	"leptoskit_3d?/web",
@@ -298,6 +305,7 @@ web = [
 	"leptoskit_rpc?/browser",
 	"leptoskit_idp?/web",
 	"leptoskit_rpc?/web",
+	"leptoskit_use?/web",
 ]
 # A browser extension built from the web client: `leptoskit::extension`, with
 # the surfaces' runtime and typed WebExtensions APIs.

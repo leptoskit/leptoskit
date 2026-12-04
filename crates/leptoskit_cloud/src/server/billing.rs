@@ -91,11 +91,9 @@ fn limits(shipping: &Shipping, organization: &Organization) -> Option<Limits> {
 fn quantities(usage: &Usage) -> Vec<MeterQuantity> {
 	usage
 		.iter()
-		.map(|(meter, quantity)| {
-			MeterQuantity {
-				meter: meter.to_string(),
-				quantity,
-			}
+		.map(|(meter, quantity)| MeterQuantity {
+			meter: meter.to_string(),
+			quantity,
 		})
 		.collect()
 }
@@ -109,11 +107,9 @@ fn plan_summary(plan: &Plan) -> PlanSummary {
 		allowances: plan
 			.allowances
 			.iter()
-			.map(|(meter, quantity)| {
-				MeterQuantity {
-					meter: meter.to_string(),
-					quantity: *quantity,
-				}
+			.map(|(meter, quantity)| MeterQuantity {
+				meter: meter.to_string(),
+				quantity: *quantity,
 			})
 			.collect(),
 		limits: PlanLimits {
@@ -124,7 +120,7 @@ fn plan_summary(plan: &Plan) -> PlanSummary {
 			max_replicas: plan.limits.max_replicas,
 			require_sleep: plan.limits.require_sleep,
 		},
-		spend_cap: effective_cap(plan, None).0,
+		spend_cap: effective_cap(plan, CapBasis::default()).0,
 	}
 }
 
@@ -147,53 +143,96 @@ pub(crate) async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 		plans: catalogue.plans().iter().map(plan_summary).collect(),
 		prices: catalogue
 			.prices()
-			.map(|(meter, price)| {
-				MeterPrice {
-					meter: meter.to_string(),
-					minor: price.minor(),
-					per: price.per(),
-				}
+			.map(|(meter, price)| MeterPrice {
+				meter: meter.to_string(),
+				minor: price.minor(),
+				per: price.per(),
 			})
 			.collect(),
 	})
 }
 
-/// The cap in force on `plan` for an organisation whose own is `own`, and
-/// whether it is the organisation's own. A plan that costs nothing is
-/// capped at zero whatever anyone set: nothing pays for more.
-fn effective_cap(plan: &Plan, own: Option<i64>) -> (Option<u64>, bool) {
-	if plan.is_free() {
+/// What an organisation's spend cap rests on besides its plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CapBasis {
+	/// The cap it set itself, if it did.
+	own: Option<i64>,
+	/// Whether it holds a plan grant while no subscription runs: then
+	/// nobody pays for usage beyond what a priced plan includes.
+	unbilled: bool,
+}
+
+/// Whether nothing pays for usage beyond what `plan` includes: it costs
+/// nothing, or the organisation is on it by grant with no subscription
+/// running. A plan priced by agreement (no monthly price) is the
+/// operator's to cap, in the catalogue.
+fn nothing_pays(plan: &Plan, basis: CapBasis) -> bool {
+	plan.is_free() || (basis.unbilled && plan.monthly.is_some())
+}
+
+/// The cap in force on `plan` for an organisation with `basis`, and
+/// whether it is the organisation's own. When nothing pays for more
+/// ([`nothing_pays`]), the cap is zero whatever anyone set.
+fn effective_cap(plan: &Plan, basis: CapBasis) -> (Option<u64>, bool) {
+	if nothing_pays(plan, basis) {
 		return (Some(0), false);
 	}
 
-	match own.and_then(|cap| u64::try_from(cap).ok()) {
+	match basis.own.and_then(|cap| u64::try_from(cap).ok()) {
 		Some(cap) => (Some(cap), true),
 		None => (plan.spend_cap, false),
 	}
 }
 
-async fn own_cap(
+async fn cap_basis(
 	db: &impl leptoskit_db::Read,
 	organization: Id<Organization>,
-) -> leptoskit_db::Result<Option<i64>> {
-	Ok(BillingAccount::query()
+) -> leptoskit_db::Result<CapBasis> {
+	let account = BillingAccount::query()
 		.filter(|row| row.organization_id.eq(organization))
 		.first(db)
-		.await?
-		.and_then(|row| row.spend_cap))
+		.await?;
+	// A grant past its date decides nothing, swept or not.
+	let granted = super::plans::live_grant(db, organization).await?.is_some();
+	Ok(CapBasis {
+		own: account.as_ref().and_then(|row| row.spend_cap),
+		unbilled: granted && !account.as_ref().is_some_and(super::plans::pays),
+	})
+}
+
+/// Whether usage beyond what a plan includes is invoiced for `account`:
+/// on Stripe, when metered billing is configured; on a Solana
+/// subscription, when overages are allowed.
+pub(crate) fn metered_billing(shipping: &Shipping, account: Option<&BillingAccount>) -> bool {
+	let is_solana = account
+		.and_then(|row| row.provider.as_deref())
+		.is_some_and(|provider| provider == "solana");
+
+	if is_solana {
+		shipping
+			.solana_payments
+			.as_ref()
+			.is_some_and(|config| config.allow_overages)
+	} else {
+		shipping
+			.payments
+			.as_ref()
+			.is_some_and(PaymentsConfig::has_metered_billing)
+	}
 }
 
 /// `usage` on `plan`, priced, with the cap in force.
 ///
-/// On a plan that costs nothing and lists a `notification_pushes`
+/// Where nothing pays for usage beyond what the plan includes
+/// ([`nothing_pays`]) and the plan lists a `notification_pushes`
 /// allowance, pushes are stopped at it rather than charged
 /// ([`pushes_stopped`]). The pushes a hub sends before it hears cost
 /// nothing up to the allowance again, so they don't reach the cap; past
 /// twice the allowance they are priced, and reach it, as they did before
-/// this existed, so a hub that doesn't stop still stops deploys. A free
-/// plan that lists none is billed as before.
-fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, own: Option<i64>) -> UsageBill {
-	if plan.is_free()
+/// this existed, so a hub that doesn't stop still stops deploys. A plan
+/// that lists none is billed as before.
+fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -> UsageBill {
+	if nothing_pays(plan, basis)
 		&& let Some(allowance) = plan.allowances.get(&Meter::NotificationPushes)
 	{
 		let pushes = usage.get(Meter::NotificationPushes);
@@ -219,9 +258,9 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, own: Option<i64>) 
 		},
 	);
 	let over = estimate.usage - estimate.included;
-	let (spend_cap, own_spend_cap) = effective_cap(plan, own);
+	let (spend_cap, own_spend_cap) = effective_cap(plan, basis);
 	// Usage the catalogue has no price for costs nothing here, and a plan
-	// that costs nothing includes none of it: an allowance always has a
+	// nothing pays for includes none of it: an allowance always has a
 	// price.
 	let unpriced: Vec<String> = estimate
 		.lines
@@ -229,21 +268,19 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, own: Option<i64>) 
 		.filter(|line| line.unit_price.is_none() && line.billable > 0)
 		.map(|line| line.meter.to_string())
 		.collect();
-	let free_and_unpriced = plan.is_free() && !unpriced.is_empty();
+	let free_and_unpriced = nothing_pays(plan, basis) && !unpriced.is_empty();
 	UsageBill {
 		currency: estimate.currency.as_str().to_owned(),
 		plan_price: estimate.plan_price,
 		lines: estimate
 			.lines
 			.iter()
-			.map(|line| {
-				CostLine {
-					meter: line.meter.to_string(),
-					quantity: line.quantity,
-					allowance: line.allowance,
-					billable: line.billable,
-					amount: line.amount,
-				}
+			.map(|line| CostLine {
+				meter: line.meter.to_string(),
+				quantity: line.quantity,
+				allowance: line.allowance,
+				billable: line.billable,
+				amount: line.amount,
 			})
 			.collect(),
 		usage: estimate.usage,
@@ -257,6 +294,39 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, own: Option<i64>) 
 		cap_reached: free_and_unpriced || spend_cap.is_some_and(|cap| over > 0 && over >= cap),
 		unpriced,
 	}
+}
+
+/// Puts into `bill`, priced on the plan `organization` is on now, the
+/// plan's charge in force: the monthly price of the plan a running
+/// subscription pays for, whatever a grant puts the organisation on (R1);
+/// nothing while a grant lasts and nothing pays; else the plan's own.
+/// `total` is that plus usage beyond what the plan includes (`over`),
+/// which is priced as it always was. As the report's plan is, the plan's
+/// charge is what is in force now, also for an earlier month.
+async fn charge(
+	db: &impl leptoskit_db::Read,
+	catalogue: &Catalogue,
+	organization: Id<Organization>,
+	bill: &mut UsageBill,
+) -> leptoskit_db::Result<()> {
+	let paying = BillingAccount::query()
+		.filter(|row| row.organization_id.eq(organization))
+		.first(db)
+		.await?
+		.filter(super::plans::pays);
+	let granted = super::plans::live_grant(db, organization).await?.is_some();
+	let plan_price = match &paying {
+		Some(account) => account
+			.subscribed_plan
+			.as_deref()
+			.and_then(|plan| catalogue.plan(plan))
+			.map_or(bill.plan_price, |plan| plan.monthly),
+		None if granted => bill.plan_price.map(|_| 0),
+		None => bill.plan_price,
+	};
+	bill.plan_price = plan_price;
+	bill.total = plan_price.unwrap_or_default().saturating_add(bill.over);
+	Ok(())
 }
 
 pub(crate) async fn usage(
@@ -308,20 +378,24 @@ pub(crate) async fn usage(
 		}
 	}
 
-	let cost = match priced(services.shipping(), &access.organization) {
+	let mut organization = access.organization.clone();
+	super::plans::current(cx.db(), [&mut organization]).await?;
+	let cost = match priced(services.shipping(), &organization) {
 		Ok((catalogue, plan)) => {
-			UsageCost::Bill(bill(
+			let mut bill = bill(
 				catalogue,
 				plan,
 				total.clone(),
-				own_cap(cx.db(), organization_id).await?,
-			))
+				cap_basis(cx.db(), organization_id).await?,
+			);
+			charge(cx.db(), catalogue, organization_id, &mut bill).await?;
+			UsageCost::Bill(bill)
 		}
 		Err(reason) => UsageCost::Unpriced { reason },
 	};
 	Ok(UsageReport {
 		period: month,
-		plan: access.organization.plan.clone(),
+		plan: organization.plan,
 		quantities: quantities(&total),
 		cost,
 		projects,
@@ -347,7 +421,9 @@ pub(crate) async fn estimate(
 			"unpriced: this cloud wasn't given a price catalogue, so nothing is priced",
 		));
 	};
-	let wanted = plan.unwrap_or(access.organization.plan.as_str());
+	let mut organization = access.organization.clone();
+	super::plans::current(cx.db(), [&mut organization]).await?;
+	let wanted = plan.unwrap_or(organization.plan.as_str());
 	let plan = catalogue.plan(wanted).ok_or_else(|| {
 		rpc::Error::not_found(format!(
 			"plan_not_found: this cloud has no `{}` plan",
@@ -373,40 +449,34 @@ pub(crate) async fn set_spend_cap(
 	)
 	.await?;
 	let services = services(cx.context())?;
-	let (_, plan) = priced(services.shipping(), &access.organization)
+	let mut organization = access.organization.clone();
+	super::plans::settle_for_check(cx, &mut organization).await?;
+	let (_, plan) = priced(services.shipping(), &organization)
 		.map_err(|reason| rpc::Error::conflict(format!("unpriced: {reason}")))?;
+	let organization_id = organization.id;
+	let basis = cap_basis(cx.tx(), organization_id).await?;
 
-	if plan.is_free() && cap.is_some_and(|cap| cap > 0) {
-		return Err(rpc::Error::forbidden(format!(
-			"payment_required: the `{}` plan costs nothing, so nothing pays for usage beyond what \
-			 it includes; its spend cap stays at zero",
-			plan.id
-		)));
+	if nothing_pays(plan, basis) && cap.is_some_and(|cap| cap > 0) {
+		return Err(rpc::Error::forbidden(if plan.is_free() {
+			format!(
+				"payment_required: the `{}` plan costs nothing, so nothing pays for usage beyond \
+				 what it includes; its spend cap stays at zero",
+				plan.id
+			)
+		} else {
+			format!(
+				"payment_required: `{}` is on the `{}` plan by grant, with no subscription paying \
+				 for usage beyond what it includes; its spend cap stays at zero until one does",
+				organization.slug, plan.id
+			)
+		}));
 	}
 
-	let organization_id = access.organization.id;
 	let existing = BillingAccount::query()
 		.filter(|row| row.organization_id.eq(organization_id))
 		.first(cx.tx())
 		.await?;
-	let is_solana = existing
-		.as_ref()
-		.and_then(|row| row.provider.as_deref())
-		.is_some_and(|provider| provider == "solana");
-
-	let metered_billing = if is_solana {
-		services
-			.shipping()
-			.solana_payments
-			.as_ref()
-			.is_some_and(|config| config.allow_overages)
-	} else {
-		services
-			.shipping()
-			.payments
-			.as_ref()
-			.is_some_and(PaymentsConfig::has_metered_billing)
-	};
+	let metered_billing = metered_billing(services.shipping(), existing.as_ref());
 
 	// Without metered billing configured (or on a fixed-allowance Solana
 	// subscription when overages are disabled), usage beyond what a plan
@@ -423,11 +493,9 @@ pub(crate) async fn set_spend_cap(
 	}
 
 	let stored = match cap {
-		Some(cap) => {
-			Some(i64::try_from(cap).map_err(|_| {
-				rpc::Error::invalid("invalid_cap: that is more than a spend cap can be")
-			})?)
-		}
+		Some(cap) => Some(i64::try_from(cap).map_err(|_| {
+			rpc::Error::invalid("invalid_cap: that is more than a spend cap can be")
+		})?),
 		None => None,
 	};
 
@@ -450,6 +518,7 @@ pub(crate) async fn set_spend_cap(
 			solana_authority_pda: None,
 			solana_mint: None,
 			solana_tx_signature: None,
+			subscribed_plan: None,
 		}
 		.insert(cx.tx())
 		.await?;
@@ -468,15 +537,24 @@ pub(crate) async fn set_spend_cap(
 		&client(cx.context()),
 	)
 	.await?;
-	let (cap, own) = effective_cap(plan, stored);
+	let (cap, own) = effective_cap(
+		plan,
+		CapBasis {
+			own: stored,
+			..basis
+		},
+	);
 	Ok(SpendCap { cap, own })
 }
 
 /// The organisations among `organizations` whose hosted pushes are stopped
-/// this month: on a plan that costs nothing, which lists a
-/// `notification_pushes` allowance, with that allowance used. A paid plan
-/// pays for pushes past its allowance, and a free plan that lists none
-/// isn't stopped; an unpriced organisation never is.
+/// this month: where nothing pays for usage beyond what the plan includes
+/// ([`nothing_pays`]: a plan that costs nothing, or a priced plan held by
+/// grant with no subscription running), on a plan that lists a
+/// `notification_pushes` allowance, with that allowance used: an allowance
+/// of zero is used from the month's first moment, before any push is
+/// counted. A subscription pays for pushes past its plan's allowance, and a
+/// plan that lists none isn't stopped; an unpriced organisation never is.
 ///
 /// # Errors
 ///
@@ -487,13 +565,13 @@ pub(crate) async fn pushes_stopped(
 	organizations: &std::collections::BTreeSet<Id<Organization>>,
 ) -> leptoskit_db::Result<std::collections::BTreeSet<Id<Organization>>> {
 	let mut stopped = std::collections::BTreeSet::new();
-	// The least any free plan lets an organisation push: below it, nobody
-	// is stopped, and nobody's plan needs reading.
+	// The least any plan lets an organisation push before it is stopped,
+	// were nothing paying for it: below it, nobody is stopped, and nobody's
+	// plan needs reading.
 	let Some(least) = shipping.catalogue.as_ref().and_then(|catalogue| {
 		catalogue
 			.plans()
 			.iter()
-			.filter(|plan| plan.is_free())
 			.filter_map(|plan| plan.allowances.get(&Meter::NotificationPushes).copied())
 			.min()
 	}) else {
@@ -524,30 +602,40 @@ pub(crate) async fn pushes_stopped(
 		*total = total.saturating_add(u64::try_from(row.quantity).unwrap_or_default());
 	}
 
-	let near: Vec<Id<Organization>> = pushed
-		.iter()
-		.filter(|(_, pushed)| **pushed >= least)
-		.map(|(id, _)| *id)
-		.collect();
+	// A plan that includes no pushes stops an organisation nothing pays for
+	// from the start of the month, before it has pushed at all: every
+	// organisation is near then, not only those with a row this month.
+	let near: Vec<Id<Organization>> = if least == 0 {
+		organizations.iter().copied().collect()
+	} else {
+		pushed
+			.iter()
+			.filter(|(_, pushed)| **pushed >= least)
+			.map(|(id, _)| *id)
+			.collect()
+	};
 
 	if near.is_empty() {
 		return Ok(stopped);
 	}
 
-	let near = Organization::query()
+	let mut near = Organization::query()
 		.filter(|row| row.id.in_list(near.clone()))
 		.all(db)
 		.await?;
+	super::plans::current(db, near.iter_mut()).await?;
 
 	for organization in near {
 		let pushed = pushed.get(&organization.id).copied().unwrap_or_default();
+		let Ok((_, plan)) = priced(shipping, &organization) else {
+			continue;
+		};
 
-		if let Ok((_, plan)) = priced(shipping, &organization)
-			&& plan.is_free()
-			&& plan
-				.allowances
-				.get(&Meter::NotificationPushes)
-				.is_some_and(|allowance| pushed >= *allowance)
+		if plan
+			.allowances
+			.get(&Meter::NotificationPushes)
+			.is_some_and(|allowance| pushed >= *allowance)
+			&& nothing_pays(plan, cap_basis(db, organization.id).await?)
 		{
 			stopped.insert(organization.id);
 		}
@@ -573,12 +661,8 @@ pub(crate) async fn refuse_over_cap(
 	};
 	let month = metering::period(leptoskit_db::now());
 	let rows = metering::rows(db, organization.id, &month).await?;
-	let bill = bill(
-		catalogue,
-		plan,
-		metering::total(&rows),
-		own_cap(db, organization.id).await?,
-	);
+	let basis = cap_basis(db, organization.id).await?;
+	let bill = bill(catalogue, plan, metering::total(&rows), basis);
 
 	if !bill.cap_reached {
 		return Ok(());
@@ -592,6 +676,14 @@ pub(crate) async fn refuse_over_cap(
 			 next month or a paid plan. Data and domains are kept",
 			organization.slug, plan.id
 		)
+	} else if nothing_pays(plan, basis) {
+		format!(
+			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
+			 ({month}), and no subscription pays for more while it is on the plan by grant; \
+			 nothing new is deployed and running environments are put to sleep until next month \
+			 or a subscription. Data and domains are kept",
+			organization.slug, plan.id
+		)
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
@@ -603,10 +695,13 @@ pub(crate) async fn refuse_over_cap(
 	}))
 }
 
-/// `Forbidden` (`quota_exceeded`) when `account` has made as many
-/// organisations on the starting plan as that plan lets one person make.
-/// Every allowance and limit is an organisation's, so without this one
-/// person has as many of each as they care to make organisations.
+/// `Forbidden` (`quota_exceeded`) when `account` has made as many unpaid
+/// organisations (on the starting plan, or on a live grant, with no
+/// subscription running) as the starting plan lets one person make. Every
+/// allowance and limit is an organisation's, so without this one person has
+/// as many of each as they care to make organisations, or can slip past the
+/// limit during a trial. An organisation a subscription pays for never
+/// counts, whatever plan a grant puts it on.
 ///
 /// # Errors
 ///
@@ -625,15 +720,58 @@ pub(crate) async fn refuse_another_organization(
 	else {
 		return Ok(());
 	};
-	let count = Organization::query()
-		.filter(|row| row.created_by.eq(account) & row.plan.eq(plan))
-		.count(db)
-		.await?;
+	let made: Vec<Id<Organization>> = Organization::query()
+		.filter(|row| row.created_by.eq(account))
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|organization| organization.id)
+		.collect();
+	let mut grants = HashMap::new();
+	let mut accounts = HashMap::new();
+
+	for chunk in made.chunks(ENFORCE_CHUNK) {
+		for billing in BillingAccount::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			accounts.insert(billing.organization_id, billing);
+		}
+		for grant in crate::tables::PlanGrant::query()
+			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
+			.all(db)
+			.await?
+		{
+			grants.insert(grant.organization_id, grant);
+		}
+	}
+
+	let now = leptoskit_db::now();
+	// Payment first: what a subscription pays for never counts. Of the rest,
+	// one on a live grant counts, and so does one on the starting plan by
+	// the rule, a grant past its date being no grant.
+	let count = made
+		.iter()
+		.filter(|id| {
+			let account = accounts.get(id);
+
+			if account.is_some_and(super::plans::pays) {
+				return false;
+			}
+
+			let grant = grants.get(id);
+			grant.is_some_and(|grant| super::plans::is_live(grant, now))
+				|| super::plans::decide(grant, account, now) == plan
+		})
+		.count();
+	let count = u64::try_from(count).unwrap_or(u64::MAX);
 
 	if count >= limit {
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: one person can make {limit} organisation{} on the `{plan}` plan, \
-			 their own included, and you have made that many",
+			"quota_exceeded: one person can make {limit} organisation{} without a paid \
+			 subscription (on `{plan}` or by grant), their own included, and you have made that \
+			 many",
 			if limit == 1 { "" } else { "s" },
 		)));
 	}
@@ -822,7 +960,7 @@ async fn is_cap_reached(
 		catalogue,
 		plan,
 		metering::total(&rows),
-		own_cap(db, organization.id).await?,
+		cap_basis(db, organization.id).await?,
 	);
 	Ok(summary.cap_reached)
 }
@@ -831,34 +969,54 @@ async fn is_cap_reached(
 /// overage minor units already collected for an organisation in a UTC month.
 pub(crate) const SOLANA_OVERAGE_METER: &str = "solana_overage_minor";
 
-/// Computes `(pending_overage_minor, spend_cap_minor)` for a paid Solana
-/// organisation in `period` (`YYYY-MM`).
+/// Computes `(pending_overage_minor, spend_cap_minor)` for `organization`,
+/// whose running Solana subscription is `account`, in `period`
+/// (`YYYY-MM`), on the plan the subscription pays for
+/// ([`BillingAccount::subscribed_plan`]), whatever plan a grant puts the
+/// organisation on.
 ///
 /// Returns `(0, spend_cap)` when Solana overages are disabled, when the
-/// organisation is unpriced or on a free plan, or when all metered overage
-/// within the spend cap has already been collected.
+/// subscribed plan is unpriced, costs nothing or is priced by agreement,
+/// when the organisation held a plan grant at any moment in `period`
+/// ([`super::plans::held_grant`]), or when all metered overage within the
+/// spend cap has already been collected.
 pub(crate) async fn pending_solana_overage(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
 	organization: &Organization,
+	account: &BillingAccount,
 	period: &str,
 ) -> leptoskit_db::Result<(u64, Option<u64>)> {
-	let Ok((catalogue, plan)) = priced(shipping, organization) else {
+	let Some((catalogue, plan)) = shipping.catalogue.as_ref().and_then(|catalogue| {
+		account
+			.subscribed_plan
+			.as_deref()
+			.and_then(|plan| catalogue.plan(plan))
+			.map(|plan| (catalogue, plan))
+	}) else {
 		return Ok((0, None));
 	};
-	let own = own_cap(db, organization.id).await?;
-	let (spend_cap, _) = effective_cap(plan, own);
-	if plan.is_free()
+	// The subscription pays: its own cap, on its own plan.
+	let basis = CapBasis {
+		own: account.spend_cap,
+		unbilled: false,
+	};
+	let (spend_cap, _) = effective_cap(plan, basis);
+	if plan.monthly.is_none()
+		|| plan.is_free()
 		|| !shipping
 			.solana_payments
 			.as_ref()
 			.is_some_and(|config| config.allow_overages)
+		|| super::plans::held_grant(db, &[organization.id], period)
+			.await?
+			.contains(&organization.id)
 	{
 		return Ok((0, spend_cap));
 	}
 
 	let rows = metering::rows(db, organization.id, period).await?;
-	let summary = bill(catalogue, plan, metering::total(&rows), own);
+	let summary = bill(catalogue, plan, metering::total(&rows), basis);
 	let capped_over = match summary.spend_cap {
 		Some(cap) => summary.over.min(cap),
 		None => summary.over,
@@ -1400,7 +1558,7 @@ async fn load_enforcement_context(
 	let mut org_ids: Vec<Id<Organization>> = projects.values().map(|p| p.organization_id).collect();
 	org_ids.sort_unstable();
 	org_ids.dedup();
-	let orgs: HashMap<Id<Organization>, Organization> = if org_ids.is_empty() {
+	let mut orgs: HashMap<Id<Organization>, Organization> = if org_ids.is_empty() {
 		HashMap::new()
 	} else {
 		Organization::query()
@@ -1411,6 +1569,9 @@ async fn load_enforcement_context(
 			.map(|o| (o.id, o))
 			.collect()
 	};
+	// A grant that passed its date after the sweeper ended the last batch
+	// decides nothing either.
+	super::plans::current(db, orgs.values_mut()).await?;
 	let mut cluster_ids: Vec<Id<Cluster>> = placements.iter().map(|p| p.cluster_id).collect();
 	cluster_ids.sort_unstable();
 	cluster_ids.dedup();
@@ -1481,9 +1642,7 @@ async fn enforce_one_placement(
 
 	match placement.suspended_reason.as_deref() {
 		None => {
-			if let Some(reason) = desired_reason
-				&& try_suspend_placement(services, placement.id, reason).await?
-			{
+			if desired_reason.is_some() && try_suspend_placement(services, placement.id).await? {
 				return Ok(EnforcementAction::Suspended);
 			}
 		}
@@ -1515,8 +1674,7 @@ async fn update_suspended_reason(
 			if let Some(mut row) = Placement::query()
 				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
 				.first(tx)
-				.await?
-				&& row.suspended_reason.is_some()
+				.await? && row.suspended_reason.is_some()
 			{
 				row.suspended_reason = Some(target.to_owned());
 				row.save(tx).await?;
@@ -1527,12 +1685,98 @@ async fn update_suspended_reason(
 	.await
 }
 
-async fn try_suspend_placement(
+/// What an environment's placement runs, read in the transaction that acts
+/// on it.
+struct Placed {
+	environment: Environment,
+	project: Project,
+	/// On the plan [`super::plans::decide`] gives it at the time of reading.
+	organization: Organization,
+	live: Deployment,
+}
+
+/// What `placement` runs, read in `tx`, and why it should sleep by what is
+/// in force now: its organisation over its spend cap, or its live
+/// deployment over the limits of the plan the organisation is on now. A
+/// grant that ended since the sweep decided decides nothing here, and one
+/// put since then does. `None` when the environment isn't deployed.
+async fn decide_in_tx(
+	tx: &Tx,
+	shipping: &Shipping,
+	placement: &Placement,
+) -> rpc::Result<Option<(Placed, Option<SuspendReason>)>> {
+	let env_id = placement.environment_id;
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(env_id)))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let Some(environment) = Environment::query()
+		.filter(|row| row.id.eq(env_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let project_id = environment.project_id;
+	let Some(project) = Project::query()
+		.filter(|row| row.id.eq(project_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let org_id = project.organization_id;
+	let Some(mut organization) = Organization::query()
+		.filter(|row| row.id.eq(org_id))
+		.first(tx)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let cluster_id = placement.cluster_id;
+	let cluster = Cluster::query()
+		.filter(|row| row.id.eq(cluster_id))
+		.one(tx)
+		.await?;
+	super::plans::current(tx, std::iter::once(&mut organization)).await?;
+	let month = metering::period(leptoskit_db::now());
+	let reason = if is_cap_reached(tx, shipping, &organization, &month).await? {
+		Some(SuspendReason::SpendCapReached)
+	} else if plan_limits_exceeded(
+		shipping,
+		&organization,
+		&environment.name,
+		&live,
+		cluster.facts.0.wakes_sleeping,
+	) {
+		Some(SuspendReason::PlanLimitExceeded)
+	} else {
+		None
+	};
+	Ok(Some((
+		Placed {
+			environment,
+			project,
+			organization,
+			live,
+		},
+		reason,
+	)))
+}
+
+/// Puts the environment `placement_id` is for to sleep when, decided again
+/// in this transaction ([`decide_in_tx`]), it is over its cap or its plan's
+/// limits, for that reason. Answers whether it queued the sleep.
+pub(crate) async fn try_suspend_placement(
 	services: &Services,
 	placement_id: Id<Placement>,
-	reason: SuspendReason,
 ) -> rpc::Result<bool> {
+	let owned = services.clone();
 	jobs::serializable(services.db(), move |tx| {
+		let services = owned.clone();
 		Box::pin(async move {
 			let Some(mut placement) = Placement::query()
 				.filter(|row| {
@@ -1545,35 +1789,16 @@ async fn try_suspend_placement(
 			else {
 				return Ok(false);
 			};
-			let env_id = placement.environment_id;
-			let Some(environment) = Environment::query()
-				.filter(|row| row.id.eq(env_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let project_id = environment.project_id;
-			let Some(project) = Project::query()
-				.filter(|row| row.id.eq(project_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let org_id = project.organization_id;
-			let Some(organization) = Organization::query()
-				.filter(|row| row.id.eq(org_id))
-				.first(tx)
-				.await?
+			let Some((placed, Some(reason))) =
+				decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
 			queue_suspend_in_tx(
 				tx,
-				&organization,
-				&project,
-				&environment,
+				&placed.organization,
+				&placed.project,
+				&placed.environment,
 				&mut placement,
 				reason,
 				SuspendMode::Sleep,
@@ -1584,11 +1809,17 @@ async fn try_suspend_placement(
 	.await
 }
 
-async fn try_resume_placement(
+/// Wakes the environment `placement_id` is for, asleep for its cap or its
+/// plan's limits, when, decided again in this transaction
+/// ([`decide_in_tx`]), it is within both. Answers whether it queued the
+/// wake.
+pub(crate) async fn try_resume_placement(
 	services: &Services,
 	placement_id: Id<Placement>,
 ) -> rpc::Result<bool> {
+	let owned = services.clone();
 	jobs::serializable(services.db(), move |tx| {
+		let services = owned.clone();
 		Box::pin(async move {
 			let Some(mut placement) = Placement::query()
 				.filter(|row| {
@@ -1610,48 +1841,21 @@ async fn try_resume_placement(
 			) {
 				return Ok(false);
 			}
-			let env_id = placement.environment_id;
-			if environment_has_active_job(tx, env_id).await? {
+			if environment_has_active_job(tx, placement.environment_id).await? {
 				return Ok(false);
 			}
-			let Some(live) = Deployment::query()
-				.filter(|row| row.live_environment.eq(Some(env_id)))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let Some(environment) = Environment::query()
-				.filter(|row| row.id.eq(env_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let project_id = environment.project_id;
-			let Some(project) = Project::query()
-				.filter(|row| row.id.eq(project_id))
-				.first(tx)
-				.await?
-			else {
-				return Ok(false);
-			};
-			let org_id = project.organization_id;
-			let Some(organization) = Organization::query()
-				.filter(|row| row.id.eq(org_id))
-				.first(tx)
-				.await?
+			let Some((placed, None)) = decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
 
 			if !deployments::queue_resume_release(
 				tx,
-				&organization,
-				&project,
-				&environment,
+				&placed.organization,
+				&placed.project,
+				&placed.environment,
 				&placement,
-				&live,
+				&placed.live,
 			)
 			.await?
 			{
@@ -1665,9 +1869,12 @@ async fn try_resume_placement(
 			audit::record_organization_system(
 				tx,
 				"environment.resume",
-				organization.id,
-				Some(project.id),
-				Some(format!("{} (was {previous_reason})", environment.name)),
+				placed.organization.id,
+				Some(placed.project.id),
+				Some(format!(
+					"{} (was {previous_reason})",
+					placed.environment.name
+				)),
 			)
 			.await?;
 			Ok(true)
@@ -1803,8 +2010,7 @@ async fn try_hibernate_placement(
 			if let Some(status) = crate::tables::StatusReport::query()
 				.filter(|row| row.environment_id.eq(env_id))
 				.first(tx)
-				.await?
-				&& status_has_running_replicas(&status)
+				.await? && status_has_running_replicas(&status)
 			{
 				return Ok(false);
 			}
@@ -1893,13 +2099,20 @@ mod tests {
 		usage
 	}
 
+	fn own(cap: i64) -> CapBasis {
+		CapBasis {
+			own: Some(cap),
+			unbilled: false,
+		}
+	}
+
 	#[test]
 	fn a_free_plan_is_capped_at_what_it_includes() {
 		let free = plan("hobby", Some(0), 0, Some(500));
 		let catalogue = catalogue(vec![free.clone()]);
-		assert_eq!(effective_cap(&free, Some(900)), (Some(0), false));
-		assert!(!bill(&catalogue, &free, minutes(10), None).cap_reached);
-		let over = bill(&catalogue, &free, minutes(11), Some(900));
+		assert_eq!(effective_cap(&free, own(900)), (Some(0), false));
+		assert!(!bill(&catalogue, &free, minutes(10), CapBasis::default()).cap_reached);
+		let over = bill(&catalogue, &free, minutes(11), own(900));
 		assert_eq!(
 			(over.over, over.spend_cap, over.cap_reached),
 			(1, Some(0), true)
@@ -1912,11 +2125,11 @@ mod tests {
 		let pro = plan("pro", Some(2000), 0, Some(50));
 		let catalogue = catalogue(vec![free.clone(), pro.clone()]);
 		let used = seconds(crate::size::Size::S, 1);
-		let on_free = bill(&catalogue, &free, used.clone(), None);
+		let on_free = bill(&catalogue, &free, used.clone(), CapBasis::default());
 		assert_eq!(on_free.over, 0);
 		assert_eq!(on_free.unpriced, ["compute_seconds_s"]);
 		assert!(on_free.cap_reached);
-		let on_pro = bill(&catalogue, &pro, used, None);
+		let on_pro = bill(&catalogue, &pro, used, CapBasis::default());
 		assert_eq!(on_pro.unpriced, ["compute_seconds_s"]);
 		assert!(!on_pro.cap_reached);
 	}
@@ -1926,19 +2139,199 @@ mod tests {
 		let pro = plan("pro", Some(2000), 100, Some(50));
 		let catalogue = catalogue(vec![pro.clone()]);
 		// 10 free minutes, then 100 minor units included, then the cap.
-		let within = bill(&catalogue, &pro, minutes(159), None);
+		let within = bill(&catalogue, &pro, minutes(159), CapBasis::default());
 		assert_eq!((within.usage, within.included, within.over), (149, 100, 49));
 		assert!(!within.cap_reached);
 		assert_eq!(within.total, 2049);
-		let at = bill(&catalogue, &pro, minutes(160), None);
+		let at = bill(&catalogue, &pro, minutes(160), CapBasis::default());
 		assert!(at.cap_reached);
 		// Its own cap replaces the plan's.
-		let raised = bill(&catalogue, &pro, minutes(160), Some(500));
+		let raised = bill(&catalogue, &pro, minutes(160), own(500));
 		assert_eq!((raised.spend_cap, raised.own_spend_cap), (Some(500), true));
 		assert!(!raised.cap_reached);
 		// A plan with no cap of its own has none until one is set.
 		let scale = plan("scale", None, 0, None);
-		assert!(!bill(&catalogue, &scale, minutes(1_000_000), None).cap_reached);
-		assert!(bill(&catalogue, &scale, minutes(1_000_000), Some(5)).cap_reached);
+		assert!(!bill(&catalogue, &scale, minutes(1_000_000), CapBasis::default()).cap_reached);
+		assert!(bill(&catalogue, &scale, minutes(1_000_000), own(5)).cap_reached);
+	}
+
+	#[test]
+	fn a_granted_plan_nothing_pays_for_stops_at_what_it_includes() {
+		let pro = plan("pro", Some(2000), 100, Some(50));
+		let staff = plan("staff", None, 0, None);
+		let catalogue = catalogue(vec![pro.clone(), staff.clone()]);
+		let unbilled = CapBasis {
+			own: Some(500),
+			unbilled: true,
+		};
+		// What a priced plan includes is still free; past it, the cap is zero
+		// whatever was set.
+		assert_eq!(effective_cap(&pro, unbilled), (Some(0), false));
+		assert!(!bill(&catalogue, &pro, minutes(110), unbilled).cap_reached);
+		let over = bill(&catalogue, &pro, minutes(111), unbilled);
+		assert_eq!((over.over, over.cap_reached), (1, true));
+		// Usage with no price stops it too, as on a free plan.
+		assert!(bill(&catalogue, &pro, seconds(crate::size::Size::S, 1), unbilled).cap_reached);
+		// A plan priced by agreement has no price to stop at: it has the
+		// catalogue's limits, and a cap only if one is set.
+		let agreed = CapBasis {
+			own: None,
+			unbilled: true,
+		};
+		assert_eq!(effective_cap(&staff, agreed), (None, false));
+		assert!(!bill(&catalogue, &staff, minutes(1_000_000), agreed).cap_reached);
+	}
+
+	/// Solana overage is priced on the plan the subscription pays for, never
+	/// on a granted one, and nothing is collectible for a month in which the
+	/// organisation held a grant, even once the grant is gone.
+	#[tokio::test]
+	async fn pending_solana_overage_follows_the_subscribed_plan_outside_grant_months() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test");
+		let hobby = plan("hobby", Some(0), 0, None);
+		let pro = plan("pro", Some(2000), 20, Some(50));
+		let staff = Plan {
+			id: Slug::parse("staff").expect("slug"),
+			name: "Staff".to_owned(),
+			monthly: None,
+			included_usage: 0,
+			allowances: BTreeMap::new(),
+			limits: Limits::default(),
+			spend_cap: None,
+		};
+		let shipping = Shipping {
+			store: super::super::storage::ObjectStore::new(
+				&super::super::storage::StorageConfig::Local {
+					directory: dir.path().to_path_buf(),
+				},
+				"http://127.0.0.1:0",
+			)
+			.expect("local store"),
+			apps_domain: "apps.example.test".to_owned(),
+			registry: "registry.example.test".to_owned(),
+			catalogue: Some(catalogue(vec![hobby, pro, staff])),
+			trial: None,
+			settings: super::super::ShippingSettings::default(),
+			jobs: std::sync::Arc::new(tokio::sync::Notify::new()),
+			_jobs_listener: None,
+			redactions: std::sync::Arc::from([]),
+			vault: super::super::vault::Vault::new(
+				leptoskit_auth::Keys::parse(&format!("test:{}", "A".repeat(43)))
+					.expect("vault key"),
+			),
+			resolver: std::sync::Arc::new(
+				super::super::dns::DnsOverHttps::new("https://cloudflare-dns.com/dns-query")
+					.expect("dns"),
+			),
+			payments: None,
+			solana_payments: Some(super::super::solana_payments::SolanaPaymentsConfig {
+				rpc: std::sync::Arc::new(super::super::solana_payments::FakeSolanaRpc::new()),
+				rpc_url_public: "https://api.devnet.solana.com".to_owned(),
+				cluster: "devnet".to_owned(),
+				program_id: crate::solana::subscriptions_program_id(),
+				merchant: crate::solana::SolanaAddress::from_bytes([1; 32]),
+				mint: crate::solana::usdc_devnet_mint(),
+				token_program: crate::solana::spl_token_program_id(),
+				plans: BTreeMap::new(),
+				allow_overages: true,
+				collection_rate: None,
+			}),
+			rates: super::super::RateLimits::default(),
+			throttle: std::sync::Arc::default(),
+			distributed_throttle: false,
+			client_ip_header: None,
+		};
+
+		let org = crate::tables::NewOrganization {
+			slug: "staff-solana".to_owned(),
+			name: "Staff Solana".to_owned(),
+			plan: "staff".to_owned(),
+			personal_owner: None,
+			created_by: Id::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("org");
+		let account = NewBillingAccount {
+			organization_id: org.id,
+			spend_cap: None,
+			customer: None,
+			subscription: None,
+			status: Some(crate::billing::SubscriptionStatus::Active.code().to_owned()),
+			period_end: None,
+			cancel_at_period_end: None,
+			provider: Some("solana".to_owned()),
+			solana_subscriber: None,
+			solana_plan_pda: None,
+			solana_delegation_pda: None,
+			solana_authority_pda: None,
+			solana_mint: None,
+			solana_tx_signature: None,
+			subscribed_plan: Some("pro".to_owned()),
+		}
+		.insert(&system)
+		.await
+		.expect("billing account");
+		let grant = crate::tables::NewPlanGrant {
+			organization_id: org.id,
+			plan: "staff".to_owned(),
+			expires_at: None,
+			trial: false,
+			note: "staff".to_owned(),
+			granted_by: None,
+			invite_id: None,
+		}
+		.insert(&system)
+		.await
+		.expect("grant");
+		let month = metering::period(leptoskit_db::now());
+		crate::tables::NewUsageTotal {
+			organization_id: org.id,
+			project_id: Id::from_uuid(uuid::Uuid::nil()),
+			period: month.clone(),
+			meter: Meter::LinuxBuildMinutes.code().to_owned(),
+			quantity: 50,
+		}
+		.insert(&system)
+		.await
+		.expect("usage");
+
+		// On `staff` by grant this month: nothing collectible, and the cap is
+		// the subscribed `pro`'s own.
+		let (overage, cap) = pending_solana_overage(&system, &shipping, &org, &account, &month)
+			.await
+			.expect("pending overage");
+		assert_eq!(overage, 0, "a month with a grant has no Solana overage");
+		assert_eq!(cap, Some(50));
+
+		// The grant gone and its month recorded as this one: still nothing.
+		grant.destroy(&system).await.expect("end the grant");
+		let mark = crate::tables::NewGrantMonth {
+			organization_id: org.id,
+			month: month.clone(),
+		}
+		.insert(&system)
+		.await
+		.expect("a grant month");
+		let (overage, _) = pending_solana_overage(&system, &shipping, &org, &account, &month)
+			.await
+			.expect("pending overage");
+		assert_eq!(overage, 0, "an ended grant's month stays free of overage");
+
+		// A month after the last one with a grant: `pro`'s own overage. Forty
+		// minutes past its allowance at one minor unit each, less the twenty
+		// it includes.
+		crate::tables::GrantMonth::update()
+			.filter(|row| row.id.eq(mark.id))
+			.set(|row| row.month, "2000-01".to_owned())
+			.run(&system)
+			.await
+			.expect("an older grant month");
+		let (overage, cap) = pending_solana_overage(&system, &shipping, &org, &account, &month)
+			.await
+			.expect("pending overage");
+		assert_eq!((overage, cap), (20, Some(50)));
 	}
 }

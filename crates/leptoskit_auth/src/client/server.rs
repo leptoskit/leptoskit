@@ -23,7 +23,13 @@ use super::SignInStep;
 use super::TotpConfirmation;
 use super::WalletApp;
 use super::protocol::error;
+use crate::Activity;
+use crate::ConfirmEmail;
 use crate::Device;
+use crate::EmailAddress;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
+use crate::Event;
 use crate::Identity;
 use crate::IdentityInfo;
 use crate::MergeOffer;
@@ -155,6 +161,34 @@ impl Api for Server {
 
 	fn passkeys(&self) -> Pending<'_, Vec<PasskeyInfo>> {
 		Box::pin(reads::passkeys())
+	}
+
+	fn emails(&self) -> Pending<'_, Vec<EmailInfo>> {
+		Box::pin(reads::emails())
+	}
+
+	fn add_email(&self, _email: String) -> Pending<'_, ()> {
+		in_the_browser()
+	}
+
+	fn confirm_email(&self, _input: ConfirmEmail) -> Pending<'_, EmailConfirmed> {
+		in_the_browser()
+	}
+
+	fn make_email_primary(&self, _id: Id<EmailAddress>) -> Pending<'_, ()> {
+		in_the_browser()
+	}
+
+	fn remove_email(&self, _id: Id<EmailAddress>) -> Pending<'_, ()> {
+		in_the_browser()
+	}
+
+	fn activity(&self, before: Option<Id<Event>>) -> Pending<'_, Vec<Activity>> {
+		Box::pin(reads::activity(before))
+	}
+
+	fn delete_account(&self) -> Pending<'_, ()> {
+		in_the_browser()
 	}
 
 	fn rename_passkey(&self, _input: RenamePasskey) -> Pending<'_, ()> {
@@ -310,6 +344,20 @@ mod reads {
 		Ok(auth.identities(me.account).await?)
 	}
 
+	pub(super) async fn emails() -> Result<Vec<crate::EmailInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.emails(me.account).await?)
+	}
+
+	pub(super) async fn activity(
+		before: Option<leptoskit_db::Id<crate::Event>>,
+	) -> Result<Vec<crate::Activity>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.activity(me.account, before).await?)
+	}
+
 	pub(super) async fn merge_offer() -> Result<Option<crate::MergeOffer>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
@@ -386,6 +434,16 @@ mod reads {
 	}
 
 	pub(super) async fn identities() -> Result<Vec<crate::IdentityInfo>, ErrorResponse> {
+		Err(no_database())
+	}
+
+	pub(super) async fn emails() -> Result<Vec<crate::EmailInfo>, ErrorResponse> {
+		Err(no_database())
+	}
+
+	pub(super) async fn activity(
+		_before: Option<leptoskit_db::Id<crate::Event>>,
+	) -> Result<Vec<crate::Activity>, ErrorResponse> {
 		Err(no_database())
 	}
 

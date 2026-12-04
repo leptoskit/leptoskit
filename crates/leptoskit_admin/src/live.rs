@@ -131,11 +131,9 @@ pub(crate) fn progress(service: &Service, id: &str) -> rpc::Result<BoxStream<'st
 			.boxed());
 	}
 
-	let updates = subscription.map(move |update| {
-		match update {
-			Update::Progress { event, .. } => step(&event),
-			Update::Finished { .. } => Progress::Done,
-		}
+	let updates = subscription.map(move |update| match update {
+		Update::Progress { event, .. } => step(&event),
+		Update::Finished { .. } => Progress::Done,
 	});
 
 	Ok(futures::stream::iter(so_far).chain(updates).boxed())
@@ -156,13 +154,11 @@ mod tests {
 	fn words(progress: &[Progress]) -> Vec<String> {
 		progress
 			.iter()
-			.map(|item| {
-				match item {
-					Progress::Step {
-						sequence, message, ..
-					} => format!("{sequence} {message}"),
-					Progress::Done => "done".to_owned(),
-				}
+			.map(|item| match item {
+				Progress::Step {
+					sequence, message, ..
+				} => format!("{sequence} {message}"),
+				Progress::Done => "done".to_owned(),
 			})
 			.collect()
 	}

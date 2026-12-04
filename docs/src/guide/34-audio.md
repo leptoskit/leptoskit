@@ -68,12 +68,10 @@ pub fn Hunt() -> impl IntoView {
 		});
 	};
 
-	view! {
-		<View class="flex-col gap-4 p-4">
-			<Button on_press=strike>"Strike"</Button>
-			<Button on_press=toggle_menu>{move || if paused.get() { "Resume" } else { "Pause" }}</Button>
-		</View>
-	}
+	View()
+		.class("flex-col gap-4 p-4")
+		.child(Button("Strike").on_press(strike))
+		.child(Button(move || if paused.get() { "Resume" } else { "Pause" }).on_press(toggle_menu))
 }
 ```
 

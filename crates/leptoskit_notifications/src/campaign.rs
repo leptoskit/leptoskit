@@ -207,6 +207,12 @@ pub struct CampaignEntry {
 	/// The idempotency key of its send, once launched.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub send_key: Option<String>,
+	/// When it was launched.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub launched_at: Option<leptoskit_db::Timestamp>,
+	/// Who launched it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub launched_by: Option<String>,
 }
 
 /// Which campaigns [`campaigns`] lists.
@@ -427,14 +433,14 @@ pub fn check_draft(draft: &CampaignDraft) -> Result<(), String> {
 				crate::MAX_RECIPIENTS
 			))
 		}
-		Some(target @ (SendTarget::Topic(_) | SendTarget::Condition(_)))
-			if crate::stored_len(target) > crate::MAX_TARGET_LEN =>
-		{
-			Err(format!(
-				"a target is at most {} bytes once stored as JSON: shorten it",
-				crate::MAX_TARGET_LEN
-			))
-		}
+		Some(
+			target @ (SendTarget::Topic(_)
+			| SendTarget::Condition(_)
+			| SendTarget::EveryoneExcept(_)),
+		) if crate::stored_len(target) > crate::MAX_TARGET_LEN => Err(format!(
+			"a target is at most {} bytes once stored as JSON: shorten it",
+			crate::MAX_TARGET_LEN
+		)),
 		_ => Ok(()),
 	}
 }
@@ -464,7 +470,7 @@ pub fn check_actor(by: &str) -> Result<(), String> {
 /// launched.
 #[must_use]
 pub fn launch_key(id: uuid::Uuid, revision: u32) -> String {
-	format!("campaign:{id}:r{revision}")
+	format!("{}{id}:r{revision}", crate::history::CAMPAIGN_KEY_PREFIX)
 }
 
 /// Refuses every caller but the app's server.
@@ -660,10 +666,11 @@ pub async fn archive_campaign(
 ///   [`SendResult::duplicate`] `true`.
 /// - A draft whose `visible_at` has passed is refused. Choose a new time, or
 ///   clear the schedule to send now.
-/// - A draft for [`SendTarget::Everyone`] is refused unless `broadcast` is
-///   `true`. Sending to everyone is the largest thing this service does, and
-///   the flag is the caller saying it has checked that the person launching is
-///   allowed to. The launch's event records it.
+/// - A draft for [`SendTarget::Everyone`] or [`SendTarget::EveryoneExcept`]
+///   is refused unless `broadcast` is `true`. Sending to everyone is the
+///   largest thing this service does, and the flag is the caller saying it
+///   has checked that the person launching is allowed to. The launch's event
+///   records it.
 /// - Everything [`send`](fn@crate::send) checks is checked here, and a draft
 ///   with no audience is refused.
 ///
@@ -675,7 +682,8 @@ pub async fn archive_campaign(
 /// # Errors
 ///
 /// [`rpc::Error::Forbidden`] from anywhere but the app's server, or for
-/// an everyone audience without `broadcast`; [`rpc::Error::Invalid`] for
+/// an everyone audience, or everyone except some, without `broadcast`;
+/// [`rpc::Error::Invalid`] for
 /// a draft that can't be sent or whose schedule has passed;
 /// [`rpc::Error::NotFound`] for an unknown id; and
 /// [`rpc::Error::Conflict`] for a stale revision or a campaign that was
@@ -827,6 +835,12 @@ mod tests {
 		wide.target = Some(SendTarget::Condition("x".repeat(crate::MAX_TARGET_LEN)));
 		assert!(check_draft(&wide).unwrap_err().contains("target"));
 
+		let mut wide_except = draft();
+		wide_except.target = Some(SendTarget::EveryoneExcept(
+			"x".repeat(crate::MAX_TARGET_LEN),
+		));
+		assert!(check_draft(&wide_except).unwrap_err().contains("target"));
+
 		// The largest recipients target fits its column.
 		let full = SendTarget::Recipients(vec![uuid::Uuid::max(); crate::MAX_RECIPIENTS]);
 		assert!(crate::stored_len(&full) <= MAX_DRAFT_TARGET_LEN);
@@ -839,6 +853,26 @@ mod tests {
 		assert!(check_actor(" ").is_err());
 		assert!(check_actor(&"a".repeat(MAX_ACTOR_LEN + 1)).is_err());
 		assert!(check_actor("a\tb").is_err());
+	}
+
+	#[test]
+	fn a_launch_key_is_a_campaigns_and_no_other_key_is() {
+		use crate::history::SendOrigin;
+
+		assert_eq!(
+			SendOrigin::of_key(&launch_key(uuid::Uuid::nil(), 1)),
+			SendOrigin::Campaign
+		);
+		assert_eq!(SendOrigin::of_key("Campaign:x"), SendOrigin::Campaign);
+		for key in [
+			"invoice-7",
+			"campaign",
+			"invoice:campaign:7",
+			"recurrence:x:1",
+			"é",
+		] {
+			assert_eq!(SendOrigin::of_key(key), SendOrigin::Server, "{key}");
+		}
 	}
 
 	#[test]

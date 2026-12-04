@@ -161,16 +161,20 @@ fn platform_info(platform: Option<&PlatformContext>) -> Result<xr::AndroidPlatfo
 
 fn load_entry(platform: Option<&PlatformContext>) -> Result<xr::Entry, Error> {
 	#[cfg(target_os = "android")]
-	let info = platform_info(platform)?;
+	{
+		let info = platform_info(platform)?;
+		// SAFETY: Opens the system's OpenXR loader (on Android, the Khronos
+		// loader packaged with the app), which exports the entry points the
+		// crate resolves.
+		unsafe { xr::Entry::load(&info) }.map_err(|_| Error::Unavailable)
+	}
 	#[cfg(not(target_os = "android"))]
-	let info = {
+	{
 		let _ = platform;
-	};
-
-	// SAFETY: Opens the system's OpenXR loader (on Android, the Khronos
-	// loader packaged with the app), which exports the entry points the
-	// crate resolves.
-	unsafe { xr::Entry::load(&info) }.map_err(|_| Error::Unavailable)
+		// SAFETY: Opens the system's OpenXR loader, which exports the entry
+		// points the crate resolves.
+		unsafe { xr::Entry::load(&()) }.map_err(|_| Error::Unavailable)
+	}
 }
 
 fn create_instance(
@@ -180,15 +184,19 @@ fn create_instance(
 	platform: Option<&PlatformContext>,
 ) -> Result<xr::Instance, Error> {
 	#[cfg(target_os = "android")]
-	let platform = platform_info(platform)?;
+	{
+		let platform = platform_info(platform)?;
+		entry
+			.create_instance(info, extensions, &[], &platform)
+			.map_err(|_| Error::Unavailable)
+	}
 	#[cfg(not(target_os = "android"))]
-	let platform = {
+	{
 		let _ = platform;
-	};
-
-	entry
-		.create_instance(info, extensions, &[], &platform)
-		.map_err(|_| Error::Unavailable)
+		entry
+			.create_instance(info, extensions, &[], &())
+			.map_err(|_| Error::Unavailable)
+	}
 }
 
 /// A running headset session; see [`HeadsetSession`].

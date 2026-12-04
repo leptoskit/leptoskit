@@ -40,16 +40,14 @@ use crate::ink::with_class;
 /// use leptoskit_skribble::maps::MapPin;
 /// use leptoskit_skribble::maps::WiredMap;
 ///
-/// let map = view! {
-/// 	<WiredMap
-/// 		camera=Camera::new(LatLng::new(51.5074, -0.1278), 12.0)
-/// 		width=320.0
-/// 		height=200.0
-/// 		features=vec![MapFeature::point(LatLng::new(51.5074, -0.1278))]
-/// 		pins=vec![MapPin::new(LatLng::new(51.5074, -0.1278), "You are here")]
-/// 		label="A sketch map of London"
-/// 	/>
-/// };
+/// let map = WiredMap::builder()
+/// 	.camera(Camera::new(LatLng::new(51.5074, -0.1278), 12.0))
+/// 	.width(320.0)
+/// 	.height(200.0)
+/// 	.features(vec![MapFeature::point(LatLng::new(51.5074, -0.1278))])
+/// 	.pins(vec![MapPin::new(LatLng::new(51.5074, -0.1278), "You are here")])
+/// 	.label("A sketch map of London")
+/// 	.build();
 /// assert_eq!(
 /// 	map.props.accessibility_label.as_deref(),
 /// 	Some("A sketch map of London")

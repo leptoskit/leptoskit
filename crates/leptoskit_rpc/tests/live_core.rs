@@ -248,11 +248,9 @@ fn whole(transition: &Transition, id: u32) -> Option<&Value> {
 		.updates
 		.iter()
 		.find(|update| update.id == id)
-		.and_then(|update| {
-			match &update.update {
-				Update::Ok(value) => Some(value),
-				_ => None,
-			}
+		.and_then(|update| match &update.update {
+			Update::Ok(value) => Some(value),
+			_ => None,
 		})
 }
 
@@ -749,12 +747,10 @@ async fn server_sent_events(db: Db) {
 	let (mut events, version) = Events::open(&server, &[]).await;
 	assert_eq!(version, newest(&server.db).await);
 
-	let subscribe = |id: u32, query: &str| {
-		ClientFrame::Sub {
-			id,
-			query: query.into(),
-			args: json!({}),
-		}
+	let subscribe = |id: u32, query: &str| ClientFrame::Sub {
+		id,
+		query: query.into(),
+		args: json!({}),
 	};
 	assert_eq!(
 		events

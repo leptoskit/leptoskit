@@ -150,12 +150,10 @@ where
 	// `shell` only calls this for Modal and Sheet; Push shares Modal chrome if
 	// it ever reaches here so both arms stay reachable from tests.
 	let (layer_class, layer_id) = match presentation {
-		Presentation::Sheet => {
-			(
-				"absolute left-0 right-0 bottom-0 top-16 rounded-xl bg-white dark:bg-slate-950",
-				"stack-sheet",
-			)
-		}
+		Presentation::Sheet => (
+			"absolute left-0 right-0 bottom-0 top-16 rounded-xl bg-white dark:bg-slate-950",
+			"stack-sheet",
+		),
 		Presentation::Modal | Presentation::Push => {
 			("absolute inset-0 bg-white dark:bg-slate-950", "stack-modal")
 		}

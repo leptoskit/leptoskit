@@ -434,16 +434,14 @@ fn decode_request(bytes: &[u8]) -> Result<(&[u8], Vec<Operation>, Output), Error
 fn decode_output(decoder: &mut Decoder<'_>) -> Result<Output, Error> {
 	match decoder.u32()? {
 		PNG_OUTPUT => Ok(Output::Png),
-		JPEG_OUTPUT => {
-			Ok(Output::Jpeg {
-				quality: u8::try_from(decoder.u32()?).map_err(|_| Error::InvalidArgument)?,
-				background: [
-					read_byte(decoder)?,
-					read_byte(decoder)?,
-					read_byte(decoder)?,
-				],
-			})
-		}
+		JPEG_OUTPUT => Ok(Output::Jpeg {
+			quality: u8::try_from(decoder.u32()?).map_err(|_| Error::InvalidArgument)?,
+			background: [
+				read_byte(decoder)?,
+				read_byte(decoder)?,
+				read_byte(decoder)?,
+			],
+		}),
 		_ => Err(Error::InvalidArgument),
 	}
 }
@@ -463,14 +461,12 @@ fn decode_operation(decoder: &mut Decoder<'_>) -> Result<Operation, Error> {
 				filter,
 			})
 		}
-		CROP => {
-			Ok(Operation::Crop {
-				x: decoder.u32()?,
-				y: decoder.u32()?,
-				width: decoder.u32()?,
-				height: decoder.u32()?,
-			})
-		}
+		CROP => Ok(Operation::Crop {
+			x: decoder.u32()?,
+			y: decoder.u32()?,
+			width: decoder.u32()?,
+			height: decoder.u32()?,
+		}),
 		ROTATE => Ok(Operation::Rotate(rotation_from(decoder.u32()?)?)),
 		FLIP => Ok(Operation::Flip(axis_from(decoder.u32()?)?)),
 		_ => Err(Error::InvalidArgument),

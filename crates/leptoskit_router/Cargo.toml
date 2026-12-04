@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_router"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["web-programming", "gui"]
 edition.workspace = true
@@ -14,8 +14,8 @@ description = "Typed file routes for leptoskit: the runtime behind the generated
 
 [dependencies]
 leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_router_macros = { workspace = true }
-reactive_graph = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
 

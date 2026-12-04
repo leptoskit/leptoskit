@@ -1038,3 +1038,109 @@ async fn a_passkey_that_does_not_verify_its_user_is_no_second_factor() {
 			.is_ok()
 	);
 }
+
+/// A mailer that delivers as a slow mail server does: email codes at once,
+/// and everything else only after [`HeldNotices::release`], or never.
+#[derive(Clone, Default)]
+struct HeldNotices {
+	mailbox: Mailbox,
+	released: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl HeldNotices {
+	fn release(&self) {
+		self.released.notify_one();
+	}
+}
+
+impl leptoskit_auth::Mailer for HeldNotices {
+	fn send(&self, mail: leptoskit_auth::Mail) -> leptoskit_auth::MailFuture<'_> {
+		Box::pin(async move {
+			if !mail.subject.contains("code") {
+				self.released.notified().await;
+			}
+
+			self.mailbox.send(mail).await
+		})
+	}
+}
+
+#[tokio::test]
+async fn adding_a_passkey_answers_before_its_notice_is_delivered() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let mailer = HeldNotices::default();
+	let auth = Auth::builder(&db, Keys::single("test", [7; 32]))
+		.app_name("Notes")
+		.origin(ORIGIN)
+		.mailer(mailer.clone())
+		.build()
+		.unwrap();
+	let me = sign_in(&auth, &mailer.mailbox, "ada@example.com")
+		.await
+		.signed_in();
+	let mut device = SoftPasskey::new(ORIGIN);
+	let options = auth.begin_passkey_registration(&me).await.unwrap();
+
+	// The mail server hasn't taken the "A passkey was added" notice, and the
+	// passkey is added all the same: the page isn't kept waiting on it.
+	let added = tokio::time::timeout(
+		std::time::Duration::from_secs(5),
+		auth.finish_passkey_registration(&me, &device.register(&options), None, &request()),
+	)
+	.await
+	.expect("adding a passkey waited for its notice")
+	.unwrap();
+	assert_eq!(added.passkey.name, "Passkey on Firefox on macOS");
+	assert!(
+		mailer
+			.mailbox
+			.latest_to("ada@example.com")
+			.is_some_and(|mail| !mail.subject.contains("A passkey was added"))
+	);
+
+	// It's still sent, once the mail server takes it.
+	mailer.release();
+	tokio::time::timeout(std::time::Duration::from_secs(5), async {
+		while !mailer
+			.mailbox
+			.latest_to("ada@example.com")
+			.is_some_and(|mail| mail.subject.contains("A passkey was added"))
+		{
+			tokio::task::yield_now().await;
+		}
+	})
+	.await
+	.expect("the notice is delivered");
+}
+
+#[tokio::test]
+async fn an_unnamed_passkey_is_named_after_its_provider() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let mailbox = Mailbox::new();
+	let auth = auth(&db, &mailbox);
+	let me = sign_in(&auth, &mailbox, "ada@example.com")
+		.await
+		.signed_in();
+
+	// 1Password says which it is, so the list says "1Password", as an
+	// account page lists it, rather than the browser that asked.
+	let mut device = SoftPasskey::new(ORIGIN);
+	device.aaguid = 0xbada5566_a7aa_401f_bd96_45619a55120d_u128.to_be_bytes();
+	let options = auth.begin_passkey_registration(&me).await.unwrap();
+	let added = auth
+		.finish_passkey_registration(&me, &device.register(&options), None, &request())
+		.await
+		.unwrap();
+	assert_eq!(added.passkey.name, "1Password");
+
+	// A name the person gives still wins.
+	let me = added.sign_in.signed_in();
+	let options = auth.begin_passkey_registration(&me).await.unwrap();
+	let added = auth
+		.finish_passkey_registration(&me, &device.register(&options), Some("Work"), &request())
+		.await
+		.unwrap();
+	assert_eq!(added.passkey.name, "Work");
+}

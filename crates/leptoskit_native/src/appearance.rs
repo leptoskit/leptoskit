@@ -36,10 +36,10 @@ use std::cell::RefCell;
 use std::fmt;
 use std::str::FromStr;
 
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::GetUntracked;
-use reactive_graph::traits::Set;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::Set;
 
 /// The attribute on the document's root element that holds a web app's
 /// choice: `light` or `dark`, or absent to follow the device.

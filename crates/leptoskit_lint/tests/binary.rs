@@ -17,13 +17,13 @@ fn text(bytes: &[u8]) -> String {
 	String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// A project with one builder tree, which the default rules warn about, and
-/// one file that does not parse.
+/// A project with one legacy `view!` tree, which the default builder rules
+/// warn about, and one file that does not parse.
 fn project() -> tempfile::TempDir {
 	let project = tempfile::tempdir().expect("scratch project");
 	std::fs::write(
 		project.path().join("screen.rs"),
-		"fn screen() -> Element {\n\tView().class(\"p-4\").child(Text(\"Hi\"))\n}\n",
+		"fn screen() -> Element {\n\tview! { <View class=\"p-4\"><Text>\"Hi\"</Text></View> }\n}\n",
 	)
 	.expect("write source");
 	std::fs::write(project.path().join("broken.rs"), "fn broken( {").expect("write source");

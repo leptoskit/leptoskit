@@ -469,12 +469,10 @@ impl AppKitBackend {
 			| NativeKind::Camera
 			| NativeKind::Map
 			| NativeKind::LivePhoto
-			| NativeKind::CanvistEditor => {
-				(
-					Retained::into_super(FlippedView::new(mtm)),
-					Control::Container,
-				)
-			}
+			| NativeKind::CanvistEditor => (
+				Retained::into_super(FlippedView::new(mtm)),
+				Control::Container,
+			),
 			NativeKind::Text | NativeKind::TextRun => build_label(mtm),
 			NativeKind::Button | NativeKind::Pressable => build_button(mtm, kind, target()),
 			NativeKind::Switch => build_switch(mtm, target()),
@@ -1207,6 +1205,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 		Control::Button { button, .. } => {
 			let custom = props.is_custom_drawn();
 			button.setBordered(!custom);
+			button.setFocusRingType(focus_ring(props));
 			let text = props.text.as_deref().unwrap_or_default();
 			// Button titles center unless told otherwise.
 			let style = TextStyle {
@@ -1218,6 +1217,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 		}
 		Control::Pressable { button, .. } => {
 			button.setBordered(false);
+			button.setFocusRingType(focus_ring(props));
 			button.setTitle(&NSString::new());
 			button.setEnabled(enabled);
 		}
@@ -1226,11 +1226,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			let custom = props.is_custom_drawn();
 			field.setBezeled(!custom);
 			field.setDrawsBackground(!custom);
-			field.setFocusRingType(if custom {
-				NSFocusRingType::None
-			} else {
-				NSFocusRingType::Default
-			});
+			field.setFocusRingType(focus_ring(props));
 
 			field.setFont(Some(&font(props.text_style())));
 			field.setTextColor(props.color.map(ns_color).as_deref());
@@ -1780,5 +1776,15 @@ impl Drop for AppKitBackend {
 		for widget in self.widgets.iter().flatten() {
 			deactivate_control(&widget.control);
 		}
+	}
+}
+
+/// AppKit's focus ring, unless the app draws the control's focus indicator
+/// itself ([`NativeProps::draws_own_focus`]), so the two never stack.
+fn focus_ring(props: &NativeProps) -> NSFocusRingType {
+	if props.draws_own_focus() {
+		NSFocusRingType::None
+	} else {
+		NSFocusRingType::Default
 	}
 }

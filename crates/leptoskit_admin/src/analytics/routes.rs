@@ -18,7 +18,7 @@ use axum::routing::get;
 use axum::routing::post;
 use leptoskit_admin_pages::model::Section;
 use leptoskit_analytics::query::Query;
-use leptoskit_analytics::service::tables::Tile;
+use leptoskit_analytics::service::query::Tile;
 use leptoskit_auth::SignedIn;
 use serde::Deserialize;
 use serde_json::json;
@@ -113,21 +113,23 @@ async fn finish(
 	open: Option<String>,
 	shown: Shown,
 ) -> Response {
+	let Shown(page) = shown;
+
+	if headers.contains_key(leptoskit_admin_pages::PAGE_HEADER) {
+		return server::no_store(Json(*page).into_response());
+	}
+
+	let messaging = server::messaging(admin, &ready.gate).await;
 	let proof = learn::Proof {
 		states: &ready.states,
 		now: server::now(),
 		facts: ready.facts.as_ref().and_then(|facts| facts.as_ref().ok()),
 		preferences: &ready.gate.preferences,
 		simulated: admin.inner().simulated_infrastructure,
+		notifications: &messaging,
 	};
 
-	let Shown(page) = shown;
-
-	if headers.contains_key(leptoskit_admin_pages::PAGE_HEADER) {
-		server::no_store(Json(*page).into_response())
-	} else {
-		server::render_page(admin, &ready.gate, headers, &proof, *page, open).await
-	}
+	server::render_page(admin, &ready.gate, headers, &proof, *page, open).await
 }
 
 /// Gates, connects, and renders what `$body` makes of a [`Context`] named
@@ -271,12 +273,10 @@ async fn saved_insight(
 		Section::Library,
 		|cx| {
 			match cx.connection.insight(id).await {
-				Ok(Some(saved)) => {
-					match Kind::of(&saved.query) {
-						Some(kind) => Some(insights::page(&cx, kind, Some(saved)).await),
-						None => Some(web::page(&cx).await),
-					}
-				}
+				Ok(Some(saved)) => match Kind::of(&saved.query) {
+					Some(kind) => Some(insights::page(&cx, kind, Some(saved)).await),
+					None => Some(web::page(&cx).await),
+				},
 				Ok(None) => None,
 				Err(failure) => {
 					Some(super::unreachable("Insight", Section::Library, &failure).into())
@@ -439,13 +439,11 @@ async fn requested_query(
 	{
 		return match connection.insight(id).await {
 			Ok(Some(saved)) => Ok(saved.query),
-			Ok(None) => {
-				Err(server::problem(
-					StatusCode::NOT_FOUND,
-					"not_found",
-					"There's no such insight.",
-				))
-			}
+			Ok(None) => Err(server::problem(
+				StatusCode::NOT_FOUND,
+				"not_found",
+				"There's no such insight.",
+			)),
 			Err(failure) => Err(unavailable(&failure)),
 		};
 	}
@@ -504,11 +502,9 @@ async fn save_insight(
 	};
 
 	match save(&connection, &who, &request).await {
-		Ok(id) => {
-			server::no_store(
-				Json(json!({ "insight": id, "href": library::insight_href(id) })).into_response(),
-			)
-		}
+		Ok(id) => server::no_store(
+			Json(json!({ "insight": id, "href": library::insight_href(id) })).into_response(),
+		),
 		Err(response) => response,
 	}
 }
@@ -524,21 +520,19 @@ async fn list_dashboards(Extension(admin): Extension<Admin>, me: Option<SignedIn
 	};
 
 	match connection.dashboards().await {
-		Ok(dashboards) => {
-			server::no_store(
-				Json(json!({
-					"dashboards": dashboards
-						.iter()
-						.map(|dashboard| json!({
-							"id": dashboard.id,
-							"name": dashboard.name,
-							"cards": dashboard.tiles.len(),
-						}))
-						.collect::<Vec<_>>(),
-				}))
-				.into_response(),
-			)
-		}
+		Ok(dashboards) => server::no_store(
+			Json(json!({
+				"dashboards": dashboards
+					.iter()
+					.map(|dashboard| json!({
+						"id": dashboard.id,
+						"name": dashboard.name,
+						"cards": dashboard.tiles.len(),
+					}))
+					.collect::<Vec<_>>(),
+			}))
+			.into_response(),
+		),
 		Err(failure) => unavailable(&failure),
 	}
 }
@@ -570,29 +564,25 @@ async fn add_to_dashboard(
 		Err(response) => return response,
 	};
 	let dashboard = match request.dashboard {
-		Some(id) => {
-			match connection.dashboard(id).await {
-				Ok(Some(dashboard)) => Some(dashboard),
-				Ok(None) => {
-					return server::problem(
-						StatusCode::NOT_FOUND,
-						"not_found",
-						"There's no such dashboard.",
-					);
-				}
-				Err(failure) => return unavailable(&failure),
+		Some(id) => match connection.dashboard(id).await {
+			Ok(Some(dashboard)) => Some(dashboard),
+			Ok(None) => {
+				return server::problem(
+					StatusCode::NOT_FOUND,
+					"not_found",
+					"There's no such dashboard.",
+				);
 			}
-		}
+			Err(failure) => return unavailable(&failure),
+		},
 		None => None,
 	};
 	let dashboard_name = match (&dashboard, request.dashboard_name.as_deref()) {
 		(Some(_), _) => None,
-		(None, Some(name)) => {
-			match valid_name(name) {
-				Ok(name) => Some(name),
-				Err(response) => return response,
-			}
-		}
+		(None, Some(name)) => match valid_name(name) {
+			Ok(name) => Some(name),
+			Err(response) => return response,
+		},
 		(None, None) => {
 			return server::problem(
 				StatusCode::BAD_REQUEST,
@@ -603,12 +593,10 @@ async fn add_to_dashboard(
 	};
 	let insight = match request.insight.insight {
 		Some(id) if !params::has_query(&request.insight.params) => id,
-		_ => {
-			match save(&connection, &who, &request.insight).await {
-				Ok(id) => id,
-				Err(response) => return response,
-			}
-		}
+		_ => match save(&connection, &who, &request.insight).await {
+			Ok(id) => id,
+			Err(response) => return response,
+		},
 	};
 	let wide = request.insight.kind == "web";
 	let mut tiles = dashboard
@@ -631,16 +619,14 @@ async fn add_to_dashboard(
 	connection.forget_facts();
 
 	match saved {
-		Ok(dashboard) => {
-			server::no_store(
-				Json(json!({
-					"dashboard": dashboard.id,
-					"insight": insight,
-					"href": library::dashboard_href(dashboard.id),
-				}))
-				.into_response(),
-			)
-		}
+		Ok(dashboard) => server::no_store(
+			Json(json!({
+				"dashboard": dashboard.id,
+				"insight": insight,
+				"href": library::dashboard_href(dashboard.id),
+			}))
+			.into_response(),
+		),
 		Err(failure) => unavailable(&failure),
 	}
 }

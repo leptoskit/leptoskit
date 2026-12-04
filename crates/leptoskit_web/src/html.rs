@@ -1,0 +1,771 @@
+//! Lightweight, zero-Tachys HTML document and element builders, XSS-safe
+//! escaping, hydration script emission, and `<head>` metadata management
+//! ([`MetaContext`]).
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
+use parking_lot::Mutex;
+
+/// Escapes text content for safe interpolation into HTML element bodies.
+#[must_use]
+pub fn escape_html_text(input: &str) -> String {
+	let mut out = String::with_capacity(input.len());
+	write_escaped_text(&mut out, input);
+	out
+}
+
+/// Appends HTML-escaped text directly into `out`.
+pub fn write_escaped_text(out: &mut String, input: &str) {
+	let mut last = 0;
+	for (idx, byte) in input.bytes().enumerate() {
+		let replacement = match byte {
+			b'&' => "&amp;",
+			b'<' => "&lt;",
+			b'>' => "&gt;",
+			_ => continue,
+		};
+		if idx > last {
+			out.push_str(&input[last..idx]);
+		}
+		out.push_str(replacement);
+		last = idx + 1;
+	}
+	if last < input.len() {
+		out.push_str(&input[last..]);
+	}
+}
+
+/// Escapes an HTML attribute value for safe placement inside double quotes.
+#[must_use]
+pub fn escape_html_attr(input: &str) -> String {
+	let mut out = String::with_capacity(input.len());
+	write_escaped_attr(&mut out, input);
+	out
+}
+
+/// Appends an HTML-escaped attribute value directly into `out`.
+pub fn write_escaped_attr(out: &mut String, input: &str) {
+	let mut last = 0;
+	for (idx, byte) in input.bytes().enumerate() {
+		let replacement = match byte {
+			b'&' => "&amp;",
+			b'<' => "&lt;",
+			b'>' => "&gt;",
+			b'"' => "&quot;",
+			b'\'' => "&#x27;",
+			_ => continue,
+		};
+		if idx > last {
+			out.push_str(&input[last..idx]);
+		}
+		out.push_str(replacement);
+		last = idx + 1;
+	}
+	if last < input.len() {
+		out.push_str(&input[last..]);
+	}
+}
+
+/// Serializes JSON safely for embedding inside `<script type="application/json">`.
+///
+/// Escapes `</` as `<\/`, `<!--` as `<\!--`, and Unicode line/paragraph
+/// separators (`\u{2028}`, `\u{2029}`) to prevent script-tag breakout XSS.
+#[must_use]
+pub fn escape_json_for_script(json: &str) -> String {
+	let mut out = String::with_capacity(json.len());
+	let bytes = json.as_bytes();
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'<' {
+			if bytes.get(i + 1) == Some(&b'/') {
+				out.push_str("<\\/");
+				i += 2;
+				continue;
+			}
+			if bytes.get(i + 1..i + 4) == Some(b"!--") {
+				out.push_str("<\\!--");
+				i += 4;
+				continue;
+			}
+		}
+		let rest = &json[i..];
+		if let Some(ch) = rest.chars().next() {
+			match ch {
+				'\u{2028}' => out.push_str("\\u2028"),
+				'\u{2029}' => out.push_str("\\u2029"),
+				_ => out.push(ch),
+			}
+			i += ch.len_utf8();
+		} else {
+			break;
+		}
+	}
+	out
+}
+
+/// Explicitly trusted pre-sanitized HTML markup.
+///
+/// Ordinary strings passed to [`HtmlNode::Text`] or [`HtmlElement::text`] are
+/// always escaped. Only wrap markup that has already been sanitized or
+/// statically generated (such as compiled CSS stylesheets or docs HTML).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawHtml(String);
+
+impl RawHtml {
+	/// Marks `html` as trusted raw HTML that will be emitted without escaping.
+	#[must_use]
+	pub fn trusted(html: impl Into<String>) -> Self {
+		Self(html.into())
+	}
+
+	/// Borrows the underlying raw HTML string.
+	#[must_use]
+	pub fn as_str(&self) -> &str {
+		&self.0
+	}
+
+	/// Consumes `self` and returns the raw HTML string.
+	#[must_use]
+	pub fn into_inner(self) -> String {
+		self.0
+	}
+}
+
+/// Whether `tag` is an HTML void element that must not emit a closing tag.
+#[must_use]
+pub fn is_void_element(tag: &str) -> bool {
+	matches!(
+		tag,
+		"area"
+			| "base" | "br"
+			| "col" | "embed"
+			| "hr" | "img"
+			| "input" | "link"
+			| "meta" | "param"
+			| "source"
+			| "track" | "wbr"
+	)
+}
+
+/// A lightweight HTML node tree for document shells, `<head>` tags, static
+/// islands, and custom HTML fragments — without Tachys tuple monomorphization.
+#[derive(Clone, Debug)]
+pub enum HtmlNode {
+	/// An HTML or SVG element.
+	Element(HtmlElement),
+	/// Escaped text content.
+	Text(String),
+	/// Explicitly trusted unescaped HTML.
+	Raw(RawHtml),
+	/// A sequence of sibling nodes rendered without a wrapper element.
+	Fragment(Vec<HtmlNode>),
+	/// A rendered `leptoskit_native::Element` subtree (compiled lazily during
+	/// SSR or DOM mount).
+	Native(Box<leptoskit_native::Element>),
+}
+
+impl HtmlNode {
+	/// Creates an escaped text node.
+	#[must_use]
+	pub fn text(text: impl Into<String>) -> Self {
+		Self::Text(text.into())
+	}
+
+	/// Creates a raw trusted HTML node.
+	#[must_use]
+	pub fn raw(html: RawHtml) -> Self {
+		Self::Raw(html)
+	}
+
+	/// Creates a fragment containing `children`.
+	#[must_use]
+	pub fn fragment(children: impl IntoIterator<Item = Self>) -> Self {
+		Self::Fragment(children.into_iter().collect())
+	}
+
+	/// Wraps a shared `leptoskit_native::Element`.
+	#[must_use]
+	pub fn native(element: leptoskit_native::Element) -> Self {
+		Self::Native(Box::new(element))
+	}
+
+	/// Renders this node (and any nested `leptoskit_native::Element`s) directly
+	/// into `out`.
+	pub fn write_html(&self, out: &mut String) {
+		match self {
+			Self::Element(el) => el.write_html(out),
+			Self::Text(text) => write_escaped_text(out, text),
+			Self::Raw(raw) => out.push_str(raw.as_str()),
+			Self::Fragment(nodes) => {
+				for node in nodes {
+					node.write_html(out);
+				}
+			}
+			Self::Native(element) => {
+				crate::ssr::write_element_html(out, element);
+			}
+		}
+	}
+
+	/// Renders this node to an HTML `String`.
+	#[must_use]
+	pub fn to_html_string(&self) -> String {
+		let mut out = String::new();
+		self.write_html(&mut out);
+		out
+	}
+}
+
+impl From<HtmlElement> for HtmlNode {
+	fn from(el: HtmlElement) -> Self {
+		Self::Element(el)
+	}
+}
+
+impl From<String> for HtmlNode {
+	fn from(text: String) -> Self {
+		Self::Text(text)
+	}
+}
+
+impl From<&str> for HtmlNode {
+	fn from(text: &str) -> Self {
+		Self::Text(text.to_owned())
+	}
+}
+
+impl From<RawHtml> for HtmlNode {
+	fn from(raw: RawHtml) -> Self {
+		Self::Raw(raw)
+	}
+}
+
+impl From<leptoskit_native::Element> for HtmlNode {
+	fn from(el: leptoskit_native::Element) -> Self {
+		Self::Native(Box::new(el))
+	}
+}
+
+impl From<Vec<HtmlNode>> for HtmlNode {
+	fn from(nodes: Vec<HtmlNode>) -> Self {
+		Self::Fragment(nodes)
+	}
+}
+
+/// One HTML or SVG element with attributes and children.
+#[derive(Clone, Debug)]
+pub struct HtmlElement {
+	/// Tag name (lowercase HTML or case-sensitive SVG tag).
+	pub tag: String,
+	/// Optional XML namespace (e.g. `http://www.w3.org/2000/svg`).
+	pub namespace: Option<&'static str>,
+	/// Attributes in insertion order (`None` value denotes a boolean attribute).
+	pub attrs: Vec<(String, Option<String>)>,
+	/// Child nodes in order.
+	pub children: Vec<HtmlNode>,
+}
+
+impl HtmlElement {
+	/// Creates a new HTML element with `tag`.
+	#[must_use]
+	pub fn new(tag: impl Into<String>) -> Self {
+		Self {
+			tag: tag.into(),
+			namespace: None,
+			attrs: Vec::new(),
+			children: Vec::new(),
+		}
+	}
+
+	/// Creates a new SVG element in the W3C SVG namespace.
+	#[must_use]
+	pub fn svg_ns(tag: impl Into<String>) -> Self {
+		Self {
+			tag: tag.into(),
+			namespace: Some("http://www.w3.org/2000/svg"),
+			attrs: Vec::new(),
+			children: Vec::new(),
+		}
+	}
+
+	/// Sets or replaces attribute `name` with `value`.
+	#[must_use]
+	pub fn attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+		let name = name.into();
+		let value = value.into();
+		if let Some(existing) = self.attrs.iter_mut().find(|(k, _)| k == &name) {
+			existing.1 = Some(value);
+		} else {
+			self.attrs.push((name, Some(value)));
+		}
+		self
+	}
+
+	/// Sets attribute `name` when `value` is `Some`.
+	#[must_use]
+	pub fn attr_opt(self, name: impl Into<String>, value: Option<impl Into<String>>) -> Self {
+		match value {
+			Some(v) => self.attr(name, v),
+			None => self,
+		}
+	}
+
+	/// Sets a boolean attribute (`disabled`, `defer`, `async`, `nomodule`, etc.)
+	/// when `enabled` is `true`.
+	#[must_use]
+	pub fn bool_attr(mut self, name: impl Into<String>, enabled: bool) -> Self {
+		if enabled {
+			let name = name.into();
+			if !self.attrs.iter().any(|(k, _)| k == &name) {
+				self.attrs.push((name, None));
+			}
+		}
+		self
+	}
+
+	/// Sets the `id` attribute.
+	#[must_use]
+	pub fn id(self, id: impl Into<String>) -> Self {
+		self.attr("id", id)
+	}
+
+	/// Sets or appends to the `class` attribute.
+	#[must_use]
+	pub fn class(mut self, class: impl Into<String>) -> Self {
+		let class = class.into();
+		if class.is_empty() {
+			return self;
+		}
+		if let Some((_, Some(existing))) = self.attrs.iter_mut().find(|(k, _)| k == "class") {
+			if !existing.is_empty() {
+				existing.push(' ');
+			}
+			existing.push_str(&class);
+		} else {
+			self.attrs.push(("class".to_owned(), Some(class)));
+		}
+		self
+	}
+
+	/// Appends one child node.
+	#[must_use]
+	pub fn child(mut self, child: impl Into<HtmlNode>) -> Self {
+		self.children.push(child.into());
+		self
+	}
+
+	/// Appends an optional child node.
+	#[must_use]
+	pub fn child_opt(mut self, child: Option<impl Into<HtmlNode>>) -> Self {
+		if let Some(c) = child {
+			self.children.push(c.into());
+		}
+		self
+	}
+
+	/// Appends multiple child nodes.
+	#[must_use]
+	pub fn children(mut self, children: impl IntoIterator<Item = impl Into<HtmlNode>>) -> Self {
+		self.children.extend(children.into_iter().map(Into::into));
+		self
+	}
+
+	/// Appends an escaped text child.
+	#[must_use]
+	pub fn text(self, text: impl Into<String>) -> Self {
+		self.child(HtmlNode::Text(text.into()))
+	}
+
+	/// Appends explicitly trusted raw HTML.
+	#[must_use]
+	pub fn raw_html(self, html: RawHtml) -> Self {
+		self.child(HtmlNode::Raw(html))
+	}
+
+	/// Serializes this element into `out`.
+	pub fn write_html(&self, out: &mut String) {
+		out.push('<');
+		out.push_str(&self.tag);
+		for (name, value) in &self.attrs {
+			out.push(' ');
+			out.push_str(name);
+			if let Some(value) = value {
+				out.push_str("=\"");
+				write_escaped_attr(out, value);
+				out.push('"');
+			}
+		}
+		out.push('>');
+
+		if is_void_element(&self.tag) && self.namespace.is_none() {
+			return;
+		}
+
+		for child in &self.children {
+			child.write_html(out);
+		}
+
+		out.push_str("</");
+		out.push_str(&self.tag);
+		out.push('>');
+	}
+
+	/// Renders this element to an HTML `String`.
+	#[must_use]
+	pub fn to_html_string(&self) -> String {
+		let mut out = String::new();
+		self.write_html(&mut out);
+		out
+	}
+}
+
+macro_rules! html_tag_fn {
+	($($name:ident => $tag:literal),* $(,)?) => {
+		$(
+			#[doc = concat!("Creates a `<", $tag, ">` element.")]
+			#[must_use]
+			pub fn $name() -> HtmlElement {
+				HtmlElement::new($tag)
+			}
+		)*
+	};
+}
+
+html_tag_fn!(
+	html => "html",
+	head => "head",
+	body => "body",
+	title => "title",
+	meta => "meta",
+	link => "link",
+	style => "style",
+	script => "script",
+	div => "div",
+	span => "span",
+	p => "p",
+	a => "a",
+	button => "button",
+	section => "section",
+	main => "main",
+	header => "header",
+	footer => "footer",
+	nav => "nav",
+	aside => "aside",
+	article => "article",
+	h1 => "h1",
+	h2 => "h2",
+	h3 => "h3",
+	h4 => "h4",
+	h5 => "h5",
+	h6 => "h6",
+	ul => "ul",
+	ol => "ol",
+	li => "li",
+	form => "form",
+	input => "input",
+	textarea => "textarea",
+	select => "select",
+	option => "option",
+	label => "label",
+	img => "img",
+	code => "code",
+	pre => "pre",
+	strong => "strong",
+	em => "em",
+	br => "br",
+	hr => "hr",
+	table => "table",
+	thead => "thead",
+	tbody => "tbody",
+	tr => "tr",
+	th => "th",
+	td => "td",
+	noscript => "noscript",
+);
+
+/// Creates an `<svg>` element in the SVG namespace.
+#[must_use]
+pub fn svg() -> HtmlElement {
+	HtmlElement::svg_ns("svg")
+}
+
+/// Creates a `<path>` element in the SVG namespace.
+#[must_use]
+pub fn path() -> HtmlElement {
+	HtmlElement::svg_ns("path")
+}
+
+/// Configuration for emitting client loader and hydration scripts in an SSR
+/// document shell (replaces `LeptosOptions` + `HydrationScripts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellOptions {
+	/// Client bundle base name (e.g. `"my_app"` -> `/pkg/my_app.js` and
+	/// `/pkg/my_app_bg.wasm`).
+	pub output_name: String,
+	/// URL path prefix serving the compiled client package (default `"pkg"`).
+	pub site_pkg_dir: String,
+	/// Whether the client hydrates only `#[component(island)]` islands via
+	/// `hydrate_islands()` instead of the full document body.
+	pub islands: bool,
+	/// Optional Content-Security-Policy nonce added to inline `<script>` and
+	/// `<style>` elements.
+	pub csp_nonce: Option<String>,
+	/// Optional `lang` attribute on `<html>` (default `"en"`).
+	pub lang: String,
+}
+
+impl Default for ShellOptions {
+	fn default() -> Self {
+		Self {
+			output_name: String::from("app"),
+			site_pkg_dir: String::from("pkg"),
+			islands: false,
+			csp_nonce: None,
+			lang: String::from("en"),
+		}
+	}
+}
+
+impl ShellOptions {
+	/// Creates shell options for a client bundle named `output_name`.
+	#[must_use]
+	pub fn new(output_name: impl Into<String>) -> Self {
+		Self {
+			output_name: output_name.into(),
+			..Self::default()
+		}
+	}
+
+	/// Sets the URL path directory serving client assets (e.g. `"pkg"` or
+	/// `"admin/pkg"`).
+	#[must_use]
+	pub fn site_pkg_dir(mut self, dir: impl Into<String>) -> Self {
+		self.site_pkg_dir = dir.into();
+		self
+	}
+
+	/// Enables island-only partial hydration mode.
+	#[must_use]
+	pub const fn islands(mut self, islands: bool) -> Self {
+		self.islands = islands;
+		self
+	}
+
+	/// Sets a Content-Security-Policy nonce attached to inline `<script>` and
+	/// `<style>` elements.
+	#[must_use]
+	pub fn csp_nonce(mut self, nonce: impl Into<String>) -> Self {
+		self.csp_nonce = Some(nonce.into());
+		self
+	}
+
+	/// Sets `<html lang="...">`.
+	#[must_use]
+	pub fn lang(mut self, lang: impl Into<String>) -> Self {
+		self.lang = lang.into();
+		self
+	}
+
+	/// Builds the `<link rel="modulepreload">`, `<link rel="preload" as="fetch">`,
+	/// and `<script type="module">` bootstrap loader tags for this bundle.
+	#[must_use]
+	pub fn hydration_scripts(&self) -> HtmlNode {
+		let pkg = self.site_pkg_dir.trim_matches('/');
+		let prefix = if pkg.is_empty() {
+			String::new()
+		} else {
+			format!("/{pkg}")
+		};
+		let js_url = format!("{prefix}/{}.js", self.output_name);
+		let wasm_url = format!("{prefix}/{}_bg.wasm", self.output_name);
+		let entry_fn = if self.islands {
+			"hydrate_islands"
+		} else {
+			"hydrate"
+		};
+
+		let preload_js = link()
+			.attr("rel", "modulepreload")
+			.attr("href", &js_url)
+			.attr_opt("nonce", self.csp_nonce.as_deref());
+
+		let preload_wasm = link()
+			.attr("rel", "preload")
+			.attr("href", &wasm_url)
+			.attr("as", "fetch")
+			.attr("type", "application/wasm")
+			.attr("crossorigin", "");
+
+		let boot_code = format!(
+			"import init, {{ {entry_fn} }} from '{js_url}';\
+			 init({{ module_or_path: '{wasm_url}' }}).then(() => {{ if (typeof {entry_fn} === 'function') {entry_fn}(); }});",
+		);
+		let boot_script = script()
+			.attr("type", "module")
+			.attr_opt("nonce", self.csp_nonce.as_deref())
+			.raw_html(RawHtml::trusted(boot_code));
+
+		HtmlNode::Fragment(vec![
+			preload_js.into(),
+			preload_wasm.into(),
+			boot_script.into(),
+		])
+	}
+}
+
+/// Document `<head>` metadata collected during SSR or updated live in the
+/// browser (replaces `leptos_meta`).
+#[derive(Clone, Default)]
+pub struct MetaContext {
+	inner: Arc<Mutex<MetaState>>,
+}
+
+#[derive(Default, Debug)]
+struct MetaState {
+	title: Option<String>,
+	metas: Vec<(String, String)>,
+	links: Vec<HtmlElement>,
+	html_attrs: Vec<(String, String)>,
+	body_class: Option<String>,
+	extra_head: Vec<HtmlNode>,
+}
+
+impl std::fmt::Debug for MetaContext {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("MetaContext")
+			.field("state", &*self.inner.lock())
+			.finish()
+	}
+}
+
+impl MetaContext {
+	/// Creates an empty [`MetaContext`].
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Installs a fresh [`MetaContext`] on the current reactive owner and
+	/// returns it.
+	#[must_use]
+	pub fn provide() -> Self {
+		let ctx = Self::new();
+		provide_context(ctx.clone());
+		ctx
+	}
+
+	/// Returns the active [`MetaContext`] on the current owner, if provided.
+	#[must_use]
+	pub fn current() -> Option<Self> {
+		use_context::<Self>()
+	}
+
+	/// Sets the document `<title>`.
+	///
+	/// On `wasm32`, also updates `document.title` immediately.
+	pub fn set_title(&self, title: impl Into<String>) {
+		let title = title.into();
+		#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+		if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+			doc.set_title(&title);
+		}
+		self.inner.lock().title = Some(title);
+	}
+
+	/// Sets or replaces a `<meta name="..." content="...">` tag.
+	pub fn set_meta(&self, name: impl Into<String>, content: impl Into<String>) {
+		let name = name.into();
+		let content = content.into();
+		let mut state = self.inner.lock();
+		if let Some(existing) = state.metas.iter_mut().find(|(k, _)| k == &name) {
+			existing.1 = content;
+		} else {
+			state.metas.push((name, content));
+		}
+	}
+
+	/// Adds a `<link ...>` tag to `<head>`.
+	pub fn add_link(&self, link_el: HtmlElement) {
+		self.inner.lock().links.push(link_el);
+	}
+
+	/// Sets an attribute on `<html>` (such as `class` or `data-theme`).
+	pub fn set_html_attr(&self, name: impl Into<String>, value: impl Into<String>) {
+		let name = name.into();
+		let value = value.into();
+		let mut state = self.inner.lock();
+		if let Some(existing) = state.html_attrs.iter_mut().find(|(k, _)| k == &name) {
+			existing.1 = value;
+		} else {
+			state.html_attrs.push((name, value));
+		}
+	}
+
+	/// Sets the `class` attribute on `<body>`.
+	pub fn set_body_class(&self, class: impl Into<String>) {
+		self.inner.lock().body_class = Some(class.into());
+	}
+
+	/// Appends an arbitrary custom node into `<head>`.
+	pub fn add_head_node(&self, node: impl Into<HtmlNode>) {
+		self.inner.lock().extra_head.push(node.into());
+	}
+
+	/// Returns the current title, if set.
+	#[must_use]
+	pub fn title(&self) -> Option<String> {
+		self.inner.lock().title.clone()
+	}
+
+	/// Returns extra `<html>` attributes collected so far.
+	#[must_use]
+	pub fn html_attrs(&self) -> Vec<(String, String)> {
+		self.inner.lock().html_attrs.clone()
+	}
+
+	/// Returns the `<body>` class if set.
+	#[must_use]
+	pub fn body_class(&self) -> Option<String> {
+		self.inner.lock().body_class.clone()
+	}
+
+	/// Renders all collected `<head>` tags into `out`.
+	pub fn write_head_tags(&self, out: &mut String) {
+		let state = self.inner.lock();
+		if let Some(t) = &state.title {
+			let _ = write!(out, "<title>");
+			write_escaped_text(out, t);
+			out.push_str("</title>");
+		}
+		for (name, content) in &state.metas {
+			meta()
+				.attr("name", name)
+				.attr("content", content)
+				.write_html(out);
+		}
+		for link_el in &state.links {
+			link_el.write_html(out);
+		}
+		for extra in &state.extra_head {
+			extra.write_html(out);
+		}
+	}
+}
+
+/// Convenience helper: sets the active document title via [`MetaContext`].
+pub fn set_title(title: impl Into<String>) {
+	if let Some(ctx) = MetaContext::current() {
+		ctx.set_title(title);
+	}
+}
+
+/// Convenience helper: sets a `<meta name="..." content="...">` tag via
+/// [`MetaContext`].
+pub fn set_meta(name: impl Into<String>, content: impl Into<String>) {
+	if let Some(ctx) = MetaContext::current() {
+		ctx.set_meta(name, content);
+	}
+}

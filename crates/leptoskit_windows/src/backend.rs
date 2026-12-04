@@ -648,16 +648,14 @@ impl Widget {
 		// An overlay's own frame goes in its popup window while it is open,
 		// and waits in the parking window while it is not.
 		let physical_parent = match (&self.shell, self.this.upgrade()) {
-			(Some(shell), Some(this)) => {
-				match shell.arrange(&this) {
-					Some((window, offset_x, offset_y)) => {
-						x = offset_x + left;
-						y = offset_y + top;
-						window
-					}
-					None => self.parking,
+			(Some(shell), Some(this)) => match shell.arrange(&this) {
+				Some((window, offset_x, offset_y)) => {
+					x = offset_x + left;
+					y = offset_y + top;
+					window
 				}
-			}
+				None => self.parking,
+			},
 			_ => physical_parent,
 		};
 
@@ -1757,49 +1755,47 @@ impl NativeBackend for WindowsBackend {
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
 		let _suppressed = self.sink.suppress();
 		let (composition, frame, control, document) = create_windows(self.parking, kind);
-		let widget = Rc::new_cyclic(|this| {
-			Widget {
-				id,
-				kind,
-				frame,
-				composition,
-				control,
-				document,
-				props: RefCell::default(),
-				parent: RefCell::default(),
-				children: RefCell::default(),
-				layout: Cell::new([0.0; 4]),
-				composition_bounds: Cell::new([0.0; 4]),
-				scroll: Cell::new([0; 2]),
-				extent: Cell::new([0; 2]),
-				animating: Cell::new(false),
-				phase: Cell::new(0),
-				pushed: Cell::new(false),
-				alive: Cell::new(true),
-				frame_alive: Cell::new(true),
-				control_alive: Cell::new(control.is_some()),
-				document_alive: Cell::new(document.is_some()),
-				composition_alive: Cell::new(true),
-				destroying: Cell::new(false),
-				detached: Cell::new(false),
-				dark: Cell::new(self.dark),
-				font: RefCell::new(Font::new(props.text_style(), self.dpi.get() as f32 / 96.0)),
-				brush: RefCell::new(Brush::new(Color::rgba(255, 255, 255, 255))),
-				image: RefCell::default(),
-				rive: RefCell::default(),
-				image_error: RefCell::default(),
-				vector: RefCell::default(),
-				sink: Rc::clone(&self.sink),
-				host: Rc::clone(&self.host),
-				dpi: Rc::clone(&self.dpi),
-				parking: self.parking,
-				decorative_annotation: Cell::new(false),
-				group_annotated: Cell::new(false),
-				repaint_group: Cell::new(false),
-				accessibility: self.accessibility.clone(),
-				shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
-				this: this.clone(),
-			}
+		let widget = Rc::new_cyclic(|this| Widget {
+			id,
+			kind,
+			frame,
+			composition,
+			control,
+			document,
+			props: RefCell::default(),
+			parent: RefCell::default(),
+			children: RefCell::default(),
+			layout: Cell::new([0.0; 4]),
+			composition_bounds: Cell::new([0.0; 4]),
+			scroll: Cell::new([0; 2]),
+			extent: Cell::new([0; 2]),
+			animating: Cell::new(false),
+			phase: Cell::new(0),
+			pushed: Cell::new(false),
+			alive: Cell::new(true),
+			frame_alive: Cell::new(true),
+			control_alive: Cell::new(control.is_some()),
+			document_alive: Cell::new(document.is_some()),
+			composition_alive: Cell::new(true),
+			destroying: Cell::new(false),
+			detached: Cell::new(false),
+			dark: Cell::new(self.dark),
+			font: RefCell::new(Font::new(props.text_style(), self.dpi.get() as f32 / 96.0)),
+			brush: RefCell::new(Brush::new(Color::rgba(255, 255, 255, 255))),
+			image: RefCell::default(),
+			rive: RefCell::default(),
+			image_error: RefCell::default(),
+			vector: RefCell::default(),
+			sink: Rc::clone(&self.sink),
+			host: Rc::clone(&self.host),
+			dpi: Rc::clone(&self.dpi),
+			parking: self.parking,
+			decorative_annotation: Cell::new(false),
+			group_annotated: Cell::new(false),
+			repaint_group: Cell::new(false),
+			accessibility: self.accessibility.clone(),
+			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
+			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);
 		install_subclass(&widget, composition, false);
@@ -1983,12 +1979,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			NativeKind::PasswordInput => Some((w!("EDIT"), (ES_AUTOHSCROLL | ES_PASSWORD) as u32)),
 			// A multi-line edit wraps at its width, scrolls vertically, and
 			// keeps Enter for a new line.
-			NativeKind::TextArea => {
-				Some((
-					w!("EDIT"),
-					(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0,
-				))
-			}
+			NativeKind::TextArea => Some((
+				w!("EDIT"),
+				(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0,
+			)),
 			NativeKind::Slider => Some((TRACKBAR_CLASSW, TBS_HORZ | TBS_NOTICKS)),
 			NativeKind::LinearProgressIndicator => Some((PROGRESS_CLASSW, PBS_SMOOTH)),
 			_ => None,
@@ -2123,20 +2117,18 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 			ROLE_SYSTEM_STATICTEXT
 		}
 		Some(Role::Img) => ROLE_SYSTEM_GRAPHIC,
-		_ => {
-			match kind {
-				NativeKind::Image
-				| NativeKind::Vector
-				| NativeKind::Rive
-				| NativeKind::Scene3d
-				| NativeKind::Video
-				| NativeKind::Camera
-				| NativeKind::Map
-				| NativeKind::LivePhoto => ROLE_SYSTEM_GRAPHIC,
-				NativeKind::ActivityIndicator => ROLE_SYSTEM_ANIMATION,
-				_ => ROLE_SYSTEM_GROUPING,
-			}
-		}
+		_ => match kind {
+			NativeKind::Image
+			| NativeKind::Vector
+			| NativeKind::Rive
+			| NativeKind::Scene3d
+			| NativeKind::Video
+			| NativeKind::Camera
+			| NativeKind::Map
+			| NativeKind::LivePhoto => ROLE_SYSTEM_GRAPHIC,
+			NativeKind::ActivityIndicator => ROLE_SYSTEM_ANIMATION,
+			_ => ROLE_SYSTEM_GROUPING,
+		},
 	}
 }
 

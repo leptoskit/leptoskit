@@ -7,7 +7,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "A"                                          #f4efe8 on #251e30 14.05
 "Acme"                                       #f4efe8 on #1d1726 15.26
 "Switch"                                     #c9c0d0 on #1d1726  9.92
-"Filter projects"                            #9d93a8 on #1d1726  5.96
+"Filter projects"                            #c9c0d0 on #1d1726  9.92
 "/"                                          #9d93a8 on #1d1726  5.96
 "Projects"                                   #c9c0d0 on #1d1726  9.92
 "PROJECTS"                                   #9d93a8 on #1d1726  5.96
@@ -22,7 +22,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Payment and invoices"                       #f4efe8 on #1d1726 15.26
 "Spend cap"                                  #f4efe8 on #1d1726 15.26
 "$50.00 of usage a month beyond the plan,"   #f4efe8 on #1d1726 15.26
-"New cap, in USD"                            #9d93a8 on #1d1726  5.96
+"New cap, in USD"                            #c9c0d0 on #1d1726  9.92
 "Set cap"                                    #f4efe8 on #1d1726 15.26
 "November 2026 so far"                       #f4efe8 on #1d1726 15.26
 "build_minutes_linux"                        #f4efe8 on #1d1726 15.26

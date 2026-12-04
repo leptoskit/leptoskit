@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_rpc"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["web-programming", "gui"]
 edition.workspace = true
@@ -85,9 +85,6 @@ trybuild = { workspace = true }
 default = ["browser"]
 # Backoff timers in the browser: `setTimeout` through leptoskit_query.
 browser = ["leptoskit_query/browser"]
-# leptos's `nightly` feature, for its macro and renderer. Requires a nightly
-# compiler; a no-op on stable.
-nightly = ["leptos/nightly"]
 # The server side of `#[api]`: registers the function descriptions and exports
 # the spec. Enable it from the app's own `ssr` feature, next to `leptos/ssr`.
 ssr = [

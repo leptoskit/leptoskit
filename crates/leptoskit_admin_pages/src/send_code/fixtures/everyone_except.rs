@@ -1,0 +1,30 @@
+call_as_app(leptoskit_notifications::Send {
+    idempotency_key: "terms-v2-reminder".into(),
+    spec: leptoskit_notifications::SendSpec {
+        category: "account".into(),
+        title: "Terms of service changed".into(),
+        body: "A reminder: the new terms take effect next week.".into(),
+        data: None,
+        visible_at: None,
+        expires_at: None,
+        options: leptoskit_notifications::MessageOptions {
+            kind: leptoskit_notifications::MessageKind::Notification,
+            priority: None,
+            image: None,
+            sound: None,
+            badge: None,
+            link: None,
+            collapse_key: None,
+            push_ttl: None,
+            android: None,
+            apple: None,
+            web: None,
+        },
+        variants: std::collections::BTreeMap::new(),
+        local_time: None,
+        label: None,
+    },
+    target: leptoskit_notifications::SendTarget::EveryoneExcept("'terms.accepted' in topics || user.plan == 'free'".into()),
+    validate_only: false,
+})
+.await?

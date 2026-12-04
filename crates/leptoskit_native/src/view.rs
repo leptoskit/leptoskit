@@ -296,6 +296,77 @@ pub mod __private {
 			self.0
 		}
 	}
+
+	/// Finishes a `#[derive(Props)]` builder, either returning the props struct
+	/// itself ([`IdentityFinisher`]) or invoking a `#[component]` function to
+	/// produce an [`Element`].
+	pub trait PropFinisher<P> {
+		/// Output produced by `.build()`.
+		type Output;
+
+		/// Consumes the completed props struct.
+		fn finish(self, props: P) -> Self::Output;
+	}
+
+	/// Default finisher used by `MyProps::builder()`, returning `MyProps`.
+	#[derive(Clone, Copy, Debug, Default)]
+	pub struct IdentityFinisher;
+
+	impl<P> PropFinisher<P> for IdentityFinisher {
+		type Output = P;
+
+		#[inline]
+		fn finish(self, props: P) -> P {
+			props
+		}
+	}
+
+	/// Implemented by structs deriving `#[derive(Props)]` (and `#[slot]`
+	/// structs) so a `#[component]` taking `props: MyProps` can expose
+	/// `Component::builder()` without duplicating field setters.
+	pub trait Props: Sized {
+		/// Builder type parameterized by its finisher `F`.
+		type Builder<F>;
+
+		/// Starts building `Self` with the given finisher.
+		fn builder_with<F>(finisher: F) -> Self::Builder<F>;
+	}
+
+	/// Marker trait implemented by `#[slot]` structs.
+	pub trait Slot: Props {}
+
+	/// Builder slot helper for `children: Children` / `Fragment` fields,
+	/// allowing repeated `.child(...)` and `.children(...)` calls while still
+	/// enforcing required `children` at compile time.
+	pub trait ChildSlot {
+		/// Appends `child` into this slot, transitioning `()` or `(Fragment,)`
+		/// into `(Fragment,)`.
+		fn push_child(self, child: impl super::IntoChildren) -> (super::Fragment,);
+	}
+
+	impl ChildSlot for () {
+		#[inline]
+		fn push_child(self, child: impl super::IntoChildren) -> (super::Fragment,) {
+			(super::Fragment::new().with(child),)
+		}
+	}
+
+	impl ChildSlot for (super::Fragment,) {
+		#[inline]
+		fn push_child(self, child: impl super::IntoChildren) -> (super::Fragment,) {
+			(self.0.with(child),)
+		}
+	}
+
+	/// Wraps a `#[component(island)]` element with island boundary metadata.
+	///
+	/// Currently returns `element` untouched on native/SSR targets until the
+	/// direct web renderer attaches `<leptoskit-island>` hydration boundaries.
+	#[inline]
+	pub fn island_element(name: &'static str, lazy: bool, element: Element) -> Element {
+		let _ = (name, lazy);
+		element
+	}
 }
 
 #[cfg(test)]

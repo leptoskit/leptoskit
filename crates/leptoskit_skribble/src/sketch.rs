@@ -36,14 +36,14 @@ use crate::ink::with_class;
 /// use leptoskit_skribble::Shape;
 /// use leptoskit_skribble::Sketch;
 ///
-/// let arrow = view! {
-/// 	<Sketch
-/// 		width=120.0
-/// 		height=60.0
-/// 		shapes=vec![Shape::curve([(4.0, 50.0), (40.0, 10.0), (80.0, 40.0), (116.0, 12.0)]).with_arrowhead()]
-/// 		label="Points to the sign-up form"
-/// 	/>
-/// };
+/// let arrow = Sketch::builder()
+/// 	.width(120.0)
+/// 	.height(60.0)
+/// 	.shapes(vec![
+/// 		Shape::curve([(4.0, 50.0), (40.0, 10.0), (80.0, 40.0), (116.0, 12.0)]).with_arrowhead(),
+/// 	])
+/// 	.label("Points to the sign-up form")
+/// 	.build();
 /// assert_eq!(arrow.props.accessibility_label.as_deref(), Some("Points to the sign-up form"));
 /// ```
 #[component]

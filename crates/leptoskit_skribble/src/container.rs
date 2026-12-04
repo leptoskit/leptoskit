@@ -30,11 +30,10 @@ pub(crate) fn inked(ink: Ink, layout: &str, class: Option<String>, children: Chi
 /// use leptoskit::prelude::*;
 /// use leptoskit_skribble::SkribblePage;
 ///
-/// let page = view! {
-/// 	<SkribblePage class="gap-6 p-6">
-/// 		<Text class="text-2xl font-bold">"Sketchbook"</Text>
-/// 	</SkribblePage>
-/// };
+/// let page = SkribblePage::builder()
+/// 	.class("gap-6 p-6")
+/// 	.children(Fragment::new().with(Text("Sketchbook").class("text-2xl font-bold")))
+/// 	.build();
 /// assert_eq!(page.text_content(), "Sketchbook");
 /// ```
 #[component]
@@ -69,11 +68,11 @@ pub fn SkribblePage(
 /// use leptoskit_skribble::FillStyle;
 /// use leptoskit_skribble::WiredBox;
 ///
-/// let tier = view! {
-/// 	<WiredBox seed=4 fill_style=FillStyle::Hachure>
-/// 		<Text>"Pro"</Text>
-/// 	</WiredBox>
-/// };
+/// let tier = WiredBox::builder()
+/// 	.seed(4)
+/// 	.fill_style(FillStyle::Hachure)
+/// 	.children(Fragment::new().with(Text("Pro")))
+/// 	.build();
 /// assert_eq!(tier.text_content(), "Pro");
 /// ```
 #[component]

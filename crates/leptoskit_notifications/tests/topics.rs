@@ -325,7 +325,7 @@ async fn a_topic_send_reaches_more_than_one_batch_exactly_once() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = \
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
 		 'to-everyone-who-asked'",
 	)
 	.await;
@@ -439,8 +439,8 @@ async fn a_replayed_fanout_writes_no_duplicates() {
 	service
 		.db
 		.fetch(Statement {
-			sql: "UPDATE sends SET state = 'fanning_out', cursor = NULL WHERE idempotency_key = \
-			      'replayed'"
+			sql: "UPDATE notification_sends SET state = 'fanning_out', cursor = NULL WHERE \
+				 idempotency_key = 'replayed'"
 				.into(),
 			args: Vec::new(),
 		})
@@ -453,7 +453,8 @@ async fn a_replayed_fanout_writes_no_duplicates() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*), count(DISTINCT person) FROM notifications WHERE send_key = 'replayed'",
+		"SELECT count(*), count(DISTINCT person) FROM notification_messages WHERE send_key = \
+		 'replayed'",
 	)
 	.await;
 	assert_eq!(
@@ -496,7 +497,7 @@ async fn cancelling_mid_fanout_stops_the_rest() {
 	service.run_step("stopped", 0).await;
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'stopped'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'stopped'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "500", "one batch delivered");
@@ -517,7 +518,7 @@ async fn cancelling_mid_fanout_stops_the_rest() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'stopped'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'stopped'",
 	)
 	.await;
 	assert_eq!(
@@ -860,7 +861,7 @@ async fn validate_only_counts_and_writes_nothing() {
 	.await;
 	assert_eq!(status, 400);
 
-	for table in ["notifications", "sends"] {
+	for table in ["notification_messages", "notification_sends"] {
 		let stored = rows(&service, &format!("SELECT count(*) FROM {table}")).await;
 		assert_eq!(text(&stored[0][0]), "0", "{table} stayed empty");
 	}
@@ -930,7 +931,7 @@ async fn a_topic_send_is_idempotent_by_key_and_intent() {
 
 	let stored = rows(
 		&service,
-		"SELECT count(*) FROM notifications WHERE send_key = 'idempotent-topic'",
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'idempotent-topic'",
 	)
 	.await;
 	assert_eq!(text(&stored[0][0]), "2", "nothing was written twice");
@@ -978,13 +979,13 @@ async fn each_step_wakes_only_its_own_batch() {
 	let progress = settled(&service, "woken").await;
 	assert_eq!(progress.delivered, 1_100, "{progress:?}");
 	assert_eq!(
-		engine::count(&service.db, "SELECT count(*) FROM wakes").await,
+		engine::count(&service.db, "SELECT count(*) FROM notification_wakes").await,
 		1_100,
 		"everyone the send reached is woken"
 	);
 	let writes = engine::count(
 		&service.db,
-		"SELECT count(*) FROM live_changes WHERE table_name = 'wakes'",
+		"SELECT count(*) FROM live_changes WHERE table_name = 'notification_wakes'",
 	)
 	.await;
 	assert!(
@@ -1073,7 +1074,7 @@ async fn stored_values_that_would_overflow_are_refused_up_front() {
 		}
 	}
 
-	for table in ["notifications", "sends"] {
+	for table in ["notification_messages", "notification_sends"] {
 		let stored = rows(&service, &format!("SELECT count(*) FROM {table}")).await;
 		assert_eq!(text(&stored[0][0]), "0", "{table} stayed empty");
 	}

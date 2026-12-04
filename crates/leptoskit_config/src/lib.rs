@@ -561,11 +561,9 @@ fn validate_theme_color_value(value: &str) -> Result<(), String> {
 			}
 		}
 
-		value => {
-			Err(format!(
-				"unsupported color `{value}`; use hex, black, white, or transparent"
-			))
-		}
+		value => Err(format!(
+			"unsupported color `{value}`; use hex, black, white, or transparent"
+		)),
 	}
 }
 
@@ -916,13 +914,11 @@ pub fn launch_colour(colour: &str) -> Option<[u8; 3]> {
 	let channel = |text: &str| u8::from_str_radix(text, 16).ok();
 
 	match digits.len() {
-		6 => {
-			Some([
-				channel(&digits[0..2])?,
-				channel(&digits[2..4])?,
-				channel(&digits[4..6])?,
-			])
-		}
+		6 => Some([
+			channel(&digits[0..2])?,
+			channel(&digits[2..4])?,
+			channel(&digits[4..6])?,
+		]),
 		3 => {
 			let mut rgb = [0; 3];
 
@@ -1128,8 +1124,7 @@ pub struct FormatConfig {
 	/// How elements without children are closed.
 	pub closing_tags: ClosingTags,
 	/// The rustfmt toolchain that formats the Rust around and inside markup:
-	/// `nightly` by default, so unstable `rustfmt.toml` options apply,
-	/// `stable`, or any installed rustup toolchain name.
+	/// `stable` by default, or any installed rustup toolchain name.
 	pub rustfmt_toolchain: String,
 }
 
@@ -1148,7 +1143,7 @@ impl Default for FormatConfig {
 			.to_vec(),
 			attribute_braces: AttributeBraces::default(),
 			closing_tags: ClosingTags::default(),
-			rustfmt_toolchain: "nightly".to_owned(),
+			rustfmt_toolchain: "stable".to_owned(),
 		}
 	}
 }
@@ -1174,19 +1169,15 @@ impl FormatConfig {
 			format: FormatConfig,
 		}
 
-		let raw = std::fs::read_to_string(path).map_err(|source| {
-			ConfigError::Read {
-				path: path.to_owned(),
-				source,
-			}
+		let raw = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+			path: path.to_owned(),
+			source,
 		})?;
 		toml::from_str::<Document>(&raw)
 			.map(|document| document.format)
-			.map_err(|source| {
-				ConfigError::Parse {
-					path: path.to_owned(),
-					source,
-				}
+			.map_err(|source| ConfigError::Parse {
+				path: path.to_owned(),
+				source,
 			})
 	}
 }
@@ -1227,7 +1218,7 @@ pub enum ClosingTags {
 ///
 /// ```toml
 /// [lint]
-/// markup = "view"
+/// markup = "builder"
 /// exclude = ["tests/fixtures/**"]
 ///
 /// [lint.rules]
@@ -1275,11 +1266,9 @@ impl LintConfig {
 	/// Returns an error when the file cannot be read, is not valid TOML, or
 	/// its `[lint]` table holds an unknown key or value.
 	pub fn load_from_file(path: &Path) -> Result<Self, ConfigError> {
-		let raw = std::fs::read_to_string(path).map_err(|source| {
-			ConfigError::Read {
-				path: path.to_owned(),
-				source,
-			}
+		let raw = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+			path: path.to_owned(),
+			source,
 		})?;
 		let target = std::env::var("LEPTOSKIT_APP_TARGET").ok();
 		application::lint_config(&raw, path, target.as_deref())
@@ -1291,10 +1280,10 @@ impl LintConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MarkupStyle {
-	/// Markup in `view!`: `view! { <Text class="p-4">"Hi"</Text> }`.
-	#[default]
+	/// Legacy markup in `view!` (kept for backwards-compatible config parsing).
 	View,
 	/// Builder calls: `Text("Hi").class("p-4")`.
+	#[default]
 	Builder,
 	/// Either, mixed freely.
 	Any,
@@ -1415,7 +1404,9 @@ pub struct BuildConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct BundleConfig {
-	/// How hard release builds optimize the wasm client for size.
+	/// How hard release builds optimize the wasm client for size. A native
+	/// app's guest compiles for speed whatever this says, because the
+	/// interpreter that runs it executes size-optimized code far slower.
 	pub optimize: Optimize,
 	/// The cargo profile release builds compile the wasm client with, in
 	/// place of the one [`optimize`](Self::optimize) picks: the escape hatch
@@ -2300,8 +2291,7 @@ fn capability_identifier(value: &str) -> bool {
 			character.is_ascii_lowercase()
 				|| character.is_ascii_digit()
 				|| matches!(character, '-' | '_' | '.')
-		})
-		&& !value.split('.').any(str::is_empty)
+		}) && !value.split('.').any(str::is_empty)
 }
 
 /// What a native build does with a selected plugin that has no
@@ -3218,6 +3208,18 @@ pub struct AuthConfig {
 	/// address in, such as `fly-client-ip`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub client_ip_header: Option<String>,
+	/// The edge network in front of the server whose headers say roughly
+	/// where each request came from, for the list of devices. Only name one
+	/// that always sets them.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub location_headers: Option<AuthLocationHeaders>,
+	/// Whether a sign-in from a device the account hasn't used, on a
+	/// network it hasn't used, emails the account. On by default.
+	pub new_sign_in_email: bool,
+	/// Whether people may delete their own account, from the account
+	/// page. On by default, as app stores require; administrators can
+	/// delete accounts either way.
+	pub account_deletion: bool,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3449,6 +3451,45 @@ pub struct AuthProviderConfig {
 	/// through your own site for an admin app. Off by default.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub userinfo: bool,
+	/// Which of its addresses count as the person's own, joining a new
+	/// account already confirmed; any other is confirmed with a code first.
+	/// Defaults to `authoritative` for Google and Apple, and `never` for
+	/// every other provider.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub email_trust: Option<AuthEmailTrust>,
+}
+
+/// An edge network whose headers say roughly where a request came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthLocationHeaders {
+	/// Cloudflare's `cf-ipcity` (from its "Add visitor location headers"
+	/// managed transform) and `cf-ipcountry`.
+	Cloudflare,
+	/// Vercel's `x-vercel-ip-city` and `x-vercel-ip-country`.
+	Vercel,
+	/// Amazon's `cloudfront-viewer-city` and
+	/// `cloudfront-viewer-country`, once an origin request policy includes
+	/// them.
+	Cloudfront,
+}
+
+/// Which of a sign-in provider's addresses count as the person's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthEmailTrust {
+	/// Only addresses it hosts itself and says it checked: Gmail and Google
+	/// Workspace addresses at Google, iCloud and Hide My Email addresses at
+	/// Apple. Only `google` and `apple` have this.
+	Authoritative,
+	/// Any address it says it checked, with its `email_verified` flag (or
+	/// Microsoft's `xms_edov`), even one it checked only when the account
+	/// was made.
+	Verified,
+	/// None.
+	Never,
 }
 
 impl AuthProviderConfig {
@@ -3518,6 +3559,16 @@ impl AuthProviderConfig {
 			));
 		}
 
+		if self.email_trust == Some(AuthEmailTrust::Authoritative)
+			&& !matches!(kind.as_str(), "google" | "apple")
+		{
+			return Some(format!(
+				"auth.providers.{id}.email_trust = \"authoritative\" is only for google and \
+				 apple, which host the addresses they vouch for; use \"verified\" to believe \
+				 {kind}'s flag"
+			));
+		}
+
 		if self.api_version.is_some() && kind != "facebook" {
 			return Some(format!(
 				"auth.providers.{id}.api_version is only for facebook"
@@ -3525,14 +3576,12 @@ impl AuthProviderConfig {
 		}
 
 		if let Some(problem) = match kind.as_str() {
-			"apple" => {
-				missing(&[
-					("client_id_env", &self.client_id_env),
-					("team_id_env", &self.team_id_env),
-					("key_id_env", &self.key_id_env),
-					("private_key_env", &self.private_key_env),
-				])
-			}
+			"apple" => missing(&[
+				("client_id_env", &self.client_id_env),
+				("team_id_env", &self.team_id_env),
+				("key_id_env", &self.key_id_env),
+				("private_key_env", &self.private_key_env),
+			]),
 			"oidc" | "gitlab" => {
 				if (kind == "oidc" || self.issuer.is_some()) && !secure {
 					return Some(format!(
@@ -3549,8 +3598,7 @@ impl AuthProviderConfig {
 					number.split_once('.').is_some_and(|(major, minor)| {
 						[major, minor].iter().all(|part| {
 							!part.is_empty()
-								&& part.len() <= 3
-								&& part.bytes().all(|byte| byte.is_ascii_digit())
+								&& part.len() <= 3 && part.bytes().all(|byte| byte.is_ascii_digit())
 						})
 					})
 				});
@@ -3567,19 +3615,15 @@ impl AuthProviderConfig {
 				])
 			}
 
-			kind if AUTH_PROVIDER_KINDS.contains(&kind) => {
-				missing(&[
-					("client_id_env", &self.client_id_env),
-					("client_secret_env", &self.client_secret_env),
-				])
-			}
+			kind if AUTH_PROVIDER_KINDS.contains(&kind) => missing(&[
+				("client_id_env", &self.client_id_env),
+				("client_secret_env", &self.client_secret_env),
+			]),
 
-			kind => {
-				Some(format!(
-					"auth.providers.{id}.kind `{kind}` isn't oidc or a built-in provider: {}",
-					AUTH_PROVIDER_KINDS.join(", ")
-				))
-			}
+			kind => Some(format!(
+				"auth.providers.{id}.kind `{kind}` isn't oidc or a built-in provider: {}",
+				AUTH_PROVIDER_KINDS.join(", ")
+			)),
 		} {
 			return Some(problem);
 		}
@@ -3602,6 +3646,9 @@ impl Default for AuthConfig {
 			origin: None,
 			keys_env: "AUTH_ENCRYPTION_KEYS".to_owned(),
 			client_ip_header: None,
+			location_headers: None,
+			new_sign_in_email: true,
+			account_deletion: true,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,
@@ -4133,11 +4180,9 @@ impl LeptoskitConfig {
 	/// [`validate`](Self::validate) rejects it.
 	pub fn load_from(dir: &Path) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
-		let raw = std::fs::read_to_string(&path).map_err(|source| {
-			ConfigError::Read {
-				path: path.clone(),
-				source,
-			}
+		let raw = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
+			path: path.clone(),
+			source,
 		})?;
 		Self::from_toml(&raw, dir)
 	}
@@ -4155,22 +4200,16 @@ impl LeptoskitConfig {
 	/// As [`load_from`](Self::load_from), except for reading the file.
 	pub fn from_toml(raw: &str, dir: &Path) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
-		let config: Self = toml::from_str(raw).map_err(|source| {
-			match moved_key(raw) {
-				Some((from, to)) => {
-					ConfigError::MovedKey {
-						path: path.clone(),
-						from,
-						to,
-					}
-				}
-				None => {
-					ConfigError::Parse {
-						path: path.clone(),
-						source,
-					}
-				}
-			}
+		let config: Self = toml::from_str(raw).map_err(|source| match moved_key(raw) {
+			Some((from, to)) => ConfigError::MovedKey {
+				path: path.clone(),
+				from,
+				to,
+			},
+			None => ConfigError::Parse {
+				path: path.clone(),
+				source,
+			},
 		})?;
 		let config = config.with_defaults_from(dir);
 		config.validate()?;

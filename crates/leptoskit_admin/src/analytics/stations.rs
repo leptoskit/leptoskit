@@ -173,12 +173,10 @@ fn wire_value(value: &serde_json::Value) -> wire::Value {
 	match value {
 		serde_json::Value::Null => wire::Value::Null,
 		serde_json::Value::Bool(flag) => wire::Value::Bool(*flag),
-		serde_json::Value::Number(number) => {
-			number.as_i64().map_or_else(
-				|| wire::Value::Float(number.as_f64().unwrap_or(0.0)),
-				wire::Value::Int,
-			)
-		}
+		serde_json::Value::Number(number) => number.as_i64().map_or_else(
+			|| wire::Value::Float(number.as_f64().unwrap_or(0.0)),
+			wire::Value::Int,
+		),
 		serde_json::Value::String(text) => wire::Value::Text(text.clone()),
 		other => wire::Value::Text(other.to_string()),
 	}
@@ -209,15 +207,13 @@ pub(crate) fn weigh(sample: &EventRow, fields: Option<&[(String, String)]>) -> (
 				properties: Vec::new(),
 			}
 		}
-		None => {
-			wire::Body::Event {
-				name: sample.name.clone(),
-				properties: properties
-					.iter()
-					.map(|(key, value)| (key.clone(), wire_value(value)))
-					.collect(),
-			}
-		}
+		None => wire::Body::Event {
+			name: sample.name.clone(),
+			properties: properties
+				.iter()
+				.map(|(key, value)| (key.clone(), wire_value(value)))
+				.collect(),
+		},
 	};
 	let batch = wire::Batch {
 		sent_at: millis,
@@ -316,10 +312,10 @@ fn tables() -> &'static [Table] {
 	TABLES.get_or_init(|| {
 		let mut tables = Vec::new();
 
-		for migration in leptoskit_analytics::service::MIGRATIONS {
+		for sql in leptoskit_analytics::service::MIGRATION_SQL {
 			let mut current: Option<Table> = None;
 
-			for line in migration.sql.lines() {
+			for line in sql.lines() {
 				let line = line.trim();
 
 				if let Some(rest) = line.strip_prefix("CREATE TABLE \"") {

@@ -317,11 +317,7 @@ async fn build_and_push(
 		"{}:d-{}",
 		request.image_repository, request.deployment.number
 	);
-	let cache_scope = format!(
-		"{}-{}",
-		sanitize_cache_id(&request.deployment.organization),
-		sanitize_cache_id(&request.deployment.project),
-	);
+	let cache_scope = cache_scope(request);
 	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
 	let dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let resolved = resolve_backend(args.backend)?;
@@ -596,7 +592,7 @@ fn resolve_remote_cache(args: &BuildAppArgs, cache_scope: &str) -> Result<Remote
 			 --cache-s3-region"
 				.to_owned()
 		})?;
-		let name = sanitize_cache_id(cache_scope);
+		let name = cache_id_characters(cache_scope);
 		validate_csv_safe("S3 cache scope", &name)?;
 		Some(S3BuildCache {
 			bucket: validate_s3_bucket(bucket)?,
@@ -927,8 +923,7 @@ pub async fn upload_staged_web_assets(
 			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
 			|| entry.path.split('/').any(|part| {
 				part.is_empty()
-					|| part == "."
-					|| part == ".."
+					|| part == "." || part == ".."
 					|| part.contains(['\\', '?', '#'])
 					|| part.chars().any(char::is_control)
 			}) {
@@ -1349,20 +1344,18 @@ async fn extract_image_assets(
 	.await
 	.map_err(|error| error.to_string())?;
 	let (program, mut args) = match backend {
-		ResolvedBackend::Buildctl(path) => {
-			(
-				path.as_path(),
-				vec![
-					"build".into(),
-					"--frontend".into(),
-					"dockerfile.v0".into(),
-					"--local".into(),
-					format!("context={}", context.display()),
-					"--local".into(),
-					format!("dockerfile={}", context.display()),
-				],
-			)
-		}
+		ResolvedBackend::Buildctl(path) => (
+			path.as_path(),
+			vec![
+				"build".into(),
+				"--frontend".into(),
+				"dockerfile.v0".into(),
+				"--local".into(),
+				format!("context={}", context.display()),
+				"--local".into(),
+				format!("dockerfile={}", context.display()),
+			],
+		),
 		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
 	};
 	if let Some(platform) = ctx.platform {
@@ -1465,12 +1458,8 @@ async fn ensure_dockerfile(
 	}
 
 	let locked = source.join("Cargo.lock").is_file();
-	let cache_scope = format!(
-		"{}-{}",
-		sanitize_cache_id(&request.deployment.organization),
-		sanitize_cache_id(&request.deployment.project),
-	);
-	let fallback = render_fallback_dockerfile(&request.toolchain, args.port, locked, &cache_scope);
+	let fallback =
+		render_fallback_dockerfile(&request.toolchain, args.port, locked, &cache_scope(request));
 	tokio::fs::write(&existing, fallback)
 		.await
 		.map_err(|error| format!("couldn't write fallback Dockerfile: {error}"))?;
@@ -1481,6 +1470,45 @@ async fn ensure_dockerfile(
 	});
 
 	Ok(existing)
+}
+
+/// What one project's `BuildKit` caches are named by: the S3 cache's name and
+/// the fallback Dockerfile's cache-mount IDs.
+///
+/// It is the organisation's and project's IDs, `<organisation>_<project>` in
+/// hex: a slug can be given up and taken by another organisation, and a cache
+/// named by it would hand the next holder the last one's compiled output.
+/// Only a job from a control plane that sends no IDs is named by its slugs,
+/// as every job was before; that name has no `_`, so the two never meet.
+fn cache_scope(request: &BuildRequest) -> String {
+	if let Some(tenant) = &request.tenant {
+		return format!(
+			"{}_{}",
+			tenant.organization.simple(),
+			tenant.project.simple()
+		);
+	}
+
+	sanitize_cache_id(&format!(
+		"{}-{}",
+		sanitize_cache_id(&request.deployment.organization),
+		sanitize_cache_id(&request.deployment.project),
+	))
+}
+
+/// `scope` with only the characters a cache's name may hold, kept whole:
+/// what [`cache_scope`] makes already is.
+fn cache_id_characters(scope: &str) -> String {
+	let cleaned: String = scope
+		.chars()
+		.filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+		.collect();
+
+	if cleaned.is_empty() {
+		"app".to_owned()
+	} else {
+		cleaned
+	}
 }
 
 fn sanitize_cache_id(raw: &str) -> String {
@@ -1505,29 +1533,23 @@ enum ResolvedBackend {
 
 fn resolve_backend(requested: BuilderBackend) -> Result<ResolvedBackend, String> {
 	match requested {
-		BuilderBackend::Buildctl => {
-			find_on_path("buildctl-daemonless.sh")
-				.or_else(|| find_on_path("buildctl"))
-				.map(ResolvedBackend::Buildctl)
-				.ok_or_else(|| "buildctl-daemonless.sh / buildctl not found on PATH".to_owned())
-		}
-		BuilderBackend::Docker => {
-			find_on_path("docker")
-				.map(|_| ResolvedBackend::Docker)
-				.ok_or_else(|| "docker not found on PATH".to_owned())
-		}
-		BuilderBackend::Auto => {
-			find_on_path("buildctl-daemonless.sh")
-				.or_else(|| find_on_path("buildctl"))
-				.map(ResolvedBackend::Buildctl)
-				.or_else(|| find_on_path("docker").map(|_| ResolvedBackend::Docker))
-				.ok_or_else(|| {
-					"no OCI image builder found on PATH (install rootless buildkit \
+		BuilderBackend::Buildctl => find_on_path("buildctl-daemonless.sh")
+			.or_else(|| find_on_path("buildctl"))
+			.map(ResolvedBackend::Buildctl)
+			.ok_or_else(|| "buildctl-daemonless.sh / buildctl not found on PATH".to_owned()),
+		BuilderBackend::Docker => find_on_path("docker")
+			.map(|_| ResolvedBackend::Docker)
+			.ok_or_else(|| "docker not found on PATH".to_owned()),
+		BuilderBackend::Auto => find_on_path("buildctl-daemonless.sh")
+			.or_else(|| find_on_path("buildctl"))
+			.map(ResolvedBackend::Buildctl)
+			.or_else(|| find_on_path("docker").map(|_| ResolvedBackend::Docker))
+			.ok_or_else(|| {
+				"no OCI image builder found on PATH (install rootless buildkit \
 					 `buildctl-daemonless.sh` / `buildctl`, or `docker buildx`, or supply \
 					 --build-command)"
-						.to_owned()
-				})
-		}
+					.to_owned()
+			}),
 	}
 }
 
@@ -1657,7 +1679,7 @@ pub fn render_fallback_dockerfile(
 ) -> String {
 	let image_tag = builder_image_for_toolchain(toolchain);
 	let lock_flag = if locked { " --locked" } else { "" };
-	let scope = sanitize_cache_id(cache_scope);
+	let scope = cache_id_characters(cache_scope);
 
 	format!(
 		"# syntax=docker/dockerfile:1\nFROM {image_tag} AS builder\nWORKDIR /src\nCOPY . .\nRUN \
@@ -1680,6 +1702,7 @@ mod tests {
 	use leptoskit_cloud::deployments::AppFacts;
 	use leptoskit_cloud::deployments::ServiceFacts;
 	use leptoskit_cloud::workers::DeploymentRef;
+	use leptoskit_cloud::workers::Tenant;
 
 	use super::*;
 
@@ -1778,6 +1801,7 @@ mod tests {
 				environment: "production".to_owned(),
 				number: 7,
 			},
+			tenant: None,
 			digest: Digest::of(b"source"),
 			toolchain: "stable".to_owned(),
 			targets: vec!["server".to_owned(), "web".to_owned()],
@@ -1825,6 +1849,52 @@ mod tests {
 		assert_eq!(output.processes[0].port, DEFAULT_APP_PORT);
 		assert_eq!(output.processes[0].ready_path, "/readyz");
 		assert_eq!(output.processes[0].live_path, "/healthz");
+	}
+
+	/// The S3 cache and the cache mounts are named by the organisation's and
+	/// project's IDs: the same after a slug change, and never another
+	/// organisation's that takes the slug later. A job without IDs is named
+	/// by its slugs, as before, and never as one with IDs is.
+	#[test]
+	fn a_cache_scope_is_named_by_ids_and_never_by_a_slug_that_can_change_hands() {
+		let ana = Tenant {
+			organization: uuid::Uuid::from_u128(0xa1),
+			project: uuid::Uuid::from_u128(0xb1),
+		};
+		let mut request = sample_request();
+		request.tenant = Some(ana);
+		let before = cache_scope(&request);
+		assert_eq!(
+			before,
+			"000000000000000000000000000000a1_000000000000000000000000000000b1"
+		);
+
+		request.deployment.organization = "ana-lee".to_owned();
+		assert_eq!(
+			cache_scope(&request),
+			before,
+			"a slug change moved the cache"
+		);
+
+		request.deployment.organization = "ana".to_owned();
+		request.tenant = Some(Tenant {
+			organization: uuid::Uuid::from_u128(0xc1),
+			project: uuid::Uuid::from_u128(0xc2),
+		});
+		let next_holder = cache_scope(&request);
+		assert_ne!(
+			next_holder, before,
+			"the slug's next holder shares the cache"
+		);
+
+		request.tenant = None;
+		let without_ids = cache_scope(&request);
+		assert_eq!(without_ids, "ana-notes");
+		assert_ne!(without_ids, next_holder);
+
+		let dockerfile = render_fallback_dockerfile("stable", DEFAULT_APP_PORT, true, &before);
+		assert!(dockerfile.contains(&format!("id=cargo-{before},")));
+		assert!(dockerfile.contains(&format!("id=target-{before},")));
 	}
 
 	#[test]
@@ -2286,13 +2356,11 @@ mod tests {
 			Method::HEAD => {
 				guard.head_count += 1;
 				match guard.objects.get(&key) {
-					Some(obj) => {
-						(
-							StatusCode::OK,
-							[("content-length", obj.body.len().to_string())],
-						)
-							.into_response()
-					}
+					Some(obj) => (
+						StatusCode::OK,
+						[("content-length", obj.body.len().to_string())],
+					)
+						.into_response(),
 					None => StatusCode::NOT_FOUND.into_response(),
 				}
 			}

@@ -112,8 +112,27 @@ pub enum Error {
 ///
 /// [`Error`], which never repeats a secret.
 pub async fn run(command: Command, vars: Vars<'_>) -> Result<(), Error> {
+	run_with_extra_env(command, vars, &[]).await
+}
+
+/// Runs `command`, reading the environment through `vars` and merging any
+/// additional `(name, value)` environment entries (such as unexpected
+/// `LEPTOSKIT_CLOUD_*` variables from the process environment) into the
+/// control plane's startup change-monitoring snapshot.
+///
+/// # Errors
+///
+/// [`Error`], which never repeats a secret.
+pub async fn run_with_extra_env(
+	command: Command,
+	vars: Vars<'_>,
+	extra_env: &[(String, String)],
+) -> Result<(), Error> {
 	match command {
-		Command::Serve { dev } => serve(ServeConfig::from_vars(vars, dev)?).await,
+		Command::Serve { dev } => {
+			let config = ServeConfig::from_vars(vars, dev)?.with_extra_env(extra_env);
+			serve(config).await
+		}
 		Command::Migrate => {
 			let database = DatabaseUrl::from_vars(vars)?;
 			let max_connections = config::db_max_connections(vars, &database)?;

@@ -57,7 +57,7 @@ const MAX_REGION_LEN: usize = 32;
 /// `Unauthorized` for an anonymous caller; `Forbidden` for a worker, a
 /// token (`person_required`), or a person who isn't an operator
 /// (`operator_required`).
-async fn operator(
+pub(crate) async fn operator(
 	db: &impl leptoskit_db::Read,
 	context: &leptoskit_db::Context,
 ) -> rpc::Result<Id<Account>> {
@@ -241,6 +241,75 @@ fn check_facts(facts: &ClusterFacts) -> rpc::Result<()> {
 		));
 	}
 
+	check_postgres_shards(&postgres.shards)
+}
+
+fn check_postgres_shards(shards: &[crate::operator::PostgresShard]) -> rpc::Result<()> {
+	if shards.len() > crate::operator::MAX_POSTGRES_SHARDS {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_facts: at most {} additional Postgres shards are supported",
+			crate::operator::MAX_POSTGRES_SHARDS
+		)));
+	}
+
+	let mut seen_shards = std::collections::BTreeSet::new();
+	for shard in shards {
+		if !crate::release::is_dns_label(&shard.name) || shard.name == "shared" {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: each Postgres shard name is a lower-case DNS label other than \
+				 `shared`, such as `shared-2`",
+			));
+		}
+
+		if !seen_shards.insert(shard.name.as_str()) {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: duplicate Postgres shard `{}`",
+				shard.name
+			)));
+		}
+
+		if !is_host(&shard.host) {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` host is a DNS name in lower case, such as \
+				 `shared-2-rw.database.svc`",
+				shard.name
+			)));
+		}
+
+		if shard.port == 0 {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` port is 1 to 65535",
+				shard.name
+			)));
+		}
+
+		if let Some(pooler_host) = &shard.pooler_host
+			&& !is_host(pooler_host)
+		{
+			return Err(rpc::Error::invalid(format!(
+				"invalid_facts: Postgres shard `{}` pooler host is a DNS name in lower case, such \
+				 as `shared-2-pooler-rw.database.svc`",
+				shard.name
+			)));
+		}
+
+		if let Some(pooler_port) = shard.pooler_port {
+			if pooler_port == 0 {
+				return Err(rpc::Error::invalid(format!(
+					"invalid_facts: Postgres shard `{}` pooler port is 1 to 65535",
+					shard.name
+				)));
+			}
+
+			if shard.pooler_host.is_none() {
+				return Err(rpc::Error::invalid(format!(
+					"invalid_facts: Postgres shard `{}` `pooler_port` requires `pooler_host`",
+					shard.name
+				)));
+			}
+		}
+	}
+
 	Ok(())
 }
 
@@ -285,6 +354,10 @@ fn described(facts: &ClusterFacts) -> String {
 
 			if let Some(limit_mib) = server.shared_storage_limit_mib {
 				let _ = write!(summary, ", shared limit {limit_mib}MiB");
+			}
+
+			if !server.shards.is_empty() {
+				let _ = write!(summary, ", +{} shards", server.shards.len());
 			}
 
 			summary
@@ -354,6 +427,17 @@ pub(crate) async fn set_cluster_facts(
 			"cluster_has_databases: environments keep a database on `{name}`'s Postgres server, \
 			 so its facts must say where it is"
 		)));
+	}
+
+	if let Some(postgres) = &facts.postgres {
+		for shard in super::databases::in_use_shards_on_cluster(cx.tx(), cluster.id).await? {
+			if postgres.resolve_shard(Some(&shard)).is_none() {
+				return Err(rpc::Error::conflict(format!(
+					"cluster_has_databases: environments keep a database on `{name}`'s Postgres \
+					 shard `{shard}`, so its facts must keep that shard"
+				)));
+			}
+		}
 	}
 
 	if facts.notifications.is_none()
@@ -468,11 +552,9 @@ pub(crate) async fn jobs(
 ) -> rpc::Result<Vec<JobSummary>> {
 	operator(cx.db(), cx.context()).await?;
 	let rows = Job::query()
-		.filter(|job| {
-			match state {
-				Some(state) => job.state.eq(state),
-				None => job.state.ne(JobState::Done) & job.state.ne(JobState::Abandoned),
-			}
+		.filter(|job| match state {
+			Some(state) => job.state.eq(state),
+			None => job.state.ne(JobState::Done) & job.state.ne(JobState::Abandoned),
 		})
 		.order_by(|job| job.created_at.desc())
 		.limit(MAX_JOBS)
@@ -556,35 +638,31 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	}
 
 	let organization = match &args.organization {
-		Some(slug) => {
-			Some(
-				Organization::query()
-					.filter(|row| row.slug.eq(slug.as_str()))
-					.first(cx.tx())
-					.await?
-					.ok_or_else(|| {
-						rpc::Error::not_found(format!(
-							"organization_not_found: there is no organisation `{slug}`"
-						))
-					})?,
-			)
-		}
+		Some(slug) => Some(
+			Organization::query()
+				.filter(|row| row.slug.eq(slug.as_str()))
+				.first(cx.tx())
+				.await?
+				.ok_or_else(|| {
+					rpc::Error::not_found(format!(
+						"organization_not_found: there is no organisation `{slug}`"
+					))
+				})?,
+		),
 		None => None,
 	};
 	let cluster = match &args.cluster {
-		Some(name) => {
-			Some(
-				Cluster::query()
-					.filter(|row| row.name.eq(name.as_str()))
-					.first(cx.tx())
-					.await?
-					.ok_or_else(|| {
-						rpc::Error::not_found(format!(
-							"cluster_not_found: there is no cluster `{name}`"
-						))
-					})?,
-			)
-		}
+		Some(name) => Some(
+			Cluster::query()
+				.filter(|row| row.name.eq(name.as_str()))
+				.first(cx.tx())
+				.await?
+				.ok_or_else(|| {
+					rpc::Error::not_found(format!(
+						"cluster_not_found: there is no cluster `{name}`"
+					))
+				})?,
+		),
 		None => None,
 	};
 	let code = format!(
@@ -851,7 +929,27 @@ fn cloud_invite_summary(row: &crate::tables::CloudInvite) -> crate::operator::Cl
 		revoked_at: row.revoked_at,
 		issued_by: row.issued_by.uuid(),
 		created_at: row.created_at,
+		plan: row.plan.clone(),
+		plan_days: row.plan_days.and_then(|days| u32::try_from(days).ok()),
 	}
+}
+
+/// `note`, trimmed, when it has at most `max` characters and no control
+/// characters.
+///
+/// # Errors
+///
+/// `Invalid` (`invalid_note`) otherwise.
+pub(crate) fn check_note(note: &str, max: usize) -> rpc::Result<String> {
+	let note = note.trim();
+
+	if note.chars().count() > max || note.chars().any(char::is_control) {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_note: a note has at most {max} characters and no control characters"
+		)));
+	}
+
+	Ok(note.to_owned())
 }
 
 pub(crate) async fn issue_cloud_invite(
@@ -860,12 +958,16 @@ pub(crate) async fn issue_cloud_invite(
 	note: String,
 	max_uses: Option<u32>,
 	expires_in_days: Option<u32>,
+	plan: Option<String>,
+	plan_days: Option<u32>,
 ) -> rpc::Result<crate::operator::IssuedCloudInvite> {
 	cx.mutate(IssueCloudInvite {
 		email,
 		note,
 		max_uses,
 		expires_in_days,
+		plan,
+		plan_days,
 	})
 	.await
 }
@@ -878,6 +980,8 @@ struct IssueCloudInvite {
 	note: String,
 	max_uses: Option<u32>,
 	expires_in_days: Option<u32>,
+	plan: Option<String>,
+	plan_days: Option<u32>,
 }
 
 impl rpc::Operation for IssueCloudInvite {
@@ -911,15 +1015,17 @@ async fn issue_invite(
 		None => None,
 	};
 
-	let note = args.note.trim().to_owned();
-	if note.chars().count() > crate::operator::MAX_INVITE_NOTE_LEN
-		|| note.chars().any(char::is_control)
-	{
-		return Err(rpc::Error::invalid(format!(
-			"invalid_note: a note has at most {} characters and no control characters",
-			crate::operator::MAX_INVITE_NOTE_LEN
-		)));
-	}
+	let note = check_note(&args.note, crate::operator::MAX_INVITE_NOTE_LEN)?;
+	let plan = match &args.plan {
+		Some(plan) => Some(super::plans::catalogued(services(cx.context())?, plan)?),
+		None if args.plan_days.is_some() => {
+			return Err(rpc::Error::invalid(
+				"invalid_days: plan_days needs a plan to grant",
+			));
+		}
+		None => None,
+	};
+	super::plans::check_days(args.plan_days)?;
 
 	let max_uses = args.max_uses.unwrap_or(1);
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
@@ -957,9 +1063,16 @@ async fn issue_invite(
 		expires_at,
 		revoked_at: None,
 		issued_by: account,
+		plan,
+		plan_days: args.plan_days.map(i64::from),
 	}
 	.insert(cx.tx())
 	.await?;
+	let carries = match (&row.plan, row.plan_days) {
+		(Some(plan), Some(days)) => format!(" with {plan} for {days} days"),
+		(Some(plan), None) => format!(" with {plan} until revoked"),
+		(None, _) => String::new(),
+	};
 
 	audit::record(
 		cx.tx(),
@@ -967,7 +1080,7 @@ async fn issue_invite(
 		"cloud_invite.issue",
 		None,
 		None,
-		Some(format!("{} (lki_{})", row.id, row.prefix)),
+		Some(format!("{} (lki_{}){carries}", row.id, row.prefix)),
 		&client(cx.context()),
 	)
 	.await?;
@@ -1029,9 +1142,22 @@ const SOLANA_COLLECTION_EVENT_KIND: &str = "solana.collection";
 /// Keep organization lookups below SQLite's bind-parameter limit.
 const SOLANA_ORG_BATCH: usize = 500;
 
+/// Whose Solana subscriptions to load.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum Collectible {
+	/// Every organisation's.
+	All,
+	/// The organisation an operator named by its slug.
+	Slug(String),
+	/// The organisation a collection was quoted for, by ID. Once a quote is
+	/// made nothing about its collection looks the slug up again, so a slug
+	/// that changes hands never moves a payment to another organisation.
+	Id(Uuid),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadCollectibleCandidates {
-	organization: Option<String>,
+	organization: Collectible,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1071,10 +1197,11 @@ async fn load_collectible_candidates(
 	operator(cx.db(), cx.context()).await?;
 	let services = services(cx.context())?;
 
-	let filter_org = match args.organization.as_deref() {
-		Some(slug) => {
+	let filter_org = match &args.organization {
+		Collectible::All => None,
+		Collectible::Slug(slug) => {
 			let org = Organization::query()
-				.filter(|row| row.slug.eq(slug))
+				.filter(|row| row.slug.eq(slug.as_str()))
 				.first(cx.db())
 				.await?
 				.ok_or_else(|| {
@@ -1085,7 +1212,15 @@ async fn load_collectible_candidates(
 				})?;
 			Some(org)
 		}
-		None => None,
+		Collectible::Id(id) => {
+			let id = Id::<Organization>::from_uuid(*id);
+			let org = Organization::query()
+				.filter(|row| row.id.eq(id))
+				.first(cx.db())
+				.await?
+				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			Some(org)
+		}
 	};
 
 	if services.shipping().solana_payments.is_none() {
@@ -1157,10 +1292,16 @@ async fn load_collectible_candidates(
 		let Some(org) = orgs.get(&account.organization_id) else {
 			continue;
 		};
+		// The subscription pays for the plan it was started on, whatever a
+		// grant gives the organisation meanwhile.
+		let Some(plan_slug) = account.subscribed_plan.clone() else {
+			continue;
+		};
 		let (overage_amount_minor, spend_cap_minor) = super::billing::pending_solana_overage(
 			cx.db(),
 			services.shipping(),
 			org,
+			&account,
 			&billing_period,
 		)
 		.await?;
@@ -1181,7 +1322,7 @@ async fn load_collectible_candidates(
 			previous_receipt: last_receipt.as_ref().map(|row| row.id.uuid()),
 			organization_id: org.id.uuid(),
 			organization_slug: org.slug.clone(),
-			plan_slug: org.plan.clone(),
+			plan_slug,
 			subscriber,
 			plan_pda,
 			billing_period: billing_period.clone(),
@@ -1196,7 +1337,7 @@ async fn load_collectible_candidates(
 
 pub(crate) async fn solana_collectible_subscriptions(
 	cx: &rpc::ActionCx,
-	organization: Option<String>,
+	organization: Collectible,
 ) -> rpc::Result<Vec<crate::operator::CollectibleSolanaSubscription>> {
 	let services = services(cx.context())?;
 	let loaded = cx.query(LoadCollectibleCandidates { organization }).await?;
@@ -1259,21 +1400,22 @@ pub(crate) async fn solana_collectible_subscriptions(
 
 pub(crate) async fn reserve_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization: Uuid,
 	attempt: crate::operator::SolanaCollectionAttempt,
 	quote_fingerprint: String,
 ) -> rpc::Result<()> {
 	let services = services(cx.context())?;
 	operator(services.db(), cx.context()).await?;
-	let rows = solana_collectible_subscriptions(cx, Some(organization)).await?;
+	let rows = solana_collectible_subscriptions(cx, Collectible::Id(organization)).await?;
 	let quote = rows
 		.first()
 		.ok_or_else(|| rpc::Error::conflict("nothing_collectible"))?;
 	let previous_receipt = quote.previous_receipt;
-	if quote
-		.fingerprint()
-		.map_err(|_| rpc::Error::server("cannot serialize quote"))?
-		!= quote_fingerprint
+	if quote.organization_id != organization
+		|| quote
+			.fingerprint()
+			.map_err(|_| rpc::Error::server("cannot serialize quote"))?
+			!= quote_fingerprint
 		|| quote.billing_period != attempt.billing_period
 		|| attempt.amount_atomic == 0
 		|| quote.allocate(attempt.amount_atomic) != (attempt.amount_atomic, attempt.overage_minor)
@@ -1325,6 +1467,19 @@ pub(crate) async fn reserve_collection(
 				.first(tx)
 				.await?;
 			if last.map(|r| r.id.uuid()) != previous_receipt {
+				return Err(rpc::Error::conflict("stale_collection_quote"));
+			}
+			// No overage is charged for a month in which the organisation
+			// held a grant at any moment. One put since the quote was made,
+			// while the chain was being asked above (the delegation lapsed,
+			// a sync recorded it, and an operator granted a plan), makes the
+			// quote's overage wrong, so it is stale.
+			let period = &reserved.intent.billing_period;
+			if reserved.intent.overage_minor > 0
+				&& super::plans::held_grant(tx, &[org_id], period)
+					.await?
+					.contains(&org_id)
+			{
 				return Err(rpc::Error::conflict("stale_collection_quote"));
 			}
 			if let Some(existing) = crate::tables::CollectionAttempt::query()
@@ -1412,14 +1567,9 @@ pub(crate) async fn reconcile_collections(
 			.map_err(rpc_error)?
 		{
 			Some(transaction) if transaction.meta.err.is_null() => {
-				let org = Organization::query()
-					.filter(|r| r.id.eq(row.organization_id))
-					.first(db)
-					.await?
-					.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 				record_solana_collection(
 					cx,
-					org.slug,
+					row.organization_id.uuid(),
 					attempt.billing_period.clone(),
 					attempt.tx_signature.clone(),
 					attempt.amount_atomic,
@@ -1446,7 +1596,8 @@ struct RecordSolanaCollectionTx {
 	verified_delegation: String,
 	verified_subscriber: String,
 	verified_plan: String,
-	organization: String,
+	/// The organisation the collection was reserved for, by ID.
+	organization: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -1595,17 +1746,12 @@ async fn record_solana_collection_tx(
 		));
 	}
 
+	let org_id = Id::<Organization>::from_uuid(args.organization);
 	let org = Organization::query()
-		.filter(|row| row.slug.eq(args.organization.as_str()))
+		.filter(|row| row.id.eq(org_id))
 		.first(cx.tx())
 		.await?
-		.ok_or_else(|| {
-			rpc::Error::not_found(format!(
-				"organization_not_found: there is no organisation `{}`",
-				super::shown(&args.organization)
-			))
-		})?;
-	let org_id = org.id;
+		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 	// Serialize allocations against this billing account before comparing
 	// outstanding usage. On SQLite the mutation already owns the write
 	// transaction.
@@ -1704,7 +1850,7 @@ async fn record_solana_collection_tx(
 
 pub(crate) async fn record_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -1715,8 +1861,9 @@ pub(crate) async fn record_solana_collection(
 	let invalid = || rpc::Error::invalid("invalid_collection: invalid subscription address");
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
+	let org_id = Id::<Organization>::from_uuid(organization);
 	let org = Organization::query()
-		.filter(|r| r.slug.eq(organization.as_str()))
+		.filter(|r| r.id.eq(org_id))
 		.first(services.db())
 		.await?
 		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;

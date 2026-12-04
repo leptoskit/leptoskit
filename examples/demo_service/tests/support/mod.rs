@@ -15,6 +15,8 @@ use std::net::SocketAddr;
 use std::net::TcpListener;
 use std::net::TcpStream;
 use std::os::fd::AsFd as _;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
@@ -48,6 +50,13 @@ pub const RETRY: Duration = Duration::from_secs(30);
 pub const SIGTERM_BUDGET: Duration = Duration::from_secs(8);
 /// The drain bound for in-flight requests and streams.
 pub const DRAIN: Duration = Duration::from_secs(6);
+/// How long one request may wait for its answer. It outlasts the service's
+/// own bounded waits: a SQLite write waits up to five seconds for a busy
+/// database (`PRAGMA busy_timeout`), and the group-commit window and the
+/// commit follow it. A deadline equal to that five seconds can expire while
+/// the service is still inside its own bound, so a request it neither
+/// refused nor stored is reported as no answer at all.
+pub const ANSWER: Duration = Duration::from_secs(15);
 
 /// One running service process, its port, and its bind.
 pub struct Server {
@@ -359,12 +368,6 @@ pub fn spawn_env(root: &Path, port: u16, overrides: &[(&str, String)]) -> Server
 	spawn_with_variables(variables)
 }
 
-/// Close the descriptor numbers named after the binary, then replace the
-/// shell with that binary. The numbers are decimal. The shell's stderr
-/// pipe is created afterwards, so it is not closed.
-const CLOSE_LEAKED_FDS: &str =
-	r#"bin=$1; shift; for n in "$@"; do eval "exec ${n}>&-"; done; exec "$bin""#;
-
 /// Descriptors above the standard streams that are still open. The
 /// directory handle used to list them is closed before the result is
 /// returned, so it is not included.
@@ -393,24 +396,46 @@ fn leaked_fds() -> Vec<i32> {
 /// nextest, xvfb, and dbus leave pipes that are not close-on-exec. The
 /// service refuses to start while any of those would survive `exec`, so
 /// the proofs would be about the runner rather than the binary.
+///
+/// The descriptors are closed in the forked child, just before `exec`.
+/// A `sh -c` helper cannot do that portably: `/bin/sh` is dash on the
+/// Linux runners, and dash reads a redirection over a single-digit
+/// number as a command, so `exec 142<&-` runs a program named `142`
+/// instead of closing descriptor 142.
 pub fn command_with_clean_fds(binary: &str) -> Command {
 	#[cfg(target_os = "linux")]
 	{
-		let mut command = Command::new("sh");
-		command
-			.arg("-c")
-			.arg(CLOSE_LEAKED_FDS)
-			.arg("demo-close-fds")
-			.arg(binary);
-		for fd in leaked_fds() {
-			command.arg(fd.to_string());
-		}
-		command
+		command_without_inherited_descriptors(binary)
 	}
 	#[cfg(not(target_os = "linux"))]
 	{
 		Command::new(binary)
 	}
+}
+
+/// Closes every descriptor `leaked_fds` listed, in the child and before
+/// `exec`, whatever their numbers. The standard streams are set up
+/// before the hook runs, and the stderr pipe is created after the
+/// numbers were listed, so neither is closed.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code, reason = "a raw descriptor can only be closed unsafely")]
+fn command_without_inherited_descriptors(binary: &str) -> Command {
+	let leaked = leaked_fds();
+	let mut command = Command::new(binary);
+	// SAFETY: the hook runs between `fork` and `exec` and only closes
+	// descriptors this process holds, through a syscall that allocates
+	// nothing and takes no locks.
+	unsafe {
+		command.pre_exec(move || {
+			for fd in &leaked {
+				// SAFETY: `leaked_fds` saw each number open in this
+				// process, and the child starts with a copy of that table.
+				rustix::io::close(*fd);
+			}
+			Ok(())
+		});
+	}
+	command
 }
 
 fn spawn_with_variables(variables: Vec<(String, String)>) -> Server {
@@ -680,23 +705,25 @@ pub fn request_raw(ip: IpAddr, port: u16, raw: &str) -> (u16, String) {
 }
 
 /// A POST with a binary body, answered until the connection closes:
-/// `(status, body)`. The callers name every header, so the request
-/// carries only what the proof needs.
+/// `(status, body)`. The callers name every header and every deadline, so
+/// the request carries only what the proof needs and is not cut off inside
+/// the service's own bounded wait.
 pub fn post(
 	port: u16,
 	host: &str,
 	path: &str,
 	headers: &[(&str, &str)],
 	body: &[u8],
+	timeout: Duration,
 ) -> (u16, String) {
 	let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
 		return (0, String::new());
 	};
 	stream
-		.set_read_timeout(Some(Duration::from_secs(5)))
+		.set_read_timeout(Some(timeout))
 		.expect("the read timeout is set");
 	stream
-		.set_write_timeout(Some(Duration::from_secs(5)))
+		.set_write_timeout(Some(timeout))
 		.expect("the write timeout is set");
 
 	let mut wire = format!(

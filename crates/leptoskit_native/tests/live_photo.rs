@@ -63,7 +63,11 @@ fn the_live_photo_is_an_image_to_assistive_technology() {
 	assert_eq!(NativeKind::LivePhoto.wire_name(), "live_photo");
 	assert!(is_layout_only(NativeKind::View, &NativeProps::default()));
 	let props = NativeProps {
-		live_photo: Some(1),
+		rare: leptoskit_native::RareProps {
+			live_photo: Some(1),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	assert!(!is_layout_only(NativeKind::View, &props));

@@ -123,7 +123,7 @@ A native app carries three things: the platform shell, the Rust runtime linked i
 
 `leptoskit native build --release` makes the cheap wins automatic:
 
-- **`wasm-opt -Oz` over the guest**, exactly as the web client gets it, dropping the producers section nothing on a device reads (`bundle.wasm_opt`, on by default). Unlike the web client, a machine without binaryen still builds: the guest ships unoptimized with a warning instead of failing the build.
+- **`wasm-opt -O3` over the guest**, dropping the producers section nothing on a device reads (`bundle.wasm_opt`, on by default). The guest gets binaryen's speed level rather than the web client's `-Oz`, and no function is inlined into its only caller just for having one: the interpreter translates a function the first time it is called, so a large inlined body that the first frames never run would still cost the first showing of a screen. On leptoskit's screen benchmark that showing costs 14% less than with `-Oz`, and the module compresses no larger. Unlike the web client, a machine without binaryen still builds: the guest ships unoptimized with a warning instead of failing the build.
 - **Stripped host code.** The generated Xcode project dead-strips and fully strips release apps; the macOS app is dead-stripped at link and stripped before signing; the Android app shrinks its Kotlin through R8 with keep rules for the classes the JNI library calls by name, which takes the dex of the scaffold from 3.1 MiB to under 150 KiB.
 - **A size report.** Every platform build ends by walking the artifact it produced, so a size change surfaces in the build that caused it:
 
@@ -136,7 +136,9 @@ application size (macos/App.app):
   total                                  3183.0 KiB
 ```
 
-`bundle.optimize = "smallest"` reaches native builds too. The guest compiles with the same profile as the web client; the host library with a matching one that keeps unwinding, because the bridge turns plugin panics into native errors through `catch_unwind`, and `panic = "abort"` would take the whole app down instead. As on the web, the trade for the last kilobytes is runtime speed and rebuild time.
+`bundle.optimize = "smallest"` shrinks the host library too, with a profile like the web client's that keeps unwinding, because the bridge turns plugin panics into native errors through `catch_unwind`, and `panic = "abort"` would take the whole app down instead. As on the web, the trade for the last kilobytes is runtime speed and rebuild time.
+
+The guest is the exception. wasmi interprets it, and an interpreter runs size-optimized code far slower, so a release build compiles the guest with `opt-level = 3`, fat LTO, and one codegen unit whatever `bundle.optimize` says. On leptoskit's screen benchmark, `opt-level = "z"` made scrolling a list 56% to 59% more expensive than plain `release`, while the guest profile made it 5% to 7% cheaper and the module 5% smaller. `bundle.cargo_profile` still picks your own profile for both the guest and the host.
 
 iOS and Android apps carry the guest once, gzipped inside the `app.lkb` code push baseline that updates are diffed against; macOS carries it as the raw `app.wasm`. [The size benchmark](../benchmarks.md#app-size) tracks the total for a minimal app on every platform.
 

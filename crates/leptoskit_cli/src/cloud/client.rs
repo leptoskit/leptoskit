@@ -114,13 +114,11 @@ impl Client {
 	/// Whether the cloud is on this machine, as in tests and a local stack.
 	#[must_use]
 	pub fn is_loopback(&self) -> bool {
-		url::Url::parse(&self.origin).is_ok_and(|url| {
-			match url.host() {
-				Some(url::Host::Domain(host)) => host == "localhost",
-				Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-				Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-				None => false,
-			}
+		url::Url::parse(&self.origin).is_ok_and(|url| match url.host() {
+			Some(url::Host::Domain(host)) => host == "localhost",
+			Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+			Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+			None => false,
 		})
 	}
 
@@ -419,10 +417,12 @@ operations! {
 	whoami: account::Whoami => account::WhoAmI,
 	organizations: account::Organizations => Vec<account::OrganizationSummary>,
 	create_organization: account::CreateOrganization => account::OrganizationSummary,
+	rename_organization: account::RenameOrganization => account::OrganizationSummary,
 	members: account::Members => Vec<account::Member>,
 	invite_member: account::InviteMember => account::PendingInvitation,
 	invitations: account::Invitations => Vec<account::PendingInvitation>,
 	accept_invitation: account::AcceptInvitation => account::OrganizationSummary,
+	join_waitlist: account::JoinWaitlist => account::WaitlistPlace,
 	revoke_invitation: account::RevokeInvitation => (),
 	set_member_role: account::SetMemberRole => (),
 	remove_member: account::RemoveMember => (),
@@ -475,6 +475,11 @@ operations! {
 	issue_cloud_invite: operator::IssueCloudInvite => operator::IssuedCloudInvite,
 	cloud_invites: operator::CloudInvites => Vec<operator::CloudInviteSummary>,
 	revoke_cloud_invite: operator::RevokeCloudInvite => operator::CloudInviteSummary,
+	grant_plan: operator::GrantPlan => operator::PlanGrantSummary,
+	revoke_plan_grant: operator::RevokePlanGrant => operator::PlanGrantSummary,
+	plan_grants: operator::PlanGrants => Vec<operator::PlanGrantSummary>,
+	waitlist: operator::Waitlist => Vec<operator::WaitlistEntrySummary>,
+	admit_from_waitlist: operator::AdmitFromWaitlist => operator::WaitlistEntrySummary,
 	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
 	reserve_solana_collection: operator::ReserveSolanaCollection => (),
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),

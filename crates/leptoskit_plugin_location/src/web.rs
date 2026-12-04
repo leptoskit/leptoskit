@@ -91,18 +91,14 @@ const PERMISSION_TIMEOUT_MS: u32 = 30_000;
 
 async fn request_permission_with_options(options: Options) -> Result<Permission, Error> {
 	match bounded(options, None, true).await {
-		Ok(_) => {
-			Ok(Permission {
-				status: Status::Granted,
-				accuracy: AccuracyPermission::Unknown,
-			})
-		}
-		Err(LocationError::Bridge(Error::PermissionDenied)) => {
-			Ok(Permission {
-				status: Status::Denied,
-				accuracy: AccuracyPermission::Unknown,
-			})
-		}
+		Ok(_) => Ok(Permission {
+			status: Status::Granted,
+			accuracy: AccuracyPermission::Unknown,
+		}),
+		Err(LocationError::Bridge(Error::PermissionDenied)) => Ok(Permission {
+			status: Status::Denied,
+			accuracy: AccuracyPermission::Unknown,
+		}),
 		Err(LocationError::Bridge(error)) => Err(error),
 		Err(LocationError::TimedOut) => Err(Error::Unavailable),
 	}

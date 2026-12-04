@@ -4,16 +4,16 @@
 //! it changes. Actions update the model and send commands to the hub through
 //! [`crate::hub`].
 
+use leptoskit::reactive::ArcRwSignal;
+use leptoskit::reactive::Update;
+use leptoskit::reactive::With;
+use leptoskit::reactive::WithUntracked;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::Value;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Update;
-use reactive_graph::traits::With;
-use reactive_graph::traits::WithUntracked;
 
 use crate::hub;
 use crate::model::Model;
@@ -218,13 +218,11 @@ pub fn save_state(name: &str) {
 /// The edited JSON as a value of the same type, or a problem on screen.
 fn parsed(draft: &str, current: &Value) -> Option<Value> {
 	match serde_json::from_str(draft) {
-		Ok(json) => {
-			Some(Value {
-				type_name: current.type_name.clone(),
-				json,
-				truncated: false,
-			})
-		}
+		Ok(json) => Some(Value {
+			type_name: current.type_name.clone(),
+			json,
+			truncated: false,
+		}),
 		Err(error) => {
 			problem(format!("That isn't valid JSON: {error}."));
 			None

@@ -556,24 +556,22 @@ pub fn collect_with_channels(
 		.collect();
 	let channels = channels
 		.iter()
-		.map(|channel| {
-			ApiChannel {
-				name: channel.name.to_owned(),
-				module_path: channel.module_path.to_owned(),
-				struct_name: channel.struct_name.to_owned(),
-				docs: channel.docs.to_owned(),
-				fields: channel
-					.fields
-					.iter()
-					.map(|field| (*field).to_owned())
-					.collect(),
-				args_schema: (channel.args_schema)(&mut generator).to_value(),
-				message_schema: (channel.message_schema)(&mut generator).to_value(),
-				presence_schema: (channel.presence_schema)(&mut generator).to_value(),
-				internal: channel.internal,
-				deprecated: channel.deprecated,
-				tags: channel.tags.iter().map(|tag| (*tag).to_owned()).collect(),
-			}
+		.map(|channel| ApiChannel {
+			name: channel.name.to_owned(),
+			module_path: channel.module_path.to_owned(),
+			struct_name: channel.struct_name.to_owned(),
+			docs: channel.docs.to_owned(),
+			fields: channel
+				.fields
+				.iter()
+				.map(|field| (*field).to_owned())
+				.collect(),
+			args_schema: (channel.args_schema)(&mut generator).to_value(),
+			message_schema: (channel.message_schema)(&mut generator).to_value(),
+			presence_schema: (channel.presence_schema)(&mut generator).to_value(),
+			internal: channel.internal,
+			deprecated: channel.deprecated,
+			tags: channel.tags.iter().map(|tag| (*tag).to_owned()).collect(),
 		})
 		.collect();
 	let schemas: BTreeMap<String, serde_json::Value> =
@@ -605,11 +603,9 @@ fn classify_input(method: &http::Method, content_type: &str) -> HttpInput {
 		}
 		"application/x-www-form-urlencoded" => HttpInput::Form,
 		"application/json" => HttpInput::Json,
-		other => {
-			HttpInput::Other {
-				content_type: other.to_owned(),
-			}
-		}
+		other => HttpInput::Other {
+			content_type: other.to_owned(),
+		},
 	}
 }
 
@@ -617,11 +613,9 @@ fn classify_input(method: &http::Method, content_type: &str) -> HttpInput {
 fn classify_output(content_type: &str) -> HttpOutput {
 	match content_type {
 		"application/json" => HttpOutput::Json,
-		other => {
-			HttpOutput::Other {
-				content_type: other.to_owned(),
-			}
-		}
+		other => HttpOutput::Other {
+			content_type: other.to_owned(),
+		},
 	}
 }
 
@@ -636,18 +630,14 @@ pub fn write_to(options: &SpecOptions, path: &Path) -> Result<ApiSpec, SpecError
 	if let Some(parent) = path.parent()
 		&& !parent.as_os_str().is_empty()
 	{
-		std::fs::create_dir_all(parent).map_err(|source| {
-			SpecError::Write {
-				path: parent.to_path_buf(),
-				source,
-			}
+		std::fs::create_dir_all(parent).map_err(|source| SpecError::Write {
+			path: parent.to_path_buf(),
+			source,
 		})?;
 	}
-	std::fs::write(path, json).map_err(|source| {
-		SpecError::Write {
-			path: path.to_path_buf(),
-			source,
-		}
+	std::fs::write(path, json).map_err(|source| SpecError::Write {
+		path: path.to_path_buf(),
+		source,
 	})?;
 	Ok(spec)
 }

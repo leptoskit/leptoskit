@@ -1,0 +1,100 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.to_string(), \"<draft>\")"
+---
+div [composer-audience]
+  "2 · Audience"
+  button [workings-tab:notification:address] label="Show workings: Address, SendTarget"
+    div [mint-piece]
+    "Workings"
+    span [mint-source]
+      "SendTarget"
+  div [field:audience]
+    "Who it goes to"
+    div role=radiogroup label="Who it goes to"
+      button role=radio label="Everyone"
+        "Everyone"
+      button role=radio label="A topic"
+        "A topic"
+      button role=radio label="People who match…"
+        "People who match…"
+  button [audience-more]
+    "Advanced"
+  section [audience-more-panel]
+    button [audience:people]
+      "Specific people"
+    "Up to 1,000 people, named by the ids your app gives them in the service."
+  div role=group label="How the condition is written"
+    button [audience:sentence]
+      "Build a sentence"
+    button [audience:by-hand]
+      "Write it yourself"
+  div [sentence]
+    "Everyone"
+    div [add-part]
+      "Who:"
+      "+ subscribed to a topic"
+      "+ an attribute"
+      "+ a device detail"
+    div [unless]
+      "unless"
+      div [clause]
+        "subscribed to"
+        input role=combobox label="Topic" placeholder="topic"
+        div role=listbox
+          div role=option label="news.product"
+            "news.product"
+            "4 subscribers"
+        button [remove-clause] label="Remove this clause"
+          "×"
+      "or"
+      div [clause]
+        "whose"
+        input role=combobox label="Attribute" placeholder="attribute"
+        div role=listbox
+          div role=option label="plan"
+            "plan"
+            "3 people"
+        input role=combobox label="Comparison" placeholder="comparison"
+        div role=listbox
+          div role=option label="is"
+            "is"
+          div role=option label="isn't"
+            "isn't"
+          div role=option label="is one of"
+            "is one of"
+          div role=option label="is set"
+            "is set"
+          div role=option label="is less than"
+            "is less than"
+          div role=option label="is at most"
+            "is at most"
+          div role=option label="is more than"
+            "is more than"
+          div role=option label="is at least"
+            "is at least"
+        input role=combobox label="Value" placeholder="value"
+        div role=listbox
+        div role=status
+          "No one holds a value like this yet"
+        button [remove-clause] label="Remove this clause"
+          "×"
+    div [add-unless]
+      "Unless:"
+      "+ subscribed to a topic"
+      "+ an attribute"
+      "+ a device detail"
+    span [except-note]
+      "Only “unless”, with nobody added before it, is everyone except the people it names. Like everyone, sending it needs the broadcast role."
+  div [condition]
+    span [condition-text] label="Condition: !('news.muted' in topics || user.plan == 'pro')"
+      "!('news.muted' in topics || user.plan == 'pro')"
+    button [copy] label="Copy the condition"
+      "Copy"
+  div [audience-meter]
+    div [reach] role=status label="About 1 person · 1 after opt-outs from news · Nobody with a device"
+      "About 1 person"
+      "· 1 after opt-outs from news"
+      "· Nobody with a device"
+    span [broadcast]
+      "! Sending to everyone except some people needs the notifications.broadcast role, which your account doesn't have, whatever the count."

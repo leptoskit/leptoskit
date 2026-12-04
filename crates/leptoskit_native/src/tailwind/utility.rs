@@ -179,39 +179,33 @@ fn spacing(utility: &str) -> Option<Parsed> {
 	let (prefix, value) = utility.split_once('-')?;
 
 	let (field, edges, rank) = match prefix {
-		"p" => {
-			(
-				EdgeField::Padding,
-				&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
-				200,
-			)
-		}
+		"p" => (
+			EdgeField::Padding,
+			&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
+			200,
+		),
 		"px" => (EdgeField::Padding, &[Edge::Left, Edge::Right][..], 201),
 		"py" => (EdgeField::Padding, &[Edge::Top, Edge::Bottom][..], 201),
 		"pt" => (EdgeField::Padding, &[Edge::Top][..], 202),
 		"pr" => (EdgeField::Padding, &[Edge::Right][..], 202),
 		"pb" => (EdgeField::Padding, &[Edge::Bottom][..], 202),
 		"pl" => (EdgeField::Padding, &[Edge::Left][..], 202),
-		"m" => {
-			(
-				EdgeField::Margin,
-				&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
-				200,
-			)
-		}
+		"m" => (
+			EdgeField::Margin,
+			&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
+			200,
+		),
 		"mx" => (EdgeField::Margin, &[Edge::Left, Edge::Right][..], 201),
 		"my" => (EdgeField::Margin, &[Edge::Top, Edge::Bottom][..], 201),
 		"mt" => (EdgeField::Margin, &[Edge::Top][..], 202),
 		"mr" => (EdgeField::Margin, &[Edge::Right][..], 202),
 		"mb" => (EdgeField::Margin, &[Edge::Bottom][..], 202),
 		"ml" => (EdgeField::Margin, &[Edge::Left][..], 202),
-		"inset" => {
-			(
-				EdgeField::Inset,
-				&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
-				200,
-			)
-		}
+		"inset" => (
+			EdgeField::Inset,
+			&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
+			200,
+		),
 		"top" => (EdgeField::Inset, &[Edge::Top][..], 202),
 		"right" => (EdgeField::Inset, &[Edge::Right][..], 202),
 		"bottom" => (EdgeField::Inset, &[Edge::Bottom][..], 202),
@@ -737,7 +731,27 @@ fn edge_border(utility: &str) -> Option<Parsed> {
 	Some(width.map(|width| (rank, vec![Declaration::EdgeBorderWidth(edges, width)])))
 }
 
+/// Parses a grid utility, or returns `None` when `utility` is not one.
+///
+/// Like [`super::motion::parse`], it checks the prefixes every grid utility
+/// starts with first, so an app that uses no grid never translates the
+/// parser.
+#[inline]
 fn grid(utility: &str) -> Option<Parsed> {
+	let body = utility.strip_prefix('-').unwrap_or(utility);
+
+	if !["grid-", "auto-", "col-", "row-"]
+		.iter()
+		.any(|prefix| body.starts_with(prefix))
+	{
+		return None;
+	}
+
+	parse_grid(utility)
+}
+
+#[inline(never)]
+fn parse_grid(utility: &str) -> Option<Parsed> {
 	for (prefix, axis) in [("grid-cols-", Axis::X), ("grid-rows-", Axis::Y)] {
 		if let Some(value) = utility.strip_prefix(prefix) {
 			return Some(

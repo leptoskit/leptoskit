@@ -154,14 +154,12 @@ mod tests {
 			authenticated_at: leptoskit_db::now(),
 			mfa_at: None,
 		};
-		let session = |signed_in: Option<SignedIn>| {
-			CurrentSession {
-				signed_in,
-				enrolling: None,
-				request: RequestInfo::default(),
-				delegation: None,
-				token: None,
-			}
+		let session = |signed_in: Option<SignedIn>| CurrentSession {
+			signed_in,
+			enrolling: None,
+			request: RequestInfo::default(),
+			delegation: None,
+			token: None,
 		};
 		let owner = Owner::new();
 

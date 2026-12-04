@@ -268,12 +268,10 @@ pub async fn summary(cx: &rpc::QueryCx, days: u32) -> rpc::Result<EventSummary> 
 		events,
 		by_day: per_day
 			.into_iter()
-			.map(|(day, (events, visitors))| {
-				DayCount {
-					day,
-					events,
-					visitors: visitors.len() as u64,
-				}
+			.map(|(day, (events, visitors))| DayCount {
+				day,
+				events,
+				visitors: visitors.len() as u64,
 			})
 			.collect(),
 		truncated,

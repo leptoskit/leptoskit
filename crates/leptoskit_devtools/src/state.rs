@@ -4,11 +4,12 @@ use std::rc::Rc;
 
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Value;
-use reactive_graph::effect::ImmediateEffect;
-use reactive_graph::owner::on_cleanup;
-use reactive_graph::traits::Set;
-use reactive_graph::traits::Track;
-use reactive_graph::traits::WithUntracked;
+use leptoskit_reactive::Dispose;
+use leptoskit_reactive::ImmediateEffect;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::Track;
+use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::on_cleanup;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -18,6 +19,16 @@ use crate::registry::Slot;
 use crate::registry::Source;
 use crate::value::encode;
 use crate::value::type_name;
+
+/// RAII guard that disposes an [`ImmediateEffect`] when the source is replaced
+/// or unregistered.
+struct EffectGuard(ImmediateEffect);
+
+impl Drop for EffectGuard {
+	fn drop(&mut self) {
+		self.0.dispose();
+	}
+}
 
 /// Show `signal` in the `DevTools` as `name`, and let them edit it.
 ///
@@ -56,11 +67,11 @@ where
 	);
 	// Tracking the signal is all the app's own writes pay for; the value is
 	// serialized in the agent's flush.
-	let effect = ImmediateEffect::new_isomorphic(move || {
+	let effect = ImmediateEffect::new(move || {
 		signal.track();
 		registry::mark_dirty(id);
 	});
-	registry::keep(id, effect);
+	registry::keep(id, EffectGuard(effect));
 	on_cleanup(move || registry::unregister(id));
 }
 

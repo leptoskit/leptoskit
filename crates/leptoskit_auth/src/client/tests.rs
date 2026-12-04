@@ -21,7 +21,9 @@ use leptoskit_query::BoxFuture;
 use tower::ServiceExt;
 
 use super::*;
+use crate::Account;
 use crate::Auth;
+use crate::EventKind;
 use crate::Keys;
 use crate::Limit;
 use crate::Limits;
@@ -87,7 +89,12 @@ impl Server {
 	}
 
 	fn code(&self) -> String {
-		let mail = self.mailbox.latest_to(ADA).unwrap();
+		self.code_to(ADA)
+	}
+
+	/// The code in the newest email to `address`.
+	fn code_to(&self, address: &str) -> String {
+		let mail = self.mailbox.latest_to(address).unwrap();
 		mail.subject.rsplit(' ').next().unwrap().to_owned()
 	}
 
@@ -548,6 +555,123 @@ async fn steps_up_and_turns_off(phone: &Device, codes: &[String]) {
 		phone.api.disable_totp().await.unwrap_err().error,
 		"not_enrolled"
 	);
+}
+
+/// Adds an address with a code sent to it, makes it the primary one, and
+/// removes the old one, the same on every platform.
+async fn manages_email_addresses(server: &Server, device: impl Fn() -> Device) {
+	const WORK: &str = "ada@work.example";
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let emails = laptop.api.emails().await.unwrap();
+	assert_eq!(emails.len(), 1);
+	assert_eq!(emails[0].email, ADA);
+	assert!(emails[0].primary);
+
+	laptop.api.add_email(WORK.to_owned()).await.unwrap();
+	let wrong = laptop
+		.api
+		.confirm_email(ConfirmEmail {
+			email: WORK.to_owned(),
+			code: "AAAA-AAAA".to_owned(),
+		})
+		.await
+		.unwrap_err();
+	assert_eq!(wrong.error, "invalid_code");
+	let confirmed = laptop
+		.api
+		.confirm_email(ConfirmEmail {
+			email: WORK.to_owned(),
+			code: server.code_to(WORK),
+		})
+		.await
+		.unwrap();
+	let EmailConfirmed::Added(work) = confirmed else {
+		panic!("no one else has it: {confirmed:?}");
+	};
+	assert_eq!(work.email, WORK);
+	assert!(!work.primary);
+	assert!(work.verified_at.is_some());
+	assert_eq!(
+		laptop
+			.api
+			.add_email(WORK.to_owned())
+			.await
+			.unwrap_err()
+			.error,
+		"already_added"
+	);
+
+	assert_eq!(
+		laptop
+			.api
+			.remove_email(emails[0].id)
+			.await
+			.unwrap_err()
+			.error,
+		"primary_email"
+	);
+	laptop.api.make_email_primary(work.id).await.unwrap();
+	laptop.api.remove_email(emails[0].id).await.unwrap();
+	let left = laptop.api.emails().await.unwrap();
+	assert_eq!(left.len(), 1);
+	assert_eq!(left[0].email, WORK);
+	assert!(left[0].primary);
+	assert_eq!(
+		laptop.api.remove_email(work.id).await.unwrap_err().error,
+		"last_sign_in_method"
+	);
+}
+
+#[tokio::test]
+async fn a_browser_manages_email_addresses_with_its_cookies() {
+	let server = Server::new().await;
+	manages_email_addresses(&server, || server.browser()).await;
+}
+
+#[tokio::test]
+async fn a_native_app_manages_email_addresses_with_tokens() {
+	let server = Server::new().await;
+	manages_email_addresses(&server, || server.native().device()).await;
+}
+
+/// Reads the account's recent activity a page at a time, then deletes the
+/// account, the same on every platform.
+async fn reads_activity_and_deletes_the_account(server: &Server, device: impl Fn() -> Device) {
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let newest = laptop.api.activity(None).await.unwrap();
+	let kinds = newest.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds, [EventKind::SignedIn, EventKind::SignedUp]);
+	let older = laptop.api.activity(Some(newest[0].id)).await.unwrap();
+	assert_eq!(older, newest[1..]);
+
+	laptop.api.delete_account().await.unwrap();
+	assert!(!(laptop.held)(), "it forgets the credentials");
+	assert_eq!(session_id(&laptop).await, None);
+	assert_eq!(
+		laptop.api.activity(None).await.unwrap_err().error,
+		"signed_out"
+	);
+	assert_eq!(
+		Account::query()
+			.count(&server.db.system("test"))
+			.await
+			.unwrap(),
+		0
+	);
+}
+
+#[tokio::test]
+async fn a_browser_reads_its_activity_and_deletes_its_account() {
+	let server = Server::new().await;
+	reads_activity_and_deletes_the_account(&server, || server.browser()).await;
+}
+
+#[tokio::test]
+async fn a_native_app_reads_its_activity_and_deletes_its_account() {
+	let server = Server::new().await;
+	reads_activity_and_deletes_the_account(&server, || server.native().device()).await;
 }
 
 #[tokio::test]
@@ -1106,7 +1230,7 @@ async fn the_scopes_call_the_configured_client() {
 /// The code an authenticator app shows for the account's secret, `offset`
 /// steps from now.
 #[cfg(feature = "password")]
-async fn totp_code(server: &Server, account: Id<crate::Account>, offset: i64) -> String {
+async fn totp_code(server: &Server, account: Id<Account>, offset: i64) -> String {
 	let row = crate::TotpSecret::query()
 		.first(&server.db.system("test"))
 		.await
@@ -1272,7 +1396,7 @@ async fn the_two_step_and_password_scopes_call_the_configured_client() {
 /// refusal.
 fn total(
 	devices: Result<Vec<crate::Device>, ErrorResponse>,
-	others: [Result<usize, ErrorResponse>; 8],
+	others: [Result<usize, ErrorResponse>; 9],
 ) -> Result<usize, ErrorResponse> {
 	let mut count = devices?.len();
 
@@ -1315,6 +1439,11 @@ async fn server_rendering_reads_the_requests_session() {
 						Rendering.passkeys().await.map(|list| list.len()),
 						Rendering.providers().await.map(|list| list.len()),
 						Rendering.identities().await.map(|list| list.len()),
+						// The signed-in person's one address.
+						Rendering
+							.emails()
+							.await
+							.map(|list| usize::from(list.len() != 1)),
 						Rendering
 							.merge_offer()
 							.await
@@ -1488,6 +1617,14 @@ async fn server_rendering_reads_the_requests_session() {
 			.await,
 		Rendering.continue_provider_sign_up().await.map(|_| ()),
 		Rendering.unlink_identity(Id::new()).await,
+		Rendering.add_email(ADA.into()).await,
+		Rendering
+			.confirm_email(ConfirmEmail::default())
+			.await
+			.map(|_| ()),
+		Rendering.make_email_primary(Id::new()).await,
+		Rendering.remove_email(Id::new()).await,
+		Rendering.delete_account().await,
 		Rendering.merge_accounts(MergeInput::default()).await,
 		Rendering.cancel_merge().await,
 	] {
@@ -1503,6 +1640,8 @@ async fn server_rendering_reads_the_requests_session() {
 		Rendering.passkeys().await.map(|_| ()),
 		Rendering.providers().await.map(|_| ()),
 		Rendering.identities().await.map(|_| ()),
+		Rendering.emails().await.map(|_| ()),
+		Rendering.activity(None).await.map(|_| ()),
 		Rendering.merge_offer().await.map(|_| ()),
 		Rendering.wallet_settings().await.map(|_| ()),
 		Rendering.wallets().await.map(|_| ()),
@@ -1650,12 +1789,10 @@ impl protocol::Platform for Page {
 			.lock()
 			.unwrap()
 			.iter()
-			.map(|_| {
-				WalletApp {
-					name: "Test Wallet".into(),
-					icon: "data:image/svg+xml,<svg/>".into(),
-					sign_in: true,
-				}
+			.map(|_| WalletApp {
+				name: "Test Wallet".into(),
+				icon: "data:image/svg+xml,<svg/>".into(),
+				sign_in: true,
 			})
 			.collect();
 		Box::pin(std::future::ready(Ok(apps)))
@@ -2596,7 +2733,9 @@ async fn provider_server() -> (Server, fake_idp::FakeIdp) {
 				"notes-client",
 				Some(fake_idp::SECRET.into()),
 			)
-			.unwrap(),
+			.unwrap()
+			// The company's own sign-in, whose checked addresses it believes.
+			.email_trust(crate::EmailTrust::Verified),
 		)
 		.provider(crate::Provider::google("google-client", fake_idp::SECRET))
 		.provider(crate::Provider::apple("com.notes.web", "TEAM1", "KEY1", &pem).unwrap())
@@ -2794,7 +2933,7 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 
 	// Connecting, then disconnecting, refreshes the identities.
 	*phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	use_mutation_in(client.clone(), link_provider())
 		.mutate_async(provider("google"))
@@ -2830,7 +2969,8 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 	let (rival, rival_phone) = server.phone_on(&idp, false, phone.page.clone());
 	install(rival.api.clone() as Arc<dyn Api>);
 	*rival_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-2", "email": ADA, "email_verified": true,
+		// A Google Workspace account, so Google vouches for the address.
+		"sub": "g-2", "email": ADA, "email_verified": true, "hd": "example.com",
 	});
 	use_mutation_in(client.clone(), sign_in_with_provider())
 		.mutate_async(provider("google"))
@@ -2846,7 +2986,7 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 	// Connecting the identity another account already has offers a merge,
 	// which moving the login finishes.
 	*rival_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	use_mutation_in(client.clone(), link_provider())
 		.mutate_async(provider("google"))
@@ -2969,7 +3109,7 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 
 	// Connecting another provider, from the signed-in app.
 	*phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	Api::start_provider(&**api, provider("google"), true)
 		.await
@@ -3000,7 +3140,8 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 	// A new person whose address is Ada's chooses a separate account.
 	let (other, other_phone) = server.phone(&idp, false);
 	*other_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-2", "email": ADA, "email_verified": true,
+		// A Google Workspace account, so Google vouches for the address.
+		"sub": "g-2", "email": ADA, "email_verified": true, "hd": "example.com",
 	});
 	Api::start_provider(&*other.api, provider("google"), false)
 		.await

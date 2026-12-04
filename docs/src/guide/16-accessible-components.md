@@ -17,7 +17,6 @@ The renderer's validation enforces the wiring these components declare. A field 
 
 ```rust,ignore
 use leptoskit::component;
-use leptoskit::view;
 use leptoskit_aria::DisclosureButton;
 use leptoskit_aria::DisclosurePanel;
 use leptoskit_native::components::Text;
@@ -25,14 +24,14 @@ use leptoskit_native::components::View;
 
 #[component]
 fn Faq(open: bool, toggle: impl Fn(bool) + Send + Sync + 'static) -> leptoskit_native::Element {
-	view! {
-		<View>
-			{DisclosureButton("faq", "Frequently asked questions", open, toggle)}
-			{DisclosurePanel("faq", open).child(view! {
-				<Text>"Only visible once expanded"</Text>
-			})}
-		</View>
-	}
+	View()
+		.child(DisclosureButton(
+			"faq",
+			"Frequently asked questions",
+			open,
+			toggle,
+		))
+		.child(DisclosurePanel("faq", open).child(Text("Only visible once expanded")))
 }
 ```
 
@@ -47,6 +46,7 @@ fn Faq(open: bool, toggle: impl Fn(bool) + Send + Sync + 'static) -> leptoskit_n
 | `Field`                                | Label, help text, and error wiring for any input element.                   |
 | `Dialog`                               | A dialog named by its title and described by its description.               |
 | `Menu`                                 | A button that opens a list of actions, with arrow keys and focus return.    |
+| `ComboBox`                             | A text field with a list of options to pick from, filtered as you type.     |
 
 ### Disclosure
 
@@ -68,17 +68,16 @@ fn Settings() -> impl IntoView {
 	let selected = remember(|| 0_usize);
 	let tabs = Tabs::new("settings", 2, selected.get());
 
-	view! {
-		<View class="gap-4">
-			{tabs
-				.list(move |index| selected.set(index))
+	View()
+		.class("gap-4")
+		.child(
+			tabs.list(move |index| selected.set(index))
 				.class("flex-row gap-2")
 				.child(tabs.tab(0, "General"))
-				.child(tabs.tab(1, "Notifications"))}
-			{tabs.panel(0).child(view! { <Text>"General settings"</Text> })}
-			{tabs.panel(1).child(view! { <Text>"Notification choices"</Text> })}
-		</View>
-	}
+				.child(tabs.tab(1, "Notifications")),
+		)
+		.child(tabs.panel(0).child(Text("General settings")))
+		.child(tabs.panel(1).child(Text("Notification choices")))
 }
 ```
 
@@ -100,16 +99,20 @@ The native `Radio` is a small circle next to a label. A plan picker or a persona
 fn Persona() -> impl IntoView {
 	let chosen = remember(|| None::<usize>);
 	let group = RadioGroup::new("persona", ["Ada", "Grace"], chosen.get())
-		.option(0, view! { <Card><Text>"Ada"</Text><Text>"Writes the engine"</Text></Card> })
-		.option(1, view! { <Card><Text>"Grace"</Text><Text>"Writes the compiler"</Text></Card> })
+		.option(0, Card().child(Text("Ada")).child(Text("Writes the engine")))
+		.option(1, Card()
+			.child(Text("Grace"))
+			.child(Text("Writes the compiler")))
 		.on_change(move |index| chosen.set(Some(index)));
 
-	view! {
-		<View class="gap-2">
-			<Text id="persona-label">"Who are you today?"</Text>
-			{Element::from(group).class("flex-row gap-3").aria_labelled_by(["persona-label"])}
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(Text("Who are you today?").id("persona-label"))
+		.child(
+			Element::from(group)
+				.class("flex-row gap-3")
+				.aria_labelled_by(["persona-label"]),
+		)
 }
 ```
 
@@ -138,23 +141,26 @@ fn Draft() -> impl IntoView {
 	let asking = remember(|| false);
 	let dialog = Dialog::new("discard", "Discard draft?").description("This cannot be undone.");
 
-	view! {
-		<View>
-			<Button on:press=move || asking.set(true)>"Discard"</Button>
-			{dialog
+	View()
+		.child(Button("Discard").on_press(move || asking.set(true)))
+		.child(
+			dialog
 				.modal(asking.get())
 				.on_dismiss(move || asking.set(false))
 				.initial_focus("keep")
-				.child(view! {
-					<View class="gap-3 rounded-xl bg-white p-6">
-						{dialog.title_element(2)}
-						{dialog.description_element()}
-						<Button id="keep" on:press=move || asking.set(false)>"Keep writing"</Button>
-						<Button on:press=discard>"Discard"</Button>
-					</View>
-				})}
-		</View>
-	}
+				.child(
+					View()
+						.class("gap-3 rounded-xl bg-white p-6")
+						.child(dialog.title_element(2))
+						.child(dialog.description_element())
+						.child(
+							Button("Keep writing")
+								.id("keep")
+								.on_press(move || asking.set(false)),
+						)
+						.child(Button("Discard").on_press(discard)),
+				),
+		)
 }
 ```
 
@@ -183,13 +189,13 @@ An account menu is a button that opens a short list of actions. The keyboard con
 fn Account() -> impl IntoView {
 	let open = remember(|| false);
 	let menu = Menu::new("account", open.get())
-		.button(view! { <Button>"Account"</Button> })
+		.button(Button("Account"))
 		.item("Profile", open_profile)
 		.item("Sign out", sign_out)
 		.placement(Placement::BelowEnd)
 		.on_toggle(move |next| open.set(next));
 
-	view! { <View class="items-end p-4">{Element::from(menu)}</View> }
+	View().class("items-end p-4").child(Element::from(menu))
 }
 ```
 
@@ -209,6 +215,69 @@ The list is a [`Popover`](07-shared-components.md#show-a-dialog-or-a-menu-above-
 - **Windows:** the list opens in a popup window at the button, with focus on the first action. A press on an action runs it, and Escape or a press outside closes the menu. The arrow keys do nothing yet, because the Windows backend does not deliver key presses to the app.
 
 A menu is for actions. For a choice that stays chosen, such as a theme or a sort order, use a `RadioGroup`.
+
+### ComboBox
+
+A notification's audience is picked from long lists: categories, topics, attribute keys and their values. Scrolling a menu of three hundred topics is slow, and a plain text field accepts typos. A combobox is a text field that shows the options matching what has been typed, so the person types a few letters and picks.
+
+`ComboBox` takes the field's id and a `ComboBoxState`, the part your screen owns: the text, whether the list is open, and the option the arrow keys are on.
+
+```rust
+#[component]
+fn CategoryPicker() -> impl IntoView {
+	let state = remember(ComboBoxState::default);
+	let field = Field::new("category", "Category");
+	let combobox = ComboBox::new("category", state.get())
+		.field(field.clone())
+		.option(ComboBoxOption::new("Billing").detail("1,204"))
+		.option(ComboBoxOption::new("Bookings").detail("88"))
+		.option(
+			ComboBoxOption::new("Legacy")
+				.detail("Can't be targeted")
+				.disabled(true),
+		)
+		.list_class("bg-white border border-slate-300 rounded")
+		.option_class("px-3 py-1")
+		.active_class("bg-sky-100")
+		.on_change(move |next| state.set(next))
+		.on_pick(choose_category);
+
+	View()
+		.class("gap-1 p-4")
+		.child(field.label_element())
+		.child(Element::from(combobox))
+}
+```
+
+The field is labelled by the `Field` of the same id, so place `field.label_element()` where the label goes. `.input(...)` takes the `TextInput` to use, for its classes and placeholder. Each `ComboBoxOption` is named by its label, which fills the field when it is picked. `.detail(...)` shows secondary text beside it, such as a count, and assistive technology reads it as the option's description. `.disabled(true)` shows an option that can't be picked: the arrow keys still reach it, so a keyboard or screen reader user learns it is there, and its detail can say why. `.content(...)` replaces the label and detail with richer content.
+
+`on_change` is called with the next state after each keystroke, key or press. Store it and the next build shows it. `on_pick` is called with `ComboBoxPick::Option(index)`, the option's place in the list you gave, once the state shows the pick.
+
+The keys follow the WAI-ARIA combobox pattern, and focus stays in the field the whole time:
+
+- Typing opens the list and shows the options whose label contains the text, ignoring case.
+- Down and Up move through the options and wrap. With the list closed, Down opens it on the first option and Up on the last. Alt+Down opens it with no option active, and Alt+Up closes it.
+- Enter picks the active option. With none active, it picks the option whose label is the text.
+- Escape closes the list, and a second Escape clears the field.
+- Home, End, Left and Right move the caret in the text.
+- Tab closes the list and moves on.
+- Pressing an option picks it, and focus goes back to the field.
+
+Options that come from a server are fetched as the person types. `on_input` hears the text, so start the fetch there, debounced with `use_debounce_fn`. Show the answer with `.filter(false)`, since the server has already matched it, and `.loading(true)` until it arrives: the list is marked busy and says "Loading…". A list with nothing to show says "No matches". `.empty_text(...)` and `.loading_text(...)` change either message.
+
+By default the person must pick one of the options, and Enter on text that names none does nothing. `.allow_custom(true)` lets Enter pick the text itself, as `ComboBoxPick::Custom(text)`, for a value the list doesn't know yet. Text that names a disabled option is never picked.
+
+The field has the `combobox` role and says whether the list is open (`aria-expanded`), which list it controls (`aria-controls`) and which option is active (`aria-activedescendant`). The list is a [`Popover`](07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) with the `listbox` role, and each option has the `option` role.
+
+- **Web:** as described. The list is a `popover` element in the browser's top layer, and the field keeps focus while it shows. A press anywhere outside the list, including in the field, closes it.
+- **Terminal:** the keys work as described.
+- **macOS:** the list opens in an `NSPopover` at the field, and a press on an option picks it. The arrow keys, Enter and Escape do nothing, because macOS does not deliver key presses to the app. VoiceOver is not told which option is active. Typing with the list open has not been tried.
+- **iOS:** the list opens in a popover at the field, and a press on an option picks it. The arrow keys do nothing, and VoiceOver is not told which option is active. Typing with the list open has not been tried.
+- **Android:** the list opens in a popup window that takes focus from the field, so the field can't be typed in while the list shows. A press on an option picks it. The arrow keys do nothing, and TalkBack is not told which option is active.
+- **Linux (GTK):** the list opens in a popover at the field, and focus stays in the field, so typing filters. A press on an option picks it. The arrow keys do nothing, because the GTK backend does not deliver key presses to the app.
+- **Windows:** the list opens in a popup window that takes activation from the app's window. Giving focus back to the field takes it away again, and a popover that loses activation asks to close, so expect the list to close as soon as it opens.
+
+None of the native platforms has been run with a combobox yet: the notes above follow from how each one presents a `Popover` and delivers keys.
 
 ## Testing
 

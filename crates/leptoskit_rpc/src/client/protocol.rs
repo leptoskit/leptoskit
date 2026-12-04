@@ -139,13 +139,11 @@ impl<H: Http> Inner<H> {
 		body: &str,
 		idempotency_key: Option<&String>,
 	) -> Result<HttpResponse, FnError> {
-		let request = |authorization| {
-			HttpRequest {
-				url: url.to_owned(),
-				authorization,
-				idempotency_key: idempotency_key.cloned(),
-				body: body.to_owned(),
-			}
+		let request = |authorization| HttpRequest {
+			url: url.to_owned(),
+			authorization,
+			idempotency_key: idempotency_key.cloned(),
+			body: body.to_owned(),
 		};
 		let authorization = self.authorization().await?;
 		let response = self.http.send(request(authorization.clone())).await?;

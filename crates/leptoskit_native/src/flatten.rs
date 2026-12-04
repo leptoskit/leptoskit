@@ -58,6 +58,31 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 	// listed — including a newly added field — disqualifies flattening,
 	// which is the safe default.
 	let NativeProps {
+		text,
+		source,
+		// Inherited to descendants, so a container draws none of them.
+		color: _,
+		background,
+		enabled: _,
+		accessibility_label,
+		aria,
+		id,
+		corner_radius,
+		border_width,
+		border_color,
+		opacity,
+		hidden,
+		clip,
+		font_size: _,
+		font_weight: _,
+		line_height: _,
+		italic,
+		font_family: _,
+		text_align: _,
+		direction: _,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -65,8 +90,6 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		map,
 		live_photo,
 		canvist_editor,
-		text,
-		source,
 		placeholder,
 		autocomplete,
 		keyboard,
@@ -82,30 +105,10 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		progress,
 		running,
 		drawing,
-		// Inherited to descendants, so a container draws none of them.
-		color: _,
-		background,
-		enabled: _,
-		accessibility_label,
-		aria,
-		id,
-		corner_radius,
-		border_width,
 		border_widths,
-		border_color,
-		opacity,
 		transform,
 		animation,
-		hidden,
-		clip,
-		font_size: _,
-		font_weight: _,
-		line_height: _,
-		italic,
-		font_family: _,
 		spans,
-		text_align: _,
-		direction: _,
 		focused,
 		focus_request,
 		reveal,
@@ -118,7 +121,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		// Read from the root by the surface; it draws nothing.
 		appearance: _,
 		extra,
-	} = props;
+	} = rare.get();
 
 	rive.is_none()
 		&& scene3d.is_none()
@@ -225,9 +228,25 @@ pub struct Flattener {
 	/// Nodes created during the current batch whose native-vs-flattened
 	/// decision is still pending.
 	undecided: Vec<NodeId>,
+	/// Whether the backend presents overlays, whose frames are then in
+	/// viewport coordinates rather than their parents'.
+	overlays: bool,
 }
 
 impl Flattener {
+	/// A flattener for a backend that presents `Modal` and `Popover` as
+	/// overlays of its own (see
+	/// [`NativeBackend::presents_overlays`](crate::NativeBackend::presents_overlays)):
+	/// their frames are in viewport coordinates, so the containers flattened
+	/// above them do not move them.
+	#[must_use]
+	pub fn presenting_overlays() -> Self {
+		Self {
+			overlays: true,
+			..Self::default()
+		}
+	}
+
 	/// Translates one commit's mutations for the platform.
 	pub fn translate(&mut self, mutations: Vec<Mutation>) -> Vec<Mutation> {
 		let mut out = MutationList::new();
@@ -291,7 +310,7 @@ impl Flattener {
 
 				self.nodes[idx] = Some(Node {
 					kind,
-					props,
+					props: *props,
 					parent: None,
 					children: Vec::new(),
 					frame: None,
@@ -324,7 +343,7 @@ impl Flattener {
 				if node.native {
 					out.push(Mutation::UpdateProps { id, props });
 				} else {
-					node.props = props;
+					node.props = *props;
 
 					if !node.undecided && !is_layout_only(node.kind, &node.props) {
 						self.promote(id, out);
@@ -367,7 +386,7 @@ impl Flattener {
 			out.push(Mutation::Create {
 				id,
 				kind: node.kind,
-				props: std::mem::take(&mut node.props),
+				props: Box::new(std::mem::take(&mut node.props)),
 			});
 		}
 	}
@@ -463,7 +482,7 @@ impl Flattener {
 		out.push(Mutation::Create {
 			id,
 			kind: node.kind,
-			props: std::mem::take(&mut node.props),
+			props: Box::new(std::mem::take(&mut node.props)),
 		});
 		out.push(Mutation::InsertChild {
 			parent: host,
@@ -590,10 +609,16 @@ impl Flattener {
 	/// Reports `id`'s frame relative to its native host, once its layout is
 	/// known; a view inserted before layout gets its frame when layout runs.
 	fn emit_frame(&self, id: NodeId, out: &mut MutationList) {
-		let Some(frame) = self.node(id).frame else {
+		let node = self.node(id);
+		let Some(frame) = node.frame else {
 			return;
 		};
-		let (dx, dy) = self.host_offset(id);
+		let (dx, dy) =
+			if self.overlays && matches!(node.kind, NativeKind::Modal | NativeKind::Popover) {
+				(0.0, 0.0)
+			} else {
+				self.host_offset(id)
+			};
 		out.push(Mutation::UpdateLayout {
 			id,
 			x: frame.x + dx,

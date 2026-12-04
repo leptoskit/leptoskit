@@ -110,7 +110,7 @@ pub(super) fn delta_for(element: &Element, root: bool) -> String {
 	// Box layout fields that differ from `Style::default()`.
 	let final_display = if props.hidden == Some(true) {
 		"none"
-	} else if style.display == Display::Flex && props.spans.is_some() {
+	} else if style.display == Display::Flex && flows_as_block(element) {
 		"block"
 	} else {
 		keyword::display(style.display)
@@ -347,14 +347,40 @@ fn widget_defaults(css: &mut String, element: &Element) {
 	}
 }
 
-/// The flexbox and box-model properties of the typed style. A `Text` of
-/// styled runs flows them inline, as one wrapping paragraph, so its flex
-/// display becomes a block.
+/// Whether a flex `element` lays out what it holds as one block instead.
+///
+/// A `Text` of styled runs flows them inline, as one wrapping paragraph. A
+/// plain `Text` holds only its own text, which a flex container would wrap
+/// in an anonymous item and arrange by the defaults: at the top, as wide as
+/// the text box. A block lays the text out the same way, without a flex
+/// pass for every label. Anything that arranges the text otherwise (a class
+/// or style that sets display, flex or grid container properties, or
+/// children of its own) keeps the flex container.
+fn flows_as_block(element: &Element) -> bool {
+	if element.props.spans.is_some() {
+		return true;
+	}
+
+	let style = &element.style;
+
+	element.kind == NativeKind::Text
+		&& element.children.is_empty()
+		&& !element.classes().arranges()
+		&& style.flex_direction == FlexDirection::Column
+		&& style.justify_content == JustifyContent::FlexStart
+		&& style.align_items == Align::Stretch
+		&& style.align_content == Align::Auto
+		&& style.flex_wrap == FlexWrap::NoWrap
+		&& style.grid.is_none()
+}
+
+/// The flexbox and box-model properties of the typed style. A flex element
+/// that [flows as a block](flows_as_block) is a block.
 fn box_layout(css: &mut String, element: &Element) {
 	let style = &element.style;
 
 	let display = match style.display {
-		Display::Flex if element.props.spans.is_some() => "block",
+		Display::Flex if flows_as_block(element) => "block",
 		display => keyword::display(display),
 	};
 
@@ -712,6 +738,20 @@ pub(super) fn control(selector: &str, kind: NativeKind, styles_active: bool) -> 
 	}
 }
 
+/// Drawn focus: a control marked with `Element::draws_own_focus` shows no
+/// browser outline, and its `Element::focus_indicator` child shows only while
+/// focus is where the indicator says. `!important` because the app declared
+/// that it draws the ring, so a page-wide `:focus-visible` rule must not
+/// draw a second one around it.
+pub(super) const DRAWN_FOCUS: &str = "[data-lk-focus-ring=drawn],[data-lk-focus-ring=drawn]:focus,\
+	[data-lk-focus-ring=drawn]:focus-visible{outline:none!important;}\
+	[data-lk-focus-indicator]{visibility:hidden;}\
+	:focus-within>[data-lk-focus-indicator=focused],\
+	:focus-visible [data-lk-focus-indicator=focus-visible]{visibility:visible;}";
+
+/// The key of [`DRAWN_FOCUS`] among a render's sheets.
+pub(super) const DRAWN_FOCUS_SCOPE: &str = "lk-drawn-focus";
+
 fn property(css: &mut String, name: &str, value: &str) {
 	write!(css, "{name}:{value};").expect("write to String");
 }
@@ -839,6 +879,40 @@ mod tests {
 	}
 
 	#[test]
+	fn a_plain_text_is_a_block_and_an_arranged_one_stays_flex() {
+		let display = |element: &Element| {
+			cascade(declarations(defaults()).chain(declarations(&delta_for(element, false))))
+				.get("display")
+				.map(|display| (*display).to_owned())
+		};
+
+		assert_eq!(display(&Element::text("Plain")).as_deref(), Some("block"));
+		assert_eq!(
+			display(&Element::text("Small").class("text-sm px-2")).as_deref(),
+			Some("block"),
+			"type and spacing classes leave the text alone"
+		);
+
+		for arranged in [
+			Element::text("Centred").class("items-center"),
+			Element::text("Middle").class("justify-center h-12"),
+			Element::text("Wide").class("md:flex-row"),
+			Element::text("Grid").class("grid"),
+			Element::text("Aligned").with_style(|style| style.align_items = Align::Center),
+			Element::text("Outer").child(Element::image("icon.png")),
+			Element::view(),
+		] {
+			assert_eq!(
+				display(&arranged).as_deref(),
+				Some("flex"),
+				"{:?} {:?}",
+				arranged.kind,
+				arranged.classes().classes()
+			);
+		}
+	}
+
+	#[test]
 	fn the_defaults_and_a_delta_resolve_every_property_as_the_base_does() {
 		let styled = Element::view()
 			.with_style(|style| {
@@ -888,7 +962,14 @@ mod tests {
 
 		assert_eq!(delta_for(&Element::view(), false), "");
 
-		for (element, root) in cases {
+		for (element, root) in cases.into_iter().chain([
+			(Element::text("Centred").class("items-center"), false),
+			(Element::text("Row").class("md:flex-row"), false),
+			(
+				Element::text("Aligned").with_style(|style| style.align_items = Align::Center),
+				false,
+			),
+		]) {
 			let base = base(&element, root);
 			let delta = delta_for(&element, root);
 

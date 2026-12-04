@@ -107,6 +107,10 @@ impl Directory {
 	}
 
 	#[cfg(not(unix))]
+	#[allow(
+		clippy::unused_self,
+		reason = "Unix checks the directory; other hosts refuse private wallet files"
+	)]
 	fn prepare(&self) -> io::Result<()> {
 		Err(io::Error::new(
 			io::ErrorKind::Unsupported,
@@ -168,6 +172,10 @@ impl Directory {
 	}
 
 	#[cfg(not(unix))]
+	#[allow(
+		clippy::unused_self,
+		reason = "Unix reads the key file; other hosts refuse private wallet files"
+	)]
 	pub(super) fn load(&self, _backup: bool) -> Result<ExportableKeypair, StorageError> {
 		Err(StorageError::Io(io::Error::new(
 			io::ErrorKind::Unsupported,

@@ -8,24 +8,37 @@
 //! supersedes them for dashboards; they exist so the app's admin can list,
 //! inspect, delete, and export a person today.
 
+#[cfg(feature = "service")]
 use chrono::SecondsFormat;
+#[cfg(feature = "service")]
 use leptoskit_db::Connection as _;
+#[cfg(feature = "service")]
 use leptoskit_db::Dialect;
+#[cfg(feature = "service")]
 use leptoskit_db::RawRead;
+#[cfg(feature = "service")]
 use leptoskit_db::Read as _;
+#[cfg(feature = "service")]
 use leptoskit_db::Statement;
+#[cfg(feature = "service")]
 use leptoskit_db::Value;
 use leptoskit_rpc as rpc;
+#[cfg(feature = "service")]
 use rpc::server::Identity;
 use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
+#[cfg(feature = "service")]
 use super::persons::placeholder;
+#[cfg(feature = "service")]
 use super::persons::timestamp_of;
+#[cfg(feature = "service")]
 use super::persons::uuid_of;
+#[cfg(feature = "service")]
 use super::tables;
 
+#[cfg(feature = "service")]
 /// The most rows one page answers with.
 const MAX_PAGE: u32 = 200;
 
@@ -195,11 +208,9 @@ pub async fn person(cx: &rpc::QueryCx, id: Uuid) -> rpc::Result<Option<PersonVie
 	.await?;
 	let distinct_ids = rows
 		.iter()
-		.filter_map(|row| {
-			match row.first() {
-				Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
-				_ => None,
-			}
+		.filter_map(|row| match row.first() {
+			Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
+			_ => None,
 		})
 		.collect();
 	Ok(Some(PersonView {
@@ -352,11 +363,9 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?
 		.iter()
-		.filter_map(|row| {
-			match row.first() {
-				Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
-				_ => None,
-			}
+		.filter_map(|row| match row.first() {
+			Some(Value::Text(distinct_id)) => Some(distinct_id.clone()),
+			_ => None,
 		})
 		.collect();
 	let events = tx
@@ -412,6 +421,7 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 	Ok(document)
 }
 
+#[cfg(feature = "service")]
 /// Refuses anyone but the app, as `register_events` does.
 fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
 	if identity.caller.as_deref() != Some(rpc::server::APP_CALLER) {
@@ -423,12 +433,14 @@ fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
 	Ok(())
 }
 
+#[cfg(feature = "service")]
 /// The volume's directory, when it exists.
 fn directory(volume: &str) -> Option<std::path::PathBuf> {
 	let directory = std::path::PathBuf::from(volume);
 	directory.is_dir().then_some(directory)
 }
 
+#[cfg(feature = "service")]
 /// Runs a raw read over a `Tracked` connection: `declare` builds it, naming
 /// every table its SQL touches, so the tracked connection records them.
 async fn person_read(
@@ -441,6 +453,7 @@ async fn person_read(
 		.map_err(|error| rpc::Error::server(error.to_string()))
 }
 
+#[cfg(feature = "service")]
 /// The person's summary row, through either kind of connection.
 async fn person_row<C: leptoskit_db::Read>(
 	connection: &C,
@@ -460,6 +473,7 @@ async fn person_row<C: leptoskit_db::Read>(
 	Ok(rows.first().and_then(|row| person_summary(row)))
 }
 
+#[cfg(feature = "service")]
 /// The person's summary row, through a transaction, which records nothing.
 async fn person_row_of<C: leptoskit_db::Read>(
 	connection: &C,
@@ -478,6 +492,7 @@ async fn person_row_of<C: leptoskit_db::Read>(
 	Ok(rows.first().and_then(|row| person_summary(row)))
 }
 
+#[cfg(feature = "service")]
 /// A person row as the summary, or nothing when a column is unreadable.
 fn person_summary(row: &[Value]) -> Option<PersonSummary> {
 	let id = uuid_of(row.first()?)?;
@@ -500,6 +515,7 @@ fn person_summary(row: &[Value]) -> Option<PersonSummary> {
 	})
 }
 
+#[cfg(feature = "service")]
 fn event_view(row: &[Value]) -> Option<EventView> {
 	let uuid = uuid_of(row.first()?)?;
 	let Value::Text(name) = row.get(1)? else {
@@ -524,18 +540,15 @@ fn event_view(row: &[Value]) -> Option<EventView> {
 	})
 }
 
+#[cfg(feature = "service")]
 fn session_view(row: &[Value]) -> Option<SessionView> {
-	let text = |index: usize| {
-		match row.get(index) {
-			Some(Value::Text(text)) => text.clone(),
-			_ => String::new(),
-		}
+	let text = |index: usize| match row.get(index) {
+		Some(Value::Text(text)) => text.clone(),
+		_ => String::new(),
 	};
-	let int = |index: usize| {
-		match row.get(index) {
-			Some(Value::Int(int)) => *int,
-			_ => 0,
-		}
+	let int = |index: usize| match row.get(index) {
+		Some(Value::Int(int)) => *int,
+		_ => 0,
 	};
 	Some(SessionView {
 		id: uuid_of(row.first()?)?,
@@ -562,6 +575,7 @@ fn session_view(row: &[Value]) -> Option<SessionView> {
 	})
 }
 
+#[cfg(feature = "service")]
 /// An instant as text, in the one format every answer uses.
 fn stamp(time: leptoskit_db::Timestamp) -> String {
 	time.to_rfc3339_opts(SecondsFormat::Millis, true)

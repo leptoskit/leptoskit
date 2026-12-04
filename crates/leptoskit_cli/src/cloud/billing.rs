@@ -130,13 +130,11 @@ pub(super) struct LoadedKeypair {
 pub(super) fn run(command: &BillingCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let organization = context.organization(args)?;
 	match command {
-		BillingCommand::Status => {
-			value(
-				context
-					.client
-					.subscription(billing::Subscription { organization })?,
-			)
-		}
+		BillingCommand::Status => value(
+			context
+				.client
+				.subscription(billing::Subscription { organization })?,
+		),
 		BillingCommand::Solana { command } => run_solana(command, &organization, context),
 	}
 }
@@ -154,61 +152,53 @@ fn run_solana(
 			keypair,
 			submit,
 			rpc_url,
-		} => {
-			prepare(
-				organization,
-				plan,
-				wallet.as_deref(),
-				payer.as_deref(),
-				keypair.as_deref(),
-				*submit,
-				rpc_url.as_deref(),
-				context,
-			)
-		}
+		} => prepare(
+			organization,
+			plan,
+			wallet.as_deref(),
+			payer.as_deref(),
+			keypair.as_deref(),
+			*submit,
+			rpc_url.as_deref(),
+			context,
+		),
 		SolanaBillingCommand::Verify {
 			plan,
 			wallet,
 			keypair,
 			tx,
-		} => {
-			verify(
-				organization,
-				plan,
-				wallet.as_deref(),
-				keypair.as_deref(),
-				tx.as_deref(),
-				context,
-			)
-		}
+		} => verify(
+			organization,
+			plan,
+			wallet.as_deref(),
+			keypair.as_deref(),
+			tx.as_deref(),
+			context,
+		),
 		SolanaBillingCommand::Cancel {
 			keypair,
 			submit,
 			rpc_url,
-		} => {
-			lifecycle(
-				organization,
-				LifecycleKind::Cancel,
-				keypair.as_deref(),
-				*submit,
-				rpc_url.as_deref(),
-				context,
-			)
-		}
+		} => lifecycle(
+			organization,
+			LifecycleKind::Cancel,
+			keypair.as_deref(),
+			*submit,
+			rpc_url.as_deref(),
+			context,
+		),
 		SolanaBillingCommand::Resume {
 			keypair,
 			submit,
 			rpc_url,
-		} => {
-			lifecycle(
-				organization,
-				LifecycleKind::Resume,
-				keypair.as_deref(),
-				*submit,
-				rpc_url.as_deref(),
-				context,
-			)
-		}
+		} => lifecycle(
+			organization,
+			LifecycleKind::Resume,
+			keypair.as_deref(),
+			*submit,
+			rpc_url.as_deref(),
+			context,
+		),
 	}
 }
 
@@ -323,20 +313,16 @@ fn lifecycle(
 	}
 
 	let prepared: PreparedSolanaAction = match kind {
-		LifecycleKind::Cancel => {
-			context.client.solana_subscription_cancel_prepare(
-				billing::SolanaSubscriptionCancelPrepare {
-					organization: organization.to_owned(),
-				},
-			)?
-		}
-		LifecycleKind::Resume => {
-			context.client.solana_subscription_resume_prepare(
-				billing::SolanaSubscriptionResumePrepare {
-					organization: organization.to_owned(),
-				},
-			)?
-		}
+		LifecycleKind::Cancel => context.client.solana_subscription_cancel_prepare(
+			billing::SolanaSubscriptionCancelPrepare {
+				organization: organization.to_owned(),
+			},
+		)?,
+		LifecycleKind::Resume => context.client.solana_subscription_resume_prepare(
+			billing::SolanaSubscriptionResumePrepare {
+				organization: organization.to_owned(),
+			},
+		)?,
 	};
 
 	if !submit {
@@ -369,10 +355,8 @@ fn resolve_wallet(wallet: Option<&str>, loaded: Option<&LoadedKeypair>) -> Resul
 			);
 			Ok(parsed)
 		}
-		(Some(raw), None) => {
-			SolanaAddress::parse(raw.trim())
-				.map_err(|_| anyhow::anyhow!("Invalid `--wallet` Solana public key."))
-		}
+		(Some(raw), None) => SolanaAddress::parse(raw.trim())
+			.map_err(|_| anyhow::anyhow!("Invalid `--wallet` Solana public key.")),
 		(None, Some(keypair)) => Ok(keypair.address),
 		(None, None) => bail!("Pass `--wallet <pubkey>` or `--keypair <path>`."),
 	}
@@ -531,6 +515,24 @@ pub(super) fn status_text(value: &Value) -> String {
 	}
 	if value["cancel_at_period_end"].as_bool() == Some(true) {
 		out.push_str("\nCancels at period end: yes");
+	}
+	if let Some(grant) = value.get("grant").filter(|grant| grant.is_object()) {
+		let plan = printable(grant["plan"].as_str().unwrap_or("?"));
+		let kind = if grant["trial"].as_bool() == Some(true) {
+			"Trial"
+		} else {
+			"Granted"
+		};
+		let until = grant["expires_at"].as_str().map_or_else(
+			|| "until revoked".to_owned(),
+			|end| format!("until {}", printable(end)),
+		);
+		let _ = write!(out, "\n{kind}: {plan} {until}");
+		if grant["unbilled"].as_bool() == Some(true) {
+			out.push_str(
+				"\nUsage beyond what the plan includes stops until a subscription pays for it",
+			);
+		}
 	}
 	if let Some(solana) = value.get("solana").and_then(Value::as_object) {
 		if let Some(cluster) = solana

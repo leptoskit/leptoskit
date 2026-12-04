@@ -171,9 +171,19 @@ pub enum Command {
 	Cloud(crate::cloud::CloudArgs),
 	/// Runs the admin: analytics, infrastructure and lessons, signed in
 	/// through the main site.
+	///
+	/// The admin is its own binary, installed with `cargo install
+	/// leptoskit_admin`, so `lk` doesn't carry it. `lk admin` runs it with
+	/// these arguments; `lk admin serve --help` lists them.
 	Admin {
-		#[command(subcommand)]
-		command: crate::admin::AdminCommand,
+		/// The admin's command and its arguments, such as `serve --project
+		/// …`.
+		#[arg(
+			trailing_var_arg = true,
+			allow_hyphen_values = true,
+			value_name = "ARGS"
+		)]
+		args: Vec<std::ffi::OsString>,
 	},
 	/// Primary self-hosted track.
 	#[command(
@@ -480,8 +490,7 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::workspace::WorkspaceCommand,
 	},
-	/// Formats Rust, and the markup in `view!` macros, with the project's
-	/// `rustfmt.toml`.
+	/// Formats Rust sources with the project's `rustfmt.toml`.
 	Format(leptoskit_fmt::cli::FormatArgs),
 	/// Checks the project with the leptoskit rules and clippy, side by side.
 	///
@@ -890,7 +899,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		}
 		Command::Console { command } => crate::console::run(command),
 		Command::Cloud(args) => crate::cloud::run(&args),
-		Command::Admin { command } => crate::admin::run(command),
+		Command::Admin { args } => crate::admin::run(&args),
 		Command::Infra { command } => crate::console::infra(command),
 		Command::Deploy(args) => crate::console::deploy(&args),
 		Command::Verify { command } => crate::verify::run(command),
@@ -923,26 +932,24 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			frontends,
 			web_only,
 			cloud,
-		} => {
-			run(Cli {
-				app_target: None,
-				command: Command::Generate {
-					kind: GenerateCommand::App {
-						path,
-						platform,
-						native_target,
-						name,
-						sdk_path,
-						db,
-						extension,
-						auth,
-						frontends,
-						web_only,
-						cloud,
-					},
+		} => run(Cli {
+			app_target: None,
+			command: Command::Generate {
+				kind: GenerateCommand::App {
+					path,
+					platform,
+					native_target,
+					name,
+					sdk_path,
+					db,
+					extension,
+					auth,
+					frontends,
+					web_only,
+					cloud,
 				},
-			})
-		}
+			},
+		}),
 		Command::Dev {
 			browser,
 			no_secrets: _,
@@ -953,18 +960,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			no_devtools,
 			devtools_port,
 			studio,
-		} => {
-			dev::run(dev::Options {
-				open,
-				port,
-				platforms: &platforms,
-				devices: &devices,
-				no_devtools,
-				devtools_port,
-				studio,
-				browser,
-			})
-		}
+		} => dev::run(dev::Options {
+			open,
+			port,
+			platforms: &platforms,
+			devices: &devices,
+			no_devtools,
+			devtools_port,
+			studio,
+			browser,
+		}),
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -985,18 +990,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Doctor { all } => doctor::run(all),
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
-		Command::Format(args) => {
-			match leptoskit_fmt::cli::execute(&args) {
-				Outcome::Formatted => Ok(()),
-				Outcome::WouldFormat(files) => {
-					anyhow::bail!(
-						"{files} file(s) would be reformatted; run `{} format`",
-						invoked_name()
-					)
-				}
-				Outcome::Failed => anyhow::bail!("formatting failed"),
+		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
+			Outcome::Formatted => Ok(()),
+			Outcome::WouldFormat(files) => {
+				anyhow::bail!(
+					"{files} file(s) would be reformatted; run `{} format`",
+					invoked_name()
+				)
 			}
-		}
+			Outcome::Failed => anyhow::bail!("formatting failed"),
+		},
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);

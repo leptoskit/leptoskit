@@ -18,6 +18,9 @@ use leptoskit_bridge::Bytes;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::codec::Decoder;
 
+/// Observe files dragged into a native app window.
+pub mod file_drop;
+
 /// Runtime capability name.
 pub const NAME: &str = "document-picker";
 /// Select and read one document. Request: u32 limit. Reply: length-prefixed

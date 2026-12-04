@@ -486,37 +486,27 @@ fn inject_link_ends(
 /// mixin description gathered so far.
 pub(crate) fn expand_continued(input: TokenStream) -> syn::Result<TokenStream> {
 	let mut groups = input.into_iter();
-	let mut bracketed = |what: &str| {
-		match groups.next() {
-			Some(TokenTree::Group(group))
-				if group.delimiter() == proc_macro2::Delimiter::Bracket =>
-			{
-				Ok(group.stream())
-			}
-			_ => {
-				Err(syn::Error::new(
-					Span::call_site(),
-					format!("`table_continue!` expected the table's {what} in brackets"),
-				))
-			}
+	let mut bracketed = |what: &str| match groups.next() {
+		Some(TokenTree::Group(group)) if group.delimiter() == proc_macro2::Delimiter::Bracket => {
+			Ok(group.stream())
 		}
+		_ => Err(syn::Error::new(
+			Span::call_site(),
+			format!("`table_continue!` expected the table's {what} in brackets"),
+		)),
 	};
 	let args = bracketed("arguments")?;
 	let item = bracketed("item")?;
 	let descriptions = groups
-		.map(|tree| {
-			match tree {
-				TokenTree::Group(group) if group.delimiter() == proc_macro2::Delimiter::Brace => {
-					Ok(group.stream())
-				}
-
-				other => {
-					Err(syn::Error::new(
-						other.span(),
-						"`table_continue!` expected a mixin description in braces",
-					))
-				}
+		.map(|tree| match tree {
+			TokenTree::Group(group) if group.delimiter() == proc_macro2::Delimiter::Brace => {
+				Ok(group.stream())
 			}
+
+			other => Err(syn::Error::new(
+				other.span(),
+				"`table_continue!` expected a mixin description in braces",
+			)),
 		})
 		.collect::<syn::Result<Vec<_>>>()?;
 
@@ -735,13 +725,11 @@ fn check_variant(extends: &syn::Path, fields: &[Field]) -> syn::Result<()> {
 		.as_slice()
 	{
 		[key] if key.points_at_self => Ok(()),
-		_ => {
-			Err(syn::Error::new_spanned(
-				extends,
-				"a variant of a polymorphic table is keyed by a single `id: Id<Self>`, which its \
+		_ => Err(syn::Error::new_spanned(
+			extends,
+			"a variant of a polymorphic table is keyed by a single `id: Id<Self>`, which its \
 				 supertype row shares",
-			))
-		}
+		)),
 	}
 }
 
@@ -905,8 +893,7 @@ impl Table<'_> {
 					(
 						args.min_len.is_some()
 							|| args.max_len.is_some()
-							|| args.min.is_some()
-							|| args.max.is_some()
+							|| args.min.is_some() || args.max.is_some()
 							|| !args.one_of.is_empty()
 							|| args.regex.is_some(),
 						"can't have rules such as `min_len`; put them on the columns it's \
@@ -1023,21 +1010,17 @@ impl Table<'_> {
 
 		match source {
 			Some(source) if is_provided(source) && !std::ptr::eq(source, column.field) => Ok(()),
-			Some(_) => {
-				Err(syn::Error::new_spanned(
-					from,
-					format!(
-						"`{from}` is filled in by the database layer; make a slug from a field an \
+			Some(_) => Err(syn::Error::new_spanned(
+				from,
+				format!(
+					"`{from}` is filled in by the database layer; make a slug from a field an \
 						 insert provides, such as a title"
-					),
-				))
-			}
-			None => {
-				Err(syn::Error::new_spanned(
-					from,
-					format!("`{}` has no field `{from}` to make a slug from", self.name),
-				))
-			}
+				),
+			)),
+			None => Err(syn::Error::new_spanned(
+				from,
+				format!("`{}` has no field `{from}` to make a slug from", self.name),
+			)),
 		}
 	}
 
@@ -3053,11 +3036,9 @@ fn check_markers(columns: &[Column<'_>]) -> syn::Result<()> {
 	] {
 		let marked: Vec<&Column<'_>> = columns
 			.iter()
-			.filter(|column| {
-				match marker {
-					Some(marker) => column.args.timestamp == Some(marker),
-					None => column.args.version,
-				}
+			.filter(|column| match marker {
+				Some(marker) => column.args.timestamp == Some(marker),
+				None => column.args.version,
 			})
 			.collect();
 
@@ -3221,14 +3202,12 @@ fn default_value(krate: &TokenStream, default: &DefaultSpec) -> TokenStream {
 		DefaultSpec::Sql(sql) => quote! { #value::Sql(::std::string::String::from(#sql)) },
 		DefaultSpec::Negative(lit @ syn::Lit::Float(_)) => quote! { #value::Float(-#lit) },
 		DefaultSpec::Negative(lit) => quote! { #value::Integer(-#lit) },
-		DefaultSpec::Lit(lit) => {
-			match lit {
-				syn::Lit::Str(text) => quote! { #value::Text(::std::string::String::from(#text)) },
-				syn::Lit::Bool(flag) => quote! { #value::Bool(#flag) },
-				syn::Lit::Float(_) => quote! { #value::Float(#lit) },
-				_ => quote! { #value::Integer(#lit) },
-			}
-		}
+		DefaultSpec::Lit(lit) => match lit {
+			syn::Lit::Str(text) => quote! { #value::Text(::std::string::String::from(#text)) },
+			syn::Lit::Bool(flag) => quote! { #value::Bool(#flag) },
+			syn::Lit::Float(_) => quote! { #value::Float(#lit) },
+			_ => quote! { #value::Integer(#lit) },
+		},
 	}
 }
 

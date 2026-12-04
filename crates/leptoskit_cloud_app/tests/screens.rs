@@ -10,19 +10,23 @@
 use std::fmt::Write as _;
 
 use insta::assert_snapshot;
+use leptoskit::appearance::Appearance as AppearanceChoice;
 use leptoskit::auth::IdentityInfo;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::RenamePasskey;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::leptos::prelude::Owner;
 use leptoskit::leptos::prelude::untrack;
 use leptoskit::native::Color;
+use leptoskit::native::KeyPress;
 use leptoskit::native::NativeKind;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
+use leptoskit::query::QueryFilter;
 use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -39,6 +43,7 @@ use leptoskit_cloud_app::components::QrCode;
 use leptoskit_cloud_app::components::ShippingChip;
 use leptoskit_cloud_app::components::Turned;
 use leptoskit_cloud_app::console::Console;
+use leptoskit_cloud_app::console::PasskeyEdit;
 use leptoskit_cloud_app::console::Services;
 use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
@@ -50,7 +55,10 @@ use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
+use leptoskit_cloud_app::screens::account;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
+use leptoskit_cloud_app::screens::invite;
+use leptoskit_cloud_app::screens::username::refusal;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
 use leptoskit_router::Routable as _;
@@ -136,6 +144,13 @@ fn me_unadmitted() -> WhoAmI {
 	.expect("an unadmitted person")
 }
 
+fn me_waitlisted() -> WhoAmI {
+	WhoAmI {
+		waitlisted: true,
+		..me_unadmitted()
+	}
+}
+
 fn project(slug: &str, name: &str) -> ProjectSummary {
 	serde_json::from_value(json!({
 		"id": "00000000-0000-4000-8000-0000000000bb",
@@ -179,6 +194,17 @@ struct World {
 		serde_json::Value,
 		serde_json::Value,
 	)>,
+	/// The operator screen's invites, waitlist, grants and plans.
+	operator: Option<OperatorLists>,
+}
+
+/// What the operator screen lists, as the server answers.
+#[derive(Clone)]
+struct OperatorLists {
+	invites: serde_json::Value,
+	waitlist: serde_json::Value,
+	grants: serde_json::Value,
+	plans: serde_json::Value,
 }
 
 impl World {
@@ -285,6 +311,37 @@ impl World {
 				serde_json::from_value::<billing::UsageReport>(usage.clone()).expect("usage"),
 			);
 		}
+
+		if let Some(lists) = &self.operator {
+			use leptoskit_cloud::billing;
+			use leptoskit_cloud::operator;
+
+			client.set_query_data(
+				&query_scope::<operator::CloudInvites>(),
+				Args::new(operator::CloudInvites {}),
+				serde_json::from_value::<Vec<operator::CloudInviteSummary>>(lists.invites.clone())
+					.expect("invites"),
+			);
+			client.set_query_data(
+				&query_scope::<operator::Waitlist>(),
+				Args::new(operator::Waitlist {}),
+				serde_json::from_value::<Vec<operator::WaitlistEntrySummary>>(
+					lists.waitlist.clone(),
+				)
+				.expect("a waitlist"),
+			);
+			client.set_query_data(
+				&query_scope::<operator::PlanGrants>(),
+				Args::new(operator::PlanGrants {}),
+				serde_json::from_value::<Vec<operator::PlanGrantSummary>>(lists.grants.clone())
+					.expect("grants"),
+			);
+			client.set_query_data(
+				&query_scope::<billing::Plans>(),
+				Args::new(billing::Plans {}),
+				serde_json::from_value::<billing::PlanList>(lists.plans.clone()).expect("plans"),
+			);
+		}
 	}
 }
 
@@ -297,6 +354,11 @@ struct Screen {
 
 impl Screen {
 	fn open(route: impl Into<Route>, world: &World, width: f32) -> Self {
+		Self::open_sized(route, world, width, HEIGHT)
+	}
+
+	/// Draws `route` in a window `height` tall, for a page longer than most.
+	fn open_sized(route: impl Into<Route>, world: &World, width: f32, height: f32) -> Self {
 		still();
 		style::install(Appearance::Light);
 		let owner = Owner::new();
@@ -320,7 +382,7 @@ impl Screen {
 			// changes, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| navigation.render())),
 			width,
-			HEIGHT,
+			height,
 		)
 		.expect("the screen draws");
 
@@ -338,6 +400,17 @@ impl Screen {
 		width: f32,
 		view: impl Fn(&Console, &Navigation) -> Element + 'static,
 	) -> Self {
+		Self::view_on(Route::Home, world, width, view)
+	}
+
+	/// Draws with `view` in place of `route`'s page, with the queries `route`
+	/// asks for, such as the account page's with what only a browser offers.
+	fn view_on(
+		route: Route,
+		world: &World,
+		width: f32,
+		view: impl Fn(&Console, &Navigation) -> Element + 'static,
+	) -> Self {
 		still();
 		style::install(Appearance::Light);
 		let owner = Owner::new();
@@ -345,7 +418,7 @@ impl Screen {
 			let client = QueryClient::new();
 			client.provide();
 			world.fill(&client);
-			let navigation = Navigation::new(Route::Home);
+			let navigation = Navigation::new(route);
 			let console = Console::new(
 				&navigation,
 				Services::default(),
@@ -837,7 +910,7 @@ fn a_new_organisations_slug_is_checked_as_it_is_typed() {
 }
 
 #[test]
-fn account_lists_sign_in_methods_devices_and_appearance() {
+fn account_lists_sign_in_methods_and_devices() {
 	let current: leptoskit::auth::Device = serde_json::from_value(json!({
 		"id": "00000000-0000-4000-8000-000000000001",
 		"account_id": "00000000-0000-4000-8000-000000000002",
@@ -862,6 +935,117 @@ fn account_lists_sign_in_methods_devices_and_appearance() {
 	snapshot_screen("account", |width| {
 		Screen::open(Route::Account, &world, width)
 	});
+}
+
+#[test]
+fn the_username_is_changed_in_place_and_says_what_moves() {
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		..World::ana(Vec::new())
+	};
+	let mut screen = Screen::open(Route::Account, &world, DESKTOP);
+	assert!(
+		screen
+			.semantics()
+			.contains("text \"Username\"\n    text \"ana\"\n    button \"Edit username\""),
+		"{}",
+		screen.semantics()
+	);
+	screen
+		.tester
+		.tap(&Finder::label("Edit username"))
+		.expect("opening the field");
+	assert_snapshot!("account_username_editing_semantics", screen.semantics());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Username"), "device")
+		.expect("typing a username");
+	screen
+		.tester
+		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
+		.expect("the slug rules, as it's typed");
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Username"), "bob")
+		.expect("typing another");
+	screen
+		.tester
+		.get_by_text(
+			"Your console address becomes cloud.example.test/bob, and commands take --org bob; \
+			 update [cloud].organization in any project that names ana. Environments you've \
+			 deployed keep their addresses. Anyone may take ana once it's free.",
+		)
+		.expect("what changes and what doesn't");
+	// The server's answer to saving a username in use.
+	screen.console.username.problem.set(Some(refusal(
+		"bob",
+		"slug_taken: `bob` is taken; choose another",
+	)));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("✕ “bob” is taken; choose another.")
+		.expect("a taken username, by the field");
+
+	screen
+		.tester
+		.tap(&Finder::label("Cancel"))
+		.expect("closing the field");
+	assert!(screen.semantics().contains("button \"Edit username\""));
+	assert_eq!(screen.console.username.problem.get_untracked(), None);
+}
+
+#[test]
+fn the_username_sits_at_its_labels_size_and_its_field_has_save_and_cancel_under_it() {
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		..World::ana(Vec::new())
+	};
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = Screen::open(Route::Account, &world, width);
+		let label = screen
+			.tester
+			.find(&Finder::text("Username"))
+			.expect("the label")
+			.frame;
+		// The top bar names the organisation too; the value is the "ana"
+		// nearest the label.
+		let value = screen
+			.tester
+			.find_all(&Finder::text("ana"))
+			.into_iter()
+			.map(|widget| widget.frame)
+			.min_by(|a, b| (a.y - label.y).abs().total_cmp(&(b.y - label.y).abs()))
+			.expect("the value");
+		assert!(
+			(label.y - value.y).abs() < 0.5 && (label.height - value.height).abs() < 0.5,
+			"{value:?} on {label:?}'s line at its size"
+		);
+
+		screen
+			.tester
+			.tap(&Finder::label("Edit username"))
+			.expect("opening the field");
+		buttons_sit_under(&screen, "Username", "Save");
+	}
+}
+
+#[test]
+fn a_member_sees_their_username_without_changing_it() {
+	let world = World {
+		me: Some(me(&[organization("ana", "ana", true, "admin")])),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Account, &world, DESKTOP);
+	assert!(screen.semantics().contains("text \"ana\""));
+	assert!(!screen.semantics().contains("Edit username"));
 }
 
 #[test]
@@ -937,6 +1121,36 @@ fn chips_say_only_what_the_console_knows() {
 			)
 	});
 	assert_snapshot!("chips_semantics", chips.semantics());
+}
+
+#[test]
+fn the_top_bar_switches_between_light_and_dark() {
+	let mut screen = Screen::open(Route::Account, &World::ana(Vec::new()), DESKTOP);
+	assert!(
+		screen.semantics().contains("Switch to dark appearance"),
+		"{}",
+		screen.semantics()
+	);
+
+	// The device's setting is the browser's to know; here it's light, so one
+	// press shows dark and the next shows light, and the name follows.
+	screen
+		.tester
+		.tap(&Finder::label("Switch to dark appearance"))
+		.expect("switching to dark");
+	assert_eq!(
+		leptoskit::appearance::get_untracked(),
+		AppearanceChoice::Dark
+	);
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::label("Switch to light appearance"))
+		.expect("switching to light");
+	assert_eq!(
+		leptoskit::appearance::get_untracked(),
+		AppearanceChoice::Light
+	);
 }
 
 #[test]
@@ -1419,54 +1633,52 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 		"cost": {"kind": "unpriced", "reason": "no prices"},
 		"projects": [],
 	});
-	let make_world = |cancel_at_period_end: bool| {
-		World {
-			signed_in: true,
-			providers: providers(),
-			wallet_apps: Some(vec![WalletApp {
-				name: "Phantom".to_owned(),
-				icon: String::new(),
-				sign_in: true,
-			}]),
-			me: Some(me(&[
-				organization("ana", "ana", true, "owner"),
-				acme.clone(),
-			])),
-			projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
-			billing: Some((
-				"acme".to_owned(),
-				json!({
+	let make_world = |cancel_at_period_end: bool| World {
+		signed_in: true,
+		providers: providers(),
+		wallet_apps: Some(vec![WalletApp {
+			name: "Phantom".to_owned(),
+			icon: String::new(),
+			sign_in: true,
+		}]),
+		me: Some(me(&[
+			organization("ana", "ana", true, "owner"),
+			acme.clone(),
+		])),
+		projects: Some(("acme".to_owned(), vec![project("notes", "notes")])),
+		billing: Some((
+			"acme".to_owned(),
+			json!({
+				"plan": "pro",
+				"payments": true,
+				"sold": ["pro"],
+				"status": "active",
+				"period_end": "2026-12-01T00:00:00Z",
+				"cancel_at_period_end": cancel_at_period_end,
+				"provider": "solana",
+				"solana_payments": true,
+				"solana_sold": [{
 					"plan": "pro",
-					"payments": true,
-					"sold": ["pro"],
-					"status": "active",
-					"period_end": "2026-12-01T00:00:00Z",
-					"cancel_at_period_end": cancel_at_period_end,
-					"provider": "solana",
-					"solana_payments": true,
-					"solana_sold": [{
-						"plan": "pro",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"plan_id": 1,
-						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-						"amount": 29_000_000,
-						"period_hours": 720
-					}],
-					"solana": {
-						"cluster": "devnet",
-						"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
-						"subscriber": "11111111111111111111111111111111",
-						"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-						"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
-						"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-						"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-					},
-				}),
-				plans.clone(),
-				usage.clone(),
-			)),
-			..World::default()
-		}
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"plan_id": 1,
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+					"amount": 29_000_000,
+					"period_hours": 720
+				}],
+				"solana": {
+					"cluster": "devnet",
+					"program_id": "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44",
+					"subscriber": "11111111111111111111111111111111",
+					"plan_pda": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+					"delegation_pda": "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV",
+					"authority_pda": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+					"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+				},
+			}),
+			plans.clone(),
+			usage.clone(),
+		)),
+		..World::default()
 	};
 
 	let active = Screen::open(billing_route(), &make_world(false), DESKTOP);
@@ -1488,4 +1700,1693 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 		.tester
 		.get_by_text("Manage on chain with the CLI: lk cloud billing solana resume --org acme")
 		.expect("keeps CLI resume fallback");
+}
+
+fn passkey(id: &str, name: &str) -> PasskeyInfo {
+	serde_json::from_value(json!({
+		"id": id,
+		"name": name,
+		"backed_up": true,
+		"created_at": "2026-11-18T09:00:00Z",
+		"last_used_at": "2026-11-20T09:00:00Z",
+	}))
+	.expect("a passkey")
+}
+
+/// Ana's account page with two passkeys, in a browser that can add one.
+fn with_passkeys(width: f32) -> Screen {
+	let current: leptoskit::auth::Device = serde_json::from_value(json!({
+		"id": "00000000-0000-4000-8000-000000000001",
+		"account_id": "00000000-0000-4000-8000-000000000002",
+		"aal": "aal2",
+		"authenticated_at": "2026-11-18T09:00:00Z",
+		"mfa_at": "2026-11-18T09:00:00Z",
+		"last_seen_at": "2026-11-18T09:00:00Z",
+		"idle_expires_at": "2026-12-18T09:00:00Z",
+		"expires_at": "2027-02-18T09:00:00Z",
+		"device": "Firefox on macOS",
+		"revoked_at": null,
+		"created_at": "2026-11-18T09:00:00Z",
+		"current": true,
+	}))
+	.expect("a device");
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(vec![
+			passkey("00000000-0000-4000-8000-0000000000a1", "Work laptop"),
+			passkey("00000000-0000-4000-8000-0000000000a2", "Phone"),
+		]),
+		devices: Some(vec![current]),
+		..World::ana(Vec::new())
+	};
+	Screen::view_on(Route::Account, &world, width, |console, navigation| {
+		let mut page = account::AccountPage::read(console);
+		// Adding needs a browser; the tests draw headless.
+		page.can_add_passkey = true;
+		account::view(console, navigation, &page)
+	})
+}
+
+fn work_laptop() -> leptoskit::db::Id<leptoskit::auth::Passkey> {
+	passkey("00000000-0000-4000-8000-0000000000a1", "Work laptop").id
+}
+
+#[test]
+fn passkeys_have_rename_and_remove_icons_and_a_name_before_adding() {
+	snapshot_screen("account_passkeys", with_passkeys);
+
+	let mut screen = with_passkeys(DESKTOP);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Rename Work laptop"));
+	assert!(semantics.contains("Remove Work laptop"));
+
+	let states = [
+		(
+			"account_passkey_naming",
+			PasskeyEdit::Naming("Passkey on Firefox on macOS".to_owned()),
+		),
+		(
+			"account_passkey_renaming",
+			PasskeyEdit::Renaming {
+				id: work_laptop(),
+				name: "Work laptop".to_owned(),
+			},
+		),
+		(
+			"account_passkey_removing",
+			PasskeyEdit::Removing(work_laptop()),
+		),
+	];
+
+	for (name, edit) in states {
+		screen.console.account.passkey_edit.set(edit);
+		screen.tester.pump();
+		assert_snapshot!(format!("{name}_semantics"), screen.semantics());
+		readable(screen.palette(Appearance::Light));
+		readable(screen.palette(Appearance::Dark));
+	}
+}
+
+/// Asserts a field being edited takes its row's full width, with `save` and
+/// then "Cancel" on one line under it.
+fn buttons_sit_under(screen: &Screen, field: &str, save: &str) {
+	let find = |label: &str| {
+		screen
+			.tester
+			.find(&Finder::label(label))
+			.unwrap_or_else(|error| panic!("{label}: {error}"))
+			.frame
+	};
+	let (field, save, cancel) = (find(field), find(save), find("Cancel"));
+
+	assert!(
+		save.y >= field.y + field.height,
+		"{save:?} under the field {field:?}"
+	);
+	assert!(
+		(save.y - cancel.y).abs() < 0.5,
+		"{save:?} and {cancel:?} on one line"
+	);
+	assert!(save.x < cancel.x, "{save:?} before {cancel:?}");
+	assert!(
+		field.width > save.width + cancel.width,
+		"the field {field:?} spans the row"
+	);
+}
+
+#[test]
+fn a_passkey_name_field_has_save_and_cancel_under_it_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = with_passkeys(width);
+		let account = screen.console.account;
+		account.passkey_edit.set(PasskeyEdit::Naming(
+			"Passkey on Firefox on macOS".to_owned(),
+		));
+		screen.tester.pump();
+		buttons_sit_under(&screen, "Name for the new passkey", "Create passkey");
+
+		account.passkey_edit.set(PasskeyEdit::Renaming {
+			id: work_laptop(),
+			name: "Work laptop".to_owned(),
+		});
+		screen.tester.pump();
+		buttons_sit_under(&screen, "New name for Work laptop", "Save");
+	}
+}
+
+#[test]
+fn a_new_passkey_is_named_before_the_browser_asks_for_it() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Add a passkey"))
+		.expect("pressing");
+	// The name the server would give it, which the person can keep.
+	assert_eq!(
+		account.passkey_edit.get_untracked(),
+		PasskeyEdit::Naming("Passkey on Firefox on macOS".to_owned())
+	);
+	assert!(
+		account.add_passkey.variables().is_none(),
+		"nothing asked yet"
+	);
+
+	// Escape closes the field without adding anything.
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Name for the new passkey"),
+			KeyPress::new("Escape"),
+		)
+		.expect("Escape");
+	assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+	assert!(account.add_passkey.variables().is_none());
+
+	screen
+		.tester
+		.tap(&Finder::label("Add a passkey"))
+		.expect("pressing");
+	screen
+		.tester
+		.enter_text(&Finder::label("Name for the new passkey"), "  ")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::label("Create passkey"))
+		.expect("pressing");
+	screen
+		.tester
+		.get_by_text("✕ Give the passkey a name.")
+		.expect("an empty name is refused");
+	assert!(account.add_passkey.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Name for the new passkey"), "  Desk key  ")
+		.expect("typing");
+	assert!(
+		screen
+			.tester
+			.get_by_text("✕ Give the passkey a name.")
+			.is_err(),
+		"typing clears the problem"
+	);
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Name for the new passkey"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter");
+	assert_eq!(
+		account.add_passkey.variables(),
+		Some(Some("Desk key".to_owned()))
+	);
+}
+
+#[test]
+fn a_passkey_is_renamed_in_place_by_the_servers_rules() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Rename Work laptop"))
+		.expect("pressing");
+	screen
+		.tester
+		.find(&Finder::label("New name for Work laptop"))
+		.expect("the field opens in the row");
+
+	// Over the server's 100 characters is refused before anything is sent.
+	assert_eq!(
+		account::passkey_name(&"L".repeat(101)),
+		Err("A passkey's name can be at most 100 characters.".to_owned())
+	);
+	assert_eq!(account::passkey_name(&"L".repeat(100)), Ok("L".repeat(100)));
+	screen
+		.tester
+		.enter_text(&Finder::label("New name for Work laptop"), "")
+		.expect("typing");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("New name for Work laptop"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter");
+	screen
+		.tester
+		.get_by_text("✕ Give the passkey a name.")
+		.expect("the page's problem banner says why");
+	assert!(account.rename_passkey.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("New name for Work laptop"),
+			" Laptop at home ",
+		)
+		.expect("typing");
+	screen.tester.tap(&Finder::label("Save")).expect("saving");
+	assert_eq!(
+		account.rename_passkey.variables(),
+		Some(RenamePasskey {
+			id: work_laptop(),
+			name: "Laptop at home".to_owned(),
+		})
+	);
+
+	// Cancelling leaves the name alone and puts the row back.
+	screen
+		.tester
+		.tap(&Finder::label("Rename Phone"))
+		.expect("pressing");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("New name for Phone"),
+			KeyPress::new("Escape"),
+		)
+		.expect("Escape");
+	assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+	screen
+		.tester
+		.find(&Finder::label("Rename Phone"))
+		.expect("the row is back");
+}
+
+#[test]
+fn removing_a_passkey_asks_first() {
+	let mut screen = with_passkeys(DESKTOP);
+	let account = screen.console.account;
+	screen
+		.tester
+		.tap(&Finder::label("Remove Work laptop"))
+		.expect("pressing the bin");
+	screen
+		.tester
+		.get_by_text("Remove Work laptop?")
+		.expect("the row asks");
+	assert!(account.remove_passkey.variables().is_none(), "not yet");
+
+	screen
+		.tester
+		.tap(&Finder::label("Cancel"))
+		.expect("keeping it");
+	assert!(account.remove_passkey.variables().is_none());
+	screen
+		.tester
+		.find(&Finder::label("Remove Work laptop"))
+		.expect("the row is back");
+
+	screen
+		.tester
+		.tap(&Finder::label("Remove Work laptop"))
+		.expect("pressing the bin");
+	screen
+		.tester
+		.tap(&Finder::label("Remove"))
+		.expect("confirming");
+	assert_eq!(account.remove_passkey.variables(), Some(work_laptop()));
+}
+
+fn unadmitted() -> World {
+	World {
+		signed_in: true,
+		providers: providers(),
+		me: Some(me_unadmitted()),
+		..World::default()
+	}
+}
+
+/// The invite sheet in `state`, for states only an answer puts it in.
+fn invite_sheet(world: &World, width: f32, state: invite::InviteSheet) -> Screen {
+	Screen::view_on(
+		Route::Invitations(Invitations { code: None }),
+		world,
+		width,
+		move |console, navigation| invite::view(console, navigation, &state),
+	)
+}
+
+fn joined() -> leptoskit::db::Timestamp {
+	serde_json::from_value(json!("2026-12-01T10:00:00Z")).expect("a time")
+}
+
+#[test]
+fn the_invite_sheet_offers_the_waitlist_under_the_code() {
+	let world = unadmitted();
+	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text(
+			"No code? Join the waitlist, and we'll write to ana@example.com when you're in.",
+		)
+		.expect("the quieter path names where the mail goes");
+	let field = screen
+		.tester
+		.find(&Finder::label("Invite code"))
+		.expect("the field")
+		.frame;
+	let join = screen
+		.tester
+		.find(&Finder::label("Join the waitlist"))
+		.expect("the button")
+		.frame;
+	assert!(
+		join.y > field.y + field.height,
+		"the waitlist sits under the code"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Join the waitlist"))
+		.expect("joining");
+	assert!(
+		screen.console.invite.join.variables().is_some(),
+		"joining asks the server"
+	);
+	assert!(
+		screen.console.invite.redeem.variables().is_none(),
+		"and redeems nothing"
+	);
+}
+
+#[test]
+fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
+	let world = World {
+		me: Some(me_waitlisted()),
+		..unadmitted()
+	};
+	let waiting = |width| {
+		invite_sheet(
+			&world,
+			width,
+			invite::InviteSheet {
+				email: Some("ana@example.com".to_owned()),
+				code: String::new(),
+				redeeming: false,
+				signing_out: false,
+				problem: None,
+				plan_note: None,
+				waitlist: invite::Waitlist::Waiting,
+				joined_at: Some(joined()),
+				join_problem: None,
+			},
+		)
+	};
+	snapshot_screen("invite_waitlisted", waiting);
+
+	let screen = waiting(PHONE);
+	screen
+		.tester
+		.get_by_text("You're on the waitlist.")
+		.expect("the heading");
+	screen
+		.tester
+		.get_by_text("You joined on 1 Dec 2026. We'll write to ana@example.com when you're in.")
+		.expect("since when, and where the mail goes");
+	screen
+		.tester
+		.find(&Finder::label("Invite code"))
+		.expect("a code still lets them in");
+	screen
+		.tester
+		.find(&Finder::label("Join the waitlist"))
+		.expect_err("and nothing offers to join again");
+
+	// Straight from `whoami`, before the page knows the date.
+	let screen = Screen::open(Invitations { code: None }, &world, PHONE);
+	screen
+		.tester
+		.get_by_text("We'll write to ana@example.com when you're in.")
+		.expect("the page says they wait before it knows since when");
+	screen
+		.tester
+		.get_by_text("Redeem invite")
+		.expect("the code's button");
+}
+
+#[test]
+fn an_invite_whose_plan_was_not_applied_is_a_note_not_an_error() {
+	let world = unadmitted();
+	let note = invite::plan_not_applied(
+		"plan_not_applied: `ana` is already on the `pro` plan, so this invite's `staff` plan \
+		 wasn't applied",
+	);
+	let mut screen = invite_sheet(
+		&world,
+		PHONE,
+		invite::InviteSheet {
+			email: Some("ana@example.com".to_owned()),
+			code: "lki_0123abcd_00000000000000000000000000000000".to_owned(),
+			redeeming: false,
+			signing_out: false,
+			problem: None,
+			plan_note: Some(note),
+			waitlist: invite::Waitlist::Open,
+			joined_at: None,
+			join_problem: None,
+		},
+	);
+	assert_snapshot!("invite_plan_not_applied_semantics", screen.semantics());
+	readable(screen.palette(Appearance::Light));
+	readable(screen.palette(Appearance::Dark));
+	screen
+		.tester
+		.get_by_text(
+			"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
+			 applied. The code wasn't used up.",
+		)
+		.expect("the note under the field");
+	assert!(
+		!screen.semantics().contains('✕'),
+		"nothing says it went wrong"
+	);
+}
+
+fn acme_granted(subscription: serde_json::Value) -> World {
+	let mut world = acme_on_pro(
+		"owner",
+		json!({
+			"period": "2026-12",
+			"plan": "pro",
+			"quantities": [],
+			"cost": {"kind": "bill", "currency": "usd", "plan_price": 2000, "lines": [], "usage": 0, "included": 0, "total": 2000, "over": 0, "spend_cap": 0, "own_spend_cap": false, "cap_reached": false, "unpriced": []},
+			"projects": [],
+		}),
+	);
+	if let Some((_, current, plans, _)) = world.billing.as_mut() {
+		*current = subscription;
+		plans["plans"].as_array_mut().expect("plans").push(json!(
+			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null}
+		));
+	}
+	world
+}
+
+#[test]
+fn billing_on_a_trial_names_it_and_offers_to_subscribe_before_it_ends() {
+	let world = acme_granted(json!({
+		"plan": "pro",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": null,
+		"period_end": null,
+		"cancel_at_period_end": false,
+		"grant": {"plan": "pro", "expires_at": "2027-01-03T00:00:00Z", "trial": true, "unbilled": true},
+	}));
+	snapshot_screen("billing_trial", |width| {
+		Screen::open(billing_route(), &world, width)
+	});
+
+	let mut screen = Screen::open(billing_route(), &world, PHONE);
+	for text in [
+		"Pro",
+		"Until 3 Jan 2027",
+		"Usage stops at what Pro includes, and nothing is charged.",
+		"When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone \
+		 starts on. To stay on Pro, subscribe now; the subscription is charged from today.",
+		"Subscribe to Pro",
+		"Move to Scale",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+	assert!(screen.semantics().contains("Trial"), "the stamp is read");
+	screen
+		.tester
+		.get_by_text("Pro · $20.00 a month")
+		.expect_err("a granted plan's price doesn't read as a charge");
+	let subscribe = screen
+		.tester
+		.find(&Finder::label("Subscribe to Pro"))
+		.expect("subscribing")
+		.frame;
+	let scale = screen
+		.tester
+		.find(&Finder::label("Move to Scale"))
+		.expect("another plan")
+		.frame;
+	assert!(
+		subscribe.y < scale.y || subscribe.x < scale.x,
+		"subscribing to the trial's plan comes first"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Subscribe to Pro"))
+		.expect("subscribing");
+	assert_eq!(
+		screen
+			.console
+			.billing
+			.checkout
+			.variables()
+			.map(|checkout| checkout.plan),
+		Some("pro".to_owned())
+	);
+	readable(screen.palette(Appearance::Dark));
+}
+
+#[test]
+fn billing_on_a_grant_without_an_end_says_so() {
+	let world = acme_granted(json!({
+		"plan": "staff",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": null,
+		"period_end": null,
+		"cancel_at_period_end": false,
+		"grant": {"plan": "staff", "expires_at": null, "trial": false, "unbilled": false},
+	}));
+	let screen = Screen::open(billing_route(), &world, DESKTOP);
+	assert_snapshot!("billing_grant_without_end_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text("Until it is taken away")
+		.expect("no end");
+	screen
+		.tester
+		.get_by_text("Usage stops at what Staff includes, and nothing is charged.")
+		.expect_err("an agreement plan keeps its own cap");
+	screen
+		.tester
+		.get_by_text("Move to Pro")
+		.expect("the plans that are sold stay on offer");
+}
+
+#[test]
+fn billing_on_a_grant_with_a_subscription_says_the_subscription_is_still_charged() {
+	let world = acme_granted(json!({
+		"plan": "staff",
+		"payments": true,
+		"sold": ["pro", "scale"],
+		"status": "active",
+		"period_end": "2027-01-01T00:00:00Z",
+		"cancel_at_period_end": false,
+		"grant": {"plan": "staff", "expires_at": "2027-02-01T00:00:00Z", "trial": false, "unbilled": false},
+	}));
+	let mut screen = Screen::open(billing_route(), &world, PHONE);
+	assert_snapshot!(
+		"billing_grant_and_subscription_semantics",
+		screen.semantics()
+	);
+	for text in [
+		"Staff",
+		"Until 1 Feb 2027",
+		"The subscription is still charged its price each month. No usage beyond the plan is \
+		 billed for a month with a grant in it.",
+		"Payment and invoices",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+	screen
+		.tester
+		.get_by_text("Subscribe to Staff")
+		.expect_err("a running subscription isn't offered again");
+	readable(screen.palette(Appearance::Light));
+	readable(screen.palette(Appearance::Dark));
+}
+
+// The operator screen.
+
+fn me_operator() -> WhoAmI {
+	WhoAmI {
+		operator: true,
+		..me(&[organization("ana", "ana", true, "owner")])
+	}
+}
+
+/// The catalogue: a free plan, a paid one, and one priced by agreement.
+fn catalogue() -> serde_json::Value {
+	json!({
+		"currency": "usd",
+		"plans": [
+			{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 0, "allowances": [], "limits": {"organizations": 1, "projects": 3, "custom_domains": 0}, "spend_cap": 0},
+			{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": 10}, "spend_cap": 5000},
+			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null},
+		],
+		"prices": [],
+	})
+}
+
+const BETA_INVITE: &str = "00000000-0000-4000-8000-0000000000c1";
+const EARLY_ENTRY: &str = "00000000-0000-4000-8000-0000000000e1";
+
+fn invite_json(id: &str, prefix: &str, note: &str, rest: serde_json::Value) -> serde_json::Value {
+	let mut invite = json!({
+		"id": id,
+		"prefix": prefix,
+		"email": null,
+		"note": note,
+		"max_uses": 1,
+		"uses": 0,
+		"expires_at": null,
+		"revoked_at": null,
+		"issued_by": "00000000-0000-4000-8000-000000000002",
+		"created_at": "2026-12-01T10:00:00Z",
+		"plan": null,
+		"plan_days": null,
+	});
+	if let serde_json::Value::Object(fields) = rest {
+		for (key, value) in fields {
+			invite[key] = value;
+		}
+	}
+	invite
+}
+
+/// Five invites, one in each state, out of order; two people waiting and
+/// one let in; three grants.
+fn operator_world() -> World {
+	World {
+		me: Some(me_operator()),
+		operator: Some(OperatorLists {
+			invites: json!([
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c3",
+					"0d44e9aa",
+					"Conference",
+					json!({"max_uses": 50, "uses": 50, "created_at": "2026-11-20T10:00:00Z"})
+				),
+				invite_json(
+					BETA_INVITE,
+					"9f2c41d0",
+					"Beta group",
+					json!({"max_uses": 25, "uses": 3, "expires_at": "2099-01-31T00:00:00Z", "plan": "pro", "plan_days": 30, "created_at": "2026-12-02T10:00:00Z"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c5",
+					"c0ffee12",
+					"Leaked on a forum",
+					json!({"max_uses": 10, "uses": 1, "revoked_at": "2026-11-12T10:00:00Z", "created_at": "2026-11-10T10:00:00Z"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c2",
+					"5b7e0a13",
+					"Mara at Fjord",
+					json!({"email": "mara@fjord.example", "plan": "staff"})
+				),
+				invite_json(
+					"00000000-0000-4000-8000-0000000000c4",
+					"77a1b2c3",
+					"Old link",
+					json!({"expires_at": "2026-11-25T00:00:00Z", "created_at": "2026-11-15T10:00:00Z"})
+				),
+			]),
+			waitlist: json!([
+				{"id": "00000000-0000-4000-8000-0000000000e3", "account": "00000000-0000-4000-8000-0000000000f3", "email": "lee@example.com", "joined_at": "2026-11-20T10:00:00Z", "admitted_at": "2026-11-29T10:00:00Z", "admitted_by": "00000000-0000-4000-8000-000000000002", "skipped": null},
+				{"id": "00000000-0000-4000-8000-0000000000e2", "account": "00000000-0000-4000-8000-0000000000f2", "email": "noor@example.com", "joined_at": "2026-11-30T10:00:00Z", "admitted_at": null, "admitted_by": null, "skipped": null},
+				{"id": EARLY_ENTRY, "account": "00000000-0000-4000-8000-0000000000f1", "email": "early@example.com", "joined_at": "2026-11-28T10:00:00Z", "admitted_at": null, "admitted_by": null, "skipped": null},
+			]),
+			grants: json!([
+				{"id": "00000000-0000-4000-8000-0000000000d2", "organization": "acme", "plan": "staff", "expires_at": null, "trial": false, "note": "Our own team", "granted_by": "00000000-0000-4000-8000-000000000002", "invite": null, "created_at": "2026-11-01T10:00:00Z"},
+				{"id": "00000000-0000-4000-8000-0000000000d3", "organization": "zest", "plan": "pro", "expires_at": "2099-06-01T00:00:00Z", "trial": false, "note": "", "granted_by": "00000000-0000-4000-8000-000000000002", "invite": null, "created_at": "2026-11-05T10:00:00Z"},
+				{"id": "00000000-0000-4000-8000-0000000000d1", "organization": "fjord", "plan": "pro", "expires_at": "2099-01-03T00:00:00Z", "trial": true, "note": "Beta trial", "granted_by": null, "invite": BETA_INVITE, "created_at": "2026-12-02T11:00:00Z"},
+			]),
+			plans: catalogue(),
+		}),
+		..World::ana(Vec::new())
+	}
+}
+
+/// Long enough for the whole operator page at a phone's width.
+const OPERATOR_HEIGHT: f32 = 4000.0;
+
+fn operator_screen(world: &World, width: f32) -> Screen {
+	Screen::open_sized(Route::Operator, world, width, OPERATOR_HEIGHT)
+}
+
+/// Asserts `labels` come in this order down the page.
+fn in_order(screen: &Screen, labels: &[&str]) {
+	let ys: Vec<f32> = labels
+		.iter()
+		.map(|label| {
+			screen
+				.tester
+				.find(&Finder::text(*label))
+				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.frame
+				.y
+		})
+		.collect();
+	assert!(
+		ys.is_sorted_by(|above, below| above < below),
+		"{labels:?} in order, at {ys:?}"
+	);
+}
+
+/// Asserts each control named in `labels` is in the screen's width and at
+/// least 44 pixels tall and wide.
+fn reachable(screen: &Screen, width: f32, labels: &[&str]) {
+	for label in labels {
+		for widget in screen.tester.find_all(&Finder::label(*label)) {
+			let frame = widget.frame;
+			assert!(
+				frame.x >= 0.0 && frame.x + frame.width <= width + 0.5,
+				"{label} {frame:?} fits in {width}"
+			);
+			assert!(
+				frame.height >= 44.0 && frame.width >= 44.0,
+				"{label} {frame:?} is big enough to press"
+			);
+		}
+	}
+}
+
+#[test]
+fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
+	let world = operator_world();
+	snapshot_screen("operator", |width| operator_screen(&world, width));
+
+	for width in [PHONE, DESKTOP] {
+		let screen = operator_screen(&world, width);
+		let semantics = screen.semantics();
+		// Newest invite first, each spent one stamped, and only live ones
+		// have a bin.
+		in_order(
+			&screen,
+			&[
+				"Beta group",
+				"Mara at Fjord",
+				"Conference",
+				"Old link",
+				"Leaked on a forum",
+			],
+		);
+		for stamp in ["Used up", "Expired", "Revoked"] {
+			assert!(semantics.contains(stamp), "{stamp}");
+		}
+		screen
+			.tester
+			.get_by_text("3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099")
+			.expect("an invite's details");
+		screen
+			.tester
+			.get_by_text("lki_9f2c41d0…")
+			.expect("the code's start, never the code");
+		assert!(semantics.contains("Revoke the invite for Beta group"));
+		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
+		assert!(!semantics.contains("Revoke the invite for Conference"));
+		assert!(!semantics.contains("Revoke the invite for Old link"));
+
+		// The longest waiting first, then who was let in, quieter.
+		in_order(
+			&screen,
+			&["early@example.com", "noor@example.com", "lee@example.com"],
+		);
+		screen
+			.tester
+			.get_by_text("Let in 29 Nov 2026")
+			.expect("when they were let in");
+		assert!(semantics.contains("Let early@example.com in"));
+		assert!(!semantics.contains("Let lee@example.com in"));
+
+		// The soonest to end first; one that doesn't end last.
+		in_order(&screen, &["fjord", "zest", "acme"]);
+		screen
+			.tester
+			.get_by_text("Until 3 Jan 2099 · from an invite")
+			.expect("a grant's end");
+		screen
+			.tester
+			.get_by_text("Until it's taken away")
+			.expect("a grant without an end");
+		assert!(semantics.contains("Take away fjord's Pro plan"));
+
+		reachable(
+			&screen,
+			width,
+			&[
+				"Issue invite",
+				"Revoke the invite for Beta group",
+				"Let early@example.com in",
+				"Take away fjord's Pro plan",
+				"Grant plan",
+				"No plan",
+				"Pro",
+			],
+		);
+	}
+}
+
+#[test]
+fn the_rail_offers_the_operator_screen_only_to_operators() {
+	let route = || {
+		Route::Org(Org {
+			org: "ana".to_owned(),
+		})
+	};
+
+	for width in [PHONE, DESKTOP] {
+		let operator = Screen::open(route(), &operator_world(), width);
+		operator
+			.tester
+			.find(&Finder::label("Operator"))
+			.expect("an operator's rail");
+
+		let someone = Screen::open(route(), &World::ana(Vec::new()), width);
+		someone
+			.tester
+			.find(&Finder::label("Operator"))
+			.expect_err("anyone else's");
+	}
+}
+
+#[test]
+fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
+	let world = World {
+		operator: None,
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&world, DESKTOP);
+	screen.tester.get_by_text("Not here.").expect("not found");
+	screen
+		.tester
+		.find(&Finder::text("Invites"))
+		.expect_err("no operator cards");
+	let state = screen.console.operator;
+	assert!(
+		!state.invites.is_fetching()
+			&& !state.waitlist.is_fetching()
+			&& !state.grants.is_fetching()
+			&& !state.plans.is_fetching(),
+		"nothing an operator reads is asked for"
+	);
+
+	// An operator's page with nothing in the cache asks for all four.
+	let operator = World {
+		me: Some(me_operator()),
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&operator, DESKTOP);
+	let state = screen.console.operator;
+	assert!(state.invites.is_fetching() && state.waitlist.is_fetching());
+	assert!(state.grants.is_fetching() && state.plans.is_fetching());
+}
+
+#[test]
+fn the_operator_screen_holds_each_list_s_place_while_it_loads() {
+	let world = World {
+		me: Some(me_operator()),
+		..World::ana(Vec::new())
+	};
+	let screen = operator_screen(&world, PHONE);
+	assert_snapshot!("operator_loading_semantics", screen.semantics());
+	let semantics = screen.semantics();
+	for what in [
+		"Loading the invites",
+		"Loading the waitlist",
+		"Loading the plan grants",
+	] {
+		assert!(semantics.contains(what), "{what}");
+	}
+}
+
+#[test]
+fn the_operator_screen_says_when_a_list_is_empty() {
+	let world = World {
+		operator: Some(OperatorLists {
+			invites: json!([]),
+			waitlist: json!([]),
+			grants: json!([]),
+			plans: catalogue(),
+		}),
+		..operator_world()
+	};
+	let screen = operator_screen(&world, PHONE);
+	assert_snapshot!("operator_empty_semantics", screen.semantics());
+	for text in [
+		"No invites yet. Issue one above, or from the CLI:",
+		"Nobody has joined the waitlist yet.",
+		"No organisation has a granted plan.",
+	] {
+		screen.tester.get_by_text(text).expect(text);
+	}
+
+	// Everyone let in: nobody's waiting.
+	let world = World {
+		operator: Some(OperatorLists {
+			waitlist: json!([
+				{"id": "00000000-0000-4000-8000-0000000000e3", "account": "00000000-0000-4000-8000-0000000000f3", "email": "lee@example.com", "joined_at": "2026-11-20T10:00:00Z", "admitted_at": "2026-11-29T10:00:00Z", "admitted_by": null, "skipped": null},
+			]),
+			..world.operator.clone().expect("lists")
+		}),
+		..world
+	};
+	let screen = operator_screen(&world, PHONE);
+	screen
+		.tester
+		.get_by_text("Nobody's waiting.")
+		.expect("nobody waiting");
+	screen
+		.tester
+		.get_by_text("lee@example.com")
+		.expect("who was let in");
+}
+
+#[test]
+fn issuing_an_invite_checks_the_form_then_asks_the_server() {
+	use leptoskit_cloud::operator::IssueCloudInvite;
+
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Issue invite"))
+		.expect("issuing");
+	screen
+		.tester
+		.get_by_text("✕ Say what it's for, such as who it's for.")
+		.expect("a note first, by its field");
+	assert!(screen.console.operator.issue.variables().is_none());
+
+	screen
+		.tester
+		.enter_text(&Finder::label("What it's for"), "Beta group")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::test_id("operator-invite-plan-pro"))
+		.expect("choosing Pro");
+	screen
+		.tester
+		.find(&Finder::label("Days the plan lasts (optional)"))
+		.expect("days appear once a plan is chosen");
+	screen
+		.tester
+		.enter_text(&Finder::label("Days the plan lasts (optional)"), "30")
+		.expect("typing days");
+	screen
+		.tester
+		.press_key(
+			&Finder::label("Days the plan lasts (optional)"),
+			KeyPress::new("Enter"),
+		)
+		.expect("Enter submits");
+	let IssueCloudInvite {
+		email,
+		note,
+		max_uses,
+		expires_in_days,
+		plan,
+		plan_days,
+	} = screen
+		.console
+		.operator
+		.issue
+		.variables()
+		.expect("asked the server");
+	assert_eq!(
+		(email, note.as_str(), max_uses, expires_in_days),
+		(None, "Beta group", Some(1), None)
+	);
+	assert_eq!((plan.as_deref(), plan_days), (Some("pro"), Some(30)));
+}
+
+#[test]
+fn a_new_invite_code_is_shown_once_with_a_copy_button() {
+	use leptoskit_cloud::operator::IssuedCloudInvite;
+
+	let world = operator_world();
+	let issued = || {
+		let invite = serde_json::from_value(invite_json(
+			"00000000-0000-4000-8000-0000000000c6",
+			"4e8d2b1f",
+			"Design partners",
+			json!({"created_at": "2026-12-03T10:00:00Z"}),
+		))
+		.expect("an invite");
+		IssuedCloudInvite {
+			invite,
+			code: "lki_4e8d2b1f_6c1b0f9e2d7a43b8a5e19c04d3f7b2a1".to_owned(),
+		}
+	};
+	let open = |width| {
+		let mut screen = operator_screen(&world, width);
+		screen.console.operator.issued.set(Some(issued()));
+		screen.tester.pump();
+		screen
+	};
+	let mut desktop = open(DESKTOP);
+	assert_snapshot!("operator_issued_semantics", desktop.semantics());
+	readable(desktop.palette(Appearance::Light));
+	readable(desktop.palette(Appearance::Dark));
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = open(width);
+		screen
+			.tester
+			.get_by_text("Copy it now. It won't be shown again; the cloud keeps only a hash of it.")
+			.expect("said once");
+		reachable(
+			&screen,
+			width,
+			&["Copy the invite code for design partners", "I've saved it"],
+		);
+		screen
+			.tester
+			.tap(&Finder::label("I've saved it"))
+			.expect("putting it away");
+		assert!(screen.console.operator.issued.get_untracked().is_none());
+	}
+}
+
+#[test]
+fn revoking_an_invite_asks_in_its_row() {
+	use leptoskit_cloud::operator::RevokeCloudInvite;
+	use leptoskit_cloud_app::console::OperatorControl;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let beta: uuid::Uuid = BETA_INVITE.parse().expect("an id");
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Revoke the invite for Beta group"))
+		.expect("the bin");
+	assert_snapshot!("operator_revoking_invite_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text("Revoke the invite for Beta group?")
+		.expect("the question");
+	screen
+		.tester
+		.get_by_text("Its code stops working now.")
+		.expect("what happens");
+	assert!(
+		screen.console.operator.revoke_invite.variables().is_none(),
+		"nothing's revoked by asking"
+	);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	let state = screen.console.operator;
+	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(OperatorControl::RevokeInvite(beta)),
+		"focus goes back to the bin"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Revoke the invite for Beta group"))
+		.expect("the bin");
+	// What the server said, in the row.
+	state
+		.row_problem
+		.set(Some("That invite is gone.".to_owned()));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("✕ That invite is gone.")
+		.expect("the problem, in the row");
+	screen
+		.tester
+		.tap(&Finder::label("Revoke"))
+		.expect("revoking");
+	assert_eq!(
+		state
+			.revoke_invite
+			.variables()
+			.map(|RevokeCloudInvite { invite }| invite),
+		Some(beta)
+	);
+}
+
+#[test]
+fn letting_someone_in_chooses_their_plan_in_their_row() {
+	use leptoskit_cloud::operator::AdmitFromWaitlist;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let early: uuid::Uuid = EARLY_ENTRY.parse().expect("an id");
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		screen
+			.tester
+			.tap(&Finder::label("Let early@example.com in"))
+			.expect("Let in");
+		if width == DESKTOP {
+			assert_snapshot!("operator_admitting_semantics", screen.semantics());
+			readable(screen.palette(Appearance::Light));
+			readable(screen.palette(Appearance::Dark));
+		}
+		screen
+			.tester
+			.tap(&Finder::test_id(format!("operator-admit-{early}-plan-pro")))
+			.expect("choosing Pro");
+		screen
+			.tester
+			.enter_text(&Finder::label("Days the plan lasts (optional)"), "14")
+			.expect("typing days");
+
+		// Let in and Cancel sit under the choice, on one line.
+		let find = |label: &str| {
+			screen
+				.tester
+				.find(&Finder::label(label))
+				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.frame
+		};
+		let (days, confirm, cancel) = (
+			find("Days the plan lasts (optional)"),
+			find("Let early@example.com in"),
+			find("Cancel"),
+		);
+		assert!(
+			confirm.y > days.y + days.height,
+			"{confirm:?} under {days:?}"
+		);
+		assert!((confirm.y - cancel.y).abs() < 0.5, "on one line");
+		assert!(confirm.x < cancel.x, "Let in first");
+		reachable(&screen, width, &["Let early@example.com in", "Cancel"]);
+
+		screen
+			.tester
+			.tap(&Finder::label("Let early@example.com in"))
+			.expect("letting them in");
+		assert_eq!(
+			screen
+				.console
+				.operator
+				.admit
+				.variables()
+				.map(|AdmitFromWaitlist { entry, plan, days }| (entry, plan, days)),
+			Some((early, Some("pro".to_owned()), Some(14)))
+		);
+	}
+
+	// Escape closes it, and nobody's let in.
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Let noor@example.com in"))
+		.expect("Let in");
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	assert_eq!(
+		screen.console.operator.edit.get_untracked(),
+		OperatorEdit::Idle
+	);
+	assert!(screen.console.operator.admit.variables().is_none());
+}
+
+#[test]
+fn letting_someone_in_says_what_happened_even_when_nothing_did() {
+	use leptoskit_cloud::operator::AdmitFromWaitlist;
+	use leptoskit_cloud::operator::WaitlistEntrySummary;
+	use leptoskit_cloud_app::screens::operator;
+
+	let plans = vec![
+		("pro".to_owned(), "Pro".to_owned()),
+		("staff".to_owned(), "Staff".to_owned()),
+	];
+	let entry = |skipped: serde_json::Value| -> WaitlistEntrySummary {
+		serde_json::from_value(json!({
+			"id": EARLY_ENTRY, "account": "00000000-0000-4000-8000-0000000000f1",
+			"email": "early@example.com", "joined_at": "2026-11-28T10:00:00Z",
+			"admitted_at": "2026-12-03T10:00:00Z", "admitted_by": null, "skipped": skipped,
+		}))
+		.expect("an entry")
+	};
+	let asked = |plan: Option<&str>, days: Option<u32>| AdmitFromWaitlist {
+		entry: EARLY_ENTRY.parse().expect("an id"),
+		plan: plan.map(str::to_owned),
+		days,
+	};
+	let said = |skipped, plan, days| {
+		operator::admitted_sentence(&entry(skipped), &asked(plan, days), &plans)
+	};
+
+	assert_eq!(
+		said(json!({"reason": "already_in"}), Some("pro"), None),
+		"early@example.com was already in, so nothing changed."
+	);
+	assert_eq!(
+		said(
+			json!({"reason": "plan_kept", "current_plan": "staff"}),
+			Some("pro"),
+			Some(30)
+		),
+		"Let early@example.com in and mailed them. They kept their Staff plan."
+	);
+	assert_eq!(
+		said(json!(null), Some("pro"), Some(30)),
+		"Let early@example.com in on Pro for 30 days, and mailed them."
+	);
+	assert_eq!(
+		said(json!(null), None, None),
+		"Let early@example.com in, and mailed them."
+	);
+
+	let mut screen = operator_screen(&operator_world(), PHONE);
+	screen.console.operator.waitlist_notice.set(Some(said(
+		json!({"reason": "already_in"}),
+		None,
+		None,
+	)));
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("early@example.com was already in, so nothing changed.")
+		.expect("in the waitlist's card");
+}
+
+#[test]
+fn taking_a_grant_away_asks_in_its_row() {
+	use leptoskit_cloud::operator::RevokePlanGrant;
+	use leptoskit_cloud_app::console::OperatorControl;
+	use leptoskit_cloud_app::console::OperatorEdit;
+
+	let mut screen = operator_screen(&operator_world(), PHONE);
+	screen
+		.tester
+		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.expect("the bin");
+	assert_snapshot!("operator_revoking_grant_semantics", screen.semantics());
+	screen
+		.tester
+		.get_by_text(
+			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
+		)
+		.expect("what happens");
+	reachable(&screen, PHONE, &["Take it away", "Cancel"]);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Take it away"), KeyPress::new("Escape"))
+		.expect("Escape");
+	let state = screen.console.operator;
+	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(OperatorControl::RevokeGrant("fjord".to_owned()))
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.expect("the bin");
+	screen
+		.tester
+		.tap(&Finder::label("Take it away"))
+		.expect("taking it away");
+	assert_eq!(
+		state
+			.revoke_grant
+			.variables()
+			.map(|RevokePlanGrant { organization }| organization),
+		Some("fjord".to_owned())
+	);
+}
+
+#[test]
+fn granting_a_plan_says_why_the_server_refused() {
+	use leptoskit::rpc::FnError;
+	use leptoskit_cloud::operator::GrantPlan;
+	use leptoskit_cloud_app::screens::operator;
+
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Grant plan"))
+		.expect("granting");
+	screen
+		.tester
+		.get_by_text("✕ Name the organisation by its slug, such as acme.")
+		.expect("an organisation first");
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Organisation"), "acme")
+		.expect("typing");
+	screen
+		.tester
+		.tap(&Finder::test_id("operator-grant-plan-pro"))
+		.expect("choosing Pro");
+	screen
+		.tester
+		.tap(&Finder::label("Grant plan"))
+		.expect("granting");
+	assert_eq!(
+		screen.console.operator.grant.variables().map(
+			|GrantPlan {
+			     organization,
+			     plan,
+			     days,
+			     note,
+			 }| (organization, plan, days, note)
+		),
+		Some(("acme".to_owned(), "pro".to_owned(), None, String::new()))
+	);
+
+	// The server's answers, as the form shows them once it has answered.
+	screen.console.operator.grant.reset();
+	let plans = vec![("pro".to_owned(), "Pro".to_owned())];
+	let refusals = [
+		(
+			"organization_not_found: there is no `acme` organisation",
+			"✕ There's no organisation called acme.",
+		),
+		(
+			"plan_not_found: this cloud has no `gold` plan",
+			"✕ This cloud has no gold plan.",
+		),
+		(
+			"subscribed: `acme` already pays for the `pro` plan, and a plan is granted only to an \
+			 organisation nothing pays for",
+			"✕ They pay for Pro; a grant is not given to an organisation that pays.",
+		),
+	];
+	for (said, shown) in refusals {
+		screen
+			.console
+			.operator
+			.grant_problem
+			.set(Some(operator::refusal(
+				&FnError::Server(said.to_owned()),
+				&plans,
+			)));
+		screen.tester.pump();
+		screen.tester.get_by_text(shown).expect(shown);
+	}
+	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
+}
+
+// Follow-ups after the operator screen.
+
+/// Asserts an in-row question spans its row, with `confirm` and then
+/// "Cancel" together on one line under what it says will happen.
+fn question_over_its_buttons(screen: &Screen, asked: &str, consequence: &str, confirm: &str) {
+	let find = |finder: Finder, what: &str| {
+		screen
+			.tester
+			.find(&finder)
+			.unwrap_or_else(|error| panic!("{what}: {error}"))
+			.frame
+	};
+	let asked = find(Finder::text(asked), asked);
+	let consequence = find(Finder::text(consequence), consequence);
+	let confirm = find(Finder::label(confirm), confirm);
+	let cancel = find(Finder::label("Cancel"), "Cancel");
+
+	assert!(
+		consequence.y >= asked.y + asked.height - 0.5,
+		"{consequence:?} under {asked:?}"
+	);
+	assert!(
+		confirm.y >= consequence.y + consequence.height,
+		"{confirm:?} under what happens {consequence:?}"
+	);
+	assert!(
+		(confirm.y - cancel.y).abs() < 0.5,
+		"{confirm:?} and {cancel:?} on one line"
+	);
+	assert!(confirm.x < cancel.x, "{confirm:?} before {cancel:?}");
+	assert!(
+		asked.x + asked.width >= cancel.x + cancel.width - 0.5,
+		"the question {asked:?} spans the row, past {cancel:?}"
+	);
+}
+
+#[test]
+fn a_passkey_s_question_spans_its_row_with_its_buttons_under_it_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = with_passkeys(width);
+		screen
+			.tester
+			.tap(&Finder::label("Remove Work laptop"))
+			.expect("pressing the bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Remove Work laptop?",
+			"It won't sign you in any more.",
+			"Remove",
+		);
+
+		// Escape cancels, and focus goes back to the bin.
+		screen
+			.tester
+			.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+			.expect("Escape");
+		let account = screen.console.account;
+		assert_eq!(account.passkey_edit.get_untracked(), PasskeyEdit::Idle);
+		assert_eq!(
+			account.passkey_return.get_untracked(),
+			Some(leptoskit_cloud_app::console::PasskeyControl::Remove(
+				work_laptop()
+			)),
+			"focus goes back to the bin"
+		);
+		assert!(account.remove_passkey.variables().is_none());
+	}
+}
+
+#[test]
+fn the_operator_s_questions_span_their_rows_with_their_buttons_under_them_at_every_width() {
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		screen
+			.tester
+			.tap(&Finder::label("Revoke the invite for Beta group"))
+			.expect("the invite's bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Revoke the invite for Beta group?",
+			"Its code stops working now.",
+			"Revoke",
+		);
+		screen
+			.tester
+			.tap(&Finder::label("Cancel"))
+			.expect("cancelling");
+
+		screen
+			.tester
+			.tap(&Finder::label("Take away fjord's Pro plan"))
+			.expect("the grant's bin");
+		screen.tester.pump();
+		question_over_its_buttons(
+			&screen,
+			"Take away fjord's Pro plan?",
+			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
+			"Take it away",
+		);
+	}
+}
+
+#[test]
+fn the_code_sheet_says_another_code_only_after_a_resend() {
+	let route = SignInEmail {
+		to: Some("ana@example.com".to_owned()),
+		next: None,
+	};
+	let mut screen = Screen::open(route, &World::signed_out(), DESKTOP);
+	let flow = screen.console.sign_in;
+	// The first code went out from the sign-in sheet.
+	flow.sent_to.set(Some("ana@example.com".to_owned()));
+	flow.resend_in.set(30);
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("We sent a code to ana@example.com.")
+		.expect("where the first code went");
+	assert!(
+		!screen.semantics().contains("another code to"),
+		"one code, not another: {}",
+		screen.semantics()
+	);
+
+	// Another, from this sheet.
+	flow.resent.set(true);
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("We sent another code to ana@example.com.")
+		.expect("another code, once one was asked for");
+}
+
+#[test]
+fn the_operator_screen_asks_again_for_its_lists_when_refreshed() {
+	use leptoskit_cloud::operator::CloudInvites;
+	use leptoskit_cloud::operator::PlanGrants;
+	use leptoskit_cloud::operator::Waitlist;
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		let client = screen.console.whoami.client().expect("a client");
+		let asked_again = || {
+			let invalidated =
+				|meta: Option<leptoskit::query::QueryMeta>| meta.expect("cached").is_invalidated;
+			[
+				invalidated(
+					client
+						.get_query_state(
+							&query_scope::<CloudInvites>(),
+							&Args::new(CloudInvites {}),
+						)
+						.map(|state| state.meta),
+				),
+				invalidated(
+					client
+						.get_query_state(&query_scope::<Waitlist>(), &Args::new(Waitlist {}))
+						.map(|state| state.meta),
+				),
+				invalidated(
+					client
+						.get_query_state(&query_scope::<PlanGrants>(), &Args::new(PlanGrants {}))
+						.map(|state| state.meta),
+				),
+			]
+		};
+		assert_eq!(asked_again(), [false; 3]);
+		reachable(
+			&screen,
+			width,
+			&["Refresh the invites, waitlist and plan grants"],
+		);
+		screen
+			.tester
+			.tap(&Finder::label(
+				"Refresh the invites, waitlist and plan grants",
+			))
+			.expect("refreshing");
+		assert_eq!(asked_again(), [true; 3], "every list is asked for again");
+	}
+}
+
+#[test]
+fn changing_a_plan_asks_again_for_the_plan_the_top_bar_and_billing_show() {
+	use leptoskit_cloud::billing::Subscription;
+	use leptoskit_cloud::billing::SubscriptionSummary;
+
+	let screen = operator_screen(&operator_world(), DESKTOP);
+	let client = screen.console.whoami.client().expect("a client");
+	let ana = Args::new(Subscription {
+		organization: "ana".to_owned(),
+	});
+	client.set_query_data(
+		&query_scope::<Subscription>(),
+		ana.clone(),
+		serde_json::from_value::<SubscriptionSummary>(json!({
+			"plan": "hobby",
+			"payments": true,
+			"sold": ["pro"],
+			"status": null,
+			"period_end": null,
+			"cancel_at_period_end": false,
+		}))
+		.expect("a subscription"),
+	);
+	let me = || {
+		client
+			.get_query_state(&query_scope::<Whoami>(), &Args::new(Whoami {}))
+			.expect("cached")
+			.meta
+			.is_invalidated
+	};
+	assert!(!me());
+
+	drop(leptoskit_cloud_app::console::plans_changed(&client));
+
+	assert!(
+		me(),
+		"the top bar's and the rail's plans are asked for again"
+	);
+	assert!(
+		client
+			.get_query_state(&query_scope::<Subscription>(), &ana)
+			.expect("cached")
+			.meta
+			.is_invalidated,
+		"billing asks again when it's next shown"
+	);
+}
+
+#[test]
+fn a_new_username_leaves_nothing_asking_for_the_old_one() {
+	use leptoskit_cloud::billing;
+
+	let world = World {
+		identities: Some(Vec::new()),
+		passkeys: Some(Vec::new()),
+		devices: Some(Vec::new()),
+		billing: acme_on_pro("owner", json!({}))
+			.billing
+			.map(|(_, subscription, plans, _)| {
+				(
+					"ana".to_owned(),
+					subscription,
+					plans,
+					json!({
+						"period": "2026-12",
+						"plan": "hobby",
+						"quantities": [],
+						"cost": {"kind": "unpriced", "reason": "this cloud has no price catalogue."},
+						"projects": [],
+					}),
+				)
+			}),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Account, &world, DESKTOP);
+	let console = screen.console;
+	let client = console.projects.client().expect("a client");
+	let projects = |slug: &str| {
+		Args::new(Projects {
+			organization: slug.to_owned(),
+		})
+	};
+	assert!(client.query_exists(&query_scope::<Projects>(), &projects("ana")));
+
+	leptoskit_cloud_app::console::organization_renamed(
+		&client,
+		"ana",
+		&organization("newbie", "newbie", true, "owner"),
+		console.billing.owner,
+	);
+
+	let named_ana = |args: &Args<Projects>| args.get().organization == "ana";
+	assert_eq!(
+		client.fetching_count_matching(QueryFilter::keys_where(
+			&query_scope::<Projects>(),
+			named_ana
+		)),
+		0,
+		"nothing asks for the old slug's projects"
+	);
+	assert!(
+		!client.query_exists(&query_scope::<Projects>(), &projects("ana")),
+		"the old slug's projects are dropped"
+	);
+	assert!(
+		!client.query_exists(
+			&query_scope::<billing::Subscription>(),
+			&Args::new(billing::Subscription {
+				organization: "ana".to_owned(),
+			})
+		),
+		"and its billing"
+	);
+	assert!(!client.query_exists(
+		&query_scope::<billing::Usage>(),
+		&Args::new(billing::Usage {
+			organization: "ana".to_owned(),
+			period: None,
+		})
+	));
+	assert_eq!(
+		client
+			.get_query_data(&query_scope::<Whoami>(), &Args::new(Whoami {}))
+			.map(|me| me.organizations[0].slug.clone()),
+		Some("newbie".to_owned()),
+		"the person's organisation has its new slug at once"
+	);
 }

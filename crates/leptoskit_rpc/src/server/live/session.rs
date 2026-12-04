@@ -101,6 +101,10 @@ struct Session {
 	streams: stream::StreamSet,
 	/// The version of the last complete transition queued for transport.
 	last_sent: u64,
+	/// Whether the client has been sent a complete transition. Until then
+	/// `last_sent` is only the version the hub had applied when the
+	/// connection opened, which the client never received.
+	told: bool,
 	/// At most one unfinished transition; new batches coalesce into a later
 	/// full snapshot instead of growing an unbounded per-connection queue.
 	pending: Option<PendingTransition>,
@@ -234,6 +238,7 @@ impl Live {
 			joined: HashMap::new(),
 			streams: stream::StreamSet::new(super::OUTGOING),
 			last_sent: version,
+			told: false,
 			pending: None,
 			pending_progress: tokio::time::Instant::now(),
 			full_next: false,
@@ -395,8 +400,18 @@ impl Session {
 		let applied = *self.applied.borrow_and_update();
 		let due = catch_up || self.awaiting.is_some_and(|waiting| waiting <= applied);
 
-		if due && self.last_sent < applied {
-			self.send_transition(self.last_sent, Vec::new(), applied, false);
+		// An answer at or below the version the connection opened at still
+		// needs a transition while the client has never been sent one.
+		let untold =
+			!self.told && self.awaiting.is_some() && self.pending.is_none() && !self.full_next;
+
+		if due && (self.last_sent < applied || untold) {
+			self.send_transition(
+				self.last_sent,
+				Vec::new(),
+				applied.max(self.last_sent),
+				false,
+			);
 		}
 
 		if self
@@ -406,6 +421,12 @@ impl Session {
 			self.awaiting = None;
 		}
 		true
+	}
+
+	/// The newest version the client has been sent a transition to: none
+	/// until the first.
+	fn told_version(&self) -> u64 {
+		if self.told { self.last_sent } else { 0 }
 	}
 
 	async fn send(&self, frame: ServerFrame) -> bool {
@@ -544,12 +565,10 @@ impl Session {
 		}
 
 		match frame {
-			ClientFrame::Hello { resume } => {
-				match resume {
-					Some(resume) => self.resume(resume).await,
-					None => true,
-				}
-			}
+			ClientFrame::Hello { resume } => match resume {
+				Some(resume) => self.resume(resume).await,
+				None => true,
+			},
 			ClientFrame::Unknown => true,
 			ClientFrame::Ping => self.send(ServerFrame::Pong).await,
 			ClientFrame::Sub { id, query, args } => self.subscribe(id, query, args).await,
@@ -1005,15 +1024,21 @@ impl Session {
 			.version
 			.and_then(|version| u64::try_from(version).ok())
 		{
-			Some(version) => {
-				if version > self.last_sent {
-					self.awaiting = Some(self.awaiting.map_or(version, |seen| seen.max(version)));
-				}
-
-				version
-			}
+			Some(version) => version,
 			None => self.last_sent,
 		};
+
+		// The client holds a success until a transition reaches its version,
+		// which it may never have been sent; it resolves a failure at once.
+		let reached = if finished.result.is_ok() {
+			self.told_version()
+		} else {
+			self.last_sent
+		};
+
+		if version > reached {
+			self.awaiting = Some(self.awaiting.map_or(version, |seen| seen.max(version)));
+		}
 
 		let (ok, err) = match finished.result {
 			Ok(value) => (Some(value), None),
@@ -1329,19 +1354,19 @@ impl Session {
 			let mut updates: Vec<_> = self
 				.subscriptions
 				.iter()
-				.map(|(id, subscription)| {
-					SubscriptionUpdate {
-						id: *id,
-						update: subscription.full_update(),
-					}
+				.map(|(id, subscription)| SubscriptionUpdate {
+					id: *id,
+					update: subscription.full_update(),
 				})
 				.collect();
-			updates.extend(self.extra_errors.drain().map(|(id, error)| {
-				SubscriptionUpdate {
-					id,
-					update: Update::Err(error),
-				}
-			}));
+			updates.extend(
+				self.extra_errors
+					.drain()
+					.map(|(id, error)| SubscriptionUpdate {
+						id,
+						update: Update::Err(error),
+					}),
+			);
 			self.pending = Some(PendingTransition::new(
 				self.last_sent,
 				updates,
@@ -1363,6 +1388,7 @@ impl Session {
 
 		if complete {
 			self.last_sent = to;
+			self.told = true;
 			self.pending = None;
 		}
 

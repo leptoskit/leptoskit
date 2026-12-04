@@ -196,11 +196,9 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 		values
 			.iter()
 			.enumerate()
-			.map(|(index, value)| {
-				Point {
-					x: x_of(index, count),
-					y: y_of(*value, top),
-				}
+			.map(|(index, value)| Point {
+				x: x_of(index, count),
+				y: y_of(*value, top),
 			})
 			.collect()
 	};
@@ -279,12 +277,10 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 		for (index, target) in chart.targets.iter().enumerate() {
 			let name = chart.labels.get(index).cloned().unwrap_or_default();
 			presses = presses.child(match target {
-				Some(href) => {
-					Pressable(format!("Show the people behind {name}"))
-						.href(href.clone())
-						.class("h-full flex-1 cursor-pointer hover:bg-[var(--admin-ink)]/5")
-						.test_id("chart-point")
-				}
+				Some(href) => Pressable(format!("Show the people behind {name}"))
+					.href(href.clone())
+					.class("h-full flex-1 cursor-pointer hover:bg-[var(--admin-ink)]/5")
+					.test_id("chart-point"),
 				None => View().class("h-full flex-1"),
 			});
 		}
@@ -485,16 +481,14 @@ pub fn bar_list(head: (&str, &str), rows: &[Bar], empty: &str) -> Element {
 					.class("relative text-sm font-semibold tabular-nums text-[var(--admin-ink)]"),
 			);
 		list = list.child(match &row.href {
-			Some(href) => {
-				super::swap::link(
-					Pressable(format!("Filter by {}", row.label))
-						.href(href.clone())
-						.class("cursor-pointer rounded-lg hover:bg-[var(--admin-sunken)]")
-						.test_id("bar-row")
-						.child(content),
-					href.clone(),
-				)
-			}
+			Some(href) => super::swap::link(
+				Pressable(format!("Filter by {}", row.label))
+					.href(href.clone())
+					.class("cursor-pointer rounded-lg hover:bg-[var(--admin-sunken)]")
+					.test_id("bar-row")
+					.child(content),
+				href.clone(),
+			),
 			None => content,
 		});
 	}
@@ -594,18 +588,16 @@ pub fn funnel(steps: &[Step], height: &'static str) -> Element {
 				.class(format!("h-[{}%]", percent(lost)))
 				.child(hatch());
 			column = column.child(match &step.dropped {
-				Some(href) => {
-					Pressable(format!(
-						"Show {} who dropped off before {}",
-						people(previous.unwrap_or(0).saturating_sub(step.count)),
-						step.name
-					))
-					.href(href.clone())
-					.class("w-full cursor-pointer")
-					.class(format!("h-[{}%]", percent(lost)))
-					.test_id("funnel-drop-off")
-					.child(hatched.class("h-full"))
-				}
+				Some(href) => Pressable(format!(
+					"Show {} who dropped off before {}",
+					people(previous.unwrap_or(0).saturating_sub(step.count)),
+					step.name
+				))
+				.href(href.clone())
+				.class("w-full cursor-pointer")
+				.class(format!("h-[{}%]", percent(lost)))
+				.test_id("funnel-drop-off")
+				.child(hatched.class("h-full")),
 				None => hatched,
 			});
 		}
@@ -614,18 +606,16 @@ pub fn funnel(steps: &[Step], height: &'static str) -> Element {
 			.class("w-full rounded-[3px] bg-[var(--admin-series-1)]")
 			.class(format!("h-[{}%]", percent(filled.max(0.004))));
 		column = column.child(match &step.reached {
-			Some(href) => {
-				Pressable(format!(
-					"Show {} who reached {}",
-					people(step.count),
-					step.name
-				))
-				.href(href.clone())
-				.class("w-full cursor-pointer")
-				.class(format!("h-[{}%]", percent(filled.max(0.004))))
-				.test_id("funnel-step")
-				.child(bar.class("h-full"))
-			}
+			Some(href) => Pressable(format!(
+				"Show {} who reached {}",
+				people(step.count),
+				step.name
+			))
+			.href(href.clone())
+			.class("w-full cursor-pointer")
+			.class(format!("h-[{}%]", percent(filled.max(0.004))))
+			.test_id("funnel-step")
+			.child(bar.class("h-full")),
 			None => bar,
 		});
 
@@ -774,18 +764,16 @@ pub fn retention(cohorts: &[Cohort], period: &str, mean: &[f64]) -> Element {
 			};
 			let text = cell(format!("{:.0}%", share * 100.0), class);
 			row = row.child(match cohort.targets.get(index).cloned().flatten() {
-				Some(href) => {
-					Pressable(format!(
-						"Show {} from the {} cohort who came back in {}{index}",
-						people(*returned),
-						cohort.label,
-						period.to_lowercase()
-					))
-					.href(href)
-					.class("cursor-pointer rounded-[3px] active:opacity-80")
-					.test_id("retention-cell")
-					.child(text)
-				}
+				Some(href) => Pressable(format!(
+					"Show {} from the {} cohort who came back in {}{index}",
+					people(*returned),
+					cohort.label,
+					period.to_lowercase()
+				))
+				.href(href)
+				.class("cursor-pointer rounded-[3px] active:opacity-80")
+				.test_id("retention-cell")
+				.child(text),
 				None => text,
 			});
 		}

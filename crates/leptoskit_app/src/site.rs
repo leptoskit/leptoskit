@@ -95,32 +95,28 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 		)
 		.route(
 			"/play/frame.html",
-			get(|| {
-				async {
-					(
-						[(
-							CONTENT_SECURITY_POLICY,
-							"default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; \
+			get(|| async {
+				(
+					[(
+						CONTENT_SECURITY_POLICY,
+						"default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; \
 							 style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; \
 							 base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
-						)],
-						Html(include_str!("../web/play-frame.html")),
-					)
-				}
+					)],
+					Html(include_str!("../web/play-frame.html")),
+				)
 			}),
 		)
 		.route(
 			"/play/frame.mjs",
-			get(|| {
-				async {
-					(
-						[
-							("content-type", "text/javascript"),
-							("access-control-allow-origin", "*"),
-						],
-						include_str!("../web/play-frame.mjs"),
-					)
-				}
+			get(|| async {
+				(
+					[
+						("content-type", "text/javascript"),
+						("access-control-allow-origin", "*"),
+					],
+					include_str!("../web/play-frame.mjs"),
+				)
 			}),
 		)
 		.route(
@@ -185,8 +181,7 @@ const PLAYED_EXAMPLES: &str = "/docs/play/";
 /// book's pages: this origin may frame it, it names where it is served with
 /// `<base href>`, and the gallery draws its generated images from `data:`
 /// URLs. Everything else matches the rest of the site.
-const PLAYED_EXAMPLE_POLICY: &str =
-	"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+const PLAYED_EXAMPLE_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
 	 img-src 'self' data: blob:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
 
 /// Gives played examples their own policy. A frame without

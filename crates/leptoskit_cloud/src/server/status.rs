@@ -56,25 +56,21 @@ pub(crate) async fn environment_status(
 				.0
 				.processes
 				.iter()
-				.map(|process| {
-					ProcessStatus {
-						name: process.name.clone(),
-						ready: process.ready_replicas,
-						desired: process.desired_replicas,
-						image: process.image.clone(),
-						restarts: process.observed_restarts,
-						last_oom_kill_at: process.last_oom_kill,
-						state: match &process.state {
-							ProcessState::Sleeping => ProcessCondition::Sleeping,
-							ProcessState::Pending => ProcessCondition::Pending,
-							ProcessState::Ready => ProcessCondition::Ready,
-							ProcessState::Failed { reason } => {
-								ProcessCondition::Failed {
-									reason: reason.clone(),
-								}
-							}
+				.map(|process| ProcessStatus {
+					name: process.name.clone(),
+					ready: process.ready_replicas,
+					desired: process.desired_replicas,
+					image: process.image.clone(),
+					restarts: process.observed_restarts,
+					last_oom_kill_at: process.last_oom_kill,
+					state: match &process.state {
+						ProcessState::Sleeping => ProcessCondition::Sleeping,
+						ProcessState::Pending => ProcessCondition::Pending,
+						ProcessState::Ready => ProcessCondition::Ready,
+						ProcessState::Failed { reason } => ProcessCondition::Failed {
+							reason: reason.clone(),
 						},
-					}
+					},
 				})
 				.collect()
 		})

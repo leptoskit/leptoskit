@@ -390,7 +390,6 @@ pub fn start() {
 	use leptoskit::prelude::Fragment;
 	use leptoskit::prelude::Text;
 	use leptoskit::prelude::View;
-	use leptoskit::view;
 
 	use crate::Assets;
 	use crate::SCREENS;
@@ -425,37 +424,31 @@ pub fn start() {
 			let _ = revision.get();
 			let selected_index = selected.get();
 			let screen = &SCREENS[selected_index];
-			let picker = view! {
-				<View class="flex-row flex-wrap justify-center gap-2">
-					{SCREENS
+			let picker = View()
+				.class("flex-row flex-wrap justify-center gap-2")
+				.children(
+					SCREENS
 						.iter()
 						.enumerate()
 						.map(|(index, screen)| {
-							view! {
-								<Button
-									class="px-4 py-2 rounded-[20px] text-[14px] font-semibold"
-									class=if index == selected_index {
-										"bg-[#16111f] text-[#ffffff]"
-									} else {
-										"bg-[#ffffff] text-[#16111f]"
-									}
-									on:press=move || selected.set(index)
-								>
-									{screen.title}
-								</Button>
-							}
+							Button(screen.title)
+								.class("px-4 py-2 rounded-[20px] text-[14px] font-semibold")
+								.class(if index == selected_index {
+									"bg-[#16111f] text-[#ffffff]"
+								} else {
+									"bg-[#ffffff] text-[#16111f]"
+								})
+								.on_press(move || selected.set(index))
 						})
-						.collect::<Fragment>()}
-				</View>
-			};
+						.collect::<Fragment>(),
+				);
 			let preview = web_preview(screen, &state);
-			leptoskit::web::render(view! {
-				<View class="min-h-screen bg-[#e8e7ec] p-3 md:p-6 gap-6 flex-col items-center">
-					<Text class="text-[24px] font-bold text-[#16111f]">"leptoskit gallery"</Text>
-					{picker}
-					{preview}
-				</View>
-			})
+			leptoskit::web::render(
+				View()
+					.class("min-h-screen bg-[#e8e7ec] p-3 md:p-6 gap-6 flex-col items-center")
+					.child(Text("leptoskit gallery").class("text-[24px] font-bold text-[#16111f]"))
+					.children(Fragment::new().with(picker).with(preview)),
+			)
 		}
 	});
 }
@@ -466,15 +459,11 @@ pub fn start() {
 pub fn web_preview(screen: &Screen, state: &ScreenState) -> Element {
 	use leptoskit::prelude::*;
 	use leptoskit::yoga::Dimension;
-	view! {
-		<View
-			class="max-w-full"
-			with_style=|style| {
-				style.width = Dimension::Points(screen.viewport.0);
-				style.height = Dimension::Points(screen.viewport.1);
-			}
-		>
-			{screen.render(state)}
-		</View>
-	}
+	View()
+		.class("max-w-full")
+		.with_style(|style| {
+			style.width = Dimension::Points(screen.viewport.0);
+			style.height = Dimension::Points(screen.viewport.1);
+		})
+		.child(screen.render(state))
 }

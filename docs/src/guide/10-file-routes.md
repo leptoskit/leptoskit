@@ -75,7 +75,7 @@ Prefer a PascalCase `#[component]` function for pages and layouts. The router al
 ```rust
 #[component]
 pub fn Page() -> Element {
-	view! { <Text>"Notes"</Text> }
+	Text("Notes")
 }
 ```
 
@@ -84,7 +84,9 @@ A layout wraps every route in its directory and below. It takes `children` and p
 ```rust
 #[component]
 pub fn Layout(children: Children) -> Element {
-	view! { <View class="flex-1 bg-white dark:bg-slate-950">{children}</View> }
+	View()
+		.class("flex-1 bg-white dark:bg-slate-950")
+		.children(children)
 }
 ```
 
@@ -156,9 +158,11 @@ pub fn navigator() -> Tabs<Route> {
 	.bar(|bar: &TabBar<'_, Route>| {
 		let tabs = bar.items().map(|(tab, selected)| {
 			let class = if selected { "font-bold" } else { "opacity-60" };
-			bar.link(tab, view! { <Text class=class>{tab.label().to_owned()}</Text> })
+			bar.link(tab, Text(tab.label().to_owned()).class(class))
 		});
-		view! { <View class="flex-row justify-around border-t p-2">{tabs.collect::<Vec<_>>()}</View> }
+		View()
+			.class("flex-row justify-around border-t p-2")
+			.children(tabs.collect::<Vec<_>>())
 	})
 }
 ```
@@ -168,7 +172,9 @@ pub fn navigator() -> Tabs<Route> {
 ```rust
 Stack::new()
 	.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
-	.surface(|_, screen| view! { <View class="absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50">{screen}</View> })
+	.surface(|_, screen| View()
+		.class("absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50")
+		.children(Fragment::new().with(screen)))
 ```
 
 A drawer lists typed roots in a side panel. Open state lives on the router, so it survives re-renders. [`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) uses Stack at the root, Tabs under `(tabs)/`, and a Drawer under `settings/`.
@@ -277,7 +283,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 			},
 			"Open note 42",
 		)
-		.child(view! { <Text>"Note 42"</Text> })
+		.child(Text("Note 42"))
 }
 ```
 

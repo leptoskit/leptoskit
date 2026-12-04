@@ -36,12 +36,10 @@ pub async fn invites(cx: &rpc::QueryCx, channel: Id<Channel>) -> rpc::Result<Vec
 		.await?;
 	Ok(invites
 		.into_iter()
-		.map(|invite| {
-			InviteView {
-				id: invite.id,
-				email: invite.email,
-				status: invite.status,
-			}
+		.map(|invite| InviteView {
+			id: invite.id,
+			email: invite.email,
+			status: invite.status,
 		})
 		.collect())
 }
@@ -83,28 +81,26 @@ pub async fn send_invite(cx: &rpc::JobCx, invite: Id<huddle_db::Invite>) -> rpc:
 	let channel = Channel::get(cx.db(), row.channel_id).await?;
 	let inviter = huddle_db::User::get(cx.db(), row.invited_by).await?;
 	let services = crate::services::get();
-	let mail = leptoskit_auth::Mail {
-		to: row.email.clone(),
-		subject: format!(
+	let mail = leptoskit_auth::Mail::plain(
+		row.email.clone(),
+		format!(
 			"{} invited you to #{} on Huddle",
 			inviter.name, channel.name
 		),
-		text: format!(
+		format!(
 			"{} invited you to #{} on Huddle. Sign in with this address and the channel is \
 			 waiting for you.",
 			inviter.name, channel.name
 		),
-	};
+	);
 
-	cx.step("send", || {
-		async move {
-			tokio::time::sleep(services.mail_delay).await;
-			services
-				.mailer
-				.send(mail)
-				.await
-				.map_err(|error| rpc::Error::retry(error.to_string()))
-		}
+	cx.step("send", || async move {
+		tokio::time::sleep(services.mail_delay).await;
+		services
+			.mailer
+			.send(mail)
+			.await
+			.map_err(|error| rpc::Error::retry(error.to_string()))
 	})
 	.await?;
 	cx.mutate(MarkInvite {

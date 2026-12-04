@@ -19,14 +19,25 @@ Every push to `main` (and manual `workflow_dispatch`) also runs two cross-platfo
 - `main-verification.yml`:
   - **Linux shards** (`workspace`, `cli`, `database`, `compile-errors` from [`setup/scripts/test-shard.sh`](../../setup/scripts/test-shard.sh)) with Postgres (PostGIS + pgvector) and NATS required, plus standalone workspace tests (`examples/file_routes`, `examples/dev_client`, `devtools`).
   - **Linux runtime, guests, GTK4 parity, and Kotlin/JNI**: full `leptoskit_codepush` and async plugin host tests, guest isolation and `serde_json/arbitrary_precision` wire tests, all compiled `wasm32-unknown-unknown` guest-through-interpreter probes, Kotlin/JNI bridge lifecycle and smoke tests, and `grid_parity_gtk` under Xvfb.
-  - **Wasm Clippy, Rive, and browser suites**: `setup/scripts/clippy.sh wasm32-unknown-unknown`, Deno/native Rive tests, and the Chrome `wasm-bindgen-test` component, Rive, and plugin suites.
+  - **Wasm Clippy, Rive, and browser suites**: `setup/scripts/clippy.sh wasm32-unknown-unknown`, Deno/native Rive tests, and the Chrome `wasm-bindgen-test` suites of the plugins that still have them.
   - **macOS (`macos`, `macos-cli`)**: host Clippy, the `macos` and `macos-cli` test shards, native `platform_probe`, `swiftlint`, and Apple Swift bridge/plugin package tests (macOS + iOS simulator builds).
   - **Windows (`windows`, `windows-cli`)**: host Clippy, the `windows` and `windows-cli` test shards, and native `platform_probe`.
   - **iOS (`macos-latest` simulator)**: `clippy.sh aarch64-apple-ios`, [`setup/scripts/ios_probe_run.sh`](../../setup/scripts/ios_probe_run.sh), and the full [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) signed OTA update + rollback journey.
   - **Android (`ubuntu-latest` KVM emulator)**: `clippy.sh aarch64-linux-android`, [`setup/scripts/android_probe_run.sh`](../../setup/scripts/android_probe_run.sh) (`x86_64-linux-android`), and [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) (`--android-target android-x86_64`).
 - `native-ui.yml`: real OS dialogs and pixel conformance across iOS simulator, Android emulator, macOS, Windows, and an isolated Linux GTK 4 desktop container.
 
-There is still no macOS, Windows, iOS, or Android leg on a pull request. Release binaries still build on the operating system that artifact needs, in `publish.yml`, which is tag and dispatch only. Generated project and SDK acceptance run on Monochange release PRs and in `publish.yml`, before publication. Docs build on `main` and deploy on verified releases. HarmonyOS, notifications native, benchmarks, the hosted pilot, and the services deploy journeys remain `workflow_dispatch` only.
+Pull requests that touch the rendering stack (`leptoskit`, `leptoskit_native`, `leptoskit_yoga`, `leptoskit_virtual`, `leptoskit_wasm`, and the crates a frame passes through, the benchmarks, or `Cargo.lock`) also run `performance.yml`. It measures the base and the head of the pull request side by side on one runner, in alternating rounds:
+
+| Job                         | What it measures                                                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web (headless Chromium)`   | The screen benchmark (ticker, 1,000 cards, a 10,000-item virtual list) built for the browser with production release settings.               |
+| `linux (native layers)`     | `leptoskit_bench` on the runner's CPU: the view and layout layers, the wasm guest, the screens and the feed, taps, and the QuickJS baseline. |
+| `android (x86_64 emulator)` | The same binary on an API 35 emulator, pushed with `adb`.                                                                                    |
+| `macos`, `ios` (optional)   | The same on Apple silicon and in the iOS simulator. They report and can go red, but never fail the workflow.                                 |
+
+A job fails when a metric crosses its fail line in [`benchmarks/policy.json`](../../benchmarks/policy.json), or when any scroll step or fling frame of the feed showed blank space where an item belonged. One sticky comment collects every platform's table. Making these jobs required is a branch-protection setting. Other changes skip the measurements and pass. [`benchmarks/README.md`](../../benchmarks/README.md#the-rendering-performance-check) has the details.
+
+Apart from the performance check's emulator and its optional Apple jobs, there is no macOS, Windows, iOS, or Android leg on a pull request. Release binaries still build on the operating system that artifact needs, in `publish.yml`, which is tag and dispatch only. Generated project and SDK acceptance run on Monochange release PRs and in `publish.yml`, before publication. Docs build on `main` and deploy on verified releases. HarmonyOS, notifications native, benchmarks, the hosted pilot, and the services deploy journeys remain `workflow_dispatch` only.
 
 Platform suites below also stay available locally through `devenv shell`.
 

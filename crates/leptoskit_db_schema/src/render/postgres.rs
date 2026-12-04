@@ -85,11 +85,9 @@ pub(super) fn render(plan: &Plan, previous: &Schema, target: &Schema) -> Migrati
 	let dropping: BTreeSet<&TableName> = plan
 		.steps
 		.iter()
-		.filter_map(|step| {
-			match step {
-				Step::DropTable(table) => Some(&table.name),
-				_ => None,
-			}
+		.filter_map(|step| match step {
+			Step::DropTable(table) => Some(&table.name),
+			_ => None,
 		})
 		.collect();
 	let mut created_triggers = Vec::new();
@@ -326,11 +324,9 @@ impl Writer {
 			namespace: to.name.namespace.clone(),
 			name: crate::shorten_identifier(&format!("{}_repartitioned", to.name.name)),
 		};
-		let index = |name: &str| {
-			match &aside.namespace {
-				Some(namespace) => format!("{}.{}", ident(namespace), ident(name)),
-				None => ident(name),
-			}
+		let index = |name: &str| match &aside.namespace {
+			Some(namespace) => format!("{}.{}", ident(namespace), ident(name)),
+			None => ident(name),
 		};
 
 		if from.partition.is_some() {
@@ -938,13 +934,11 @@ pub fn sql_type(ty: &ColumnType) -> String {
 		ColumnType::Int64 => "bigint".into(),
 		ColumnType::Float32 => "real".into(),
 		ColumnType::Float64 => "double precision".into(),
-		ColumnType::Decimal { precision, scale } => {
-			match (precision, scale) {
-				(Some(precision), Some(scale)) => format!("numeric({precision}, {scale})"),
-				(Some(precision), None) => format!("numeric({precision})"),
-				_ => "numeric".into(),
-			}
-		}
+		ColumnType::Decimal { precision, scale } => match (precision, scale) {
+			(Some(precision), Some(scale)) => format!("numeric({precision}, {scale})"),
+			(Some(precision), None) => format!("numeric({precision})"),
+			_ => "numeric".into(),
+		},
 		ColumnType::Text { max_len: Some(max) } => format!("varchar({max})"),
 		ColumnType::Text { max_len: None } | ColumnType::Duration => "text".into(),
 		ColumnType::Bytes => "bytea".into(),

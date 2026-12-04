@@ -10,6 +10,10 @@ pub(super) fn validate_async(plugin: &Plugin) -> Result<()> {
 		"rust-async requires rust-factory and cannot be combined with rust-worker or \
 		 rust-main-thread"
 	);
+	anyhow::ensure!(
+		!plugin.rust_async || plugin.background.is_none(),
+		"rust-async cannot be combined with runtime.background"
+	);
 	Ok(())
 }
 
@@ -21,6 +25,10 @@ pub(super) fn configure_plugin(
 	plugin.experimental_rust_plugins = config.native.experimental_rust_plugins;
 
 	if plugin.declares_async() {
+		anyhow::ensure!(
+			plugin.background.is_none(),
+			"async plugin `{name}` cannot declare runtime.background"
+		);
 		let options = config.native.plugin_options.get(name).with_context(|| {
 			format!(
 				"async plugin `{name}` requires [native.plugin-options.{name}] host configuration"
@@ -50,6 +58,31 @@ pub(super) fn configure_plugin(
 			.filter(|(option, _)| options.contains_key(option.as_str()))
 			.map(|(_, feature)| feature.clone())
 			.collect();
+	} else if let Some(background) = plugin.background.take() {
+		anyhow::ensure!(
+			plugin.option_features.is_empty(),
+			"plugin `{name}` declares option-features but takes no async plugin options"
+		);
+		anyhow::ensure!(
+			plugin.required_options.is_empty(),
+			"plugin `{name}` declares required-options but takes no async plugin options"
+		);
+		let foreground_only = foreground_only_option(name, config.native.plugin_options.get(name))?;
+
+		if !foreground_only {
+			extend_unique(
+				&mut plugin.apple_usage_descriptions,
+				background.apple_usage_descriptions,
+			);
+			extend_unique(
+				&mut plugin.apple_background_modes,
+				background.apple_background_modes,
+			);
+			extend_unique(
+				&mut plugin.android_permissions,
+				background.android_permissions,
+			);
+		}
 	} else {
 		anyhow::ensure!(
 			!config.native.plugin_options.contains_key(name),
@@ -66,6 +99,41 @@ pub(super) fn configure_plugin(
 	}
 
 	Ok(())
+}
+
+/// Parses `[native.plugin-options.<name>]` for a plugin with
+/// `runtime.background` metadata. Omitting the table or setting
+/// `foreground-only = false` keeps the background requirements; setting
+/// `foreground-only = true` omits them. Any other key or non-boolean value is
+/// rejected.
+fn foreground_only_option(name: &str, options: Option<&toml::Table>) -> Result<bool> {
+	let Some(options) = options else {
+		return Ok(false);
+	};
+
+	for key in options.keys() {
+		anyhow::ensure!(
+			key == "foreground-only",
+			"unknown option `{key}` in [native.plugin-options.{name}]; only `foreground-only` is \
+			 supported"
+		);
+	}
+
+	match options.get("foreground-only") {
+		None => Ok(false),
+		Some(toml::Value::Boolean(value)) => Ok(*value),
+		Some(_) => {
+			anyhow::bail!("`foreground-only` in [native.plugin-options.{name}] must be a boolean")
+		}
+	}
+}
+
+fn extend_unique(target: &mut Vec<String>, additions: Vec<String>) {
+	for value in additions {
+		if !target.contains(&value) {
+			target.push(value);
+		}
+	}
 }
 
 /// A value that says nothing: an empty string, list, or table.
@@ -86,19 +154,15 @@ pub(super) fn host_features(
 	target: Option<Target>,
 ) -> Result<Vec<String>> {
 	// Without a target, every async declaration counts.
-	let runs_async = |plugin: &Plugin| {
-		match target {
-			Some(target) => {
-				plugin
-					.implementation(target, HostCapabilities::of(target))
-					.is_ok_and(|implementation| {
-						implementation
-							.rust()
-							.is_some_and(|rust| rust.flavour == Flavour::Async)
-					})
-			}
-			None => plugin.declares_async(),
-		}
+	let runs_async = |plugin: &Plugin| match target {
+		Some(target) => plugin
+			.implementation(target, HostCapabilities::of(target))
+			.is_ok_and(|implementation| {
+				implementation
+					.rust()
+					.is_some_and(|rust| rust.flavour == Flavour::Async)
+			}),
+		None => plugin.declares_async(),
 	};
 	let mut features = Vec::new();
 

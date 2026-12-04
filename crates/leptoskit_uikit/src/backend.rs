@@ -440,12 +440,10 @@ impl UIKitBackend {
 				indicator.setHidesWhenStopped(true);
 				(indicator.clone().into_super(), Control::Activity(indicator))
 			}
-			NativeKind::Vector => {
-				(
-					UIView::initWithFrame(UIView::alloc(self.mtm), frame),
-					Control::Vector(VectorLayers::default()),
-				)
-			}
+			NativeKind::Vector => (
+				UIView::initWithFrame(UIView::alloc(self.mtm), frame),
+				Control::Vector(VectorLayers::default()),
+			),
 			// A 3D scene draws in the generated hosts' Swift and Kotlin renderers,
 			// and a canvist editor has no native host yet; this backend holds
 			// their place as an empty view.
@@ -456,12 +454,10 @@ impl UIKitBackend {
 			| NativeKind::Camera
 			| NativeKind::Map
 			| NativeKind::LivePhoto
-			| NativeKind::CanvistEditor => {
-				(
-					UIView::initWithFrame(UIView::alloc(self.mtm), frame),
-					Control::Plain,
-				)
-			}
+			| NativeKind::CanvistEditor => (
+				UIView::initWithFrame(UIView::alloc(self.mtm), frame),
+				Control::Plain,
+			),
 			NativeKind::Modal | NativeKind::Popover => self.build_overlay(id, kind),
 		};
 
@@ -1003,12 +999,11 @@ fn apply_button_props(
 					UIAccessibilityTraitSelected
 				} else {
 					0
-				}
-				| if enabled {
-					0
-				} else {
-					UIAccessibilityTraitNotEnabled
-				}
+				} | if enabled {
+				0
+			} else {
+				UIAccessibilityTraitNotEnabled
+			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
 		button.setAccessibilityValue(
@@ -1080,6 +1075,10 @@ fn keyboard_type(keyboard: Option<Keyboard>) -> UIKeyboardType {
 		Some(Keyboard::Phone) => UIKeyboardType::PhonePad,
 		Some(Keyboard::Url) => UIKeyboardType::URL,
 		Some(Keyboard::Search) => UIKeyboardType::WebSearch,
+		// No picker: the ISO text's digits and separators.
+		Some(Keyboard::Date | Keyboard::Time | Keyboard::DateTime) => {
+			UIKeyboardType::NumbersAndPunctuation
+		}
 		Some(Keyboard::Text) | None => UIKeyboardType::Default,
 	}
 }

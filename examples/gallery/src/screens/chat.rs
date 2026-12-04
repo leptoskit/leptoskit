@@ -96,46 +96,60 @@ fn Bubble(message: &Message, state: &ScreenState, colors: &Palette) -> Element {
 				Sender::Me => (colors.accent, colors.surface),
 			};
 
-			view! {
-				<View
-					with_style=|style| style.align_self = align_for(sender)
-					class="py-2 px-3 max-w-[75%]"
-					background=background
-					class="rounded-[18px]"
-				>
-					<Label style=type_scale::BODY color=foreground>{*text}</Label>
-				</View>
-			}
+			View()
+				.with_style(|style| style.align_self = align_for(sender))
+				.class("py-2 px-3 max-w-[75%]")
+				.background(background)
+				.class("rounded-[18px]")
+				.child(
+					Label::builder()
+						.style(type_scale::BODY)
+						.color(foreground)
+						.children(Fragment::new().with(*text))
+						.build()
+						.into_view(),
+				)
 		}
-		Message::Photo(_, photo) => {
-			view! {
-				<Image
-					source=state.assets.photo(*photo)
-					accessibility_label="Photo"
-					with_style=|style| style.align_self = align_for(sender)
-					class="w-[180px] h-[180px] rounded-[18px]"
-				/>
-			}
-		}
+		Message::Photo(_, photo) => Image(state.assets.photo(*photo))
+			.accessibility_label("Photo")
+			.with_style(|style| style.align_self = align_for(sender))
+			.class("w-[180px] h-[180px] rounded-[18px]"),
 	}
 }
 
 /// Three dots in an incoming bubble, announced as a polite live region.
 #[component]
 fn Typing(colors: &Palette) -> Element {
-	view! {
-		<View
-			class="flex-row gap-1 items-center self-start p-3.5"
-			background=colors.incoming
-			class="rounded-[18px]"
-			role=Role::Status
-			aria_label="Typing"
-		>
-			<Circle diameter=8.0 color=colors.muted class="opacity-[0.9]" />
-			<Circle diameter=8.0 color=colors.muted class="opacity-[0.6]" />
-			<Circle diameter=8.0 color=colors.muted class="opacity-[0.35]" />
-		</View>
-	}
+	View()
+		.class("flex-row gap-1 items-center self-start p-3.5")
+		.background(colors.incoming)
+		.class("rounded-[18px]")
+		.role(Role::Status)
+		.aria_label("Typing")
+		.child(
+			Circle::builder()
+				.diameter(8.0)
+				.color(colors.muted)
+				.class("opacity-[0.9]")
+				.build()
+				.into_view(),
+		)
+		.child(
+			Circle::builder()
+				.diameter(8.0)
+				.color(colors.muted)
+				.class("opacity-[0.6]")
+				.build()
+				.into_view(),
+		)
+		.child(
+			Circle::builder()
+				.diameter(8.0)
+				.color(colors.muted)
+				.class("opacity-[0.35]")
+				.build()
+				.into_view(),
+		)
 }
 
 #[component]
@@ -144,7 +158,7 @@ fn Thread(state: &ScreenState, colors: &Palette) -> Element {
 	let bubbles = THREAD
 		.iter()
 		.map(|message| {
-			let bubble = view! { <Bubble message=message state=state colors=colors /> };
+			let bubble = Bubble(message, state, colors);
 			// A change of sender opens a new group with more space above it.
 			let opens_group = previous.is_some_and(|sender| sender != message.sender());
 			previous = Some(message.sender());
@@ -156,123 +170,163 @@ fn Thread(state: &ScreenState, colors: &Palette) -> Element {
 		})
 		.collect::<Fragment>();
 
-	view! {
-		<View class="flex-col gap-0.5 py-3 px-4">
-			<View class="pb-2">
-				<Label style=type_scale::CAPTION color=colors.muted class="text-center">
-					"Today 9:41"
-				</Label>
-			</View>
-			{bubbles}
-			<Label style=type_scale::CAPTION color=colors.muted class="self-end mt-1">
-				"Read 9:44"
-			</Label>
-			{view! { <Typing colors=colors /> }.class("mt-2")}
-		</View>
-	}
+	View()
+		.class("flex-col gap-0.5 py-3 px-4")
+		.child(
+			View().class("pb-2").child(
+				Label::builder()
+					.style(type_scale::CAPTION)
+					.color(colors.muted)
+					.class("text-center")
+					.children(Fragment::new().with("Today 9:41"))
+					.build()
+					.into_view(),
+			),
+		)
+		.children(Fragment::new().with(bubbles))
+		.child(
+			Label::builder()
+				.style(type_scale::CAPTION)
+				.color(colors.muted)
+				.class("self-end mt-1")
+				.children(Fragment::new().with("Read 9:44"))
+				.build()
+				.into_view(),
+		)
+		.child(Typing(colors).class("mt-2"))
 }
 
 /// A round button in the header.
 #[component]
 fn HeaderAction(colors: &Palette, children: Children) -> Element {
-	view! {
-		<View
-			class="w-9 h-9 rounded-[18px]"
-			background=colors.incoming
-			class="justify-center items-center"
-		>
-			{children}
-		</View>
-	}
+	View()
+		.class("w-9 h-9 rounded-[18px]")
+		.background(colors.incoming)
+		.class("justify-center items-center")
+		.children(children)
 }
 
 #[component]
 fn Header(state: &ScreenState, colors: &Palette) -> Element {
-	view! {
-		<View class="flex-col">
-			<View class="flex-row gap-3 items-center pr-4 pb-3 pl-3 pt-safe-offset-3">
-				<Text class="font-normal text-[34px]" color=colors.accent>"‹"</Text>
-				<Image
-					source=state.assets.avatar(1)
-					aria_hidden=true
-					class="w-10 h-10 rounded-[20px]"
-				/>
-				<View class="flex-col gap-0.5">
-					<Label style=type_scale::HEADLINE color=colors.ink>"Kemi Adeyemi"</Label>
-					<View class="flex-row gap-1.5 items-center">
-						<Circle diameter=7.0 color=colors.online />
-						<Label style=type_scale::CAPTION color=colors.muted>"Active now"</Label>
-					</View>
-				</View>
-				<View class="flex-1" />
-				<HeaderAction colors=colors>
-					<View class="h-3 w-[17px] rounded-[3px]" background=colors.accent />
-				</HeaderAction>
-				<HeaderAction colors=colors>
-					<View class="w-3.5 h-3.5 rounded-[7px]" border=(2.5, colors.accent) />
-				</HeaderAction>
-			</View>
-			<View background=colors.line class="h-[1px]" />
-		</View>
-	}
+	View()
+		.class("flex-col")
+		.child(
+			View()
+				.class("flex-row gap-3 items-center pr-4 pb-3 pl-3 pt-safe-offset-3")
+				.child(
+					Text("‹")
+						.class("font-normal text-[34px]")
+						.color(colors.accent),
+				)
+				.child(
+					Image(state.assets.avatar(1))
+						.aria_hidden(true)
+						.class("w-10 h-10 rounded-[20px]"),
+				)
+				.child(
+					View()
+						.class("flex-col gap-0.5")
+						.child(
+							Label::builder()
+								.style(type_scale::HEADLINE)
+								.color(colors.ink)
+								.children(Fragment::new().with("Kemi Adeyemi"))
+								.build()
+								.into_view(),
+						)
+						.child(
+							View()
+								.class("flex-row gap-1.5 items-center")
+								.child(
+									Circle::builder()
+										.diameter(7.0)
+										.color(colors.online)
+										.build()
+										.into_view(),
+								)
+								.child(
+									Label::builder()
+										.style(type_scale::CAPTION)
+										.color(colors.muted)
+										.children(Fragment::new().with("Active now"))
+										.build()
+										.into_view(),
+								),
+						),
+				)
+				.child(View().class("flex-1"))
+				.child(HeaderAction(
+					colors,
+					Fragment::new().with(
+						View()
+							.class("h-3 w-[17px] rounded-[3px]")
+							.background(colors.accent),
+					),
+				))
+				.child(HeaderAction(
+					colors,
+					Fragment::new().with(
+						View()
+							.class("w-3.5 h-3.5 rounded-[7px]")
+							.border(2.5, colors.accent),
+					),
+				)),
+		)
+		.child(View().background(colors.line).class("h-[1px]"))
 }
 
 #[component]
 fn Composer(state: &ScreenState, colors: &Palette) -> Element {
-	view! {
-		<View class="flex-col">
-			<View background=colors.line class="h-[1px]" />
-			<View class="flex-row gap-2 items-center px-3 pt-2 pb-safe-offset-2">
-				<Button
-					accessibility_label="Add an attachment"
-					class="font-normal text-[22px]"
-					color=colors.muted
-					background=colors.incoming
-					class="w-9 h-9 rounded-[18px]"
-				>
-					"+"
-				</Button>
-				<View
-					class="flex-row flex-1 items-center py-0 px-3.5 h-9"
-					border=(1.0, colors.line)
-					class="rounded-[18px]"
-				>
-					<TextInput
-						value=state.draft("Message")
-						placeholder="Message"
-						accessibility_label="Message"
-						on:change=state.set_draft("Message")
-						font=(type_scale::BODY.size, type_scale::BODY.weight)
-						color=colors.ink
-						class="bg-[#00000000]"
-						class="flex-1 h-5"
-					/>
-				</View>
-				<Button
-					accessibility_label="Send message"
-					class="font-bold text-[18px]"
-					color=colors.surface
-					background=colors.accent
-					class="w-9 h-9 rounded-[18px]"
-				>
-					"↑"
-				</Button>
-			</View>
-		</View>
-	}
+	View()
+		.class("flex-col")
+		.child(View().background(colors.line).class("h-[1px]"))
+		.child(
+			View()
+				.class("flex-row gap-2 items-center px-3 pt-2 pb-safe-offset-2")
+				.child(
+					Button("+")
+						.accessibility_label("Add an attachment")
+						.class("font-normal text-[22px]")
+						.color(colors.muted)
+						.background(colors.incoming)
+						.class("w-9 h-9 rounded-[18px]"),
+				)
+				.child(
+					View()
+						.class("flex-row flex-1 items-center py-0 px-3.5 h-9")
+						.border(1.0, colors.line)
+						.class("rounded-[18px]")
+						.child(
+							TextInput()
+								.value(state.draft("Message"))
+								.placeholder("Message")
+								.accessibility_label("Message")
+								.on_change(state.set_draft("Message"))
+								.font(type_scale::BODY.size, type_scale::BODY.weight)
+								.color(colors.ink)
+								.class("bg-[#00000000]")
+								.class("flex-1 h-5"),
+						),
+				)
+				.child(
+					Button("↑")
+						.accessibility_label("Send message")
+						.class("font-bold text-[18px]")
+						.color(colors.surface)
+						.background(colors.accent)
+						.class("w-9 h-9 rounded-[18px]"),
+				),
+		)
 }
 
 /// The chat screen.
 #[component]
 pub fn Screen(state: &ScreenState) -> Element {
 	let colors = &palette();
-	view! {
-		<View class="flex-col w-full h-full" background=colors.surface>
-			<Header state=state colors=colors />
-			<ScrollView class="flex-1">
-				<Thread state=state colors=colors />
-			</ScrollView>
-			<Composer state=state colors=colors />
-		</View>
-	}
+	View()
+		.class("flex-col w-full h-full")
+		.background(colors.surface)
+		.child(Header(state, colors))
+		.child(ScrollView().class("flex-1").child(Thread(state, colors)))
+		.child(Composer(state, colors))
 }

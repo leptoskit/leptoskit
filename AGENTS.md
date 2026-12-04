@@ -37,7 +37,7 @@ leptoskit is a Rust toolkit for writing an app's interface once, as a tree of co
 - Every user-visible change carries a changeset in `.changeset/` (see existing files for the format).
 - Don't commit images. Host them on Backblaze (the public `leptoskit` bucket; `docs/agents/images.md` has the commands) or upload them as GitHub attachments (`gh pr comment --attach <file>` / `gh issue comment --attach <file>`, then link the returned `https://github.com/user-attachments/…` URL), and link the URL from the Markdown. `lint:images` fails on tracked images that aren't in `.github/allowed-images.txt`.
 - Configuration changes regenerate the schema with `devenv shell schema:update`; see [CONTRIBUTING.md](CONTRIBUTING.md#configuration-schema).
-- leptoskit code you write for apps, tests, and tooling uses builder calls (`View().class(…).child(Text(…))`), which the compiler checks directly. The examples and docs are the exception: they show people `view!` markup, and `lint:leptoskit` keeps them that way (`examples/counter` is the builder example). [`skills/leptoskit`](skills/leptoskit/SKILL.md) is the skill app authors' agents install.
+- All leptoskit code — apps, examples, docs, tests, and tooling — uses builder calls (`View().class(…).child(Text(…))`) and explicit `#[derive(Props)]` / `#[component]` functions, which the compiler checks directly, and `lint:leptoskit` enforces builder style across `examples/`. [`skills/leptoskit`](skills/leptoskit/SKILL.md) is the skill app authors' agents install.
 
 ## Docs
 

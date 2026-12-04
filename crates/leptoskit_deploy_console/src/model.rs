@@ -122,42 +122,34 @@ impl Model {
 		}
 
 		match (intent, self.schema) {
-			(_, SchemaChange::Reverse) => {
-				Review {
-					title: "Maintenance and recovery review",
-					detail: "Stop writers, verify a backup, review down migrations, and obtain an \
+			(_, SchemaChange::Reverse) => Review {
+				title: "Maintenance and recovery review",
+				detail: "Stop writers, verify a backup, review down migrations, and obtain an \
 					         explicit data-change approval. Image rollback never silently \
 					         reverses the database.",
-					maintenance: true,
-				}
-			}
-			(_, SchemaChange::ExpandUnverified) => {
-				Review {
-					title: "Compatibility proof required",
-					detail: "Additive SQL alone does not prove the previous binary can run. The \
+				maintenance: true,
+			},
+			(_, SchemaChange::ExpandUnverified) => Review {
+				title: "Compatibility proof required",
+				detail: "Additive SQL alone does not prove the previous binary can run. The \
 					         current runner requires maintenance for schema changes. Online \
 					         expansion needs a tested compatibility contract first.",
-					maintenance: true,
-				}
-			}
-			(Intent::Rollback, SchemaChange::Unchanged) => {
-				Review {
-					title: "Review previous release",
-					detail: "Verify its recorded image digest, the actual schema, and readiness \
+				maintenance: true,
+			},
+			(Intent::Rollback, SchemaChange::Unchanged) => Review {
+				title: "Review previous release",
+				detail: "Verify its recorded image digest, the actual schema, and readiness \
 					         before moving traffic. The database stays on its current compatible \
 					         schema.",
-					maintenance: false,
-				}
-			}
-			(Intent::Deploy, SchemaChange::Unchanged) => {
-				Review {
-					title: "Review application release",
-					detail: "Verify the image and schema, start the new process, check readiness, \
+				maintenance: false,
+			},
+			(Intent::Deploy, SchemaChange::Unchanged) => Review {
+				title: "Review application release",
+				detail: "Verify the image and schema, start the new process, check readiness, \
 					         move traffic, then drain old connections. This aims to avoid \
 					         deployment interruptions; it is not a host-availability guarantee.",
-					maintenance: false,
-				}
-			}
+				maintenance: false,
+			},
 		}
 	}
 

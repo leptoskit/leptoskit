@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -13,6 +14,15 @@ use leptoskit_native::Color;
 use leptoskit_native::NativeProps;
 
 type ResizeListener = Rc<dyn Fn(i32, i32)>;
+type MapListener = Rc<dyn Fn(bool)>;
+
+/// A frame inside a scroll view's content with at least this many children
+/// draws only those near what the scroll view shows.
+const CULLED_CHILDREN: usize = 16;
+
+/// How long an animated scroll takes, in microseconds: a quarter second, as
+/// Android's `smoothScrollTo` takes.
+const SCROLL_DURATION_US: f64 = 250_000.0;
 
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -27,14 +37,33 @@ mod imp {
 	#[derive(Default)]
 	pub struct Frame {
 		pub(super) children: RefCell<Vec<Child>>,
+		/// The index of the child placed last. Layout reports children in
+		/// order, so the next one to place is usually just after it.
+		pub(super) placed: Cell<usize>,
 		pub(super) props: RefCell<NativeProps>,
 		pub(super) extent: Cell<Option<(i32, i32)>>,
-		pub(super) css: gtk::CssProvider,
 		pub(super) resize: RefCell<Option<ResizeListener>>,
+		/// Told when GTK maps the frame, with `true`, or unmaps it. Signal
+		/// handlers would do, but each costs a few thousand instructions to
+		/// connect and to drop again, for every node.
+		pub(super) map: RefCell<Option<MapListener>>,
 		pub(super) last_size: Cell<(i32, i32)>,
 		/// Popovers hanging from this frame. GTK leaves presenting them to
 		/// the widget they hang from.
 		pub(super) popovers: RefCell<Vec<gtk::Popover>>,
+		/// The text a [`crate::text::Text`] frame draws.
+		pub(super) text: RefCell<Option<Box<crate::text::Painter>>>,
+		/// The horizontal and vertical scroll positions of the viewport this
+		/// frame scrolls in, when it is a scroll view's content.
+		pub(super) scrolled: RefCell<Option<[gtk::Adjustment; 2]>>,
+		/// The frames inside this scroll view content that drew only some of
+		/// their children, drawn again when it scrolls.
+		pub(super) culling: RefCell<Vec<glib::WeakRef<super::Frame>>>,
+		/// The scroll view content this frame last drew some children for.
+		pub(super) scroller: glib::WeakRef<super::Frame>,
+		/// Counts the scrolls given to the viewport this frame is the
+		/// content of. An animated scroll stops once a later one starts.
+		pub(super) scrolls: Cell<u64>,
 	}
 
 	#[glib::object_subclass]
@@ -43,6 +72,80 @@ mod imp {
 		type Type = super::Frame;
 
 		const NAME: &'static str = "LeptoskitYogaFrame";
+
+		fn class_init(klass: &mut Self::Class) {
+			skip_unwatched_notify::<Self>(klass);
+		}
+	}
+
+	impl Frame {
+		/// What a scroll view shows of this frame, half a page more each
+		/// way, or `None` when it draws all of its children.
+		fn shown(&self) -> Option<graphene::Rect> {
+			if self.scrolled.borrow().is_some() {
+				return self.viewport_shown();
+			}
+
+			// Only a frame with many children gains from drawing some.
+			if self.children.borrow().len() < CULLED_CHILDREN {
+				return None;
+			}
+
+			let obj = self.obj();
+			let mut ancestor = obj.parent();
+
+			while let Some(widget) = ancestor {
+				if let Some(scroller) = widget.downcast_ref::<super::Frame>()
+					&& let Some(shown) = scroller.imp().viewport_shown()
+				{
+					let origin = scroller
+						.compute_point(&*obj, &graphene::Point::new(shown.x(), shown.y()))?;
+
+					if self.scroller.upgrade().as_ref() != Some(scroller) {
+						self.scroller.set(Some(scroller));
+						scroller.imp().culling.borrow_mut().push(obj.downgrade());
+					}
+
+					return Some(graphene::Rect::new(
+						origin.x(),
+						origin.y(),
+						shown.width(),
+						shown.height(),
+					));
+				}
+
+				ancestor = widget.parent();
+			}
+
+			None
+		}
+
+		/// What the viewport this frame scrolls in shows of it, half a page
+		/// more each way, when it is a scroll view's content.
+		fn viewport_shown(&self) -> Option<graphene::Rect> {
+			let scrolled = self.scrolled.borrow();
+			let [horizontal, vertical] = scrolled.as_ref()?;
+			let (width, height) = (horizontal.page_size(), vertical.page_size());
+
+			if width <= 0.0 || height <= 0.0 {
+				return None;
+			}
+
+			Some(graphene::Rect::new(
+				(horizontal.value() - width / 2.0) as f32,
+				(vertical.value() - height / 2.0) as f32,
+				(width * 2.0) as f32,
+				(height * 2.0) as f32,
+			))
+		}
+
+		fn mapped(&self, mapped: bool) {
+			let listener = self.map.borrow().clone();
+
+			if let Some(listener) = listener {
+				listener(mapped);
+			}
+		}
 	}
 
 	impl ObjectImpl for Frame {
@@ -58,6 +161,25 @@ mod imp {
 	}
 
 	impl WidgetImpl for Frame {
+		fn map(&self) {
+			self.parent_map();
+			self.mapped(true);
+		}
+
+		fn unmap(&self) {
+			self.parent_unmap();
+			self.mapped(false);
+		}
+
+		fn direction_changed(&self, previous: gtk::TextDirection) {
+			self.parent_direction_changed(previous);
+
+			if let Some(text) = self.text.borrow_mut().as_mut() {
+				text.forget_layout();
+				self.obj().queue_draw();
+			}
+		}
+
 		fn contains(&self, x: f64, y: f64) -> bool {
 			let obj = self.obj();
 			let props = self.props.borrow();
@@ -67,16 +189,21 @@ mod imp {
 		}
 
 		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-			let size = self.extent.get().map_or(0, |(width, height)| {
-				match orientation {
+			let size = self
+				.extent
+				.get()
+				.map_or(0, |(width, height)| match orientation {
 					gtk::Orientation::Horizontal => width,
 					_ => height,
-				}
-			});
+				});
 			(size, size, -1, -1)
 		}
 
 		fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+			if let Some(text) = self.text.borrow().as_ref() {
+				text.allocate(width);
+			}
+
 			for child in self.children.borrow().iter() {
 				let rect = if child.native {
 					graphene::Rect::new(0.0, 0.0, width as f32, height as f32)
@@ -150,8 +277,26 @@ mod imp {
 				snapshot.append_color(&rgba(color), &bounds);
 			}
 
+			// Text stays in its frame, as a native control does.
+			if let Some(text) = self.text.borrow_mut().as_mut() {
+				snapshot.push_clip(&bounds);
+				text.snapshot(obj.upcast_ref(), snapshot);
+				snapshot.pop();
+			}
+
+			let shown = self.shown();
+
 			for child in self.children.borrow().iter() {
-				if child.widget.is_visible() {
+				// A scroll view's content draws only the children near what
+				// the viewport shows.
+				let near = shown.is_none_or(|shown| {
+					child
+						.widget
+						.compute_bounds(&*obj)
+						.is_none_or(|bounds| bounds.intersection(&shown).is_some())
+				});
+
+				if near && child.widget.is_visible() {
 					// Native controls may be allocated beyond the frame; clip
 					// their chrome. A drawing paints past its frame unless the
 					// frame itself clips, as on every platform.
@@ -197,13 +342,171 @@ glib::wrapper! {
 		@extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// Skips notifying a change to a property nobody watches.
+///
+/// Subclassing in Rust gives every class `notify` and
+/// `dispatch_properties_changed` hooks of its own, and with them the object
+/// system emits `notify` for each change even when nothing listens. GTK
+/// changes a widget's parent, root and state several times while showing
+/// it, and each change cost a few thousand instructions. Neither hook is
+/// overridden here, so the class takes its parent's back.
+#[allow(unsafe_code)]
+pub(crate) fn skip_unwatched_notify<T: ObjectSubclass>(klass: &mut T::Class) {
+	// SAFETY: a class struct begins with its parent's and so with
+	// `GObjectClass`. GLib initializes a parent class before its subclass,
+	// and glib records it in `type_data` before calling `class_init`.
+	unsafe {
+		let parent = &*T::type_data()
+			.as_ref()
+			.parent_class()
+			.cast::<glib::gobject_ffi::GObjectClass>();
+		let class = &mut *std::ptr::from_mut(klass).cast::<glib::gobject_ffi::GObjectClass>();
+		class.notify = parent.notify;
+		class.dispatch_properties_changed = parent.dispatch_properties_changed;
+	}
+}
+
+/// Lets a widget be a [`Frame`] with a role and CSS name of its own.
+pub(crate) trait FrameImpl: WidgetImpl {}
+
+// SAFETY: `Frame` keeps GLib's default class and instance structs, so a
+// subclass's structs begin with `Frame`'s, as `IsSubclassable` requires.
+#[allow(unsafe_code)]
+unsafe impl<T: FrameImpl> IsSubclassable<T> for Frame {}
+
 impl Frame {
+	/// Changes the text this frame draws, making its painter when first
+	/// needed.
+	pub(crate) fn paint_text<R>(&self, change: impl FnOnce(&mut crate::text::Painter) -> R) -> R {
+		change(
+			self.imp()
+				.text
+				.borrow_mut()
+				.get_or_insert_with(Box::default),
+		)
+	}
+
 	pub fn set_resize_listener(&self, listener: impl Fn(i32, i32) + 'static) {
 		self.imp().resize.replace(Some(Rc::new(listener)));
 	}
 
+	/// Moves each adjustment of the viewport this frame is the content of to
+	/// its value. When `animated`, and the frame is on screen, they move over
+	/// a quarter second, easing out, as Android's `smoothScrollTo` and
+	/// UIKit's animated `setContentOffset` do: GTK animates no adjustment of
+	/// its own. Returns whether they moved already.
+	///
+	/// The animation stops when another scroll is given, or when something
+	/// else, such as the person's own scrolling, moves an adjustment.
+	pub(crate) fn scroll(&self, targets: [(gtk::Adjustment, f64); 2], animated: bool) -> bool {
+		let imp = self.imp();
+		let scroll = imp.scrolls.get().wrapping_add(1);
+		imp.scrolls.set(scroll);
+
+		if !animated || !self.is_mapped() {
+			for (adjustment, value) in &targets {
+				adjustment.set_value(*value);
+			}
+
+			return true;
+		}
+
+		let from = targets.each_ref().map(|(adjustment, _)| adjustment.value());
+		let shown = Cell::new(from);
+		let start = Cell::new(None);
+		self.add_tick_callback(move |frame, clock| {
+			let moved = targets
+				.iter()
+				.zip(shown.get())
+				.any(|((adjustment, _), value)| (adjustment.value() - value).abs() > 0.5);
+
+			if frame.imp().scrolls.get() != scroll || moved {
+				return glib::ControlFlow::Break;
+			}
+
+			let now = clock.frame_time();
+			let begun = start.get().unwrap_or(now);
+			start.set(Some(begun));
+			let progress = ((now - begun) as f64 / SCROLL_DURATION_US).min(1.0);
+			let eased = 1.0 - (1.0 - progress).powi(3);
+			let mut values = from;
+
+			for (((adjustment, to), from), value) in targets.iter().zip(from).zip(&mut values) {
+				adjustment.set_value((to - from).mul_add(eased, from));
+				// The adjustment keeps the value within its range.
+				*value = adjustment.value();
+			}
+
+			shown.set(values);
+
+			if progress < 1.0 {
+				glib::ControlFlow::Continue
+			} else {
+				glib::ControlFlow::Break
+			}
+		});
+
+		false
+	}
+
+	/// Draws only the children near what `viewport` shows of this frame, its
+	/// content, and draws again whenever it scrolls.
+	///
+	/// GTK draws every child a frame snapshots: the Cairo renderer draws the
+	/// text of a thousand cards to show the twenty in view, and every
+	/// renderer takes a snapshot of all of them.
+	pub(crate) fn draw_shown(&self, viewport: &gtk::Viewport) {
+		let (Some(horizontal), Some(vertical)) = (viewport.hadjustment(), viewport.vadjustment())
+		else {
+			return;
+		};
+
+		for adjustment in [&horizontal, &vertical] {
+			let weak = self.downgrade();
+			adjustment.connect_value_changed(move |_| {
+				if let Some(frame) = weak.upgrade() {
+					frame.scrolled();
+				}
+			});
+			let weak = self.downgrade();
+			adjustment.connect_changed(move |_| {
+				if let Some(frame) = weak.upgrade() {
+					frame.scrolled();
+				}
+			});
+		}
+
+		self.imp().scrolled.replace(Some([horizontal, vertical]));
+	}
+
+	/// Draws this scroll view content again, and every frame in it that drew
+	/// only some of its children.
+	fn scrolled(&self) {
+		self.queue_draw();
+		self.imp().culling.borrow_mut().retain(|weak| {
+			let Some(frame) = weak.upgrade() else {
+				return false;
+			};
+			// A frame since moved out of this content is drawn whole again
+			// or for its new scroll view.
+			let inside = frame.imp().scroller.upgrade().as_ref() == Some(self);
+
+			if inside {
+				frame.queue_draw();
+			}
+
+			inside
+		});
+	}
+
+	/// Calls `listener` with `true` each time GTK maps this frame, and with
+	/// `false` each time it unmaps it.
+	pub(crate) fn set_map_listener(&self, listener: impl Fn(bool) + 'static) {
+		self.imp().map.replace(Some(Rc::new(listener)));
+	}
+
 	pub fn new() -> Self {
-		Self::styled(glib::Object::new())
+		glib::Object::new()
 	}
 
 	/// A frame whose subtree is presented only through its parent's
@@ -211,18 +514,9 @@ impl Frame {
 	/// this role or its descendants, and unlike the hidden state, which newer
 	/// GTK releases reset whenever a widget maps, the role is permanent.
 	pub fn decorative() -> Self {
-		Self::styled(
-			glib::Object::builder()
-				.property("accessible-role", gtk::AccessibleRole::None)
-				.build(),
-		)
-	}
-
-	fn styled(frame: Self) -> Self {
-		frame
-			.style_context()
-			.add_provider(&frame.imp().css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-		frame
+		glib::Object::builder()
+			.property("accessible-role", gtk::AccessibleRole::None)
+			.build()
 	}
 
 	pub fn put(
@@ -255,10 +549,14 @@ impl Frame {
 
 	pub fn remove(&self, widget: &impl IsA<gtk::Widget>) {
 		let widget = widget.as_ref();
-		self.imp()
-			.children
-			.borrow_mut()
-			.retain(|child| child.widget != *widget);
+		let mut children = self.imp().children.borrow_mut();
+
+		// Children usually go last to first.
+		if let Some(index) = children.iter().rposition(|child| child.widget == *widget) {
+			children.remove(index);
+		}
+
+		drop(children);
 
 		if widget.parent().as_ref() == Some(self.upcast_ref()) {
 			widget.unparent();
@@ -286,15 +584,21 @@ impl Frame {
 	}
 
 	pub fn position(&self, widget: &impl IsA<gtk::Widget>, rect: graphene::Rect) {
-		if let Some(child) = self
-			.imp()
-			.children
-			.borrow_mut()
-			.iter_mut()
-			.find(|child| child.widget == *widget.as_ref())
-		{
-			child.rect = rect;
+		let imp = self.imp();
+		let mut children = imp.children.borrow_mut();
+		// Start after the child placed last and wrap around: placing the
+		// children of a long list in order then finds each at once.
+		let start = imp.placed.get().saturating_add(1).min(children.len());
+		let found = (start..children.len())
+			.chain(0..start)
+			.find(|&index| children[index].widget == *widget.as_ref());
+
+		if let Some(index) = found {
+			children[index].rect = rect;
+			imp.placed.set(index);
 		}
+
+		drop(children);
 		self.queue_allocate();
 	}
 
@@ -302,11 +606,17 @@ impl Frame {
 		// GTK picking clips against its CSS padding box, whereas GSK clips
 		// snapshots. Set the same radius in both paths so rounded corners
 		// reject pointer input as well as invisible pixels.
-		if self.imp().props.borrow().corner_radius != props.corner_radius {
-			self.imp().css.load_from_data(&format!(
-				"* {{ border-radius: {}px; }}",
-				props.corner_radius.unwrap_or(0.0)
-			));
+		let radius = self.imp().props.borrow().corner_radius;
+
+		if radius != props.corner_radius {
+			if let Some(class) = corner_class(radius) {
+				self.remove_css_class(&class);
+			}
+
+			if let Some(class) = corner_class(props.corner_radius) {
+				round(&self.display(), props.corner_radius.unwrap_or(0.0));
+				self.add_css_class(&class);
+			}
 		}
 
 		self.imp().props.replace(props.clone());
@@ -321,6 +631,12 @@ impl Frame {
 			},
 		);
 		self.queue_draw();
+	}
+
+	/// The props this frame last drew with.
+	#[cfg(test)]
+	pub(crate) fn props(&self) -> NativeProps {
+		self.imp().props.borrow().clone()
 	}
 
 	/// The size last given to [`Self::set_extent`].
@@ -340,7 +656,76 @@ impl Default for Frame {
 	}
 }
 
-fn rgba(color: Color) -> gtk::gdk::RGBA {
+thread_local! {
+	static CORNERS: RefCell<Corners> = RefCell::default();
+}
+
+/// The stylesheet on each display that rounds frames, and the radii it has
+/// a rule for.
+///
+/// A frame takes a class from it rather than a stylesheet of its own. GTK
+/// keeps a style cascade for each widget with its own stylesheet; it shares
+/// no computed style with any other widget, so every child of a rounded
+/// card had its style computed afresh, and dropping a cascade searches the
+/// signal handlers of all the others.
+#[derive(Default)]
+struct Corners {
+	sheets: Vec<(gtk::gdk::Display, gtk::CssProvider)>,
+	/// The radii, as their bits, in order.
+	radii: Vec<u32>,
+}
+
+/// The class that gives a frame `radius` pixel corners, if it has any.
+fn corner_class(radius: Option<f32>) -> Option<String> {
+	radius
+		.filter(|radius| *radius > 0.0)
+		.map(|radius| format!("leptoskit-corner-{}", radius.to_bits()))
+}
+
+/// Makes sure `display`'s stylesheet has a rule for corners `radius` pixels
+/// round. A new rule restyles every widget, which happens once for each
+/// radius an app uses.
+fn round(display: &gtk::gdk::Display, radius: f32) {
+	CORNERS.with_borrow_mut(|corners| {
+		let bits = radius.to_bits();
+		let mut changed = match corners.radii.binary_search(&bits) {
+			Ok(_) => false,
+			Err(index) => {
+				corners.radii.insert(index, bits);
+				true
+			}
+		};
+
+		if !corners.sheets.iter().any(|(sheet, _)| sheet == display) {
+			let provider = gtk::CssProvider::new();
+			gtk::style_context_add_provider_for_display(
+				display,
+				&provider,
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
+			corners.sheets.push((display.clone(), provider));
+			changed = true;
+		}
+
+		if changed {
+			let mut css = String::new();
+
+			for bits in &corners.radii {
+				let _ = writeln!(
+					css,
+					".leptoskit-corner-{bits} {{ border-radius: {}px; }}",
+					f32::from_bits(*bits)
+				);
+			}
+
+			for (_, provider) in &corners.sheets {
+				provider.load_from_data(&css);
+			}
+		}
+	});
+}
+
+pub(crate) fn rgba(color: Color) -> gtk::gdk::RGBA {
 	gtk::gdk::RGBA::new(
 		f32::from(color.red()) / 255.0,
 		f32::from(color.green()) / 255.0,

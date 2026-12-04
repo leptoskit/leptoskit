@@ -1,7 +1,7 @@
 <h1 align="center">leptoskit_aria</h1>
 
 <p align="center">
-  <strong>leptoskit_aria</strong> provides headless accessible components for the shared element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, and menus with roles and state wired for web and native.
+  <strong>leptoskit_aria</strong> provides headless accessible components for the shared element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, menus, and comboboxes with roles and state wired for web and native.
 </p>
 
 <br>
@@ -37,6 +37,8 @@ Headless accessible components for the leptoskit element tree, in the spirit of 
 
 Every component emits roles, states, and relationships in the shared `Element` tree. The web renderer and native backend crates consume this model with platform-specific limits. Generated macOS, iOS, and Android apps currently forward accessible names but do not forward most roles and states; emitting ARIA metadata alone does not provide complete accessibility on those hosts. Compound parts share a stable id prefix, and the renderer's own validation enforces the wiring: a tree that references a missing label or panel id fails to commit.
 
+`ComboBox` is built for the web. Its keys also work in the terminal, but the native backends deliver no key presses, no native screen reader is told which option is active, and on Android and Windows the list's own window takes focus from the field. The [accessible components guide](https://leptoskit.dev/docs/guide/16-accessible-components.html#combobox) says what each platform does.
+
 Use the crate directly or enable `leptoskit`'s `aria` feature and import `leptoskit::aria::*`.
 
 ## Components
@@ -50,8 +52,9 @@ Use the crate directly or enable `leptoskit`'s `aria` feature and import `leptos
 | `Field`                                | Label, help text, and error wiring for any input element.                   |
 | `Dialog`                               | A dialog named by its title and described by its description.               |
 | `Menu`                                 | A button that opens a list of actions, with arrow keys and focus return.    |
+| `ComboBox`                             | A text field with a list of options to pick from, filtered as you type.     |
 
-Components are plain functions, or small values like `Field`, `Tabs`, `Dialog`, and `Menu`, built from current state plus callbacks, matching the leptoskit rebuild model: screens own state — signals, atomics, or otherwise — and re-render the tree when it changes. The parts are separate elements so layout stays the app's choice.
+Components are plain functions, or small values like `Field`, `Tabs`, `Dialog`, `Menu`, and `ComboBox`, built from current state plus callbacks, matching the leptoskit rebuild model: screens own state — signals, atomics, or otherwise — and re-render the tree when it changes. The parts are separate elements so layout stays the app's choice.
 
 ## How it fits
 
@@ -64,17 +67,13 @@ It owns behavior, not pixels: app code styles the pieces with Tailwind and gets 
 ## Use it
 
 ```rust
-use leptoskit::view;
 use leptoskit_aria::DisclosureButton;
 use leptoskit_aria::DisclosurePanel;
 use leptoskit_native::components::View;
 
-let screen = view! {
-	<View>
-		{DisclosureButton("faq", "Frequently asked questions", false, |_| ())}
-		{DisclosurePanel("faq", false)}
-	</View>
-};
+let screen = View()
+	.child(DisclosureButton("faq", "Frequently asked questions", false, |_| ()))
+	.child(DisclosurePanel("faq", false));
 ```
 
 ## Learn more

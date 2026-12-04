@@ -6,7 +6,7 @@ The primary API has 19 primitive builders, including optional `Rive`, `Video`, a
 
 `View()` is a column container, `Text(content)` displays inherited system-font text, `Image(source)` displays a host-resolvable image, `Vector(view_box)` draws filled and stroked paths, and `ScrollView()` contains scrolling children. The controls section lists the other primitives.
 
-Write screens with PascalCase tags in `view!`, and mark reusable UI functions with `#[component]`. The tables below list the underlying builder signatures as an API reference; the [markup reference](view.md) shows their tag syntax.
+Write screens with these uppercase builder functions, and mark reusable UI functions with `#[component]` and `#[derive(Props)]`. See the [components, props, and slots reference](view.md) for reusable components and slots.
 
 ## Optional layout and presentation helpers
 
@@ -60,19 +60,19 @@ Ding-inspired status pills live under `leptoskit::components::toast` (also re-ex
 
 ## Controls
 
-| Builder                             | Shared value and events                                                                                                                                                         | AppKit widget                             | Web element                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------- |
-| `Button(label)`                     | `.on_press(Fn())`                                                                                                                                                               | `NSButton`                                | `button`                          |
-| `Pressable(label)`                  | Accessible label and decorative children. `.on_press(Fn())`.                                                                                                                    | Flipped `NSButton` with child hit routing | `button`                          |
-| `TextInput()`                       | `.value(...)`, `.on_change(Fn(&str))`, `.keyboard(...)`, `.read_only(...)`, `.max_length(...)`, `.capitalize(...)`, `.autocorrect(...)`, `.submit_label(...)`                   | `NSTextField`                             | Text `input`                      |
-| `PasswordInput()`                   | The same single-line text contract, with masked display                                                                                                                         | `NSSecureTextField`                       | Password `input`                  |
-| `TextArea()`                        | Several lines of text. `.value(...)`, `.on_change(Fn(&str))`, `.read_only(...)`, `.max_length(...)`, `.capitalize(...)`, `.autocorrect(...)`. Enter adds a line, so no `Submit` | `NSTextView` in an `NSScrollView`         | `textarea`                        |
-| `Switch(checked)`                   | `.on_toggle(Fn(bool))`                                                                                                                                                          | `NSSwitch`                                | Checkbox `input` with switch role |
-| `Checkbox(checked)`                 | `.on_toggle(Fn(bool))`                                                                                                                                                          | Switch-type `NSButton`                    | Checkbox `input`                  |
-| `Radio(group, checked)`             | `.on_toggle(Fn(bool))` proposes selection                                                                                                                                       | Radio-type `NSButton`                     | Radio `input`                     |
-| `Slider(state)`                     | `.on_value_change(Fn(f64))`                                                                                                                                                     | `NSSlider`                                | Range `input`                     |
-| `LinearProgressIndicator(progress)` | Determinate fraction or indeterminate animation                                                                                                                                 | Bar `NSProgressIndicator`                 | `progress`                        |
-| `ActivityIndicator(running)`        | Running or stopped animation                                                                                                                                                    | Spinning `NSProgressIndicator`            | Styled `span` with progress role  |
+| Builder                             | Shared value and events                                                                                                                                                                 | AppKit widget                             | Web element                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
+| `Button(label)`                     | `.on_press(Fn())`                                                                                                                                                                       | `NSButton`                                | `button`                                                                        |
+| `Pressable(label)`                  | Accessible label and decorative children. `.on_press(Fn())`.                                                                                                                            | Flipped `NSButton` with child hit routing | `button`                                                                        |
+| `TextInput()`                       | `.value(...)`, `.on_change(Fn(&str))`, `.keyboard(...)`, `.min(...)`, `.max(...)`, `.read_only(...)`, `.max_length(...)`, `.capitalize(...)`, `.autocorrect(...)`, `.submit_label(...)` | `NSTextField`                             | Text `input`; `date`, `time`, or `datetime-local` for a date or time `keyboard` |
+| `PasswordInput()`                   | The same single-line text contract, with masked display                                                                                                                                 | `NSSecureTextField`                       | Password `input`                                                                |
+| `TextArea()`                        | Several lines of text. `.value(...)`, `.on_change(Fn(&str))`, `.read_only(...)`, `.max_length(...)`, `.capitalize(...)`, `.autocorrect(...)`. Enter adds a line, so no `Submit`         | `NSTextView` in an `NSScrollView`         | `textarea`                                                                      |
+| `Switch(checked)`                   | `.on_toggle(Fn(bool))`                                                                                                                                                                  | `NSSwitch`                                | Checkbox `input` with switch role                                               |
+| `Checkbox(checked)`                 | `.on_toggle(Fn(bool))`                                                                                                                                                                  | Switch-type `NSButton`                    | Checkbox `input`                                                                |
+| `Radio(group, checked)`             | `.on_toggle(Fn(bool))` proposes selection                                                                                                                                               | Radio-type `NSButton`                     | Radio `input`                                                                   |
+| `Slider(state)`                     | `.on_value_change(Fn(f64))`                                                                                                                                                             | `NSSlider`                                | Range `input`                                                                   |
+| `LinearProgressIndicator(progress)` | Determinate fraction or indeterminate animation                                                                                                                                         | Bar `NSProgressIndicator`                 | `progress`                                                                      |
+| `ActivityIndicator(running)`        | Running or stopped animation                                                                                                                                                            | Spinning `NSProgressIndicator`            | Styled `span` with progress role                                                |
 
 Applications own control values. Handlers receive proposed values. Rebuilding the tree commits an accepted value. Both adapters restore the last committed value when the application rejects a proposal, including a proposal that triggers no rebuild.
 
@@ -112,16 +112,12 @@ fn Underline() -> Element {
 	let stroke = Stroke::new(ink, 3.0).expect("a positive width").round();
 	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6").expect("valid path data");
 
-	view! {
-		<View class="w-[180px] h-[12px]">
-			<Vector
-				view_box=ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size")
-				scaling=VectorScaling::Stretch
-				path=VectorPath::new(wave).stroke(stroke)
-				class="absolute inset-0"
-			/>
-		</View>
-	}
+	View().class("w-[180px] h-[12px]").child(
+		Vector(ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size"))
+			.scaling(VectorScaling::Stretch)
+			.path(VectorPath::new(wave).stroke(stroke))
+			.class("absolute inset-0"),
+	)
 }
 ```
 
@@ -161,7 +157,9 @@ static CHECK: LazyLock<Drawing> =
 
 #[component]
 fn Check() -> Element {
-	view! { <Vector drawing=CHECK.clone() class="size-6 text-emerald-600" /> }
+	Vector(ViewBox::UNIT)
+		.drawing(CHECK.clone())
+		.class("size-6 text-emerald-600")
 }
 ```
 
@@ -226,10 +224,10 @@ The table groups the [Flutter widget index](https://docs.flutter.dev/reference/w
 | Scrolling                                                | Eager `ScrollView`, `ListView`, and `GridView`, and the lazy `VirtualList` from [`leptoskit_virtual`](../guide/17-virtualized-lists.md). Slivers, scroll controllers, snapping pages, nested scroll coordination, and reorderable lists need runtime support.                                                                                                                                       |
 | Visibility and hit behavior                              | Collapsing `Visibility`. No offstage measurement, space-preserving visibility, `IgnorePointer`, or `AbsorbPointer`. Disabled controls do not reproduce those hit-test contracts.                                                                                                                                                                                                                    |
 | Buttons and selection                                    | `Button`, `Pressable`, `Switch`, `Checkbox`, `Radio`, and `Slider`. No Material or Cupertino theme compatibility, tri-state checkbox, range slider, popup selector, or gesture lifecycle.                                                                                                                                                                                                           |
-| Text input and forms                                     | Single-line `TextInput` and `PasswordInput`, with `autocomplete` hints that password managers read. `TextArea` edits several lines. Form validation, IME configuration, focus handles, and selection controllers need additional contracts.                                                                                                                                                         |
+| Text input and forms                                     | Single-line `TextInput` and `PasswordInput`, with `autocomplete` hints that password managers read. `TextArea` edits several lines. A date or time `keyboard` is the browser's picker on the web and an ISO 8601 text field elsewhere. Form validation, IME configuration, focus handles, and selection controllers need additional contracts.                                                      |
 | Progress and communication                               | `LinearProgressIndicator`, `ActivityIndicator`, `Badge`, `Chip`, and dividers. Chips are decorative. Tooltips, snack bars, and banners need presentation and dismissal behavior.                                                                                                                                                                                                                    |
 | Cards, list rows, and application layout                 | `Card`, `ListTile`, `AppBar`, and `Scaffold`. No elevation, route ownership, drawers, floating action placement, or automatic safe-area handling.                                                                                                                                                                                                                                                   |
-| Navigation, dialogs, sheets, and menus                   | `Modal` and `Popover`, with `Dialog::modal` and `Menu` from `leptoskit_aria` on top. Every platform presents them. Routes, sheets and drawers are deferred.                                                                                                                                                                                                                                         |
+| Navigation, dialogs, sheets, and menus                   | `Modal` and `Popover`, with `Dialog::modal`, `Menu` and `ComboBox` from `leptoskit_aria` on top. Every platform presents them; `ComboBox` is complete only on the web and in the terminal. Routes, sheets and drawers are deferred.                                                                                                                                                                 |
 | Animation and motion                                     | Only platform progress animations. General animation clocks, retained transitions, heroes, and animated layout need a shared runtime.                                                                                                                                                                                                                                                               |
 | Gestures, drag, and zoom                                 | Basic control activation. Gesture recognition, drag targets, dismissal, pan, zoom, and reorder behavior need shared input infrastructure.                                                                                                                                                                                                                                                           |
 | Accessibility                                            | Every element carries ARIA-shaped props: names, descriptions, roles (including semantic HTML elements on the web), states, range values, live regions, and relationships, mapped onto each platform's accessibility API. Pressables and text inputs require an accessible name; a placeholder is the last resort. Focus scopes, traps, custom actions, and accessibility scaling are still pending. |

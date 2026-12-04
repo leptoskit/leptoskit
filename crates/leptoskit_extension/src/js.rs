@@ -101,11 +101,9 @@ mod imp {
 			.map_err(|error| Error::Browser(message(&error)))?;
 
 		match result.dyn_into::<Promise>() {
-			Ok(promise) => {
-				JsFuture::from(promise)
-					.await
-					.map_err(|error| Error::Browser(message(&error)))
-			}
+			Ok(promise) => JsFuture::from(promise)
+				.await
+				.map_err(|error| Error::Browser(message(&error))),
 			Err(value) => Ok(value),
 		}
 	}

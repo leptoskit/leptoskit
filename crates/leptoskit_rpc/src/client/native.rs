@@ -30,11 +30,9 @@ impl Http for Plugin {
 			let headers = request
 				.headers()
 				.into_iter()
-				.map(|(name, value)| {
-					Header {
-						name: name.to_owned(),
-						value: value.as_bytes().to_vec(),
-					}
+				.map(|(name, value)| Header {
+					name: name.to_owned(),
+					value: value.as_bytes().to_vec(),
 				})
 				.collect();
 			let plugin = HttpClient::connect().map_err(http_failed)?;
@@ -60,19 +58,15 @@ fn http_failed(failure: leptoskit_bridge::Error) -> FnError {
 	use leptoskit_bridge::Error;
 
 	match failure {
-		Error::Unavailable => {
-			FnError::Other(
-				"calling the server needs the HTTP plugin: add \"http\" to `[native] plugins`"
-					.to_owned(),
-			)
-		}
-		Error::PermissionDenied => {
-			FnError::Other(
-				"the HTTP plugin doesn't allow the server's origin: add it to \
+		Error::Unavailable => FnError::Other(
+			"calling the server needs the HTTP plugin: add \"http\" to `[native] plugins`"
+				.to_owned(),
+		),
+		Error::PermissionDenied => FnError::Other(
+			"the HTTP plugin doesn't allow the server's origin: add it to \
 				 `[native.plugin-options.http] origins`"
-					.to_owned(),
-			)
-		}
+				.to_owned(),
+		),
 		_ => FnError::Network("couldn't reach the server; try again".to_owned()),
 	}
 }

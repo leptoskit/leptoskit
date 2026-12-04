@@ -58,7 +58,11 @@ Analytics calls the main site's analytics service as the app, through `leptoskit
 
 ## Use it
 
-Run it from the CLI:
+Install it on its own, at the version of your `lk`, and run it through `lk admin`, which runs `leptoskit-admin` with the same arguments and points its deployment worker at that `lk`:
+
+```sh
+cargo install leptoskit_admin --version <lk --version> --locked
+```
 
 ```sh
 LEPTOSKIT_ADMIN_CLIENT_SECRET=… LEPTOSKIT_ADMIN_KEYS=… LEPTOSKIT_CONTROL_KEY=… \

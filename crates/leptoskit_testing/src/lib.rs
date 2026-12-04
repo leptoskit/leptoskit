@@ -676,8 +676,7 @@ impl<B: NativeBackend> WidgetTester<B> {
 					kind,
 					NativeKind::View
 						| NativeKind::ScrollView
-						| NativeKind::Text
-						| NativeKind::TextRun
+						| NativeKind::Text | NativeKind::TextRun
 				));
 
 		if !merged {
@@ -793,12 +792,10 @@ impl<B: NativeBackend> WidgetTester<B> {
 
 		match matches.as_slice() {
 			[id] => Ok(*id),
-			_ => {
-				Err(self.error(format!(
-					"expected one match for {finder:?}, found {}",
-					matches.len()
-				)))
-			}
+			_ => Err(self.error(format!(
+				"expected one match for {finder:?}, found {}",
+				matches.len()
+			))),
 		}
 	}
 

@@ -18,7 +18,7 @@ use std::process::Stdio;
 use leptoskit_cli::new_project;
 use leptoskit_codepush::ReleaseStore;
 
-mod support;
+pub mod support;
 
 use support::Scratch;
 use support::fixture_project;
@@ -149,7 +149,7 @@ fn help_text_is_pinned() {
 		&["infra", "release", "rollback", "--help"][..],
 		&["infra", "graph", "--help"][..],
 		&["infra", "plugins", "--help"][..],
-		&["infra", "analytics", "--help"][..],
+		&["infra", "apm", "--help"][..],
 		&["infra", "generate", "--help"][..],
 		&["infra", "build", "--help"][..],
 		&["infra", "build-verified", "--help"][..],

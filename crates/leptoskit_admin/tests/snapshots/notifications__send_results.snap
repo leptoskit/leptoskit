@@ -1,0 +1,337 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "named(&html, &campaigns)"
+---
+main [main]
+  div [notice] role=status
+  div [results]
+    "welcome"
+    "Sent by your server just now"
+    a label="Refresh" href=/_leptoskit/admin/notifications/sends/welcome
+      "Refresh"
+    a label="All notifications" href=/_leptoskit/admin/notifications?tab=server
+      "All notifications"
+    "✓ Sent"
+    "welcome"
+    div [results-message]
+      "The message"
+      "Notification"
+      "Welcome to Notes"
+      "To"
+      "3 people"
+      "Category"
+      "account"
+      "When"
+      "At once"
+    div [results-fanout]
+      "Fanout"
+      "People written or skipped"
+      "3 of 3 people"
+      "Complete: everyone the audience matched got an inbox row, or was skipped for opting out."
+    div [results-people]
+      "People"
+      "one inbox row each, on every device"
+      div [funnel-chart] role=img label="1. Matched: 3, 2. Inbox row: 3, 3. Read: 1, 4. Opened: 0"
+        "3"
+        "1. Matched"
+        "↘ 100.0%"
+        "3"
+        "2. Inbox row"
+        "↘ 33.3%"
+        "1"
+        <vector>
+        "3. Read"
+        "↘ 0.0%"
+        "0"
+        <vector>
+        "4. Opened"
+      "Nobody it matched had opted out of"
+      "account"
+      ". Read and opened count the 3 rows still stored; opened is a tap on the push or one of its buttons."
+    div [results-devices]
+      "Devices"
+      "pushes, by platform"
+      "APNs"
+      "• 1 waiting"
+      "Accepted means the provider took the push, not that anyone saw it: reads and opens are under People."
+    div [results-reads]
+      "Reads over time"
+      "by the hour after it was made"
+      "Its one read came in the hour it was made."
+aside [drawer-aside] label="Workings"
+  div [drawer:notification] label="Workings: This send, as it was made"
+    "Workings"
+    "This send, as it was made"
+    div [drawer-changed] role=status
+    button [workings-close] label="Close workings (W)"
+      "Close"
+    div [drawer-scroll]
+      div [station:write]
+        div [station-dot]
+        div [station-head]
+          "Write"
+          "SendSpec, as stored"
+        button [station-toggle] label="Write station"
+          "▾"
+        div [station-body]
+          "The message the service stored for this send, in Rust, every field written."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "SendSpec"
+                "{"
+            div [code-line]
+              "2"
+              span [code-text]
+                "category"
+                ":"
+                "\"account\""
+                ".into()"
+                ","
+            div [code-line]
+              "3"
+              span [code-text]
+                "title"
+                ":"
+                "\"Welcome to Notes\""
+                ".into()"
+                ","
+            div [code-line]
+              "4"
+              span [code-text]
+                "body"
+                ":"
+                "String"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "5"
+              span [code-text]
+                "data"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "6"
+              span [code-text]
+                "visible_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "7"
+              span [code-text]
+                "expires_at"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "8"
+              span [code-text]
+                "options"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageOptions"
+                "{"
+            div [code-line]
+              "9"
+              span [code-text]
+                "kind"
+                ":"
+                "leptoskit_notifications"
+                ":"
+                ":"
+                "MessageKind"
+                ":"
+                ":"
+                "Notification"
+                ","
+            div [code-line]
+              "10"
+              span [code-text]
+                "priority"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "11"
+              span [code-text]
+                "image"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "12"
+              span [code-text]
+                "sound"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "13"
+              span [code-text]
+                "badge"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "14"
+              span [code-text]
+                "link"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "15"
+              span [code-text]
+                "collapse_key"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "16"
+              span [code-text]
+                "push_ttl"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "17"
+              span [code-text]
+                "android"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "18"
+              span [code-text]
+                "apple"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "19"
+              span [code-text]
+                "web"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "20"
+              span [code-text]
+                "}"
+                ","
+            div [code-line]
+              "21"
+              span [code-text]
+                "variants"
+                ":"
+                "std"
+                ":"
+                ":"
+                "collections"
+                ":"
+                ":"
+                "BTreeMap"
+                ":"
+                ":"
+                "new()"
+                ","
+            div [code-line]
+              "22"
+              span [code-text]
+                "local_time"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "23"
+              span [code-text]
+                "label"
+                ":"
+                "None"
+                ","
+            div [code-line]
+              "24"
+              span [code-text]
+                "}"
+      div [station:address]
+        div [station-dot]
+        div [station-head]
+          "Address"
+          "SendTarget"
+        button [station-toggle] label="Address station"
+          "▾"
+        div [station-body]
+          "Who it goes to."
+          "The service's report keeps how many people a send named, not who."
+      div [station:check]
+        div [station-dot]
+        div [station-head]
+          "Check"
+          "check_send, preview_push, validate_only"
+        button [station-toggle] label="Check station"
+          "▾"
+        div [station-body]
+          "What the service checks before it writes anything (the admin checks the same first), what each provider is sent against its limit, and the audience a dry run counts."
+          "✓"
+          "check_spec"
+          ": the message holds together"
+          "!"
+          "check_target"
+          ": no audience yet"
+          "•"
+          "Counted: matched 3 · inbox row 3 · read 1 · opened 0"
+      div [station:fan-out]
+        div [station-dot]
+        div [station-head]
+          "Fan out"
+          "sends, fanout_send, wake_send"
+        button [station-toggle] label="Fan out station"
+          "▾"
+        div [station-body]
+          "The send records one"
+          "notification_sends"
+          "row, then"
+          "fanout_send"
+          "walks the audience in batches, each batch's inbox rows and pushes in one transaction."
+          "•"
+          "One"
+          "notification_sends"
+          "row keyed"
+          "welcome"
+          "•"
+          "fanout_send"
+          ": 3 of 3 people. Complete: everyone the audience matched got an inbox row, or was skipped for opting out."
+          "•"
+          "APNs: 1 waiting"
+          "•"
+          "A"
+          "wake_send"
+          "job when it shows"
+      div [station:deliver]
+        div [station-dot]
+        div [station-head]
+          "Deliver"
+          "Send"
+        button [station-toggle] label="Deliver station"
+          "▾"
+        div [station-body]
+          "At once. The send as the app's server would make it again."
+          "The service's report doesn't keep who a send to named people reached, so the call can't be written whole."
+      button [copy-all]
+        "Copy all"
+      a label="Open the notifications guide" href=https://leptoskit.dev/docs/guide/notifications/sending.html
+        "Open docs"

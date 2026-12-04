@@ -39,15 +39,13 @@ fn main() -> ExitCode {
 
 			ExitCode::SUCCESS
 		}
-		["snapshot", out_dir] => {
-			report(
-				desktop::snapshot(std::path::Path::new(out_dir)).map(|paths| {
-					for path in paths {
-						println!("{}", path.display());
-					}
-				}),
-			)
-		}
+		["snapshot", out_dir] => report(desktop::snapshot(std::path::Path::new(out_dir)).map(
+			|paths| {
+				for path in paths {
+					println!("{}", path.display());
+				}
+			},
+		)),
 		["window", slug] => report(desktop::window(slug)),
 
 		_ => {

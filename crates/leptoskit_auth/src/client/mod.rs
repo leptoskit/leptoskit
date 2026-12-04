@@ -62,8 +62,15 @@ use serde::Serialize;
 
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
+use crate::Activity;
+use crate::ActivityQuery;
+use crate::ConfirmEmail;
 use crate::Device;
+use crate::EmailAddress;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
 use crate::ErrorResponse;
+use crate::Event;
 use crate::Factor;
 use crate::Identity;
 use crate::IdentityInfo;
@@ -364,6 +371,13 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn revoke(&self, id: Id<Session>) -> Pending<'_, bool>;
 	fn revoke_others(&self) -> Pending<'_, ()>;
 	fn sign_out_everywhere(&self) -> Pending<'_, ()>;
+	fn emails(&self) -> Pending<'_, Vec<EmailInfo>>;
+	fn add_email(&self, email: String) -> Pending<'_, ()>;
+	fn confirm_email(&self, input: ConfirmEmail) -> Pending<'_, EmailConfirmed>;
+	fn make_email_primary(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
+	fn remove_email(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
+	fn activity(&self, before: Option<Id<Event>>) -> Pending<'_, Vec<Activity>>;
+	fn delete_account(&self) -> Pending<'_, ()>;
 	fn passkey_sign_in(&self, mode: PasskeyMode) -> Pending<'_, PublicSession>;
 	fn cancel_passkey(&self);
 	fn add_passkey(&self, name: Option<String>) -> Pending<'_, PasskeyAdded>;
@@ -619,12 +633,10 @@ pub fn enroll_totp() -> MutationScope<(), TotpSetup, ErrorResponse> {
 /// Fails with `invalid_code`, `not_enrolled`, or as [`enroll_totp`].
 pub fn confirm_totp() -> MutationScope<String, TotpConfirmation, ErrorResponse> {
 	MutationScope::new(|code: String| async move { api().confirm_totp(code).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client
-					.set_query_data(&session(), (), Some(args.data.session.clone()));
-				args.client.invalidate_scope(&mfa()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client
+				.set_query_data(&session(), (), Some(args.data.session.clone()));
+			args.client.invalidate_scope(&mfa()).await;
 		})
 }
 
@@ -634,12 +646,12 @@ pub fn confirm_totp() -> MutationScope<String, TotpConfirmation, ErrorResponse> 
 ///
 /// Fails with `step_up_required` or `not_enrolled`.
 pub fn disable_totp() -> MutationScope<(), (), ErrorResponse> {
-	MutationScope::new(|()| async { api().disable_totp().await }).with_on_success_async(|args| {
-		async move {
+	MutationScope::new(|()| async { api().disable_totp().await }).with_on_success_async(
+		|args| async move {
 			args.client.invalidate_scope(&mfa()).await;
 			args.client.invalidate_scope(&devices()).await;
-		}
-	})
+		},
+	)
 }
 
 /// Replaces the recovery codes with ten new ones, to show once; the old
@@ -648,10 +660,8 @@ pub fn disable_totp() -> MutationScope<(), (), ErrorResponse> {
 /// Fails with `step_up_required` or `not_enrolled`.
 pub fn regenerate_recovery_codes() -> MutationScope<(), RecoveryCodes, ErrorResponse> {
 	MutationScope::new(|()| async { api().regenerate_recovery_codes().await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&mfa()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&mfa()).await;
 		})
 }
 
@@ -695,11 +705,9 @@ pub fn sign_in_with_password() -> MutationScope<EmailPassword, SignInStep, Error
 /// `step_up_required` when the sign-in isn't fresh, or `unsupported`.
 pub fn set_password() -> MutationScope<String, (), ErrorResponse> {
 	MutationScope::new(|password: String| async move { api().set_password(password).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&mfa()).await;
-				args.client.invalidate_scope(&devices()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&mfa()).await;
+			args.client.invalidate_scope(&devices()).await;
 		})
 }
 
@@ -708,11 +716,11 @@ pub fn set_password() -> MutationScope<String, (), ErrorResponse> {
 ///
 /// Fails with `not_found`, `reauthenticate`, or `step_up_required`.
 pub fn remove_password() -> MutationScope<(), (), ErrorResponse> {
-	MutationScope::new(|()| async { api().remove_password().await }).with_on_success_async(|args| {
-		async move {
+	MutationScope::new(|()| async { api().remove_password().await }).with_on_success_async(
+		|args| async move {
 			args.client.invalidate_scope(&mfa()).await;
-		}
-	})
+		},
+	)
 }
 
 /// Resets a forgotten password with a code from [`send_code`], signing
@@ -764,27 +772,120 @@ pub fn use_devices() -> QueryHandle<Vec<Device>, ErrorResponse> {
 /// was theirs and still live. On success, the devices query refetches.
 pub fn revoke_device() -> MutationScope<Id<Session>, bool, ErrorResponse> {
 	MutationScope::new(|id: Id<Session>| async move { api().revoke(id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&devices()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&devices()).await;
 		})
 }
 
 /// Ends every session but this one. On success, the devices query
 /// refetches.
 pub fn revoke_other_devices() -> MutationScope<(), (), ErrorResponse> {
-	MutationScope::new(|()| async { api().revoke_others().await }).with_on_success_async(|args| {
-		async move {
+	MutationScope::new(|()| async { api().revoke_others().await }).with_on_success_async(
+		|args| async move {
 			args.client.invalidate_scope(&devices()).await;
-		}
-	})
+		},
+	)
 }
 
 /// Ends every session, this one included. On success, the session query
 /// holds `None` and the devices query is empty.
 pub fn sign_out_everywhere_mutation() -> MutationScope<(), (), ErrorResponse> {
 	MutationScope::new(|()| async { api().sign_out_everywhere().await }).with_on_success(|args| {
+		args.client.set_query_data(&session(), (), None);
+		args.client.set_query_data(&devices(), (), Vec::new());
+	})
+}
+
+/// The email addresses query: the signed-in person's addresses, the
+/// primary one first.
+pub fn emails() -> QueryScope<(), Vec<EmailInfo>, ErrorResponse> {
+	QueryScope::new(|()| async { api().emails().await })
+}
+
+/// The signed-in person's email addresses, as a query handle.
+#[track_caller]
+pub fn use_emails() -> QueryHandle<Vec<EmailInfo>, ErrorResponse> {
+	use_query(emails(), || ())
+}
+
+/// Emails a code to an address the signed-in person is adding, after a
+/// fresh sign-in or step-up. [`confirm_email`] takes the code.
+///
+/// Fails with `invalid_email`, `already_added`, `reauthenticate` or
+/// `step_up_required` (sign in again, or step up, first), `rate_limited`,
+/// or `mail`.
+pub fn add_email() -> MutationScope<String, (), ErrorResponse> {
+	MutationScope::new(|email: String| async move { api().add_email(email).await })
+}
+
+/// Adds the address with the code [`add_email`] sent it. On success, the
+/// email addresses query refetches, and after [`EmailConfirmed::Merge`],
+/// when another account has the address, the merge offer query too.
+///
+/// Fails with `invalid_code`, `rate_limited`, or `email_in_use` when
+/// another account has it and email codes don't sign in here.
+pub fn confirm_email() -> MutationScope<ConfirmEmail, EmailConfirmed, ErrorResponse> {
+	MutationScope::new(|input: ConfirmEmail| async move { api().confirm_email(input).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+
+			if args.data == EmailConfirmed::Merge {
+				args.client.invalidate_scope(&merge_offer()).await;
+			}
+		})
+}
+
+/// Sends the account's mail to another of its confirmed addresses, after a
+/// fresh sign-in or step-up. On success, the email addresses query
+/// refetches.
+///
+/// Fails with `reauthenticate`, `step_up_required`, or `not_found`.
+pub fn make_email_primary() -> MutationScope<Id<EmailAddress>, (), ErrorResponse> {
+	MutationScope::new(|id: Id<EmailAddress>| async move { api().make_email_primary(id).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+		})
+}
+
+/// Removes an address, after a fresh sign-in or step-up. On success, the
+/// email addresses query refetches.
+///
+/// Fails with `reauthenticate`, `step_up_required`, `not_found`,
+/// `primary_email` for the primary address while there are others, or
+/// `last_sign_in_method`.
+pub fn remove_email() -> MutationScope<Id<EmailAddress>, (), ErrorResponse> {
+	MutationScope::new(|id: Id<EmailAddress>| async move { api().remove_email(id).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+		})
+}
+
+/// The recent activity query: what happened to the signed-in person's
+/// account lately, newest first, 50 at a time, each with the browser and
+/// roughly where it came from. The default query asks for the newest; one
+/// `before` the last entry asks for the ones before it.
+///
+/// Fails with `signed_out`, or `not_found` for an entry that isn't theirs.
+pub fn activity() -> QueryScope<ActivityQuery, Vec<Activity>, ErrorResponse> {
+	QueryScope::new(|query: ActivityQuery| async move { api().activity(query.before).await })
+}
+
+/// The signed-in person's newest activity, as a query handle.
+#[track_caller]
+pub fn use_activity() -> QueryHandle<Vec<Activity>, ErrorResponse> {
+	use_query(activity(), ActivityQuery::default)
+}
+
+/// Deletes the signed-in person's account for good, after a fresh
+/// sign-in or step-up, and emails them that it's gone. On success, the
+/// session query holds `None`, and a native app forgets its tokens.
+///
+/// Fails with `reauthenticate` or `step_up_required` (sign in again, or
+/// step up, first), `delete_refused` when the app won't let the account go
+/// yet, with its reason as the message, or `unsupported` when the app
+/// doesn't let people delete their own accounts.
+pub fn delete_account() -> MutationScope<(), (), ErrorResponse> {
+	MutationScope::new(|()| async { api().delete_account().await }).with_on_success(|args| {
 		args.client.set_query_data(&session(), (), None);
 		args.client.set_query_data(&devices(), (), Vec::new());
 	})
@@ -822,13 +923,11 @@ pub fn cancel_passkey_sign_in() {
 /// `cancelled`, or `unsupported` where the device has no passkeys.
 pub fn add_passkey() -> MutationScope<Option<String>, PasskeyAdded, ErrorResponse> {
 	MutationScope::new(|name: Option<String>| async move { api().add_passkey(name).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client
-					.set_query_data(&session(), (), Some(args.data.session.clone()));
-				args.client.invalidate_scope(&passkeys()).await;
-				args.client.invalidate_scope(&mfa()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client
+				.set_query_data(&session(), (), Some(args.data.session.clone()));
+			args.client.invalidate_scope(&passkeys()).await;
+			args.client.invalidate_scope(&mfa()).await;
 		})
 }
 
@@ -873,10 +972,8 @@ pub fn use_passkeys() -> QueryHandle<Vec<PasskeyInfo>, ErrorResponse> {
 /// Fails with `invalid_name` or `not_found`.
 pub fn rename_passkey() -> MutationScope<RenamePasskey, (), ErrorResponse> {
 	MutationScope::new(|input: RenamePasskey| async move { api().rename_passkey(input).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&passkeys()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&passkeys()).await;
 		})
 }
 
@@ -886,12 +983,10 @@ pub fn rename_passkey() -> MutationScope<RenamePasskey, (), ErrorResponse> {
 /// Fails with `step_up_required`, `not_found`, or `last_sign_in_method`.
 pub fn remove_passkey() -> MutationScope<Id<Passkey>, (), ErrorResponse> {
 	MutationScope::new(|id: Id<Passkey>| async move { api().remove_passkey(id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&passkeys()).await;
-				args.client.invalidate_scope(&mfa()).await;
-				args.client.invalidate_scope(&devices()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&passkeys()).await;
+			args.client.invalidate_scope(&mfa()).await;
+			args.client.invalidate_scope(&devices()).await;
 		})
 }
 
@@ -920,10 +1015,8 @@ pub fn sign_in_with_provider() -> MutationScope<StartProvider, (), ErrorResponse
 	MutationScope::new(
 		|input: StartProvider| async move { api().start_provider(input, false).await },
 	)
-	.with_on_success_async(|args| {
-		async move {
-			args.client.invalidate_scope(&session()).await;
-		}
+	.with_on_success_async(|args| async move {
+		args.client.invalidate_scope(&session()).await;
 	})
 }
 
@@ -937,11 +1030,9 @@ pub fn link_provider() -> MutationScope<StartProvider, (), ErrorResponse> {
 	MutationScope::new(
 		|input: StartProvider| async move { api().start_provider(input, true).await },
 	)
-	.with_on_success_async(|args| {
-		async move {
-			args.client.invalidate_scope(&identities()).await;
-			args.client.invalidate_scope(&merge_offer()).await;
-		}
+	.with_on_success_async(|args| async move {
+		args.client.invalidate_scope(&identities()).await;
+		args.client.invalidate_scope(&merge_offer()).await;
 	})
 }
 
@@ -985,10 +1076,8 @@ pub fn use_identities() -> QueryHandle<Vec<IdentityInfo>, ErrorResponse> {
 /// `last_sign_in_method`.
 pub fn unlink_identity() -> MutationScope<Id<Identity>, (), ErrorResponse> {
 	MutationScope::new(|id: Id<Identity>| async move { api().unlink_identity(id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&identities()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&identities()).await;
 		})
 }
 
@@ -1005,8 +1094,8 @@ pub fn use_merge_offer() -> QueryHandle<Option<MergeOffer>, ErrorResponse> {
 }
 
 /// Merges the other account into this one, as the offer says. It can't be
-/// undone: `confirm` must be `true`. On success, the merge offer, connected
-/// accounts, passkeys, and two-step queries refetch.
+/// undone: `confirm` must be `true`. On success, the merge offer, email
+/// addresses, connected accounts, passkeys, and two-step queries refetch.
 ///
 /// Fails with `reauthenticate` or `step_up_required` (for this account, or
 /// when the other account's second factor is missing), `invalid_code` or
@@ -1014,23 +1103,22 @@ pub fn use_merge_offer() -> QueryHandle<Option<MergeOffer>, ErrorResponse> {
 /// offer is gone, or `unsupported` without `confirm`.
 pub fn merge_accounts() -> MutationScope<MergeInput, (), ErrorResponse> {
 	MutationScope::new(|input: MergeInput| async move { api().merge_accounts(input).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&merge_offer()).await;
-				args.client.invalidate_scope(&identities()).await;
-				args.client.invalidate_scope(&passkeys()).await;
-				args.client.invalidate_scope(&mfa()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&merge_offer()).await;
+			args.client.invalidate_scope(&emails()).await;
+			args.client.invalidate_scope(&identities()).await;
+			args.client.invalidate_scope(&passkeys()).await;
+			args.client.invalidate_scope(&mfa()).await;
 		})
 }
 
 /// Drops the merge offer. On success, the merge offer query refetches.
 pub fn cancel_merge() -> MutationScope<(), (), ErrorResponse> {
-	MutationScope::new(|()| async { api().cancel_merge().await }).with_on_success_async(|args| {
-		async move {
+	MutationScope::new(|()| async { api().cancel_merge().await }).with_on_success_async(
+		|args| async move {
 			args.client.invalidate_scope(&merge_offer()).await;
-		}
-	})
+		},
+	)
 }
 
 /// The wallet settings query: whether wallets work on this server, whether
@@ -1055,13 +1143,11 @@ pub fn wallet_apps() -> QueryScope<(), Vec<WalletApp>, ErrorResponse> {
 
 /// Browser wallets which can connect and sign Solana transactions.
 pub fn transaction_wallet_apps() -> QueryScope<(), Vec<WalletApp>, ErrorResponse> {
-	QueryScope::new(|()| {
-		async {
-			#[cfg(all(feature = "web", target_arch = "wasm32"))]
-			return wallet_standard::transaction_apps();
-			#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-			Ok(Vec::new())
-		}
+	QueryScope::new(|()| async {
+		#[cfg(all(feature = "web", target_arch = "wasm32"))]
+		return wallet_standard::transaction_apps();
+		#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+		Ok(Vec::new())
 	})
 }
 
@@ -1096,13 +1182,11 @@ pub fn use_wallets() -> QueryHandle<Vec<WalletInfo>, ErrorResponse> {
 /// can't sign in there, `rate_limited`, or `unsupported` in a native app.
 pub fn link_wallet() -> MutationScope<LinkWalletInput, WalletLinked, ErrorResponse> {
 	MutationScope::new(|input: LinkWalletInput| async move { api().link_wallet(input).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&wallets()).await;
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&wallets()).await;
 
-				if args.data == WalletLinked::Merge {
-					args.client.invalidate_scope(&merge_offer()).await;
-				}
+			if args.data == WalletLinked::Merge {
+				args.client.invalidate_scope(&merge_offer()).await;
 			}
 		})
 }
@@ -1116,10 +1200,8 @@ pub fn link_wallet() -> MutationScope<LinkWalletInput, WalletLinked, ErrorRespon
 /// app.
 pub fn prove_wallet() -> MutationScope<ProveWalletInput, WalletInfo, ErrorResponse> {
 	MutationScope::new(|input: ProveWalletInput| async move { api().prove_wallet(input).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&wallets()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&wallets()).await;
 		})
 }
 
@@ -1132,10 +1214,8 @@ pub fn prove_wallet() -> MutationScope<ProveWalletInput, WalletInfo, ErrorRespon
 /// when the server doesn't let wallets sign in.
 pub fn update_wallet() -> MutationScope<UpdateWallet, WalletInfo, ErrorResponse> {
 	MutationScope::new(|input: UpdateWallet| async move { api().update_wallet(input).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&wallets()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&wallets()).await;
 		})
 }
 
@@ -1146,10 +1226,8 @@ pub fn update_wallet() -> MutationScope<UpdateWallet, WalletInfo, ErrorResponse>
 /// `last_sign_in_method`.
 pub fn unlink_wallet() -> MutationScope<Id<Wallet>, (), ErrorResponse> {
 	MutationScope::new(|id: Id<Wallet>| async move { api().unlink_wallet(id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&wallets()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&wallets()).await;
 		})
 }
 

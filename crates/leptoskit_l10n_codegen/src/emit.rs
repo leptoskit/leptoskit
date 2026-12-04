@@ -324,11 +324,9 @@ fn message_method(
 	let body = if message.is_literal() {
 		let text: String = parts
 			.iter()
-			.filter_map(|part| {
-				match part {
-					Part::Text(text) => Some(text.as_str()),
-					_ => None,
-				}
+			.filter_map(|part| match part {
+				Part::Text(text) => Some(text.as_str()),
+				_ => None,
 			})
 			.collect();
 		quote!(#text)

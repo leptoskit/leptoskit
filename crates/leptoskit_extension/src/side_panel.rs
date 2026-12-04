@@ -130,45 +130,39 @@ impl SidePanelCapabilities {
 	#[must_use]
 	pub const fn for_browser(browser: ExtensionBrowser) -> Self {
 		match browser.family() {
-			BrowserFamily::Chromium => {
-				Self {
-					open: true,
-					open_by_tab: true,
-					close: true,
-					toggle: false,
-					is_open: false,
-					per_tab_options: true,
-					open_on_action_click: true,
-					set_title: false,
-					layout: true,
-				}
-			}
-			BrowserFamily::Firefox => {
-				Self {
-					open: true,
-					open_by_tab: false,
-					close: true,
-					toggle: true,
-					is_open: true,
-					per_tab_options: true,
-					open_on_action_click: false,
-					set_title: true,
-					layout: false,
-				}
-			}
-			BrowserFamily::Safari | BrowserFamily::Unknown => {
-				Self {
-					open: false,
-					open_by_tab: false,
-					close: false,
-					toggle: false,
-					is_open: false,
-					per_tab_options: false,
-					open_on_action_click: false,
-					set_title: false,
-					layout: false,
-				}
-			}
+			BrowserFamily::Chromium => Self {
+				open: true,
+				open_by_tab: true,
+				close: true,
+				toggle: false,
+				is_open: false,
+				per_tab_options: true,
+				open_on_action_click: true,
+				set_title: false,
+				layout: true,
+			},
+			BrowserFamily::Firefox => Self {
+				open: true,
+				open_by_tab: false,
+				close: true,
+				toggle: true,
+				is_open: true,
+				per_tab_options: true,
+				open_on_action_click: false,
+				set_title: true,
+				layout: false,
+			},
+			BrowserFamily::Safari | BrowserFamily::Unknown => Self {
+				open: false,
+				open_by_tab: false,
+				close: false,
+				toggle: false,
+				is_open: false,
+				per_tab_options: false,
+				open_on_action_click: false,
+				set_title: false,
+				layout: false,
+			},
 		}
 	}
 }

@@ -65,6 +65,7 @@ private struct WidgetExtras: Decodable {
     let autocorrect: Bool?
     let submitLabel: String?
     let overlay: WidgetOverlay?
+    let extra: WidgetExtraProps?
 }
 
 /// A cursor over one binary transaction; every read checks it stays in bounds.
@@ -186,7 +187,7 @@ private struct BinaryReader {
             camera: extras?.camera, map: extras?.map, livePhoto: extras?.livePhoto,
             keyboard: extras?.keyboard, readOnly: extras?.readOnly, maxLength: extras?.maxLength,
             capitalize: extras?.capitalize, autocorrect: extras?.autocorrect, submitLabel: extras?.submitLabel,
-            overlay: extras?.overlay)
+            overlay: extras?.overlay, extra: extras?.extra)
     }
 
     private mutating func transform() throws -> WidgetTransform {

@@ -477,12 +477,10 @@ async fn a_hot_distinct_id_is_rate_limited_and_the_app_is_not() {
 	})
 	.await;
 	let now = now_millis();
-	let batch = |count| {
-		Batch {
-			sent_at: now,
-			contexts: vec![context()],
-			entries: (0..count).map(|_| event("spam", now)).collect(),
-		}
+	let batch = |count| Batch {
+		sent_at: now,
+		contexts: vec![context()],
+		entries: (0..count).map(|_| event("spam", now)).collect(),
 	};
 
 	let (status, answer, _) = send(&service, wire::encode(&batch(8)), None, None).await;

@@ -110,11 +110,9 @@ pub fn collect_files(paths: &[PathBuf], exclude: &[String]) -> Result<Vec<PathBu
 	let mut files = Vec::new();
 
 	for path in paths {
-		let metadata = std::fs::metadata(path).map_err(|source| {
-			FormatError::Io {
-				path: path.clone(),
-				source,
-			}
+		let metadata = std::fs::metadata(path).map_err(|source| FormatError::Io {
+			path: path.clone(),
+			source,
 		})?;
 
 		if metadata.is_file() {
@@ -125,19 +123,17 @@ pub fn collect_files(paths: &[PathBuf], exclude: &[String]) -> Result<Vec<PathBu
 		let mut overrides = ignore::overrides::OverrideBuilder::new(path);
 
 		for glob in exclude {
-			overrides.add(&format!("!{glob}")).map_err(|error| {
-				FormatError::Config {
+			overrides
+				.add(&format!("!{glob}"))
+				.map_err(|error| FormatError::Config {
 					path: PathBuf::from(glob),
 					message: error.to_string(),
-				}
-			})?;
+				})?;
 		}
 
-		let overrides = overrides.build().map_err(|error| {
-			FormatError::Config {
-				path: path.clone(),
-				message: error.to_string(),
-			}
+		let overrides = overrides.build().map_err(|error| FormatError::Config {
+			path: path.clone(),
+			message: error.to_string(),
 		})?;
 		let walker = ignore::WalkBuilder::new(path).overrides(overrides).build();
 
@@ -234,16 +230,12 @@ impl<'a> Run<'a> {
 		diagnostics: &mut Vec<Diagnostic>,
 		stats: &mut Stats,
 	) -> Result<Status, FormatError> {
-		let bytes = std::fs::read(path).map_err(|source| {
-			FormatError::Io {
-				path: path.to_owned(),
-				source,
-			}
+		let bytes = std::fs::read(path).map_err(|source| FormatError::Io {
+			path: path.to_owned(),
+			source,
 		})?;
-		let source = String::from_utf8(bytes).map_err(|_| {
-			FormatError::NotUtf8 {
-				path: path.to_owned(),
-			}
+		let source = String::from_utf8(bytes).map_err(|_| FormatError::NotUtf8 {
+			path: path.to_owned(),
 		})?;
 		let prepared = self.prepared_for(path)?;
 		let Prepared {
@@ -270,11 +262,9 @@ impl<'a> Run<'a> {
 		}
 
 		if !self.options.check {
-			std::fs::write(path, &output.text).map_err(|source| {
-				FormatError::Io {
-					path: path.to_owned(),
-					source,
-				}
+			std::fs::write(path, &output.text).map_err(|source| FormatError::Io {
+				path: path.to_owned(),
+				source,
 			})?;
 			self.remember(path, content_key(*settings_key, &output.text));
 		}
@@ -298,11 +288,9 @@ impl<'a> Run<'a> {
 		let mut cache = self.settings.lock().map_err(|_| poisoned(path))?;
 
 		if let Some(entry) = cache.get(&dir) {
-			return entry.clone().map_err(|message| {
-				FormatError::Config {
-					path: path.to_owned(),
-					message,
-				}
+			return entry.clone().map_err(|message| FormatError::Config {
+				path: path.to_owned(),
+				message,
 			});
 		}
 
@@ -324,11 +312,9 @@ impl<'a> Run<'a> {
 		let entry = prepared.map_err(|error| error.to_string());
 
 		cache.insert(dir, entry.clone());
-		entry.map_err(|message| {
-			FormatError::Config {
-				path: path.to_owned(),
-				message,
-			}
+		entry.map_err(|message| FormatError::Config {
+			path: path.to_owned(),
+			message,
 		})
 	}
 

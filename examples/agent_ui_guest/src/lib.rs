@@ -9,13 +9,11 @@
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
+use leptoskit::Fragment;
 use leptoskit::components::Text;
 use leptoskit::components::View;
-use leptoskit::view;
+use leptoskit::reactive::prelude::*;
 use leptoskit_agent_ui::AgentUi;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
 
 /// What the agent sent.
 const DOCUMENT: &str = "<Var name=\"rent\" value={1800} />
@@ -53,12 +51,9 @@ pub extern "C" fn leptoskit_main() {
 	leptoskit::guest::mount(move || {
 		let _scope = &owner;
 		let document = ui.view(move || answer.get());
-		view! {
-			<View>
-				<Text>{applied.get()}</Text>
-				{document}
-			</View>
-		}
+		View()
+			.child(Text(applied.get()))
+			.children(Fragment::new().with(document))
 	});
 }
 

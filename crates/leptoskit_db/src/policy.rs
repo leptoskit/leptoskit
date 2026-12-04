@@ -757,12 +757,10 @@ pub(crate) fn keys_condition<T: Table>(keys: &[Vec<Value>]) -> Expr {
 				T::KEY
 					.iter()
 					.zip(key)
-					.map(|(column, value)| {
-						Expr::Compare {
-							column,
-							comparison: Comparison::Equal,
-							value: value.clone(),
-						}
+					.map(|(column, value)| Expr::Compare {
+						column,
+						comparison: Comparison::Equal,
+						value: value.clone(),
 					})
 					.reduce(|left, right| left & right)
 					.unwrap_or_else(Expr::never)

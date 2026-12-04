@@ -8,9 +8,14 @@
 
 mod chips;
 mod command_block;
+mod icons;
 mod mark;
+mod once_value;
+mod plan_choice;
 mod qr;
+mod row_question;
 mod sheet;
+pub mod theme_toggle;
 mod turn_card;
 
 pub use chips::Connection;
@@ -22,23 +27,33 @@ pub use chips::ShippingChip;
 pub use chips::env_pill;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
+pub use icons::ICON_BIN;
+pub use icons::ICON_PENCIL;
+pub use icons::IconTone;
+pub use icons::icon_button;
 use leptoskit::native::Live;
 use leptoskit::prelude::*;
 pub use mark::ICON_ACCOUNT;
 pub use mark::ICON_APPS;
 pub use mark::ICON_BILLING;
 pub use mark::ICON_INBOX;
+pub use mark::ICON_OPERATOR;
 pub use mark::ICON_PLUS;
 pub use mark::ICON_RELEASES;
 pub use mark::ICON_SEARCH;
 pub use mark::ICON_SWITCH;
 pub use mark::icon;
 pub use mark::mark;
+pub use once_value::OnceValue;
+pub use plan_choice::PlanChoice;
+pub use plan_choice::plan_days;
 pub use qr::QrCode;
+pub use row_question::RowQuestion;
 pub use sheet::Stamp;
 pub use sheet::StampSize;
 pub use sheet::sheet;
 pub use sheet::sheet_rule;
+pub use theme_toggle::theme_toggle;
 pub use turn_card::TurnCard;
 pub use turn_card::Turned;
 pub use turn_card::mint_tab;
@@ -97,7 +112,7 @@ impl Tone {
 /// A state word with its icon: `✓ Approved`.
 pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
 	Text(format!("{} {}", tone.icon(), word.into()))
-		.class("text-sm font-semibold")
+		.class("text-[15px] leading-normal")
 		.class(tone.text())
 }
 
@@ -157,13 +172,18 @@ pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element 
 	}
 }
 
-/// A plain text link.
+/// A plain text link, with a pencil line under it.
 pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	let label = label.into();
 	Pressable(label.clone())
 		.href(href)
 		.class("min-h-11 justify-center cursor-pointer")
-		.child(Text(label).class(style::LINK))
+		.child(
+			View()
+				.class("flex-col self-start gap-px")
+				.child(Text(label).class(style::LINK))
+				.child(View().class(style::LINK_LINE).aria_hidden(true)),
+		)
 }
 
 /// A button that runs `action`, styled as `kind`, before any elevation. A
@@ -303,4 +323,15 @@ pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Elem
 		.child(Text(label).class(style::LABEL).aria_hidden(true))
 		.child(input)
 		.children(error.map(|error| problem(error).id(error_id)))
+}
+
+/// A field being edited with its buttons on one line under it, Save first,
+/// at every width. The label and field take the row's full width, and the
+/// error [`field`] puts under the field sits between it and the buttons.
+pub fn field_with_buttons(field: Element, buttons: impl IntoIterator<Item = Element>) -> Element {
+	View().class("flex-col gap-3 w-full").child(field).child(
+		View()
+			.class("flex-row items-center gap-2")
+			.children(buttons),
+	)
 }

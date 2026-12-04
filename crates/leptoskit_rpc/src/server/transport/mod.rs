@@ -137,11 +137,9 @@ pub(crate) trait Host: Clone + Send + Sync + 'static {
 
 		match headers.get(ORIGIN) {
 			None => true,
-			Some(origin) => {
-				origin
-					.to_str()
-					.is_ok_and(|origin| origin.trim_end_matches('/') == allowed)
-			}
+			Some(origin) => origin
+				.to_str()
+				.is_ok_and(|origin| origin.trim_end_matches('/') == allowed),
 		}
 	}
 }

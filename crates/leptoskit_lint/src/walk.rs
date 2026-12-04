@@ -120,22 +120,18 @@ fn load_scope(config_path: Option<&Path>) -> Result<Scope, LintError> {
 	let mut exclude = GlobSetBuilder::new();
 
 	for pattern in &config.exclude {
-		let glob = Glob::new(pattern).map_err(|source| {
-			LintError::Exclude {
-				config: config_path.to_owned(),
-				pattern: pattern.clone(),
-				source,
-			}
+		let glob = Glob::new(pattern).map_err(|source| LintError::Exclude {
+			config: config_path.to_owned(),
+			pattern: pattern.clone(),
+			source,
 		})?;
 		exclude.add(glob);
 	}
 
-	let exclude = exclude.build().map_err(|source| {
-		LintError::Exclude {
-			config: config_path.to_owned(),
-			pattern: config.exclude.join(", "),
-			source,
-		}
+	let exclude = exclude.build().map_err(|source| LintError::Exclude {
+		config: config_path.to_owned(),
+		pattern: config.exclude.join(", "),
+		source,
 	})?;
 
 	Ok(Scope {
@@ -167,11 +163,9 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 				return Ok(None);
 			}
 
-			let source = std::fs::read_to_string(&path).map_err(|source| {
-				LintError::Read {
-					path: path.clone(),
-					source,
-				}
+			let source = std::fs::read_to_string(&path).map_err(|source| LintError::Read {
+				path: path.clone(),
+				source,
 			})?;
 			if is_generated(&source) {
 				return Ok(None);
@@ -222,15 +216,13 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 			Ok(
 				check_file(&parsed, &file.source, &file.scope.config, &components)
 					.into_iter()
-					.map(|finding| {
-						Diagnostic {
-							level: finding.rule.level(rules),
-							path: file.path.clone(),
-							source_line: lines
-								.get(finding.start.line.saturating_sub(1))
-								.map_or_else(String::new, |&line| line.to_owned()),
-							finding,
-						}
+					.map(|finding| Diagnostic {
+						level: finding.rule.level(rules),
+						path: file.path.clone(),
+						source_line: lines
+							.get(finding.start.line.saturating_sub(1))
+							.map_or_else(String::new, |&line| line.to_owned()),
+						finding,
 					})
 					.collect::<Vec<_>>(),
 			)
@@ -284,11 +276,9 @@ fn rust_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, LintError> {
 			.build();
 
 		for entry in walk {
-			let entry = entry.map_err(|source| {
-				LintError::Walk {
-					path: path.clone(),
-					source,
-				}
+			let entry = entry.map_err(|source| LintError::Walk {
+				path: path.clone(),
+				source,
 			})?;
 			let is_rust = entry.file_type().is_some_and(|kind| kind.is_file())
 				&& entry

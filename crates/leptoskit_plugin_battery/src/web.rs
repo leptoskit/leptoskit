@@ -125,15 +125,13 @@ pub async fn wait_for_change(previous: Snapshot) -> Result<Snapshot, Error> {
 		listeners.names.push(name);
 	}
 
-	poll_fn(|cx| {
-		match reading(&listeners.manager) {
-			Ok(snapshot) if snapshot == previous => {
-				*waker.borrow_mut() = Some(cx.waker().clone());
-				Poll::Pending
-			}
-
-			result => Poll::Ready(result),
+	poll_fn(|cx| match reading(&listeners.manager) {
+		Ok(snapshot) if snapshot == previous => {
+			*waker.borrow_mut() = Some(cx.waker().clone());
+			Poll::Pending
 		}
+
+		result => Poll::Ready(result),
 	})
 	.await
 }

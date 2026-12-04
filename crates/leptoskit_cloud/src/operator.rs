@@ -1,6 +1,7 @@
 //! What the people who run the cloud do through the API: register the
 //! clusters environments run on, pair and revoke workers, see the jobs,
-//! and settle a release whose worker went quiet.
+//! settle a release whose worker went quiet, issue invite codes, and put
+//! organisations on a plan without payment.
 //!
 //! Only an operator may: a person in the `operators` table, granted from the
 //! server's command line. A token never may, whatever its scopes, and every
@@ -126,6 +127,83 @@ pub struct ClusterNotifications {
 	pub port: u16,
 }
 
+/// Maximum number of additional shared Postgres shards on one cluster
+/// (primary `"shared"` plus up to 63 additional shards = 64 total).
+pub const MAX_POSTGRES_SHARDS: usize = 63;
+
+/// One additional shared Postgres shard inside a cluster's Postgres namespace.
+///
+/// The primary shard is configured directly on [`ClusterPostgres`]; additional
+/// shards (`shared-2`, …, `shared-N`) are declared here and receive new
+/// environments via deterministic sharding in [`ClusterPostgres::pick_shard`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PostgresShard {
+	/// Shard identifier (a lower-case DNS label other than `"shared"`, e.g.
+	/// `shared-2`).
+	pub name: String,
+	/// Direct Postgres Service host for admin DDL, migrations, and backups
+	/// (e.g. `shared-2-rw.database.svc`).
+	pub host: String,
+	/// Direct Postgres Service port.
+	pub port: u16,
+	/// Optional `PgBouncer` pooler Service host for application connections
+	/// (e.g. `shared-2-pooler-rw.database.svc`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_host: Option<String>,
+	/// Optional `PgBouncer` pooler port. Defaults to `port` when omitted.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pooler_port: Option<u16>,
+}
+
+/// Resolved endpoint information for either the primary shared Postgres server
+/// or one of its [`PostgresShard`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedPostgres<'a> {
+	pub shard: Option<&'a str>,
+	pub namespace: &'a str,
+	pub host: &'a str,
+	pub port: u16,
+	pub tls: bool,
+	pub pooler_host: Option<&'a str>,
+	pub pooler_port: Option<u16>,
+}
+
+impl ResolvedPostgres<'_> {
+	/// The host app processes connect to: the `PgBouncer` pooler when
+	/// configured, or the direct Postgres Service otherwise.
+	#[must_use]
+	pub fn app_host(&self) -> &str {
+		self.pooler_host.unwrap_or(self.host)
+	}
+
+	/// The port app processes connect to: `pooler_port` when `pooler_host` is
+	/// configured, defaulting to `port`.
+	#[must_use]
+	pub const fn app_port(&self) -> u16 {
+		if self.pooler_host.is_some() {
+			match self.pooler_port {
+				Some(port) => port,
+				None => self.port,
+			}
+		} else {
+			self.port
+		}
+	}
+
+	/// A pooler port to open in the network policy when it differs from `port`.
+	#[must_use]
+	pub const fn distinct_pooler_port(&self) -> Option<u16> {
+		if self.pooler_host.is_some()
+			&& let Some(pooler_port) = self.pooler_port
+			&& pooler_port != self.port
+		{
+			return Some(pooler_port);
+		}
+
+		None
+	}
+}
+
 /// A cluster's shared Postgres server, as its processes reach it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClusterPostgres {
@@ -160,6 +238,11 @@ pub struct ClusterPostgres {
 	/// on shared Postgres databases.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub shared_storage_limit_mib: Option<u64>,
+	/// Optional additional shared Postgres shards (`shared-2`, …, `shared-N`)
+	/// in the same `namespace` for horizontally scaling shared tenant
+	/// databases.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub shards: Vec<PostgresShard>,
 }
 
 impl ClusterPostgres {
@@ -195,6 +278,60 @@ impl ClusterPostgres {
 		}
 
 		None
+	}
+
+	/// Resolves `shard` to its concrete host/port/pooler settings. `None` or
+	/// `Some("shared")` resolves to the primary server; any other name looks up
+	/// [`Self::shards`], returning `None` if that shard is not configured.
+	#[must_use]
+	pub fn resolve_shard(&self, shard: Option<&str>) -> Option<ResolvedPostgres<'_>> {
+		match shard {
+			None | Some("shared") => Some(ResolvedPostgres {
+				shard: None,
+				namespace: &self.namespace,
+				host: &self.host,
+				port: self.port,
+				tls: self.tls,
+				pooler_host: self.pooler_host.as_deref(),
+				pooler_port: self.pooler_port,
+			}),
+			Some(name) => self
+				.shards
+				.iter()
+				.find(|entry| entry.name == name)
+				.map(|entry| ResolvedPostgres {
+					shard: Some(entry.name.as_str()),
+					namespace: &self.namespace,
+					host: &entry.host,
+					port: entry.port,
+					tls: self.tls,
+					pooler_host: entry.pooler_host.as_deref(),
+					pooler_port: entry.pooler_port,
+				}),
+		}
+	}
+
+	/// Deterministically assigns a new shared database for `environment` across
+	/// the primary server (`None`) and [`Self::shards`] (`Some(shard_name)`).
+	/// Returns `None` whenever no additional shards are configured.
+	#[must_use]
+	pub fn pick_shard(&self, environment: Uuid) -> Option<&str> {
+		if self.shards.is_empty() {
+			return None;
+		}
+
+		use sha2::Digest as _;
+		let digest = sha2::Sha256::digest(environment.as_bytes());
+		let hash = u64::from_be_bytes([
+			digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+		]);
+		let total = 1_u64.saturating_add(self.shards.len() as u64);
+		let bucket = usize::try_from(hash % total).unwrap_or(0);
+		if bucket == 0 {
+			None
+		} else {
+			self.shards.get(bucket - 1).map(|shard| shard.name.as_str())
+		}
 	}
 }
 
@@ -405,7 +542,7 @@ pub async fn reconcile(
 	job: Uuid,
 	found: Reconciliation,
 ) -> rpc::Result<JobSummary> {
-	crate::server::operator::reconcile(cx, job, found).await
+	Box::pin(crate::server::operator::reconcile(cx, job, found)).await
 }
 
 /// What every cloud invite code starts with.
@@ -481,6 +618,13 @@ pub struct CloudInviteSummary {
 	pub revoked_at: Option<Timestamp>,
 	pub issued_by: Uuid,
 	pub created_at: Timestamp,
+	/// The plan a redeemer's personal organisation is granted, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan: Option<String>,
+	/// How many days that grant runs; with a plan and no days, it runs
+	/// until revoked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan_days: Option<u32>,
 }
 
 /// A newly issued cloud invite and its code, shown this once. Its `Debug`
@@ -506,12 +650,22 @@ impl std::fmt::Debug for IssuedCloudInvite {
 /// Issues a cloud invite code that admits accounts when the cloud runs in
 /// invite-only mode. Shown once; only the hash of its secret part is kept.
 ///
+/// With `plan`, redeeming it also grants the redeemer's personal
+/// organisation that plan, for `plan_days` days or, without them, until
+/// revoked. The grant replaces a trial or an expired unswept grant, never
+/// replaces a live operator or invite grant, and is never applied over a
+/// running subscription: an already-admitted caller in that state is refused
+/// with `Conflict` (`plan_not_applied`) without consuming a use.
+///
 /// It is an action so the code is never kept, even as a receipt.
 ///
 /// # Errors
 ///
 /// `Invalid` for a malformed email, over-long note, `max_uses` outside
-/// `1..=10_000`, or `expires_in_days` outside `1..=3_650`.
+/// `1..=10_000`, `expires_in_days` outside `1..=3_650`, `plan_days` outside
+/// `1..=3_650` or without a `plan` (`invalid_days`); `NotFound`
+/// (`plan_not_found`) for a plan the catalogue doesn't have; `Conflict`
+/// (`unpriced`) for a plan on a cloud without a catalogue.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::action]
 pub async fn issue_cloud_invite(
@@ -520,8 +674,19 @@ pub async fn issue_cloud_invite(
 	#[serde(default)] note: String,
 	#[serde(default)] max_uses: Option<u32>,
 	#[serde(default)] expires_in_days: Option<u32>,
+	#[serde(default)] plan: Option<String>,
+	#[serde(default)] plan_days: Option<u32>,
 ) -> rpc::Result<IssuedCloudInvite> {
-	crate::server::operator::issue_cloud_invite(cx, email, note, max_uses, expires_in_days).await
+	crate::server::operator::issue_cloud_invite(
+		cx,
+		email,
+		note,
+		max_uses,
+		expires_in_days,
+		plan,
+		plan_days,
+	)
+	.await
 }
 
 /// Every cloud invite, newest first, revoked and expired ones included.
@@ -544,6 +709,148 @@ pub async fn revoke_cloud_invite(
 	invite: Uuid,
 ) -> rpc::Result<CloudInviteSummary> {
 	crate::server::operator::revoke_cloud_invite(cx, invite).await
+}
+
+/// The longest a plan grant may run, in days.
+pub const MAX_GRANT_DAYS: u32 = 3_650;
+
+/// The longest note an operator may attach to a plan grant.
+pub const MAX_GRANT_NOTE_LEN: usize = 200;
+
+/// A plan an organisation is on without payment, as operators see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanGrantSummary {
+	pub id: Uuid,
+	/// The organisation's slug.
+	pub organization: String,
+	/// The plan granted, such as `pro`.
+	pub plan: String,
+	/// When it ends, or `None` when it runs until revoked.
+	pub expires_at: Option<Timestamp>,
+	/// Whether it is the trial every new personal organisation gets.
+	pub trial: bool,
+	pub note: String,
+	/// The operator who granted it, or who issued the invite it came with.
+	pub granted_by: Option<Uuid>,
+	/// The invite it came with.
+	pub invite: Option<Uuid>,
+	pub created_at: Timestamp,
+}
+
+/// Puts `organization` on `plan` without payment, for `days` days or, with
+/// none, until revoked. It replaces any grant the organisation has, and
+/// while it lasts it decides the plan above any subscription; when it ends
+/// the organisation goes back to the plan its subscription pays for, or to
+/// the plan everyone starts on.
+///
+/// On a plan with a monthly price, an organisation with no running
+/// subscription stops at what the plan includes: nobody pays for more. A
+/// plan priced by agreement (no monthly price) keeps the catalogue's own
+/// limits and cap, so an operator who wants no limits defines such a plan
+/// and grants it.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`, `plan_not_found`); `Conflict`
+/// (`unpriced`) on a cloud without a catalogue; `Invalid` (`invalid_days`,
+/// `invalid_note`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn grant_plan(
+	cx: &rpc::MutationCx,
+	organization: String,
+	plan: String,
+	#[serde(default)] days: Option<u32>,
+	#[serde(default)] note: String,
+) -> rpc::Result<PlanGrantSummary> {
+	crate::server::plans::grant_plan(cx, &organization, &plan, days, note).await
+}
+
+/// Ends `organization`'s plan grant now, and puts it back on the plan its
+/// subscription pays for, or on the plan everyone starts on.
+///
+/// # Errors
+///
+/// `NotFound` (`organization_not_found`, `grant_not_found`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn revoke_plan_grant(
+	cx: &rpc::MutationCx,
+	organization: String,
+) -> rpc::Result<PlanGrantSummary> {
+	crate::server::plans::revoke_plan_grant(cx, &organization).await
+}
+
+/// Every plan grant, the soonest to end first and those without an end
+/// last. A grant whose end has passed is listed until the next sweep ends
+/// it.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantSummary>> {
+	crate::server::plans::plan_grants(cx).await
+}
+
+/// Someone on the waitlist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitlistEntrySummary {
+	pub id: Uuid,
+	pub account: Uuid,
+	/// The verified address they joined with, where the admission is
+	/// mailed.
+	pub email: String,
+	pub joined_at: Timestamp,
+	/// When they were let in; `None` while they wait.
+	pub admitted_at: Option<Timestamp>,
+	/// The operator who let them in; `None` while they wait, or when they
+	/// came in another way, by an invite or an organisation's invitation.
+	pub admitted_by: Option<Uuid>,
+	/// In `admit_from_waitlist`'s answer only: what letting them in left
+	/// undone. `None` when it did everything asked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub skipped: Option<AdmissionSkipped>,
+}
+
+/// What letting someone in from the waitlist left undone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum AdmissionSkipped {
+	/// They were in already, another way: the entry is marked, nothing is
+	/// granted, and nobody is mailed.
+	AlreadyIn,
+	/// They are let in and mailed, but their organisation keeps
+	/// `current_plan`, from a live grant or a running subscription, instead
+	/// of the plan named.
+	PlanKept { current_plan: String },
+}
+
+/// Everyone on the waitlist, oldest first, those let in included.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn waitlist(cx: &rpc::QueryCx) -> rpc::Result<Vec<WaitlistEntrySummary>> {
+	crate::server::waitlist::waitlist(cx).await
+}
+
+/// Lets someone on the waitlist in: admits their account, makes their
+/// personal organisation on `plan` for `days` (or until revoked) when one
+/// is named, else on the trial, and mails them. Someone in already, another
+/// way, has their entry marked and nothing else; a named plan never
+/// replaces a live grant from an operator or an invite, or a running
+/// subscription. The answer's `skipped` says when either happened.
+///
+/// # Errors
+///
+/// `NotFound` (`entry_not_found`, `plan_not_found`); `Conflict`
+/// (`already_admitted`, or `unpriced` without a catalogue); `Invalid`
+/// (`invalid_days`, also for `days` without a `plan`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn admit_from_waitlist(
+	cx: &rpc::MutationCx,
+	entry: Uuid,
+	plan: Option<String>,
+	days: Option<u32>,
+) -> rpc::Result<WaitlistEntrySummary> {
+	crate::server::waitlist::admit_from_waitlist(cx, entry, plan, days).await
 }
 
 /// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due
@@ -655,20 +962,24 @@ pub struct SolanaCollectionAttempt {
 	pub overage_minor: u64,
 }
 
-/// Reserves the sole in-flight transfer for this organization.
+/// Reserves the sole in-flight transfer for this organization, named by the
+/// `organization_id` of the quote the operator signed for: the collection
+/// is reserved and recorded against that ID, never a slug looked up again.
 ///
 /// # Errors
 ///
-/// Returns a conflict for an outstanding attempt or superseded quote.
+/// `NotFound` (`organization_not_found`); a conflict for an outstanding
+/// attempt or superseded quote.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::action]
 pub async fn reserve_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization_id: Uuid,
 	attempt: SolanaCollectionAttempt,
 	quote_fingerprint: String,
 ) -> rpc::Result<()> {
-	crate::server::operator::reserve_collection(cx, organization, attempt, quote_fingerprint).await
+	crate::server::operator::reserve_collection(cx, organization_id, attempt, quote_fingerprint)
+		.await
 }
 
 /// Reconciles previous attempts before an operator signs another transfer.
@@ -720,11 +1031,16 @@ pub async fn solana_collectible_subscriptions(
 	cx: &rpc::ActionCx,
 	#[serde(default)] organization: Option<String>,
 ) -> rpc::Result<Vec<CollectibleSolanaSubscription>> {
+	let organization = match organization {
+		Some(slug) => crate::server::operator::Collectible::Slug(slug),
+		None => crate::server::operator::Collectible::All,
+	};
 	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
 }
 
 /// Verifies the finalized transfer and token balance changes. Each signature
-/// settles one organization, month and allocation. An exact replay returns
+/// settles one organization, named by the `organization_id` it was reserved
+/// for, month and allocation. An exact replay returns
 /// its original receipt. A new collection updates usage exports and the audit
 /// log before synchronizing the subscription with the chain.
 ///
@@ -737,7 +1053,7 @@ pub async fn solana_collectible_subscriptions(
 #[rpc::action]
 pub async fn record_solana_collection(
 	cx: &rpc::ActionCx,
-	organization: String,
+	organization_id: Uuid,
 	billing_period: String,
 	tx_signature: String,
 	amount_atomic: u64,
@@ -745,7 +1061,7 @@ pub async fn record_solana_collection(
 ) -> rpc::Result<RecordedSolanaCollection> {
 	crate::server::operator::record_solana_collection(
 		cx,
-		organization,
+		organization_id,
 		billing_period,
 		tx_signature,
 		amount_atomic,

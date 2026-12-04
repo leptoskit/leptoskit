@@ -358,8 +358,8 @@ mod tests {
 		let mut bad = point(1_762_646_400);
 		bad["bucketCounts"] = json!(["1"]);
 		let mut cumulative = export(&json!([point(1_762_646_400)]));
-		cumulative["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["histogram"]
-			["aggregationTemporality"] = json!(2);
+		cumulative["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["histogram"]["aggregationTemporality"] =
+			json!(2);
 		let parsed = parse(&export(&json!([bad, point(1_762_646_400)])));
 		assert_eq!((parsed.windows.len(), parsed.rejected), (1, 1));
 		assert_eq!(

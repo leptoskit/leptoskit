@@ -12,6 +12,9 @@ pub use webauthn_rs_proto::PublicKeyCredential;
 pub use webauthn_rs_proto::RegisterPublicKeyCredential;
 pub use webauthn_rs_proto::RequestChallengeResponse;
 
+use crate::EmailAddress;
+use crate::Event;
+use crate::EventKind;
 use crate::Identity;
 use crate::Passkey;
 use crate::PublicSession;
@@ -39,6 +42,86 @@ pub struct VerifyCode {
 	/// list of signed-in devices. Browsers are named from their user agent.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device_name: Option<String>,
+}
+
+/// One of the signed-in person's email addresses, as `GET /auth/emails`
+/// lists them: the primary one first, then the oldest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailInfo {
+	/// The address's row.
+	pub id: Id<EmailAddress>,
+	/// The address, trimmed and lowercased.
+	pub email: String,
+	/// Whether the account's mail goes here.
+	pub primary: bool,
+	/// When the account last proved it receives mail here.
+	pub verified_at: Option<Timestamp>,
+	/// When it was added.
+	pub created_at: Timestamp,
+}
+
+/// The body of `POST /auth/emails`: an address to add to the signed-in
+/// account, which gets a code to confirm it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddEmail {
+	/// The address.
+	pub email: String,
+}
+
+/// The body of `POST /auth/emails/confirm`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmEmail {
+	/// The address the code was sent to.
+	pub email: String,
+	/// The code, as typed.
+	pub code: String,
+}
+
+impl std::fmt::Debug for ConfirmEmail {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ConfirmEmail")
+			.field("email", &self.email)
+			.finish_non_exhaustive()
+	}
+}
+
+/// How confirming an address ended, as `POST /auth/emails/confirm` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "outcome", content = "email")]
+#[allow(
+	variant_size_differences,
+	reason = "one is made per confirmation, and never kept in bulk"
+)]
+pub enum EmailConfirmed {
+	/// It's on the signed-in account now.
+	Added(EmailInfo),
+	/// Another account has it, and the code proved it's the person's, so
+	/// that account can be merged into this one: `GET /auth/merge`
+	/// describes it.
+	Merge,
+}
+
+/// The body of `POST /auth/emails/primary`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeEmailPrimary {
+	/// The address to send the account's mail to.
+	pub id: Id<EmailAddress>,
+}
+
+/// The body of `POST /auth/emails/remove`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveEmail {
+	/// The address to remove.
+	pub id: Id<EmailAddress>,
+}
+
+/// The query of `GET /auth/activity`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActivityQuery {
+	/// Lists what happened before this entry, for the page after one that
+	/// ended with it. `None` lists the newest.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<Event>>,
 }
 
 /// How a device keeps its session token.
@@ -360,7 +443,8 @@ pub struct SessionResponse {
 }
 
 /// One of the signed-in person's sessions, as `GET /auth/sessions` lists
-/// them: one per device.
+/// them: one per device, with what its browser said about it and where it
+/// was last used from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Device {
 	/// The session.
@@ -368,6 +452,113 @@ pub struct Device {
 	pub session: PublicSession,
 	/// Whether it's the session the request came from.
 	pub current: bool,
+	/// The browser, such as "Chrome" or "Firefox", or "Electron" for a
+	/// desktop app built on it. `None` for one of the app's own native apps,
+	/// or an agent it couldn't read.
+	#[serde(default)]
+	pub browser: Option<String>,
+	/// The browser's version, as it gave it, such as "131.0.0.0".
+	#[serde(default)]
+	pub browser_version: Option<String>,
+	/// The operating system, such as "macOS", "Windows", "iOS", or
+	/// "Android". Browsers stopped saying which version, so this doesn't.
+	#[serde(default)]
+	pub os: Option<String>,
+	/// What kind of device it is.
+	#[serde(default)]
+	pub kind: DeviceKind,
+	/// The IP address it was last used from.
+	#[serde(default)]
+	pub ip_address: Option<String>,
+	/// Roughly where that was, when the server knows: see `Locate`.
+	#[serde(default)]
+	pub place: Option<Place>,
+}
+
+/// Something that happened to the signed-in person's account, as `GET
+/// /auth/activity` lists them, newest first: a sign-in, a new passkey, a
+/// changed password, a disconnected app. Like [`Device`], it says what the
+/// browser was and roughly where; never a credential.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Activity {
+	/// The entry, for [`ActivityQuery::before`].
+	pub id: Id<Event>,
+	/// What happened, such as `signed_in` or `passkey_added`.
+	pub kind: EventKind,
+	/// What it concerns, such as the app that was connected.
+	#[serde(default)]
+	pub detail: Option<String>,
+	/// When it happened.
+	pub at: Timestamp,
+	/// The browser it came from, such as "Chrome", when it said.
+	#[serde(default)]
+	pub browser: Option<String>,
+	/// The browser's version, as it gave it.
+	#[serde(default)]
+	pub browser_version: Option<String>,
+	/// The operating system, such as "macOS".
+	#[serde(default)]
+	pub os: Option<String>,
+	/// The IP address it came from.
+	#[serde(default)]
+	pub ip_address: Option<String>,
+	/// Roughly where that was, when the server knew.
+	#[serde(default)]
+	pub place: Option<Place>,
+}
+
+/// What kind of device a session is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+	/// A desktop or laptop browser, or a desktop app built on one.
+	Desktop,
+	/// A phone's browser.
+	Phone,
+	/// A tablet's browser.
+	Tablet,
+	/// One of the app's own native apps, which signs in with tokens.
+	App,
+	/// One whose user agent didn't say.
+	#[default]
+	Unknown,
+}
+
+/// Roughly where a request came from: a city at most, never closer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Place {
+	/// The city, such as "Lagos".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub city: Option<String>,
+	/// The country, as its ISO 3166-1 alpha-2 code, such as "NG".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub country: Option<String>,
+}
+
+/// The longest city name kept, in characters.
+const CITY_LENGTH: usize = 100;
+
+impl Place {
+	/// A place from what an edge network or an IP geolocation database said, keeping
+	/// only what's usable: a city of printable characters, at most 100 of
+	/// them, and a country that's two letters, upper-cased. Cloudflare's
+	/// `XX` (no country) and `T1` (Tor) aren't countries. `None` when
+	/// neither is left.
+	pub fn new(city: Option<&str>, country: Option<&str>) -> Option<Self> {
+		let city = city
+			.map(str::trim)
+			.filter(|city| !city.is_empty() && !city.chars().any(char::is_control))
+			.map(|city| city.chars().take(CITY_LENGTH).collect::<String>());
+		let country = country
+			.map(str::trim)
+			.filter(|country| {
+				country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic())
+			})
+			.map(str::to_ascii_uppercase)
+			.filter(|country| country != "XX" && country != "T1");
+
+		(city.is_some() || country.is_some()).then_some(Self { city, country })
+	}
 }
 
 /// The body of `POST /auth/sessions/revoke`.
@@ -384,7 +575,8 @@ pub struct ErrorResponse {
 	/// `invalid_code`, `rate_limited`, `disabled`, `locked`, `signed_out`,
 	/// `sign_in_expired`, `step_up_required`, `reauthenticate`,
 	/// `already_enrolled`, `not_enrolled`, `mfa_required`, `passkey_failed`,
-	/// `last_sign_in_method`, `not_found`, `invalid_name`,
+	/// `last_sign_in_method`, `already_added`, `primary_email`,
+	/// `email_in_use`, `not_found`, `invalid_name`,
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `unsupported`,
@@ -492,8 +684,9 @@ impl std::fmt::Debug for PasskeyAssertion {
 pub struct AddPasskey {
 	/// What `navigator.credentials.create` returned.
 	pub credential: RegisterPublicKeyCredential,
-	/// A name, such as "Work laptop". Without one, it's named after the
-	/// device that added it.
+	/// A name, such as "Work laptop". Without one, it's named after its
+	/// provider, such as "1Password", when the passkey says which, and
+	/// otherwise after the device that added it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub name: Option<String>,
 }
@@ -732,6 +925,12 @@ pub struct IdentityInfo {
 	pub name: Option<String>,
 	/// The address the provider gave.
 	pub email: Option<String>,
+	/// Whether that address is one of the account's confirmed addresses.
+	/// When the provider gave one it doesn't vouch for (see
+	/// [`EmailTrust`](crate::EmailTrust)), it isn't, and the app can offer
+	/// to add it: `add_email` sends it a code.
+	#[serde(default)]
+	pub email_confirmed: bool,
 	/// When it was connected.
 	pub created_at: Timestamp,
 	/// When it last signed in.
@@ -782,13 +981,11 @@ impl ProviderOutcome {
 				Some(("auth_factors", value)) => {
 					factors = value
 						.split(',')
-						.filter_map(|factor| {
-							match factor {
-								"passkey" => Some(Factor::Passkey),
-								"totp" => Some(Factor::Totp),
-								"recovery_code" => Some(Factor::RecoveryCode),
-								_ => None,
-							}
+						.filter_map(|factor| match factor {
+							"passkey" => Some(Factor::Passkey),
+							"totp" => Some(Factor::Totp),
+							"recovery_code" => Some(Factor::RecoveryCode),
+							_ => None,
 						})
 						.collect();
 				}
@@ -823,12 +1020,10 @@ impl ProviderOutcome {
 			Self::SecondFactor(factors) => {
 				let factors: Vec<&str> = factors
 					.iter()
-					.map(|factor| {
-						match factor {
-							Factor::Passkey => "passkey",
-							Factor::Totp => "totp",
-							Factor::RecoveryCode => "recovery_code",
-						}
+					.map(|factor| match factor {
+						Factor::Passkey => "passkey",
+						Factor::Totp => "totp",
+						Factor::RecoveryCode => "recovery_code",
 					})
 					.collect();
 				format!("auth=second_factor&auth_factors={}", factors.join(","))

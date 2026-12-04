@@ -4,12 +4,12 @@
 use leptoskit::native::Role;
 use leptoskit::native::SliderState;
 use leptoskit::prelude::*;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::Set;
 use leptoskit::yoga::Direction;
 use leptoskit_l10n::Locale;
 use leptoskit_l10n::PluralCategory;
 use leptoskit_l10n::PluralRules;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::Set;
 
 use crate::l10n::use_l10n;
 use crate::trip::PLACE;
@@ -38,21 +38,24 @@ pub fn right_to_left(mut element: Element) -> Element {
 #[component]
 pub fn Screen(trip: Trip) -> impl IntoView {
 	let l10n = use_l10n();
-	let screen = view! {
-		<View class="flex-row gap-8 p-8 w-full h-full bg-amber-50">
-			<View class="gap-5 w-[460px]">
-				<Heading class="text-[34px] font-bold text-slate-900" aria_level=1>
-					{move || l10n.app_title()}
-				</Heading>
-				<Card trip=trip />
-				<Controls trip=trip />
-			</View>
-			<View class="gap-5 flex-1">
-				<Stamps />
-				<PluralGauge trip=trip />
-			</View>
-		</View>
-	};
+	let screen = View()
+		.class("flex-row gap-8 p-8 w-full h-full bg-amber-50")
+		.child(
+			View()
+				.class("gap-5 w-[460px]")
+				.child(
+					Heading(1, move || l10n.app_title().to_owned())
+						.class("text-[34px] font-bold text-slate-900"),
+				)
+				.child(Card(trip).into_view())
+				.child(Controls(trip).into_view()),
+		)
+		.child(
+			View()
+				.class("gap-5 flex-1")
+				.child(Stamps().into_view())
+				.child(PluralGauge(trip).into_view()),
+		);
 
 	// The whole screen mirrors for a right-to-left language.
 	if is_right_to_left(&l10n.locale()) {
@@ -70,53 +73,48 @@ pub fn Card(trip: Trip) -> impl IntoView {
 	let weather = l10n.weather(trip.sky.get().key());
 	let signature = l10n.sign_off(trip.traveler.get().key());
 
-	view! {
-		<View class="gap-3 rounded-[18px] bg-white p-6">
-			<Text class="text-[22px] font-semibold text-slate-900">
-				{move || l10n.greeting(PLACE)}
-			</Text>
-			<Text class="text-slate-700">{move || l10n.days_away(trip.days.get())}</Text>
-			<Text class="text-slate-700">{move || l10n.photos_taken(trip.photos.get())}</Text>
-			<Pressable accessibility_label=weather.clone() on:press=move || trip.change_sky()>
-				<Text class="text-slate-700">{weather}</Text>
-			</Pressable>
-			<Text class="text-slate-500">
-				{move || l10n.letters_waiting("you", trip.letters.get())}
-			</Text>
-			<Pressable
-				accessibility_label=signature.clone()
-				on:press=move || trip.change_traveler()
-			>
-				<Text class="text-indigo-700 font-semibold">{signature}</Text>
-			</Pressable>
-		</View>
-	}
+	View()
+		.class("gap-3 rounded-[18px] bg-white p-6")
+		.child(Text(move || l10n.greeting(PLACE)).class("text-[22px] font-semibold text-slate-900"))
+		.child(Text(move || l10n.days_away(trip.days.get())).class("text-slate-700"))
+		.child(Text(move || l10n.photos_taken(trip.photos.get())).class("text-slate-700"))
+		.child(
+			Pressable(weather.clone())
+				.on_press(move || trip.change_sky())
+				.child(Text(weather).class("text-slate-700")),
+		)
+		.child(
+			Text(move || l10n.letters_waiting("you", trip.letters.get())).class("text-slate-500"),
+		)
+		.child(
+			Pressable(signature.clone())
+				.on_press(move || trip.change_traveler())
+				.child(Text(signature).class("text-indigo-700 font-semibold")),
+		)
 }
 
 /// Sliders for the numbers the plurals count.
 #[component]
 pub fn Controls(trip: Trip) -> impl IntoView {
 	let l10n = use_l10n();
-	view! {
-		<View class="gap-3">
-			<Counter
-				label=l10n.days_label()
-				value=trip.days.get()
-				max=60.0
-				on_change=move |days| {
-					trip.days.set(days);
-				}
-			/>
-			<Counter
-				label=l10n.photos_label()
-				value=trip.photos.get()
-				max=120.0
-				on_change=move |photos| {
-					trip.photos.set(photos);
-				}
-			/>
-		</View>
-	}
+	View()
+		.class("gap-3")
+		.child(Counter(
+			l10n.days_label(),
+			trip.days.get(),
+			60.0,
+			move |days| {
+				trip.days.set(days);
+			},
+		))
+		.child(Counter(
+			l10n.photos_label(),
+			trip.photos.get(),
+			120.0,
+			move |photos| {
+				trip.photos.set(photos);
+			},
+		))
 }
 
 /// One labelled slider over whole numbers from zero to `max`.
@@ -129,17 +127,15 @@ fn Counter(
 ) -> Element {
 	let state = SliderState::new(0.0, max, value as f64, Some(1.0))
 		.expect("the counts stay on their whole-number grid");
-	view! {
-		<View class="gap-1">
-			<Text class="text-sm text-slate-600">{format!("{label}: {value}")}</Text>
-			<Slider
-				slider=state
-				aria_label=label
-				class="w-full"
-				on:value_change=move |value| on_change(value.round() as i64)
-			/>
-		</View>
-	}
+	View()
+		.class("gap-1")
+		.child(Text(format!("{label}: {value}")).class("text-sm text-slate-600"))
+		.child(
+			Slider(state)
+				.aria_label(label)
+				.class("w-full")
+				.on_value_change(move |value| on_change(value.round() as i64)),
+		)
 }
 
 /// A stamp per language the app has, labelled with its tag, the one in use
@@ -151,33 +147,26 @@ pub fn Stamps() -> impl IntoView {
 	let stamps = l10n.supported_locales().iter().map(|locale| {
 		let chosen = *locale == current;
 		let choice = locale.clone();
-		view! {
-			<Button
-				aria_pressed=chosen
-				on:press=move || l10n.set_locale(&choice)
-				class=if chosen {
-					"rounded-lg px-3 py-2 bg-indigo-600 text-white"
-				} else {
-					"rounded-lg px-3 py-2 bg-white text-slate-800"
-				}
-			>
-				{locale.to_string()}
-			</Button>
-		}
+		Button(locale.to_string())
+			.aria_pressed(chosen)
+			.on_press(move || l10n.set_locale(&choice))
+			.class(if chosen {
+				"rounded-lg px-3 py-2 bg-indigo-600 text-white"
+			} else {
+				"rounded-lg px-3 py-2 bg-white text-slate-800"
+			})
 	});
 
-	view! {
-		<View class="gap-2">
-			<Text class="text-sm text-slate-600">{move || l10n.language_label()}</Text>
-			<View
-				class="flex-row flex-wrap gap-2"
-				role=Role::Group
-				aria_label=l10n.language_label()
-			>
-				{stamps.collect::<Vec<_>>()}
-			</View>
-		</View>
-	}
+	View()
+		.class("gap-2")
+		.child(Text(move || l10n.language_label().to_owned()).class("text-sm text-slate-600"))
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-2")
+				.role(Role::Group)
+				.aria_label(l10n.language_label())
+				.children(stamps.collect::<Vec<_>>()),
+		)
 }
 
 /// How every language counts the days: the CLDR plural category each picks
@@ -191,26 +180,35 @@ pub fn PluralGauge(trip: Trip) -> impl IntoView {
 		let category = PluralRules::for_locale(locale).category(days);
 		// The chip is a view around its text: native labels draw their text
 		// from their own edge, ignoring padding.
-		view! {
-			<View role=Role::Row class="flex-row items-center gap-3">
-				<Text role=Role::Cell class="w-[64px] font-semibold">{locale.to_string()}</Text>
-				<View role=Role::Cell class=category_class(category)>
-					<Text>{category.as_str()}</Text>
-				</View>
-			</View>
-		}
+		View()
+			.role(Role::Row)
+			.class("flex-row items-center gap-3")
+			.child(
+				Text(locale.to_string())
+					.role(Role::Cell)
+					.class("w-[64px] font-semibold"),
+			)
+			.child(
+				View()
+					.role(Role::Cell)
+					.class(category_class(category))
+					.child(Text(category.as_str())),
+			)
 	});
 
-	view! {
-		<View class="gap-2 rounded-[18px] bg-white p-5">
-			<Text class="font-semibold text-slate-900">
-				{move || l10n.plural_title(&trip.days.get().to_string())}
-			</Text>
-			<View class="gap-2" role=Role::Table aria_label="Plural forms">
-				{rows.collect::<Vec<_>>()}
-			</View>
-		</View>
-	}
+	View()
+		.class("gap-2 rounded-[18px] bg-white p-5")
+		.child(
+			Text(move || l10n.plural_title(&trip.days.get().to_string()))
+				.class("font-semibold text-slate-900"),
+		)
+		.child(
+			View()
+				.class("gap-2")
+				.role(Role::Table)
+				.aria_label("Plural forms")
+				.children(rows.collect::<Vec<_>>()),
+		)
 }
 
 /// A chip colour per plural category, so the gauge reads at a glance.

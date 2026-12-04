@@ -16,7 +16,7 @@
 //!
 //! ```ignore
 //! let l10n = use_l10n();
-//! view! { <Text>{move || l10n.items_in_cart(count.get())}</Text> }
+//! Text(l10n.items_in_cart(count.get()))
 //! ```
 //!
 //! This crate is the runtime behind that module: [`Locale`] tags, the
@@ -38,7 +38,7 @@
 //! use leptoskit_l10n::PluralCategory;
 //! use leptoskit_l10n::PluralRules;
 //! use leptoskit_l10n::Translations;
-//! use reactive_graph::owner::Owner;
+//! use leptoskit_reactive::Owner;
 //!
 //! /// One method per message, typed by its placeholders.
 //! pub trait Messages: Send + Sync {

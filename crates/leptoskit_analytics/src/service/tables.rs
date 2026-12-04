@@ -6,6 +6,8 @@ use leptoskit_db::Timestamp;
 use leptoskit_db::table;
 use uuid::Uuid;
 
+pub use super::query::Tile;
+
 /// One event, or one of the identity changes that are entries of their own
 /// in a batch (`$identify`, `$create_alias`, `$set`, `$groupidentify`).
 #[table(
@@ -316,20 +318,6 @@ pub struct Insight {
 	pub created_by: String,
 	pub created_at: Timestamp,
 	pub updated_at: Timestamp,
-}
-
-/// One tile of a [`Dashboard`]: an insight, placed on the grid.
-#[derive(
-	Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-pub struct Tile {
-	/// The [`Insight`] the tile shows.
-	pub insight: Uuid,
-	/// The tile's place on the grid, in grid units, from the top left.
-	pub x: u16,
-	pub y: u16,
-	pub w: u16,
-	pub h: u16,
 }
 
 /// A dashboard: named tiles over insights, in the order the admin placed

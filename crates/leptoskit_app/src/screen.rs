@@ -21,7 +21,7 @@ pub fn screen(shell: Shell) -> Element {
 				.class("px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700")
 				.child(Text("Documentation ↗"))
 				.on_press(move || {
-					any_spawner::Executor::spawn_local(async move {
+					leptoskit_reactive::Executor::spawn_local(async move {
 						if let Err(error) = crate::client::open_documentation().await {
 							shell.notice.set(error);
 						}
@@ -99,7 +99,7 @@ fn output_controls(shell: Shell) -> Element {
 			Button("Copy key, code or billing link")
 				.class(BUTTON)
 				.on_press(move || {
-					any_spawner::Executor::spawn_local(async move {
+					leptoskit_reactive::Executor::spawn_local(async move {
 						shell.notice.set(
 							match crate::client::copy(&shell.output.get_untracked()).await {
 								Ok(()) => "Copied. Keep credentials private.".into(),

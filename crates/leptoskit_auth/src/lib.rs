@@ -53,6 +53,7 @@ extern crate self as leptoskit_auth;
 mod api;
 #[cfg(feature = "client")]
 pub mod client;
+mod passkey_providers;
 mod signed_in;
 mod siws;
 mod tables;
@@ -78,12 +79,16 @@ mod config;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod email;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod emails;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod error;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod events;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod limits;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+mod locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -128,6 +133,8 @@ mod sessions;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod totp;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod user_agent;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
 
 pub use api::*;
@@ -141,6 +148,8 @@ pub use auth::CodeRules;
 pub use auth::MfaPolicy;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::NativeApps;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::OnDeleteAccount;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::OnSignUp;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -189,6 +198,14 @@ pub use limits::LimitFuture;
 pub use limits::Limits;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use limits::RateLimiter;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+pub use locate::EdgeHeaders;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
+pub use locate::Locate;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::DefaultEmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::EmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -199,6 +216,12 @@ pub use mail::MailFuture;
 pub use mail::Mailbox;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mailer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::RenderedMail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::SecurityNoticeEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::SignInCodeEmail;
 #[cfg(all(feature = "smtp", any(feature = "postgres", feature = "sqlite")))]
 pub use mailers::SmtpMailer;
 #[cfg(all(feature = "webhook", any(feature = "postgres", feature = "sqlite")))]
@@ -214,6 +237,8 @@ pub use mfa::SignInStep;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mfa::TotpConfirmed;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
+pub use oauth::EmailTrust;
+#[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::FACEBOOK_GRAPH_VERSION;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::GITLAB_COM;
@@ -224,6 +249,8 @@ pub use oauth::ProviderFuture;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderHttp;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
+pub use oauth::ProviderOptions;
+#[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderRequest;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::ProviderResponse;
@@ -231,6 +258,7 @@ pub use oauth::ProviderResponse;
 pub use oauth::ProviderStart;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::VERIFIED as PROVIDERS_VERIFIED;
+pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

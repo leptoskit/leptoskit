@@ -16,7 +16,9 @@ use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::Node;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::ReactiveGraphSnapshot;
 use leptoskit_devtools_protocol::SessionInfo;
+use leptoskit_devtools_protocol::SourceLocation;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::Value as DevtoolsValue;
 use serde::Deserialize;
@@ -50,6 +52,9 @@ pub(super) const NAMES: &[&str] = &[
 	"set_state",
 	"runtime_errors",
 	"performance",
+	"inspect_reactive_graph",
+	"why_rendered",
+	"flight_recorder",
 ];
 
 /// What `leptoskit debug` prints. The MCP tools use the same text.
@@ -129,7 +134,7 @@ fn node_property(description: &str) -> Value {
 
 /// The tool definitions.
 pub(super) fn tools() -> Vec<Value> {
-	vec![
+	let mut tools = vec![
 		json!({
 			"name": "devtools_sessions",
 			"description": "Lists the apps reporting to the devtools hub that `leptoskit dev` \
@@ -269,6 +274,70 @@ pub(super) fn tools() -> Vec<Value> {
 				"additionalProperties": false,
 			},
 		}),
+	];
+	tools.extend(reactive_tools());
+	tools
+}
+
+fn reactive_tools() -> [Value; 3] {
+	[
+		json!({
+			"name": "inspect_reactive_graph",
+			"description": "Returns a running app's live causal reactive graph as JSON: signals, \
+				memos, effects, and owners with their creation file:line:col sites, run counts, \
+				subscription edges, detected cycles, and use-after-dispose forensics.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"session": session_property(),
+					"kind": {
+						"type": "string",
+						"description": "Filter nodes by kind (e.g. signal, memo, effect, trigger, owner).",
+					},
+					"refresh": {
+						"type": "boolean",
+						"description": "Send InspectReactiveGraph to request a fresh snapshot from the session.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "why_rendered",
+			"description": "Traces the causal reactive chain explaining why a memo, effect, or \
+				binding re-executed: the transaction id, triggering signal id, exact write \
+				file:line:col location, upstream dependencies, and execution duration.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"session": session_property(),
+					"node": {
+						"type": "integer",
+						"minimum": 1,
+						"description": "Reactive node id from inspect_reactive_graph. Omit to explain the most recent runs.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "flight_recorder",
+			"description": "Prints the bounded, zero-PII causal flight recorder trail from a \
+				running app: recent signal writes, memo/effect executions, route changes, \
+				disposals, and errors with exact file:line:col sites.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"session": session_property(),
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"description": "Maximum number of recent breadcrumbs to print (default 32).",
+					},
+				},
+				"additionalProperties": false,
+			},
+		}),
 	]
 }
 
@@ -311,6 +380,9 @@ fn run(hub: &Hub, name: &str, arguments: &Value) -> Result<String, String> {
 		"set_state" => set_state(hub, &session, arguments),
 		"runtime_errors" => runtime_errors(hub, &session),
 		"performance" => performance(hub, &session),
+		"inspect_reactive_graph" => inspect_reactive_graph(hub, &session, arguments),
+		"why_rendered" => why_rendered(hub, &session, arguments),
+		"flight_recorder" => flight_recorder(hub, &session, arguments),
 		other => Err(format!("unknown tool {other:?}")),
 	}
 }
@@ -688,18 +760,14 @@ fn inspect_tree(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<S
 	let index = Index::new(&tree);
 
 	let root = match arguments.get("root") {
-		Some(argument) => {
-			index
-				.find(argument)
-				.ok_or_else(|| format!("no node {argument} in this session's tree"))?
-		}
-		None => {
-			index
-				.nodes
-				.get(&tree.root)
-				.copied()
-				.ok_or("the tree has no root node")?
-		}
+		Some(argument) => index
+			.find(argument)
+			.ok_or_else(|| format!("no node {argument} in this session's tree"))?,
+		None => index
+			.nodes
+			.get(&tree.root)
+			.copied()
+			.ok_or("the tree has no root node")?,
 	};
 
 	let depth = arguments
@@ -1037,11 +1105,203 @@ fn format_errors(view: &Value) -> String {
 		}
 	}
 
+	if let Some(graph) = view
+		.get("reactive_graph")
+		.filter(|v| !v.is_null())
+		.and_then(|v| serde_json::from_value::<ReactiveGraphSnapshot>(v.clone()).ok())
+	{
+		for cycle in &graph.cycles {
+			let steps = cycle
+				.iter()
+				.map(|step| match &step.defined_at {
+					Some(loc) => format!("{}#{} ({})", step.kind, step.node, format_loc(loc)),
+					None => format!("{}#{}", step.kind, step.node),
+				})
+				.collect::<Vec<_>>()
+				.join(" -> ");
+			lines.push(format!("reactive cycle: {steps}"));
+		}
+		for violation in &graph.use_after_disposes {
+			let disposed = violation
+				.disposal
+				.as_ref()
+				.and_then(|d| d.disposed_at.as_ref())
+				.map(|loc| format!(" (disposed at {})", format_loc(loc)))
+				.unwrap_or_default();
+			lines.push(format!(
+				"reactive use-after-dispose: {} on {}#{} at {}{disposed}",
+				violation.operation,
+				violation.kind,
+				violation.node,
+				format_loc(&violation.access_at),
+			));
+		}
+	}
+
 	if lines.is_empty() {
 		"no runtime errors".to_owned()
 	} else {
 		lines.join("\n")
 	}
+}
+
+fn format_loc(loc: &SourceLocation) -> String {
+	format!("{}:{}:{}", loc.file, loc.line, loc.column)
+}
+
+fn reactive_graph_of(hub: &Hub, session: &SessionInfo) -> Result<ReactiveGraphSnapshot, String> {
+	let view = hub.view(session)?;
+	let raw = view
+		.get("reactive_graph")
+		.filter(|value| !value.is_null())
+		.ok_or_else(|| {
+			format!(
+				"session {} has not reported a reactive graph yet",
+				short(session.id.as_str())
+			)
+		})?;
+	serde_json::from_value(raw.clone())
+		.map_err(|error| format!("the hub sent a reactive graph this CLI cannot read: {error}"))
+}
+
+fn inspect_reactive_graph(
+	hub: &Hub,
+	session: &SessionInfo,
+	arguments: &Value,
+) -> Result<String, String> {
+	if arguments
+		.get("refresh")
+		.and_then(Value::as_bool)
+		.unwrap_or(false)
+	{
+		hub.command(session, &Command::InspectReactiveGraph)?;
+	}
+
+	let mut graph = reactive_graph_of(hub, session)?;
+	if let Some(kind) = string(arguments, "kind") {
+		graph.nodes.retain(|node| node.kind == kind);
+	}
+	Ok(pretty(&json!({
+		"session": describe(session),
+		"summary": {
+			"nodes": graph.nodes.len(),
+			"edges": graph.edges.len(),
+			"recent_executions": graph.recent_executions.len(),
+			"cycles": graph.cycles.len(),
+			"disposals": graph.disposals.len(),
+			"use_after_disposes": graph.use_after_disposes.len(),
+			"flight_events": graph.flight_events.len(),
+		},
+		"nodes": graph.nodes,
+		"edges": graph.edges,
+		"cycles": graph.cycles,
+		"disposals": graph.disposals,
+		"use_after_disposes": graph.use_after_disposes,
+	})))
+}
+
+fn why_rendered(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<String, String> {
+	let graph = reactive_graph_of(hub, session)?;
+	let nodes_by_id: BTreeMap<u64, _> = graph.nodes.iter().map(|node| (node.id, node)).collect();
+	let target = arguments.get("node").and_then(Value::as_u64);
+
+	let executions: Vec<_> = match target {
+		Some(node_id) => graph
+			.recent_executions
+			.iter()
+			.filter(|entry| entry.node == node_id)
+			.collect(),
+		None => graph
+			.recent_executions
+			.iter()
+			.rev()
+			.take(16)
+			.rev()
+			.collect(),
+	};
+
+	if executions.is_empty() {
+		return Ok(match target {
+			Some(node_id) => format!(
+				"no recorded executions for reactive node #{node_id} in session {}",
+				short(session.id.as_str())
+			),
+			None => format!(
+				"no reactive executions recorded in session {}",
+				short(session.id.as_str())
+			),
+		});
+	}
+
+	let traces: Vec<Value> = executions
+		.into_iter()
+		.map(|exec| {
+			let node_info = nodes_by_id.get(&exec.node).copied();
+			let trigger_info = exec.trigger.and_then(|id| nodes_by_id.get(&id).copied());
+			let upstream: Vec<u64> = graph
+				.edges
+				.iter()
+				.filter(|edge| edge.subscriber == exec.node)
+				.map(|edge| edge.source)
+				.collect();
+			json!({
+				"node": exec.node,
+				"kind": node_info.map(|n| n.kind.as_str()),
+				"defined_at": node_info.and_then(|n| n.defined_at.as_ref()).map(format_loc),
+				"tx": exec.tx,
+				"changed": exec.changed,
+				"duration_ns": exec.duration_ns,
+				"trigger": exec.trigger,
+				"trigger_kind": trigger_info.map(|n| n.kind.as_str()),
+				"trigger_defined_at": trigger_info.and_then(|n| n.defined_at.as_ref()).map(format_loc),
+				"trigger_location": exec.trigger_location.as_ref().map(format_loc),
+				"upstream_sources": upstream,
+			})
+		})
+		.collect();
+
+	Ok(pretty(&json!({
+		"session": describe(session),
+		"traces": traces,
+	})))
+}
+
+fn flight_recorder(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<String, String> {
+	let graph = reactive_graph_of(hub, session)?;
+	if graph.flight_events.is_empty() {
+		return Ok(format!(
+			"no flight recorder events recorded in session {}",
+			short(session.id.as_str())
+		));
+	}
+
+	let limit = arguments
+		.get("limit")
+		.and_then(Value::as_u64)
+		.map_or(32, |n| usize::try_from(n).unwrap_or(usize::MAX));
+	let start = graph.flight_events.len().saturating_sub(limit);
+	let mut out = format!(
+		"{} — {} flight recorder events (showing {})\n",
+		describe(session),
+		graph.flight_events.len(),
+		graph.flight_events.len() - start
+	);
+	for event in &graph.flight_events[start..] {
+		let _ = write!(out, "[{}] tx#{} {}", event.seq, event.tx, event.kind);
+		if let Some(node) = event.node {
+			let _ = write!(out, " node#{node}");
+		}
+		if let Some(tag) = &event.tag {
+			let _ = write!(out, " ({tag})");
+		}
+		if let Some(loc) = &event.location {
+			let _ = write!(out, " @ {}", format_loc(loc));
+		} else if let Some(site_id) = event.site_id {
+			let _ = write!(out, " @ site#{site_id}");
+		}
+		out.push('\n');
+	}
+	Ok(out)
 }
 
 /// Commit timings. Layout and draw appear only while profiling is on.

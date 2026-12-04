@@ -16,4 +16,4 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "See your organisations and projects, shi"   #4d4558 on #fffaf0  8.75
 "Only approve a code you started yourself"   #16111f on #fffaf0 17.80
 "Approve this terminal"                      #faf6f0 on #16111f 17.20
-"Not me, deny"                               #4d4558 on #fffaf0  8.75
+"Not me, deny"                               #16111f on #fffaf0 17.80

@@ -1,9 +1,13 @@
 //! GTK ownership, mutation application, and controlled native input.
 
 use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt::Write;
+use std::hash::BuildHasherDefault;
+use std::hash::Hasher;
 use std::rc::Rc;
 use std::rc::Weak;
 use std::sync::Arc;
@@ -15,6 +19,7 @@ use gtk::graphene;
 use gtk::prelude::*;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
+use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeEvent;
@@ -41,13 +46,22 @@ struct Widget {
 	kind: NativeKind,
 	frame: Frame,
 	control: gtk::Widget,
-	content: Frame,
+	/// The frame children go in: a view's own frame, or one inside the
+	/// control. Only containers, pressables and scroll views show one, so
+	/// the rest make it only if a child comes.
+	content: OnceCell<Frame>,
 	props: NativeProps,
 	parent: Option<NodeId>,
 	children: Vec<NodeId>,
 	rect: graphene::Rect,
-	css: gtk::CssProvider,
+	/// Made when the widget first needs a stylesheet.
+	css: OnceCell<gtk::CssProvider>,
 	css_text: RefCell<String>,
+	/// Whether `css` styles the control. Text and plain views go without
+	/// until they need it: GTK keeps a style cascade for each widget with
+	/// its own stylesheet, and dropping one searches every other cascade's
+	/// signal handlers.
+	styled: Cell<bool>,
 	animation: Option<glib::SourceId>,
 	radio_anchor: Option<gtk::CheckButton>,
 	/// Set for a `Modal` or `Popover`: GTK shows its frame in a window of
@@ -55,9 +69,19 @@ struct Widget {
 	overlay: Option<Overlay>,
 }
 
+impl Widget {
+	fn content(&self) -> &Frame {
+		self.content.get_or_init(Frame::new)
+	}
+
+	fn css(&self) -> &gtk::CssProvider {
+		self.css.get_or_init(gtk::CssProvider::new)
+	}
+}
+
 #[derive(Default)]
 struct State {
-	widgets: HashMap<NodeId, Widget>,
+	widgets: HashMap<NodeId, Widget, Ids>,
 	listener: Option<EventListener>,
 	suppressed: Rc<Cell<bool>>,
 	dark: Option<bool>,
@@ -74,6 +98,47 @@ struct State {
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
+	/// The widgets the next refresh configures: those created or given new
+	/// props, and those mapped or unmapped, since GTK resets an accessible's
+	/// hidden state when it maps. Shared with the map handlers, which run
+	/// while the state may be borrowed.
+	restyle: Rc<RefCell<HashSet<NodeId, Ids>>>,
+	/// How many widgets are a `Modal` or `Popover`. Without any, a child's
+	/// frame goes at its index, with no siblings to count.
+	overlay_widgets: usize,
+}
+
+/// Hashes the node ids the backend keys its widgets by. Commits look widgets
+/// up by id constantly, and `SipHash` was 3% of mounting 1,000 cards.
+type Ids = BuildHasherDefault<IdHasher>;
+
+/// A multiply-rotate hash, after rustc's `FxHash`. Node ids come from the
+/// surface, so resistance to crafted collisions buys nothing.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl IdHasher {
+	const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+	fn add(&mut self, word: u64) {
+		self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+	}
+}
+
+impl Hasher for IdHasher {
+	fn finish(&self) -> u64 {
+		self.0
+	}
+
+	fn write(&mut self, bytes: &[u8]) {
+		for byte in bytes {
+			self.add(u64::from(*byte));
+		}
+	}
+
+	fn write_usize(&mut self, word: usize) {
+		self.add(word as u64);
+	}
 }
 
 struct Host {
@@ -139,6 +204,93 @@ pub struct GtkBackend {
 	/// the tree and the scroll extents to the end of the batch, so a batch
 	/// costs the tree once rather than once per mutation.
 	applying: bool,
+	/// The nodes the batch being applied deletes.
+	doomed: HashSet<NodeId, Ids>,
+	/// Deleted nodes whose frames stay in their deleted parents' until GTK
+	/// drops the subtree they are in.
+	left_in_parent: HashSet<NodeId, Ids>,
+	pool: Pool,
+	/// Leaves out the views that only arrange their children.
+	flattener: leptoskit_native::flatten::Flattener,
+}
+
+/// At most this many text frames, and as many view frames, wait for new
+/// nodes.
+const POOL_LIMIT: usize = 4096;
+
+/// Text and view frames from deleted nodes, kept for new ones.
+///
+/// GTK spends about 50,000 instructions making a widget and dropping it
+/// again, and a list that replaces its rows, or scrolls through them, does
+/// both all the time. A frame comes here only when nothing it was given
+/// outlasts the props its next node sets: no explicit accessible role or
+/// other accessibility property, no stylesheet of its own, and no children.
+#[derive(Default)]
+struct Pool {
+	texts: Vec<crate::text::Text>,
+	views: Vec<Frame>,
+	/// The frames of the nodes the batch being applied deletes. A subtree
+	/// comes down children first, and a child's frame may stay in its
+	/// deleted parent's until the batch is in, when the whole subtree is off
+	/// the screen and taking frames apart costs GTK little.
+	pending: Vec<(NativeKind, Frame)>,
+}
+
+impl Pool {
+	/// A frame for a new node of `kind`, from the pool when one is there.
+	fn frame(&mut self, kind: NativeKind, props: &NativeProps) -> Frame {
+		match kind {
+			NativeKind::Text | NativeKind::TextRun => self
+				.texts
+				.pop()
+				.map_or_else(|| crate::text::Text::new().upcast(), Cast::upcast),
+			// GTK takes an accessible role only before it first shows the
+			// widget, so a view with one gets a new frame.
+			NativeKind::View if props.aria().role.is_none() => self.views.pop().unwrap_or_default(),
+			_ => Frame::new(),
+		}
+	}
+
+	/// Whether `widget`'s frame can serve another node once it is deleted.
+	fn takes(widget: &Widget) -> bool {
+		let plain = match widget.kind {
+			NativeKind::Text | NativeKind::TextRun => widget.content.get().is_none(),
+			NativeKind::View => widget.children.is_empty(),
+			_ => false,
+		};
+
+		plain && widget.overlay.is_none() && !widget.styled.get() && widget.props.aria().is_empty()
+	}
+
+	/// Takes the batch's deleted frames out of the frames that still hold
+	/// them and keeps them for new nodes.
+	fn settle(&mut self) {
+		// Children first, as they were deleted, so a parent is empty by the
+		// time its turn comes.
+		for (kind, frame) in std::mem::take(&mut self.pending) {
+			if let Some(parent) = frame.parent() {
+				match parent.downcast::<Frame>() {
+					Ok(parent) => parent.remove(&frame),
+					Err(_) => frame.unparent(),
+				}
+			}
+
+			// A frame still holding a child it could not give back goes.
+			if frame.first_child().is_some() {
+				continue;
+			}
+
+			match kind {
+				NativeKind::Text | NativeKind::TextRun if self.texts.len() < POOL_LIMIT => {
+					if let Ok(text) = frame.downcast::<crate::text::Text>() {
+						self.texts.push(text);
+					}
+				}
+				NativeKind::View if self.views.len() < POOL_LIMIT => self.views.push(frame),
+				_ => {}
+			}
+		}
+	}
 }
 
 impl std::fmt::Debug for GtkBackend {
@@ -168,6 +320,10 @@ impl GtkBackend {
 		Self {
 			state: Rc::new(RefCell::new(State::default())),
 			applying: false,
+			doomed: HashSet::default(),
+			left_in_parent: HashSet::default(),
+			pool: Pool::default(),
+			flattener: leptoskit_native::flatten::Flattener::presenting_overlays(),
 		}
 	}
 
@@ -342,6 +498,7 @@ impl GtkBackend {
 		// holds its surface borrow. Refresh after the window is mapped so a
 		// spinner sees that and starts without emitting the focus event.
 		window.present();
+		restyle_all(&self.state.borrow());
 		self.refresh();
 		drop(guard);
 		// GTK 4.22 marks an accessible context realized when it first assigns
@@ -534,13 +691,40 @@ impl GtkBackend {
 			}
 		}
 
-		for widget in state.widgets.values() {
+		// The controls a person changes, which a rejected change or the radio
+		// regrouping above leaves out of step with their props.
+		for widget in state
+			.widgets
+			.values()
+			.filter(|widget| holds_user_state(widget.kind))
+		{
 			configure(widget, state.dark);
+		}
+
+		// Then what changed. Configuring shows and hides widgets, and the
+		// ones that map or unmap with them come back round, so the loop ends
+		// within the tree's depth.
+		loop {
+			let restyle = std::mem::take(&mut *state.restyle.borrow_mut());
+
+			if restyle.is_empty() {
+				break;
+			}
+
+			for widget in restyle.iter().filter_map(|id| state.widgets.get(id)) {
+				configure(widget, state.dark);
+			}
 		}
 
 		let active = state
 			.widgets
 			.iter()
+			.filter(|(_, widget)| {
+				matches!(
+					widget.kind,
+					NativeKind::ActivityIndicator | NativeKind::LinearProgressIndicator
+				)
+			})
 			.map(|(id, widget)| {
 				let visible = interactive(&state, *id);
 				let running = match widget.kind {
@@ -635,13 +819,51 @@ impl Drop for Suppression {
 }
 
 impl GtkBackend {
+	/// Reports where each scroll view an applied offset moved ended up.
+	///
+	/// Moving the adjustment raises its `value-changed` signal inside the
+	/// commit, where every event is suppressed, so the report waits for the
+	/// main loop's next idle turn, as the person's own scroll would. The
+	/// `Scroll` event then says where the view is, as on the other
+	/// platforms, and a virtual list follows it.
+	fn report_scrolls(&self, scrolled: Vec<NodeId>) {
+		if scrolled.is_empty() {
+			return;
+		}
+
+		let weak = Rc::downgrade(&self.state);
+		glib::idle_add_local_once(move || {
+			let Some(state) = weak.upgrade() else {
+				return;
+			};
+			let flag = state.borrow().suppressed.clone();
+
+			for id in scrolled {
+				let scroll = state.borrow().widgets.get(&id).and_then(|widget| {
+					widget
+						.control
+						.downcast_ref::<gtk::ScrolledWindow>()
+						.cloned()
+				});
+
+				if let Some(scroll) = scroll {
+					let event = NativeEvent::Scroll {
+						offset_x: scroll.hadjustment().value() as f32,
+						offset_y: scroll.vadjustment().value() as f32,
+					};
+					emit(&weak, &flag, id, event);
+				}
+			}
+		});
+	}
+
 	/// Moves keyboard focus to the widget a batch asked to focus.
 	///
 	/// The move waits for the main loop's next idle turn. By then the commit
 	/// that asked for it has finished, so the `Focus` and `Blur` events it
 	/// raises reach the application the way the person's own would.
-	fn focus_requested(&self, mutations: &MutationList) {
-		let Some(id) = mutations.focus_target() else {
+	fn focus_requested(&self, target: Option<NodeId>) {
+		let Some(id) = target else {
 			return;
 		};
 		let state = Rc::downgrade(&self.state);
@@ -734,36 +956,50 @@ impl NativeBackend for GtkBackend {
 	}
 
 	fn apply(&mut self, mutations: &MutationList) {
+		self.apply_owned(mutations.clone());
+	}
+
+	fn apply_owned(&mut self, mutations: MutationList) {
+		let focus = mutations.focus_target();
+		let mutations = self.flattener.translate(mutations.into_mutations());
 		let guard = Suppression::new(&self.state);
 		self.applying = true;
+		crate::measure::forget_old_layouts();
+		self.doomed.extend(mutations.iter().filter_map(|mutation| {
+			if let Mutation::Delete { id } = mutation {
+				Some(*id)
+			} else {
+				None
+			}
+		}));
 
-		for mutation in mutations.mutations() {
+		for mutation in &mutations {
 			self.apply_one(mutation);
 		}
 
 		self.applying = false;
+		self.doomed.clear();
+		self.left_in_parent.clear();
+		self.pool.settle();
 		update_scroll_extents(&self.state.borrow());
-		scroll_to_offsets(&mut self.state.borrow_mut());
+		let scrolled = scroll_to_offsets(&mut self.state.borrow_mut());
 		sync_hosts(&mut self.state.borrow_mut());
 		self.refresh();
 		drop(guard);
-		self.focus_requested(mutations);
+		self.report_scrolls(scrolled);
+		self.focus_requested(focus);
 	}
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
-		let frame = Frame::new();
-		let content = if kind == NativeKind::Pressable {
-			Frame::decorative()
-		} else {
-			Frame::new()
-		};
+		let frame = self.pool.frame(kind, props);
+		let content = OnceCell::new();
 
 		let control: gtk::Widget = match kind {
+			NativeKind::View => content.get_or_init(|| frame.clone()).clone().upcast(),
 			// A 3D scene draws in the generated hosts' Swift and Kotlin renderers (not
 			// GTK yet), and a canvist editor has no native host yet; this backend
 			// holds their place as an empty view.
-			NativeKind::View
-			| NativeKind::Modal
+			NativeKind::Modal
 			| NativeKind::Popover
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
@@ -771,20 +1007,14 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Camera
 			| NativeKind::Map
 			| NativeKind::LivePhoto
-			| NativeKind::CanvistEditor => content.clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => {
-				gtk::Label::builder()
-					.wrap(true)
-					.wrap_mode(gtk::pango::WrapMode::WordChar)
-					.yalign(0.0)
-					.build()
-					.upcast()
-			}
+			| NativeKind::CanvistEditor => content.get_or_init(Frame::new).clone().upcast(),
+			NativeKind::Text | NativeKind::TextRun => frame.clone().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
+				let content = content.get_or_init(Frame::decorative);
 				content.set_can_target(false);
-				button.set_child(Some(&content));
+				button.set_child(Some(content));
 				button.upcast()
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput => {
@@ -825,16 +1055,11 @@ impl NativeBackend for GtkBackend {
 				picture.set_can_shrink(true);
 				picture.upcast()
 			}
-			NativeKind::ScrollView => {
-				let scroll = gtk::ScrolledWindow::new();
-				scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-				scroll.set_child(Some(&content));
-				scroll.upcast()
-			}
+			NativeKind::ScrollView => scroll_view(content.get_or_init(Frame::new)),
 			NativeKind::Vector => crate::vector::Vector::new(crate::vector::role(props)).upcast(),
 		};
 
-		let css = gtk::CssProvider::new();
+		let css = OnceCell::new();
 		let radio_anchor = if kind == NativeKind::Radio {
 			let anchor = gtk::CheckButton::new();
 			control
@@ -847,9 +1072,14 @@ impl NativeBackend for GtkBackend {
 			None
 		};
 
-		control
-			.style_context()
-			.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		let styled = needs_stylesheet(kind, props);
+
+		if styled {
+			control.style_context().add_provider(
+				css.get_or_init(gtk::CssProvider::new),
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
+		}
 
 		// A provider styles only the widget it is added to, and a text
 		// area's text lives in the view inside its scrolled window.
@@ -858,8 +1088,10 @@ impl NativeBackend for GtkBackend {
 				.downcast_ref::<gtk::ScrolledWindow>()
 				.and_then(gtk::ScrolledWindow::child)
 		{
-			view.style_context()
-				.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+			view.style_context().add_provider(
+				css.get_or_init(gtk::CssProvider::new),
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
 		}
 
 		// GTK fixes the accessible role of native controls itself; an
@@ -873,16 +1105,24 @@ impl NativeBackend for GtkBackend {
 
 			while let Some(widget) = child {
 				if widget.css_name() == "slider" {
-					widget
-						.style_context()
-						.add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+					widget.style_context().add_provider(
+						css.get_or_init(gtk::CssProvider::new),
+						gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+					);
 				}
 
 				child = widget.next_sibling();
 			}
 		}
 
-		frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
+		// A view's or a text's frame is its control too.
+		if !matches!(
+			kind,
+			NativeKind::View | NativeKind::Text | NativeKind::TextRun
+		) {
+			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
+		}
+
 		let mut widget = Widget {
 			kind,
 			frame,
@@ -894,6 +1134,7 @@ impl NativeBackend for GtkBackend {
 			rect: graphene::Rect::new(0.0, 0.0, 0.0, 0.0),
 			css,
 			css_text: RefCell::new(String::new()),
+			styled: Cell::new(styled),
 			animation: None,
 			radio_anchor,
 			overlay: None,
@@ -912,6 +1153,8 @@ impl NativeBackend for GtkBackend {
 			state.scrolls.push(id);
 		}
 
+		state.restyle.borrow_mut().insert(id);
+		state.overlay_widgets += usize::from(widget.overlay.is_some());
 		state.widgets.insert(id, widget);
 		drop(state);
 		self.refresh_if_unbatched();
@@ -932,6 +1175,8 @@ impl NativeBackend for GtkBackend {
 			if widget.kind == NativeKind::Vector {
 				update_vector_role(widget);
 			}
+
+			state.restyle.borrow_mut().insert(id);
 		}
 
 		if scrolls {
@@ -942,9 +1187,12 @@ impl NativeBackend for GtkBackend {
 		self.refresh_if_unbatched();
 
 		if !self.applying {
-			let state = &mut *self.state.borrow_mut();
-			update_scroll_extents(state);
-			scroll_to_offsets(state);
+			let scrolled = {
+				let state = &mut *self.state.borrow_mut();
+				update_scroll_extents(state);
+				scroll_to_offsets(state)
+			};
+			self.report_scrolls(scrolled);
 		}
 	}
 
@@ -968,7 +1216,7 @@ impl NativeBackend for GtkBackend {
 		let rect = widget.rect;
 
 		if let Some(parent) = parent.and_then(|parent| state.widgets.get(&parent)) {
-			parent.content.position(&frame, rect);
+			parent.content().position(&frame, rect);
 		} else if let Some(host) = frame.parent().and_downcast::<Frame>() {
 			host.position(&frame, rect);
 		}
@@ -986,32 +1234,32 @@ impl NativeBackend for GtkBackend {
 		let frame = widget.frame.clone();
 		let rect = widget.rect;
 		let overlay = widget.overlay.is_some();
-		let Some(siblings) = state
-			.widgets
-			.get(&parent)
-			.map(|parent| parent.children.clone())
-		else {
+		let Some(siblings) = state.widgets.get(&parent).map(|parent| &parent.children) else {
 			return;
 		};
 		let index = index.min(siblings.len());
 		// An overlay's frame is in its own window, so the overlays before
 		// this child do not count towards where its frame goes.
-		let position = siblings[..index]
-			.iter()
-			.filter(|id| {
-				state
-					.widgets
-					.get(id)
-					.is_some_and(|widget| widget.overlay.is_none())
-			})
-			.count();
+		let position = if state.overlay_widgets == 0 {
+			index
+		} else {
+			siblings[..index]
+				.iter()
+				.filter(|id| {
+					state
+						.widgets
+						.get(id)
+						.is_some_and(|widget| widget.overlay.is_none())
+				})
+				.count()
+		};
 		let Some(parent) = state.widgets.get_mut(&parent) else {
 			return;
 		};
 		parent.children.insert(index, child);
 
 		if !overlay {
-			parent.content.put(&frame, rect, position, false);
+			parent.content().put(&frame, rect, position, false);
 		}
 
 		self.update_scroll_extents_if_unbatched(&state);
@@ -1029,13 +1277,27 @@ impl NativeBackend for GtkBackend {
 		let frame = widget.frame.clone();
 		// An overlay comes down now that it has no parent to show over.
 		let overlay = widget.overlay.clone();
+		// A subtree comes down children first. When the parent goes in the
+		// same batch, the child's frame goes with the parent's, and GTK takes
+		// the whole subtree off the screen at once instead of a frame at a
+		// time.
+		let with_parent = self.doomed.contains(&parent) && self.doomed.contains(&child);
 
 		if let Some(parent) = state.widgets.get_mut(&parent) {
-			parent.children.retain(|id| *id != child);
-
-			if overlay.is_none() {
-				parent.content.remove(&frame);
+			if let Some(index) = parent.children.iter().rposition(|id| *id == child) {
+				parent.children.remove(index);
 			}
+
+			if overlay.is_none()
+				&& !with_parent
+				&& let Some(content) = parent.content.get()
+			{
+				content.remove(&frame);
+			}
+		}
+
+		if with_parent && overlay.is_none() {
+			self.left_in_parent.insert(child);
 		}
 
 		if let Some(overlay) = overlay {
@@ -1055,13 +1317,32 @@ impl NativeBackend for GtkBackend {
 		let removed = {
 			let mut state = self.state.borrow_mut();
 			state.overlays.retain(|overlay| *overlay != id);
-			state.widgets.remove(&id)
+			let removed = state.widgets.remove(&id);
+			if removed
+				.as_ref()
+				.is_some_and(|widget| widget.overlay.is_some())
+			{
+				state.overlay_widgets = state.overlay_widgets.saturating_sub(1);
+			}
+			removed
 		};
 
 		if let Some(mut widget) = removed {
 			stop(&mut widget);
-			widget.frame.set_sensitive(false);
-			widget.frame.set_visible(false);
+			let left_in_parent = self.left_in_parent.remove(&id);
+
+			if Pool::takes(&widget) {
+				self.pool.pending.push((widget.kind, widget.frame.clone()));
+
+				if !self.applying {
+					self.pool.settle();
+				}
+			// A frame still in a tree would draw and take input until GTK
+			// dropped it; one out of every tree does neither.
+			} else if !left_in_parent && widget.frame.parent().is_some() {
+				widget.frame.set_sensitive(false);
+				widget.frame.set_visible(false);
+			}
 
 			if let Some(overlay) = widget.overlay.take() {
 				overlay.close();
@@ -1099,6 +1380,7 @@ impl NativeBackend for GtkBackend {
 			settings.set_gtk_application_prefer_dark_theme(dark);
 		}
 
+		restyle_all(&self.state.borrow());
 		self.refresh();
 	}
 }
@@ -1317,8 +1599,7 @@ fn top_overlay(state: &State, window: &gtk::Window) -> Option<NodeId> {
 			.get(id)
 			.and_then(|widget| widget.overlay.as_ref())
 			.and_then(Overlay::root)
-			.as_ref()
-			== Some(window)
+			.as_ref() == Some(window)
 	})
 }
 
@@ -1466,7 +1747,7 @@ fn update_vector_role(widget: &mut Widget) {
 	let control: gtk::Widget = crate::vector::Vector::new(role).upcast();
 	control
 		.style_context()
-		.add_provider(&widget.css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		.add_provider(widget.css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	widget.frame.remove(&widget.control);
 	widget
 		.frame
@@ -1492,39 +1773,44 @@ fn update_scroll_extents(state: &State) {
 			height = height.max(child.rect.y() + child.rect.height());
 		}
 		widget
-			.content
+			.content()
 			.set_extent(width.ceil() as i32, height.ceil() as i32);
 	}
 }
 
-/// Scrolls each scroll view that was given a new offset. GTK does not
-/// animate an adjustment, so an animated offset arrives at once.
-fn scroll_to_offsets(state: &mut State) {
-	for id in std::mem::take(&mut state.scrolls) {
-		let Some(widget) = state.widgets.get(&id) else {
-			continue;
+/// Scrolls each scroll view that was given a new offset, and returns the
+/// ones that moved at once. An animated offset moves over a quarter second,
+/// as on Android, and its scroll events arrive as it moves.
+fn scroll_to_offsets(state: &mut State) -> Vec<NodeId> {
+	let mut scrolled = std::mem::take(&mut state.scrolls);
+	scrolled.retain(|id| {
+		let Some(widget) = state.widgets.get(id) else {
+			return false;
 		};
 		let (Some(offset), Some(scroll)) = (
 			widget.props.scroll_offset,
 			widget.control.downcast_ref::<gtk::ScrolledWindow>(),
 		) else {
-			continue;
+			return false;
 		};
-		let (width, height) = widget.content.extent().unwrap_or_default();
-
-		for (adjustment, extent, value) in [
+		let (width, height) = widget.content().extent().unwrap_or_default();
+		let targets = [
 			(scroll.hadjustment(), width, offset.x),
 			(scroll.vadjustment(), height, offset.y),
-		] {
+		]
+		.map(|(adjustment, extent, value)| {
 			// The content's new extent reaches the adjustment when GTK next
 			// allocates. Until then the old one would stop the scroll short.
 			if adjustment.upper() < f64::from(extent) {
 				adjustment.set_upper(f64::from(extent));
 			}
 
-			adjustment.set_value(f64::from(value.max(0.0)));
-		}
-	}
+			(adjustment, f64::from(value.max(0.0)))
+		});
+
+		widget.content().scroll(targets, offset.animated)
+	});
+	scrolled
 }
 
 fn configure(widget: &Widget, _dark: Option<bool>) {
@@ -1556,15 +1842,25 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	) {
 		widget.frame.set_overflow(gtk::Overflow::Hidden);
 	}
-	let css = control_css(widget.kind, props);
-
-	if *widget.css_text.borrow() != css {
-		widget.css.load_from_data(&css);
-		widget.css_text.replace(css);
+	if !widget.styled.get() && needs_stylesheet(widget.kind, props) {
+		widget
+			.control
+			.style_context()
+			.add_provider(widget.css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		widget.styled.set(true);
 	}
 
-	if let Ok(label) = widget.control.clone().downcast::<gtk::Label>() {
-		configure_label(&label, props);
+	if widget.styled.get() {
+		let css = control_css(widget.kind, props);
+
+		if *widget.css_text.borrow() != css {
+			widget.css().load_from_data(&css);
+			widget.css_text.replace(css);
+		}
+	}
+
+	if let Some(text) = widget.control.downcast_ref::<crate::text::Text>() {
+		configure_text(text, props);
 	}
 
 	if let Ok(button) = widget.control.clone().downcast::<gtk::Button>()
@@ -1632,6 +1928,41 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	}
 
 	crate::accessibility::apply(&widget.control, props, widget.kind);
+}
+
+/// A scrolled window showing `content`, which draws only what is in view.
+fn scroll_view(content: &Frame) -> gtk::Widget {
+	let scroll = gtk::ScrolledWindow::new();
+	scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+	scroll.set_child(Some(content));
+
+	if let Some(viewport) = scroll.child().and_downcast::<gtk::Viewport>() {
+		content.draw_shown(&viewport);
+	}
+
+	scroll.upcast()
+}
+
+/// Whether a control needs its own stylesheet. Text sets its font and color
+/// itself. A view draws neither, and the surface has already copied its
+/// color and font to every element inside it. A view a plugin fills may
+/// hold GTK widgets of its own, which inherit its color only through CSS.
+fn needs_stylesheet(kind: NativeKind, props: &NativeProps) -> bool {
+	match kind {
+		NativeKind::Text
+		| NativeKind::TextRun
+		| NativeKind::View
+		| NativeKind::Modal
+		| NativeKind::Popover => false,
+		NativeKind::Custom(_)
+		| NativeKind::Scene3d
+		| NativeKind::Video
+		| NativeKind::Camera
+		| NativeKind::Map
+		| NativeKind::LivePhoto
+		| NativeKind::CanvistEditor => props.color.is_some(),
+		_ => true,
+	}
 }
 
 /// The application stylesheet for one control: its font and color, and the
@@ -1706,25 +2037,15 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 	css
 }
 
-fn configure_label(label: &gtk::Label, props: &NativeProps) {
-	label.set_text(props.text.as_deref().unwrap_or(""));
-	label.set_justify(match props.text_align.unwrap_or_default() {
-		TextAlign::Start => gtk::Justification::Left,
-		TextAlign::Center => gtk::Justification::Center,
-		TextAlign::End => gtk::Justification::Right,
+fn configure_text(text: &crate::text::Text, props: &NativeProps) {
+	let style = props.text_style();
+	text.set_content(crate::text::TextContent {
+		text: props.text.clone().unwrap_or_default(),
+		font: crate::measure::font_with_italic(style, props.italic.unwrap_or(false)),
+		line_height: style.line_height,
+		align: props.text_align.unwrap_or_default(),
+		color: props.color.map(crate::frame::rgba),
 	});
-	label.set_xalign(match props.text_align.unwrap_or_default() {
-		TextAlign::Start => 0.0,
-		TextAlign::Center => 0.5,
-		TextAlign::End => 1.0,
-	});
-
-	let attrs = gtk::pango::AttrList::new();
-	attrs.insert(gtk::pango::AttrFontDesc::new(
-		&crate::measure::font_with_italic(props.text_style(), props.italic.unwrap_or(false)),
-	));
-	label.set_attributes(Some(&attrs));
-	label.layout().set_auto_dir(false);
 }
 
 fn configure_button(button: &gtk::Button, props: &NativeProps) {
@@ -1851,13 +2172,11 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 		gtk::pango::Direction::Rtl => true,
 		gtk::pango::Direction::Ltr => false,
 
-		_ if entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) => {
-			entry
-				.display()
-				.default_seat()
-				.and_then(|seat| seat.keyboard())
-				.is_some_and(|keyboard| keyboard.direction() == gtk::pango::Direction::Rtl)
-		}
+		_ if entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) => entry
+			.display()
+			.default_seat()
+			.and_then(|seat| seat.keyboard())
+			.is_some_and(|keyboard| keyboard.direction() == gtk::pango::Direction::Rtl),
 
 		_ => rtl,
 	};
@@ -1884,7 +2203,9 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 
 	// Keyboard shape becomes the field's input purpose, where GTK has one:
 	// email, phone, URL, and the numeric family. Search has no distinct
-	// purpose and keeps the default.
+	// purpose and keeps the default. GTK has no date or time purpose or
+	// picker in an entry, so a date or time field is free text showing its
+	// ISO format as the placeholder.
 	if kind != NativeKind::PasswordInput {
 		let purpose = match props.keyboard {
 			Some(Keyboard::Email) => gtk::InputPurpose::Email,
@@ -1892,7 +2213,14 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 			Some(Keyboard::Url) => gtk::InputPurpose::Url,
 			Some(Keyboard::Number) => gtk::InputPurpose::Digits,
 			Some(Keyboard::Decimal) => gtk::InputPurpose::Number,
-			Some(Keyboard::Text | Keyboard::Search) | None => gtk::InputPurpose::FreeForm,
+			Some(
+				Keyboard::Text
+				| Keyboard::Search
+				| Keyboard::Date
+				| Keyboard::Time
+				| Keyboard::DateTime,
+			)
+			| None => gtk::InputPurpose::FreeForm,
 		};
 		entry.set_input_purpose(purpose);
 	}
@@ -1973,6 +2301,29 @@ fn configure_picture(picture: &gtk::Picture, props: &NativeProps) {
 	}
 }
 
+/// Whether a person can change this kind of control, so that its native state
+/// can differ from its props until the next refresh restores them.
+const fn holds_user_state(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::TextArea
+			| NativeKind::Switch
+			| NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+	)
+}
+
+/// Marks every widget for the next refresh to configure.
+fn restyle_all(state: &State) {
+	state
+		.restyle
+		.borrow_mut()
+		.extend(state.widgets.keys().copied());
+}
+
 fn interactive(state: &State, mut id: NodeId) -> bool {
 	loop {
 		let Some(widget) = state.widgets.get(&id) else {
@@ -2018,19 +2369,14 @@ fn emit(weak: &Weak<RefCell<State>>, flag: &Cell<bool>, id: NodeId, event: Nativ
 fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 	let weak = Rc::downgrade(state);
 	let flag = state.borrow().suppressed.clone();
+	let restyle = state.borrow().restyle.clone();
 	let weak_map = weak.clone();
 	let flag_map = flag.clone();
-	widget.frame.connect_map(move |_| {
-		if flag_map.get() {
-			return;
-		}
-		if let Some(state) = weak_map.upgrade() {
-			GtkBackend::refresh_state(&state);
-		}
-	});
-	let weak_map = weak.clone();
-	let flag_map = flag.clone();
-	widget.frame.connect_unmap(move |_| {
+	widget.frame.set_map_listener(move |_| {
+		// A widget mapped or unmapped while a batch applies is configured
+		// once the batch refreshes.
+		restyle.borrow_mut().insert(id);
+
 		if flag_map.get() {
 			return;
 		}
@@ -2443,5 +2789,379 @@ mod phase_tests {
 		assert_eq!(phase_of(EventType::TouchCancel), Some(PointerPhase::Cancel));
 		assert_eq!(phase_of(EventType::GrabBroken), Some(PointerPhase::Cancel));
 		assert_eq!(phase_of(EventType::Delete), None);
+	}
+}
+
+#[cfg(test)]
+mod gtk_tests {
+	use gtk::prelude::*;
+	use leptoskit_native::Color;
+	use leptoskit_native::Mutation;
+	use leptoskit_native::MutationList;
+	use leptoskit_native::NativeBackend;
+	use leptoskit_native::NativeKind;
+	use leptoskit_native::NativeProps;
+	use leptoskit_yoga::NodeId;
+	use leptoskit_yoga::Yoga;
+
+	use super::GtkBackend;
+	use crate::frame::Frame;
+
+	fn batch(backend: &mut GtkBackend, mutations: impl IntoIterator<Item = Mutation>) {
+		let mut list = MutationList::new();
+
+		for mutation in mutations {
+			list.push(mutation);
+		}
+
+		backend.apply(&list);
+	}
+
+	fn create(id: NodeId, kind: NativeKind, props: NativeProps) -> Mutation {
+		Mutation::Create {
+			id,
+			kind,
+			props: Box::new(props),
+		}
+	}
+
+	/// Takes `id`, `parent`'s child, down the way the surface does: off its
+	/// parent, then deleted.
+	fn remove(parent: NodeId, id: NodeId) -> [Mutation; 2] {
+		[
+			Mutation::RemoveChild { parent, child: id },
+			Mutation::Delete { id },
+		]
+	}
+
+	/// GTK runs on the thread that started it, so one test runs every
+	/// check that needs it.
+	#[test]
+	fn gtk_widgets() {
+		// GTK needs a display, which a plain `cargo test` may not have.
+		if gtk::init().is_err() {
+			return;
+		}
+
+		a_reused_frame_keeps_nothing_of_its_last_node();
+		a_scrolled_list_draws_the_rows_it_shows();
+		an_animated_scroll_moves_over_several_frames();
+	}
+
+	/// The frame a deleted node left behind serves the next node of its
+	/// kind, which shows nothing of what the first one set; a frame still
+	/// holding a child it could not give back is not reused.
+	fn a_reused_frame_keeps_nothing_of_its_last_node() {
+		let mut yoga = Yoga::new();
+		let [root, card, first, second, button, other] =
+			std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		// The card draws, so it keeps a view of its own: a view that only
+		// arranges its children has none.
+		let card_props = NativeProps {
+			background: Some(Color(0x00ff_00ff)),
+			..NativeProps::default()
+		};
+		let styled = NativeProps {
+			text: Some("First".into()),
+			opacity: Some(0.5),
+			hidden: Some(true),
+			enabled: Some(false),
+			corner_radius: Some(4.0),
+			background: Some(Color(0xff00_00ff)),
+			..NativeProps::default()
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(card, NativeKind::View, card_props.clone()),
+				create(first, NativeKind::Text, styled),
+				Mutation::InsertChild {
+					parent: root,
+					child: card,
+					index: 0,
+				},
+				Mutation::InsertChild {
+					parent: card,
+					child: first,
+					index: 0,
+				},
+			],
+		);
+		let card_frame = backend.view(card).expect("the card has a frame");
+		let text_frame = backend.view(first).expect("the text has a frame");
+
+		// The card and its text come down together, children first.
+		let mut down = remove(card, first).to_vec();
+		down.extend(remove(root, card));
+		batch(&mut backend, down);
+		assert!(text_frame.parent().is_none(), "a kept frame is in no tree");
+		assert!(card_frame.first_child().is_none(), "a kept view is empty");
+
+		batch(
+			&mut backend,
+			[
+				create(card, NativeKind::View, card_props.clone()),
+				create(
+					second,
+					NativeKind::Text,
+					NativeProps {
+						text: Some("Second".into()),
+						..NativeProps::default()
+					},
+				),
+				Mutation::InsertChild {
+					parent: root,
+					child: card,
+					index: 0,
+				},
+				Mutation::InsertChild {
+					parent: card,
+					child: second,
+					index: 0,
+				},
+			],
+		);
+		assert_eq!(backend.view(card), Some(card_frame.clone()));
+		let reused = backend.view(second).expect("the second text has a frame");
+		assert_eq!(
+			reused, text_frame,
+			"the second text reuses the first one's frame"
+		);
+		assert_eq!(reused.parent(), Some(card_frame.clone()));
+		assert!((reused.opacity() - 1.0).abs() < f64::EPSILON);
+		assert!(reused.is_visible());
+		assert!(reused.is_sensitive());
+		assert!(
+			!reused
+				.css_classes()
+				.iter()
+				.any(|class| class.starts_with("leptoskit-corner")),
+			"the first text's corners went with it"
+		);
+		let frame = reused
+			.downcast_ref::<Frame>()
+			.expect("a text frame is a frame");
+		assert_eq!(frame.props().text.as_deref(), Some("Second"));
+		assert_eq!(frame.props().background, None);
+
+		// A button's frame is not kept, so the card holding it is not either.
+		batch(
+			&mut backend,
+			[
+				create(button, NativeKind::Button, NativeProps::default()),
+				Mutation::InsertChild {
+					parent: card,
+					child: button,
+					index: 1,
+				},
+			],
+		);
+		let mut down = remove(card, second).to_vec();
+		down.extend(remove(card, button));
+		down.extend(remove(root, card));
+		batch(&mut backend, down);
+		batch(
+			&mut backend,
+			[create(other, NativeKind::View, NativeProps::default())],
+		);
+		assert_ne!(backend.view(other), Some(card_frame));
+	}
+
+	fn layout(id: NodeId, y: f32, height: f32) -> Mutation {
+		Mutation::UpdateLayout {
+			id,
+			x: 0.0,
+			y,
+			width: 200.0,
+			height,
+		}
+	}
+
+	/// The color of row `index` of the scrolled list.
+	fn row_color(index: usize) -> Color {
+		Color(0x2040_00ff | ((index as u32 * 6) << 24))
+	}
+
+	/// Runs GTK until `window` paints again, then renders `root`'s pixels.
+	fn painted(backend: &GtkBackend, window: &gtk::Window, root: NodeId) -> gtk::gdk::Texture {
+		let clock = window
+			.frame_clock()
+			.expect("a shown window has a frame clock");
+		let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+		let handler = clock.connect_after_paint({
+			let painted = painted.clone();
+			move |_| painted.set(true)
+		});
+		clock.request_phase(gtk::gdk::FrameClockPhase::AFTER_PAINT);
+		let context = gtk::glib::MainContext::default();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+		while !painted.get() {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the window paints within ten seconds"
+			);
+			context.iteration(false);
+		}
+
+		clock.disconnect(handler);
+		let png = backend.snapshot_png(root).expect("the root renders");
+		gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(png)).expect("a PNG")
+	}
+
+	/// The pixel at (`x`, `y`) of `texture`, as `0xRRGGBBAA`.
+	fn pixel(texture: &gtk::gdk::Texture, x: usize, y: usize) -> u32 {
+		let width = texture.width() as usize;
+		let mut data = vec![0; width * texture.height() as usize * 4];
+		texture.download(&mut data, width * 4);
+		// Downloaded as premultiplied BGRA in native byte order.
+		let at = (y * width + x) * 4;
+		u32::from_be_bytes([data[at + 2], data[at + 1], data[at], data[at + 3]])
+	}
+
+	/// A scroll view's content draws only the rows near what it shows, and
+	/// draws again when it scrolls, so a row scrolled into view is never
+	/// blank.
+	fn a_scrolled_list_draws_the_rows_it_shows() {
+		const ROWS: usize = 40;
+		let mut yoga = Yoga::new();
+		let scroll = yoga.create_node();
+		let column = yoga.create_node();
+		let rows: Vec<NodeId> = (0..ROWS).map(|_| yoga.create_node()).collect();
+		let mut backend = GtkBackend::new();
+		let mut mutations = vec![
+			create(scroll, NativeKind::ScrollView, NativeProps::default()),
+			create(column, NativeKind::View, NativeProps::default()),
+			Mutation::InsertChild {
+				parent: scroll,
+				child: column,
+				index: 0,
+			},
+			layout(scroll, 0.0, 100.0),
+			layout(column, 0.0, 50.0 * ROWS as f32),
+		];
+
+		for (index, row) in rows.iter().enumerate() {
+			mutations.push(create(
+				*row,
+				NativeKind::View,
+				NativeProps {
+					background: Some(row_color(index)),
+					..NativeProps::default()
+				},
+			));
+			mutations.push(Mutation::InsertChild {
+				parent: column,
+				child: *row,
+				index,
+			});
+			mutations.push(layout(*row, 50.0 * index as f32, 50.0));
+		}
+
+		batch(&mut backend, mutations);
+		let window = backend
+			.open_window(scroll, "scroll", 200, 100)
+			.expect("the scroll view opens");
+		window.present();
+		let texture = painted(&backend, &window, scroll);
+		assert_eq!(pixel(&texture, 100, 25), row_color(0).0);
+
+		let adjustment = backend
+			.control(scroll)
+			.and_downcast::<gtk::ScrolledWindow>()
+			.expect("a scroll view is a scrolled window")
+			.vadjustment();
+
+		// The last two rows fill the last page.
+		for row in [20, 38, 7] {
+			adjustment.set_value(50.0 * row as f64);
+			let texture = painted(&backend, &window, scroll);
+			assert_eq!(
+				pixel(&texture, 100, 25),
+				row_color(row).0,
+				"row {row} shows once scrolled to"
+			);
+		}
+
+		window.destroy();
+	}
+
+	/// An animated offset carries the content there over several frames, as
+	/// on the other platforms, rather than in one.
+	#[expect(
+		clippy::field_reassign_with_default,
+		reason = "the offset is a rare prop, which a struct literal cannot name"
+	)]
+	fn an_animated_scroll_moves_over_several_frames() {
+		let mut yoga = Yoga::new();
+		let scroll = yoga.create_node();
+		let column = yoga.create_node();
+		let mut backend = GtkBackend::new();
+		batch(
+			&mut backend,
+			[
+				create(scroll, NativeKind::ScrollView, NativeProps::default()),
+				create(column, NativeKind::View, NativeProps::default()),
+				Mutation::InsertChild {
+					parent: scroll,
+					child: column,
+					index: 0,
+				},
+				layout(scroll, 0.0, 100.0),
+				layout(column, 0.0, 2_000.0),
+			],
+		);
+		let window = backend
+			.open_window(scroll, "scroll", 200, 100)
+			.expect("the scroll view opens");
+		window.present();
+		let scrolled = backend
+			.control(scroll)
+			.and_downcast::<gtk::ScrolledWindow>()
+			.expect("a scroll view is a scrolled window");
+		let adjustment = scrolled.vadjustment();
+		let context = gtk::glib::MainContext::default();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+		// A scroll view off screen has no frames to animate over.
+		while !scrolled.is_mapped() {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the scroll view shows"
+			);
+			context.iteration(false);
+		}
+
+		let mut props = NativeProps::default();
+		props.scroll_offset = Some(leptoskit_native::ScrollOffset::new(0.0, 1_000.0).animated());
+		batch(
+			&mut backend,
+			[Mutation::UpdateProps {
+				id: scroll,
+				props: Box::new(props),
+			}],
+		);
+		assert!(
+			adjustment.value() < 1.0,
+			"an animated scroll starts where it was"
+		);
+
+		let mut between = false;
+
+		while (adjustment.value() - 1_000.0).abs() > 0.5 {
+			assert!(
+				std::time::Instant::now() < deadline,
+				"the scroll stopped at {}",
+				adjustment.value()
+			);
+			context.iteration(false);
+			between |= adjustment.value() > 1.0 && adjustment.value() < 999.0;
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+
+		assert!(between, "the scroll showed no offset between its ends");
+		window.destroy();
 	}
 }

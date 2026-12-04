@@ -324,13 +324,11 @@ impl Backend for Retreat {
 				pose,
 				projection: Projection::Fov(Fov::symmetric(1.0, 1.0)),
 			}],
-			camera_image: camera.then(|| {
-				CameraImage {
-					width: 4,
-					height: 4,
-					display_transform: IDENTITY_AFFINE,
-					pixels: grey(),
-				}
+			camera_image: camera.then(|| CameraImage {
+				width: 4,
+				height: 4,
+				display_transform: IDENTITY_AFFINE,
+				pixels: grey(),
 			}),
 			camera_intrinsics: camera.then(intrinsics),
 			depth: measured.then(|| wall(1.0, IDENTITY_AFFINE)),

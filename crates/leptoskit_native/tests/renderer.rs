@@ -138,6 +138,113 @@ fn removed_children_are_deleted() {
 	);
 }
 
+/// What the last commit did to the tree's structure: widgets created,
+/// deleted, taken out, and put in.
+fn structure(surface: &NativeSurface<HeadlessBackend>) -> [usize; 4] {
+	let log = surface.backend().log();
+	let count =
+		|matches: fn(&Mutation) -> bool| log.iter().filter(|mutation| matches(mutation)).count();
+	[
+		count(|mutation| matches!(mutation, Mutation::Create { .. })),
+		count(|mutation| matches!(mutation, Mutation::Delete { .. })),
+		count(|mutation| matches!(mutation, Mutation::RemoveChild { .. })),
+		count(|mutation| matches!(mutation, Mutation::InsertChild { .. })),
+	]
+}
+
+/// The texts under the root, in committed order.
+fn committed_texts(surface: &NativeSurface<HeadlessBackend>) -> Vec<String> {
+	let root = surface.root().expect("committed");
+	surface
+		.children(root)
+		.iter()
+		.map(|&row| {
+			let text = surface.children(row).first().map_or(row, |&text| text);
+			surface.props(text).text.clone().unwrap_or_default()
+		})
+		.collect()
+}
+
+#[test]
+fn keyed_children_move_instead_of_rewriting_their_neighbours() {
+	let list = |rows: &[u32]| {
+		Element::view().children(rows.iter().map(|&row| {
+			Element::view()
+				.key(row)
+				.child(Element::text(format!("Row {row}")))
+		}))
+	};
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root(&list(&[1, 2, 3, 4]));
+	surface.backend_mut().clear();
+
+	// The last row moves to the top: one widget comes out and goes back in,
+	// and no row's text is sent again.
+	surface.set_root(&list(&[4, 1, 2, 3]));
+	assert_eq!(structure(&surface), [0, 0, 1, 1]);
+	assert!(
+		!surface
+			.backend()
+			.log()
+			.iter()
+			.any(|mutation| matches!(mutation, Mutation::UpdateProps { .. }))
+	);
+	assert_eq!(
+		committed_texts(&surface),
+		["Row 4", "Row 1", "Row 2", "Row 3"]
+	);
+
+	// Without recycling, a row that left is deleted and one that arrived is
+	// created.
+	surface.backend_mut().clear();
+	surface.set_root(&list(&[1, 2, 3, 5]));
+	assert_eq!(
+		structure(&surface)[..2],
+		[2, 2],
+		"row 5 and its text created, row 4 deleted"
+	);
+	assert_eq!(
+		committed_texts(&surface),
+		["Row 1", "Row 2", "Row 3", "Row 5"]
+	);
+}
+
+#[test]
+fn a_recycling_list_scrolls_without_creating_widgets() {
+	let window = |first: u32| {
+		Element::view()
+			.recycle_children()
+			.children((first..first + 4).map(|row| {
+				Element::view()
+					.key(row)
+					.child(Element::text(format!("Row {row}")))
+			}))
+	};
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root(&window(0));
+	surface.backend_mut().clear();
+
+	// Row 0 scrolls out and row 4 in: row 0's widgets move to the end and
+	// show row 4; rows 1 to 3 stay where they are.
+	surface.set_root(&window(1));
+	assert_eq!(structure(&surface), [0, 0, 1, 1]);
+	assert_eq!(
+		committed_texts(&surface),
+		["Row 1", "Row 2", "Row 3", "Row 4"]
+	);
+
+	// A jump rewrites every row in place.
+	surface.backend_mut().clear();
+	surface.set_root(&window(900));
+	assert_eq!(structure(&surface), [0, 0, 0, 0]);
+	assert_eq!(
+		committed_texts(&surface),
+		["Row 900", "Row 901", "Row 902", "Row 903"]
+	);
+}
+
 #[test]
 fn press_events_reach_handlers_and_bubble() {
 	let presses = Arc::new(AtomicUsize::new(0));
@@ -361,7 +468,7 @@ fn kind_change_replaces_the_node_once_in_its_slot() {
 			Mutation::Create {
 				id: image,
 				kind: NativeKind::Image,
-				props: surface.props(image).clone(),
+				props: Box::new(surface.props(image).clone()),
 			},
 			Mutation::InsertChild {
 				parent: root,
@@ -549,6 +656,63 @@ fn color_change_does_not_remeasure_text() {
 			.iter()
 			.any(|mutation| matches!(mutation, Mutation::UpdateProps { .. }))
 	);
+}
+
+#[test]
+fn a_label_that_keeps_its_measured_width_is_measured_once() {
+	// A list row: a badge beside a column that shrinks to its labels, so each
+	// label is offered the row's width and then the column's, which is the
+	// widest label's measured width.
+	let title = "Item 42";
+	let body = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll";
+	let row = Element::view()
+		.with_style(|style| {
+			style.flex_direction = FlexDirection::Row;
+			style.align_items = Align::FlexStart;
+		})
+		.child(Element::view().with_style(|style| {
+			style.width = Dimension::Points(32.0);
+			style.height = Dimension::Points(32.0);
+		}))
+		.child(
+			Element::view()
+				.with_style(|style| style.align_items = Align::FlexStart)
+				.child(Element::text(title))
+				.child(Element::text(body)),
+		);
+	let measurements = Arc::new(AtomicUsize::new(0));
+	let backend = HeadlessBackend::new()
+		.with_text_measurer(Arc::new(CountingMeasurer(Arc::clone(&measurements))));
+	let mut surface = NativeSurface::new(backend);
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root(&row);
+
+	assert_eq!(
+		measurements.load(Ordering::SeqCst),
+		2,
+		"one measurement per label"
+	);
+
+	let root = surface.root().expect("root");
+	let column = surface.children(root)[1];
+
+	for (label, text) in surface.children(column).iter().zip([title, body]) {
+		let frame = surface.frame(*label).expect("label frame");
+		let measured = ApproxTextMeasurer::new().measure(
+			text,
+			TextStyle::default(),
+			Size::new(
+				AvailableSpace::Definite(frame.width),
+				AvailableSpace::MaxContent,
+			),
+		);
+
+		assert_eq!(
+			(frame.width, frame.height),
+			(measured.width, measured.height),
+			"{text}"
+		);
+	}
 }
 
 #[test]

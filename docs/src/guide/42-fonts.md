@@ -27,12 +27,10 @@ use leptoskit::prelude::*;
 
 #[component]
 pub fn Title() -> impl IntoView {
-	view! {
-		<View class="font-[var(--hand)]">
-			<Text class="text-3xl font-bold">"Reap the dead market"</Text>
-			<Button class="italic">"Hunt"</Button>
-		</View>
-	}
+	View()
+		.class("font-[var(--hand)]")
+		.child(Text("Reap the dead market").class("text-3xl font-bold"))
+		.child(Button("Hunt").class("italic"))
 }
 ```
 

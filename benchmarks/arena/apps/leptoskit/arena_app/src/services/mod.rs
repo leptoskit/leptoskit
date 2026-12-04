@@ -217,14 +217,9 @@ impl Arena {
 	///
 	/// A phase is a value the header follows, not a screen: the header binds
 	/// the beacon's colour and its label, so writing the signal is the whole
-	/// change. The native host settles bound values after the turn; the
-	/// browser renders again.
+	/// change. The native host settles bound values after the turn, and the
+	/// browser rewrites the two nodes.
 	pub fn set_phase(&self, phase: Phase) {
 		self.read().phase.set(phase);
-
-		#[cfg(not(feature = "native"))]
-		if let Some(notify) = &self.on_change {
-			notify();
-		}
 	}
 }

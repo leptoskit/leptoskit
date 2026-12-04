@@ -30,6 +30,26 @@ const policy: Policy = {
 		warn: { percent: 10, absolute: 100 },
 		fail: { percent: 30, absolute: 500 },
 	},
+	count: {
+		warn: { percent: 10, absolute: 1000 },
+		fail: { percent: 25, absolute: 5000 },
+	},
+	latency: {
+		warn: { percent: 10, absolute: 0.05 },
+		fail: { percent: 25, absolute: 0.25 },
+	},
+	tail: {
+		warn: { percent: 25, absolute: 0.5 },
+		fail: { percent: 60, absolute: 2 },
+	},
+	instructions: {
+		warn: { percent: 2, absolute: 10_000 },
+		fail: { percent: 10, absolute: 50_000 },
+	},
+	gate: {
+		warn: { percent: 0, absolute: 1 },
+		fail: { percent: 0, absolute: 1 },
+	},
 };
 
 Deno.test("each change cell is marked with its direction", () => {

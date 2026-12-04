@@ -39,16 +39,23 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 
+use crate::Activity;
+use crate::ActivityQuery;
+use crate::AddEmail;
 use crate::AddPasskey;
 use crate::Auth;
 use crate::AuthError;
+use crate::ConfirmEmail;
 use crate::ContinueProvider;
 use crate::Device;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::IdentityInfo;
 use crate::LinkWallet;
+use crate::MakeEmailPrimary;
 use crate::MergeAccounts;
 use crate::MergeOffer;
 use crate::MfaStatus;
@@ -64,6 +71,7 @@ use crate::ProviderOutcome;
 use crate::PublicSession;
 use crate::RecoveryCodes;
 use crate::RefreshTokens;
+use crate::RemoveEmail;
 use crate::RemovePasskey;
 use crate::RenamePasskey;
 use crate::RequestInfo;
@@ -97,6 +105,10 @@ use crate::WalletProof;
 use crate::WalletSettings;
 use crate::WalletSignIn;
 use crate::WalletSignInStart;
+
+/// How long a browser keeps its device cookie, in seconds: 400 days, the
+/// longest browsers keep any cookie.
+const DEVICE_COOKIE_AGE: u64 = 400 * 24 * 60 * 60;
 
 /// What the session layer learned about a request, as a request
 /// extension.
@@ -162,6 +174,13 @@ impl Auth {
 	/// | `POST /auth/sessions/revoke`         | ends one of them ([`RevokeSession`])                |
 	/// | `POST /auth/sessions/revoke-others`  | ends all but the current one                       |
 	/// | `POST /auth/sessions/revoke-all`     | ends every one, the current one included           |
+	/// | `GET /auth/emails`                   | the account's addresses ([`EmailInfo`])             |
+	/// | `POST /auth/emails`                  | emails a code to add one ([`AddEmail`])             |
+	/// | `POST /auth/emails/confirm`          | adds it with the code ([`ConfirmEmail`])            |
+	/// | `POST /auth/emails/primary`          | sends the mail to another ([`MakeEmailPrimary`])    |
+	/// | `POST /auth/emails/remove`           | removes one ([`RemoveEmail`])                       |
+	/// | `GET /auth/activity`                 | what happened lately ([`Activity`])                 |
+	/// | `POST /auth/account/delete`          | deletes the account, after step-up                 |
 	/// | `POST /auth/second-factor`           | finishes signing in ([`SecondFactorCode`])          |
 	/// | `GET /auth/mfa`                      | the account's second factors ([`MfaStatus`])        |
 	/// | `POST /auth/step-up`                 | confirms it's still them ([`FactorCode`])           |
@@ -223,6 +242,12 @@ impl Auth {
 			.route("/auth/sessions/revoke", post(revoke))
 			.route("/auth/sessions/revoke-others", post(revoke_others))
 			.route("/auth/sessions/revoke-all", post(revoke_all))
+			.route("/auth/emails", get(emails).post(add_email))
+			.route("/auth/emails/confirm", post(confirm_email))
+			.route("/auth/emails/primary", post(make_email_primary))
+			.route("/auth/emails/remove", post(remove_email))
+			.route("/auth/activity", get(activity))
+			.route("/auth/account/delete", post(delete_account))
 			.route("/auth/second-factor", post(second_factor))
 			.route("/auth/mfa", get(mfa))
 			.route("/auth/step-up", post(step_up))
@@ -337,8 +362,14 @@ impl Auth {
 	}
 
 	fn request_info_from(&self, headers: &HeaderMap, peer: Option<SocketAddr>) -> RequestInfo {
+		let ip = self.client_ip(headers, peer);
 		RequestInfo {
-			ip: self.client_ip(headers, peer),
+			ip,
+			place: self
+				.inner
+				.locate
+				.as_ref()
+				.and_then(|locate| locate.locate(ip, headers)),
 			user_agent: headers
 				.get(header::USER_AGENT)
 				.and_then(|agent| agent.to_str().ok())
@@ -351,6 +382,7 @@ impl Auth {
 			},
 
 			device_name: None,
+			device_key: cookie(headers, self.device_cookie_name()),
 		}
 	}
 
@@ -366,7 +398,7 @@ impl Auth {
 		let token = bearer.or_else(|| cookie(parts_headers, self.cookie_name()));
 
 		let resolved = match &token {
-			Some(token) => self.resolve_session(token).await?,
+			Some(token) => self.resolve_session(token, Some(&request)).await?,
 			None => None,
 		};
 
@@ -471,6 +503,16 @@ impl Auth {
 		}
 	}
 
+	/// The cookie that keeps a browser's device key across its sign-ins,
+	/// so a new browser can be told apart: `__Host-device` when secure.
+	fn device_cookie_name(&self) -> &'static str {
+		if self.secure() {
+			"__Host-device"
+		} else {
+			"device"
+		}
+	}
+
 	/// The cookie that carries the second step of signing in, for five
 	/// minutes: `__Host-second-factor` when secure.
 	fn second_factor_cookie_name(&self) -> &'static str {
@@ -514,6 +556,12 @@ impl Auth {
 	pub(crate) fn session_cookie(&self, token: &SessionToken) -> HeaderValue {
 		let max_age = self.inner.sessions.absolute.as_secs();
 		self.cookie(token.expose(), max_age)
+	}
+
+	/// The device cookie for `key`, for as long as browsers keep a cookie:
+	/// 400 days.
+	fn device_cookie(&self, key: &SessionToken) -> HeaderValue {
+		self.named_cookie(self.device_cookie_name(), key.expose(), DEVICE_COOKIE_AGE)
 	}
 
 	/// A `Set-Cookie` value that removes the session cookie, for a route
@@ -604,6 +652,7 @@ impl Auth {
 	/// the cookie.
 	fn signed_in_response(&self, sign_in: SignIn) -> Response {
 		let tokens = sign_in.tokens();
+		let device_key = sign_in.device_key.clone();
 		let cookie = tokens
 			.is_none()
 			.then(|| self.session_cookie(&sign_in.token));
@@ -616,6 +665,12 @@ impl Auth {
 
 		if let Some(cookie) = cookie {
 			response.headers_mut().insert(header::SET_COOKIE, cookie);
+		}
+
+		if let Some(key) = &device_key {
+			response
+				.headers_mut()
+				.append(header::SET_COOKIE, self.device_cookie(key));
 		}
 
 		response
@@ -787,6 +842,9 @@ impl AuthError {
 			Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
 			Self::PasskeyFailed => (StatusCode::BAD_REQUEST, "passkey_failed"),
 			Self::LastSignInMethod => (StatusCode::CONFLICT, "last_sign_in_method"),
+			Self::AlreadyAdded => (StatusCode::CONFLICT, "already_added"),
+			Self::PrimaryEmail => (StatusCode::CONFLICT, "primary_email"),
+			Self::EmailInUse => (StatusCode::CONFLICT, "email_in_use"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
 			Self::UnknownProvider => (StatusCode::NOT_FOUND, "unknown_provider"),
@@ -798,6 +856,7 @@ impl AuthError {
 			Self::UnknownWallet => (StatusCode::NOT_FOUND, "unknown_wallet"),
 			Self::ProofRequired => (StatusCode::FORBIDDEN, "proof_required"),
 			Self::MergeConflict(_) => (StatusCode::CONFLICT, "merge_conflict"),
+			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
@@ -1039,6 +1098,75 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 	}
 }
 
+async fn emails(State(auth): State<Auth>, me: SignedIn) -> Result<Json<Vec<EmailInfo>>, AuthError> {
+	Ok(Json(auth.emails(me.account).await?))
+}
+
+async fn add_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<AddEmail>,
+) -> Result<StatusCode, AuthError> {
+	auth.add_email(&me, &body.email, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn confirm_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<ConfirmEmail>,
+) -> Result<Json<EmailConfirmed>, AuthError> {
+	Ok(Json(
+		auth.confirm_email(&me, &body.email, &body.code, &request)
+			.await?,
+	))
+}
+
+async fn make_email_primary(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<MakeEmailPrimary>,
+) -> Result<StatusCode, AuthError> {
+	auth.make_email_primary(&me, body.id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<RemoveEmail>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_email(&me, body.id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn activity(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Query(query): Query<ActivityQuery>,
+) -> Result<Json<Vec<Activity>>, AuthError> {
+	Ok(Json(auth.activity(me.account, query.before).await?))
+}
+
+/// Deletes the signed-in person's account, and forgets this browser's
+/// session cookie.
+async fn delete_account(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+) -> Result<Response, AuthError> {
+	auth.delete_own_account(&me, &request).await?;
+	let mut response = StatusCode::NO_CONTENT.into_response();
+	response
+		.headers_mut()
+		.insert(header::SET_COOKIE, auth.cleared_cookie());
+	Ok(response)
+}
+
 async fn send_code(
 	State(auth): State<Auth>,
 	request: RequestInfo,
@@ -1256,11 +1384,9 @@ async fn session(
 	Extension(current): Extension<CurrentSession>,
 ) -> Result<Json<SessionResponse>, AuthError> {
 	let session = match current.signed_in.or(current.enrolling) {
-		Some(me) => {
-			Session::find(&auth.inner.db, me.session)
-				.await?
-				.map(PublicSession::from)
-		}
+		Some(me) => Session::find(&auth.inner.db, me.session)
+			.await?
+			.map(PublicSession::from),
 		None => None,
 	};
 
@@ -1367,11 +1493,21 @@ async fn mailbox(State(auth): State<Auth>) -> Html<String> {
 	for mail in messages.iter().rev() {
 		let _ = write!(
 			page,
-			"<article><p><strong>To:</strong> {}</p><h2>{}</h2><pre>{}</pre></article>",
+			"<article><p><strong>To:</strong> {}</p><h2>{}</h2><pre>{}</pre>",
 			escape(&mail.to),
 			escape(&mail.subject),
 			escape(&mail.text)
 		);
+		if let Some(html) = &mail.html {
+			let _ = write!(
+				page,
+				"<details><summary>HTML preview</summary><iframe sandbox=\"\" \
+				 style=\"width:100%;min-height:520px;border:1px solid #ddd;border-radius:8px\" \
+				 srcdoc=\"{}\"></iframe></details>",
+				escape(html)
+			);
+		}
+		page.push_str("</article>");
 	}
 
 	Html(page)
@@ -1665,6 +1801,54 @@ impl Auth {
 		Ok(response)
 	}
 
+	/// Starts signing in with `provider` as `options` ask, and sends the
+	/// browser there: a `303 See Other` to the provider's authorization
+	/// page, with the same `HttpOnly` cookie `POST /auth/oauth/start` sets
+	/// to bind the flow to this browser. For a route of the app's own that
+	/// starts a sign-in by a link or a redirect, such as one asking for a
+	/// fresh sign-in with
+	/// [`ProviderOptions::fresh`](crate::ProviderOptions::fresh)
+	/// before a dangerous action. The provider comes back to
+	/// `/auth/callback/{provider}`, which returns to `redirect_to` with how
+	/// the sign-in ended in its query, as any provider sign-in does.
+	///
+	/// Each call spends one of the browser's sign-in attempts and replaces
+	/// the cookie of any sign-in it's in the middle of, so the route should
+	/// answer only the app's own pages, never a link or form on another
+	/// site: refuse a `Sec-Fetch-Site` other than `same-origin` or `none`,
+	/// or, without one, an `Origin` or `Referer` that isn't the app's.
+	///
+	/// # Errors
+	///
+	/// As [`Auth::start_provider_with`].
+	#[cfg(feature = "oauth")]
+	pub async fn provider_sign_in_redirect(
+		&self,
+		provider: &str,
+		redirect_to: Option<&str>,
+		options: crate::ProviderOptions,
+		request: &RequestInfo,
+	) -> Result<Response, AuthError> {
+		let request = RequestInfo {
+			transport: Transport::Cookie,
+			..request.clone()
+		};
+		let start = self
+			.start_provider_with(provider, None, redirect_to, options, &request)
+			.await?;
+		let location = HeaderValue::from_str(&start.url)
+			.map_err(|_| AuthError::Config(format!("`{provider}` has a bad authorization URL")))?;
+		let mut response = StatusCode::SEE_OTHER.into_response();
+		let headers = response.headers_mut();
+		headers.insert(header::LOCATION, location);
+		headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+		headers.insert(
+			header::SET_COOKIE,
+			self.named_cookie(self.provider_cookie_name(), start.binding.expose(), 600),
+		);
+		Ok(response)
+	}
+
 	#[cfg(not(feature = "oauth"))]
 	#[allow(clippy::unused_async, reason = "it stands in for the provider flow")]
 	async fn provider_redirect(
@@ -1764,8 +1948,10 @@ impl Auth {
 			}
 		};
 
+		let mut device_key = None;
 		let (outcome, cookie) = match result {
 			crate::ProviderResult::SignedIn(sign_in) => {
+				device_key = sign_in.device_key;
 				(
 					ProviderOutcome::SignedIn,
 					Some(self.session_cookie(&sign_in.token)),
@@ -1793,6 +1979,12 @@ impl Auth {
 
 		if let Some(cookie) = cookie {
 			response.headers_mut().append(header::SET_COOKIE, cookie);
+		}
+
+		if let Some(key) = &device_key {
+			response
+				.headers_mut()
+				.append(header::SET_COOKIE, self.device_cookie(key));
 		}
 
 		// A sign-up waiting for the person's choice still needs the binding.
@@ -2009,13 +2201,11 @@ impl Auth {
 					}),
 				}
 			}
-			crate::ProviderResult::Outcome(outcome) => {
-				ProviderFinished {
-					outcome,
-					signed_in: None,
-					second_factor: None,
-				}
-			}
+			crate::ProviderResult::Outcome(outcome) => ProviderFinished {
+				outcome,
+				signed_in: None,
+				second_factor: None,
+			},
 		};
 
 		Ok(Json(finished))
@@ -2354,6 +2544,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(clippy::too_many_lines, reason = "one row for each error")]
 	fn every_error_has_a_stable_code_and_an_http_status() {
 		use std::time::Duration;
 
@@ -2422,6 +2613,17 @@ mod tests {
 				StatusCode::CONFLICT,
 				"last_sign_in_method",
 			),
+			(
+				AuthError::AlreadyAdded,
+				StatusCode::CONFLICT,
+				"already_added",
+			),
+			(
+				AuthError::PrimaryEmail,
+				StatusCode::CONFLICT,
+				"primary_email",
+			),
+			(AuthError::EmailInUse, StatusCode::CONFLICT, "email_in_use"),
 			(AuthError::NotFound, StatusCode::NOT_FOUND, "not_found"),
 			(
 				AuthError::InvalidName,

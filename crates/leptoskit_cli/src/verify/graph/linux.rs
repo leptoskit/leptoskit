@@ -186,7 +186,7 @@ fn libraries(file: &mut std::fs::File, segments: &[Segment]) -> Result<Vec<Strin
 		return Ok(Vec::new());
 	};
 	ensure!(
-		dynamic.size <= 65536 && dynamic.size % 16 == 0,
+		dynamic.size <= 65536 && dynamic.size.is_multiple_of(16),
 		"invalid ELF dynamic table"
 	);
 	let mut table = None;

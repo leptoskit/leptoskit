@@ -262,13 +262,11 @@ impl Idp {
 				allowed(GrantType::ClientCredentials)?;
 				self.exchange_client_credentials(request, &client).await
 			}
-			Some(_) => {
-				Err(IdpError::oauth(
-					"unsupported_grant_type",
-					"supported: authorization_code, refresh_token, client_credentials, and the \
+			Some(_) => Err(IdpError::oauth(
+				"unsupported_grant_type",
+				"supported: authorization_code, refresh_token, client_credentials, and the \
 					 device flow",
-				))
-			}
+			)),
 			None => Err(IdpError::invalid_request("grant_type is missing")),
 		}
 	}

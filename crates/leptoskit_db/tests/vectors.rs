@@ -172,28 +172,24 @@ fn measured(distance: VectorDistance, left: &NewMeasure, right: &NewMeasure) -> 
 	let (a, b) = (floats(left), floats(right));
 
 	match distance {
-		VectorDistance::L2 => {
-			a.iter()
-				.zip(&b)
-				.map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
-				.sum::<f64>()
-				.sqrt()
-		}
+		VectorDistance::L2 => a
+			.iter()
+			.zip(&b)
+			.map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
+			.sum::<f64>()
+			.sqrt(),
 		VectorDistance::Cosine => 1.0 - dot(&a, &b) / (dot(&a, &a).sqrt() * dot(&b, &b).sqrt()),
 		VectorDistance::InnerProduct => -dot(&a, &b),
-		VectorDistance::L1 => {
-			a.iter()
-				.zip(&b)
-				.map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
-				.sum()
-		}
-		VectorDistance::Hamming => {
-			bits(left)
-				.iter()
-				.zip(bits(right))
-				.map(|(a, b)| f64::from((a ^ b).count_ones()))
-				.sum()
-		}
+		VectorDistance::L1 => a
+			.iter()
+			.zip(&b)
+			.map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
+			.sum(),
+		VectorDistance::Hamming => bits(left)
+			.iter()
+			.zip(bits(right))
+			.map(|(a, b)| f64::from((a ^ b).count_ones()))
+			.sum(),
 		VectorDistance::Jaccard => {
 			let (a, b) = (bits(left), bits(right));
 			let both: u32 = a.iter().zip(&b).map(|(a, b)| (a & b).count_ones()).sum();
@@ -350,19 +346,17 @@ async fn every_kind_of_vector_round_trips() {
 /// How many vectors and rows a SQLite `vec0` table and its row numbers
 /// hold.
 async fn indexed(db: &Db, table: &str) -> (i64, i64) {
-	let count = |name: String| {
-		async move {
-			match db
-				.fetch(Statement {
-					sql: format!("SELECT count(*) FROM \"{name}\""),
-					args: Vec::new(),
-				})
-				.await
-				.unwrap()[0][0]
-			{
-				Value::Int(count) => count,
-				ref other => panic!("{other:?}"),
-			}
+	let count = |name: String| async move {
+		match db
+			.fetch(Statement {
+				sql: format!("SELECT count(*) FROM \"{name}\""),
+				args: Vec::new(),
+			})
+			.await
+			.unwrap()[0][0]
+		{
+			Value::Int(count) => count,
+			ref other => panic!("{other:?}"),
 		}
 	};
 	(
@@ -375,14 +369,12 @@ async fn indexed(db: &Db, table: &str) -> (i64, i64) {
 async fn sqlite_keeps_its_vec0_tables_current_through_every_write() {
 	let db = Db::connect("sqlite::memory:").await.unwrap();
 	create_schema(&db).await;
-	let document = |title: &str, embedding: Option<[f32; 3]>| {
-		NewDocument {
-			author: "ada".into(),
-			title: title.into(),
-			body: None,
-			published: true,
-			embedding: embedding.map(Vector::new),
-		}
+	let document = |title: &str, embedding: Option<[f32; 3]>| NewDocument {
+		author: "ada".into(),
+		title: title.into(),
+		body: None,
+		published: true,
+		embedding: embedding.map(Vector::new),
 	};
 
 	let first = document("first", Some([1.0, 0.0, 0.0]))
@@ -562,14 +554,19 @@ async fn search(
 async fn documents(db: &Db) -> Vec<Document> {
 	let mut stored = Vec::new();
 
-	for index in 0..30 {
+	for index in 0..30_u32 {
 		let angle = index as f32 * 0.1;
 		stored.push(
 			NewDocument {
-				author: if index % 3 == 0 { "ada" } else { "grace" }.into(),
+				author: if index.is_multiple_of(3) {
+					"ada"
+				} else {
+					"grace"
+				}
+				.into(),
 				title: format!("d{index:02}"),
 				body: None,
-				published: index % 2 == 0,
+				published: index.is_multiple_of(2),
 				embedding: Some(Vector::new([angle.cos(), angle.sin(), 0.0])),
 			}
 			.insert(db)
@@ -661,17 +658,15 @@ async fn filters_policies_and_soft_deletes_choose_the_rows_searched() {
 
 #[tokio::test]
 async fn a_search_needs_a_distance() {
-	on_both(|db| {
-		async move {
-			let refused = Code::query()
-				.nearest(|code| code.plain, &Vector::new([1.0, 0.0]))
-				.all(&db)
-				.await;
-			assert!(
-				matches!(&refused, Err(DbError::Encode(error)) if error.to_string().contains("has no distance")),
-				"{refused:?}"
-			);
-		}
+	on_both(|db| async move {
+		let refused = Code::query()
+			.nearest(|code| code.plain, &Vector::new([1.0, 0.0]))
+			.all(&db)
+			.await;
+		assert!(
+			matches!(&refused, Err(DbError::Encode(error)) if error.to_string().contains("has no distance")),
+			"{refused:?}"
+		);
 	})
 	.await;
 }

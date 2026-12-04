@@ -49,6 +49,7 @@ use crate::scope::QueryData;
 use crate::scope::QueryError;
 use crate::scope::QueryKey;
 use crate::scope::QueryScope;
+use crate::signal::ReactiveCell;
 use crate::state::FetchDirection;
 use crate::state::FetchStatus;
 use crate::state::QueryMeta;
@@ -82,14 +83,26 @@ pub struct QuerySignals<T, E> {
 	pub meta: ArcRwSignal<QueryMeta>,
 }
 
-impl<T, E> QuerySignals<T, E> {
+/// Internal per-field reactive cells for a [`Query`].
+///
+/// Uses [`ReactiveCell`] so multi-threaded SSR renders wait on concurrent
+/// fetch writes rather than hitting `ArcRwSignal`'s non-blocking `try_read`.
+pub(crate) struct QueryCells<T, E> {
+	pub(crate) data: ReactiveCell<Option<T>>,
+	pub(crate) error: ReactiveCell<Option<E>>,
+	pub(crate) fetch_status: ReactiveCell<FetchStatus>,
+	pub(crate) failure_reason: ReactiveCell<Option<E>>,
+	pub(crate) meta: ReactiveCell<QueryMeta>,
+}
+
+impl<T, E> QueryCells<T, E> {
 	fn new() -> Self {
 		Self {
-			data: ArcRwSignal::new(None),
-			error: ArcRwSignal::new(None),
-			fetch_status: ArcRwSignal::new(FetchStatus::Idle),
-			failure_reason: ArcRwSignal::new(None),
-			meta: ArcRwSignal::new(QueryMeta::default()),
+			data: ReactiveCell::new(None),
+			error: ReactiveCell::new(None),
+			fetch_status: ReactiveCell::new(FetchStatus::Idle),
+			failure_reason: ReactiveCell::new(None),
+			meta: ReactiveCell::new(QueryMeta::default()),
 		}
 	}
 }
@@ -207,7 +220,7 @@ pub(crate) struct Query<K, T, E> {
 	pub(crate) tags: Vec<Tag>,
 	fetcher: Fetcher<K, T, E>,
 	pub(crate) options: ResolvedQueryOptions<E>,
-	pub(crate) signals: QuerySignals<T, E>,
+	pub(crate) signals: QueryCells<T, E>,
 	pub(crate) codec: Option<DataCodec<T>>,
 	error_codec: Option<DataCodec<E>>,
 	data_eq: Option<DataEqFn<T>>,
@@ -240,29 +253,27 @@ where
 	) -> Arc<Self> {
 		let key_hash = hash_key(&key);
 		let tags = scope.tags_for(&key);
-		Arc::new_cyclic(|self_weak| {
-			Self {
-				self_weak: self_weak.clone(),
-				scope_id: scope.id(),
-				scope_name: Arc::clone(&scope.name),
-				scope_named: scope.is_named(),
-				key,
-				key_hash,
-				tags,
-				fetcher: Arc::clone(&scope.fetcher),
-				options,
-				signals: QuerySignals::new(),
-				codec: scope.codec.clone(),
-				error_codec: scope.error_codec.clone(),
-				data_eq: scope.data_eq.clone(),
-				observers: Mutex::new(Vec::new()),
-				in_flight: Mutex::new(None),
-				fetch_generation: AtomicU64::new(0),
-				settled_at: Mutex::new(None),
-				pending_gc: Mutex::new(None),
-				cache: Arc::downgrade(cache),
-				removed: ArcTrigger::new(),
-			}
+		Arc::new_cyclic(|self_weak| Self {
+			self_weak: self_weak.clone(),
+			scope_id: scope.id(),
+			scope_name: Arc::clone(&scope.name),
+			scope_named: scope.is_named(),
+			key,
+			key_hash,
+			tags,
+			fetcher: Arc::clone(&scope.fetcher),
+			options,
+			signals: QueryCells::new(),
+			codec: scope.codec.clone(),
+			error_codec: scope.error_codec.clone(),
+			data_eq: scope.data_eq.clone(),
+			observers: Mutex::new(Vec::new()),
+			in_flight: Mutex::new(None),
+			fetch_generation: AtomicU64::new(0),
+			settled_at: Mutex::new(None),
+			pending_gc: Mutex::new(None),
+			cache: Arc::downgrade(cache),
+			removed: ArcTrigger::new(),
 		})
 	}
 
@@ -763,42 +774,29 @@ where
 	}
 
 	fn update_meta(&self, update: impl FnOnce(&mut QueryMeta)) {
-		let mut meta = self.signals.meta.get_untracked();
-		let before = meta;
-		update(&mut meta);
-
-		if meta != before {
-			self.signals.meta.set(meta);
-		}
+		self.signals.meta.maybe_update(|meta| {
+			let before = *meta;
+			update(meta);
+			*meta != before
+		});
 	}
 
 	/// Sets an `Option` signal only when it would change whether a value is
 	/// present or which value it is, to spare subscribers spurious wake-ups.
-	fn set_signal<V: Send + Sync + 'static>(signal: &ArcRwSignal<Option<V>>, value: Option<V>) {
-		if value.is_none() && signal.with_untracked(Option::is_none) {
-			return;
-		}
-
-		signal.set(value);
+	fn set_signal<V: Send + Sync + 'static>(signal: &ReactiveCell<Option<V>>, value: Option<V>) {
+		let clearing = value.is_none();
+		signal.replace_if(value, |current| !(clearing && current.is_none()));
 	}
 
 	fn set_fetch_status(&self, status: FetchStatus) {
-		let previous = self.signals.fetch_status.get_untracked();
-
-		if previous == status {
+		let Some(previous) = self.signals.fetch_status.replace_if_changed(status) else {
 			return;
-		}
-
-		self.signals.fetch_status.set(status);
+		};
 
 		if let Some(cache) = self.cache.upgrade() {
 			match (previous, status) {
-				(FetchStatus::Fetching, _) => {
-					cache
-						.fetching
-						.update(|count| *count = count.saturating_sub(1));
-				}
-				(_, FetchStatus::Fetching) => cache.fetching.update(|count| *count += 1),
+				(FetchStatus::Fetching, _) => cache.decrement_fetching(),
+				(_, FetchStatus::Fetching) => cache.increment_fetching(),
 				_ => {}
 			}
 		}

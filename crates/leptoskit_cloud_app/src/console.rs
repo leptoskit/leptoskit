@@ -15,6 +15,7 @@ use leptoskit::auth::Passkey;
 use leptoskit::auth::PasskeyInfo;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::RenamePasskey;
 use leptoskit::auth::Session;
 use leptoskit::auth::StartProvider;
 use leptoskit::auth::WalletSettings;
@@ -33,6 +34,8 @@ use leptoskit::leptos::prelude::provide_context;
 use leptoskit::leptos::prelude::use_context;
 use leptoskit::prelude::*;
 use leptoskit::query::MutationHandle;
+use leptoskit::query::QueryClient;
+use leptoskit::query::QueryFilter;
 use leptoskit::query::QueryHandle;
 use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::use_mutation;
@@ -43,9 +46,12 @@ use leptoskit::rpc::client::action_scope;
 use leptoskit::rpc::client::mutation_scope;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::CreateOrganization;
+use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::RedeemCloudInvite;
+use leptoskit_cloud::account::RenameOrganization;
+use leptoskit_cloud::account::WaitlistPlace;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::billing::BillingLink;
@@ -59,8 +65,21 @@ use leptoskit_cloud::billing::Subscription;
 use leptoskit_cloud::billing::SubscriptionSummary;
 use leptoskit_cloud::billing::Usage;
 use leptoskit_cloud::billing::UsageReport;
+use leptoskit_cloud::operator::AdmitFromWaitlist;
+use leptoskit_cloud::operator::CloudInviteSummary;
+use leptoskit_cloud::operator::CloudInvites;
+use leptoskit_cloud::operator::GrantPlan;
+use leptoskit_cloud::operator::IssueCloudInvite;
+use leptoskit_cloud::operator::IssuedCloudInvite;
+use leptoskit_cloud::operator::PlanGrantSummary;
+use leptoskit_cloud::operator::PlanGrants;
+use leptoskit_cloud::operator::RevokeCloudInvite;
+use leptoskit_cloud::operator::RevokePlanGrant;
+use leptoskit_cloud::operator::Waitlist;
+use leptoskit_cloud::operator::WaitlistEntrySummary;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use uuid::Uuid;
 
 use crate::components::Connection;
 use crate::components::Turned;
@@ -139,6 +158,9 @@ pub struct SignInFlow {
 	pub factor_code: RwSignal<String>,
 	/// The address the last code went to.
 	pub sent_to: RwSignal<Option<String>>,
+	/// Whether the last code to `sent_to` was another one, sent from the
+	/// code sheet, rather than the first.
+	pub resent: RwSignal<bool>,
 	/// Whether the account asked for a second step.
 	pub second_step: RwSignal<bool>,
 	/// What's wrong with what was typed, found before anything is sent.
@@ -181,6 +203,12 @@ pub struct InviteFlow {
 	pub problem: RwSignal<Option<String>>,
 	/// Redeeming the invite code.
 	pub redeem: MutationHandle<RedeemCloudInvite, OrganizationSummary, FnError>,
+	/// Joining the waitlist, or, for someone on it already, asking when they
+	/// joined: joining again changes nothing and answers the same place.
+	pub join: MutationHandle<JoinWaitlist, WaitlistPlace, FnError>,
+	/// Whether the page has asked when a waiting person joined, so it asks
+	/// once.
+	pub asked_place: RwSignal<bool>,
 }
 
 /// The organisations page's form.
@@ -196,6 +224,19 @@ pub struct NewOrganization {
 	pub create: MutationHandle<CreateOrganization, OrganizationSummary, FnError>,
 }
 
+/// The account page's username field.
+#[derive(Clone, Copy)]
+pub struct UsernameState {
+	/// Whether the field is open.
+	pub editing: RwSignal<bool>,
+	/// The username, as typed.
+	pub typed: RwSignal<String>,
+	/// The server's refusal of the last save, as the field says it.
+	pub problem: RwSignal<Option<String>>,
+	/// Renaming the person's own organisation.
+	pub rename: MutationHandle<RenameOrganization, OrganizationSummary, FnError>,
+}
+
 /// The account page's reads and its one action.
 #[derive(Clone, Copy)]
 pub struct AccountState {
@@ -207,14 +248,58 @@ pub struct AccountState {
 	pub devices: QueryHandle<Vec<leptoskit::auth::Device>, ErrorResponse>,
 	/// Adding a passkey.
 	pub add_passkey: MutationHandle<Option<String>, PasskeyAdded, ErrorResponse>,
+	/// Renaming one.
+	pub rename_passkey: MutationHandle<RenamePasskey, (), ErrorResponse>,
 	/// Removing one.
 	pub remove_passkey: MutationHandle<Id<Passkey>, (), ErrorResponse>,
+	/// What the passkey list is in the middle of: naming a new passkey,
+	/// renaming one, or asking before removing one.
+	pub passkey_edit: RwSignal<PasskeyEdit>,
+	/// What's wrong with a typed passkey name, found before anything is sent.
+	pub passkey_problem: RwSignal<Option<String>>,
+	/// The control keyboard focus goes back to when a passkey field or
+	/// question closes.
+	pub passkey_return: RwSignal<Option<PasskeyControl>>,
+	/// Moves keyboard focus into a passkey field when it opens, and back to
+	/// `passkey_return` when it closes.
+	pub passkey_focus: FocusRequest,
 	/// Signing another device out.
 	pub revoke_device: MutationHandle<Id<Session>, bool, ErrorResponse>,
 	/// Connecting GitHub or Google.
 	pub link_provider: MutationHandle<StartProvider, (), ErrorResponse>,
 	/// Signing out of this device.
 	pub sign_out: MutationHandle<(), (), ErrorResponse>,
+}
+
+/// What the account page's passkey list is in the middle of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PasskeyEdit {
+	/// Nothing: the list and the "Add a passkey" button.
+	#[default]
+	Idle,
+	/// Naming a new passkey before the browser asks for it: the name as
+	/// typed.
+	Naming(String),
+	/// Renaming `id`: the name as typed.
+	Renaming {
+		/// The passkey.
+		id: Id<Passkey>,
+		/// Its new name, as typed.
+		name: String,
+	},
+	/// Asking before removing this passkey.
+	Removing(Id<Passkey>),
+}
+
+/// A passkey control keyboard focus can go back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasskeyControl {
+	/// "Add a passkey".
+	Add,
+	/// A passkey's rename button.
+	Rename(Id<Passkey>),
+	/// A passkey's remove button.
+	Remove(Id<Passkey>),
 }
 
 /// The billing page's reads and actions.
@@ -256,11 +341,9 @@ impl BillingState {
 	fn new(navigation: &Navigation) -> Self {
 		let organization = {
 			let navigation = navigation.clone();
-			move || {
-				match navigation.current() {
-					Route::OrgBilling(route) => Some(route.org),
-					_ => None,
-				}
+			move || match navigation.current() {
+				Route::OrgBilling(route) => Some(route.org),
+				_ => None,
 			}
 		};
 
@@ -297,13 +380,11 @@ impl BillingState {
 			),
 			owner: RwSignal::new(None),
 			cap: RwSignal::new(String::new()),
-			set_cap: use_mutation(
-				mutation_scope::<SetSpendCap>().with_on_success_async(|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Usage>()).await;
-					}
-				}),
-			),
+			set_cap: use_mutation(mutation_scope::<SetSpendCap>().with_on_success_async(
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Usage>()).await;
+				},
+			)),
 			checkout: use_mutation(action_scope::<Checkout>()),
 			portal: use_mutation(action_scope::<Portal>()),
 			solana_wallet: RwSignal::new(None),
@@ -315,6 +396,257 @@ impl BillingState {
 	}
 }
 
+/// The operator screen's reads, forms and actions (`/operator`).
+#[derive(Clone, Copy)]
+pub struct OperatorState {
+	/// Every cloud invite, newest first.
+	pub invites: QueryHandle<Vec<CloudInviteSummary>, FnError>,
+	/// Everyone on the waitlist, oldest first.
+	pub waitlist: QueryHandle<Vec<WaitlistEntrySummary>, FnError>,
+	/// The live plan grants, the soonest to end first.
+	pub grants: QueryHandle<Vec<PlanGrantSummary>, FnError>,
+	/// The catalogue's plans, to choose one from.
+	pub plans: QueryHandle<PlanList, FnError>,
+	/// The invite form, as typed.
+	pub invite_form: RwSignal<InviteForm>,
+	/// What's wrong with the invite form, or why issuing failed.
+	pub invite_problem: RwSignal<Option<FormProblem>>,
+	/// Issuing an invite.
+	pub issue: MutationHandle<IssueCloudInvite, IssuedCloudInvite, FnError>,
+	/// The invite just issued, with its code, until it's put away.
+	pub issued: RwSignal<Option<IssuedCloudInvite>>,
+	/// Moves keyboard focus to the new code's copy button as it appears.
+	pub issued_focus: FocusRequest,
+	/// Revoking an invite.
+	pub revoke_invite: MutationHandle<RevokeCloudInvite, CloudInviteSummary, FnError>,
+	/// What the invites card last did.
+	pub invite_notice: RwSignal<Option<String>>,
+	/// Letting someone in from the waitlist.
+	pub admit: MutationHandle<AdmitFromWaitlist, WaitlistEntrySummary, FnError>,
+	/// What the waitlist card last did.
+	pub waitlist_notice: RwSignal<Option<String>>,
+	/// The grant form, as typed.
+	pub grant_form: RwSignal<GrantForm>,
+	/// What's wrong with the grant form, or why granting failed.
+	pub grant_problem: RwSignal<Option<FormProblem>>,
+	/// Granting a plan.
+	pub grant: MutationHandle<GrantPlan, PlanGrantSummary, FnError>,
+	/// Taking a grant away.
+	pub revoke_grant: MutationHandle<RevokePlanGrant, PlanGrantSummary, FnError>,
+	/// What the grants card last did.
+	pub grant_notice: RwSignal<Option<String>>,
+	/// What a row is in the middle of: a question, or letting someone in.
+	pub edit: RwSignal<OperatorEdit>,
+	/// Why the last action in a row failed, said in that row.
+	pub row_problem: RwSignal<Option<String>>,
+	/// The control keyboard focus goes back to when a row's question or
+	/// editor closes.
+	pub back: RwSignal<Option<OperatorControl>>,
+	/// Moves keyboard focus into a row when it opens, and back to `back`
+	/// when it closes.
+	pub row_focus: FocusRequest,
+}
+
+/// The invite form, as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InviteForm {
+	/// What it's for.
+	pub note: String,
+	/// The only address that may redeem it, if any.
+	pub email: String,
+	/// How many times it may be used.
+	pub uses: String,
+	/// Days until it expires, if it does.
+	pub expires: String,
+	/// The plan it grants, if any.
+	pub plan: Option<String>,
+	/// Days the plan lasts, if not until it's taken away.
+	pub plan_days: String,
+}
+
+impl Default for InviteForm {
+	fn default() -> Self {
+		Self {
+			note: String::new(),
+			email: String::new(),
+			uses: "1".to_owned(),
+			expires: String::new(),
+			plan: None,
+			plan_days: String::new(),
+		}
+	}
+}
+
+/// The grant form, as typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantForm {
+	/// The organisation's slug.
+	pub organization: String,
+	/// The plan.
+	pub plan: Option<String>,
+	/// Days it lasts, if not until it's taken away.
+	pub days: String,
+	/// What it's for.
+	pub note: String,
+}
+
+/// What's wrong with a form: the field it's about, when it's about one,
+/// and the sentence. Without a field it goes under the form's button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormProblem {
+	/// The field's name in its form, such as `note`.
+	pub field: Option<&'static str>,
+	/// What's wrong, in plain words.
+	pub text: String,
+}
+
+/// What a row on the operator screen is in the middle of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OperatorEdit {
+	/// Nothing.
+	#[default]
+	Idle,
+	/// Asking before revoking this invite.
+	RevokingInvite(Uuid),
+	/// Choosing a plan before letting this waitlist entry in.
+	Admitting {
+		/// The entry.
+		entry: Uuid,
+		/// The plan chosen, if any.
+		plan: Option<String>,
+		/// Its days, as typed.
+		days: String,
+	},
+	/// Asking before taking away this organisation's grant.
+	RevokingGrant(String),
+}
+
+/// A control on the operator screen that keyboard focus can go back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OperatorControl {
+	/// An invite's bin.
+	RevokeInvite(Uuid),
+	/// A waitlist entry's "Let in".
+	LetIn(Uuid),
+	/// A grant's bin, by organisation.
+	RevokeGrant(String),
+}
+
+impl OperatorState {
+	/// The operator screen's reads: asked on `/operator` only, once the page
+	/// is live and `whoami` says the person runs the cloud, so nobody else's
+	/// browser ever calls them. They wait on `whoami`, so they're made after
+	/// every query keyed by the route alone (see [`Console::new`]).
+	fn new(
+		navigation: &Navigation,
+		mounted: RwSignal<bool>,
+		whoami: QueryHandle<WhoAmI, FnError>,
+	) -> Self {
+		let allowed = {
+			let navigation = navigation.clone();
+			move || {
+				matches!(navigation.current(), Route::Operator)
+					&& mounted.get()
+					&& whoami.with_data(|me| me.operator) == Some(true)
+			}
+		};
+		Self {
+			invites: use_query_with(
+				query_scope::<CloudInvites>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(CloudInvites {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			waitlist: use_query_with(
+				query_scope::<Waitlist>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(Waitlist {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			grants: use_query_with(
+				query_scope::<PlanGrants>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(PlanGrants {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			plans: use_query_with(
+				query_scope::<Plans>(),
+				move || allowed().then(|| Args::new(Plans {})),
+				QueryObserverOptions::default(),
+			),
+			invite_form: RwSignal::new(InviteForm::default()),
+			invite_problem: RwSignal::new(None),
+			issue: use_mutation(action_scope::<IssueCloudInvite>().with_on_success_async(
+				|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<CloudInvites>())
+						.await;
+				},
+			)),
+			issued: RwSignal::new(None),
+			issued_focus: FocusRequest::new(),
+			revoke_invite: use_mutation(
+				mutation_scope::<RevokeCloudInvite>().with_on_success_async(|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<CloudInvites>())
+						.await;
+				}),
+			),
+			invite_notice: RwSignal::new(None),
+			admit: use_mutation(mutation_scope::<AdmitFromWaitlist>().with_on_success_async(
+				|args| {
+					let waitlist = args.client.invalidate_scope(&query_scope::<Waitlist>());
+					let grants = plans_changed(&args.client);
+					async move {
+						waitlist.await;
+						grants.await;
+					}
+				},
+			)),
+			waitlist_notice: RwSignal::new(None),
+			grant_form: RwSignal::new(GrantForm::default()),
+			grant_problem: RwSignal::new(None),
+			grant: use_mutation(
+				mutation_scope::<GrantPlan>()
+					.with_on_success_async(|args| plans_changed(&args.client)),
+			),
+			revoke_grant: use_mutation(
+				mutation_scope::<RevokePlanGrant>()
+					.with_on_success_async(|args| plans_changed(&args.client)),
+			),
+			grant_notice: RwSignal::new(None),
+			edit: RwSignal::new(OperatorEdit::Idle),
+			row_problem: RwSignal::new(None),
+			back: RwSignal::new(None),
+			row_focus: FocusRequest::new(),
+		}
+	}
+}
+
+/// What granting a plan, taking one away or letting someone in on one
+/// changes, asked again. The organisation may be the operator's own, so
+/// besides the grants the operator screen lists, the person and their
+/// organisations (whose plans the top bar and the rail show) and every
+/// organisation's billing are asked for again, without waiting. The returned
+/// future finishes when the grants are back, so the button stays busy until
+/// then.
+pub fn plans_changed(client: &QueryClient) -> impl Future<Output = ()> + Send + use<> {
+	drop(client.invalidate_scope(&query_scope::<Whoami>()));
+	drop(client.invalidate_scope(&query_scope::<Organizations>()));
+	drop(client.invalidate_scope(&query_scope::<Subscription>()));
+	drop(client.invalidate_scope(&query_scope::<Usage>()));
+
+	client
+		.invalidate_scope(&query_scope::<PlanGrants>())
+		.into_future()
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -322,6 +654,7 @@ impl SignInFlow {
 			code: RwSignal::new(String::new()),
 			factor_code: RwSignal::new(String::new()),
 			sent_to: RwSignal::new(None),
+			resent: RwSignal::new(false),
 			second_step: RwSignal::new(false),
 			problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
@@ -342,17 +675,13 @@ impl DeviceFlow {
 	fn new(navigation: &Navigation) -> Self {
 		let user_code = {
 			let navigation = navigation.clone();
-			move || {
-				match navigation.current() {
-					Route::Device(route) => {
-						route
-							.user_code
-							.as_deref()
-							.map(normalize_code)
-							.filter(|code| !code.is_empty())
-					}
-					_ => None,
-				}
+			move || match navigation.current() {
+				Route::Device(route) => route
+					.user_code
+					.as_deref()
+					.map(normalize_code)
+					.filter(|code| !code.is_empty()),
+				_ => None,
 			}
 		};
 
@@ -376,15 +705,21 @@ impl InviteFlow {
 			code: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
 			redeem: use_mutation(mutation_scope::<RedeemCloudInvite>().with_on_success_async(
-				|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
-						args.client
-							.invalidate_scope(&query_scope::<Organizations>())
-							.await;
-					}
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+					args.client
+						.invalidate_scope(&query_scope::<Organizations>())
+						.await;
 				},
 			)),
+			// Whoever joins is told so by `whoami` too (`waitlisted`), and
+			// whoever turns out to be in already is let into the console.
+			join: use_mutation(mutation_scope::<JoinWaitlist>().with_on_success_async(
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+				},
+			)),
+			asked_place: RwSignal::new(false),
 		}
 	}
 }
@@ -396,17 +731,111 @@ impl NewOrganization {
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
 			create: use_mutation(
-				mutation_scope::<CreateOrganization>().with_on_success_async(|args| {
-					async move {
-						args.client.invalidate_scope(&query_scope::<Whoami>()).await;
-						args.client
-							.invalidate_scope(&query_scope::<Organizations>())
-							.await;
-					}
+				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
+					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
+					args.client
+						.invalidate_scope(&query_scope::<Organizations>())
+						.await;
 				}),
 			),
 		}
 	}
+}
+
+impl UsernameState {
+	/// A save changes what the console holds as [`organization_renamed`]
+	/// says.
+	fn new(billing_owner: RwSignal<Option<String>>) -> Self {
+		Self {
+			editing: RwSignal::new(false),
+			typed: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
+				move |args| {
+					organization_renamed(
+						&args.client,
+						&args.variables.organization,
+						&args.data,
+						billing_owner,
+					);
+				},
+			)),
+		}
+	}
+}
+
+/// What a saved username changes in what the console holds: the renamed
+/// organisation (`renamed`, formerly `old`) takes the old one's place in
+/// `whoami` and the organisations at once, so the rail, its links and the
+/// projects it asks for name the new slug, and a billing page's typed state
+/// that belonged to the old slug moves with it (`billing_owner`). What the
+/// console holds under the old slug (projects and billing) is dropped, and
+/// any fetch of it stopped, so no request names the old slug again. Then it
+/// asks again for the person, their organisations and the projects, without
+/// waiting.
+pub fn organization_renamed(
+	client: &QueryClient,
+	old: &str,
+	renamed: &OrganizationSummary,
+	billing_owner: RwSignal<Option<String>>,
+) {
+	let replace = |organizations: &mut Vec<OrganizationSummary>| {
+		for organization in organizations.iter_mut() {
+			if organization.id == renamed.id {
+				organization.clone_from(renamed);
+			}
+		}
+	};
+
+	client.update_query_data(&query_scope::<Whoami>(), Args::new(Whoami {}), |me| {
+		me.map(|mut me: WhoAmI| {
+			replace(&mut me.organizations);
+			me
+		})
+	});
+	client.update_query_data(
+		&query_scope::<Organizations>(),
+		Args::new(Organizations {}),
+		|organizations| {
+			organizations.map(|mut organizations| {
+				replace(&mut organizations);
+				organizations
+			})
+		},
+	);
+
+	if billing_owner.get_untracked().as_deref() == Some(old) {
+		billing_owner.set(Some(renamed.slug.clone()));
+	}
+
+	// Nothing may ask for the old slug again: the server answers it with
+	// "not found", and a query still watched under it would be asked for, and
+	// retried, before the screens move to the new one. So every query keyed
+	// by it stops and is dropped first; whatever watched one moves to the
+	// new slug's when it next looks.
+	let forget = [
+		QueryFilter::keys_where(&query_scope::<Projects>(), {
+			let old = old.to_owned();
+			move |args: &Args<Projects>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<Subscription>(), {
+			let old = old.to_owned();
+			move |args: &Args<Subscription>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<Usage>(), {
+			let old = old.to_owned();
+			move |args: &Args<Usage>| args.get().organization == old
+		}),
+	];
+
+	for filter in forget {
+		client.cancel_queries(filter.clone());
+		client.remove_queries(filter);
+	}
+
+	drop(client.invalidate_scope(&query_scope::<Whoami>()));
+	drop(client.invalidate_scope(&query_scope::<Organizations>()));
+	drop(client.invalidate_scope(&query_scope::<Projects>()));
 }
 
 impl AccountState {
@@ -440,7 +869,12 @@ impl AccountState {
 				QueryObserverOptions::default(),
 			),
 			add_passkey: use_mutation(leptoskit::auth::client::add_passkey()),
+			rename_passkey: use_mutation(leptoskit::auth::client::rename_passkey()),
 			remove_passkey: use_mutation(leptoskit::auth::client::remove_passkey()),
+			passkey_edit: RwSignal::new(PasskeyEdit::Idle),
+			passkey_problem: RwSignal::new(None),
+			passkey_return: RwSignal::new(None),
+			passkey_focus: FocusRequest::new(),
 			revoke_device: use_mutation(leptoskit::auth::client::revoke_device()),
 			link_provider: use_mutation(leptoskit::auth::client::link_provider()),
 			sign_out: use_mutation(leptoskit::auth::client::sign_out_mutation()),
@@ -495,8 +929,12 @@ pub struct Console {
 	pub new_organization: NewOrganization,
 	/// The account page.
 	pub account: AccountState,
+	/// The account page's username field.
+	pub username: UsernameState,
 	/// The billing page.
 	pub billing: BillingState,
+	/// The operator screen.
+	pub operator: OperatorState,
 	/// Which cards are turned over.
 	pub turned: Turned,
 	/// The control whose focus ring shows.
@@ -595,6 +1033,7 @@ impl Console {
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new(navigation);
 		let billing = BillingState::new(navigation);
+		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
 		let new_organization = NewOrganization::new();
@@ -620,7 +1059,8 @@ impl Console {
 						Route::Welcome
 						| Route::Device(_)
 						| Route::Account
-						| Route::Organizations => {
+						| Route::Organizations
+						| Route::Operator => {
 							if !mounted.get() {
 								return None;
 							}
@@ -636,6 +1076,9 @@ impl Console {
 			},
 			QueryObserverOptions::default(),
 		);
+		// The operator screen's reads wait on `whoami` too, so they come
+		// last.
+		let operator = OperatorState::new(navigation, mounted, whoami);
 
 		Self {
 			session,
@@ -651,7 +1094,9 @@ impl Console {
 			invite,
 			new_organization,
 			account,
+			username,
 			billing,
+			operator,
 			turned: Turned::new(),
 			focus: RwSignal::new(None),
 			filter: RwSignal::new(String::new()),

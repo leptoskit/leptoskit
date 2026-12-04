@@ -173,11 +173,9 @@ impl Idp {
 		info: &RequestInfo,
 	) -> Result<EndSession> {
 		let hint = match request.id_token_hint.as_deref() {
-			Some(token) => {
-				Some(self.id_token_hint(token).await?.ok_or_else(|| {
-					IdpError::invalid_request("id_token_hint isn't an ID token from this provider")
-				})?)
-			}
+			Some(token) => Some(self.id_token_hint(token).await?.ok_or_else(|| {
+				IdpError::invalid_request("id_token_hint isn't an ID token from this provider")
+			})?),
 			None => None,
 		};
 

@@ -451,7 +451,7 @@ impl DeviceToken {
 
 		if value.len() < MIN_APNS_TOKEN_CHARS
 			|| value.len() > MAX_APNS_TOKEN_CHARS
-			|| value.len() % 2 != 0
+			|| !value.len().is_multiple_of(2)
 			|| !value
 				.bytes()
 				.all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())

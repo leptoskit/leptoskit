@@ -186,6 +186,10 @@ pub(super) fn control_plane_documents(
 	if config.scaling.invite_only {
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_INVITE_ONLY", "value": "true"}));
 	}
+	if let (Some(plan), Some(days)) = (&config.scaling.trial_plan, config.scaling.trial_days) {
+		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_PLAN", "value": plan}));
+		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_DAYS", "value": days.to_string()}));
+	}
 	if let Some(max_conns) = config.scaling.control_plane_db_max_connections {
 		serve_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS", "value": max_conns.to_string()}),
@@ -394,13 +398,18 @@ pub(super) fn worker_documents(
 		json!({"name": "postgres-ca", "secret": {"secretName": "cluster-worker-postgres-ca"}}),
 		json!({"name": "tmp", "emptyDir": {"sizeLimit": "128Mi"}}),
 	];
+	let mut cluster_mounts = vec![
+		json!({"name": "state", "mountPath": "/var/lib/leptoskit-worker"}),
+		json!({"name": "profile", "mountPath": "/etc/leptoskit/profile.json", "subPath": "profile.json", "readOnly": true}),
+		json!({"name": "postgres-ca", "mountPath": "/etc/leptoskit/postgres-ca", "readOnly": true}),
+		json!({"name": "tmp", "mountPath": "/tmp"}),
+	];
 	if cluster_replicas == 1 {
 		cluster_volumes.insert(
 			0,
 			json!({"name": "state", "persistentVolumeClaim": {"claimName": "cluster-worker-state"}}),
 		);
 	}
-	cluster_pod["volumes"] = Value::Array(cluster_volumes);
 	let mut cluster_args = vec![
 		"run".to_owned(),
 		"--state".to_owned(),
@@ -434,22 +443,62 @@ pub(super) fn worker_documents(
 	let mut cluster_env = vec![
 		json!({"name": "LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL", "valueFrom": {"secretKeyRef": {"name": "cluster-worker-postgres", "key": "uri"}}}),
 	];
+	let mut shard_required = Vec::new();
+	for shard in 2..=config.postgres.shards {
+		let shard_name = format!("shared-{shard}");
+		let env_name = format!("LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_SHARED_{shard}");
+		let secret_name = format!("cluster-worker-postgres-{shard_name}");
+		let ca_secret_name = format!("cluster-worker-postgres-ca-{shard_name}");
+		let ca_volume_name = format!("postgres-ca-{shard_name}");
+		let ca_mount_path = format!("/etc/leptoskit/postgres-ca-{shard_name}");
+		cluster_volumes.push(json!({
+			"name": ca_volume_name,
+			"secret": {"secretName": ca_secret_name}
+		}));
+		cluster_mounts.push(json!({
+			"name": ca_volume_name,
+			"mountPath": ca_mount_path,
+			"readOnly": true
+		}));
+		cluster_args.extend([
+			"--postgres-shard".to_owned(),
+			shard_name.clone(),
+			"--postgres-shard-ca".to_owned(),
+			format!("{shard_name}={ca_mount_path}/ca.crt"),
+		]);
+		cluster_env.push(json!({
+			"name": env_name,
+			"valueFrom": {"secretKeyRef": {"name": secret_name, "key": "uri"}}
+		}));
+		shard_required.push(json!({
+			"namespace": "kube-system",
+			"name": secret_name,
+			"keys": ["uri"],
+			"purpose": format!("Shared CNPG shard `{shard_name}` superuser connection URI"),
+			"source": format!("copied from database/{shard_name}-superuser secret"),
+			"createdBy": "operator"
+		}));
+		shard_required.push(json!({
+			"namespace": "kube-system",
+			"name": ca_secret_name,
+			"keys": ["ca.crt"],
+			"purpose": format!("Private CA certificate signing shared CNPG shard `{shard_name}`"),
+			"source": format!("copied from database/{shard_name}-ca secret"),
+			"createdBy": "operator"
+		}));
+	}
 	if let Some(concurrency) = config.scaling.cluster_worker_concurrency {
 		cluster_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY", "value": concurrency.to_string()}),
 		);
 	}
+	cluster_pod["volumes"] = Value::Array(cluster_volumes);
 	cluster_pod["containers"] = json!([{
 		"name": "cluster-worker",
 		"image": workers.cluster_image,
 		"args": cluster_args,
 		"env": cluster_env,
-		"volumeMounts": [
-			{"name": "state", "mountPath": "/var/lib/leptoskit-worker"},
-			{"name": "profile", "mountPath": "/etc/leptoskit/profile.json", "subPath": "profile.json", "readOnly": true},
-			{"name": "postgres-ca", "mountPath": "/etc/leptoskit/postgres-ca", "readOnly": true},
-			{"name": "tmp", "mountPath": "/tmp"}
-		],
+		"volumeMounts": cluster_mounts,
 		"resources": {
 			"requests": {"cpu": "100m", "memory": "128Mi"},
 			"limits": {"cpu": "500m", "memory": "512Mi"}
@@ -543,6 +592,7 @@ pub(super) fn worker_documents(
 		"source": "copied from database/shared-ca secret",
 		"createdBy": "operator"
 	}));
+	required.extend(shard_required);
 
 	if let Some(image) = &workers.notifications_image {
 		let (hub_docs, hub_secrets) = notifications_documents(config, platform, image, worker_name);

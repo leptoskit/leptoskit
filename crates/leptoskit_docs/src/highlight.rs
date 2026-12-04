@@ -36,16 +36,12 @@ pub(crate) fn highlight(code: &str, language: &str) -> Result<Option<String>, St
 		other => other,
 	};
 
-	HIGHLIGHTER.with_borrow_mut(|highlighter| {
-		match highlighter.highlight(grammar, code) {
-			Ok(html) => Ok(Some(html)),
-			Err(arborium::Error::UnsupportedLanguage { .. }) => Ok(None),
-			Err(error) => {
-				Err(format!(
-					"could not highlight this {language} block: {error}"
-				))
-			}
-		}
+	HIGHLIGHTER.with_borrow_mut(|highlighter| match highlighter.highlight(grammar, code) {
+		Ok(html) => Ok(Some(html)),
+		Err(arborium::Error::UnsupportedLanguage { .. }) => Ok(None),
+		Err(error) => Err(format!(
+			"could not highlight this {language} block: {error}"
+		)),
 	})
 }
 

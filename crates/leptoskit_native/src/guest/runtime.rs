@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
@@ -44,12 +45,67 @@ thread_local! {
 	static POOL: RefCell<LocalPool> = RefCell::new(LocalPool::new());
 	static SPAWNER: LocalSpawner = POOL.with(|pool| pool.borrow().spawner());
 	/// The reactive owner every application signal belongs to.
-	static OWNER: RefCell<Option<reactive_graph::owner::Owner>> = const { RefCell::new(None) };
+	static OWNER: RefCell<Option<leptoskit_reactive::Owner>> = const { RefCell::new(None) };
 	static PAYLOAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-	static VIEWPORT: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
+	/// What the turn the guest is running has asked of the view.
+	static TURN: Cell<Turn> = const { Cell::new(Turn::CLOSED) };
+	/// The event being handled said it changed nothing the view shows.
+	static UNCHANGED: Cell<bool> = const { Cell::new(false) };
+	static VIEWPORT: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
 	/// The appearance the last rendered root carried to the host.
-	static SENT_APPEARANCE: std::cell::Cell<Option<crate::Appearance>> =
-		const { std::cell::Cell::new(None) };
+	static SENT_APPEARANCE: Cell<Option<crate::Appearance>> =
+		const { Cell::new(None) };
+}
+
+/// A turn the runtime settles once, at its end: the handlers of one event,
+/// or the tasks one poll runs.
+///
+/// A turn that starts inside another, such as a poll a handler's
+/// [`spawn`] runs, joins it, so the view is built at most once for both.
+#[derive(Clone, Copy)]
+struct Turn {
+	open: bool,
+	/// The application called [`render`].
+	render: bool,
+	/// A handled event may have changed state the view keeps in plain values.
+	event: bool,
+}
+
+impl Turn {
+	const CLOSED: Self = Self {
+		open: false,
+		render: false,
+		event: false,
+	};
+
+	/// Opens a turn, or joins the one already open. Returns whether this call
+	/// opened it, and so must close it.
+	fn open() -> bool {
+		let turn = TURN.get();
+
+		if turn.open {
+			return false;
+		}
+
+		TURN.set(Self {
+			open: true,
+			..Self::CLOSED
+		});
+		true
+	}
+
+	/// Closes the turn and settles what it wrote, rendering once if anything
+	/// in it asked.
+	fn close() {
+		let turn = TURN.replace(Self::CLOSED);
+		sync(turn.event, turn.render);
+	}
+
+	fn update(change: impl FnOnce(&mut Self)) {
+		let mut turn = TURN.get();
+		change(&mut turn);
+		TURN.set(turn);
+	}
 }
 
 /// The host's viewport, `(width, height)` in layout units, once the host has
@@ -113,12 +169,22 @@ pub fn mount(view: impl Fn() -> Element + 'static) {
 /// lives as long as the guest does, so one owner is created on first mount and
 /// left current: a signal created in an event handler, a scenario, or a render
 /// then lives for the application's lifetime.
+struct GuestExecutor;
+
+impl leptoskit_reactive::LocalCustomExecutor for GuestExecutor {
+	fn spawn_local(&self, fut: leptoskit_reactive::PinnedLocalFuture<()>) {
+		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(fut));
+	}
+}
+
 fn ensure_owner() {
 	OWNER.with_borrow_mut(|owner| {
 		if owner.is_none() {
-			let created = reactive_graph::owner::Owner::new();
+			let created = leptoskit_reactive::Owner::new();
 			created.set();
 			*owner = Some(created);
+			SPAWNER.with(|_| ());
+			leptoskit_reactive::Executor::init_local_custom_executor(GuestExecutor);
 		}
 	});
 }
@@ -132,15 +198,29 @@ fn ensure_owner() {
 /// rewrite the nodes whose value differs. The view is built again only when
 /// it read the signal that changed.
 pub fn flush() {
-	sync(false);
+	sync(false, false);
 }
 
-/// Commits the mounted application after state changes outside a UI event.
+/// Builds the view again and commits it, after state changed outside a
+/// signal.
 ///
 /// Call this after polling an application executor or receiving a plugin
-/// reply. Layout, responsive styles, and native text measurement stay on the
+/// reply. Inside an event handler, or a task [`poll`] runs, the view is built
+/// once when the turn ends instead, however many times this is called, so a
+/// handler that writes several values and renders after each still costs one
+/// build. Layout, responsive styles, and native text measurement stay on the
 /// host. Calling it before [`mount`] has no effect.
 pub fn render() {
+	if TURN.get().open {
+		Turn::update(|turn| turn.render = true);
+		return;
+	}
+
+	build();
+}
+
+/// Builds the view and commits it.
+fn build() {
 	let mounted = APPLICATION.with_borrow(|application| {
 		application
 			.as_ref()
@@ -154,7 +234,16 @@ pub fn render() {
 	// The tree evaluates new lists while it updates, so they are part of the
 	// build too.
 	state.build(|| {
+		// A `memo` element the committed tree already shows from the same
+		// dependencies is kept rather than built again. Lists the tree
+		// evaluates while it updates are built in full.
+		APPLICATION.with_borrow_mut(|application| {
+			if let Some(application) = application.as_mut() {
+				crate::memo::begin(application.tree.take_memos());
+			}
+		});
 		let (mut element, tracked) = super::track::render_tracking(move || view());
+		let memos = crate::memo::close();
 
 		// The host resolves `dark:` against the appearance the root carries.
 		let appearance = crate::appearance::chosen();
@@ -166,9 +255,24 @@ pub fn render() {
 				.as_mut()
 				.expect("the application remains mounted while rendering");
 			application.root_tracked = tracked;
+			application.tree.restore_memos(memos);
 			application.tree.update(element, &mut Imports);
 		});
+		crate::memo::end();
 	});
+}
+
+/// Tells the runtime that the event being handled changed nothing the view
+/// shows.
+///
+/// A view that keeps its state in plain values is built again after every
+/// event it handles, since the runtime cannot see what a handler changed.
+/// Call this from a handler that knows the answer, such as a scroll that
+/// keeps a virtual list's window, and that build is skipped. A signal the
+/// handler wrote still updates what reads it, and a call to [`render`] still
+/// renders. Outside an event handler this does nothing.
+pub fn unchanged() {
+	UNCHANGED.set(true);
 }
 
 /// Runs queued tasks, then settles what they wrote.
@@ -176,19 +280,20 @@ pub fn render() {
 /// The generated guest exports `leptoskit_poll` as a call to this. The host
 /// calls that export after a plugin reply, so an application does not keep an
 /// executor of its own. A task spawned from inside a poll is queued for the
-/// poll already running; this returns without settling twice.
+/// poll already running, and one spawned from an event handler runs before
+/// the handler's turn settles; either way the turn settles once.
 pub fn poll() {
-	let ran = POOL.try_with(|pool| {
+	let opened = Turn::open();
+	// The pool is busy only while a poll runs it, and a task spawned then is
+	// queued for that run.
+	let _ = POOL.try_with(|pool| {
 		if let Ok(mut pool) = pool.try_borrow_mut() {
 			pool.run_until_stalled();
-			true
-		} else {
-			false
 		}
 	});
 
-	if ran == Ok(true) {
-		sync(false);
+	if opened {
+		Turn::close();
 	}
 }
 
@@ -203,7 +308,8 @@ pub fn spawn(task: impl Future<Output = ()> + 'static) {
 /// Settles the turn. `on_event` rebuilds a view that has no bindings and no
 /// regions, which is how a press that stores its state in a plain value still
 /// reaches the screen. A flush never does that: nothing reactive asked.
-fn sync(on_event: bool) {
+/// `asked` rebuilds any view: the application called [`render`].
+fn sync(on_event: bool, asked: bool) {
 	let dirty = super::track::take_root_dirty();
 	let (tracked, dynamic) = APPLICATION.with_borrow(|application| {
 		application.as_ref().map_or((false, false), |application| {
@@ -221,10 +327,11 @@ fn sync(on_event: bool) {
 
 	// A new appearance reaches the host on the root, so the turn that chose
 	// it renders even when nothing else asked to.
-	if super::track::needs_render(kind, on_event)
+	if asked
+		|| super::track::needs_render(kind, on_event)
 		|| crate::appearance::chosen() != SENT_APPEARANCE.get()
 	{
-		render();
+		build();
 	}
 
 	APPLICATION.with_borrow_mut(|application| {
@@ -282,10 +389,21 @@ pub fn dispatch(node: i64, kind: i32, pointer: i32, length: i32) -> i32 {
 	let Some((event, handlers)) = handlers else {
 		return 0;
 	};
+	let opened = Turn::open();
+	UNCHANGED.set(false);
 	// Effects the handler started run before the settle, so a list it changed
 	// is patched once rather than once per write.
-	let mut outcome = reactive_graph::effect::batch(|| invoke(&event, &handlers));
-	sync(true);
+	let mut outcome = leptoskit_reactive::batch(|| invoke(&event, &handlers));
+
+	// A view that keeps its state in plain values is built again unless the
+	// handler said the event changed nothing it shows.
+	if !UNCHANGED.take() {
+		Turn::update(|turn| turn.event = true);
+	}
+
+	if opened {
+		Turn::close();
+	}
 
 	// A press nothing took follows the link it landed on, as a browser
 	// would.

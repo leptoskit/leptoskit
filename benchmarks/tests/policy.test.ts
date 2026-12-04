@@ -26,6 +26,26 @@ const policy: Policy = {
 		warn: { percent: 10, absolute: 100 },
 		fail: { percent: 30, absolute: 500 },
 	},
+	count: {
+		warn: { percent: 10, absolute: 1000 },
+		fail: { percent: 25, absolute: 5000 },
+	},
+	latency: {
+		warn: { percent: 10, absolute: 0.05 },
+		fail: { percent: 25, absolute: 0.25 },
+	},
+	tail: {
+		warn: { percent: 25, absolute: 0.5 },
+		fail: { percent: 60, absolute: 2 },
+	},
+	instructions: {
+		warn: { percent: 2, absolute: 10_000 },
+		fail: { percent: 10, absolute: 50_000 },
+	},
+	gate: {
+		warn: { percent: 0, absolute: 1 },
+		fail: { percent: 0, absolute: 1 },
+	},
 };
 
 Deno.test("a regression needs both the percent and the absolute threshold", () => {
@@ -146,5 +166,113 @@ Deno.test("heap readings wobble, so memory floors are generous", () => {
 	assertEquals(
 		classify("t", "t", "bytes", "memory", 5_760_000, 12_000_000, policy).status,
 		"fail",
+	);
+});
+
+Deno.test("a gate fails on any non-zero head, whatever the base", () => {
+	assertEquals(classify("g", "g", "count", "gate", 0, 0, policy).status, "ok");
+	assertEquals(
+		classify("g", "g", "count", "gate", 0, 1, policy).status,
+		"fail",
+	);
+	// Still failing, even though head improved on base.
+	assertEquals(
+		classify("g", "g", "count", "gate", 5, 2, policy).status,
+		"fail",
+	);
+	assertEquals(
+		classify("g", "g", "count", "gate", 3, 0, policy).status,
+		"improved",
+	);
+});
+
+Deno.test("instructions regress on small, real moves", () => {
+	// 3% more instructions on a 4M-instruction step warns.
+	assertEquals(
+		classify("i", "i", "count", "instructions", 4_000_000, 4_120_000, policy)
+			.status,
+		"warn",
+	);
+	// 12% more fails.
+	assertEquals(
+		classify("i", "i", "count", "instructions", 4_000_000, 4_480_000, policy)
+			.status,
+		"fail",
+	);
+});
+
+Deno.test("a sub-millisecond frame cost can still regress", () => {
+	// 1.2 ms to 1.6 ms per scroll step: 33% and 0.4 ms, over the fail line.
+	assertEquals(
+		classify("l", "l", "ms", "latency", 1.2, 1.6, policy).status,
+		"fail",
+	);
+	// 1.2 ms to 1.24 ms is noise.
+	assertEquals(
+		classify("l", "l", "ms", "latency", 1.2, 1.24, policy).status,
+		"ok",
+	);
+});
+
+Deno.test("a regression has to move the best sample too", () => {
+	// Both sides split between a fast and a slow mode, and the head drew more
+	// slow samples: the median moved 25%, the fastest sample did not.
+	assertEquals(
+		classify(
+			"t",
+			"t",
+			"per-sec",
+			"throughput",
+			101_000_000,
+			76_000_000,
+			policy,
+			{
+				base: { min: 58_000_000, max: 103_000_000 },
+				head: { min: 42_000_000, max: 103_000_000 },
+			},
+		).status,
+		"ok",
+	);
+	// A slower build slows every sample, the fastest included.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 124, max: 140 },
+		}).status,
+		"fail",
+	);
+	// The best sample moved past warn but not fail: the regression is a
+	// warning.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 107, max: 140 },
+		}).status,
+		"warn",
+	);
+	// A best sample that improved confirms no regression.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 60, max: 140 },
+		}).status,
+		"ok",
+	);
+});
+
+Deno.test("an improvement has to move the best sample too", () => {
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 80, policy, {
+			base: { min: 78, max: 120 },
+			head: { min: 77, max: 90 },
+		}).status,
+		"ok",
+	);
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 80, policy, {
+			base: { min: 95, max: 120 },
+			head: { min: 76, max: 90 },
+		}).status,
+		"improved",
 	);
 });

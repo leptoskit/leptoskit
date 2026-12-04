@@ -141,17 +141,15 @@ impl Icon {
 			Platform::Android => self.android_files(options),
 			Platform::Macos => Ok(vec![("AppIcon.icns".to_owned(), self.icns()?)]),
 			Platform::Windows => Ok(vec![("AppIcon.ico".to_owned(), self.ico()?)]),
-			Platform::Linux => {
-				LINUX_SIZES
-					.into_iter()
-					.map(|size| {
-						Ok((
-							format!("icons/hicolor/{size}x{size}/apps/app.png"),
-							self.png(size)?,
-						))
-					})
-					.collect()
-			}
+			Platform::Linux => LINUX_SIZES
+				.into_iter()
+				.map(|size| {
+					Ok((
+						format!("icons/hicolor/{size}x{size}/apps/app.png"),
+						self.png(size)?,
+					))
+				})
+				.collect(),
 			Platform::Web => {
 				let mut files = vec![
 					("favicon-32.png".to_owned(), self.png(32)?),
@@ -167,12 +165,10 @@ impl Icon {
 				}
 				Ok(files)
 			}
-			Platform::Extension => {
-				crate::extension::ICON_SIZES
-					.into_iter()
-					.map(|size| Ok((format!("icon-{size}.png"), self.png(size)?)))
-					.collect()
-			}
+			Platform::Extension => crate::extension::ICON_SIZES
+				.into_iter()
+				.map(|size| Ok((format!("icon-{size}.png"), self.png(size)?)))
+				.collect(),
 		}
 	}
 

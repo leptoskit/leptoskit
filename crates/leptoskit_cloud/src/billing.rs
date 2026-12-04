@@ -10,9 +10,11 @@
 //! A *spend cap* is the most a month's usage may cost beyond what the plan
 //! includes. Each plan has its own in the catalogue, and an organisation
 //! may set another with [`set_spend_cap`]. On a plan that costs nothing the
-//! cap is always zero: nothing pays for more. Once the month's usage is
-//! past the cap, `deploy` answers `spend_cap_reached`. Nothing is stopped
-//! or deleted.
+//! cap is always zero: nothing pays for more. The same holds for a priced
+//! plan an organisation is on by grant while no subscription runs
+//! ([`GrantedPlan::unbilled`]); a plan priced by agreement keeps its own
+//! cap. Once the month's usage is past the cap, `deploy` answers
+//! `spend_cap_reached`. Nothing is stopped or deleted.
 //!
 //! A plan's limits are counted when something is made: `create_project` and
 //! `attach_domain` answer `quota_exceeded` at the plan's limit.
@@ -103,14 +105,18 @@ pub struct ProjectUsage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UsageBill {
 	pub currency: String,
-	/// The plan's monthly price, or `None` when it is priced by agreement.
+	/// The plan charge in force: the monthly price of the plan a running
+	/// subscription pays for, which can differ from the report's `plan`
+	/// while a grant lasts; zero while a grant lasts and nothing pays; else
+	/// the plan's own; or `None` when the plan is priced by agreement.
 	pub plan_price: Option<u64>,
 	pub lines: Vec<CostLine>,
 	/// The lines' amounts added up.
 	pub usage: u64,
 	/// The part of `usage` the plan's price already pays for.
 	pub included: u64,
-	/// The plan's price, plus usage beyond what it includes.
+	/// `plan_price`, plus usage beyond what the plan includes (`over`). Not
+	/// a record of what was charged (issue #1158).
 	pub total: u64,
 	/// Usage beyond what the plan includes: what the spend cap limits.
 	pub over: u64,
@@ -330,6 +336,28 @@ pub struct SubscriptionSummary {
 	/// Attached Solana Subscriptions metadata, when backed by Solana.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub solana: Option<SolanaSubscriptionInfo>,
+	/// The plan granted without payment, while a grant lasts. It decides
+	/// `plan` above any subscription.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub grant: Option<GrantedPlan>,
+}
+
+/// A plan an organisation is on without payment: granted by an operator,
+/// carried by the invite its owner redeemed, or the trial a new personal
+/// organisation starts with. Not a provider's trial, which is
+/// [`SubscriptionStatus::Trialing`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GrantedPlan {
+	/// The plan, such as `pro`.
+	pub plan: String,
+	/// When the grant ends, or `None` when it runs until revoked.
+	pub expires_at: Option<Timestamp>,
+	/// Whether it is the trial every new personal organisation gets.
+	pub trial: bool,
+	/// Whether usage beyond what the plan includes stops at the plan's
+	/// allowance: nothing pays for more while no subscription runs. A plan
+	/// priced by agreement keeps the catalogue's own cap.
+	pub unbilled: bool,
 }
 
 /// A page at the payment provider, to send the person to. It works once,
@@ -351,7 +379,10 @@ pub async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 }
 
 /// What `organization` used in `period`, a month as `2026-11`, or in this
-/// month without one, and what it costs on the plan it is on now.
+/// month without one, priced on the plan it is on now, with the plan
+/// charge in force: nothing for a granted plan nobody pays for. Usage
+/// beyond the plan is priced as a recomputation, not read from the charges
+/// recorded (issue #1158).
 ///
 /// # Errors
 ///

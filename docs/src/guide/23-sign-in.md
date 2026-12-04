@@ -70,7 +70,7 @@ Your next `leptoskit db migration create` adds the tables, in the `auth` namespa
 | ---------------- | -------------------------------------------------------------------------------- |
 | `accounts`       | One row per person: when they joined, and whether the account is disabled.       |
 | `emails`         | The addresses each account has proved it receives mail at.                       |
-| `sessions`       | Signed-in devices: hashes of their tokens, their lifetimes, and a label.         |
+| `sessions`       | Signed-in devices: hashes of their tokens, their lifetimes, and where they were. |
 | `challenges`     | Codes in flight, as keyed hashes. They expire and work once.                     |
 | `events`         | The audit trail: sign-ups, sign-ins, failures, and revocations, with IP address. |
 | `rate_limits`    | Attempt counters, keyed by a hash, so the table holds no addresses.              |
@@ -247,7 +247,32 @@ A failure answers with a status and `{ "error", "message" }`. `error` is a code 
 
 **Requests from other sites** that would change something are refused with `403`. A browser's `POST` must carry your origin in `Origin`, or `Sec-Fetch-Site: same-origin`. A request that has neither is allowed only if it has no session cookie, which is how native apps and scripts call. A request with `Authorization: Bearer` and no session cookie is allowed from any origin, because browsers never send that header on their own. Another origin may also ask for a code and sign in with `"transport": "bearer"`, which sets no cookie; only signing in for a cookie must come from your own site. That is how a [browser extension](../platforms/extension.md) signs in and calls from its own origin. Set `origin` to your site's URL; without it, a request must come from the host it was sent to.
 
-The client's IP address, for rate limits and the audit trail, is the connection's peer address. Behind a proxy, name the header it sets, such as `.client_ip_header("fly-client-ip")`. Only name a header your proxy always overwrites, since anyone can send one.
+The client's IP address, for rate limits, the audit trail, and the list of devices, is the connection's peer address. Behind a proxy, name the header it sets, such as `.client_ip_header("fly-client-ip")`. Only name a header your proxy always overwrites, since anyone can send one.
+
+The list of devices can also say roughly where each one is, to the city. An edge network in front of the server can tell you, in headers it sets on each request:
+
+```toml
+[auth]
+client_ip_header = "cf-connecting-ip"
+location_headers = "cloudflare" # or "vercel", or "cloudfront"
+```
+
+| `location_headers` | Headers read                                          | Turn them on                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"cloudflare"`     | `cf-ipcity`, `cf-ipcountry`                           | The ["Add visitor location headers"](https://developers.cloudflare.com/rules/transform/managed-transforms/reference/#add-visitor-location-headers) managed transform, for the city |
+| `"vercel"`         | `x-vercel-ip-city`, `x-vercel-ip-country`             | Always [sent](https://vercel.com/docs/headers/request-headers#x-vercel-ip-city)                                                                                                    |
+| `"cloudfront"`     | `cloudfront-viewer-city`, `cloudfront-viewer-country` | An [origin request policy](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html) that includes them                                   |
+
+As with `client_ip_header`, only name an edge that every request passes through, since anyone can send these headers to a server reachable directly. `.locate(EdgeHeaders::cloudflare())` does the same in code. Without an edge, look the address up yourself, such as in a GeoIP database you ship with the server:
+
+```rust
+auth::Auth::builder(&db, keys).locate(move |ip: Option<IpAddr>, _: &HeaderMap| {
+	let city = cities.lookup(ip?)?;
+	auth::Place::new(city.name.as_deref(), city.country_code.as_deref())
+})
+```
+
+Only the city and the country are kept, never anything finer.
 
 ### In development
 
@@ -335,7 +360,109 @@ others.mutate(());                              // end every device but this one
 everywhere.mutate(());                          // end them all, this one included
 ```
 
-Each `Device` has the session's `device` label, when it signed in, when it was last used, and `current`, which marks the device you're on. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
+Each `Device` has what you need to tell devices apart:
+
+| Field                                        | Example               |                                                                                                                     |
+| -------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `session.device`                             | "Chrome on macOS"     | A label: the browser and system, or the `device_name` a native app sent                                             |
+| `browser`, `browser_version`                 | "Edge", "131.0.2903"  | From the `User-Agent`. Browsers built on Chrome, such as Edge, Opera, and Samsung Internet, are named as themselves |
+| `os`                                         | "macOS"               | iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux                                                            |
+| `kind`                                       | `DeviceKind::Desktop` | `Desktop`, `Phone`, `Tablet`, `App` for a native app or extension, or `Unknown`                                     |
+| `ip_address`                                 | "203.0.113.9"         | Where it was last used from                                                                                         |
+| `place`                                      | Lagos, `NG`           | That address's city and country, when an [edge says](#serve-sign-in)                                                |
+| `session.created_at`, `session.last_seen_at` |                       | When it signed in, and when it was last used                                                                        |
+| `current`                                    | `true`                | The device you're on                                                                                                |
+
+The details follow the device: once a minute at most, a request from a new address notes it and its place, so a laptop that moves from home to the office shows the office, and a browser that updates shows its new version. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
+
+### Tell them about new sign-ins
+
+When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
+
+- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app is known by its device name and `User-Agent`.
+- **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](#serve-sign-in).
+- An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
+
+It's a security notice like the others, so an `EmailRenderer` passed to `.email_renderer(…)` styles it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.
+
+### Manage their email addresses
+
+An account can have several addresses. Each one signs in with its emailed codes, and one, the primary address, gets the account's mail, such as security notices. People add an address by typing the code sent to it, so no one can claim an address they don't receive mail at.
+
+```rust
+use leptoskit::auth::ConfirmEmail;
+use leptoskit::auth::EmailConfirmed;
+use leptoskit::auth::client::add_email;
+use leptoskit::auth::client::confirm_email;
+use leptoskit::auth::client::make_email_primary;
+use leptoskit::auth::client::remove_email;
+use leptoskit::auth::client::use_emails;
+
+let emails = use_emails();                      // Vec<EmailInfo>, the primary one first
+let add = use_mutation(add_email());
+let confirm = use_mutation(confirm_email());
+let primary = use_mutation(make_email_primary());
+let remove = use_mutation(remove_email());
+
+add.mutate("ada@work.example".into());          // emails it a code
+confirm.mutate(ConfirmEmail { email: "ada@work.example".into(), code });
+primary.mutate(email.id);                       // send the account's mail there
+remove.mutate(email.id);
+```
+
+Adding, choosing the primary address, and removing one need a recent sign-in or step-up, as connecting a provider does, and the primary address hears about each change. The primary address can be removed only when it's the last, and the account must keep a way to sign in. A new address becomes the primary one when the account has none, as after signing up with a provider that didn't [vouch for](#which-addresses-a-provider-vouches-for) its address.
+
+When another account already has the address, the code proved the person receives its mail, which signs in to that account anyway. So `confirm_email()` answers `EmailConfirmed::Merge`, and the account can be merged into this one, as [connecting a provider](#connecting-disconnecting-and-merging) does, with that account's second factor when it has one. Where emailed codes don't sign in (`[auth] methods` leaves out `email`), it answers `email_in_use` instead.
+
+### Show what happened lately
+
+A "recent activity" list shows the person what happened to their account: each sign-in, failed attempt, new passkey, changed password, connected app, and so on, newest first, with the browser and roughly where it came from. Something they don't recognise is their cue to sign that device out and change what they need to.
+
+```rust
+use leptoskit::auth::ActivityQuery;
+use leptoskit::auth::client::activity;
+use leptoskit::auth::client::use_activity;
+
+let newest = use_activity();                    // Vec<Activity>, 50 at most, newest first
+let older = use_query(activity(), move || ActivityQuery { before: Some(last.id) });
+```
+
+Each `Activity` has its `kind` (an `EventKind`, such as `SignedIn` or `PasskeyAdded`), `at`, and a `detail` for some kinds, such as the name of a connected app. Like a [`Device`](#show-where-theyre-signed-in), it has the `browser`, `browser_version`, `os`, `ip_address`, and `place`. Asking for the entries `before` the last one pages back through the rest. On the server it's `auth.activity(account, before)`, and over HTTP `GET /auth/activity?before=<id>`. Each person sees only their own account's entries, and never a credential.
+
+### Let them delete their account
+
+People can delete their own account. Apple's and Google's stores require it of apps that let people make one ([Apple](https://developer.apple.com/support/offering-account-deletion-in-your-app), [Google Play](https://support.google.com/googleplay/android-developer/answer/13327111)), so it's on by default.
+
+```rust
+use leptoskit::auth::client::delete_account;
+
+let delete = use_mutation(delete_account());
+delete.mutate(());                              // gone: every device signed out, the session query `None`
+```
+
+It asks for proof first, as the other dangerous changes do: a [step-up](#sensitive-actions-step-up) when the account has a second factor, otherwise a sign-in within the last 10 minutes. Until then it answers `step_up_required` or `reauthenticate`. Then the account goes for good: its sign-in methods, sessions, and history, the provider tokens it kept (revoked first, where providers allow it), and every row of yours whose foreign key to the account says `on_delete = cascade`. One audit entry, which names only the account's ID, says it went, and the address its mail went to hears that it's gone. On the server it's `auth.delete_own_account(&me, &request)`, and over HTTP `POST /auth/account/delete`.
+
+Rows you keep after someone leaves, such as posts others replied to, or an account that mustn't go yet, such as the last owner of a team others are in, are yours to deal with in `OnDeleteAccount`. It runs in the transaction that deletes the account, before the account goes, so an error there deletes nothing:
+
+```rust
+impl auth::OnDeleteAccount for User {
+	async fn on_delete_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
+		if Team::query().filter(|team| team.owner_id.eq(account.into())).exists(tx).await? {
+			return Err(auth::AuthError::delete_refused("hand your teams to someone else first"));
+		}
+		Post::update()
+			.filter(|post| post.author_id.eq(Some(account.into())))
+			.set(|post| post.author_id, None)
+			.run(tx)
+			.await?;
+		Ok(())
+	}
+}
+
+let auth = Auth::from_config(&db, &config)?.on_sign_up::<User>().on_delete_account::<User>().build()?;
+```
+
+The person sees your reason, with the error `delete_refused`. Where accounts are closed some other way, such as by your support team, turn it off with `account_deletion = false` under `[auth]`, or `.account_deletion(false)` on the builder; `auth.delete_account(account, &request)` still deletes one, for an administrator.
 
 ## Two-step verification
 
@@ -475,7 +602,7 @@ let add = use_mutation(add_passkey());
 add.mutate(Some("Work laptop".into()));        // PasskeyAdded { passkey, session, recovery_codes }
 ```
 
-The browser asks the person to confirm with their fingerprint, face, or screen lock. The passkey is named as given, or after the device, such as "Passkey on Safari on macOS". Like turning on an authenticator, adding one emails the account, moves the session to `aal2` with a new token, and gives an account without recovery codes ten of them, shown once.
+The browser asks the person to confirm with their fingerprint, face, or screen lock. The passkey is named as given, or after the passkey provider that saved it, such as "1Password", "Apple Passwords", or "Google Password Manager", so the list matches what the person sees in their password manager. When the device doesn't say which provider it is, the passkey is named after the device, such as "Passkey on Safari on macOS". Like turning on an authenticator, adding one emails the account, moves the session to `aal2` with a new token, and gives an account without recovery codes ten of them, shown once.
 
 ### Sign in with one
 
@@ -647,7 +774,63 @@ The page goes to the provider's sign-in page, and comes back to `redirect_to` (a
 | `Merge`            | It belongs to another account here, which can be merged into this one                     |
 | `Failed(code)`     | It didn't work: `cancelled`, `sign_in_expired`, `provider`, `locked`, …                   |
 
-Who someone is at a provider is the provider's own ID for them, never their email address: some providers let people set any address, and trusting it is how accounts get taken over. So a provider sign-in never signs in to an account just because the email matches. When it does match, the outcome is `EmailInUse`: the person can sign in to that account with their email and connect the provider from its security screen, or `continue_provider_sign_up()` for a separate account without that address. An address is only stored as verified when the provider vouches for it. Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, and TikTok never do, so accounts made with them start without an address.
+Who someone is at a provider is the provider's own ID for them, never their email address: some providers let people set any address, and trusting it is how accounts get taken over. So a provider sign-in never signs in to an account just because the email matches. When it does match, the outcome is `EmailInUse`: the person can sign in to that account with their email and connect the provider from its security screen, or `continue_provider_sign_up()` for a separate account without that address. Only an address the provider vouches for joins the account confirmed, or can match another account.
+
+### Which addresses a provider vouches for
+
+Most providers checked an address once, when the person made their account there, and still say so after the mailbox has changed hands; some let an administrator set any address. Believing them would let someone claim an address before its owner signs up. So each provider has an `email_trust`, which says which of its addresses it vouches for:
+
+| `email_trust`     | Which addresses count                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `"authoritative"` | Only those it hosts itself and says it checked: Gmail and Google Workspace addresses at Google; iCloud and Hide My Email at Apple |
+| `"verified"`      | Any it says it checked: the ID token's `email_verified`, its API's flag, or Microsoft's `xms_edov`                                |
+| `"never"`         | None                                                                                                                              |
+
+Google and Apple are `"authoritative"`, as [Google advises](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token), and every other provider is `"never"`. To believe a provider's flag, such as your company's own sign-in or GitHub's, set it in its table, or with `Provider::email_trust(EmailTrust::Verified)` in code:
+
+```toml
+[auth.providers.github]
+client_id_env = "GITHUB_CLIENT_ID"
+client_secret_env = "GITHUB_CLIENT_SECRET"
+email_trust = "verified"
+```
+
+Only Google and Apple host the addresses they vouch for, so `"authoritative"` on any other provider is a configuration error. Microsoft's ID tokens have no `email_verified`: with `"verified"`, its `xms_edov` claim counts, which says the person's organization verified the address's domain, and which Microsoft sends only when your app registration asks for it as an optional claim.
+
+An address the provider doesn't vouch for is kept on the connected account, and the person adds it by typing a code sent to it, as in [managing addresses](#manage-their-email-addresses). `use_identities()` says which addresses are waiting: a connected account whose `email_confirmed` is false has one to offer.
+
+```rust
+let waiting = identities.iter().find(|identity| !identity.email_confirmed).and_then(|identity| identity.email.clone());
+
+if let Some(address) = waiting {
+    add.mutate(address);                        // "Add it to your account?": emails it a code
+}
+```
+
+So signing up with GitHub stays one tap, and the address joins the account once the person shows they receive its mail. Addresses already on accounts stay there.
+
+### A fresh sign-in for a dangerous action
+
+Before something hard to undo, such as a message to everyone, an app can ask the provider to sign the person in again and to prove they did so recently. On the server, start the sign-in with `ProviderOptions::fresh`, which sends OpenID Connect's `prompt=login` and `max_age`:
+
+```rust
+use std::time::Duration;
+
+use leptoskit::auth::ProviderOptions;
+
+// In an axum handler: a 303 to the provider, with the cookie that binds the flow to this browser.
+auth.provider_sign_in_redirect("main", Some("/danger"), ProviderOptions::fresh(Duration::from_mins(5)), &request).await
+```
+
+`Auth::start_provider_with` does the same and returns the URL and the binding, for a route that sets the cookie itself. `ProviderOptions::new().max_age(…)` asks for the maximum age without `prompt=login`.
+
+When the provider sends the person back, the ID token must carry `auth_time`, and it must be no older than `max_age`, with a minute's leeway for clocks that disagree. A token without it, with one older, or with one in the future fails the sign-in with `Failed("provider")`, and the person stays signed in as they were. The `max_age` is kept with the flow on your server, beside its nonce, so a browser that removes it from the provider's address doesn't loosen it. Only providers that issue ID tokens can say when someone signed in, so asking another provider, such as GitHub, for a `max_age` is refused with `unsupported` before the sign-in starts.
+
+A session that a fresh sign-in starts is dated by the provider's `auth_time`. Then `me.authenticated_within(window)` answers "did this person sign in within `window`?", and `SignedIn::authenticated_at` says when. To date every session from a provider that way, not only fresh ones, set `Provider::trust_auth_time(true)`. Every sign-in through it then needs an `auth_time`, and a session can start already older than the time since it began here. That's how the [admin](32-admin.md#a-fresh-sign-in-for-dangerous-actions) knows how long ago someone last signed in at your site. Without either, a session is dated by when it started here, as before, whatever the provider says. Only a provider that issues ID tokens has an `auth_time` to trust, so `build()` refuses `trust_auth_time(true)` on any other, such as GitHub. When the account has a second factor, the session that the code finishes is dated by the provider's `auth_time` too, not by when the code was typed.
+
+**What `authenticated_within` proves.** It says when the session's owner last signed in, as far as this server knows, which is not always when they last proved who they are. A session is dated by the provider's `auth_time` only after a fresh sign-in, or with a provider set to `trust_auth_time`; every other session is dated by when it started here. So someone at a laptop its owner left open can start a session that counts as fresh without knowing any secret: with a provider the browser is still signed in to, which answers at once and never says when, or with a code sent to an inbox that's open in the next tab. A passkey, a password, or a provider with `trust_auth_time` does prove it. For an action that must not happen without its owner, ask for a second factor too, with `me.require_step_up(window)`, or turn off the ways to sign in that prove nothing for the accounts that matter.
+
+**Signing in for an app that asked for a fresh sign-in.** When your site is a provider itself, with `leptoskit_idp`, and an app asks it for `prompt=login` or a `max_age`, `/oauth/authorize` sends the person to your sign-in page with `return_to` back to `/oauth/authorize`, saying the `max_age` and, when it asks them to sign in again, a `login_after`. A provider sign-in started with that `return_to` as its `redirect_to` passes the request on: the provider is asked for the same `max_age`, and with `login_after` for `prompt=login`, and the sign-in fails unless its ID token's `auth_time` says it happened that recently. The session is dated by that `auth_time`, so a sign-in from days ago at Google can't come back looking like one from now. A provider without ID tokens, such as GitHub, can't say when, so it's refused with `unsupported` for such a sign-in: the person signs in another way. Your sign-in page must pass `return_to` on to `sign_in_with_provider` as `redirect_to` for this, and it only covers sign-ins on their way back to the request: someone at an open laptop can still start an ordinary sign-in from another page and then go back, so the limits above still hold.
 
 ### Connecting, disconnecting, and merging
 
@@ -732,7 +915,8 @@ Your providers need no extra setup for apps: the provider sends the browser back
 ### How it's kept safe
 
 - Every flow uses PKCE (`S256`), except with Notion and TikTok, whose web sign-ins don't take it, a random `state`, and, for OpenID Connect, a `nonce`. They're kept on the server, encrypted, for ten minutes, and the browser keeps only a random token in an `HttpOnly` cookie, so a sign-in only finishes in the browser that started it.
-- ID tokens must be signed by a key the provider publishes (RS256, PS256, ES256, ES384, or EdDSA; never `none` or a shared secret), for your client, from the right issuer (for Microsoft, the person's own tenant), unexpired, and with the flow's nonce.
+- ID tokens must be signed by a key the provider publishes (RS256, PS256, ES256, ES384, or EdDSA; never `none` or a shared secret), for your client, from the right issuer (for Microsoft, the person's own tenant), unexpired, and with the flow's nonce. A flow that asked for a `max_age`, or a provider set to `trust_auth_time`, also needs a recent enough `auth_time`, checked against the `max_age` the server kept, not the one in the browser's address.
+- An address joins an account, or makes a sign-up ask about another account, only when the provider vouches for it by its [`email_trust`](#which-addresses-a-provider-vouches-for); by default only Google and Apple do, for the addresses they host.
 - Apple posts its answer from its own site, which `SameSite` cookies don't follow, so that post only gets a page that posts it again from your site; it never signs anyone in by itself.
 - Provider secrets come from environment variables; Apple's client secret is signed for each request from your `.p8` key, so there's nothing to rotate.
 - A native app signs in in the system browser, never a web view inside the app, so the app never sees the person's password at the provider. Your site sends the browser back to the app with the provider's answer, and the app finishes with a token that never left it: an answer intercepted on the way, or a sign-in link someone else started, signs no one in. The app's return address must be one of its own: `<package id>:/auth/native/return`, your site's `/auth/native/return`, or a loopback address on the device.

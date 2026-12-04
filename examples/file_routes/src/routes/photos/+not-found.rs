@@ -6,5 +6,5 @@ use leptoskit::prelude::*;
 /// Says the photo doesn't exist, rather than the whole page.
 #[component]
 pub fn Page() -> Element {
-	view! { <Text class="p-6 text-lg">"This photo doesn't exist."</Text> }
+	Text("This photo doesn't exist.").class("p-6 text-lg")
 }

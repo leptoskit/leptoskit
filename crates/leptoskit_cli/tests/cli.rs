@@ -21,9 +21,11 @@ use leptoskit_cli::s3::ACCESS_KEY_ID_ENV;
 use leptoskit_cli::s3::SECRET_ACCESS_KEY_ENV;
 use leptoskit_cli::s3::SESSION_TOKEN_ENV;
 
-mod support;
+pub mod support;
 
 use support::Scratch;
+#[cfg(unix)]
+use support::dev::DevSession;
 use support::fixture_project;
 
 /// Every file every fixture is expected to carry. Fixtures are data, not
@@ -303,7 +305,7 @@ fn scaffolds_a_project_with_config_and_source() {
 	let toolchain =
 		std::fs::read_to_string(project.join("rust-toolchain.toml")).expect("rust-toolchain");
 	assert!(
-		toolchain.contains("channel = \"nightly-2026-10-21\""),
+		toolchain.contains("channel = \"1.98.0\""),
 		"new apps pin the SDK channel so edition 2024 builds: {toolchain}"
 	);
 	assert!(
@@ -1042,7 +1044,10 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 
 	let mut dev = DevSession::start(&project, &["dev", "--platform", "web", "--port", &port]);
 	dev.ready(Duration::from_mins(15));
-	assert!(page(&port).contains("<html"), "the server renders the page");
+	assert!(
+		support::dev::get(&port, "/").contains("<html"),
+		"the server renders the page"
+	);
 
 	let main = project.join("src/main.rs");
 	let source = std::fs::read_to_string(&main).expect("read src/main.rs");
@@ -1055,7 +1060,7 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 	.expect("fix src/main.rs");
 	dev.expect("[web] rebuilt the server in", Duration::from_mins(10));
 	assert!(
-		page(&port).contains("<html"),
+		support::dev::get(&port, "/").contains("<html"),
 		"the restarted server renders the page"
 	);
 	dev.stop();
@@ -1085,148 +1090,78 @@ fn dev_serves_the_web_app_rebuilds_it_on_change_and_stops_on_sigterm() {
 
 	dev.ready(Duration::from_mins(15));
 	assert!(
-		page(&port).contains("<html"),
+		support::dev::get(&port, "/").contains("<html"),
 		"the server serves web/index.html"
 	);
 	dev.stop();
 }
 
-/// A running `leptoskit dev`, read line by line.
-#[cfg(unix)]
-struct DevSession {
-	child: std::process::Child,
-	output: std::sync::mpsc::Receiver<String>,
-	seen: Vec<String>,
-}
+/// `SIGTERM` while `leptoskit dev` starts stops it then, not once its builds
+/// finish: the build it's waiting on is stopped, and nothing after it starts.
+/// Here `cargo build` never finishes; every other cargo command is the real
+/// one, offline, with the repository's lock file.
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_stops_on_sigterm_while_a_build_runs() {
+	use std::os::unix::fs::PermissionsExt as _;
+	use std::time::Duration;
 
-#[cfg(unix)]
-impl DevSession {
-	fn start(project: &Path, args: &[&str]) -> Self {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_leptoskit"));
-		command.current_dir(project).args(args).arg("--no-secrets");
-		Self::from_command(command)
-	}
+	let scratch = Scratch::new("dev-stop-building");
+	let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let created = leptoskit(
+		&scratch.path,
+		&[
+			"new",
+			"stops",
+			"--sdk-path",
+			sdk.to_str().expect("UTF-8 repository path"),
+		],
+	);
+	assert!(created.status.success(), "{}", stderr(&created));
+	let project = scratch.path.join("stops");
+	std::fs::copy(sdk.join("Cargo.lock"), project.join("Cargo.lock")).expect("copy Cargo.lock");
+	let tools = scratch.path.join("tools");
+	std::fs::create_dir_all(&tools).expect("create tools");
+	let cargo = tools.join("cargo");
+	std::fs::write(
+		&cargo,
+		"#!/bin/sh\nfor argument in \"$@\"; do\n\tif [ \"$argument\" = build ]; then\n\t\twhile \
+		 :; do sleep 1; done\n\tfi\ndone\nexec \"$REAL_CARGO\" \"$@\"\n",
+	)
+	.expect("write cargo");
+	std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod cargo");
+	let path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(
+		&std::env::var_os("PATH").unwrap_or_default(),
+	)))
+	.expect("PATH");
+	let port = std::net::TcpListener::bind("127.0.0.1:0")
+		.and_then(|listener| listener.local_addr())
+		.expect("a free port")
+		.port()
+		.to_string();
 
-	fn from_command(mut command: Command) -> Self {
-		use std::io::BufRead as _;
-		use std::os::unix::process::CommandExt as _;
-		use std::process::Stdio;
-
-		let mut child = command
-			.process_group(0)
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			.spawn()
-			.expect("start leptoskit dev");
-		// Both streams feed one channel, so a failure shows the build's
-		// errors beside `dev`'s own lines.
-		let (lines, output) = std::sync::mpsc::channel();
-		let streams: [Box<dyn std::io::Read + Send>; 2] = [
-			Box::new(child.stdout.take().expect("piped stdout")),
-			Box::new(child.stderr.take().expect("piped stderr")),
-		];
-
-		for stream in streams {
-			let lines = lines.clone();
-			std::thread::spawn(move || {
-				for line in std::io::BufReader::new(stream)
-					.lines()
-					.map_while(Result::ok)
-				{
-					let _ = lines.send(line);
-				}
-			});
-		}
-
-		Self {
-			child,
-			output,
-			seen: Vec::new(),
-		}
-	}
-
-	/// The web server can start before cold phone guests finish building.
-	/// Both readiness markers share one budget for the complete startup.
-	/// `watching` is printed when the watcher starts, which is before that
-	/// build, so a line read while waiting for the other marker still counts.
-	fn ready(&mut self, within: std::time::Duration) {
-		let started = std::time::Instant::now();
-		self.expect_seen("[web] app server at", within);
-		self.expect_seen("watching", within.saturating_sub(started.elapsed()));
-	}
-
-	/// `prefix` may already have been read while waiting for another line.
-	fn expect_seen(&mut self, prefix: &str, within: std::time::Duration) {
-		if let Some(index) = self.seen.iter().position(|line| line.starts_with(prefix)) {
-			self.seen.remove(index);
-			return;
-		}
-
-		self.expect(prefix, within);
-	}
-
-	/// Waits for a line starting with `prefix`.
-	fn expect(&mut self, prefix: &str, within: std::time::Duration) {
-		let deadline = std::time::Instant::now() + within;
-
-		while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-			match self.output.recv_timeout(left) {
-				Ok(line) if line.starts_with(prefix) => return,
-				Ok(line) => self.seen.push(line),
-				Err(_) => break,
-			}
-		}
-
-		panic!(
-			"`leptoskit dev` never printed `{prefix}`; it printed:\n{}",
-			self.seen.join("\n")
-		);
-	}
-
-	/// Sends `SIGTERM` and requires a clean exit.
-	fn stop(mut self) {
-		let terminated = Command::new("kill")
-			.args(["-TERM", &self.child.id().to_string()])
-			.status()
-			.expect("run kill");
-		assert!(terminated.success());
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-		let status = loop {
-			if let Some(status) = self.child.try_wait().expect("wait for leptoskit dev") {
-				break status;
-			}
-
-			assert!(
-				std::time::Instant::now() < deadline,
-				"`leptoskit dev` did not stop within 15 seconds after SIGTERM"
-			);
-			std::thread::sleep(std::time::Duration::from_millis(20));
-		};
-		self.seen.extend(self.output.try_iter());
-		assert!(
-			status.success(),
-			"`leptoskit dev` exits cleanly on SIGTERM: {status}\n{}",
-			self.seen.join("\n")
-		);
-	}
-}
-
-#[cfg(unix)]
-impl Drop for DevSession {
-	fn drop(&mut self) {
-		if let Ok(None) = self.child.try_wait() {
-			// Only this session's isolated group, including unfinished builds
-			// and the app server, is stopped when a test fails or abandons it.
-			if let Ok(raw) = i32::try_from(self.child.id())
-				&& let Some(pid) = rustix::process::Pid::from_raw(raw)
-			{
-				let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-			}
-			let _ = self.child.kill();
-			let _ = self.child.wait();
-		}
-	}
+	let mut command = Command::new(env!("CARGO_BIN_EXE_leptoskit"));
+	command
+		.current_dir(&project)
+		.args([
+			"dev",
+			"--platform",
+			"web",
+			"--port",
+			&port,
+			"--no-secrets",
+			"--no-devtools",
+		])
+		.env("PATH", path)
+		.env("CARGO", &cargo)
+		.env("REAL_CARGO", env!("CARGO"))
+		.env("CARGO_NET_OFFLINE", "true");
+	let mut dev = DevSession::from_command(command);
+	// Printed before the first build starts.
+	dev.expect("watching", Duration::from_mins(2));
+	// Long enough for that build's cargo to be running.
+	std::thread::sleep(Duration::from_secs(2));
+	dev.stop();
 }
 
 #[cfg(unix)]
@@ -1248,35 +1183,6 @@ fn abandoning_a_dev_session_closes_its_descendants_output_pipes() {
 		output.recv_timeout(Duration::from_secs(5)),
 		Err(mpsc::RecvTimeoutError::Disconnected)
 	));
-}
-
-/// `GET /` from the dev server on `port`, retried while the server starts.
-#[cfg(unix)]
-fn page(port: &str) -> String {
-	use std::io::Read as _;
-	use std::io::Write as _;
-	use std::time::Duration;
-	use std::time::Instant;
-
-	let deadline = Instant::now() + Duration::from_mins(1);
-
-	loop {
-		let response =
-			std::net::TcpStream::connect(format!("127.0.0.1:{port}")).and_then(|mut stream| {
-				stream
-					.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-				let mut response = String::new();
-				stream.read_to_string(&mut response)?;
-				Ok(response)
-			});
-
-		match response {
-			Ok(response) if response.starts_with("HTTP/1.1 200") => return response,
-
-			_ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-			other => panic!("the dev server never served the page: {other:?}"),
-		}
-	}
 }
 
 /// `dev` checks `serve.address` before it builds anything.
@@ -2248,12 +2154,10 @@ async fn mock_s3_request(
 	let path = percent_decode(parts.uri.path());
 
 	match parts.method.as_str() {
-		"GET" => {
-			match state.objects.get(&path) {
-				Some((bytes, ..)) => bytes.clone().into_response(),
-				None => StatusCode::NOT_FOUND.into_response(),
-			}
-		}
+		"GET" => match state.objects.get(&path) {
+			Some((bytes, ..)) => bytes.clone().into_response(),
+			None => StatusCode::NOT_FOUND.into_response(),
+		},
 		"PUT" => {
 			let object = (
 				body.to_vec(),
@@ -2549,7 +2453,7 @@ fn codepush_pull_lets_a_runner_with_an_empty_store_release_the_next_build() {
 #[test]
 fn format_checks_then_writes() {
 	let scratch = Scratch::new("format");
-	let unformatted = "fn app() -> impl IntoView {\nview! {   <p>\"hi\"</p>   }\n}\n";
+	let unformatted = "fn app() -> Element {\nText(   \"hi\"   )\n}\n";
 	std::fs::write(
 		scratch.path.join("rustfmt.toml"),
 		"edition = \"2024\"\nhard_tabs = true\n",
@@ -2571,7 +2475,7 @@ fn format_checks_then_writes() {
 	assert!(write.status.success(), "{}", stderr(&write));
 	assert_eq!(
 		std::fs::read_to_string(scratch.path.join("lib.rs")).expect("read"),
-		"fn app() -> impl IntoView {\n\tview! { <p>\"hi\"</p> }\n}\n"
+		"fn app() -> Element {\n\tText(\"hi\")\n}\n"
 	);
 
 	let failed = leptoskit_with_env(&scratch.path, &["format", "--no-cache", "missing.rs"], &env);
@@ -3559,4 +3463,71 @@ fn watch_preparation_enforces_requirements_before_writing_and_records_optional_g
 			Some(leptoskit_codepush::capability::CapabilityState::Unsupported)
 		);
 	}
+}
+
+/// `lk admin` runs `leptoskit-admin` with its arguments untouched, tells it
+/// which `lk` to run for deployments, and exits as the admin does.
+#[cfg(unix)]
+#[test]
+fn lk_admin_runs_the_installed_admin() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let dir = tempfile::tempdir().unwrap();
+	let admin = dir.path().join("leptoskit-admin");
+	std::fs::write(
+		&admin,
+		"#!/bin/sh\nprintf '%s\\n' \"$@\"\nprintf 'lk=%s\\n' \"$LEPTOSKIT_CLI\"\nexit 3\n",
+	)
+	.unwrap();
+	std::fs::set_permissions(&admin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+	let output = Command::new(env!("CARGO_BIN_EXE_lk"))
+		.args(["admin", "serve", "--project", "notes", "--help"])
+		.env("LEPTOSKIT_ADMIN", &admin)
+		.current_dir(dir.path())
+		.output()
+		.unwrap();
+
+	assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+	let stdout = String::from_utf8_lossy(&output.stdout);
+	let lines: Vec<&str> = stdout.lines().collect();
+	assert_eq!(lines.len(), 5, "unexpected stdout: {stdout:?}");
+	assert_eq!(&lines[..4], ["serve", "--project", "notes", "--help"]);
+	let reported_lk = lines[4]
+		.strip_prefix("lk=")
+		.unwrap_or_else(|| panic!("expected lk= prefix, got {:?}", lines[4]));
+	assert_eq!(
+		std::fs::canonicalize(reported_lk).unwrap(),
+		std::fs::canonicalize(env!("CARGO_BIN_EXE_lk")).unwrap()
+	);
+}
+
+/// Without the admin installed, `lk admin` says how to install the version
+/// that matches it.
+#[cfg(unix)]
+#[test]
+fn lk_admin_without_the_admin_says_how_to_install_it() {
+	let dir = tempfile::tempdir().unwrap();
+	// A copy, so the build directory's own `leptoskit-admin`, when the
+	// workspace built one, isn't beside it.
+	let lk = dir.path().join("lk");
+	std::fs::copy(env!("CARGO_BIN_EXE_lk"), &lk).unwrap();
+
+	let output = Command::new(&lk)
+		.args(["admin", "serve"])
+		.env_remove("LEPTOSKIT_ADMIN")
+		.env("PATH", dir.path())
+		.current_dir(dir.path())
+		.output()
+		.unwrap();
+
+	assert!(!output.status.success());
+	let stderr = stderr(&output);
+	assert!(
+		stderr.contains(&format!(
+			"cargo install leptoskit_admin --version {} --locked",
+			env!("CARGO_PKG_VERSION")
+		)),
+		"{stderr}"
+	);
 }

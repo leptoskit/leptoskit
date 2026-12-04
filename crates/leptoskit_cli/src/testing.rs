@@ -342,18 +342,14 @@ pub fn run(command: TestCommand) -> anyhow::Result<()> {
 				.env_remove("SAFARIDRIVER");
 
 			match browser {
-				Browser::Chrome => {
-					command.env(
-						"CHROMEDRIVER",
-						std::env::var_os("CHROMEDRIVER").unwrap_or_else(|| "chromedriver".into()),
-					)
-				}
-				Browser::Firefox => {
-					command.env(
-						"GECKODRIVER",
-						std::env::var_os("GECKODRIVER").unwrap_or_else(|| "geckodriver".into()),
-					)
-				}
+				Browser::Chrome => command.env(
+					"CHROMEDRIVER",
+					std::env::var_os("CHROMEDRIVER").unwrap_or_else(|| "chromedriver".into()),
+				),
+				Browser::Firefox => command.env(
+					"GECKODRIVER",
+					std::env::var_os("GECKODRIVER").unwrap_or_else(|| "geckodriver".into()),
+				),
 			};
 
 			let result = run.command("browser", &mut command).map(|_| ());

@@ -14,10 +14,12 @@ use crate::Color;
 use crate::hash::FastHash;
 
 thread_local! {
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static COLORS: RefCell<HashMap<Box<str>, Color, FastHash>> =
-		RefCell::new(HashMap::with_hasher(FastHash::default()));
+		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static LENGTHS: RefCell<HashMap<Box<str>, ThemeLength, FastHash>> =
-		RefCell::new(HashMap::with_hasher(FastHash::default()));
+		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 }
 
 /// A length token stored in [`Theme`], matching the absolute units the
@@ -238,11 +240,9 @@ fn parse_theme_color(value: &str) -> Result<Color, String> {
 			Color::hex(&hex).ok_or_else(|| format!("invalid hex color `{value}`"))
 		}
 
-		value => {
-			Err(format!(
-				"unsupported color `{value}`; use hex, black, white, or transparent"
-			))
-		}
+		value => Err(format!(
+			"unsupported color `{value}`; use hex, black, white, or transparent"
+		)),
 	}
 }
 

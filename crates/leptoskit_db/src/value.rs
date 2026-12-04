@@ -416,11 +416,9 @@ impl Column for Timestamp {
 		match value {
 			Value::Timestamp(value) => Ok(value),
 			// SQLite stores timestamps as RFC 3339 text.
-			Value::Text(text) => {
-				chrono::DateTime::parse_from_rfc3339(&text)
-					.map(|value| value.to_utc())
-					.map_err(DecodeError::custom)
-			}
+			Value::Text(text) => chrono::DateTime::parse_from_rfc3339(&text)
+				.map(|value| value.to_utc())
+				.map_err(DecodeError::custom),
 			other => Err(DecodeError::unexpected("timestamp", &other)),
 		}
 	}

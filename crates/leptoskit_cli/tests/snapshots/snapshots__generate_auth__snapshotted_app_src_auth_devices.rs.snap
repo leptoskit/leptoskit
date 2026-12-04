@@ -111,8 +111,8 @@ impl Devices {
 			)
 	}
 
-	/// One device: what it is, when it signed in and was last used, and a
-	/// button to end it, unless it's this one.
+	/// One device: what it is, where and when it was last used, when it
+	/// signed in, and a button to end it, unless it's this one.
 	fn row(&self, device: &Device, busy: bool) -> Element {
 		let label = label(device);
 		let details = format!(
@@ -120,6 +120,7 @@ impl Devices {
 			day(device.session.created_at),
 			day(device.session.last_seen_at)
 		);
+		let whereabouts = whereabouts(device);
 		let action = if device.current {
 			Text("This device").class("text-sm font-semibold text-emerald-300")
 		} else {
@@ -138,6 +139,10 @@ impl Devices {
 				View()
 					.class("flex-1 gap-1")
 					.child(Text(label).class("font-semibold"))
+					.children(
+						whereabouts
+							.map(|whereabouts| Text(whereabouts).class("text-sm text-slate-300")),
+					)
 					.child(Text(details).class("text-sm text-slate-400")),
 			)
 			.child(action)
@@ -158,12 +163,37 @@ impl Devices {
 	}
 }
 
-/// What a device is called in the list, such as "Firefox on macOS".
+/// What a device is called in the list, such as "Chrome 131 on macOS", or
+/// the name a native app gave it, such as "Ada's iPhone".
 pub fn label(device: &Device) -> String {
-	match device.session.device.trim() {
-		"" => "An unknown device".to_owned(),
-		label => label.to_owned(),
+	let major = device
+		.browser_version
+		.as_deref()
+		.and_then(|version| version.split('.').next());
+
+	match (device.browser.as_deref(), major, device.os.as_deref()) {
+		(Some(browser), Some(major), Some(os)) => format!("{browser} {major} on {os}"),
+		(Some(browser), None, Some(os)) => format!("{browser} on {os}"),
+		_ => match device.session.device.trim() {
+			"" => "An unknown device".to_owned(),
+			label => label.to_owned(),
+		},
 	}
+}
+
+/// Where a device was last used from, such as "Lagos, NG · 203.0.113.9",
+/// when the server knows.
+pub fn whereabouts(device: &Device) -> Option<String> {
+	let place = device.place.as_ref().map(|place| {
+		[place.city.as_deref(), place.country.as_deref()]
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>()
+			.join(", ")
+	});
+	let parts: Vec<String> = place.into_iter().chain(device.ip_address.clone()).collect();
+
+	(!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// A day, such as "3 March 2026", in UTC.

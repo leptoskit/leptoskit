@@ -87,7 +87,7 @@ fn a_node_patch_updates_one_node_and_ignores_its_children() {
 		surface.backend().log(),
 		[Mutation::UpdateProps {
 			id: counter,
-			props: surface.props(counter).clone(),
+			props: Box::new(surface.props(counter).clone()),
 		}]
 	);
 }
@@ -396,4 +396,203 @@ fn patched_nodes_come_back_in_the_order_the_patches_were_given() {
 		assert_eq!(surface.children(surface.children(root)[1]).len(), 2);
 		assert_eq!(surface.kind(surface.children(root)[2]), NativeKind::Button);
 	}
+}
+
+fn row(key: u32, label: &str) -> Element {
+	Element::view().key(key).child(Element::text(label))
+}
+
+fn touched(surface: &NativeSurface<HeadlessBackend>) -> Vec<NodeId> {
+	surface
+		.backend()
+		.log()
+		.iter()
+		.filter_map(|mutation| match mutation {
+			Mutation::Create { id, .. } | Mutation::UpdateProps { id, .. } => Some(*id),
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn kept_children_keep_their_widgets_without_being_compared() {
+	let mut surface = mounted(&Element::view().children([
+		row(1, "One"),
+		row(2, "Two"),
+		row(3, "Three"),
+		row(4, "Four"),
+	]));
+	let list = surface.root().expect("root");
+	let [one, two, three, four] = [0, 1, 2, 3].map(|index| node(&surface, &[index]));
+	let labels = [1, 2, 3].map(|index| node(&surface, &[index, 0]));
+
+	let patched = surface
+		.try_patch(vec![subtree_patch(
+			list,
+			Element::view().children([
+				Element::kept(NativeKind::View, 2),
+				Element::kept(NativeKind::View, 3),
+				row(5, "Five"),
+				Element::kept(NativeKind::View, 4),
+			]),
+		)])
+		.expect("a valid patch")
+		.expect("applied in place");
+
+	assert_eq!(patched, [list]);
+	let children = surface.children(list);
+	assert_eq!(children.len(), 4);
+	assert_eq!([children[0], children[1], children[3]], [two, three, four]);
+	assert!(!children.contains(&one), "the dropped row is gone");
+	assert_eq!(
+		labels.map(|label| surface.props(label).text.clone()),
+		[
+			Some("Two".into()),
+			Some("Three".into()),
+			Some("Four".into())
+		]
+	);
+	assert_eq!(
+		surface.props(node(&surface, &[2, 0])).text.as_deref(),
+		Some("Five")
+	);
+
+	let touched = touched(&surface);
+	for kept in [two, three, four].into_iter().chain(labels) {
+		assert!(
+			!touched.contains(&kept),
+			"a kept node is neither rebuilt nor updated"
+		);
+	}
+
+	// The committed source holds the kept rows themselves, so a later patch
+	// that changes them compares against what they were.
+	surface.backend_mut().clear();
+	assert_eq!(
+		surface.try_patch(vec![node_patch(
+			node(&surface, &[1, 0]),
+			Element::text("Three!")
+		)]),
+		Ok(Some(vec![labels[1]]))
+	);
+	assert_eq!(surface.props(labels[1]).text.as_deref(), Some("Three!"));
+	assert_eq!(surface.props(labels[0]).text.as_deref(), Some("Two"));
+}
+
+#[test]
+fn a_kept_child_resolves_again_when_what_it_inherits_changes() {
+	let red = Color::rgba(255, 0, 0, 255);
+	let mut surface = mounted(&Element::view().children([row(1, "One"), row(2, "Two")]));
+	let list = surface.root().expect("root");
+	let label = node(&surface, &[1, 0]);
+	assert_eq!(surface.props(label).color, None);
+
+	assert_eq!(
+		surface.try_patch(vec![subtree_patch(
+			list,
+			Element::view()
+				.color(red)
+				.children([row(1, "One"), Element::kept(NativeKind::View, 2)]),
+		)]),
+		Ok(Some(vec![list]))
+	);
+	assert_eq!(surface.props(label).color, Some(red));
+	assert_eq!(surface.props(label).text.as_deref(), Some("Two"));
+}
+
+#[test]
+fn a_kept_child_is_told_apart_from_a_cousin_with_its_key() {
+	let mut surface = mounted(&Element::view().children([
+		Element::view().key(10).child(row(1, "Kept")),
+		Element::view().key(20).child(row(1, "Old")),
+	]));
+	let root = surface.root().expect("root");
+	let kept = node(&surface, &[0, 0, 0]);
+	let cousin = node(&surface, &[1, 0, 0]);
+
+	assert_eq!(
+		surface.try_patch(vec![subtree_patch(
+			root,
+			Element::view().children([
+				Element::view()
+					.key(10)
+					.child(Element::kept(NativeKind::View, 1)),
+				Element::view().key(20).child(row(1, "New")),
+			]),
+		)]),
+		Ok(Some(vec![root]))
+	);
+	assert_eq!(surface.props(kept).text.as_deref(), Some("Kept"));
+	assert_eq!(surface.props(cousin).text.as_deref(), Some("New"));
+}
+
+#[test]
+fn a_stand_in_must_name_a_committed_child_of_its_kind() {
+	let tree =
+		Element::view().children([row(1, "One"), Element::view().key(2).child(row(3, "Three"))]);
+	let mut surface = mounted(&tree);
+	let list = surface.root().expect("root");
+
+	for element in [
+		// No committed child has the key.
+		Element::view().child(Element::kept(NativeKind::View, 9)),
+		// The committed child is of another kind.
+		Element::view().child(Element::kept(NativeKind::Text, 1)),
+		// A new parent holds no committed children.
+		Element::view().child(
+			Element::view()
+				.key(7)
+				.child(Element::kept(NativeKind::View, 3)),
+		),
+		// A parent of another kind is built anew, with its children.
+		Element::view().child(
+			Element::button("Two")
+				.key(2)
+				.child(Element::kept(NativeKind::View, 3)),
+		),
+	] {
+		assert_eq!(
+			surface.try_patch(vec![subtree_patch(list, element)]),
+			Ok(None)
+		);
+		assert_eq!(surface.backend().log(), []);
+	}
+}
+
+#[test]
+fn patching_from_a_list_empties_it_and_keeps_its_capacity() {
+	let mut surface =
+		mounted(&Element::view().children([Element::text("Count: 0"), Element::text("Footer")]));
+	let counter = node(&surface, &[0]);
+	let mut patches = Vec::with_capacity(8);
+	patches.push(node_patch(counter, Element::text("Count: 1")));
+
+	assert_eq!(
+		surface.try_patch_from(&mut patches),
+		Ok(Some(vec![counter]))
+	);
+	assert!(patches.is_empty());
+	assert!(patches.capacity() >= 8);
+	assert_eq!(surface.props(counter).text.as_deref(), Some("Count: 1"));
+
+	// A list the surface declines is emptied too.
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	patches.push(node_patch(counter, Element::text("Count: 2")));
+	assert_eq!(surface.try_patch_from(&mut patches), Ok(None));
+	assert!(patches.is_empty());
+}
+
+#[test]
+fn an_element_filled_in_place_matches_one_built_by_value() {
+	let text = || Element::text("Row");
+	let mut filled = text();
+	filled.set_key(7_i64);
+	filled.try_add_class("p-2").expect("a valid class");
+	filled.try_add_class("font-bold").expect("a valid class");
+	let built = text().key(7_i64).class("p-2").class("font-bold");
+	assert_eq!(format!("{filled:?}"), format!("{built:?}"));
+
+	// An invalid class leaves the classes as they were.
+	assert!(filled.try_add_class("md:hover:totally-unknown").is_err());
+	assert_eq!(filled.classes().classes(), built.classes().classes());
 }

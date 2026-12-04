@@ -82,6 +82,16 @@ async fn a_lapsed_build_is_retried_then_abandoned() {
 }
 
 #[tokio::test]
+async fn a_build_is_named_by_ids_whatever_its_slug_becomes() {
+	shipping::a_build_is_named_by_ids_whatever_its_slug_becomes(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_rename_waits_for_deployments_and_keeps_hostnames() {
+	shipping::a_rename_waits_for_deployments_and_keeps_hostnames(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_lapsed_release_waits_for_reconciliation() {
 	shipping::a_lapsed_release_waits_for_reconciliation(&support::app().await).await;
 }
@@ -635,6 +645,27 @@ async fn a_free_plan_stops_pushing_at_its_allowance() {
 }
 
 #[tokio::test]
+async fn an_unpaid_grant_stops_pushing_at_its_allowance() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(notifications::catalogue());
+	})
+	.await;
+	notifications::an_unpaid_grant_stops_pushing_at_its_allowance(&app).await;
+}
+
+#[tokio::test]
+async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(notifications::catalogue_with_no_pushes_in_pro());
+	})
+	.await;
+	notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
+		.await;
+}
+
+#[tokio::test]
 async fn usage_is_counted_priced_and_capped() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
@@ -648,14 +679,12 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
 	let shop = Shop::open(&app).await;
-	let cap_reached = || {
-		async {
-			app.call("usage", json!({ "organization": shop.org }), shop.as_ana())
-				.await
-				.expect(200)
-				.json()["cost"]["cap_reached"]
-				.clone()
-		}
+	let cap_reached = || async {
+		app.call("usage", json!({ "organization": shop.org }), shop.as_ana())
+			.await
+			.expect(200)
+			.json()["cost"]["cap_reached"]
+			.clone()
 	};
 	let rollback = |caller| {
 		app.call(
@@ -820,6 +849,21 @@ async fn solana_collector_and_metered_overages_with_spend_cap_enforcement() {
 	.await;
 	subscriptions::solana_collector_and_metered_overages_with_spend_cap_enforcement(&app, &solana)
 		.await;
+}
+
+#[tokio::test]
+async fn a_collection_records_to_its_organisation_after_the_slug_changes_hands() {
+	let solana = subscriptions::SolanaTestCluster::new();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(
+		db,
+		subscriptions::taking_solana_payments_with_overages(&solana),
+	)
+	.await;
+	subscriptions::a_collection_records_to_its_organisation_after_the_slug_changes_hands(
+		&app, &solana,
+	)
+	.await;
 }
 
 #[tokio::test]
@@ -1624,4 +1668,16 @@ async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly
 async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
 	let app = support::app().await;
 	notifications::sharded_notification_tenants_partitions_cluster_without_overlap(&app).await;
+}
+
+#[tokio::test]
+async fn multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets() {
+	let app = support::app().await;
+	shipping::multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets(&app).await;
+}
+
+#[tokio::test]
+async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal() {
+	let app = support::app().await;
+	shipping::sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(&app).await;
 }

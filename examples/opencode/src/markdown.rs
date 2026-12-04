@@ -29,15 +29,15 @@ pub fn blocks(source: &str) -> Vec<Vec<Element>> {
 					break;
 				}
 
-				code.push(view! { <CodeLine language=language line=line /> });
+				code.push(CodeLine(language, line));
 			}
 
 			blocks.push(code);
 		} else if line.starts_with("- ") {
-			let mut items = vec![view! { <Bullet line=line /> }];
+			let mut items = vec![Bullet(line)];
 
 			while let Some(next) = lines.next_if(|next| next.starts_with("- ")) {
-				items.push(view! { <Bullet line=next /> });
+				items.push(Bullet(next));
 			}
 
 			blocks.push(items);
@@ -50,7 +50,7 @@ pub fn blocks(source: &str) -> Vec<Vec<Element>> {
 				paragraph.push_str(next.trim());
 			}
 
-			blocks.push(vec![view! { <Text spans=inline(&paragraph) /> }]);
+			blocks.push(vec![Text("").spans(inline(&paragraph))]);
 		}
 	}
 
@@ -61,7 +61,7 @@ pub fn blocks(source: &str) -> Vec<Vec<Element>> {
 fn Bullet(line: &str) -> Element {
 	let mut spans = vec![TextSpan::new("- ").color(theme::PRIMARY)];
 	spans.extend(inline(&line[2..]));
-	view! { <Text spans=spans /> }
+	Text("").spans(spans)
 }
 
 #[component]
@@ -72,7 +72,7 @@ fn CodeLine(language: &str, line: &str) -> Element {
 		vec![TextSpan::new(line.replace(' ', &crate::NBSP.to_string()))]
 	};
 
-	view! { <Text spans=spans /> }
+	Text("").spans(spans)
 }
 
 /// Inline markup: `code` and **bold**; everything else is body text.

@@ -19,19 +19,34 @@
 //! use leptoskit_skribble::*;
 //!
 //! pub fn welcome(on_start: impl Fn() + Send + Sync + 'static) -> Element {
-//! 	view! {
-//! 		<SkribblePage class="items-center gap-6 p-6">
-//! 			<WiredCard seed=3 class="gap-4">
-//! 				<View class="flex-row items-center gap-1">
-//! 					<Text class="text-2xl font-bold">"Draw it"</Text>
-//! 					<WiredHighlight kind=HighlightKind::Circle seed=5>
-//! 						<Text class="text-2xl font-bold">"differently"</Text>
-//! 					</WiredHighlight>
-//! 				</View>
-//! 				<WiredButton label="Start sketching" on_press=on_start />
-//! 			</WiredCard>
-//! 		</SkribblePage>
-//! 	}
+//! 	let title = View()
+//! 		.class("flex-row items-center gap-1")
+//! 		.child(Text("Draw it").class("text-2xl font-bold"))
+//! 		.child(
+//! 			WiredHighlight::builder()
+//! 				.kind(HighlightKind::Circle)
+//! 				.seed(5)
+//! 				.children(Fragment::new().with(Text("differently").class("text-2xl font-bold")))
+//! 				.build()
+//! 				.into_view(),
+//! 		);
+//! 	let card = WiredCard::builder()
+//! 		.seed(3)
+//! 		.class("gap-4")
+//! 		.children(
+//! 			Fragment::new().with(title).with(
+//! 				WiredButton::builder()
+//! 					.label("Start sketching")
+//! 					.on_press(on_start)
+//! 					.build(),
+//! 			),
+//! 		)
+//! 		.build();
+//!
+//! 	SkribblePage::builder()
+//! 		.class("items-center gap-6 p-6")
+//! 		.children(Fragment::new().with(card))
+//! 		.build()
 //! }
 //! # let _ = welcome(|| {});
 //! ```
@@ -71,6 +86,21 @@
 //! action, and pick another colourway with
 //! `Theme::colorway(Colorway::Berry)`.
 //!
+//! # Focus
+//!
+//! <!-- {=skribbleFocusRule|trim|linePrefix:"//! ":true} -->
+//!
+//! A focused Skribble control shows focus by redrawing its own hand-drawn outline in the focus
+//! colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears on a
+//! Skribble control, on any host.
+//!
+//! <!-- {/skribbleFocusRule} -->
+//!
+//! Every control here that can take focus follows that rule: text fields
+//! show the heavier outline while they hold focus, and buttons, toggles,
+//! and map controls when the keyboard brought focus there. A control you
+//! draw yourself follows it with a [`FocusOutline`]; [`focus`] explains how.
+//!
 //! # Your own drawings
 //!
 //! Anything [`skribble_core`] draws is an [`InkDrawing`]. [`ink::layer`] and
@@ -91,6 +121,7 @@ mod button;
 pub mod charts;
 mod container;
 mod divider;
+pub mod focus;
 mod highlight;
 pub mod ink;
 mod input;
@@ -106,8 +137,10 @@ pub use container::WiredBox;
 pub use container::WiredCard;
 pub use container::WiredCircle;
 pub use divider::WiredDivider;
+pub use focus::FocusOutline;
 pub use highlight::WiredHighlight;
 pub use input::WiredInput;
+pub use leptoskit::native::FocusIndicator;
 pub use progress::WiredProgress;
 pub use sketch::Sketch;
 pub use skribble_core;

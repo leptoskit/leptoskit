@@ -77,6 +77,7 @@ use crate::workers::RestoreDatabaseInput;
 use crate::workers::RestoreOutcome;
 use crate::workers::SuspendEnvironmentInput;
 use crate::workers::SuspendOutcome;
+use crate::workers::Tenant;
 use crate::workers::WorkerRole;
 
 /// How many times a transaction the sweeper runs is tried when another
@@ -239,8 +240,33 @@ pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 		.all(|requirement| taker.capabilities.contains(requirement))
 }
 
+/// Whose `job` is, by ID: its organisation, and the project of its
+/// environment. Read when the job is claimed, from the job's own row, so a
+/// job queued before its organisation's slug changed, or before the control
+/// plane sent IDs at all, is keyed the same as one queued after. `None` for
+/// a job with no environment, or whose environment is gone.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn tenant(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Result<Option<Tenant>> {
+	let Some(environment) = job.environment_id else {
+		return Ok(None);
+	};
+	let project = Environment::query()
+		.filter(|row| row.id.eq(environment))
+		.first(db)
+		.await?
+		.map(|row| row.project_id);
+
+	Ok(project.map(|project| Tenant {
+		organization: job.organization_id.uuid(),
+		project: project.uuid(),
+	}))
+}
+
 /// The input a worker gets for `job`: a build's download address is made
-/// now, for `ttl`.
+/// now, for `ttl`. A build and a publish carry `tenant`, from [`tenant`].
 ///
 /// # Errors
 ///
@@ -248,6 +274,7 @@ pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 pub(crate) fn assignment_input(
 	services: &Services,
 	stored: &StoredInput,
+	tenant: Option<Tenant>,
 	ttl: Duration,
 ) -> rpc::Result<JobInput> {
 	Ok(match stored {
@@ -268,6 +295,7 @@ pub(crate) fn assignment_input(
 					.presign_get(Bucket::Sources, archive_key, ttl)?;
 			JobInput::BuildServer(BuildServerInput {
 				deployment: deployment.clone(),
+				tenant,
 				archive: Download {
 					url: presigned.url,
 					expires_at: presigned.expires_at,
@@ -306,6 +334,7 @@ pub(crate) fn assignment_input(
 				organization: organization.clone(),
 				project: project.clone(),
 				environment: environment.clone(),
+				tenant,
 				archive: Download {
 					url: presigned.url,
 					expires_at: presigned.expires_at,
@@ -500,6 +529,11 @@ pub struct Swept {
 	pub subscriptions: u32,
 	/// Metered usage deltas exported to the payment provider.
 	pub meter_exports: u32,
+	/// Plan grants ended because their date passed.
+	pub plan_grants: u32,
+	/// Invite redemptions recorded for admissions an earlier release made
+	/// without one.
+	pub invite_redemptions: u32,
 	/// Environments queued for suspension due to spend cap or plan limits.
 	pub suspended: u32,
 	/// Suspended environments queued to resume after limits cleared.
@@ -641,6 +675,11 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.backups = backups::sweep(db, batch).await?;
 	metering::sweep_storage_and_domains(services).await?;
 	swept.subscriptions = super::subscriptions::sweep(services).await?;
+	// Before metered export and limit enforcement, so both read the plan
+	// each organisation is now on.
+	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
+	swept.plan_grants = plan_grants;
+	swept.invite_redemptions = super::plans::repair_redemptions(db).await?;
 	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
 	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
 	swept.suspended = suspended;
@@ -649,7 +688,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	swept.hibernated = hibernated;
 	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
 
-	if woke || suspended > 0 || resumed > 0 || hibernated > 0 {
+	if woke || grants_woke || suspended > 0 || resumed > 0 || hibernated > 0 {
 		wake(services);
 	}
 
@@ -807,6 +846,7 @@ mod tests {
 					},
 				),
 				database: None,
+				database_shard: None,
 				notifications: None,
 			})),
 			attempt: 0,

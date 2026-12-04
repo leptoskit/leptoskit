@@ -133,57 +133,101 @@ pub fn mount(router: Router, config: ServerConfig) -> Result<(Router, Analytics)
 	Ok((router, analytics))
 }
 
-/// Reads the managed plugin's bindings. Disabled unless
-/// `LEPTOSKIT_ANALYTICS=1`; an enabled but invalid setup fails startup.
+/// Reads the managed plugin's bindings. Disabled unless `LEPTOSKIT_APM=1`;
+/// an enabled but invalid setup fails startup.
+///
+/// Each binding is also read under its old name, `LEPTOSKIT_ANALYTICS_*`
+/// for `LEPTOSKIT_APM_*`, with a warning on standard error naming the new
+/// one. The old names are accepted until the next release.
 ///
 /// # Errors
 /// Reports only setting names, never values or bearer credentials.
 pub fn from_env() -> Result<Option<ServerConfig>, ServerError> {
-	let enabled = match std::env::var("LEPTOSKIT_ANALYTICS") {
-		Ok(value) => value,
-		Err(std::env::VarError::NotPresent) => return Ok(None),
-		Err(_) => return Err(ServerError::Environment("LEPTOSKIT_ANALYTICS")),
+	from_settings(&|name| match std::env::var(name) {
+		Ok(value) => Ok(Some(value)),
+		Err(std::env::VarError::NotPresent) => Ok(None),
+		Err(_) => Err(ServerError::Environment(name)),
+	})
+}
+
+/// Each APM binding, beside the name it had before APM and product
+/// analytics were told apart.
+const RENAMED: &[(&str, &str)] = &[
+	("LEPTOSKIT_APM", "LEPTOSKIT_ANALYTICS"),
+	("LEPTOSKIT_APM_SERVICE", "LEPTOSKIT_ANALYTICS_SERVICE"),
+	(
+		"LEPTOSKIT_APM_ENVIRONMENT",
+		"LEPTOSKIT_ANALYTICS_ENVIRONMENT",
+	),
+	("LEPTOSKIT_APM_ORIGIN", "LEPTOSKIT_ANALYTICS_ORIGIN"),
+	("LEPTOSKIT_APM_WINDOWS", "LEPTOSKIT_ANALYTICS_WINDOWS"),
+	("LEPTOSKIT_APM_MAX_SERIES", "LEPTOSKIT_ANALYTICS_MAX_SERIES"),
+	("LEPTOSKIT_APM_ROUTES", "LEPTOSKIT_ANALYTICS_ROUTES"),
+	("LEPTOSKIT_APM_READ_KEY", "LEPTOSKIT_ANALYTICS_READ_KEY"),
+	("LEPTOSKIT_APM_WRITE_KEY", "LEPTOSKIT_ANALYTICS_WRITE_KEY"),
+	(
+		"LEPTOSKIT_APM_EXPORT_ENDPOINT",
+		"LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT",
+	),
+	(
+		"LEPTOSKIT_APM_EXPORT_PROTOCOL",
+		"LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL",
+	),
+];
+
+/// Looks a setting up by its name, then by its old name, if it has one.
+type Lookup<'a> = &'a dyn Fn(&'static str) -> Result<Option<String>, ServerError>;
+
+/// A binding's value under `name`, or else under its old name, saying on
+/// standard error which name to use instead.
+fn setting(lookup: Lookup<'_>, name: &'static str) -> Result<Option<String>, ServerError> {
+	if let Some(value) = lookup(name)? {
+		return Ok(Some(value));
+	}
+	let Some((_, old)) = RENAMED.iter().find(|(new, _)| *new == name) else {
+		return Ok(None);
+	};
+	let value = lookup(old)?;
+	if value.is_some() {
+		eprintln!("warning: {old} is now {name}; the old name is accepted until the next release");
+	}
+	Ok(value)
+}
+
+fn from_settings(lookup: Lookup<'_>) -> Result<Option<ServerConfig>, ServerError> {
+	let Some(enabled) = setting(lookup, "LEPTOSKIT_APM")? else {
+		return Ok(None);
 	};
 
 	if enabled != "1" {
-		return Err(ServerError::Environment("LEPTOSKIT_ANALYTICS"));
+		return Err(ServerError::Environment("LEPTOSKIT_APM"));
 	}
 
-	let required = |name| std::env::var(name).map_err(|_| ServerError::Environment(name));
+	let required = |name| setting(lookup, name)?.ok_or(ServerError::Environment(name));
 	let parse = |name| {
 		required(name)?
 			.parse::<usize>()
 			.map_err(|_| ServerError::Environment(name))
 	};
-	let routes = required("LEPTOSKIT_ANALYTICS_ROUTES")?;
+	let routes = required("LEPTOSKIT_APM_ROUTES")?;
 	Ok(Some(ServerConfig {
-		export: export_from_env()?,
+		export: export_config(&|name| setting(lookup, name))?,
 
 		resource: Resource {
-			service: required("LEPTOSKIT_ANALYTICS_SERVICE")?,
-			environment: required("LEPTOSKIT_ANALYTICS_ENVIRONMENT")?,
+			service: required("LEPTOSKIT_APM_SERVICE")?,
+			environment: required("LEPTOSKIT_APM_ENVIRONMENT")?,
 			release: required("LEPTOSKIT_RELEASE")?,
-			instance: std::env::var("HOSTNAME").unwrap_or_else(|_| "local".into()),
+			instance: lookup("HOSTNAME")?.unwrap_or_else(|| "local".into()),
 		},
 		limits: Limits {
-			retained_windows: parse("LEPTOSKIT_ANALYTICS_WINDOWS")?,
-			max_series: parse("LEPTOSKIT_ANALYTICS_MAX_SERIES")?,
+			retained_windows: parse("LEPTOSKIT_APM_WINDOWS")?,
+			max_series: parse("LEPTOSKIT_APM_MAX_SERIES")?,
 			..Limits::default()
 		},
-		read_key: required("LEPTOSKIT_ANALYTICS_READ_KEY")?,
-		public_origin: required("LEPTOSKIT_ANALYTICS_ORIGIN")?,
+		read_key: required("LEPTOSKIT_APM_READ_KEY")?,
+		public_origin: required("LEPTOSKIT_APM_ORIGIN")?,
 		browser_routes: route_names(&routes),
 	}))
-}
-
-fn export_from_env() -> Result<Option<export::Config>, ServerError> {
-	export_config(|name| {
-		match std::env::var(name) {
-			Ok(value) => Ok(Some(value)),
-			Err(std::env::VarError::NotPresent) => Ok(None),
-			Err(_) => Err(ServerError::Environment(name)),
-		}
-	})
 }
 
 /// The analytics service's OTLP route, under its private URL.
@@ -193,36 +237,30 @@ const SERVICE_METRICS: &str = "/_leptoskit/services/analytics/otlp/v1/metrics";
 /// runs the analytics service (`leptoskit dev` and `leptoskit serve` set its
 /// private URL and token), that service, signed with its token. The token
 /// stays in this server process; nothing sends it to a browser.
-fn export_config(
-	optional: impl Fn(&'static str) -> Result<Option<String>, ServerError>,
-) -> Result<Option<export::Config>, ServerError> {
-	let Some(endpoint) = optional("LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT")? else {
+fn export_config(optional: Lookup<'_>) -> Result<Option<export::Config>, ServerError> {
+	let Some(endpoint) = optional("LEPTOSKIT_APM_EXPORT_ENDPOINT")? else {
 		let url = optional("LEPTOSKIT_SERVICE_ANALYTICS_URL")?.filter(|url| !url.trim().is_empty());
 		let token =
 			optional("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN")?.filter(|token| !token.trim().is_empty());
-		return Ok(url.zip(token).map(|(url, token)| {
-			export::Config {
-				endpoint: format!("{}{SERVICE_METRICS}", url.trim_end_matches('/')),
-				key: Some(token),
-				protocol: export::Protocol::OtlpMetrics,
-			}
+		return Ok(url.zip(token).map(|(url, token)| export::Config {
+			endpoint: format!("{}{SERVICE_METRICS}", url.trim_end_matches('/')),
+			key: Some(token),
+			protocol: export::Protocol::OtlpMetrics,
 		}));
 	};
 
-	let protocol = match optional("LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL")?.as_deref() {
+	let protocol = match optional("LEPTOSKIT_APM_EXPORT_PROTOCOL")?.as_deref() {
 		None | Some("leptoskit") => export::Protocol::Leptoskit,
 		Some("otlp") => export::Protocol::OtlpMetrics,
 		_ => {
-			return Err(ServerError::Environment(
-				"LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL",
-			));
+			return Err(ServerError::Environment("LEPTOSKIT_APM_EXPORT_PROTOCOL"));
 		}
 	};
 
 	Ok(Some(export::Config {
 		endpoint,
 		protocol,
-		key: optional("LEPTOSKIT_ANALYTICS_WRITE_KEY")?.filter(|key| !key.is_empty()),
+		key: optional("LEPTOSKIT_APM_WRITE_KEY")?.filter(|key| !key.is_empty()),
 	}))
 }
 
@@ -496,14 +534,82 @@ impl Drop for Timer {
 mod tests {
 	use super::*;
 
-	fn config(settings: &[(&str, &str)]) -> Option<export::Config> {
-		export_config(|name| {
+	fn lookup(
+		settings: &[(&str, &str)],
+	) -> impl Fn(&'static str) -> Result<Option<String>, ServerError> {
+		let settings: Vec<(String, String)> = settings
+			.iter()
+			.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+			.collect();
+		move |name| {
 			Ok(settings
 				.iter()
-				.find(|(have, _)| *have == name)
-				.map(|(_, value)| (*value).to_owned()))
-		})
-		.unwrap()
+				.find(|(have, _)| have == name)
+				.map(|(_, value)| value.clone()))
+		}
+	}
+
+	fn config(settings: &[(&str, &str)]) -> Option<export::Config> {
+		export_config(&lookup(settings)).unwrap()
+	}
+
+	const PLUGIN: &[(&str, &str)] = &[
+		("LEPTOSKIT_APM", "1"),
+		("LEPTOSKIT_APM_SERVICE", "notes"),
+		("LEPTOSKIT_APM_ENVIRONMENT", "production"),
+		("LEPTOSKIT_APM_ORIGIN", "https://notes.example"),
+		("LEPTOSKIT_APM_WINDOWS", "15"),
+		("LEPTOSKIT_APM_MAX_SERIES", "128"),
+		("LEPTOSKIT_APM_ROUTES", "/notes/{id}"),
+		(
+			"LEPTOSKIT_APM_READ_KEY",
+			"a-read-key-of-thirty-two-characters!",
+		),
+		("LEPTOSKIT_RELEASE", "r1"),
+	];
+
+	#[test]
+	fn the_plugin_s_bindings_configure_the_server() {
+		let config = from_settings(&lookup(PLUGIN)).unwrap().unwrap();
+		assert_eq!(config.resource.service, "notes");
+		assert_eq!(config.limits.max_series, 128);
+		assert_eq!(config.browser_routes, ["/notes/{id}"]);
+		assert!(from_settings(&lookup(&[])).unwrap().is_none());
+	}
+
+	#[test]
+	fn the_old_binding_names_still_configure_the_server() {
+		let old: Vec<(String, &str)> = PLUGIN
+			.iter()
+			.map(|(name, value)| (name.replace("LEPTOSKIT_APM", "LEPTOSKIT_ANALYTICS"), *value))
+			.collect();
+		let old: Vec<(&str, &str)> = old
+			.iter()
+			.map(|(name, value)| (name.as_str(), *value))
+			.collect();
+		let config = from_settings(&lookup(&old)).unwrap().unwrap();
+		assert_eq!(config.resource.service, "notes");
+		assert_eq!(config.resource.environment, "production");
+		assert_eq!(config.public_origin, "https://notes.example");
+		assert_eq!(config.limits.retained_windows, 15);
+		assert_eq!(config.read_key, "a-read-key-of-thirty-two-characters!");
+		assert_eq!(config.browser_routes, ["/notes/{id}"]);
+	}
+
+	#[test]
+	fn a_missing_binding_is_named_by_its_new_name() {
+		let partial: Vec<(&str, &str)> = PLUGIN
+			.iter()
+			.copied()
+			.filter(|(name, _)| *name != "LEPTOSKIT_APM_ROUTES")
+			.collect();
+		let Err(error) = from_settings(&lookup(&partial)) else {
+			panic!("the server started without its routes");
+		};
+		assert_eq!(
+			error.to_string(),
+			ServerError::Environment("LEPTOSKIT_APM_ROUTES").to_string()
+		);
 	}
 
 	#[test]
@@ -525,11 +631,11 @@ mod tests {
 	fn an_explicit_export_wins_over_the_service() {
 		let config = config(&[
 			(
-				"LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT",
+				"LEPTOSKIT_APM_EXPORT_ENDPOINT",
 				"https://collector.example/v1/metrics",
 			),
-			("LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL", "otlp"),
-			("LEPTOSKIT_ANALYTICS_WRITE_KEY", "collector-key"),
+			("LEPTOSKIT_APM_EXPORT_PROTOCOL", "otlp"),
+			("LEPTOSKIT_APM_WRITE_KEY", "collector-key"),
 			("LEPTOSKIT_SERVICE_ANALYTICS_URL", "http://127.0.0.1:3110"),
 			("LEPTOSKIT_SERVICE_ANALYTICS_TOKEN", "service-token"),
 		])

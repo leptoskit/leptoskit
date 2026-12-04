@@ -24,6 +24,7 @@ mod application {
 	use leptoskit::gtk::gtk::prelude::*;
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
+	use leptoskit_bridge_ffi::app::Frame;
 	use leptoskit_bridge_ffi::app::PluginHost;
 
 	use super::runtime;
@@ -39,7 +40,7 @@ mod application {
 	pub(super) fn run() -> runtime::AppResult<()> {
 		gtk::init()?;
 		let wasm = runtime::guest("linux")?;
-		let mut host = WasmHost::new(GtkBackend::new(), &wasm)?;
+		let mut host = runtime::host(GtkBackend::new(), &wasm)?;
 
 		if let Err(error) = host.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");
@@ -48,6 +49,7 @@ mod application {
 		super::generated::configure(&mut host);
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
+		plugins.enable_frames(&mut host)?;
 		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
 
 		let host = Rc::new(RefCell::new(host));
@@ -72,6 +74,7 @@ mod application {
 			window: window.downgrade(),
 			failure: Rc::clone(&failure),
 			source: RefCell::new(None),
+			frame: RefCell::new(None),
 		});
 		PLUGIN_WAKE.with(|plugin_wake| plugin_wake.replace(Rc::downgrade(&wake)));
 		install_events(&host, &window, &failure, &frames, &wake);
@@ -188,6 +191,7 @@ mod application {
 		plugins.reset();
 		super::generated::configure(host);
 		super::generated::plugins(plugins, host)?;
+		plugins.enable_frames(host)?;
 		let viewport = host.surface().viewport();
 		host.start(viewport.width, viewport.height)?;
 		host.pump_timers()?;
@@ -246,24 +250,95 @@ mod application {
 
 	/// Lets the guest read due timers and plugin replies, then keeps one GTK
 	/// timeout at the guest timer's next deadline. It is rearmed only while a
-	/// timer waits, so an idle app has no timer source at all.
+	/// timer waits, so an idle app has no timer source at all. While the
+	/// guest waits for a display frame, the window's frame clock resolves
+	/// the wait on each frame, so what the guest renders lands on that frame.
 	struct GuestWake {
 		host: Weak<RefCell<WasmHost<GtkBackend>>>,
 		plugins: Weak<RefCell<PluginHost>>,
 		window: gtk::glib::WeakRef<gtk::Window>,
 		failure: Failure,
 		source: RefCell<Option<gtk::glib::SourceId>>,
+		frame: RefCell<Option<gtk::TickCallbackId>>,
 	}
 
 	impl GuestWake {
 		fn stop(&self) {
+			self.stop_timer();
+
+			if let Some(frame) = self.frame.take() {
+				frame.remove();
+			}
+		}
+
+		fn stop_timer(&self) {
 			if let Some(source) = self.source.take() {
 				source.remove();
 			}
 		}
 
+		/// Starts the frame callback when the guest waits for a frame and
+		/// none runs yet.
+		fn request_frame(self: &Rc<Self>) {
+			if self.frame.borrow().is_some() {
+				return;
+			}
+
+			let (Some(plugins), Some(window)) = (self.plugins.upgrade(), self.window.upgrade())
+			else {
+				return;
+			};
+
+			if !plugins.borrow().wants_frame() {
+				return;
+			}
+
+			let weak = Rc::downgrade(self);
+			let frame = window.add_tick_callback(move |_, clock| {
+				let Some(owner) = weak.upgrade() else {
+					return gtk::glib::ControlFlow::Break;
+				};
+
+				if owner.deliver_frame(clock) {
+					gtk::glib::ControlFlow::Continue
+				} else {
+					// Returning Break removes the callback.
+					owner.frame.borrow_mut().take();
+					gtk::glib::ControlFlow::Break
+				}
+			});
+			self.frame.replace(Some(frame));
+		}
+
+		/// Resolves the guest's frame waits with this frame. Returns whether
+		/// it waits for another.
+		fn deliver_frame(self: &Rc<Self>, clock: &gtk::gdk::FrameClock) -> bool {
+			let (Some(host), Some(plugins)) = (self.host.upgrade(), self.plugins.upgrade()) else {
+				return false;
+			};
+			// Microseconds on the monotonic clock.
+			let now = clock.frame_time();
+			let (period, _) = clock.refresh_info(now);
+			let frame = Frame {
+				timestamp_ns: u64::try_from(now).unwrap_or(0).saturating_mul(1_000),
+				period_ns: u64::try_from(period).unwrap_or(0).saturating_mul(1_000),
+			};
+			let result = plugins.borrow_mut().frame(&mut host.borrow_mut(), frame);
+
+			if let Err(error) = result {
+				self.failure.replace(Some(error.into()));
+				close_window(&self.window);
+
+				return false;
+			}
+
+			// The guest may have set a timer while it ran.
+			self.arm();
+			plugins.borrow().wants_frame()
+		}
+
 		fn arm(self: &Rc<Self>) {
-			self.stop();
+			self.stop_timer();
 
 			let Some(host) = self.host.upgrade() else {
 				return;
@@ -280,6 +355,8 @@ mod application {
 
 				return;
 			}
+
+			self.request_frame();
 
 			let Some(deadline) = host.borrow().next_timer_deadline() else {
 				return;

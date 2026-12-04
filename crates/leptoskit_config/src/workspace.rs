@@ -109,12 +109,10 @@ impl ApplicationKind {
 			"landing" => Ok(Self::Landing),
 			"app" | "product" => Ok(Self::Product),
 			"admin" => Ok(Self::Admin),
-			other => {
-				Err(format!(
-					"unknown frontend `{other}`; use landing, app, or admin (or pass --frontends \
+			other => Err(format!(
+				"unknown frontend `{other}`; use landing, app, or admin (or pass --frontends \
 					 alone for all three)"
-				))
-			}
+			)),
 		}
 	}
 
@@ -169,11 +167,9 @@ impl std::str::FromStr for ApplicationKind {
 			"product" | "app" => Ok(Self::Product),
 			"admin" => Ok(Self::Admin),
 			"server" => Ok(Self::Server),
-			other => {
-				Err(format!(
-					"unknown application kind `{other}`; use landing, product, admin, or server"
-				))
-			}
+			other => Err(format!(
+				"unknown application kind `{other}`; use landing, product, admin, or server"
+			)),
 		}
 	}
 }

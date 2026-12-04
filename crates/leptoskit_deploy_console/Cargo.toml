@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_deploy_console"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -36,16 +36,21 @@ server = [
 	"dep:url",
 	"leptoskit/apm",
 ]
+# Hosting the service: its data directory and lock, the repositories it
+# manages, and the runner that runs `lk` for each operation.
+host = ["server", "dep:fs4", "dep:leptoskit_config"]
 
 [dependencies]
 aes-gcm-siv = { version = "0.11", optional = true }
 anyhow = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+fs4 = { version = "1", optional = true }
 getrandom = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 leptoskit = { workspace = true }
-reactive_graph = { workspace = true }
+leptoskit_config = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 reqwest = { workspace = true, optional = true, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true, optional = true, features = ["bundled", "backup"] }
 serde = { workspace = true, features = ["derive"] }

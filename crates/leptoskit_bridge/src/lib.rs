@@ -307,16 +307,14 @@ impl Bridge {
 			requests: VecDeque::with_capacity(limits.calls),
 			cancelled: VecDeque::with_capacity(limits.calls),
 			calls: (0..limits.calls)
-				.map(|index| {
-					Slot {
-						id: CallId(index as u64 + 1),
-						call: None,
-						target: (PluginId(u32::MAX), MethodId(u32::MAX)),
-						#[cfg(all(feature = "async-host", not(target_arch = "wasm32")))]
-						permission: None,
-						#[cfg(feature = "devtools")]
-						trace: None,
-					}
+				.map(|index| Slot {
+					id: CallId(index as u64 + 1),
+					call: None,
+					target: (PluginId(u32::MAX), MethodId(u32::MAX)),
+					#[cfg(all(feature = "async-host", not(target_arch = "wasm32")))]
+					permission: None,
+					#[cfg(feature = "devtools")]
+					trace: None,
 				})
 				.collect(),
 			free: (0..limits.calls).rev().collect(),

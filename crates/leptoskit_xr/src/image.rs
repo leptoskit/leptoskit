@@ -138,16 +138,14 @@ pub fn ycbcr_from_yuv420(
 		data: Arc::from(luma),
 	};
 
-	y.is_complete(1).then(|| {
-		CameraPixels::YCbCr {
-			y,
-			cbcr: ImagePlane {
-				width: chroma_width,
-				height: chroma_height,
-				row_stride: chroma_width * 2,
-				data: cbcr.into(),
-			},
-		}
+	y.is_complete(1).then(|| CameraPixels::YCbCr {
+		y,
+		cbcr: ImagePlane {
+			width: chroma_width,
+			height: chroma_height,
+			row_stride: chroma_width * 2,
+			data: cbcr.into(),
+		},
 	})
 }
 

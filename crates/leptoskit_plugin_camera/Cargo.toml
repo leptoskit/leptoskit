@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_plugin_camera"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -14,7 +14,6 @@ description = "Host-owned camera sessions with a Camera preview surface for Lept
 name = "camera"
 apple-module = "LeptosKitCamera"
 apple-type = "CameraPlugin"
-apple-context = true
 android-type = "dev.leptoskit.plugins.camera.CameraPlugin"
 android-context = true
 android-permissions = ["android.permission.CAMERA"]

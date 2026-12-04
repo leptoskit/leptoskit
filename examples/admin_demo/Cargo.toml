@@ -12,6 +12,8 @@ rust-version.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
+# The notifications service's stand-in APNs key.
+base64 = { workspace = true }
 hex = { workspace = true }
 leptoskit_admin = { workspace = true }
 leptoskit_analytics = { workspace = true, features = ["derive", "server-client", "service"] }
@@ -23,14 +25,18 @@ leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 leptoskit_deploy_console = { workspace = true, features = ["server"] }
 leptoskit_idp = { workspace = true, features = ["axum", "sqlite"] }
+# The real notifications service, run beside the main site.
+leptoskit_notifications = { workspace = true, features = ["service"] }
 leptoskit_rpc = { workspace = true, features = ["services"] }
 reqwest = { workspace = true, features = ["rustls-tls"] }
+ring = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tower = { workspace = true, features = ["util"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
 # Paused time, for the simulation's waits.

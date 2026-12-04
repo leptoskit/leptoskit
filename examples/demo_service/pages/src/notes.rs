@@ -424,31 +424,26 @@ fn account_menu(page: &Page) -> Element {
 		move || page.sign_out()
 	};
 	let item = |text: &str, class: &str| {
-		view! {
-			<View class=format!("{class} w-full justify-start")>
-				<Text>{text.to_owned()}</Text>
-			</View>
-		}
+		View()
+			.class(format!("{class} w-full justify-start"))
+			.child(Text(text.to_owned()))
 	};
 
 	let menu = Menu::new("me", state.menu_open.get())
-		.button(view! {
-			<Button
-				test_id="menu-toggle"
-				aria_label=format!(
+		.button(
+			Button(initial)
+				.test_id("menu-toggle")
+				.aria_label(format!(
 					"Signed in as {} #{}. Open the account menu.",
 					person.first_name(),
 					person.tag
-				)
-				class=format!(
+				))
+				.class(format!(
 					"h-[44px] w-[44px] items-center justify-center rounded-full text-[13px] \
 					 font-bold cursor-pointer {}",
 					avatar_class(ada)
-				)
-			>
-				{initial}
-			</Button>
-		})
+				)),
+		)
 		.item(admin_label, move || crate::open_tab(&admin_url))
 		.content(item(admin_text, chrome::BUTTON_QUIET))
 		.item(format!("Switch to {}", other.first_name()), switch)
@@ -479,48 +474,45 @@ fn account_menu(page: &Page) -> Element {
 		}
 		panel.children.insert(
 			0,
-			view! {
-				<View
-					class="flex-col gap-0.5 pb-2 mb-1 border-b border-[var(--admin-line)]"
-					aria_hidden=true
-				>
-					<Text class=chrome::LABEL>"Signed in as"</Text>
-					<View class="flex-row items-center gap-2">
-						<Text class="font-bold text-[var(--admin-ink)]">{person.first_name()}</Text>
-						<Text class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]">
-							{format!("#{}", person.tag)}
-						</Text>
-					</View>
-					<Text class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]">
-						{person.email.clone()}
-					</Text>
-				</View>
-			},
+			View()
+				.class("flex-col gap-0.5 pb-2 mb-1 border-b border-[var(--admin-line)]")
+				.aria_hidden(true)
+				.child(Text("Signed in as").class(chrome::LABEL))
+				.child(
+					View()
+						.class("flex-row items-center gap-2")
+						.child(Text(person.first_name()).class("font-bold text-[var(--admin-ink)]"))
+						.child(Text(format!("#{}", person.tag)).class(
+							"font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]",
+						)),
+				)
+				.child(
+					Text(person.email.clone())
+						.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]"),
+				),
 		);
 		*list = panel;
 	}
 
-	view! { <View class="relative" test_id="menu-wrap">{menu}</View> }
+	View()
+		.class("relative")
+		.test_id("menu-wrap")
+		.children(Fragment::new().with(menu))
 }
 
 /// The element in `slot`, leaving an empty view there until it is put back.
 fn taken(slot: &mut Element) -> Element {
-	std::mem::replace(slot, view! { <View /> })
+	std::mem::replace(slot, View())
 }
 
 /// A link to the admin, which opens beside this page so both stay in view.
 fn admin_link(href: String, test_id: &str, label: &str, text: &str, class: String) -> Element {
-	view! {
-		<Pressable
-			href=href
-			target=LinkTarget::NewTab
-			test_id=test_id.to_owned()
-			aria_label=label.to_owned()
-			class=class
-		>
-			<Text>{text.to_owned()}</Text>
-		</Pressable>
-	}
+	Pressable(label.to_owned())
+		.href(href)
+		.target(LinkTarget::NewTab)
+		.test_id(test_id.to_owned())
+		.class(class)
+		.child(Text(text.to_owned()))
 }
 
 /// The admin hand-off card: the real next step.
@@ -528,78 +520,74 @@ fn admin_card(welcome: &Welcome) -> Element {
 	let admin_url = welcome.context.admin_url.clone();
 
 	let body = if welcome.person.is_ada() {
-		view! {
-			<View class="flex-col gap-3">
-				<Text class=chrome::SECONDARY>
+		View()
+			.class("flex-col gap-3")
+			.child(
+				Text(
 					"Ada has the admin role, so the admin will let her in. Open it in a new tab \
-					 and keep this page beside it: Live shows each note you save as a real \
-					 note_created event, and the rest is analytics, saved insights, and a \
-					 simulated infrastructure."
-				</Text>
-				{chrome::raised(
-					admin_link(
-						admin_url,
-						"open-admin",
-						"Open the admin",
-						"Open the admin ↗",
-						format!("{} w-full", chrome::BUTTON_PRIMARY),
-					),
-					false,
-				)}
-			</View>
-		}
-	} else {
-		view! {
-			<View class="flex-col gap-3">
-				{margin_note(
-					"Grace has no admin role. Try the admin anyway: it'll turn her away and show \
-					 you how that's decided.",
-				)}
-				{admin_link(
+										 and keep this page beside it: Live shows each note you save as a real \
+										 note_created event, and the rest is analytics, saved insights, and a \
+										 simulated infrastructure.",
+				)
+				.class(chrome::SECONDARY),
+			)
+			.child(chrome::raised(
+				admin_link(
 					admin_url,
 					"open-admin",
-					"Try the admin as Grace",
-					"Try the admin as Grace ↗",
-					chrome::BUTTON_SECONDARY.to_owned(),
-				)}
-				<Text class=chrome::MUTED>
+					"Open the admin",
+					"Open the admin ↗",
+					format!("{} w-full", chrome::BUTTON_PRIMARY),
+				),
+				false,
+			))
+	} else {
+		View()
+			.class("flex-col gap-3")
+			.child(margin_note(
+				"Grace has no admin role. Try the admin anyway: it'll turn her away and show \
+				 you how that's decided.",
+			))
+			.child(admin_link(
+				admin_url,
+				"open-admin",
+				"Try the admin as Grace",
+				"Try the admin as Grace ↗",
+				chrome::BUTTON_SECONDARY.to_owned(),
+			))
+			.child(
+				Text(
 					"To get in, switch to Ada from the account menu. You'll sign in once more with a \
-					 new emailed code."
-				</Text>
-			</View>
-		}
+										 new emailed code.",
+				)
+				.class(chrome::MUTED),
+			)
 	};
 
-	view! {
-		<View
-			class=format!("{} gap-3.5 p-5", CARD)
-			role=Role::Region
-			aria_labelled_by=["admin-title"]
-			test_id="admin-card"
-		>
-			<Heading
-				aria_level=2
-				id="admin-title"
-				class="text-base font-semibold text-[var(--admin-ink)]"
-			>
-				"The admin"
-			</Heading>
-			{body}
-		</View>
-	}
+	View()
+		.class(format!("{CARD} gap-3.5 p-5"))
+		.role(Role::Region)
+		.aria_labelled_by(["admin-title"])
+		.test_id("admin-card")
+		.child(
+			Heading(2, "The admin")
+				.id("admin-title")
+				.class("text-base font-semibold text-[var(--admin-ink)]"),
+		)
+		.children(Fragment::new().with(body))
 }
 
 /// A short aside in the margin's hand.
 fn margin_note(text: &str) -> Element {
-	view! {
-		<View class="flex-row items-start gap-3 rounded-[10px] border-l-[3px] border-[var(--admin-mint)] \
-			       bg-[var(--admin-mint-wash)] px-3 py-2">
-			<Text class="flex-1 font-[var(--admin-font-note)] text-[16px] leading-snug \
-				       text-[var(--admin-ink-2)]">
-				{text.to_owned()}
-			</Text>
-		</View>
-	}
+	View()
+		.class(
+			"flex-row items-start gap-3 rounded-[10px] border-l-[3px] border-[var(--admin-mint)] \
+				       bg-[var(--admin-mint-wash)] px-3 py-2",
+		)
+		.child(Text(text.to_owned()).class(
+			"flex-1 font-[var(--admin-font-note)] text-[16px] leading-snug \
+				       text-[var(--admin-ink-2)]",
+		))
 }
 
 /// A save that went through. It carries no live role: the page announces
@@ -610,50 +598,53 @@ fn result(tone: Tone, test_id: &str, title: &str, body: &str, children: Vec<Elem
 		_ => ("border-[var(--admin-warn)] text-[var(--admin-warn)]", "!"),
 	};
 
-	view! {
-		<View
-			class=format!(
-				"flex-row items-start gap-2.5 rounded-[10px] border bg-[var(--admin-sunken)] px-3 \
-				 py-2.5 {border}"
-			)
-			test_id=test_id.to_owned()
-		>
-			<Text class="w-4 shrink-0 text-center text-sm font-extrabold" aria_hidden=true>
-				{glyph}
-			</Text>
-			<View class="min-w-0 flex-1 flex-col gap-2">
-				<Text
-					class="text-sm font-semibold leading-normal text-[var(--admin-ink)]"
-					test_id="status-title"
-				>
-					{title.to_owned()}
-				</Text>
-				<Text class=chrome::SECONDARY test_id="status-body">{body.to_owned()}</Text>
-				{children}
-			</View>
-		</View>
-	}
+	View()
+		.class(format!(
+			"flex-row items-start gap-2.5 rounded-[10px] border bg-[var(--admin-sunken)] px-3 \
+			 py-2.5 {border}"
+		))
+		.test_id(test_id.to_owned())
+		.child(
+			Text(glyph)
+				.class("w-4 shrink-0 text-center text-sm font-extrabold")
+				.aria_hidden(true),
+		)
+		.child(
+			View()
+				.class("min-w-0 flex-1 flex-col gap-2")
+				.child(
+					Text(title.to_owned())
+						.class("text-sm font-semibold leading-normal text-[var(--admin-ink)]")
+						.test_id("status-title"),
+				)
+				.child(
+					Text(body.to_owned())
+						.class(chrome::SECONDARY)
+						.test_id("status-body"),
+				)
+				.children(children),
+		)
 }
 
 /// What a confirmed save adds under its message: the person's analytics
 /// actor, which is what to look for in the admin, and the way to Live.
 fn saved_extras(welcome: &Welcome, actor: &str) -> Vec<Element> {
 	let mut extras = vec![
-		view! {
-			<View class="flex-col gap-1">
-				<Text class=chrome::LABEL>"Your actor in analytics"</Text>
-				<Text
-					class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink)]"
-					test_id="note-actor"
-				>
-					{actor.to_owned()}
-				</Text>
-				<Text class=chrome::MUTED>
+		View()
+			.class("flex-col gap-1")
+			.child(Text("Your actor in analytics").class(chrome::LABEL))
+			.child(
+				Text(actor.to_owned())
+					.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink)]")
+					.test_id("note-actor"),
+			)
+			.child(
+				Text(
 					"Live lists events by name: filter for note_created, then look for the row whose \
-					 actor starts like this one."
-				</Text>
-			</View>
-		},
+										 actor starts like this one.",
+				)
+				.class(chrome::MUTED),
+			),
 		admin_link(
 			live_url(welcome),
 			"open-admin-live",
@@ -683,45 +674,36 @@ fn outcome(page: &Page) -> Option<Element> {
 	let welcome = &page.welcome;
 
 	Some(match page.state.outcome.get()? {
-		Outcome::Saved { words, actor } => {
-			result(
-				Tone::Good,
-				"note-saved",
-				"Saved. Analytics heard about it.",
-				&format!(
-					"Your note is private to this account. Its note_created event ({}, none of \
+		Outcome::Saved { words, actor } => result(
+			Tone::Good,
+			"note-saved",
+			"Saved. Analytics heard about it.",
+			&format!(
+				"Your note is private to this account. Its note_created event ({}, none of \
 					 your text) reached analytics.",
-					plural(usize::try_from(words).unwrap_or(usize::MAX), "word")
-				),
-				saved_extras(welcome, &actor),
-			)
-		}
-		Outcome::Unconfirmed => {
-			result(
-				Tone::Warn,
-				"note-unconfirmed",
-				"Saved. Analytics didn't confirm.",
-				"Your note is saved in your notebook. We couldn't confirm that its note_created \
+				plural(usize::try_from(words).unwrap_or(usize::MAX), "word")
+			),
+			saved_extras(welcome, &actor),
+		),
+		Outcome::Unconfirmed => result(
+			Tone::Warn,
+			"note-unconfirmed",
+			"Saved. Analytics didn't confirm.",
+			"Your note is saved in your notebook. We couldn't confirm that its note_created \
 				 event reached analytics, so it may not show in the admin. Nothing will resend it.",
-				Vec::new(),
-			)
-		}
+			Vec::new(),
+		),
 		Outcome::Problem {
 			title,
 			body,
 			sign_in,
 		} => {
 			let way_back = sign_in.then(|| {
-				view! {
-					<Pressable
-						href=SIGN_IN_AGAIN
-						test_id="note-sign-in"
-						aria_label="Sign in again"
-						class="self-start text-sm font-semibold text-[var(--admin-ink)]"
-					>
-						<Text>"Sign in again"</Text>
-					</Pressable>
-				}
+				Pressable("Sign in again")
+					.href(SIGN_IN_AGAIN)
+					.test_id("note-sign-in")
+					.class("self-start text-sm font-semibold text-[var(--admin-ink)]")
+					.child(Text("Sign in again"))
 			});
 
 			chrome::status(
@@ -737,21 +719,22 @@ fn outcome(page: &Page) -> Option<Element> {
 
 /// One saved note, as text.
 fn note(each: &Note, fresh: bool) -> Element {
-	let item = view! {
-		<View
-			role=Role::ListItem
-			test_id="note"
-			class="flex-col gap-1 rounded-[10px] border border-[var(--admin-line)] \
-			       bg-[var(--admin-surface)] px-3 py-2.5"
-		>
-			<Text class="text-[15px] leading-relaxed text-[var(--admin-ink)]" test_id="note-body">
-				{each.text.clone()}
-			</Text>
-			<Text class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]">
-				{format!("{} UTC", utc_time(each.created_at))}
-			</Text>
-		</View>
-	};
+	let item = View()
+		.role(Role::ListItem)
+		.test_id("note")
+		.class(
+			"flex-col gap-1 rounded-[10px] border border-[var(--admin-line)] \
+			       bg-[var(--admin-surface)] px-3 py-2.5",
+		)
+		.child(
+			Text(each.text.clone())
+				.class("text-[15px] leading-relaxed text-[var(--admin-ink)]")
+				.test_id("note-body"),
+		)
+		.child(
+			Text(format!("{} UTC", utc_time(each.created_at)))
+				.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]"),
+		);
 
 	// The note this page just saved comes in with a little motion, which
 	// `assets/demo.css` gives it by this id and stops for reduced motion.
@@ -775,28 +758,22 @@ fn saved_notes(state: State, notes: &[Note]) -> Element {
 		.map(|each| note(each, fresh.as_deref() == Some(each.id.as_str())))
 		.collect::<Vec<_>>();
 
-	view! {
-		<View class="flex-col gap-2 border-t border-[var(--admin-line)] pt-4">
-			<Heading
-				aria_level=3
-				id="note-list-title"
-				class="text-sm font-semibold text-[var(--admin-ink)]"
-			>
-				"Saved notes"
-			</Heading>
-			{empty.map(|text| {
-				view! { <Text class=chrome::MUTED test_id="note-empty">{text}</Text> }
-			})}
-			<View
-				role=Role::List
-				aria_labelled_by=["note-list-title"]
-				class="flex-col gap-2"
-				test_id="note-list"
-			>
-				{items}
-			</View>
-		</View>
-	}
+	View()
+		.class("flex-col gap-2 border-t border-[var(--admin-line)] pt-4")
+		.child(
+			Heading(3, "Saved notes")
+				.id("note-list-title")
+				.class("text-sm font-semibold text-[var(--admin-ink)]"),
+		)
+		.children(empty.map(|text| Text(text).class(chrome::MUTED).test_id("note-empty")))
+		.child(
+			View()
+				.role(Role::List)
+				.aria_labelled_by(["note-list-title"])
+				.class("flex-col gap-2")
+				.test_id("note-list")
+				.children(Fragment::new().with(items)),
+		)
 }
 
 /// The notebook: write a note, see what happened, and read what is saved.
@@ -853,87 +830,97 @@ fn notebook(page: &Page) -> Element {
 		move || page.save()
 	};
 
-	view! {
-		<View
-			class=format!("{} gap-4 p-5", CARD)
-			role=Role::Region
-			aria_labelled_by=["notebook-title"]
-			test_id="notebook"
-		>
-			<View class="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
-				<Heading
-					aria_level=2
-					id="notebook-title"
-					class="text-xl font-semibold text-[var(--admin-ink)]"
-				>
-					"Your notebook"
-				</Heading>
-				<Text class=chrome::MUTED test_id="notes-count">
-					{format!("{} of {max_notes} notes", notes.len())}
-				</Text>
-			</View>
-			<Text class=chrome::SECONDARY>
+	View()
+		.class(format!("{CARD} gap-4 p-5"))
+		.role(Role::Region)
+		.aria_labelled_by(["notebook-title"])
+		.test_id("notebook")
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1")
+				.child(
+					Heading(2, "Your notebook")
+						.id("notebook-title")
+						.class("text-xl font-semibold text-[var(--admin-ink)]"),
+				)
+				.child(
+					Text(format!("{} of {max_notes} notes", notes.len()))
+						.class(chrome::MUTED)
+						.test_id("notes-count"),
+				),
+		)
+		.child(
+			Text(
 				"Only this account can read what you write here. Analytics, the admin, and the \
-				 infrastructure are shared by everyone today, so a save sends one real event \
-				 carrying a word count and never your text."
-			</Text>
-			<View class="flex-col gap-3" test_id="note-form">
-				<View class="flex-col gap-1.5">
-					<Text id="note-label" class=chrome::LABEL>"Write a note"</Text>
-					<TextArea
-						id="note-text"
-						test_id="note-text"
-						value=draft
-						enabled=!full
-						read_only=saving
-						aria_invalid=invalid
-						aria_labelled_by=["note-label"]
-						aria_described_by=described
-						focus_on=state.to_field
-						on:change=change
-						on:key=keys
-						class=format!(
-							"min-h-[120px] w-full rounded-lg bg-[var(--admin-sunken)] px-3 py-2.5 \
-							 text-[15px] leading-relaxed text-[var(--admin-ink)] {border}"
+								 infrastructure are shared by everyone today, so a save sends one real event \
+								 carrying a word count and never your text.",
+			)
+			.class(chrome::SECONDARY),
+		)
+		.child(
+			View()
+				.class("flex-col gap-3")
+				.test_id("note-form")
+				.child(
+					View()
+						.class("flex-col gap-1.5")
+						.child(Text("Write a note").id("note-label").class(chrome::LABEL))
+						.child(
+							TextArea()
+								.id("note-text")
+								.test_id("note-text")
+								.value(draft)
+								.enabled(!full)
+								.read_only(saving)
+								.aria_invalid(invalid)
+								.aria_labelled_by(["note-label"])
+								.aria_described_by(described)
+								.focus_on(state.to_field)
+								.on_change(change)
+								.on_key(keys)
+								.class(format!(
+									"min-h-[120px] w-full rounded-lg bg-[var(--admin-sunken)] px-3 py-2.5 \
+									 text-[15px] leading-relaxed text-[var(--admin-ink)] {border}"
+								)),
 						)
-					/>
-					<View class="flex-row flex-wrap items-center justify-between gap-x-3">
-						<Text
-							id="note-help"
-							class="text-[12.5px] leading-normal text-[var(--admin-ink-3)]"
-						>
-							{format!("Up to {max_chars} characters. Ctrl or ⌘ + Enter saves.")}
-						</Text>
-						<Text class=chars test_id="note-chars">
-							{format!("{used} / {max_chars}")}
-						</Text>
-					</View>
-					<Text
-						id="note-error"
-						class="text-[13px] font-semibold leading-normal text-[var(--admin-bad)]"
-						test_id="note-error"
-					>
-						{error}
-					</Text>
-				</View>
-				{chrome::raised(
-					view! {
-						<Button
-							test_id="note-save"
-							class=chrome::BUTTON_PRIMARY
-							enabled=!full
-							on:press=save
-						>
-							{if saving { "Saving…" } else { "Save note" }}
-						</Button>
-					},
+						.child(
+							View()
+								.class("flex-row flex-wrap items-center justify-between gap-x-3")
+								.child(
+									Text(format!(
+										"Up to {max_chars} characters. Ctrl or ⌘ + Enter saves."
+									))
+									.id("note-help")
+									.class(
+										"text-[12.5px] leading-normal text-[var(--admin-ink-3)]",
+									),
+								)
+								.child(
+									Text(format!("{used} / {max_chars}"))
+										.class(chars)
+										.test_id("note-chars"),
+								),
+						)
+						.child(
+							Text(error)
+								.id("note-error")
+								.class(
+									"text-[13px] font-semibold leading-normal text-[var(--admin-bad)]",
+								)
+								.test_id("note-error"),
+						),
+				)
+				.child(chrome::raised(
+					Button(if saving { "Saving…" } else { "Save note" })
+						.test_id("note-save")
+						.class(chrome::BUTTON_PRIMARY)
+						.enabled(!full)
+						.on_press(save),
 					false,
-				)}
-			</View>
-			{outcome(page)}
-			{saved_notes(state, &notes)}
-		</View>
-	}
+				)),
+		)
+		.children(outcome(page))
+		.child(saved_notes(state, &notes))
 }
 
 /// How the visitor got here: the five steps of a real sign-in.
@@ -947,53 +934,49 @@ fn how_you_got_here(ada: bool) -> Element {
 	};
 	let steps = ["Send", "Mail", "Read", "Verify", "Session"]
 		.map(|step| {
-			view! {
-				<View
-					role=Role::ListItem
-					class="rounded-full border border-[#5ef2c2]/60 px-2.5 py-px"
-				>
-					<Text class="text-xs font-semibold text-[#5ef2c2]">{format!("✓ {step}")}</Text>
-				</View>
-			}
+			View()
+				.role(Role::ListItem)
+				.class("rounded-full border border-[#5ef2c2]/60 px-2.5 py-px")
+				.child(Text(format!("✓ {step}")).class("text-xs font-semibold text-[#5ef2c2]"))
 		})
 		.to_vec();
 
-	view! {
-		<View
-			class="flex-col gap-2 rounded-xl border border-[var(--admin-underside-line)] \
-			       bg-[var(--admin-underside)] p-4"
-			test_id="how-you-got-here"
-		>
-			<View class="flex-row items-center gap-2.5">
-				{chrome::piece()}
-				<Text class="text-[15px] font-semibold text-[#f4efe8]">"How you got here"</Text>
-			</View>
-			<Text class="text-[13.5px] leading-relaxed text-[#c9c0d0]">{how}</Text>
-			<View
-				class="flex-row flex-wrap gap-1.5 pt-1"
-				role=Role::List
-				aria_label="The five steps, all done"
-			>
-				{steps}
-			</View>
-		</View>
-	}
+	View()
+		.class(
+			"flex-col gap-2 rounded-xl border border-[var(--admin-underside-line)] \
+			       bg-[var(--admin-underside)] p-4",
+		)
+		.test_id("how-you-got-here")
+		.child(
+			View()
+				.class("flex-row items-center gap-2.5")
+				.child(chrome::piece())
+				.child(Text("How you got here").class("text-[15px] font-semibold text-[#f4efe8]")),
+		)
+		.child(Text(how).class("text-[13.5px] leading-relaxed text-[#c9c0d0]"))
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-1.5 pt-1")
+				.role(Role::List)
+				.aria_label("The five steps, all done")
+				.children(Fragment::new().with(steps)),
+		)
 }
 
 /// A message the page could put nowhere else.
 fn toast(page: &Page) -> Option<Element> {
 	let message = page.state.toast.get()?;
 
-	Some(view! {
-		<View
-			role=Role::Alert
-			test_id="toast"
-			class="rounded-[10px] border border-[var(--admin-bad)] bg-[var(--admin-surface)] \
-			       px-3.5 py-3"
-		>
-			<Text class="text-sm text-[var(--admin-ink)]">{message}</Text>
-		</View>
-	})
+	Some(
+		View()
+			.role(Role::Alert)
+			.test_id("toast")
+			.class(
+				"rounded-[10px] border border-[var(--admin-bad)] bg-[var(--admin-surface)] \
+				       px-3.5 py-3",
+			)
+			.child(Text(message).class("text-sm text-[var(--admin-ink)]")),
+	)
 }
 
 /// The Notes page.
@@ -1017,40 +1000,58 @@ pub(crate) fn page(shell: &Shell, welcome: &Arc<Welcome>, state: &State) -> Elem
 		account_menu(&page),
 	];
 
-	view! {
-		<View class=chrome::PAGE>
-			{chrome::skip_link()} {chrome::band(shell)} {chrome::app_bar(right)}
-			<View
-				id="main"
-				role=Role::Main
-				tab_index=-1
-				class=format!("{} flex-col gap-6 py-8 md:py-10", chrome::COLUMN)
-			>
-				<View class="grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,1fr)_340px]">
-					<View class="min-w-0 flex-col gap-5">
-						<View class="flex-col gap-1.5">
-							<Heading
-								aria_level=1
-								id="notes-title"
-								tab_index=-1
-								class="text-3xl font-bold leading-tight text-[var(--admin-ink)]"
-								test_id="welcome-title"
-							>
-								{format!("Welcome, {}.", person.first_name())}
-							</Heading>
-							<Text class=chrome::MUTED test_id="welcome-sub">
-								{format!("#{} is yours until 00:00 UTC.", person.tag)}
-							</Text>
-						</View>
-						{notebook(&page)}
-						{how_you_got_here(ada)}
-					</View>
-					{admin_card(welcome)}
-				</View>
-			</View>
-			{toast(&page)} {chrome::reset_dialog(shell)} {chrome::announcer(shell)}
-		</View>
-	}
+	View()
+		.class(chrome::PAGE)
+		.child(chrome::skip_link())
+		.child(chrome::band(shell))
+		.child(chrome::app_bar(right))
+		.child(
+			View()
+				.id("main")
+				.role(Role::Main)
+				.tab_index(-1)
+				.class(format!("{} flex-col gap-6 py-8 md:py-10", chrome::COLUMN))
+				.child(
+					View()
+						.class(
+							"grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,1fr)_340px]",
+						)
+						.child(
+							View()
+								.class("min-w-0 flex-col gap-5")
+								.child(
+									View()
+										.class("flex-col gap-1.5")
+										.child(
+											Heading(
+												1,
+												format!("Welcome, {}.", person.first_name()),
+											)
+											.id("notes-title")
+											.tab_index(-1)
+											.class(
+												"text-3xl font-bold leading-tight text-[var(--admin-ink)]",
+											)
+											.test_id("welcome-title"),
+										)
+										.child(
+											Text(format!(
+												"#{} is yours until 00:00 UTC.",
+												person.tag
+											))
+											.class(chrome::MUTED)
+											.test_id("welcome-sub"),
+										),
+								)
+								.child(notebook(&page))
+								.child(how_you_got_here(ada)),
+						)
+						.child(admin_card(welcome)),
+				),
+		)
+		.children(toast(&page))
+		.child(chrome::reset_dialog(shell))
+		.child(chrome::announcer(shell))
 }
 
 /// What a visitor without scripts gets on Notes: the page reads and saves

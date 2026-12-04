@@ -18,6 +18,7 @@ use crate::components::CostMeter;
 use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
+use crate::components::ICON_OPERATOR;
 use crate::components::ICON_PLUS;
 use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
@@ -26,6 +27,7 @@ use crate::components::ShippingChip;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
+use crate::components::theme_toggle;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::Who;
@@ -40,6 +42,7 @@ use crate::style;
 pub fn desk(children: Children) -> Element {
 	ScrollView()
 		.class("h-screen w-full bg-[var(--cloud-paper)]")
+		.class(style::SKETCH)
 		.child(
 			View()
 				.class(style::DESK)
@@ -54,11 +57,10 @@ pub fn desk(children: Children) -> Element {
 pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a OrganizationSummary> {
 	match route {
 		Route::Org(crate::routes::Org { org })
-		| Route::OrgBilling(crate::routes::OrgBilling { org }) => {
-			me.organizations
-				.iter()
-				.find(|organization| &organization.slug == org)
-		}
+		| Route::OrgBilling(crate::routes::OrgBilling { org }) => me
+			.organizations
+			.iter()
+			.find(|organization| &organization.slug == org),
 		_ => first_organization(me),
 	}
 }
@@ -79,7 +81,12 @@ pub enum Frame {
 	InviteRequired {
 		/// The signed-in person's email address, when known.
 		email: Option<String>,
+		/// Whether they're on the waitlist.
+		waitlisted: bool,
 	},
+	/// A page this person can't see, such as `/operator` for someone who
+	/// doesn't run the cloud: the console's ordinary not-found page.
+	NotFound,
 	/// Signed in.
 	SignedIn(Box<Chrome>),
 }
@@ -105,11 +112,9 @@ impl Frame {
 	pub fn of(console: &Console, route: &Route) -> Self {
 		match console.who() {
 			Who::Checking => Self::Checking,
-			Who::SignedOut => {
-				Self::SignedOut {
-					here: route.href().to_string(),
-				}
-			}
+			Who::SignedOut => Self::SignedOut {
+				here: route.href().to_string(),
+			},
 			Who::Unknown(error) => Self::SessionFailed(error),
 			Who::SignedIn(_) => {
 				let me = console.me();
@@ -118,7 +123,15 @@ impl Frame {
 				{
 					return Self::InviteRequired {
 						email: who.email.clone(),
+						waitlisted: who.waitlisted,
 					};
+				}
+
+				if let Load::Ready(ref who) = me
+					&& *route == Route::Operator
+					&& !who.operator
+				{
+					return Self::NotFound;
 				}
 
 				let organization = match &me {
@@ -149,7 +162,7 @@ pub fn console(children: Children, route: &Route, navigation: &Navigation) -> El
 		Frame::InviteRequired { .. } => {
 			screens::redirect(navigation, "/invitations");
 		}
-		Frame::Checking | Frame::SessionFailed(_) | Frame::SignedIn(_) => {}
+		Frame::Checking | Frame::SessionFailed(_) | Frame::NotFound | Frame::SignedIn(_) => {}
 	}
 
 	build(&console, navigation, frame, children)
@@ -163,20 +176,19 @@ pub fn build(
 	children: Children,
 ) -> Element {
 	match frame {
-		Frame::Checking => {
-			desk(Fragment::new().with(screens::loading(
-				"Loading your session",
-				&["h-64 w-full max-w-md"],
-			)))
-		}
+		Frame::Checking => desk(Fragment::new().with(screens::loading(
+			"Loading your session",
+			&["h-64 w-full max-w-md"],
+		))),
 		Frame::SignedOut { here } => desk(Fragment::new().with(screens::signed_out(&here))),
 		Frame::SessionFailed(error) => {
 			desk(Fragment::new().with(screens::session_failed(*console, &error)))
 		}
-		Frame::InviteRequired { email } => {
-			let sheet = screens::invite::InviteSheet::read(console, None, email);
+		Frame::InviteRequired { email, waitlisted } => {
+			let sheet = screens::invite::InviteSheet::read(console, None, email, waitlisted);
 			desk(Fragment::new().with(screens::invite::view(console, navigation, &sheet)))
 		}
+		Frame::NotFound => screens::not_found(),
 		Frame::SignedIn(chrome) => signed_in(console, &chrome, children),
 	}
 }
@@ -279,7 +291,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
 			.class("min-h-11 flex-row items-center cursor-pointer")
-			.child(Text(org.name.clone()).class("text-sm font-semibold truncate"))
+			.child(
+				Text(org.name.clone())
+					.class(style::CARD_TITLE)
+					.class("truncate"),
+			)
 	});
 	let email = match &chrome.me {
 		Load::Ready(me) => me.email.clone(),
@@ -300,6 +316,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.children(offline)
 		.children(shipping)
 		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
+		.child(theme_toggle(console))
 		.child(avatar(email.as_deref(), &chrome.route))
 }
 
@@ -313,10 +330,13 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 		.class(style::TARGET)
 		.child(
 			View()
-				.class("h-8 w-8 items-center justify-center rounded-full bg-[var(--cloud-sunken)]")
+				.class(
+					"h-8 w-8 items-center justify-center rounded-full border \
+					 border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)]",
+				)
 				.child(
 					Text(initial)
-						.class("text-sm font-semibold")
+						.class("text-base leading-none")
 						.aria_hidden(true),
 				),
 		);
@@ -333,6 +353,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		Load::Ready(me) => me.organizations.len(),
 		_ => 0,
 	};
+	let operator = operator_item(console, chrome);
 	let Some(organization) = &chrome.organization else {
 		return View()
 			.class(style::RAIL)
@@ -343,7 +364,8 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 					"Loading your organisations",
 					&["h-11 w-full", "h-11 w-full"],
 				)
-			}));
+			}))
+			.children(operator);
 	};
 	let projects_href = format!("/{}", organization.slug);
 	let on_projects = matches!(&chrome.route, Route::Org(route) if route.org == organization.slug);
@@ -413,6 +435,28 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&format!("/{}/settings/billing", organization.slug),
 			matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
 		))
+		.children(operator)
+}
+
+/// Whether the person runs the cloud, so the console offers the operator
+/// screen.
+fn runs_the_cloud(chrome: &Chrome) -> bool {
+	matches!(&chrome.me, Load::Ready(me) if me.operator)
+}
+
+/// The rail's way to the operator screen, for operators only.
+fn operator_item(console: &Console, chrome: &Chrome) -> Option<Element> {
+	runs_the_cloud(chrome).then(|| {
+		rail_item(
+			console.focus,
+			"rail-operator",
+			"Operator",
+			"Operator",
+			ICON_OPERATOR,
+			"/operator",
+			chrome.route == Route::Operator,
+		)
+	})
 }
 
 fn filter(console: &Console) -> Element {
@@ -449,12 +493,7 @@ fn filter(console: &Console) -> Element {
 		.child(
 			crate::components::field("rail-filter", "Filter projects", input, None).class("flex-1"),
 		)
-		.child(
-			Text("/")
-				.class(style::LABEL)
-				.class("rounded border border-[var(--cloud-line)] px-1.5")
-				.aria_hidden(true),
-		)
+		.child(Text("/").class(style::KEY).aria_hidden(true))
 }
 
 fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
@@ -465,19 +504,15 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 		.accessibility_label("Projects");
 
 	match &chrome.projects {
-		Load::Loading => {
-			list.child(screens::loading(
-				"Loading projects",
-				&["h-11 w-full", "h-11 w-full"],
-			))
-		}
-		Load::Failed(error) => {
-			list.child(
-				Text(format!("✕ Projects didn't load: {error}"))
-					.class(style::FIELD_ERROR)
-					.class("hidden lg:flex px-3"),
-			)
-		}
+		Load::Loading => list.child(screens::loading(
+			"Loading projects",
+			&["h-11 w-full", "h-11 w-full"],
+		)),
+		Load::Failed(error) => list.child(
+			Text(format!("✕ Projects didn't load: {error}"))
+				.class(style::FIELD_ERROR)
+				.class("hidden lg:flex px-3"),
+		),
 		Load::Ready(projects) => {
 			let needle = chrome.filter.trim().to_lowercase();
 			let shown: Vec<&ProjectSummary> = projects
@@ -522,7 +557,7 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 								 rounded-[4px] bg-[var(--cloud-sunken)]",
 							)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[11px] font-semibold")),
+							.child(Text(initial).class("text-[12px] leading-none")),
 					)
 					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
 
@@ -573,6 +608,14 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		.role(Role::Navigation)
 		.accessibility_label("Sections")
 		.child(tab("Apps", ICON_APPS, &apps, on_apps))
+		.children(runs_the_cloud(chrome).then(|| {
+			tab(
+				"Operator",
+				ICON_OPERATOR,
+				"/operator",
+				chrome.route == Route::Operator,
+			)
+		}))
 		.child(tab("You", ICON_ACCOUNT, "/account", on_you))
 }
 

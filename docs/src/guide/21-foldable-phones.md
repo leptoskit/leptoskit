@@ -63,15 +63,13 @@ fn Screen(posture: &Posture) -> Element {
 	let panes = posture.panes();
 	if posture.is_tabletop() && panes.len() == 2 {
 		let fold = 1.0 - panes[0].height - panes[1].height;
-		view! {
-			<View class="h-screen">
-				{player().class(format!("h-[{}%]", panes[0].height * 100.0))}
-				<View class=format!("h-[{}%]", fold * 100.0) />
-				{controls().class(format!("h-[{}%]", panes[1].height * 100.0))}
-			</View>
-		}
+		View()
+			.class("h-screen")
+			.child(player().class(format!("h-[{}%]", panes[0].height * 100.0)))
+			.child(View().class(format!("h-[{}%]", fold * 100.0)))
+			.child(controls().class(format!("h-[{}%]", panes[1].height * 100.0)))
 	} else {
-		view! { <View class="h-screen">{player()} {controls()}</View> }
+		View().class("h-screen").child(player()).child(controls())
 	}
 }
 ```
@@ -85,14 +83,12 @@ When `is_dual_pane()` is true and the mode is not tabletop, put a list beside it
 fn Mail(posture: &Posture) -> Element {
 	let panes = posture.panes();
 	if posture.is_dual_pane() && panes.len() >= 2 {
-		view! {
-			<View class="flex-row h-screen">
-				{inbox().class(format!("w-[{}%]", panes[0].width * 100.0))}
-				{message().class(format!("w-[{}%]", panes[1].width * 100.0))}
-			</View>
-		}
+		View()
+			.class("flex-row h-screen")
+			.child(inbox().class(format!("w-[{}%]", panes[0].width * 100.0)))
+			.child(message().class(format!("w-[{}%]", panes[1].width * 100.0)))
 	} else {
-		view! { <View class="h-screen">{inbox()}</View> }
+		View().class("h-screen").child(inbox())
 	}
 }
 ```

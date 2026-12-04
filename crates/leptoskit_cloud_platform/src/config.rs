@@ -647,6 +647,16 @@ pub struct ScalingConfig {
 	/// (`LEPTOSKIT_CLOUD_INVITE_ONLY=true`).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub invite_only: bool,
+	/// The plan every new personal organisation is granted as its trial
+	/// (`LEPTOSKIT_CLOUD_TRIAL_PLAN`), such as `pro`: one in the price
+	/// catalogue, or the control plane refuses to start. Set with
+	/// `trial_days`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trial_plan: Option<String>,
+	/// How many days the trial runs (`LEPTOSKIT_CLOUD_TRIAL_DAYS`,
+	/// `1..=3650`). Set with `trial_plan`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trial_days: Option<u32>,
 	/// Control-plane database pool connection ceiling
 	/// (`LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -710,6 +720,22 @@ impl ScalingConfig {
 	}
 
 	fn validate(&self) -> Result<(), PlatformError> {
+		require(
+			self.trial_plan.is_some() == self.trial_days.is_some(),
+			"scaling.trial_plan and scaling.trial_days are set together",
+		)?;
+		if let Some(plan) = &self.trial_plan {
+			require(
+				!plan.trim().is_empty(),
+				"scaling.trial_plan must name a plan",
+			)?;
+		}
+		if let Some(days) = self.trial_days {
+			require(
+				(1..=3_650).contains(&days),
+				"scaling.trial_days must be between 1 and 3650",
+			)?;
+		}
 		if let Some(conns) = self.control_plane_db_max_connections {
 			require(
 				conns >= 1,
@@ -1247,8 +1273,7 @@ impl Cluster {
 					)?;
 					require(
 						slug(server_type)
-							&& slug(location)
-							&& !ssh_key_ids.is_empty()
+							&& slug(location) && !ssh_key_ids.is_empty()
 							&& ssh_key_ids.iter().all(|id| *id > 0),
 						"cloud nodes require server_type, location and SSH key IDs",
 					)?;
@@ -1289,17 +1314,15 @@ fn overlaps(a: (IpAddr, u8), b: (IpAddr, u8)) -> bool {
 
 fn validate_strings(value: &serde_json::Value) -> Result<(), PlatformError> {
 	match value {
-		serde_json::Value::String(s) => {
-			require(
-				!s.is_empty()
-					&& s.len() <= 256
-					&& !s.chars().any(char::is_control)
-					&& !s.contains("${")
-					&& !s.contains("%{"),
-				"configuration strings must be nonempty, bounded literals without control \
+		serde_json::Value::String(s) => require(
+			!s.is_empty()
+				&& s.len() <= 256
+				&& !s.chars().any(char::is_control)
+				&& !s.contains("${")
+				&& !s.contains("%{"),
+			"configuration strings must be nonempty, bounded literals without control \
 				 characters or template expressions",
-			)
-		}
+		),
 		serde_json::Value::Object(map) => {
 			for value in map.values() {
 				validate_strings(value)?;
@@ -1321,29 +1344,25 @@ fn validate_credentials(reference: &CredentialRef) -> Result<(), PlatformError> 
 		CredentialRef::Environment {
 			access_key,
 			secret_key,
-		} => {
-			require(
-				[access_key, secret_key].iter().all(|s| {
-					s.bytes()
-						.all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
-						&& !s.starts_with(|c: char| c.is_ascii_digit())
-				}),
-				"credentials must name environment variables, never values",
-			)
-		}
+		} => require(
+			[access_key, secret_key].iter().all(|s| {
+				s.bytes()
+					.all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+					&& !s.starts_with(|c: char| c.is_ascii_digit())
+			}),
+			"credentials must name environment variables, never values",
+		),
 		CredentialRef::KubernetesSecret {
 			name,
 			access_key,
 			secret_key,
-		} => {
-			require(
-				slug(name)
-					&& [access_key, secret_key].iter().all(|s| {
-						s.bytes()
-							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-					}),
-				"credentials must reference a Kubernetes secret and data keys",
-			)
-		}
+		} => require(
+			slug(name)
+				&& [access_key, secret_key].iter().all(|s| {
+					s.bytes()
+						.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+				}),
+			"credentials must reference a Kubernetes secret and data keys",
+		),
 	}
 }

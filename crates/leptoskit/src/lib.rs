@@ -55,32 +55,41 @@
 //!   `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`,
 //!   `updater`, or the `mobile-surfaces` / `desktop-extras` bundles).
 //!
-//! Screens are written as markup with [`view!`] and [`component`], or with
-//! the builder functions they expand to. Both produce the same element tree,
-//! which renders on the web and on every native backend:
+//! Screens are written with uppercase builder components and [`component`] /
+//! [`Props`] / [`slot`], which the compiler checks directly and renders on the
+//! web and on every native backend:
 //!
 //! ```
 //! use leptoskit::prelude::*;
 //!
-//! #[component]
-//! pub fn Counter(count: usize, on_increment: impl Fn() + Send + Sync + 'static) -> impl IntoView {
-//! 	view! {
-//! 		<View class="gap-4 p-6">
-//! 			<Text class="text-3xl font-bold">"Count: " {count}</Text>
-//! 			<Button class="rounded-lg px-4 py-2" on:press=on_increment>
-//! 				"Increment"
-//! 			</Button>
-//! 		</View>
-//! 	}
+//! #[derive(Props)]
+//! pub struct CounterProps<F> {
+//! 	pub count: usize,
+//! 	pub on_increment: F,
 //! }
 //!
-//! let screen = view! { <Counter count=3 on_increment=|| println!("increment") /> };
-//! let builders = View()
-//! 	.class("gap-4 p-6")
-//! 	.child(Text("Count: 3").class("text-3xl font-bold"))
-//! 	.child(Button("Increment").class("rounded-lg px-4 py-2"));
-//! assert_eq!(screen.children[0].props, builders.children[0].props);
-//! assert_eq!(screen.children[1].props, builders.children[1].props);
+//! #[component]
+//! pub fn Counter<F: Fn() + Send + Sync + 'static>(props: CounterProps<F>) -> Element {
+//! 	View()
+//! 		.class("gap-4 p-6")
+//! 		.child(Text(format!("Count: {}", props.count)).class("text-3xl font-bold"))
+//! 		.child(
+//! 			Button("Increment")
+//! 				.class("rounded-lg px-4 py-2")
+//! 				.on_press(props.on_increment),
+//! 		)
+//! }
+//!
+//! let screen = Counter::builder()
+//! 	.count(3)
+//! 	.on_increment(|| println!("increment"))
+//! 	.build();
+//! let direct = Counter(CounterProps {
+//! 	count: 3,
+//! 	on_increment: || println!("increment"),
+//! });
+//! assert_eq!(screen.children[0].props, direct.children[0].props);
+//! assert_eq!(screen.children[1].props, direct.children[1].props);
 //! ```
 //!
 //! ```no_run
@@ -99,19 +108,40 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+pub use leptoskit_macros::Props;
 pub use leptoskit_macros::component;
+pub use leptoskit_macros::island;
+pub use leptoskit_macros::lazy;
 pub use leptoskit_macros::platform_module;
-pub use leptoskit_macros::view;
+pub use leptoskit_macros::slot;
 pub use leptoskit_native::view::Children;
 pub use leptoskit_native::view::Fragment;
 pub use leptoskit_native::view::IntoChildren;
 pub use leptoskit_native::view::IntoView;
 
-/// Support for code that `view!` and `#[component]` generate. Not public API.
+/// Fine-grained reactive graph, field stores (`#[derive(Store, Patch)]`),
+/// scoped async executor, causal observability, and flight recorder.
+pub mod reactive {
+	pub use leptoskit_macros::Patch;
+	pub use leptoskit_macros::Store;
+	pub use leptoskit_reactive::*;
+}
+
+/// Unified fallible Wasm code splitting (`#[leptoskit::lazy]` and
+/// [`SplitLoaderError`]).
+pub mod split {
+	pub use leptoskit_macros::lazy;
+	pub use wasm_split_helpers::SplitLoaderError;
+}
+
+/// Support for code that `#[component]`, `#[derive(Props)]`, `#[slot]`,
+/// `#[derive(Store, Patch)]`, and `#[lazy]` generate. Not public API.
 #[doc(hidden)]
 pub mod __private {
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::view::__private::*;
+	pub use leptoskit_reactive as reactive;
+	pub use wasm_split_helpers as wasm_split;
 }
 
 pub mod config {
@@ -150,10 +180,11 @@ pub mod apm {
 	pub use leptoskit_apm::*;
 }
 
-/// The old name of [`apm`], kept for one release.
-#[cfg(feature = "apm")]
-#[doc(hidden)]
-pub use apm as analytics;
+/// Responsive, cross-client HTML email components and plain-text rendering.
+#[cfg(feature = "email")]
+pub mod email {
+	pub use leptoskit_email::*;
+}
 
 /// Durable notifications: the send format an app's server uses, the inbox
 /// operations its screens call, and the shared validation both sides run.
@@ -542,6 +573,14 @@ pub mod auth {
 	pub use leptoskit_auth::*;
 }
 
+#[cfg(feature = "auth-ui")]
+pub mod auth_ui {
+	//! Drop-in sign-in and account screens, and the `Appearance` they draw
+	//! with: colour roles, more Tailwind classes for any part, or none of
+	//! the default look.
+	pub use leptoskit_auth_ui::*;
+}
+
 #[cfg(feature = "idp")]
 pub mod idp {
 	//! Sign in with your app: an OAuth 2.1 and OpenID Connect provider, with
@@ -646,23 +685,21 @@ pub mod platform {
 	}
 }
 
-/// The everything-import for apps: markup macros, components, layout
-/// styles, elements, and configuration types in one glob.
-///
-/// leptos's prelude also exports `view` and `component`. In a file that
-/// glob-imports both, import the macros you mean by name, such as
-/// `use leptoskit::view;`, because a named import takes precedence over a
-/// glob. leptoskit's `view!` renders shared components everywhere; leptos's
-/// renders HTML on the web.
+/// The everything-import for apps: component macros, uppercase components,
+/// layout styles, elements, and configuration types in one glob.
 pub mod prelude {
 	pub use leptoskit_config::LeptoskitConfig;
 	pub use leptoskit_config::Platform;
+	pub use leptoskit_macros::Props;
 	pub use leptoskit_macros::component;
+	pub use leptoskit_macros::island;
+	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
-	pub use leptoskit_macros::view;
+	pub use leptoskit_macros::slot;
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::EventOutcome;
+	pub use leptoskit_native::FocusIndicator;
 	pub use leptoskit_native::FocusRequest;
 	pub use leptoskit_native::Gesture;
 	pub use leptoskit_native::GestureEvent;

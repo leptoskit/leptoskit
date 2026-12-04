@@ -1997,7 +1997,10 @@ fn a_variant_inherits_its_supertype() {
 		"::leptoskit_db::__private::polymorphic::remove_supertypes::<Self,Actor,>(connection,keys)",
 		"table.foreign_key::<::leptoskit_db::Id<Actor>,>(\"id\",::core::option::Option::Some(::leptoskit_db::__private::schema::ReferentialAction::Cascade,),false,);",
 	] {
-		assert!(compact.contains(expected), "missing {expected:?} in:\n{variant}");
+		assert!(
+			compact.contains(expected),
+			"missing {expected:?} in:\n{variant}"
+		);
 	}
 }
 

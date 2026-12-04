@@ -622,11 +622,9 @@ fn selection_points(doc: &Doc) -> (Point, Point) {
 			let document = doc.document();
 			let start = position::text_range(document, selection)
 				.map(|range| range.from)
-				.or_else(|| {
-					match position::start_selection(document) {
-						Selection::Text { head, .. } => Some(head),
-						Selection::Blocks { .. } => None,
-					}
+				.or_else(|| match position::start_selection(document) {
+					Selection::Text { head, .. } => Some(head),
+					Selection::Blocks { .. } => None,
 				});
 			let point = start.unwrap_or(Point::new(document.children(None)[0], 0));
 			(point, point)
@@ -646,12 +644,10 @@ fn unit_around(doc: &Doc, point: Point, unit: Unit) -> (Point, Point) {
 			let (start, end) = word_around(text, point.offset);
 			(Point::new(point.block, start), Point::new(point.block, end))
 		}
-		Unit::Block => {
-			(
-				Point::new(point.block, 0),
-				Point::new(point.block, text.len() as u32),
-			)
-		}
+		Unit::Block => (
+			Point::new(point.block, 0),
+			Point::new(point.block, text.len() as u32),
+		),
 	}
 }
 

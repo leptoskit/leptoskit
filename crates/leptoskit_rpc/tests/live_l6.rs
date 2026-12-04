@@ -99,11 +99,9 @@ pub async fn l6_history(
 		items: page
 			.items
 			.into_iter()
-			.map(|post| {
-				PostRow {
-					id: post.id.to_string(),
-					body: post.body,
-				}
+			.map(|post| PostRow {
+				id: post.id.to_string(),
+				body: post.body,
 			})
 			.collect(),
 		end: page.end,
@@ -187,13 +185,11 @@ pub async fn l6_count(
 	let _ = cx;
 	Ok(futures::stream::unfold(
 		(0, Guard(run)),
-		move |(next, guard)| {
-			async move {
-				(next < upto).then(|| {
-					progress(&guard.0, |progress| progress.produced += 1);
-					(next, (next + 1, guard))
-				})
-			}
+		move |(next, guard)| async move {
+			(next < upto).then(|| {
+				progress(&guard.0, |progress| progress.produced += 1);
+				(next, (next + 1, guard))
+			})
 		},
 	))
 }
@@ -241,11 +237,9 @@ pub async fn l6_ticks(
 	let _ = cx;
 	progress(&run, |progress| progress.opened_at.push(cursor));
 	let start = cursor.map_or(0, |cursor| cursor + 1);
-	Ok(futures::stream::unfold(start, |n| {
-		async move {
-			tokio::time::sleep(Duration::from_millis(5)).await;
-			Some((Tick { n }, n + 1))
-		}
+	Ok(futures::stream::unfold(start, |n| async move {
+		tokio::time::sleep(Duration::from_millis(5)).await;
+		Some((Tick { n }, n + 1))
 	}))
 }
 

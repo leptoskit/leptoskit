@@ -293,45 +293,51 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 		condition: Option<&'a str>,
 		#[serde(skip_serializing_if = "Option::is_none")]
 		everyone: Option<bool>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		everyone_except: Option<&'a str>,
 	}
 
 	let intent = match target {
-		crate::SendTarget::Recipients(recipients) => {
-			Intent {
-				spec,
-				recipients: Some(recipients.iter().copied().collect()),
-				topic: None,
-				condition: None,
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Topic(topic) => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: Some(topic),
-				condition: None,
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Condition(condition) => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: None,
-				condition: Some(condition),
-				everyone: None,
-			}
-		}
-		crate::SendTarget::Everyone => {
-			Intent {
-				spec,
-				recipients: None,
-				topic: None,
-				condition: None,
-				everyone: Some(true),
-			}
-		}
+		crate::SendTarget::Recipients(recipients) => Intent {
+			spec,
+			recipients: Some(recipients.iter().copied().collect()),
+			topic: None,
+			condition: None,
+			everyone: None,
+			everyone_except: None,
+		},
+		crate::SendTarget::Topic(topic) => Intent {
+			spec,
+			recipients: None,
+			topic: Some(topic),
+			condition: None,
+			everyone: None,
+			everyone_except: None,
+		},
+		crate::SendTarget::Condition(condition) => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: Some(condition),
+			everyone: None,
+			everyone_except: None,
+		},
+		crate::SendTarget::Everyone => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: None,
+			everyone: Some(true),
+			everyone_except: None,
+		},
+		crate::SendTarget::EveryoneExcept(condition) => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: None,
+			everyone: None,
+			everyone_except: Some(condition),
+		},
 	};
 
 	let encoded = serde_json::to_vec(&intent).expect("the intent is plain JSON");
@@ -744,7 +750,7 @@ fn send_counts_read(dialect: leptoskit_db::Dialect, send_key: &str) -> Statement
 	Statement::new(
 		format!(
 			"SELECT count(*), count(\"read_at\"), count(\"opened_at\"), count(\"dismissed_at\"), \
-			 count(\"cancelled_at\") FROM \"notifications\" WHERE \"send_key\" = {}",
+			 count(\"cancelled_at\") FROM \"notification_messages\" WHERE \"send_key\" = {}",
 			placeholder(dialect, 1)
 		),
 		vec![leptoskit_db::Value::Text(send_key.to_owned())],
@@ -765,11 +771,9 @@ pub(crate) async fn inbox_counts(
 		.fetch(db)
 		.await?;
 	let row = rows.first().map(Vec::as_slice).unwrap_or_default();
-	let count = |index: usize| {
-		match row.get(index) {
-			Some(leptoskit_db::Value::Int(count)) => u32::try_from(*count).unwrap_or(u32::MAX),
-			_ => 0,
-		}
+	let count = |index: usize| match row.get(index) {
+		Some(leptoskit_db::Value::Int(count)) => u32::try_from(*count).unwrap_or(u32::MAX),
+		_ => 0,
 	};
 
 	Ok(crate::InboxCounts {
@@ -782,9 +786,10 @@ pub(crate) async fn inbox_counts(
 }
 
 /// Reads the person's wake row, so the queries that follow it carry
-/// `wakes` in their read set: the wake job at a schedule's turning point
-/// writes that row, and their open subscriptions re-run with a fresh
-/// `now`. The row's value is never used — only its change matters.
+/// `notification_wakes` in their read set: the wake job at a schedule's
+/// turning point writes that row, and their open subscriptions re-run
+/// with a fresh `now`. The row's value is never used — only its change
+/// matters.
 ///
 /// # Errors
 ///
@@ -1105,8 +1110,9 @@ async fn opted_out_among(
 }
 
 /// The condition a target names: a topic is the membership of one name;
-/// a condition is parsed. Both were validated when the send was made, so
-/// a parse failure here is a bug's shape.
+/// a condition is parsed; everyone except a condition is its negation.
+/// Each was validated when the send was made, so a parse failure here is
+/// a bug's shape.
 ///
 /// # Errors
 ///
@@ -1114,11 +1120,14 @@ async fn opted_out_among(
 fn condition_of(target: &crate::SendTarget) -> rpc::Result<Condition> {
 	match target {
 		crate::SendTarget::Topic(topic) => Ok(Condition::Topic(topic.clone())),
-		crate::SendTarget::Condition(text) => {
-			Condition::parse(text).map_err(|error| {
+		crate::SendTarget::Condition(text) => Condition::parse(text).map_err(|error| {
+			rpc::Error::server(format!("a stored condition no longer parses: {error}"))
+		}),
+		crate::SendTarget::EveryoneExcept(text) => Condition::parse(text)
+			.map(|left_out| Condition::Not(Box::new(left_out)))
+			.map_err(|error| {
 				rpc::Error::server(format!("a stored condition no longer parses: {error}"))
-			})
-		}
+			}),
 		crate::SendTarget::Recipients(_) | crate::SendTarget::Everyone => {
 			Err(rpc::Error::server("this target has no condition"))
 		}
@@ -1129,7 +1138,7 @@ fn condition_of(target: &crate::SendTarget) -> rpc::Result<Condition> {
 /// topic, and a condition that cannot hold without one of its topics,
 /// walk the topic index — a bounded, cheap set. Everything else walks
 /// the whole person registry: an unanchored condition, which can match a
-/// person holding none of its topics, and everyone.
+/// person holding none of its topics, everyone, and everyone except some.
 pub(crate) enum Walk {
 	/// The distinct subscribers of the condition's topics, evaluated
 	/// against it.
@@ -1161,6 +1170,9 @@ pub(crate) fn walk_of(target: &crate::SendTarget) -> rpc::Result<Walk> {
 			Err(rpc::Error::server("a recipients send has no fanout"))
 		}
 		crate::SendTarget::Everyone => Ok(Walk::Registry(None)),
+		// `!(…)` of a condition that needs something held is true for a
+		// person who holds nothing: never anchored, so always the registry.
+		crate::SendTarget::EveryoneExcept(_) => Ok(Walk::Registry(Some(condition_of(target)?))),
 		crate::SendTarget::Topic(_) | crate::SendTarget::Condition(_) => {
 			let condition = condition_of(target)?;
 
@@ -1510,11 +1522,9 @@ pub(crate) async fn fanout_step(cx: &rpc::JobCx, send_key: &str, step: u32) -> r
 	let filter = walk
 		.condition()
 		.filter(|condition| condition.mentions_device())
-		.map(|condition| {
-			push::DeviceFilter {
-				condition,
-				facts: &verdict.facts,
-			}
+		.map(|condition| push::DeviceFilter {
+			condition,
+			facts: &verdict.facts,
 		});
 	let batch = deliver_batch(
 		&tx,
@@ -2742,12 +2752,10 @@ pub(crate) async fn send_test(
 					)
 					.await
 			}
-			None => {
-				transport::Outcome::Ended {
-					reason: crate::push::DeliveryReason::TransportUnavailable,
-					invalidate: false,
-				}
-			}
+			None => transport::Outcome::Ended {
+				reason: crate::push::DeliveryReason::TransportUnavailable,
+				invalidate: false,
+			},
 		};
 
 		let (state, reason) = match attempt {
@@ -2755,12 +2763,10 @@ pub(crate) async fn send_test(
 			// There is no queue behind a test: a transient answer is a
 			// rejected one whose retry is calling again.
 			transport::Outcome::Transient { .. } => (crate::push::DeliveryState::Rejected, None),
-			transport::Outcome::Stalled { .. } | transport::Outcome::AuthRejected { .. } => {
-				(
-					crate::push::DeliveryState::Rejected,
-					Some(crate::push::DeliveryReason::OperatorConfiguration),
-				)
-			}
+			transport::Outcome::Stalled { .. } | transport::Outcome::AuthRejected { .. } => (
+				crate::push::DeliveryState::Rejected,
+				Some(crate::push::DeliveryReason::OperatorConfiguration),
+			),
 			transport::Outcome::WaitUntil(_) => (crate::push::DeliveryState::Skipped, None),
 			transport::Outcome::Ended { reason, .. } => (push::state_of(reason), Some(reason)),
 		};
@@ -2840,13 +2846,11 @@ pub mod plans {
 		let limit = super::FANOUT_PAGE + 1;
 
 		Ok(match super::walk_of(target)? {
-			super::Walk::Topics(condition) => {
-				condition
-					.topics()
-					.into_iter()
-					.map(|topic| super::subscribers_read(dialect, topic, cursor, limit))
-					.collect()
-			}
+			super::Walk::Topics(condition) => condition
+				.topics()
+				.into_iter()
+				.map(|topic| super::subscribers_read(dialect, topic, cursor, limit))
+				.collect(),
 			super::Walk::Registry(_) => vec![super::registry_read(dialect, cursor, limit)],
 		})
 	}

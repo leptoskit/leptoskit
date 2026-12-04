@@ -1357,12 +1357,10 @@ fn read_print_override(reader: &mut Reader<'_>) -> Result<PrintOverride, DecodeE
 		shade: reader.option(Reader::floats)?,
 		deep: reader.option(Reader::floats)?,
 		spot: reader.option(Reader::floats)?,
-		mode: reader.option(|reader| {
-			match reader.u8()? {
-				0 => Ok(PrintMode::Banded),
-				1 => Ok(PrintMode::Flat),
-				_ => Err(DecodeError("an unknown print mode")),
-			}
+		mode: reader.option(|reader| match reader.u8()? {
+			0 => Ok(PrintMode::Banded),
+			1 => Ok(PrintMode::Flat),
+			_ => Err(DecodeError("an unknown print mode")),
 		})?,
 		hatch_min: reader.option(Reader::f32)?,
 		hatch_per_m: reader.option(Reader::f32)?,
@@ -1643,114 +1641,84 @@ impl Op {
 		use crate::MAX_NAME_BYTES as NAME;
 		let tag = reader.u8()?;
 		Ok(match tag {
-			LOAD_ASSET => {
-				Self::LoadAsset {
-					asset: AssetId(reader.u32()?),
-					path: reader.str(crate::MAX_PATH_BYTES)?,
-				}
-			}
-			UNLOAD_ASSET => {
-				Self::UnloadAsset {
-					asset: AssetId(reader.u32()?),
-				}
-			}
-			SPAWN => {
-				Self::Spawn {
-					node: NodeId(reader.u32()?),
-					asset: reader.option(|reader| reader.u32().map(AssetId))?,
-					parent: reader.option(|reader| reader.u32().map(NodeId))?,
-				}
-			}
-			REMOVE => {
-				Self::Remove {
-					node: NodeId(reader.u32()?),
-				}
-			}
-			SET_TRANSFORM => {
-				Self::SetTransform {
-					node: NodeId(reader.u32()?),
-					transform: reader.transform()?,
-				}
-			}
-			EASE_TRANSFORM => {
-				Self::EaseTransform {
-					node: NodeId(reader.u32()?),
-					transform: reader.transform()?,
-					seconds: reader.f32()?,
-					easing: read_easing(reader)?,
-				}
-			}
-			SET_VISIBLE => {
-				Self::SetVisible {
-					node: NodeId(reader.u32()?),
-					visible: reader.bool()?,
-				}
-			}
-			SET_PART_VISIBLE => {
-				Self::SetPartVisible {
-					node: NodeId(reader.u32()?),
-					part: reader.str(NAME)?,
-					visible: reader.bool()?,
-				}
-			}
-			PLAY | PLAY_EASED => {
-				Self::Play {
-					node: NodeId(reader.u32()?),
-					play: read_play(reader, tag == PLAY_EASED)?,
-				}
-			}
-			STOP => {
-				Self::Stop {
-					node: NodeId(reader.u32()?),
-					fade: reader.f32()?,
-				}
-			}
-			SET_MORPH_WEIGHT => {
-				Self::SetMorphWeight {
-					node: NodeId(reader.u32()?),
-					part: reader.option(|reader| reader.str(NAME))?,
-					target: reader.str(NAME)?,
-					weight: reader.f32()?,
-				}
-			}
-			SET_PART_OFFSET => {
-				Self::SetPartOffset {
-					node: NodeId(reader.u32()?),
-					part: reader.str(NAME)?,
-					offset: reader.transform()?,
-					seconds: reader.f32()?,
-				}
-			}
-			SET_MATERIAL => {
-				Self::SetMaterial {
-					node: NodeId(reader.u32()?),
-					part: reader.option(|reader| reader.str(NAME))?,
-					material: read_material(reader)?,
-				}
-			}
-			SET_BLEND => {
-				Self::SetBlend {
-					node: NodeId(reader.u32()?),
-					part: reader.option(|reader| reader.str(NAME))?,
-					blend: match reader.u8()? {
-						0 => Blend::Normal,
-						1 => Blend::Additive,
-						_ => return Err(DecodeError("an unknown blend")),
-					},
-				}
-			}
+			LOAD_ASSET => Self::LoadAsset {
+				asset: AssetId(reader.u32()?),
+				path: reader.str(crate::MAX_PATH_BYTES)?,
+			},
+			UNLOAD_ASSET => Self::UnloadAsset {
+				asset: AssetId(reader.u32()?),
+			},
+			SPAWN => Self::Spawn {
+				node: NodeId(reader.u32()?),
+				asset: reader.option(|reader| reader.u32().map(AssetId))?,
+				parent: reader.option(|reader| reader.u32().map(NodeId))?,
+			},
+			REMOVE => Self::Remove {
+				node: NodeId(reader.u32()?),
+			},
+			SET_TRANSFORM => Self::SetTransform {
+				node: NodeId(reader.u32()?),
+				transform: reader.transform()?,
+			},
+			EASE_TRANSFORM => Self::EaseTransform {
+				node: NodeId(reader.u32()?),
+				transform: reader.transform()?,
+				seconds: reader.f32()?,
+				easing: read_easing(reader)?,
+			},
+			SET_VISIBLE => Self::SetVisible {
+				node: NodeId(reader.u32()?),
+				visible: reader.bool()?,
+			},
+			SET_PART_VISIBLE => Self::SetPartVisible {
+				node: NodeId(reader.u32()?),
+				part: reader.str(NAME)?,
+				visible: reader.bool()?,
+			},
+			PLAY | PLAY_EASED => Self::Play {
+				node: NodeId(reader.u32()?),
+				play: read_play(reader, tag == PLAY_EASED)?,
+			},
+			STOP => Self::Stop {
+				node: NodeId(reader.u32()?),
+				fade: reader.f32()?,
+			},
+			SET_MORPH_WEIGHT => Self::SetMorphWeight {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				target: reader.str(NAME)?,
+				weight: reader.f32()?,
+			},
+			SET_PART_OFFSET => Self::SetPartOffset {
+				node: NodeId(reader.u32()?),
+				part: reader.str(NAME)?,
+				offset: reader.transform()?,
+				seconds: reader.f32()?,
+			},
+			SET_MATERIAL => Self::SetMaterial {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				material: read_material(reader)?,
+			},
+			SET_BLEND => Self::SetBlend {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				blend: match reader.u8()? {
+					0 => Blend::Normal,
+					1 => Blend::Additive,
+					_ => return Err(DecodeError("an unknown blend")),
+				},
+			},
 			SET_STYLE => Self::SetStyle(read_style(reader)?),
 			SET_STYLE_PRINT => Self::SetStyle(read_style_print(reader)?),
-			SET_INK => {
-				Self::SetInk {
-					node: NodeId(reader.u32()?),
-					part: reader.option(|reader| reader.str(NAME))?,
-					ink: PartInk {
-						weight: reader.option(Reader::f32)?,
-						color: reader.option(Reader::floats)?,
-					},
-				}
-			}
+			SET_INK => Self::SetInk {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				ink: PartInk {
+					weight: reader.option(Reader::f32)?,
+					color: reader.option(Reader::floats)?,
+				},
+			},
 			SET_PRINT => {
 				let node = NodeId(reader.u32()?);
 				let target = match reader.u8()? {
@@ -1765,19 +1733,15 @@ impl Op {
 					print: read_print_override(reader)?,
 				}
 			}
-			SET_SHADOW => {
-				Self::SetShadow {
-					node: NodeId(reader.u32()?),
-					cast: reader.bool()?,
-				}
-			}
-			ATTACH => {
-				Self::Attach {
-					node: NodeId(reader.u32()?),
-					target: NodeId(reader.u32()?),
-					bone: reader.str(NAME)?,
-				}
-			}
+			SET_SHADOW => Self::SetShadow {
+				node: NodeId(reader.u32()?),
+				cast: reader.bool()?,
+			},
+			ATTACH => Self::Attach {
+				node: NodeId(reader.u32()?),
+				target: NodeId(reader.u32()?),
+				bone: reader.str(NAME)?,
+			},
 			SET_CAMERA => {
 				let transform = reader.transform()?;
 				let [fov_y, near, far] = reader.floats()?;
@@ -1788,12 +1752,10 @@ impl Op {
 					far,
 				}
 			}
-			SET_CAMERA_MATRICES => {
-				Self::SetCameraMatrices {
-					view: reader.floats()?,
-					projection: reader.floats()?,
-				}
-			}
+			SET_CAMERA_MATRICES => Self::SetCameraMatrices {
+				view: reader.floats()?,
+				projection: reader.floats()?,
+			},
 			SET_LIGHT | SET_LIGHT_CAMERA => {
 				let direction = reader.floats()?;
 				let color = reader.floats()?;
@@ -1807,23 +1769,19 @@ impl Op {
 					camera_space: tag == SET_LIGHT_CAMERA,
 				})
 			}
-			SET_BACKDROP => {
-				Self::SetBackdrop(match reader.u8()? {
-					0 => Backdrop::Transparent,
-					1 => Backdrop::Color(reader.floats()?),
-					2 => Backdrop::Camera,
-					_ => return Err(DecodeError("an unknown background")),
-				})
-			}
+			SET_BACKDROP => Self::SetBackdrop(match reader.u8()? {
+				0 => Backdrop::Transparent,
+				1 => Backdrop::Color(reader.floats()?),
+				2 => Backdrop::Camera,
+				_ => return Err(DecodeError("an unknown background")),
+			}),
 			SET_EXPOSURE => Self::SetExposure(reader.f32()?),
-			RAYCAST => {
-				Self::Raycast {
-					request: RequestId(reader.u32()?),
-					origin: reader.floats()?,
-					direction: reader.floats()?,
-					max_distance: reader.f32()?,
-				}
-			}
+			RAYCAST => Self::Raycast {
+				request: RequestId(reader.u32()?),
+				origin: reader.floats()?,
+				direction: reader.floats()?,
+				max_distance: reader.f32()?,
+			},
 			RAYCAST_SCREEN => {
 				let request = RequestId(reader.u32()?);
 				let [x, y] = reader.floats()?;
@@ -1890,18 +1848,14 @@ impl Event {
 					.collect::<Result<_, _>>()?;
 				Self::AssetLoaded { asset, clips }
 			}
-			ASSET_FAILED => {
-				Self::AssetFailed {
-					asset: AssetId(reader.u32()?),
-					message: reader.str(usize::from(u16::MAX))?,
-				}
-			}
-			ANIMATION_FINISHED => {
-				Self::AnimationFinished {
-					node: NodeId(reader.u32()?),
-					clip: reader.str(NAME)?,
-				}
-			}
+			ASSET_FAILED => Self::AssetFailed {
+				asset: AssetId(reader.u32()?),
+				message: reader.str(usize::from(u16::MAX))?,
+			},
+			ANIMATION_FINISHED => Self::AnimationFinished {
+				node: NodeId(reader.u32()?),
+				clip: reader.str(NAME)?,
+			},
 			RAYCAST_HITS => {
 				let request = RequestId(reader.u32()?);
 				let hits = (0..count(reader)?)

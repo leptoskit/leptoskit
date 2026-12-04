@@ -14,7 +14,6 @@ note: required by a bound in `geo::query::<impl Col<T, V>>::intersects`
    |         pub fn intersects<G: GeoValue<Space = $space>>(&self, other: &G) -> Expr {
    |                                       ^^^^^^^^^^^^^^ required by this bound in `geo::query::<impl Col<T, V>>::intersects`
 ...
-   | impl<T: Table, V: GeoColumn> Col<T, V> {
    |     spatial_methods!(<V::Value as GeoValue>::Space, <V::Value as GeoValue>::Shape);
    |     ------------------------------------------------------------------------------ in this macro invocation
    = note: this error originates in the macro `spatial_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

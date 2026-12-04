@@ -442,13 +442,22 @@ fn secrets(config: &LeptoskitConfig, private: &str) -> Result<BTreeMap<String, S
 		.map_err(|()| anyhow::anyhow!("couldn't bind database password"))?;
 	let mut values = BTreeMap::new();
 
-	if c.plugins.analytics.is_some() {
-		let key = required("LEPTOSKIT_ANALYTICS_READ_KEY")?;
+	if c.plugins.apm().is_some() {
+		let read = super::apm::READ_KEY;
+		let key =
+			super::apm::from_env(read).with_context(|| format!("set required secret {read}"))?;
 		ensure!(
 			(32..=256).contains(&key.len()) && key.bytes().all(|b| (33..127).contains(&b)),
-			"LEPTOSKIT_ANALYTICS_READ_KEY needs 32..=256 printable non-space ASCII characters"
+			"{read} needs 32..=256 printable non-space ASCII characters"
 		);
-		values.insert("LEPTOSKIT_ANALYTICS_READ_KEY".into(), key);
+		for name in super::apm::names(read) {
+			values.insert(name, key.clone());
+		}
+		if let Some(key) = super::apm::from_env(super::apm::WRITE_KEY) {
+			for name in super::apm::names(super::apm::WRITE_KEY) {
+				values.insert(name, key.clone());
+			}
+		}
 	}
 
 	values.insert(config.db.as_ref().unwrap().url_env.clone(), db.to_string());

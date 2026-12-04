@@ -20,7 +20,7 @@ render = "csr"
 # use. The sign-in screen is the one `leptoskit generate auth` writes, in
 # builder calls, and is left as generated.
 [lint]
-markup = "view"
+markup = "builder"
 exclude = ["huddle_app/src/auth/sign_in.rs"]
 
 [serve]

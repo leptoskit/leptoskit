@@ -4,6 +4,7 @@
 
 use super::ApiProfile;
 use super::ClientAuth;
+use super::EmailTrust;
 use super::Endpoints;
 use super::Flavor;
 use super::IdTokenRules;
@@ -72,6 +73,9 @@ fn fixed(
 		endpoints: Some(endpoints),
 		store_tokens: false,
 		userinfo: false,
+		trust_auth_time: false,
+		// They confirmed an address once, or never said; none hosts them.
+		email_trust: EmailTrust::Never,
 		quirks,
 	}
 }

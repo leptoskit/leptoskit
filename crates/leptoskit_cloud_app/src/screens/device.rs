@@ -127,15 +127,13 @@ impl DeviceSheet {
 			}
 
 			let (organization, has_projects) = match console.me() {
-				Load::Ready(me) => {
-					(
-						first_organization(&me).map(|org| org.slug.clone()),
-						console
-							.projects
-							.data()
-							.is_some_and(|projects| !projects.is_empty()),
-					)
-				}
+				Load::Ready(me) => (
+					first_organization(&me).map(|org| org.slug.clone()),
+					console
+						.projects
+						.data()
+						.is_some_and(|projects| !projects.is_empty()),
+				),
 				_ => (None, false),
 			};
 
@@ -179,12 +177,10 @@ impl DeviceSheet {
 				}))
 			}
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
-			(None, Some(error)) => {
-				Self::Failed {
-					code,
-					error: device_problem(&error),
-				}
-			}
+			(None, Some(error)) => Self::Failed {
+				code,
+				error: device_problem(&error),
+			},
 			(None, None) => Self::Loading,
 		}
 	}
@@ -261,7 +257,8 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 /// The code, large, spelled out for a screen reader.
 fn code_text(code: &str) -> Element {
 	Text(code.to_owned())
-		.class("font-[var(--cloud-font-mono)] text-3xl font-semibold tracking-wider self-center")
+		.class(style::MONO)
+		.class("text-3xl tracking-wider self-center")
 		.accessibility_label(spell_code(code))
 		.test_id("device-code")
 }
@@ -286,6 +283,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 	let input = TextInput()
 		.value(flow.typed.get())
 		.placeholder("WDJB-MJHT")
+		.class(style::MONO)
 		.autocomplete("one-time-code")
 		.focused(true)
 		.on_change(move |text: &str| flow.typed.set(text.to_owned()))

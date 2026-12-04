@@ -59,18 +59,14 @@ impl ProjectsPage {
 			Load::Ready(me) => {
 				let current = crate::routes::Route::Org(route.clone());
 				match current_organization(&current, &me) {
-					None => {
-						Self::NotFound {
-							slug: route.org.clone(),
-						}
-					}
-					Some(organization) => {
-						Self::Organization {
-							plan: console.services().billing.plan(&organization.plan),
-							organization: organization.clone(),
-							projects: Load::of(&console.projects, rpc_problem),
-						}
-					}
+					None => Self::NotFound {
+						slug: route.org.clone(),
+					},
+					Some(organization) => Self::Organization {
+						plan: console.services().billing.plan(&organization.plan),
+						organization: organization.clone(),
+						projects: Load::of(&console.projects, rpc_problem),
+					},
 				}
 			}
 		}
@@ -131,45 +127,43 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 			organization,
 			projects,
 			plan,
-		} => {
-			match projects {
-				Load::Loading => {
-					vec![
-						header(&console, Some(organization)),
-						super::loading("Loading projects", &["h-28 w-full", "h-28 w-full"]),
-					]
-				}
-				Load::Failed(error) => {
-					let projects = console.projects;
-					vec![
-						header(&console, Some(organization)),
-						super::load_failed("the projects", error, move || {
-							drop(projects.refetch());
-						}),
-					]
-				}
-				Load::Ready(projects) if projects.is_empty() => {
-					vec![empty(&console, organization, plan)]
-				}
-				Load::Ready(projects) => {
-					vec![
-						header(&console, Some(organization)),
-						View()
-							.class("grid grid-cols-1 lg:grid-cols-2 gap-4")
-							.role(Role::List)
-							.accessibility_label("Projects")
-							.children(projects.iter().enumerate().map(|(index, project)| {
-								View().role(Role::ListItem).child(card(
-									&console,
-									organization,
-									project,
-									index,
-								))
-							})),
-					]
-				}
+		} => match projects {
+			Load::Loading => {
+				vec![
+					header(&console, Some(organization)),
+					super::loading("Loading projects", &["h-28 w-full", "h-28 w-full"]),
+				]
 			}
-		}
+			Load::Failed(error) => {
+				let projects = console.projects;
+				vec![
+					header(&console, Some(organization)),
+					super::load_failed("the projects", error, move || {
+						drop(projects.refetch());
+					}),
+				]
+			}
+			Load::Ready(projects) if projects.is_empty() => {
+				vec![empty(&console, organization, plan)]
+			}
+			Load::Ready(projects) => {
+				vec![
+					header(&console, Some(organization)),
+					View()
+						.class("grid grid-cols-1 lg:grid-cols-2 gap-4")
+						.role(Role::List)
+						.accessibility_label("Projects")
+						.children(projects.iter().enumerate().map(|(index, project)| {
+							View().role(Role::ListItem).child(card(
+								&console,
+								organization,
+								project,
+								index,
+							))
+						})),
+				]
+			}
+		},
 	};
 
 	View()
@@ -241,11 +235,11 @@ fn card(
 fn fact(label: &str, value: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-2")
-		.child(Text(label).class("text-xs font-medium text-[#c9c0b6] w-16"))
+		.child(Text(label).class(style::UNDERSIDE_LABEL).class("w-16"))
 		.child(
 			Text(value.to_owned())
 				.class(style::UNDERSIDE_TEXT)
-				.class("font-[var(--cloud-font-mono)]"),
+				.class(style::MONO),
 		)
 }
 

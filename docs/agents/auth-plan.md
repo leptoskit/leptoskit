@@ -1,6 +1,6 @@
 # Plan: `leptoskit_auth` and `leptoskit_idp`
 
-Status: **approved** (revision 2). Implementation is in progress; each phase lands as its own pull request.
+Status: **approved** (revision 2). Implementation is in progress; each phase lands as its own pull request. What comes after these phases, measured against Clerk, WorkOS, and the others, is in [auth-best-in-class.md](auth-best-in-class.md).
 
 Revision 2 records these decisions:
 
@@ -184,7 +184,7 @@ The client flow:
 
 1. Signing in with a `(provider, subject)` that's already known signs in to that account.
 2. A new `(provider, subject)` always creates a new account. If its email matches an existing account, the user is told, and is offered a way to connect the two ([Linking and merging](#linking-unlinking-and-merging-accounts)). Accounts are **never linked automatically** (decision A3).
-3. A provider's email is stored as verified only if the provider asserts verification (`email_verified`, GitHub's `/user/emails` `verified` flag, and so on). Even then, it's never used to link accounts automatically.
+3. A provider's email is stored as verified only when the provider vouches for it by its `email_trust` ([auth-best-in-class.md](auth-best-in-class.md) §3): by default Google and Apple for the addresses they host, and no other provider; `verified` believes a provider's own flag (`email_verified`, GitHub's `/user/emails` `verified`, Microsoft's `xms_edov`). Even then, it's never used to link accounts automatically.
 
 **Providers** (decision A6). Each provider is a data definition (endpoints, scopes, claim mapping, quirks) plus a docs page with setup steps, plus a fixture test. None needs bespoke flow code unless noted.
 
@@ -897,7 +897,7 @@ These phases interleave with the [database phases](database-plan.md#delivery). A
 - **Tests:** `tests/passkeys.rs`, `tests/providers.rs`, `tests/provider_config.rs`, new cases in `tests/mfa.rs` and `tests/http.rs`, client tests with a software passkey, `oauth.rs` unit tests, and the CLI's `auth_command` tests. The fake identity provider (`tests/support/oidc.rs`) and the software passkey (`tests/support/passkey.rs`) make their keys at test time; no key material is committed.
 - **Left for later:**
   - Auth 3: nothing in its list; the native system-browser flow is Auth 6, and "bring its data" merges are Auth 4.
-  - Passkeys named from a bundled AAGUID list. (The merge preview's data counts arrived with Auth 4, below; the plan's `use_merge()` is `use_merge_offer()` plus `merge_accounts()`.)
+  - ~~Passkeys named from a bundled AAGUID list~~: done in `src/passkey_providers.rs`. (The merge preview's data counts arrived with Auth 4, below; the plan's `use_merge()` is `use_merge_offer()` plus `merge_accounts()`.)
   - `leptoskit build --release` refusing what `doctor --release` reports.
   - Turning `auth-passkeys` and `auth-providers` on in the `--auth` scaffold.
 
@@ -987,7 +987,7 @@ These phases interleave with the [database phases](database-plan.md#delivery). A
 - **Left for later (Auth 5):**
   - Facebook, Slack, GitHub, Dropbox, and other providers whose revocation isn't RFC 7009 (`DELETE /me/permissions`, `auth.revoke`, GitHub's grant API) only lose the stored copy on unlink, merge, and deletion.
   - Live checks of the twenty definitions against the real providers: the fixtures follow each provider's documentation as of 31 October 2026 (and the published discovery documents of LinkedIn, Slack, Twitch, Dropbox, and Yahoo), but nothing signs in to a real account.
-  - An "add an email address" flow, for accounts made with a provider that never vouches for addresses (Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, TikTok), so they can use emailed codes and passwords.
+  - ~~An "add an email address" flow, for accounts made with a provider that never vouches for addresses (Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, TikTok), so they can use emailed codes and passwords~~: done in `src/emails.rs`. A code to the address (`Purpose::AddEmail`, its hash bound to the account and the address) adds it, as the primary one when the account has none; proving another account's address offers a merge (`via = "email"`) where emailed codes sign in, and answers `email_in_use` where they don't.
 
 **As built (Auth 6: native sign-in):**
 

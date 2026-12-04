@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_plugin_battery"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -26,11 +26,11 @@ rust-worker = true
 
 [features]
 guest = ["leptoskit_bridge/guest"]
-hooks = ["dep:reactive_graph"]
+hooks = ["dep:leptoskit_reactive"]
 
 [dependencies]
 leptoskit_bridge = { workspace = true }
-reactive_graph = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
 starship-battery = "0.12"

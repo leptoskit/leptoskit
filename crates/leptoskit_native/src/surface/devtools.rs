@@ -48,12 +48,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 				height: area.height,
 			})
 		});
-		let source = shadow.source.map(|location| {
-			SourceLocation {
-				file: location.file().to_owned(),
-				line: location.line(),
-				column: location.column(),
-			}
+		let source = shadow.source.map(|location| SourceLocation {
+			file: location.file().to_owned(),
+			line: location.line(),
+			column: location.column(),
 		});
 		let children: Vec<NodeRef> = shadow
 			.children
@@ -113,12 +111,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 		tailwind
 			.explain(&context)
 			.into_iter()
-			.map(|explained| {
-				StyleRule {
-					class: explained.class,
-					declarations: explained.declarations,
-					variant: explained.variant,
-				}
+			.map(|explained| StyleRule {
+				class: explained.class,
+				declarations: explained.declarations,
+				variant: explained.variant,
 			})
 			.collect()
 	}

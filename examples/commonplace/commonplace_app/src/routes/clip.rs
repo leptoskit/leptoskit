@@ -28,7 +28,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	let _ = navigation;
 
 	if !browser::IN_EXTENSION {
-		return view! { <ui::ExtensionOnly /> };
+		return ui::ExtensionOnly::builder().build();
 	}
 
 	let store = Store::current();
@@ -53,91 +53,121 @@ pub fn Page(navigation: &Navigation) -> Element {
 		)
 	});
 	let Some(page) = page else {
-		return view! {
-			<View class="gap-3">
-				<ui::Title text="Clip this page" />
-				<Text class=ui::QUIET>"Open a web page to clip from it."</Text>
-			</View>
-		};
+		return View()
+			.class("gap-3")
+			.child(
+				ui::Title::builder()
+					.text("Clip this page")
+					.build()
+					.into_view(),
+			)
+			.child(Text("Open a web page to clip from it.").class(ui::QUIET));
 	};
 	if matches!(
 		store.with(|state| state.library.clone()),
 		Load::Idle | Load::Loading
 	) {
-		return view! { <ui::Loading what="your projects" /> };
+		return ui::Loading::builder().what("your projects").build();
 	}
 	let ready = chosen.is_some() && !draft.quote.trim().is_empty();
 	let save_page = page.clone();
 
-	view! {
-		<View class="gap-3">
-			<ui::Title text="Clip this page" />
-			{view! { <ui::PanelCard /> }
-				.child(view! { <Text class="font-semibold">{page.title.clone()}</Text> })
-				.child(view! { <Text class=ui::QUIET>{page.url.clone()}</Text> })}
-			<ui::Primary
-				label="Clip a passage on the page"
-				enabled=true
-				on_press=|| {
+	View()
+		.class("gap-3")
+		.child(
+			ui::Title::builder()
+				.text("Clip this page")
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::PanelCard::builder()
+				.build()
+				.child(Text(page.title.clone()).class("font-semibold"))
+				.child(Text(page.url.clone()).class(ui::QUIET)),
+		)
+		.child(
+			ui::Primary::builder()
+				.label("Clip a passage on the page")
+				.enabled(true)
+				.on_press(|| {
 					crate::tasks::spawn(async {
 						if let Some((tab, _)) = TAB.get() {
 							match browser::clip_on(tab).await {
 								Ok(()) => browser::close_window(),
-								Err(message) => {
-									Store::current()
-										.extension()
-										.update(|extension| extension.status = Some(message))
-								}
+								Err(message) => Store::current()
+									.extension()
+									.update(|extension| extension.status = Some(message)),
 							}
 						}
 					});
-				}
-			/>
-			<ui::Section text="Or type the quote" />
-			<ui::ProjectPicker
-				projects=&projects
-				chosen=chosen
-				on_pick=|project| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Section::builder()
+				.text("Or type the quote")
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::ProjectPicker::builder()
+				.projects(&projects)
+				.chosen(chosen)
+				.on_pick(|project| {
 					Store::current()
 						.extension()
 						.update(|extension| extension.project = Some(project));
 					crate::tasks::spawn(browser::keep_project(project));
-				}
-			/>
-			<ui::Field
-				label="Quote"
-				value=&draft.quote
-				placeholder="The passage worth keeping"
-				on_change=|value| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Field::builder()
+				.label("Quote")
+				.value(&draft.quote)
+				.placeholder("The passage worth keeping")
+				.on_change(|value| {
 					Store::current()
 						.clip()
 						.update(|clip| clip.quote = value.to_owned());
-				}
-			/>
-			<ui::Field
-				label="Your note"
-				value=&draft.note
-				placeholder="Optional"
-				on_change=|value| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Field::builder()
+				.label("Your note")
+				.value(&draft.note)
+				.placeholder("Optional")
+				.on_change(|value| {
 					Store::current()
 						.clip()
 						.update(|clip| clip.note = value.to_owned());
-				}
-			/>
-			<ui::Field
-				label="Tags"
-				value=&draft.tags
-				placeholder="method, cities"
-				on_change=|value| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Field::builder()
+				.label("Tags")
+				.value(&draft.tags)
+				.placeholder("method, cities")
+				.on_change(|value| {
 					Store::current()
 						.clip()
 						.update(|clip| clip.tags = value.to_owned());
-				}
-			/>
-			<ui::Primary
-				label="Save clip"
-				enabled=ready
-				on_press=move || {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Primary::builder()
+				.label("Save clip")
+				.enabled(ready)
+				.on_press(move || {
 					let store = Store::current();
 					let (draft, project) =
 						store.peek(|state| (state.clip.clone(), state.extension.project));
@@ -163,15 +193,12 @@ pub fn Page(navigation: &Navigation) -> Element {
 							.extension()
 							.update(|extension| extension.status = Some(browser::status(&reply)));
 					});
-				}
-			/>
-
-			{match status {
-				Some(status) => {
-					view! { <Status class="text-sm">{status}</Status> }
-				}
-				None => view! { <View /> },
-			}}
-		</View>
-	}
+				})
+				.build()
+				.into_view(),
+		)
+		.children(Fragment::new().with(match status {
+			Some(status) => Status(status).class("text-sm"),
+			None => View(),
+		}))
 }

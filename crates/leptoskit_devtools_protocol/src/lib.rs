@@ -174,6 +174,9 @@ pub enum Capability {
 	Navigation,
 	/// Editing a value through the app's codec.
 	Editing,
+	/// Live causal reactive graph, why-rendered traces, cycles, disposal
+	/// forensics, and zero-PII flight recorder breadcrumbs.
+	ReactiveGraph,
 }
 
 /// The first message of a session.
@@ -506,6 +509,166 @@ pub struct RpcAttempt {
 	pub error: Option<String>,
 }
 
+/// One reactive node (signal, memo, effect, trigger, store, owner) in the live
+/// reactive graph.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveNodeSnapshot {
+	/// Stable node id.
+	pub id: u64,
+	/// Node kind (`signal`, `memo`, `effect`, `trigger`, `owner`, `store`, …).
+	pub kind: String,
+	/// Source site where this node was created, when captured.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub defined_at: Option<SourceLocation>,
+	/// Owning reactive scope id, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub owner: Option<u64>,
+	/// Whether the node is still alive (not disposed).
+	pub alive: bool,
+	/// Total number of times this memo or effect has executed.
+	#[serde(default)]
+	pub run_count: u64,
+	/// Last transaction id in which this node ran, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub last_run_tx: Option<u64>,
+	/// Duration of the last execution in nanoseconds, if measured.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub last_duration_ns: Option<u64>,
+}
+
+/// One live subscription edge (`source -> subscriber`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ReactiveEdgeSnapshot {
+	/// Upstream signal, trigger, or memo.
+	pub source: u64,
+	/// Downstream memo, effect, or renderer binding.
+	pub subscriber: u64,
+}
+
+/// One recorded memo/effect execution with causal provenance ("why did this
+/// run?").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveExecutionSnapshot {
+	/// Node that executed.
+	pub node: u64,
+	/// Transaction id that caused this execution.
+	pub tx: u64,
+	/// Triggering signal/trigger id written in `tx`, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trigger: Option<u64>,
+	/// Exact `file:line:col` of the write that started `tx`, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trigger_location: Option<SourceLocation>,
+	/// Whether this node produced a changed output.
+	pub changed: bool,
+	/// Execution duration in nanoseconds.
+	pub duration_ns: u64,
+}
+
+/// One step in a detected reactive cycle or infinite effect loop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveCycleStepSnapshot {
+	/// Participating node id.
+	pub node: u64,
+	/// Node kind.
+	pub kind: String,
+	/// Source site where the node was defined, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub defined_at: Option<SourceLocation>,
+}
+
+/// Causal provenance of a reactive node disposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveDisposalSnapshot {
+	/// Disposed node id.
+	pub node: u64,
+	/// Node kind.
+	pub kind: String,
+	/// Where the node was created.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub created_at: Option<SourceLocation>,
+	/// Owner that disposed this node, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub owner: Option<u64>,
+	/// Where that owner was created.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub owner_defined_at: Option<SourceLocation>,
+	/// Transaction active at disposal time.
+	pub disposed_tx: u64,
+	/// Source location that triggered disposal.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub disposed_at: Option<SourceLocation>,
+}
+
+/// Forensic report for an access to a disposed reactive handle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveUseAfterDisposeSnapshot {
+	/// Disposed node that was accessed.
+	pub node: u64,
+	/// Node kind.
+	pub kind: String,
+	/// Attempted operation (`get`, `set`, `update`, …).
+	pub operation: String,
+	/// Source location where the invalid access happened.
+	pub access_at: SourceLocation,
+	/// Active subscriber (effect/memo) at the access site, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub active_subscriber: Option<u64>,
+	/// Original disposal provenance, when retained in the tombstone buffer.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub disposal: Option<ReactiveDisposalSnapshot>,
+}
+
+/// One zero-PII breadcrumb from the bounded production flight recorder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlightEventSnapshot {
+	/// Monotonic sequence number.
+	pub seq: u64,
+	/// Transaction id active at recording time.
+	pub tx: u64,
+	/// Event category (`signal_set`, `memo_run`, `effect_run`, `route_change`, …).
+	pub kind: String,
+	/// Optional reactive node id.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub node: Option<u64>,
+	/// Compact deduplicated site id.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub site_id: Option<u32>,
+	/// Symbolicated source site, when available.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub location: Option<SourceLocation>,
+	/// Low-cardinality static tag (never PII or user values).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tag: Option<String>,
+}
+
+/// Complete live reactive graph snapshot and zero-PII causal flight recorder
+/// trail for agentic debugging.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveGraphSnapshot {
+	/// Known reactive nodes (alive and recently disposed).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub nodes: Vec<ReactiveNodeSnapshot>,
+	/// Active subscription edges (`source -> subscriber`).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub edges: Vec<ReactiveEdgeSnapshot>,
+	/// Recent memo/effect executions with causal triggers.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub recent_executions: Vec<ReactiveExecutionSnapshot>,
+	/// Detected reactive cycles or infinite effect loops.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub cycles: Vec<Vec<ReactiveCycleStepSnapshot>>,
+	/// Recorded node disposals with provenance.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub disposals: Vec<ReactiveDisposalSnapshot>,
+	/// Recorded use-after-dispose violations with full forensic provenance.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub use_after_disposes: Vec<ReactiveUseAfterDisposeSnapshot>,
+	/// Recent zero-PII flight recorder breadcrumbs in chronological order.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub flight_events: Vec<FlightEventSnapshot>,
+}
+
 /// A snapshot of everything a session can show.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -532,6 +695,9 @@ pub struct Snapshot {
 	/// The latest rpc attempts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub rpc: Vec<RpcAttempt>,
+	/// The live causal reactive graph and flight recorder trail, when captured.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reactive_graph: Option<Box<ReactiveGraphSnapshot>>,
 }
 
 /// An event an agent sends to the hub.
@@ -603,6 +769,11 @@ pub enum Event {
 		/// The picked node's match key.
 		key: MatchKey,
 	},
+	/// Updated causal reactive graph and flight recorder snapshot.
+	ReactiveGraph {
+		/// The reactive graph snapshot.
+		graph: Box<ReactiveGraphSnapshot>,
+	},
 }
 
 /// A command the hub sends to an agent.
@@ -668,6 +839,8 @@ pub enum Command {
 	StopProfiling,
 	/// Send a fresh snapshot.
 	RequestSnapshot,
+	/// Send a fresh reactive graph and flight recorder snapshot.
+	InspectReactiveGraph,
 }
 
 #[cfg(test)]
@@ -739,6 +912,7 @@ mod tests {
 				finished_ms: Some(30),
 				error: None,
 			}],
+			reactive_graph: None,
 		}
 	}
 
@@ -812,6 +986,56 @@ mod tests {
 				node: NodeRef::Native(2),
 				key: MatchKey::new("row"),
 			},
+			Event::ReactiveGraph {
+				graph: Box::new(ReactiveGraphSnapshot {
+					nodes: vec![ReactiveNodeSnapshot {
+						id: 1,
+						kind: "signal".into(),
+						defined_at: Some(SourceLocation {
+							file: "src/app.rs".into(),
+							line: 10,
+							column: 5,
+						}),
+						owner: Some(1),
+						alive: true,
+						run_count: 0,
+						last_run_tx: None,
+						last_duration_ns: None,
+					}],
+					edges: vec![ReactiveEdgeSnapshot {
+						source: 1,
+						subscriber: 2,
+					}],
+					recent_executions: vec![ReactiveExecutionSnapshot {
+						node: 2,
+						tx: 3,
+						trigger: Some(1),
+						trigger_location: Some(SourceLocation {
+							file: "src/app.rs".into(),
+							line: 25,
+							column: 9,
+						}),
+						changed: true,
+						duration_ns: 450,
+					}],
+					cycles: Vec::new(),
+					disposals: Vec::new(),
+					use_after_disposes: Vec::new(),
+					flight_events: vec![FlightEventSnapshot {
+						seq: 1,
+						tx: 3,
+						kind: "signal_set".into(),
+						node: Some(1),
+						site_id: Some(1),
+						location: Some(SourceLocation {
+							file: "src/app.rs".into(),
+							line: 25,
+							column: 9,
+						}),
+						tag: None,
+					}],
+				}),
+			},
 		];
 
 		for event in events {
@@ -873,6 +1097,7 @@ mod tests {
 			Command::StartProfiling,
 			Command::StopProfiling,
 			Command::RequestSnapshot,
+			Command::InspectReactiveGraph,
 		];
 
 		for command in commands {

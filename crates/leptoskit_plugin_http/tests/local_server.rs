@@ -110,11 +110,9 @@ async fn requests_carry_no_more_headers_than_the_bridge() {
 	let client = Client::new(Config::new([&origin]).unwrap()).unwrap();
 	let mut request = Request::get(&origin);
 	request.headers = (0..=leptoskit_plugin_http::MAX_HEADERS)
-		.map(|index| {
-			Header {
-				name: format!("x-h{index}"),
-				value: b"v".to_vec(),
-			}
+		.map(|index| Header {
+			name: format!("x-h{index}"),
+			value: b"v".to_vec(),
 		})
 		.collect();
 	// The byte limit allows them all, so only the count refuses them, before

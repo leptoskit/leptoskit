@@ -485,20 +485,18 @@ where
 	/// Everything at once, as one reactive read.
 	pub fn get(&self) -> QueryResult<T, E> {
 		self.observer().map_or_else(
-			|| {
-				QueryResult {
-					state: QueryState {
-						data: None,
-						error: None,
-						fetch_status: FetchStatus::Idle,
-						failure_reason: None,
-						meta: QueryMeta::default(),
-					},
-					is_placeholder_data: false,
-					is_stale: true,
-					is_enabled: false,
-					is_fetched_after_mount: false,
-				}
+			|| QueryResult {
+				state: QueryState {
+					data: None,
+					error: None,
+					fetch_status: FetchStatus::Idle,
+					failure_reason: None,
+					meta: QueryMeta::default(),
+				},
+				is_placeholder_data: false,
+				is_stale: true,
+				is_enabled: false,
+				is_fetched_after_mount: false,
 			},
 			|observer| observer.get(),
 		)
@@ -679,6 +677,6 @@ where
 #[must_use]
 #[track_caller]
 pub fn use_is_fetching() -> Signal<usize> {
-	let count = use_query_client().fetching_count_signal();
-	Signal::derive(move || count.get())
+	let cache = Arc::clone(use_query_client().cache());
+	Signal::derive(move || cache.fetching_count.get())
 }

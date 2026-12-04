@@ -480,6 +480,13 @@ pub async fn each_kind_of_send_is_listed_with_its_content(service: &Service) {
 	.await;
 	send(
 		service,
+		"kind-everyone-except",
+		news("Not for the muted"),
+		json!({ "everyone_except": "'news.muted' in topics" }),
+	)
+	.await;
+	send(
+		service,
 		"kind-data",
 		json!({
 			"category": "sync",
@@ -569,6 +576,12 @@ pub async fn each_kind_of_send_is_listed_with_its_content(service: &Service) {
 	);
 	assert!(everyone.get("visible_at").is_none(), "{everyone}");
 
+	let except = entry("kind-everyone-except");
+	assert_eq!(
+		except["target"],
+		json!({ "kind": "everyone_except", "text": "'news.muted' in topics", "recipients": 0 })
+	);
+
 	let data = entry("kind-data");
 	assert_eq!(data["kind"], "data");
 	assert_eq!(data["category"], "sync");
@@ -621,16 +634,14 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 	assert_eq!(sent["delivered"], 4, "{sent}");
 	assert_eq!(sent["skipped_opted_out"], 1, "{sent}");
 
-	until("the pushes settle", || {
-		async {
-			let report = app(
-				service,
-				"send_report",
-				json!({ "idempotency_key": "report-1" }),
-			)
-			.await;
-			report["push"][0]["accepted"] == 3 && report["push"][0]["rejected"] == 1
-		}
+	until("the pushes settle", || async {
+		let report = app(
+			service,
+			"send_report",
+			json!({ "idempotency_key": "report-1" }),
+		)
+		.await;
+		report["push"][0]["accepted"] == 3 && report["push"][0]["rejected"] == 1
 	})
 	.await;
 
@@ -644,7 +655,8 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 		run(
 			&service.db,
 			format!(
-				"UPDATE notifications SET read_at = {} WHERE send_key = 'report-1' AND person = {}",
+				"UPDATE notification_messages SET read_at = {} WHERE send_key = 'report-1' AND \
+				 person = {}",
 				sql.timestamp(at),
 				sql.uuid(who)
 			),
@@ -831,7 +843,8 @@ pub async fn a_retried_recipients_send_still_answers_correctly(service: &Service
 	// The record holds the spec and still no target: nobody is named.
 	let stored = run(
 		&service.db,
-		"SELECT target, spec, category FROM sends WHERE idempotency_key = 'retry-1'".to_owned(),
+		"SELECT target, spec, category FROM notification_sends WHERE idempotency_key = 'retry-1'"
+			.to_owned(),
 	)
 	.await;
 	assert_eq!(
@@ -863,7 +876,7 @@ pub async fn a_retried_recipients_send_still_answers_correctly(service: &Service
 	// One row each, however often it was asked.
 	let rows = run(
 		&service.db,
-		"SELECT count(*) FROM notifications WHERE send_key = 'retry-1'".to_owned(),
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'retry-1'".to_owned(),
 	)
 	.await;
 	assert_eq!(rows[0][0], leptoskit_db::Value::Int(2));
@@ -986,6 +999,233 @@ pub async fn sends_from_before_the_history_are_not_listed(
 	// The categories list reads the new column, and an old send has none.
 	let (categories, _) = every(&service, "categories", json!({}), 10).await;
 	assert_eq!(field(&categories, "category"), ["news"]);
+}
+
+/// A campaign's launch and the server's own sends are told apart: the
+/// list filters by where a send came from, alone and with a state, and
+/// each filter is counted. A campaign in the list says who launched it.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "three sends, listed and counted through every filter"
+)]
+pub async fn sends_are_filtered_by_origin_and_counted(service: &Service) {
+	for n in 1..=2 {
+		send(
+			service,
+			&format!("server-{n}"),
+			news(&format!("Server {n}")),
+			json!({ "recipients": [person(81)] }),
+		)
+		.await;
+		tokio::time::sleep(Duration::from_millis(3)).await;
+	}
+
+	// A key that only looks like a launch's somewhere inside is still the
+	// server's.
+	send(
+		service,
+		"invoice:campaign:7",
+		news("Server 3"),
+		json!({ "recipients": [person(81)] }),
+	)
+	.await;
+	tokio::time::sleep(Duration::from_millis(3)).await;
+	let saved = create(service, ready("Spring sale", &[person(82)]), ADA).await;
+	let id = id_of(&saved).to_owned();
+	let (status, launched) = launch(service, &id, 1, GRACE).await;
+	assert_eq!(status, 200, "{launched}");
+	let launch_key = format!("campaign:{id}:r1");
+	// With no workers a topic send stays fanning out.
+	send(
+		service,
+		"server-topic",
+		news("Topic"),
+		json!({ "topic": "weekly" }),
+	)
+	.await;
+
+	let (server, _) = every(
+		service,
+		"list_sends",
+		json!({ "filter": { "origin": "server" } }),
+		2,
+	)
+	.await;
+	assert_eq!(
+		field(&server, "key"),
+		["server-topic", "invoice:campaign:7", "server-2", "server-1"]
+	);
+	let (campaign, _) = every(
+		service,
+		"list_sends",
+		json!({ "filter": { "origin": "campaign" } }),
+		2,
+	)
+	.await;
+	assert_eq!(field(&campaign, "key"), [launch_key.as_str()]);
+	let (fanning, _) = every(
+		service,
+		"list_sends",
+		json!({ "filter": { "origin": "server", "state": "fanning_out" } }),
+		10,
+	)
+	.await;
+	assert_eq!(field(&fanning, "key"), ["server-topic"]);
+
+	for (filter, count) in [
+		(json!({}), 5),
+		(json!({ "origin": "server" }), 4),
+		(json!({ "origin": "campaign" }), 1),
+		(json!({ "state": "fanning_out" }), 1),
+		(json!({ "origin": "campaign", "state": "fanning_out" }), 0),
+	] {
+		let counted = app(service, "count_sends", json!({ "filter": filter })).await;
+		assert_eq!(
+			counted,
+			json!({ "count": count, "exact": true }),
+			"{filter}"
+		);
+	}
+	let counted = app(service, "count_sends", json!({})).await;
+	assert_eq!(counted, json!({ "count": 5, "exact": true }), "no filter");
+
+	// The campaign's row says who launched it, and when.
+	let (listed, _) = every(service, "campaigns", json!({}), 10).await;
+	assert_eq!(listed.len(), 1, "{listed:?}");
+	assert_eq!(listed[0]["launched_by"], GRACE);
+	assert_eq!(listed[0]["updated_by"], ADA);
+	assert!(listed[0]["launched_at"].is_string(), "{listed:?}");
+	let (drafts, _) = every(
+		service,
+		"campaigns",
+		json!({ "filter": { "state": "draft" } }),
+		10,
+	)
+	.await;
+	assert!(drafts.is_empty(), "{drafts:?}");
+}
+
+/// The counts of several sends come in one call: each send's progress
+/// and what became of its rows, in the order asked, with a key no send
+/// holds left out. A call is bounded, and only the app may make it.
+pub async fn several_sends_are_counted_at_once(service: &Service) {
+	let sql = Sql(service.db.dialect());
+	let (alice, bob, carol) = (person(91), person(92), person(93));
+	send(
+		service,
+		"counted-1",
+		news("One"),
+		json!({ "recipients": [alice, bob, carol] }),
+	)
+	.await;
+	send(
+		service,
+		"counted-2",
+		news("Two"),
+		json!({ "recipients": [alice] }),
+	)
+	.await;
+	send(
+		service,
+		"counted-topic",
+		news("Topic"),
+		json!({ "topic": "weekly" }),
+	)
+	.await;
+
+	for (who, opened) in [(alice, true), (bob, false)] {
+		run(
+			&service.db,
+			format!(
+				"UPDATE notification_messages SET read_at = {at}{opened} WHERE send_key = \
+				 'counted-1' AND person = {person}",
+				at = sql.timestamp("2026-03-01T10:05:00.000Z"),
+				opened = if opened {
+					format!(
+						", opened_at = {}",
+						sql.timestamp("2026-03-01T10:05:00.000Z")
+					)
+				} else {
+					String::new()
+				},
+				person = sql.uuid(who),
+			),
+		)
+		.await;
+	}
+
+	let counted = app(
+		service,
+		"send_counts",
+		json!({ "idempotency_keys": ["counted-2", "nobody-made-this", "counted-1", "counted-topic", "counted-1"] }),
+	)
+	.await;
+	assert_eq!(
+		counted,
+		json!([
+			{
+				"key": "counted-2",
+				"progress": { "state": "complete", "targeted": 1, "delivered": 1, "skipped_opted_out": 0 },
+				"inbox": { "rows": 1, "read": 0, "opened": 0, "dismissed": 0, "cancelled": 0 },
+			},
+			{
+				"key": "counted-1",
+				"progress": { "state": "complete", "targeted": 3, "delivered": 3, "skipped_opted_out": 0 },
+				"inbox": { "rows": 3, "read": 2, "opened": 1, "dismissed": 0, "cancelled": 0 },
+			},
+			{
+				"key": "counted-topic",
+				"progress": { "state": "fanning_out", "targeted": 0, "delivered": 0, "skipped_opted_out": 0 },
+				"inbox": { "rows": 0, "read": 0, "opened": 0, "dismissed": 0, "cancelled": 0 },
+			},
+		]),
+		"{counted}"
+	);
+
+	// The same counts `send_report` answers for each.
+	let report = app(
+		service,
+		"send_report",
+		json!({ "idempotency_key": "counted-1" }),
+	)
+	.await;
+	assert_eq!(report["inbox"], counted[1]["inbox"]);
+	assert_eq!(report["progress"], counted[1]["progress"]);
+
+	// Nothing asked, nothing answered; too many asked, refused by name.
+	let none = app(service, "send_counts", json!({ "idempotency_keys": [] })).await;
+	assert_eq!(none, json!([]));
+	let many: Vec<String> = (0..=100).map(|n| format!("key-{n}")).collect();
+	let (status, body) = call(
+		service,
+		"send_counts",
+		json!({ "idempotency_keys": many }),
+		As::App,
+	)
+	.await;
+	assert_eq!(status, 400, "{body}");
+	assert!(body.contains("100"), "{body}");
+	let (status, body) = call(
+		service,
+		"send_counts",
+		json!({ "idempotency_keys": [""] }),
+		As::App,
+	)
+	.await;
+	assert_eq!(status, 400, "{body}");
+
+	for caller in [As::Nobody, As::Person(alice)] {
+		let (status, body) = call(
+			service,
+			"send_counts",
+			json!({ "idempotency_keys": ["counted-1"] }),
+			caller,
+		)
+		.await;
+		assert_eq!(status, 403, "{body}");
+		let (status, body) = call(service, "count_sends", json!({}), caller).await;
+		assert_eq!(status, 403, "{body}");
+	}
 }
 
 // ── Audience catalogue ────────────────────────────────────────────────
@@ -1368,16 +1608,14 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 	.await;
 	invalidate(service, gone).await;
 
-	let estimate = |target: Value, category: Option<&'static str>| {
-		async move {
-			let mut args = json!({ "target": target });
+	let estimate = |target: Value, category: Option<&'static str>| async move {
+		let mut args = json!({ "target": target });
 
-			if let Some(category) = category {
-				args["category"] = json!(category);
-			}
-
-			app(service, "estimate_audience", args).await
+		if let Some(category) = category {
+			args["category"] = json!(category);
 		}
+
+		app(service, "estimate_audience", args).await
 	};
 
 	// Below the cap: exact, and what a dry run counts.
@@ -1467,15 +1705,22 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 		);
 	}
 
+	// Everyone except the club walks the same five thousand people and
+	// leaves the forty members among them out.
+	let all_but = estimate(json!({ "everyone_except": "'club' in topics" }), None).await;
+	assert_eq!(all_but["exact"], false, "{all_but}");
+	assert_eq!(all_but["targeted"], 5_000 - 40, "{all_but}");
+
 	// Nothing was written by any of it.
-	let rows = run(&service.db, "SELECT count(*) FROM notifications".to_owned()).await;
-	assert_eq!(rows[0][0], leptoskit_db::Value::Int(0));
-	let sends = run(&service.db, "SELECT count(*) FROM sends".to_owned()).await;
-	assert_eq!(sends[0][0], leptoskit_db::Value::Int(0));
+	for table in ["notification_messages", "notification_sends"] {
+		let rows = run(&service.db, format!("SELECT count(*) FROM {table}")).await;
+		assert_eq!(rows[0][0], leptoskit_db::Value::Int(0), "`{table}`");
+	}
 
 	// What a send would refuse, an estimate refuses.
 	for bad in [
 		json!({ "target": { "condition": "!('club' in topics)" } }),
+		json!({ "target": { "everyone_except": "!('club' in topics)" } }),
 		json!({ "target": { "topic": "two words" } }),
 		json!({ "target": { "recipients": [] } }),
 		json!({ "target": "everyone", "category": "" }),
@@ -1861,7 +2106,7 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM sends WHERE idempotency_key = '{key}'")
+			format!("SELECT count(*) FROM notification_sends WHERE idempotency_key = '{key}'")
 		)
 		.await,
 		1
@@ -1869,7 +2114,7 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		2
@@ -1887,19 +2132,23 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	// must not make the send a second time.
 	run(
 		&service.db,
-		format!("DELETE FROM notifications WHERE send_key = '{key}'"),
+		format!("DELETE FROM notification_messages WHERE send_key = '{key}'"),
 	)
 	.await;
 	run(
 		&service.db,
-		format!("DELETE FROM sends WHERE idempotency_key = '{key}'"),
+		format!("DELETE FROM notification_sends WHERE idempotency_key = '{key}'"),
 	)
 	.await;
 	let (status, body) = launch(service, &id, 1, ADA).await;
 	assert_eq!(status, 409, "{body}");
 	assert!(body.to_string().contains("deleted"), "{body}");
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM sends".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_sends".to_owned()
+		)
+		.await,
 		0,
 		"no second send"
 	);
@@ -1965,6 +2214,16 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 			403,
 			"broadcast",
 		),
+		// Everyone except some, without saying so: still a broadcast.
+		(
+			json!({
+				"name": "To all but pros",
+				"spec": { "category": "news", "title": "Hello" },
+				"target": { "everyone_except": "user.plan == 'pro'" },
+			}),
+			403,
+			"broadcast",
+		),
 	] {
 		let saved = create(service, draft.clone(), ADA).await;
 		let id = id_of(&saved).to_owned();
@@ -1982,7 +2241,11 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 	}
 
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM sends".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_sends".to_owned()
+		)
+		.await,
 		0,
 		"no refused launch made a send"
 	);
@@ -2015,6 +2278,38 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 		events[1]["detail"].as_str().unwrap().contains("broadcast"),
 		"{events:?}"
 	);
+
+	everyone_except_said_out_loud_is_launched(service).await;
+}
+
+/// Everyone except some, launched with `broadcast`: the event says who is
+/// left out.
+async fn everyone_except_said_out_loud_is_launched(service: &Service) {
+	let all_but = create(
+		service,
+		json!({
+			"name": "To all but pros",
+			"spec": { "category": "news", "title": "Hello" },
+			"target": { "everyone_except": "user.plan == 'pro'" },
+		}),
+		ADA,
+	)
+	.await;
+	let id = id_of(&all_but).to_owned();
+	let (status, body) = call(
+		service,
+		"launch_campaign",
+		json!({ "id": id, "revision": 1, "by": ADA, "broadcast": true }),
+		As::App,
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let (events, _) = every(service, "campaign_events", json!({ "id": id }), 10).await;
+	assert_eq!(events[1]["kind"], "launched");
+	assert_eq!(
+		events[1]["detail"], "to everyone except user.plan == 'pro', as a broadcast",
+		"{events:?}"
+	);
 }
 
 /// A draft scheduled for a time that has passed is refused at launch —
@@ -2035,7 +2330,11 @@ pub async fn a_past_schedule_is_refused_and_a_future_one_is_kept(service: &Servi
 		"draft"
 	);
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM notifications".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_messages".to_owned()
+		)
+		.await,
 		0,
 		"nothing went out"
 	);
@@ -2062,7 +2361,7 @@ pub async fn a_past_schedule_is_refused_and_a_future_one_is_kept(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		2
@@ -2107,8 +2406,8 @@ pub async fn a_cancel_stops_a_scheduled_campaign_and_not_a_seen_one(service: &Se
 		counted(
 			&service.db,
 			format!(
-				"SELECT count(*) FROM notifications WHERE send_key = '{key}' AND cancelled_at IS \
-				 NOT NULL"
+				"SELECT count(*) FROM notification_messages WHERE send_key = '{key}' AND \
+				 cancelled_at IS NOT NULL"
 			)
 		)
 		.await,
@@ -2317,7 +2616,11 @@ pub async fn a_test_writes_no_inbox_row_and_records_an_event(service: &Service) 
 		}])
 	);
 
-	for table in ["notifications", "push_deliveries", "sends"] {
+	for table in [
+		"notification_messages",
+		"push_deliveries",
+		"notification_sends",
+	] {
 		assert_eq!(
 			counted(&service.db, format!("SELECT count(*) FROM {table}")).await,
 			0,
@@ -2638,7 +2941,7 @@ pub async fn racing_launches_make_one_send(service: &Service) {
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM sends WHERE idempotency_key = '{key}'")
+			format!("SELECT count(*) FROM notification_sends WHERE idempotency_key = '{key}'")
 		)
 		.await,
 		1
@@ -2646,7 +2949,7 @@ pub async fn racing_launches_make_one_send(service: &Service) {
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		5
@@ -2772,7 +3075,7 @@ fn occurrence(id: &str, at: chrono::DateTime<chrono::Utc>) -> String {
 async fn sends_of(service: &Service, id: &str) -> i64 {
 	counted(
 		&service.db,
-		format!("SELECT count(*) FROM sends WHERE label = 'recurrence.{id}'"),
+		format!("SELECT count(*) FROM notification_sends WHERE label = 'recurrence.{id}'"),
 	)
 	.await
 }
@@ -2780,7 +3083,7 @@ async fn sends_of(service: &Service, id: &str) -> i64 {
 async fn rows_of(service: &Service, key: &str) -> i64 {
 	counted(
 		&service.db,
-		format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'"),
+		format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'"),
 	)
 	.await
 }
@@ -3274,6 +3577,12 @@ pub async fn recurrences_are_bounded_and_refused_by_name(service: &Service) {
 	)
 	.await;
 	refused(
+		Box::new(|r| r["target"] = json!({ "everyone_except": "user.plan == 'pro'" })),
+		403,
+		"broadcast",
+	)
+	.await;
+	refused(
 		Box::new(|r| r["rule"]["repeat"] = json!({ "daily": { "every": 0 } })),
 		400,
 		"once a day",
@@ -3481,7 +3790,7 @@ pub async fn a_local_time_recurrence_arrives_at_each_persons_own_time(service: &
 	let key = occurrence(&id, first);
 	let stored = run(
 		&service.db,
-		format!("SELECT spec FROM sends WHERE idempotency_key = '{key}'"),
+		format!("SELECT spec FROM notification_sends WHERE idempotency_key = '{key}'"),
 	)
 	.await;
 	let leptoskit_db::Value::Text(spec) = &stored[0][0] else {
@@ -3572,7 +3881,7 @@ pub async fn forgetting_a_person_takes_them_out_of_a_recurrence(service: &Servic
 		counted(
 			&service.db,
 			format!(
-				"SELECT count(*) FROM notifications WHERE person = {}",
+				"SELECT count(*) FROM notification_messages WHERE person = {}",
 				Sql(service.db.dialect()).uuid(leaving)
 			)
 		)
@@ -3658,17 +3967,14 @@ pub async fn the_job_makes_what_is_due_and_schedules_the_next(service: &Service)
 	let id = id_of(&saved).to_owned();
 	// Today's occurrence has passed, so the first one is tomorrow's.
 	let first = instant(&saved, "next_at");
-	let waiting = || {
-		async {
-			rpc::server::jobs::JobRow::query()
-				.filter(|job| {
-					job.name.eq("recur".to_owned())
-						& job.state.eq(rpc::server::jobs::JobState::Pending)
-				})
-				.all(&db.system("read the pending jobs in a test"))
-				.await
-				.expect("the jobs read")
-		}
+	let waiting = || async {
+		rpc::server::jobs::JobRow::query()
+			.filter(|job| {
+				job.name.eq("recur".to_owned()) & job.state.eq(rpc::server::jobs::JobState::Pending)
+			})
+			.all(&db.system("read the pending jobs in a test"))
+			.await
+			.expect("the jobs read")
 	};
 	let jobs = waiting().await;
 	assert_eq!(jobs.len(), 1, "one job, for the first occurrence: {jobs:?}");

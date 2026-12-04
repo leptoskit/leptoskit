@@ -58,18 +58,14 @@ pub fn draw(
 		.collect();
 
 	let background = match textures.camera() {
-		Some((CameraViews::YCbCr { y, cbcr }, transform)) => {
-			Background::Camera(CameraImage {
-				planes: CameraPlanes::YCbCr { y, cbcr },
-				transform: Mat3::from_cols_array(&affine_matrix(&transform)),
-			})
-		}
-		Some((CameraViews::Rgba(rgba), transform)) => {
-			Background::Camera(CameraImage {
-				planes: CameraPlanes::Rgba(rgba),
-				transform: Mat3::from_cols_array(&affine_matrix(&transform)),
-			})
-		}
+		Some((CameraViews::YCbCr { y, cbcr }, transform)) => Background::Camera(CameraImage {
+			planes: CameraPlanes::YCbCr { y, cbcr },
+			transform: Mat3::from_cols_array(&affine_matrix(&transform)),
+		}),
+		Some((CameraViews::Rgba(rgba), transform)) => Background::Camera(CameraImage {
+			planes: CameraPlanes::Rgba(rgba),
+			transform: Mat3::from_cols_array(&affine_matrix(&transform)),
+		}),
 		None => Background::Scene,
 	};
 

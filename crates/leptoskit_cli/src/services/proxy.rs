@@ -133,8 +133,7 @@ fn is_upgrade(headers: &HeaderMap) -> bool {
 			value
 				.split(',')
 				.any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
-		})
-		&& headers.contains_key(header::UPGRADE)
+		}) && headers.contains_key(header::UPGRADE)
 }
 
 fn strip_hop_by_hop(headers: &mut HeaderMap) {

@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use aria::read_packed_aria;
+use aria::write_packed_aria;
 use leptoskit_yoga::Direction;
 
 use crate::Appearance;
@@ -33,12 +35,57 @@ use crate::aria::Aria;
 use crate::props::PropValue;
 use crate::vector::Drawing;
 
+mod aria;
+
 /// Leading magic byte of a compact binary [`WireNode`] payload (`LKW1`).
 ///
 /// JSON objects begin with `{` (or ASCII whitespace), never `0x01`, so the
 /// host distinguishes binary guests from JSON guests (including raw ABI and
 /// older bundles) in one byte inspection.
 pub const BINARY_MAGIC: u8 = 0x01;
+
+/// A wire feature: a node's layout style travels as
+/// [`Style::write_packed`](leptoskit_yoga::Style::write_packed) bytes
+/// instead of in the binary format's JSON tail.
+pub const WIRE_PACKED_STYLE: u64 = 1 << 0;
+
+/// A wire feature: a node's ARIA properties travel as packed bytes, behind
+/// [`BINARY_MAGIC_EXTENDED`], instead of in the binary format's JSON tail.
+/// Virtual list rows set a role and their place in the set, so this keeps
+/// a scrolled list's rows out of JSON altogether.
+pub const WIRE_PACKED_ARIA: u64 = 1 << 1;
+
+/// Leading magic byte of a binary node with a second presence word, for the
+/// fields the [`READ_FEATURES`] add beyond the first word's 32. The word and
+/// its fields follow the first word's fields and come before the JSON tail. A
+/// guest sends it only to a host that offered one of those fields.
+pub const BINARY_MAGIC_EXTENDED: u8 = 0x02;
+
+/// The wire features [`WireNode::from_wire`] reads, beyond the formats every
+/// host reads.
+///
+/// A host passes these to a guest's optional `leptoskit_wire_features(i64)`
+/// export before any other entry point. A guest sends a feature only once its
+/// host has offered it, so a guest delivered by code push to a host that
+/// predates the feature, or the export, sends what that host reads.
+pub const READ_FEATURES: u64 = WIRE_PACKED_STYLE | WIRE_PACKED_ARIA;
+
+thread_local! {
+	/// The wire features the host offered, which this guest also reads.
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static OFFERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Records the wire features the host reads, as its call to the guest's
+/// `leptoskit_wire_features` export reports them. Features this version does
+/// not know are ignored.
+pub fn offer_features(features: u64) {
+	OFFERED.set(features & READ_FEATURES);
+}
+
+fn offered(feature: u64) -> bool {
+	OFFERED.get() & feature != 0
+}
 
 /// Every kind a guest can create, at the index that is its ABI code.
 ///
@@ -74,12 +121,42 @@ pub const KINDS: [NativeKind; 26] = [
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
+///
+/// The code is the kind's index in [`KINDS`], which a test holds this match
+/// to: a match instead of a search through the list, since a guest asks it
+/// of every element it builds.
 #[must_use]
+#[inline]
 pub fn kind_code(kind: NativeKind) -> Option<i32> {
-	KINDS
-		.iter()
-		.position(|known| *known == kind)
-		.and_then(|index| i32::try_from(index).ok())
+	Some(match kind {
+		NativeKind::View => 0,
+		NativeKind::Text => 1,
+		NativeKind::TextRun => 2,
+		NativeKind::Image => 3,
+		NativeKind::ScrollView => 4,
+		NativeKind::TextInput => 5,
+		NativeKind::Button => 6,
+		NativeKind::Switch => 7,
+		NativeKind::Checkbox => 8,
+		NativeKind::Radio => 9,
+		NativeKind::Slider => 10,
+		NativeKind::LinearProgressIndicator => 11,
+		NativeKind::ActivityIndicator => 12,
+		NativeKind::PasswordInput => 13,
+		NativeKind::Pressable => 14,
+		NativeKind::Vector => 15,
+		NativeKind::Rive => 16,
+		NativeKind::Scene3d => 17,
+		NativeKind::Video => 18,
+		NativeKind::Camera => 19,
+		NativeKind::Map => 20,
+		NativeKind::LivePhoto => 21,
+		NativeKind::TextArea => 22,
+		NativeKind::Modal => 23,
+		NativeKind::Popover => 24,
+		NativeKind::CanvistEditor => 25,
+		NativeKind::Custom(_) => return None,
+	})
 }
 
 /// The kind an ABI code names, or `None` for a code this host does not
@@ -220,30 +297,8 @@ impl From<FlatWireNode> for WireNode {
 	fn from(flat: FlatWireNode) -> Self {
 		Self {
 			props: NativeProps {
-				rive: flat.rive,
-				scene3d: flat.scene3d,
-				video: flat.video,
-				camera: flat.camera,
-				map: flat.map,
-				live_photo: flat.live_photo,
-				canvist_editor: flat.canvist_editor,
 				text: flat.text,
 				source: flat.source,
-				placeholder: flat.placeholder,
-				autocomplete: flat.autocomplete,
-				keyboard: flat.keyboard,
-				read_only: flat.read_only,
-				max_length: flat.max_length,
-				capitalize: flat.capitalize,
-				autocorrect: flat.autocorrect,
-				submit_label: flat.submit_label,
-				value: flat.value,
-				checked: flat.checked,
-				radio_group: flat.radio_group,
-				slider: flat.slider,
-				progress: flat.progress,
-				running: flat.running,
-				drawing: flat.drawing,
 				color: flat.color,
 				background: flat.background,
 				enabled: flat.enabled,
@@ -252,11 +307,8 @@ impl From<FlatWireNode> for WireNode {
 				id: flat.id,
 				corner_radius: flat.corner_radius,
 				border_width: flat.border_width,
-				border_widths: flat.border_widths,
 				border_color: flat.border_color,
 				opacity: flat.opacity,
-				transform: flat.transform,
-				animation: flat.animation,
 				hidden: flat.hidden,
 				clip: flat.clip,
 				font_size: flat.font_size,
@@ -264,17 +316,45 @@ impl From<FlatWireNode> for WireNode {
 				line_height: flat.line_height,
 				italic: flat.italic,
 				font_family: flat.font_family,
-				spans: flat.spans,
 				text_align: flat.text_align,
 				direction: flat.direction,
-				focused: flat.focused,
-				focus_request: flat.focus_request,
-				reveal: flat.reveal,
-				scroll_offset: flat.scroll_offset,
-				overlay: flat.overlay,
-				motion: None,
-				appearance: flat.appearance,
-				extra: flat.extra,
+				rare: crate::props::RareProps {
+					rive: flat.rive,
+					scene3d: flat.scene3d,
+					video: flat.video,
+					camera: flat.camera,
+					map: flat.map,
+					live_photo: flat.live_photo,
+					canvist_editor: flat.canvist_editor,
+					placeholder: flat.placeholder,
+					autocomplete: flat.autocomplete,
+					keyboard: flat.keyboard,
+					read_only: flat.read_only,
+					max_length: flat.max_length,
+					capitalize: flat.capitalize,
+					autocorrect: flat.autocorrect,
+					submit_label: flat.submit_label,
+					value: flat.value,
+					checked: flat.checked,
+					radio_group: flat.radio_group,
+					slider: flat.slider,
+					progress: flat.progress,
+					running: flat.running,
+					drawing: flat.drawing,
+					border_widths: flat.border_widths,
+					transform: flat.transform,
+					animation: flat.animation,
+					spans: flat.spans,
+					focused: flat.focused,
+					focus_request: flat.focus_request,
+					reveal: flat.reveal,
+					scroll_offset: flat.scroll_offset,
+					overlay: flat.overlay,
+					motion: None,
+					appearance: flat.appearance,
+					extra: flat.extra,
+				}
+				.into(),
 			},
 			style: flat.style,
 			class: flat.class,
@@ -413,18 +493,74 @@ const F_FOCUS_REQUEST: u32 = 1 << 26;
 const F_APPEARANCE: u32 = 1 << 27;
 const F_DEVTOOLS_SOURCE: u32 = 1 << 28;
 const F_DEVTOOLS_COMPONENT: u32 = 1 << 29;
+/// The style as packed bytes ([`WIRE_PACKED_STYLE`]).
+const F_PACKED_STYLE: u32 = 1 << 30;
 const F_REST_JSON: u32 = 1 << 31;
+
+/// The ARIA properties as packed bytes ([`WIRE_PACKED_ARIA`]), in the second
+/// presence word.
+const X_ARIA: u32 = 1 << 0;
+
+/// Marks the node that starts at `header` as [`BINARY_MAGIC_EXTENDED`] and
+/// appends the second presence word and the fields it marks: for now,
+/// `aria` packed.
+///
+/// Kept out of line, so the node encoder costs no more for the many nodes
+/// without these fields inside the native guest's interpreter.
+#[inline(never)]
+fn write_extended(out: &mut Vec<u8>, header: usize, aria: &Aria) {
+	out[header] = BINARY_MAGIC_EXTENDED;
+	out.extend_from_slice(&X_ARIA.to_le_bytes());
+	write_packed_aria(out, aria);
+}
 
 /// Returns `true` when any field outside the compact binary fast-path is set.
 #[inline]
 fn has_rest_fields(
 	props: &NativeProps,
+	packed_aria: bool,
 	style: Option<&leptoskit_yoga::Style>,
 	omit_rive: bool,
 	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
 ) -> bool {
 	// Exhaustive destructure ensures any new `NativeProps` field is classified.
 	let NativeProps {
+		text: _,
+		source: _,
+		color: _,
+		background: _,
+		enabled: _,
+		accessibility_label: _,
+		aria,
+		id: _,
+		corner_radius: _,
+		border_width: _,
+		border_color: _,
+		opacity: _,
+		hidden: _,
+		clip: _,
+		font_size: _,
+		font_weight: _,
+		line_height: _,
+		italic: _,
+		font_family,
+		text_align: _,
+		direction: _,
+		rare,
+	} = props;
+
+	if style.is_some()
+		|| rive_inputs.is_some()
+		|| (aria.is_some() && !packed_aria)
+		|| font_family.is_some()
+	{
+		return true;
+	}
+	// Most widgets set no rarely set prop: one check covers them all.
+	let Some(rare) = rare.get_if_set() else {
+		return false;
+	};
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -432,8 +568,6 @@ fn has_rest_fields(
 		map,
 		live_photo,
 		canvist_editor,
-		text: _,
-		source: _,
 		placeholder: _,
 		autocomplete,
 		keyboard,
@@ -449,29 +583,10 @@ fn has_rest_fields(
 		progress,
 		running: _,
 		drawing,
-		color: _,
-		background: _,
-		enabled: _,
-		accessibility_label: _,
-		aria,
-		id: _,
-		corner_radius: _,
-		border_width: _,
 		border_widths,
-		border_color: _,
-		opacity: _,
 		transform,
 		animation,
-		hidden: _,
-		clip: _,
-		font_size: _,
-		font_weight: _,
-		line_height: _,
-		italic: _,
-		font_family,
 		spans,
-		text_align: _,
-		direction: _,
 		focused: _,
 		focus_request: _,
 		reveal,
@@ -480,11 +595,9 @@ fn has_rest_fields(
 		motion: _,
 		appearance: _,
 		extra,
-	} = props;
+	} = rare;
 
-	style.is_some()
-		|| rive_inputs.is_some()
-		|| (!omit_rive && rive.is_some())
+	(!omit_rive && rive.is_some())
 		|| scene3d.is_some()
 		|| video.is_some()
 		|| camera.is_some()
@@ -502,11 +615,9 @@ fn has_rest_fields(
 		|| slider.is_some()
 		|| progress.is_some()
 		|| drawing.is_some()
-		|| aria.is_some()
 		|| border_widths.is_some()
 		|| transform.is_some()
 		|| animation.is_some()
-		|| font_family.is_some()
 		|| spans.is_some()
 		|| reveal.is_some()
 		|| overlay.is_some()
@@ -542,170 +653,111 @@ pub fn encode_binary_into(
 	devtools_source: Option<&str>,
 	devtools_component: Option<&str>,
 ) {
-	let rest = has_rest_fields(props, style, omit_rive, rive_inputs);
+	// A style the host reads packed leaves the JSON tail, which a row that
+	// sets only its place then does without.
+	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
+	let style = if packed.is_some() { None } else { style };
+	let aria = props.aria.as_deref().filter(|_| offered(WIRE_PACKED_ARIA));
+	let rest = has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
+	let rare = props.rare.get_if_set();
+	// One pass writes each set field and its bit together, then fills in the
+	// header: a second pass over every field to find which are set first
+	// would cost as much as the writes inside the native guest's interpreter.
+	let header = out.len();
+	out.push(BINARY_MAGIC);
+	out.extend_from_slice(&[0; 4]);
 	let mut present: u32 = 0;
 
 	if !class.is_empty() {
 		present |= F_CLASS;
-	}
-	if props.text.is_some() {
-		present |= F_TEXT;
-	}
-	if props.source.is_some() {
-		present |= F_SOURCE;
-	}
-	if props.placeholder.is_some() {
-		present |= F_PLACEHOLDER;
-	}
-	if props.value.is_some() {
-		present |= F_VALUE;
-	}
-	if props.accessibility_label.is_some() {
-		present |= F_ACCESSIBILITY_LABEL;
-	}
-	if props.id.is_some() {
-		present |= F_ID;
-	}
-	if props.color.is_some() {
-		present |= F_COLOR;
-	}
-	if props.background.is_some() {
-		present |= F_BACKGROUND;
-	}
-	if props.border_color.is_some() {
-		present |= F_BORDER_COLOR;
-	}
-	if props.enabled.is_some() {
-		present |= F_ENABLED;
-	}
-	if props.hidden.is_some() {
-		present |= F_HIDDEN;
-	}
-	if props.clip.is_some() {
-		present |= F_CLIP;
-	}
-	if props.italic.is_some() {
-		present |= F_ITALIC;
-	}
-	if props.focused.is_some() {
-		present |= F_FOCUSED;
-	}
-	if props.checked.is_some() {
-		present |= F_CHECKED;
-	}
-	if props.running.is_some() {
-		present |= F_RUNNING;
-	}
-	if props.corner_radius.is_some() {
-		present |= F_CORNER_RADIUS;
-	}
-	if props.border_width.is_some() {
-		present |= F_BORDER_WIDTH;
-	}
-	if props.opacity.is_some() {
-		present |= F_OPACITY;
-	}
-	if props.font_size.is_some() {
-		present |= F_FONT_SIZE;
-	}
-	if props.font_weight.is_some() {
-		present |= F_FONT_WEIGHT;
-	}
-	if props.text_align.is_some() {
-		present |= F_TEXT_ALIGN;
-	}
-	if props.direction.is_some() {
-		present |= F_DIRECTION;
-	}
-	if props.line_height.is_some() {
-		present |= F_LINE_HEIGHT;
-	}
-	if props.scroll_offset.is_some() {
-		present |= F_SCROLL_OFFSET;
-	}
-	if props.focus_request.is_some() {
-		present |= F_FOCUS_REQUEST;
-	}
-	if props.appearance.is_some() {
-		present |= F_APPEARANCE;
-	}
-	if devtools_source.is_some() {
-		present |= F_DEVTOOLS_SOURCE;
-	}
-	if devtools_component.is_some() {
-		present |= F_DEVTOOLS_COMPONENT;
-	}
-	if rest {
-		present |= F_REST_JSON;
-	}
-
-	out.push(BINARY_MAGIC);
-	out.extend_from_slice(&present.to_le_bytes());
-
-	if !class.is_empty() {
 		put_str(out, class);
 	}
 	if let Some(s) = props.text.as_deref() {
+		present |= F_TEXT;
 		put_str(out, s);
 	}
 	if let Some(s) = props.source.as_deref() {
+		present |= F_SOURCE;
 		put_str(out, s);
 	}
-	if let Some(s) = props.placeholder.as_deref() {
-		put_str(out, s);
-	}
-	if let Some(s) = props.value.as_deref() {
-		put_str(out, s);
+	if let Some(rare) = rare {
+		if let Some(s) = rare.placeholder.as_deref() {
+			present |= F_PLACEHOLDER;
+			put_str(out, s);
+		}
+		if let Some(s) = rare.value.as_deref() {
+			present |= F_VALUE;
+			put_str(out, s);
+		}
 	}
 	if let Some(s) = props.accessibility_label.as_deref() {
+		present |= F_ACCESSIBILITY_LABEL;
 		put_str(out, s);
 	}
 	if let Some(s) = props.id.as_deref() {
+		present |= F_ID;
 		put_str(out, s);
 	}
 	if let Some(c) = props.color {
+		present |= F_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(c) = props.background {
+		present |= F_BACKGROUND;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(c) = props.border_color {
+		present |= F_BORDER_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
 	if let Some(b) = props.enabled {
+		present |= F_ENABLED;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.hidden {
+		present |= F_HIDDEN;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.clip {
+		present |= F_CLIP;
 		out.push(u8::from(b));
 	}
 	if let Some(b) = props.italic {
+		present |= F_ITALIC;
 		out.push(u8::from(b));
 	}
-	if let Some(b) = props.focused {
-		out.push(u8::from(b));
-	}
-	if let Some(b) = props.checked {
-		out.push(u8::from(b));
-	}
-	if let Some(b) = props.running {
-		out.push(u8::from(b));
+	if let Some(rare) = rare {
+		if let Some(b) = rare.focused {
+			present |= F_FOCUSED;
+			out.push(u8::from(b));
+		}
+		if let Some(b) = rare.checked {
+			present |= F_CHECKED;
+			out.push(u8::from(b));
+		}
+		if let Some(b) = rare.running {
+			present |= F_RUNNING;
+			out.push(u8::from(b));
+		}
 	}
 	if let Some(v) = props.corner_radius {
+		present |= F_CORNER_RADIUS;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.border_width {
+		present |= F_BORDER_WIDTH;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.opacity {
+		present |= F_OPACITY;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(v) = props.font_size {
+		present |= F_FONT_SIZE;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
 	if let Some(w) = props.font_weight {
+		present |= F_FONT_WEIGHT;
 		out.push(match w {
 			FontWeight::Thin => 0,
 			FontWeight::ExtraLight => 1,
@@ -719,6 +771,7 @@ pub fn encode_binary_into(
 		});
 	}
 	if let Some(a) = props.text_align {
+		present |= F_TEXT_ALIGN;
 		out.push(match a {
 			TextAlign::Start => 0,
 			TextAlign::Center => 1,
@@ -726,12 +779,14 @@ pub fn encode_binary_into(
 		});
 	}
 	if let Some(d) = props.direction {
+		present |= F_DIRECTION;
 		out.push(match d {
 			Direction::Ltr => 0,
 			Direction::Rtl => 1,
 		});
 	}
 	if let Some(lh) = props.line_height {
+		present |= F_LINE_HEIGHT;
 		match lh {
 			LineHeight::Relative(v) => {
 				out.push(0);
@@ -743,61 +798,104 @@ pub fn encode_binary_into(
 			}
 		}
 	}
-	if let Some(so) = props.scroll_offset {
-		out.extend_from_slice(&so.x.to_le_bytes());
-		out.extend_from_slice(&so.y.to_le_bytes());
-		out.push(u8::from(so.animated));
-	}
-	if let Some(fr) = props.focus_request {
-		out.extend_from_slice(&fr.to_le_bytes());
-	}
-	if let Some(ap) = props.appearance {
-		out.push(match ap {
-			Appearance::System => 0,
-			Appearance::Light => 1,
-			Appearance::Dark => 2,
-		});
+	if let Some(rare) = rare {
+		if let Some(so) = rare.scroll_offset {
+			present |= F_SCROLL_OFFSET;
+			out.extend_from_slice(&so.x.to_le_bytes());
+			out.extend_from_slice(&so.y.to_le_bytes());
+			out.push(u8::from(so.animated));
+		}
+		if let Some(fr) = rare.focus_request {
+			present |= F_FOCUS_REQUEST;
+			out.extend_from_slice(&fr.to_le_bytes());
+		}
+		if let Some(ap) = rare.appearance {
+			present |= F_APPEARANCE;
+			out.push(match ap {
+				Appearance::System => 0,
+				Appearance::Light => 1,
+				Appearance::Dark => 2,
+			});
+		}
 	}
 	if let Some(s) = devtools_source {
+		present |= F_DEVTOOLS_SOURCE;
 		put_str(out, s);
 	}
 	if let Some(s) = devtools_component {
+		present |= F_DEVTOOLS_COMPONENT;
 		put_str(out, s);
 	}
-	if rest {
-		let tail = RestWireNode {
-			rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
-			scene3d: props.scene3d,
-			video: props.video,
-			camera: props.camera,
-			map: props.map,
-			live_photo: props.live_photo,
-			canvist_editor: props.canvist_editor,
-			autocomplete: props.autocomplete.as_deref(),
-			keyboard: props.keyboard,
-			read_only: props.read_only,
-			max_length: props.max_length,
-			capitalize: props.capitalize,
-			autocorrect: props.autocorrect,
-			submit_label: props.submit_label,
-			radio_group: props.radio_group.as_ref(),
-			slider: props.slider,
-			progress: props.progress,
-			drawing: props.drawing.as_ref(),
-			aria: props.aria.as_deref(),
-			border_widths: props.border_widths,
-			transform: props.transform,
-			animation: props.animation.as_deref(),
-			font_family: props.font_family,
-			spans: props.spans.as_deref(),
-			reveal: props.reveal,
-			overlay: props.overlay.as_ref(),
-			extra: &props.extra,
-			style,
-			rive_inputs,
-		};
-		serde_json::to_writer(out, &tail).expect("native element properties serialize");
+	if let Some(style) = packed {
+		present |= F_PACKED_STYLE;
+		let written = style.write_packed(out);
+		debug_assert!(written, "a style without grid properties packs");
 	}
+	if let Some(aria) = aria {
+		write_extended(out, header, aria);
+	}
+	if rest {
+		present |= F_REST_JSON;
+	}
+
+	out[header + 1..header + 5].copy_from_slice(&present.to_le_bytes());
+
+	if rest {
+		write_rest(out, props, omit_rive, aria.is_some(), style, rive_inputs);
+	}
+}
+
+/// Writes the JSON tail: every property the binary form has no field for.
+///
+/// It stays out of [`encode_binary_into`], which every element goes
+/// through, because the interpreter translates a function whole the first
+/// time it runs. Most elements set none of these properties, and a screen
+/// whose elements set none never translates the serializer.
+#[inline(never)]
+fn write_rest(
+	out: &mut Vec<u8>,
+	props: &NativeProps,
+	omit_rive: bool,
+	aria_packed: bool,
+	style: Option<&leptoskit_yoga::Style>,
+	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+) {
+	let tail = RestWireNode {
+		rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
+		scene3d: props.scene3d,
+		video: props.video,
+		camera: props.camera,
+		map: props.map,
+		live_photo: props.live_photo,
+		canvist_editor: props.canvist_editor,
+		autocomplete: props.autocomplete.as_deref(),
+		keyboard: props.keyboard,
+		read_only: props.read_only,
+		max_length: props.max_length,
+		capitalize: props.capitalize,
+		autocorrect: props.autocorrect,
+		submit_label: props.submit_label,
+		radio_group: props.radio_group.as_ref(),
+		slider: props.slider,
+		progress: props.progress,
+		drawing: props.drawing.as_ref(),
+		aria: if aria_packed {
+			None
+		} else {
+			props.aria.as_deref()
+		},
+		border_widths: props.border_widths,
+		transform: props.transform,
+		animation: props.animation.as_deref(),
+		font_family: props.font_family,
+		spans: props.spans.as_deref(),
+		reveal: props.reveal,
+		overlay: props.overlay.as_ref(),
+		extra: &props.extra,
+		style,
+		rive_inputs,
+	};
+	serde_json::to_writer(out, &tail).expect("native element properties serialize");
 }
 
 struct Cursor<'a> {
@@ -858,6 +956,27 @@ impl<'a> Cursor<'a> {
 	}
 
 	#[inline]
+	fn f64(&mut self) -> Result<f64, String> {
+		Ok(f64::from_bits(self.u64()?))
+	}
+
+	fn strings(&mut self) -> Result<Vec<String>, String> {
+		let len = self.u32()? as usize;
+		// Each string takes at least its length's four bytes.
+		if len > self.rest().len() / 4 {
+			return Err("binary wire payload truncated".to_owned());
+		}
+		(0..len).map(|_| self.string()).collect()
+	}
+
+	#[inline]
+	fn str(&mut self) -> Result<&'a str, String> {
+		let len = self.u32()? as usize;
+		std::str::from_utf8(self.take(len)?)
+			.map_err(|error| format!("invalid UTF-8 in binary wire string: {error}"))
+	}
+
+	#[inline]
 	fn string(&mut self) -> Result<String, String> {
 		let len = self.u32()? as usize;
 		let slice = self.take(len)?;
@@ -881,28 +1000,48 @@ impl WireNode {
 	/// Returns a JSON error for malformed JSON payloads or a custom error for
 	/// malformed binary payloads.
 	pub fn from_wire(bytes: &[u8]) -> serde_json::Result<Self> {
-		if bytes.first() == Some(&BINARY_MAGIC) {
-			Self::from_binary(bytes).map_err(serde::de::Error::custom)
+		if matches!(bytes.first(), Some(&(BINARY_MAGIC | BINARY_MAGIC_EXTENDED))) {
+			let mut node = Self::default();
+			node.read_binary(bytes).map_err(serde::de::Error::custom)?;
+			Ok(node)
 		} else {
 			Self::from_json(bytes)
 		}
 	}
 
-	/// Reads a `LKW1` binary-encoded node.
+	/// Reads a node the guest sent into this one, replacing everything it
+	/// held, as [`Self::from_wire`] reads a new node. Nodes are large: a host
+	/// that decodes one per changed node every frame decodes them in place
+	/// rather than moving each into place.
+	///
+	/// # Errors
+	///
+	/// As [`Self::from_wire`]. The node then holds a partly read node.
+	pub fn read_wire(&mut self, bytes: &[u8]) -> serde_json::Result<()> {
+		if matches!(bytes.first(), Some(&(BINARY_MAGIC | BINARY_MAGIC_EXTENDED))) {
+			*self = Self::default();
+			self.read_binary(bytes).map_err(serde::de::Error::custom)
+		} else {
+			*self = Self::from_json(bytes)?;
+			Ok(())
+		}
+	}
+
+	/// Reads a `LKW1` binary-encoded node into `node`, which is new.
 	#[expect(
 		clippy::too_many_lines,
 		clippy::cognitive_complexity,
 		reason = "flat binary wire decoder reads every hot NativeProps field sequentially without \
 		          serde overhead"
 	)]
-	fn from_binary(bytes: &[u8]) -> Result<Self, String> {
+	fn read_binary(&mut self, bytes: &[u8]) -> Result<(), String> {
+		let node = self;
 		let mut cursor = Cursor::new(bytes);
 		let magic = cursor.u8()?;
-		if magic != BINARY_MAGIC {
+		if magic != BINARY_MAGIC && magic != BINARY_MAGIC_EXTENDED {
 			return Err(format!("unexpected binary wire magic {magic}"));
 		}
 		let present = cursor.u32()?;
-		let mut node = Self::default();
 
 		if present & F_CLASS != 0 {
 			node.class = cursor.string()?;
@@ -1028,43 +1167,78 @@ impl WireNode {
 		if present & F_DEVTOOLS_COMPONENT != 0 {
 			node.component = Some(cursor.string()?);
 		}
+		let packed = if present & F_PACKED_STYLE != 0 {
+			let (style, len) = leptoskit_yoga::Style::read_packed(cursor.rest())
+				.map_err(|error| format!("invalid packed style: {error}"))?;
+			cursor.take(len)?;
+			Some(style)
+		} else {
+			None
+		};
+		if magic == BINARY_MAGIC_EXTENDED {
+			let extended = cursor.u32()?;
+			if extended & !X_ARIA != 0 {
+				return Err(format!("unknown extended wire fields {extended:#x}"));
+			}
+			if extended & X_ARIA != 0 {
+				node.props.aria = Some(Box::new(read_packed_aria(&mut cursor)?));
+			}
+		}
 		if present & F_REST_JSON != 0 {
 			let rest: RestWireNodeOwned = serde_json::from_slice(cursor.rest())
 				.map_err(|error| format!("invalid binary wire tail JSON: {error}"))?;
-			node.props.rive = rest.rive;
-			node.props.scene3d = rest.scene3d;
-			node.props.video = rest.video;
-			node.props.camera = rest.camera;
-			node.props.map = rest.map;
-			node.props.live_photo = rest.live_photo;
-			node.props.canvist_editor = rest.canvist_editor;
-			node.props.autocomplete = rest.autocomplete;
-			node.props.keyboard = rest.keyboard;
-			node.props.read_only = rest.read_only;
-			node.props.max_length = rest.max_length;
-			node.props.capitalize = rest.capitalize;
-			node.props.autocorrect = rest.autocorrect;
-			node.props.submit_label = rest.submit_label;
-			node.props.radio_group = rest.radio_group;
-			node.props.slider = rest.slider;
-			node.props.progress = rest.progress;
-			node.props.drawing = rest.drawing;
-			node.props.aria = rest.aria;
-			node.props.border_widths = rest.border_widths;
-			node.props.transform = rest.transform;
-			node.props.animation = rest.animation;
+			// Only what the tail carries touches the rarely set props, so a
+			// tail with just a style leaves them unallocated.
+			macro_rules! set_carried {
+				($($field:ident),* $(,)?) => {$(
+					if rest.$field.is_some() {
+						node.props.$field = rest.$field;
+					}
+				)*};
+			}
+			set_carried!(
+				rive,
+				scene3d,
+				video,
+				camera,
+				map,
+				live_photo,
+				canvist_editor,
+				autocomplete,
+				keyboard,
+				read_only,
+				max_length,
+				capitalize,
+				autocorrect,
+				submit_label,
+				radio_group,
+				slider,
+				progress,
+				drawing,
+				border_widths,
+				transform,
+				animation,
+				spans,
+				reveal,
+				overlay,
+			);
+			if rest.aria.is_some() {
+				node.props.aria = rest.aria;
+			}
 			node.props.font_family = rest.font_family;
-			node.props.spans = rest.spans;
-			node.props.reveal = rest.reveal;
-			node.props.overlay = rest.overlay;
-			node.props.extra = rest.extra;
+			if !rest.extra.is_empty() {
+				node.props.extra = rest.extra;
+			}
 			node.style = rest.style;
 			node.rive_inputs = rest.rive_inputs;
 		} else if !cursor.rest().is_empty() {
 			return Err("trailing bytes in binary wire payload".to_owned());
 		}
+		if let Some(style) = packed {
+			node.style = style;
+		}
 
-		Ok(node)
+		Ok(())
 	}
 
 	/// Reads a node the guest sent as JSON in a single pass.

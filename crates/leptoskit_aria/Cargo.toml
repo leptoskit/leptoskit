@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_aria"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["gui", "web-programming", "accessibility"]
 edition.workspace = true
@@ -10,16 +10,16 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Headless accessible components for the leptoskit element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, and menus wired for the web and every native backend."
+description = "Headless accessible components for the leptoskit element tree: disclosure, toggle buttons, tabs, labeled fields, dialogs, menus, and comboboxes wired for the web and every native backend."
 
 [dependencies]
 leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }
 
 [dev-dependencies]
+leptoskit_reactive = { workspace = true }
 leptoskit_testing = { workspace = true }
 leptoskit_tui = { workspace = true }
-reactive_graph = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }

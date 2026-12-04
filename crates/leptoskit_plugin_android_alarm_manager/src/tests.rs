@@ -463,11 +463,9 @@ fn scheduled_lists_roundtrip_and_reject_repeats() {
 	assert!(ScheduledAlarm::decode_list(&bytes[..bytes.len() - 1]).is_err());
 
 	let many: Vec<_> = (0..=MAX_ALARMS as i32)
-		.map(|id| {
-			ScheduledAlarm {
-				id,
-				..alarms[0].clone()
-			}
+		.map(|id| ScheduledAlarm {
+			id,
+			..alarms[0].clone()
 		})
 		.collect();
 	assert_eq!(ScheduledAlarm::encode_list(&many), Err(Error::TooLarge));

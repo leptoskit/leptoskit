@@ -9,6 +9,8 @@
 //! native Wasm bundles, never browser bundles.
 
 #[cfg(any(target_arch = "wasm32", test))]
+mod binding;
+#[cfg(any(target_arch = "wasm32", test))]
 mod compare;
 #[cfg(any(target_arch = "wasm32", test))]
 mod region;
@@ -17,6 +19,8 @@ mod track;
 #[cfg(any(target_arch = "wasm32", test))]
 mod tree;
 
+#[cfg(target_arch = "wasm32")]
+mod features;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 
@@ -36,6 +40,8 @@ pub use runtime::render;
 pub use runtime::set_viewport;
 #[cfg(target_arch = "wasm32")]
 pub use runtime::spawn;
+#[cfg(target_arch = "wasm32")]
+pub use runtime::unchanged;
 #[cfg(target_arch = "wasm32")]
 pub use runtime::viewport;
 

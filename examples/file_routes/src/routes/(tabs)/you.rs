@@ -9,11 +9,9 @@ use crate::routes::Navigation;
 pub fn Page(navigation: &Navigation) -> impl IntoView {
 	let settings = navigation
 		.link(crate::routes::Route::Settings, "Open settings")
-		.child(view! { <Text>"Settings"</Text> });
-	view! {
-		<View class="gap-4 p-6">
-			<Text class="text-3xl font-bold">"You"</Text>
-			{settings}
-		</View>
-	}
+		.child(Text("Settings"));
+	View()
+		.class("gap-4 p-6")
+		.child(Text("You").class("text-3xl font-bold"))
+		.children(Fragment::new().with(settings))
 }

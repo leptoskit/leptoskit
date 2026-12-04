@@ -20,6 +20,7 @@ use super::masthead;
 use super::redirect;
 use crate::components::Connection;
 use crate::components::Kind;
+use crate::components::Tone;
 use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
@@ -211,12 +212,10 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 				"{name} didn't sign you in: {why}. Try again, or use another way."
 			))
 		}
-		ProviderOutcome::EmailInUse => {
-			Some(format!(
-				"An account with this email already signs in another way. Sign in that way to add \
+		ProviderOutcome::EmailInUse => Some(format!(
+			"An account with this email already signs in another way. Sign in that way to add \
 				 {name} to it."
-			))
-		}
+		)),
 		ProviderOutcome::SignedIn
 		| ProviderOutcome::SecondFactor(_)
 		| ProviderOutcome::Linked
@@ -400,7 +399,8 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 						.role(Role::ListItem)
 						.child(
 							Text("✓")
-								.class("text-sm font-semibold text-[var(--cloud-good)]")
+								.class("text-[15px] leading-normal")
+								.class(Tone::Good.text())
 								.aria_hidden(true),
 						)
 						.child(Text(line).class(style::BODY).class("flex-1"))
@@ -470,8 +470,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 
 	lines.push(sheet_rule());
 	lines.push(
-		Text("By continuing you accept the Terms and the Privacy notice.")
-			.class("text-xs leading-normal text-[var(--cloud-ink-3)]"),
+		Text("By continuing you accept the Terms and the Privacy notice.").class(style::LABEL),
 	);
 
 	sheet(lines).test_id("sign-in")
@@ -493,6 +492,7 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element 
 
 		flow.problem.set(None);
 		flow.sent_to.set(None);
+		flow.resent.set(false);
 		let sent = email.clone();
 		let resend_in = flow.resend_in;
 		let sent_to = flow.sent_to;
@@ -612,11 +612,8 @@ fn quiet_ways(
 	ways.into_iter()
 		.enumerate()
 		.flat_map(|(index, way)| {
-			let separator = (index + 1 < count).then(|| {
-				Text("·")
-					.class("text-sm text-[var(--cloud-ink-3)]")
-					.aria_hidden(true)
-			});
+			let separator =
+				(index + 1 < count).then(|| Text("·").class(style::MUTED).aria_hidden(true));
 			std::iter::once(way).chain(separator)
 		})
 		.collect()
@@ -724,7 +721,8 @@ pub struct EmailSheet {
 	pub problem: Option<String>,
 	/// What the sheet is waiting for.
 	pub waiting: EmailWait,
-	/// Whether another code went out.
+	/// Whether another code went out, asked for from this sheet, after the
+	/// first. The sheet's own sentence already says where the first went.
 	pub resent: bool,
 	/// Seconds until another code can be sent.
 	pub resend_in: u32,
@@ -776,7 +774,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 		} else {
 			EmailWait::Nothing
 		},
-		resent: flow.send.is_success() && flow.sent_to.get().as_deref() == Some(to.as_str()),
+		resent: flow.resent.get() && flow.sent_to.get().as_deref() == Some(to.as_str()),
 		resend_in: flow.resend_in.get(),
 		to,
 		next,
@@ -831,6 +829,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			flow.send.reset();
 			flow.verify.reset();
 			flow.code.set(String::new());
+			flow.resent.set(false);
 
 			if let Some(route) = crate::console::route_of(&back) {
 				navigation.navigate(route);
@@ -842,11 +841,13 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		move || {
 			let resend_in = flow.resend_in;
 			let sent_to = flow.sent_to;
+			let resent = flow.resent;
 			let sent = to.clone();
 			flow.send.mutate_with(
 				to.clone(),
 				MutateCallbacks::new().on_success(move |_| {
 					sent_to.set(Some(sent));
+					resent.set(true);
 					countdown(resend_in, RESEND_AFTER);
 				}),
 			);
@@ -959,12 +960,10 @@ mod tests {
 
 	#[test]
 	fn server_errors_become_sentences() {
-		let error = |code: &str, message: &str| {
-			ErrorResponse {
-				error: code.to_owned(),
-				message: message.to_owned(),
-				retry_after: None,
-			}
+		let error = |code: &str, message: &str| ErrorResponse {
+			error: code.to_owned(),
+			message: message.to_owned(),
+			retry_after: None,
 		};
 		assert_eq!(
 			sign_in_problem(&error("invalid_code", "that code didn't work")),

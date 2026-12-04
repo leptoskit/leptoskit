@@ -36,13 +36,13 @@ fn checked(widget: &Widget) -> Option<Tristate> {
 /// The ink a `WiredBox` commits at `seed`, as the native renderer drew it.
 fn box_ink(seed: i64) -> Drawing {
 	let tester = mount(move || {
-		view! {
-			<View class="w-full p-4">
-				<WiredBox seed=seed>
-					<Text>"Box"</Text>
-				</WiredBox>
-			</View>
-		}
+		View().class("w-full p-4").child(
+			WiredBox::builder()
+				.seed(seed)
+				.children(Fragment::new().with(Text("Box")))
+				.build()
+				.into_view(),
+		)
 	});
 	let surface = tester.surface();
 	let root = surface.root().expect("a committed root");
@@ -58,16 +58,18 @@ fn a_button_runs_its_action_when_pressed() {
 	let counter = Arc::clone(&presses);
 	let mut tester = mount(move || {
 		let counter = Arc::clone(&counter);
-		view! {
-			<SkribblePage>
-				<WiredButton
-					label="Save"
-					on_press=move || {
-						counter.fetch_add(1, Ordering::SeqCst);
-					}
-				/>
-			</SkribblePage>
-		}
+		SkribblePage::builder()
+			.children(
+				Fragment::new().with(
+					WiredButton::builder()
+						.label("Save")
+						.on_press(move || {
+							counter.fetch_add(1, Ordering::SeqCst);
+						})
+						.build(),
+				),
+			)
+			.build()
 	});
 
 	tester
@@ -79,13 +81,11 @@ fn a_button_runs_its_action_when_pressed() {
 #[test]
 fn a_disabled_button_cannot_be_pressed() {
 	let mut tester = mount(|| {
-		view! {
-			<WiredButton
-				label="Save"
-				disabled
-				on_press=|| panic!("disabled buttons ignore presses")
-			/>
-		}
+		WiredButton::builder()
+			.label("Save")
+			.disabled(true)
+			.on_press(|| panic!("disabled buttons ignore presses"))
+			.build()
 	});
 	assert!(
 		tester
@@ -97,11 +97,13 @@ fn a_disabled_button_cannot_be_pressed() {
 #[test]
 fn buttons_are_easy_to_hit_and_shrink_to_their_label() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-full p-4">
-				<WiredButton label="Go" on_press=|| {} />
-			</View>
-		}
+		View().class("w-full p-4").child(
+			WiredButton::builder()
+				.label("Go")
+				.on_press(|| {})
+				.build()
+				.into_view(),
+		)
 	});
 	let button = tester
 		.find(&Finder::aria_role(Role::Button, "Go"))
@@ -113,13 +115,14 @@ fn buttons_are_easy_to_hit_and_shrink_to_their_label() {
 #[test]
 fn ink_covers_its_component_and_is_hidden_from_assistive_technology() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-full p-4">
-				<WiredCard seed=3 class="h-40">
-					<Text>"Grouped"</Text>
-				</WiredCard>
-			</View>
-		}
+		View().class("w-full p-4").child(
+			WiredCard::builder()
+				.seed(3)
+				.class("h-40")
+				.children(Fragment::new().with(Text("Grouped")))
+				.build()
+				.into_view(),
+		)
 	});
 	let surface = tester.surface();
 	let root = surface.root().expect("a committed root");
@@ -170,13 +173,12 @@ fn native_ink_commits_a_stretched_vector_of_the_rough_path_for_a_seed() {
 #[test]
 fn content_keeps_its_distance_from_the_ink() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-full p-4">
-				<WiredBox>
-					<Text>"Breathing room"</Text>
-				</WiredBox>
-			</View>
-		}
+		View().class("w-full p-4").child(
+			WiredBox::builder()
+				.children(Fragment::new().with(Text("Breathing room")))
+				.build()
+				.into_view(),
+		)
 	});
 	let text = tester
 		.find(&Finder::text("Breathing room"))
@@ -189,12 +191,23 @@ fn content_keeps_its_distance_from_the_ink() {
 #[test]
 fn button_labels_and_typed_text_keep_clear_of_the_ink() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-full p-4 gap-4">
-				<WiredButton label="Go" on_press=|| {} />
-				<WiredInput label="Name" value="Ada" on_change=|_: &str| {} />
-			</View>
-		}
+		View()
+			.class("w-full p-4 gap-4")
+			.child(
+				WiredButton::builder()
+					.label("Go")
+					.on_press(|| {})
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredInput::builder()
+					.label("Name")
+					.value("Ada")
+					.on_change(|_: &str| {})
+					.build()
+					.into_view(),
+			)
 	});
 	let button = tester
 		.find(&Finder::aria_role(Role::Button, "Go"))
@@ -230,13 +243,11 @@ fn a_checkbox_proposes_the_opposite_state_and_shows_a_tick() {
 	let mut tester = mount(move || {
 		let update = Arc::clone(&shared);
 		let on = shared.load(Ordering::SeqCst);
-		view! {
-			<WiredCheckbox
-				label="Email me"
-				checked=on
-				on_toggle=move |next: bool| update.store(next, Ordering::SeqCst)
-			/>
-		}
+		WiredCheckbox::builder()
+			.label("Email me")
+			.checked(on)
+			.on_toggle(move |next: bool| update.store(next, Ordering::SeqCst))
+			.build()
 	});
 	let finder = Finder::aria_role(Role::Checkbox, "Email me");
 	assert_eq!(
@@ -260,13 +271,11 @@ fn radios_report_selection_and_select_on_press() {
 		let current = *shared.lock().unwrap_or_else(PoisonError::into_inner);
 		let options = ["Pencil", "Brush"].map(|name| {
 			let choose = Arc::clone(&shared);
-			view! {
-				<WiredRadio
-					label=name
-					selected=current == name
-					on_select=move || *choose.lock().unwrap_or_else(PoisonError::into_inner) = name
-				/>
-			}
+			WiredRadio::builder()
+				.label(name)
+				.selected(current == name)
+				.on_select(move || *choose.lock().unwrap_or_else(PoisonError::into_inner) = name)
+				.build()
 		});
 		View().children(options)
 	});
@@ -293,19 +302,18 @@ fn a_switch_toggles_and_slides_its_knob() {
 	let shared = Arc::clone(&state);
 	let mut tester = mount(move || {
 		let update = Arc::clone(&shared);
-		view! {
-			<WiredSwitch
-				label="Dark paper"
-				on=shared.load(Ordering::SeqCst)
-				on_toggle=move |next: bool| update.store(next, Ordering::SeqCst)
-			/>
-		}
+		WiredSwitch::builder()
+			.label("Dark paper")
+			.on(shared.load(Ordering::SeqCst))
+			.on_toggle(move |next: bool| update.store(next, Ordering::SeqCst))
+			.build()
 	});
 	let knob_x = |tester: &WidgetTester| {
 		let surface = tester.surface();
 		let row = surface.root().expect("a committed root");
 		let track = surface.children(row)[0];
-		let knob = surface.children(track)[1];
+		// The track's ink, its focus outline, then the knob.
+		let knob = surface.children(track)[2];
 		surface.frame(knob).expect("the knob is laid out").x
 	};
 	let off = knob_x(&tester);
@@ -330,16 +338,14 @@ fn an_input_proposes_typed_text() {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.clone();
-		view! {
-			<WiredInput
-				label="Name"
-				value=value
-				placeholder="Your name"
-				on_change=move |next: &str| {
-					*update.lock().unwrap_or_else(PoisonError::into_inner) = next.to_owned();
-				}
-			/>
-		}
+		WiredInput::builder()
+			.label("Name")
+			.value(value)
+			.placeholder("Your name")
+			.on_change(move |next: &str| {
+				*update.lock().unwrap_or_else(PoisonError::into_inner) = next.to_owned();
+			})
+			.build()
 	});
 
 	tester
@@ -363,7 +369,12 @@ fn an_input_proposes_typed_text() {
 #[test]
 fn secret_inputs_mask_their_text() {
 	let tester = mount(|| {
-		view! { <WiredInput label="Password" value="hunter2" secret on_change=|_: &str| {} /> }
+		WiredInput::builder()
+			.label("Password")
+			.value("hunter2")
+			.secret(true)
+			.on_change(|_: &str| {})
+			.build()
 	});
 	let field = tester.find(&Finder::label("Password")).expect("one field");
 	assert_eq!(field.kind, NativeKind::PasswordInput);
@@ -372,11 +383,13 @@ fn secret_inputs_mask_their_text() {
 #[test]
 fn progress_reports_its_value_and_fills_that_share_of_the_track() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-[300px]">
-				<WiredProgress label="Uploading" value=0.4 />
-			</View>
-		}
+		View().class("w-[300px]").child(
+			WiredProgress::builder()
+				.label("Uploading")
+				.value(0.4)
+				.build()
+				.into_view(),
+		)
 	});
 	let bar = tester
 		.find(&Finder::aria_role(Role::ProgressBar, "Uploading"))
@@ -395,7 +408,7 @@ fn progress_reports_its_value_and_fills_that_share_of_the_track() {
 #[test]
 fn progress_clamps_values_outside_zero_to_one() {
 	for (value, expected) in [(-1.0, 0.0), (2.5, 100.0), (f64::NAN, 0.0)] {
-		let tester = mount(move || view! { <WiredProgress label="Done" value=value /> });
+		let tester = mount(move || WiredProgress::builder().label("Done").value(value).build());
 		let bar = tester
 			.find(&Finder::aria_role(Role::ProgressBar, "Done"))
 			.expect("one progress bar");
@@ -406,11 +419,9 @@ fn progress_clamps_values_outside_zero_to_one() {
 #[test]
 fn dividers_are_separators() {
 	let tester = mount(|| {
-		view! {
-			<View class="w-full">
-				<WiredDivider />
-			</View>
-		}
+		View()
+			.class("w-full")
+			.child(WiredDivider::builder().build().into_view())
 	});
 	let surface = tester.surface();
 	let root = surface.root().expect("a committed root");
@@ -431,11 +442,10 @@ fn highlights_keep_their_text_readable() {
 		HighlightKind::Box,
 	] {
 		let tester = mount(move || {
-			view! {
-				<WiredHighlight kind=kind>
-					<Text>"marked"</Text>
-				</WiredHighlight>
-			}
+			WiredHighlight::builder()
+				.kind(kind)
+				.children(Fragment::new().with(Text("marked")))
+				.build()
 		});
 		tester
 			.find(&Finder::text("marked"))
@@ -446,16 +456,17 @@ fn highlights_keep_their_text_readable() {
 #[test]
 fn a_labelled_sketch_is_an_image_at_its_size() {
 	let tester = mount(|| {
-		view! {
-			<View class="items-start">
-				<Sketch
-					width=120.0
-					height=60.0
-					shapes=vec![Shape::line((4.0, 30.0), (116.0, 30.0)).with_arrowhead()]
-					label="An arrow"
-				/>
-			</View>
-		}
+		View().class("items-start").child(
+			Sketch::builder()
+				.width(120.0)
+				.height(60.0)
+				.shapes(vec![
+					Shape::line((4.0, 30.0), (116.0, 30.0)).with_arrowhead(),
+				])
+				.label("An arrow")
+				.build()
+				.into_view(),
+		)
 	});
 	let sketch = tester
 		.find(&Finder::aria_role(Role::Img, "An arrow"))
@@ -466,9 +477,11 @@ fn a_labelled_sketch_is_an_image_at_its_size() {
 #[test]
 fn an_unlabelled_sketch_is_decorative() {
 	let tester = mount(|| {
-		view! {
-			<Sketch width=40.0 height=40.0 shapes=vec![Shape::ellipse(20.0, 20.0, 32.0, 32.0)] />
-		}
+		Sketch::builder()
+			.width(40.0)
+			.height(40.0)
+			.shapes(vec![Shape::ellipse(20.0, 20.0, 32.0, 32.0)])
+			.build()
 	});
 	let surface = tester.surface();
 	let sketch = surface.root().expect("a committed root");
@@ -478,16 +491,17 @@ fn an_unlabelled_sketch_is_decorative() {
 #[test]
 fn a_sketch_draws_its_doodle_on_native() {
 	let tester = mount(|| {
-		view! {
-			<View class="items-start p-4">
-				<Sketch
-					width=120.0
-					height=60.0
-					seed=9
-					shapes=vec![Shape::line((4.0, 30.0), (116.0, 30.0)).with_arrowhead()]
-				/>
-			</View>
-		}
+		View().class("items-start p-4").child(
+			Sketch::builder()
+				.width(120.0)
+				.height(60.0)
+				.seed(9)
+				.shapes(vec![
+					Shape::line((4.0, 30.0), (116.0, 30.0)).with_arrowhead(),
+				])
+				.build()
+				.into_view(),
+		)
 	});
 	let surface = tester.surface();
 	let root = surface.root().expect("a committed root");
@@ -520,39 +534,104 @@ fn a_sketch_draws_its_doodle_on_native() {
 #[test]
 #[should_panic(expected = "a curve needs at least two points")]
 fn a_sketch_rejects_a_curve_without_two_points() {
-	let _ = view! { <Sketch width=40.0 height=40.0 shapes=vec![Shape::curve([(1.0, 1.0)])] /> };
+	let _ = Sketch::builder()
+		.width(40.0)
+		.height(40.0)
+		.shapes(vec![Shape::curve([(1.0, 1.0)])])
+		.build();
 }
 
 #[test]
 fn every_component_builds_a_valid_tree() {
-	let screen = view! {
-		<SkribblePage class="gap-4 p-4">
-			<WiredBox fill_style=FillStyle::Hachure>
-				<Text>"Box"</Text>
-			</WiredBox>
-			<WiredCard fill_style=FillStyle::Dots>
-				<Text>"Card"</Text>
-			</WiredCard>
-			<WiredCircle class="size-16">
-				<Text>"1"</Text>
-			</WiredCircle>
-			<WiredBadge>
-				<Text>"New"</Text>
-			</WiredBadge>
-			<WiredButton label="Primary" on_press=|| {} />
-			<WiredButton label="Secondary" variant=ButtonVariant::Secondary on_press=|| {} />
-			<WiredInput label="Name" value="" on_change=|_: &str| {} />
-			<WiredCheckbox label="Check" checked=true on_toggle=|_: bool| {} />
-			<WiredRadio label="Radio" selected=true on_select=|| {} />
-			<WiredSwitch label="Switch" on=true on_toggle=|_: bool| {} />
-			<WiredProgress label="Progress" value=0.5 />
-			<WiredHighlight>
-				<Text>"Highlight"</Text>
-			</WiredHighlight>
-			<WiredDivider />
-			<Sketch width=20.0 height=20.0 shapes=vec![Shape::rectangle(2.0, 2.0, 16.0, 16.0)] />
-		</SkribblePage>
-	};
+	let screen = SkribblePage::builder()
+		.class("gap-4 p-4")
+		.children(
+			Fragment::new()
+				.with(
+					WiredBox::builder()
+						.fill_style(FillStyle::Hachure)
+						.children(Fragment::new().with(Text("Box")))
+						.build(),
+				)
+				.with(
+					WiredCard::builder()
+						.fill_style(FillStyle::Dots)
+						.children(Fragment::new().with(Text("Card")))
+						.build(),
+				)
+				.with(
+					WiredCircle::builder()
+						.class("size-16")
+						.children(Fragment::new().with(Text("1")))
+						.build(),
+				)
+				.with(
+					WiredBadge::builder()
+						.children(Fragment::new().with(Text("New")))
+						.build(),
+				)
+				.with(
+					WiredButton::builder()
+						.label("Primary")
+						.on_press(|| {})
+						.build(),
+				)
+				.with(
+					WiredButton::builder()
+						.label("Secondary")
+						.variant(ButtonVariant::Secondary)
+						.on_press(|| {})
+						.build(),
+				)
+				.with(
+					WiredInput::builder()
+						.label("Name")
+						.value("")
+						.on_change(|_: &str| {})
+						.build(),
+				)
+				.with(
+					WiredCheckbox::builder()
+						.label("Check")
+						.checked(true)
+						.on_toggle(|_: bool| {})
+						.build(),
+				)
+				.with(
+					WiredRadio::builder()
+						.label("Radio")
+						.selected(true)
+						.on_select(|| {})
+						.build(),
+				)
+				.with(
+					WiredSwitch::builder()
+						.label("Switch")
+						.on(true)
+						.on_toggle(|_: bool| {})
+						.build(),
+				)
+				.with(
+					WiredProgress::builder()
+						.label("Progress")
+						.value(0.5)
+						.build(),
+				)
+				.with(
+					WiredHighlight::builder()
+						.children(Fragment::new().with(Text("Highlight")))
+						.build(),
+				)
+				.with(WiredDivider::builder().build())
+				.with(
+					Sketch::builder()
+						.width(20.0)
+						.height(20.0)
+						.shapes(vec![Shape::rectangle(2.0, 2.0, 16.0, 16.0)])
+						.build(),
+				),
+		)
+		.build();
 	screen
 		.validate()
 		.expect("every component builds a valid tree");
@@ -561,27 +640,58 @@ fn every_component_builds_a_valid_tree() {
 #[test]
 fn any_seed_draws_without_overflowing() {
 	for seed in [i64::MIN, -1, 0, i64::MAX] {
-		let screen = view! {
-			<View>
-				<WiredCheckbox label="Check" checked=true seed=seed on_toggle=|_: bool| {} />
-				<WiredRadio label="Radio" selected=true seed=seed on_select=|| {} />
-				<WiredSwitch label="Switch" on=true seed=seed on_toggle=|_: bool| {} />
-				<WiredProgress label="Progress" value=0.5 seed=seed />
-				<Sketch
-					width=20.0
-					height=20.0
-					seed=seed
-					shapes=vec![Shape::ellipse(10.0, 10.0, 16.0, 16.0)]
-				/>
-			</View>
-		};
+		let screen = View()
+			.child(
+				WiredCheckbox::builder()
+					.label("Check")
+					.checked(true)
+					.seed(seed)
+					.on_toggle(|_: bool| {})
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredRadio::builder()
+					.label("Radio")
+					.selected(true)
+					.seed(seed)
+					.on_select(|| {})
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredSwitch::builder()
+					.label("Switch")
+					.on(true)
+					.seed(seed)
+					.on_toggle(|_: bool| {})
+					.build()
+					.into_view(),
+			)
+			.child(
+				WiredProgress::builder()
+					.label("Progress")
+					.value(0.5)
+					.seed(seed)
+					.build()
+					.into_view(),
+			)
+			.child(
+				Sketch::builder()
+					.width(20.0)
+					.height(20.0)
+					.seed(seed)
+					.shapes(vec![Shape::ellipse(10.0, 10.0, 16.0, 16.0)])
+					.build()
+					.into_view(),
+			);
 		screen.validate().expect("every seed builds a valid tree");
 	}
 }
 
 #[test]
 fn empty_progress_draws_only_its_track() {
-	let tester = mount(|| view! { <WiredProgress label="Waiting" value=0.0 /> });
+	let tester = mount(|| WiredProgress::builder().label("Waiting").value(0.0).build());
 	let surface = tester.surface();
 	let bar = surface.root().expect("a committed root");
 	assert_eq!(surface.children(bar).len(), 1);
@@ -590,7 +700,9 @@ fn empty_progress_draws_only_its_track() {
 #[test]
 #[should_panic(expected = "a sketch needs a positive, finite size")]
 fn a_sketch_rejects_a_size_it_cannot_draw_at() {
-	let _ = view! {
-		<Sketch width=f32::NAN height=40.0 shapes=vec![Shape::circle(20.0, 20.0, 30.0)] />
-	};
+	let _ = Sketch::builder()
+		.width(f32::NAN)
+		.height(40.0)
+		.shapes(vec![Shape::circle(20.0, 20.0, 30.0)])
+		.build();
 }

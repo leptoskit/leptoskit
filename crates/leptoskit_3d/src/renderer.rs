@@ -284,13 +284,11 @@ fn style_uniform(style: &Style, time: f64, view: &ViewParams) -> StyleUniform {
 	if let Shading::Print(print) = style.shading {
 		let (line_px, wobble, noise) = match &style.ink {
 			None => (0.0, 0.0, [0.0; 3]),
-			Some(ink) => {
-				(
-					line_pixels(ink, view),
-					ink.wobble,
-					noise_offset(ink.seed, boil_step(time, ink.boil)),
-				)
-			}
+			Some(ink) => (
+				line_pixels(ink, view),
+				ink.wobble,
+				noise_offset(ink.seed, boil_step(time, ink.boil)),
+			),
 		};
 		let knockout_px = print.knockout_width / 1000.0 * view.viewport[3];
 		return StyleUniform {
@@ -310,12 +308,10 @@ fn style_uniform(style: &Style, time: f64, view: &ViewParams) -> StyleUniform {
 
 	let (shading, shade) = match style.shading {
 		Shading::Pbr => ([0.0; 4], [1.0, 1.0, 1.0, 0.0]),
-		Shading::Toon(toon) => {
-			(
-				[1.0, f32::from(toon.bands), toon.softness, toon.specular],
-				[toon.shade[0], toon.shade[1], toon.shade[2], toon.hatch],
-			)
-		}
+		Shading::Toon(toon) => (
+			[1.0, f32::from(toon.bands), toon.softness, toon.specular],
+			[toon.shade[0], toon.shade[1], toon.shade[2], toon.hatch],
+		),
 		Shading::Print(_) => unreachable!(),
 	};
 
@@ -1013,13 +1009,11 @@ impl Renderer {
 
 		let passes: Vec<(&wgpu::TextureView, std::ops::Range<usize>)> = match target.color {
 			TargetColor::View(view) => vec![(view, 0..views.len())],
-			TargetColor::Layers(layers) => {
-				layers
-					.iter()
-					.enumerate()
-					.map(|(index, view)| (*view, index..index + 1))
-					.collect()
-			}
+			TargetColor::Layers(layers) => layers
+				.iter()
+				.enumerate()
+				.map(|(index, view)| (*view, index..index + 1))
+				.collect(),
 		};
 
 		let frame = FramePass {
@@ -1540,12 +1534,10 @@ impl Renderer {
 			(outlined, false, record)
 		};
 		let mirrored = match (&model.skins[index], skinned) {
-			(Some((matrices, _)), true) => {
-				matrices.first().map_or_else(
-					|| model.worlds[index].determinant() < 0.0,
-					|matrix| matrix.determinant() < 0.0,
-				)
-			}
+			(Some((matrices, _)), true) => matrices.first().map_or_else(
+				|| model.worlds[index].determinant() < 0.0,
+				|matrix| matrix.determinant() < 0.0,
+			),
 			_ => model.worlds[index].determinant() < 0.0,
 		};
 		let vertex_size = size_of::<crate::asset::Vertex>() as u64;
@@ -1718,14 +1710,12 @@ impl Renderer {
 		let light = settings.light;
 
 		let (occlusion_x, occlusion_y, occlusion_params, occluding) = match &target.occlusion {
-			Some(occlusion) => {
-				(
-					row(&occlusion.transform, 0),
-					row(&occlusion.transform, 1),
-					[occlusion.scale, occlusion.tolerance, 0.0, 0.0],
-					1.0,
-				)
-			}
+			Some(occlusion) => (
+				row(&occlusion.transform, 0),
+				row(&occlusion.transform, 1),
+				[occlusion.scale, occlusion.tolerance, 0.0, 0.0],
+				1.0,
+			),
 			None => ([0.0; 4], [0.0; 4], [0.0; 4], 0.0),
 		};
 
@@ -1912,12 +1902,10 @@ impl Renderer {
 		let color = match target.background {
 			Background::Color(color) => color,
 			Background::Camera(_) => [0.0, 0.0, 0.0, 1.0],
-			Background::Scene => {
-				match self.world.settings.backdrop {
-					Backdrop::Color(color) => color,
-					Backdrop::Transparent | Backdrop::Camera => [0.0; 4],
-				}
-			}
+			Background::Scene => match self.world.settings.backdrop {
+				Backdrop::Color(color) => color,
+				Backdrop::Transparent | Backdrop::Camera => [0.0; 4],
+			},
 		};
 
 		let encode = |value: f32| {

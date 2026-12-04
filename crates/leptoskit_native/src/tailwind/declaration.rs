@@ -207,11 +207,9 @@ impl FontFamily {
 	fn native(&self) -> Option<crate::props::FontFamily> {
 		match self {
 			Self::Sans | Self::Serif | Self::Mono => Some(crate::props::FontFamily::System),
-			Self::Var(name) => {
-				crate::fonts::installed()?
-					.family(name)
-					.map(crate::props::FontFamily::Declared)
-			}
+			Self::Var(name) => crate::fonts::installed()?
+				.family(name)
+				.map(crate::props::FontFamily::Declared),
 		}
 	}
 }
@@ -279,6 +277,27 @@ impl Declaration {
 	/// `context.safe_area`.
 	pub(super) fn uses_safe_area(&self) -> bool {
 		matches!(self, Self::SafePadding(_, _))
+	}
+
+	/// Whether this declaration changes how an element arranges what it
+	/// holds: its display, or a flex or grid container property.
+	pub(super) fn arranges(&self) -> bool {
+		matches!(
+			self,
+			Self::Display(_)
+				| Self::FlexDirection(_)
+				| Self::FlexWrap(_)
+				| Self::Justify(_)
+				| Self::Gap(_, _)
+				| Self::GridTracks(_, _)
+				| Self::GridAutoTrack(_, _)
+				| Self::GridAutoFlow(_)
+				| Self::Truncate
+				| Self::Align(
+					AlignField::Items | AlignField::Content | AlignField::JustifyItems,
+					_
+				)
+		)
 	}
 
 	pub(super) fn apply(&self, style: &mut Style, props: &mut NativeProps, context: &StyleContext) {
@@ -358,19 +377,17 @@ impl Declaration {
 			Self::Grow(value) => style.flex_grow = *value,
 			Self::Shrink(value) => style.flex_shrink = *value,
 			Self::Justify(value) => style.justify_content = *value,
-			Self::Align(field, align) => {
-				match field {
-					AlignField::Items => style.align_items = *align,
-					AlignField::SelfItem => style.align_self = *align,
-					AlignField::Content => style.align_content = *align,
-					AlignField::JustifyItems => {
-						style.grid.get_or_insert_default().justify_items = *align;
-					}
-					AlignField::JustifySelf => {
-						style.grid.get_or_insert_default().justify_self = *align;
-					}
+			Self::Align(field, align) => match field {
+				AlignField::Items => style.align_items = *align,
+				AlignField::SelfItem => style.align_self = *align,
+				AlignField::Content => style.align_content = *align,
+				AlignField::JustifyItems => {
+					style.grid.get_or_insert_default().justify_items = *align;
 				}
-			}
+				AlignField::JustifySelf => {
+					style.grid.get_or_insert_default().justify_self = *align;
+				}
+			},
 			Self::GridTracks(axis, tracks) => {
 				let tracks = tracks.iter().map(|track| track.resolve(context)).collect();
 				let grid = style.grid.get_or_insert_default();
@@ -450,7 +467,11 @@ impl Declaration {
 				let width = value.points(context);
 				style.border = Rect::new(|| width);
 				props.border_width = Some(width);
-				if let Some(widths) = props.border_widths.as_mut() {
+				if let Some(widths) = props
+					.rare
+					.get_mut_if_set()
+					.and_then(|rare| rare.border_widths.as_mut())
+				{
 					*widths = crate::props::BorderWidths::uniform(width);
 				}
 			}
@@ -812,12 +833,10 @@ impl Track {
 			Self::Length(Length::Percent(value)) => TrackSizing::Percent(*value),
 			Self::Length(length) => TrackSizing::Points(length.points(context)),
 			Self::Fraction(value) => TrackSizing::Fraction(*value),
-			Self::MinMax(min, max) => {
-				TrackSizing::MinMax(Box::new(MinMax {
-					min: min.resolve(context),
-					max: max.resolve(context),
-				}))
-			}
+			Self::MinMax(min, max) => TrackSizing::MinMax(Box::new(MinMax {
+				min: min.resolve(context),
+				max: max.resolve(context),
+			})),
 		}
 	}
 

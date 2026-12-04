@@ -109,6 +109,44 @@ pub struct Element {
 	/// [`For`](crate::reactive::For) and [`Show`](crate::reactive::Show) set
 	/// it.
 	pub(crate) region: Option<crate::reactive::Region>,
+	/// The identity [`Element::key`] gave the element among its siblings,
+	/// and whether rows that left hand their widgets to rows that arrived
+	/// (see [`Element::recycle_children`]).
+	pub(crate) keying: crate::keyed::Keying,
+	/// The dependencies [`Element::memo`] built the element from.
+	pub(crate) memo: Option<Memo>,
+}
+
+/// What [`Element::memo`] knows of an element: the hash of its call site and
+/// dependencies, and whether it skipped the build because the screen already
+/// shows the element built from them.
+///
+/// Both share one word, since every element carries the field: the flag
+/// takes the hash's lowest bit, and a bit always set leaves `Option<Memo>`
+/// no larger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Memo(std::num::NonZeroU64);
+
+impl Memo {
+	/// The bit every memo sets, so none is zero.
+	const SET: std::num::NonZeroU64 = std::num::NonZeroU64::new(2).expect("2 is not zero");
+	/// The bit that says the build was skipped.
+	const SKIPPED: u64 = 1;
+
+	pub(crate) fn new(hash: u64, skipped: bool) -> Self {
+		Self(Self::SET | (hash & !Self::SKIPPED) | u64::from(skipped))
+	}
+
+	/// The hash of the call site and dependencies, the same for the element
+	/// that was built and the stand-in that skipped it.
+	pub(crate) fn hash(self) -> u64 {
+		self.0.get() & !Self::SKIPPED
+	}
+
+	/// Whether the element stands in for the one the screen already shows.
+	pub(crate) fn skipped(self) -> bool {
+		self.0.get() & Self::SKIPPED != 0
+	}
 }
 
 /// Describes what the element renders, leaving out where it was created: the
@@ -146,14 +184,27 @@ impl std::fmt::Debug for Element {
 			debug.field("region", &true);
 		}
 
+		if let Some(key) = self.keying.key() {
+			debug.field("key", &key);
+		}
+
+		if self.keying.recycles() {
+			debug.field("recycles", &true);
+		}
+
+		if let Some(memo) = self.memo {
+			debug.field("memo", &memo.hash());
+		}
+
 		debug.finish()
 	}
 }
 
+#[doc(hidden)]
 #[derive(Clone)]
-pub(crate) struct HandlerEntry {
-	pub(crate) event: NativeEventSlot,
-	pub(crate) handler: EventHandler,
+pub struct HandlerEntry {
+	pub event: NativeEventSlot,
+	pub handler: EventHandler,
 }
 
 /// Which events an element listens for.
@@ -203,10 +254,70 @@ impl NativeEventSlot {
 /// The share of its opacity a held control without `active:` utilities
 /// keeps. Strong enough to read through a quick tap, light enough not to
 /// flash; the web adapter emits the same factor as an `opacity()` filter.
-pub(crate) const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
+#[doc(hidden)]
+pub const DEFAULT_PRESSED_OPACITY: f32 = 0.7;
+
+/// A memo call site, as the address of its `Location`: each call site has
+/// one, at an address that stays put while the program runs, and memo hashes
+/// never leave it. Hashing the file name instead took a pass over its bytes
+/// on every `memo` call inside the native guest's interpreter.
+#[inline]
+fn memo_site(location: &'static std::panic::Location<'static>) -> usize {
+	std::ptr::from_ref(location).addr()
+}
+
+/// Fails [`Element::class`], out of line so the panic's formatting stays
+/// out of every call.
+#[cold]
+#[inline(never)]
+fn invalid_class(error: &ClassError) -> ! {
+	panic!("invalid leptoskit class: {error}")
+}
+
+/// Drops an element a builder rejected, out of line.
+///
+/// Builders take `self` by value, so their error paths drop the whole
+/// element. Inlined, that drop glue (every `Vec`, `String` and callback an
+/// element owns) lands in each builder's body, which the native guest's
+/// interpreter charges on every call even though the error never happens.
+#[cold]
+#[inline(never)]
+fn discard<E>(element: Element, error: E) -> E {
+	drop(element);
+	error
+}
+
+/// Whether [`Element::check`] has rules for `kind` beyond those for any
+/// element.
+fn has_own_rules(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::Pressable
+			| NativeKind::Rive
+			| NativeKind::Scene3d
+			| NativeKind::Video
+			| NativeKind::Camera
+			| NativeKind::Map
+			| NativeKind::LivePhoto
+			| NativeKind::CanvistEditor
+			| NativeKind::Image
+			| NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::Switch
+			| NativeKind::Checkbox
+			| NativeKind::Radio
+			| NativeKind::Slider
+			| NativeKind::LinearProgressIndicator
+			| NativeKind::ActivityIndicator
+			| NativeKind::Vector
+	)
+}
 
 /// Whether a kind has a pressed state for `active:` utilities to style.
-pub(crate) fn is_pressable(kind: NativeKind) -> bool {
+#[doc(hidden)]
+#[must_use]
+pub const fn is_pressable(kind: NativeKind) -> bool {
 	matches!(kind, NativeKind::Button | NativeKind::Pressable)
 }
 
@@ -281,9 +392,12 @@ impl Element {
 	/// validation or resolution: no ids, id references, radio options, or
 	/// live regions.
 	pub fn is_self_contained(&self) -> bool {
-		let mut pending = vec![self];
+		// Most patches are one node: the stack holds its children only, so a
+		// node without any allocates nothing.
+		let mut pending = Vec::new();
+		let mut next = Some(self);
 
-		while let Some(element) = pending.pop() {
+		while let Some(element) = next {
 			if element.declares_relationships()
 				|| element
 					.props
@@ -295,6 +409,7 @@ impl Element {
 			}
 
 			pending.extend(&element.children);
+			next = pending.pop();
 		}
 
 		true
@@ -305,12 +420,15 @@ impl Element {
 		button_ancestor: Option<NativeKind>,
 		collect_ids: bool,
 	) -> Result<(), crate::controls::ControlTreeError> {
-		let mut pending = vec![(self, button_ancestor)];
+		// The stack holds children only, so checking one node allocates
+		// nothing.
+		let mut pending = Vec::new();
+		let mut next = (!self.is_kept()).then_some((self, button_ancestor));
 		let mut ids: HashSet<&str, FastHash> = HashSet::default();
 		let mut id_refs: Vec<(&'static str, &str)> = Vec::new();
 		let mut selected_groups: HashSet<&str, FastHash> = HashSet::default();
 
-		while let Some((element, button_ancestor)) = pending.pop() {
+		while let Some((element, button_ancestor)) = next.take().or_else(|| pending.pop()) {
 			if collect_ids
 				&& let Some(id) = element.props.id.as_deref()
 				&& !ids.insert(id)
@@ -327,10 +445,13 @@ impl Element {
 					button_ancestor
 				};
 
+			// A stand-in's element was checked when it was built, and a
+			// scrolled list's children are nearly all stand-ins.
 			pending.extend(
 				element
 					.children
 					.iter()
+					.filter(|child| !child.is_kept())
 					.map(|child| (child, button_ancestor)),
 			);
 		}
@@ -348,7 +469,10 @@ impl Element {
 	}
 
 	/// The control and accessibility checks for one element.
-	#[allow(clippy::too_many_lines)]
+	///
+	/// Every element of every frame passes through here, so the rules for
+	/// particular kinds and media props sit behind one test: a plain `View`
+	/// or `Text` meets only the rules that apply to any element.
 	fn check<'a>(
 		&'a self,
 		button_ancestor: Option<NativeKind>,
@@ -363,29 +487,77 @@ impl Element {
 		}
 
 		if let Some(container) = button_ancestor
-			&& (matches!(
-				self.kind,
-				NativeKind::Button
-					| NativeKind::Pressable
-					| NativeKind::ScrollView
-					| NativeKind::TextInput
-					| NativeKind::TextArea
-					| NativeKind::PasswordInput
-					| NativeKind::CanvistEditor
-					| NativeKind::Switch
-					| NativeKind::Checkbox
-					| NativeKind::Radio
-					| NativeKind::Slider
-			) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
-				|| self.classes.may_scroll()
-				|| (container == NativeKind::Pressable
-					&& (!self.handlers.is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
+			&& self.interrupts_button(container)
 		{
 			return Err(ControlTreeError::InteractiveDescendant {
 				container,
 				descendant: self.kind,
 			});
 		}
+
+		// Most elements set no rarely set prop, and one check covers them.
+		let rare = self.props.rare.get_if_set();
+
+		if has_own_rules(self.kind) || rare.is_some_and(|_| self.props.has_media()) {
+			self.check_kind()?;
+		}
+
+		if rare
+			.and_then(|rare| rare.scroll_offset)
+			.is_some_and(|offset| !offset.is_finite())
+		{
+			return Err(ControlTreeError::InvalidScrollOffset);
+		}
+
+		if self.props.aria.is_some() || rare.is_some_and(|rare| rare.overlay.is_some()) {
+			self.validate_aria(id_refs)?;
+		}
+
+		if self.kind == NativeKind::Radio {
+			let group = self
+				.props
+				.radio_group
+				.as_ref()
+				.ok_or(ControlTreeError::MissingRadioGroup)?;
+
+			if self.props.checked == Some(true) && !selected_groups.insert(group.name()) {
+				return Err(ControlTreeError::MultipleSelectedRadio {
+					group: group.name().to_owned(),
+				});
+			}
+		}
+
+		Ok(())
+	}
+
+	/// Whether this element may not sit inside a `container` button: it is
+	/// interactive or scrolls itself.
+	#[inline(never)]
+	fn interrupts_button(&self, container: NativeKind) -> bool {
+		(matches!(
+			self.kind,
+			NativeKind::Button
+				| NativeKind::Pressable
+				| NativeKind::ScrollView
+				| NativeKind::TextInput
+				| NativeKind::TextArea
+				| NativeKind::PasswordInput
+				| NativeKind::CanvistEditor
+				| NativeKind::Switch
+				| NativeKind::Checkbox
+				| NativeKind::Radio
+				| NativeKind::Slider
+		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
+			|| self.classes.may_scroll()
+			|| (container == NativeKind::Pressable
+				&& (!self.handlers.is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
+	}
+
+	/// The rules for kinds with rules of their own, and for media props on
+	/// any kind.
+	#[inline(never)]
+	fn check_kind(&self) -> Result<(), crate::controls::ControlTreeError> {
+		use crate::controls::ControlTreeError;
 
 		if self.kind == NativeKind::Pressable && !self.props.names_itself() {
 			return Err(ControlTreeError::MissingPressableLabel);
@@ -523,32 +695,6 @@ impl Element {
 			return Err(ControlTreeError::MultilineTextInput { kind: self.kind });
 		}
 
-		if self
-			.props
-			.scroll_offset
-			.is_some_and(|offset| !offset.is_finite())
-		{
-			return Err(ControlTreeError::InvalidScrollOffset);
-		}
-
-		if self.props.aria.is_some() || self.props.overlay.is_some() {
-			self.validate_aria(id_refs)?;
-		}
-
-		if self.kind == NativeKind::Radio {
-			let group = self
-				.props
-				.radio_group
-				.as_ref()
-				.ok_or(ControlTreeError::MissingRadioGroup)?;
-
-			if self.props.checked == Some(true) && !selected_groups.insert(group.name()) {
-				return Err(ControlTreeError::MultipleSelectedRadio {
-					group: group.name().to_owned(),
-				});
-			}
-		}
-
 		Ok(())
 	}
 
@@ -623,6 +769,8 @@ impl Element {
 			gesture: None,
 			bindings: None,
 			region: None,
+			keying: crate::keyed::Keying::default(),
+			memo: None,
 		}
 	}
 
@@ -666,7 +814,8 @@ impl Element {
 	/// still shows the text read when the element was built.
 	///
 	/// Writing the signal — from an event, a timer, or a plugin reply —
-	/// rewrites this node. The guest does not rebuild the screen to do it.
+	/// rewrites this node. Neither the guest nor the web renderer rebuilds
+	/// the screen to do it.
 	/// See [`guest::flush`](crate::guest::flush).
 	#[cfg_attr(feature = "devtools", track_caller)]
 	#[must_use]
@@ -922,24 +1071,56 @@ impl Element {
 	/// Panics with a diagnostic for an invalid or unsupported class. Use
 	/// [`Self::try_class`] when classes come from dynamic input.
 	#[must_use]
-	pub fn class(self, classes: impl AsRef<str>) -> Self {
-		self.try_class(classes)
-			.unwrap_or_else(|error| panic!("invalid leptoskit class: {error}"))
+	pub fn class(mut self, classes: impl AsRef<str>) -> Self {
+		// Parsing borrows the element, so it moves once, to the caller,
+		// rather than through a `Result` as well.
+		match self.parse_classes(classes.as_ref()) {
+			Ok(parsed) => {
+				self.classes = parsed;
+				self
+			}
+			Err(error) => invalid_class(&error),
+		}
 	}
 
 	/// Appends utilities, returning a diagnostic before any rendering occurs.
 	pub fn try_class(mut self, classes: impl AsRef<str>) -> Result<Self, ClassError> {
+		match self.parse_classes(classes.as_ref()) {
+			Ok(parsed) => {
+				self.classes = parsed;
+				Ok(self)
+			}
+			Err(error) => Err(discard(self, error)),
+		}
+	}
+
+	/// Appends utilities in place, as [`Self::try_class`] does, to an element
+	/// that is already where it will stay. Elements are large: a host that
+	/// builds them from another tree saves moving each one through the
+	/// builder and a `Result`.
+	///
+	/// # Errors
+	///
+	/// Returns why a class is invalid, leaving the element's classes as they
+	/// were.
+	pub fn try_add_class(&mut self, classes: impl AsRef<str>) -> Result<(), ClassError> {
+		self.classes = self.parse_classes(classes.as_ref())?;
+		Ok(())
+	}
+
+	/// The element's classes with `classes` appended, or why they are invalid.
+	fn parse_classes(&self, classes: &str) -> Result<Tailwind, ClassError> {
 		// Most elements get one class string; joining strings without
 		// `format!` matters inside the native guest's interpreter, where
 		// formatting cost more than the cached parse itself.
 		let existing = self.classes.classes();
 		let parsed = if existing.is_empty() {
-			Tailwind::parse(classes.as_ref())?
+			Tailwind::parse(classes)?
 		} else {
-			let mut combined = String::with_capacity(existing.len() + 1 + classes.as_ref().len());
+			let mut combined = String::with_capacity(existing.len() + 1 + classes.len());
 			combined.push_str(existing);
 			combined.push(' ');
-			combined.push_str(classes.as_ref());
+			combined.push_str(classes);
 			Tailwind::parse(&combined)?
 		};
 
@@ -958,8 +1139,7 @@ impl Element {
 			});
 		}
 
-		self.classes = parsed;
-		Ok(self)
+		Ok(parsed)
 	}
 
 	/// The parsed utility program shared by native and web rendering.
@@ -1113,8 +1293,13 @@ impl Element {
 		// Native backends paint fixed colors; `currentColor` becomes the text
 		// color this element inherited or set, else CSS's initial black. The
 		// web keeps the keyword and lets CSS resolve it.
-		if let Some(drawing) = &mut props.drawing {
-			drawing.resolve_current_color(props.color.unwrap_or(Color::rgba(0, 0, 0, 255)));
+		let current_color = props.color.unwrap_or(Color::rgba(0, 0, 0, 255));
+		if let Some(drawing) = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.drawing.as_mut())
+		{
+			drawing.resolve_current_color(current_color);
 		}
 
 		if let Some(overlay) = &props.overlay {
@@ -1192,6 +1377,8 @@ impl Element {
 			gesture: self.gesture.clone(),
 			bindings: self.bindings.clone(),
 			region: self.region.clone(),
+			keying: self.keying,
+			memo: self.memo,
 		}
 	}
 
@@ -1210,10 +1397,12 @@ impl Element {
 			|| (previous.hidden == Some(true)) != (next.hidden == Some(true))
 	}
 
-	/// Replaces everything about this element but its children.
-	pub(crate) fn replace_own(&mut self, mut next: Self) {
-		next.children = std::mem::take(&mut self.children);
-		*self = next;
+	/// Replaces everything about this element but its children with
+	/// `next`'s, leaving `next` what this element was, without its children.
+	/// Elements are large, so the two swap in place.
+	pub(crate) fn replace_own(&mut self, next: &mut Self) {
+		std::mem::swap(&mut self.children, &mut next.children);
+		std::mem::swap(self, next);
 	}
 
 	/// Folds relationships, radio set positions, and live-region text into
@@ -1479,6 +1668,491 @@ impl Element {
 			.extra
 			.insert(NativeProps::TEST_ID.to_owned(), PropValue::Str(id.into()));
 		self
+	}
+
+	/// Says the app draws this control's focus indicator itself, so the
+	/// platform draws no focus ring of its own: the web sets `outline: none`,
+	/// macOS turns off the field's or button's focus ring, iOS its focus
+	/// effect, and Android its default focus highlight.
+	///
+	/// Set it only on a control that has a drawn indicator to replace the
+	/// ring: a child marked with [`focus_indicator`](Self::focus_indicator)
+	/// that the app shows while the control has focus. Without one, keyboard
+	/// users lose the only sign of where they are.
+	///
+	/// ```
+	/// use leptoskit_native::components::TextInput;
+	///
+	/// let field = TextInput().aria_label("Email").draws_own_focus();
+	/// assert!(field.props.draws_own_focus());
+	/// ```
+	#[must_use]
+	pub fn draws_own_focus(mut self) -> Self {
+		self.props.extra.insert(
+			NativeProps::FOCUS_RING.to_owned(),
+			PropValue::Str("drawn".to_owned()),
+		);
+		self
+	}
+
+	/// Marks this element as a control's drawn focus indicator, which the
+	/// web shows only while focus is where `shows` says.
+	///
+	/// A [`FocusIndicator::WhileFocused`] indicator is a direct child of the
+	/// frame that holds a text field and shows while focus is inside that
+	/// frame (CSS `:focus-within`). A [`FocusIndicator::WhileFocusVisible`]
+	/// one sits anywhere inside a pressable control and shows while the
+	/// control has keyboard focus (CSS `:focus-visible`), not after a click.
+	/// Pair the control with [`draws_own_focus`](Self::draws_own_focus).
+	/// Native hosts keep no
+	/// focus state of their own, so the app also shows the indicator only
+	/// while the control reports [`NativeEvent::Focus`](crate::NativeEvent::Focus)
+	/// and hides it again on [`NativeEvent::Blur`](crate::NativeEvent::Blur).
+	///
+	/// ```
+	/// use leptoskit_native::FocusIndicator;
+	/// use leptoskit_native::components::View;
+	///
+	/// let outline = View().focus_indicator(FocusIndicator::WhileFocused);
+	/// assert_eq!(outline.props.focus_indicator(), Some(FocusIndicator::WhileFocused));
+	/// ```
+	#[must_use]
+	pub fn focus_indicator(mut self, shows: crate::FocusIndicator) -> Self {
+		self.props.set_focus_indicator(shows);
+		self
+	}
+
+	/// Names this element among its siblings, so a rebuild that moves it to
+	/// another position keeps its widget and everything inside it.
+	///
+	/// Children are otherwise matched by position: when a list scrolls or
+	/// gains a row at the top, every row after the change is rewritten with
+	/// its neighbour's content. Give each row of a list that moves the key of
+	/// what it shows, such as a database id or an index into the full list,
+	/// and a rebuild sends only the rows that arrived or left. Keys need to be
+	/// unique among siblings; a repeated key builds its element afresh.
+	///
+	/// ```
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let rows = (40..60).map(|index| View().key(index).child(Text(format!("Row {index}"))));
+	/// let list = View().children(rows);
+	/// assert_eq!(list.children.len(), 20);
+	/// ```
+	#[must_use]
+	pub fn key(mut self, key: impl std::hash::Hash) -> Self {
+		self.set_key(key);
+		self
+	}
+
+	/// Gives the element the key [`Self::key`] gives it, in place.
+	pub fn set_key(&mut self, key: impl std::hash::Hash) {
+		self.keying = self.keying.with_key(crate::reactive::hash_key(&key));
+	}
+
+	/// Lets a rebuild hand the widgets of keyed children that left to keyed
+	/// children that arrived, the way a recycling list reuses its cells.
+	///
+	/// A [`VirtualList`] scrolled by one row drops a row at one edge and adds
+	/// one at the other. With this, the row that arrives takes over the
+	/// widgets of the row that left, so the scroll rewrites one row and
+	/// creates nothing. Anything a widget holds besides its properties, such
+	/// as a running animation, goes with it, so use it where rows show
+	/// content rather than keep state.
+	///
+	/// [`VirtualList`]: https://docs.rs/leptoskit_virtual
+	#[must_use]
+	pub fn recycle_children(mut self) -> Self {
+		self.keying = self.keying.with_recycling();
+		self
+	}
+
+	/// The element `build` returns, built only when `deps` changed since the
+	/// screen last showed it.
+	///
+	/// A native app's screen is built again after every event, so a list
+	/// that scrolls by a few points rebuilds every row it shows only to find
+	/// most of them unchanged. Wrapped in `memo`, a row whose dependencies
+	/// match the ones the screen already shows from this call site is
+	/// neither built nor compared: the native guest keeps the widgets it has.
+	/// A row that scrolled in, or whose dependencies changed, is built as
+	/// usual.
+	///
+	/// `deps` must name everything the element shows, and everything its
+	/// handlers read at the moment they are built: a stale dependency shows
+	/// stale content, like a stale dependency list in React's `useMemo`.
+	/// Values bound with [`Element::text_from`] keep following their signals
+	/// in a kept element. Elements that rebuild their own children, such as
+	/// [`For`](crate::reactive::For), are always built.
+	///
+	/// Renderers other than the native guest build the element every time,
+	/// so `memo` changes how much work a frame does, never what it shows.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	///
+	/// let row = |index: usize, title: &str| {
+	/// 	Element::memo((index, title), || Text(format!("{index}. {title}")))
+	/// };
+	/// assert_eq!(row(3, "Mars").props.text.as_deref(), Some("3. Mars"));
+	/// ```
+	#[track_caller]
+	pub fn memo(deps: impl std::hash::Hash, build: impl FnOnce() -> Self) -> Self {
+		let hash = crate::reactive::hash_key(&(memo_site(std::panic::Location::caller()), deps));
+		Self::memo_hashed(hash, build)
+	}
+
+	/// The element `wrap` puts around `child`, built only when `deps` or the
+	/// child changed since the screen last showed it, when `child` comes
+	/// from [`memo`](Self::memo).
+	///
+	/// A wrapper that only places a memoized child, such as a list's row
+	/// container, would otherwise be built and compared on every render while
+	/// its child is kept. Here the wrapper is kept with its child: `deps` must
+	/// name everything the wrapper itself shows, and the child's own
+	/// dependencies stand for the child. A child that is not memoized is
+	/// wrapped every time, as `wrap(child)` would be.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let row = |index: usize, offset: f32| {
+	/// 	let title = Element::memo(index, || Text(format!("Row {index}")));
+	/// 	Element::memo_around(offset.to_bits(), title, |title| View().child(title))
+	/// };
+	/// assert_eq!(
+	/// 	row(3, 40.0).children[0].props.text.as_deref(),
+	/// 	Some("Row 3")
+	/// );
+	/// ```
+	#[track_caller]
+	pub fn memo_around(
+		deps: impl std::hash::Hash,
+		child: Self,
+		wrap: impl FnOnce(Self) -> Self,
+	) -> Self {
+		let Some(inner) = child.memo else {
+			return wrap(child);
+		};
+		let hash = crate::reactive::hash_key(&(
+			memo_site(std::panic::Location::caller()),
+			deps,
+			inner.hash(),
+		));
+
+		// A kept child is a bare stand-in: on a hit, it becomes the
+		// wrapper's stand-in instead of being dropped for a new one.
+		if inner.skipped()
+			&& let Some(node) = crate::memo::skip(Memo::new(hash, false).hash())
+		{
+			let mut kept = child;
+			kept.kind = node.kind;
+			kept.keying = node.keying;
+			kept.memo = Some(Memo::new(hash, true));
+			return kept;
+		}
+
+		Self::memo_hashed(hash, || wrap(child))
+	}
+
+	/// The element, kept whole with its children when `deps` and every child
+	/// are unchanged since the screen last showed it, when every child comes
+	/// from [`memo`](Self::memo) or [`memo_around`](Self::memo_around).
+	///
+	/// A list whose rows are all memoized still builds the list itself and
+	/// hands the native guest a stand-in per row to match, on every render.
+	/// Here, when every row was kept, the list is kept too: the guest neither
+	/// compares it nor walks its rows. `deps` must name everything the
+	/// element itself shows, and the children's own dependencies stand for
+	/// them. With a child that is not memoized, the element is used as it
+	/// is, every time.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let list = View()
+	/// 	.children((0..3).map(|index| Element::memo(index, || Text(format!("Row {index}")))))
+	/// 	.memo_children("rows");
+	/// assert_eq!(list.children[2].props.text.as_deref(), Some("Row 2"));
+	/// ```
+	#[must_use]
+	#[track_caller]
+	pub fn memo_children(mut self, deps: impl std::hash::Hash) -> Self {
+		use std::hash::Hash as _;
+		use std::hash::Hasher as _;
+
+		let mut hasher = crate::hash::FastHasher::default();
+		memo_site(std::panic::Location::caller()).hash(&mut hasher);
+		deps.hash(&mut hasher);
+		let mut skipped = true;
+
+		// One pass checks and hashes the children: the parent is kept for
+		// the children it shows, in order.
+		for child in &self.children {
+			let Some(memo) = child.memo else {
+				return self;
+			};
+			skipped &= memo.skipped();
+			hasher.write_u64(memo.hash());
+		}
+
+		let hash = hasher.finish();
+
+		// Every child stands in for a committed one, so the committed element
+		// already shows them all: keep it in place of this one.
+		if skipped && let Some(node) = crate::memo::skip(Memo::new(hash, false).hash()) {
+			return self.into_stand_in(node, hash);
+		}
+
+		self.memo = Some(Memo::new(hash, false));
+		self
+	}
+
+	/// The stand-in for the committed `node`, dropping the element and the
+	/// stand-ins it holds.
+	#[cold]
+	#[inline(never)]
+	fn into_stand_in(mut self, node: crate::memo::Kept, hash: u64) -> Self {
+		for child in std::mem::take(&mut self.children) {
+			child.discard();
+		}
+
+		let mut kept = Self::new(node.kind);
+		kept.keying = node.keying;
+		kept.memo = Some(Memo::new(hash, true));
+		kept
+	}
+
+	/// Drops a stand-in, skipping its drop glue where
+	/// [`release`](Self::release) can.
+	fn discard(self) {
+		#[cfg(any(target_arch = "wasm32", test))]
+		self.release();
+		#[cfg(not(any(target_arch = "wasm32", test)))]
+		drop(self);
+	}
+
+	/// An element that stands for the committed child with the same key and
+	/// kind, unchanged, inside a [`SourcePatch::Subtree`].
+	///
+	/// A host that patches a committed tree, such as the native shell running
+	/// a wasm guest, puts one in place of each child of a changed list that
+	/// did not change itself: the surface keeps that child's widgets, and
+	/// everything below them, as they are, instead of rebuilding and comparing
+	/// them.
+	///
+	/// [`SourcePatch::Subtree`]: crate::SourcePatch::Subtree
+	pub fn kept(kind: NativeKind, key: impl std::hash::Hash) -> Self {
+		let mut element = Self::new(kind).key(key);
+		element.memo = Some(Memo::new(0, true));
+		element
+	}
+
+	/// Drops the element, skipping its drop glue when it owns nothing on the
+	/// heap, as a stand-in [`memo`](Self::memo) returns does not.
+	///
+	/// A scrolled list drops a stand-in for each row it keeps, every frame.
+	/// Inside the native guest's interpreter the drop glue checked every
+	/// field and called out for the grid style and the children, which cost
+	/// more than these checks; an element that owns nothing has nothing to
+	/// free, so forgetting it is the same as dropping it.
+	#[cfg(any(target_arch = "wasm32", test))]
+	pub(crate) fn release(self) {
+		if self.owns_nothing() {
+			std::mem::forget(self);
+		}
+	}
+
+	/// Whether nothing the element holds is on the heap.
+	///
+	/// Destructured in full, so a new field cannot be left out, and each
+	/// field taken as owning nothing is checked to have no drop glue.
+	#[cfg(any(target_arch = "wasm32", test))]
+	fn owns_nothing(&self) -> bool {
+		/// Holds at compile time that each field's type frees nothing when
+		/// dropped.
+		macro_rules! frees_nothing {
+			($($field:expr),* $(,)?) => {
+				$(frees_nothing($field);)*
+			};
+		}
+
+		const fn frees_nothing<T>(_: &T) {
+			const { assert!(!std::mem::needs_drop::<T>()) }
+		}
+
+		let Self {
+			kind,
+			style,
+			props,
+			children,
+			#[cfg(feature = "devtools")]
+			source,
+			#[cfg(feature = "devtools")]
+			component,
+			#[cfg(feature = "devtools")]
+			applied,
+			classes,
+			handlers,
+			gesture,
+			bindings,
+			region,
+			keying,
+			memo,
+		} = self;
+		let Style {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = style;
+		let NativeProps {
+			text,
+			source: media_source,
+			color,
+			background,
+			enabled,
+			accessibility_label,
+			aria,
+			id,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			direction: text_direction,
+			rare,
+		} = props;
+
+		frees_nothing!(
+			kind,
+			keying,
+			memo,
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			color,
+			background,
+			enabled,
+			corner_radius,
+			border_width,
+			border_color,
+			opacity,
+			hidden,
+			clip,
+			font_size,
+			font_weight,
+			line_height,
+			italic,
+			font_family,
+			text_align,
+			text_direction
+		);
+		#[cfg(feature = "devtools")]
+		frees_nothing!(source, component);
+
+		#[cfg(feature = "devtools")]
+		let applied = applied.owns_nothing();
+		#[cfg(not(feature = "devtools"))]
+		let applied = true;
+
+		grid.is_none()
+			&& text.is_none()
+			&& media_source.is_none()
+			&& accessibility_label.is_none()
+			&& aria.is_none()
+			&& id.is_none()
+			&& rare.get_if_set().is_none()
+			&& children.capacity() == 0
+			&& classes.owns_nothing()
+			&& handlers.capacity() == 0
+			&& gesture.is_none()
+			&& bindings.is_none()
+			&& region.is_none()
+			&& applied
+	}
+
+	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
+	/// returns, rather than describing an element in full.
+	#[must_use]
+	pub fn is_kept(&self) -> bool {
+		self.memo.is_some_and(Memo::skipped)
+	}
+
+	/// A stand-in for the committed element `hash` names, or the element
+	/// `build` returns, marked to be kept next time.
+	fn memo_hashed(hash: u64, build: impl FnOnce() -> Self) -> Self {
+		let memo = Memo::new(hash, false);
+
+		if let Some(node) = crate::memo::skip(memo.hash()) {
+			let mut kept = Self::new(node.kind);
+			kept.keying = node.keying;
+			kept.memo = Some(Memo::new(hash, true));
+			return kept;
+		}
+
+		let mut element = build();
+		element.memo = Some(memo);
+		element
 	}
 
 	/// Sets the ARIA role, overriding the widget kind's implicit role.
@@ -1789,7 +2463,7 @@ impl Element {
 	/// use leptoskit_native::FocusRequest;
 	/// use leptoskit_native::components::TextInput;
 	///
-	/// # reactive_graph::owner::Owner::new().with(|| {
+	/// # leptoskit_native::reactive::Owner::new().with(|| {
 	/// let to_code = FocusRequest::new();
 	/// let field = TextInput().aria_label("Code").focus_on(&to_code);
 	/// assert_eq!(field.props.focus_request, None);
@@ -1817,7 +2491,7 @@ impl Element {
 	/// use leptoskit_native::ScrollAlign;
 	/// use leptoskit_native::components::Text;
 	///
-	/// # reactive_graph::owner::Owner::new().with(|| {
+	/// # leptoskit_native::reactive::Owner::new().with(|| {
 	/// let to_notice = Reveal::new();
 	/// let notice = Text("Saved.").reveal_on(&to_notice, ScrollAlign::Nearest);
 	/// assert_eq!(notice.props.reveal, None);
@@ -1884,22 +2558,77 @@ impl Element {
 	}
 
 	/// Which keyboard a `TextInput` asks its platform for: `Text` (the
-	/// default), `Email`, `Number`, `Decimal`, `Phone`, `Url`, or `Search`.
+	/// default), `Email`, `Number`, `Decimal`, `Phone`, `Url`, or `Search`;
+	/// or `Date`, `Time`, or `DateTime` for a date or time field.
 	///
-	/// The web gets a matching `type` (`email`, `tel`, `url`, `search`) or,
-	/// where HTML has no type, an `inputmode` (`numeric`, `decimal`). iOS
-	/// and Android shape their keyboards; GTK hints at the field's purpose.
-	/// macOS has no touch keyboard, so the prop does nothing there.
+	/// The web gets a matching `type` (`email`, `tel`, `url`, `search`,
+	/// `date`, `time`, `datetime-local`) or, where HTML has no type, an
+	/// `inputmode` (`numeric`, `decimal`). iOS and Android shape their
+	/// keyboards; GTK hints at the field's purpose. macOS has no touch
+	/// keyboard, so the prop does nothing there.
+	///
+	/// A date or time field without a placeholder takes its format as one,
+	/// such as `YYYY-MM-DD`, which every platform without a picker shows;
+	/// a [`placeholder`](Self::placeholder) of your own replaces it. Bound it
+	/// with [`min`](Self::min) and [`max`](Self::max), and check its value
+	/// with [`Keyboard::check`].
 	///
 	/// ```
 	/// use leptoskit_native::Keyboard;
 	/// use leptoskit_native::components::TextInput;
 	///
 	/// let email = TextInput().keyboard(Keyboard::Email);
+	/// let when = TextInput().keyboard(Keyboard::DateTime);
+	/// assert_eq!(when.props.placeholder.as_deref(), Some("YYYY-MM-DDTHH:MM"));
 	/// ```
 	#[must_use]
 	pub fn keyboard(mut self, keyboard: Keyboard) -> Self {
 		self.props.keyboard = Some(keyboard);
+
+		if self.props.placeholder.is_none()
+			&& let Some(format) = keyboard.date_time_format()
+		{
+			self.props.placeholder = Some(format.to_owned());
+		}
+
+		self
+	}
+
+	/// The earliest value a date or time field offers, in the field's own
+	/// format: `2026-12-02` for a [`Keyboard::Date`], `09:00` for a
+	/// [`Keyboard::Time`], `2026-12-02T09:00` for a [`Keyboard::DateTime`].
+	///
+	/// The web passes it to the browser's picker as `min`. Other platforms
+	/// show a text field and don't enforce it, so check the value with
+	/// [`Keyboard::check`] everywhere. A bound in another shape, or on any
+	/// other keyboard, is ignored.
+	///
+	/// ```
+	/// use leptoskit_native::Keyboard;
+	/// use leptoskit_native::components::TextInput;
+	///
+	/// let when = TextInput()
+	/// 	.keyboard(Keyboard::DateTime)
+	/// 	.min("2026-12-02T09:00")
+	/// 	.max("2026-12-31T23:59");
+	/// assert_eq!(when.props.min(), Some("2026-12-02T09:00"));
+	/// ```
+	#[must_use]
+	pub fn min(mut self, min: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::MIN.to_owned(), PropValue::Str(min.into()));
+		self
+	}
+
+	/// The latest value a date or time field offers, in the field's own
+	/// format. It works as [`min`](Self::min) does, and the web passes it as
+	/// `max`.
+	#[must_use]
+	pub fn max(mut self, max: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::MAX.to_owned(), PropValue::Str(max.into()));
 		self
 	}
 
@@ -2288,13 +3017,16 @@ impl Element {
 	#[must_use]
 	pub fn children(mut self, children: impl IntoIterator<Item = Element>) -> Self {
 		let children = children.into_iter();
-		// Growing the list moves every element already in it, and elements
-		// are large; reserving once spares that, above all in the guest's
-		// interpreter.
-		self.children.reserve(children.size_hint().0);
 
-		for child in children {
-			self.push_child(child);
+		if matches!(self.kind, NativeKind::Text | NativeKind::Button) {
+			for child in children {
+				self.push_child_text_or_button(child);
+			}
+		} else {
+			// Elements are large, so each move costs: extending writes every
+			// child straight into the list, reserved once, instead of moving
+			// it through a push.
+			self.children.extend(children);
 		}
 
 		self
@@ -2364,14 +3096,12 @@ impl Element {
 	/// dismissed this way, only by something inside it.
 	#[must_use]
 	pub fn on_dismiss(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Dismiss, move |event| {
-			match event {
-				NativeEvent::Dismiss => {
-					handler();
-					crate::EventOutcome::Handled
-				}
-				_ => crate::EventOutcome::Unhandled,
+		self.on(NativeEventSlot::Dismiss, move |event| match event {
+			NativeEvent::Dismiss => {
+				handler();
+				crate::EventOutcome::Handled
 			}
+			_ => crate::EventOutcome::Unhandled,
 		})
 	}
 
@@ -2419,11 +3149,9 @@ impl Element {
 		self,
 		handler: impl Fn(&crate::KeyPress) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::Key, move |event| {
-			match event {
-				NativeEvent::Key(key) => handler(key),
-				_ => crate::EventOutcome::Unhandled,
-			}
+		self.on(NativeEventSlot::Key, move |event| match event {
+			NativeEvent::Key(key) => handler(key),
+			_ => crate::EventOutcome::Unhandled,
 		})
 	}
 
@@ -2464,8 +3192,43 @@ impl Element {
 	}
 
 	/// The handlers registered on this element.
-	pub(crate) fn handlers(&self) -> &[HandlerEntry] {
+	#[doc(hidden)]
+	#[must_use]
+	pub fn handlers(&self) -> &[HandlerEntry] {
 		&self.handlers
+	}
+
+	/// Expands any deferred reactive regions (`For`, `Show`) into concrete
+	/// children in place.
+	#[doc(hidden)]
+	pub fn expand_regions(&mut self) {
+		if let Some(region) = self.region.take() {
+			self.children = crate::reactive::defer_regions_scope(|| region.render())
+				.into_iter()
+				.map(|(_, child)| child)
+				.collect();
+		}
+
+		for child in &mut self.children {
+			child.expand_regions();
+		}
+	}
+
+	/// The sibling key assigned via [`Element::key`], if any.
+	#[doc(hidden)]
+	#[must_use]
+	pub const fn element_key(&self) -> Option<u64> {
+		match self.keying.key() {
+			Some(key) => Some(key.get()),
+			None => None,
+		}
+	}
+
+	/// The memoization hash assigned via [`Element::memo`], if any.
+	#[doc(hidden)]
+	#[must_use]
+	pub fn memo_hash(&self) -> Option<u64> {
+		self.memo.map(Memo::hash)
 	}
 
 	/// Recognizers for pointers that hit this element.
@@ -2499,6 +3262,30 @@ impl Element {
 /// without cloning `NativeProps` or constructing `NativeProps::default()`.
 fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	let NativeProps {
+		text: _,
+		source,
+		color,
+		background,
+		enabled,
+		accessibility_label,
+		aria,
+		id,
+		corner_radius,
+		border_width,
+		border_color,
+		opacity,
+		hidden,
+		clip,
+		font_size,
+		font_weight,
+		line_height,
+		italic,
+		font_family,
+		text_align,
+		direction,
+		rare,
+	} = props;
+	let crate::props::RareProps {
 		rive,
 		scene3d,
 		video,
@@ -2506,8 +3293,6 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		map,
 		live_photo,
 		canvist_editor,
-		text: _,
-		source,
 		placeholder,
 		autocomplete,
 		keyboard,
@@ -2523,29 +3308,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		progress,
 		running,
 		drawing,
-		color,
-		background,
-		enabled,
-		accessibility_label,
-		aria,
-		id,
-		corner_radius,
-		border_width,
 		border_widths,
-		border_color,
-		opacity,
 		transform,
 		animation,
-		hidden,
-		clip,
-		font_size,
-		font_weight,
-		line_height,
-		italic,
-		font_family,
 		spans,
-		text_align,
-		direction,
 		focused,
 		focus_request,
 		reveal,
@@ -2554,7 +3320,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		motion,
 		appearance,
 		extra,
-	} = props;
+	} = rare.get();
 
 	rive.is_none()
 		&& scene3d.is_none()

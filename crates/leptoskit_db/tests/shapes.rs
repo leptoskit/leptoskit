@@ -582,10 +582,8 @@ async fn nested_rows_can_include_soft_deleted_ones() {
 			.one(&db)
 			.await
 			.unwrap();
-		let handle = || {
-			HandleOnly {
-				handle: "ada".into(),
-			}
+		let handle = || HandleOnly {
+			handle: "ada".into(),
 		};
 		assert_eq!(
 			archive,
@@ -680,24 +678,22 @@ async fn every_column_type_survives_a_nested_row() {
 			.unwrap();
 		let expected: Vec<PostEverything> = [first, second]
 			.into_iter()
-			.map(|post| {
-				PostEverything {
-					id: post.id,
-					author_id: post.author_id,
-					editor_id: post.editor_id,
-					title: post.title,
-					published: post.published,
-					score: post.score,
-					rank: post.rank,
-					views: post.views,
-					cover: post.cover,
-					meta: post.meta,
-					day: post.day,
-					kind: post.kind,
-					slug: post.slug,
-					created_at: post.created_at,
-					deleted_at: post.deleted_at,
-				}
+			.map(|post| PostEverything {
+				id: post.id,
+				author_id: post.author_id,
+				editor_id: post.editor_id,
+				title: post.title,
+				published: post.published,
+				score: post.score,
+				rank: post.rank,
+				views: post.views,
+				cover: post.cover,
+				meta: post.meta,
+				day: post.day,
+				kind: post.kind,
+				slug: post.slug,
+				created_at: post.created_at,
+				deleted_at: post.deleted_at,
 			})
 			.collect();
 		assert_eq!(everything.posts, expected);
@@ -738,12 +734,10 @@ async fn nested_rows_correlate_with_their_own_parent_at_every_depth() {
 			.await
 			.unwrap();
 		let leaf = |body: &str| Leaf { body: body.into() };
-		let reply = |body: &str, parent: &str, replies: &[&str]| {
-			Reply {
-				body: body.into(),
-				replies: replies.iter().map(|body| leaf(body)).collect(),
-				parent: Some(leaf(parent)),
-			}
+		let reply = |body: &str, parent: &str, replies: &[&str]| Reply {
+			body: body.into(),
+			replies: replies.iter().map(|body| leaf(body)).collect(),
+			parent: Some(leaf(parent)),
 		};
 		assert_eq!(
 			threads,
@@ -770,14 +764,12 @@ async fn bypassing_policies_reaches_every_nested_row() {
 	on_both(async |db| {
 		let ada = author(&db, "ada").await;
 		post(&db, &ada, "Draft", false, 1).await;
-		let card = |db: Db| {
-			async move {
-				Author::query()
-					.shape::<ProfileCard>()
-					.one(&db)
-					.await
-					.unwrap()
-			}
+		let card = |db: Db| async move {
+			Author::query()
+				.shape::<ProfileCard>()
+				.one(&db)
+				.await
+				.unwrap()
 		};
 
 		assert_eq!(card(db.clone()).await.post_count, 0);
@@ -958,18 +950,14 @@ async fn agrees_with_the_model(db: &Db, spec: Spec) -> Result<(), TestCaseError>
 				posts: posts.len() as i64,
 				listed: posts
 					.into_iter()
-					.map(|(post, tags)| {
-						ModelPost {
-							rank: i16::try_from(post).unwrap(),
-							tags: tags
-								.into_iter()
-								.map(|tag| {
-									TagName {
-										name: format!("tag {tag}"),
-									}
-								})
-								.collect(),
-						}
+					.map(|(post, tags)| ModelPost {
+						rank: i16::try_from(post).unwrap(),
+						tags: tags
+							.into_iter()
+							.map(|tag| TagName {
+								name: format!("tag {tag}"),
+							})
+							.collect(),
 					})
 					.collect(),
 			}

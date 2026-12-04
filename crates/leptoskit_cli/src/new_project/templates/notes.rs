@@ -176,12 +176,10 @@ impl Notes {
 				View()
 					.class("flex-row items-center gap-2")
 					.child(
-						Text(move || {
-							match list.data() {
-								Some(notes) if notes.len() == 1 => "1 note".to_owned(),
-								Some(notes) => format!("{} notes", notes.len()),
-								None => "Notes".to_owned(),
-							}
+						Text(move || match list.data() {
+							Some(notes) if notes.len() == 1 => "1 note".to_owned(),
+							Some(notes) => format!("{} notes", notes.len()),
+							None => "Notes".to_owned(),
 						})
 						.class("flex-1 text-sm text-slate-300"),
 					)

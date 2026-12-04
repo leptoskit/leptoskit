@@ -82,32 +82,24 @@ pub enum VectorError {
 impl fmt::Display for VectorError {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::ViewBox => {
-				formatter.write_str(
-					"a view box needs finite coordinates and a positive, finite width and height",
-				)
-			}
+			Self::ViewBox => formatter.write_str(
+				"a view box needs finite coordinates and a positive, finite width and height",
+			),
 			Self::StrokeWidth => formatter.write_str("a stroke width must be finite and positive"),
 			Self::MiterLimit => formatter.write_str("a miter limit must be finite and at least 1"),
-			Self::DashArray => {
-				formatter.write_str(
-					"dash lengths must be finite and non-negative, and the dash offset finite",
-				)
-			}
+			Self::DashArray => formatter.write_str(
+				"dash lengths must be finite and non-negative, and the dash offset finite",
+			),
 			Self::NonFiniteCoordinate => formatter.write_str("path coordinates must be finite"),
-			Self::ShapeSize => {
-				formatter.write_str(
-					"shapes need finite coordinates and finite, non-negative sizes and radii",
-				)
-			}
+			Self::ShapeSize => formatter.write_str(
+				"shapes need finite coordinates and finite, non-negative sizes and radii",
+			),
 			Self::MissingMoveTo => formatter.write_str("path data must start with a move-to (M)"),
 			Self::PathData { offset } => write!(formatter, "invalid path data at byte {offset}"),
-			Self::Transform => {
-				formatter.write_str(
-					"a transform list must use matrix, translate, scale, rotate, skewX, or skewY \
+			Self::Transform => formatter.write_str(
+				"a transform list must use matrix, translate, scale, rotate, skewX, or skewY \
 					 with finite arguments",
-				)
-			}
+			),
 		}
 	}
 }
@@ -175,11 +167,9 @@ impl<'de> serde::Deserialize<'de> for Paint {
 			Wire::Color(packed) => Ok(Self::Color(Color(packed))),
 
 			Wire::Keyword(keyword) if keyword == "current_color" => Ok(Self::CurrentColor),
-			Wire::Keyword(other) => {
-				Err(serde::de::Error::custom(format!(
-					"unknown paint `{other}`: expected a packed color or `current_color`"
-				)))
-			}
+			Wire::Keyword(other) => Err(serde::de::Error::custom(format!(
+				"unknown paint `{other}`: expected a packed color or `current_color`"
+			))),
 		}
 	}
 }
@@ -884,10 +874,8 @@ impl serde::Serialize for Drawing {
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Drawing {
 	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		DrawingBody::deserialize(deserializer).map(|body| {
-			Self {
-				body: Arc::new(body),
-			}
+		DrawingBody::deserialize(deserializer).map(|body| Self {
+			body: Arc::new(body),
 		})
 	}
 }

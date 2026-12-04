@@ -1227,18 +1227,16 @@ fn all_hosts_loopback(config: &tokio_postgres::Config) -> bool {
 	if hosts.is_empty() {
 		return false;
 	}
-	hosts.iter().all(|host| {
-		match host {
-			tokio_postgres::config::Host::Tcp(name) => {
-				let trimmed = name.trim_matches(['[', ']']);
-				trimmed.eq_ignore_ascii_case("localhost")
-					|| trimmed
-						.parse::<std::net::IpAddr>()
-						.is_ok_and(|ip| ip.is_loopback())
-			}
-			#[cfg(unix)]
-			tokio_postgres::config::Host::Unix(_) => true,
+	hosts.iter().all(|host| match host {
+		tokio_postgres::config::Host::Tcp(name) => {
+			let trimmed = name.trim_matches(['[', ']']);
+			trimmed.eq_ignore_ascii_case("localhost")
+				|| trimmed
+					.parse::<std::net::IpAddr>()
+					.is_ok_and(|ip| ip.is_loopback())
 		}
+		#[cfg(unix)]
+		tokio_postgres::config::Host::Unix(_) => true,
 	})
 }
 

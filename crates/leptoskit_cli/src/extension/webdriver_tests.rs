@@ -173,13 +173,11 @@ fn fake_webdriver(listener: &std::net::TcpListener, socket: &str) {
 				.unwrap();
 				assert_eq!(uuids, json!({"test@example.com":"test-uuid"}));
 				assert_eq!(
-					caps["moz:firefoxOptions"]["prefs"]
-						["extensions.webextensions.keepUuidOnUninstall"],
+					caps["moz:firefoxOptions"]["prefs"]["extensions.webextensions.keepUuidOnUninstall"],
 					true
 				);
 				assert_eq!(
-					caps["moz:firefoxOptions"]["prefs"]
-						["extensions.webextensions.keepStorageOnUninstall"],
+					caps["moz:firefoxOptions"]["prefs"]["extensions.webextensions.keepStorageOnUninstall"],
 					true
 				);
 				json!({"sessionId":"test", "capabilities":{"webSocketUrl":socket}})

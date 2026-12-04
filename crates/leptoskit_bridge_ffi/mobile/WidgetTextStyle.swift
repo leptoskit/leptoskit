@@ -203,6 +203,8 @@ enum WidgetTextStyle {
         case "phone": .phonePad
         case "url": .URL
         case "search": .webSearch
+        // No picker: the ISO text's digits and separators.
+        case "date", "time", "date_time": .numbersAndPunctuation
         default: .default
         }
     }

@@ -570,6 +570,11 @@
 					"default": 15,
 					"minimum": 0
 				},
+				"account_deletion": {
+					"description": "Whether people may delete their own account, from the account\npage. On by default, as app stores require; administrators can\ndelete accounts either way.",
+					"type": "boolean",
+					"default": true
+				},
 				"app_name": {
 					"description": "The app's name, as emails say it. Defaults to `app.name`.",
 					"type": [
@@ -607,6 +612,17 @@
 					"type": "string",
 					"default": "AUTH_ENCRYPTION_KEYS"
 				},
+				"location_headers": {
+					"description": "The edge network in front of the server whose headers say roughly\nwhere each request came from, for the list of devices. Only name one\nthat always sets them.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthLocationHeaders"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"mail": {
 					"description": "How email is sent.",
 					"$ref": "#/$defs/AuthMailConfig"
@@ -624,6 +640,11 @@
 				"mfa": {
 					"description": "Who must use two-step verification: `optional` lets people choose,\nand `required` asks everyone.",
 					"$ref": "#/$defs/AuthMfa"
+				},
+				"new_sign_in_email": {
+					"description": "Whether a sign-in from a device the account hasn't used, on a\nnetwork it hasn't used, emails the account. On by default.",
+					"type": "boolean",
+					"default": true
 				},
 				"origin": {
 					"description": "The site's origin, such as `https://myapp.com`. State-changing\nrequests from anywhere else are refused. Only `localhost` may use\nplain `http`.",
@@ -656,6 +677,26 @@
 				}
 			},
 			"additionalProperties": false
+		},
+		"AuthEmailTrust": {
+			"description": "Which of a sign-in provider's addresses count as the person's own.",
+			"oneOf": [
+				{
+					"description": "Only addresses it hosts itself and says it checked: Gmail and Google\nWorkspace addresses at Google, iCloud and Hide My Email addresses at\nApple. Only `google` and `apple` have this.",
+					"type": "string",
+					"const": "authoritative"
+				},
+				{
+					"description": "Any address it says it checked, with its `email_verified` flag (or\nMicrosoft's `xms_edov`), even one it checked only when the account\nwas made.",
+					"type": "string",
+					"const": "verified"
+				},
+				{
+					"description": "None.",
+					"type": "string",
+					"const": "never"
+				}
+			]
 		},
 		"AuthIdpConfig": {
 			"description": "\"Sign in with your app\", through `leptoskit::idp`: an OAuth 2.1 and\nOpenID Connect provider, so other apps sign people in with yours. The\nscopes and claims it offers come from the app's code; this table holds\nwhere its pages are and how long its tokens last.",
@@ -762,6 +803,26 @@
 			},
 			"additionalProperties": false
 		},
+		"AuthLocationHeaders": {
+			"description": "An edge network whose headers say roughly where a request came from.",
+			"oneOf": [
+				{
+					"description": "Cloudflare's `cf-ipcity` (from its \"Add visitor location headers\"\nmanaged transform) and `cf-ipcountry`.",
+					"type": "string",
+					"const": "cloudflare"
+				},
+				{
+					"description": "Vercel's `x-vercel-ip-city` and `x-vercel-ip-country`.",
+					"type": "string",
+					"const": "vercel"
+				},
+				{
+					"description": "Amazon's `cloudfront-viewer-city` and\n`cloudfront-viewer-country`, once an origin request policy includes\nthem.",
+					"type": "string",
+					"const": "cloudfront"
+				}
+			]
+		},
 		"AuthMailConfig": {
 			"description": "How sign-in email is sent: over SMTP, or as a signed webhook to a URL\nyou control. With neither, development keeps email in a mailbox at\n`/_leptoskit/mail`, and a release build refuses to start.",
 			"type": "object",
@@ -857,6 +918,17 @@
 					"type": [
 						"string",
 						"null"
+					]
+				},
+				"email_trust": {
+					"description": "Which of its addresses count as the person's own, joining a new\naccount already confirmed; any other is confirmed with a code first.\nDefaults to `authoritative` for Google and Apple, and `never` for\nevery other provider.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthEmailTrust"
+						},
+						{
+							"type": "null"
+						}
 					]
 				},
 				"issuer": {
@@ -1055,7 +1127,7 @@
 					"default": null
 				},
 				"optimize": {
-					"description": "How hard release builds optimize the wasm client for size.",
+					"description": "How hard release builds optimize the wasm client for size. A native\napp's guest compiles for speed whatever this says, because the\ninterpreter that runs it executes size-optimized code far slower.",
 					"$ref": "#/$defs/Optimize",
 					"default": "fast"
 				},
@@ -2381,9 +2453,9 @@
 					}
 				},
 				"rustfmt_toolchain": {
-					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`nightly` by default, so unstable `rustfmt.toml` options apply,\n`stable`, or any installed rustup toolchain name.",
+					"description": "The rustfmt toolchain that formats the Rust around and inside markup:\n`stable` by default, or any installed rustup toolchain name.",
 					"type": "string",
-					"default": "nightly"
+					"default": "stable"
 				}
 			},
 			"additionalProperties": false
@@ -2719,12 +2791,12 @@
 			},
 			"additionalProperties": false
 		},
-		"InfraAnalytics": {
+		"InfraApm": {
 			"description": "Bounded, in-process route metrics. Requires the application's `apm`\nfeature and the `LeptosKit` server entrypoint (or an explicit Axum mount).",
 			"type": "object",
 			"properties": {
 				"browser_routes": {
-					"description": "Explicit app route templates accepted from the browser SDK. Empty\ndisables browser ingestion without disabling backend analytics.",
+					"description": "Explicit app route templates accepted from the browser SDK. Empty\ndisables browser ingestion without disabling backend metrics.",
 					"type": "array",
 					"default": [],
 					"items": {
@@ -2972,15 +3044,27 @@
 			"type": "object",
 			"properties": {
 				"analytics": {
+					"description": "The old name of `apm`, accepted with a warning until the next\nrelease. Rename the table to `[infra.plugins.apm]`.",
 					"anyOf": [
 						{
-							"$ref": "#/$defs/InfraAnalytics"
+							"$ref": "#/$defs/InfraApm"
 						},
 						{
 							"type": "null"
 						}
 					],
-					"default": null
+					"deprecated": true
+				},
+				"apm": {
+					"description": "Route metrics and request correlation in the app's own process.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/InfraApm"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false
@@ -3235,7 +3319,7 @@
 			"additionalProperties": false
 		},
 		"LintConfig": {
-			"description": "What `leptoskit lint` checks, from the `[lint]` table.\n\n```toml\n[lint]\nmarkup = \"view\"\nexclude = [\"tests/fixtures/**\"]\n\n[lint.rules]\ncomponent_attribute = \"deny\"\n```",
+			"description": "What `leptoskit lint` checks, from the `[lint]` table.\n\n```toml\n[lint]\nmarkup = \"builder\"\nexclude = [\"tests/fixtures/**\"]\n\n[lint.rules]\ncomponent_attribute = \"deny\"\n```",
 			"type": "object",
 			"properties": {
 				"clippy": {
@@ -3254,7 +3338,7 @@
 				"markup": {
 					"description": "How the project writes component trees.",
 					"$ref": "#/$defs/MarkupStyle",
-					"default": "view"
+					"default": "builder"
 				},
 				"rules": {
 					"description": "The level each rule reports at.",
@@ -3525,9 +3609,7 @@
 				"plugins": {
 					"description": "Versioned optional infrastructure capabilities. No plugin executes\narbitrary downloaded code or gets provider credentials at runtime.",
 					"$ref": "#/$defs/InfraPlugins",
-					"default": {
-						"analytics": null
-					}
+					"default": {}
 				},
 				"postgres": {
 					"description": "The managed Postgres server's connection limit, and the pool size the\napp's server opens, for the connection budget `lk infra plan` and\n`lk doctor` check.",
@@ -3618,7 +3700,7 @@
 			"description": "How a project writes its component trees.",
 			"oneOf": [
 				{
-					"description": "Markup in `view!`: `view! { <Text class=\"p-4\">\"Hi\"</Text> }`.",
+					"description": "Legacy markup in `view!` (kept for backwards-compatible config parsing).",
 					"type": "string",
 					"const": "view"
 				},

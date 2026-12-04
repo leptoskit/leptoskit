@@ -22,5 +22,5 @@ pub fn navigator() -> Tabs<Route> {
 /// Frames the selected tab's page.
 #[component]
 pub fn Layout(children: Children) -> Element {
-	view! { <View class="flex-1">{children}</View> }
+	View().class("flex-1").children(children)
 }

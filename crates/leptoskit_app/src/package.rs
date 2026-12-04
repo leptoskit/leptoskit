@@ -68,24 +68,28 @@ fn main() -> Result<()> {
 }
 
 /// Runs `leptoskit build --platform web` for the project in `project`,
-/// writing the site into `out`. The website's release client also builds
-/// the standard library for size, using the pinned toolchain's Rust sources.
-fn web_build(
-	cli: &Path,
-	project: &Path,
-	out: &Path,
-	release: bool,
-	optimize_std: bool,
-) -> Result<()> {
+/// writing the site into `out`.
+///
+/// The website's own client (`site`) is built with unstable compiler
+/// options on the pinned stable toolchain: its `leptoskit.toml` passes
+/// `-Z` rustflags that keep its first load under budget, and its release
+/// build also builds the standard library for size from the toolchain's
+/// Rust sources. `RUSTC_BOOTSTRAP` lets stable rustc and cargo accept both,
+/// for this build only.
+fn web_build(cli: &Path, project: &Path, out: &Path, release: bool, site: bool) -> Result<()> {
 	let mut build = std::process::Command::new(cli);
 	build
 		.current_dir(project)
 		.args(["build", "--platform", "web", "--out"])
 		.arg(out);
 
+	if site {
+		build.env("RUSTC_BOOTSTRAP", "1");
+	}
+
 	if release {
 		build.arg("--release");
-		if optimize_std {
+		if site {
 			build
 				.env("CARGO_UNSTABLE_BUILD_STD", "std,panic_abort")
 				.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size");

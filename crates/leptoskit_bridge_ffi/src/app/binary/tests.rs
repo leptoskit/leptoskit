@@ -82,19 +82,15 @@ impl Reader<'_> {
 
 	fn curve(&mut self) -> Curve {
 		match self.u8() {
-			0 => {
-				Curve::Timing {
-					duration_ms: self.f32(),
-					easing: self.easing(),
-				}
-			}
-			1 => {
-				Curve::Spring(Spring {
-					mass: self.f32(),
-					stiffness: self.f32(),
-					damping: self.f32(),
-				})
-			}
+			0 => Curve::Timing {
+				duration_ms: self.f32(),
+				easing: self.easing(),
+			},
+			1 => Curve::Spring(Spring {
+				mass: self.f32(),
+				stiffness: self.f32(),
+				damping: self.f32(),
+			}),
 			tag => panic!("unknown curve {tag}"),
 		}
 	}
@@ -139,12 +135,10 @@ impl Reader<'_> {
 				let alternate = self.u8() != 0;
 				let easing = self.easing();
 				let frames = (0..self.u8())
-					.map(|_| {
-						Keyframe {
-							offset: self.f32(),
-							visual: self.visual(),
-							easing: (self.u8() != 0).then(|| self.easing()),
-						}
+					.map(|_| Keyframe {
+						offset: self.f32(),
+						visual: self.visual(),
+						easing: (self.u8() != 0).then(|| self.easing()),
 					})
 					.collect();
 				Keyframes {
@@ -258,30 +252,28 @@ fn decode(bytes: &[u8]) -> Value {
 	let root = i64::from_le_bytes(reader.take(8).try_into().unwrap());
 	let count = reader.u32();
 	let mutations: Vec<Value> = (0..count)
-		.map(|_| {
-			match reader.u8() {
-				1 => {
-					let id = reader.u32();
-					let len = usize::from(reader.u8());
-					let kind = String::from_utf8(reader.take(len).to_vec()).unwrap();
-					json!({ "Create": { "id": id, "kind": kind, "props": reader.props() } })
-				}
-				2 => json!({ "UpdateProps": { "id": reader.u32(), "props": reader.props() } }),
-				3 => {
-					json!({ "UpdateLayout": {
+		.map(|_| match reader.u8() {
+			1 => {
+				let id = reader.u32();
+				let len = usize::from(reader.u8());
+				let kind = String::from_utf8(reader.take(len).to_vec()).unwrap();
+				json!({ "Create": { "id": id, "kind": kind, "props": reader.props() } })
+			}
+			2 => json!({ "UpdateProps": { "id": reader.u32(), "props": reader.props() } }),
+			3 => {
+				json!({ "UpdateLayout": {
 						"id": reader.u32(), "x": reader.f32(), "y": reader.f32(),
 						"width": reader.f32(), "height": reader.f32(),
 					} })
-				}
-				4 => {
-					json!({ "InsertChild": {
+			}
+			4 => {
+				json!({ "InsertChild": {
 						"parent": reader.u32(), "child": reader.u32(), "index": reader.u32(),
 					} })
-				}
-				5 => json!({ "RemoveChild": { "parent": reader.u32(), "child": reader.u32() } }),
-				6 => json!({ "Delete": { "id": reader.u32() } }),
-				op => panic!("unknown mutation {op}"),
 			}
+			5 => json!({ "RemoveChild": { "parent": reader.u32(), "child": reader.u32() } }),
+			6 => json!({ "Delete": { "id": reader.u32() } }),
+			op => panic!("unknown mutation {op}"),
 		})
 		.collect();
 	assert!(reader.0.is_empty(), "trailing bytes");
@@ -301,8 +293,6 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 	let full = NativeProps {
 		text: Some("Card 7 — ✓".into()),
 		source: Some("file:///image.png".into()),
-		placeholder: Some("Search".into()),
-		value: Some("typed".into()),
 		accessibility_label: Some("Seventh card".into()),
 		color: Some(Color(0x1122_33ff)),
 		background: Some(Color(0xffff_ff00)),
@@ -316,58 +306,68 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 		font_size: Some(13.0),
 		font_weight: Some(FontWeight::Semibold),
 		text_align: Some(TextAlign::End),
-		checked: Some(true),
 		id: Some("card-7".into()),
 		italic: Some(true),
-		scroll_offset: Some(ScrollOffset::new(0.0, 120.5).animated()),
-		transform: Some(
-			Transform::IDENTITY
-				.translated(Offset::percent(-50.0), Offset::points(4.5))
-				.rotated(15.0),
-		),
-		animation: Some(Box::new(Animation {
-			transition: Some(
-				Transition::new(Properties::OPACITY | Properties::TRANSFORM).delay(20.0),
+		rare: leptoskit_native::RareProps {
+			placeholder: Some("Search".into()),
+			value: Some("typed".into()),
+			checked: Some(true),
+			scroll_offset: Some(ScrollOffset::new(0.0, 120.5).animated()),
+			transform: Some(
+				Transform::IDENTITY
+					.translated(Offset::percent(-50.0), Offset::points(4.5))
+					.rotated(15.0),
 			),
-			keyframes: Some(Keyframes::bounce().alternate()),
-			entering: Some(Presence::fade().slide_by(0.0, 16.0)),
-			exiting: Some(Presence::slide(Edge::Left).spring(Spring::SNAPPY)),
-			layout: Some(Curve::spring(Spring::DEFAULT)),
-		})),
+			animation: Some(Box::new(Animation {
+				transition: Some(
+					Transition::new(Properties::OPACITY | Properties::TRANSFORM).delay(20.0),
+				),
+				keyframes: Some(Keyframes::bounce().alternate()),
+				entering: Some(Presence::fade().slide_by(0.0, 16.0)),
+				exiting: Some(Presence::slide(Edge::Left).spring(Spring::SNAPPY)),
+				layout: Some(Curve::spring(Spring::DEFAULT)),
+			})),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	let mutations = vec![
 		Mutation::Create {
 			id: ids[0],
 			kind: NativeKind::ScrollView,
-			props: NativeProps::default(),
+			props: Box::new(NativeProps::default()),
 		},
 		Mutation::Create {
 			id: ids[1],
 			kind: NativeKind::Text,
-			props: full,
+			props: Box::new(full),
 		},
 		Mutation::Create {
 			id: ids[2],
 			kind: NativeKind::Custom("map_view"),
-			props: NativeProps::text("only text"),
+			props: Box::new(NativeProps::text("only text")),
 		},
 		Mutation::Create {
 			id: ids[4],
 			kind: NativeKind::PasswordInput,
-			props: NativeProps {
-				placeholder: Some("Password".into()),
-				autocomplete: Some("new-password".into()),
+			props: Box::new(NativeProps {
+				rare: leptoskit_native::RareProps {
+					placeholder: Some("Password".into()),
+					autocomplete: Some("new-password".into()),
+					..leptoskit_native::RareProps::default()
+				}
+				.into(),
 				..NativeProps::default()
-			},
+			}),
 		},
 		Mutation::UpdateProps {
 			id: ids[2],
-			props: NativeProps {
+			props: Box::new(NativeProps {
 				font_weight: Some(FontWeight::Bold),
 				text_align: Some(TextAlign::Center),
 				..NativeProps::default()
-			},
+			}),
 		},
 		Mutation::UpdateLayout {
 			id: ids[1],
@@ -432,10 +432,14 @@ fn partial_animations_carry_only_their_parts() {
 	let mutations = vec![Mutation::Create {
 		id,
 		kind: NativeKind::View,
-		props: NativeProps {
-			animation: Some(Box::new(animation)),
+		props: Box::new(NativeProps {
+			rare: leptoskit_native::RareProps {
+				animation: Some(Box::new(animation)),
+				..leptoskit_native::RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
-		},
+		}),
 	}];
 	let bytes = encode(Some(id.index()), &mutations, usize::MAX).unwrap();
 
@@ -454,12 +458,12 @@ fn every_weight_and_a_line_height_cross_in_the_binary_transaction() {
 			Mutation::Create {
 				id: yoga.create_node(),
 				kind: NativeKind::Text,
-				props: NativeProps {
+				props: Box::new(NativeProps {
 					font_weight: Some(weight),
 					// Not a typed field: it travels with the other properties.
 					line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
 					..NativeProps::text("Weighed")
-				},
+				}),
 			}
 		})
 		.collect::<Vec<_>>();

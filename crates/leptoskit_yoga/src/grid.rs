@@ -129,13 +129,11 @@ impl AbsoluteAxis {
 			(Some(start), None) => return containing_start + start + self.margin_start,
 			(None, Some(end)) => return self.bounds.end - end - size - self.margin_end,
 			(None, None) => (self.bounds.start, self.bounds.end, self.static_alignment),
-			(Some(start), Some(end)) => {
-				(
-					containing_start + start,
-					self.bounds.end - end,
-					self.alignment,
-				)
-			}
+			(Some(start), Some(end)) => (
+				containing_start + start,
+				self.bounds.end - end,
+				self.alignment,
+			),
 		};
 
 		let free = end - start - self.margin_start - self.margin_end - size;
@@ -283,15 +281,13 @@ impl Yoga {
 		let (flow, absolute) = self.layout_children(node);
 		let mut items: Vec<GridItem> = flow
 			.into_iter()
-			.map(|child| {
-				GridItem {
-					node: child,
-					col_start: 0,
-					col_span: 1,
-					row_start: 0,
-					row_span: 1,
-					margins: resolve_margins(&self.style(child).margin, child_basis.width),
-				}
+			.map(|child| GridItem {
+				node: child,
+				col_start: 0,
+				col_span: 1,
+				row_start: 0,
+				row_span: 1,
+				margins: resolve_margins(&self.style(child).margin, child_basis.width),
 			})
 			.collect();
 		self.place_grid_items(&mut items, &grid);
@@ -407,19 +403,19 @@ impl Yoga {
 				continue;
 			}
 
-			let contribution = BoxMetrics::new(self.style(item.node), Size::new(None, None))
-				.size
-				.width
-				.unwrap_or_else(|| {
-					self.content_size(
-						item.node,
-						Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-						Size::new(None, None),
-						external,
-					)
+			let contribution =
+				BoxMetrics::of(&self.nodes[item.node.0].style, Size::new(None, None))
+					.size
 					.width
-				})
-				+ item.margins.horizontal();
+					.unwrap_or_else(|| {
+						self.content_size(
+							item.node,
+							Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+							Size::new(None, None),
+							external,
+						)
+						.width
+					}) + item.margins.horizontal();
 			columns.contribute(item.col_start, item.col_span, contribution, gap);
 		}
 	}
@@ -441,21 +437,22 @@ impl Yoga {
 			}
 
 			let area_width = spanned_size(column_bases, item.col_start, item.col_span, column_gap);
-			let contribution =
-				BoxMetrics::new(self.style(item.node), Size::new(Some(area_width), None))
-					.size
-					.height
-					.unwrap_or_else(|| {
-						let width = (area_width - item.margins.horizontal()).max(0.0);
-						self.content_size(
-							item.node,
-							Size::new(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
-							Size::new(Some(area_width), None),
-							external,
-						)
-						.height
-					})
-					+ item.margins.vertical();
+			let contribution = BoxMetrics::of(
+				&self.nodes[item.node.0].style,
+				Size::new(Some(area_width), None),
+			)
+			.size
+			.height
+			.unwrap_or_else(|| {
+				let width = (area_width - item.margins.horizontal()).max(0.0);
+				self.content_size(
+					item.node,
+					Size::new(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+					Size::new(Some(area_width), None),
+					external,
+				)
+				.height
+			}) + item.margins.vertical();
 			rows.contribute(item.row_start, item.row_span, contribution, row_gap);
 		}
 	}
@@ -486,7 +483,7 @@ impl Yoga {
 		);
 		let area_y = rows.offsets.get(item.row_start).copied().unwrap_or(0.0);
 		let area_height = spanned_size(&rows.bases, item.row_start, item.row_span, sized.row_gap);
-		let metrics = BoxMetrics::new(&child_style, Size::new(Some(area_width), Some(area_height)));
+		let metrics = BoxMetrics::of(&child_style, Size::new(Some(area_width), Some(area_height)));
 
 		let margins = resolve_margins(&child_style.margin, Some(area_width));
 
@@ -553,16 +550,12 @@ impl Yoga {
 			sized.style.direction,
 		);
 		let x = inner_padding.left
-			+ area_x
-			+ sized.offset.width
-			+ lead_x
-			+ margins.left
+			+ area_x + sized.offset.width
+			+ lead_x + margins.left
 			+ relative.width;
 		let y = inner_padding.top
-			+ area_y
-			+ sized.offset.height
-			+ lead_y
-			+ margins.top
+			+ area_y + sized.offset.height
+			+ lead_y + margins.top
 			+ relative.height;
 		let layout = &mut self.nodes[item.node.0].layout;
 		layout.order = index as u32;
@@ -642,7 +635,7 @@ impl Yoga {
 		let width = (bounds.width.end - bounds.width.start).max(0.0);
 		let height = (bounds.height.end - bounds.height.start).max(0.0);
 		let basis = Size::new(Some(width), Some(height));
-		let metrics = BoxMetrics::new(&style, basis);
+		let metrics = BoxMetrics::of(&style, basis);
 		let margins = resolve_margins(&style.margin, Some(width));
 		let justify = style
 			.grid
@@ -908,12 +901,10 @@ impl AxisTracks {
 				self.intrinsic[index] =
 					matches!(inner.min, TrackSizing::Auto) || container.is_none();
 			}
-			_ => {
-				match inner.max.resolve_base(container) {
-					Some(max) => self.limits[index] = Some(max.max(base)),
-					None => self.intrinsic[index] = true,
-				}
-			}
+			_ => match inner.max.resolve_base(container) {
+				Some(max) => self.limits[index] = Some(max.max(base)),
+				None => self.intrinsic[index] = true,
+			},
 		}
 
 		if matches!(inner.min, TrackSizing::Auto)
@@ -1171,13 +1162,9 @@ fn contains_percentage(track: &TrackSizing) -> bool {
 /// A bounded available size does not make an intrinsic grid axis definite.
 fn intrinsic_available(definite: Option<f32>, available: AvailableSpace) -> AvailableSpace {
 	definite.map_or_else(
-		|| {
-			match available {
-				AvailableSpace::MinContent => AvailableSpace::MinContent,
-				AvailableSpace::Definite(_) | AvailableSpace::MaxContent => {
-					AvailableSpace::MaxContent
-				}
-			}
+		|| match available {
+			AvailableSpace::MinContent => AvailableSpace::MinContent,
+			AvailableSpace::Definite(_) | AvailableSpace::MaxContent => AvailableSpace::MaxContent,
 		},
 		AvailableSpace::Definite,
 	)
@@ -1193,24 +1180,20 @@ fn absolute_lines(
 	explicit: usize,
 	tracks: usize,
 ) -> (Option<usize>, Option<usize>) {
-	let line = |value: GridLine| {
-		match value {
-			GridLine::Line(0) | GridLine::Auto | GridLine::Span(_) => None,
-			GridLine::Line(number) => {
-				let number = i64::from(number).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
-				Some(if number < 0 {
-					explicit as i64 + 1 + number
-				} else {
-					number - 1
-				})
-			}
+	let line = |value: GridLine| match value {
+		GridLine::Line(0) | GridLine::Auto | GridLine::Span(_) => None,
+		GridLine::Line(number) => {
+			let number = i64::from(number).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
+			Some(if number < 0 {
+				explicit as i64 + 1 + number
+			} else {
+				number - 1
+			})
 		}
 	};
-	let span = |value: GridLine| {
-		match value {
-			GridLine::Span(count) => Some(i64::from(count).clamp(1, MAX_GRID_LINE)),
-			GridLine::Line(_) | GridLine::Auto => None,
-		}
+	let span = |value: GridLine| match value {
+		GridLine::Span(count) => Some(i64::from(count).clamp(1, MAX_GRID_LINE)),
+		GridLine::Line(_) | GridLine::Auto => None,
 	};
 
 	let (start, end) = match (line(placement.start), line(placement.end)) {

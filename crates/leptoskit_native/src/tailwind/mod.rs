@@ -86,7 +86,8 @@
 //! <https://tailwindcss.com/docs/styling-with-utility-classes>.
 
 mod declaration;
-pub(crate) mod keyword;
+#[doc(hidden)]
+pub mod keyword;
 mod motion;
 mod palette;
 mod theme;
@@ -96,6 +97,7 @@ mod value;
 use std::cmp::Reverse;
 use std::fmt;
 use std::fmt::Write;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use leptoskit_yoga::Rect;
@@ -135,11 +137,91 @@ const PARSED_LIMIT: usize = 4096;
 /// would let it pin `PARSED_LIMIT` times that much host memory.
 const PARSED_MAX_BYTES: usize = 4096;
 
-thread_local! {
-	/// Parsed class strings, by their exact text.
-	static PARSED: std::cell::RefCell<
-		std::collections::HashMap<Box<str>, Tailwind, crate::hash::FastHash>,
-	> = std::cell::RefCell::new(std::collections::HashMap::default());
+/// How many bits of a class string's hash pick its set of recent slots.
+const RECENT_BITS: u32 = 7;
+
+crate::local::local! {
+	/// Parsed class strings.
+	static PARSED: std::cell::RefCell<ParsedCache> = std::cell::RefCell::new(ParsedCache::new());
+}
+
+/// Parsed class strings, by their exact text, with the recently used ones
+/// in front.
+///
+/// A cached parse inside the native guest's interpreter cost more to find
+/// in the map, hashing every byte and probing, than to hand back, so the
+/// strings an app keeps passing are first looked for in a small table
+/// placed by their length and the bytes at each end, then compared whole.
+struct ParsedCache {
+	by_text: std::collections::HashMap<Rc<str>, Tailwind, crate::hash::FastHash>,
+	/// Two slots per set, the newer first, so two strings that land in the
+	/// same set both stay.
+	recent: [Option<(Rc<str>, Tailwind)>; 2 << RECENT_BITS],
+}
+
+impl ParsedCache {
+	const fn new() -> Self {
+		Self {
+			by_text: std::collections::HashMap::with_hasher(crate::hash::FastHash::new()),
+			recent: [const { None }; 2 << RECENT_BITS],
+		}
+	}
+
+	fn get(&mut self, classes: &str) -> Option<Tailwind> {
+		let set = recent_set(classes);
+
+		for slot in &self.recent[set..set + 2] {
+			if let Some((text, parsed)) = slot
+				&& **text == *classes
+			{
+				return Some(parsed.clone());
+			}
+		}
+
+		let (text, parsed) = self.by_text.get_key_value(classes)?;
+		let parsed = parsed.clone();
+		let text = Rc::clone(text);
+		self.remember(set, (text, parsed.clone()));
+		Some(parsed)
+	}
+
+	fn insert(&mut self, classes: &str, parsed: &Tailwind) {
+		// Generated class strings could grow without bound; starting over
+		// keeps the cache small, and the next render refills it.
+		if self.by_text.len() >= PARSED_LIMIT {
+			self.by_text.clear();
+		}
+
+		let text: Rc<str> = classes.into();
+		self.remember(recent_set(classes), (Rc::clone(&text), parsed.clone()));
+		self.by_text.insert(text, parsed.clone());
+	}
+
+	/// Makes `entry` the newer of its set's two slots, keeping the one it
+	/// displaces as the older.
+	fn remember(&mut self, set: usize, entry: (Rc<str>, Tailwind)) {
+		let newer = self.recent[set].replace(entry);
+		self.recent[set + 1] = newer;
+	}
+}
+
+/// The first of the two [`ParsedCache::recent`] slots for `classes`, from
+/// its length and the bytes at each end: all the hashing a hit needs.
+fn recent_set(classes: &str) -> usize {
+	let bytes = classes.as_bytes();
+	let ends = match (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+		(Some(head), Some(tail)) => {
+			u32::from_le_bytes(*head) ^ u32::from_le_bytes(*tail).rotate_left(16)
+		}
+		_ => bytes
+			.iter()
+			.fold(0, |word, &byte| word << 8 | u32::from(byte)),
+	};
+	// Class strings fit in `PARSED_MAX_BYTES` when cached, and a longer one
+	// only needs some set.
+	#[expect(clippy::cast_possible_truncation, reason = "only mixed into a hash")]
+	let mixed = (ends ^ bytes.len() as u32).wrapping_mul(0x9e37_79b9);
+	((mixed >> (u32::BITS - RECENT_BITS)) as usize) << 1
 }
 
 const FLAG_ACTIVE: u8 = 1 << 0;
@@ -148,6 +230,7 @@ const FLAG_MAY_SCROLL: u8 = 1 << 2;
 const FLAG_VIEWPORT: u8 = 1 << 3;
 const FLAG_SAFE_AREA: u8 = 1 << 4;
 const FLAG_DARK: u8 = 1 << 5;
+const FLAG_ARRANGES: u8 = 1 << 6;
 
 #[derive(Debug, PartialEq)]
 struct TailwindInner {
@@ -163,6 +246,14 @@ struct TailwindInner {
 /// one atomic counter instead of two.
 #[derive(Debug, Clone, Default)]
 pub struct Tailwind(Option<Arc<TailwindInner>>);
+
+impl Tailwind {
+	/// Whether this holds no parsed classes, so dropping it frees nothing.
+	#[cfg(any(target_arch = "wasm32", test))]
+	pub(crate) const fn owns_nothing(&self) -> bool {
+		self.0.is_none()
+	}
+}
 
 impl PartialEq for Tailwind {
 	fn eq(&self, other: &Self) -> bool {
@@ -255,7 +346,7 @@ impl Tailwind {
 		// Apps repeat a small set of class strings across many elements and
 		// every render; parsing is the costly part, especially inside the
 		// native guest's interpreter, so each distinct string parses once.
-		if let Some(parsed) = PARSED.with_borrow(|parsed| parsed.get(classes).cloned()) {
+		if let Some(parsed) = PARSED.with_borrow_mut(|cache| cache.get(classes)) {
 			return Ok(parsed);
 		}
 
@@ -265,15 +356,7 @@ impl Tailwind {
 			return Ok(parsed);
 		}
 
-		PARSED.with_borrow_mut(|cache| {
-			// Generated class strings could grow without bound; starting over
-			// keeps the cache small, and the next render refills it.
-			if cache.len() >= PARSED_LIMIT {
-				cache.clear();
-			}
-
-			cache.insert(classes.into(), parsed.clone());
-		});
+		PARSED.with_borrow_mut(|cache| cache.insert(classes, &parsed));
 		Ok(parsed)
 	}
 
@@ -289,11 +372,9 @@ impl Tailwind {
 		let mut flags = 0u8;
 
 		for token in tokens {
-			let rule = Rule::parse(token).map_err(|reason| {
-				ClassError {
-					class: token.to_owned(),
-					reason,
-				}
+			let rule = Rule::parse(token).map_err(|reason| ClassError {
+				class: token.to_owned(),
+				reason,
 			})?;
 
 			if rule.conditions.active {
@@ -317,6 +398,10 @@ impl Tailwind {
 
 			if rule.declarations.iter().any(Declaration::uses_safe_area) {
 				flags |= FLAG_SAFE_AREA;
+			}
+
+			if rule.declarations.iter().any(Declaration::arranges) {
+				flags |= FLAG_ARRANGES;
 			}
 
 			if rule.declarations.iter().any(|declaration| {
@@ -359,8 +444,9 @@ impl Tailwind {
 
 	/// The first class styling the pressed state, which only pressable
 	/// controls have.
+	#[doc(hidden)]
 	#[inline]
-	pub(crate) fn active_class(&self) -> Option<&str> {
+	pub fn active_class(&self) -> Option<&str> {
 		let inner = self.0.as_deref()?;
 		if inner.flags & FLAG_ACTIVE == 0 {
 			return None;
@@ -396,6 +482,17 @@ impl Tailwind {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_SAFE_AREA != 0)
+	}
+
+	/// Whether any rule, at any breakpoint or state, sets how the element
+	/// arranges what it holds: its display, or a flex or grid container
+	/// property.
+	#[cfg(feature = "web")]
+	#[inline]
+	pub(crate) fn arranges(&self) -> bool {
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
@@ -742,13 +839,12 @@ fn breakpoint(name: &str) -> Option<u16> {
 		"xl" => Some(1280),
 		"2xl" => Some(1536),
 		// An arbitrary width in pixels: `[968px]`.
-		_ => {
-			name.strip_prefix('[')?
-				.strip_suffix("px]")?
-				.parse()
-				.ok()
-				.filter(|width| *width > 0)
-		}
+		_ => name
+			.strip_prefix('[')?
+			.strip_suffix("px]")?
+			.parse()
+			.ok()
+			.filter(|width| *width > 0),
 	}
 }
 
@@ -863,9 +959,12 @@ fn variant(conditions: &Conditions) -> Option<String> {
 
 #[cfg(test)]
 mod cache_tests {
+	use std::sync::Arc;
+
 	use super::PARSED;
 	use super::PARSED_MAX_BYTES;
 	use super::Tailwind;
+	use super::recent_set;
 
 	#[test]
 	fn long_class_strings_parse_without_being_retained() {
@@ -874,9 +973,36 @@ mod cache_tests {
 		assert!(Tailwind::parse(&long).is_ok());
 		assert!(Tailwind::parse(short).is_ok());
 		PARSED.with_borrow(|cache| {
-			assert!(!cache.contains_key(long.as_str()));
-			assert!(cache.contains_key(short));
+			assert!(!cache.by_text.contains_key(long.as_str()));
+			assert!(cache.by_text.contains_key(short));
 		});
+	}
+
+	#[test]
+	fn strings_sharing_a_set_each_find_their_own_parse() {
+		// Same length and ends, so the same set: three of them overflow its
+		// two slots and the oldest is found in the map again.
+		let texts = ["p-1 m-1 p-1", "p-1 m-2 p-1", "p-1 m-3 p-1"];
+		assert_eq!(recent_set(texts[0]), recent_set(texts[1]));
+		assert_eq!(recent_set(texts[0]), recent_set(texts[2]));
+
+		for _ in 0..3 {
+			for (text, margin) in texts.iter().zip(["m-1", "m-2", "m-3"]) {
+				let parsed = Tailwind::parse(text).unwrap();
+				assert_eq!(parsed.classes(), format!("{margin} p-1"));
+				assert_eq!(parsed, Tailwind::parse(&String::from(*text)).unwrap());
+			}
+		}
+	}
+
+	#[test]
+	fn a_recent_hit_hands_back_the_cached_parse() {
+		let first = Tailwind::parse("gap-3 flex-row").unwrap();
+		let again = Tailwind::parse(&String::from("gap-3 flex-row")).unwrap();
+		assert!(first.same_classes(&again));
+		assert!(matches!((&first.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
+		// Short strings hash by every byte.
+		assert_ne!(recent_set("p-1"), recent_set("p-2"));
 	}
 }
 

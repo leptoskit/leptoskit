@@ -172,7 +172,7 @@ pub(crate) async fn publish(
 	cx: &rpc::MutationCx,
 	args: PublishArgs,
 ) -> rpc::Result<PublicationSummary> {
-	let (access, project) = authorize::project(
+	let (mut access, project) = authorize::project(
 		cx.tx(),
 		cx.context(),
 		&args.organization,
@@ -180,6 +180,8 @@ pub(crate) async fn publish(
 		Permission::Publish,
 	)
 	.await?;
+	// A grant past its date decides no limit or cap checked here.
+	super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let stores = checked_stores(&args.stores)?;
 	let environment = environment(cx.tx(), &project, &args.environment).await?;
 	let services = services(cx.context())?;
@@ -456,13 +458,11 @@ pub(crate) async fn credentials(
 
 	match super::config::lease(tx, &services.shipping().vault, &lessee, credentials).await {
 		Ok(values) => Ok(Ok(LeasedSecrets::new(values))),
-		Err(super::config::LeaseError::Missing(missing)) => {
-			Ok(Err(format!(
-				"`{}` no longer has {}; set it again and publish again",
-				environment.name,
-				missing.join(", ")
-			)))
-		}
+		Err(super::config::LeaseError::Missing(missing)) => Ok(Err(format!(
+			"`{}` no longer has {}; set it again and publish again",
+			environment.name,
+			missing.join(", ")
+		))),
 		Err(super::config::LeaseError::Unreadable) => {
 			Ok(Err("the vault couldn't open a store credential; set it \
 			        again, or ask the operator about the vault's keys"

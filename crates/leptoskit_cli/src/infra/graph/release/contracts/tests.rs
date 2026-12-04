@@ -209,11 +209,11 @@ EMPTY = ""
 "#,
 	)
 	.unwrap();
-	let metadata: leptoskit_config::services::ServiceManifest = package["package"]["metadata"]
-		["leptoskit"]["service"]
-		.clone()
-		.try_into()
-		.unwrap();
+	let metadata: leptoskit_config::services::ServiceManifest =
+		package["package"]["metadata"]["leptoskit"]["service"]
+			.clone()
+			.try_into()
+			.unwrap();
 	executable.service.as_mut().unwrap().settings = leptoskit_config::ResolvedService::merge(
 		"play-api",
 		&config.services["play-api"],

@@ -29,6 +29,12 @@ rquickjs = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+# The screen layer also measures its guest compiled for the target, on
+# Wasmtime, everywhere apps could ship it: iOS forbids the executable memory
+# compiled code needs.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+leptoskit_wasm = { workspace = true, features = ["precompile"] }
+
 # rquickjs ships pregenerated QuickJS bindings for desktop targets only; on
 # iOS and Android they are generated at build time, which needs libclang
 # (Xcode's on macOS, the system LLVM on the Android build host).

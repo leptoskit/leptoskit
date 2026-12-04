@@ -124,10 +124,9 @@ impl Swap {
 					.query_selector(r#"[data-testid="how-toggle"][aria-expanded="true"]"#)
 					.ok()
 					.flatten()
-					.is_some()
-				|| document.active_element().is_some_and(|element| {
-					matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA")
-				});
+					.is_some() || document
+				.active_element()
+				.is_some_and(|element| matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA"));
 
 			if busy {
 				return;
@@ -150,12 +149,10 @@ impl Swap {
 
 	/// The page's address, without its query.
 	fn path(&self) -> Option<String> {
-		self.page.with_untracked(|page| {
-			match page {
-				Page::Insight(insight) => Some(insight.path.clone()),
-				Page::Web(_) => Some(crate::pages::web_path()),
-				_ => None,
-			}
+		self.page.with_untracked(|page| match page {
+			Page::Insight(insight) => Some(insight.path.clone()),
+			Page::Web(_) => Some(crate::pages::web_path()),
+			_ => None,
 		})
 	}
 
@@ -219,11 +216,9 @@ impl Swap {
 			};
 
 			let tab = self.workings.ask.get_untracked();
-			let change = self.page.with_untracked(|page| {
-				match page {
-					Page::Insight(before) => mark(&before.drawer, &mut next.drawer, &tab),
-					_ => None,
-				}
+			let change = self.page.with_untracked(|page| match page {
+				Page::Insight(before) => mark(&before.drawer, &mut next.drawer, &tab),
+				_ => None,
 			});
 			let drawer = next.drawer.id.clone();
 			let title = format!(
@@ -281,17 +276,17 @@ pub fn link(link: Element, href: String) -> Element {
 
 /// What a change changed, as the drawer shows it.
 #[derive(Debug, PartialEq, Eq)]
-struct Change {
+pub(crate) struct Change {
 	/// The first station with a changed line.
-	station: String,
+	pub(crate) station: String,
 	/// That line's text, when the person can see it: a line in an Ask tab
 	/// nobody is looking at can't be shown, though its station can.
-	line: Option<String>,
+	pub(crate) line: Option<String>,
 }
 
 impl Change {
 	/// `Ask changed: interval: Interval::Week`.
-	fn status(&self) -> String {
+	pub(crate) fn status(&self) -> String {
 		let Some(line) = &self.line else {
 			return format!("{} changed", self.station);
 		};
@@ -309,7 +304,7 @@ impl Change {
 
 /// Marks the lines of `after` that `before` didn't have, block by block,
 /// and says where the first one is. `tab` is the Ask tab showing.
-fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Change> {
+pub(crate) fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Change> {
 	let mut first: Option<Change> = None;
 
 	for station in &mut after.stations {

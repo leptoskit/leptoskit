@@ -1,0 +1,30 @@
+call_as_app(leptoskit_notifications::Send {
+    idempotency_key: "sync-now".into(),
+    spec: leptoskit_notifications::SendSpec {
+        category: "sync".into(),
+        title: "Sync".into(),
+        body: String::new(),
+        data: Some(r#"{"sync":"inbox"}"#.into()),
+        visible_at: None,
+        expires_at: None,
+        options: leptoskit_notifications::MessageOptions {
+            kind: leptoskit_notifications::MessageKind::Data,
+            priority: Some(leptoskit_notifications::SendPriority::High),
+            image: None,
+            sound: None,
+            badge: None,
+            link: None,
+            collapse_key: None,
+            push_ttl: None,
+            android: None,
+            apple: None,
+            web: None,
+        },
+        variants: std::collections::BTreeMap::new(),
+        local_time: None,
+        label: None,
+    },
+    target: leptoskit_notifications::SendTarget::Topic("devices.sync".into()),
+    validate_only: false,
+})
+.await?

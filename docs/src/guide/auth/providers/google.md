@@ -19,7 +19,7 @@ Lets people sign in with their Google account, including Google Workspace accoun
 
 ## What sign-in gets
 
-Google's OpenID Connect ID token: a stable ID for the person, their name and picture, and their email address with Google's `email_verified` flag. A verified address is stored as the account's; it never signs in to another account that has the same address. leptoskit asks for the `openid`, `email`, and `profile` scopes; set `scopes` in the table to change them.
+Google's OpenID Connect ID token: a stable ID for the person, their name and picture, and their email address with Google's `email_verified` flag. Google vouches for a Gmail address, and for a Google Workspace account's (its token carries `hd`), when it says it checked it, as [Google advises](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): that address joins the account confirmed. Any other address Google checked only once, when the account was made, so it waits on the connected account until the person confirms it with an emailed code. Either way, it never signs in to another account that has the same address; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for). leptoskit asks for the `openid`, `email`, and `profile` scopes; set `scopes` in the table to change them.
 
 ## Platforms
 

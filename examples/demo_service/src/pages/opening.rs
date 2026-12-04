@@ -24,50 +24,62 @@ pub(crate) fn opening() -> &'static str {
 }
 
 fn render() -> String {
-	let tree = view! {
-		<View class="min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] px-4 py-12 \
-			       text-[var(--admin-ink)]">
-			<View
-				id="main"
-				role=Role::Main
-				class="w-full max-w-[420px] flex-col items-center gap-4 text-center"
-			>
-				<View class="relative h-[84px] w-[84px]" aria_hidden=true test_id="assemble">
-					<View
-						class="absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-ember)]"
-						test_id="assemble-1"
-					/>
-					<View
-						class="absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-ember-warm)]"
-						test_id="assemble-2"
-					/>
-					<View
-						class="absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mint)] -rotate-12"
-						test_id="assemble-3"
-					/>
-				</View>
-				<Heading
-					aria_level=1
-					class="text-2xl font-semibold leading-tight text-[var(--admin-ink)]"
-				>
-					"Notes is opening today's demo."
-				</Heading>
-				<View role=Role::Status class="flex-col gap-3">
-					<Text class=SECONDARY>
-						{format!(
-							"The demo starts fresh every day at 00:00 UTC, and after each \
-							 release. This takes a few seconds; the page checks again every \
-							 {RETRY_SECONDS} seconds."
-						)}
-					</Text>
-					<Text class=MUTED>
-						"If this lasts more than a minute, the demo is down for maintenance. Try again \
-						 later."
-					</Text>
-				</View>
-			</View>
-		</View>
-	};
+	let tree = View()
+		.class(
+			"min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] px-4 py-12 \
+				       text-[var(--admin-ink)]",
+		)
+		.child(
+			View()
+				.id("main")
+				.role(Role::Main)
+				.class("w-full max-w-[420px] flex-col items-center gap-4 text-center")
+				.child(
+					View()
+						.class("relative h-[84px] w-[84px]")
+						.aria_hidden(true)
+						.test_id("assemble")
+						.child(
+							View()
+								.class("absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-ember)]")
+								.test_id("assemble-1"),
+						)
+						.child(
+							View()
+								.class("absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-ember-warm)]")
+								.test_id("assemble-2"),
+						)
+						.child(
+							View()
+								.class("absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mint)] -rotate-12")
+								.test_id("assemble-3"),
+						),
+				)
+				.child(
+					Heading(1, "Notes is opening today's demo.")
+						.class("text-2xl font-semibold leading-tight text-[var(--admin-ink)]"),
+				)
+				.child(
+					View()
+						.role(Role::Status)
+						.class("flex-col gap-3")
+						.child(
+							Text(format!(
+								"The demo starts fresh every day at 00:00 UTC, and after each \
+								 release. This takes a few seconds; the page checks again every \
+								 {RETRY_SECONDS} seconds."
+							))
+							.class(SECONDARY),
+						)
+						.child(
+							Text(
+								"If this lasts more than a minute, the demo is down for maintenance. Try again \
+														 later.",
+							)
+							.class(MUTED),
+						),
+				),
+		);
 
 	let body = leptos::prelude::RenderHtml::to_html(leptoskit::web::render(tree));
 	format!(
@@ -84,8 +96,7 @@ fn render() -> String {
 
 /// The page's own rules: the body's paper, and the mark assembling,
 /// which reduced motion turns into the finished mark.
-const OPENING_STYLE: &str =
-	"html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-sans);\
+const OPENING_STYLE: &str = "html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-sans);\
 	 -webkit-font-smoothing:antialiased}[data-testid=assemble-1]{animation:drop1 2.4s ease-out \
 	 infinite}[data-testid=assemble-2]{animation:drop2 2.4s ease-out \
 	 infinite}[data-testid=assemble-3]{animation:land 2.4s ease-out infinite}@keyframes \

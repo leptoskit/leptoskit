@@ -15,7 +15,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	let _ = navigation;
 
 	if !browser::IN_EXTENSION {
-		return view! { <ui::ExtensionOnly /> };
+		return ui::ExtensionOnly::builder().build();
 	}
 
 	let store = Store::current();
@@ -31,74 +31,72 @@ pub fn Page(navigation: &Navigation) -> Element {
 		Some(id) => {
 			store.open_project(id);
 			match store.with(|state| state.project.clone()) {
-				Some((open, Load::Ready(detail))) if open == id => {
-					view! { <Clips detail=&detail /> }
-				}
+				Some((open, Load::Ready(detail))) if open == id => Clips(&detail),
 
-				Some((_, Load::Failed(message))) => view! { <ui::Problem message=&message /> },
-				_ => view! { <ui::Loading what="the project" /> },
+				Some((_, Load::Failed(message))) => {
+					ui::Problem::builder().message(&message).build()
+				}
+				_ => ui::Loading::builder().what("the project").build(),
 			}
 		}
-		None => view! { <View /> },
+		None => View(),
 	};
 
-	view! {
-		<View class="gap-3">
-			<ui::Title text="Your research" />
-			<ui::ProjectPicker
-				projects=&projects
-				chosen=chosen
-				on_pick=|project| {
+	View()
+		.class("gap-3")
+		.child(
+			ui::Title::builder()
+				.text("Your research")
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::ProjectPicker::builder()
+				.projects(&projects)
+				.chosen(chosen)
+				.on_pick(|project| {
 					Store::current()
 						.extension()
 						.update(|extension| extension.project = Some(project));
 					crate::tasks::spawn(browser::keep_project(project));
-				}
-			/>
-			{clips}
-		</View>
-	}
+				})
+				.build()
+				.into_view(),
+		)
+		.children(Fragment::new().with(clips))
 }
 
 #[component]
 fn Clips(detail: &ProjectDetail) -> Element {
 	if detail.clips.is_empty() {
-		return view! { <Text class=ui::QUIET>"Nothing clipped into this project yet."</Text> };
+		return Text("Nothing clipped into this project yet.").class(ui::QUIET);
 	}
 
-	view! {
-		<View class="gap-2">
-			{detail
-				.clips
-				.iter()
-				.map(|clip| {
-					let source = detail.source_of(clip).cloned();
-					let url = source
-						.as_ref()
-						.map(|source| source.url.clone())
-						.unwrap_or_default();
-					view! {
-						<Pressable
-							accessibility_label=format!("Open the page for: {}", clip.quote)
-							on:press=move || {
-								let url = url.clone();
-								crate::tasks::spawn(async move { browser::open(&url).await });
-							}
-						>
-							{view! { <ui::PanelCard /> }
-								.child(view! {
-									<Text>{format!("\u{201c}{}\u{201d}", clip.quote)}</Text>
-								})
-								.child(match source {
-									Some(source) => {
-										view! { <Text class=ui::QUIET>{source.title}</Text> }
-									}
-									None => view! { <View /> },
-								})}
-						</Pressable>
-					}
-				})
-				.collect::<Fragment>()}
-		</View>
-	}
+	View().class("gap-2").children(
+		detail
+			.clips
+			.iter()
+			.map(|clip| {
+				let source = detail.source_of(clip).cloned();
+				let url = source
+					.as_ref()
+					.map(|source| source.url.clone())
+					.unwrap_or_default();
+				Pressable(format!("Open the page for: {}", clip.quote))
+					.on_press(move || {
+						let url = url.clone();
+						crate::tasks::spawn(async move { browser::open(&url).await });
+					})
+					.child(
+						ui::PanelCard::builder()
+							.build()
+							.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)))
+							.child(match source {
+								Some(source) => Text(source.title).class(ui::QUIET),
+								None => View(),
+							}),
+					)
+			})
+			.collect::<Fragment>(),
+	)
 }

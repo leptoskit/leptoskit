@@ -329,8 +329,7 @@ pub fn bibliography(sources: &[PublicSource], style: Style) -> String {
 				|| sources
 					.iter()
 					.filter(|other| bibtex_key(other) == key)
-					.count()
-					> 1
+					.count() > 1
 			{
 				let letter = char::from(b'a' + u8::try_from(repeats).unwrap_or(25).min(25));
 				entry = entry.replacen(&format!("{{{key},"), &format!("{{{key}{letter},"), 1);

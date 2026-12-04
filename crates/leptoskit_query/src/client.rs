@@ -511,12 +511,10 @@ impl QueryClient {
 		let fetches = kind.map_or_else(Vec::new, |kind| {
 			let queries: Vec<_> = queries
 				.into_iter()
-				.filter(|query| {
-					match kind {
-						QueryKind::All => true,
-						QueryKind::Active => query.is_active(),
-						QueryKind::Inactive => !query.is_active(),
-					}
+				.filter(|query| match kind {
+					QueryKind::All => true,
+					QueryKind::Active => query.is_active(),
+					QueryKind::Inactive => !query.is_active(),
 				})
 				.collect();
 			refetch_all(&queries, options.cancel_refetch)
@@ -598,7 +596,7 @@ impl QueryClient {
 	/// How many queries are fetching, without subscribing.
 	#[must_use]
 	pub fn fetching_count(&self) -> usize {
-		self.inner.cache.fetching.get_untracked()
+		self.inner.cache.fetching_count.get_untracked()
 	}
 
 	/// How many matching queries are fetching, without subscribing.

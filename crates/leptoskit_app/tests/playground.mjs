@@ -211,7 +211,7 @@ Deno.test("packaged playground preserves source when offline", async () => {
 			"document.querySelector('#source').value",
 		);
 		assert(
-			before.includes("view!"),
+			before.includes("pub fn app()"),
 			"real Rust starter is visible on first paint",
 		);
 		await page.evaluate(

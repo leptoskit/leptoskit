@@ -956,7 +956,7 @@ fn format_table_loads_without_the_rest_of_the_file() {
 fn lint_table_sets_markup_rules_and_exclusions() {
 	let config = load("lint-defaults", "").expect("parse");
 	assert_eq!(config.lint, LintConfig::default());
-	assert_eq!(config.lint.markup, MarkupStyle::View);
+	assert_eq!(config.lint.markup, MarkupStyle::Builder);
 	assert!(config.lint.clippy);
 	assert!(
 		!config
@@ -1257,6 +1257,30 @@ fn database_settings_are_checked() {
 }
 
 #[test]
+fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
+	let auth = load("auth_edge", "[auth]\nlocation_headers = \"cloudflare\"\n")
+		.expect("load")
+		.auth
+		.expect("auth");
+	assert_eq!(
+		auth.location_headers,
+		Some(leptoskit_config::AuthLocationHeaders::Cloudflare)
+	);
+	let unknown = load(
+		"auth_unknown_edge",
+		"[auth]\nlocation_headers = \"akamai\"\n",
+	);
+	assert!(unknown.is_err(), "only known edges are read");
+
+	assert!(auth.new_sign_in_email, "on unless turned off");
+	assert!(auth.account_deletion, "on unless turned off");
+	let quiet = load("auth_quiet", "[auth]\nnew_sign_in_email = false\n").expect("load");
+	assert!(!quiet.auth.expect("auth").new_sign_in_email);
+	let kept = load("auth_kept", "[auth]\naccount_deletion = false\n").expect("load");
+	assert!(!kept.auth.expect("auth").account_deletion);
+}
+
+#[test]
 fn the_auth_table_names_secrets_by_variable() {
 	let config = load("auth_off", "").expect("load");
 	assert!(config.auth.is_none());
@@ -1439,6 +1463,16 @@ fn auth_settings_are_checked() {
 			"only for facebook",
 		),
 		(
+			"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+			 \"B\"\nemail_trust = \"authoritative\"",
+			"only for google and apple",
+		),
+		(
+			"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+			 \"B\"\nemail_trust = \"always\"",
+			"could not parse",
+		),
+		(
 			"[auth.providers.discord]\nclient_id_env = \"A\"",
 			"needs `client_secret_env`",
 		),
@@ -1458,10 +1492,7 @@ fn auth_settings_are_checked() {
 			"methods = [\"oidc:other\"]\n\n[auth.providers.other]\nkind = \"google\"\nclient_id_env = \"A\"\nclient_secret_env = \"B\"",
 			"is a `google` provider",
 		),
-		(
-			"methods = []",
-			"at least one way to sign in",
-		),
+		("methods = []", "at least one way to sign in"),
 		("[auth.solana]\nchain_id = \"main net\"", "chain_id"),
 		("[auth.solana]\nchain_id = \"\"", "chain_id"),
 		("[auth.passwords]\nmin_length = 7", "min_length"),
@@ -1552,6 +1583,31 @@ fn built_in_providers_take_their_kind_from_their_id() {
 	)
 	.expect("store_tokens");
 	assert!(config.auth.expect("auth").providers["github"].store_tokens);
+}
+
+#[test]
+fn a_provider_says_which_of_its_addresses_count() {
+	assert_eq!(
+		leptoskit_config::AuthProviderConfig::default().email_trust,
+		None,
+		"each provider's own default"
+	);
+	let config = load(
+		"auth_email_trust",
+		"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+		 \"B\"\nemail_trust = \"verified\"\n\n[auth.providers.google]\nclient_id_env = \
+		 \"C\"\nclient_secret_env = \"D\"\nemail_trust = \"authoritative\"\n",
+	)
+	.expect("email_trust");
+	let providers = config.auth.expect("auth").providers;
+	assert_eq!(
+		providers["github"].email_trust,
+		Some(leptoskit_config::AuthEmailTrust::Verified)
+	);
+	assert_eq!(
+		providers["google"].email_trust,
+		Some(leptoskit_config::AuthEmailTrust::Authoritative)
+	);
 }
 
 #[test]

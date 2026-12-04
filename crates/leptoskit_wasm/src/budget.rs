@@ -1,5 +1,6 @@
 //! Host allocation limits survive guest refueling; only work is replenished.
 
+use super::HostTrap;
 use super::host_trap;
 
 /// Maximum live wire nodes, including detached and implicitly created nodes.
@@ -120,12 +121,12 @@ impl RenderBudget {
 		self.failure.get_or_insert(message);
 	}
 
-	pub fn reject(&mut self, message: &'static str) -> wasmi::Error {
+	pub fn reject(&mut self, message: &'static str) -> HostTrap {
 		self.stop(message);
 		host_trap(message)
 	}
 
-	pub fn refuel(&mut self) -> Result<(), wasmi::Error> {
+	pub fn refuel(&mut self) -> Result<(), HostTrap> {
 		if let Some(error) = self.failure {
 			return Err(host_trap(error));
 		}
@@ -134,7 +135,7 @@ impl RenderBudget {
 		Ok(())
 	}
 
-	pub fn charge(&mut self, bytes: usize) -> Result<(), wasmi::Error> {
+	pub fn charge(&mut self, bytes: usize) -> Result<(), HostTrap> {
 		if let Some(error) = self.failure {
 			return Err(host_trap(error));
 		}

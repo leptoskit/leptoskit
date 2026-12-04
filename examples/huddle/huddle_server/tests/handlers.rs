@@ -920,11 +920,9 @@ async fn the_live_room_refuses_people_who_are_not_in_the_channel() {
 		})
 		.await;
 	let refused = socket
-		.frame(|frame| {
-			match frame {
-				ServerFrame::ChannelError { err, .. } => Some(err.clone()),
-				_ => None,
-			}
+		.frame(|frame| match frame {
+			ServerFrame::ChannelError { err, .. } => Some(err.clone()),
+			_ => None,
 		})
 		.await;
 	assert_eq!(refused.status, 403);

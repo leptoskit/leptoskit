@@ -131,14 +131,12 @@ async fn reply(
 		std::future::poll_fn(|context| {
 			service.poll(host, context).unwrap();
 			match host.plugins().result(call).unwrap() {
-				Some(result) => {
-					Poll::Ready(
-						result
-							.as_ref()
-							.map(|bytes| bytes.as_ref().to_vec())
-							.map_err(|error| *error),
-					)
-				}
+				Some(result) => Poll::Ready(
+					result
+						.as_ref()
+						.map(|bytes| bytes.as_ref().to_vec())
+						.map_err(|error| *error),
+				),
 				None => Poll::Pending,
 			}
 		}),

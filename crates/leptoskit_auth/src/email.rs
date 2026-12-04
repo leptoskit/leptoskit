@@ -84,16 +84,23 @@ impl Auth {
 		finish(tx, result).await?;
 
 		let minutes = ttl.as_secs().div_ceil(60);
-		let app = &self.inner.app_name;
+		let rendered = self
+			.inner
+			.email_renderer
+			.sign_in_code(&crate::SignInCodeEmail {
+				app_name: &self.inner.app_name,
+				origin: self.inner.origin.as_deref(),
+				recipient: address.as_str(),
+				code: &code,
+				expires_minutes: minutes,
+			});
 		self.inner
 			.mailer
 			.send(Mail {
 				to: address.to_string(),
-				subject: format!("Your {app} sign-in code: {code}"),
-				text: format!(
-					"Your code to sign in to {app} is {code}.\n\nIt works once, for the next \
-					 {minutes} minutes. If you didn't ask for it, you can ignore this email."
-				),
+				subject: rendered.subject,
+				text: rendered.text,
+				html: rendered.html,
 			})
 			.await?;
 
@@ -134,8 +141,26 @@ impl Auth {
 		code: &str,
 		request: &RequestInfo,
 	) -> Result<Challenge> {
-		let address = address.clone();
+		self.limit_code_checks(request).await?;
+		let code = secrets::normalize_code(code).unwrap_or_default();
+		let checked = self
+			.check_code(
+				Purpose::EmailCode,
+				address.as_str(),
+				&code_parts(address, &code),
+			)
+			.await?;
 
+		if let Some(challenge) = checked {
+			return Ok(challenge);
+		}
+
+		self.fail(address, request).await?;
+		Err(AuthError::InvalidCode)
+	}
+
+	/// Counts a code check against the request's IP address.
+	pub(crate) async fn limit_code_checks(&self, request: &RequestInfo) -> Result<()> {
 		if let Some(ip) = request.limit_ip_text() {
 			self.limit(
 				&[b"email-code-verify-ip", ip.as_bytes()],
@@ -144,30 +169,37 @@ impl Auth {
 			.await?;
 		}
 
+		Ok(())
+	}
+
+	/// Checks a code against the newest live challenge for `purpose` and
+	/// `subject`, whose hash covers `parts`, counting the attempt first.
+	/// `None` when it doesn't match, or has had its tries.
+	pub(crate) async fn check_code(
+		&self,
+		purpose: Purpose,
+		subject: &str,
+		parts: &[&[u8]],
+	) -> Result<Option<Challenge>> {
 		let db = &self.inner.db;
 		let now = leptoskit_db::now();
 		let challenge = Challenge::query()
 			.filter(|challenge| {
-				challenge.purpose.eq(Purpose::EmailCode)
-					& challenge.subject.eq(address.to_string())
+				challenge.purpose.eq(purpose)
+					& challenge.subject.eq(subject.to_owned())
 					& challenge.used_at.is_null()
 					& challenge.expires_at.gt(now)
 			})
 			.order_by(|challenge| challenge.created_at.desc())
 			.first(db)
 			.await?;
-		let code = secrets::normalize_code(code).unwrap_or_default();
 		// The hash is computed even without a challenge, so a missing code
 		// takes as long to refuse as a wrong one.
-		let matches = challenge.as_ref().is_some_and(|challenge| {
-			self.inner
-				.keys
-				.verify(&challenge.secret_hash, &code_parts(&address, &code))
-		});
+		let matches = challenge
+			.as_ref()
+			.is_some_and(|challenge| self.inner.keys.verify(&challenge.secret_hash, parts));
 		let Some(challenge) = challenge else {
-			self.fail(&address, request).await?;
-
-			return Err(AuthError::InvalidCode);
+			return Ok(None);
 		};
 
 		// Count the attempt before looking at the answer, so guesses can't
@@ -189,12 +221,10 @@ impl Auth {
 			.await?;
 
 		if counted == 0 || !matches || attempts > allowed {
-			self.fail(&address, request).await?;
-
-			return Err(AuthError::InvalidCode);
+			return Ok(None);
 		}
 
-		Ok(challenge)
+		Ok(Some(challenge))
 	}
 
 	/// Uses up a checked code's challenge, so it works once.
@@ -295,7 +325,7 @@ impl Auth {
 
 			if !factors.is_empty() {
 				let challenge = self
-					.second_factor_challenge(tx, account, factors, None)
+					.second_factor_challenge(tx, account, factors, None, None)
 					.await?;
 
 				return Ok(SignInStep::SecondFactor(challenge));

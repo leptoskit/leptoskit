@@ -34,41 +34,39 @@ pub fn Prompt(
 	let text = store.draft().get();
 	let focused = store.palette().get().is_none();
 
-	view! {
-		<View class=format!("border-l-2 border-[{}] pl-1.5", agent.hex())>
-			<View class="bg-[#1e1e1e] pt-4 pb-2 px-4">
-				<TextInput
-					id="prompt"
-					class="bg-[#1e1e1e] text-[#eeeeee]"
-					placeholder=placeholder
-					value=text
-					aria_label="Prompt"
-					focused=focused
-					on:change=move |text| draft.apply(Action::Draft(text.to_owned()))
-					on=(NativeEventSlot::Submit, move |event| {
-						if let NativeEvent::Submit { value } = event {
-							submitted.apply(Action::Draft(value.clone()));
-							submit();
-						}
+	View()
+		.class(format!("border-l-2 border-[{}] pl-1.5", agent.hex()))
+		.child(
+			View()
+				.class("bg-[#1e1e1e] pt-4 pb-2 px-4")
+				.child(
+					TextInput()
+						.id("prompt")
+						.class("bg-[#1e1e1e] text-[#eeeeee]")
+						.placeholder(placeholder)
+						.value(text)
+						.aria_label("Prompt")
+						.focused(focused)
+						.on_change(move |text| draft.apply(Action::Draft(text.to_owned())))
+						.on(NativeEventSlot::Submit, move |event| {
+							if let NativeEvent::Submit { value } = event {
+								submitted.apply(Action::Draft(value.clone()));
+								submit();
+							}
 
-						EventOutcome::Handled
-					})
-				/>
-				<Text
-					class="mt-4"
-					spans=[
-						TextSpan::new(agent.name()).color(agent.color()),
-						TextSpan::new(" "),
-						TextSpan::new("·").color(theme::MUTED),
-						TextSpan::new(" "),
-						TextSpan::new(model.name).color(theme::TEXT),
-						TextSpan::new(" "),
-						TextSpan::new(model.provider).color(theme::MUTED),
-					]
-				/>
-			</View>
-		</View>
-	}
+							EventOutcome::Handled
+						}),
+				)
+				.child(Text("").class("mt-4").spans([
+					TextSpan::new(agent.name()).color(agent.color()),
+					TextSpan::new(" "),
+					TextSpan::new("·").color(theme::MUTED),
+					TextSpan::new(" "),
+					TextSpan::new(model.name).color(theme::TEXT),
+					TextSpan::new(" "),
+					TextSpan::new(model.provider).color(theme::MUTED),
+				])),
+		)
 }
 
 /// Key hints: each key bright, its action muted, two blanks apart.
@@ -85,5 +83,5 @@ pub fn Hints<'a>(pairs: &'a [(&'a str, &'a str)]) -> Element {
 		spans.push(TextSpan::new(*action).color(theme::MUTED));
 	}
 
-	view! { <Text spans=spans /> }
+	Text("").spans(spans)
 }

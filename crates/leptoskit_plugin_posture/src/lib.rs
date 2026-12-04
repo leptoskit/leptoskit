@@ -313,13 +313,11 @@ impl Posture {
 
 		rows.iter()
 			.flat_map(|&(top, bottom)| {
-				columns.iter().map(move |&(left, right)| {
-					Region {
-						x: left,
-						y: top,
-						width: right - left,
-						height: bottom - top,
-					}
+				columns.iter().map(move |&(left, right)| Region {
+					x: left,
+					y: top,
+					width: right - left,
+					height: bottom - top,
 				})
 			})
 			.collect()
@@ -462,7 +460,12 @@ fn read_flag(value: u32) -> Result<Option<bool>, Error> {
 	}
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "guest")))]
+#[cfg(all(
+	target_arch = "wasm32",
+	target_os = "unknown",
+	feature = "web",
+	not(feature = "guest")
+))]
 pub mod web;
 
 /// Cached guest client using the binary bridge.

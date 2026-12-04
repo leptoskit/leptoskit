@@ -313,11 +313,9 @@ impl Props {
 	pub fn number(&self, name: &str) -> Result<f64, String> {
 		match self.get(name) {
 			Value::Null => Err(format!("`{name}` is required")),
-			value => {
-				value
-					.as_number()
-					.ok_or_else(|| format!("`{name}` must be a number, not {}", value.kind()))
-			}
+			value => value
+				.as_number()
+				.ok_or_else(|| format!("`{name}` must be a number, not {}", value.kind())),
 		}
 	}
 
@@ -442,12 +440,10 @@ impl Context {
 				self.nodes_left = left;
 				Ok(())
 			}
-			None => {
-				Err(format!(
-					"the document is limited to {} elements",
-					self.ui.limits.max_nodes
-				))
-			}
+			None => Err(format!(
+				"the document is limited to {} elements",
+				self.ui.limits.max_nodes
+			)),
 		}
 	}
 
@@ -457,25 +453,19 @@ impl Context {
 		let name = props.text(prop)?;
 
 		match self.ui.store.get(&name) {
-			Some(Variable::Input { .. }) => {
-				Ok(Input {
-					name,
-					store: self.ui.store.clone(),
-					max_bytes: self.ui.limits.max_value_bytes,
-				})
-			}
-			Some(_) => {
-				Err(format!(
-					"`{name}` cannot be changed; declare an input with <Var name=\"{name}\" \
+			Some(Variable::Input { .. }) => Ok(Input {
+				name,
+				store: self.ui.store.clone(),
+				max_bytes: self.ui.limits.max_value_bytes,
+			}),
+			Some(_) => Err(format!(
+				"`{name}` cannot be changed; declare an input with <Var name=\"{name}\" \
 					 value={{…}} />"
-				))
-			}
-			None => {
-				Err(format!(
-					"there is no variable `{name}`; declare it with <Var name=\"{name}\" \
+			)),
+			None => Err(format!(
+				"there is no variable `{name}`; declare it with <Var name=\"{name}\" \
 					 value={{…}} />"
-				))
-			}
+			)),
 		}
 	}
 
@@ -486,7 +476,7 @@ impl Context {
 		name: &str,
 		value: Value,
 		label: &str,
-	) -> Option<impl Fn() + Send + Sync + 'static> {
+	) -> Option<impl Fn() + Send + Sync + 'static + use<>> {
 		let handler = self.ui.on_action.clone()?;
 		let store = self.ui.store.clone();
 		let limits = self.ui.limits;
@@ -537,7 +527,7 @@ impl Input {
 	/// The current value, without following it: for a field's starting
 	/// text.
 	pub fn current(&self) -> Value {
-		reactive_graph::graph::untrack(|| self.get())
+		leptoskit_reactive::untrack(|| self.get())
 	}
 
 	/// Writes a new value, which every formula and chart reading the

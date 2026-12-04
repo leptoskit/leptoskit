@@ -232,6 +232,9 @@ fn variables(application: &Application, config: &LeptoskitConfig) -> Result<()> 
 			"LEPTOSKIT_BACKUP_PASSWORD",
 			"LEPTOSKIT_BACKUP_ACCESS_KEY_ID",
 			"LEPTOSKIT_BACKUP_SECRET_ACCESS_KEY",
+			"LEPTOSKIT_APM_READ_KEY",
+			"LEPTOSKIT_APM_WRITE_KEY",
+			// The APM keys' old names, accepted until the next release.
 			"LEPTOSKIT_ANALYTICS_READ_KEY",
 			"LEPTOSKIT_ANALYTICS_WRITE_KEY",
 		])

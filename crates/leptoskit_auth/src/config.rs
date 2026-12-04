@@ -61,6 +61,10 @@ impl Auth {
 			builder = builder.client_ip_header(header);
 		}
 
+		builder = locate(builder, auth.location_headers)?
+			.new_sign_in_notices(auth.new_sign_in_email)
+			.account_deletion(auth.account_deletion);
+
 		builder = builder.mfa(MfaPolicy {
 			required: auth.mfa == AuthMfa::Required,
 			required_for: auth.required_for.clone(),
@@ -104,57 +108,45 @@ fn providers(mut builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 		let kind = config.kind(id);
 
 		let mut provider = match kind.as_str() {
-			"microsoft" => {
-				Provider::microsoft(
-					get(&config.client_id_env)?,
-					get(&config.client_secret_env)?,
-					config.tenant.as_deref().unwrap_or("common"),
-				)
-			}
-			"apple" => {
-				Provider::apple(
-					get(&config.client_id_env)?,
-					get(&config.team_id_env)?,
-					get(&config.key_id_env)?,
-					&get(&config.private_key_env)?,
-				)?
-			}
-			"facebook" => {
-				Provider::facebook(
-					get(&config.client_id_env)?,
-					get(&config.client_secret_env)?,
-					config
-						.api_version
-						.as_deref()
-						.unwrap_or(crate::oauth::FACEBOOK_GRAPH_VERSION),
-				)
-			}
-			"gitlab" => {
-				Provider::gitlab(
-					get(&config.client_id_env)?,
-					optional(&config.client_secret_env)?,
-					config.issuer.as_deref().unwrap_or(crate::oauth::GITLAB_COM),
-				)?
-			}
-			"oidc" => {
-				Provider::oidc(
-					id,
-					config.name.clone().unwrap_or_else(|| id.clone()),
-					config.issuer.clone().unwrap_or_default(),
-					get(&config.client_id_env)?,
-					optional(&config.client_secret_env)?,
-				)?
-			}
-			kind => {
-				crate::oauth::built_in(
-					kind,
-					get(&config.client_id_env)?,
-					get(&config.client_secret_env)?,
-				)
-				.ok_or_else(|| {
-					AuthError::Config(format!("`{kind}` isn't a provider leptoskit knows"))
-				})?
-			}
+			"microsoft" => Provider::microsoft(
+				get(&config.client_id_env)?,
+				get(&config.client_secret_env)?,
+				config.tenant.as_deref().unwrap_or("common"),
+			),
+			"apple" => Provider::apple(
+				get(&config.client_id_env)?,
+				get(&config.team_id_env)?,
+				get(&config.key_id_env)?,
+				&get(&config.private_key_env)?,
+			)?,
+			"facebook" => Provider::facebook(
+				get(&config.client_id_env)?,
+				get(&config.client_secret_env)?,
+				config
+					.api_version
+					.as_deref()
+					.unwrap_or(crate::oauth::FACEBOOK_GRAPH_VERSION),
+			),
+			"gitlab" => Provider::gitlab(
+				get(&config.client_id_env)?,
+				optional(&config.client_secret_env)?,
+				config.issuer.as_deref().unwrap_or(crate::oauth::GITLAB_COM),
+			)?,
+			"oidc" => Provider::oidc(
+				id,
+				config.name.clone().unwrap_or_else(|| id.clone()),
+				config.issuer.clone().unwrap_or_default(),
+				get(&config.client_id_env)?,
+				optional(&config.client_secret_env)?,
+			)?,
+			kind => crate::oauth::built_in(
+				kind,
+				get(&config.client_id_env)?,
+				get(&config.client_secret_env)?,
+			)
+			.ok_or_else(|| {
+				AuthError::Config(format!("`{kind}` isn't a provider leptoskit knows"))
+			})?,
 		}
 		.with_id(id);
 
@@ -172,6 +164,14 @@ fn providers(mut builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 
 		if config.userinfo {
 			provider = provider.userinfo(true);
+		}
+
+		if let Some(trust) = config.email_trust {
+			provider = provider.email_trust(match trust {
+				leptoskit_config::AuthEmailTrust::Authoritative => crate::EmailTrust::Authoritative,
+				leptoskit_config::AuthEmailTrust::Verified => crate::EmailTrust::Verified,
+				leptoskit_config::AuthEmailTrust::Never => crate::EmailTrust::Never,
+			});
 		}
 
 		builder = builder.provider(provider);
@@ -271,4 +271,39 @@ fn development_mailbox(_builder: AuthBuilder) -> Result<AuthBuilder> {
 
 fn env(name: &str) -> Result<String> {
 	std::env::var(name).map_err(|_| AuthError::Config(format!("set {name}")))
+}
+
+#[cfg(feature = "axum")]
+#[allow(
+	clippy::unnecessary_wraps,
+	reason = "without the `axum` feature it refuses instead"
+)]
+fn locate(
+	builder: AuthBuilder,
+	headers: Option<leptoskit_config::AuthLocationHeaders>,
+) -> Result<AuthBuilder> {
+	use leptoskit_config::AuthLocationHeaders;
+
+	Ok(match headers {
+		Some(AuthLocationHeaders::Cloudflare) => builder.locate(crate::EdgeHeaders::cloudflare()),
+		Some(AuthLocationHeaders::Vercel) => builder.locate(crate::EdgeHeaders::vercel()),
+		Some(AuthLocationHeaders::Cloudfront) => builder.locate(crate::EdgeHeaders::cloudfront()),
+		None => builder,
+	})
+}
+
+#[cfg(not(feature = "axum"))]
+fn locate(
+	builder: AuthBuilder,
+	headers: Option<leptoskit_config::AuthLocationHeaders>,
+) -> Result<AuthBuilder> {
+	if headers.is_some() {
+		return Err(AuthError::Config(
+			"[auth] location_headers are read by the HTTP routes; turn on leptoskit_auth's \
+			 `axum` feature"
+				.into(),
+		));
+	}
+
+	Ok(builder)
 }

@@ -152,36 +152,32 @@ fn plan(state: &ProjectState) -> Station {
 				Body::Code(lines, "text".to_owned()),
 			)
 		}
-		Some(plan) => {
-			Station::new(
-				"Plan",
-				format!("operation {}", short_id(&plan.operation.id)),
-				why,
-				Body::Checks(vec![(
-					Tone::Good,
-					"No changes: what's running matches leptoskit.toml.".to_owned(),
-				)]),
-			)
-		}
-		None => {
-			Station::new(
-				"Plan",
-				"no plan yet",
-				why,
-				Body::Missing(match state.last_plan() {
-					Some(failed) => {
-						format!(
-							"The last plan didn't finish: {} Plans need the provider tokens on \
+		Some(plan) => Station::new(
+			"Plan",
+			format!("operation {}", short_id(&plan.operation.id)),
+			why,
+			Body::Checks(vec![(
+				Tone::Good,
+				"No changes: what's running matches leptoskit.toml.".to_owned(),
+			)]),
+		),
+		None => Station::new(
+			"Plan",
+			"no plan yet",
+			why,
+			Body::Missing(match state.last_plan() {
+				Some(failed) => {
+					format!(
+						"The last plan didn't finish: {} Plans need the provider tokens on \
 							 the machine running the worker.",
-							failed.message
-						)
-					}
-					None => {
-						"No plan yet. Plan changes runs `lk infra plan` as an operation.".to_owned()
-					}
-				}),
-			)
-		}
+						failed.message
+					)
+				}
+				None => {
+					"No plan yet. Plan changes runs `lk infra plan` as an operation.".to_owned()
+				}
+			}),
+		),
 	}
 }
 

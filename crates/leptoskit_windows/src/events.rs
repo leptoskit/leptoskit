@@ -509,11 +509,9 @@ fn frame_message(
 				(
 					NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput,
 					EN_CHANGE,
-				) => {
-					Some(NativeEvent::Change {
-						value: crate::backend::edit_text(widget.kind, control),
-					})
-				}
+				) => Some(NativeEvent::Change {
+					value: crate::backend::edit_text(widget.kind, control),
+				}),
 				_ => None,
 			};
 
@@ -619,8 +617,7 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 			i32::from(delta)
 		} else {
 			-i32::from(delta)
-		} * 48
-			/ 120;
+		} * 48 / 120;
 	} else {
 		let command = (wparam.0 & 0xffff) as u32;
 

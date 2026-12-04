@@ -110,12 +110,12 @@ The shared `Rive` component uses it on every backend that supports vector playba
 use leptoskit::components::Rive;
 use leptoskit::rive::Asset;
 use leptoskit::rive::Playback;
-use leptoskit::view;
 
 let playback = Playback::new(Asset::new(include_bytes!("status.riv"))?);
-let element = view! {
-	<Rive rive_playback=playback class="w-32 h-32" aria_label="Upload status" running=true />
-};
+let element = Rive(playback)
+	.class("w-32 h-32")
+	.aria_label("Upload status")
+	.running(true);
 ```
 
 ## Learn more

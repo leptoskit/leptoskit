@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use leptos::prelude::Effect;
-use leptos::prelude::Memo;
 use leptoskit::aria::RadioGroup;
 use leptoskit::aria::Tabs;
 use leptoskit::auth::ErrorResponse;
@@ -26,6 +25,7 @@ use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutationHandle;
 use leptoskit::query::use_mutation;
+use leptoskit::reactive::Memo;
 use leptoskit::rpc::FnError;
 
 use crate::Shell;
@@ -621,13 +621,11 @@ impl Page {
 
 		let has_action = match state.stage.get_untracked() {
 			Stage::Lost => true,
-			Stage::Sent => {
-				state.letters.with_untracked(|letters| {
-					letters
-						.last()
-						.is_some_and(|letter| code_in(&letter.subject).is_some())
-				})
-			}
+			Stage::Sent => state.letters.with_untracked(|letters| {
+				letters
+					.last()
+					.is_some_and(|letter| code_in(&letter.subject).is_some())
+			}),
 			Stage::Choose | Stage::Ready => false,
 		};
 
@@ -664,47 +662,43 @@ pub(crate) fn open(shell: &Shell, view: &Arc<SignIn>, state: &State) {
 fn context_line(view: &SignIn) -> Option<Element> {
 	let line = match (&view.flow, &view.identity) {
 		(Flow::Plain, _) => return None,
-		(Flow::Admin | Flow::Switch(_), Some(_)) | (Flow::Admin, None) => {
-			chrome::rich(
-				chrome::SECONDARY,
-				&[("Then you'll go straight back to the Notes admin.", false)],
-			)
-		}
-		(Flow::Switch(current), None) => {
-			chrome::rich(
-				chrome::SECONDARY,
-				&[
-					(
-						"The admin asked Notes who's signing in. Right now that's ",
-						false,
-					),
-					(&format!("{} #{}", current.first_name(), current.tag), true),
-					("; pick Ada to get in.", false),
-				],
-			)
-		}
+		(Flow::Admin | Flow::Switch(_), Some(_)) | (Flow::Admin, None) => chrome::rich(
+			chrome::SECONDARY,
+			&[("Then you'll go straight back to the Notes admin.", false)],
+		),
+		(Flow::Switch(current), None) => chrome::rich(
+			chrome::SECONDARY,
+			&[
+				(
+					"The admin asked Notes who's signing in. Right now that's ",
+					false,
+				),
+				(&format!("{} #{}", current.first_name(), current.tag), true),
+				("; pick Ada to get in.", false),
+			],
+		),
 	};
 
-	Some(view! { <View test_id="flow-line">{line}</View> })
+	Some(
+		View()
+			.test_id("flow-line")
+			.children(Fragment::new().with(line)),
+	)
 }
 
 /// What one choice shows: an avatar, the name, what the admin does with
 /// them, and a radio mark.
 fn choice(persona: Persona, checked: bool) -> Element {
 	let (blurb, avatar) = match persona {
-		Persona::Ada => {
-			(
-				"Has the admin role. The admin lets her in.",
-				"bg-[var(--admin-ember)] text-[#fffdf8]",
-			)
-		}
-		Persona::Grace => {
-			(
-				"No admin role. The admin turns her away.",
-				"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] \
+		Persona::Ada => (
+			"Has the admin role. The admin lets her in.",
+			"bg-[var(--admin-ember)] text-[#fffdf8]",
+		),
+		Persona::Grace => (
+			"No admin role. The admin turns her away.",
+			"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] \
 				 text-[var(--admin-ink)]",
-			)
-		}
+		),
 	};
 	let name = persona.first_name();
 	let (frame, mark) = if checked {
@@ -719,40 +713,43 @@ fn choice(persona: Persona, checked: bool) -> Element {
 		)
 	};
 
-	view! {
-		<View
-			class=format!(
-				"min-h-[64px] w-full flex-row items-center gap-3 rounded-xl border-[1.5px] \
-				 bg-[var(--admin-surface)] p-3 text-start cursor-pointer \
-				 hover:bg-[var(--admin-sunken)] {frame}"
-			)
-			test_id=format!("choose:{}", persona.slug())
-		>
-			<View
-				class=format!("h-8 w-8 shrink-0 items-center justify-center rounded-[9px] {avatar}")
-				aria_hidden=true
-			>
-				<Text class="text-sm font-bold">
-					{name.chars().next().map(String::from).unwrap_or_default()}
-				</Text>
-			</View>
-			<View class="min-w-0 flex-1 flex-col gap-px">
-				<Text class="text-[15px] font-semibold text-[var(--admin-ink)]">{name}</Text>
-				<Text class="text-[13px] text-[var(--admin-ink-2)]">{blurb}</Text>
-			</View>
-			<View
-				class=format!(
+	View()
+		.class(format!(
+			"min-h-[64px] w-full flex-row items-center gap-3 rounded-xl border-[1.5px] \
+			 bg-[var(--admin-surface)] p-3 text-start cursor-pointer \
+			 hover:bg-[var(--admin-sunken)] {frame}"
+		))
+		.test_id(format!("choose:{}", persona.slug()))
+		.child(
+			View()
+				.class(format!(
+					"h-8 w-8 shrink-0 items-center justify-center rounded-[9px] {avatar}"
+				))
+				.aria_hidden(true)
+				.child(
+					Text(name.chars().next().map(String::from).unwrap_or_default())
+						.class("text-sm font-bold"),
+				),
+		)
+		.child(
+			View()
+				.class("min-w-0 flex-1 flex-col gap-px")
+				.child(Text(name).class("text-[15px] font-semibold text-[var(--admin-ink)]"))
+				.child(Text(blurb).class("text-[13px] text-[var(--admin-ink-2)]")),
+		)
+		.child(
+			View()
+				.class(format!(
 					"h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full \
 					 border-[1.5px] {mark}"
-				)
-				aria_hidden=true
-			>
-				{checked.then(|| {
-					view! { <View class="h-[9px] w-[9px] rounded-full bg-[var(--admin-ink)]" /> }
-				})}
-			</View>
-		</View>
-	}
+				))
+				.aria_hidden(true)
+				.children(
+					checked.then(|| {
+						View().class("h-[9px] w-[9px] rounded-full bg-[var(--admin-ink)]")
+					}),
+				),
+		)
 }
 
 fn choose_pane(page: &Page) -> Element {
@@ -784,31 +781,32 @@ fn choose_pane(page: &Page) -> Element {
 	};
 	let enabled = chosen.is_some() && !state.busy.get() && !state.full.get();
 
-	view! {
-		<View class="flex-col gap-3" test_id="pane-choose">
-			<Text id="choose-label" class=chrome::LABEL>"Who's signing in?"</Text>
-			{Element::from(group)
+	View()
+		.class("flex-col gap-3")
+		.test_id("pane-choose")
+		.child(
+			Text("Who's signing in?")
+				.id("choose-label")
+				.class(chrome::LABEL),
+		)
+		.child(
+			Element::from(group)
 				.class("flex-col gap-2.5")
 				.aria_labelled_by(["choose-label"])
-				.test_id("choose-group")}
-			{chrome::raised(
-				view! {
-					<Button
-						class=format!("{} w-full text-base", chrome::BUTTON_PRIMARY)
-						test_id="choose-go"
-						enabled=enabled
-						on:press=press
-					>
-						{go}
-					</Button>
-				},
-				true,
-			)}
-			<Text class=chrome::MUTED>
-				"You get your own made-up person. Only this browser can sign in to them."
-			</Text>
-		</View>
-	}
+				.test_id("choose-group"),
+		)
+		.child(chrome::raised(
+			Button(go)
+				.class(format!("{} w-full text-base", chrome::BUTTON_PRIMARY))
+				.test_id("choose-go")
+				.enabled(enabled)
+				.on_press(press),
+			true,
+		))
+		.child(
+			Text("You get your own made-up person. Only this browser can sign in to them.")
+				.class(chrome::MUTED),
+		)
 }
 
 fn identity_pane(page: &Page, me: &Person) -> Element {
@@ -830,81 +828,94 @@ fn identity_pane(page: &Page, me: &Person) -> Element {
 		move || page.choose(other)
 	};
 
-	view! {
-		<View class="flex-col gap-4" test_id="pane-identity">
-			<View
-				class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[10px] border \
-				       border-[var(--admin-line)] bg-[var(--admin-paper)] px-3 py-2.5"
-				test_id="who"
-			>
-				<View
-					class=format!(
-						"h-8 w-8 shrink-0 items-center justify-center rounded-[9px] {avatar}"
+	View()
+		.class("flex-col gap-4")
+		.test_id("pane-identity")
+		.child(
+			View()
+				.class(
+					"flex-row flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[10px] border \
+					       border-[var(--admin-line)] bg-[var(--admin-paper)] px-3 py-2.5",
+				)
+				.test_id("who")
+				.child(
+					View()
+						.class(format!(
+							"h-8 w-8 shrink-0 items-center justify-center rounded-[9px] {avatar}"
+						))
+						.aria_hidden(true)
+						.test_id("who-avatar")
+						.child(
+							Text(
+								me.first_name()
+									.chars()
+									.next()
+									.map(String::from)
+									.unwrap_or_default(),
+							)
+							.class("text-sm font-bold"),
+						),
+				)
+				.child(
+					Text(me.first_name())
+						.class("text-[15px] font-bold text-[var(--admin-ink)]")
+						.test_id("who-name"),
+				)
+				.child(
+					Text(format!("#{}", me.tag))
+						.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]")
+						.test_id("who-tag"),
+				)
+				.child(
+					View()
+						.class(format!(
+							"rounded-full border bg-[var(--admin-surface)] px-2.5 py-px {chip}"
+						))
+						.test_id("who-role")
+						.child(
+							Text(if ada { "admin role" } else { "no admin role" }).class("text-xs"),
+						),
+				)
+				.child(View().class("flex-1"))
+				.child(
+					Button(format!("Be {} instead", other.first_name()))
+						.class(
+							"min-h-[44px] flex-row items-center px-1 text-[13.5px] font-semibold \
+							       text-[var(--admin-ink-2)] cursor-pointer",
+						)
+						.test_id("swap")
+						.enabled(!state.busy.get() && !state.full.get())
+						.on_press(swap),
+				),
+		)
+		.child(
+			View()
+				.class("flex-col gap-1.5")
+				.child(Text("Email").id("email-label").class(chrome::LABEL))
+				.child(
+					TextInput()
+						.id("email")
+						.test_id("email")
+						.value(me.email.clone())
+						.keyboard(Keyboard::Email)
+						.read_only(true)
+						.aria_labelled_by(["email-label"])
+						.aria_described_by(["email-help"])
+						.class(
+							"min-h-[44px] w-full rounded-lg border border-[var(--admin-line-strong)] \
+							       bg-[var(--admin-sunken)] px-3 py-2.5 font-[var(--admin-font-mono)] \
+							       text-[13.5px] text-[var(--admin-ink-2)]",
+						),
+				)
+				.child(
+					Text(
+						"Made up for you. Mail to .invalid can never be delivered, so it lands in your \
+											 demo inbox instead.",
 					)
-					aria_hidden=true
-					test_id="who-avatar"
-				>
-					<Text class="text-sm font-bold">
-						{me
-							.first_name()
-							.chars()
-							.next()
-							.map(String::from)
-							.unwrap_or_default()}
-					</Text>
-				</View>
-				<Text class="text-[15px] font-bold text-[var(--admin-ink)]" test_id="who-name">
-					{me.first_name()}
-				</Text>
-				<Text
-					class="font-[var(--admin-font-mono)] text-xs text-[var(--admin-ink-3)]"
-					test_id="who-tag"
-				>
-					{format!("#{}", me.tag)}
-				</Text>
-				<View
-					class=format!(
-						"rounded-full border bg-[var(--admin-surface)] px-2.5 py-px {chip}"
-					)
-					test_id="who-role"
-				>
-					<Text class="text-xs">{if ada { "admin role" } else { "no admin role" }}</Text>
-				</View>
-				<View class="flex-1" />
-				<Button
-					class="min-h-[44px] flex-row items-center px-1 text-[13.5px] font-semibold \
-					       text-[var(--admin-ink-2)] cursor-pointer"
-					test_id="swap"
-					enabled=!state.busy.get() && !state.full.get()
-					on:press=swap
-				>
-					{format!("Be {} instead", other.first_name())}
-				</Button>
-			</View>
-			<View class="flex-col gap-1.5">
-				<Text id="email-label" class=chrome::LABEL>"Email"</Text>
-				<TextInput
-					id="email"
-					test_id="email"
-					value=me.email.clone()
-					keyboard=Keyboard::Email
-					read_only=true
-					aria_labelled_by=["email-label"]
-					aria_described_by=["email-help"]
-					class="min-h-[44px] w-full rounded-lg border border-[var(--admin-line-strong)] \
-					       bg-[var(--admin-sunken)] px-3 py-2.5 font-[var(--admin-font-mono)] \
-					       text-[13.5px] text-[var(--admin-ink-2)]"
-				/>
-				<Text
-					id="email-help"
-					class="text-[12.5px] leading-normal text-[var(--admin-ink-3)]"
-				>
-					"Made up for you. Mail to .invalid can never be delivered, so it lands in your \
-					 demo inbox instead."
-				</Text>
-			</View>
-		</View>
-	}
+					.id("email-help")
+					.class("text-[12.5px] leading-normal text-[var(--admin-ink-3)]"),
+				),
+		)
 }
 
 /// How long until another code may be sent, in whole seconds.
@@ -977,88 +988,93 @@ fn code_pane(page: &Page) -> Element {
 		"border border-[var(--admin-line-strong)]"
 	};
 
-	view! {
-		<View class="flex-col gap-3" test_id="pane-code">
-			<View class="flex-col gap-1.5">
-				<Text id="code-label" class=chrome::LABEL>"Code"</Text>
-				<TextInput
-					id="code"
-					test_id="code"
-					value=state.code.get()
-					placeholder="XXXX-XXXX"
-					autocomplete="one-time-code"
-					max_length=9
-					capitalize=Capitalize::Characters
-					autocorrect=false
-					submit_label=SubmitLabel::Go
-					aria_invalid=invalid
-					aria_labelled_by=["code-label"]
-					aria_described_by=described
-					focus_on=state.to_code
-					on:change=change
-					on:key=keys
-					class=format!(
-						"min-h-[48px] w-full rounded-lg bg-[var(--admin-sunken)] px-3 py-2 \
-						 font-[var(--admin-font-mono)] text-[22px] tracking-widest \
-						 text-[var(--admin-ink)] {border}"
-					)
-				/>
-				<View class="flex-row flex-wrap items-center gap-x-1.5" id="code-help">
-					<Text
-						class="text-[12.5px] leading-normal text-[var(--admin-ink-3)] max-lg:hidden"
-						test_id="code-help-wide"
-					>
-						"In your demo inbox →"
-					</Text>
-					<Button
-						test_id="peek"
-						aria_label="Open your demo inbox"
-						class="min-h-[28px] text-[12.5px] font-semibold text-[var(--admin-ink-2)] \
-						       cursor-pointer lg:hidden"
-						on:press=peek
-					>
-						"Open your demo inbox ↓"
-					</Button>
-					<Text class="text-[12.5px] leading-normal text-[var(--admin-ink-3)]">
-						"It works once, for 10 minutes."
-					</Text>
-				</View>
-			</View>
-			{chrome::raised(
-				view! {
-					<Button
-						class=format!("{} w-full text-base", chrome::BUTTON_PRIMARY)
-						test_id="verify"
-						enabled=!busy
-						focus_on=state.to_verify
-						reveal_on=(state.show_verify, ScrollAlign::Center)
-						on:press=verify
-					>
-						"Sign in"
-					</Button>
-				},
-				true,
-			)}
-			<View class="flex-row flex-wrap items-center gap-2">
-				<Button
-					class=chrome::BUTTON_QUIET
-					test_id="resend"
-					enabled=!busy && !waiting
-					on:press=resend
-				>
-					"Send a new code"
-				</Button>
-				<Text class=chrome::MUTED test_id="cooldown" aria_live=Live::Polite>
-					{move || {
-						match seconds() {
-							0 => String::new(),
-							seconds => format!("available in {}", wait_clock(seconds)),
-						}
-					}}
-				</Text>
-			</View>
-		</View>
-	}
+	View()
+		.class("flex-col gap-3")
+		.test_id("pane-code")
+		.child(
+			View()
+				.class("flex-col gap-1.5")
+				.child(Text("Code").id("code-label").class(chrome::LABEL))
+				.child(
+					TextInput()
+						.id("code")
+						.test_id("code")
+						.value(state.code.get())
+						.placeholder("XXXX-XXXX")
+						.autocomplete("one-time-code")
+						.max_length(9)
+						.capitalize(Capitalize::Characters)
+						.autocorrect(false)
+						.submit_label(SubmitLabel::Go)
+						.aria_invalid(invalid)
+						.aria_labelled_by(["code-label"])
+						.aria_described_by(described)
+						.focus_on(state.to_code)
+						.on_change(change)
+						.on_key(keys)
+						.class(format!(
+							"min-h-[48px] w-full rounded-lg bg-[var(--admin-sunken)] px-3 py-2 \
+							 font-[var(--admin-font-mono)] text-[22px] tracking-widest \
+							 text-[var(--admin-ink)] {border}"
+						)),
+				)
+				.child(
+					View()
+						.class("flex-row flex-wrap items-center gap-x-1.5")
+						.id("code-help")
+						.child(
+							Text("In your demo inbox →")
+								.class(
+									"text-[12.5px] leading-normal text-[var(--admin-ink-3)] max-lg:hidden",
+								)
+								.test_id("code-help-wide"),
+						)
+						.child(
+							Button("Open your demo inbox ↓")
+								.test_id("peek")
+								.aria_label("Open your demo inbox")
+								.class(
+									"min-h-[28px] text-[12.5px] font-semibold text-[var(--admin-ink-2)] \
+									       cursor-pointer lg:hidden",
+								)
+								.on_press(peek),
+						)
+						.child(
+							Text("It works once, for 10 minutes.")
+								.class("text-[12.5px] leading-normal text-[var(--admin-ink-3)]"),
+						),
+				),
+		)
+		.child(chrome::raised(
+			Button("Sign in")
+				.class(format!("{} w-full text-base", chrome::BUTTON_PRIMARY))
+				.test_id("verify")
+				.enabled(!busy)
+				.focus_on(state.to_verify)
+				.reveal_on(state.show_verify, ScrollAlign::Center)
+				.on_press(verify),
+			true,
+		))
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-2")
+				.child(
+					Button("Send a new code")
+						.class(chrome::BUTTON_QUIET)
+						.test_id("resend")
+						.enabled(!busy && !waiting)
+						.on_press(resend),
+				)
+				.child(
+					Text(move || match seconds() {
+						0 => String::new(),
+						seconds => format!("available in {}", wait_clock(seconds)),
+					})
+					.class(chrome::MUTED)
+					.test_id("cooldown")
+					.aria_live(Live::Polite),
+				),
+		)
 }
 
 fn send_pane(page: &Page) -> Element {
@@ -1071,56 +1087,50 @@ fn send_pane(page: &Page) -> Element {
 	};
 	let seconds = cooldown_seconds(page);
 
-	view! {
-		<View class="flex-col gap-3" test_id="pane-send">
-			{chrome::raised(
-				view! {
-					<Button
-						class=format!("{} w-full text-base", chrome::BUTTON_PRIMARY)
-						test_id="send"
-						enabled=enabled
-						on:press=press
-					>
-						{if lost {
-							"Send a new code"
-						} else {
-							"Send a code"
-						}}
-					</Button>
-				},
-				true,
-			)}
-			<Text class=chrome::MUTED test_id="send-help">
-				{move || {
-					match seconds() {
-						0 => {
-							"Notes emails a one-time code. Here, the email waits in your demo \
-							 inbox."
-								.to_owned()
-						}
-						seconds => format!("Another code is available in {}.", wait_clock(seconds)),
-					}
-				}}
-			</Text>
-		</View>
-	}
+	View()
+		.class("flex-col gap-3")
+		.test_id("pane-send")
+		.child(chrome::raised(
+			Button(if lost {
+				"Send a new code"
+			} else {
+				"Send a code"
+			})
+			.class(format!("{} w-full text-base", chrome::BUTTON_PRIMARY))
+			.test_id("send")
+			.enabled(enabled)
+			.on_press(press),
+			true,
+		))
+		.child(
+			Text(move || match seconds() {
+				0 => "Notes emails a one-time code. Here, the email waits in your demo \
+						 inbox."
+					.to_owned(),
+				seconds => format!("Another code is available in {}.", wait_clock(seconds)),
+			})
+			.class(chrome::MUTED)
+			.test_id("send-help"),
+		)
 }
 
 /// The alert or status above the form, when the page has something to say.
 fn notice(page: &Page) -> Option<Element> {
 	let notice = page.state.notice.get()?;
 	let children = if notice.start_again {
-		vec![view! {
-			<Pressable
-				href=format!("/sign-in?return_to={}", query_value(&page.view.return_to))
-				test_id="start-again"
-				aria_label="Start again"
-				class="self-start text-sm font-semibold text-[var(--admin-ink-2)] \
-				       cursor-pointer"
-			>
-				<Text>"Start again"</Text>
-			</Pressable>
-		}]
+		vec![
+			Pressable("Start again")
+				.href(format!(
+					"/sign-in?return_to={}",
+					query_value(&page.view.return_to)
+				))
+				.test_id("start-again")
+				.class(
+					"self-start text-sm font-semibold text-[var(--admin-ink-2)] \
+				       cursor-pointer",
+				)
+				.child(Text("Start again")),
+		]
 	} else {
 		Vec::new()
 	};
@@ -1165,33 +1175,40 @@ fn card(page: &Page) -> Element {
 	// The notice sits between who is signing in and what they do next.
 	let (first, rest) = panes.split_at(1);
 
-	view! {
-		<View class="relative w-full min-w-0">
-			<View
-				class="absolute inset-0 translate-x-1.5 translate-y-1.5 rounded-2xl \
-				       bg-[var(--admin-ink)] md:translate-x-2 md:translate-y-2"
-				aria_hidden=true
-			/>
-			<View class="relative w-full flex-col gap-[18px] rounded-2xl border border-[var(--admin-line)] \
-				       bg-[var(--admin-surface)] p-[18px] md:p-[30px]">
-				<View class="flex-col gap-2">
-					<Heading
-						aria_level=1
-						id="signin-title"
-						tab_index=-1
-						class="text-2xl font-semibold leading-tight text-[var(--admin-ink)]"
-					>
-						"Sign in to Notes"
-					</Heading>
-					{context_line(view)}
-				</View>
-				{new_day}
-				{first.to_vec()}
-				{notice(page)}
-				{rest.to_vec()}
-			</View>
-		</View>
-	}
+	View()
+		.class("relative w-full min-w-0")
+		.child(
+			View()
+				.class(
+					"absolute inset-0 translate-x-1.5 translate-y-1.5 rounded-2xl \
+					       bg-[var(--admin-ink)] md:translate-x-2 md:translate-y-2",
+				)
+				.aria_hidden(true),
+		)
+		.child(
+			View()
+				.class(
+					"relative w-full flex-col gap-[18px] rounded-2xl border border-[var(--admin-line)] \
+						       bg-[var(--admin-surface)] p-[18px] md:p-[30px]",
+				)
+				.child(
+					View()
+						.class("flex-col gap-2")
+						.child(
+							Heading(1, "Sign in to Notes")
+								.id("signin-title")
+								.tab_index(-1)
+								.class(
+									"text-2xl font-semibold leading-tight text-[var(--admin-ink)]",
+								),
+						)
+						.children(context_line(view)),
+				)
+				.children(Fragment::new().with(new_day))
+				.children(first.to_vec())
+				.children(notice(page))
+				.children(rest.to_vec()),
+		)
 }
 
 fn capitalize(word: &str) -> String {
@@ -1221,29 +1238,26 @@ fn rail(lit: Lit) -> Element {
 				(false, true) => "border-[#5ef2c2] bg-[#16111f]",
 				(false, false) => "border-[#4a3f58] bg-[#16111f]",
 			};
-			view! {
-				<View class="flex-1 min-w-0 items-center">
-					<View
-						class=format!(
-							"h-4 w-4 shrink-0 rounded-full border-2 transition-colors {dot}"
-						)
-						test_id=format!("station-dot:{}", STATIONS[index].0)
-					/>
-				</View>
-			}
+			View().class("flex-1 min-w-0 items-center").child(
+				View()
+					.class(format!(
+						"h-4 w-4 shrink-0 rounded-full border-2 transition-colors {dot}"
+					))
+					.test_id(format!("station-dot:{}", STATIONS[index].0)),
+			)
 		})
 		.collect::<Vec<_>>();
 
-	view! {
-		<View class="relative flex-row" aria_hidden=true test_id="station-rail">
-			<View class="absolute left-[10%] right-[10%] top-[7px] h-[2px] bg-[#30283c]" />
-			<View class=format!(
-				"absolute left-[10%] top-[7px] h-[2px] bg-[#5ef2c2] transition-all duration-500 \
-				 {fill}"
-			) />
-			{dots}
-		</View>
-	}
+	View()
+		.class("relative flex-row")
+		.aria_hidden(true)
+		.test_id("station-rail")
+		.child(View().class("absolute left-[10%] right-[10%] top-[7px] h-[2px] bg-[#30283c]"))
+		.child(View().class(format!(
+			"absolute left-[10%] top-[7px] h-[2px] bg-[#5ef2c2] transition-all duration-500 \
+			 {fill}"
+		)))
+		.children(Fragment::new().with(dots))
 }
 
 /// The stations and the explanation of the selected one.
@@ -1293,16 +1307,16 @@ fn stations(state: &State) -> Vec<Element> {
 			} else {
 				format!("station-panel:{index}")
 			})
-			.child(view! {
-				<Text class="font-[var(--admin-font-mono)] text-xs text-[#5ef2c2]" test_id=sig_id>
-					{(*sig).to_owned()}
-				</Text>
-			})
-			.child(view! {
-				<Text class="text-[13px] leading-normal text-[#c9c0d0]" test_id=text_id>
-					{(*text).to_owned()}
-				</Text>
-			})
+			.child(
+				Text((*sig).to_owned())
+					.class("font-[var(--admin-font-mono)] text-xs text-[#5ef2c2]")
+					.test_id(sig_id),
+			)
+			.child(
+				Text((*text).to_owned())
+					.class("text-[13px] leading-normal text-[#c9c0d0]")
+					.test_id(text_id),
+			)
 	});
 
 	std::iter::once(rail(progress))
@@ -1313,22 +1327,19 @@ fn stations(state: &State) -> Vec<Element> {
 
 /// The row that says the inbox is waiting.
 fn listening(text: &str) -> Element {
-	view! {
-		<View
-			class="flex-row items-center gap-2.5 rounded-[10px] border border-[#4a3f58] \
-			       px-3.5 py-4"
-			test_id="listening"
-		>
-			<View
-				class="h-[9px] w-[9px] shrink-0 rounded-full bg-[#5ef2c2]"
-				test_id="pulse"
-				aria_hidden=true
-			/>
-			<Text class="flex-1 text-[13.5px] leading-normal text-[#c9c0d0]">
-				{text.to_owned()}
-			</Text>
-		</View>
-	}
+	View()
+		.class(
+			"flex-row items-center gap-2.5 rounded-[10px] border border-[#4a3f58] \
+			       px-3.5 py-4",
+		)
+		.test_id("listening")
+		.child(
+			View()
+				.class("h-[9px] w-[9px] shrink-0 rounded-full bg-[#5ef2c2]")
+				.test_id("pulse")
+				.aria_hidden(true),
+		)
+		.child(Text(text.to_owned()).class("flex-1 text-[13.5px] leading-normal text-[#c9c0d0]"))
 }
 
 /// The paper button the inbox's own actions use.
@@ -1343,12 +1354,10 @@ fn meta(term: &str, value: &str, mono: bool) -> Element {
 		"text-[12.5px]"
 	};
 
-	view! {
-		<View class="flex-row gap-2.5">
-			<Text class="w-9 shrink-0 text-[12.5px] text-[#9d93a8]">{term.to_owned()}</Text>
-			<Text class=format!("min-w-0 flex-1 text-[#c9c0d0] {face}")>{value.to_owned()}</Text>
-		</View>
-	}
+	View()
+		.class("flex-row gap-2.5")
+		.child(Text(term.to_owned()).class("w-9 shrink-0 text-[12.5px] text-[#9d93a8]"))
+		.child(Text(value.to_owned()).class(format!("min-w-0 flex-1 text-[#c9c0d0] {face}")))
 }
 
 /// One message. The newest shows its text and offers its code; an older one
@@ -1358,22 +1367,14 @@ fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
 		let action = if current {
 			let page = page.clone();
 			let filled = code.to_owned();
-			view! {
-				<Button
-					class=BUTTON_PAPER
-					test_id="fill"
-					focus_on=page.state.to_mail_action
-					on:press=move || page.fill(&filled)
-				>
-					"Fill in code"
-				</Button>
-			}
+			Button("Fill in code")
+				.class(BUTTON_PAPER)
+				.test_id("fill")
+				.focus_on(page.state.to_mail_action)
+				.on_press(move || page.fill(&filled))
 		} else {
-			view! {
-				<Text class="text-[12.5px] text-[#9d93a8]">
-					"Replaced: a newer code stops this one working."
-				</Text>
-			}
+			Text("Replaced: a newer code stops this one working.")
+				.class("text-[12.5px] text-[#9d93a8]")
 		};
 		let face = if current {
 			"text-[26px] text-[#f4efe8]"
@@ -1381,59 +1382,57 @@ fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
 			"text-lg text-[#f4efe8]"
 		};
 
-		view! {
-			<View class="flex-row flex-wrap items-center justify-between gap-3 border-t border-[#30283c] pt-2.5">
-				<Text
-					class=format!("font-[var(--admin-font-mono)] tracking-widest {face}")
-					test_id=if current {
+		View()
+			.class(
+				"flex-row flex-wrap items-center justify-between gap-3 border-t border-[#30283c] pt-2.5",
+			)
+			.child(
+				Text(code.to_owned())
+					.class(format!(
+						"font-[var(--admin-font-mono)] tracking-widest {face}"
+					))
+					.test_id(if current {
 						"mail-code"
 					} else {
 						"mail-code-old"
-					}
-				>
-					{code.to_owned()}
-				</Text>
-				{action}
-			</View>
-		}
+					}),
+			)
+			.children(Fragment::new().with(action))
 	});
 
-	view! {
-		<View
-			class=format!(
-				"flex-col gap-2.5 rounded-xl border border-[#30283c] bg-[#0b0811] p-3.5 \
-				 text-[#c9c0d0] {}",
-				if current { "" } else { "opacity-60" }
-			)
-			role=Role::Article
-			aria_label=if current {
-				"Newest message"
-			} else {
-				"Older message, replaced by a newer code"
-			}
-			test_id=if current { "mail" } else { "mail-old" }
-		>
-			<View class="flex-col gap-0.5">
-				{meta("From", "Notes", false)} {meta("To", &letter.to, true)}
-				{meta(
+	View()
+		.class(format!(
+			"flex-col gap-2.5 rounded-xl border border-[#30283c] bg-[#0b0811] p-3.5 \
+			 text-[#c9c0d0] {}",
+			if current { "" } else { "opacity-60" }
+		))
+		.role(Role::Article)
+		.aria_label(if current {
+			"Newest message"
+		} else {
+			"Older message, replaced by a newer code"
+		})
+		.test_id(if current { "mail" } else { "mail-old" })
+		.child(
+			View()
+				.class("flex-col gap-0.5")
+				.child(meta("From", "Notes", false))
+				.child(meta("To", &letter.to, true))
+				.child(meta(
 					"At",
 					&format!("{} UTC", utc_clock(letter.sent_at_ms)),
 					false,
-				)}
-			</View>
-			<Text class="text-sm font-semibold leading-snug text-[#f4efe8]">
-				{letter.subject.clone()}
-			</Text>
-			{current.then(|| {
-				view! {
-					<Text class="text-[13px] leading-normal" test_id="mail-text">
-						{letter.text.clone()}
-					</Text>
-				}
-			})}
-			{code}
-		</View>
-	}
+				)),
+		)
+		.child(
+			Text(letter.subject.clone()).class("text-sm font-semibold leading-snug text-[#f4efe8]"),
+		)
+		.children(current.then(|| {
+			Text(letter.text.clone())
+				.class("text-[13px] leading-normal")
+				.test_id("mail-text")
+		}))
+		.children(Fragment::new().with(code))
 }
 
 /// What the inbox holds, newest first.
@@ -1457,35 +1456,42 @@ fn mailbox(page: &Page) -> Vec<Element> {
 			move || page.send()
 		};
 		let at = state.lost_at_ms.get().map(utc_time).unwrap_or_default();
-		rows.push(view! {
-			<View
-				class="flex-col gap-2.5 rounded-xl border border-[#30283c] p-3.5 \
-				       text-[#c9c0d0]"
-				role=Role::Article
-				aria_label="A code this server no longer has"
-				test_id="mail-gone"
-			>
-				<Text class="text-sm font-semibold leading-snug text-[#f4efe8]">
-					{format!("A code was sent at {at} UTC, but this server no longer has it.")}
-				</Text>
-				<Text class="text-[13px] leading-normal">
-					"Codes live only in the memory of the server that sent them, so this one is \
-					 gone from here. A new release can do that. Your account and any session are \
-					 fine."
-				</Text>
-				<View class="flex-row">
-					<Button
-						class=BUTTON_PAPER
-						test_id="mail-send"
-						enabled=!state.busy.get() && !state.blocked.get() && !state.waiting.get()
-						focus_on=state.to_mail_action
-						on:press=send
-					>
-						"Send a new code"
-					</Button>
-				</View>
-			</View>
-		});
+		rows.push(
+			View()
+				.class(
+					"flex-col gap-2.5 rounded-xl border border-[#30283c] p-3.5 \
+					       text-[#c9c0d0]",
+				)
+				.role(Role::Article)
+				.aria_label("A code this server no longer has")
+				.test_id("mail-gone")
+				.child(
+					Text(format!(
+						"A code was sent at {at} UTC, but this server no longer has it."
+					))
+					.class("text-sm font-semibold leading-snug text-[#f4efe8]"),
+				)
+				.child(
+					Text(
+						"Codes live only in the memory of the server that sent them, so this one is \
+											 gone from here. A new release can do that. Your account and any session are \
+											 fine.",
+					)
+					.class("text-[13px] leading-normal"),
+				)
+				.child(
+					View().class("flex-row").child(
+						Button("Send a new code")
+							.class(BUTTON_PAPER)
+							.test_id("mail-send")
+							.enabled(
+								!state.busy.get() && !state.blocked.get() && !state.waiting.get(),
+							)
+							.focus_on(state.to_mail_action)
+							.on_press(send),
+					),
+				),
+		);
 	} else if letters.is_empty() {
 		return vec![listening(
 			"Waiting for mail. Press Send a code and watch it land here.",
@@ -1519,62 +1525,73 @@ fn inbox(page: &Page) -> Element {
 		.map_or(page.shell.context.site_host.as_str(), |(host, _)| host)
 		.to_owned();
 
-	view! {
-		<View
-			class="min-w-0 flex-col gap-4 rounded-2xl border border-[var(--admin-underside-line)] \
-			       bg-[var(--admin-underside)] p-4 text-[#f4efe8] md:p-5"
-			role=Role::Complementary
-			aria_labelled_by=["inbox-title"]
-			test_id="inbox"
-			reveal_on=(state.show_inbox, ScrollAlign::Start)
-		>
-			<View class="flex-row flex-wrap items-center gap-2.5">
-				{chrome::piece()}
-				<Heading
-					aria_level=2
-					id="inbox-title"
-					class="text-base font-semibold text-[#f4efe8]"
-				>
-					"Demo inbox"
-				</Heading>
-				<View class="rounded-full border border-[#4a3f58] px-2.5 py-px">
-					<Text class="text-xs font-medium text-[#c9c0d0]">"only this browser"</Text>
-				</View>
-			</View>
-			<Text class="text-[13.5px] leading-normal text-[#c9c0d0]">
+	View()
+		.class(
+			"min-w-0 flex-col gap-4 rounded-2xl border border-[var(--admin-underside-line)] \
+			       bg-[var(--admin-underside)] p-4 text-[#f4efe8] md:p-5",
+		)
+		.role(Role::Complementary)
+		.aria_labelled_by(["inbox-title"])
+		.test_id("inbox")
+		.reveal_on(state.show_inbox, ScrollAlign::Start)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-2.5")
+				.child(chrome::piece())
+				.child(
+					Heading(2, "Demo inbox")
+						.id("inbox-title")
+						.class("text-base font-semibold text-[#f4efe8]"),
+				)
+				.child(
+					View()
+						.class("rounded-full border border-[#4a3f58] px-2.5 py-px")
+						.child(
+							Text("only this browser").class("text-xs font-medium text-[#c9c0d0]"),
+						),
+				),
+		)
+		.child(
+			Text(
 				"Sign-in really sends an email. The demo's Mailer keeps it here instead, so nothing \
-				 leaves the server."
-			</Text>
-			{stations(&state)}
-			<View
-				class="flex-col gap-2.5"
-				id="mailbox"
-				test_id="mailbox"
-				role=Role::Group
-				aria_label="Mail in your demo inbox"
-			>
-				{mailbox(page)}
-			</View>
-			<View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-[#30283c] pt-3">
-				<Text class="min-w-0 flex-1 text-[12.5px] leading-normal text-[#9d93a8]">
-					{format!(
+								 leaves the server.",
+			)
+			.class("text-[13.5px] leading-normal text-[#c9c0d0]"),
+		)
+		.children(stations(&state))
+		.child(
+			View()
+				.class("flex-col gap-2.5")
+				.id("mailbox")
+				.test_id("mailbox")
+				.role(Role::Group)
+				.aria_label("Mail in your demo inbox")
+				.children(mailbox(page)),
+		)
+		.child(
+			View()
+				.class(
+					"flex-row flex-wrap items-center justify-between gap-2 border-t border-[#30283c] pt-3",
+				)
+				.child(
+					Text(format!(
 						"Keeps your last 3 messages for 10 minutes, in this server's memory. Tied \
 						 to this browser by a cookie only {host} can read."
-					)}
-				</Text>
-				<Button
-					test_id="inbox-refresh"
-					class="min-h-[44px] flex-row items-center rounded-lg border border-[#4a3f58] px-3 \
-					       py-2 text-[13px] font-semibold text-[#f4efe8] cursor-pointer \
-					       hover:bg-[#251e30]"
-					focus_on=state.to_refresh
-					on:press=refresh
-				>
-					"Check for mail"
-				</Button>
-			</View>
-		</View>
-	}
+					))
+					.class("min-w-0 flex-1 text-[12.5px] leading-normal text-[#9d93a8]"),
+				)
+				.child(
+					Button("Check for mail")
+						.test_id("inbox-refresh")
+						.class(
+							"min-h-[44px] flex-row items-center rounded-lg border border-[#4a3f58] px-3 \
+							       py-2 text-[13px] font-semibold text-[#f4efe8] cursor-pointer \
+							       hover:bg-[#251e30]",
+						)
+						.focus_on(state.to_refresh)
+						.on_press(refresh),
+				),
+		)
 }
 
 /// The sign-in page.
@@ -1585,22 +1602,28 @@ pub(crate) fn page(shell: &Shell, view: &Arc<SignIn>, state: &State) -> Element 
 		state: *state,
 	};
 
-	view! {
-		<View class=chrome::PAGE>
-			{chrome::skip_link()} {chrome::band(shell)} {chrome::app_bar(Vec::new())}
-			<View
-				id="main"
-				role=Role::Main
-				tab_index=-1
-				class=format!("{} py-8 md:py-10", chrome::COLUMN)
-			>
-				<View class="grid grid-cols-1 items-start gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-					{card(&page)} {inbox(&page)}
-				</View>
-			</View>
-			{chrome::reset_dialog(shell)} {chrome::announcer(shell)}
-		</View>
-	}
+	View()
+		.class(chrome::PAGE)
+		.child(chrome::skip_link())
+		.child(chrome::band(shell))
+		.child(chrome::app_bar(Vec::new()))
+		.child(
+			View()
+				.id("main")
+				.role(Role::Main)
+				.tab_index(-1)
+				.class(format!("{} py-8 md:py-10", chrome::COLUMN))
+				.child(
+					View()
+						.class(
+							"grid grid-cols-1 items-start gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]",
+						)
+						.child(card(&page))
+						.child(inbox(&page)),
+				),
+		)
+		.child(chrome::reset_dialog(shell))
+		.child(chrome::announcer(shell))
 }
 
 /// What a visitor without scripts gets on sign-in. Choosing is a plain form

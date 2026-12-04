@@ -64,9 +64,18 @@
 //! [`Dialog::modal`] is a dialog above the screen that keeps focus inside.
 //! The web and the terminal present both fully; the accessibility guide
 //! says what the other backends do.
+//!
+//! [`ComboBox`] is a text field with a list of options to pick from,
+//! filtered as the person types, for lists too long to scroll. It is built
+//! for the web, where the whole WAI-ARIA pattern works, and its keys work
+//! in the terminal too. The native backends fall short: they deliver no key
+//! presses, `aria-activedescendant` reaches no native screen reader, and on
+//! Android and Windows the list's own window takes focus from the field.
+//! Its documentation lists what each one does.
 
 #![allow(non_snake_case)]
 
+mod combobox;
 mod dialog;
 mod disclosure;
 mod field;
@@ -76,6 +85,10 @@ mod roving;
 mod tabs;
 mod toggle;
 
+pub use combobox::ComboBox;
+pub use combobox::ComboBoxOption;
+pub use combobox::ComboBoxPick;
+pub use combobox::ComboBoxState;
 pub use dialog::Dialog;
 pub use disclosure::DisclosureButton;
 pub use disclosure::DisclosurePanel;

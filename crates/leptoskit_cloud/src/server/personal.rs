@@ -132,11 +132,14 @@ pub(crate) async fn ensure(
 /// Ensures `account`'s personal organisation exists inside an already-open
 /// transaction `tx` (used by `redeem_cloud_invite` so SQLite's single test
 /// connection never deadlocks and Postgres never aborts the transaction on a
-/// taken slug).
+/// taken slug). One it makes starts the control plane's trial when `trial`
+/// is set; the caller clears it when it grants a plan of its own.
 pub(crate) async fn ensure_in_tx(
 	tx: &Tx,
+	services: &Services,
 	account: Id<Account>,
 	client: &str,
+	trial: bool,
 ) -> rpc::Result<Organization> {
 	if let Some(existing) = Organization::query()
 		.filter(|organization| organization.personal_owner.eq(Some(account)))
@@ -165,7 +168,7 @@ pub(crate) async fn ensure_in_tx(
 			continue;
 		}
 
-		let organization = NewOrganization {
+		let mut organization = NewOrganization {
 			slug: slug.clone(),
 			name,
 			plan: STARTING_PLAN.to_owned(),
@@ -173,14 +176,16 @@ pub(crate) async fn ensure_in_tx(
 			created_by: account,
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		NewMembership {
 			organization_id: organization.id,
 			account_id: account,
 			role: Role::Owner,
 		}
 		.insert(tx)
-		.await?;
+		.await
+		.map_err(super::retry_conflict)?;
 		audit::record(
 			tx,
 			&audit::Actor::Person(account),
@@ -191,6 +196,13 @@ pub(crate) async fn ensure_in_tx(
 			client,
 		)
 		.await?;
+
+		if trial {
+			super::plans::start_trial(tx, services, &mut organization)
+				.await
+				.map_err(super::retry_conflict)?;
+		}
+
 		return Ok(organization);
 	}
 
@@ -230,7 +242,8 @@ async fn exists(db: &impl leptoskit_db::Read, account: Id<Account>) -> rpc::Resu
 		.is_some())
 }
 
-/// The organisation, its owner, and the audit entry, in one transaction.
+/// The organisation, its owner, the audit entry, and the control plane's
+/// trial, in one transaction.
 async fn create(
 	services: &Services,
 	account: Id<Account>,
@@ -240,7 +253,7 @@ async fn create(
 ) -> leptoskit_db::Result<()> {
 	let tx = services.db().begin().await?;
 	let result = async {
-		let organization = NewOrganization {
+		let mut organization = NewOrganization {
 			slug: slug.to_owned(),
 			name: name.to_owned(),
 			plan: STARTING_PLAN.to_owned(),
@@ -265,7 +278,8 @@ async fn create(
 			Some(slug.to_owned()),
 			&client.0,
 		)
-		.await
+		.await?;
+		super::plans::start_trial(&tx, services, &mut organization).await
 	}
 	.await;
 

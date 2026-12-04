@@ -12,16 +12,16 @@ pub(super) fn manifest(c: &InfraConfig) -> Value {
 		"project": c.name,
 		"plugins": [
 			{
-				"id": "leptoskit.analytics", "version": 1,
-				"enabled": c.plugins.analytics.is_some(),
-				"configuration": c.plugins.analytics,
-				"configuration_table": "infra.plugins.analytics",
-				"application_features": ["analytics", "server"],
+				"id": "leptoskit.apm", "version": 1,
+				"enabled": c.plugins.apm().is_some(),
+				"configuration": c.plugins.apm(),
+				"configuration_table": "infra.plugins.apm",
+				"application_features": ["apm", "server"],
 				"integration": "LeptosKit serve_listener_with auto-mounts from bindings; custom Axum servers mount explicitly. Browser SDK install is explicit.",
 				"runtime": "embedded", "additional_containers": 0,
 				"provider_resources": [], "persistent_data": false,
-				"bindings": ["LEPTOSKIT_ANALYTICS", "LEPTOSKIT_ANALYTICS_SERVICE", "LEPTOSKIT_ANALYTICS_ENVIRONMENT", "LEPTOSKIT_ANALYTICS_ORIGIN", "LEPTOSKIT_ANALYTICS_WINDOWS", "LEPTOSKIT_ANALYTICS_MAX_SERIES", "LEPTOSKIT_ANALYTICS_ROUTES", "LEPTOSKIT_ANALYTICS_EXPORT_ENDPOINT", "LEPTOSKIT_ANALYTICS_EXPORT_PROTOCOL", "LEPTOSKIT_ANALYTICS_WRITE_KEY", "LEPTOSKIT_RELEASE"],
-				"required_secrets": ["LEPTOSKIT_ANALYTICS_READ_KEY"],
+				"bindings": ["LEPTOSKIT_APM", "LEPTOSKIT_APM_SERVICE", "LEPTOSKIT_APM_ENVIRONMENT", "LEPTOSKIT_APM_ORIGIN", "LEPTOSKIT_APM_WINDOWS", "LEPTOSKIT_APM_MAX_SERIES", "LEPTOSKIT_APM_ROUTES", "LEPTOSKIT_APM_EXPORT_ENDPOINT", "LEPTOSKIT_APM_EXPORT_PROTOCOL", "LEPTOSKIT_APM_WRITE_KEY", "LEPTOSKIT_RELEASE"],
+				"required_secrets": [super::apm::READ_KEY],
 				"read_api": "/_leptoskit/analytics",
 				"durable_history": "Connected deployment service retains deduplicated fleet measurements in its existing SQLite store.",
 				"remove_policy": "Disabling collection leaves shared history to expire under the deployment service's retention policy.",
@@ -47,6 +47,6 @@ pub(super) fn manifest(c: &InfraConfig) -> Value {
 		],
 		"infrastructure_engine": "OpenTofu",
 		"extension_files": ["*.tf", "*.tofu", "*.tf.json", "*.tofu.json"],
-		"write_policy": "Review a new saved plan before applying provider changes. Analytics evidence does not authorize infrastructure changes."
+		"write_policy": "Review a new saved plan before applying provider changes. APM evidence does not authorize infrastructure changes."
 	})
 }

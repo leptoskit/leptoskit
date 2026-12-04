@@ -179,6 +179,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Person if matches!(operation, "accept_invitation" | "redeem_cloud_invite") => {
 			return Outcome::Answered(404);
 		}
+		// The matrix's control plane isn't invite-only, so it has no
+		// waitlist.
+		Requirement::Person if operation == "join_waitlist" => {
+			return Outcome::Refused(409, "waitlist_closed");
+		}
 		// A pairing code is its own credential: whoever holds the fixture's
 		// pairs a worker with it.
 		Requirement::Pairing | Requirement::SignedIn | Requirement::Person => {
@@ -220,8 +225,7 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		_ if matches!(
 			operation,
 			"checkout"
-				| "portal"
-				| "solana_subscription_prepare"
+				| "portal" | "solana_subscription_prepare"
 				| "solana_subscription_verify"
 				| "solana_subscription_cancel_prepare"
 				| "solana_subscription_resume_prepare"
@@ -550,6 +554,18 @@ impl Fixture {
 		}
 	}
 
+	/// The organisation's ID, as an operator's quote names it.
+	async fn organization_id(&self) -> uuid::Uuid {
+		let slug = self.organization.as_str();
+		leptoskit_cloud::tables::Organization::query()
+			.filter(|row| row.slug.eq(slug))
+			.one(&self.app.system())
+			.await
+			.expect("the organisation")
+			.id
+			.uuid()
+	}
+
 	/// Valid arguments for `operation`, so an allowed call succeeds.
 	#[expect(
 		clippy::too_many_lines,
@@ -568,6 +584,7 @@ impl Fixture {
 		match operation {
 			"rpc.inbox" => json!({ "limit": 10 }),
 			"rpc.mark_read" | "rpc.job_status" | "rpc.cancel_job" => json!({ "id": nothing }),
+			"admit_from_waitlist" => json!({ "entry": nothing }),
 			"rpc.mark_all_read"
 			| "whoami"
 			| "organizations"
@@ -577,6 +594,9 @@ impl Fixture {
 			| "jobs"
 			| "plans"
 			| "cloud_invites"
+			| "plan_grants"
+			| "waitlist"
+			| "join_waitlist"
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"
@@ -589,6 +609,7 @@ impl Fixture {
 				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
 			}
 			"members"
+			| "revoke_plan_grant"
 			| "projects"
 			| "invitations"
 			| "tokens"
@@ -613,6 +634,8 @@ impl Fixture {
 			"remove_member" => {
 				json!({ "organization": organization, "account": self.extra_account })
 			}
+			// Only the name, so the slug the other rows name stays.
+			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"create_token" => {
 				json!({ "organization": organization, "name": "new", "scopes": ["read"] })
 			}
@@ -793,7 +816,7 @@ impl Fixture {
 				})
 			}
 			"usage" | "subscription" | "portal" => json!({ "organization": organization }),
-			"checkout" => json!({ "organization": organization, "plan": "pro" }),
+			"checkout" | "grant_plan" => json!({ "organization": organization, "plan": "pro" }),
 			"solana_subscription_prepare" | "solana_subscription_verify" => {
 				json!({
 					"organization": organization,
@@ -811,11 +834,11 @@ impl Fixture {
 			"issue_cloud_invite" => json!({ "note": "matrix" }),
 			"revoke_cloud_invite" => json!({ "invite": nothing }),
 			"reserve_solana_collection" => {
-				json!({"organization":organization,"quote_fingerprint":"matrix","attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
+				json!({"organization_id":self.organization_id().await,"quote_fingerprint":"matrix","attempt":{"billing_period":"2026-11","tx_signature":leptoskit_db::base58::encode(&[1u8;64]),"blockhash":leptoskit_db::base58::encode(&[1u8;32]),"amount_atomic":1,"overage_minor":0}})
 			}
 			"record_solana_collection" => {
 				json!({
-					"organization": organization,
+					"organization_id": self.organization_id().await,
 					"billing_period": "2026-11",
 					"tx_signature": leptoskit_db::base58::encode(&[1u8; 64]),
 					"amount_atomic": 1000,
@@ -997,6 +1020,10 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
+				// The matrix's control plane has no catalogue to grant from.
+				"grant_plan" => Outcome::Refused(409, "unpriced"),
+				"revoke_plan_grant" => Outcome::Refused(404, "grant_not_found"),
+				"admit_from_waitlist" => Outcome::Refused(404, "entry_not_found"),
 				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),
 				"record_solana_collection" => Outcome::Refused(409, "collection_not_reserved"),
 				_ => Outcome::Answered(200),
@@ -1037,20 +1064,16 @@ async fn a_worker_runs_only_the_protocol() {
 			.call(operation, fixture.args(operation).await, As::Bearer(&key))
 			.await;
 		let fine = match requirement {
-			Requirement::Worker => {
-				match *operation {
-					"claim" => answer.status == 200,
-					"report_status" | "report_status_batch" | "cluster_environments" => {
-						answer.message().starts_with("cluster_worker_required")
-					}
-					"notification_tenants" | "report_notifications" => {
-						answer
-							.message()
-							.starts_with("notifications_worker_required")
-					}
-					_ => answer.message().starts_with("job_not_held"),
+			Requirement::Worker => match *operation {
+				"claim" => answer.status == 200,
+				"report_status" | "report_status_batch" | "cluster_environments" => {
+					answer.message().starts_with("cluster_worker_required")
 				}
-			}
+				"notification_tenants" | "report_notifications" => answer
+					.message()
+					.starts_with("notifications_worker_required"),
+				_ => answer.message().starts_with("job_not_held"),
+			},
 			// Spent by the fixture's own pairing above.
 			Requirement::Pairing => answer.message().starts_with("pairing_invalid"),
 			Requirement::Builtin => answer.status != 500,
@@ -1080,24 +1103,19 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 	for (operation, requirement) in in_matrix_order() {
 		let answer = cluster.call(operation, fixture.args(operation).await).await;
 		let fine = match requirement {
-			Requirement::Worker => {
-				match *operation {
-					"claim" | "cluster_environments" | "report_status_batch" => {
-						answer.status == 200
-					}
-					"notification_tenants" | "report_notifications" => {
-						answer.status == 403
-							&& answer
-								.message()
-								.starts_with("notifications_worker_required")
-					}
-					"report_status" => {
-						answer.status == 404
-							&& answer.message().starts_with("environment_not_found")
-					}
-					_ => answer.status == 404 && answer.message().starts_with("job_not_held"),
+			Requirement::Worker => match *operation {
+				"claim" | "cluster_environments" | "report_status_batch" => answer.status == 200,
+				"notification_tenants" | "report_notifications" => {
+					answer.status == 403
+						&& answer
+							.message()
+							.starts_with("notifications_worker_required")
 				}
-			}
+				"report_status" => {
+					answer.status == 404 && answer.message().starts_with("environment_not_found")
+				}
+				_ => answer.status == 404 && answer.message().starts_with("job_not_held"),
+			},
 			Requirement::Pairing | Requirement::Builtin => answer.status != 500,
 			_ => answer.status == 403 && answer.message().starts_with("not_for_workers"),
 		};

@@ -1,0 +1,46 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: screen.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  button "New project"
+  button "Billing"
+  button "Operator" [current=page]
+main
+  heading(1) "Operator"
+  button "Refresh the invites, waitlist and plan grants"
+  text "Who gets into this cloud while it's invite-only, and on which plan."
+  region "Invites"
+    heading(2) "Invites"
+    group "Issue an invite"
+      textbox "What it's for"
+      textbox "Only for this email (optional)"
+      textbox "Uses"
+      textbox "Days until it expires (optional)"
+      group "Loading the plans" [busy=true]
+      button "Issue invite"
+    group "Loading the invites" [busy=true]
+  region "Waitlist"
+    heading(2) "Waitlist"
+    group "Loading the waitlist" [busy=true]
+  region "Plan grants"
+    heading(2) "Plan grants"
+    group "Grant a plan"
+      textbox "Organisation"
+      group "Loading the plans" [busy=true]
+      textbox "Note (optional)"
+      button "Grant plan"
+    group "Loading the plan grants" [busy=true]
+navigation "Sections"
+  button "Apps"
+  button "Operator" [current=page]
+  button "You"

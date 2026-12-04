@@ -143,6 +143,11 @@ pub enum CloudCommand {
 		#[command(subcommand)]
 		command: InviteCommand,
 	},
+	/// Waits for a place on an invite-only cloud without an invite code.
+	Waitlist {
+		#[command(subcommand)]
+		command: WaitlistCommand,
+	},
 	/// Manages organizations and membership.
 	Org {
 		#[command(subcommand)]
@@ -252,6 +257,14 @@ pub enum InviteCommand {
 	Redeem { code: String },
 }
 
+/// Waitlist commands. Requires a person signed in.
+#[derive(Debug, Subcommand)]
+pub enum WaitlistCommand {
+	/// Joins the waitlist with your verified email address. An operator lets
+	/// people in oldest first, and you get a mail when they let you in.
+	Join,
+}
+
 /// Organization operations. Membership changes require a person signed in.
 #[derive(Debug, Subcommand)]
 pub enum OrgCommand {
@@ -262,6 +275,18 @@ pub enum OrgCommand {
 		name: String,
 		#[arg(long)]
 		slug: Option<String>,
+	},
+	/// Renames an organization: a new slug, a new name, or both. Owners
+	/// only; the old slug is anyone's at once.
+	Rename {
+		/// Its slug now.
+		organization: String,
+		/// The new slug: 3 to 40 lower-case letters, digits and hyphens.
+		#[arg(long, required_unless_present = "name")]
+		slug: Option<String>,
+		/// The new display name.
+		#[arg(long)]
+		name: Option<String>,
 	},
 	/// Lists the members of an organization.
 	Members { organization: String },
@@ -585,6 +610,12 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
 		CloudCommand::Operator { command } => operator::format_output(command, result),
+		CloudCommand::Org {
+			command: OrgCommand::Rename { organization, .. },
+		} => rename_text(organization, result),
+		CloudCommand::Waitlist {
+			command: WaitlistCommand::Join,
+		} => waitlist_text(result),
 		_ => human(result),
 	}
 }
@@ -592,30 +623,23 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let client = &context.client;
 	let requirement = match &args.command {
-		CloudCommand::Invite { .. } => Requirement::Person,
+		CloudCommand::Invite { .. } | CloudCommand::Waitlist { .. } => Requirement::Person,
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
-		CloudCommand::Billing { command } => {
-			match command {
-				billing::BillingCommand::Status => {
-					Requirement::Organization(Permission::ViewBilling)
-				}
-				billing::BillingCommand::Solana { .. } => {
-					Requirement::Organization(Permission::ManageCryptoBilling)
-				}
+		CloudCommand::Billing { command } => match command {
+			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
+			billing::BillingCommand::Solana { .. } => {
+				Requirement::Organization(Permission::ManageCryptoBilling)
 			}
-		}
-		CloudCommand::Org { command } => {
-			match command {
-				OrgCommand::List => Requirement::SignedIn,
-				OrgCommand::Create { .. } => Requirement::Person,
-				OrgCommand::Members { .. } => {
-					Requirement::Organization(Permission::ViewOrganization)
-				}
-				_ => Requirement::Organization(Permission::ManageMembers),
-			}
-		}
+		},
+		CloudCommand::Org { command } => match command {
+			OrgCommand::List => Requirement::SignedIn,
+			OrgCommand::Create { .. } => Requirement::Person,
+			OrgCommand::Rename { .. } => Requirement::Organization(Permission::ManageOwners),
+			OrgCommand::Members { .. } => Requirement::Organization(Permission::ViewOrganization),
+			_ => Requirement::Organization(Permission::ManageMembers),
+		},
 		_ => Requirement::SignedIn,
 	};
 	let person_only = match requirement {
@@ -635,16 +659,14 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			region,
 			yes,
 			detach,
-		} => {
-			deploy::launch(
-				args,
-				context,
-				name.as_deref(),
-				region.as_deref(),
-				*yes,
-				*detach,
-			)
-		}
+		} => deploy::launch(
+			args,
+			context,
+			name.as_deref(),
+			region.as_deref(),
+			*yes,
+			*detach,
+		),
 		CloudCommand::Deploy { detach } => deploy::deploy(args, context, *detach),
 		CloudCommand::Status => deploy::status(args, context),
 		CloudCommand::Logs {
@@ -653,17 +675,15 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			since_minutes,
 			contains,
 			limit,
-		} => {
-			deploy::logs(
-				args,
-				context,
-				*follow,
-				process.clone(),
-				*since_minutes,
-				contains.clone(),
-				*limit,
-			)
-		}
+		} => deploy::logs(
+			args,
+			context,
+			*follow,
+			process.clone(),
+			*since_minutes,
+			contains.clone(),
+			*limit,
+		),
 		CloudCommand::Estimate => deploy::estimate(args, context),
 		CloudCommand::Open { print } => deploy::open(args, context, *print),
 		CloudCommand::Login { no_browser } => {
@@ -690,6 +710,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		}
 		CloudCommand::Whoami => value(client.whoami(account::Whoami {})?),
 		CloudCommand::Invite { command } => invite(command, client),
+		CloudCommand::Waitlist {
+			command: WaitlistCommand::Join,
+		} => value(client.join_waitlist(account::JoinWaitlist {})?),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -741,34 +764,51 @@ fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
 	}
 }
 
+/// What `lk cloud waitlist join` says: in already, or waiting since when.
+fn waitlist_text(result: &Value) -> String {
+	if result["admitted"].as_bool().unwrap_or(false) {
+		return "You're in already: there is nothing to wait for.".to_owned();
+	}
+
+	let since = result["joined_at"].as_str().unwrap_or("?");
+	format!(
+		"You're on the waitlist, since {}. You'll get a mail at your verified address when an \
+		 operator lets you in.",
+		printable(since)
+	)
+}
+
 fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 	match command {
 		OrgCommand::List => value(client.organizations(account::Organizations {})?),
 		OrgCommand::Create {
 			name,
 			slug: requested,
-		} => {
-			value(client.create_organization(account::CreateOrganization {
-				name: name.clone(),
-				slug: requested.clone().unwrap_or_else(|| slug(name)),
-			})?)
-		}
-		OrgCommand::Members { organization } => {
-			value(client.members(account::Members {
-				organization: organization.clone(),
-			})?)
-		}
+		} => value(client.create_organization(account::CreateOrganization {
+			name: name.clone(),
+			slug: requested.clone().unwrap_or_else(|| slug(name)),
+		})?),
+		OrgCommand::Rename {
+			organization,
+			slug,
+			name,
+		} => value(client.rename_organization(account::RenameOrganization {
+			organization: organization.clone(),
+			slug: slug.clone(),
+			name: name.clone(),
+		})?),
+		OrgCommand::Members { organization } => value(client.members(account::Members {
+			organization: organization.clone(),
+		})?),
 		OrgCommand::Invite {
 			organization,
 			email,
 			role,
-		} => {
-			value(client.invite_member(account::InviteMember {
-				organization: organization.clone(),
-				email: email.clone(),
-				role: *role,
-			})?)
-		}
+		} => value(client.invite_member(account::InviteMember {
+			organization: organization.clone(),
+			email: email.clone(),
+			role: *role,
+		})?),
 		OrgCommand::Invitations { organization } => {
 			value(client.invitations(account::Invitations {
 				organization: organization.clone(),
@@ -827,12 +867,10 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 				detected: projects::Detected::default(),
 			})?)
 		}
-		ProjectCommand::Show => {
-			value(client.project(projects::Project {
-				organization,
-				slug: context.project(args)?,
-			})?)
-		}
+		ProjectCommand::Show => value(client.project(projects::Project {
+			organization,
+			slug: context.project(args)?,
+		})?),
 		ProjectCommand::Delete {
 			slug,
 			confirm: confirmation,
@@ -853,12 +891,10 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 	let project = context.project(args)?;
 	let client = &context.client;
 	match command {
-		EnvCommand::List => {
-			value(client.environments(projects::Environments {
-				organization,
-				project,
-			})?)
-		}
+		EnvCommand::List => value(client.environments(projects::Environments {
+			organization,
+			project,
+		})?),
 		EnvCommand::Create { name, kind } => {
 			value(client.create_environment(projects::CreateEnvironment {
 				organization,
@@ -1081,18 +1117,35 @@ pub(super) fn printable(text: &str) -> String {
 		.collect()
 }
 
+/// What `lk cloud org rename` says: what changed and, when the slug did,
+/// where the old one is still written down.
+fn rename_text(old: &str, result: &Value) -> String {
+	let old = printable(old);
+	let slug = printable(result["slug"].as_str().unwrap_or_default());
+	let name = printable(result["name"].as_str().unwrap_or_default());
+
+	if slug == old {
+		return format!("`{old}` is now called {name}.");
+	}
+
+	format!(
+		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to \"{slug}\" in \
+		 any leptoskit.toml that names \"{old}\", and use `--org {slug}` from now on: nothing \
+		 answers to `{old}` any more, and anyone may take it. Deployed environments keep their \
+		 addresses."
+	)
+}
+
 fn human(value: &Value) -> String {
 	match value {
 		Value::Null => "Done.".into(),
 		Value::Array(values) if values.is_empty() => "None.".into(),
 		Value::Array(values) => values.iter().map(human).collect::<Vec<_>>().join("\n\n"),
-		Value::Object(fields) => {
-			fields
-				.iter()
-				.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
-				.collect::<Vec<_>>()
-				.join("\n")
-		}
+		Value::Object(fields) => fields
+			.iter()
+			.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
+			.collect::<Vec<_>>()
+			.join("\n"),
 		Value::String(value) => printable(value),
 		other => printable(&other.to_string()),
 	}

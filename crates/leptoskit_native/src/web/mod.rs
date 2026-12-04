@@ -38,6 +38,7 @@ use crate::Progress;
 use crate::SubmitLabel;
 use crate::element::HandlerEntry;
 
+mod bound;
 mod controls;
 mod labels;
 mod motion;
@@ -121,13 +122,144 @@ pub fn screen(view: impl Fn() -> Element + Send + Sync + 'static) -> impl IntoVi
 	rebuilds(view)
 }
 
+/// Bridges `leptoskit_reactive` reads into Leptos's reactive `ArcTrigger` so
+/// web screens rebuild whenever any `leptoskit_reactive` signal, memo, or
+/// store field read during rendering changes.
+struct WebReactiveBridge {
+	trigger: ArcTrigger,
+	sources: std::sync::Mutex<Vec<leptoskit_reactive::graph::AnySource>>,
+	this: leptoskit_reactive::graph::AnySubscriber,
+}
+
+impl WebReactiveBridge {
+	fn new() -> Arc<Self> {
+		use leptoskit_reactive::graph::AnySubscriber;
+		use leptoskit_reactive::graph::Subscriber;
+		use std::sync::Weak;
+
+		Arc::new_cyclic(|weak: &Weak<Self>| {
+			let subscriber = AnySubscriber(
+				weak.as_ptr() as usize,
+				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
+			);
+			Self {
+				trigger: ArcTrigger::new(),
+				sources: std::sync::Mutex::new(Vec::new()),
+				this: subscriber,
+			}
+		})
+	}
+
+	fn track_leptos(&self) {
+		Track::track(&self.trigger);
+	}
+
+	fn observe<T>(&self, fun: impl FnOnce() -> T) -> T {
+		self.clear();
+		self.this.with_observer(fun)
+	}
+
+	fn clear(&self) {
+		let sources = std::mem::take(
+			&mut *self
+				.sources
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner),
+		);
+
+		for source in sources {
+			source.remove_subscriber(&self.this);
+		}
+	}
+}
+
+impl Drop for WebReactiveBridge {
+	fn drop(&mut self) {
+		self.clear();
+	}
+}
+
+impl leptoskit_reactive::graph::ReactiveNode for WebReactiveBridge {
+	fn mark_dirty(&self) {
+		Notify::notify(&self.trigger);
+	}
+
+	fn mark_check(&self) {
+		Notify::notify(&self.trigger);
+	}
+
+	fn mark_subscribers_check(&self) {}
+
+	fn update_if_necessary(&self) -> bool {
+		false
+	}
+}
+
+impl leptoskit_reactive::graph::Subscriber for WebReactiveBridge {
+	fn add_source(&self, source: leptoskit_reactive::graph::AnySource) {
+		let mut sources = self
+			.sources
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
+		if !sources.iter().any(|known| known == &source) {
+			sources.push(source);
+		}
+	}
+
+	fn clear_sources(&self, _subscriber: &leptoskit_reactive::graph::AnySubscriber) {
+		self.clear();
+	}
+}
+
+/// Wraps a `FnMut` view closure so reads of `leptoskit_reactive` signals
+/// notify Leptos's active web render effect.
+pub fn observe_reactive<T>(
+	mut view: impl FnMut() -> T + Send + 'static,
+) -> impl FnMut() -> T + Send + 'static {
+	let lk_owner = leptoskit_reactive::Owner::new();
+	let bridge = WebReactiveBridge::new();
+	{
+		let cleanup_owner = lk_owner.clone();
+		let cleanup_bridge = Arc::clone(&bridge);
+		on_cleanup(move || {
+			cleanup_bridge.clear();
+			cleanup_owner.cleanup();
+		});
+	}
+
+	move || {
+		bridge.track_leptos();
+		lk_owner.with(|| bridge.observe(&mut view))
+	}
+}
+
 /// The closure [`screen`] hands leptos: one build per call.
 fn rebuilds(
 	view: impl Fn() -> Element + Send + Sync + 'static,
 ) -> impl Fn() -> AnyView + Send + Sync + 'static {
-	let state = crate::remember::ScreenState::new();
-	state.provide();
-	move || render(crate::reactive::defer_regions_scope(|| state.build(&view)))
+	let lk_owner = leptoskit_reactive::Owner::new();
+	let state = lk_owner.with(|| {
+		let state = crate::remember::ScreenState::new();
+		state.provide();
+		state
+	});
+	let bridge = WebReactiveBridge::new();
+	{
+		let cleanup_owner = lk_owner.clone();
+		let cleanup_bridge = Arc::clone(&bridge);
+		on_cleanup(move || {
+			cleanup_bridge.clear();
+			cleanup_owner.cleanup();
+		});
+	}
+
+	move || {
+		bridge.track_leptos();
+		lk_owner.with(|| {
+			bridge.observe(|| render(crate::reactive::defer_regions_scope(|| state.build(&view))))
+		})
+	}
 }
 
 /// Expands every `For`/`Show` region in `element` once, subscribing the active
@@ -166,6 +298,8 @@ pub fn render(mut element: Element) -> AnyView {
 	// server rendering the same tree keeps its own logger.
 	#[cfg(target_arch = "wasm32")]
 	leptoskit_log::install();
+	#[cfg(target_arch = "wasm32")]
+	intern_names();
 
 	expand_regions(&mut element);
 
@@ -567,7 +701,7 @@ fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
 	reason = "single-pass node render keeps lazy event listener and style emission inline"
 )]
 fn render_node(
-	element: Element,
+	mut element: Element,
 	inherited: Inherited,
 	ancestors: &[Handlers],
 	sheets: &mut BTreeMap<String, String>,
@@ -582,9 +716,29 @@ fn render_node(
 	} = inherited;
 
 	let devtools = path.attributes(&element);
+	let bound_text = element.bindings().text.clone();
+	// A bound background is a custom property the node sets itself, so the
+	// colour changes without a new style scope, and a class that sets the
+	// background still wins over it, as over a typed one.
+	let bound_background = (element.kind != NativeKind::Switch)
+		.then(|| element.bindings().background.clone())
+		.flatten();
+
+	if bound_background.is_some() {
+		element.props.background = None;
+	} else if let Some(binding) = element.bindings().background.clone() {
+		// A switch draws the colour into its track, so the screen reads it
+		// and rebuilds when it changes.
+		element.props.background = Some(binding.read());
+	}
+
 	// The render's stylesheet sets the defaults once, so each scope's sheet
 	// holds only what differs from them.
-	let base = styles::delta_for(&element, root);
+	let mut base = styles::delta_for(&element, root);
+
+	if bound_background.is_some() {
+		base.push_str("background-color:var(--lk-background);");
+	}
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
 		.props
@@ -609,6 +763,14 @@ fn render_node(
 			&styles::motion_rules(&element.props),
 		);
 		sheets.insert(scope.clone(), sheet);
+		// Elements that look alike share their scope and class string, so
+		// both cross to the browser as one cached string instead of being
+		// decoded for every element.
+		#[cfg(target_arch = "wasm32")]
+		{
+			intern_style(&scope);
+			intern_style(element.classes().classes());
+		}
 	}
 
 	// Motion has a scope of its own, so moving elements still share their
@@ -627,6 +789,14 @@ fn render_node(
 
 	if let Some((name, keyframes)) = motion.keyframes {
 		sheets.entry(name).or_insert(keyframes);
+	}
+
+	// The rules that hide the browser's outline and show drawn indicators
+	// ride along only with renders that draw their own focus.
+	if element.props.draws_own_focus() || element.props.focus_indicator().is_some() {
+		sheets
+			.entry(styles::DRAWN_FOCUS_SCOPE.to_owned())
+			.or_insert_with(|| styles::DRAWN_FOCUS.to_owned());
 	}
 
 	let child_stagger = element
@@ -650,6 +820,11 @@ fn render_node(
 	let id = props.id.take();
 	announce_read_only(kind, &mut props);
 	let test_id = props.test_id().map(str::to_owned);
+	let focus_ring = props.draws_own_focus().then_some("drawn");
+	let focus_indicator = props.focus_indicator().map(|shows| match shows {
+		crate::FocusIndicator::WhileFocused => "focused",
+		crate::FocusIndicator::WhileFocusVisible => "focus-visible",
+	});
 	let enabled = parent_enabled && props.enabled.unwrap_or(true);
 	let href = link_href(kind, &mut props);
 	let link = href.is_some();
@@ -673,14 +848,23 @@ fn render_node(
 	);
 	// Styled runs render as inline spans; plain text is one text node.
 	let (text, content) = if is_text_input {
-		(
-			props.text.take().unwrap_or_default(),
-			String::new().into_any(),
-		)
+		// A field's value is an attribute, not a text node, so the screen
+		// reads a bound one and rebuilds when it changes.
+		let text = match bound_text {
+			Some(binding) => binding.read(),
+			None => props.text.take().unwrap_or_default(),
+		};
+		(text, String::new().into_any())
 	} else {
-		let content = match props.spans.take() {
-			Some(spans) => spans_view(spans),
-			None => props.text.take().unwrap_or_default().into_any(),
+		let spans = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.spans.take());
+		let text = props.text.take();
+		let content = match (spans, bound_text) {
+			(Some(spans), _) => spans_view(spans),
+			(None, Some(binding)) => bound::BoundText(binding).into_any(),
+			(None, None) => text.unwrap_or_default().into_any(),
 		};
 		(String::new(), content)
 	};
@@ -770,6 +954,17 @@ fn render_node(
 		custom_attribute("aria-label", label.clone()),
 		custom_attribute("aria-disabled", (!enabled).then_some("true")),
 		custom_attribute("data-testid", test_id),
+		(
+			custom_attribute("data-lk-focus-ring", focus_ring),
+			custom_attribute("data-lk-focus-indicator", focus_indicator),
+		),
+		// Set as one property, so a node placed by its inline style, as a
+		// popover is, keeps its place when the colour changes.
+		leptos::tachys::html::style::style(bound_background.map(|binding| {
+			("--lk-background", move || {
+				format!("#{:08x}", binding.read().0)
+			})
+		})),
 		semantics::attributes(
 			id,
 			props.aria(),
@@ -808,6 +1003,66 @@ fn render_node(
 	} else {
 		node
 	}
+}
+
+/// Caches the attribute names every element sets, so each crosses to the
+/// browser as a cached string rather than being decoded again per element.
+#[cfg(target_arch = "wasm32")]
+fn intern_names() {
+	static NAMES: std::sync::Once = std::sync::Once::new();
+
+	NAMES.call_once(|| {
+		for name in [
+			"data-lk-root",
+			"data-lk-style",
+			"data-lk-motion",
+			"data-lk-focus",
+			"data-lk-scroll",
+			"class",
+			"aria-label",
+			"aria-disabled",
+			"aria-hidden",
+			"data-testid",
+			"role",
+			"type",
+		] {
+			wasm_bindgen::intern(name);
+		}
+	});
+}
+
+/// The most style scopes and class strings [`intern_style`] keeps cached.
+#[cfg(target_arch = "wasm32")]
+const INTERNED_LIMIT: usize = 2048;
+
+/// Caches a style scope or class string the elements that look alike share.
+///
+/// The browser's copy of each cached string stays until it is dropped, so a
+/// style that changes every frame would grow the cache without bound; past
+/// [`INTERNED_LIMIT`] strings it starts over, and the next render refills it.
+#[cfg(target_arch = "wasm32")]
+fn intern_style(value: &str) {
+	type Interned = std::collections::HashSet<Box<str>, crate::hash::FastHash>;
+
+	thread_local! {
+		static INTERNED: std::cell::RefCell<Interned> =
+			const { std::cell::RefCell::new(Interned::with_hasher(crate::hash::FastHash::new())) };
+	}
+
+	INTERNED.with_borrow_mut(|interned| {
+		if interned.contains(value) {
+			return;
+		}
+
+		if interned.len() >= INTERNED_LIMIT {
+			for value in interned.drain() {
+				wasm_bindgen::unintern(&value);
+			}
+		}
+
+		wasm_bindgen::intern(value);
+		interned.insert(value.into());
+	});
 }
 
 /// Discriminates control decoration outputs of [`styles::control`] without
@@ -1029,11 +1284,9 @@ fn listeners(
 	};
 
 	let scroll = match scroll_chain {
-		Some(scroll_chain) => {
-			Either::Left(on(ev::scroll, move |event| {
-				on_scroll(&scroll_chain, &event);
-			}))
-		}
+		Some(scroll_chain) => Either::Left(on(ev::scroll, move |event| {
+			on_scroll(&scroll_chain, &event);
+		})),
 		None => Either::Right(()),
 	};
 
@@ -1088,11 +1341,9 @@ impl NodePath {
 			.into_iter()
 			.zip(ordinals)
 			.enumerate()
-			.map(|(index, (origin, ordinal))| {
-				Self {
-					path: format!("{}.{index}", self.path),
-					key: crate::devtools::child(self.key, origin, ordinal),
-				}
+			.map(|(index, (origin, ordinal))| Self {
+				path: format!("{}.{index}", self.path),
+				key: crate::devtools::child(self.key, origin, ordinal),
 			})
 			.collect()
 	}
@@ -1191,11 +1442,16 @@ fn live_photo_element(session: Option<u32>, attrs: impl Attribute + 'static) -> 
 fn rive_canvas(props: NativeProps, attrs: impl Attribute + 'static) -> AnyView {
 	#[cfg(feature = "rive")]
 	{
+		let running = props.running == Some(true);
 		html::canvas()
 			.add_any_attr(attrs)
 			.add_any_attr(rive::Binding {
-				content: *props.rive.expect("validated Rive content"),
-				running: props.running == Some(true),
+				content: *props
+					.rare
+					.into_props()
+					.rive
+					.expect("validated Rive content"),
+				running,
 			})
 			.into_any()
 	}
@@ -1267,6 +1523,7 @@ fn linear_progress(progress: Progress, attrs: impl Attribute + 'static) -> AnyVi
 /// link one. The host takes the placeholder and the read-only state from the
 /// attributes here, and the editor's name from the container's label.
 fn canvist_editor_element(props: NativeProps, attrs: impl Attribute + 'static) -> AnyView {
+	let props = props.rare.into_props();
 	html::div()
 		.attr(
 			"data-lk-canvist-editor",
@@ -1313,36 +1570,26 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 	} = parts;
 
 	match kind {
-		NativeKind::View | NativeKind::ScrollView => {
-			match tag {
-				Tag::Div => {
-					html::div()
-						.child((content, children))
-						.add_any_attr(attrs)
-						.into_any()
-				}
-				semantic => semantic_element(semantic, (content, children), attrs),
-			}
-		}
-		NativeKind::Text | NativeKind::TextRun => {
-			match tag {
-				Tag::Heading(_) | Tag::Label => semantic_element(tag, (content, children), attrs),
-				_ => {
-					html::span()
-						.child((content, children))
-						.add_any_attr(attrs)
-						.into_any()
-				}
-			}
-		}
-		NativeKind::Button => {
-			html::button()
-				.r#type("button")
-				.disabled(!enabled)
+		NativeKind::View | NativeKind::ScrollView => match tag {
+			Tag::Div => html::div()
 				.child((content, children))
 				.add_any_attr(attrs)
-				.into_any()
-		}
+				.into_any(),
+			semantic => semantic_element(semantic, (content, children), attrs),
+		},
+		NativeKind::Text | NativeKind::TextRun => match tag {
+			Tag::Heading(_) | Tag::Label => semantic_element(tag, (content, children), attrs),
+			_ => html::span()
+				.child((content, children))
+				.add_any_attr(attrs)
+				.into_any(),
+		},
+		NativeKind::Button => html::button()
+			.r#type("button")
+			.disabled(!enabled)
+			.child((content, children))
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::Pressable => {
 			match href {
 				// A disabled link has no target, so it cannot be followed.
@@ -1363,23 +1610,19 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 						.add_any_attr(attrs)
 						.into_any()
 				}
-				None => {
-					html::button()
-						.r#type("button")
-						.disabled(!enabled)
-						.child(children)
-						.add_any_attr(attrs)
-						.into_any()
-				}
+				None => html::button()
+					.r#type("button")
+					.disabled(!enabled)
+					.child(children)
+					.add_any_attr(attrs)
+					.into_any(),
 			}
 		}
-		NativeKind::Image => {
-			html::img()
-				.src(crate::asset::web_url(&props.source.unwrap_or_default()).into_owned())
-				.alt(label.unwrap_or_default())
-				.add_any_attr(attrs)
-				.into_any()
-		}
+		NativeKind::Image => html::img()
+			.src(crate::asset::web_url(&props.source.unwrap_or_default()).into_owned())
+			.alt(label.unwrap_or_default())
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::Rive => rive_canvas(props, attrs),
 		NativeKind::Scene3d => scene3d_canvas(props.scene3d, attrs),
 		NativeKind::Video => video_element(props.video, attrs),
@@ -1390,44 +1633,45 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
 			text_input(kind, props, text, enabled, chain, attrs)
 		}
-		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
-			controls::toggle(
-				props.checked.unwrap_or(false),
-				enabled,
-				if kind == NativeKind::Radio {
-					props.radio_group.map(|group| group.name().to_owned())
-				} else {
-					None
-				},
-				kind == NativeKind::Switch,
-				chain,
-			)
-			.add_any_attr(attrs)
-			.into_any()
-		}
+		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => controls::toggle(
+			props.checked.unwrap_or(false),
+			enabled,
+			if kind == NativeKind::Radio {
+				props
+					.radio_group
+					.as_ref()
+					.map(|group| group.name().to_owned())
+			} else {
+				None
+			},
+			kind == NativeKind::Switch,
+			chain,
+		)
+		.add_any_attr(attrs)
+		.into_any(),
 
-		NativeKind::Slider => {
-			controls::slider(props.slider.unwrap_or_default(), enabled, chain)
-				.add_any_attr(attrs)
-				.into_any()
-		}
+		NativeKind::Slider => controls::slider(props.slider.unwrap_or_default(), enabled, chain)
+			.add_any_attr(attrs)
+			.into_any(),
 		NativeKind::LinearProgressIndicator => {
 			linear_progress(props.progress.unwrap_or_default(), attrs)
 		}
 		NativeKind::ActivityIndicator => activity_indicator(props.running.unwrap_or(true), attrs),
-		NativeKind::Vector => {
-			html::span()
-				.attr(
-					"role",
-					(props.names_itself() && props.aria().role.is_none()).then_some("img"),
-				)
-				.child(vector::svg(props.drawing.as_ref()))
-				.add_any_attr(attrs)
-				.into_any()
-		}
-		NativeKind::Modal | NativeKind::Popover => {
-			overlay::element(kind, props.overlay, children, &chain, attrs)
-		}
+		NativeKind::Vector => html::span()
+			.attr(
+				"role",
+				(props.names_itself() && props.aria().role.is_none()).then_some("img"),
+			)
+			.child(vector::svg(props.drawing.as_ref()))
+			.add_any_attr(attrs)
+			.into_any(),
+		NativeKind::Modal | NativeKind::Popover => overlay::element(
+			kind,
+			props.rare.into_props().overlay,
+			children,
+			&chain,
+			attrs,
+		),
 		NativeKind::Custom(name) => {
 			panic!(
 				"leptoskit web renderer does not support platform-specific Custom widget `{name}`"
@@ -1450,16 +1694,30 @@ fn text_input(
 		return text_area(props, text, enabled, chain, attrs);
 	}
 
-	let value = props.value.unwrap_or(text);
+	// A date or time field's bounds go to the browser's picker. A password
+	// field is never one.
+	let (min, max) = if kind == NativeKind::TextInput {
+		(
+			props.min().map(str::to_owned),
+			props.max().map(str::to_owned),
+		)
+	} else {
+		(None, None)
+	};
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(text);
 	// A shaped keyboard is a `type` where HTML has one, and an `inputmode`
 	// where it has none. A password field keeps its type whatever it asks
 	// for: masking is the one keyboard shape that matters there.
-	let keyboard = (kind == NativeKind::TextInput).then_some(props.keyboard.unwrap_or_default());
+	let keyboard = (kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
 	let (typed, input_mode) = match keyboard {
 		Some(Keyboard::Email) => (Some("email"), None),
 		Some(Keyboard::Phone) => (Some("tel"), None),
 		Some(Keyboard::Url) => (Some("url"), None),
 		Some(Keyboard::Search) => (Some("search"), None),
+		Some(Keyboard::Date) => (Some("date"), None),
+		Some(Keyboard::Time) => (Some("time"), None),
+		Some(Keyboard::DateTime) => (Some("datetime-local"), None),
 		Some(Keyboard::Number) => (None, Some("numeric")),
 		Some(Keyboard::Decimal) => (None, Some("decimal")),
 		_ => (None, None),
@@ -1472,23 +1730,24 @@ fn text_input(
 	// Spelling suggestions and marks follow `autocorrect`, the way HTML's
 	// `autocorrect` and `spellcheck` do.
 	let autocorrect = kind != NativeKind::PasswordInput
-		&& props.autocorrect.is_some_and(|autocorrect| !autocorrect);
+		&& rare.autocorrect.is_some_and(|autocorrect| !autocorrect);
 
 	html::input()
 		.r#type(input_type)
 		.disabled(!enabled)
-		.placeholder(props.placeholder.unwrap_or_default())
-		.attr("autocomplete", props.autocomplete)
+		.placeholder(rare.placeholder.unwrap_or_default())
+		.attr("autocomplete", rare.autocomplete)
 		.attr("inputmode", input_mode)
-		.attr("readonly", props.read_only == Some(true))
+		.attr("min", min)
+		.attr("max", max)
+		.attr("readonly", rare.read_only == Some(true))
 		.attr(
 			"maxlength",
-			props.max_length.map(|length| length.to_string()),
+			rare.max_length.map(|length| length.to_string()),
 		)
 		.attr(
 			"autocapitalize",
-			props
-				.capitalize
+			rare.capitalize
 				.filter(|_| kind == NativeKind::TextInput)
 				.map(capitalize_value),
 		)
@@ -1496,8 +1755,7 @@ fn text_input(
 		.attr("spellcheck", autocorrect.then_some("false"))
 		.attr(
 			"enterkeyhint",
-			props
-				.submit_label
+			rare.submit_label
 				.filter(|_| kind == NativeKind::TextInput)
 				.map(SubmitLabel::wire_name),
 		)
@@ -1520,19 +1778,20 @@ fn text_area(
 	chain: Vec<Handlers>,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
-	let value = props.value.unwrap_or(text);
-	let autocorrect = props.autocorrect.is_some_and(|autocorrect| !autocorrect);
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(text);
+	let autocorrect = rare.autocorrect.is_some_and(|autocorrect| !autocorrect);
 
 	html::textarea()
 		.disabled(!enabled)
-		.placeholder(props.placeholder.unwrap_or_default())
-		.attr("autocomplete", props.autocomplete)
-		.attr("readonly", props.read_only == Some(true))
+		.placeholder(rare.placeholder.unwrap_or_default())
+		.attr("autocomplete", rare.autocomplete)
+		.attr("readonly", rare.read_only == Some(true))
 		.attr(
 			"maxlength",
-			props.max_length.map(|length| length.to_string()),
+			rare.max_length.map(|length| length.to_string()),
 		)
-		.attr("autocapitalize", props.capitalize.map(capitalize_value))
+		.attr("autocapitalize", rare.capitalize.map(capitalize_value))
 		.attr("autocorrect", autocorrect.then_some("off"))
 		.attr("spellcheck", autocorrect.then_some("false"))
 		// The server writes the value as the element's text; the browser
@@ -1701,6 +1960,9 @@ fn spans_view(spans: Vec<crate::TextSpan>) -> AnyView {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod screen_tests {
+	use leptoskit_reactive::GetUntracked as _;
+	use leptoskit_reactive::Update as _;
+
 	use super::*;
 	use crate::remember::remember;
 
@@ -1720,6 +1982,56 @@ mod screen_tests {
 			assert_eq!(*taps.lock().unwrap(), [1, 2]);
 			assert!(first.contains(">1<"), "{first}");
 			assert!(second.contains(">2<"), "{second}");
+		});
+	}
+
+	#[test]
+	fn a_screen_does_not_read_its_bound_labels() {
+		use reactive_graph::computed::ArcMemo;
+		use reactive_graph::signal::ArcRwSignal;
+
+		Owner::new().with(|| {
+			let label = ArcRwSignal::new("One".to_owned());
+			let colour = ArcRwSignal::new(crate::Color(0x1122_33ff));
+			let build = Arc::new(rebuilds({
+				let (label, colour) = (label.clone(), colour.clone());
+				move || {
+					Element::view().children([
+						Element::text_from({
+							let label = label.clone();
+							move || label.get()
+						}),
+						Element::background_from({
+							let colour = colour.clone();
+							move || colour.get()
+						}),
+					])
+				}
+			}));
+			// The screen is what an effect around the build would rebuild;
+			// each bound node subscribes on its own when it is mounted.
+			let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+			let screen = ArcMemo::new({
+				let (build, builds) = (Arc::clone(&build), Arc::clone(&builds));
+				move |_| {
+					drop(build());
+					builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+				}
+			});
+			screen.get();
+
+			let html = build().to_html();
+			assert!(html.contains(">One<"), "{html}");
+			assert!(html.contains("--lk-background:#112233ff"), "{html}");
+
+			label.set("Two".to_owned());
+			colour.set(crate::Color(0x4455_66ff));
+			screen.get();
+			assert_eq!(builds.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+			let html = build().to_html();
+			assert!(html.contains(">Two<"), "{html}");
+			assert!(html.contains("--lk-background:#445566ff"), "{html}");
 		});
 	}
 
@@ -1798,10 +2110,13 @@ mod semantic_element_tests {
 
 	#[test]
 	fn semantic_containers_preserve_typed_tags_and_labelled_inputs_across_rebuilds() {
-		use reactive_graph::signal::RwSignal;
+		use leptoskit_reactive::Get as _;
+		use leptoskit_reactive::RwSignal;
+		use leptoskit_reactive::Set as _;
 
 		Owner::new().with(|| {
-			let typed = RwSignal::new("first".to_owned());
+			let lk_owner = leptoskit_reactive::Owner::new();
+			let typed = lk_owner.with(|| RwSignal::new("first".to_owned()));
 			let build = rebuilds(move || {
 				let value = typed.get();
 				View()

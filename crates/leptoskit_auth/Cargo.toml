@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_auth"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["authentication", "web-programming"]
 edition.workspace = true
@@ -31,6 +31,7 @@ hmac = { workspace = true, optional = true }
 leptos = { workspace = true, optional = true }
 leptoskit_config = { workspace = true, optional = true }
 leptoskit_db = { workspace = true, features = ["solana"] }
+leptoskit_email = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 lettre = { version = "0.11", optional = true, default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1-rustls-tls"] }
@@ -46,6 +47,9 @@ reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
 # Sign in with Apple's client secret. Already in the graph through rustls.
 ring = { version = "0.17", optional = true }
 serde = { workspace = true, features = ["derive"] }
+# Reads the AAGUID from a new passkey's attestation object, to name the
+# passkey after its provider. Already in the graph through webauthn-rs.
+serde_cbor_2 = { version = "0.13", optional = true }
 serde_json = { workspace = true, optional = true }
 # HMAC-SHA-1 for TOTP: RFC 6238's algorithm, the one every authenticator app
 # supports.
@@ -53,7 +57,8 @@ sha1 = { version = "0.10", optional = true }
 sha2 = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
 thiserror = { workspace = true }
-# Hashes passwords off the async threads.
+# Hashes passwords off the async threads, and sends security notices on
+# their own task so the answer doesn't wait for the mail server.
 tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
 tower = { workspace = true, optional = true }
 # Passwords are compared as NFKC, so the same password typed on two
@@ -118,10 +123,12 @@ server = [
 	"dep:getrandom",
 	"dep:hmac",
 	"dep:leptoskit_config",
+	"dep:leptoskit_email",
 	"dep:serde_json",
 	"dep:sha1",
 	"dep:sha2",
 	"dep:subtle",
+	"dep:tokio",
 	"leptoskit_db/server",
 	"leptoskit_rpc?/db",
 ]
@@ -133,7 +140,13 @@ sqlite = ["server", "leptoskit_db/sqlite"]
 axum = ["server", "dep:axum", "dep:tower"]
 ## Passkeys: WebAuthn registration and sign-in, with `webauthn-rs`. Needs
 ## `[auth] origin`, whose host is the relying party.
-passkey = ["server", "dep:openssl", "dep:url", "dep:webauthn-rs"]
+passkey = [
+	"server",
+	"dep:openssl",
+	"dep:serde_cbor_2",
+	"dep:url",
+	"dep:webauthn-rs",
+]
 ## Third-party sign-in: OpenID Connect and OAuth 2 providers, such as Google,
 ## Apple, Microsoft, GitHub, or any OpenID Connect issuer.
 oauth = ["server", "dep:reqwest", "dep:ring", "dep:url"]

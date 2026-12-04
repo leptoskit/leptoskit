@@ -50,28 +50,24 @@ fn Tile(
 	#[prop(optional_no_strip)] duration: Option<&'static str>,
 	#[prop(optional, into)] class: String,
 ) -> Element {
-	view! {
-		<View class=class>
-			<Image
-				source=state.assets.photo(photo)
-				accessibility_label=if duration.is_some() { "Video" } else { "Photo" }
-				class="w-full h-full"
-			/>
-			{duration.map(|duration| {
-				view! {
-					<View
-						class="absolute right-1.5 bottom-1.5 py-0.5 px-1.5"
-						background=alpha(hex("#000000"), 0.45)
-						class="rounded-[6px]"
-					>
-						<Text class="font-semibold text-[11px]" class="text-[#ffffff]">
-							{duration}
-						</Text>
-					</View>
-				}
-			})}
-		</View>
-	}
+	View()
+		.class(class)
+		.child(
+			Image(state.assets.photo(photo))
+				.accessibility_label(if duration.is_some() { "Video" } else { "Photo" })
+				.class("w-full h-full"),
+		)
+		.children(duration.map(|duration| {
+			View()
+				.class("absolute right-1.5 bottom-1.5 py-0.5 px-1.5")
+				.background(alpha(hex("#000000"), 0.45))
+				.class("rounded-[6px]")
+				.child(
+					Text(duration)
+						.class("font-semibold text-[11px]")
+						.class("text-[#ffffff]"),
+				)
+		}))
 }
 
 /// A month of photos: a header and a square grid, led by a feature tile.
@@ -93,45 +89,54 @@ fn Month(
 				_ => None,
 			};
 
-			view! { <Tile state=state photo=photo duration=duration /> }
+			Tile(state, photo, duration, String::default())
 		})
 		.collect::<Fragment>();
 
-	view! {
-		<View class="flex-col">
-			<View class="flex-row gap-2 items-center px-4 pt-4 pb-3">
-				<Label style=type_scale::HEADLINE color=colors.ink>{title}</Label>
-				<Label style=type_scale::FOOTNOTE color=colors.muted>{places}</Label>
-			</View>
-			<View
-				class="grid grid-cols-3 gap-0.5"
-				with_style=|style| {
+	View()
+		.class("flex-col")
+		.child(
+			View()
+				.class("flex-row gap-2 items-center px-4 pt-4 pb-3")
+				.child(
+					Label::builder()
+						.style(type_scale::HEADLINE)
+						.color(colors.ink)
+						.children(Fragment::new().with(title))
+						.build()
+						.into_view(),
+				)
+				.child(
+					Label::builder()
+						.style(type_scale::FOOTNOTE)
+						.color(colors.muted)
+						.children(Fragment::new().with(places))
+						.build()
+						.into_view(),
+				),
+		)
+		.child(
+			View()
+				.class("grid grid-cols-3 gap-0.5")
+				.with_style(|style| {
 					style.grid = Some(Box::new(GridStyle {
 						auto_rows: TrackSizing::Points(cell_size()),
 						..GridStyle::default()
 					}));
-				}
-			>
-				<Tile state=state photo=first class="col-span-2 row-span-2" />
-				{rest}
-			</View>
-		</View>
-	}
+				})
+				.child(Tile(state, first, None, "col-span-2 row-span-2".into()))
+				.children(Fragment::new().with(rest)),
+		)
 }
 
 /// The view switcher under the title.
 #[component]
 fn Segmented(selected: &'static str, colors: &Palette) -> Element {
 	let segments = ["Years", "Months", "Days", "All Photos"].map(|segment| {
-		let button = view! {
-			<Button
-				font=(13.0, FontWeight::Medium)
-				color=colors.ink
-				class="flex-1 h-7 rounded-[7px]"
-			>
-				{segment}
-			</Button>
-		};
+		let button = Button(segment)
+			.font(13.0, FontWeight::Medium)
+			.color(colors.ink)
+			.class("flex-1 h-7 rounded-[7px]");
 		if segment == selected {
 			button
 				.background(colors.surface)
@@ -142,11 +147,11 @@ fn Segmented(selected: &'static str, colors: &Palette) -> Element {
 		}
 	});
 
-	view! {
-		<View class="flex-row items-center p-0.5" background=colors.fill class="rounded-[9px]">
-			{segments}
-		</View>
-	}
+	View()
+		.class("flex-row items-center p-0.5")
+		.background(colors.fill)
+		.class("rounded-[9px]")
+		.children(Fragment::new().with(segments))
 }
 
 /// One destination in the tab bar, with a shape for its icon.
@@ -163,35 +168,39 @@ fn Tab(
 		colors.muted
 	};
 
-	let icon = view! { <View class="w-6 h-[22px]" corner_radius=radius /> };
+	let icon = View().class("w-6 h-[22px]").corner_radius(radius);
 	let icon = if selected {
 		icon.background(tint)
 	} else {
 		icon.border(2.0, tint)
 	};
 
-	view! {
-		<View class="flex-col flex-1 gap-1 items-center">
-			{icon}
-			<Text class="font-medium text-[10px]" color=tint class="text-center">{title}</Text>
-		</View>
-	}
+	View()
+		.class("flex-col flex-1 gap-1 items-center")
+		.children(Fragment::new().with(icon))
+		.child(
+			Text(title)
+				.class("font-medium text-[10px]")
+				.color(tint)
+				.class("text-center"),
+		)
 }
 
 /// The bottom navigation, with the library selected.
 #[component]
 fn TabBar(colors: &Palette) -> Element {
-	view! {
-		<View class="flex-col" background=alpha(colors.surface, 0.96)>
-			<View background=colors.line class="h-[1px]" />
-			<View class="flex-row items-center px-2 pt-2 pb-safe-offset-2">
-				<Tab title="Library" radius=5.0 selected colors=colors />
-				<Tab title="For You" radius=11.0 colors=colors />
-				<Tab title="Albums" radius=3.0 colors=colors />
-				<Tab title="Search" radius=11.0 colors=colors />
-			</View>
-		</View>
-	}
+	View()
+		.class("flex-col")
+		.background(alpha(colors.surface, 0.96))
+		.child(View().background(colors.line).class("h-[1px]"))
+		.child(
+			View()
+				.class("flex-row items-center px-2 pt-2 pb-safe-offset-2")
+				.child(Tab("Library", 5.0, true, colors))
+				.child(Tab("For You", 11.0, false, colors))
+				.child(Tab("Albums", 3.0, false, colors))
+				.child(Tab("Search", 11.0, false, colors)),
+		)
 }
 
 /// The photos screen.
@@ -199,46 +208,52 @@ fn TabBar(colors: &Palette) -> Element {
 pub fn Screen(state: &ScreenState) -> Element {
 	let colors = &palette();
 
-	view! {
-		<View class="flex-col w-full h-full" background=colors.surface>
-			<View class="flex-col gap-3 px-4 pb-2 pt-safe-offset-4">
-				<View class="flex-row items-end">
-					<View class="flex-col flex-1 gap-0.5">
-						<Label style=type_scale::LARGE_TITLE color=colors.ink>"Library"</Label>
-						<Label style=type_scale::FOOTNOTE color=colors.muted>
-							"1,204 photos · 86 videos"
-						</Label>
-					</View>
-					<Button
-						font=(type_scale::BODY_STRONG.size, type_scale::BODY_STRONG.weight)
-						color=colors.accent
-						background=colors.fill
-						class="py-0 px-3.5 rounded-[15px] h-[30px]"
-					>
-						"Select"
-					</Button>
-				</View>
-				<Segmented selected="All Photos" colors=colors />
-			</View>
-			<ScrollView class="flex-1">
-				<View class="flex-col pb-6">
-					<Month
-						state=state
-						title="October 2026"
-						places="Lagos & Accra"
-						photos=0..9
-						colors=colors
-					/>
-					<Month
-						state=state
-						title="September 2026"
-						places="Cape Coast"
-						photos=9..15
-						colors=colors
-					/>
-				</View>
-			</ScrollView>
-			<TabBar colors=colors />
-		</View>
-	}
+	View()
+		.class("flex-col w-full h-full")
+		.background(colors.surface)
+		.child(
+			View()
+				.class("flex-col gap-3 px-4 pb-2 pt-safe-offset-4")
+				.child(
+					View()
+						.class("flex-row items-end")
+						.child(
+							View()
+								.class("flex-col flex-1 gap-0.5")
+								.child(
+									Label::builder()
+										.style(type_scale::LARGE_TITLE)
+										.color(colors.ink)
+										.children(Fragment::new().with("Library"))
+										.build()
+										.into_view(),
+								)
+								.child(
+									Label::builder()
+										.style(type_scale::FOOTNOTE)
+										.color(colors.muted)
+										.children(Fragment::new().with("1,204 photos · 86 videos"))
+										.build()
+										.into_view(),
+								),
+						)
+						.child(
+							Button("Select")
+								.font(type_scale::BODY_STRONG.size, type_scale::BODY_STRONG.weight)
+								.color(colors.accent)
+								.background(colors.fill)
+								.class("py-0 px-3.5 rounded-[15px] h-[30px]"),
+						),
+				)
+				.child(Segmented("All Photos", colors)),
+		)
+		.child(
+			ScrollView().class("flex-1").child(
+				View()
+					.class("flex-col pb-6")
+					.child(Month(state, "October 2026", "Lagos & Accra", 0..9, colors))
+					.child(Month(state, "September 2026", "Cape Coast", 9..15, colors)),
+			),
+		)
+		.child(TabBar(colors))
 }

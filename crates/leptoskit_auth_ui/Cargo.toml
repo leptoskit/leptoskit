@@ -1,0 +1,22 @@
+[package]
+name = "leptoskit_auth_ui"
+version = "0.4.0"
+authors.workspace = true
+categories = ["gui", "authentication"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["leptoskit", "auth", "sign-in", "tailwind", "ui"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Drop-in sign-in and account screens for leptoskit, restyled with Tailwind classes, on the web and natively."
+
+[dependencies]
+leptoskit_native = { workspace = true }
+leptoskit_reactive = { workspace = true }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -106,11 +106,9 @@ impl Harbour {
 				let status = match (day, index) {
 					(1, 0) => SailingStatus::Departed,
 
-					(_, 3) if day % 2 == 0 => {
-						SailingStatus::Delayed {
-							minutes: 10 * u32::from(day),
-						}
-					}
+					(_, 3) if day.is_multiple_of(2) => SailingStatus::Delayed {
+						minutes: 10 * u32::from(day),
+					},
 
 					_ => SailingStatus::OnTime,
 				};
@@ -142,11 +140,9 @@ impl Harbour {
 		]
 		.iter()
 		.zip(1..)
-		.map(|(text, id)| {
-			LogEntry {
-				id,
-				text: (*text).to_owned(),
-			}
+		.map(|(text, id)| LogEntry {
+			id,
+			text: (*text).to_owned(),
 		})
 		.collect();
 		Self { sailings, log }

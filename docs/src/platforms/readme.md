@@ -61,6 +61,7 @@ Some limits apply to every native platform:
 - Shadows, transforms, gradients, and letter spacing aren't supported yet, and Windows draws text at the font's own line height. The [CSS coverage reference](../reference/css-coverage.md) lists what is.
 - A link (`href`) is followed by the browser on the web. A native app opens a link to another site, an email address or a phone number outside itself once you turn on the `links` feature; see [links to other places](../guide/07-shared-components.md#link-to-another-site-or-a-file). Without it, a link is a plain pressable there.
 - A scroll view's [`scroll_offset`](../guide/17-virtualized-lists.md#programmatic-scrolling) and a [`Reveal`](../guide/07-shared-components.md#scroll-an-element-into-view) move it on the web and in the generated macOS, iOS, Android, Windows, and Linux apps. Windows and Linux jump where the others animate. HarmonyOS and the terminal don't scroll from code yet.
+- A [date or time field](../guide/07-shared-components.md#ask-for-a-date-or-a-time) (`Keyboard::Date`, `Time`, or `DateTime`) is a picker only on the web. Every native platform and the terminal show a text field that takes the same ISO 8601 text, with the format as its placeholder, and none of them enforce `min` or `max`.
 - The generated macOS, Windows, and Linux apps don't check for code push updates yet; only the iOS and Android apps do. Ship a new build to update a desktop app.
 
 ## How a native app is put together

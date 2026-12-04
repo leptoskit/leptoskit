@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_devtools"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["development-tools::debugging", "gui"]
 edition.workspace = true
@@ -28,7 +28,7 @@ web = ["dep:gloo-net", "dep:gloo-timers", "dep:js-sys", "dep:wasm-bindgen", "dep
 form = ["dep:leptoskit_form", "leptoskit_form/devtools"]
 # `track_queries`, which reports a `leptoskit_query` cache. The facade turns
 # it on when an app has both `query` and `devtools`.
-query = ["dep:leptoskit_query", "leptoskit_query/devtools"]
+query = ["dep:leptoskit_query", "leptoskit_query/devtools", "dep:reactive_graph"]
 # Server calls on the Calls panel: the agent reports each `leptoskit_rpc`
 # attempt. The facade turns it on when an app has both `rpc` and `devtools`.
 rpc = ["dep:leptoskit_rpc", "leptoskit_rpc/devtools"]
@@ -53,9 +53,10 @@ leptoskit_form = { workspace = true, optional = true }
 leptoskit_native = { workspace = true, optional = true, features = ["devtools"] }
 leptoskit_plugin_devtools = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_router = { workspace = true }
 leptoskit_rpc = { workspace = true, optional = true }
-reactive_graph = { workspace = true }
+reactive_graph = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 ureq = { workspace = true, optional = true, features = ["rustls"] }

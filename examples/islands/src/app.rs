@@ -180,7 +180,7 @@ mod tests {
 	#[cfg(feature = "ssr")]
 	#[test]
 	fn the_notes_page_renders_its_prose_around_the_clap_island() {
-		let html = render(|| view! { <Notes /> }.into_any());
+		let html = render(|| Notes().into_any());
 		assert!(html.contains("Most of a page is just words."), "{html}");
 		assert!(html.contains(r#"<span class="count">3</span>"#), "{html}");
 		assert!(html.contains(r#"href="/lab""#), "{html}");
@@ -189,7 +189,7 @@ mod tests {
 	#[cfg(feature = "ssr")]
 	#[test]
 	fn the_lab_renders_the_mixer_at_its_starting_colour() {
-		let html = render(|| view! { <Lab /> }.into_any());
+		let html = render(|| Lab().into_any());
 		assert!(html.contains("This island loaded on demand."), "{html}");
 		let start = oklch_to_hex(0.68, 0.17, 28.0);
 		assert!(html.contains(&format!("<code>{start}</code>")), "{html}");

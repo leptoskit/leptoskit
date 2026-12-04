@@ -336,7 +336,7 @@ impl Yoga {
 			return Size::new(0.0, 0.0);
 		}
 
-		let metrics = BoxMetrics::new(&style, ctx.percent_basis);
+		let metrics = BoxMetrics::of(&style, ctx.percent_basis);
 
 		match style.display {
 			Display::Grid => self.layout_grid(node, &style, ctx, &metrics, mode, external),
@@ -491,6 +491,22 @@ impl Yoga {
 		let definite_cross = axes.cross(definite_border).is_some();
 		self.measure_cross_sizes(&mut items, &mut lines, &container, definite_cross, external);
 		let placement = size_flex_container(&items, &lines, &container, definite_border, metrics);
+
+		// A measuring run asks only for the container's own size, which placing
+		// the items does not change, so the items are laid out once, by the
+		// committing run (as Yoga skips positioning when it does not perform
+		// layout).
+		if mode == RunMode::Measure {
+			let border_box = placement.border_box;
+			let layout = &mut self.nodes[node.0].layout;
+			layout.width = border_box.width;
+			layout.height = border_box.height;
+			layout.content_width = border_box.width;
+			layout.content_height = border_box.height;
+
+			return border_box;
+		}
+
 		align_flex_lines(&mut lines, &container, placement.inner_cross);
 
 		let mut content_max_width = 0.0f32;
@@ -547,15 +563,18 @@ impl Yoga {
 		inner_available: Size<AvailableSpace>,
 		external: &mut crate::ExternalMeasure<'_>,
 	) -> Size<f32> {
-		let measured = self.measure(node, inner_available, external);
-		let size = metrics.clamp(Size::new(
-			definite_border
-				.width
-				.unwrap_or(measured.width + inner_padding.horizontal()),
-			definite_border
-				.height
-				.unwrap_or(measured.height + inner_padding.vertical()),
-		));
+		// A box whose width and height are both decided takes them whatever
+		// its content measures, so it is not measured.
+		let size = metrics.clamp(match (definite_border.width, definite_border.height) {
+			(Some(width), Some(height)) => Size::new(width, height),
+			(width, height) => {
+				let measured = self.measure(node, inner_available, external);
+				Size::new(
+					width.unwrap_or(measured.width + inner_padding.horizontal()),
+					height.unwrap_or(measured.height + inner_padding.vertical()),
+				)
+			}
+		});
 		let layout = &mut self.nodes[node.0].layout;
 		layout.width = size.width;
 		layout.height = size.height;
@@ -580,7 +599,7 @@ impl Yoga {
 		let is_row = axes.is_row;
 		let child_basis = container.child_basis;
 		let child_style = self.shared_style(child);
-		let metrics = BoxMetrics::new(&child_style, child_basis);
+		let metrics = BoxMetrics::of(&child_style, child_basis);
 		let margins = resolve_margins(&child_style.margin, child_basis.width);
 		let flex_basis = if !child_style.flex_basis.is_auto() {
 			child_style.flex_basis
@@ -703,8 +722,7 @@ impl Yoga {
 
 			for index in line.range() {
 				if definite_cross
-					&& single_line
-					&& self.stretches_unmeasured(&items[index], container)
+					&& single_line && self.stretches_unmeasured(&items[index], container)
 				{
 					// Placement sets the final cross size from the line.
 					items[index].inner_cross = 0.0;
@@ -755,7 +773,7 @@ impl Yoga {
 		let child_basis = container.child_basis;
 		let inner_main = item.inner_main;
 		let child_style = self.shared_style(item.node);
-		let metrics = BoxMetrics::new(&child_style, child_basis);
+		let metrics = BoxMetrics::of(&child_style, child_basis);
 		let (style_cross, cross_basis) = if is_row {
 			(child_style.height, child_basis.height)
 		} else {
@@ -954,7 +972,7 @@ impl Yoga {
 			(parent_box.height - border.vertical()).max(0.0),
 		);
 		let basis = padding_box.map(Some);
-		let metrics = BoxMetrics::new(&style, basis);
+		let metrics = BoxMetrics::of(&style, basis);
 		let margins = resolve_margins(&style.margin, Some(padding_box.width));
 
 		let left = resolve_signed(style.inset.left, Some(padding_box.width));

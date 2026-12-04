@@ -8,11 +8,10 @@ use leptoskit_app::screen;
 use leptoskit_deploy_console::hosted_protocol::AccountView;
 use leptoskit_deploy_console::hosted_protocol::Installation;
 use leptoskit_deploy_console::hosted_protocol::Ownership;
+use leptoskit_reactive::prelude::*;
 use leptoskit_testing::Finder;
 use leptoskit_testing::Queries;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 use serde_json::json;
 
 thread_local! {
@@ -24,16 +23,10 @@ thread_local! {
 /// its own. Requests reach no server, so each fails at once.
 struct Pool;
 
-impl any_spawner::CustomExecutor for Pool {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit_reactive::LocalCustomExecutor for Pool {
+	fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
 		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(task));
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Runs every request the console started that can make progress, and
@@ -47,12 +40,7 @@ fn settle(tester: &mut WidgetTester) {
 /// installed so the console's requests can run.
 fn console(width: f32, height: f32, fill: impl Fn(&Shell)) -> (Owner, Shell, WidgetTester) {
 	SPAWNER.with(|_| ());
-	// Both halves of the executor trait: nothing waits on either here, but
-	// the platform calls them.
-	let pool = Pool;
-	any_spawner::CustomExecutor::poll_local(&pool);
-	any_spawner::CustomExecutor::spawn(&pool, Box::pin(async {}));
-	let _ = any_spawner::Executor::init_local_custom_executor(pool);
+	leptoskit_reactive::Executor::init_local_custom_executor(Pool);
 	let owner = Owner::new();
 	let shell = owner.with(Shell::new);
 	fill(&shell);
@@ -134,7 +122,6 @@ fn shared_screens_render_on_phone_and_web_without_exposing_account_keys() {
 #[test]
 fn the_public_example_uses_working_shared_components() {
 	use leptoskit_testing::Finder;
-	use reactive_graph::signal::RwSignal;
 
 	for width in [390.0, 1024.0] {
 		let owner = Owner::new();

@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_analytics"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -71,12 +71,12 @@ uuid = { workspace = true, optional = true, features = ["serde", "v4"] }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The native app's transport (`native`): the plugins a native leptoskit app
 # already has.
-any_spawner = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true, features = ["guest"] }
 leptoskit_plugin_crypto = { workspace = true, optional = true, features = ["guest"] }
 leptoskit_plugin_filesystem = { workspace = true, optional = true, features = ["guest"] }
 leptoskit_plugin_http = { workspace = true, optional = true, features = ["guest"] }
 leptoskit_query = { workspace = true, optional = true, features = ["guest"] }
+leptoskit_reactive = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
@@ -107,7 +107,7 @@ default = []
 # Building the service: ingestion, storage, and the binary. Only `lk` turns
 # this on, when it builds the service; the app never does.
 service = [
-	"insights",
+	"ops",
 	"typed",
 	"dep:chrono",
 	"dep:flate2",
@@ -125,6 +125,20 @@ service = [
 	"leptoskit_rpc/live",
 	"leptoskit_rpc/server",
 	"leptoskit_rpc/sqlite",
+]
+# The service's reads without the service: the operations in
+# `service::query` and `service::read`, and the views they answer with.
+# What the admin, or an app's server reading its own analytics, depends on.
+# No database and no operation bodies: `tests/dependencies.rs` keeps it so.
+ops = [
+	"insights",
+	"dep:leptoskit_rpc",
+	"dep:serde",
+	"dep:serde_json",
+	"dep:schemars",
+	"dep:uuid",
+	"schemars/uuid1",
+	"uuid/serde",
 ]
 # `#[derive(Event)]`, for typed events. A proc macro: it adds nothing to
 # an app's bundle.
@@ -146,7 +160,7 @@ web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
 # through the HTTP plugin and keeping unsent events in the app's files.
 native = [
 	"dep:serde_json",
-	"dep:any_spawner",
+	"dep:leptoskit_reactive",
 	"dep:leptoskit_bridge",
 	"dep:leptoskit_plugin_crypto",
 	"dep:leptoskit_plugin_filesystem",

@@ -890,12 +890,10 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_service_identifies_a_forwarded_person_and_keeps_them_while_the_token_lasts() {
-		let callers = ServiceCallers::service_with(Anonymous, |name| {
-			match name {
-				"LEPTOSKIT_SERVICE_TOKEN" => Some("s3cret".to_owned()),
-				"LEPTOSKIT_SERVICE_NAME" => Some("echo".to_owned()),
-				_ => None,
-			}
+		let callers = ServiceCallers::service_with(Anonymous, |name| match name {
+			"LEPTOSKIT_SERVICE_TOKEN" => Some("s3cret".to_owned()),
+			"LEPTOSKIT_SERVICE_NAME" => Some("echo".to_owned()),
+			_ => None,
 		});
 		let token = key().mint(PERSON, SystemTime::now(), IDENTITY_LIFETIME);
 		let identity = callers
@@ -996,14 +994,12 @@ mod tests {
 				.and_then(|value| value.to_str().ok())
 				.map(str::to_owned);
 			Box::pin(std::future::ready(Ok(match name.as_deref() {
-				Some("forwarded") => {
-					ForwardedIdentity {
-						person: PERSON,
-						expires_at: SystemTime::now(),
-					}
-					.identity()
-					.with_caller("someone")
+				Some("forwarded") => ForwardedIdentity {
+					person: PERSON,
+					expires_at: SystemTime::now(),
 				}
+				.identity()
+				.with_caller("someone"),
 				Some(name) => Identity::anonymous().with_caller(name),
 				None => Identity::anonymous(),
 			})))
@@ -1066,12 +1062,10 @@ mod tests {
 	fn the_app_mints_only_for_services_it_forwards_identity_to() {
 		let signed_in = Identity::new(Context::new().with(Actor::from_uuid(PERSON)));
 		let lookup = |forward: bool| {
-			move |name: &str| {
-				match name {
-					"LEPTOSKIT_SERVICE_ECHO_TOKEN" => Some("s3cret".to_owned()),
-					"LEPTOSKIT_SERVICE_ECHO_IDENTITY" if forward => Some("forward".to_owned()),
-					_ => None,
-				}
+			move |name: &str| match name {
+				"LEPTOSKIT_SERVICE_ECHO_TOKEN" => Some("s3cret".to_owned()),
+				"LEPTOSKIT_SERVICE_ECHO_IDENTITY" if forward => Some("forward".to_owned()),
+				_ => None,
 			}
 		};
 

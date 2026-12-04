@@ -9,7 +9,10 @@
 
 mod support;
 
+use leptoskit_cloud::server::Control;
+use support::grants;
 use support::scenarios;
+use support::waitlist;
 
 #[tokio::test]
 async fn a_personal_organization_is_made_once() {
@@ -127,6 +130,11 @@ async fn a_members_tokens_follow_their_role() {
 	scenarios::a_members_tokens_follow_their_role(&support::app().await).await;
 }
 
+#[tokio::test]
+async fn an_owner_renames_an_organisation() {
+	scenarios::an_owner_renames_an_organisation(&support::app().await).await;
+}
+
 async fn invite_only_app() -> support::App {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	support::app_with(db, |config| config.invite_only = true).await
@@ -155,4 +163,578 @@ async fn email_restricted_expired_and_revoked_invites() {
 async fn org_invitation_auto_admits_in_invite_only_mode() {
 	support::invites::org_invitation_auto_admits_in_invite_only_mode(&invite_only_app().await)
 		.await;
+}
+
+/// A migrated in-memory SQLite database.
+async fn sqlite() -> leptoskit_db::Db {
+	leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await
+}
+
+#[tokio::test]
+async fn a_grant_outlasts_the_subscriptions_events() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_grant_outlasts_the_subscriptions_events(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_that_ends_falls_back() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_grant_that_ends_falls_back(&app, &till).await;
+}
+
+#[tokio::test]
+async fn granted_usage_stops_at_what_the_plan_includes() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::granted_usage_stops_at_what_the_plan_includes(&app, &till).await;
+}
+
+#[tokio::test]
+async fn the_trial_is_given_once() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling(&till)).await;
+	grants::the_trial_is_given_once(&app, &till).await;
+}
+
+#[tokio::test]
+async fn an_invite_gives_its_plan_once_and_never_over_another() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::an_invite_gives_its_plan_once_and_never_over_another(&app, &till).await;
+}
+
+#[tokio::test]
+async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants(
+		&app, &till, &solana,
+	)
+	.await;
+}
+
+#[tokio::test]
+async fn a_plan_invite_cannot_be_re_redeemed_after_expiry_or_revoke() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::a_plan_invite_cannot_be_re_redeemed_after_expiry_or_revoke(&app).await;
+}
+
+#[tokio::test]
+async fn redeeming_without_admission_or_plan_consumes_no_use() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::redeeming_without_admission_or_plan_consumes_no_use(&app).await;
+}
+
+#[tokio::test]
+async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_wakes_and_sleeps_an_oversized_environment() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::a_grant_wakes_and_sleeps_an_oversized_environment(&app).await;
+}
+
+#[tokio::test]
+async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::concurrent_grant_and_invite_mutations_retry_unique_races(&app).await;
+}
+
+#[tokio::test]
+async fn an_ended_grant_decides_nothing_before_it_is_swept() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::an_ended_grant_decides_nothing_before_it_is_swept(&app).await;
+}
+
+#[tokio::test]
+async fn a_backlog_of_ended_grants_is_ended_in_one_sweep() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_a_row_a_batch(&till)).await;
+	grants::a_backlog_of_ended_grants_is_ended_in_one_sweep(&app).await;
+}
+
+#[tokio::test]
+async fn usage_on_a_trial_is_not_charged_once_a_subscription_starts() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_trial_and_solana(&till, &solana),
+	)
+	.await;
+	grants::usage_on_a_trial_is_not_charged_once_a_subscription_starts(&app, &till, &solana).await;
+}
+
+#[tokio::test]
+async fn a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_stripe_and_fixed_solana(&till, &solana),
+	)
+	.await;
+	grants::a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana(&app, &till, &solana)
+		.await;
+}
+
+#[tokio::test]
+async fn a_paying_organization_never_counts_as_free() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_paying_organization_never_counts_as_free(&app, &till).await;
+}
+
+#[tokio::test]
+async fn replacing_an_ended_grant_records_its_expiry_once() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::replacing_an_ended_grant_records_its_expiry_once(&app).await;
+}
+
+#[tokio::test]
+async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::the_sweeper_puts_right_a_plan_an_earlier_release_wrote(&app, &till, &solana).await;
+}
+
+#[tokio::test]
+async fn the_sweeper_records_a_redemption_an_earlier_release_left_out() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
+}
+
+#[tokio::test]
+async fn the_months_a_grant_is_held_in_are_recorded() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_months_a_grant_is_held_in_are_recorded(&app).await;
+}
+
+#[tokio::test]
+async fn enforcement_decides_again_when_it_queues() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::enforcement_decides_again_when_it_queues(&app).await;
+}
+
+#[tokio::test]
+async fn a_control_plane_asks_about_every_subscription_before_it_exports() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_solana(&till, &solana),
+	)
+	.await;
+	grants::a_control_plane_asks_about_every_subscription_before_it_exports(&app, &till, &solana)
+		.await;
+}
+
+#[tokio::test]
+async fn an_admission_by_an_earlier_release_is_a_redemption() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
+}
+
+#[tokio::test]
+async fn the_usage_report_charges_only_what_is_paid() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::the_usage_report_charges_only_what_is_paid(&app, &till).await;
+}
+
+#[tokio::test]
+async fn a_grant_put_while_a_reservation_waits_makes_its_quote_stale() {
+	let till = support::subscriptions::Till::default();
+	let solana = support::subscriptions::SolanaTestCluster::new();
+	let held = grants::HeldRpc::new(&solana);
+	let app = support::app_with(
+		sqlite().await,
+		grants::metered_granting_and_held_solana(&till, &solana, &held),
+	)
+	.await;
+	grants::a_grant_put_while_a_reservation_waits_makes_its_quote_stale(&app, &solana, &held).await;
+}
+
+#[tokio::test]
+async fn a_sweep_records_only_grants_made_by_the_time_it_read() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
+	grants::a_sweep_records_only_grants_made_by_the_time_it_read(&app).await;
+}
+
+/// The control plane refuses to start with a trial of a plan its catalogue
+/// doesn't have, or of no length.
+#[tokio::test]
+async fn a_trial_needs_a_plan_in_the_catalogue() {
+	let storage = tempfile::tempdir().expect("a storage directory");
+
+	for (plan, days) in [("gold", 30), ("pro", 0)] {
+		let db = sqlite().await;
+		let mut config = support::config(storage.path());
+		config.catalogue = Some(grants::catalogue());
+		config.trial = Some(leptoskit_cloud::server::Trial {
+			plan: plan.to_owned(),
+			days,
+		});
+		let Err(error) = Control::start(&db, config).await else {
+			panic!("a trial of `{plan}` for {days} days started");
+		};
+		assert!(error.to_string().contains("trial"), "{error}");
+	}
+	// Without a catalogue, nothing is a plan.
+	let db = sqlite().await;
+	let mut config = support::config(storage.path());
+	config.trial = Some(leptoskit_cloud::server::Trial {
+		plan: "pro".to_owned(),
+		days: 30,
+	});
+	assert!(Control::start(&db, config).await.is_err());
+}
+
+#[tokio::test]
+async fn the_plan_grants_migration_keeps_every_plan() {
+	let db = leptoskit_db::Db::connect("sqlite::memory:")
+		.await
+		.expect("an in-memory database");
+	grants::the_migration_keeps_every_plan(&db, leptoskit_cloud::MIGRATIONS).await;
+}
+
+#[tokio::test]
+async fn the_waitlist_is_closed_unless_invite_only() {
+	let app = support::app_on(sqlite().await).await;
+	waitlist::the_waitlist_is_closed_unless_invite_only(&app).await;
+}
+
+#[tokio::test]
+async fn people_wait_until_an_operator_lets_them_in() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::people_wait_until_an_operator_lets_them_in(&app).await;
+}
+
+#[tokio::test]
+async fn an_invite_lets_a_waiting_person_in_too() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::an_invite_lets_a_waiting_person_in_too(&app).await;
+}
+
+#[tokio::test]
+async fn admitting_someone_already_in_changes_nothing() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::admitting_someone_already_in_changes_nothing(&app).await;
+}
+
+#[tokio::test]
+async fn an_organisation_invitation_lets_a_waiting_person_in() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::an_organisation_invitation_lets_a_waiting_person_in(&app).await;
+}
+
+#[tokio::test]
+async fn joining_answers_who_is_in_and_refuses_tokens() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::joining_answers_who_is_in_and_refuses_tokens(&app).await;
+}
+
+#[tokio::test]
+async fn concurrent_joins_and_admissions_retry_unique_races() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::concurrent_joins_and_admissions_retry_unique_races(&app).await;
+}
+
+#[tokio::test]
+async fn concurrent_acceptances_of_an_invitation_answer_alike() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
+}
+
+#[tokio::test]
+async fn environment_variable_changes_email_all_active_admins_with_warning() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let admin1 = bootstrap_operator(&db, "admin1@example.test")
+		.await
+		.expect("admin1");
+	let _admin2 = bootstrap_operator(&db, "admin2@example.test")
+		.await
+		.expect("admin2");
+	let disabled_id = bootstrap_operator(&db, "disabled@example.test")
+		.await
+		.expect("disabled admin");
+	assert_ne!(admin1, disabled_id);
+
+	// Disable the third operator account so we verify disabled admins are
+	// skipped.
+	let disabled_hex = disabled_id.uuid().simple().to_string();
+	db.run_script(&format!(
+		"UPDATE \"auth_accounts\" SET \"disabled_at\" = '2026-01-01T00:00:00Z' WHERE \"id\" = \
+		 X'{disabled_hex}'"
+	))
+	.await
+	.expect("disable account");
+
+	let vault_k1 = Keys::single("k1", [11; 32]);
+	let base_env = || {
+		EnvironmentSnapshot::from_iter([
+			("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+			(
+				"LEPTOSKIT_CLOUD_MAIL_FROM",
+				"LeptosKit Cloud <old@example.test>",
+			),
+			(
+				"LEPTOSKIT_CLOUD_SMTP_URL",
+				"smtps://cloud:SUPER-SECRET-SMTP-PASS@smtp.example.test:465",
+			),
+			("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE", "true"),
+			("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+		])
+	};
+
+	// 1. First boot creates baseline without spamming admins.
+	let first = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1.clone();
+		config.environment_variables = base_env();
+	})
+	.await;
+	assert_eq!(first.mailbox.messages().len(), 0);
+
+	// 2. Restart with identical environment variables sends zero emails.
+	let unchanged = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1.clone();
+		config.environment_variables = base_env();
+	})
+	.await;
+	assert_eq!(unchanged.mailbox.messages().len(), 0);
+
+	// 3. Restart with 1 added, 1 changed, and 1 removed env var alerts both
+	//    active admins.
+	let changed_env = EnvironmentSnapshot::from_iter([
+		("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+		(
+			"LEPTOSKIT_CLOUD_MAIL_FROM",
+			"LeptosKit Cloud <new@example.test>",
+		),
+		(
+			"LEPTOSKIT_CLOUD_SMTP_URL",
+			"smtps://cloud:SUPER-SECRET-SMTP-PASS@smtp.example.test:465",
+		),
+		("LEPTOSKIT_CLOUD_INVITE_ONLY", "true"),
+		("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+	]);
+	let changed = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1;
+		config.environment_variables = changed_env;
+	})
+	.await;
+	let messages = changed.mailbox.messages();
+	assert_eq!(messages.len(), 2);
+	let mut recipients: Vec<&str> = messages.iter().map(|m| m.to.as_str()).collect();
+	recipients.sort_unstable();
+	assert_eq!(
+		recipients,
+		vec!["admin1@example.test", "admin2@example.test"]
+	);
+
+	for mail in &messages {
+		assert_eq!(
+			mail.subject,
+			"LeptosKit Cloud: 3 environment variables changed"
+		);
+		assert!(mail.text.contains("[ADDED] LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(mail.text.contains("[CHANGED] LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(
+			mail.text
+				.contains("[REMOVED] LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
+		);
+		assert!(mail.text.contains("WARNING"));
+		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
+		assert!(!mail.text.contains("new@example.test"));
+		assert!(!mail.text.contains("old@example.test"));
+		assert!(!mail.text.contains("SECRET-VAULT-RING-V1"));
+
+		let html = mail.html.as_deref().expect("branded HTML version");
+		assert!(html.starts_with("<!DOCTYPE html"));
+		assert!(html.contains("CONFIG ALERT"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(html.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+		assert!(
+			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
+				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
+		);
+		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
+		assert!(!html.contains("new@example.test"));
+	}
+
+	// Verify DB snapshot table and audit log never store raw values.
+	let sys = db.system("inspect env monitor state");
+	let snapshots = leptoskit_cloud::tables::ControlEnvSnapshot::query()
+		.all(&sys)
+		.await
+		.expect("snapshots");
+	assert_eq!(snapshots.len(), 1);
+	let snapshot_json = serde_json::to_string(&snapshots[0].fingerprints.0).expect("json");
+	assert!(!snapshot_json.contains("SUPER-SECRET-SMTP-PASS"));
+	assert!(!snapshot_json.contains("new@example.test"));
+	assert!(!snapshot_json.contains("SECRET-VAULT-RING-V1"));
+
+	let audits = leptoskit_cloud::tables::AuditEvent::query()
+		.filter(|row| row.action.eq("control.env.changed"))
+		.all(&sys)
+		.await
+		.expect("audit entries");
+	assert_eq!(audits.len(), 1);
+	let target = audits[0].target.as_deref().expect("audit target");
+	assert!(target.contains("+LEPTOSKIT_CLOUD_INVITE_ONLY"));
+	assert!(target.contains("~LEPTOSKIT_CLOUD_MAIL_FROM"));
+	assert!(target.contains("-LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+	assert!(!target.contains("new@example.test"));
+}
+
+#[tokio::test]
+async fn vault_key_rotation_and_retirement_env_change_alerts() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	bootstrap_operator(&db, "admin@example.test")
+		.await
+		.expect("admin");
+
+	let vault_k1 = Keys::single("k1", [11; 32]);
+	let base_env = EnvironmentSnapshot::from_iter([
+		("LEPTOSKIT_CLOUD_ORIGIN", "https://cloud.example.test"),
+		(
+			"LEPTOSKIT_CLOUD_MAIL_FROM",
+			"LeptosKit Cloud <cloud@example.test>",
+		),
+		("LEPTOSKIT_CLOUD_VAULT_KEYS", "k1:SECRET-VAULT-RING-V1"),
+	]);
+	let _baseline = support::app_with(db.clone(), |config| {
+		config.vault = vault_k1;
+		config.environment_variables = base_env.clone();
+	})
+	.await;
+
+	// Rotating vault keys (k2 prepended while retaining k1) reports ONLY
+	// LEPTOSKIT_CLOUD_VAULT_KEYS as changed, not every unchanged variable.
+	let k1_b64 =
+		base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [11; 32]);
+	let k2_b64 =
+		base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [22; 32]);
+	let rotated_ring = format!("k2:{k2_b64},k1:{k1_b64}");
+	let vault_k2_k1 = Keys::parse(&rotated_ring).expect("rotated key ring");
+	let mut rotated_env = base_env;
+	rotated_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", &rotated_ring);
+	let rotated = support::app_with(db.clone(), |config| {
+		config.vault = vault_k2_k1;
+		config.environment_variables = rotated_env.clone();
+	})
+	.await;
+	let rotated_msgs = rotated.mailbox.messages();
+	assert_eq!(rotated_msgs.len(), 1);
+	assert_eq!(
+		rotated_msgs[0].subject,
+		"LeptosKit Cloud: Environment variable changed (LEPTOSKIT_CLOUD_VAULT_KEYS)"
+	);
+	assert!(!rotated_msgs[0].text.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+	assert!(!rotated_msgs[0].text.contains("previous vault key"));
+
+	// Retiring k2 completely (replacing with k3 alone) still warns admins
+	// and flags the retired fingerprint key.
+	let vault_k3 = Keys::single("k3", [33; 32]);
+	let mut retired_env = rotated_env;
+	retired_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", "k3:RETIRED-ROTATION");
+	let retired = support::app_with(db.clone(), |config| {
+		config.vault = vault_k3;
+		config.environment_variables = retired_env;
+	})
+	.await;
+	let retired_msgs = retired.mailbox.messages();
+	assert_eq!(retired_msgs.len(), 1);
+	assert!(retired_msgs[0].text.contains("previous vault key"));
+	assert!(
+		retired_msgs[0]
+			.html
+			.as_deref()
+			.unwrap()
+			.contains("VAULT KEY RETIRED")
+	);
+}
+
+#[tokio::test]
+async fn concurrent_replicas_deduplicate_env_change_alerts() {
+	use leptoskit_auth::Keys;
+	use leptoskit_cloud::server::EnvironmentSnapshot;
+	use leptoskit_cloud::server::bootstrap_operator;
+
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	bootstrap_operator(&db, "admin@example.test")
+		.await
+		.expect("admin");
+	let vault = Keys::single("k1", [7; 32]);
+
+	// Establish initial baseline.
+	let _baseline = support::app_with(db.clone(), |config| {
+		config.vault = vault.clone();
+		config.environment_variables =
+			EnvironmentSnapshot::from_iter([("LEPTOSKIT_CLOUD_MAIL_FROM", "v1@example.test")]);
+	})
+	.await;
+
+	// Two replicas start concurrently with the exact same env update.
+	let updated =
+		EnvironmentSnapshot::from_iter([("LEPTOSKIT_CLOUD_MAIL_FROM", "v2@example.test")]);
+	let (replica_a, replica_b) = tokio::join!(
+		support::app_with(db.clone(), |config| {
+			config.vault = vault.clone();
+			config.environment_variables = updated.clone();
+		}),
+		support::app_with(db.clone(), |config| {
+			config.vault = vault.clone();
+			config.environment_variables = updated.clone();
+		})
+	);
+
+	let total_alerts = replica_a.mailbox.messages().len() + replica_b.mailbox.messages().len();
+	assert_eq!(
+		total_alerts, 1,
+		"concurrent replicas must deduplicate to a single alert per admin"
+	);
 }

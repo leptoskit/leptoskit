@@ -181,12 +181,10 @@ pub mod desktop {
 		let locales = sys_locale::get_locales()
 			.map(|tag| {
 				let (language, region) = match tag.parse::<unic_langid::LanguageIdentifier>() {
-					Ok(parsed) => {
-						(
-							Some(parsed.language.to_string()),
-							parsed.region.map(|value| value.to_string()),
-						)
-					}
+					Ok(parsed) => (
+						Some(parsed.language.to_string()),
+						parsed.region.map(|value| value.to_string()),
+					),
 					Err(_) => (None, None), // Preserve non-BCP-47 platform values such as POSIX C.
 				};
 

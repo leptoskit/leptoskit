@@ -109,32 +109,8 @@ fn every_prop() -> NativeProps {
 	let transform = Transform::translate(12.5, -3.0).scaled(1.5, 0.75);
 
 	NativeProps {
-		rive: Some(Box::new(rive)),
-		scene3d: Some(3),
-		video: Some(4),
-		camera: Some(5),
-		map: Some(6),
-		live_photo: Some(7),
-		canvist_editor: Some(8),
 		text: Some("Take the oath".into()),
 		source: Some("nfts/degenApes_1.webp".into()),
-		placeholder: Some("Your name".into()),
-		autocomplete: Some("username webauthn".into()),
-		keyboard: Some(Keyboard::Email),
-		read_only: Some(true),
-		max_length: Some(9),
-		capitalize: Some(Capitalize::Characters),
-		autocorrect: Some(false),
-		submit_label: Some(SubmitLabel::Go),
-		value: Some("Ifiok".into()),
-		checked: Some(true),
-		radio_group: Some(RadioGroup::new("class").expect("a radio group")),
-		slider: Some(SliderState::new(0.0, 10.0, 2.5, Some(0.5)).expect("a slider")),
-		progress: Some(Progress::Determinate(
-			ProgressValue::new(0.375).expect("a progress value"),
-		)),
-		running: Some(true),
-		drawing: Some(drawing),
 		color: Some(Color(0xE9E4_D8FF)),
 		background: Some(Color(0x0708_0BFF)),
 		enabled: Some(false),
@@ -176,32 +152,8 @@ fn every_prop() -> NativeProps {
 		id: Some("oath".into()),
 		corner_radius: Some(8.5),
 		border_width: Some(1.25),
-		border_widths: Some(BorderWidths {
-			top: 1.0,
-			right: 2.5,
-			bottom: 0.0,
-			left: 4.0,
-		}),
 		border_color: Some(Color(0x3A35_2EFF)),
 		opacity: Some(0.6),
-		transform: Some(transform),
-		animation: Some(Box::new(Animation {
-			transition: Some(Transition::timing(150.0, Easing::Linear).delay(20.0)),
-			keyframes: Some(
-				Keyframes::new(
-					1000.0,
-					[
-						Keyframe::at(0.0).opacity(0.0),
-						Keyframe::at(0.5)
-							.transform(transform)
-							.easing(Easing::Linear),
-						Keyframe::at(1.0).opacity(1.0),
-					],
-				)
-				.forever(),
-			),
-			..Animation::default()
-		})),
 		hidden: Some(true),
 		clip: Some(true),
 		font_size: Some(13.5),
@@ -209,39 +161,90 @@ fn every_prop() -> NativeProps {
 		italic: Some(true),
 		font_family: Some(crate::FontFamily::Declared(2)),
 		line_height: Some(LineHeight::Relative(1.375)),
-		spans: Some(vec![
-			TextSpan::new("The dead market ").color(Color(0xFFFF_FFFF)),
-			TextSpan::new("did not stay dead.").background(Color(0x0000_00FF)),
-		]),
 		text_align: Some(TextAlign::Center),
 		direction: Some(leptoskit_yoga::Direction::Rtl),
-		focused: Some(true),
-		focus_request: Some(11),
-		reveal: Some(crate::RevealRequest {
-			serial: 12,
-			align: crate::ScrollAlign::Center,
+		rare: crate::props::Rare::from(crate::props::RareProps {
+			rive: Some(Box::new(rive)),
+			scene3d: Some(3),
+			video: Some(4),
+			camera: Some(5),
+			map: Some(6),
+			live_photo: Some(7),
+			canvist_editor: Some(8),
+			placeholder: Some("Your name".into()),
+			autocomplete: Some("username webauthn".into()),
+			keyboard: Some(Keyboard::Email),
+			read_only: Some(true),
+			max_length: Some(9),
+			capitalize: Some(Capitalize::Characters),
+			autocorrect: Some(false),
+			submit_label: Some(SubmitLabel::Go),
+			value: Some("Ifiok".into()),
+			checked: Some(true),
+			radio_group: Some(RadioGroup::new("class").expect("a radio group")),
+			slider: Some(SliderState::new(0.0, 10.0, 2.5, Some(0.5)).expect("a slider")),
+			progress: Some(Progress::Determinate(
+				ProgressValue::new(0.375).expect("a progress value"),
+			)),
+			running: Some(true),
+			drawing: Some(drawing),
+			border_widths: Some(BorderWidths {
+				top: 1.0,
+				right: 2.5,
+				bottom: 0.0,
+				left: 4.0,
+			}),
+			transform: Some(transform),
+			animation: Some(Box::new(Animation {
+				transition: Some(Transition::timing(150.0, Easing::Linear).delay(20.0)),
+				keyframes: Some(
+					Keyframes::new(
+						1000.0,
+						[
+							Keyframe::at(0.0).opacity(0.0),
+							Keyframe::at(0.5)
+								.transform(transform)
+								.easing(Easing::Linear),
+							Keyframe::at(1.0).opacity(1.0),
+						],
+					)
+					.forever(),
+				),
+				..Animation::default()
+			})),
+			spans: Some(vec![
+				TextSpan::new("The dead market ").color(Color(0xFFFF_FFFF)),
+				TextSpan::new("did not stay dead.").background(Color(0x0000_00FF)),
+			]),
+			focused: Some(true),
+			focus_request: Some(11),
+			reveal: Some(crate::RevealRequest {
+				serial: 12,
+				align: crate::ScrollAlign::Center,
+			}),
+			overlay: Some(crate::Overlay {
+				open: true,
+				anchor: Some("me".into()),
+				placement: crate::Placement::BelowEnd,
+				initial_focus: Some("first".into()),
+			}),
+			scroll_offset: Some(ScrollOffset::new(0.0, 640.5).animated()),
+			// Never sent: the guest runs motion itself.
+			motion: None,
+			appearance: Some(Appearance::Dark),
+			extra: BTreeMap::from([
+				("tint".into(), PropValue::Color(Color(0x1122_33FF))),
+				("weight".into(), PropValue::Number(0.125)),
+				("label".into(), PropValue::Str("x".into())),
+				("on".into(), PropValue::Bool(true)),
+			]),
 		}),
-		overlay: Some(crate::Overlay {
-			open: true,
-			anchor: Some("me".into()),
-			placement: crate::Placement::BelowEnd,
-			initial_focus: Some("first".into()),
-		}),
-		scroll_offset: Some(ScrollOffset::new(0.0, 640.5).animated()),
-		// Never sent: the guest runs motion itself.
-		motion: None,
-		appearance: Some(Appearance::Dark),
-		extra: BTreeMap::from([
-			("tint".into(), PropValue::Color(Color(0x1122_33FF))),
-			("weight".into(), PropValue::Number(0.125)),
-			("label".into(), PropValue::Str("x".into())),
-			("on".into(), PropValue::Bool(true)),
-		]),
 	}
 }
 
-/// The keys `NativeProps` reads, from its own `Deserialize`.
-fn prop_keys() -> &'static [&'static str] {
+/// The keys `NativeProps` reads: the rarely set props' from their own
+/// `Deserialize`, and the rest from `every_prop`, whose literal names each.
+fn prop_keys() -> Vec<String> {
 	struct Keys<'a>(&'a mut &'static [&'static str]);
 
 	impl<'de> serde::Deserializer<'de> for Keys<'_> {
@@ -268,10 +271,24 @@ fn prop_keys() -> &'static [&'static str] {
 		}
 	}
 
-	let mut keys: &'static [&'static str] = &[];
-	let _ = <NativeProps as serde::Deserialize>::deserialize(Keys(&mut keys));
-	assert!(!keys.is_empty(), "NativeProps deserializes as a struct");
-	keys
+	let mut rare: &'static [&'static str] = &[];
+	let _ = <crate::props::RareProps as serde::Deserialize>::deserialize(Keys(&mut rare));
+	assert!(!rare.is_empty(), "RareProps deserializes as a struct");
+
+	let common = NativeProps {
+		rare: crate::props::Rare::default(),
+		..every_prop()
+	};
+	let serde_json::Value::Object(common) = serde_json::to_value(common).expect("props encode")
+	else {
+		panic!("props encode as an object");
+	};
+
+	common
+		.keys()
+		.cloned()
+		.chain(rare.iter().map(|key| (*key).to_owned()))
+		.collect()
 }
 
 /// The guest's own binary encoding of a node, as `Tree` sends it.
@@ -280,7 +297,7 @@ fn encode(props: &NativeProps, style: &leptoskit_yoga::Style, class: &str) -> Ve
 	wire::encode_binary_into(
 		&mut out,
 		props,
-		super::sent_style(style),
+		super::sent_style(style, style.is_default()),
 		class,
 		false,
 		None,
@@ -316,7 +333,7 @@ fn encode_json(props: &NativeProps, style: &leptoskit_yoga::Style, class: &str) 
 
 	serde_json::to_vec(&JsonWire {
 		props,
-		style: super::sent_style(style),
+		style: super::sent_style(style, style.is_default()),
 		class,
 		#[cfg(feature = "devtools")]
 		source: Some("src/oath.rs:12:5"),
@@ -344,8 +361,13 @@ fn every_prop_crosses_from_guest_to_host() {
 		..leptoskit_yoga::Style::default()
 	};
 
+	wire::offer_features(wire::READ_FEATURES);
+	let packed = encode(&props, &style, "p-2 rounded-lg");
+	wire::offer_features(0);
+
 	for (label, bytes) in [
 		("binary", encode(&props, &style, "p-2 rounded-lg")),
+		("binary, packed where the host reads it", packed),
 		("json", encode_json(&props, &style, "p-2 rounded-lg")),
 	] {
 		let node = WireNode::from_wire(&bytes)
@@ -368,6 +390,135 @@ fn every_prop_crosses_from_guest_to_host() {
 }
 
 #[test]
+fn a_node_read_in_place_reads_as_a_new_one_and_forgets_the_last() {
+	let props = every_prop();
+	let style = leptoskit_yoga::Style {
+		flex_grow: 1.5,
+		..leptoskit_yoga::Style::default()
+	};
+	let bare = encode(
+		&NativeProps::default(),
+		&leptoskit_yoga::Style::default(),
+		"",
+	);
+
+	for (label, bytes) in [
+		("binary", encode(&props, &style, "p-2 rounded-lg")),
+		("json", encode_json(&props, &style, "p-2 rounded-lg")),
+	] {
+		let same = |read: &WireNode, new: &WireNode| {
+			assert_eq!(read.props, new.props, "{label}");
+			assert_eq!(read.style, new.style, "{label}");
+			assert_eq!(read.class, new.class, "{label}");
+			assert_eq!(read.source, new.source, "{label}");
+			assert_eq!(read.component, new.component, "{label}");
+			assert_eq!(
+				read.rive_inputs.is_none(),
+				new.rive_inputs.is_none(),
+				"{label}"
+			);
+		};
+		let mut node = WireNode::default();
+		node.read_wire(&bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		same(&node, &WireNode::from_wire(&bytes).expect("a node"));
+
+		// Nothing of the full node outlives reading a bare one over it.
+		node.read_wire(&bare).expect("a bare node");
+		same(&node, &WireNode::from_wire(&bare).expect("a bare node"));
+	}
+}
+
+#[test]
+fn a_style_sends_only_its_changed_fields() {
+	use leptoskit_yoga::Dimension;
+	use leptoskit_yoga::FlexDirection;
+	use leptoskit_yoga::PositionType;
+	use leptoskit_yoga::Rect;
+
+	let style = leptoskit_yoga::Style {
+		position: PositionType::Absolute,
+		flex_direction: FlexDirection::Row,
+		aspect_ratio: Some(1.5),
+		inset: Rect {
+			top: Dimension::Points(4.0),
+			..Rect::default()
+		},
+		padding: Rect {
+			top: Dimension::Percent(0.5),
+			right: Dimension::Points(3.0),
+			bottom: Dimension::Points(3.0),
+			left: Dimension::Points(3.0),
+		},
+		grid: Some(Box::default()),
+		..leptoskit_yoga::Style::default()
+	};
+	let bytes = encode_json(&NativeProps::default(), &style, "");
+	let sent: serde_json::Value = serde_json::from_slice(&bytes).expect("a JSON object");
+	let serde_json::Value::Object(fields) = &sent["style"] else {
+		panic!("the guest sends the style as an object: {sent}");
+	};
+
+	let mut keys: Vec<_> = fields.keys().map(String::as_str).collect();
+	keys.sort_unstable();
+	assert_eq!(
+		keys,
+		[
+			"aspect_ratio",
+			"flex_direction",
+			"grid",
+			"inset",
+			"padding",
+			"position"
+		],
+		"a default field crossed"
+	);
+
+	for (label, bytes) in [
+		("binary", encode(&NativeProps::default(), &style, "")),
+		("json", bytes),
+	] {
+		let node = WireNode::from_wire(&bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(node.style, style, "the style changed on the way ({label})");
+	}
+	assert_eq!(
+		serde_json::to_string(&leptoskit_yoga::Style::default()).expect("a style serializes"),
+		"{}"
+	);
+}
+
+#[test]
+fn a_date_field_crosses_with_its_kind_bounds_and_value() {
+	for keyboard in [Keyboard::Date, Keyboard::Time, Keyboard::DateTime] {
+		let (min, max, value) = match keyboard {
+			Keyboard::Date => ("2026-12-02", "2027-01-31", "2026-12-24"),
+			Keyboard::Time => ("09:00", "17:30", "09:30"),
+			_ => ("2026-12-02T09:00", "2026-12-31T23:59", "2026-12-24T18:30"),
+		};
+		let (_, bytes, props) = sent(
+			Element::text_input()
+				.keyboard(keyboard)
+				.min(min)
+				.max(max)
+				.value(value),
+		);
+
+		let node = WireNode::from_wire(&bytes).expect("the host reads a date field");
+
+		assert_eq!(node.props, props, "{keyboard:?} changed on the way");
+		assert_eq!(node.props.keyboard, Some(keyboard));
+		assert_eq!(node.props.min(), Some(min));
+		assert_eq!(node.props.max(), Some(max));
+		assert_eq!(node.props.value.as_deref(), Some(value));
+		assert_eq!(
+			node.props.placeholder.as_deref(),
+			keyboard.date_time_format()
+		);
+	}
+}
+
+#[test]
 fn each_prop_crosses_alone() {
 	let bytes = encode_json(&every_prop(), &leptoskit_yoga::Style::default(), "");
 	let serde_json::Value::Object(sent) = serde_json::from_slice(&bytes).expect("a JSON object")
@@ -377,9 +528,9 @@ fn each_prop_crosses_alone() {
 
 	for key in prop_keys() {
 		let value = sent
-			.get(*key)
+			.get(&key)
 			.unwrap_or_else(|| panic!("every_prop() leaves `{key}` unsent: set it"));
-		let alone = serde_json::json!({ *key: value });
+		let alone = serde_json::json!({ key.as_str(): value });
 		let node = WireNode::from_json(alone.to_string().as_bytes())
 			.unwrap_or_else(|error| panic!("the host can't read `{key}` alone: {error}"));
 		// Through text, as the guest writes it: a `Value` made from an `f32`
@@ -421,23 +572,21 @@ fn common_props(kind: NativeKind) -> Element {
 
 	// What each kind shows, from the same values `every_prop` sends.
 	let all = every_prop();
-	element.with_props(|props| {
-		match kind {
-			NativeKind::Rive => props.rive = all.rive,
-			NativeKind::Radio => props.radio_group = all.radio_group,
-			NativeKind::Scene3d => props.scene3d = all.scene3d,
-			NativeKind::Video => props.video = all.video,
-			NativeKind::Camera => props.camera = all.camera,
-			NativeKind::Map => props.map = all.map,
-			NativeKind::LivePhoto => props.live_photo = all.live_photo,
-			NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
-			NativeKind::Image => props.source = all.source,
-			NativeKind::Vector => props.drawing = all.drawing,
-			NativeKind::Slider => props.slider = all.slider,
-			NativeKind::LinearProgressIndicator => props.progress = all.progress,
-			NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
-			_ => {}
-		}
+	element.with_props(|props| match kind {
+		NativeKind::Rive => props.rive = all.rive.clone(),
+		NativeKind::Radio => props.radio_group = all.radio_group.clone(),
+		NativeKind::Scene3d => props.scene3d = all.scene3d,
+		NativeKind::Video => props.video = all.video,
+		NativeKind::Camera => props.camera = all.camera,
+		NativeKind::Map => props.map = all.map,
+		NativeKind::LivePhoto => props.live_photo = all.live_photo,
+		NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
+		NativeKind::Image => props.source = all.source,
+		NativeKind::Vector => props.drawing = all.drawing.clone(),
+		NativeKind::Slider => props.slider = all.slider,
+		NativeKind::LinearProgressIndicator => props.progress = all.progress,
+		NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
+		_ => {}
 	})
 }
 
@@ -467,7 +616,7 @@ fn no_prop_shares_a_key_with_what_is_sent_beside_the_props() {
 	// location won: native images never got their source.
 	for key in prop_keys() {
 		assert!(
-			!wire::ENVELOPE_KEYS.contains(key),
+			!wire::ENVELOPE_KEYS.contains(&key.as_str()),
 			"the prop `{key}` would be read as the node's own `{key}`"
 		);
 	}
@@ -530,10 +679,138 @@ fn numbers_in_buffered_positions_read_back() {
 	// What failed on the Seeker: the numbers of a vector's view box.
 	let json = br#"{"drawing":{"view_box":{"min_x":0.0,"min_y":0.0,"width":100.0,"height":100.0},"scaling":"stretch","paths":[{"data":"M 108 5 C 55 2 2 20 -6 52","stroke":{"color":3924087854,"width":1.0,"cap":"butt","join":"miter"}}]},"aria":{"aria_hidden":true},"class":"absolute inset-0 transition-opacity"}"#;
 	let node = WireNode::from_json(json).expect("the Seeker's vector");
-	let drawing = node.props.drawing.expect("a drawing");
+	let drawing = node.props.drawing.clone().expect("a drawing");
 	assert_eq!(
 		drawing.paths()[0].stroke_style().map(Stroke::paint),
 		Some(Paint::Color(Color(3_924_087_854)))
 	);
 	assert_eq!(node.class, "absolute inset-0 transition-opacity");
+}
+
+#[test]
+fn a_host_that_offers_packed_styles_reads_them_packed() {
+	use leptoskit_yoga::Dimension;
+	use leptoskit_yoga::PositionType;
+
+	let style = leptoskit_yoga::Style {
+		position: PositionType::Absolute,
+		height: Dimension::Points(72.0),
+		inset: leptoskit_yoga::Rect {
+			top: Dimension::Points(144.0),
+			..leptoskit_yoga::Rect::default()
+		},
+		..leptoskit_yoga::Style::default()
+	};
+	let grid = leptoskit_yoga::Style {
+		grid: Some(Box::default()),
+		..style.clone()
+	};
+	let labelled = NativeProps {
+		font_family: Some(crate::FontFamily::Declared(2)),
+		..NativeProps::default()
+	};
+	let plain = encode(&NativeProps::default(), &style, "row");
+
+	// Features this version does not know are ignored.
+	wire::offer_features(wire::READ_FEATURES | 1 << 40);
+	let packed = encode(&NativeProps::default(), &style, "row");
+	let packed_with_tail = encode(&labelled, &style, "row");
+	let with_grid = encode(&NativeProps::default(), &grid, "row");
+	wire::offer_features(0);
+	let withdrawn = encode(&NativeProps::default(), &style, "row");
+
+	assert!(
+		!packed.contains(&b'{'),
+		"a packed style leaves no JSON tail behind"
+	);
+	assert!(packed.len() < plain.len());
+	assert_eq!(
+		withdrawn, plain,
+		"without the offer the style is JSON again"
+	);
+
+	for (label, bytes, props, expected) in [
+		("plain", &plain, &NativeProps::default(), &style),
+		("packed", &packed, &NativeProps::default(), &style),
+		(
+			"packed with a JSON tail",
+			&packed_with_tail,
+			&labelled,
+			&style,
+		),
+		(
+			"grid, which has no packed form",
+			&with_grid,
+			&NativeProps::default(),
+			&grid,
+		),
+	] {
+		let node = WireNode::from_wire(bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(
+			node.style, *expected,
+			"the style changed on the way ({label})"
+		);
+		assert_eq!(
+			node.props.font_family, props.font_family,
+			"the tail changed on the way ({label})"
+		);
+		assert_eq!(node.class, "row");
+	}
+}
+
+#[test]
+fn a_host_that_offers_packed_aria_reads_it_packed() {
+	let row = NativeProps {
+		text: Some("Row 12".into()),
+		aria: Some(Box::new(Aria {
+			role: Some(Role::ListItem),
+			pos_in_set: Some(13),
+			set_size: Some(10_000),
+			..Aria::default()
+		})),
+		..NativeProps::default()
+	};
+	let every = NativeProps {
+		aria: every_prop().aria,
+		..NativeProps::default()
+	};
+	let style = leptoskit_yoga::Style::default();
+
+	wire::offer_features(wire::READ_FEATURES);
+	let packed_row = encode(&row, &style, "row");
+	let packed_every = encode(&every, &style, "");
+	wire::offer_features(wire::WIRE_PACKED_STYLE);
+	let withdrawn = encode(&row, &style, "row");
+	wire::offer_features(0);
+	let plain = encode(&row, &style, "row");
+
+	assert_eq!(packed_row[0], wire::BINARY_MAGIC_EXTENDED);
+	assert!(
+		!packed_row.contains(&b'{'),
+		"packed ARIA leaves a row no JSON tail"
+	);
+	assert!(packed_row.len() < plain.len());
+	assert_eq!(withdrawn, plain, "without the offer ARIA is JSON again");
+	assert_eq!(plain[0], wire::BINARY_MAGIC);
+
+	for (label, bytes, props) in [
+		("packed row", &packed_row, &row),
+		("packed, every field", &packed_every, &every),
+		("plain row", &plain, &row),
+	] {
+		let node = WireNode::from_wire(bytes)
+			.unwrap_or_else(|error| panic!("the host can't read {label}: {error}"));
+		assert_eq!(node.props, *props, "the props changed on the way ({label})");
+	}
+
+	// A field the second presence word does not define is refused, and so is
+	// packed ARIA cut short.
+	let mut unknown = packed_row.clone();
+	// The row ends with the second word, the ARIA mask, the role, and two
+	// numbers.
+	let word = unknown.len() - (4 + 4 + 4 + Role::ListItem.wire_name().len() + 4 + 4);
+	unknown[word] |= 1 << 1;
+	assert!(WireNode::from_wire(&unknown).is_err());
+	assert!(WireNode::from_wire(&packed_every[..packed_every.len() - 1]).is_err());
 }

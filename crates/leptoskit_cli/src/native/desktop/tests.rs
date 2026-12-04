@@ -187,6 +187,7 @@ fn clipboard_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -224,6 +225,7 @@ fn support_registry(root: &Path) -> Registry {
 		target: root.join("target"),
 		host_features: vec![],
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -509,6 +511,7 @@ fn generated_app_swift_typechecks_with_and_without_the_notifications_module() {
 		target: root.join("target"),
 		host_features: Vec::new(),
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -664,4 +667,97 @@ fn typecheck(sdk: &Path, import: &Path, bridge: &Path, sources: &[PathBuf]) {
 		"typecheck failed:\n{}",
 		String::from_utf8_lossy(&output.stderr)
 	);
+}
+
+#[test]
+fn macos_generates_location_plugin_in_default_and_foreground_only_modes() {
+	let temporary = tempfile::tempdir().unwrap();
+	let root = std::fs::canonicalize(temporary.path()).unwrap();
+	let bridge = root.join("sdk/leptoskit_bridge_ffi");
+	for source in crate::native::project::platform_sources::MACOS {
+		write(&bridge.join(source), "// bridge source").unwrap();
+	}
+	write(&bridge.join("Package.swift"), "// bridge").unwrap();
+	write(&root.join("hosts/macos/App.swift"), "// app").unwrap();
+
+	let manifest: toml::Table = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_location/Cargo.toml"),
+	)
+	.unwrap()
+	.parse()
+	.unwrap();
+	let runtime =
+		serde_json::to_value(manifest["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.unwrap();
+	let location_dir = root.join("sdk/leptoskit_plugin_location");
+	write(&location_dir.join("Package.swift"), "// location").unwrap();
+
+	let make_registry = |config: &LeptoskitConfig| {
+		let mut plugin: Plugin = serde_json::from_value(runtime.clone()).unwrap();
+		plugin.directory = location_dir.clone();
+		plugin.package_name = "leptoskit_plugin_location".into();
+		plugin.crate_name = "leptoskit_plugin_location".into();
+		crate::native::registry::apply_options(&mut plugin, config).unwrap();
+		Registry {
+			package: "demo".into(),
+			plugins: vec![plugin],
+			support: vec![],
+			bridge: bridge.clone(),
+			target: root.join("target"),
+			host_features: vec![],
+			devtools_feature: None,
+			compiled_feature: None,
+			missing: Vec::new(),
+			scene3d: false,
+		}
+	};
+
+	let mut default_config = LeptoskitConfig::default();
+	default_config.native.plugins = vec!["location".into()];
+	generate(&root, &default_config, &make_registry(&default_config)).unwrap();
+	let default_registrant =
+		std::fs::read_to_string(root.join(".leptoskit/macos/Sources/GeneratedPlugins.swift"))
+			.unwrap();
+	assert!(default_registrant.contains("import LeptosKitLocation"));
+	assert!(default_registrant.contains("dispatcher.register(LocationPlugin(), on: bridge)"));
+
+	let mut fg_config = default_config;
+	fg_config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = true").unwrap(),
+	);
+	generate(&root, &fg_config, &make_registry(&fg_config)).unwrap();
+	let fg_registrant =
+		std::fs::read_to_string(root.join(".leptoskit/macos/Sources/GeneratedPlugins.swift"))
+			.unwrap();
+	assert_eq!(fg_registrant, default_registrant);
+}
+
+/// A distribution runs under the hardened runtime, so its entitlements let
+/// the guest's machine code map executable memory, and carry the APNs
+/// environment only when `aps-environment` opts the app into push.
+#[test]
+fn a_distribution_may_run_machine_code_and_claims_push_only_when_opted_in() {
+	let read = |config: &LeptoskitConfig| {
+		plist::Value::from_reader_xml(distribution_entitlements(config).unwrap().as_bytes())
+			.unwrap()
+			.into_dictionary()
+			.unwrap()
+	};
+
+	let local = read(&LeptoskitConfig::default());
+	assert_eq!(
+		local.get("com.apple.security.cs.allow-unsigned-executable-memory"),
+		Some(&plist::Value::Boolean(true))
+	);
+	assert_eq!(local.len(), 1, "{local:?}");
+
+	let mut config = LeptoskitConfig::default();
+	config.native.macos.aps_environment = Some(leptoskit_config::ApsEnvironment::Production);
+	let push = read(&config);
+	assert_eq!(
+		push.get("com.apple.developer.aps-environment"),
+		Some(&plist::Value::String("production".into()))
+	);
+	assert_eq!(push.len(), 2, "{push:?}");
 }

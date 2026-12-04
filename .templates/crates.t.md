@@ -239,9 +239,8 @@ removed when their handle drops.
 
 <!-- {@fmtSummary} -->
 
-rustfmt leaves `view!` markup alone, so this fills the gap without a second Rust
-formatter. It runs in editor integrations, pre-commit, and CI, and agrees with the lint
-rules.
+Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations,
+pre-commit, and CI with the project's own `rustfmt.toml`.
 
 <!-- {/fmtSummary} -->
 
@@ -1332,6 +1331,14 @@ lays the ink out as `Vector` elements, so the same rough strokes render on the w
 native backend.
 
 <!-- {/skribbleSummary} -->
+
+<!-- {@skribbleFocusRule} -->
+
+A focused Skribble control shows focus by redrawing its own hand-drawn outline in the focus
+colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears on a
+Skribble control, on any host.
+
+<!-- {/skribbleFocusRule} -->
 
 <!-- {@tableSummary} -->
 

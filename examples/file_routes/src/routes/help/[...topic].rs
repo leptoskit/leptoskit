@@ -12,5 +12,5 @@ pub struct Help {
 /// The help page.
 #[component]
 pub fn Page(route: &Help) -> Element {
-	view! { <Text class="p-6">{route.topic.join(" › ")}</Text> }
+	Text(route.topic.join(" › ")).class("p-6")
 }

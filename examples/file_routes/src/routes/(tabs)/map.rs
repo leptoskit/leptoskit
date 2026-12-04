@@ -12,5 +12,5 @@ pub struct Map {
 /// The second tab.
 #[component]
 pub fn Page() -> Element {
-	view! { <Text class="p-6 text-3xl font-bold">"Map"</Text> }
+	Text("Map").class("p-6 text-3xl font-bold")
 }

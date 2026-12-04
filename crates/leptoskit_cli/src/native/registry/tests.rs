@@ -56,6 +56,24 @@ fn registers_selected_direct_dependencies_using_their_cargo_alias() {
 	assert!(resolve_metadata(metadata("Plugin"), &config).is_err());
 }
 
+/// Only a bridge that has the `compiled` feature runs machine code, so a
+/// build against an older one leaves it out; the feature goes under the
+/// app's own key for the bridge.
+#[test]
+fn only_a_bridge_with_the_compiled_feature_runs_machine_code() {
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	let registry = resolve_metadata(metadata("Plugin"), &config).unwrap();
+	assert_eq!(registry.compiled_feature, None);
+
+	let mut value = metadata("Plugin");
+	value.packages[1]
+		.features
+		.insert("compiled".into(), vec!["app".into()]);
+	let registry = resolve_metadata(value, &config).unwrap();
+	assert_eq!(registry.compiled_feature.as_deref(), Some("ffi/compiled"));
+}
+
 /// The test app, depending on `leptoskit_3d` built with `features`.
 fn scene_metadata(features: &[&str]) -> Metadata {
 	let mut metadata = metadata("Plugin");
@@ -300,6 +318,133 @@ fn apple_context_requires_a_complete_native_implementation() {
 			}}
 		});
 		assert_eq!(resolve_metadata(metadata, &config).is_ok(), valid);
+	}
+}
+
+/// The generated iOS and macOS registrants construct each Swift plugin as
+/// `Type(context: context)` or `Type()`, following `apple-context`. A
+/// disagreement compiles until an app selects the plugin, so check every crate
+/// that declares an Apple type.
+#[test]
+fn apple_context_matches_the_swift_initialiser() {
+	// Known disagreements outside this change: each declares
+	// `apple-context = true` while its Swift type offers only `init()`, so an
+	// app that selects one still fails to compile. Settling whether each wants
+	// `NativePluginContext` is a separate decision; delete an entry once the
+	// crate agrees.
+	const KNOWN: &[&str] = &[
+		"leptoskit_plugin_live_photo", // `LivePhotoPlugin`: `public init()`
+		"leptoskit_plugin_maps",       // `MapsPlugin`: `public init()`
+		"leptoskit_plugin_video_thumbnails", // `VideoThumbnailsPlugin`: `public init() {}`
+	];
+
+	let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.parent()
+		.and_then(Path::parent)
+		.expect("the CLI crate lives in the workspace")
+		.join("crates");
+	let mut manifests: Vec<PathBuf> = std::fs::read_dir(&crates)
+		.unwrap()
+		.filter_map(|entry| Some(entry.ok()?.path().join("Cargo.toml")))
+		.filter(|manifest| manifest.is_file())
+		.collect();
+	manifests.sort();
+	let mut mismatches = Vec::new();
+
+	for manifest in manifests {
+		let directory = manifest.parent().unwrap();
+		let name = directory.file_name().unwrap().to_string_lossy();
+
+		if KNOWN.contains(&name.as_ref()) {
+			continue;
+		}
+
+		let document: toml::Value =
+			toml::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+		let Some(runtime) = document
+			.get("package")
+			.and_then(|package| package.get("metadata"))
+			.and_then(|metadata| metadata.get("leptoskit"))
+			.and_then(|leptoskit| leptoskit.get("runtime"))
+		else {
+			continue;
+		};
+		let Some(ty) = runtime.get("apple-type").and_then(toml::Value::as_str) else {
+			continue;
+		};
+		let context = runtime
+			.get("apple-context")
+			.and_then(toml::Value::as_bool)
+			.unwrap_or(false);
+		let Some((path, source)) = swift_type(&directory.join("apple"), ty) else {
+			mismatches.push(format!(
+				"{name}: `apple-type = {ty}` has no Swift declaration"
+			));
+			continue;
+		};
+		let context_init = source.contains("init(context:");
+
+		if context && !context_init {
+			mismatches.push(format!(
+				"{name}: `apple-context = true` but {} has no `init(context:`",
+				path.display()
+			));
+		} else if !context && context_init && !source.contains("init()") {
+			mismatches.push(format!(
+				"{name}: `apple-context = false` but {} only initialises from a context",
+				path.display()
+			));
+		}
+	}
+
+	assert!(
+		mismatches.is_empty(),
+		"apple-context disagrees with the Swift plugin types:\n{}",
+		mismatches.join("\n")
+	);
+}
+
+/// The Swift file in `directory` that declares `ty`, with its source.
+fn swift_type(directory: &Path, ty: &str) -> Option<(PathBuf, String)> {
+	let name = ty.rsplit('.').next().unwrap();
+	let mut files = Vec::new();
+	swift_files(directory, &mut files);
+
+	for file in files {
+		let Ok(source) = std::fs::read_to_string(&file) else {
+			continue;
+		};
+		let declares = ["actor", "class", "enum", "struct"].iter().any(|keyword| {
+			let declaration = format!("{keyword} {name}");
+			source.match_indices(&declaration).any(|(start, _)| {
+				!source[start + declaration.len()..]
+					.starts_with(|character: char| character.is_alphanumeric() || character == '_')
+			})
+		});
+
+		if declares {
+			return Some((file, source));
+		}
+	}
+
+	None
+}
+
+fn swift_files(directory: &Path, files: &mut Vec<PathBuf>) {
+	let Ok(entries) = std::fs::read_dir(directory) else {
+		return;
+	};
+
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			swift_files(&path, files);
+		} else if path
+			.extension()
+			.is_some_and(|extension| extension == "swift")
+		{
+			files.push(path);
+		}
 	}
 }
 
@@ -679,6 +824,7 @@ fn pod_registry(plugins: Vec<Plugin>) -> Registry {
 		target: PathBuf::from("/target"),
 		host_features: Vec::new(),
 		devtools_feature: None,
+		compiled_feature: None,
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -903,4 +1049,147 @@ fn validates_entitlements_query_packages_and_activities_before_generation() {
 			"{field}: {value}"
 		);
 	}
+}
+
+/// A plugin declaring `[package.metadata.leptoskit.runtime.background]` keeps
+/// its background requirements by default (option omitted or
+/// `foreground-only = false`) and omits them only when
+/// `[native.plugin-options.<name>]` sets `foreground-only = true`.
+#[test]
+fn background_metadata_follows_the_foreground_only_plugin_option() {
+	let manifest: toml::Table = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_location/Cargo.toml"),
+	)
+	.expect("read location manifest")
+	.parse()
+	.expect("parse location manifest");
+	let runtime =
+		serde_json::to_value(manifest["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.expect("location runtime metadata");
+
+	let location_metadata = || {
+		let mut value = metadata("Plugin");
+		value.packages[2].name = "leptoskit_plugin_location".into();
+		value.packages[2].metadata = json!({"leptoskit": {"runtime": runtime.clone()}});
+		value
+	};
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.native.plugins = vec!["location".into()];
+
+	// Setting omitted: unchanged default with both iOS strings, location
+	// background mode, and all four Android permissions.
+	let default_registry = resolve_metadata(location_metadata(), &config).unwrap();
+	let default_plugin = &default_registry.plugins[0];
+	assert_eq!(
+		default_plugin.apple_usage_descriptions,
+		[
+			"NSLocationWhenInUseUsageDescription",
+			"NSLocationAlwaysAndWhenInUseUsageDescription",
+		]
+	);
+	assert_eq!(default_plugin.apple_background_modes, ["location"]);
+	assert_eq!(
+		default_plugin.android_permissions,
+		[
+			"android.permission.ACCESS_COARSE_LOCATION",
+			"android.permission.ACCESS_FINE_LOCATION",
+			"android.permission.ACCESS_BACKGROUND_LOCATION",
+			"android.permission.FOREGROUND_SERVICE_LOCATION",
+		]
+	);
+
+	// Explicit `foreground-only = true`: only foreground requirements remain.
+	config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = true").unwrap(),
+	);
+	let fg_registry = resolve_metadata(location_metadata(), &config).unwrap();
+	let fg_plugin = &fg_registry.plugins[0];
+	assert_eq!(
+		fg_plugin.apple_usage_descriptions,
+		["NSLocationWhenInUseUsageDescription"]
+	);
+	assert!(fg_plugin.apple_background_modes.is_empty());
+	assert_eq!(
+		fg_plugin.android_permissions,
+		[
+			"android.permission.ACCESS_COARSE_LOCATION",
+			"android.permission.ACCESS_FINE_LOCATION",
+		]
+	);
+
+	// Explicit `foreground-only = false` and an empty table keep background
+	// requirements identical to omitting the setting.
+	for options in ["foreground-only = false", ""] {
+		config
+			.native
+			.plugin_options
+			.insert("location".into(), toml::from_str(options).unwrap());
+		let registry = resolve_metadata(location_metadata(), &config).unwrap();
+		let plugin = &registry.plugins[0];
+		assert_eq!(
+			plugin.apple_usage_descriptions, default_plugin.apple_usage_descriptions,
+			"{options}"
+		);
+		assert_eq!(
+			plugin.apple_background_modes, default_plugin.apple_background_modes,
+			"{options}"
+		);
+		assert_eq!(
+			plugin.android_permissions, default_plugin.android_permissions,
+			"{options}"
+		);
+	}
+
+	// Unknown keys and non-boolean values are rejected clearly.
+	for (options, expected) in [
+		("background = false", "foreground-only"),
+		("foreground-only = \"yes\"", "boolean"),
+	] {
+		config
+			.native
+			.plugin_options
+			.insert("location".into(), toml::from_str(options).unwrap());
+		let error = resolve_metadata(location_metadata(), &config)
+			.err()
+			.unwrap_or_else(|| panic!("accepted {options}"))
+			.to_string();
+		assert!(error.contains(expected), "{options}: {error}");
+	}
+
+	// Invalid background metadata entries and empty background tables fail
+	// before generation.
+	config.native.plugin_options.clear();
+	for background in [
+		json!({}),
+		json!({"apple-usage-descriptions": ["CFBundleIdentifier"]}),
+		json!({"apple-background-modes": ["bad mode"]}),
+		json!({"android-permissions": ["android.permission.BAD\"XML"]}),
+	] {
+		let mut bad = location_metadata();
+		bad.packages[2].metadata["leptoskit"]["runtime"]["background"] = background.clone();
+		assert!(
+			resolve_metadata(bad, &config).is_err(),
+			"accepted {background}"
+		);
+	}
+
+	// Async plugins cannot also declare `runtime.background`.
+	let mut async_with_bg = metadata("Plugin");
+	async_with_bg.packages[2].metadata = json!({
+		"leptoskit": {"runtime": {
+			"name": "echo",
+			"rust-factory": "from_config",
+			"rust-async": true,
+			"background": {"apple-background-modes": ["location"]}
+		}}
+	});
+	config.native.plugins = vec!["echo".into()];
+	config
+		.native
+		.plugin_options
+		.insert("echo".into(), toml::Table::new());
+	assert!(resolve_metadata(async_with_bg, &config).is_err());
 }

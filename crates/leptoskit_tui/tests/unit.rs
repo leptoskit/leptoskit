@@ -29,11 +29,9 @@ use leptoskit_yoga::Size;
 fn wrapped(text: &str, cols: usize) -> Vec<String> {
 	wrap(text, cols)
 		.into_iter()
-		.map(|line| {
-			match line {
-				Cow::Borrowed(borrowed) => borrowed.to_owned(),
-				Cow::Owned(owned) => owned,
-			}
+		.map(|line| match line {
+			Cow::Borrowed(borrowed) => borrowed.to_owned(),
+			Cow::Owned(owned) => owned,
 		})
 		.collect()
 }

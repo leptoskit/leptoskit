@@ -1,0 +1,1677 @@
+//! `/operator`: who gets into an invite-only cloud, and on which plan
+//! (`docs/agents/cloud-design.md` §15). Three cards: invites, the waitlist,
+//! and plan grants. Only operators see the page: the shell draws the
+//! not-found page for anyone else, and nobody else's browser asks for what
+//! it shows.
+
+use std::sync::Arc;
+
+use leptoskit::db::Timestamp;
+use leptoskit::native::Keyboard;
+use leptoskit::native::Role;
+use leptoskit::prelude::*;
+use leptoskit::query::MutateCallbacks;
+use leptoskit::query::SuccessArgs;
+use leptoskit::rpc::FnError;
+use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::billing::Plans;
+use leptoskit_cloud::operator::AdmissionSkipped;
+use leptoskit_cloud::operator::AdmitFromWaitlist;
+use leptoskit_cloud::operator::CloudInviteSummary;
+use leptoskit_cloud::operator::CloudInvites;
+use leptoskit_cloud::operator::GrantPlan;
+use leptoskit_cloud::operator::IssueCloudInvite;
+use leptoskit_cloud::operator::IssuedCloudInvite;
+use leptoskit_cloud::operator::MAX_GRANT_NOTE_LEN;
+use leptoskit_cloud::operator::MAX_INVITE_DAYS;
+use leptoskit_cloud::operator::MAX_INVITE_NOTE_LEN;
+use leptoskit_cloud::operator::MAX_INVITE_USES;
+use leptoskit_cloud::operator::PlanGrantSummary;
+use leptoskit_cloud::operator::PlanGrants;
+use leptoskit_cloud::operator::RevokeCloudInvite;
+use leptoskit_cloud::operator::RevokePlanGrant;
+use leptoskit_cloud::operator::Waitlist;
+use leptoskit_cloud::operator::WaitlistEntrySummary;
+
+use super::account::date;
+use crate::components::CommandBlock;
+use crate::components::ICON_BIN;
+use crate::components::IconTone;
+use crate::components::Kind;
+use crate::components::OnceValue;
+use crate::components::PlanChoice;
+use crate::components::RowQuestion;
+use crate::components::Stamp;
+use crate::components::StampSize;
+use crate::components::Tone;
+use crate::components::button;
+use crate::components::field;
+use crate::components::field_with_buttons;
+use crate::components::focus_ring;
+use crate::components::icon_button;
+use crate::components::notice;
+use crate::components::plain_button;
+use crate::components::plan_days;
+use crate::components::problem;
+use crate::console::Console;
+use crate::console::FormProblem;
+use crate::console::GrantForm;
+use crate::console::InviteForm;
+use crate::console::Load;
+use crate::console::OperatorControl;
+use crate::console::OperatorEdit;
+use crate::console::OperatorState;
+use crate::console::rpc_problem;
+use crate::data::plan_name;
+use crate::routes::Navigation;
+use crate::style;
+
+/// The catalogue's plans as the forms offer them: slug and name.
+pub type Catalogue = Vec<(String, String)>;
+
+/// Something a key or a button does.
+type Action = Arc<dyn Fn() + Send + Sync>;
+
+/// `/operator`.
+pub fn page(_navigation: &Navigation) -> Element {
+	let console = Console::get();
+	view(&console, chrono::Utc::now())
+}
+
+/// The page, as it stands at `now`, which says which invites have expired.
+pub fn view(console: &Console, now: Timestamp) -> Element {
+	let state = console.operator;
+	let catalogue = match Load::of(&state.plans, rpc_problem) {
+		Load::Ready(list) => list
+			.plans
+			.into_iter()
+			.map(|plan| (plan.id, plan.name))
+			.collect(),
+		_ => Vec::new(),
+	};
+
+	View()
+		.class("flex-col gap-6 w-full max-w-[720px]")
+		.test_id("operator")
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3 w-full")
+				.child(
+					Heading(1, "Operator")
+						.class(style::PAGE_TITLE)
+						.class("flex-1"),
+				)
+				.child(refresh(console)),
+		)
+		.child(
+			Text("Who gets into this cloud while it's invite-only, and on which plan.")
+				.class(style::SECONDARY),
+		)
+		.child(card(
+			"Invites",
+			"operator-invites",
+			invites(console, &catalogue, now),
+		))
+		.child(card(
+			"Waitlist",
+			"operator-waitlist",
+			waitlist(console, &catalogue),
+		))
+		.child(card(
+			"Plan grants",
+			"operator-grants",
+			grants(console, &catalogue, now),
+		))
+}
+
+/// Asks again for every list on the page. The lists are asked for again on
+/// their own when the tab comes back into view, but nothing tells the page
+/// when someone joins the waitlist or redeems an invite elsewhere while it
+/// stays in view, as beside another window.
+fn refresh(console: &Console) -> Element {
+	let state = console.operator;
+	let button = plain_button(Kind::Quiet, "Refresh", None, move || {
+		let Some(client) = state.invites.client() else {
+			return;
+		};
+
+		drop(client.invalidate_scope(&query_scope::<CloudInvites>()));
+		drop(client.invalidate_scope(&query_scope::<Waitlist>()));
+		drop(client.invalidate_scope(&query_scope::<PlanGrants>()));
+		drop(client.invalidate_scope(&query_scope::<Plans>()));
+	})
+	.accessibility_label("Refresh the invites, waitlist and plan grants");
+
+	focus_ring(console.focus, "operator-refresh", button)
+}
+
+fn card(title: &str, id: &str, body: Vec<Element>) -> Element {
+	View()
+		.class(style::CARD)
+		.role(Role::Region)
+		.accessibility_label(title)
+		.test_id(id)
+		.child(Heading(2, title).class(style::CARD_TITLE))
+		.children(body)
+}
+
+/// A plan's name from the catalogue, or from its slug when the catalogue
+/// hasn't loaded or no longer has it.
+#[must_use]
+pub fn named(catalogue: &Catalogue, slug: &str) -> String {
+	catalogue
+		.iter()
+		.find(|(id, _)| id == slug)
+		.map_or_else(|| plan_name(slug), |(_, name)| name.clone())
+}
+
+/// The names a server message puts between backticks, such as `acme` and
+/// `pro` in "`acme` already pays for the `pro` plan".
+fn ticked(message: &str) -> Vec<&str> {
+	message.split('`').skip(1).step_by(2).collect()
+}
+
+/// A refusal's code, such as `subscribed`, and its sentence.
+fn coded(error: &FnError) -> (Option<String>, String) {
+	let message = rpc_problem(error);
+
+	match message.split_once(": ") {
+		Some((code, sentence))
+			if !code.is_empty()
+				&& code
+					.chars()
+					.all(|letter| letter.is_ascii_lowercase() || letter == '_') =>
+		{
+			(Some(code.to_owned()), sentence.to_owned())
+		}
+		_ => (None, message),
+	}
+}
+
+/// The server's own sentence, made plain: no backticks, a capital, a stop.
+fn plainly(sentence: &str) -> String {
+	let sentence = sentence.replace('`', "");
+	let mut letters = sentence.chars();
+	let first = letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect::<String>())
+		.unwrap_or_default();
+
+	if first.ends_with('.') {
+		first
+	} else {
+		format!("{first}.")
+	}
+}
+
+/// What to say when the server refuses something on this page, in plain
+/// words, and which field of its form it's about, when it's about one.
+#[must_use]
+pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
+	if let FnError::Network(_) = error {
+		return FormProblem {
+			field: None,
+			text: "We couldn't reach the server. Check your connection and try again.".to_owned(),
+		};
+	}
+
+	let (code, sentence) = coded(error);
+	let names = ticked(&sentence);
+	let (field, text) = match (code.as_deref(), names.as_slice()) {
+		(Some("subscribed"), [_, plan, ..]) => (
+			None,
+			format!(
+				"They pay for {}; a grant is not given to an organisation that pays.",
+				named(catalogue, plan)
+			),
+		),
+		(Some("subscribed"), _) => (
+			None,
+			"They pay for a subscription; a grant is not given to an organisation that pays."
+				.to_owned(),
+		),
+		(Some("organization_not_found"), [slug, ..]) => (
+			Some("organization"),
+			format!("There's no organisation called {slug}."),
+		),
+		(Some("plan_not_found"), [plan, ..]) => {
+			(Some("plan"), format!("This cloud has no {plan} plan."))
+		}
+		(Some("unpriced"), _) => (
+			Some("plan"),
+			"This cloud has no price catalogue, so it has no plans to give.".to_owned(),
+		),
+		(Some("invalid_days"), _) => (
+			Some("plan-days"),
+			"Days are a whole number from 1 to 3,650.".to_owned(),
+		),
+		(Some("invalid_note"), _) => (Some("note"), plainly(&sentence)),
+		(Some("invalid_email"), _) => (
+			Some("email"),
+			"That doesn't look like an email address.".to_owned(),
+		),
+		(Some("invalid_max_uses"), _) => (Some("uses"), uses_problem()),
+		(Some("invalid_expiry"), _) => (Some("expires"), expiry_problem()),
+		(Some("already_admitted"), _) => (None, "They're in already.".to_owned()),
+		(Some("entry_not_found"), _) => (None, "They're no longer on the waitlist.".to_owned()),
+		(Some("invite_not_found"), _) => (None, "That invite is gone.".to_owned()),
+		(Some("grant_not_found"), _) => (
+			None,
+			"That grant has ended already, so there's nothing to take away.".to_owned(),
+		),
+		_ => (None, plainly(&sentence)),
+	};
+
+	FormProblem { field, text }
+}
+
+fn uses_problem() -> String {
+	format!(
+		"Uses are a whole number from 1 to {}.",
+		thousands(MAX_INVITE_USES)
+	)
+}
+
+fn expiry_problem() -> String {
+	format!(
+		"Days are a whole number from 1 to {}.",
+		thousands(MAX_INVITE_DAYS)
+	)
+}
+
+/// `10000` as `10,000`.
+fn thousands(number: u32) -> String {
+	let digits = number.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+
+	out
+}
+
+/// What's wrong with a note: one is needed when `required`, and it fits in
+/// `max` characters.
+fn note_problem(note: &str, required: bool, max: usize) -> Option<String> {
+	let note = note.trim();
+
+	if required && note.is_empty() {
+		return Some("Say what it's for, such as who it's for.".to_owned());
+	}
+
+	(note.chars().count() > max).then(|| format!("A note can be at most {max} characters."))
+}
+
+/// The invite form as the server takes it, or the first thing wrong with it.
+///
+/// # Errors
+///
+/// The field that's wrong and what's wrong with it.
+pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> {
+	let wrong = |field: &'static str, text: String| FormProblem {
+		field: Some(field),
+		text,
+	};
+
+	if let Some(text) = note_problem(&form.note, true, MAX_INVITE_NOTE_LEN) {
+		return Err(wrong("note", text));
+	}
+
+	let email = form.email.trim();
+
+	if !email.is_empty() && (!email.contains('@') || email.contains(char::is_whitespace)) {
+		return Err(wrong(
+			"email",
+			"That doesn't look like an email address.".to_owned(),
+		));
+	}
+
+	let max_uses = form
+		.uses
+		.trim()
+		.parse::<u32>()
+		.ok()
+		.filter(|uses| (1..=MAX_INVITE_USES).contains(uses))
+		.ok_or_else(|| wrong("uses", uses_problem()))?;
+	let expires_in_days = match form.expires.trim() {
+		"" => None,
+		typed => Some(
+			typed
+				.parse::<u32>()
+				.ok()
+				.filter(|days| (1..=MAX_INVITE_DAYS).contains(days))
+				.ok_or_else(|| wrong("expires", expiry_problem()))?,
+		),
+	};
+	let plan_days = match &form.plan {
+		Some(_) => plan_days(&form.plan_days).map_err(|text| wrong("plan-days", text))?,
+		None => None,
+	};
+
+	Ok(IssueCloudInvite {
+		email: (!email.is_empty()).then(|| email.to_owned()),
+		note: form.note.trim().to_owned(),
+		max_uses: Some(max_uses),
+		expires_in_days,
+		plan: form.plan.clone(),
+		plan_days,
+	})
+}
+
+/// The grant form as the server takes it, or the first thing wrong with it.
+///
+/// # Errors
+///
+/// The field that's wrong and what's wrong with it.
+pub fn check_grant(form: &GrantForm) -> Result<GrantPlan, FormProblem> {
+	let wrong = |field: &'static str, text: &str| FormProblem {
+		field: Some(field),
+		text: text.to_owned(),
+	};
+	let organization = form.organization.trim();
+
+	if organization.is_empty() {
+		return Err(wrong(
+			"organization",
+			"Name the organisation by its slug, such as acme.",
+		));
+	}
+
+	let Some(plan) = form.plan.clone() else {
+		return Err(wrong("plan", "Choose the plan to give them."));
+	};
+	let days = plan_days(&form.days).map_err(|text| wrong("plan-days", &text))?;
+
+	if let Some(text) = note_problem(&form.note, false, MAX_GRANT_NOTE_LEN) {
+		return Err(wrong("note", &text));
+	}
+
+	Ok(GrantPlan {
+		organization: organization.to_owned(),
+		plan,
+		days,
+		note: form.note.trim().to_owned(),
+	})
+}
+
+/// Moves the operator screen's rows to `edit`, clearing the last row's
+/// problem, and moves keyboard focus into what it shows, or back to `back`
+/// when it closes.
+fn edit_rows(state: &OperatorState, edit: OperatorEdit, back: Option<OperatorControl>) {
+	state.row_problem.set(None);
+
+	if back.is_some() {
+		state.back.set(back);
+	}
+
+	state.edit.set(edit);
+	state.row_focus.request();
+}
+
+/// Whether focus goes back to `control` once the rows are idle.
+fn returns_to(
+	state: &OperatorState,
+	edit: &OperatorEdit,
+	control: OperatorControl,
+) -> Option<FocusRequest> {
+	(*edit == OperatorEdit::Idle && state.back.get() == Some(control)).then_some(state.row_focus)
+}
+
+/// A row: its line, and under it what went wrong with what was done in it.
+fn row(id: &str, line: Vec<Element>, problem_text: Option<String>) -> Element {
+	View()
+		.class("flex-col gap-2 w-full")
+		.role(Role::ListItem)
+		.test_id(id)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3 min-h-11 w-full")
+				.children(line),
+		)
+		.children(problem_text.map(problem))
+}
+
+/// Closes whatever a row is in the middle of, as its Cancel does, and says
+/// whether there was anything to close.
+fn close_rows(state: &OperatorState) -> bool {
+	let back = match state.edit.get_untracked() {
+		OperatorEdit::Idle => return false,
+		OperatorEdit::RevokingInvite(id) => {
+			state.revoke_invite.reset();
+			OperatorControl::RevokeInvite(id)
+		}
+		OperatorEdit::Admitting { entry, .. } => {
+			state.admit.reset();
+			OperatorControl::LetIn(entry)
+		}
+		OperatorEdit::RevokingGrant(organization) => {
+			state.revoke_grant.reset();
+			OperatorControl::RevokeGrant(organization)
+		}
+	};
+	edit_rows(state, OperatorEdit::Idle, Some(back));
+	true
+}
+
+/// A list of rows, named for assistive technology. Escape anywhere in it
+/// closes a row's question or editor. The list carries the key handler, and
+/// reads what's open when the key comes, because it stays the same element
+/// while its rows change.
+fn list(state: &OperatorState, label: &str, rows: impl IntoIterator<Item = Element>) -> Element {
+	let state = *state;
+
+	View()
+		.class("flex-col gap-3 w-full")
+		.role(Role::List)
+		.accessibility_label(label)
+		.on_key(move |key| {
+			if key.is("Escape", false, false, false) && close_rows(&state) {
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		})
+		// A hairline between rows, so each invite, person or grant reads as
+		// one thing.
+		.children(rows.into_iter().enumerate().map(|(index, row)| {
+			if index == 0 {
+				row
+			} else {
+				row.class(style::ROW_RULE)
+			}
+		}))
+}
+
+/// A one-line text field: Enter does `submit`, and typing does `change`.
+fn text_input(
+	console: &Console,
+	value: &str,
+	keyboard: Keyboard,
+	enabled: bool,
+	change: impl Fn(&str) + Send + Sync + 'static,
+	submit: Action,
+) -> Element {
+	let typing = console.typing;
+
+	TextInput()
+		.value(value.to_owned())
+		.keyboard(keyboard)
+		.autocomplete("off")
+		.enabled(enabled)
+		.on_change(move |text: &str| change(text))
+		.on_key(move |key| {
+			if key.is("Enter", false, false, false) {
+				submit();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		})
+		.on(NativeEventSlot::Focus, move |_| {
+			typing.set(true);
+			EventOutcome::Unhandled
+		})
+		.on(NativeEventSlot::Blur, move |_| {
+			typing.set(false);
+			EventOutcome::Unhandled
+		})
+}
+
+/// `problem`'s sentence when it's about `field`.
+fn about<'a>(problem: Option<&'a FormProblem>, field: &str) -> Option<&'a str> {
+	problem
+		.filter(|problem| problem.field == Some(field))
+		.map(|problem| problem.text.as_str())
+}
+
+/// A stamp on a row, such as `REVOKED`.
+fn line_stamp(words: &str, label: &str, seed: &str) -> Element {
+	Stamp {
+		words: words.to_owned(),
+		label: label.to_owned(),
+		tone: Tone::Info,
+		seed: seed.to_owned(),
+		size: StampSize::Line,
+	}
+	.build()
+}
+
+/// What a form shows in place of its plans while they load, when they
+/// failed to, or when the cloud has none, `so` saying what that means.
+fn plans_instead(console: &Console, so: &str) -> Option<Element> {
+	let plans = console.operator.plans;
+
+	match Load::of(&plans, rpc_problem) {
+		Load::Loading => Some(super::loading("Loading the plans", &["h-11 w-full"])),
+		Load::Failed(error) => Some(super::load_failed("the plans", &error, move || {
+			drop(plans.refetch());
+		})),
+		Load::Ready(list) if list.plans.is_empty() => {
+			Some(Text(format!("This cloud has no price catalogue, {so}.")).class(style::MUTED))
+		}
+		Load::Ready(_) => None,
+	}
+}
+
+/// Loading, failed, or empty: what a list says in place of its rows.
+fn list_state<T>(
+	load: &Load<Vec<T>>,
+	what: &str,
+	refetch: impl Fn() + Send + Sync + 'static,
+) -> Option<Element> {
+	match load {
+		Load::Loading => Some(super::loading(
+			&format!("Loading {what}"),
+			&["h-11 w-full", "h-11 w-full"],
+		)),
+		Load::Failed(error) => Some(super::load_failed(what, error, refetch)),
+		Load::Ready(_) => None,
+	}
+}
+
+// Invites.
+
+/// Why an invite can't be used any more, if it can't, as its stamp says.
+#[must_use]
+pub fn invite_spent(
+	invite: &CloudInviteSummary,
+	now: Timestamp,
+) -> Option<(&'static str, &'static str)> {
+	if invite.revoked_at.is_some() {
+		Some(("REVOKED", "Revoked"))
+	} else if invite.expires_at.is_some_and(|ends| ends <= now) {
+		Some(("EXPIRED", "Expired"))
+	} else if invite.uses >= invite.max_uses {
+		Some(("USED UP", "Used up"))
+	} else {
+		None
+	}
+}
+
+/// An invite's details on one line: uses, the plan it grants, its expiry.
+#[must_use]
+pub fn invite_details(
+	invite: &CloudInviteSummary,
+	catalogue: &Catalogue,
+	now: Timestamp,
+) -> String {
+	let mut parts = vec![format!("{} of {} used", invite.uses, invite.max_uses)];
+
+	if let Some(plan) = &invite.plan {
+		parts.push(match invite.plan_days {
+			Some(1) => format!("grants {} for 1 day", named(catalogue, plan)),
+			Some(days) => format!("grants {} for {days} days", named(catalogue, plan)),
+			None => format!("grants {}", named(catalogue, plan)),
+		});
+	}
+
+	parts.push(match &invite.expires_at {
+		Some(ends) if *ends <= now => format!("expired {}", date(ends)),
+		Some(ends) => format!("expires {}", date(ends)),
+		None => "never expires".to_owned(),
+	});
+
+	parts.join(" · ")
+}
+
+/// What an invite is called in a sentence: its note, or its code's start.
+fn invite_called(invite: &CloudInviteSummary) -> String {
+	if invite.note.trim().is_empty() {
+		format!("lki_{}…", invite.prefix)
+	} else {
+		invite.note.clone()
+	}
+}
+
+fn invites(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Element> {
+	let state = console.operator;
+	let mut body = Vec::new();
+
+	if let Some(issued) = state.issued.get() {
+		body.push(issued_code(console, &issued));
+	}
+
+	body.push(invite_form(console, catalogue));
+	body.push(View().class(style::RULE_ACROSS).aria_hidden(true));
+	body.extend(state.invite_notice.get().map(notice));
+
+	let load = Load::of(&state.invites, rpc_problem);
+	let invites = state.invites;
+	body.extend(list_state(&load, "the invites", move || {
+		drop(invites.refetch());
+	}));
+
+	if let Load::Ready(mut all) = load {
+		if all.is_empty() {
+			body.push(
+				Text("No invites yet. Issue one above, or from the CLI:").class(style::SECONDARY),
+			);
+			body.push(
+				CommandBlock::one("lk cloud operator invite issue --note \"Beta group\"")
+					.build(console.copied),
+			);
+		} else {
+			all.sort_by_key(|invite| std::cmp::Reverse(invite.created_at));
+			let edit = state.edit.get();
+			body.push(list(
+				&state,
+				"Invites",
+				all.iter()
+					.map(|invite| invite_row(console, invite, catalogue, now, &edit)),
+			));
+		}
+	}
+
+	body
+}
+
+/// The code just issued, shown this once.
+fn issued_code(console: &Console, issued: &IssuedCloudInvite) -> Element {
+	let state = console.operator;
+
+	OnceValue {
+		what: format!("Invite code for {}", invite_called(&issued.invite)),
+		value: issued.code.clone(),
+		why: "the cloud keeps only a hash of it.".to_owned(),
+	}
+	.build(
+		console.focus,
+		console.copied,
+		Some(state.issued_focus),
+		move || state.issued.set(None),
+	)
+}
+
+fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
+	let state = console.operator;
+	let form = state.invite_form.get();
+	let issuing = state.issue.is_pending();
+	let problem = state
+		.invite_problem
+		.get()
+		.or_else(|| state.issue.error().map(|error| refusal(&error, catalogue)));
+	let submit: Action = Arc::new(move || issue(&state));
+	let change = move |change: fn(&mut InviteForm, &str)| {
+		move |text: &str| {
+			state.invite_problem.set(None);
+			state.issue.reset();
+			state.invite_form.update(|form| change(form, text));
+		}
+	};
+	let note = field(
+		"operator-invite-note",
+		"What it's for",
+		text_input(
+			console,
+			&form.note,
+			Keyboard::Text,
+			!issuing,
+			change(|form, text| text.clone_into(&mut form.note)),
+			submit.clone(),
+		)
+		.max_length(MAX_INVITE_NOTE_LEN)
+		.placeholder("Beta group"),
+		about(problem.as_ref(), "note"),
+	);
+	let email = field(
+		"operator-invite-email",
+		"Only for this email (optional)",
+		text_input(
+			console,
+			&form.email,
+			Keyboard::Email,
+			!issuing,
+			change(|form, text| text.clone_into(&mut form.email)),
+			submit.clone(),
+		)
+		.placeholder("Anyone with the code"),
+		about(problem.as_ref(), "email"),
+	);
+	let uses = field(
+		"operator-invite-uses",
+		"Uses",
+		text_input(
+			console,
+			&form.uses,
+			Keyboard::Number,
+			!issuing,
+			change(|form, text| text.clone_into(&mut form.uses)),
+			submit.clone(),
+		),
+		about(problem.as_ref(), "uses"),
+	)
+	.class("max-w-[240px]");
+	let expires = field(
+		"operator-invite-expires",
+		"Days until it expires (optional)",
+		text_input(
+			console,
+			&form.expires,
+			Keyboard::Number,
+			!issuing,
+			change(|form, text| text.clone_into(&mut form.expires)),
+			submit.clone(),
+		)
+		.placeholder("Never"),
+		about(problem.as_ref(), "expires"),
+	)
+	.class("max-w-[240px]");
+	let plan = PlanChoice {
+		id: "operator-invite".to_owned(),
+		label: "Plan it grants (optional)".to_owned(),
+		plans: catalogue.clone(),
+		chosen: form.plan.clone(),
+		none: Some("No plan".to_owned()),
+		days: form.plan_days.clone(),
+		days_label: "Days the plan lasts (optional)".to_owned(),
+		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
+		enabled: !issuing,
+	}
+	.build(
+		console,
+		move |plan| {
+			state.invite_problem.set(None);
+			state.issue.reset();
+			state.invite_form.update(|form| form.plan = plan);
+		},
+		change(|form, text| text.clone_into(&mut form.plan_days)),
+		submit.clone(),
+		None,
+		None,
+	);
+	let unplaced = problem.filter(|problem| {
+		!matches!(
+			problem.field,
+			Some("note" | "email" | "uses" | "expires" | "plan-days")
+		)
+	});
+
+	View()
+		.class("flex-col gap-4 w-full")
+		.role(Role::Group)
+		.accessibility_label("Issue an invite")
+		.test_id("operator-invite-form")
+		.child(note)
+		.child(email)
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-3 w-full")
+				.child(uses)
+				.child(expires),
+		)
+		.child(plans_instead(console, "so an invite grants no plan").unwrap_or(plan))
+		.child(View().class("flex-row").child(focus_ring(
+			console.focus,
+			"operator-issue",
+			button(
+				Kind::Primary,
+				"Issue invite",
+				issuing.then_some("Issuing…"),
+				move || submit(),
+			),
+		)))
+		.children(unplaced.map(|problem| crate::components::problem(problem.text)))
+}
+
+/// Issues the invite the form describes, or says what's wrong with it.
+fn issue(state: &OperatorState) {
+	let state = *state;
+
+	if state.issue.is_pending() {
+		return;
+	}
+
+	match check_invite(&state.invite_form.get_untracked()) {
+		Err(problem) => {
+			state.issue.reset();
+			state.invite_problem.set(Some(problem));
+		}
+		Ok(args) => {
+			state.invite_problem.set(None);
+			state.invite_notice.set(None);
+			state.issue.mutate_with(
+				args,
+				MutateCallbacks::new().on_success(
+					move |args: SuccessArgs<IssuedCloudInvite, IssueCloudInvite, ()>| {
+						state.invite_form.set(InviteForm::default());
+						state.issued.set(Some(args.data));
+						state.issued_focus.request();
+					},
+				),
+			);
+		}
+	}
+}
+
+fn invite_row(
+	console: &Console,
+	invite: &CloudInviteSummary,
+	catalogue: &Catalogue,
+	now: Timestamp,
+	edit: &OperatorEdit,
+) -> Element {
+	let state = console.operator;
+	let id = invite.id;
+	let called = invite_called(invite);
+	let row_id = format!("operator-invite-{id}");
+
+	if *edit == OperatorEdit::RevokingInvite(id) {
+		let cancel: Action = Arc::new(move || {
+			state.revoke_invite.reset();
+			edit_rows(
+				&state,
+				OperatorEdit::Idle,
+				Some(OperatorControl::RevokeInvite(id)),
+			);
+		});
+		let busy = state.revoke_invite.is_pending();
+		let problem_text = state.row_problem.get().or_else(|| {
+			state
+				.revoke_invite
+				.error()
+				.map(|error| refusal(&error, catalogue).text)
+		});
+		let confirm = {
+			let called = called.clone();
+			move || {
+				let called = called.clone();
+				state.revoke_invite.mutate_with(
+					RevokeCloudInvite { invite: id },
+					MutateCallbacks::new().on_success(move |_| {
+						state
+							.invite_notice
+							.set(Some(format!("Revoked the invite for {called}.")));
+						edit_rows(&state, OperatorEdit::Idle, None);
+					}),
+				);
+			}
+		};
+
+		let question = RowQuestion {
+			id: &format!("operator-invite-revoke-{id}"),
+			asked: format!("Revoke the invite for {called}?"),
+			consequence: "Its code stops working now.",
+			answer: "Revoke",
+			busy_answer: "Revoking…",
+			busy,
+			cancel_focus: state.row_focus,
+		};
+
+		return row(
+			&row_id,
+			vec![question.build(console.focus, confirm, move || cancel())],
+			problem_text,
+		);
+	}
+
+	let spent = invite_spent(invite, now);
+	let mut line = vec![
+		View()
+			.class("flex-1 flex-col gap-0.5 min-w-[200px]")
+			.child(
+				View()
+					.class("flex-row flex-wrap items-center gap-2")
+					.child(Text(format!("lki_{}…", invite.prefix)).class(style::CODE))
+					.children(
+						spent.map(|(words, label)| line_stamp(words, label, &id.to_string())),
+					),
+			)
+			.children(
+				(!invite.note.trim().is_empty())
+					.then(|| Text(invite.note.clone()).class(style::BODY)),
+			)
+			.children(
+				invite
+					.email
+					.clone()
+					.map(|email| Text(email).class(style::MUTED)),
+			)
+			.child(Text(invite_details(invite, catalogue, now)).class(style::MUTED)),
+	];
+
+	if spent.is_none() {
+		line.push(icon_button(
+			console.focus,
+			&format!("operator-invite-bin-{id}"),
+			&format!("Revoke the invite for {called}"),
+			ICON_BIN,
+			IconTone::Danger,
+			returns_to(&state, edit, OperatorControl::RevokeInvite(id)),
+			move || {
+				state.revoke_invite.reset();
+				edit_rows(&state, OperatorEdit::RevokingInvite(id), None);
+			},
+		));
+	}
+
+	row(&row_id, line, None)
+}
+
+// The waitlist.
+
+/// What letting someone in did, in a sentence.
+#[must_use]
+pub fn admitted_sentence(
+	entry: &WaitlistEntrySummary,
+	asked: &AdmitFromWaitlist,
+	catalogue: &Catalogue,
+) -> String {
+	let email = &entry.email;
+
+	match (&entry.skipped, &asked.plan, asked.days) {
+		(Some(AdmissionSkipped::AlreadyIn), ..) => {
+			format!("{email} was already in, so nothing changed.")
+		}
+		(Some(AdmissionSkipped::PlanKept { current_plan }), ..) => {
+			format!(
+				"Let {email} in and mailed them. They kept their {} plan.",
+				named(catalogue, current_plan)
+			)
+		}
+		(None, Some(plan), Some(1)) => {
+			format!(
+				"Let {email} in on {} for 1 day, and mailed them.",
+				named(catalogue, plan)
+			)
+		}
+		(None, Some(plan), Some(days)) => {
+			format!(
+				"Let {email} in on {} for {days} days, and mailed them.",
+				named(catalogue, plan)
+			)
+		}
+		(None, Some(plan), None) => {
+			format!(
+				"Let {email} in on {}, and mailed them.",
+				named(catalogue, plan)
+			)
+		}
+		(None, None, _) => format!("Let {email} in, and mailed them."),
+	}
+}
+
+fn waitlist(console: &Console, catalogue: &Catalogue) -> Vec<Element> {
+	let state = console.operator;
+	let mut body = Vec::new();
+	body.extend(state.waitlist_notice.get().map(notice));
+
+	let load = Load::of(&state.waitlist, rpc_problem);
+	let waitlist = state.waitlist;
+	body.extend(list_state(&load, "the waitlist", move || {
+		drop(waitlist.refetch());
+	}));
+
+	let Load::Ready(entries) = load else {
+		return body;
+	};
+
+	if entries.is_empty() {
+		body.push(Text("Nobody has joined the waitlist yet.").class(style::SECONDARY));
+		return body;
+	}
+
+	let (mut waiting, mut admitted): (Vec<_>, Vec<_>) = entries
+		.into_iter()
+		.partition(|entry| entry.admitted_at.is_none());
+	waiting.sort_by_key(|entry| entry.joined_at);
+	admitted.sort_by_key(|entry| std::cmp::Reverse(entry.admitted_at));
+	let edit = state.edit.get();
+
+	if waiting.is_empty() {
+		body.push(Text("Nobody's waiting.").class(style::SECONDARY));
+	} else {
+		body.push(list(
+			&state,
+			"Waiting",
+			waiting
+				.iter()
+				.map(|entry| waiting_row(console, entry, catalogue, &edit)),
+		));
+	}
+
+	if !admitted.is_empty() {
+		body.push(View().class(style::RULE_ACROSS).aria_hidden(true));
+		body.push(Heading(3, "Let in").class(style::LABEL));
+		body.push(list(
+			&state,
+			"Let in",
+			admitted.iter().map(|entry| {
+				let when = entry
+					.admitted_at
+					.as_ref()
+					.map_or_else(String::new, |at| format!("Let in {}", date(at)));
+				row(
+					&format!("operator-admitted-{}", entry.id),
+					vec![
+						View()
+							.class("flex-1 flex-col min-w-[200px]")
+							.child(Text(entry.email.clone()).class(style::SECONDARY))
+							.child(Text(when).class(style::MUTED)),
+					],
+					None,
+				)
+			}),
+		));
+	}
+
+	body
+}
+
+fn waiting_row(
+	console: &Console,
+	entry: &WaitlistEntrySummary,
+	catalogue: &Catalogue,
+	edit: &OperatorEdit,
+) -> Element {
+	let state = console.operator;
+	let id = entry.id;
+	let row_id = format!("operator-waiting-{id}");
+	let who = View()
+		.class("flex-1 flex-col min-w-[200px]")
+		.child(Text(entry.email.clone()).class(style::BODY))
+		.child(Text(format!("Joined {}", date(&entry.joined_at))).class(style::MUTED));
+
+	if let OperatorEdit::Admitting {
+		entry: open,
+		plan,
+		days,
+	} = edit
+		&& *open == id
+	{
+		let cancel: Action = Arc::new(move || {
+			state.admit.reset();
+			edit_rows(&state, OperatorEdit::Idle, Some(OperatorControl::LetIn(id)));
+		});
+		let problem_text = state.row_problem.get().or_else(|| {
+			state
+				.admit
+				.error()
+				.map(|error| refusal(&error, catalogue).text)
+		});
+
+		return row(
+			&row_id,
+			vec![
+				who,
+				admitting(
+					console,
+					entry,
+					catalogue,
+					plan.clone(),
+					days,
+					cancel.clone(),
+				),
+			],
+			problem_text,
+		);
+	}
+
+	let let_in = plain_button(Kind::Secondary, "Let in", None, move || {
+		state.admit.reset();
+		edit_rows(
+			&state,
+			OperatorEdit::Admitting {
+				entry: id,
+				plan: None,
+				days: String::new(),
+			},
+			None,
+		);
+	})
+	.accessibility_label(format!("Let {} in", entry.email));
+	let let_in = match returns_to(&state, edit, OperatorControl::LetIn(id)) {
+		Some(request) => let_in.focus_on(request),
+		None => let_in,
+	};
+
+	row(
+		&row_id,
+		vec![
+			who,
+			focus_ring(console.focus, &format!("operator-let-in-{id}"), let_in),
+		],
+		None,
+	)
+}
+
+/// Letting `entry` in: the plan they start on, if any, then Let in and
+/// Cancel.
+fn admitting(
+	console: &Console,
+	entry: &WaitlistEntrySummary,
+	catalogue: &Catalogue,
+	plan: Option<String>,
+	days: &str,
+	cancel: Action,
+) -> Element {
+	let state = console.operator;
+	let id = entry.id;
+	let busy = state.admit.is_pending();
+	let confirm: Action = {
+		let catalogue = catalogue.clone();
+		Arc::new(move || {
+			let OperatorEdit::Admitting { plan, days, .. } = state.edit.get_untracked() else {
+				return;
+			};
+			let days = match plan {
+				Some(_) => match plan_days(&days) {
+					Ok(days) => days,
+					Err(text) => {
+						state.row_problem.set(Some(text));
+						return;
+					}
+				},
+				None => None,
+			};
+			let catalogue = catalogue.clone();
+			state.row_problem.set(None);
+			state.waitlist_notice.set(None);
+			state.admit.mutate_with(
+				AdmitFromWaitlist {
+					entry: id,
+					plan,
+					days,
+				},
+				MutateCallbacks::new().on_success(
+					move |args: SuccessArgs<WaitlistEntrySummary, AdmitFromWaitlist, ()>| {
+						state.waitlist_notice.set(Some(admitted_sentence(
+							&args.data,
+							&args.variables,
+							&catalogue,
+						)));
+						edit_rows(&state, OperatorEdit::Idle, None);
+					},
+				),
+			);
+		})
+	};
+	let no_plan = plan.is_none();
+	let chooser = PlanChoice {
+		id: format!("operator-admit-{id}"),
+		label: format!("Plan {} starts on (optional)", entry.email),
+		plans: catalogue.clone(),
+		chosen: plan,
+		none: Some("No plan".to_owned()),
+		days: days.to_owned(),
+		days_label: "Days the plan lasts (optional)".to_owned(),
+		days_problem: None,
+		enabled: !busy,
+	}
+	.build(
+		console,
+		move |plan| {
+			state.row_problem.set(None);
+			state.admit.reset();
+			state.edit.update(|edit| {
+				if let OperatorEdit::Admitting { plan: chosen, .. } = edit {
+					*chosen = plan;
+				}
+			});
+		},
+		move |text| {
+			state.row_problem.set(None);
+			state.edit.update(|edit| {
+				if let OperatorEdit::Admitting { days, .. } = edit {
+					text.clone_into(days);
+				}
+			});
+		},
+		confirm.clone(),
+		Some(cancel.clone()),
+		Some(state.row_focus),
+	);
+	let chooser = View()
+		.class("flex-col gap-1.5 w-full")
+		.child(chooser)
+		.children(no_plan.then(|| {
+			Text("With no plan, they start on the plan everyone starts on.").class(style::MUTED)
+		}));
+
+	View()
+		.class("w-full")
+		.test_id(format!("operator-admitting-{id}"))
+		.child(field_with_buttons(
+			chooser,
+			[
+				focus_ring(
+					console.focus,
+					&format!("operator-admit-{id}-confirm"),
+					plain_button(
+						Kind::Primary,
+						"Let in",
+						busy.then_some("Letting in…"),
+						move || confirm(),
+					)
+					.accessibility_label(format!("Let {} in", entry.email)),
+				),
+				focus_ring(
+					console.focus,
+					&format!("operator-admit-{id}-cancel"),
+					plain_button(Kind::Quiet, "Cancel", None, move || cancel()),
+				),
+			],
+		))
+}
+
+// Plan grants.
+
+/// How long a grant lasts, in a sentence's words: `until 3 Jan 2027`.
+fn until(expires_at: Option<&Timestamp>) -> String {
+	expires_at.map_or_else(
+		|| "until it's taken away".to_owned(),
+		|ends| format!("until {}", date(ends)),
+	)
+}
+
+fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Element> {
+	let state = console.operator;
+	let mut body = vec![
+		grant_form(console, catalogue),
+		View().class(style::RULE_ACROSS).aria_hidden(true),
+	];
+	body.extend(state.grant_notice.get().map(notice));
+
+	let load = Load::of(&state.grants, rpc_problem);
+	let grants = state.grants;
+	body.extend(list_state(&load, "the plan grants", move || {
+		drop(grants.refetch());
+	}));
+
+	if let Load::Ready(mut live) = load {
+		live.retain(|grant| grant.expires_at.is_none_or(|ends| ends > now));
+
+		if live.is_empty() {
+			body.push(Text("No organisation has a granted plan.").class(style::SECONDARY));
+		} else {
+			// The soonest to end first, and those that don't end last.
+			live.sort_by_key(|grant| (grant.expires_at.is_none(), grant.expires_at));
+			let edit = state.edit.get();
+			body.push(list(
+				&state,
+				"Plan grants",
+				live.iter()
+					.map(|grant| grant_row(console, grant, catalogue, &edit)),
+			));
+		}
+	}
+
+	body
+}
+
+fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
+	let state = console.operator;
+	let form = state.grant_form.get();
+	let granting = state.grant.is_pending();
+	let problem = state
+		.grant_problem
+		.get()
+		.or_else(|| state.grant.error().map(|error| refusal(&error, catalogue)));
+	let submit: Action = {
+		let catalogue = catalogue.clone();
+		Arc::new(move || grant(&state, &catalogue))
+	};
+	let change = move |change: fn(&mut GrantForm, &str)| {
+		move |text: &str| {
+			state.grant_problem.set(None);
+			state.grant.reset();
+			state.grant_form.update(|form| change(form, text));
+		}
+	};
+	let organization = field(
+		"operator-grant-organization",
+		"Organisation",
+		text_input(
+			console,
+			&form.organization,
+			Keyboard::Text,
+			!granting,
+			change(|form, text| text.clone_into(&mut form.organization)),
+			submit.clone(),
+		)
+		.class(style::MONO)
+		.placeholder("acme"),
+		about(problem.as_ref(), "organization"),
+	);
+	let plan = PlanChoice {
+		id: "operator-grant".to_owned(),
+		label: "Plan".to_owned(),
+		plans: catalogue.clone(),
+		chosen: form.plan.clone(),
+		none: None,
+		days: form.days.clone(),
+		days_label: "Days it lasts (optional)".to_owned(),
+		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
+		enabled: !granting,
+	}
+	.build(
+		console,
+		move |plan| {
+			state.grant_problem.set(None);
+			state.grant.reset();
+			state.grant_form.update(|form| form.plan = plan);
+		},
+		change(|form, text| text.clone_into(&mut form.days)),
+		submit.clone(),
+		None,
+		None,
+	);
+	let note = field(
+		"operator-grant-note",
+		"Note (optional)",
+		text_input(
+			console,
+			&form.note,
+			Keyboard::Text,
+			!granting,
+			change(|form, text| text.clone_into(&mut form.note)),
+			submit.clone(),
+		)
+		.max_length(MAX_GRANT_NOTE_LEN)
+		.placeholder("Why they have it"),
+		about(problem.as_ref(), "note"),
+	);
+	let unplaced = problem
+		.filter(|problem| !matches!(problem.field, Some("organization" | "plan-days" | "note")));
+
+	View()
+		.class("flex-col gap-4 w-full")
+		.role(Role::Group)
+		.accessibility_label("Grant a plan")
+		.test_id("operator-grant-form")
+		.child(organization)
+		.child(plans_instead(console, "so it has no plans to give").unwrap_or(plan))
+		.child(note)
+		.child(View().class("flex-row").child(focus_ring(
+			console.focus,
+			"operator-grant",
+			button(
+				Kind::Primary,
+				"Grant plan",
+				granting.then_some("Granting…"),
+				move || submit(),
+			),
+		)))
+		.children(unplaced.map(|problem| crate::components::problem(problem.text)))
+}
+
+/// Grants the plan the form describes, or says what's wrong with it.
+fn grant(state: &OperatorState, catalogue: &Catalogue) {
+	let state = *state;
+
+	if state.grant.is_pending() {
+		return;
+	}
+
+	match check_grant(&state.grant_form.get_untracked()) {
+		Err(problem) => {
+			state.grant.reset();
+			state.grant_problem.set(Some(problem));
+		}
+		Ok(args) => {
+			let catalogue = catalogue.clone();
+			state.grant_problem.set(None);
+			state.grant_notice.set(None);
+			state.grant.mutate_with(
+				args,
+				MutateCallbacks::new().on_success(
+					move |args: SuccessArgs<PlanGrantSummary, GrantPlan, ()>| {
+						let grant = args.data;
+						state.grant_form.set(GrantForm::default());
+						state.grant_notice.set(Some(format!(
+							"Granted {} the {} plan {}.",
+							grant.organization,
+							named(&catalogue, &grant.plan),
+							until(grant.expires_at.as_ref())
+						)));
+					},
+				),
+			);
+		}
+	}
+}
+
+fn grant_row(
+	console: &Console,
+	grant: &PlanGrantSummary,
+	catalogue: &Catalogue,
+	edit: &OperatorEdit,
+) -> Element {
+	let state = console.operator;
+	let organization = grant.organization.clone();
+	let plan = named(catalogue, &grant.plan);
+	let row_id = format!("operator-grant-{organization}");
+	let control = OperatorControl::RevokeGrant(organization.clone());
+
+	if *edit == OperatorEdit::RevokingGrant(organization.clone()) {
+		let cancel: Action = {
+			let control = control.clone();
+			Arc::new(move || {
+				state.revoke_grant.reset();
+				edit_rows(&state, OperatorEdit::Idle, Some(control.clone()));
+			})
+		};
+		let busy = state.revoke_grant.is_pending();
+		let problem_text = state.row_problem.get().or_else(|| {
+			state
+				.revoke_grant
+				.error()
+				.map(|error| refusal(&error, catalogue).text)
+		});
+		let confirm = {
+			let organization = organization.clone();
+			let plan = plan.clone();
+			move || {
+				let notice_text = format!("Took away {organization}'s {plan} plan.");
+				state.revoke_grant.mutate_with(
+					RevokePlanGrant {
+						organization: organization.clone(),
+					},
+					MutateCallbacks::new().on_success(move |_| {
+						state.grant_notice.set(Some(notice_text.clone()));
+						edit_rows(&state, OperatorEdit::Idle, None);
+					}),
+				);
+			}
+		};
+
+		let question = RowQuestion {
+			id: &format!("operator-grant-revoke-{organization}"),
+			asked: format!("Take away {organization}'s {plan} plan?"),
+			consequence: "They go back to the plan a subscription pays for, or to the plan \
+			              everyone starts on.",
+			answer: "Take it away",
+			busy_answer: "Taking it away…",
+			busy,
+			cancel_focus: state.row_focus,
+		};
+
+		return row(
+			&row_id,
+			vec![question.build(console.focus, confirm, move || cancel())],
+			problem_text,
+		);
+	}
+
+	let mut details = vec![until(grant.expires_at.as_ref())];
+
+	if grant.invite.is_some() {
+		details.push("from an invite".to_owned());
+	}
+
+	let details = details.join(" · ");
+	let details = format!(
+		"{}{}",
+		details
+			.chars()
+			.next()
+			.map(|first| first.to_uppercase().to_string())
+			.unwrap_or_default(),
+		details.chars().skip(1).collect::<String>()
+	);
+	let line = vec![
+		View()
+			.class("flex-1 flex-col gap-0.5 min-w-[200px]")
+			.child(
+				View()
+					.class("flex-row flex-wrap items-center gap-2")
+					.child(Text(organization.clone()).class(style::CODE))
+					.child(Text(plan.clone()).class(style::BODY))
+					.children(
+						grant
+							.trial
+							.then(|| line_stamp("TRIAL", "Trial", &grant.id.to_string())),
+					),
+			)
+			.child(Text(details).class(style::MUTED))
+			.children(
+				(!grant.note.trim().is_empty())
+					.then(|| Text(grant.note.clone()).class(style::MUTED)),
+			),
+		icon_button(
+			console.focus,
+			&format!("operator-grant-bin-{organization}"),
+			&format!("Take away {organization}'s {plan} plan"),
+			ICON_BIN,
+			IconTone::Danger,
+			returns_to(&state, edit, control),
+			{
+				let organization = organization.clone();
+				move || {
+					state.revoke_grant.reset();
+					edit_rows(
+						&state,
+						OperatorEdit::RevokingGrant(organization.clone()),
+						None,
+					);
+				}
+			},
+		),
+	];
+
+	row(&row_id, line, None)
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit::rpc::FnError;
+
+	use super::*;
+
+	fn catalogue() -> Catalogue {
+		vec![
+			("hobby".to_owned(), "Hobby".to_owned()),
+			("pro".to_owned(), "Pro".to_owned()),
+			("staff".to_owned(), "Staff".to_owned()),
+		]
+	}
+
+	fn server(message: &str) -> FnError {
+		FnError::Server(message.to_owned())
+	}
+
+	#[test]
+	fn refusals_are_plain_words() {
+		let said = |message: &str| refusal(&server(message), &catalogue()).text;
+
+		assert_eq!(
+			said(
+				"subscribed: `acme` already pays for the `pro` plan, and a plan is granted only \
+				 to an organisation nothing pays for"
+			),
+			"They pay for Pro; a grant is not given to an organisation that pays."
+		);
+		assert_eq!(
+			said(
+				"subscribed: `acme` already pays for a subscription, and a plan is granted only \
+				 to an organisation nothing pays for"
+			),
+			"They pay for a subscription; a grant is not given to an organisation that pays."
+		);
+		assert_eq!(
+			said("organization_not_found: there is no `acme` organisation"),
+			"There's no organisation called acme."
+		);
+		assert_eq!(
+			said("plan_not_found: this cloud has no `gold` plan"),
+			"This cloud has no gold plan."
+		);
+		assert_eq!(said("something odd: `x` broke"), "Something odd: x broke.");
+	}
+
+	#[test]
+	fn an_invite_needs_a_note_and_whole_numbers() {
+		let form = InviteForm::default();
+		assert_eq!(
+			check_invite(&form).err().expect("a problem").field,
+			Some("note")
+		);
+
+		let form = InviteForm {
+			note: "Beta group".to_owned(),
+			uses: "0".to_owned(),
+			..InviteForm::default()
+		};
+		assert_eq!(
+			check_invite(&form).err().expect("a problem").field,
+			Some("uses")
+		);
+
+		let form = InviteForm {
+			note: " Beta group ".to_owned(),
+			email: "ana@example.com".to_owned(),
+			expires: "14".to_owned(),
+			plan: Some("pro".to_owned()),
+			plan_days: "30".to_owned(),
+			..InviteForm::default()
+		};
+		let args = check_invite(&form).expect("a good form");
+		assert_eq!(args.note, "Beta group");
+		assert_eq!(args.max_uses, Some(1));
+		assert_eq!(args.expires_in_days, Some(14));
+		assert_eq!(args.plan_days, Some(30));
+
+		// Days for a plan count only with a plan.
+		let form = InviteForm {
+			plan: None,
+			plan_days: "many".to_owned(),
+			..form
+		};
+		assert_eq!(check_invite(&form).expect("no plan").plan_days, None);
+	}
+
+	#[test]
+	fn a_grant_needs_an_organisation_and_a_plan() {
+		let form = GrantForm::default();
+		assert_eq!(
+			check_grant(&form).err().expect("a problem").field,
+			Some("organization")
+		);
+
+		let form = GrantForm {
+			organization: "acme".to_owned(),
+			..GrantForm::default()
+		};
+		assert_eq!(
+			check_grant(&form).err().expect("a problem").field,
+			Some("plan")
+		);
+
+		let form = GrantForm {
+			plan: Some("pro".to_owned()),
+			days: "30".to_owned(),
+			..form
+		};
+		assert_eq!(check_grant(&form).expect("a good form").days, Some(30));
+	}
+
+	#[test]
+	fn big_numbers_have_commas() {
+		assert_eq!(thousands(10_000), "10,000");
+		assert_eq!(thousands(3_650), "3,650");
+		assert_eq!(thousands(1), "1");
+	}
+}

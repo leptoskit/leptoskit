@@ -122,17 +122,15 @@ fn select_with(
 						.to_owned(),
 				));
 			}
-			Platform::Extension => {
-				match support(platform) {
-					Ok(()) => selection.extension = true,
+			Platform::Extension => match support(platform) {
+				Ok(()) => selection.extension = true,
 
-					Err(reason) if explicit => {
-						anyhow::bail!("cannot run {platform} here: {reason}")
-					}
-
-					Err(reason) => selection.skipped.push((platform, reason)),
+				Err(reason) if explicit => {
+					anyhow::bail!("cannot run {platform} here: {reason}")
 				}
-			}
+
+				Err(reason) => selection.skipped.push((platform, reason)),
+			},
 
 			platform if selection.native.contains(&platform) => {}
 			platform => {
@@ -410,27 +408,21 @@ impl Tools {
 				Err("Linux apps build on Linux".to_owned())
 			}
 
-			Platform::Harmonyos => {
-				Err(
-					"`leptoskit dev` does not run HarmonyOS apps yet; use `leptoskit native build \
+			Platform::Harmonyos => Err(
+				"`leptoskit dev` does not run HarmonyOS apps yet; use `leptoskit native build \
 					 harmonyos`"
-						.to_owned(),
-				)
-			}
-			Platform::Wearos => {
-				Err(
-					"`leptoskit dev` does not run Wear OS apps yet; Wear OS support is \
+					.to_owned(),
+			),
+			Platform::Wearos => Err(
+				"`leptoskit dev` does not run Wear OS apps yet; Wear OS support is \
 					 experimental — see the Wear OS platform page"
-						.to_owned(),
-				)
-			}
-			Platform::Watchos => {
-				Err(
-					"`leptoskit dev` does not run watchOS apps yet; watchOS support is \
+					.to_owned(),
+			),
+			Platform::Watchos => Err(
+				"`leptoskit dev` does not run watchOS apps yet; watchOS support is \
 					 experimental — see the watchOS platform page"
-						.to_owned(),
-				)
-			}
+					.to_owned(),
+			),
 			Platform::Extension => self.extension_browser.support(),
 			_ => Ok(()),
 		}
@@ -486,11 +478,9 @@ impl Tools {
 
 		Ok(chosen
 			.into_iter()
-			.map(|simulator| {
-				Device::Simulator {
-					udid: simulator.udid.clone(),
-					name: simulator.name.clone(),
-				}
+			.map(|simulator| Device::Simulator {
+				udid: simulator.udid.clone(),
+				name: simulator.name.clone(),
 			})
 			.collect())
 	}
@@ -601,19 +591,15 @@ impl Tools {
 				self.adb_shell(serial, "getprop ro.product.manufacturer")
 					.is_ok_and(|maker| is_headset_maker(&maker))
 			})
-			.filter_map(|serial| {
-				match self.android_device(&serial) {
-					Ok(Device::Android {
-						serial,
-						target: Target::Android,
-					}) => {
-						Some(Device::Android {
-							serial,
-							target: Target::Quest,
-						})
-					}
-					_ => None,
-				}
+			.filter_map(|serial| match self.android_device(&serial) {
+				Ok(Device::Android {
+					serial,
+					target: Target::Android,
+				}) => Some(Device::Android {
+					serial,
+					target: Target::Quest,
+				}),
+				_ => None,
 			})
 			.collect();
 		anyhow::ensure!(
@@ -1928,8 +1914,12 @@ esac"#,
 			calls(root, "adb"),
 			[
 				"-s R58M reverse tcp:4321 tcp:4321".to_owned(),
-				format!("-s R58M install -r {}", apks.join("app-debug.apk").display()),
-				"-s R58M shell cmd package resolve-activity --brief 'com.example.counter'".to_owned(),
+				format!(
+					"-s R58M install -r {}",
+					apks.join("app-debug.apk").display()
+				),
+				"-s R58M shell cmd package resolve-activity --brief 'com.example.counter'"
+					.to_owned(),
 				"-s R58M shell am start -W -S -n 'com.example.counter/.MainActivity' --es \
 				 leptoskit.dev_guest 'http://127.0.0.1:4321/_leptoskit/dev/android/guest'"
 					.to_owned(),

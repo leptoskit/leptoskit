@@ -1,14 +1,13 @@
 //! `use_clock` on the platform's own timer.
 #![cfg(not(target_arch = "wasm32"))]
 
+use leptoskit_reactive::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 
 use leptoskit_use::use_clock;
 use leptoskit_use::use_timeout_fn;
 use parking_lot::Mutex;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 
 fn ms(n: u64) -> Duration {
 	Duration::from_millis(n)
@@ -29,7 +28,7 @@ async fn eventually(done: impl Fn() -> bool) -> bool {
 
 #[tokio::test]
 async fn the_clock_advances_drives_a_timeout_and_stops_with_its_owner() {
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	let fired = Arc::new(Mutex::new(0));
 	let clock = owner.with(|| {
@@ -62,7 +61,7 @@ async fn the_clock_advances_drives_a_timeout_and_stops_with_its_owner() {
 
 #[tokio::test]
 async fn an_interval_of_zero_does_not_spin() {
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	let clock = owner.with(|| use_clock(Duration::ZERO));
 

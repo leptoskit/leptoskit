@@ -360,14 +360,12 @@ fn encode_value(encoder: &mut Encoder, value: &Value) -> Result<(), Error> {
 fn decode_value(decoder: &mut Decoder<'_>) -> Result<Value, Error> {
 	match decoder.u32()? {
 		0 => Ok(Value::Null),
-		1 => {
-			Ok(Value::Integer(i64::from_le_bytes(
-				decoder
-					.bytes()?
-					.try_into()
-					.map_err(|_| Error::InvalidArgument)?,
-			)))
-		}
+		1 => Ok(Value::Integer(i64::from_le_bytes(
+			decoder
+				.bytes()?
+				.try_into()
+				.map_err(|_| Error::InvalidArgument)?,
+		))),
 		2 => {
 			let value = f64::from_le_bytes(
 				decoder

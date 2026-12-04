@@ -230,11 +230,9 @@ impl Sql {
 pub(crate) fn count_of(rows: &[Vec<Value>]) -> crate::Result<u64> {
 	match rows.first().and_then(|row| row.first()) {
 		Some(Value::Int(count)) => Ok(u64::try_from(*count).unwrap_or_default()),
-		_ => {
-			Err(crate::DbError::Decode(crate::DecodeError::custom(
-				"count(*) returned no integer",
-			)))
-		}
+		_ => Err(crate::DbError::Decode(crate::DecodeError::custom(
+			"count(*) returned no integer",
+		))),
 	}
 }
 

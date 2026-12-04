@@ -352,12 +352,10 @@ pub mod host {
 						.unwrap_or_else(PoisonError::into_inner)
 						.0
 				}
-				None => {
-					inner
-						.changed
-						.wait(state)
-						.unwrap_or_else(PoisonError::into_inner)
-				}
+				None => inner
+					.changed
+					.wait(state)
+					.unwrap_or_else(PoisonError::into_inner),
 			};
 
 			drop(state);

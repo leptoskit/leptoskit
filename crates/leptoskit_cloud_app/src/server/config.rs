@@ -17,6 +17,7 @@ use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
 use leptoskit_cloud::server::DevMode;
 use leptoskit_cloud::server::DnsOverHttps;
+use leptoskit_cloud::server::EnvironmentSnapshot;
 use leptoskit_cloud::server::HttpSolanaRpc;
 use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::PaymentsConfig;
@@ -29,6 +30,7 @@ use leptoskit_cloud::server::SolanaPaymentsConfig;
 use leptoskit_cloud::server::SolanaPlanSpec;
 use leptoskit_cloud::server::StorageConfig;
 use leptoskit_cloud::server::Stripe;
+use leptoskit_cloud::server::Trial;
 use leptoskit_cloud::server::catalogue_from_json;
 use leptoskit_cloud::size::Region;
 use leptoskit_cloud::solana::SolanaAddress;
@@ -210,9 +212,102 @@ pub const MAX_HIBERNATION_DAYS: u32 = 3_650;
 /// `true` to gate new account activation behind operator-issued invite codes
 /// or organisation invitations. Defaults to `false`.
 pub const INVITE_ONLY: &str = "LEPTOSKIT_CLOUD_INVITE_ONLY";
+/// Optional plan every new personal organisation is granted as its trial,
+/// such as `pro`: one in [`PRICE_CATALOGUE`]. Set with [`TRIAL_DAYS`], or
+/// neither.
+pub const TRIAL_PLAN: &str = "LEPTOSKIT_CLOUD_TRIAL_PLAN";
+/// How many days the trial runs (`1..=3650`). Set with [`TRIAL_PLAN`].
+pub const TRIAL_DAYS: &str = "LEPTOSKIT_CLOUD_TRIAL_DAYS";
 /// In `--dev`, the directory the control plane keeps objects in and serves
 /// on loopback, instead of an S3 store.
 pub const STORAGE_DIR: &str = "LEPTOSKIT_CLOUD_STORAGE_DIR";
+
+/// Every `LEPTOSKIT_CLOUD_*` environment variable recognized by
+/// `leptoskit-cloud-control`, tracked for unexpected changes across restarts.
+pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
+	ORIGIN,
+	DATABASE_URL,
+	AUTH_KEYS,
+	VAULT_KEYS,
+	DNS_RESOLVER,
+	SMTP_URL,
+	MAIL_FROM,
+	GITHUB_CLIENT_ID,
+	GITHUB_CLIENT_SECRET,
+	GOOGLE_CLIENT_ID,
+	GOOGLE_CLIENT_SECRET,
+	BIND,
+	SITE,
+	DEFAULT_REGION_VAR,
+	APPS_DOMAIN,
+	REGISTRY,
+	PRICE_CATALOGUE,
+	CLIENT_IP_HEADER,
+	STRIPE_KEY,
+	STRIPE_WEBHOOK_SECRET,
+	STRIPE_PRICES,
+	STRIPE_METER_EVENTS,
+	STRIPE_AUTOMATIC_TAX,
+	STRIPE_TEST_MODE,
+	SOLANA_RPC_URL,
+	SOLANA_CLUSTER,
+	SOLANA_PROGRAM_ID,
+	SOLANA_MERCHANT,
+	SOLANA_MINT,
+	SOLANA_TOKEN_PROGRAM,
+	SOLANA_PLANS,
+	SOLANA_OVERAGES,
+	SOLANA_COLLECTION_RATE,
+	S3_ENDPOINT,
+	S3_REGION,
+	S3_SOURCES_BUCKET,
+	S3_LOGS_BUCKET,
+	S3_ACCESS_KEY_ID,
+	S3_SECRET_ACCESS_KEY,
+	S3_PATH_STYLE,
+	S3_CHECKSUM_HEADERS,
+	SWEEPER,
+	BOOTSTRAP_OPERATOR_EMAIL,
+	BACKUP_CAP_BYTES,
+	RUNTIME_LOG_CAP_BYTES,
+	DB_MAX_CONNECTIONS,
+	RATE_LIMIT_PERSON,
+	RATE_LIMIT_TOKEN,
+	RATE_LIMIT_ORG_TOKENS,
+	RATE_LIMIT_WORKER,
+	RATE_LIMIT_ANONYMOUS,
+	RATE_LIMIT_PAYMENT_PAGES,
+	DISTRIBUTED_THROTTLE,
+	SWEEP_BATCH,
+	SWEEP_INTERVAL_SECONDS,
+	MAX_CLUSTER_WORKER_CONCURRENCY,
+	HIBERNATION_AFTER_DAYS,
+	INVITE_ONLY,
+	TRIAL_PLAN,
+	TRIAL_DAYS,
+	STORAGE_DIR,
+];
+
+/// Security-sensitive process environment variables (TLS roots, HTTP proxies,
+/// dynamic loader hooks, and logging filters) also tracked alongside
+/// `LEPTOSKIT_CLOUD_*` variables so unexpected tampering triggers an admin
+/// alert.
+pub const TRACKED_RUNTIME_ENV_VARS: &[&str] = &[
+	"RUST_LOG",
+	"RUST_BACKTRACE",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"ALL_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"all_proxy",
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+];
 
 /// `--dev`'s apps domain, unless [`APPS_DOMAIN`] says otherwise.
 pub const DEV_APPS_DOMAIN: &str = "apps.localhost";
@@ -377,6 +472,17 @@ pub fn bootstrap_operator_email(vars: Vars<'_>) -> Result<Option<String>, Config
 }
 
 impl ServeConfig {
+	/// Merges additional `(name, value)` entries (such as unknown
+	/// `LEPTOSKIT_CLOUD_*` variables discovered from the process environment)
+	/// into the startup change-monitoring snapshot.
+	#[must_use]
+	pub fn with_extra_env(mut self, extra_env: &[(String, String)]) -> Self {
+		for (name, value) in extra_env {
+			self.control.environment_variables.insert(name, value);
+		}
+		self
+	}
+
 	/// The control plane's configuration, once the server listens on
 	/// `address`.
 	#[must_use]
@@ -411,11 +517,9 @@ impl ServeConfig {
 		let database = DatabaseUrl::from_vars(vars)?;
 		let db_max_connections = db_max_connections(vars, &database)?;
 		let bind = match read(vars, BIND) {
-			Some(bind) => {
-				bind.parse::<SocketAddr>().map_err(|_| {
-					invalid(BIND, "must be an address and port, such as 0.0.0.0:8080")
-				})?
-			}
+			Some(bind) => bind
+				.parse::<SocketAddr>()
+				.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080"))?,
 			None => DEFAULT_BIND,
 		};
 
@@ -451,7 +555,9 @@ impl ServeConfig {
 		let distributed_throttle = bool_var(vars, DISTRIBUTED_THROTTLE, false)?;
 		let shipping = shipping_settings(vars)?;
 		let invite_only = bool_var(vars, INVITE_ONLY, false)?;
+		let trial = trial(vars)?;
 		let bootstrap_operator_email = bootstrap_operator_email(vars)?;
+		let environment_variables = snapshot_from_vars(vars);
 		let (mailer, mailbox) = if dev {
 			let mailbox = Mailbox::new();
 			(SharedMailer::new(mailbox.clone()), Some(mailbox))
@@ -489,6 +595,8 @@ impl ServeConfig {
 				client_ip_header: client_ip_header(vars)?,
 				shipping,
 				invite_only,
+				trial,
+				environment_variables,
 				dev: mailbox.map(|mailbox| DevMode { mailbox }),
 			},
 			site: read(vars, SITE).map(std::path::PathBuf::from),
@@ -496,6 +604,44 @@ impl ServeConfig {
 			origin_from_bind,
 		})
 	}
+}
+
+/// The trial from [`TRIAL_PLAN`] and [`TRIAL_DAYS`], both or neither. The
+/// control plane refuses to start when the plan isn't in the catalogue.
+fn trial(vars: Vars<'_>) -> Result<Option<Trial>, ConfigError> {
+	let most = leptoskit_cloud::operator::MAX_GRANT_DAYS;
+
+	match (read(vars, TRIAL_PLAN), read(vars, TRIAL_DAYS)) {
+		(None, None) => Ok(None),
+		(Some(_), None) => Err(ConfigError::Missing(TRIAL_DAYS)),
+		(None, Some(_)) => Err(ConfigError::Missing(TRIAL_PLAN)),
+		(Some(plan), Some(days)) => {
+			let days = days
+				.parse::<u32>()
+				.ok()
+				.filter(|days| (1..=most).contains(days))
+				.ok_or_else(|| {
+					invalid(
+						TRIAL_DAYS,
+						format!("must be an integer between 1 and {most}"),
+					)
+				})?;
+			Ok(Some(Trial { plan, days }))
+		}
+	}
+}
+
+fn snapshot_from_vars(vars: Vars<'_>) -> EnvironmentSnapshot {
+	let mut snapshot = EnvironmentSnapshot::default();
+	for &name in TRACKED_CLOUD_ENV_VARS
+		.iter()
+		.chain(TRACKED_RUNTIME_ENV_VARS.iter())
+	{
+		if let Some(value) = read(vars, name) {
+			snapshot.insert(name, value);
+		}
+	}
+	snapshot
 }
 
 fn bool_var(vars: Vars<'_>, name: &'static str, default: bool) -> Result<bool, ConfigError> {
@@ -1165,12 +1311,10 @@ fn oauth_app(
 	secret: &'static str,
 ) -> Result<Option<OAuthApp>, ConfigError> {
 	match (read(vars, id), read(vars, secret)) {
-		(Some(client_id), Some(client_secret)) => {
-			Ok(Some(OAuthApp {
-				client_id,
-				client_secret,
-			}))
-		}
+		(Some(client_id), Some(client_secret)) => Ok(Some(OAuthApp {
+			client_id,
+			client_secret,
+		})),
 		(None, None) => Ok(None),
 		(Some(_), None) => Err(ConfigError::Missing(secret)),
 		(None, Some(_)) => Err(ConfigError::Missing(id)),
@@ -1603,6 +1747,8 @@ mod tests {
 			(MAX_CLUSTER_WORKER_CONCURRENCY, "64"),
 			(HIBERNATION_AFTER_DAYS, "14"),
 			(INVITE_ONLY, "true"),
+			(TRIAL_PLAN, "pro"),
+			(TRIAL_DAYS, "30"),
 		]);
 		let cfg = ServeConfig::from_vars(&vars(&custom), false).expect("valid custom");
 		assert_eq!(cfg.db_max_connections, 128);
@@ -1621,6 +1767,14 @@ mod tests {
 		assert_eq!(cfg.control.shipping.max_cluster_worker_concurrency, 64);
 		assert_eq!(cfg.control.shipping.hibernation_after_days, Some(14));
 		assert!(cfg.control.invite_only);
+		assert_eq!(
+			cfg.control.trial,
+			Some(Trial {
+				plan: "pro".to_owned(),
+				days: 30
+			})
+		);
+		assert_eq!(base.control.trial, None);
 
 		// `HIBERNATION_AFTER_DAYS=0` explicitly disables idle hibernation.
 		let mut disabled_hibernation = production();
@@ -1658,6 +1812,22 @@ mod tests {
 			let message = error(&invalid_pairs, false);
 			assert!(message.starts_with(name), "{name}={bad}: {message}");
 		}
+
+		// A trial runs for a number of days in range.
+		for bad in ["0", "3651", "a month"] {
+			let mut invalid_pairs = production();
+			invalid_pairs.extend_from_slice(&[(TRIAL_PLAN, "pro"), (TRIAL_DAYS, bad)]);
+			let message = error(&invalid_pairs, false);
+			assert!(message.starts_with(TRIAL_DAYS), "{bad}: {message}");
+		}
+
+		// The trial's plan and its days come together.
+		for (name, missing) in [(TRIAL_PLAN, TRIAL_DAYS), (TRIAL_DAYS, TRIAL_PLAN)] {
+			let mut half = production();
+			half.push((name, "30"));
+			let message = error(&half, false);
+			assert!(message.contains(missing), "{name} alone: {message}");
+		}
 	}
 
 	#[tokio::test]
@@ -1673,7 +1843,7 @@ mod tests {
 		let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid default catalogue");
 		let catalogue = config.control.catalogue.expect("catalogue loaded");
 		assert_eq!(catalogue.currency().as_str(), "usd");
-		assert_eq!(catalogue.plans().len(), 3);
+		assert_eq!(catalogue.plans().len(), 4);
 		let hobby = catalogue.plan("hobby").expect("hobby plan");
 		assert_eq!(hobby.monthly, Some(0));
 		assert_eq!(hobby.spend_cap, Some(0));
@@ -1893,5 +2063,34 @@ mod tests {
 			orphan_overages.starts_with(SOLANA_OVERAGES),
 			"{orphan_overages}"
 		);
+	}
+
+	#[tokio::test]
+	async fn environment_snapshot_captures_cloud_and_runtime_vars_without_leaking_values() {
+		let mut env = production();
+		env.extend([
+			(INVITE_ONLY, "true"),
+			("HTTPS_PROXY", "http://proxy.internal:8080"),
+			("RUST_LOG", "info"),
+		]);
+		let cfg = ServeConfig::from_vars(&vars(&env), false)
+			.expect("valid production config")
+			.with_extra_env(&[(
+				"LEPTOSKIT_CLOUD_CUSTOM_FLAG".to_owned(),
+				"secret-custom-val".to_owned(),
+			)]);
+		let snapshot = &cfg.control.environment_variables;
+		assert!(snapshot.contains(ORIGIN));
+		assert!(snapshot.contains(MAIL_FROM));
+		assert!(snapshot.contains(SMTP_URL));
+		assert!(snapshot.contains(AUTH_KEYS));
+		assert!(snapshot.contains(VAULT_KEYS));
+		assert!(snapshot.contains(INVITE_ONLY));
+		assert!(snapshot.contains("HTTPS_PROXY"));
+		assert!(snapshot.contains("RUST_LOG"));
+		assert!(snapshot.contains("LEPTOSKIT_CLOUD_CUSTOM_FLAG"));
+		let debug = format!("{cfg:?}");
+		assert!(!debug.contains("secret-custom-val"));
+		assert!(!debug.contains("proxy.internal:8080"));
 	}
 }

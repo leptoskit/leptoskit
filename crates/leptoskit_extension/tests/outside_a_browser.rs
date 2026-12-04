@@ -324,17 +324,13 @@ fn every_page_surface_round_trips_its_name() {
 }
 
 fn worker(worker: &Background) {
-	worker.on_installed(|installed| {
-		async move {
-			assert_eq!(installed.reason, "update");
-			assert_eq!(installed.previous_version.as_deref(), Some("1.0"));
-		}
+	worker.on_installed(|installed| async move {
+		assert_eq!(installed.reason, "update");
+		assert_eq!(installed.previous_version.as_deref(), Some("1.0"));
 	});
 	worker.on_startup(|| async {});
-	worker.on_alarm(|alarm| {
-		async move {
-			assert_eq!(alarm.name, "sync");
-		}
+	worker.on_alarm(|alarm| async move {
+		assert_eq!(alarm.name, "sync");
 	});
 	worker.on_context_menu(|click| {
 		async move {
@@ -344,12 +340,10 @@ fn worker(worker: &Background) {
 			assert_eq!(click.tab.and_then(|tab| tab.id), Some(9));
 		}
 	});
-	worker.on_tab_updated(|update| {
-		async move {
-			assert_eq!(update.tab_id, 9);
-			assert_eq!(update.change_info["status"], "complete");
-			assert_eq!(update.tab.url.as_deref(), Some("https://example.org/"));
-		}
+	worker.on_tab_updated(|update| async move {
+		assert_eq!(update.tab_id, 9);
+		assert_eq!(update.change_info["status"], "complete");
+		assert_eq!(update.tab.url.as_deref(), Some("https://example.org/"));
 	});
 	worker.on_connect(|port, sender| {
 		assert_eq!(port.name(), "highlights");

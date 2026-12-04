@@ -168,12 +168,10 @@ impl Backend for RequestBackend {
 				Err(MintRefusal::RateLimited { retry_after }) => {
 					Err(rpc::Error::rate_limited(Duration::from_secs(retry_after)))
 				}
-				Err(MintRefusal::Full) => {
-					Err(rpc::Error::refused(
-						ops::FULL,
-						"today's demo has handed out all its people",
-					))
-				}
+				Err(MintRefusal::Full) => Err(rpc::Error::refused(
+					ops::FULL,
+					"today's demo has handed out all its people",
+				)),
 				Err(MintRefusal::Failed(error)) => {
 					eprintln!("the demo site's request failed: {error:#}");
 					Err(rpc::Error::server("server"))
@@ -228,14 +226,12 @@ impl Backend for RequestBackend {
 			.map(|at| at.timestamp_millis());
 			let mut letters = retained
 				.iter()
-				.map(|stored| {
-					ops::Letter {
-						to: person.email.as_inner().to_owned(),
-						subject: stored.subject.clone(),
-						text: stored.text.clone(),
-						receipt: stored.receipt.clone(),
-						sent_at_ms: stored.sent_at.timestamp_millis(),
-					}
+				.map(|stored| ops::Letter {
+					to: person.email.as_inner().to_owned(),
+					subject: stored.subject.clone(),
+					text: stored.text.clone(),
+					receipt: stored.receipt.clone(),
+					sent_at_ms: stored.sent_at.timestamp_millis(),
 				})
 				.collect::<Vec<_>>();
 			letters.sort_by_key(|letter| letter.sent_at_ms);

@@ -190,8 +190,7 @@ async fn committed_before_now(db: &Db) {
 	if let Ok(version) = db
 		.system("the version a repeated call has reached")
 		.live_version()
-		.await
-		&& version > 0
+		.await && version > 0
 	{
 		committed(version);
 	}

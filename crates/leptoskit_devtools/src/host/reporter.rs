@@ -585,12 +585,10 @@ impl Worker {
 					self.disconnect();
 				}
 			}
-			Message::GuestHello(capabilities) => {
-				match &mut self.fed {
-					Fed::Heard(fed) => fed.extend(capabilities),
-					fed => *fed = Fed::Heard(capabilities),
-				}
-			}
+			Message::GuestHello(capabilities) => match &mut self.fed {
+				Fed::Heard(fed) => fed.extend(capabilities),
+				fed => *fed = Fed::Heard(capabilities),
+			},
 			Message::GuestReport(id, reset, events) => self.guest_report(id, reset, events),
 			Message::GuestCommands(id, deliver) => {
 				self.guests.entry(id).or_default().deliver = Some(deliver);
@@ -757,7 +755,8 @@ impl Worker {
 			| Command::InvalidateQuery { .. }
 			| Command::RefetchQuery { .. }
 			| Command::SetQueryData { .. }
-			| Command::SetState { .. }) => self.to_guest(command),
+			| Command::SetState { .. }
+			| Command::InspectReactiveGraph) => self.to_guest(command),
 			Command::SetClasses { .. } => {}
 		}
 	}
@@ -995,11 +994,9 @@ fn locate(tree: &Tree, key: &MatchKey) -> Option<(u64, Frame)> {
 	tree.nodes
 		.iter()
 		.find(|node| &node.key == key)
-		.and_then(|node| {
-			match (&node.id, node.frame) {
-				(NodeRef::Native(id), Some(frame)) => Some((*id, frame)),
-				_ => None,
-			}
+		.and_then(|node| match (&node.id, node.frame) {
+			(NodeRef::Native(id), Some(frame)) => Some((*id, frame)),
+			_ => None,
 		})
 }
 

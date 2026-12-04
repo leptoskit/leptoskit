@@ -1,0 +1,437 @@
+//! Reactive side effects: [`Effect`], [`ImmediateEffect`], and
+//! [`RenderEffect`].
+
+use std::marker::PhantomData;
+use std::panic::Location;
+use std::sync::Arc;
+use std::sync::Weak;
+
+use crate::flight_recorder;
+use crate::flight_recorder::FlightEventKind;
+use crate::graph;
+use crate::graph::AnySource;
+use crate::graph::AnySubscriber;
+use crate::graph::ReactiveNode;
+use crate::graph::ScheduledEffect;
+use crate::graph::Subscriber;
+use crate::graph::Timer;
+use crate::id::NodeId;
+use crate::id::NodeKind;
+use crate::id::TxId;
+use crate::observer;
+use crate::owner::ArenaKey;
+use crate::owner::Owner;
+use crate::owner::arena_dispose;
+use crate::owner::arena_insert;
+use crate::owner::arena_is_alive;
+use crate::sync::Mutex;
+use crate::traits::Dispose;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EffectState {
+	Clean,
+	Check,
+	Dirty,
+}
+
+type EffectFn<T> = dyn Fn(Option<T>) -> T + Send + Sync;
+
+struct EffectRuntime<T> {
+	state: EffectState,
+	queued: bool,
+	value: Option<T>,
+	sources: Vec<AnySource>,
+	child_owner: Option<Owner>,
+}
+
+struct EffectInner<T> {
+	id: NodeId,
+	kind: NodeKind,
+	immediate: bool,
+	defined_at: Option<&'static Location<'static>>,
+	parent_owner: Option<Owner>,
+	fun: Box<EffectFn<T>>,
+	runtime: Mutex<EffectRuntime<T>>,
+	self_sub: AnySubscriber,
+	self_weak: Weak<Self>,
+}
+
+impl<T: Send + Sync + 'static> EffectInner<T> {
+	fn new(
+		id: NodeId,
+		kind: NodeKind,
+		immediate: bool,
+		defined_at: &'static Location<'static>,
+		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
+	) -> Arc<Self> {
+		let parent_owner = Owner::current();
+		Arc::new_cyclic(|weak: &Weak<Self>| {
+			let self_sub = AnySubscriber(
+				weak.as_ptr() as usize,
+				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
+			);
+			Self {
+				id,
+				kind,
+				immediate,
+				defined_at: Some(defined_at),
+				parent_owner,
+				fun: Box::new(fun),
+				runtime: Mutex::new(EffectRuntime {
+					state: EffectState::Dirty,
+					queued: false,
+					value: None,
+					sources: Vec::new(),
+					child_owner: None,
+				}),
+				self_sub,
+				self_weak: Weak::clone(weak),
+			}
+		})
+	}
+
+	fn detach_sources(&self) {
+		let old_sources = {
+			let mut rt = self.runtime.lock();
+			std::mem::take(&mut rt.sources)
+		};
+		for source in old_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
+	}
+
+	fn execute(&self, tx: TxId) {
+		let (state, sources) = {
+			let rt = self.runtime.lock();
+			(rt.state, rt.sources.clone())
+		};
+
+		let should_run = match state {
+			EffectState::Clean => {
+				self.runtime.lock().queued = false;
+				false
+			}
+			EffectState::Dirty => true,
+			EffectState::Check => {
+				let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
+				if any_changed {
+					true
+				} else {
+					let mut rt = self.runtime.lock();
+					if rt.state == EffectState::Dirty {
+						true
+					} else {
+						rt.state = EffectState::Clean;
+						rt.queued = false;
+						false
+					}
+				}
+			}
+		};
+
+		if !should_run {
+			return;
+		}
+
+		observer::emit_run_started(self.id, tx);
+		let timer = Timer::start();
+
+		self.detach_sources();
+
+		let (previous_value, previous_owner) = {
+			let mut rt = self.runtime.lock();
+			rt.state = EffectState::Clean;
+			rt.queued = false;
+			(rt.value.take(), rt.child_owner.take())
+		};
+
+		if let Some(old_owner) = previous_owner {
+			old_owner.cleanup();
+		}
+
+		let run_owner = self
+			.parent_owner
+			.as_ref()
+			.map_or_else(|| Owner::new_root(None), Owner::child);
+
+		let next_value =
+			run_owner.with(|| self.self_sub.with_observer(|| (self.fun)(previous_value)));
+
+		{
+			let mut rt = self.runtime.lock();
+			rt.value = Some(next_value);
+			rt.child_owner = Some(run_owner);
+		}
+
+		let elapsed = timer.elapsed_ns();
+		observer::emit_run_finished(self.id, tx, true, elapsed);
+		flight_recorder::record(
+			FlightEventKind::EffectRun,
+			tx,
+			Some(self.id),
+			self.defined_at,
+			None,
+		);
+	}
+}
+
+impl<T> Drop for EffectInner<T> {
+	fn drop(&mut self) {
+		let rt = self.runtime.get_mut();
+		let old_sources = std::mem::take(&mut rt.sources);
+		for source in old_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
+		if let Some(owner) = rt.child_owner.take() {
+			owner.cleanup();
+		}
+	}
+}
+
+impl<T: Send + Sync + 'static> ReactiveNode for EffectInner<T> {
+	fn node_id(&self) -> NodeId {
+		self.id
+	}
+
+	fn node_kind(&self) -> NodeKind {
+		self.kind
+	}
+
+	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
+		self.defined_at
+	}
+
+	fn mark_dirty(&self) {
+		let should_queue = {
+			let mut rt = self.runtime.lock();
+			rt.state = EffectState::Dirty;
+			if rt.queued {
+				false
+			} else {
+				rt.queued = true;
+				true
+			}
+		};
+		if should_queue {
+			graph::schedule_effect(
+				Weak::clone(&self.self_weak) as Weak<dyn ScheduledEffect>,
+				self.immediate,
+			);
+		}
+	}
+
+	fn mark_check(&self) {
+		let should_queue = {
+			let mut rt = self.runtime.lock();
+			if rt.state == EffectState::Clean {
+				rt.state = EffectState::Check;
+			}
+			if rt.queued {
+				false
+			} else {
+				rt.queued = true;
+				true
+			}
+		};
+		if should_queue {
+			graph::schedule_effect(
+				Weak::clone(&self.self_weak) as Weak<dyn ScheduledEffect>,
+				self.immediate,
+			);
+		}
+	}
+
+	fn mark_subscribers_check(&self) {}
+
+	fn update_if_necessary(&self) -> bool {
+		false
+	}
+}
+
+impl<T: Send + Sync + 'static> Subscriber for EffectInner<T> {
+	fn add_source(&self, source: AnySource) {
+		let mut rt = self.runtime.lock();
+		if !rt.sources.iter().any(|existing| existing == &source) {
+			rt.sources.push(source);
+		}
+	}
+
+	fn clear_sources(&self, _subscriber: &AnySubscriber) {
+		self.detach_sources();
+	}
+}
+
+impl<T: Send + Sync + 'static> ScheduledEffect for EffectInner<T> {
+	fn node_id(&self) -> NodeId {
+		self.id
+	}
+
+	fn node_kind(&self) -> NodeKind {
+		self.kind
+	}
+
+	fn defined_at(&self) -> Option<&'static Location<'static>> {
+		self.defined_at
+	}
+
+	fn run_scheduled(&self, tx: TxId) {
+		self.execute(tx);
+	}
+}
+
+/// Arena-owned reactive side effect that re-runs whenever any signal it reads
+/// changes.
+pub struct Effect<T: 'static = ()> {
+	key: ArenaKey,
+	_marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for Effect<T> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<T: 'static> Copy for Effect<T> {}
+
+impl<T: Send + Sync + 'static> Effect<T> {
+	/// Creates a new reactive effect that runs on client/native targets and
+	/// re-runs whenever its tracked dependencies change.
+	#[track_caller]
+	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
+		Self::create(NodeKind::Effect, false, Location::caller(), fun)
+	}
+
+	/// Creates an isomorphic effect that also runs during SSR.
+	#[track_caller]
+	pub fn new_isomorphic(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
+		Self::create(NodeKind::Effect, false, Location::caller(), fun)
+	}
+
+	fn create(
+		kind: NodeKind,
+		immediate: bool,
+		loc: &'static Location<'static>,
+		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
+	) -> Self {
+		let id = NodeId::next();
+		let inner = EffectInner::new(id, kind, immediate, loc, fun);
+		let key = arena_insert(id, kind, Some(loc), Arc::clone(&inner));
+		inner.execute(graph::current_tx());
+		Self {
+			key,
+			_marker: PhantomData,
+		}
+	}
+
+	/// Stable node id.
+	#[must_use]
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
+	}
+}
+
+impl<T: 'static> Dispose for Effect<T> {
+	#[track_caller]
+	fn dispose(self) {
+		arena_dispose(self.key);
+	}
+
+	fn is_disposed(&self) -> bool {
+		!arena_is_alive(self.key)
+	}
+}
+
+/// Synchronous reactive effect that runs immediately on notification (or first
+/// when a [`crate::batch`] completes).
+#[derive(Clone, Copy)]
+pub struct ImmediateEffect {
+	key: ArenaKey,
+}
+
+impl ImmediateEffect {
+	/// Creates a synchronous immediate effect owned by the current [`Owner`].
+	#[track_caller]
+	pub fn new(fun: impl Fn() + Send + Sync + 'static) -> Self {
+		let id = NodeId::next();
+		let loc = Location::caller();
+		let inner = EffectInner::new(
+			id,
+			NodeKind::ImmediateEffect,
+			true,
+			loc,
+			move |_: Option<()>| {
+				fun();
+			},
+		);
+		let key = arena_insert(id, NodeKind::ImmediateEffect, Some(loc), Arc::clone(&inner));
+		inner.execute(graph::current_tx());
+		Self { key }
+	}
+
+	/// Stable node id.
+	#[must_use]
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
+	}
+}
+
+impl Dispose for ImmediateEffect {
+	#[track_caller]
+	fn dispose(self) {
+		arena_dispose(self.key);
+	}
+
+	fn is_disposed(&self) -> bool {
+		!arena_is_alive(self.key)
+	}
+}
+
+/// Synchronous render effect used by web/native renderers to bind a DOM node
+/// or widget property directly to signals.
+pub struct RenderEffect<T: 'static = ()> {
+	key: ArenaKey,
+	_marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for RenderEffect<T> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<T: 'static> Copy for RenderEffect<T> {}
+
+impl<T: Send + Sync + 'static> RenderEffect<T> {
+	/// Creates a render effect that runs immediately with `None` and re-runs
+	/// with its previous return value whenever tracked signals change.
+	#[track_caller]
+	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
+		let id = NodeId::next();
+		let loc = Location::caller();
+		let inner = EffectInner::new(id, NodeKind::RenderEffect, true, loc, fun);
+		let key = arena_insert(id, NodeKind::RenderEffect, Some(loc), Arc::clone(&inner));
+		inner.execute(graph::current_tx());
+		Self {
+			key,
+			_marker: PhantomData,
+		}
+	}
+
+	/// Stable node id.
+	#[must_use]
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
+	}
+}
+
+impl<T: 'static> Dispose for RenderEffect<T> {
+	#[track_caller]
+	fn dispose(self) {
+		arena_dispose(self.key);
+	}
+
+	fn is_disposed(&self) -> bool {
+		!arena_is_alive(self.key)
+	}
+}

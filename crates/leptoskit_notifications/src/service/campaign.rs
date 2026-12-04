@@ -105,34 +105,42 @@ fn saved(row: &CampaignRow) -> rpc::Result<SavedCampaign> {
 /// Who a draft's target is for, as a list shows it.
 pub(crate) fn summary_of(target: &SendTarget) -> TargetSummary {
 	match target {
-		SendTarget::Recipients(recipients) => {
-			TargetSummary {
-				kind: TargetKind::Recipients,
-				text: None,
-				recipients: u32::try_from(recipients.len()).unwrap_or(u32::MAX),
-			}
+		SendTarget::Recipients(recipients) => TargetSummary {
+			kind: TargetKind::Recipients,
+			text: None,
+			recipients: u32::try_from(recipients.len()).unwrap_or(u32::MAX),
+		},
+		SendTarget::Topic(topic) => TargetSummary {
+			kind: TargetKind::Topic,
+			text: Some(topic.clone()),
+			recipients: 0,
+		},
+		SendTarget::Condition(condition) => TargetSummary {
+			kind: TargetKind::Condition,
+			text: Some(condition.clone()),
+			recipients: 0,
+		},
+		SendTarget::Everyone => TargetSummary {
+			kind: TargetKind::Everyone,
+			text: None,
+			recipients: 0,
+		},
+		SendTarget::EveryoneExcept(condition) => TargetSummary {
+			kind: TargetKind::EveryoneExcept,
+			text: Some(condition.clone()),
+			recipients: 0,
+		},
+	}
+}
+
+/// What a launch's event says of a broadcast: who it went to.
+fn broadcast_note(target: &SendTarget) -> Option<String> {
+	match target {
+		SendTarget::Everyone => Some("to everyone, as a broadcast".to_owned()),
+		SendTarget::EveryoneExcept(condition) => {
+			Some(format!("to everyone except {condition}, as a broadcast"))
 		}
-		SendTarget::Topic(topic) => {
-			TargetSummary {
-				kind: TargetKind::Topic,
-				text: Some(topic.clone()),
-				recipients: 0,
-			}
-		}
-		SendTarget::Condition(condition) => {
-			TargetSummary {
-				kind: TargetKind::Condition,
-				text: Some(condition.clone()),
-				recipients: 0,
-			}
-		}
-		SendTarget::Everyone => {
-			TargetSummary {
-				kind: TargetKind::Everyone,
-				text: None,
-				recipients: 0,
-			}
-		}
+		_ => None,
 	}
 }
 
@@ -154,6 +162,8 @@ fn entry(row: &CampaignRow) -> CampaignEntry {
 		updated_at: row.updated_at,
 		updated_by: row.updated_by.clone(),
 		send_key: row.send_key.clone(),
+		launched_at: row.launched_at,
+		launched_by: row.launched_by.clone(),
 	}
 }
 
@@ -540,10 +550,10 @@ pub(crate) async fn launch(
 		));
 	};
 
-	if matches!(target, SendTarget::Everyone) && !broadcast {
+	if target.is_broadcast() && !broadcast {
 		return Err(rpc::Error::forbidden(
-			"this campaign goes to everyone: launch it with `broadcast: true`, once you have \
-			 checked that the person launching may send to everyone",
+			"this campaign goes to everyone, or everyone except some: launch it with `broadcast: \
+			 true`, once you have checked that the person launching may send to everyone",
 		));
 	}
 
@@ -595,7 +605,7 @@ pub(crate) async fn launch(
 			CampaignEventKind::Launched,
 			by,
 			i64::from(revision),
-			matches!(target, SendTarget::Everyone).then_some("to everyone, as a broadcast"),
+			broadcast_note(&target).as_deref(),
 		)
 		.await?;
 	}
@@ -776,19 +786,17 @@ pub(crate) async fn test(
 	} else {
 		outcomes
 			.iter()
-			.map(|outcome| {
-				match outcome.reason {
-					Some(reason) => {
-						format!(
-							"{} {} ({})",
-							outcome.platform.as_str(),
-							outcome.state.as_str(),
-							reason.as_str()
-						)
-					}
-					None => {
-						format!("{} {}", outcome.platform.as_str(), outcome.state.as_str())
-					}
+			.map(|outcome| match outcome.reason {
+				Some(reason) => {
+					format!(
+						"{} {} ({})",
+						outcome.platform.as_str(),
+						outcome.state.as_str(),
+						reason.as_str()
+					)
+				}
+				None => {
+					format!("{} {}", outcome.platform.as_str(), outcome.state.as_str())
 				}
 			})
 			.collect::<Vec<_>>()

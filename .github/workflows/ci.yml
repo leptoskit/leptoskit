@@ -212,9 +212,13 @@ jobs:
             --package leptoskit_plugin_ble \
             --package leptoskit_plugin_health
           cargo test --locked --all-features --lib --tests \
+            --package leptoskit_reactive \
+            --package leptoskit_web \
+            --package leptoskit_macros \
             --package leptoskit_codepush \
             --package leptoskit_wasm \
             --package leptoskit_bridge
+          cargo test --locked --package leptoskit --test props_slots_store
           cargo test --locked --package leptoskit_bridge --no-default-features --test allocations
 
       - name: check generated configuration schemas
@@ -245,6 +249,10 @@ jobs:
           cargo check --locked --workspace --keep-going \
             --exclude huddle_ios \
             --exclude huddle_macos
+          # `lk` alone, the way `cargo install leptoskit_cli` builds it. In the
+          # workspace check above, other crates' features can fill in one that a
+          # dependency of `lk` forgot to ask for.
+          cargo check --locked --package leptoskit_cli --bins
           for pkg in gallery observatory_example postcard_example; do
             cargo check --locked --target wasm32-unknown-unknown \
               --package "$pkg" --lib --features web

@@ -1,0 +1,30 @@
+---
+source: crates/leptoskit_admin/tests/notifications.rs
+expression: "subtree(&outline(&html),\n\"composer-audience\").replace(&saved.id.to_string(), \"<draft>\")"
+---
+div [composer-audience]
+  "2 · Audience"
+  button [workings-tab:notification:address] label="Show workings: Address, SendTarget"
+    div [mint-piece]
+    "Workings"
+    span [mint-source]
+      "SendTarget"
+  div [field:audience]
+    "Who it goes to"
+    div role=radiogroup label="Who it goes to"
+      button role=radio label="Everyone"
+        "Everyone"
+      button role=radio label="A topic"
+        "A topic"
+      button role=radio label="People who match…"
+        "People who match…"
+  button [audience-more]
+    "Advanced"
+  section [audience-more-panel]
+    button [audience:people]
+      "Specific people"
+    "Up to 1,000 people, named by the ids your app gives them in the service."
+  "Choose who it goes to. Nothing is sent from here yet."
+  div [audience-meter]
+    div role=status
+      "Choose who it goes to, and it's counted here."

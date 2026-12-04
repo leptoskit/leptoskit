@@ -16,6 +16,7 @@ use crate::Commit;
 use crate::Event;
 use crate::Node;
 use crate::NodeRef;
+use crate::ReactiveGraphSnapshot;
 use crate::RpcAttempt;
 use crate::SessionId;
 use crate::SessionInfo;
@@ -58,6 +59,9 @@ pub struct SessionView {
 	/// The latest rpc attempts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub rpc: Vec<RpcAttempt>,
+	/// The latest causal reactive graph and flight recorder snapshot.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reactive_graph: Option<ReactiveGraphSnapshot>,
 }
 
 impl SessionView {
@@ -84,12 +88,10 @@ impl SessionView {
 			Event::StateChanged { name, value } => {
 				self.state.insert(name.clone(), value.clone());
 			}
-			Event::Call { call } => {
-				match self.calls.iter_mut().find(|item| item.id == call.id) {
-					Some(item) => *item = call.clone(),
-					None => push(&mut self.calls, call.clone()),
-				}
-			}
+			Event::Call { call } => match self.calls.iter_mut().find(|item| item.id == call.id) {
+				Some(item) => *item = call.clone(),
+				None => push(&mut self.calls, call.clone()),
+			},
 			Event::RpcAttempt { attempt } => {
 				match self.rpc.iter_mut().find(|item| item.id == attempt.id) {
 					Some(item) => *item = attempt.clone(),
@@ -97,6 +99,7 @@ impl SessionView {
 				}
 			}
 			Event::Picked { .. } => {}
+			Event::ReactiveGraph { graph } => self.reactive_graph = Some((**graph).clone()),
 		}
 	}
 
@@ -124,6 +127,7 @@ impl SessionView {
 		self.calls.clone_from(&snapshot.calls);
 
 		self.rpc.clone_from(&snapshot.rpc);
+		self.reactive_graph = snapshot.reactive_graph.as_deref().cloned();
 		self.commits.clear();
 	}
 }
@@ -297,6 +301,7 @@ mod tests {
 				state: Vec::new(),
 				calls: Vec::new(),
 				rpc: Vec::new(),
+				reactive_graph: None,
 			},
 		}
 	}
@@ -429,22 +434,20 @@ mod tests {
 	#[test]
 	fn calls_update_in_place_and_history_is_bounded() {
 		let mut view = SessionView::default();
-		let call = |id, status| {
-			Event::Call {
-				call: CallRecord {
-					id,
-					plugin: "p".into(),
-					method: "m".into(),
-					started_ms: 0,
-					running_ms: None,
-					finished_ms: None,
-					taken_ms: None,
-					completed_late_ms: None,
-					status,
-					request_bytes: None,
-					response_bytes: None,
-				},
-			}
+		let call = |id, status| Event::Call {
+			call: CallRecord {
+				id,
+				plugin: "p".into(),
+				method: "m".into(),
+				started_ms: 0,
+				running_ms: None,
+				finished_ms: None,
+				taken_ms: None,
+				completed_late_ms: None,
+				status,
+				request_bytes: None,
+				response_bytes: None,
+			},
 		};
 		view.apply(&call(1, CallStatus::Pending));
 		view.apply(&call(1, CallStatus::Ok));

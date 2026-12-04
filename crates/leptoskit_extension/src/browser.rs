@@ -290,11 +290,9 @@ impl FromStr for ExtensionBrowser {
 			"safari" => Ok(Self::Safari),
 			"chromium" => Ok(Self::ChromiumOther),
 			"unknown" => Ok(Self::Unknown),
-			_ => {
-				Err(ParseBrowserError {
-					input: input.to_owned(),
-				})
-			}
+			_ => Err(ParseBrowserError {
+				input: input.to_owned(),
+			}),
 		}
 	}
 }

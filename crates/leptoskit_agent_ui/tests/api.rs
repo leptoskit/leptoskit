@@ -87,7 +87,7 @@ fn set_data_updates_a_variable_already_read() {
 
 #[test]
 fn a_view_shows_the_text_it_is_given() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	owner.with(|| {
 		let answer = RwSignal::new(String::from("# Ready\n\nHere it is."));
 		let ui = AgentUi::new();

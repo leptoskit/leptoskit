@@ -144,10 +144,8 @@ pub fn decide_consent() -> MutationScope<ConsentDecision, ConsentRedirect, Error
 	MutationScope::new(
 		|decision: ConsentDecision| async move { api().decide_consent(decision).await },
 	)
-	.with_on_success_async(|args| {
-		async move {
-			args.client.invalidate_scope(&connected_apps()).await;
-		}
+	.with_on_success_async(|args| async move {
+		args.client.invalidate_scope(&connected_apps()).await;
 	})
 }
 
@@ -177,10 +175,8 @@ pub fn decide_device() -> MutationScope<DeviceDecision, (), ErrorResponse> {
 	MutationScope::new(
 		|decision: DeviceDecision| async move { api().decide_device(decision).await },
 	)
-	.with_on_success_async(|args| {
-		async move {
-			args.client.invalidate_scope(&connected_apps()).await;
-		}
+	.with_on_success_async(|args| async move {
+		args.client.invalidate_scope(&connected_apps()).await;
 	})
 }
 
@@ -203,10 +199,8 @@ pub fn use_connected_apps() -> QueryHandle<Vec<ConnectedApp>, ErrorResponse> {
 /// refetches.
 pub fn disconnect_app() -> MutationScope<String, bool, ErrorResponse> {
 	MutationScope::new(|client_id: String| async move { api().disconnect(client_id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&connected_apps()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&connected_apps()).await;
 		})
 }
 
@@ -231,10 +225,8 @@ pub fn use_my_apps() -> QueryHandle<Vec<ClientInfo>, ErrorResponse> {
 /// when the person already has as many as the portal allows.
 pub fn register_app() -> MutationScope<NewApp, RegisteredApp, ErrorResponse> {
 	MutationScope::new(|app: NewApp| async move { api().register_app(app).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&my_apps()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&my_apps()).await;
 		})
 }
 
@@ -242,10 +234,8 @@ pub fn register_app() -> MutationScope<NewApp, RegisteredApp, ErrorResponse> {
 /// everyone who connected it too. On success, the apps query refetches.
 pub fn update_app() -> MutationScope<AppChanges, ClientInfo, ErrorResponse> {
 	MutationScope::new(|changes: AppChanges| async move { api().update_app(changes).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&my_apps()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&my_apps()).await;
 		})
 }
 
@@ -260,9 +250,7 @@ pub fn rotate_app_secret() -> MutationScope<String, RegisteredApp, ErrorResponse
 /// apps query refetches.
 pub fn delete_app() -> MutationScope<String, bool, ErrorResponse> {
 	MutationScope::new(|client_id: String| async move { api().delete_app(client_id).await })
-		.with_on_success_async(|args| {
-			async move {
-				args.client.invalidate_scope(&my_apps()).await;
-			}
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&my_apps()).await;
 		})
 }

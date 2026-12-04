@@ -104,13 +104,11 @@ fn normalization(ident: &Ident) -> syn::Result<Normalize> {
 		"trim" => Ok(Normalize::Trim),
 		"lowercase" => Ok(Normalize::Lowercase),
 		"uppercase" => Ok(Normalize::Uppercase),
-		_ => {
-			Err(syn::Error::new(
-				ident.span(),
-				"`normalize` is `trim`, `lowercase`, or `uppercase`, or several of them: \
+		_ => Err(syn::Error::new(
+			ident.span(),
+			"`normalize` is `trim`, `lowercase`, or `uppercase`, or several of them: \
 				 `normalize(trim, lowercase)`",
-			))
-		}
+		)),
 	}
 }
 
@@ -124,19 +122,17 @@ pub(crate) fn expand(input: &DeriveInput, krate: &TokenStream) -> syn::Result<To
 
 	let name = &input.ident;
 	let label = name.to_string();
-	let normalize = args.normalize.iter().map(|(normalize, _)| {
-		match normalize {
-			Normalize::Trim => {
-				quote! {
-					let trimmed = value.trim();
-					if trimmed.len() != value.len() {
-						value = ::std::string::String::from(trimmed);
-					}
+	let normalize = args.normalize.iter().map(|(normalize, _)| match normalize {
+		Normalize::Trim => {
+			quote! {
+				let trimmed = value.trim();
+				if trimmed.len() != value.len() {
+					value = ::std::string::String::from(trimmed);
 				}
 			}
-			Normalize::Lowercase => quote! { value = value.to_lowercase(); },
-			Normalize::Uppercase => quote! { value = value.to_uppercase(); },
 		}
+		Normalize::Lowercase => quote! { value = value.to_lowercase(); },
+		Normalize::Uppercase => quote! { value = value.to_uppercase(); },
 	});
 	let checks = checks(krate, &label, &args);
 	let rules = rules(krate, &args);

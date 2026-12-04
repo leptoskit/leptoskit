@@ -135,11 +135,9 @@ impl Snapshot {
 
 		let charge = match input.u32()? {
 			u32::MAX => None,
-			value => {
-				Some(Charge::new(
-					u16::try_from(value).map_err(|_| Error::InvalidArgument)?,
-				)?)
-			}
+			value => Some(Charge::new(
+				u16::try_from(value).map_err(|_| Error::InvalidArgument)?,
+			)?),
 		};
 
 		let state = match input.u32()? {

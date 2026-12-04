@@ -1474,12 +1474,10 @@ pub fn with_search(dialect: Dialect) -> Schema {
 pub fn with_row_security(dialect: Dialect) -> Schema {
 	let mut schema = blog(dialect);
 	let author = "\"author_id\" = NULLIF(current_setting('leptoskit.viewer', true), '')::bigint";
-	let policy = |command, using: Option<String>, check: Option<String>| {
-		RowPolicy {
-			command,
-			using,
-			check,
-		}
+	let policy = |command, using: Option<String>, check: Option<String>| RowPolicy {
+		command,
+		using,
+		check,
 	};
 	table_mut(&mut schema, "posts").row_security = Some(RowSecurity {
 		policies: vec![

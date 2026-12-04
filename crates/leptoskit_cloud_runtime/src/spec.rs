@@ -417,8 +417,7 @@ impl WebAssetRoute {
 			path.len() <= 512
 				&& path.split('/').all(|part| {
 					!part.is_empty()
-						&& part != "."
-						&& part != ".."
+						&& part != "." && part != ".."
 						&& part
 							.bytes()
 							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
@@ -1534,19 +1533,17 @@ mod tests {
 
 	#[test]
 	fn dedicated_database_is_validated_and_counted_in_quota() {
-		let valid_db = || {
-			DedicatedDatabase {
-				size: DedicatedDatabaseSize::M,
-				name: "env_0123456789abcdef0123456789abcdef".to_owned(),
-				storage_gib: 50,
-				cpu_millis: 2000,
-				memory_mib: 4096,
-				instances: 2,
-				max_connections: 400,
-				storage_class: Some("local-path".to_owned()),
-				backup_bucket: Some("s3://backups/env".to_owned()),
-				secret_key: "LEPTOSKIT_DB_PASSWORD".to_owned(),
-			}
+		let valid_db = || DedicatedDatabase {
+			size: DedicatedDatabaseSize::M,
+			name: "env_0123456789abcdef0123456789abcdef".to_owned(),
+			storage_gib: 50,
+			cpu_millis: 2000,
+			memory_mib: 4096,
+			instances: 2,
+			max_connections: 400,
+			storage_class: Some("local-path".to_owned()),
+			backup_bucket: Some("s3://backups/env".to_owned()),
+			secret_key: "LEPTOSKIT_DB_PASSWORD".to_owned(),
 		};
 
 		let mut spec = base_spec();

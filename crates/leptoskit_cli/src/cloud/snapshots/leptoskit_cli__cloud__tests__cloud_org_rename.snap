@@ -1,0 +1,36 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Renames an organization: a new slug, a new name, or both. Owners only; the old slug is anyone's at once
+
+Usage: rename [OPTIONS] <ORGANIZATION>
+
+Arguments:
+  <ORGANIZATION>
+          Its slug now
+
+Options:
+      --slug <SLUG>
+          The new slug: 3 to 40 lower-case letters, digits and hyphens
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --name <NAME>
+          The new display name
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

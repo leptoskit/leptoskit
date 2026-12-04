@@ -87,6 +87,10 @@ pub struct WhoAmI {
 	/// organisation invitation.
 	#[serde(default = "default_true", skip_serializing_if = "is_true")]
 	pub admitted: bool,
+	/// Whether the caller is on the waitlist and not yet let in. Only ever
+	/// `true` for a signed-in person who isn't admitted.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub waitlisted: bool,
 	/// The organisations the caller can see, with their role in each.
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
@@ -164,6 +168,39 @@ pub async fn create_organization(
 	crate::server::account::create_organization(cx, slug, name).await
 }
 
+/// Changes an organisation's slug, its name, or both. For a personal
+/// organisation the slug is the person's username. Giving what it has
+/// already changes nothing.
+///
+/// The old slug is free for anyone at once, and nothing redirects from it:
+/// console addresses, `--org` and `[cloud] organization` must use the new
+/// one. Environments already placed keep their hostnames.
+///
+/// # Arguments
+///
+/// - `organization`: its slug now.
+/// - `slug`: the new slug, by [`create_organization`]'s rules.
+/// - `name`: the new name. At least one of the two is given.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation;
+/// `Invalid` for a slug or name that breaks the rules or is reserved, or
+/// neither given (`nothing_to_change`); `Conflict` (`slug_taken`) when the
+/// slug is in use, and (`deployment_in_flight`) while one of its
+/// deployments is queued, building, or rolling out and the slug would
+/// change.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation]
+pub async fn rename_organization(
+	cx: &rpc::MutationCx,
+	organization: String,
+	#[serde(default)] slug: Option<String>,
+	#[serde(default)] name: Option<String>,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::account::rename_organization(cx, &organization, slug, name).await
+}
+
 /// Everyone in an organisation, with their role.
 ///
 /// # Errors
@@ -222,7 +259,10 @@ pub async fn accept_invitation(
 /// `NotFound` (`invite_invalid`) for a code that is malformed, unknown,
 /// revoked, expired, or has no remaining uses; `Forbidden` (`wrong_email`)
 /// when the invite is restricted to a different verified primary email
-/// address; `Forbidden` (`person_required`) for an API token.
+/// address; `Forbidden` (`person_required`) for an API token; `Conflict`
+/// (`plan_not_applied`) when the caller is already admitted and the invite
+/// carries a plan that cannot be applied over their live non-trial grant or
+/// running subscription.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::mutation]
 pub async fn redeem_cloud_invite(
@@ -230,6 +270,33 @@ pub async fn redeem_cloud_invite(
 	code: String,
 ) -> rpc::Result<OrganizationSummary> {
 	crate::server::account::redeem_cloud_invite(cx, code).await
+}
+
+/// Where the caller stands on an invite-only cloud's waitlist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitlistPlace {
+	/// Whether they are in: an operator let them in, they redeemed an
+	/// invite, or they joined an organisation. Once in, there is nothing to
+	/// wait for.
+	pub admitted: bool,
+	/// When they joined the waitlist; `None` for someone who is in without
+	/// having joined it.
+	pub joined_at: Option<Timestamp>,
+}
+
+/// Puts the signed-in person on an invite-only cloud's waitlist, for an
+/// operator to let them in. Joining again answers the same place, and a
+/// person who is in already is told so.
+///
+/// # Errors
+///
+/// `Conflict` (`waitlist_closed`) when the cloud isn't invite-only;
+/// `Forbidden` (`email_required`) without a verified email address, where
+/// they hear they're in; `Forbidden` (`person_required`) for an API token.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation]
+pub async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistPlace> {
+	crate::server::waitlist::join_waitlist(cx).await
 }
 
 /// The invitations waiting for an answer.

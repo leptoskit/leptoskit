@@ -31,10 +31,11 @@ mod webhook {
 	/// webhook-timestamp: 1767225600
 	/// webhook-signature: v1,<base64 HMAC-SHA-256 of "{id}.{timestamp}.{body}">
 	///
-	/// {"type":"email","from":"…","to":"…","subject":"…","text":"…"}
+	/// {"type":"email","from":"…","to":"…","subject":"…","text":"…","html":"…"}
 	/// ```
 	///
-	/// Any answer but a 2xx status is a failure to send.
+	/// `"html"` is included when the [`Mail`] carries an HTML body. Any answer
+	/// but a 2xx status is a failure to send.
 	#[derive(Clone)]
 	pub struct WebhookMailer {
 		client: reqwest::Client,
@@ -62,11 +63,9 @@ mod webhook {
 			from: Option<String>,
 		) -> Result<Self, AuthError> {
 			let secret = match secret.strip_prefix("whsec_") {
-				Some(encoded) => {
-					STANDARD.decode(encoded).map_err(|_| {
-						AuthError::Config("the webhook secret after `whsec_` isn't base64".into())
-					})?
-				}
+				Some(encoded) => STANDARD.decode(encoded).map_err(|_| {
+					AuthError::Config("the webhook secret after `whsec_` isn't base64".into())
+				})?,
 				None => secret.as_bytes().to_vec(),
 			};
 
@@ -95,14 +94,17 @@ mod webhook {
 			let timestamp = std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)
 				.map_or(0, |elapsed| elapsed.as_secs());
-			let body = serde_json::json!({
+			let mut payload = serde_json::json!({
 				"type": "email",
 				"from": self.from,
 				"to": mail.to,
 				"subject": mail.subject,
 				"text": mail.text,
-			})
-			.to_string();
+			});
+			if let Some(html) = mail.html {
+				payload["html"] = serde_json::Value::String(html);
+			}
+			let body = payload.to_string();
 			let response = self
 				.client
 				.post(&self.url)
@@ -168,6 +170,7 @@ mod smtp {
 	use lettre::Message;
 	use lettre::Tokio1Executor;
 	use lettre::message::Mailbox as Address;
+	use lettre::message::MultiPart;
 
 	use crate::AuthError;
 	use crate::Mail;
@@ -176,6 +179,9 @@ mod smtp {
 	use crate::Mailer;
 
 	/// Sends over SMTP, with TLS.
+	///
+	/// When [`Mail::html`] is `Some`, sends a `multipart/alternative` message
+	/// containing both `text/plain` (fallback) and `text/html`.
 	#[derive(Clone)]
 	pub struct SmtpMailer {
 		transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -211,17 +217,27 @@ mod smtp {
 			Ok(Self { transport, from })
 		}
 
-		async fn deliver(&self, mail: Mail) -> Result<(), MailError> {
+		fn build_message(&self, mail: Mail) -> Result<Message, MailError> {
 			let to: Address = mail
 				.to
 				.parse()
 				.map_err(|_| MailError(format!("`{}` isn't an address", mail.to)))?;
-			let message = Message::builder()
+			let builder = Message::builder()
 				.from(self.from.clone())
 				.to(to)
-				.subject(mail.subject)
-				.body(mail.text)
-				.map_err(|error| MailError(error.to_string()))?;
+				.subject(mail.subject);
+			match mail.html {
+				Some(html) => builder
+					.multipart(MultiPart::alternative_plain_html(mail.text, html))
+					.map_err(|error| MailError(error.to_string())),
+				None => builder
+					.body(mail.text)
+					.map_err(|error| MailError(error.to_string())),
+			}
+		}
+
+		async fn deliver(&self, mail: Mail) -> Result<(), MailError> {
+			let message = self.build_message(mail)?;
 			self.transport
 				.send(message)
 				.await
@@ -255,23 +271,46 @@ mod smtp {
 			let mailer = SmtpMailer::new("smtp://127.0.0.1:1", "Notes <hi@notes.example>").unwrap();
 			assert!(format!("{mailer:?}").contains("hi@notes.example"));
 			let bad = mailer
-				.deliver(Mail {
-					to: "not an address".into(),
-					subject: String::new(),
-					text: String::new(),
-				})
+				.deliver(Mail::plain("not an address", "", ""))
 				.await
 				.unwrap_err();
 			assert!(bad.to_string().contains("isn't an address"));
 			let refused = mailer
-				.send(Mail {
-					to: "ada@example.com".into(),
-					subject: "Hi".into(),
-					text: "Hello".into(),
-				})
+				.send(Mail::plain("ada@example.com", "Hi", "Hello"))
 				.await
 				.unwrap_err();
 			assert!(refused.to_string().starts_with("the SMTP server refused"));
+		}
+
+		#[tokio::test]
+		async fn smtp_builds_multipart_alternative_when_html_is_present() {
+			let mailer = SmtpMailer::new(
+				"smtp://127.0.0.1:1",
+				"LeptosKit Cloud <cloud@leptoskit.com>",
+			)
+			.unwrap();
+
+			let html_msg = mailer
+				.build_message(Mail::html(
+					"ada@example.com",
+					"Welcome",
+					"Plain fallback text",
+					"<!DOCTYPE html><html><body><p>Rich HTML</p></body></html>",
+				))
+				.unwrap();
+			let raw_html = String::from_utf8(html_msg.formatted()).unwrap();
+			assert!(raw_html.contains("multipart/alternative"));
+			assert!(raw_html.contains("text/plain"));
+			assert!(raw_html.contains("text/html"));
+			assert!(raw_html.contains("Plain fallback text"));
+			assert!(raw_html.contains("Rich HTML"));
+
+			let plain_msg = mailer
+				.build_message(Mail::plain("ada@example.com", "Plain", "Just text"))
+				.unwrap();
+			let raw_plain = String::from_utf8(plain_msg.formatted()).unwrap();
+			assert!(!raw_plain.contains("multipart/alternative"));
+			assert!(raw_plain.contains("Just text"));
 		}
 	}
 }

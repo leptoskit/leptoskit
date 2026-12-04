@@ -146,8 +146,7 @@ fn unpacking_restores_files_modes_and_links() {
 		fs::symlink_metadata(out.join(path))
 			.unwrap()
 			.permissions()
-			.mode()
-			& 0o7777
+			.mode() & 0o7777
 	};
 	assert_eq!(mode("scripts/build.sh"), 0o755);
 	assert_eq!(mode("src/main.rs"), 0o644);
@@ -270,15 +269,13 @@ fn the_bounds_are_held_and_name_the_file() {
 	write(root.path(), "a.txt", "0123456789");
 	write(root.path(), "b.txt", "0123456789");
 	write(root.path(), "c.txt", "0123456789A");
-	let limits = |max_files, max_bytes, max_file_bytes| {
-		PackOptions {
-			limits: Limits {
-				max_files,
-				max_bytes,
-				max_file_bytes,
-			},
-			use_git: false,
-		}
+	let limits = |max_files, max_bytes, max_file_bytes| PackOptions {
+		limits: Limits {
+			max_files,
+			max_bytes,
+			max_file_bytes,
+		},
+		use_git: false,
 	};
 
 	let error = pack(root.path(), &limits(2, 1000, 1000)).unwrap_err();

@@ -330,8 +330,7 @@ pub(crate) fn validate_secrets(names: &[String]) -> Result<()> {
 					byte == b'_'
 						|| byte.is_ascii_alphabetic()
 						|| (index > 0 && byte.is_ascii_digit())
-				})
-				&& unique.insert(name),
+				}) && unique.insert(name),
 			"secrets.json must contain unique environment variable names, never secret values or \
 			 assignments"
 		);

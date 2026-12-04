@@ -80,12 +80,10 @@ fn read_directory(
 /// The directory's entries, sorted. `None` when it could not be read.
 fn read_entries(path: &Path, diagnostics: &mut Vec<Diagnostic>) -> Option<Vec<PathBuf>> {
 	let mut entries = match std::fs::read_dir(path) {
-		Ok(entries) => {
-			entries
-				.filter_map(Result::ok)
-				.map(|entry| entry.path())
-				.collect::<Vec<_>>()
-		}
+		Ok(entries) => entries
+			.filter_map(Result::ok)
+			.map(|entry| entry.path())
+			.collect::<Vec<_>>(),
 		Err(error) => {
 			diagnostics.push(Diagnostic::new(
 				path,

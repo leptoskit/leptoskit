@@ -6,6 +6,7 @@ banner
   button "LeptosKit Cloud: your projects"
   button "ana: projects"
   status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
   button "Your account" [current=page]
 navigation "Console"
   text "ana"
@@ -18,6 +19,9 @@ main
   region "You"
     heading(2) "You"
     text "ana@example.com"
+    text "Username"
+    text "ana"
+    button "Edit username"
   region "Sign-in methods"
     heading(2) "Sign-in methods"
     text "Email codes"
@@ -36,13 +40,6 @@ main
         text "Firefox on macOS"
         text "Used 18 Nov 2026"
         text "• This device"
-  region "Appearance"
-    heading(2) "Appearance"
-    radiogroup "Appearance"
-      radio "System" [checked=true]
-      radio "Light" [checked=false]
-      radio "Dark" [checked=false]
-    text "Lasts until the page reloads."
   button "Sign out"
 navigation "Sections"
   button "Apps"

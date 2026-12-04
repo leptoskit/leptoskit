@@ -22,7 +22,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	let _ = navigation;
 
 	if !browser::IN_EXTENSION {
-		return view! { <ui::ExtensionOnly /> };
+		return ui::ExtensionOnly::builder().build();
 	}
 
 	if !CONNECTED.swap(true, Ordering::Relaxed) {
@@ -40,92 +40,113 @@ pub fn Page(navigation: &Navigation) -> Element {
 			state.extension.status.clone(),
 		)
 	});
-	let close =
-		view! { <ui::Secondary label="Close" on_press=|| crate::tasks::spawn(frame::close()) /> };
+	let close = ui::Secondary::builder()
+		.label("Close")
+		.on_press(|| crate::tasks::spawn(frame::close()))
+		.build();
 	let Some(quote) = quote else {
-		return view! {
-			<View class="gap-2 p-3">
-				<ui::Section text="Clip to Commonplace" />
-				<Text class=ui::QUIET>"Select the passage you want, and it appears here."</Text>
-				{close}
-			</View>
-		};
+		return View()
+			.class("gap-2 p-3")
+			.child(
+				ui::Section::builder()
+					.text("Clip to Commonplace")
+					.build()
+					.into_view(),
+			)
+			.child(Text("Select the passage you want, and it appears here.").class(ui::QUIET))
+			.children(Fragment::new().with(close));
 	};
 	let ready = chosen.is_some() && page.is_some();
-	view! {
-		<View class="gap-2 p-3 bg-white dark:bg-stone-900">
-			<ui::Section text="Clip to Commonplace" />
-			<Text class="italic">{format!("\u{201c}{}\u{201d}", quote.exact)}</Text>
-			<ui::ProjectPicker
-				projects=&projects
-				chosen=chosen
-				on_pick=|project| {
+	View()
+		.class("gap-2 p-3 bg-white dark:bg-stone-900")
+		.child(
+			ui::Section::builder()
+				.text("Clip to Commonplace")
+				.build()
+				.into_view(),
+		)
+		.child(Text(format!("\u{201c}{}\u{201d}", quote.exact)).class("italic"))
+		.child(
+			ui::ProjectPicker::builder()
+				.projects(&projects)
+				.chosen(chosen)
+				.on_pick(|project| {
 					Store::current()
 						.extension()
 						.update(|extension| extension.project = Some(project));
 					crate::tasks::spawn(browser::keep_project(project));
-				}
-			/>
-			<ui::Field
-				label="Your note"
-				value=&draft.note
-				placeholder="Optional"
-				on_change=|value| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Field::builder()
+				.label("Your note")
+				.value(&draft.note)
+				.placeholder("Optional")
+				.on_change(|value| {
 					Store::current()
 						.clip()
 						.update(|clip| clip.note = value.to_owned());
-				}
-			/>
-			<ui::Field
-				label="Tags"
-				value=&draft.tags
-				placeholder="method, cities"
-				on_change=|value| {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			ui::Field::builder()
+				.label("Tags")
+				.value(&draft.tags)
+				.placeholder("method, cities")
+				.on_change(|value| {
 					Store::current()
 						.clip()
 						.update(|clip| clip.tags = value.to_owned());
-				}
-			/>
-			<View class="flex-row gap-2">
-				<ui::Primary
-					label="Save clip"
-					enabled=ready
-					on_press=move || {
-						let store = Store::current();
-						let input = store.peek(|state| {
-							NewClipInput {
+				})
+				.build()
+				.into_view(),
+		)
+		.child(
+			View()
+				.class("flex-row gap-2")
+				.child(
+					ui::Primary::builder()
+						.label("Save clip")
+						.enabled(ready)
+						.on_press(move || {
+							let store = Store::current();
+							let input = store.peek(|state| NewClipInput {
 								project: state.extension.project,
 								page: state.extension.page.clone().unwrap_or_default(),
 								quote: state.extension.quote.clone().unwrap_or_default(),
 								note: Some(state.clip.note.clone())
 									.filter(|note| !note.trim().is_empty()),
 								tags: state.clip.tags.clone(),
-							}
-						});
-						crate::tasks::spawn(async move {
-							let reply = browser::ask(ExtensionMessage::Clip(Box::new(input))).await;
-							let store = Store::current();
-							if matches!(reply, ExtensionReply::Saved(_) | ExtensionReply::Queued) {
-								store.clip().set(crate::store::ClipDraft::default());
-							}
-
-							store.extension().update(|extension| {
-								extension.status = Some(browser::status(&reply))
 							});
-						});
-					}
-				/>
-				{close}
-			</View>
+							crate::tasks::spawn(async move {
+								let reply =
+									browser::ask(ExtensionMessage::Clip(Box::new(input))).await;
+								let store = Store::current();
+								if matches!(
+									reply,
+									ExtensionReply::Saved(_) | ExtensionReply::Queued
+								) {
+									store.clip().set(crate::store::ClipDraft::default());
+								}
 
-			{match status {
-				Some(status) => {
-					view! { <Status class="text-sm">{status}</Status> }
-				}
-				None => view! { <View /> },
-			}}
-		</View>
-	}
+								store.extension().update(|extension| {
+									extension.status = Some(browser::status(&reply))
+								});
+							});
+						})
+						.build()
+						.into_view(),
+				)
+				.children(Fragment::new().with(close)),
+		)
+		.children(Fragment::new().with(match status {
+			Some(status) => Status(status).class("text-sm"),
+			None => View(),
+		}))
 }
 
 /// The page this frame sits on.
@@ -159,12 +180,10 @@ mod frame {
 				return;
 			};
 			let info = page.info().await.unwrap_or_default();
-			let quote = |selection: page::Selection| {
-				TextQuote {
-					exact: selection.text,
-					prefix: Some(selection.before).filter(|text| !text.is_empty()),
-					suffix: Some(selection.after).filter(|text| !text.is_empty()),
-				}
+			let quote = |selection: page::Selection| TextQuote {
+				exact: selection.text,
+				prefix: Some(selection.before).filter(|text| !text.is_empty()),
+				suffix: Some(selection.after).filter(|text| !text.is_empty()),
 			};
 			let selection = page.selection().await.ok().flatten();
 			let found = selection.is_some();

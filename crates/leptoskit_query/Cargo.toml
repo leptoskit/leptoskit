@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_query"
-version = "0.3.0"
+version = "0.4.0"
 authors.workspace = true
 categories = ["web-programming", "gui", "asynchronous", "caching"]
 edition.workspace = true
@@ -24,9 +24,6 @@ browser = ["dep:send_wrapper", "dep:wasm-bindgen", "dep:web-sys"]
 # feature defines, and the reserved `leptoskit.timer` plugin provides real
 # cancellable sleeps. Turn it on for native guests instead of `browser`.
 guest = ["dep:leptoskit_bridge", "leptoskit_bridge/guest"]
-# leptos's `nightly` feature, for its macro and renderer. Requires a nightly
-# compiler; a no-op on stable.
-nightly = ["leptos/nightly"]
 # `QueryClient::apply_invalidation`, which refetches the queries a
 # `leptoskit_db` live change touches, and the tags that tie queries to
 # tables. Pulls in only `leptoskit_db`'s client-safe types.

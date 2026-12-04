@@ -202,13 +202,11 @@ pub(crate) fn analyze(schema: &Value) -> Analyzed<'_> {
 		["boolean"] => Shape::Boolean,
 		["integer"] => Shape::Integer { format },
 		["number"] => Shape::Number { format },
-		["string"] => {
-			Shape::String {
-				format,
-				values: string_enum_values(object),
-				constant: object.get("const").and_then(Value::as_str),
-			}
-		}
+		["string"] => Shape::String {
+			format,
+			values: string_enum_values(object),
+			constant: object.get("const").and_then(Value::as_str),
+		},
 		["array"] => array_shape(object),
 		["object"] => object_shape(object),
 		[] => {
@@ -268,12 +266,10 @@ fn unsupported<'a>(object: &'a Map<String, Value>, kinds: &[&'a str]) -> Option<
 
 	if let Some(value) = object.get("allOf") {
 		return Some(match value.as_array() {
-			Some(parts) => {
-				Unsupported::Composition {
-					keyword: "allOf",
-					parts: parts.len(),
-				}
-			}
+			Some(parts) => Unsupported::Composition {
+				keyword: "allOf",
+				parts: parts.len(),
+			},
 			None => Unsupported::Unknown,
 		});
 	}
@@ -451,11 +447,9 @@ pub(crate) fn recognize_enum<'a>(variants: &[&'a Value]) -> Option<SerdeEnum<'a>
 fn recognize_tagged<'a>(variants: &[&'a Value]) -> Option<SerdeEnum<'a>> {
 	let objects: Vec<ObjectShape<'_>> = variants
 		.iter()
-		.map(|variant| {
-			match analyze(variant).shape {
-				Shape::Object(object) => Some(object),
-				_ => None,
-			}
+		.map(|variant| match analyze(variant).shape {
+			Shape::Object(object) => Some(object),
+			_ => None,
 		})
 		.collect::<Option<_>>()?;
 	let first = objects.first()?;
