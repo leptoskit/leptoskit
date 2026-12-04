@@ -747,8 +747,9 @@ fn app_only(identity: &rpc::server::Identity, does: &str) -> rpc::Result<()> {
 ///
 /// - Everything [`send`](fn@crate::send) checks about the message and the
 ///   audience is checked now, and again at every occurrence.
-/// - A recurrence for [`SendTarget::Everyone`] is refused unless `broadcast` is
-///   `true`, as [`launch_campaign`](crate::campaign::launch_campaign) refuses
+/// - A recurrence for [`SendTarget::Everyone`] or
+///   [`SendTarget::EveryoneExcept`] is refused unless `broadcast` is `true`,
+///   as [`launch_campaign`](crate::campaign::launch_campaign) refuses
 ///   it: the flag is the caller saying it has checked that the person creating
 ///   it may send to everyone, again and again.
 /// - At most [`MAX_RECURRENCES`] recurrences may be active or paused at once.
@@ -760,7 +761,8 @@ fn app_only(identity: &rpc::server::Identity, does: &str) -> rpc::Result<()> {
 /// # Errors
 ///
 /// [`rpc::Error::Forbidden`] from anywhere but the app's server, or for
-/// an everyone audience without `broadcast`; and [`rpc::Error::Invalid`]
+/// an everyone audience, or everyone except some, without `broadcast`; and
+/// [`rpc::Error::Invalid`]
 /// for a recurrence [`check_recurrence`] refuses, a time zone the service
 /// doesn't know, a rule with no occurrence ahead, a `by`
 /// [`check_actor`](crate::campaign::check_actor) refuses, or when

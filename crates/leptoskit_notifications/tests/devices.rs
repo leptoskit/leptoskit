@@ -849,6 +849,51 @@ async fn a_negated_device_predicate_holds_with_no_device() {
 	assert_eq!(service.recorder.sent_to(FCM_HOST), 1);
 }
 
+/// Everyone except a device detail is judged as `!(…)` is, device by
+/// device: everyone the registry holds keeps their inbox row — a device
+/// predicate answers false with no device — and the push skips the devices
+/// the condition names. Alice's Android phone and Frank's are pushed; her
+/// iPhone and Erin's aren't; Dave, known only by his plan, has no device
+/// to push.
+#[tokio::test(flavor = "multi_thread")]
+async fn everyone_except_a_device_detail_leaves_out_those_devices() {
+	let service = service().await;
+	plan(&service, "pro", &[DAVE]).await;
+	enroll(&service, ALICE, &apns(23), json!({})).await;
+	let alice_android = id_of(&enroll(&service, ALICE, &fcm(23), json!({})).await);
+	enroll(&service, ERIN, &apns(24), json!({})).await;
+	let frank_android = id_of(&enroll(&service, FRANK, &fcm(24), json!({})).await);
+
+	let (status, body) = post(
+		&service,
+		"send",
+		json!({
+			"idempotency_key": "all-but-ios",
+			"spec": { "category": "updates", "title": "Please update" },
+			"target": { "everyone_except": "device.platform == 'apns'" },
+		}),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let progress = settled(&service, "all-but-ios").await;
+	assert_eq!(
+		(progress.targeted, progress.delivered),
+		(4, 4),
+		"{progress:?}"
+	);
+
+	for person in [ALICE, DAVE, ERIN, FRANK] {
+		assert_eq!(inbox_len(&service, person).await, 1, "{person}");
+	}
+
+	let rows = finished(&service, "all-but-ios").await;
+	let mut expected = vec![(ALICE, alice_android), (FRANK, frank_android)];
+	expected.sort();
+	assert_eq!(reached(&rows), expected, "no iPhone is pushed: {rows:?}");
+	assert_eq!(service.recorder.sent_to(APNS_HOST), 0);
+}
+
 /// Only live endpoints count: a person whose matching device the provider
 /// invalidated, and whose live device doesn't match, is not in the
 /// audience — and neither is one whose only devices never matched. The

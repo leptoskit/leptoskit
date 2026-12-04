@@ -300,10 +300,11 @@ pub(crate) async fn create(
 ) -> rpc::Result<SavedRecurrence> {
 	let tx = cx.tx();
 
-	if matches!(new.target, SendTarget::Everyone) && !broadcast {
+	if new.target.is_broadcast() && !broadcast {
 		return Err(rpc::Error::forbidden(
-			"this recurrence goes to everyone, every time: create it with `broadcast: true`, once \
-			 you have checked that the person creating it may send to everyone",
+			"this recurrence goes to everyone, or everyone except some, every time: create it \
+			 with `broadcast: true`, once you have checked that the person creating it may send \
+			 to everyone",
 		));
 	}
 

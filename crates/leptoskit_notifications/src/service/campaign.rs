@@ -125,6 +125,22 @@ pub(crate) fn summary_of(target: &SendTarget) -> TargetSummary {
 			text: None,
 			recipients: 0,
 		},
+		SendTarget::EveryoneExcept(condition) => TargetSummary {
+			kind: TargetKind::EveryoneExcept,
+			text: Some(condition.clone()),
+			recipients: 0,
+		},
+	}
+}
+
+/// What a launch's event says of a broadcast: who it went to.
+fn broadcast_note(target: &SendTarget) -> Option<String> {
+	match target {
+		SendTarget::Everyone => Some("to everyone, as a broadcast".to_owned()),
+		SendTarget::EveryoneExcept(condition) => {
+			Some(format!("to everyone except {condition}, as a broadcast"))
+		}
+		_ => None,
 	}
 }
 
@@ -534,10 +550,10 @@ pub(crate) async fn launch(
 		));
 	};
 
-	if matches!(target, SendTarget::Everyone) && !broadcast {
+	if target.is_broadcast() && !broadcast {
 		return Err(rpc::Error::forbidden(
-			"this campaign goes to everyone: launch it with `broadcast: true`, once you have \
-			 checked that the person launching may send to everyone",
+			"this campaign goes to everyone, or everyone except some: launch it with `broadcast: \
+			 true`, once you have checked that the person launching may send to everyone",
 		));
 	}
 
@@ -589,7 +605,7 @@ pub(crate) async fn launch(
 			CampaignEventKind::Launched,
 			by,
 			i64::from(revision),
-			matches!(target, SendTarget::Everyone).then_some("to everyone, as a broadcast"),
+			broadcast_note(&target).as_deref(),
 		)
 		.await?;
 	}
