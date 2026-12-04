@@ -2,3 +2,4 @@
 # adds to it, with `[db] dialect = "postgres"` and `migrations = "migrations-postgres"`.
 20261101T143717_init
 20261101T182506_live_auth_sessions
+20261204T102055_sign_in_catch_up

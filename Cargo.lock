@@ -4455,6 +4455,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 name = "huddle"
 version = "0.4.0"
 dependencies = [
+ "chrono",
  "futures",
  "huddle_api",
  "huddle_db",
@@ -4465,6 +4466,7 @@ dependencies = [
  "leptoskit_rpc",
  "reqwest 0.12.28",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",

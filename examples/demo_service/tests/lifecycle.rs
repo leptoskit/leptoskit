@@ -1391,10 +1391,10 @@ fn current_format_starts_beside_same_day_previous_format() -> Result<()> {
 	server.terminate_within(SIGTERM_BUDGET);
 
 	let current_name = format!("{day}.f{GENERATION_FORMAT}");
-	assert_eq!(
-		generation_names(&root),
-		[previous_name, current_name.clone()]
-	);
+	// The names sort as text, so `f10` comes before `f9`.
+	let mut expected = vec![previous_name, current_name.clone()];
+	expected.sort();
+	assert_eq!(generation_names(&root), expected);
 	let current = Published::read(&root.join("gen").join(&current_name))?;
 	assert_eq!(current.format, GENERATION_FORMAT);
 	assert!(current.is_valid_for(&current_name, &Published::current_fingerprint()?));

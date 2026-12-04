@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "97b89122bac7551f727f7ff757d725521ab69e44b5de5a771947419a7ee0f49b",
+  "admin_schema_json": "2aa1b99ae8044ddeb58a0f8eaa0a52e9840a85609680f76bd48949f3ed2728a4",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -320,7 +320,7 @@ expression: snapshot
       "live_wakes_update"
     ],
     "objects": 312,
-    "sql_sha256": "8941c817ce6d7a392319d5d11ecd9a22a9ed1166f174e3f04c1ceaeed9034b88"
+    "sql_sha256": "14b8a434c32e84953337db54a70bae5d2b8a7dfbe3a1245d72632b37c7295529"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -401,8 +401,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "1802ba04e3c868bb1e5608a560357c0035b07cb227777f1ae8e67e2738c700f0",
-  "format": 9,
+  "fingerprint": "6791704ce1da026c82918c080706c01cb4c590be9edd7f111b59adbe6972b3ad",
+  "format": 10,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -719,6 +719,6 @@ expression: snapshot
       "live_wakes_update"
     ],
     "objects": 312,
-    "sql_sha256": "8941c817ce6d7a392319d5d11ecd9a22a9ed1166f174e3f04c1ceaeed9034b88"
+    "sql_sha256": "14b8a434c32e84953337db54a70bae5d2b8a7dfbe3a1245d72632b37c7295529"
   }
 }

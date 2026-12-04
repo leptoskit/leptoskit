@@ -25,9 +25,11 @@ leptoskit_rpc = { workspace = true, features = ["relay", "sqlite", "postgres"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+chrono = { workspace = true }
 futures = { workspace = true }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 reqwest = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
