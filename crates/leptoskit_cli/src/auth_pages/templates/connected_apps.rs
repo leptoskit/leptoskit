@@ -102,6 +102,12 @@ impl ConnectedApps {
 		View()
 			.class("gap-2 rounded-xl bg-slate-900 p-4")
 			.child(Text(app.app.name.clone()).class("font-semibold"))
+			.children(
+				app.app
+					.site
+					.as_ref()
+					.map(|site| Text(format!("From {site}")).class("text-sm text-slate-400")),
+			)
 			.child(Text(scopes.join(" ")).class("text-sm text-slate-300"))
 			.child(
 				Text(match app.last_used_at {

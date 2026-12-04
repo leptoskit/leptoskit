@@ -723,6 +723,18 @@
 						"null"
 					]
 				},
+				"client_document_hosts": {
+					"description": "The hosts those documents may be on, such as `claude.ai`, or\n`*.example.com` for every host under a domain. Any host when empty.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"client_documents": {
+					"description": "Lets apps name themselves by the URL of a metadata document that\ndescribes them, as MCP clients do, instead of registering first\n(Client ID Metadata Documents).",
+					"type": "boolean",
+					"default": false
+				},
 				"consent_page": {
 					"description": "The page that asks people whether an app may sign them in.",
 					"type": "string",

@@ -6459,6 +6459,7 @@ dependencies = [
  "leptoskit_reactive",
  "leptoskit_rpc",
  "p256",
+ "reqwest 0.12.28",
  "ring",
  "serde",
  "serde_json",

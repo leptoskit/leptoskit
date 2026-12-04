@@ -19,8 +19,10 @@
 //!   requests, the device flow for CLIs and TVs, apps acting as themselves
 //!   (`client_credentials`), tokens for one named server such as an MCP
 //!   server (RFC 8707), rotating refresh tokens with reuse detection,
-//!   `userinfo`, revocation, introspection, and RP-initiated logout. Apps authenticate with a secret, with
-//!   `private_key_jwt`, or not at all with PKCE.
+//!   `userinfo`, revocation, introspection, and RP-initiated logout. Apps
+//!   authenticate with a secret, with `private_key_jwt`, or not at all with
+//!   PKCE, and may name themselves by the URL of a metadata document, as MCP
+//!   clients do.
 //! - **Consent, headless:** `/oauth/authorize` sends people to your own consent
 //!   page, which reads the request and posts the answer as JSON. The `client`
 //!   feature has the same hooks on every platform, for consent, device codes,
@@ -57,6 +59,8 @@ mod config;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod device;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod documents;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod dpop;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod error;
@@ -92,6 +96,12 @@ pub use authorize::AuthorizeOutcome;
 pub use authorize::AuthorizeRequest;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use clients::ClientCredentials;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use documents::ClientDocuments;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use documents::FetchDocument;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use documents::Fetched;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use error::IdpError;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

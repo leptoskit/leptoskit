@@ -71,13 +71,17 @@ pub enum SigningAlgorithm {
 
 /// An app that may ask people to sign in with yours. Operators register
 /// them with `lk auth idp client add`; with the developer portal on, people
-/// register their own, which they alone see.
+/// register their own, which they alone see. With client documents on, an
+/// app may instead name itself by the URL of a document describing it, and
+/// is kept here the first time it asks.
 #[table(name = "clients", pack = "idp", index(owner_id))]
 #[policy(select, |client, cx| client.owner_id.eq(cx.setting::<leptoskit_auth::SignedIn>()))]
 pub struct Client {
 	pub id: Id<Self>,
-	/// The public identifier the app sends as `client_id`.
-	#[db(unique, max_len = 64)]
+	/// The public identifier the app sends as `client_id`: one the provider
+	/// made up, or the URL of the metadata document an app that names
+	/// itself by one is described by.
+	#[db(unique, max_len = 2048)]
 	pub client_id: String,
 	/// The app's name, as the consent screen shows it.
 	#[db(min_len = 1, max_len = 100)]
@@ -120,6 +124,9 @@ pub struct Client {
 	/// itself through dynamic registration (RFC 7591 and 7592).
 	#[db(unique, secret)]
 	pub registration_hash: Option<Vec<u8>>,
+	/// For an app that names itself by its metadata document's URL, when to
+	/// fetch the document again; `None` for an app registered here.
+	pub document_refresh_at: Option<Timestamp>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
