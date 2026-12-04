@@ -115,6 +115,10 @@ pub enum Element {
 	RowActions,
 	/// A small label on a row, such as "Primary" or "This device".
 	Badge,
+	/// One of a few choices, such as how to merge another account in.
+	Choice,
+	/// The choice made, in place of [`Element::Choice`].
+	ChoiceSelected,
 	/// A code to scan, such as the authenticator app's setup link.
 	QrCode,
 	/// A key or code to copy by hand, such as the authenticator app's setup
@@ -187,6 +191,8 @@ impl Element {
 		Self::RowDetail,
 		Self::RowActions,
 		Self::Badge,
+		Self::Choice,
+		Self::ChoiceSelected,
 		Self::QrCode,
 		Self::Secret,
 		Self::Codes,
@@ -208,6 +214,8 @@ impl Element {
 			Self::Card => "w-full max-w-[400px] flex-col",
 			Self::Page => "w-full max-w-[880px] flex-col md:flex-row",
 			Self::Header
+			| Self::Choice
+			| Self::ChoiceSelected
 			| Self::Sidebar
 			| Self::SidebarHeader
 			| Self::Field
@@ -344,6 +352,13 @@ impl Element {
 				 text-muted-foreground"
 			}
 			Self::QrCode => "h-48 w-48 bg-white",
+			Self::Choice => {
+				"gap-0.5 rounded-control border border-border px-4 py-3 cursor-pointer \
+				 hover:bg-muted"
+			}
+			Self::ChoiceSelected => {
+				"gap-0.5 rounded-control border border-primary bg-muted px-4 py-3 cursor-pointer"
+			}
 			Self::Secret => "font-mono text-sm font-medium tracking-wider text-card-foreground",
 			Self::Codes => "gap-x-6 gap-y-2 rounded-control border border-border bg-muted p-4",
 			Self::Avatar => {

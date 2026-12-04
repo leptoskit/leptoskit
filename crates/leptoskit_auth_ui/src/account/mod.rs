@@ -3,14 +3,17 @@
 //! adds.
 
 mod activity;
+mod connected;
 mod delete;
 mod devices;
 mod emails;
+mod merge;
 mod passkeys;
 mod password;
 #[cfg(test)]
 mod tests;
 mod two_step;
+mod wallets;
 
 use std::sync::Arc;
 
@@ -36,12 +39,15 @@ use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_query_with;
 
 use self::activity::ActivityState;
+use self::connected::ConnectedState;
 use self::delete::DeleteState;
 use self::devices::DevicesState;
 use self::emails::EmailsState;
+use self::merge::MergeState;
 use self::passkeys::PasskeysState;
 use self::password::PasswordState;
 use self::two_step::TwoStepState;
+use self::wallets::WalletsState;
 use crate::Element as Part;
 use crate::proof::Proof;
 use crate::screens;
@@ -49,7 +55,8 @@ use crate::use_appearance;
 use crate::use_messages;
 
 /// The account page, like Clerk's `<UserProfile />`: a Profile page with
-/// the person's email addresses, and a Security page with their password,
+/// the person's email addresses, connected accounts and wallets, and
+/// merging in another account of theirs, and a Security page with their password,
 /// passkeys, authenticator app and backup codes, where they're signed in,
 /// what happened lately, and deleting the account. Changes that
 /// need fresh proof ask for it ("Confirm it's you") and then go through.
@@ -70,20 +77,25 @@ use crate::use_messages;
 #[derive(Clone)]
 pub struct Account {
 	pages: Vec<AppPage>,
+	details: Option<Render>,
 	delete: bool,
 }
+
+/// Draws part of the page.
+type Render = Arc<dyn Fn() -> Element + Send + Sync>;
 
 /// A page the app adds after Profile and Security.
 #[derive(Clone)]
 struct AppPage {
 	label: String,
-	render: Arc<dyn Fn() -> Element + Send + Sync>,
+	render: Render,
 }
 
 impl Default for Account {
 	fn default() -> Self {
 		Self {
 			pages: Vec::new(),
+			details: None,
 			delete: true,
 		}
 	}
@@ -108,6 +120,15 @@ impl Account {
 			label: label.into(),
 			render: Arc::new(render),
 		});
+		self
+	}
+
+	/// Draws the app's own profile details, such as the person's name and
+	/// picture, at the top of the Profile page. They live in the app's own
+	/// tables, so the app reads and saves them.
+	#[must_use]
+	pub fn profile_details(mut self, render: impl Fn() -> Element + Send + Sync + 'static) -> Self {
+		self.details = Some(Arc::new(render));
 		self
 	}
 
@@ -154,7 +175,7 @@ impl Account {
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
 		let page = match showing {
-			PROFILE => state.profile(),
+			PROFILE => state.profile(self.details.as_ref()),
 			SECURITY => state.security(self.delete),
 			other => (self.pages[other - 2].render)(),
 		};
@@ -203,6 +224,9 @@ pub(crate) struct AccountState {
 	session: QueryHandle<Option<PublicSession>, ErrorResponse>,
 	proof: Proof,
 	emails: EmailsState,
+	merge: MergeState,
+	pub(super) connected: ConnectedState,
+	wallets: WalletsState,
 	password: PasswordState,
 	passkeys: PasskeysState,
 	two_step: TwoStepState,
@@ -228,11 +252,15 @@ impl AccountState {
 		let proof = Proof::new(mfa);
 		// Backup codes a new second factor brought, shown once.
 		let codes = RwSignal::new(None);
+		let emails = EmailsState::new(proof, on(PROFILE));
 
 		Self {
 			session,
 			proof,
-			emails: EmailsState::new(proof, on(PROFILE)),
+			emails,
+			merge: MergeState::new(proof, on(PROFILE)),
+			connected: ConnectedState::new(proof, &emails, on(PROFILE)),
+			wallets: WalletsState::new(proof, on(PROFILE)),
 			password: PasswordState::new(proof, mfa, on(SECURITY)),
 			passkeys: PasskeysState::new(proof, codes, on(SECURITY)),
 			two_step: TwoStepState::new(proof, mfa, codes),
@@ -283,10 +311,14 @@ impl AccountState {
 			.child(navigation)
 	}
 
-	fn profile(&self) -> Element {
+	fn profile(&self, details: Option<&Render>) -> Element {
 		View()
 			.class(use_appearance().class(Part::PageBody))
+			.children(self.merge.view())
+			.children(details.map(|details| details()))
 			.child(self.emails.view())
+			.children(self.connected.view())
+			.children(self.wallets.view())
 	}
 
 	fn security(&self, delete: bool) -> Element {

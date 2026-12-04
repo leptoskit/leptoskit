@@ -34,7 +34,7 @@
 
 **`Account`** is the account page, like Clerk's `<UserProfile />`:
 
-- **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to. They add another with a code sent to it, make a confirmed one primary, or remove one.
+- **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to; they add another with a code sent to it, make a confirmed one primary, or remove one. Then their connected accounts (Google, GitHub, any provider the server offers) to connect or disconnect, and their Solana wallets when the server takes them. When connecting finds another account of theirs, the page offers to merge it in, with or without its data. `Account::profile_details` adds the app's own name and picture fields at the top.
 - **Security:** their password (set, change or remove, when the server takes passwords); their passkeys, named, with when each was created and last used, to add, rename or remove; two-step verification, with an authenticator app set up from a QR code drawn on the device and backup codes shown once; then their active devices, each with its browser and version ("Chrome 131 on macOS"), where it was last used from, when it signed in and was last used, and a "This device" badge; signing out any of them, or every other one. Then their recent activity, newest first, and deleting the account once they type a phrase.
 - **Confirm it's you:** a change the server wants fresh proof for opens a dialog that offers the account's own factors (a passkey, the authenticator app, or a backup code), then goes through. When only a fresh sign-in will do, it says so.
 - **The app's own pages**, such as Billing, after Security, with `Account::new().page("Billing", billing)`.
@@ -50,7 +50,7 @@ Every screen draws with an `Appearance`:
 
 leptoskit's Tailwind compiler reads classes when a screen renders, on every platform, so a class an app passes at run time works without a build step scanning for it. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in light and dark, and a test keeps them there.
 
-Connected accounts, wallets, and profile details join the account page next, and then `SignIn`, `SecondStep`, and `UserButton`.
+`SignIn`, `SecondStep`, and `UserButton` come next.
 
 ## Use it
 
