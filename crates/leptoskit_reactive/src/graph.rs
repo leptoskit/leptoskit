@@ -445,7 +445,10 @@ fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
 }
 
 /// Records an edge between `source` and the active observer (if any).
-pub(crate) fn track_source(source: &dyn Source, any_source: impl FnOnce() -> AnySource) {
+///
+/// `any_source` is a trait object so that one copy of this function serves
+/// every signal and memo type.
+pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySource) {
 	if let Some(subscriber) = current_observer() {
 		let src_id = source.node_id();
 		if let Some(sub_id) = subscriber.node_id() {

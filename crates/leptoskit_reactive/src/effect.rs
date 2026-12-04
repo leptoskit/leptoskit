@@ -6,8 +6,6 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
-use parking_lot::Mutex;
-
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::graph;
@@ -26,6 +24,7 @@ use crate::owner::Owner;
 use crate::owner::arena_dispose;
 use crate::owner::arena_insert;
 use crate::owner::arena_is_alive;
+use crate::sync::Mutex;
 use crate::traits::Dispose;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

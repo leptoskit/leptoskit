@@ -16,13 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use parking_lot::RwLock;
-
 use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::id::OwnerId;
 use crate::id::SourceSite;
 use crate::id::TxId;
+use crate::sync::RwLock;
 
 /// Fast-path gate: false whenever no observer is installed.
 static OBSERVER_ACTIVE: AtomicBool = AtomicBool::new(false);

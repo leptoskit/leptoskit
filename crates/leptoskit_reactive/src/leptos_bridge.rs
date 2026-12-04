@@ -5,15 +5,11 @@
 //! transitional Leptos web / query integration — never by native Wasm guests).
 //! Removed completely once `leptoskit_web` replaces the Leptos DOM renderer.
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::LazyLock;
 use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use parking_lot::Mutex;
-use parking_lot::RwLock;
 use reactive_graph::graph::Observer as LeptosObserver;
 use reactive_graph::signal::ArcTrigger;
 use reactive_graph::traits::Notify;
@@ -27,6 +23,8 @@ use crate::graph::Source;
 use crate::graph::Subscriber;
 use crate::id::NodeId;
 use crate::id::NodeKind;
+use crate::sync::Mutex;
+use crate::sync::RwLock;
 
 struct BridgeSubscriber {
 	trigger: ArcTrigger,
@@ -74,41 +72,56 @@ impl Subscriber for BridgeSubscriber {
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {}
 }
 
-static BRIDGES: LazyLock<RwLock<HashMap<NodeId, Arc<BridgeSubscriber>>>> =
-	LazyLock::new(|| RwLock::new(HashMap::new()));
+/// The bridge subscriber of each tracked node, sorted by node id.
+///
+/// A sorted `Vec` rather than a hash map: node ids only grow, so a new entry
+/// almost always goes at the end, and a browser client then carries no
+/// hasher for it.
+static BRIDGES: RwLock<Vec<(NodeId, Arc<BridgeSubscriber>)>> = RwLock::new(Vec::new());
+
+/// Where `id`'s bridge is in `bridges`, or where it would go.
+fn position(bridges: &[(NodeId, Arc<BridgeSubscriber>)], id: NodeId) -> Result<usize, usize> {
+	bridges.binary_search_by_key(&id, |&(node, _)| node)
+}
 
 /// If a `reactive_graph` observer is currently active on this thread, subscribes
 /// it to changes on `source` via a cached per-node [`ArcTrigger`].
-pub(crate) fn track(source: &dyn Source, any_source: impl FnOnce() -> AnySource) {
+pub(crate) fn track(source: &dyn Source, any_source: &dyn Fn() -> AnySource) {
 	if LeptosObserver::get().is_none() {
 		return;
 	}
 
 	let id = source.node_id();
-	let existing = BRIDGES.read().get(&id).cloned();
+	let existing = {
+		let bridges = BRIDGES.read();
+		position(&bridges, id)
+			.ok()
+			.map(|index| Arc::clone(&bridges[index].1))
+	};
 	let bridge = if let Some(bridge) = existing {
 		bridge
 	} else {
 		let src = any_source();
-		let mut map = BRIDGES.write();
-		if map.len() >= 256 && map.len().is_power_of_two() {
-			map.retain(|_, entry| entry.source.strong_count() > 0);
+		let mut bridges = BRIDGES.write();
+		if bridges.len() >= 256 && bridges.len().is_power_of_two() {
+			bridges.retain(|(_, entry)| entry.source.strong_count() > 0);
 		}
-		if let Some(bridge) = map.get(&id).cloned() {
-			bridge
-		} else {
-			let bridge = Arc::new(BridgeSubscriber {
-				trigger: ArcTrigger::new(),
-				source: src.1,
-				last_notified_tx: AtomicU64::new(0),
-			});
-			let sub = AnySubscriber(
-				Arc::as_ptr(&bridge) as usize,
-				Arc::downgrade(&bridge) as Weak<dyn Subscriber + Send + Sync>,
-			);
-			source.add_subscriber(sub);
-			map.insert(id, Arc::clone(&bridge));
-			bridge
+		match position(&bridges, id) {
+			Ok(index) => Arc::clone(&bridges[index].1),
+			Err(index) => {
+				let bridge = Arc::new(BridgeSubscriber {
+					trigger: ArcTrigger::new(),
+					source: src.1,
+					last_notified_tx: AtomicU64::new(0),
+				});
+				let sub = AnySubscriber(
+					Arc::as_ptr(&bridge) as usize,
+					Arc::downgrade(&bridge) as Weak<dyn Subscriber + Send + Sync>,
+				);
+				source.add_subscriber(sub);
+				bridges.insert(index, (id, Arc::clone(&bridge)));
+				bridge
+			}
 		}
 	};
 
@@ -117,7 +130,10 @@ pub(crate) fn track(source: &dyn Source, any_source: impl FnOnce() -> AnySource)
 
 /// Removes the cached bridge subscriber for a disposed reactive node.
 pub(crate) fn remove(node: NodeId) {
-	BRIDGES.write().remove(&node);
+	let mut bridges = BRIDGES.write();
+	if let Ok(index) = position(&bridges, node) {
+		bridges.remove(index);
+	}
 }
 
 /// Fallback to `reactive_graph::owner::provide_context` when no

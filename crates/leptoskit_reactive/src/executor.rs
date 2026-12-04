@@ -15,10 +15,9 @@ use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 
-use parking_lot::RwLock;
-
 use crate::graph;
 use crate::owner::Owner;
+use crate::sync::RwLock;
 
 /// A boxed `Send` future spawned on a multi-threaded executor.
 pub type PinnedFuture<T = ()> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;

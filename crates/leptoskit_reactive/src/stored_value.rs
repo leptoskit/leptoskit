@@ -8,9 +8,6 @@ use std::mem;
 use std::panic::Location;
 use std::sync::Arc;
 
-use parking_lot::Mutex;
-use parking_lot::RwLock;
-
 use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::owner::ArenaKey;
@@ -21,6 +18,8 @@ use crate::owner::arena_insert;
 use crate::owner::arena_is_alive;
 use crate::owner::on_cleanup;
 use crate::owner::panic_use_after_dispose;
+use crate::sync::Mutex;
+use crate::sync::RwLock;
 use crate::traits::DefinedAt;
 use crate::traits::Dispose;
 use crate::traits::GetValue;

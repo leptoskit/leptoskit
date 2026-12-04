@@ -10,9 +10,6 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
-use parking_lot::Mutex;
-use parking_lot::RwLock;
-
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::graph;
@@ -23,6 +20,8 @@ use crate::id::SourceSite;
 use crate::observer;
 use crate::observer::DisposalRecord;
 use crate::observer::UseAfterDisposeReport;
+use crate::sync::Mutex;
+use crate::sync::RwLock;
 
 /// Number of recent disposal tombstones retained for use-after-dispose
 /// forensics.
@@ -190,6 +189,16 @@ pub(crate) fn arena_insert<T: Send + Sync + 'static>(
 	kind: NodeKind,
 	defined_at: Option<&'static Location<'static>>,
 	value: Arc<T>,
+) -> ArenaKey {
+	insert_any(node, kind, defined_at, value)
+}
+
+/// [`arena_insert`] for any value: one copy serves every node type.
+fn insert_any(
+	node: NodeId,
+	kind: NodeKind,
+	defined_at: Option<&'static Location<'static>>,
+	value: Arc<dyn Any + Send + Sync>,
 ) -> ArenaKey {
 	let owner = Owner::current();
 	let owner_meta = owner.as_ref().map(|o| (o.id(), o.defined_at()));
