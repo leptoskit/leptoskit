@@ -87,6 +87,10 @@ impl Host for Bytes {
 ///
 /// A struct literal without `..`, so a new prop does not compile until it
 /// is set here, and so crosses the wire in these tests.
+#[expect(
+	clippy::too_many_lines,
+	reason = "exhaustive NativeProps literal covers every wire-serialized field"
+)]
 fn every_prop() -> NativeProps {
 	let mut rive = leptoskit_rive::Playback::new(
 		leptoskit_rive::Asset::new(b"RIVE\x07\x00\x00\x00scene").expect("a Rive header"),
@@ -182,6 +186,10 @@ fn every_prop() -> NativeProps {
 			value: Some("Ifiok".into()),
 			checked: Some(true),
 			radio_group: Some(RadioGroup::new("class").expect("a radio group")),
+			select_options: Some(vec![
+				crate::SelectOption::new("us", "United States").group("Americas"),
+				crate::SelectOption::new("eu", "Europe").disabled(true),
+			]),
 			slider: Some(SliderState::new(0.0, 10.0, 2.5, Some(0.5)).expect("a slider")),
 			progress: Some(Progress::Determinate(
 				ProgressValue::new(0.375).expect("a progress value"),
@@ -664,7 +672,10 @@ fn every_kind_has_the_code_both_sides_read() {
 			| NativeKind::LivePhoto
 			| NativeKind::Modal
 			| NativeKind::Popover
-			| NativeKind::CanvistEditor => {}
+			| NativeKind::CanvistEditor
+			| NativeKind::Form
+			| NativeKind::HiddenInput
+			| NativeKind::Select => {}
 			NativeKind::Custom(name) => panic!("custom widget `{name}` has a code"),
 		}
 	}

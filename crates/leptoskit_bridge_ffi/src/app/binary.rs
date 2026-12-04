@@ -521,6 +521,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		submit_label,
 		checked,
 		radio_group,
+		select_options,
 		slider,
 		progress,
 		running,
@@ -552,6 +553,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		|| submit_label.is_some()
 		|| checked.is_some()
 		|| radio_group.is_some()
+		|| select_options.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| running.is_some()

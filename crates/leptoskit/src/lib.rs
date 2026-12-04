@@ -720,6 +720,7 @@ pub mod prelude {
 	pub use leptoskit_native::Placement;
 	pub use leptoskit_native::Reveal;
 	pub use leptoskit_native::ScrollAlign;
+	pub use leptoskit_native::SelectOption;
 	pub use leptoskit_native::components::*;
 	pub use leptoskit_native::motion::Easing;
 	pub use leptoskit_native::motion::Inset;

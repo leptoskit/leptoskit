@@ -1326,6 +1326,10 @@ mod browser {
 						&& area.value() != *val
 					{
 						area.set_value(val);
+					} else if let Some(select) = el.dyn_ref::<web_sys::HtmlSelectElement>()
+						&& select.value() != *val
+					{
+						select.set_value(val);
 					}
 				}
 				"checked" => {
@@ -1373,6 +1377,7 @@ mod browser {
 	const MODAL: u16 = 1 << 9;
 	const POPOVER: u16 = 1 << 10;
 	const FORM_SUBMIT: u16 = 1 << 11;
+	const SELECT_CHANGE: u16 = 1 << 12;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1422,6 +1427,7 @@ mod browser {
 					| NativeKind::Switch
 					| NativeKind::Slider,
 				) => shape |= CONTROL_INPUT,
+				Some(NativeKind::Select) => shape |= SELECT_CHANGE,
 				_ => {}
 			}
 		}
@@ -1540,8 +1546,40 @@ mod browser {
 				}),
 			);
 		}
+		if shape & (TEXT_INPUT | CONTROL_INPUT | SELECT_CHANGE | SCROLL | FORM_SUBMIT) != 0 {
+			attach_control_listeners(&target, shape, &state, &mut attached);
+		}
+		if shape & (MODAL | POPOVER) != 0 {
+			attach_overlay_listeners(&target, shape, &state, &mut attached);
+		}
+
+		Listeners {
+			shape,
+			state: Some(state),
+			handles: attached,
+		}
+	}
+
+	fn attach_control_listeners(
+		target: &web_sys::EventTarget,
+		shape: u16,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
 		if shape & TEXT_INPUT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"input",
 				Box::new(move |ev: web_sys::Event| {
@@ -1551,7 +1589,7 @@ mod browser {
 			);
 		}
 		if shape & CONTROL_INPUT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"input",
 				Box::new(move |ev: web_sys::Event| {
@@ -1563,8 +1601,18 @@ mod browser {
 				}),
 			);
 		}
+		if shape & SELECT_CHANGE != 0 {
+			let state = Rc::clone(state);
+			register(
+				"change",
+				Box::new(move |ev: web_sys::Event| {
+					let chain = state.borrow().control_chain.clone();
+					handle_browser_select_change(&chain, &ev);
+				}),
+			);
+		}
 		if shape & SCROLL != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"scroll",
 				Box::new(move |ev: web_sys::Event| {
@@ -1591,7 +1639,7 @@ mod browser {
 			);
 		}
 		if shape & FORM_SUBMIT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"submit",
 				Box::new(move |ev: web_sys::Event| {
@@ -1610,15 +1658,6 @@ mod browser {
 					}
 				}),
 			);
-		}
-		if shape & (MODAL | POPOVER) != 0 {
-			attach_overlay_listeners(&target, shape, &state, &mut attached);
-		}
-
-		Listeners {
-			shape,
-			state: Some(state),
-			handles: attached,
 		}
 	}
 
@@ -1815,6 +1854,29 @@ mod browser {
 			&& input.value() != committed
 		{
 			input.set_value(&committed);
+		}
+		ev.stop_propagation();
+	}
+
+	fn handle_browser_select_change(control_chain: &[Handlers], ev: &web_sys::Event) {
+		let Some(select) = ev
+			.target()
+			.and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+		else {
+			return;
+		};
+		let native = NativeEvent::Change {
+			value: select.value(),
+		};
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+				break;
+			}
+		}
+		if let Some(committed) = select.get_attribute("data-lk-value")
+			&& select.value() != committed
+		{
+			select.set_value(&committed);
 		}
 		ev.stop_propagation();
 	}

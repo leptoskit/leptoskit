@@ -83,6 +83,16 @@ pub fn Pressable(label: impl Into<String>) -> Element {
 	Element::new(NativeKind::Pressable).accessibility_label(label)
 }
 
+/// A controlled dropdown/picker selection control (`<select>` on web, native
+/// picker on desktop, mobile, and terminal). Populate choices with
+/// [`Element::option`], [`Element::option_item`], or [`Element::options`],
+/// select the current value with [`Element::value`], and handle selections
+/// with [`Element::on_change`].
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn Select() -> Element {
+	sized(NativeKind::Select, 180.0, 28.0)
+}
+
 tag!(Switch => Switch(false));
 tag!(Checkbox => Checkbox(false));
 tag!(Radio => sized(NativeKind::Radio, 20.0, 20.0).checked(false));
@@ -91,3 +101,4 @@ tag!(LinearProgressIndicator => LinearProgressIndicator(Progress::default()));
 tag!(ActivityIndicator => ActivityIndicator(true));
 tag!(PasswordInput => PasswordInput());
 tag!(Pressable => Element::new(NativeKind::Pressable));
+tag!(Select => Select());

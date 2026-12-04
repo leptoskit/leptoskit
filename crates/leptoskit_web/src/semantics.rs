@@ -352,6 +352,7 @@ fn labelled_field(element: &Element) -> Option<(&str, &str)> {
 			| NativeKind::Checkbox
 			| NativeKind::Radio
 			| NativeKind::Slider
+			| NativeKind::Select
 	) {
 		return None;
 	}

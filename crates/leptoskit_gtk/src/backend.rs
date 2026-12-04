@@ -1003,6 +1003,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Popover
 			| NativeKind::Form
 			| NativeKind::HiddenInput
+			| NativeKind::Select
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video
