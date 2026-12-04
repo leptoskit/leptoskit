@@ -60,7 +60,11 @@ Every screen draws with an `Appearance`:
 
 leptoskit's Tailwind compiler reads classes when a screen renders, on every platform, so a class an app passes at run time works without a build step scanning for it. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in light and dark, and a test keeps them there.
 
-`UserButton` comes next.
+**`UserButton`** is the signed-in person's picture, or their initials, like Clerk's `<UserButton />`:
+
+- **A menu** with their name and primary address at the top, then "Manage account", the app's own entries (`.item("Billing", go_to_billing)` or `.link("Help", url)`), and "Sign out".
+- **"Manage account"** opens `Account` in a dialog, with the app's pages and profile details, or runs the app's own `.manage_account(..)`, such as going to a settings route, which reads better on a phone.
+- **The app's** name and picture for the person, with `.name(..)` and `.picture(..)`, since they live in the app's tables; `.show_name(true)` shows the name beside the picture. It shows nothing while no one is signed in.
 
 ## Use it
 
@@ -84,11 +88,12 @@ let appearance = Appearance::default()
 leptoskit_auth_ui::provide(appearance);
 ```
 
-Then draw the sign-in screen, and the account page wherever the app keeps its settings:
+Then draw the sign-in screen, the account page wherever the app keeps its settings, and the user button in the app's header:
 
 ```rust
 use leptoskit_auth_ui::Account;
 use leptoskit_auth_ui::SignIn;
+use leptoskit_auth_ui::UserButton;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 
@@ -98,6 +103,10 @@ fn sign_in() -> Element {
 
 fn settings() -> Element {
     Account::new().into_view()
+}
+
+fn header() -> Element {
+    UserButton::new().name("Ada Lovelace").into_view()
 }
 ```
 

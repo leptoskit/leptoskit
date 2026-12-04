@@ -17,6 +17,7 @@ use crate::Appearance;
 use crate::account::AccountState;
 use crate::provide_appearance;
 use crate::sign_in::SignInState;
+use crate::user_button::UserButtonState;
 
 /// What the screens share.
 #[derive(Clone)]
@@ -24,6 +25,7 @@ struct Screens {
 	owner: Owner,
 	account: RwSignal<Option<AccountState>>,
 	sign_in: RwSignal<Option<SignInState>>,
+	user_button: RwSignal<Option<UserButtonState>>,
 }
 
 /// Gets the screens ready, in the reactive owner that holds the app's
@@ -45,6 +47,7 @@ pub fn provide(appearance: Appearance) {
 		owner,
 		account: RwSignal::new(None),
 		sign_in: RwSignal::new(None),
+		user_button: RwSignal::new(None),
 	});
 }
 
@@ -74,5 +77,18 @@ pub(crate) fn sign_in() -> SignInState {
 	}
 	let state = screens.owner.with(SignInState::new);
 	screens.sign_in.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The user button's state, made the first time it's shown.
+pub(crate) fn user_button() -> UserButtonState {
+	let screens = screens();
+	if let Some(state) = screens.user_button.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(UserButtonState::new);
+	screens
+		.user_button
+		.update_untracked(|slot| *slot = Some(state));
 	state
 }

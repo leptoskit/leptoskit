@@ -141,7 +141,7 @@ impl Account {
 		self
 	}
 
-	fn render(&self) -> Element {
+	pub(crate) fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let state = screens::account();
