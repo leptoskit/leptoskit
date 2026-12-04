@@ -412,6 +412,10 @@ fn describe(text: &mut String, client: &ClientInfo) {
 	if client.self_registered {
 		let _ = writeln!(text, "  registered itself (dynamic registration)");
 	}
+
+	if client.from_document {
+		let _ = writeln!(text, "  signs in by its document's URL (client documents)");
+	}
 }
 
 #[cfg(test)]
@@ -454,6 +458,7 @@ mod tests {
 			introspection: true,
 			dpop_bound: false,
 			self_registered: false,
+			from_document: false,
 			created_at: chrono::DateTime::default(),
 		}
 	}
@@ -647,13 +652,16 @@ mod tests {
 		let mut bound = client("Two");
 		bound.dpop_bound = true;
 		bound.self_registered = true;
+		let mut fetched = client("https://editor.example/oauth/client.json");
+		fetched.from_document = true;
 		let (text, _) = render(&ClientCommandOutput::Listed {
-			clients: vec![client("One"), bound],
+			clients: vec![client("One"), bound, fetched],
 		});
 		assert!(text.contains("One\n") && text.contains("\nTwo\n"), "{text}");
 		assert!(text.contains("post-logout redirects"), "{text}");
 		assert!(text.contains("bound to its key with DPoP"), "{text}");
 		assert!(text.contains("registered itself"), "{text}");
+		assert!(text.contains("signs in by its document's URL"), "{text}");
 
 		let (text, _) = render(&ClientCommandOutput::Listed {
 			clients: Vec::new(),

@@ -95,6 +95,8 @@ device_page = "/device" # where people enter a CLI's or a TV's code
 | `dpop`                   | `false`    | Lets apps bind their tokens to a key they hold, so a stolen token is useless without it.           |
 | `dynamic_registration`   | `false`    | Lets apps register themselves at `/oauth/register`.                                                |
 | `registration_token_env` | none       | The environment variable holding the token apps must send to register. Without it, anyone may.     |
+| `client_documents`       | `false`    | Lets apps sign in by the URL of a document describing them, as MCP clients do.                     |
+| `client_document_hosts`  | any        | The hosts those documents may be on, such as `claude.ai` or `*.example.com`.                       |
 
 Build the provider next to `Auth`, add its routes inside the session layer, and its own layer outside it:
 
@@ -331,7 +333,7 @@ That's how an MCP client such as Claude finds where to sign in, as the [MCP auth
 
 1. It reads the server's protected resource metadata (RFC 9728), which `idp.layer()` serves. The metadata names your site as the authorization server and lists your scopes.
 2. It discovers your provider at `/.well-known/oauth-authorization-server`.
-3. It signs the person in with PKCE and `resource=https://notes.example/mcp`, and calls the server with the token it gets.
+3. It signs the person in with PKCE and `resource=https://notes.example/mcp`, and calls the server with the token it gets. Nobody has to register it first when [it names itself by a URL](#let-apps-sign-in-by-url), as Claude and VS Code do.
 
 The handler runs as the person who consented, so `SignedIn`, `auth::current_session()` and your policies work as in any other route. The token itself is in the request's extensions, for checking scopes:
 
@@ -433,6 +435,38 @@ The answer holds the new `client_id`, a `client_secret` unless the app asked for
 - Without `scope`, it gets `openid profile email`. Without `id_token_signed_response_alg`, its ID tokens are RS256 if the server has an RSA key, as OpenID Connect makes the default, and ES256 otherwise.
 - Taking scopes away in a change takes them from everyone who connected it, and changing how it authenticates ends its sign-ins. Deleting it disconnects it from everyone.
 
+## Let apps sign in by URL
+
+An MCP client can't be registered by hand with every server someone points it at. Instead it publishes a document describing itself, and sends that document's URL as its `client_id` (Client ID Metadata Documents, the way the [MCP authorization spec](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) prefers):
+
+```toml
+[auth.idp]
+client_documents = true
+client_document_hosts = [
+	"claude.ai",
+	"*.example.com",
+] # optional: only apps from these hosts
+```
+
+```json
+{
+	"client_id": "https://editor.example/oauth/client.json",
+	"client_name": "Editor",
+	"redirect_uris": ["http://127.0.0.1/callback"],
+	"grant_types": ["authorization_code", "refresh_token"],
+	"token_endpoint_auth_method": "none"
+}
+```
+
+Discovery says `client_id_metadata_document_supported`, so clients know to. The first time an app asks, the provider fetches its document, checks it, and keeps it as an app of its own, so the people who connect it, their grants and their pairwise `sub` carry on as with any other. It fetches the document again once it's stale: after its `Cache-Control` says, between five minutes and a day, or an hour when it doesn't. A new name, new addresses or new keys apply from then; scopes it no longer lists leave everyone's grants, and a change in how it authenticates ends its sign-ins.
+
+- The `client_id` is an `https` URL written the one way the URL standard writes it: a lowercase host, no default port, no `.` or `..`, no fragment, no user. It must match the document's own `client_id` exactly. A provider on `localhost` also takes `http` ones on this machine, for development.
+- The document can't hold a secret. The app is public, with PKCE, or proves itself with `private_key_jwt` and keys in `jwks` or at `jwks_uri`.
+- It may ask for the code and device grants. It can't act as itself (`client_credentials`), since nobody here registered it, and it can't introspect tokens. It may ask for the scopes it lists in `scope` that you offer, or any you offer when it lists none.
+- People always consent to it. Your consent page gets the document's host in `app.site`, all that vouches for the name, and `returns_to_device` when the app sends people back to a loopback address or an app scheme, where any app on their device could be listening: the generated page shows both.
+- A document that can't be fetched or used stops the sign-in on the provider's own error page, saying why, rather than sending anyone back to an address the document named.
+- The provider fetches only from public addresses: it resolves the name itself and connects to its public addresses alone, so a document can't point it at your own network, including through DNS that changes its answer. It follows no redirects, uses no proxy, reads at most 5 KB of a document and 64 KB of keys, and gives up after five seconds. To fetch through your own egress proxy instead, give the builder a fetcher: `ClientDocuments::from_anywhere().fetch_with(…)`.
+
 ## Use your site's sign-in for an admin app
 
 Sooner or later you build a second app of your own — a moderation panel, an internal dashboard — that only some of your people may open. It needs sessions of its own, but it shouldn't have its own passwords or its own copy of your accounts: it should send people to your main site to sign in, and only let them in if the main site says they may.
@@ -515,5 +549,6 @@ Every other way to sign in is off: its routes answer 404, and the sign-in pages 
 
 - PKCE is required for every app, including confidential ones. Some older libraries, and the OpenID Foundation's basic certification tests, sign in without it; those can't use your provider yet.
 - A request names one `resource`; RFC 8707 also lets a token be for several servers at once.
+- An app that signs in by URL shows no logo, and the provider has no block list for one: removing it with `leptoskit auth idp client remove` lets it back in, with new pairwise subjects, the next time it asks, unless `client_document_hosts` leaves its host out.
 - Binding an authorization code to a DPoP key at `/oauth/authorize` (`dpop_jkt`) and server-provided DPoP nonces.
 - The generated CLI keeps its tokens in a file in your config directory, not in the operating system's keychain.

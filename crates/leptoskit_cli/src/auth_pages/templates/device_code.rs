@@ -152,6 +152,13 @@ impl DeviceCode {
 				))
 				.class("font-semibold"),
 			)
+			.children(
+				request
+					.app
+					.site
+					.as_ref()
+					.map(|site| Text(format!("From {site}")).class("text-sm text-slate-400")),
+			)
 			.child(Text("It will be able to:").class("text-sm font-semibold"))
 			.child(scopes)
 			.children(

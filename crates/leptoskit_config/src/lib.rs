@@ -3783,6 +3783,7 @@ impl AuthConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AuthIdpConfig {
 	/// The issuer other apps discover the provider at, such as
 	/// `https://myapp.com`. Defaults to `auth.origin`.
@@ -3834,6 +3835,14 @@ pub struct AuthIdpConfig {
 	/// register, at most 10 apps an hour from one address.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub registration_token_env: Option<String>,
+	/// Lets apps name themselves by the URL of a metadata document that
+	/// describes them, as MCP clients do, instead of registering first
+	/// (Client ID Metadata Documents).
+	pub client_documents: bool,
+	/// The hosts those documents may be on, such as `claude.ai`, or
+	/// `*.example.com` for every host under a domain. Any host when empty.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub client_document_hosts: Vec<String>,
 }
 
 impl Default for AuthIdpConfig {
@@ -3856,6 +3865,8 @@ impl Default for AuthIdpConfig {
 			dpop: false,
 			dynamic_registration: false,
 			registration_token_env: None,
+			client_documents: false,
+			client_document_hosts: Vec::new(),
 		}
 	}
 }
@@ -3893,6 +3904,10 @@ impl AuthIdpConfig {
 			}
 
 			_ => {}
+		}
+
+		if !self.client_document_hosts.is_empty() && !self.client_documents {
+			return Some("auth.idp.client_document_hosts needs client_documents = true".to_owned());
 		}
 
 		let bounds = [

@@ -16,6 +16,7 @@ use leptoskit_db::Timestamp;
 use leptoskit_rpc::Scopes;
 use serde_json::Value;
 
+use crate::ClientDocuments;
 use crate::GrantType;
 use crate::IdpError;
 use crate::Result;
@@ -68,6 +69,8 @@ pub(crate) struct Inner {
 	pub dpop: bool,
 	/// Whether apps may register themselves (RFC 7591), and how.
 	pub registration: Option<Registration>,
+	/// Whether apps may name themselves by their metadata document's URL.
+	pub documents: Option<crate::documents::Documents>,
 	/// Public keys by key ID, with when each leaves the key set: they never
 	/// change, so once read they're kept.
 	pub verifying_keys: Mutex<HashMap<String, (PublicKey, Timestamp)>>,
@@ -94,6 +97,7 @@ impl Idp {
 			developer_portal: None,
 			dpop: false,
 			registration: None,
+			documents: None,
 		}
 	}
 
@@ -178,6 +182,10 @@ impl Idp {
 
 		if self.inner.registration.is_some() {
 			document["registration_endpoint"] = endpoint("/oauth/register").into();
+		}
+
+		if self.inner.documents.is_some() {
+			document["client_id_metadata_document_supported"] = true.into();
 		}
 
 		// The servers its tokens are for (RFC 9728 §4): its own API, when its
@@ -284,6 +292,7 @@ pub struct IdpBuilder {
 	developer_portal: Option<Portal>,
 	dpop: bool,
 	registration: Option<Registration>,
+	documents: Option<ClientDocuments>,
 }
 
 impl std::fmt::Debug for IdpBuilder {
@@ -427,6 +436,18 @@ impl IdpBuilder {
 		self
 	}
 
+	/// Lets apps name themselves by the URL of a metadata document that
+	/// describes them (Client ID Metadata Documents), as MCP clients do: an
+	/// app sends `client_id=https://app.example/client.json`, and the
+	/// provider fetches that document instead of anyone registering the app.
+	/// Such apps are never first-party, can't act as themselves or
+	/// introspect tokens, and always ask for consent, which names the host
+	/// their document is on. Off by default.
+	pub fn client_documents(mut self, documents: ClientDocuments) -> Self {
+		self.documents = Some(documents);
+		self
+	}
+
 	/// The configured provider.
 	///
 	/// # Errors
@@ -523,6 +544,11 @@ impl IdpBuilder {
 			));
 		}
 
+		let documents = self
+			.documents
+			.map(|documents| crate::documents::Documents::new(documents, &issuer))
+			.transpose()?;
+
 		Ok(Idp {
 			inner: Arc::new(Inner {
 				db: self.db,
@@ -541,6 +567,7 @@ impl IdpBuilder {
 				developer_portal: self.developer_portal,
 				dpop: self.dpop,
 				registration: self.registration,
+				documents,
 				verifying_keys: Mutex::new(HashMap::new()),
 			}),
 		})

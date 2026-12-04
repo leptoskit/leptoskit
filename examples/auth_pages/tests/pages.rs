@@ -184,6 +184,7 @@ fn partner() -> leptoskit::idp::AppInfo {
 	leptoskit::idp::AppInfo {
 		client_id: "partner".into(),
 		name: "Partner".into(),
+		site: None,
 	}
 }
 
@@ -195,6 +196,26 @@ fn seed_consent(cache: &QueryClient) {
 			app: partner(),
 			scopes: scopes(),
 			redirect_host: "partner.example".into(),
+			returns_to_device: false,
+		},
+	);
+}
+
+/// A desktop app that names itself by its document's URL, and goes back to
+/// a loopback address.
+fn seed_desktop_consent(cache: &QueryClient) {
+	cache.set_query_data(
+		&client::consent(),
+		"handle".into(),
+		leptoskit::idp::ConsentRequest {
+			app: leptoskit::idp::AppInfo {
+				client_id: "https://editor.example/oauth/client.json".into(),
+				name: "Editor".into(),
+				site: Some("editor.example".into()),
+			},
+			scopes: scopes(),
+			redirect_host: "127.0.0.1".into(),
+			returns_to_device: true,
 		},
 	);
 }
@@ -218,6 +239,8 @@ async fn the_consent_screen_shows_the_app_and_takes_an_answer() {
 			assert!(shown.has("Sign you in with your account."));
 			assert!(shown.has("• notes:read"), "{}", shown.text());
 			assert!(shown.has("partner.example"));
+			assert!(!shown.has("From "), "{}", shown.text());
+			assert!(!shown.has("pretending"), "{}", shown.text());
 
 			shown.tap(&Finder::text("Allow")).await;
 			assert!(shown.has(ALERT), "{}", shown.text());
@@ -226,6 +249,31 @@ async fn the_consent_screen_shows_the_app_and_takes_an_answer() {
 			// Nothing came back from a server, so nothing navigated.
 			assert!(shown.visited.lock().unwrap().is_empty());
 		}
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn an_app_named_by_its_url_shows_its_host_and_a_caution() {
+	local(|| async {
+		let shown = show(Some(true), seed_desktop_consent, true, |_| {
+			route_consent::page(&route_consent::Consent {
+				request: Some("handle".into()),
+			})
+		})
+		.await;
+
+		assert!(
+			shown.has("Editor wants to use your account"),
+			"{}",
+			shown.text()
+		);
+		assert!(shown.has("From editor.example"), "{}", shown.text());
+		assert!(
+			shown.has("Only allow this if you just started signing in from Editor"),
+			"{}",
+			shown.text()
+		);
 	})
 	.await;
 }
@@ -376,6 +424,7 @@ async fn connected_apps_are_listed_and_can_be_disconnected() {
 								app: leptoskit::idp::AppInfo {
 									client_id: "cli".into(),
 									name: "Notes CLI".into(),
+									site: None,
 								},
 								scopes: scopes(),
 								connected_at: now,
@@ -445,6 +494,7 @@ async fn the_portal_lists_apps_and_registers_more() {
 				introspection: false,
 				dpop_bound: false,
 				self_registered: false,
+				from_document: false,
 				created_at: chrono::Utc::now(),
 			};
 			let mut shown = show(

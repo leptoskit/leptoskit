@@ -24,6 +24,8 @@ leptoskit_query = { workspace = true, optional = true }
 leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
+# Fetches the metadata documents of apps that name themselves by a URL.
+reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
 ring = { version = "0.17", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -31,6 +33,7 @@ serde_urlencoded = { version = "0.7", optional = true }
 sha2 = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["net", "time"] }
 tower = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
@@ -62,9 +65,11 @@ server = [
 	"dep:leptoskit_config",
 	"dep:leptoskit_rpc",
 	"dep:p256",
+	"dep:reqwest",
 	"dep:ring",
 	"dep:sha2",
 	"dep:subtle",
+	"dep:tokio",
 	"dep:url",
 	"dep:uuid",
 	"leptoskit_auth/server",
