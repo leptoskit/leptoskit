@@ -13,3 +13,4 @@ textbox "Email address" [required=true] description="We'll email you a code. If 
 text "We'll email you a code. If you're new, this creates your account."
 button "Continue"
 button "Sign in with a passkey"
+button "Sign in with a password"

@@ -757,6 +757,33 @@ pub trait Messages: Send + Sync + 'static {
 			_ => self.passkey_failed(error),
 		}
 	}
+	fn sign_in_with_password(&self) -> String {
+		"Sign in with a password".to_owned()
+	}
+	fn email_code_instead(&self) -> String {
+		"Email me a code instead".to_owned()
+	}
+	fn forgot_password(&self) -> String {
+		"Forgot your password?".to_owned()
+	}
+	fn enter_password(&self) -> String {
+		"Enter your password.".to_owned()
+	}
+	fn reset_password_title(&self) -> String {
+		"Reset your password".to_owned()
+	}
+	fn reset_code_sent(&self, email: &str) -> String {
+		format!("We sent a code to {email}. Enter it with a new password.")
+	}
+	fn save_and_sign_in(&self) -> String {
+		"Save and sign in".to_owned()
+	}
+	fn saving(&self) -> String {
+		"Saving…".to_owned()
+	}
+	fn back_to_sign_in(&self) -> String {
+		"Back to signing in".to_owned()
+	}
 	/// A link under the card.
 	fn footer_link(&self, link: FooterLink) -> String {
 		match link {

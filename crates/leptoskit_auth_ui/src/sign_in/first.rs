@@ -15,6 +15,8 @@ use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
+use leptoskit_native::components::Image;
+use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -28,6 +30,7 @@ use super::looks_like_email;
 use super::show_outcome;
 use crate::Element as Part;
 use crate::ProviderPlacement;
+use crate::marks;
 use crate::parts::on_enter;
 use crate::use_appearance;
 use crate::use_messages;
@@ -145,17 +148,15 @@ impl SignInState {
 			let id = provider.id.clone();
 			let redirect_to = redirect_to.cloned();
 			let label = messages.continue_with(&provider.name);
-			buttons.push(
-				Button(if icons {
-					provider.name.clone()
-				} else {
-					label.clone()
-				})
-				.aria_label(label)
-				.enabled(!starting)
-				.on_press(move || this.continue_with(id.clone(), redirect_to.clone()))
-				.class(appearance.class(Part::ProviderButton)),
-			);
+			buttons.push(provider_button(
+				label.clone(),
+				marks::mark(&provider.id),
+				if icons { provider.name } else { label },
+				icons,
+				!starting,
+				false,
+				move || this.continue_with(id.clone(), redirect_to.clone()),
+			));
 		}
 
 		for app in apps {
@@ -165,18 +166,18 @@ impl SignInState {
 			} else {
 				messages.sign_in_with_wallet(&app.name)
 			};
-			buttons.push(
-				Button(if icons && !signing {
-					app.name.clone()
-				} else {
-					label.clone()
-				})
-				.aria_label(label)
-				.enabled(!signing)
-				.aria_busy(signing)
-				.on_press(move || this.sign_in_with_wallet(name.clone()))
-				.class(appearance.class(Part::ProviderButton)),
-			);
+			// A wallet app brings its own icon, as a data URL.
+			let icon = (!app.icon.is_empty())
+				.then(|| Image(app.icon.clone()).class(appearance.class(Part::ProviderIcon)));
+			buttons.push(provider_button(
+				label.clone(),
+				icon,
+				if icons && !signing { app.name } else { label },
+				icons,
+				!signing,
+				signing,
+				move || this.sign_in_with_wallet(name.clone()),
+			));
 		}
 
 		let list = if icons {
@@ -195,7 +196,7 @@ impl SignInState {
 	}
 
 	/// "Sign in with a passkey", and why it didn't work when the person
-	/// asked.
+	/// asked, and "Sign in with a password" when the server takes them.
 	fn passkey_way(&self) -> Vec<Element> {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -215,6 +216,11 @@ impl SignInState {
 			.class(appearance.class(Part::LinkButton)),
 		];
 
+		way.extend(self.passwords().map(|_| {
+			Button(messages.sign_in_with_password())
+				.on_press(move || this.use_password(true))
+				.class(appearance.class(Part::LinkButton))
+		}));
 		way.extend(self.passkey.error().filter(|_| asked).map(|error| {
 			Alert(messages.passkey_failed(&error)).class(appearance.class(Part::Alert))
 		}));
@@ -339,6 +345,29 @@ impl SignInState {
 			}),
 		);
 	}
+}
+
+/// One way in: its mark, when there is one, and its words, unless the
+/// row shows only marks. `label` is what a screen reader says.
+fn provider_button(
+	label: String,
+	mark: Option<Element>,
+	words: String,
+	icons: bool,
+	enabled: bool,
+	busy: bool,
+	press: impl Fn() + Send + Sync + 'static,
+) -> Element {
+	let appearance = use_appearance();
+	let words = (!icons || mark.is_none()).then(|| Text(words));
+
+	Pressable(label)
+		.enabled(enabled)
+		.aria_busy(busy)
+		.on_press(press)
+		.class(appearance.class(Part::ProviderButton))
+		.children(mark)
+		.children(words)
 }
 
 /// "or", between the providers and the address.

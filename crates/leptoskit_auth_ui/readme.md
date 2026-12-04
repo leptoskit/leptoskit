@@ -35,8 +35,9 @@
 **`SignIn`** is the sign-in screen, like Clerk's `<SignIn />`:
 
 - **An email address, then the code emailed to it.** The same steps sign up an address that has no account yet, so there's no separate sign-up screen. The code field offers the code from the email where the system can, and too many attempts count down on the button ("Try again in 30 s") instead of failing again.
-- **"Continue with Google"** and a button for every provider the server set up, above the address or below it as the `Layout` says, as buttons with words or, past three, a row. Coming back, the screen says how it ended, and when the provider's address belongs to another account it offers to sign in to that one or make a separate account.
-- **A passkey**, from its button or, in a browser that offers them, from the email field's suggestions as soon as the screen opens. **A Solana wallet**, when the server lets wallets sign in.
+- **"Continue with Google"** and a button for every provider the server set up, with its mark, above the address or below it as the `Layout` says, as buttons with words or, past three, a row of marks. All 20 built-in providers have one: Google's and Microsoft's in their colours, the rest in the button's text colour, so they read in light and dark. Coming back, the screen says how it ended, and when the provider's address belongs to another account it offers to sign in to that one or make a separate account.
+- **A passkey**, from its button or, in a browser that offers them, from the email field's suggestions as soon as the screen opens. **A Solana wallet**, with its own icon, when the server lets wallets sign in.
+- **A password**, when the server takes them, with fields password managers fill and save, and a forgotten one reset with an emailed code and a new password.
 - **The second step** for an account with two-step verification, after any of these: the authenticator app's code, a backup code, or its passkey, offering only what the account has. **`SecondStep`** shows that step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`.
 - **The `Layout`'s** logo and app name ("Sign in to Acme") at the top, and its Help, Privacy and Terms links under the card. `SignIn::signed_in` shows the app's own screen once someone is signed in.
 

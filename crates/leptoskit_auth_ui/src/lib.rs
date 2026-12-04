@@ -62,6 +62,7 @@ mod account;
 mod appearance;
 mod element;
 mod layout;
+mod marks;
 mod merge;
 mod messages;
 mod parts;
