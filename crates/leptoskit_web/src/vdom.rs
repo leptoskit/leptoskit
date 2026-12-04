@@ -43,7 +43,7 @@ pub type Handlers = Arc<[HandlerEntry]>;
 /// Post-render browser work discovered while compiling an element tree.
 #[expect(
 	clippy::struct_excessive_bools,
-	reason = "four independent post-render browser scan flags, not a state machine"
+	reason = "five independent post-render browser scan flags, not a state machine"
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TreeScan {
@@ -55,6 +55,8 @@ pub struct TreeScan {
 	pub reveals: bool,
 	/// Whether the tree contains a `Modal` or `Popover` overlay.
 	pub has_overlays: bool,
+	/// Whether the tree contains a `Radio` input requiring root name scoping.
+	pub has_radios: bool,
 }
 
 impl TreeScan {
@@ -64,6 +66,13 @@ impl TreeScan {
 		self.scrolls |= other.scrolls;
 		self.reveals |= other.reveals;
 		self.has_overlays |= other.has_overlays;
+		self.has_radios |= other.has_radios;
+	}
+
+	/// Returns `true` if any post-commit browser pass is needed.
+	#[must_use]
+	pub const fn any(self) -> bool {
+		self.wants_focus || self.scrolls || self.reveals || self.has_overlays || self.has_radios
 	}
 }
 
@@ -536,6 +545,9 @@ fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan
 	}
 	if matches!(element.kind, NativeKind::Modal | NativeKind::Popover) {
 		scan.has_overlays = true;
+	}
+	if element.kind == NativeKind::Radio {
+		scan.has_radios = true;
 	}
 	labels.record(element);
 	for child in &element.children {
