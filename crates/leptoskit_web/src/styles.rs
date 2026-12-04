@@ -185,19 +185,26 @@ pub fn scoped_sheet(
 #[must_use]
 pub fn assemble_stylesheet(sheets: &BTreeMap<String, String>) -> (String, String) {
 	let scope = root_scope(sheets);
+	let sheets_len: usize = sheets.values().map(String::len).sum();
+	let mut css = base_stylesheet(&scope, sheets_len);
+	for sheet in sheets.values() {
+		css.push_str(sheet);
+	}
+	(scope, css)
+}
+
+/// The active `Theme::css()` and the base defaults of every node under the
+/// root marked `scope`, with room for `extra` more bytes.
+pub(crate) fn base_stylesheet(scope: &str, extra: usize) -> String {
 	let mut css = Theme::css();
 	let base_defaults = defaults();
-	let sheets_len: usize = sheets.values().map(String::len).sum();
-	css.reserve(base_defaults.len() + sheets_len + 96);
+	css.reserve(base_defaults.len() + extra + 96);
 	let _ = write!(
 		css,
 		":where([data-lk-root=\"{scope}\"],[data-lk-root=\"{scope}\"] \
 		 [data-lk-style]){{{base_defaults}}}"
 	);
-	for sheet in sheets.values() {
-		css.push_str(sheet);
-	}
-	(scope, css)
+	css
 }
 
 /// Formats an RGBA [`Color`] as an 8-digit CSS hex string (`#rrggbbaa`).
