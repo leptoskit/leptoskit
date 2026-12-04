@@ -297,6 +297,8 @@ pub fn render(mut element: Element) -> AnyView {
 	// server rendering the same tree keeps its own logger.
 	#[cfg(target_arch = "wasm32")]
 	leptoskit_log::install();
+	#[cfg(target_arch = "wasm32")]
+	intern_names();
 
 	expand_regions(&mut element);
 
@@ -740,6 +742,14 @@ fn render_node(
 			&styles::motion_rules(&element.props),
 		);
 		sheets.insert(scope.clone(), sheet);
+		// Elements that look alike share their scope and class string, so
+		// both cross to the browser as one cached string instead of being
+		// decoded for every element.
+		#[cfg(target_arch = "wasm32")]
+		{
+			intern_style(&scope);
+			intern_style(element.classes().classes());
+		}
 	}
 
 	// Motion has a scope of its own, so moving elements still share their
@@ -960,6 +970,66 @@ fn render_node(
 	} else {
 		node
 	}
+}
+
+/// Caches the attribute names every element sets, so each crosses to the
+/// browser as a cached string rather than being decoded again per element.
+#[cfg(target_arch = "wasm32")]
+fn intern_names() {
+	static NAMES: std::sync::Once = std::sync::Once::new();
+
+	NAMES.call_once(|| {
+		for name in [
+			"data-lk-root",
+			"data-lk-style",
+			"data-lk-motion",
+			"data-lk-focus",
+			"data-lk-scroll",
+			"class",
+			"aria-label",
+			"aria-disabled",
+			"aria-hidden",
+			"data-testid",
+			"role",
+			"type",
+		] {
+			wasm_bindgen::intern(name);
+		}
+	});
+}
+
+/// The most style scopes and class strings [`intern_style`] keeps cached.
+#[cfg(target_arch = "wasm32")]
+const INTERNED_LIMIT: usize = 2048;
+
+/// Caches a style scope or class string the elements that look alike share.
+///
+/// The browser's copy of each cached string stays until it is dropped, so a
+/// style that changes every frame would grow the cache without bound; past
+/// [`INTERNED_LIMIT`] strings it starts over, and the next render refills it.
+#[cfg(target_arch = "wasm32")]
+fn intern_style(value: &str) {
+	type Interned = std::collections::HashSet<Box<str>, crate::hash::FastHash>;
+
+	thread_local! {
+		static INTERNED: std::cell::RefCell<Interned> =
+			const { std::cell::RefCell::new(Interned::with_hasher(crate::hash::FastHash::new())) };
+	}
+
+	INTERNED.with_borrow_mut(|interned| {
+		if interned.contains(value) {
+			return;
+		}
+
+		if interned.len() >= INTERNED_LIMIT {
+			for value in interned.drain() {
+				wasm_bindgen::unintern(&value);
+			}
+		}
+
+		wasm_bindgen::intern(value);
+		interned.insert(value.into());
+	});
 }
 
 /// Discriminates control decoration outputs of [`styles::control`] without
