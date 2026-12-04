@@ -139,6 +139,14 @@ async fn passwords_are_off_unless_turned_on() {
 	let settings = on.password_settings();
 	assert!(settings.enabled);
 	assert_eq!((settings.min_length, settings.max_length), (15, 256));
+	// Turned on, but not one of the ways to sign in here: off.
+	let left_out = Auth::builder(&db, Keys::single("test", [7; 32]))
+		.mailer(Mailbox::new())
+		.passwords(PasswordOptions::default())
+		.sign_in_methods(["email"])
+		.build()
+		.unwrap();
+	assert!(!left_out.password_settings().enabled);
 	assert!(
 		Auth::builder(&db, Keys::single("test", [7; 32]))
 			.mailer(Mailbox::new())

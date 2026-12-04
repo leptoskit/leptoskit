@@ -218,7 +218,9 @@ impl Auth {
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
 	/// allows that way: everything else answers 404, and the pages
-	/// discover none of it. Without it, every route is here.
+	/// discover none of it. `GET /auth/password/config` and
+	/// `GET /auth/wallets/config` stay, and say those are off. Without it,
+	/// every route is here.
 	///
 	/// In development,
 	/// [`AuthBuilder::dev_mailbox`](crate::AuthBuilder::dev_mailbox)
@@ -265,9 +267,14 @@ impl Auth {
 				.route("/auth/email/verify", post(verify_code));
 		}
 
+		// Whether passwords and wallets work here is always answered, so the
+		// pages can ask before they offer either.
+		router = router
+			.route("/auth/password/config", get(password_settings))
+			.route("/auth/wallets/config", get(wallet_settings));
+
 		if password {
 			router = router
-				.route("/auth/password/config", get(password_settings))
 				.route("/auth/password/sign-in", post(password_sign_in))
 				.route("/auth/password", post(set_password))
 				.route("/auth/password/remove", post(remove_password));
@@ -307,7 +314,6 @@ impl Auth {
 
 		if wallet {
 			router = router
-				.route("/auth/wallets/config", get(wallet_settings))
 				.route("/auth/wallets", get(wallets))
 				.route("/auth/wallets/link/options", post(wallet_link_options))
 				.route("/auth/wallets/link", post(link_wallet))
