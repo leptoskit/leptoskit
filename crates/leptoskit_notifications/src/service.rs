@@ -293,6 +293,8 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 		condition: Option<&'a str>,
 		#[serde(skip_serializing_if = "Option::is_none")]
 		everyone: Option<bool>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		everyone_except: Option<&'a str>,
 	}
 
 	let intent = match target {
@@ -302,6 +304,7 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 			topic: None,
 			condition: None,
 			everyone: None,
+			everyone_except: None,
 		},
 		crate::SendTarget::Topic(topic) => Intent {
 			spec,
@@ -309,6 +312,7 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 			topic: Some(topic),
 			condition: None,
 			everyone: None,
+			everyone_except: None,
 		},
 		crate::SendTarget::Condition(condition) => Intent {
 			spec,
@@ -316,6 +320,7 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 			topic: None,
 			condition: Some(condition),
 			everyone: None,
+			everyone_except: None,
 		},
 		crate::SendTarget::Everyone => Intent {
 			spec,
@@ -323,6 +328,15 @@ pub(crate) fn intent_hash(spec: &crate::SendSpec, target: &crate::SendTarget) ->
 			topic: None,
 			condition: None,
 			everyone: Some(true),
+			everyone_except: None,
+		},
+		crate::SendTarget::EveryoneExcept(condition) => Intent {
+			spec,
+			recipients: None,
+			topic: None,
+			condition: None,
+			everyone: None,
+			everyone_except: Some(condition),
 		},
 	};
 
@@ -1095,8 +1109,9 @@ async fn opted_out_among(
 }
 
 /// The condition a target names: a topic is the membership of one name;
-/// a condition is parsed. Both were validated when the send was made, so
-/// a parse failure here is a bug's shape.
+/// a condition is parsed; everyone except a condition is its negation.
+/// Each was validated when the send was made, so a parse failure here is
+/// a bug's shape.
 ///
 /// # Errors
 ///
@@ -1107,6 +1122,11 @@ fn condition_of(target: &crate::SendTarget) -> rpc::Result<Condition> {
 		crate::SendTarget::Condition(text) => Condition::parse(text).map_err(|error| {
 			rpc::Error::server(format!("a stored condition no longer parses: {error}"))
 		}),
+		crate::SendTarget::EveryoneExcept(text) => Condition::parse(text)
+			.map(|left_out| Condition::Not(Box::new(left_out)))
+			.map_err(|error| {
+				rpc::Error::server(format!("a stored condition no longer parses: {error}"))
+			}),
 		crate::SendTarget::Recipients(_) | crate::SendTarget::Everyone => {
 			Err(rpc::Error::server("this target has no condition"))
 		}
@@ -1117,7 +1137,7 @@ fn condition_of(target: &crate::SendTarget) -> rpc::Result<Condition> {
 /// topic, and a condition that cannot hold without one of its topics,
 /// walk the topic index — a bounded, cheap set. Everything else walks
 /// the whole person registry: an unanchored condition, which can match a
-/// person holding none of its topics, and everyone.
+/// person holding none of its topics, everyone, and everyone except some.
 pub(crate) enum Walk {
 	/// The distinct subscribers of the condition's topics, evaluated
 	/// against it.
@@ -1149,6 +1169,9 @@ pub(crate) fn walk_of(target: &crate::SendTarget) -> rpc::Result<Walk> {
 			Err(rpc::Error::server("a recipients send has no fanout"))
 		}
 		crate::SendTarget::Everyone => Ok(Walk::Registry(None)),
+		// `!(…)` of a condition that needs something held is true for a
+		// person who holds nothing: never anchored, so always the registry.
+		crate::SendTarget::EveryoneExcept(_) => Ok(Walk::Registry(Some(condition_of(target)?))),
 		crate::SendTarget::Topic(_) | crate::SendTarget::Condition(_) => {
 			let condition = condition_of(target)?;
 

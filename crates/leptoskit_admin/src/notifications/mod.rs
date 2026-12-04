@@ -326,7 +326,8 @@ pub(crate) fn first_shows(
 }
 
 /// Who a send was for, in words: `Topic` and `news.sports`, `Everyone`,
-/// `pro plan in GB`, `3 people`, or a condition's own text.
+/// `pro plan in GB`, `Everyone except pro plan`, `3 people`, or a
+/// condition's own text.
 pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 	let Some(target) = target else {
 		return Audience {
@@ -349,6 +350,16 @@ pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 			Some(words) => Audience { words, code: None },
 			None => Audience {
 				words: "Condition".to_owned(),
+				code: Some(text),
+			},
+		},
+		TargetKind::EveryoneExcept => match condition_words(&text) {
+			Some(words) => Audience {
+				words: format!("Everyone except {words}"),
+				code: None,
+			},
+			None => Audience {
+				words: "Everyone except".to_owned(),
 				code: Some(text),
 			},
 		},
@@ -447,6 +458,31 @@ mod tests {
 		);
 		assert_eq!(share(1, 3), "33.3%");
 		assert_eq!(share(0, 0), "—");
+	}
+
+	#[test]
+	fn everyone_except_reads_as_who_it_leaves_out() {
+		let except = |text: &str| {
+			let mut summary = TargetSummary::default();
+			summary.kind = TargetKind::EveryoneExcept;
+			summary.text = Some(text.to_owned());
+			audience(Some(&summary))
+		};
+
+		assert_eq!(
+			except("user.plan == 'pro'"),
+			Audience {
+				words: "Everyone except pro plan".to_owned(),
+				code: None,
+			}
+		);
+		assert_eq!(
+			except("'news.muted' in topics"),
+			Audience {
+				words: "Everyone except".to_owned(),
+				code: Some("'news.muted' in topics".to_owned()),
+			}
+		);
 	}
 
 	#[test]

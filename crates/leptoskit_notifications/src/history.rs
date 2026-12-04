@@ -135,6 +135,8 @@ pub enum TargetKind {
 	Condition,
 	/// Everyone the service knows.
 	Everyone,
+	/// Everyone the service knows but who a condition matched.
+	EveryoneExcept,
 }
 
 /// Who a send was for, without naming anyone: the kind of audience, the
@@ -144,8 +146,9 @@ pub enum TargetKind {
 pub struct TargetSummary {
 	/// The kind of audience.
 	pub kind: TargetKind,
-	/// The topic's name, or the condition as it was sent. `None` for
-	/// recipients and everyone.
+	/// The topic's name, or the condition as it was sent — for everyone
+	/// except, the condition of who was left out. `None` for recipients and
+	/// everyone.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub text: Option<String>,
 	/// How many people a recipients send named, after duplicates

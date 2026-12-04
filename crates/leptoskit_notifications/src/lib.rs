@@ -570,9 +570,28 @@ pub enum SendTarget {
 	/// this target is the loudest thing the service does; see [`send`]
 	/// for what that means.
 	Everyone,
+	/// Every person the [registry](AudienceMember) holds but the ones a
+	/// [condition](condition) matches: everyone except who it names,
+	/// `'news.muted' in topics || user.plan == 'free'`. The condition is
+	/// one [`SendTarget::Condition`] would take, and the send reaches the
+	/// people `!(condition)` holds for, judged as a condition is: a device
+	/// predicate leaves out devices, not people — with no device it answers
+	/// false, so everyone keeps their inbox row and the push skips the
+	/// devices it names. A condition alone may not say this, because it
+	/// would be an everyone audience in disguise; this target says it
+	/// plainly, and it is as loud as [`SendTarget::Everyone`].
+	EveryoneExcept(String),
 }
 
 impl SendTarget {
+	/// Whether this target addresses the whole registry: everyone, or
+	/// everyone except some. A campaign launched or a recurrence created
+	/// for one needs `broadcast`, whatever it counts to.
+	#[must_use]
+	pub fn is_broadcast(&self) -> bool {
+		matches!(self, Self::Everyone | Self::EveryoneExcept(_))
+	}
+
 	/// The stored form, for a send whose fanout runs as a job: the
 	/// canonical JSON of the target, whatever the caller's key order was.
 	#[cfg(feature = "service")]
@@ -912,7 +931,7 @@ pub fn check_target(target: &SendTarget) -> Result<(), String> {
 			}
 		}
 		SendTarget::Topic(topic) => check_topic(topic)?,
-		SendTarget::Condition(text) => {
+		SendTarget::Condition(text) | SendTarget::EveryoneExcept(text) => {
 			condition::check_condition(text).map_err(|error| error.to_string())?;
 		}
 		SendTarget::Everyone => {}
@@ -1194,7 +1213,8 @@ fn valid_text(value: &str) -> bool {
 /// expires, and the answer carries the final counts.
 ///
 /// **A topic, a condition, or everyone** ([`SendTarget::Topic`],
-/// [`SendTarget::Condition`], [`SendTarget::Everyone`]) can name any
+/// [`SendTarget::Condition`], [`SendTarget::Everyone`],
+/// [`SendTarget::EveryoneExcept`]) can name any
 /// number of people, so the send records itself, enqueues a fanout job
 /// in the same transaction, and answers immediately with
 /// [`SendState::FanningOut`]. The job walks the audience in batches of
@@ -1220,7 +1240,7 @@ fn valid_text(value: &str) -> bool {
 /// without one of its topics, and the service's [person
 /// registry](AudienceMember) for a condition that can — one anchored only on
 /// attributes or devices, like `user.plan == 'pro'` or `device.platform ==
-/// 'fcm'` — and for everyone. Everyone is
+/// 'fcm'` — and for everyone, or everyone except some. Everyone is
 /// the loudest target: it reaches every registered person, so a send to
 /// it should be rare, deliberate, and `validate_only`'d first — and
 /// remember that people who opted out of the category are skipped

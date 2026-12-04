@@ -250,6 +250,11 @@ pub(crate) fn target_of(send: &AppSend) -> TargetSummary {
 			text: None,
 			recipients: 0,
 		},
+		Some(crate::SendTarget::EveryoneExcept(condition)) => TargetSummary {
+			kind: TargetKind::EveryoneExcept,
+			text: Some(condition),
+			recipients: 0,
+		},
 		Some(crate::SendTarget::Recipients(_)) | None => TargetSummary {
 			kind: TargetKind::Recipients,
 			text: None,

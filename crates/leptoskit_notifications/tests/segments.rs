@@ -952,6 +952,116 @@ async fn conditions_pick_their_walk_by_anchoring() {
 	}
 }
 
+/// Everyone except who a condition matches walks the whole registry and
+/// leaves those people out: a person with no topics and no attributes is
+/// reached, and someone the registry doesn't hold isn't. The dry run
+/// counts the same people, the intent differs from everyone's, and a
+/// condition that already matches nobody-in-particular, or doesn't parse,
+/// is refused as a condition target refuses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn everyone_except_walks_the_registry_and_leaves_out_who_the_condition_matches() {
+	let service = service().await;
+	let pro = group(8, 2);
+	let free = group(9, 2);
+	let pro_beta = group(10, 2);
+	// Known only through a topic: no attributes at all.
+	let reader = group(11, 1);
+
+	attribute(&service, "plan", "pro", &pro).await;
+	attribute(&service, "plan", "free", &free).await;
+	attribute(&service, "plan", "pro", &pro_beta).await;
+
+	for (topic, people) in [("beta", &pro_beta), ("news.daily", &reader)] {
+		let (status, body) = post(
+			&service,
+			"subscribe_to_topic",
+			json!({ "topic": topic, "persons": people }),
+			Some(TOKEN),
+		)
+		.await;
+		assert_eq!(status, 200, "{body}");
+	}
+
+	let except = json!({ "everyone_except": "user.plan == 'free' || 'beta' in topics" });
+	let (status, body) = post(
+		&service,
+		"send",
+		json!({
+			"idempotency_key": "dry-except",
+			"spec": { "category": "news", "title": "Just looking" },
+			"target": except,
+			"validate_only": true,
+		}),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let dry: SendResult = serde_json::from_str(&body).unwrap();
+	assert_eq!(
+		(dry.targeted, dry.delivered),
+		(3, 3),
+		"the pros outside beta, and the reader: {dry:?}"
+	);
+
+	let sent = send(&service, "to-all-but", except.clone()).await;
+	assert_eq!(sent.state, SendState::FanningOut, "{sent:?}");
+	let progress = settled(&service, "to-all-but").await;
+	assert_eq!(
+		(progress.targeted, progress.delivered),
+		(3, 3),
+		"{progress:?}"
+	);
+
+	for person in pro.iter().chain(&reader) {
+		assert_eq!(inbox_len(&service, *person).await, 1, "{person} is reached");
+	}
+	for person in free.iter().chain(&pro_beta) {
+		assert_eq!(
+			inbox_len(&service, *person).await,
+			0,
+			"{person} is left out"
+		);
+	}
+	assert_eq!(
+		inbox_len(&service, BOB).await,
+		0,
+		"the registry doesn't hold bob"
+	);
+
+	// The same key for everyone is another intent.
+	let (status, body) = post(
+		&service,
+		"send",
+		json!({
+			"idempotency_key": "to-all-but",
+			"spec": { "category": "news", "title": "Hello segments" },
+			"target": "everyone",
+		}),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 409, "everyone isn't everyone except: {body}");
+
+	for (condition, why) in [
+		("!('beta' in topics)", "no topics"),
+		("user.plan ==", "byte"),
+	] {
+		let (status, body) = post(
+			&service,
+			"send",
+			json!({
+				"idempotency_key": "refused-except",
+				"spec": { "category": "news", "title": "Never" },
+				"target": { "everyone_except": condition },
+			}),
+			Some(TOKEN),
+		)
+		.await;
+		assert_eq!(status, 400, "{condition}: {body}");
+		assert!(body.contains(why), "{condition}: {body}");
+	}
+}
+
 /// `validate_only` counts every target's audience now and writes
 /// nothing — everyone, an unanchored condition, and an anchored one —
 /// with the category's opt-outs subtracted.

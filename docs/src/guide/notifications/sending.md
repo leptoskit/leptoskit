@@ -144,7 +144,7 @@ A few more things to know:
 
 - **A recurrence cannot be edited.** To change its message, audience, or rule, end it and create a new one.
 - **A refused occurrence pauses the recurrence.** If the service refuses an occurrence's send, it sends nothing, pauses the recurrence, and stores the reason in `error`. It does not try again by itself. Resume the recurrence once the cause is gone, or end it and create a corrected one.
-- **An audience of everyone must be asked for.** `SendTarget::Everyone` is refused unless `broadcast` is `true`.
+- **An audience of everyone must be asked for.** `SendTarget::Everyone`, and `SendTarget::EveryoneExcept`, are refused unless `broadcast` is `true`.
 - **There can be 100 recurrences that have not ended.** The 101st is refused until you end one. The other limits are in the [reference](reference.md#limits).
 - **Only your app's server can call these.**
 

@@ -61,7 +61,7 @@ What a campaign does that a bare send doesn't:
 - **Two people can't overwrite each other.** Each save names the `revision` it started from. If someone else saved in between, the save is refused with a conflict and the draft is left as it was. Read it again and redo the change.
 - **A launch happens once.** Launching the same revision twice makes one send. The second call answers the first send, with `send.duplicate` set to `true`. A double press or a retry after a timeout is safe.
 - **A stale schedule is refused.** `send` treats a time that has passed as "now". A draft scheduled for Tuesday morning and launched on Thursday would go out at once, so `launch_campaign` refuses a `visible_at` that has passed. Pick a new time, or clear the schedule to send now.
-- **Sending to everyone has to be said out loud.** A draft whose target is `SendTarget::Everyone` is refused unless you pass `broadcast: true`. The service cannot know who your admins are. The flag is your server saying it has checked that this person may send to everyone, and the launch's event records it.
+- **Sending to everyone has to be said out loud.** A draft whose target is `SendTarget::Everyone` or `SendTarget::EveryoneExcept` is refused unless you pass `broadcast: true`. The service cannot know who your admins are. The flag is your server saying it has checked that this person may send to everyone, and the launch's event records it.
 - **There is a record of who did what.** `campaign_events` lists a campaign's events, oldest first: created, tested, launched, cancelled, archived, each with who and when. Saving a draft is not an event; the campaign's own `updated_by` says who saved it last.
 
 The other calls:

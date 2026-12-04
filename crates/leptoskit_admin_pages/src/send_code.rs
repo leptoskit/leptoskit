@@ -110,6 +110,9 @@ pub fn target_lines(target: &SendTarget) -> Vec<String> {
 		SendTarget::Topic(topic) => vec![format!("{kind}::Topic({})", owned(topic))],
 		SendTarget::Condition(text) => vec![format!("{kind}::Condition({})", owned(text))],
 		SendTarget::Everyone => vec![format!("{kind}::Everyone")],
+		SendTarget::EveryoneExcept(text) => {
+			vec![format!("{kind}::EveryoneExcept({})", owned(text))]
+		}
 	}
 }
 
@@ -661,6 +664,20 @@ mod tests {
 		)
 	}
 
+	fn everyone_except() -> Send {
+		built(
+			"terms-v2-reminder",
+			SendSpec {
+				category: "account".into(),
+				title: "Terms of service changed".into(),
+				body: "A reminder: the new terms take effect next week.".into(),
+				..SendSpec::default()
+			},
+			SendTarget::EveryoneExcept("'terms.accepted' in topics || user.plan == 'free'".into()),
+			false,
+		)
+	}
+
 	fn silent() -> Send {
 		built(
 			"sync-now",
@@ -777,6 +794,7 @@ mod tests {
 			full_options,
 			recipients,
 			everyone,
+			everyone_except,
 			silent,
 			scheduled,
 			local,
@@ -811,6 +829,12 @@ mod tests {
 				everyone(),
 				compiled::everyone(),
 				include_str!("send_code/fixtures/everyone.rs"),
+			),
+			(
+				"everyone_except",
+				everyone_except(),
+				compiled::everyone_except(),
+				include_str!("send_code/fixtures/everyone_except.rs"),
 			),
 			(
 				"silent",

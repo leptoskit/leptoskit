@@ -154,7 +154,7 @@ div [composer-audience]
       "+ an attribute"
       "+ a device detail"
     span [except-note]
-      "A sentence starts with who people must be. “Everyone except …” can't be sent yet: a condition must name something people hold."
+      "Only “unless”, with nobody added before it, is everyone except the people it names. Like everyone, sending it needs the broadcast role."
   div [condition]
     span [condition-text] label="Condition: 'news.product' in topics &amp;&amp; (user.plan == 'pro' || user.plan == 'team') &amp;&amp; !(device.platform == 'web_push')"
       "'news.product' in topics && (user.plan == 'pro' || user.plan == 'team') && !(device.platform == 'web_push')"

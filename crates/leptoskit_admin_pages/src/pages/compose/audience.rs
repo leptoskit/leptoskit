@@ -70,9 +70,9 @@ const EVERYONE: &str = "Everyone is every person the notifications service knows
                         someone who has done none of those isn't known to the service, and \
                         doesn't get it.";
 
-/// What the builder can't say yet, said beside "unless".
-const EXCEPT: &str = "A sentence starts with who people must be. “Everyone except …” can't be \
-                      sent yet: a condition must name something people hold.";
+/// What a sentence of "unless" alone means, said beside "unless".
+const EXCEPT: &str = "Only “unless”, with nobody added before it, is everyone except the people \
+                      it names. Like everyone, sending it needs the broadcast role.";
 
 /// The class of a picker's field inside the sentence.
 const PICKER: &str = "w-[150px] rounded-lg border border-[var(--admin-line-strong)] \
@@ -876,7 +876,7 @@ impl Writing {
 			return;
 		}
 
-		let read = leptoskit_notifications::condition::Condition::parse(&text);
+		let read = audience::read(&text);
 
 		match read.as_ref().ok().and_then(audience::sentence_of) {
 			Some(sentence) => {
@@ -906,13 +906,19 @@ impl Writing {
 }
 
 /// The sentence: "People" and its parts, then "unless" and what rules
-/// people out, with buttons that add to it.
+/// people out, with buttons that add to it. With nothing but "unless", it
+/// starts with "Everyone".
 fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 	let join = sentence.join;
+	let head = if sentence.parts.is_empty() && !sentence.unless.is_empty() {
+		"Everyone"
+	} else {
+		"People"
+	};
 	let mut lines = View()
 		.class("flex-col gap-2")
 		.test_id("sentence")
-		.child(Text("People").class("text-sm font-semibold text-[var(--admin-ink)]"));
+		.child(Text(head).class("text-sm font-semibold text-[var(--admin-ink)]"));
 
 	for (index, part) in sentence.parts.iter().enumerate() {
 		let mut line = View()
@@ -1471,6 +1477,14 @@ fn read_only(fields: &AudienceFields) -> Vec<Element> {
 		None => "No audience yet.".to_owned(),
 		Some(AudienceKind::Everyone) => "Everyone.".to_owned(),
 		Some(AudienceKind::Topic) => format!("Everyone subscribed to {}.", fields.topic),
+		Some(AudienceKind::Matching)
+			if matches!(
+				audience::target_of(fields, usize::MAX),
+				Ok(SendTarget::EveryoneExcept(_))
+			) =>
+		{
+			"Everyone except the people the condition in brackets matches:".to_owned()
+		}
 		Some(AudienceKind::Matching) => "People who match this condition:".to_owned(),
 		Some(AudienceKind::People) => {
 			let named = fields

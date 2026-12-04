@@ -433,14 +433,14 @@ pub fn check_draft(draft: &CampaignDraft) -> Result<(), String> {
 				crate::MAX_RECIPIENTS
 			))
 		}
-		Some(target @ (SendTarget::Topic(_) | SendTarget::Condition(_)))
-			if crate::stored_len(target) > crate::MAX_TARGET_LEN =>
-		{
-			Err(format!(
-				"a target is at most {} bytes once stored as JSON: shorten it",
-				crate::MAX_TARGET_LEN
-			))
-		}
+		Some(
+			target @ (SendTarget::Topic(_)
+			| SendTarget::Condition(_)
+			| SendTarget::EveryoneExcept(_)),
+		) if crate::stored_len(target) > crate::MAX_TARGET_LEN => Err(format!(
+			"a target is at most {} bytes once stored as JSON: shorten it",
+			crate::MAX_TARGET_LEN
+		)),
 		_ => Ok(()),
 	}
 }
@@ -666,10 +666,11 @@ pub async fn archive_campaign(
 ///   [`SendResult::duplicate`] `true`.
 /// - A draft whose `visible_at` has passed is refused. Choose a new time, or
 ///   clear the schedule to send now.
-/// - A draft for [`SendTarget::Everyone`] is refused unless `broadcast` is
-///   `true`. Sending to everyone is the largest thing this service does, and
-///   the flag is the caller saying it has checked that the person launching is
-///   allowed to. The launch's event records it.
+/// - A draft for [`SendTarget::Everyone`] or [`SendTarget::EveryoneExcept`]
+///   is refused unless `broadcast` is `true`. Sending to everyone is the
+///   largest thing this service does, and the flag is the caller saying it
+///   has checked that the person launching is allowed to. The launch's event
+///   records it.
 /// - Everything [`send`](fn@crate::send) checks is checked here, and a draft
 ///   with no audience is refused.
 ///
@@ -681,7 +682,8 @@ pub async fn archive_campaign(
 /// # Errors
 ///
 /// [`rpc::Error::Forbidden`] from anywhere but the app's server, or for
-/// an everyone audience without `broadcast`; [`rpc::Error::Invalid`] for
+/// an everyone audience, or everyone except some, without `broadcast`;
+/// [`rpc::Error::Invalid`] for
 /// a draft that can't be sent or whose schedule has passed;
 /// [`rpc::Error::NotFound`] for an unknown id; and
 /// [`rpc::Error::Conflict`] for a stale revision or a campaign that was
@@ -832,6 +834,12 @@ mod tests {
 		let mut wide = draft();
 		wide.target = Some(SendTarget::Condition("x".repeat(crate::MAX_TARGET_LEN)));
 		assert!(check_draft(&wide).unwrap_err().contains("target"));
+
+		let mut wide_except = draft();
+		wide_except.target = Some(SendTarget::EveryoneExcept(
+			"x".repeat(crate::MAX_TARGET_LEN),
+		));
+		assert!(check_draft(&wide_except).unwrap_err().contains("target"));
 
 		// The largest recipients target fits its column.
 		let full = SendTarget::Recipients(vec![uuid::Uuid::max(); crate::MAX_RECIPIENTS]);

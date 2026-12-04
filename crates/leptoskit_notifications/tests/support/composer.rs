@@ -480,6 +480,13 @@ pub async fn each_kind_of_send_is_listed_with_its_content(service: &Service) {
 	.await;
 	send(
 		service,
+		"kind-everyone-except",
+		news("Not for the muted"),
+		json!({ "everyone_except": "'news.muted' in topics" }),
+	)
+	.await;
+	send(
+		service,
 		"kind-data",
 		json!({
 			"category": "sync",
@@ -568,6 +575,12 @@ pub async fn each_kind_of_send_is_listed_with_its_content(service: &Service) {
 		json!({ "at": wall, "default_time_zone": "Europe/London" })
 	);
 	assert!(everyone.get("visible_at").is_none(), "{everyone}");
+
+	let except = entry("kind-everyone-except");
+	assert_eq!(
+		except["target"],
+		json!({ "kind": "everyone_except", "text": "'news.muted' in topics", "recipients": 0 })
+	);
 
 	let data = entry("kind-data");
 	assert_eq!(data["kind"], "data");
@@ -1690,6 +1703,12 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 		);
 	}
 
+	// Everyone except the club walks the same five thousand people and
+	// leaves the forty members among them out.
+	let all_but = estimate(json!({ "everyone_except": "'club' in topics" }), None).await;
+	assert_eq!(all_but["exact"], false, "{all_but}");
+	assert_eq!(all_but["targeted"], 5_000 - 40, "{all_but}");
+
 	// Nothing was written by any of it.
 	let rows = run(&service.db, "SELECT count(*) FROM notifications".to_owned()).await;
 	assert_eq!(rows[0][0], leptoskit_db::Value::Int(0));
@@ -1699,6 +1718,7 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 	// What a send would refuse, an estimate refuses.
 	for bad in [
 		json!({ "target": { "condition": "!('club' in topics)" } }),
+		json!({ "target": { "everyone_except": "!('club' in topics)" } }),
 		json!({ "target": { "topic": "two words" } }),
 		json!({ "target": { "recipients": [] } }),
 		json!({ "target": "everyone", "category": "" }),
@@ -2188,6 +2208,16 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 			403,
 			"broadcast",
 		),
+		// Everyone except some, without saying so: still a broadcast.
+		(
+			json!({
+				"name": "To all but pros",
+				"spec": { "category": "news", "title": "Hello" },
+				"target": { "everyone_except": "user.plan == 'pro'" },
+			}),
+			403,
+			"broadcast",
+		),
 	] {
 		let saved = create(service, draft.clone(), ADA).await;
 		let id = id_of(&saved).to_owned();
@@ -2236,6 +2266,38 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 	assert_eq!(events[1]["kind"], "launched");
 	assert!(
 		events[1]["detail"].as_str().unwrap().contains("broadcast"),
+		"{events:?}"
+	);
+
+	everyone_except_said_out_loud_is_launched(service).await;
+}
+
+/// Everyone except some, launched with `broadcast`: the event says who is
+/// left out.
+async fn everyone_except_said_out_loud_is_launched(service: &Service) {
+	let all_but = create(
+		service,
+		json!({
+			"name": "To all but pros",
+			"spec": { "category": "news", "title": "Hello" },
+			"target": { "everyone_except": "user.plan == 'pro'" },
+		}),
+		ADA,
+	)
+	.await;
+	let id = id_of(&all_but).to_owned();
+	let (status, body) = call(
+		service,
+		"launch_campaign",
+		json!({ "id": id, "revision": 1, "by": ADA, "broadcast": true }),
+		As::App,
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let (events, _) = every(service, "campaign_events", json!({ "id": id }), 10).await;
+	assert_eq!(events[1]["kind"], "launched");
+	assert_eq!(
+		events[1]["detail"], "to everyone except user.plan == 'pro', as a broadcast",
 		"{events:?}"
 	);
 }
@@ -3492,6 +3554,12 @@ pub async fn recurrences_are_bounded_and_refused_by_name(service: &Service) {
 
 	refused(
 		Box::new(|r| r["target"] = json!("everyone")),
+		403,
+		"broadcast",
+	)
+	.await;
+	refused(
+		Box::new(|r| r["target"] = json!({ "everyone_except": "user.plan == 'pro'" })),
 		403,
 		"broadcast",
 	)

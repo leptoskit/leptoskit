@@ -84,6 +84,8 @@ enum Walk {
 	Topics,
 	/// The person registry.
 	Registry,
+	/// The person registry, leaving out who a condition matches.
+	AllBut,
 	/// A condition the parser refuses.
 	Refused(String),
 	/// No audience yet.
@@ -97,6 +99,10 @@ impl Walk {
 			Some(SendTarget::Recipients(people)) => Self::Named(people.len()),
 			Some(SendTarget::Topic(_)) => Self::Topics,
 			Some(SendTarget::Everyone) => Self::Registry,
+			Some(SendTarget::EveryoneExcept(text)) => match Condition::parse(text) {
+				Ok(_) => Self::AllBut,
+				Err(error) => Self::Refused(error.to_string()),
+			},
 			Some(SendTarget::Condition(text)) => match Condition::parse(text) {
 				Ok(condition) if condition.topic_anchored() => Self::Topics,
 				Ok(_) => Self::Registry,
@@ -110,7 +116,7 @@ impl Walk {
 		match self {
 			Self::Named(_) => "no fanout".to_owned(),
 			Self::Topics => "walks the topic index".to_owned(),
-			Self::Registry => "walks the person registry".to_owned(),
+			Self::Registry | Self::AllBut => "walks the person registry".to_owned(),
 			Self::Refused(_) => "refused by the parser".to_owned(),
 			Self::Nobody => "no audience yet".to_owned(),
 		}
@@ -189,6 +195,12 @@ fn address(bench: &Bench<'_>) -> Station {
 		Walk::Registry => {
 			"Someone with no topic can match, so the fanout walks the whole person registry: \
 			 everyone the service knows through an attribute, a topic, a preference or a device."
+				.to_owned()
+		}
+		Walk::AllBut => {
+			"Everyone except who the condition matches: the fanout walks the whole person \
+			 registry and leaves out each person `!(condition)` doesn't hold for. A device \
+			 detail leaves out devices, not people. It is a broadcast whatever it counts to."
 				.to_owned()
 		}
 		Walk::Refused(error) => format!("The condition parser refuses it: {error}."),
@@ -465,7 +477,7 @@ fn deliver(bench: &Bench<'_>) -> Station {
 			by,
 			when,
 		} => {
-			let everyone = matches!(bench.target, Some(SendTarget::Everyone));
+			let everyone = bench.target.is_some_and(SendTarget::is_broadcast);
 			Station::new(
 				"Deliver",
 				"launch_campaign",
@@ -560,6 +572,9 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 		Some(SendTarget::Topic(topic)) => format!("topic `{topic}` · {}", walk.short()),
 		Some(SendTarget::Condition(_)) => format!("a condition · {}", walk.short()),
 		Some(SendTarget::Everyone) => format!("everyone · {}", walk.short()),
+		Some(SendTarget::EveryoneExcept(_)) => {
+			format!("everyone except a condition · {}", walk.short())
+		}
 	};
 	let checks = checks(bench);
 	let problems = checks.iter().filter(|(tone, _)| *tone == Tone::Bad).count();
@@ -897,6 +912,40 @@ mod tests {
 		}));
 		assert!(code_of(&drawer.stations[4]).contains(&"    broadcast: true,".to_owned()));
 		assert_eq!(summary(&bench)[2], ("Check", "1 problem".to_owned()));
+	}
+
+	#[test]
+	fn everyone_except_walks_the_registry_and_is_a_broadcast() {
+		let spec = spec();
+		let estimate = reach(3);
+		let proofs = proofs();
+		let target = SendTarget::EveryoneExcept("user.plan == 'pro'".into());
+		let bench = bench(&spec, Some(&target), &estimate, &proofs);
+		let drawer = drawer(&bench);
+
+		assert_eq!(
+			code_of(&drawer.stations[1]),
+			vec![
+				"leptoskit_notifications::SendTarget::EveryoneExcept(\"user.plan == 'pro'\".into())"
+					.to_owned()
+			]
+		);
+		let why = &drawer.stations[1].why;
+		assert!(why.contains("person registry"), "{why}");
+		assert!(why.contains("leaves out"), "{why}");
+		assert!(code_of(&drawer.stations[4]).contains(&"    broadcast: true,".to_owned()));
+		assert_eq!(
+			summary(&bench)[1],
+			(
+				"Address",
+				"everyone except a condition · walks the person registry".to_owned()
+			)
+		);
+
+		// A condition the parser refuses is said, as for a condition.
+		let refused = SendTarget::EveryoneExcept("user.plan ==".into());
+		let drawer = super::drawer(&self::bench(&spec, Some(&refused), &estimate, &proofs));
+		assert!(drawer.stations[1].why.contains("refuses"), "{drawer:?}");
 	}
 
 	#[test]

@@ -963,15 +963,15 @@ fn sending(admin: &Admin, roles: &[String]) -> Sending {
 		}
 		(true, false) => {
 			format!(
-				"Your account may send this. Sending to everyone, or to more than {over}, needs \
-				 {role}, which your account doesn't have."
+				"Your account may send this. Sending to everyone, to everyone except some people, \
+				 or to more than {over}, needs {role}, which your account doesn't have."
 			)
 		}
 		(true, true) => {
 			format!(
-				"Your account may send this, and has {role}: sending to everyone, or to more than \
-				 {over}, also asks you to type the count and to have signed in within five \
-				 minutes."
+				"Your account may send this, and has {role}: sending to everyone, to everyone \
+				 except some people, or to more than {over}, also asks you to type the count \
+				 and to have signed in within five minutes."
 			)
 		}
 	};
