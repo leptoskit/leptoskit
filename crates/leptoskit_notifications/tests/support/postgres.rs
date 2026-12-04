@@ -26,11 +26,6 @@ impl Postgres {
 
 		let directory = tempfile::tempdir().unwrap();
 		let data = directory.path().join("data");
-		let port = TcpListener::bind("127.0.0.1:0")
-			.unwrap()
-			.local_addr()
-			.unwrap()
-			.port();
 
 		run(Command::new(binaries.join("initdb")).args([
 			"-D",
@@ -45,29 +40,42 @@ impl Postgres {
 			"--no-sync",
 		]));
 
+		// A free port can be taken by another test between asking for it and
+		// Postgres binding it, so a start that loses that race tries a new one.
 		let log = directory.path().join("log");
-		let started = Command::new(binaries.join("pg_ctl"))
-			.arg("-D")
-			.arg(&data)
-			.arg("-p")
-			.arg(&server)
-			.arg("-l")
-			.arg(&log)
-			.arg("-o")
-			.arg(format!(
-				"-p {port} -c listen_addresses=127.0.0.1 -F -c unix_socket_directories=''"
-			))
-			.args(["-w", "start"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
-			.expect("run pg_ctl");
-		assert!(
-			started.success(),
-			"pg_ctl couldn't start Postgres:\n{}",
-			std::fs::read_to_string(&log).unwrap_or_default()
-		);
+		let mut attempts = 0;
+		let port = loop {
+			attempts += 1;
+			let port = free_port();
+			let started = Command::new(binaries.join("pg_ctl"))
+				.arg("-D")
+				.arg(&data)
+				.arg("-p")
+				.arg(&server)
+				.arg("-l")
+				.arg(&log)
+				.arg("-o")
+				.arg(format!(
+					"-p {port} -c listen_addresses=127.0.0.1 -F -c unix_socket_directories=''"
+				))
+				.args(["-w", "start"])
+				.stdin(Stdio::null())
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.expect("run pg_ctl");
+
+			if started.success() {
+				break port;
+			}
+
+			let logged = std::fs::read_to_string(&log).unwrap_or_default();
+			assert!(
+				attempts < 5 && logged.contains("Address already in use"),
+				"pg_ctl couldn't start Postgres:\n{logged}"
+			);
+			std::fs::remove_file(&log).ok();
+		};
 
 		Some(Self {
 			binaries,
@@ -185,4 +193,13 @@ fn run(command: &mut Command) -> String {
 		String::from_utf8_lossy(&output.stderr)
 	);
 	String::from_utf8(output.stdout).unwrap()
+}
+
+/// A loopback port nothing listens on right now.
+fn free_port() -> u16 {
+	TcpListener::bind("127.0.0.1:0")
+		.unwrap()
+		.local_addr()
+		.unwrap()
+		.port()
 }
