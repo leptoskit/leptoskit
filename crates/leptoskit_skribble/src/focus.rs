@@ -59,10 +59,11 @@ use leptoskit::native::EventOutcome;
 use leptoskit::native::FocusIndicator;
 use leptoskit::native::NativeEventSlot;
 use leptoskit::native::reactive::Get;
-use leptoskit::native::reactive::RwSignal;
 use leptoskit::native::reactive::Set;
 use leptoskit::native::reactive::Show;
 use leptoskit::remember::remember_keyed;
+use reactive_graph::owner::Owner;
+use reactive_graph::signal::ArcRwSignal;
 use skribble_core::Ink;
 use skribble_core::InkDrawing;
 use skribble_core::InkPaint;
@@ -168,7 +169,7 @@ pub fn outline_focus(drawing: &InkDrawing, tone: Tone, width: f32) -> InkDrawing
 /// See the [module docs](self) for the rule it carries out.
 #[derive(Clone)]
 pub struct FocusOutline {
-	focused: RwSignal<bool>,
+	focused: ArcRwSignal<bool>,
 	drawing: InkDrawing,
 	shows: FocusIndicator,
 }
@@ -186,7 +187,15 @@ impl FocusOutline {
 	/// A focus outline that draws `drawing`, made with [`focus_drawing`] or
 	/// [`outline_focus`]; `key` is as for [`new`](Self::new).
 	pub fn drawn(drawing: InkDrawing, shows: FocusIndicator, key: impl Hash) -> Self {
-		let focused = remember_keyed(&(KEY, key), || false);
+		// Outside any owner, as when a control is built once in a test, there
+		// is no screen to remember into, and with leptos' sandboxed arenas no
+		// arena to hold a `RwSignal` either: a reference-counted signal needs
+		// neither.
+		let focused = if Owner::current().is_some() {
+			remember_keyed(&(KEY, key), || false).into()
+		} else {
+			ArcRwSignal::new(false)
+		};
 		Self {
 			focused,
 			drawing,
@@ -197,7 +206,7 @@ impl FocusOutline {
 	/// The heavier outline, covering its parent and shown only while the
 	/// control has focus. Put it right after the control's border.
 	pub fn indicator(&self) -> Element {
-		let focused = self.focused;
+		let focused = self.focused.clone();
 		let drawing = self.drawing.clone();
 		Show(move || focused.get(), move || layer(&drawing))
 			.class(COVER)
@@ -211,15 +220,16 @@ impl FocusOutline {
 	/// The handlers leave the events unhandled, so the app's own focus and
 	/// blur handlers still run.
 	pub fn control(&self, control: Element) -> Element {
-		let focused = self.focused;
+		let focus = self.focused.clone();
+		let blur = self.focused.clone();
 		control
 			.draws_own_focus()
 			.on(NativeEventSlot::Focus, move |_| {
-				focused.set(true);
+				focus.set(true);
 				EventOutcome::Unhandled
 			})
 			.on(NativeEventSlot::Blur, move |_| {
-				focused.set(false);
+				blur.set(false);
 				EventOutcome::Unhandled
 			})
 	}
