@@ -23,6 +23,7 @@ use leptoskit::native::NativeEvent;
 use leptoskit::native::NativeKind;
 use leptoskit::native::remember::ScreenState;
 use leptoskit::prelude::*;
+use leptoskit::reactive::Owner;
 use leptoskit::yoga::NodeId;
 use leptoskit_skribble::Theme;
 use leptoskit_skribble::focus::FOCUS;
@@ -34,7 +35,6 @@ use leptoskit_skribble::maps::WiredMap;
 use leptoskit_skribble::maps::WiredMapZoomControls;
 use leptoskit_skribble::*;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
 
 /// One focusable Skribble control, rendered alone on a phone screen.
 struct Control {

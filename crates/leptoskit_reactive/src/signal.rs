@@ -1061,6 +1061,21 @@ impl<T: 'static> Dispose for RwSignal<T> {
 	}
 }
 
+impl<T: Send + Sync + 'static> From<RwSignal<T>> for ArcRwSignal<T> {
+	#[track_caller]
+	fn from(signal: RwSignal<T>) -> Self {
+		let Some(inner) = arena_get::<SignalInner<T>>(signal.key) else {
+			panic_use_after_dispose(
+				signal.key,
+				NodeKind::Signal,
+				"From<RwSignal> for ArcRwSignal",
+				Location::caller(),
+			);
+		};
+		Self { inner }
+	}
+}
+
 /// Arena-owned `Copy` read-only signal handle.
 pub struct ReadSignal<T> {
 	key: ArenaKey,

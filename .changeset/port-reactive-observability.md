@@ -26,6 +26,7 @@
 "leptoskit_plugin_posture": patch
 "leptoskit_plugin_secure_store": patch
 "leptoskit_plugin_store": patch
+"leptoskit_skribble": patch
 "leptoskit_testing_library": patch
 ---
 
