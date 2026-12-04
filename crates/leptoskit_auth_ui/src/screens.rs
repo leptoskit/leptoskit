@@ -15,6 +15,10 @@ use leptoskit_reactive::use_context;
 
 use crate::Appearance;
 use crate::account::AccountState;
+#[cfg(feature = "idp")]
+use crate::idp::ConsentState;
+#[cfg(feature = "idp")]
+use crate::idp::DeviceState;
 use crate::provide_appearance;
 use crate::sign_in::SignInState;
 use crate::user_button::UserButtonState;
@@ -26,6 +30,10 @@ struct Screens {
 	account: RwSignal<Option<AccountState>>,
 	sign_in: RwSignal<Option<SignInState>>,
 	user_button: RwSignal<Option<UserButtonState>>,
+	#[cfg(feature = "idp")]
+	consent: RwSignal<Option<ConsentState>>,
+	#[cfg(feature = "idp")]
+	device: RwSignal<Option<DeviceState>>,
 }
 
 /// Gets the screens ready, in the reactive owner that holds the app's
@@ -48,6 +56,10 @@ pub fn provide(appearance: Appearance) {
 		account: RwSignal::new(None),
 		sign_in: RwSignal::new(None),
 		user_button: RwSignal::new(None),
+		#[cfg(feature = "idp")]
+		consent: RwSignal::new(None),
+		#[cfg(feature = "idp")]
+		device: RwSignal::new(None),
 	});
 }
 
@@ -90,5 +102,29 @@ pub(crate) fn user_button() -> UserButtonState {
 	screens
 		.user_button
 		.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The consent screen's state, made the first time it's shown.
+#[cfg(feature = "idp")]
+pub(crate) fn consent() -> ConsentState {
+	let screens = screens();
+	if let Some(state) = screens.consent.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(ConsentState::new);
+	screens.consent.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The device screen's state, made the first time it's shown.
+#[cfg(feature = "idp")]
+pub(crate) fn device() -> DeviceState {
+	let screens = screens();
+	if let Some(state) = screens.device.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(DeviceState::new);
+	screens.device.update_untracked(|slot| *slot = Some(state));
 	state
 }

@@ -1,0 +1,11 @@
+---
+source: crates/leptoskit_auth_ui/src/idp/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Let Notes CLI use your account?"
+text "Check that your device shows WDJB-MJHT."
+text "It will be able to:"
+text "Sign you in with your account."
+text "notes:read"
+button "Allow"
+button "Cancel"

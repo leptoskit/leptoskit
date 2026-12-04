@@ -236,7 +236,7 @@ db-vector = ["db", "leptoskit_db/vector"]
 ## `web` and `guest` pick how the client reaches the server.
 auth = ["db", "dep:leptoskit_auth", "leptoskit_auth/client"]
 ## Drop-in sign-in and account screens, restyled with Tailwind classes:
-## `leptoskit::auth_ui`.
+## `leptoskit::auth_ui`. With `idp`, also the consent and device screens.
 auth-ui = ["auth", "dep:leptoskit_auth_ui"]
 ## Sign in with your app: `leptoskit::idp`, an OAuth 2.1 and OpenID Connect
 ## provider with the `idp` schema pack. Its server side follows `db-server`,
@@ -244,7 +244,7 @@ auth-ui = ["auth", "dep:leptoskit_auth_ui"]
 ## routes and the layer that lets third-party tokens call `#[api(scope = …)]`
 ## functions. Its headless client (`idp::client`) reaches the server the way
 ## `auth`'s does.
-idp = ["auth", "dep:leptoskit_idp", "leptoskit_idp/client"]
+idp = ["auth", "dep:leptoskit_idp", "leptoskit_idp/client", "leptoskit_auth_ui?/idp"]
 ## Sign-in email over SMTP: `auth::SmtpMailer`, and `smtp_url_env` in `[auth.mail]`.
 auth-smtp = ["auth", "leptoskit_auth/smtp"]
 ## Sign-in email as a signed webhook: `auth::WebhookMailer`, and
