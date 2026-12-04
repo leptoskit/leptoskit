@@ -1113,3 +1113,34 @@ async fn adding_a_passkey_answers_before_its_notice_is_delivered() {
 	.await
 	.expect("the notice is delivered");
 }
+
+#[tokio::test]
+async fn an_unnamed_passkey_is_named_after_its_provider() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let mailbox = Mailbox::new();
+	let auth = auth(&db, &mailbox);
+	let me = sign_in(&auth, &mailbox, "ada@example.com")
+		.await
+		.signed_in();
+
+	// 1Password says which it is, so the list says "1Password", as an
+	// account page lists it, rather than the browser that asked.
+	let mut device = SoftPasskey::new(ORIGIN);
+	device.aaguid = 0xbada5566_a7aa_401f_bd96_45619a55120d_u128.to_be_bytes();
+	let options = auth.begin_passkey_registration(&me).await.unwrap();
+	let added = auth
+		.finish_passkey_registration(&me, &device.register(&options), None, &request())
+		.await
+		.unwrap();
+	assert_eq!(added.passkey.name, "1Password");
+
+	// A name the person gives still wins.
+	let me = added.sign_in.signed_in();
+	let options = auth.begin_passkey_registration(&me).await.unwrap();
+	let added = auth
+		.finish_passkey_registration(&me, &device.register(&options), Some("Work"), &request())
+		.await
+		.unwrap();
+	assert_eq!(added.passkey.name, "Work");
+}

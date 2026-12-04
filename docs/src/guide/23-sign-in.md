@@ -475,7 +475,7 @@ let add = use_mutation(add_passkey());
 add.mutate(Some("Work laptop".into()));        // PasskeyAdded { passkey, session, recovery_codes }
 ```
 
-The browser asks the person to confirm with their fingerprint, face, or screen lock. The passkey is named as given, or after the device, such as "Passkey on Safari on macOS". Like turning on an authenticator, adding one emails the account, moves the session to `aal2` with a new token, and gives an account without recovery codes ten of them, shown once.
+The browser asks the person to confirm with their fingerprint, face, or screen lock. The passkey is named as given, or after the passkey provider that saved it, such as "1Password", "Apple Passwords", or "Google Password Manager", so the list matches what the person sees in their password manager. When the device doesn't say which provider it is, the passkey is named after the device, such as "Passkey on Safari on macOS". Like turning on an authenticator, adding one emails the account, moves the session to `aal2` with a new token, and gives an account without recovery codes ten of them, shown once.
 
 ### Sign in with one
 

@@ -492,8 +492,9 @@ impl std::fmt::Debug for PasskeyAssertion {
 pub struct AddPasskey {
 	/// What `navigator.credentials.create` returned.
 	pub credential: RegisterPublicKeyCredential,
-	/// A name, such as "Work laptop". Without one, it's named after the
-	/// device that added it.
+	/// A name, such as "Work laptop". Without one, it's named after its
+	/// provider, such as "1Password", when the passkey says which, and
+	/// otherwise after the device that added it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub name: Option<String>,
 }
