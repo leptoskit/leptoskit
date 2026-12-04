@@ -8,6 +8,8 @@
 //! and zero-PII [`leptoskit_reactive::flight_recorder`] breadcrumbs) and
 //! `leptoskit_native::Element`.
 
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+mod adopt;
 #[cfg(feature = "axum")]
 pub mod axum;
 pub mod browser;
