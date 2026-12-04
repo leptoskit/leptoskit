@@ -1,0 +1,9 @@
+---
+source: crates/leptoskit_auth_ui/src/idp/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Connect a device"
+text "Enter the code your device shows."
+text "Code"
+textbox "Code" [required=true]
+button "Continue"

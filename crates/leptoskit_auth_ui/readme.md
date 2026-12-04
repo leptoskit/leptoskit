@@ -66,6 +66,11 @@ leptoskit's Tailwind compiler reads classes when a screen renders, on every plat
 - **"Manage account"** opens `Account` in a dialog, with the app's pages and profile details, or runs the app's own `.manage_account(..)`, such as going to a settings route, which reads better on a phone.
 - **The app's** name and picture for the person, with `.name(..)` and `.picture(..)`, since they live in the app's tables; `.show_name(true)` shows the name beside the picture. It shows nothing while no one is signed in.
 
+With the `idp` feature, when the app lets other apps sign in with it, two more screens draw its side of that:
+
+- **`Consent`** names the app that asks, the host it's served from when it names itself by a URL, what it may do, and where the person goes back to. It warns when the answer goes back to their own device, where any app could be listening, and allowing or cancelling sends them back.
+- **`DeviceCode`** takes the code a CLI or a TV shows, or reads it from the link, then names the app and asks the person to check that the device shows the same code.
+
 ## Use it
 
 ```rust

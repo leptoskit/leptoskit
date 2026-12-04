@@ -962,6 +962,10 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		Self::provider_outcome(self)
 	}
 
+	fn go_to(&self, url: &str) -> Result<(), ErrorResponse> {
+		self.platform.open(url)
+	}
+
 	fn identities(&self) -> Pending<'_, Vec<IdentityInfo>> {
 		Box::pin(Self::identities(self))
 	}

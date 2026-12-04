@@ -15,6 +15,7 @@ description = "Drop-in sign-in and account screens for leptoskit, restyled with 
 [dependencies]
 leptoskit_auth = { workspace = true, features = ["client"] }
 leptoskit_db = { workspace = true }
+leptoskit_idp = { workspace = true, optional = true, features = ["client"] }
 leptoskit_native = { workspace = true }
 leptoskit_query = { workspace = true }
 leptoskit_reactive = { workspace = true }
@@ -24,6 +25,13 @@ insta = { workspace = true }
 leptoskit_testing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[features]
+default = []
+## The screens "Sign in with your app" needs: [`Consent`], where people
+## let another app use their account, and [`DeviceCode`], where they enter
+## the code a CLI or a TV shows. They talk to `leptoskit_idp`'s routes.
+idp = ["dep:leptoskit_idp"]
 
 [lints]
 workspace = true

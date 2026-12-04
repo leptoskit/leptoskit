@@ -215,6 +215,13 @@ impl Api for Server {
 		None
 	}
 
+	fn go_to(&self, _url: &str) -> Result<(), crate::ErrorResponse> {
+		Err(error(
+			"unsupported",
+			"there's no browser to send while the server renders",
+		))
+	}
+
 	fn identities(&self) -> Pending<'_, Vec<IdentityInfo>> {
 		Box::pin(reads::identities())
 	}

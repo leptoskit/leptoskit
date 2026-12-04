@@ -530,7 +530,7 @@ impl SignInState {
 }
 
 /// The top of the card: the app's logo, the title, and the line under it.
-fn header(title: String, subtitle: Element) -> Element {
+pub(crate) fn header(title: String, subtitle: Element) -> Element {
 	let appearance = use_appearance();
 
 	View()
@@ -556,7 +556,7 @@ fn logo(logo: &Logo) -> Element {
 }
 
 /// The links under the card, when the layout has any.
-fn footer() -> Option<Element> {
+pub(crate) fn footer() -> Option<Element> {
 	let appearance = use_appearance();
 	let messages = use_messages();
 	let links: Vec<Element> = appearance

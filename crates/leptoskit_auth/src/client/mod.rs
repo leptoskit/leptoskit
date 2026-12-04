@@ -439,6 +439,7 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn start_provider(&self, input: StartProvider, link: bool) -> Pending<'_, ()>;
 	fn continue_provider_sign_up(&self) -> Pending<'_, PublicSession>;
 	fn provider_outcome(&self) -> Option<ProviderOutcome>;
+	fn go_to(&self, url: &str) -> Result<(), ErrorResponse>;
 	fn identities(&self) -> Pending<'_, Vec<IdentityInfo>>;
 	fn unlink_identity(&self, id: Id<Identity>) -> Pending<'_, ()>;
 	fn merge_offer(&self) -> Pending<'_, Option<MergeOffer>>;
@@ -1137,6 +1138,15 @@ pub fn continue_provider_sign_up() -> MutationScope<(), PublicSession, ErrorResp
 /// resolves. `None` when there wasn't one.
 pub fn provider_outcome() -> Option<ProviderOutcome> {
 	api().provider_outcome()
+}
+
+/// Sends the browser to `url`, such as back to the app a consent page
+/// answered.
+///
+/// Fails with `unsupported` outside a browser: while the server renders,
+/// or in a native app.
+pub fn go_to(url: &str) -> Result<(), ErrorResponse> {
+	api().go_to(url)
 }
 
 /// The connected accounts query: the providers the signed-in person can

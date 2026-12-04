@@ -201,6 +201,23 @@ auth::screens().navigate_with(|address| {
 
 A native app doesn't need it: apps signing in with yours open your site in a browser, so these screens only ever run there.
 
+**The drop-in screens.** With the `auth-ui` and `idp` features, `leptoskit::auth_ui` has the consent and device screens ready-made, in the same look as the [drop-in sign-in screens](23-sign-in.md#start-from-a-template), restyled by the same `Appearance` and reworded by the same `Messages`. Mount them at your `consent_page` and `device_page`, with the query each is opened with:
+
+```rust
+use leptoskit::auth_ui::Consent;
+use leptoskit::auth_ui::DeviceCode;
+
+fn consent(route: &ConsentRoute) -> Element {
+	Consent::new(route.request.as_deref()).into_view() // ?request=
+}
+
+fn device(route: &DeviceRoute) -> Element {
+	DeviceCode::new(route.user_code.as_deref()).into_view() // ?user_code=
+}
+```
+
+`Consent` names the app and, for an app that signs in by URL, the host it's served from; lists what it asks for; warns when it sends people back to their own device; and goes back to the app after either answer, with a link in case the browser doesn't go by itself. `DeviceCode` takes the code, or reads it from the device's link, then asks the same way. Someone who isn't signed in sees `SignIn` first. Both go back with `leptoskit::auth::client::go_to`, so they need no `navigate_with`.
+
 Each page is built on hooks from `leptoskit::idp::client`, which you can use directly instead. The consent page reads the request and posts the answer:
 
 ```rust

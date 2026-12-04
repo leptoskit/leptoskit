@@ -810,6 +810,99 @@ pub trait Messages: Send + Sync + 'static {
 	fn close(&self) -> String {
 		"Close".to_owned()
 	}
+
+	// Another app asking to use the account (the `idp` feature).
+	/// The consent page's title before it knows which app is asking: the
+	/// app's name, from the layout.
+	fn consent_page_title(&self, app: Option<&str>) -> String {
+		match app {
+			Some(app) => format!("Sign in with {app}"),
+			None => "Sign in with your account".to_owned(),
+		}
+	}
+	fn consent_page_subtitle(&self) -> String {
+		"Another app is asking to use your account.".to_owned()
+	}
+	fn consent_title(&self, app: &str) -> String {
+		format!("{app} wants to use your account")
+	}
+	/// The host an app that names itself by a URL is served from: all that
+	/// vouches for its name.
+	fn app_from(&self, site: &str) -> String {
+		format!("From {site}")
+	}
+	/// For an app that sends people back to their own device, where any
+	/// app could be listening.
+	fn consent_on_device(&self, app: &str) -> String {
+		format!(
+			"Only allow this if you just started signing in from {app} on this device: another \
+			 app here could be pretending to be it."
+		)
+	}
+	fn app_can(&self) -> String {
+		"It will be able to:".to_owned()
+	}
+	fn consent_returns_to(&self, host: &str) -> String {
+		format!("Either way, you'll go back to {host}.")
+	}
+	fn allow(&self) -> String {
+		"Allow".to_owned()
+	}
+	fn allowing(&self) -> String {
+		"Allowing…".to_owned()
+	}
+	fn consent_missing(&self) -> String {
+		"This page needs the request an app sent you here with. Go back to the app and start \
+		 again."
+			.to_owned()
+	}
+	fn consent_expired(&self) -> String {
+		"This request has expired or was already answered. Go back to the app and start again."
+			.to_owned()
+	}
+	fn going_back(&self, host: &str) -> String {
+		format!("Going back to {host}…")
+	}
+	/// The link back to the app, for when going back didn't start by
+	/// itself.
+	fn go_back(&self, host: &str) -> String {
+		format!("Continue to {host}")
+	}
+	fn go_back_hint(&self) -> String {
+		"If nothing happens, use the button below.".to_owned()
+	}
+
+	// A device's code (the `idp` feature).
+	fn device_title(&self) -> String {
+		"Connect a device".to_owned()
+	}
+	fn device_subtitle(&self) -> String {
+		"Enter the code your device shows.".to_owned()
+	}
+	fn device_code_label(&self) -> String {
+		"Code".to_owned()
+	}
+	fn device_code_missing(&self) -> String {
+		"Enter the code your device shows.".to_owned()
+	}
+	fn device_code_wrong(&self) -> String {
+		"That code didn't work. Check it, or start again on your device.".to_owned()
+	}
+	fn device_looking_up(&self) -> String {
+		"Looking up the code…".to_owned()
+	}
+	fn device_ask_title(&self, app: &str) -> String {
+		format!("Let {app} use your account?")
+	}
+	fn device_check(&self, code: &str) -> String {
+		format!("Check that your device shows {code}.")
+	}
+	fn device_allowed(&self) -> String {
+		"Done. You can go back to your device.".to_owned()
+	}
+	fn device_refused(&self) -> String {
+		"Cancelled. Your device won't be signed in.".to_owned()
+	}
 }
 
 /// The English defaults.

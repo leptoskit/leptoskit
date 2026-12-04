@@ -5716,6 +5716,7 @@ dependencies = [
  "insta",
  "leptoskit_auth",
  "leptoskit_db",
+ "leptoskit_idp",
  "leptoskit_native",
  "leptoskit_query",
  "leptoskit_reactive",
