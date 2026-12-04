@@ -22,6 +22,8 @@ use leptoskit_native::ScrollOffset;
 use leptoskit_native::SliderState;
 use leptoskit_native::TextSpan;
 use leptoskit_native::element::HandlerEntry;
+use leptoskit_native::memo::Shown;
+use leptoskit_yoga::Overflow;
 
 use crate::html::HtmlElement;
 use crate::html::HtmlNode;
@@ -33,6 +35,7 @@ use crate::semantics;
 use crate::semantics::Labels;
 use crate::semantics::Tag;
 use crate::styles;
+use crate::styles::ScopeSet;
 
 /// Shared immutable slice of native event handlers attached to a node.
 pub type Handlers = Arc<[HandlerEntry]>;
@@ -180,6 +183,9 @@ pub struct VElement {
 	pub is_root: bool,
 	/// Child virtual nodes in order.
 	pub children: Vec<VNode>,
+	/// What `Element::memo` built this subtree from, and whether a later
+	/// render may keep it in place of building it again.
+	pub(crate) keepable: Option<Keepable>,
 }
 
 impl std::fmt::Debug for VElement {
@@ -216,6 +222,7 @@ impl VElement {
 			slider: None,
 			is_root: false,
 			children: Vec::new(),
+			keepable: None,
 		}
 	}
 
@@ -278,7 +285,8 @@ pub fn compile_element(element: Element) -> CompiledTree {
 		mut root,
 		sheets,
 		scan,
-	} = compile_scoped(element, None);
+		..
+	} = compile_scoped(element, None, None);
 	let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
 	mark_root(&mut root, root_scope.clone());
 
@@ -297,13 +305,102 @@ pub(crate) struct ScopedTree {
 	/// Each scope's CSS, by scope.
 	pub(crate) sheets: BTreeMap<String, String>,
 	pub(crate) scan: TreeScan,
+	/// Whether a stand-in named a subtree that `kept` could not supply as
+	/// it was: the tree is incomplete and must be built again in full.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "csr")),
+		expect(dead_code, reason = "only the browser renderer keeps subtrees")
+	)]
+	pub(crate) stale: bool,
+	/// Whether the tree holds a subtree a later render may keep.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "csr")),
+		expect(dead_code, reason = "only the browser renderer keeps subtrees")
+	)]
+	pub(crate) keepable: bool,
+}
+
+/// What a memoized subtree was built from: the element `Element::memo`
+/// built, what it inherited when compiled, which a kept copy must match, and
+/// whether anything in it depends on the rest of the tree, which rules out
+/// keeping it.
+#[derive(Clone, Copy)]
+pub(crate) struct Keepable {
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "csr")),
+		expect(dead_code, reason = "only the browser renderer keeps subtrees")
+	)]
+	shown: Shown,
+	inherited: Inherited,
+	independent: bool,
+}
+
+/// The memoized subtrees a browser shows that its next render may keep, by
+/// memo hash.
+pub(crate) struct KeptNodes<'a>(HashMap<u64, &'a VNode>);
+
+impl<'a> KeptNodes<'a> {
+	/// The keepable subtrees in `root`, nested ones included: a render that
+	/// builds a subtree again may still keep what it holds.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "csr")),
+		expect(dead_code, reason = "only the browser renderer keeps subtrees")
+	)]
+	pub(crate) fn collect(root: &'a VNode) -> Self {
+		fn walk<'a>(node: &'a VNode, kept: &mut HashMap<u64, &'a VNode>) {
+			match node {
+				VNode::Element(el) => {
+					if let Some(keepable) = el.keepable.filter(|keepable| keepable.independent) {
+						kept.insert(keepable.shown.hash(), node);
+					}
+					for child in &el.children {
+						walk(child, kept);
+					}
+				}
+				VNode::Fragment(children) => {
+					for child in children {
+						walk(child, kept);
+					}
+				}
+				VNode::Text(_) | VNode::RawHtml(_) | VNode::Island(_) => {}
+			}
+		}
+
+		let mut kept = HashMap::new();
+		walk(root, &mut kept);
+		Self(kept)
+	}
+
+	/// The elements to hand [`leptoskit_native::memo::keep`].
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "csr")),
+		expect(dead_code, reason = "only the browser renderer keeps subtrees")
+	)]
+	pub(crate) fn shown(&self) -> impl Iterator<Item = Shown> + '_ {
+		self.0.values().filter_map(|node| match node {
+			VNode::Element(el) => el.keepable.map(|keepable| keepable.shown),
+			_ => None,
+		})
+	}
+
+	/// The subtree `hash` names, when compiled under `inherited`.
+	fn get(&self, hash: u64, inherited: Inherited) -> Option<&'a VNode> {
+		self.0.get(&hash).copied().filter(|node| {
+			matches!(node, VNode::Element(el)
+				if el.keepable.is_some_and(|keepable| keepable.inherited == inherited))
+		})
+	}
 }
 
 /// Compiles `element` like [`compile_element`] but leaves the scoped sheets
 /// apart, so a browser that already holds most of them adds only the new
 /// ones instead of replacing the whole document stylesheet. Scopes in
 /// `known` are left out of the sheets: their CSS is not built again.
-pub(crate) fn compile_scoped(mut element: Element, known: Option<&HashSet<String>>) -> ScopedTree {
+pub(crate) fn compile_scoped(
+	mut element: Element,
+	known: Option<&ScopeSet>,
+	kept: Option<&KeptNodes<'_>>,
+) -> ScopedTree {
 	element.expand_regions();
 	element
 		.validate()
@@ -312,6 +409,11 @@ pub(crate) fn compile_scoped(mut element: Element, known: Option<&HashSet<String
 	let mut sheets = Sheets {
 		map: BTreeMap::new(),
 		known,
+		kept,
+		tracking: false,
+		tainted: false,
+		keepable: false,
+		stale: false,
 	};
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
@@ -330,14 +432,34 @@ pub(crate) fn compile_scoped(mut element: Element, known: Option<&HashSet<String
 		root,
 		sheets: sheets.map,
 		scan,
+		keepable: sheets.keepable,
+		stale: sheets.stale,
 	}
 }
 
-/// The scoped sheets a compile collects, by scope.
+/// The scoped sheets a compile collects, by scope, and the subtrees it may
+/// keep.
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each flag tracks its own part of the walk: where it is, what it found, and \
+	          whether it failed"
+)]
 struct Sheets<'a> {
 	map: BTreeMap<String, String>,
 	/// Scopes the caller already holds, whose CSS is not built again.
-	known: Option<&'a HashSet<String>>,
+	known: Option<&'a ScopeSet>,
+	/// Subtrees the caller shows, which stand-ins name.
+	kept: Option<&'a KeptNodes<'a>>,
+	/// Whether the element being compiled is inside a memoized one, so
+	/// whether it depends on the rest of the tree matters.
+	tracking: bool,
+	/// Whether the subtree being compiled depends on the rest of the tree,
+	/// so a later render cannot keep it.
+	tainted: bool,
+	/// Whether any subtree compiled may be kept.
+	keepable: bool,
+	/// Whether a stand-in named a subtree `kept` could not supply.
+	stale: bool,
 }
 
 impl Sheets<'_> {
@@ -421,7 +543,7 @@ fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan
 	}
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Inherited {
 	root: bool,
 	enabled: bool,
@@ -436,6 +558,23 @@ impl Inherited {
 		hidden: false,
 		stagger: Duration::ZERO,
 	};
+}
+
+/// Whether `element` reads or feeds the rest of the tree, so a subtree
+/// holding it cannot be kept from an earlier render: a value bound to a
+/// signal, an id other elements name, a focus, scroll or reveal request, or
+/// an overlay.
+fn depends_on_tree(element: &Element) -> bool {
+	let props = &element.props;
+	let bindings = element.bindings();
+	bindings.text.is_some()
+		|| bindings.background.is_some()
+		|| props.id.is_some()
+		|| props.focused == Some(true)
+		|| props.focus_request.is_some()
+		|| props.scroll_offset.is_some()
+		|| props.reveal.is_some()
+		|| matches!(element.kind, NativeKind::Modal | NativeKind::Popover)
 }
 
 fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
@@ -495,8 +634,28 @@ fn compile_element_node(
 	labels: &Labels,
 	path: &NodePath,
 ) -> VNode {
+	if element.is_kept() {
+		let kept = element
+			.memo_hash()
+			.and_then(|hash| sheets.kept?.get(hash, inherited));
+		let Some(kept) = kept else {
+			sheets.stale = true;
+			return VNode::Fragment(Vec::new());
+		};
+		sheets.keepable = true;
+		return kept.clone();
+	}
+	let shown = element.shown_memo();
+	let tracking = sheets.tracking || shown.is_some();
+	let outer_tracking = std::mem::replace(&mut sheets.tracking, tracking);
+	let outer_tainted =
+		std::mem::replace(&mut sheets.tainted, tracking && depends_on_tree(&element));
+
 	let devtools = path.attributes(&element);
 	let base = styles::delta_for(&element, inherited.root);
+	let scrolls = element.kind == NativeKind::ScrollView
+		|| element.style.overflow == Overflow::Scroll
+		|| element.classes().may_scroll();
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
 		.props
@@ -598,14 +757,15 @@ fn compile_element_node(
 	let focus_request = props.focus_request.as_ref().map(u64::to_string);
 	let reveal = props.reveal.map(reveal_target);
 
-	let scroll_chain = chain_slice
-		.iter()
-		.any(|group| {
+	// Scroll events reach only the element that scrolls, so only an element
+	// that can scroll listens for them.
+	let scroll_chain = (scrolls
+		&& chain_slice.iter().any(|group| {
 			group
 				.iter()
 				.any(|entry| entry.event == NativeEventSlot::Scroll)
-		})
-		.then(|| chain_slice.to_vec());
+		}))
+	.then(|| chain_slice.to_vec());
 	let needs_chain = matches!(
 		kind,
 		NativeKind::TextInput
@@ -692,6 +852,17 @@ fn compile_element_node(
 	out.handlers = handlers;
 	out.control_chain = control_chain;
 	out.scroll_chain = scroll_chain;
+	if tracking {
+		sheets.tainted |= out.scroll_chain.is_some() || !out.control_chain.is_empty();
+	}
+	out.keepable = shown.map(|shown| Keepable {
+		shown,
+		inherited,
+		independent: !sheets.tainted,
+	});
+	sheets.keepable |= shown.is_some() && !sheets.tainted;
+	sheets.tainted |= outer_tainted;
+	sheets.tracking = outer_tracking;
 	out.kind = Some(kind);
 	out.is_link = is_link;
 	out.is_custom_control = custom_control;
@@ -1242,9 +1413,12 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			})
 		}
 		(VNode::Element(a), VNode::Element(b)) if a.tag == b.tag && a.namespace == b.namespace => {
-			// Fast O(1) subtree skip when `Element::memo` produced the same hash.
+			// Fast O(1) subtree skip when `Element::memo` produced the same hash
+			// in the same context: a parent that disables or hides its children
+			// changes what a memoized child shows.
 			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
-				&& ha == hb
+				&& ha == hb && a.keepable.map(|keepable| keepable.inherited)
+				== b.keepable.map(|keepable| keepable.inherited)
 			{
 				return None;
 			}
