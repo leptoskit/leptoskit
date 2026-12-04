@@ -9,6 +9,7 @@ use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::SmtpMailer;
@@ -87,6 +88,14 @@ pub const PRICE_CATALOGUE: &str = "LEPTOSKIT_CLOUD_PRICE_CATALOGUE";
 /// they count by the connection's address, which behind a proxy is the
 /// proxy's.
 pub const CLIENT_IP_HEADER: &str = "LEPTOSKIT_CLOUD_CLIENT_IP_HEADER";
+/// Where the edge network in front of the control plane says a request came
+/// from, for the devices on the account page: `cloudflare` (its
+/// `cf-ipcity` and `cf-ipcountry`), `vercel`, `cloudfront`, or the names of
+/// the city's and the country's headers, separated by a comma, such as
+/// `x-geo-city,x-geo-country`. Like [`CLIENT_IP_HEADER`], only behind an
+/// edge that always sets them: anyone can send them to a server reached
+/// directly. Without it, devices show their address and no place.
+pub const LOCATION_HEADERS: &str = "LEPTOSKIT_CLOUD_LOCATION_HEADERS";
 /// A restricted Stripe key, to take payment for plans: it writes customers,
 /// checkout sessions and customer portal sessions, and reads subscriptions
 /// and charges. With it, [`STRIPE_WEBHOOK_SECRET`], [`STRIPE_PRICES`] and
@@ -243,6 +252,7 @@ pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
 	REGISTRY,
 	PRICE_CATALOGUE,
 	CLIENT_IP_HEADER,
+	LOCATION_HEADERS,
 	STRIPE_KEY,
 	STRIPE_WEBHOOK_SECRET,
 	STRIPE_PRICES,
@@ -593,6 +603,7 @@ impl ServeConfig {
 				rate_limits,
 				distributed_throttle,
 				client_ip_header: client_ip_header(vars)?,
+				location_headers: location_headers(vars)?,
 				shipping,
 				invite_only,
 				trial,
@@ -959,6 +970,36 @@ fn catalogue(vars: Vars<'_>) -> Result<Option<Catalogue>, ConfigError> {
 	catalogue_from_json(&text)
 		.map(Some)
 		.map_err(|error| invalid(PRICE_CATALOGUE, error.to_string()))
+}
+
+/// [`LOCATION_HEADERS`]: an edge network's name, or two headers' names.
+fn location_headers(vars: Vars<'_>) -> Result<Option<EdgeHeaders>, ConfigError> {
+	let Some(value) = read(vars, LOCATION_HEADERS) else {
+		return Ok(None);
+	};
+	let named = |name: &str| {
+		!name.is_empty()
+			&& name
+				.bytes()
+				.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+	};
+
+	match value.trim().to_ascii_lowercase().as_str() {
+		"cloudflare" => Ok(Some(EdgeHeaders::cloudflare())),
+		"vercel" => Ok(Some(EdgeHeaders::vercel())),
+		"cloudfront" => Ok(Some(EdgeHeaders::cloudfront())),
+		pair => match pair.split_once(',') {
+			Some((city, country)) if named(city.trim()) && named(country.trim()) => {
+				Ok(Some(EdgeHeaders::new(city.trim(), country.trim())))
+			}
+			_ => Err(invalid(
+				LOCATION_HEADERS,
+				"is `cloudflare`, `vercel`, `cloudfront`, or the city's and the country's \
+				 headers, such as `x-geo-city,x-geo-country`"
+					.to_owned(),
+			)),
+		},
+	}
 }
 
 /// [`CLIENT_IP_HEADER`], when it is a header's name.
@@ -1567,6 +1608,35 @@ mod tests {
 				refused.starts_with(CLIENT_IP_HEADER) && refused.contains("is a list"),
 				"{refused}"
 			);
+		}
+	}
+
+	#[tokio::test]
+	async fn the_edges_location_headers_are_its_name_or_two_headers() {
+		let mut pairs = production();
+		let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid");
+		assert_eq!(config.control.location_headers, None);
+
+		for (value, headers) in [
+			("cloudflare", EdgeHeaders::cloudflare()),
+			("Vercel", EdgeHeaders::vercel()),
+			("cloudfront", EdgeHeaders::cloudfront()),
+			(
+				"X-Geo-City, x-geo-country",
+				EdgeHeaders::new("x-geo-city", "x-geo-country"),
+			),
+		] {
+			pairs.push((LOCATION_HEADERS, value));
+			let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid");
+			assert_eq!(config.control.location_headers, Some(headers), "{value}");
+			pairs.pop();
+		}
+
+		for value in ["fastly", "x-geo-city", "x-geo-city,", "city: x,country"] {
+			pairs.push((LOCATION_HEADERS, value));
+			let refused = error(&pairs, false);
+			assert!(refused.starts_with(LOCATION_HEADERS), "{value}: {refused}");
+			pairs.pop();
 		}
 	}
 

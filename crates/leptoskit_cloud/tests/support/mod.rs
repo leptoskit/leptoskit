@@ -316,6 +316,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 		rate_limits: unlimited(),
 		distributed_throttle: false,
 		client_ip_header: None,
+		location_headers: None,
 		shipping: test_settings(),
 		invite_only: false,
 		trial: None,
