@@ -230,6 +230,7 @@ const FLAG_MAY_SCROLL: u8 = 1 << 2;
 const FLAG_VIEWPORT: u8 = 1 << 3;
 const FLAG_SAFE_AREA: u8 = 1 << 4;
 const FLAG_DARK: u8 = 1 << 5;
+const FLAG_ARRANGES: u8 = 1 << 6;
 
 #[derive(Debug, PartialEq)]
 struct TailwindInner {
@@ -399,6 +400,10 @@ impl Tailwind {
 				flags |= FLAG_SAFE_AREA;
 			}
 
+			if rule.declarations.iter().any(Declaration::arranges) {
+				flags |= FLAG_ARRANGES;
+			}
+
 			if rule.declarations.iter().any(|declaration| {
 				matches!(
 					declaration,
@@ -477,6 +482,17 @@ impl Tailwind {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_SAFE_AREA != 0)
+	}
+
+	/// Whether any rule, at any breakpoint or state, sets how the element
+	/// arranges what it holds: its display, or a flex or grid container
+	/// property.
+	#[cfg(feature = "web")]
+	#[inline]
+	pub(crate) fn arranges(&self) -> bool {
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
