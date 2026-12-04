@@ -60,6 +60,15 @@ use leptoskit_web::vdom::diff_node;
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Writes the settled value into the page's shared context, as a resource
+/// does once its future finishes.
+fn write_settled(shared: Option<&dyn leptoskit_reactive::SharedContext>) {
+	if let Some(shared) = shared {
+		let id = shared.next_id();
+		shared.write_data(id, r#""Settled From Async""#.to_owned());
+	}
+}
+
 #[test]
 fn xss_escaping_and_raw_html_safety() {
 	assert_eq!(
@@ -477,10 +486,7 @@ async fn async_ssr_waits_for_suspense_flushes_meta_and_csp_nonces() {
 					tokio::spawn(async move {
 						tokio::time::sleep(Duration::from_millis(25)).await;
 						*slot.lock() = Some("Settled From Async".to_owned());
-						if let Some(shared) = shared {
-							let id = shared.next_id();
-							shared.write_data(id, r#""Settled From Async""#.to_owned());
-						}
+						write_settled(shared.as_deref());
 						drop(guard);
 					});
 				}
