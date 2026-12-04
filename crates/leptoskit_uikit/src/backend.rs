@@ -448,6 +448,8 @@ impl UIKitBackend {
 			// and a canvist editor has no native host yet; this backend holds
 			// their place as an empty view.
 			NativeKind::View
+			| NativeKind::Form
+			| NativeKind::HiddenInput
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video

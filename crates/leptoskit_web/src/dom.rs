@@ -1053,6 +1053,36 @@ impl MemoryDom {
 		}
 		outcome
 	}
+
+	/// Dispatches a form submission (`NativeEvent::Submit`) at `target`.
+	pub fn dispatch_submit(&self, target: DomNodeId) -> EventOutcome {
+		let handlers: Option<Handlers> = {
+			let state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			if let Some(MemNode::Element(el)) = &state.entries[target.0].node {
+				el.handlers.clone()
+			} else {
+				return EventOutcome::Unhandled;
+			}
+		};
+
+		let Some(handlers) = handlers else {
+			return EventOutcome::Unhandled;
+		};
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.submit");
+		let native = NativeEvent::Submit {
+			value: String::new(),
+		};
+		let mut outcome = EventOutcome::Unhandled;
+		for entry in handlers.iter() {
+			if entry.event.matches(&native) && (entry.handler)(&native) == EventOutcome::Handled {
+				outcome = EventOutcome::Handled;
+			}
+		}
+		outcome
+	}
 }
 
 // ===========================================================================
@@ -1303,6 +1333,11 @@ mod browser {
 						input.set_checked(val == "true");
 					}
 				}
+				"indeterminate" => {
+					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+						input.set_indeterminate(val == "true");
+					}
+				}
 				_ => {}
 			}
 		}
@@ -1337,6 +1372,7 @@ mod browser {
 	const CUSTOM_CONTROL: u16 = 1 << 8;
 	const MODAL: u16 = 1 << 9;
 	const POPOVER: u16 = 1 << 10;
+	const FORM_SUBMIT: u16 = 1 << 11;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1362,8 +1398,11 @@ mod browser {
 			if has(NativeEventSlot::Blur) {
 				shape |= BLUR;
 			}
+			if has(NativeEventSlot::Submit) && kind == Some(NativeKind::Form) {
+				shape |= FORM_SUBMIT;
+			}
 			if has(NativeEventSlot::Key)
-				|| has(NativeEventSlot::Submit)
+				|| (has(NativeEventSlot::Submit) && kind != Some(NativeKind::Form))
 				|| (custom_control && press)
 			{
 				shape |= KEY;
@@ -1548,6 +1587,27 @@ mod browser {
 						}
 					}
 					ev.stop_propagation();
+				}),
+			);
+		}
+		if shape & FORM_SUBMIT != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"submit",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let outcome = dispatch_native(
+						&h,
+						&NativeEvent::Submit {
+							value: String::new(),
+						},
+						&ev,
+					);
+					if outcome == EventOutcome::Handled {
+						ev.prevent_default();
+					}
 				}),
 			);
 		}

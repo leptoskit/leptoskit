@@ -311,6 +311,7 @@ fn has_own_rules(kind: NativeKind) -> bool {
 			| NativeKind::LinearProgressIndicator
 			| NativeKind::ActivityIndicator
 			| NativeKind::Vector
+			| NativeKind::HiddenInput
 	)
 }
 
@@ -547,6 +548,7 @@ impl Element {
 				| NativeKind::Checkbox
 				| NativeKind::Radio
 				| NativeKind::Slider
+				| NativeKind::Form
 		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
 			|| self.classes.may_scroll()
 			|| (container == NativeKind::Pressable
@@ -664,6 +666,7 @@ impl Element {
 				| NativeKind::LinearProgressIndicator
 				| NativeKind::ActivityIndicator
 				| NativeKind::Vector
+				| NativeKind::HiddenInput
 		) && !self.children.is_empty()
 		{
 			return Err(ControlTreeError::Children { kind: self.kind });
@@ -1055,6 +1058,24 @@ impl Element {
 		let mut element = Self::new(NativeKind::Button);
 		element.style.justify_content = leptoskit_yoga::JustifyContent::Center;
 		element.props.text = Some(label.into());
+		element
+	}
+
+	/// A `Form` element: a container that groups named controls and coordinates
+	/// submission (`<form>` on web, submit-coordinating container on native).
+	#[cfg_attr(feature = "devtools", track_caller)]
+	pub fn form() -> Self {
+		Self::new(NativeKind::Form)
+	}
+
+	/// A `HiddenInput` element: a non-visual named form field (`<input type="hidden">`).
+	#[cfg_attr(feature = "devtools", track_caller)]
+	pub fn hidden_input(name: impl Into<String>, value: impl Into<String>) -> Self {
+		let mut element = Self::new(NativeKind::HiddenInput);
+		element.style.display = leptoskit_yoga::Display::None;
+		element.props.hidden = Some(true);
+		element.props.value = Some(value.into());
+		element = element.name(name);
 		element
 	}
 
@@ -2421,10 +2442,137 @@ impl Element {
 		self
 	}
 
-	/// Sets a text input's controlled value.
+	/// Sets a text field's controlled value or a form control's submitted
+	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
+	/// `Button`).
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
 		self.props.value = Some(value.into());
+		self
+	}
+
+	/// Sets the form field `name` attribute (such as `"email"` or
+	/// `"repositories[]"`) so controls round-trip cleanly through native HTML
+	/// form submissions and SSR.
+	#[must_use]
+	pub fn name(mut self, name: impl Into<String>) -> Self {
+		let name = name.into();
+		if name.is_empty() {
+			self.props.extra.remove(NativeProps::NAME);
+		} else {
+			self.props
+				.extra
+				.insert(NativeProps::NAME.to_owned(), PropValue::Str(name));
+		}
+		self
+	}
+
+	/// Marks a form control as required for submission.
+	#[must_use]
+	pub fn required(mut self, required: bool) -> Self {
+		if required {
+			self.props
+				.extra
+				.insert(NativeProps::REQUIRED.to_owned(), PropValue::Bool(true));
+		} else {
+			self.props.extra.remove(NativeProps::REQUIRED);
+		}
+		self
+	}
+
+	/// Sets a regex validation `pattern` attribute on a text input.
+	#[must_use]
+	pub fn pattern(mut self, pattern: impl Into<String>) -> Self {
+		let pattern = pattern.into();
+		if pattern.is_empty() {
+			self.props.extra.remove(NativeProps::PATTERN);
+		} else {
+			self.props
+				.extra
+				.insert(NativeProps::PATTERN.to_owned(), PropValue::Str(pattern));
+		}
+		self
+	}
+
+	/// Sets a `Checkbox`'s mixed / indeterminate state (`aria-checked="mixed"`
+	/// and DOM `.indeterminate = true` on web).
+	#[must_use]
+	pub fn indeterminate(mut self, indeterminate: bool) -> Self {
+		if indeterminate {
+			self.props
+				.extra
+				.insert(NativeProps::INDETERMINATE.to_owned(), PropValue::Bool(true));
+		} else {
+			self.props.extra.remove(NativeProps::INDETERMINATE);
+		}
+		self
+	}
+
+	/// Sets the HTML `type` of a `Button` (`button`, `submit`, or `reset`).
+	#[must_use]
+	pub fn button_type(mut self, kind: crate::ButtonType) -> Self {
+		if kind == crate::ButtonType::Button {
+			self.props.extra.remove(NativeProps::BUTTON_TYPE);
+		} else {
+			self.props.extra.insert(
+				NativeProps::BUTTON_TYPE.to_owned(),
+				PropValue::Str(kind.as_str().to_owned()),
+			);
+		}
+		self
+	}
+
+	/// Marks a `Button` as a form submit control (`type="submit"`).
+	#[must_use]
+	pub fn submit(self) -> Self {
+		self.button_type(crate::ButtonType::Submit)
+	}
+
+	/// Sets a `Form`'s submission URL (`action`).
+	#[must_use]
+	pub fn action(mut self, action: impl Into<String>) -> Self {
+		let action = action.into();
+		if action.is_empty() {
+			self.props.extra.remove(NativeProps::FORM_ACTION);
+		} else {
+			self.props
+				.extra
+				.insert(NativeProps::FORM_ACTION.to_owned(), PropValue::Str(action));
+		}
+		self
+	}
+
+	/// Sets a `Form`'s HTTP method (`get`, `post`, or `dialog`).
+	#[must_use]
+	pub fn method(mut self, method: crate::FormMethod) -> Self {
+		self.props.extra.insert(
+			NativeProps::FORM_METHOD.to_owned(),
+			PropValue::Str(method.as_str().to_owned()),
+		);
+		self
+	}
+
+	/// Sets a `Form`'s encoding type (`enctype`).
+	#[must_use]
+	pub fn enctype(mut self, enctype: crate::FormEnctype) -> Self {
+		self.props.extra.insert(
+			NativeProps::FORM_ENCTYPE.to_owned(),
+			PropValue::Str(enctype.as_str().to_owned()),
+		);
+		self
+	}
+
+	/// Disables native browser constraint validation (`novalidate`) on a `Form`.
+	#[must_use]
+	pub fn novalidate(mut self, novalidate: bool) -> Self {
+		if novalidate {
+			self.props.extra.insert(
+				NativeProps::FORM_NOVALIDATE.to_owned(),
+				PropValue::Bool(true),
+			);
+		} else {
+			self.props.extra.remove(NativeProps::FORM_NOVALIDATE);
+		}
 		self
 	}
 
@@ -3165,6 +3313,22 @@ impl Element {
 		self.on(NativeEventSlot::Change, move |event| {
 			if let NativeEvent::Change { value } = event {
 				handler(value);
+			}
+
+			crate::props::EventOutcome::Handled
+		})
+	}
+
+	/// Handles form submission (or pressing Enter in a text field).
+	///
+	/// On the web, attaching `on_submit` to a [`Form`](crate::components::Form)
+	/// calls `preventDefault()` so the submission stays in-app; leaving it unset
+	/// lets the browser perform a native HTTP form post.
+	#[must_use]
+	pub fn on_submit(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Submit, move |event| {
+			if matches!(event, NativeEvent::Submit { .. }) {
+				handler();
 			}
 
 			crate::props::EventOutcome::Handled

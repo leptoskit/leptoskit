@@ -400,7 +400,7 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput" -> {
                     recycledViews.removeLastOrNull() ?: container()
                 }
 

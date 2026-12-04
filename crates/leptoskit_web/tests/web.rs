@@ -1314,3 +1314,112 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 	assert!(html.contains("border-radius:8px;"));
 	assert!(html.contains("direction:rtl;"));
 }
+
+#[test]
+fn native_form_and_named_controls_render_html_for_ssr() {
+	use leptoskit_native::ButtonType;
+	use leptoskit_native::FormEnctype;
+	use leptoskit_native::FormMethod;
+	use leptoskit_native::RadioGroup;
+	use leptoskit_native::SliderState;
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Checkbox;
+	use leptoskit_native::components::Form;
+	use leptoskit_native::components::HiddenInput;
+	use leptoskit_native::components::PasswordInput;
+	use leptoskit_native::components::Radio;
+	use leptoskit_native::components::Slider;
+	use leptoskit_native::components::TextArea;
+	use leptoskit_native::components::TextInput;
+
+	let plan = RadioGroup::new("plan").unwrap();
+	let slider = SliderState::new(0.0, 100.0, 50.0, Some(5.0)).unwrap();
+
+	let tree = Form()
+		.action("/projects/1/settings")
+		.method(FormMethod::Post)
+		.enctype(FormEnctype::Multipart)
+		.novalidate(true)
+		.children([
+			HiddenInput("csrf", "tok_123"),
+			TextInput()
+				.name("slug")
+				.required(true)
+				.pattern("[a-z0-9-]+")
+				.placeholder("my-project"),
+			PasswordInput()
+				.name("token")
+				.required(true)
+				.placeholder("Token"),
+			TextArea().name("notes").required(true).placeholder("Notes"),
+			Checkbox(true)
+				.name("repositories[]")
+				.value("acme/web")
+				.aria_label("acme/web"),
+			Checkbox(false)
+				.name("select_all")
+				.indeterminate(true)
+				.aria_label("Select all"),
+			Radio(plan.clone(), true)
+				.name("plan")
+				.value("pro")
+				.aria_label("Pro"),
+			Slider(slider).name("weight").aria_label("Weight"),
+			Button("Save").submit().name("intent").value("publish"),
+			Button("Reset").button_type(ButtonType::Reset),
+		]);
+
+	let html = render(tree).to_html();
+	assert!(
+		html.contains(
+			r#"<form action="/projects/1/settings" method="post" enctype="multipart/form-data" novalidate"#
+		),
+		"{html}"
+	);
+	assert!(
+		!html.contains(r#"role="form""#),
+		"implied role omitted: {html}"
+	);
+	assert!(
+		html.contains(r#"<input type="hidden" name="csrf" value="tok_123""#),
+		"{html}"
+	);
+	assert!(html.contains("{display:none!important;}"), "{html}");
+	assert!(
+		html.contains(r#"<input type="text" name="slug" required pattern="[a-z0-9-]+""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="password" name="token" required"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<textarea name="notes" required"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="checkbox" name="repositories[]" value="acme/web" checked"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"aria-checked="mixed" data-lk-indeterminate="true""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="radio" name="plan" value="pro" checked"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="range" name="weight""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<button type="submit" name="intent" value="publish""#),
+		"{html}"
+	);
+	assert!(html.contains(r#"<button type="reset""#), "{html}");
+
+	// Unsafe javascript: actions are stripped.
+	let unsafe_form = render(Form().action("javascript:alert(1)")).to_html();
+	assert!(!unsafe_form.contains("action="), "{unsafe_form}");
+}

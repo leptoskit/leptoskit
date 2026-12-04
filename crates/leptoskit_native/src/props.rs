@@ -80,6 +80,12 @@ pub enum NativeKind {
 	/// A host-owned canvist text editor surface; the editor comes from the
 	/// `canvist_editor` prop.
 	CanvistEditor,
+	/// A form container that groups named controls and coordinates submission
+	/// (`<form>` on web, submit-coordinating container on native).
+	Form,
+	/// A non-visual named form field (`<input type="hidden">` on web, hidden
+	/// zero-size entry on native).
+	HiddenInput,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -124,6 +130,8 @@ impl NativeKind {
 			Self::Modal => "modal",
 			Self::Popover => "popover",
 			Self::CanvistEditor => "canvist_editor",
+			Self::Form => "form",
+			Self::HiddenInput => "hidden_input",
 			Self::Custom(name) => name,
 		}
 	}
@@ -171,6 +179,8 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"modal" | "Modal" => Ok(NativeKind::Modal),
 			"popover" | "Popover" => Ok(NativeKind::Popover),
 			"canvist_editor" | "CanvistEditor" => Ok(NativeKind::CanvistEditor),
+			"form" | "Form" => Ok(NativeKind::Form),
+			"hidden_input" | "HiddenInput" => Ok(NativeKind::HiddenInput),
 			"button" | "Button" => Ok(NativeKind::Button),
 			"switch" | "Switch" => Ok(NativeKind::Switch),
 			"checkbox" | "Checkbox" => Ok(NativeKind::Checkbox),
@@ -847,7 +857,115 @@ impl LinkTarget {
 	}
 }
 
+/// The HTTP method a [`Form`](crate::components::Form) submits with on the web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FormMethod {
+	/// `method="get"` — encodes fields into the URL query string.
+	#[default]
+	Get,
+	/// `method="post"` — sends fields in the HTTP request body.
+	Post,
+	/// `method="dialog"` — closes an enclosing modal dialog on submit.
+	Dialog,
+}
+
+impl FormMethod {
+	/// Lowercase HTML attribute / wire name.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Get => "get",
+			Self::Post => "post",
+			Self::Dialog => "dialog",
+		}
+	}
+
+	/// Parses a wire/HTML form method name.
+	#[must_use]
+	pub fn from_name(name: &str) -> Option<Self> {
+		match name {
+			"get" | "GET" => Some(Self::Get),
+			"post" | "POST" => Some(Self::Post),
+			"dialog" | "DIALOG" => Some(Self::Dialog),
+			_ => None,
+		}
+	}
+}
+
+/// The encoding type a [`Form`](crate::components::Form) uses when submitting
+/// with [`FormMethod::Post`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FormEnctype {
+	/// `application/x-www-form-urlencoded` (HTML default).
+	#[default]
+	UrlEncoded,
+	/// `multipart/form-data` (required for file uploads).
+	Multipart,
+	/// `text/plain`.
+	TextPlain,
+}
+
+impl FormEnctype {
+	/// HTML `enctype` attribute value.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::UrlEncoded => "application/x-www-form-urlencoded",
+			Self::Multipart => "multipart/form-data",
+			Self::TextPlain => "text/plain",
+		}
+	}
+
+	/// Parses an HTML `enctype` value.
+	#[must_use]
+	pub fn from_name(name: &str) -> Option<Self> {
+		match name {
+			"application/x-www-form-urlencoded" => Some(Self::UrlEncoded),
+			"multipart/form-data" => Some(Self::Multipart),
+			"text/plain" => Some(Self::TextPlain),
+			_ => None,
+		}
+	}
+}
+
+/// The behavior of a [`Button`](crate::components::Button) inside a form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ButtonType {
+	/// An ordinary action button (`type="button"`, the default).
+	#[default]
+	Button,
+	/// Submits the enclosing [`Form`](crate::components::Form) (`type="submit"`).
+	Submit,
+	/// Resets the enclosing [`Form`](crate::components::Form) (`type="reset"`).
+	Reset,
+}
+
+impl ButtonType {
+	/// HTML `type` attribute value.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Button => "button",
+			Self::Submit => "submit",
+			Self::Reset => "reset",
+		}
+	}
+
+	/// Parses a wire/HTML button type name.
+	#[must_use]
+	pub fn from_name(name: &str) -> Option<Self> {
+		match name {
+			"button" => Some(Self::Button),
+			"submit" => Some(Self::Submit),
+			"reset" => Some(Self::Reset),
+			_ => None,
+		}
+	}
+}
+
 impl NativeProps {
+	/// The key in [`extra`](RareProps::extra) that holds a button's form type.
+	pub const BUTTON_TYPE: &'static str = "button_type";
 	/// The key in [`extra`](RareProps::extra) that holds the file name of a
 	/// download link.
 	pub const DOWNLOAD: &'static str = "download";
@@ -859,8 +977,22 @@ impl NativeProps {
 	/// indicator, set by
 	/// [`Element::focus_indicator`](crate::Element::focus_indicator).
 	pub const FOCUS_INDICATOR: &'static str = "focus_indicator";
+	/// The key in [`extra`](RareProps::extra) that holds a `Form`'s submission
+	/// action URL.
+	pub const FORM_ACTION: &'static str = "form_action";
+	/// The key in [`extra`](RareProps::extra) that holds a `Form`'s encoding
+	/// type.
+	pub const FORM_ENCTYPE: &'static str = "form_enctype";
+	/// The key in [`extra`](RareProps::extra) that holds a `Form`'s HTTP method.
+	pub const FORM_METHOD: &'static str = "form_method";
+	/// The key in [`extra`](RareProps::extra) that marks a `Form` as skipping
+	/// browser constraint validation (`novalidate`).
+	pub const FORM_NOVALIDATE: &'static str = "form_novalidate";
 	/// The key in [`extra`](RareProps::extra) that holds a link target.
 	pub const HREF: &'static str = "href";
+	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
+	/// indeterminate.
+	pub const INDETERMINATE: &'static str = "indeterminate";
 	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
 	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
@@ -869,6 +1001,15 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
 	/// earliest value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that holds a form control's field
+	/// name (such as `"email"` or `"repositories[]"`).
+	pub const NAME: &'static str = "name";
+	/// The key in [`extra`](RareProps::extra) that holds a text field's regex
+	/// validation pattern.
+	pub const PATTERN: &'static str = "pattern";
+	/// The key in [`extra`](RareProps::extra) that marks a form control as
+	/// required.
+	pub const REQUIRED: &'static str = "required";
 	/// The key in [`extra`](RareProps::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
 
@@ -952,6 +1093,86 @@ impl NativeProps {
 			Some(PropValue::Str(name)) if is_safe_file_name(name) => Some(name),
 			_ => None,
 		}
+	}
+
+	/// The form control field name set by [`Element::name`](crate::Element::name),
+	/// when non-empty.
+	#[must_use]
+	pub fn name(&self) -> Option<&str> {
+		match self.extra.get(Self::NAME) {
+			Some(PropValue::Str(name)) if !name.is_empty() => Some(name),
+			_ => None,
+		}
+	}
+
+	/// Whether this form control is marked required.
+	#[must_use]
+	pub fn required(&self) -> bool {
+		matches!(self.extra.get(Self::REQUIRED), Some(PropValue::Bool(true)))
+	}
+
+	/// The validation regex pattern set by [`Element::pattern`](crate::Element::pattern).
+	#[must_use]
+	pub fn pattern(&self) -> Option<&str> {
+		match self.extra.get(Self::PATTERN) {
+			Some(PropValue::Str(pattern)) if !pattern.is_empty() => Some(pattern),
+			_ => None,
+		}
+	}
+
+	/// Whether a `Checkbox` is in the mixed / indeterminate state.
+	#[must_use]
+	pub fn indeterminate(&self) -> bool {
+		matches!(
+			self.extra.get(Self::INDETERMINATE),
+			Some(PropValue::Bool(true))
+		)
+	}
+
+	/// The form behavior of a `Button`, defaulting to [`ButtonType::Button`].
+	#[must_use]
+	pub fn button_type(&self) -> ButtonType {
+		match self.extra.get(Self::BUTTON_TYPE) {
+			Some(PropValue::Str(kind)) => ButtonType::from_name(kind).unwrap_or_default(),
+			_ => ButtonType::Button,
+		}
+	}
+
+	/// The submission action URL of a `Form`, validated with the same safe-URL
+	/// policy as [`href`](Self::href).
+	#[must_use]
+	pub fn form_action(&self) -> Option<&str> {
+		match self.extra.get(Self::FORM_ACTION) {
+			Some(PropValue::Str(action)) if is_safe_href(action) => Some(action),
+			_ => None,
+		}
+	}
+
+	/// The HTTP method of a `Form`, if explicitly configured.
+	#[must_use]
+	pub fn form_method(&self) -> Option<FormMethod> {
+		match self.extra.get(Self::FORM_METHOD) {
+			Some(PropValue::Str(method)) => FormMethod::from_name(method),
+			_ => None,
+		}
+	}
+
+	/// The encoding type of a `Form`, if explicitly configured.
+	#[must_use]
+	pub fn form_enctype(&self) -> Option<FormEnctype> {
+		match self.extra.get(Self::FORM_ENCTYPE) {
+			Some(PropValue::Str(enctype)) => FormEnctype::from_name(enctype),
+			_ => None,
+		}
+	}
+
+	/// Whether a `Form` disables native browser constraint validation.
+	#[must_use]
+	pub fn form_novalidate(&self) -> bool {
+		matches!(
+			self.extra.get(Self::FORM_NOVALIDATE),
+			Some(PropValue::Bool(true))
+		)
 	}
 
 	/// The earliest value of a date or time field, set by
