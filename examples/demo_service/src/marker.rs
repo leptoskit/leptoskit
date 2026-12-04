@@ -45,8 +45,10 @@ use sha2::Sha256;
 /// Cloud invite and metering tables. Format 5 adds Solana settlement records.
 /// Format 6 includes the shared rate-limit windows. Format 7 includes Cloud
 /// plan grants. Format 8 includes the Cloud waitlist. Format 9 includes the
-/// Cloud control environment snapshots.
-pub const GENERATION_FORMAT: u32 = 9;
+/// Cloud control environment snapshots. Format 10 includes the sign-in
+/// changes: more email addresses, and the sessions' device details and
+/// device keys.
+pub const GENERATION_FORMAT: u32 = 10;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";
