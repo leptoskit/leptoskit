@@ -71,7 +71,7 @@ pub fn home(session: Session) -> Element {
 				return;
 			};
 			typed.set(text.clone());
-			submit(platform, &text, &message, &connect_scan);
+			submit(platform, &text, message, &connect_scan);
 		}
 	};
 	View()
@@ -92,7 +92,7 @@ pub fn home(session: Session) -> Element {
 		.child(
 			Button("Connect")
 				.class("rounded-lg bg-indigo-500 px-6 py-3 font-semibold text-white")
-				.on_press(move || submit(platform, &typed.get(), &message, &connect)),
+				.on_press(move || submit(platform, &typed.get(), message, &connect)),
 		)
 		.child(
 			Button("Scan")
@@ -105,7 +105,7 @@ pub fn home(session: Session) -> Element {
 fn submit(
 	platform: &'static str,
 	text: &str,
-	message: &RwSignal<String>,
+	message: RwSignal<String>,
 	connect: &Arc<dyn Fn(String) + Send + Sync>,
 ) {
 	match guest_url(text, platform) {
