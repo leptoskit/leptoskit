@@ -867,7 +867,7 @@ fn compile_element_node(
 	out.is_link = is_link;
 	out.is_custom_control = custom_control;
 
-	out.set_attr("data-lk-style", scope);
+	out.set_bool_attr("data-lk-style", true);
 	out.set_attr_opt("data-lk-motion", motion_scope);
 	out.set_attr_opt("data-lk-node", devtools.node);
 	out.set_attr_opt("data-lk-key", devtools.key);
@@ -881,9 +881,16 @@ fn compile_element_node(
 	out.set_attr_opt("data-lk-reveal", reveal);
 	out.set_attr_opt("data-lk-scroll", scroll);
 	out.set_attr_opt("for", label_for);
-	if !classes.is_empty() {
-		out.set_attr("class", classes);
+	// The scope is a class, not an attribute value: a browser that adopts a
+	// sheet of new class rules restyles only the elements with those
+	// classes, where new attribute rules restyle every element that has the
+	// attribute.
+	let mut class = classes;
+	if !class.is_empty() {
+		class.push(' ');
 	}
+	class.push_str(&scope);
+	out.set_attr("class", class);
 	out.set_attr_opt("aria-label", label);
 	if !enabled {
 		out.set_attr("aria-disabled", "true");

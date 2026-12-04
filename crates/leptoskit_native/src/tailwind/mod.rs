@@ -633,7 +633,7 @@ impl Tailwind {
 	}
 
 	/// Generates utilities restricted to a trusted CSS selector, such as
-	/// `[data-lk-style="hash"]`, so independent component styles cannot
+	/// `.lk-<hash>`, so independent component styles cannot
 	/// conflict.
 	///
 	/// `scope` is a selector supplied by the web adapter, not a utility value.

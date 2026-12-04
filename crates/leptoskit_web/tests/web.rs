@@ -460,7 +460,7 @@ fn emits_deterministic_scoped_styles_below_class_specificity() {
 	let second = render(element).to_html();
 
 	assert_eq!(first, second);
-	assert!(first.contains(":where([data-lk-style=\"lk-"));
+	assert!(first.contains(":where(.lk-"));
 	assert!(first.contains("width:230px;"));
 	assert!(first.contains("background-color:#010203ff;"));
 	assert!(first.contains("flex-direction:column;"));
