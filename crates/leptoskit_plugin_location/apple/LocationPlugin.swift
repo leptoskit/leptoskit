@@ -134,6 +134,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         guard payload.count == 0 else { throw PluginError.invalidArgument }
 
         #if os(iOS)
+        try requireBackgroundAuthorization()
         // "Always" can only follow the foreground grant.
         guard manager.authorizationStatus == .authorizedAlways ||
                 manager.authorizationStatus == .authorizedWhenInUse else {
@@ -155,6 +156,12 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
     /// Starts continuous updates into the bounded buffer.
     private func startUpdatesCall(_ payload: NativeBuffer) throws -> Data {
         let options = try payload.withUnsafeBytes { try UpdateOptions(bytes: $0) }
+
+        #if os(iOS)
+        if options.background {
+            try requireBackgroundUpdates()
+        }
+        #endif
 
         guard pending == nil else { throw PluginError.busy }
         guard isAuthorized else { throw PluginError.permissionDenied }
@@ -180,7 +187,11 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
 
         #if os(iOS)
         manager.pausesLocationUpdatesAutomatically = options.pausesAutomatically
-        manager.allowsBackgroundLocationUpdates = options.background
+        if options.background {
+            manager.allowsBackgroundLocationUpdates = true
+        } else if manager.allowsBackgroundLocationUpdates {
+            manager.allowsBackgroundLocationUpdates = false
+        }
         manager.showsBackgroundLocationIndicator = options.showBackgroundIndicator
         #endif
 
@@ -395,8 +406,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         let key = "NSLocationWhenInUseUsageDescription"
         #endif
 
-        guard let description = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard hasUsageDescription(key, in: Bundle.main.infoDictionary ?? [:]) else {
             throw PluginError.invalidArgument
         }
     }
@@ -408,12 +418,48 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         try requireUsageDescription()
         #else
         let key = "NSLocationAlwaysAndWhenInUseUsageDescription"
-        guard let description = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard hasUsageDescription(key, in: Bundle.main.infoDictionary ?? [:]) else {
             throw PluginError.invalidArgument
         }
         #endif
     }
+
+    #if os(iOS)
+    /// Refuses "Always" authorization when the host's Info.plist was generated
+    /// in foreground-only mode.
+    private func requireBackgroundAuthorization() throws {
+        let info = Bundle.main.infoDictionary ?? [:]
+
+        do {
+            try requireBackgroundLocationAuthorization(in: info)
+        } catch {
+            NativeLog.warn(
+                NativeLog.bridge,
+                "location: background authorization unavailable; host was generated without the " +
+                    "location background mode or NSLocationAlwaysAndWhenInUseUsageDescription"
+            )
+            throw error
+        }
+    }
+
+    /// Refuses background updates when the host's Info.plist omits the
+    /// `location` background mode; setting `allowsBackgroundLocationUpdates`
+    /// without it raises an exception on iOS.
+    private func requireBackgroundUpdates() throws {
+        let info = Bundle.main.infoDictionary ?? [:]
+
+        do {
+            try requireBackgroundLocationUpdates(in: info)
+        } catch {
+            NativeLog.warn(
+                NativeLog.bridge,
+                "location: background updates unavailable; host was generated without the " +
+                    "location background mode"
+            )
+            throw error
+        }
+    }
+    #endif
 
     private func wait(options: LocationOptions?, request: AuthorizationRequest?) async throws -> Data {
         guard pending == nil, !sourceRunning else { throw PluginError.busy }
@@ -717,6 +763,41 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
 /// Rejects queued precise coordinates after authorization is downgraded.
 func permitsLocationDelivery(startedPrecise: Bool, authorized: Bool, precise: Bool) -> Bool {
     authorized && (!startedPrecise || precise)
+}
+
+/// Whether an iOS Info.plist declares the `location` background mode.
+func declaresBackgroundLocationMode(in info: [String: Any]) -> Bool {
+    guard let modes = info["UIBackgroundModes"] as? [String] else { return false }
+
+    return modes.contains("location")
+}
+
+/// Whether an Info.plist carries a nonempty description string for `key`.
+func hasUsageDescription(_ key: String, in info: [String: Any]) -> Bool {
+    guard let description = info[key] as? String else { return false }
+
+    return !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+/// Validates that an iOS Info.plist supports requesting "Always" location
+/// authorization. A foreground-only host omits `location` from
+/// `UIBackgroundModes` and omits `NSLocationAlwaysAndWhenInUseUsageDescription`;
+/// calling `requestAlwaysAuthorization()` without the purpose string silently
+/// does nothing, so fail explicitly instead.
+func requireBackgroundLocationAuthorization(in info: [String: Any]) throws {
+    guard declaresBackgroundLocationMode(in: info),
+          hasUsageDescription("NSLocationAlwaysAndWhenInUseUsageDescription", in: info) else {
+        throw PluginError.unavailable
+    }
+}
+
+/// Validates that an iOS Info.plist supports background location updates.
+/// Setting `allowsBackgroundLocationUpdates = true` without the `location`
+/// background mode raises an exception on iOS, so fail explicitly instead.
+func requireBackgroundLocationUpdates(in info: [String: Any]) throws {
+    guard declaresBackgroundLocationMode(in: info) else {
+        throw PluginError.unavailable
+    }
 }
 
 struct LocationOptions {
