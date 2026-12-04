@@ -636,6 +636,11 @@
 					"description": "Who must use two-step verification: `optional` lets people choose,\nand `required` asks everyone.",
 					"$ref": "#/$defs/AuthMfa"
 				},
+				"new_sign_in_email": {
+					"description": "Whether a sign-in from a device the account hasn't used, on a\nnetwork it hasn't used, emails the account. On by default.",
+					"type": "boolean",
+					"default": true
+				},
 				"origin": {
 					"description": "The site's origin, such as `https://myapp.com`. State-changing\nrequests from anywhere else are refused. Only `localhost` may use\nplain `http`.",
 					"type": [

@@ -286,26 +286,39 @@ fn native(method: &str, path: &str, access: Option<&str>, body: Option<Value>) -
 impl App {
 	/// Signs a native app in, returning its tokens.
 	async fn sign_in_native(&self, address: &str) -> Tokens {
+		self.sign_in_native_with(address, |builder| builder).await
+	}
+
+	/// Signs a native app in with requests `configure` adds headers to,
+	/// returning its tokens.
+	async fn sign_in_native_with(
+		&self,
+		address: &str,
+		configure: impl Fn(axum::http::request::Builder) -> axum::http::request::Builder,
+	) -> Tokens {
+		let call = |path: &str, body: Value| {
+			let (parts, body) = native("POST", path, None, Some(body)).into_parts();
+			let mut builder = Request::builder().method(parts.method).uri(parts.uri);
+
+			for (name, value) in &parts.headers {
+				builder = builder.header(name, value);
+			}
+
+			configure(builder).body(body).unwrap()
+		};
 		let sent = self
-			.send(native(
-				"POST",
-				"/auth/email/send",
-				None,
-				Some(json!({ "email": address })),
-			))
+			.send(call("/auth/email/send", json!({ "email": address })))
 			.await;
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let verified = self
-			.send(native(
-				"POST",
+			.send(call(
 				"/auth/email/verify",
-				None,
-				Some(json!({
+				json!({
 					"email": address,
 					"code": self.code(address),
 					"transport": "bearer",
 					"device_name": "Ada's iPhone",
-				})),
+				}),
 			))
 			.await;
 		assert_eq!(verified.status(), StatusCode::OK);
@@ -1039,6 +1052,152 @@ async fn devices_say_which_browser_and_roughly_where() {
 	let unplaced = devices("192.0.2.44", None).await;
 	assert_eq!(unplaced.ip_address.as_deref(), Some("192.0.2.44"));
 	assert_eq!(unplaced.place, None);
+}
+
+#[tokio::test]
+async fn a_sign_in_from_a_new_device_on_a_new_network_is_emailed() {
+	let app = app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	// Signs Ada in from `ip`, in `place`, with the device cookie `device`
+	// if the browser has one, and returns the device cookie it keeps.
+	let sign_in = async |ip: &str, place: Option<(&str, &str)>, device: Option<&str>| {
+		let cookie = device.map(|key| format!("__Host-device={key}"));
+		let response = app
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				place,
+				cookie.as_deref(),
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		set_cookies(&response)
+			.into_iter()
+			.find_map(|cookie| {
+				let (pair, attributes) = cookie.split_once(';')?;
+				let key = pair.strip_prefix("__Host-device=")?;
+				assert!(attributes.contains("Max-Age=34560000"), "{attributes}");
+				Some(key.to_owned())
+			})
+			.expect("a device cookie")
+	};
+	let notices = || {
+		app.mailbox
+			.messages()
+			.into_iter()
+			.filter(|mail| mail.subject.contains("New sign-in"))
+			.collect::<Vec<_>>()
+	};
+
+	// The account's first sign-in is nobody's news.
+	let laptop = sign_in("203.0.113.9", Some(("Lagos", "NG")), None).await;
+	assert!(notices().is_empty());
+
+	// The same browser keeps its key, wherever it goes.
+	let again = sign_in("198.51.100.4", Some(("Z\u{fc}rich", "CH")), Some(&laptop)).await;
+	assert_eq!(again, laptop);
+	assert!(notices().is_empty());
+
+	// A new browser, on a network or in a city the account has used, is
+	// likely a new laptop at home or at work.
+	let home = sign_in("203.0.113.77", None, None).await;
+	assert_ne!(home, laptop, "a new browser gets its own key");
+	sign_in("192.0.2.5", Some(("Z\u{fc}rich", "CH")), None).await;
+	assert!(notices().is_empty());
+
+	// A new browser on a new network is worth an email.
+	sign_in("100.64.9.9", Some(("Paris", "FR")), None).await;
+	let notices = notices();
+	assert_eq!(notices.len(), 1);
+	assert_eq!(notices[0].to, "ada@example.com");
+	assert!(
+		notices[0]
+			.subject
+			.ends_with("New sign-in from Chrome 131 on macOS"),
+		"{}",
+		notices[0].subject
+	);
+	assert!(
+		notices[0].text.contains("near Paris, FR (100.64.9.9)"),
+		"{}",
+		notices[0].text
+	);
+
+	// An app can turn the email off.
+	let quiet = self::app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.new_sign_in_notices(false)
+	})
+	.await;
+	for ip in ["203.0.113.9", "100.64.9.9"] {
+		let response = quiet
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				None,
+				None,
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+	}
+	assert!(quiet.mailbox.messages().is_empty());
+}
+
+#[tokio::test]
+async fn a_native_app_is_known_by_its_name_and_agent() {
+	let app = app(|builder| builder.client_ip_header("CF-Connecting-IP")).await;
+	let from = |ip: &'static str| {
+		move |builder: axum::http::request::Builder| builder.header("cf-connecting-ip", ip)
+	};
+	app.sign_in_native_with("ada@example.com", from("203.0.113.9"))
+		.await;
+	// The same app somewhere new.
+	app.sign_in_native_with("ada@example.com", from("198.51.100.4"))
+		.await;
+	let notices = || {
+		app.mailbox
+			.messages()
+			.into_iter()
+			.filter(|mail| mail.subject.contains("New sign-in"))
+			.count()
+	};
+	assert_eq!(notices(), 0);
+
+	// A browser on yet another network is new.
+	let sent = app
+		.send(located(
+			"POST",
+			"/auth/email/send",
+			"100.64.9.9",
+			None,
+			None,
+			Some(json!({ "email": "ada@example.com" })),
+		))
+		.await;
+	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
+	let verified = app
+		.send(located(
+			"POST",
+			"/auth/email/verify",
+			"100.64.9.9",
+			None,
+			None,
+			Some(json!({ "email": "ada@example.com", "code": app.code("ada@example.com") })),
+		))
+		.await;
+	assert_eq!(verified.status(), StatusCode::OK);
+	assert_eq!(notices(), 1);
 }
 
 /// Every `Set-Cookie` a response sends, as `name=value`.

@@ -375,6 +375,16 @@ Each `Device` has what you need to tell devices apart:
 
 The details follow the device: once a minute at most, a request from a new address notes it and its place, so a laptop that moves from home to the office shows the office, and a browser that updates shows its new version. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
 
+### Tell them about new sign-ins
+
+When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
+
+- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app is known by its device name and `User-Agent`.
+- **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](#serve-sign-in).
+- An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
+
+It's a security notice like the others, so an `EmailRenderer` passed to `.email_renderer(…)` styles it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.
+
 ### Manage their email addresses
 
 An account can have several addresses. Each one signs in with its emailed codes, and one, the primary address, gets the account's mail, such as security notices. People add an address by typing the code sent to it, so no one can claim an address they don't receive mail at.

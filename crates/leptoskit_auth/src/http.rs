@@ -104,6 +104,10 @@ use crate::WalletSettings;
 use crate::WalletSignIn;
 use crate::WalletSignInStart;
 
+/// How long a browser keeps its device cookie, in seconds: 400 days, the
+/// longest browsers keep any cookie.
+const DEVICE_COOKIE_AGE: u64 = 400 * 24 * 60 * 60;
+
 /// What the session layer learned about a request, as a request
 /// extension.
 #[derive(Clone, Debug)]
@@ -372,6 +376,7 @@ impl Auth {
 			},
 
 			device_name: None,
+			device_key: cookie(headers, self.device_cookie_name()),
 		}
 	}
 
@@ -492,6 +497,16 @@ impl Auth {
 		}
 	}
 
+	/// The cookie that keeps a browser's device key across its sign-ins,
+	/// so a new browser can be told apart: `__Host-device` when secure.
+	fn device_cookie_name(&self) -> &'static str {
+		if self.secure() {
+			"__Host-device"
+		} else {
+			"device"
+		}
+	}
+
 	/// The cookie that carries the second step of signing in, for five
 	/// minutes: `__Host-second-factor` when secure.
 	fn second_factor_cookie_name(&self) -> &'static str {
@@ -535,6 +550,12 @@ impl Auth {
 	pub(crate) fn session_cookie(&self, token: &SessionToken) -> HeaderValue {
 		let max_age = self.inner.sessions.absolute.as_secs();
 		self.cookie(token.expose(), max_age)
+	}
+
+	/// The device cookie for `key`, for as long as browsers keep a cookie:
+	/// 400 days.
+	fn device_cookie(&self, key: &SessionToken) -> HeaderValue {
+		self.named_cookie(self.device_cookie_name(), key.expose(), DEVICE_COOKIE_AGE)
 	}
 
 	/// A `Set-Cookie` value that removes the session cookie, for a route
@@ -625,6 +646,7 @@ impl Auth {
 	/// the cookie.
 	fn signed_in_response(&self, sign_in: SignIn) -> Response {
 		let tokens = sign_in.tokens();
+		let device_key = sign_in.device_key.clone();
 		let cookie = tokens
 			.is_none()
 			.then(|| self.session_cookie(&sign_in.token));
@@ -637,6 +659,12 @@ impl Auth {
 
 		if let Some(cookie) = cookie {
 			response.headers_mut().insert(header::SET_COOKIE, cookie);
+		}
+
+		if let Some(key) = &device_key {
+			response
+				.headers_mut()
+				.append(header::SET_COOKIE, self.device_cookie(key));
 		}
 
 		response
@@ -1890,11 +1918,15 @@ impl Auth {
 			}
 		};
 
+		let mut device_key = None;
 		let (outcome, cookie) = match result {
-			crate::ProviderResult::SignedIn(sign_in) => (
-				ProviderOutcome::SignedIn,
-				Some(self.session_cookie(&sign_in.token)),
-			),
+			crate::ProviderResult::SignedIn(sign_in) => {
+				device_key = sign_in.device_key;
+				(
+					ProviderOutcome::SignedIn,
+					Some(self.session_cookie(&sign_in.token)),
+				)
+			}
 			crate::ProviderResult::SecondFactor(challenge) => {
 				let lifetime = (challenge.expires_at - leptoskit_db::now())
 					.num_seconds()
@@ -1917,6 +1949,12 @@ impl Auth {
 
 		if let Some(cookie) = cookie {
 			response.headers_mut().append(header::SET_COOKIE, cookie);
+		}
+
+		if let Some(key) = &device_key {
+			response
+				.headers_mut()
+				.append(header::SET_COOKIE, self.device_cookie(key));
 		}
 
 		// A sign-up waiting for the person's choice still needs the binding.

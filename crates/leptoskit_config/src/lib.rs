@@ -3213,6 +3213,9 @@ pub struct AuthConfig {
 	/// that always sets them.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub location_headers: Option<AuthLocationHeaders>,
+	/// Whether a sign-in from a device the account hasn't used, on a
+	/// network it hasn't used, emails the account. On by default.
+	pub new_sign_in_email: bool,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3640,6 +3643,7 @@ impl Default for AuthConfig {
 			keys_env: "AUTH_ENCRYPTION_KEYS".to_owned(),
 			client_ip_header: None,
 			location_headers: None,
+			new_sign_in_email: true,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,
