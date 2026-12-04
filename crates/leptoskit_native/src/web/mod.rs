@@ -770,19 +770,19 @@ impl Deferred {
 		self.key
 	}
 
-	/// The element's view, rendered now. Its scopes go straight to the
-	/// document's sheets, as only a render that adopts them defers.
+	/// The element's view, rendered now. Its scopes go to the document's
+	/// sheets with the others the frame renders late, as only a render that
+	/// adopts them defers.
 	pub(super) fn render(self) -> AnyView {
-		let mut sheets = BTreeMap::new();
-		let view = render_node(
-			self.element,
-			self.inherited,
-			&mut sheets,
-			&self.path,
-			&self.shared,
-		);
-		sheet::adopt_late(sheets);
-		view
+		sheet::render_late(|sheets| {
+			render_node(
+				self.element,
+				self.inherited,
+				sheets,
+				&self.path,
+				&self.shared,
+			)
+		})
 	}
 }
 

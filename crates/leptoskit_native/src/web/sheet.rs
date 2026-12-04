@@ -12,8 +12,9 @@
 //! and a render builds the CSS of only the scopes the document has not seen.
 //! A sheet that gains a rule is analysed again whole, and the browser restyles
 //! the page for it, while a new sheet costs the browser only its own rules.
-//! Small sheets are merged in pairs of like size, up to a bound, so the
-//! document holds a few dozen at most. The render's own `<style>` keeps the
+//! The scopes of the nodes one frame renders go into one sheet, and small
+//! sheets merge in eights of like size, up to a bound, so the document
+//! changes its sheets seldom and holds a few dozen at most. The render's own `<style>` keeps the
 //! defaults, and adopted sheets follow every `<style>` in the cascade, so a
 //! scope's rules still override them; a render's root scope no longer depends
 //! on its scopes, so it stays the same from render to render. Those scopes
@@ -77,19 +78,32 @@ pub(super) fn generation() -> u32 {
 	0
 }
 
-/// Adds the scopes of a node rendered after its render's `<style>` was
-/// written to the document's sheets. CSS the browser refuses gets a
-/// `<style>` of its own.
-pub(super) fn adopt_late(sheets: BTreeMap<String, String>) {
-	let refused = adopt(sheets);
-
+/// Runs `build`, which may render memoized elements, and then adopts the
+/// scopes they showed for the first time, all in one sheet, unless a call
+/// it runs inside will. A list that scrolls several rows into view in one
+/// frame changes the document's sheets once.
+pub(super) fn batch<T>(build: impl FnOnce() -> T) -> T {
 	#[cfg(target_arch = "wasm32")]
-	if !refused.is_empty() {
-		document::append_style(&refused);
+	{
+		document::batch(build)
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
-	let _ = refused;
+	build()
+}
+
+/// Renders a node after its render's `<style>` was written. Its new scopes
+/// wait with those of the other nodes the same [`batch`] renders, which
+/// share them, and the document adopts them when the batch ends; CSS the
+/// browser refuses gets a `<style>` of its own.
+pub(super) fn render_late<T>(render: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
+	#[cfg(target_arch = "wasm32")]
+	{
+		document::render_late(render)
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	render(&mut BTreeMap::new())
 }
 
 /// Adds the scopes a render built to the document's sheet, and returns the
@@ -123,10 +137,29 @@ mod document {
 	/// grow them without bound. Starting again costs one restyle.
 	const LIMIT: usize = 4096;
 
-	/// The most scopes two sheets may hold to be merged: parsing a merged
-	/// sheet costs the frame it happens in, so merging stops short of a
-	/// sheet that would take long to parse.
-	const MERGED: usize = 256;
+	/// How many sheets merge into one. A merge takes sheets out of the
+	/// document, which makes the browser rebuild its index of every rule and
+	/// restyle each element the merged sheets match, where adding a sheet
+	/// after the others costs only the elements its own rules match. So
+	/// sheets merge seldom, and the document still holds few of them.
+	const FANOUT: usize = 8;
+
+	/// The size class of a sheet of `scopes` scopes. [`FANOUT`] sheets of a
+	/// class or smaller merge into one, of the next class or smaller, and a
+	/// sheet of the last class never merges: a merge parses the merged sheet
+	/// in the frame it happens in, so a scope is parsed again only a few
+	/// times.
+	fn size_class(scopes: usize) -> u8 {
+		match scopes {
+			0..4 => 0,
+			4..32 => 1,
+			32..256 => 2,
+			_ => LAST_CLASS,
+		}
+	}
+
+	/// The class of sheets that never merge.
+	const LAST_CLASS: u8 = 3;
 
 	/// One adopted sheet, the CSS it was made from, and how many scopes it
 	/// holds.
@@ -156,6 +189,49 @@ mod document {
 		static ADOPTING: Cell<bool> = const { Cell::new(false) };
 		/// How many times the sheets started again.
 		static GENERATION: Cell<u32> = const { Cell::new(0) };
+		/// Scopes nodes rendered late showed, which the current batch adopts.
+		static PENDING: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+		/// How many batches are running.
+		static DEPTH: Cell<u32> = const { Cell::new(0) };
+	}
+
+	pub(super) fn batch<T>(build: impl FnOnce() -> T) -> T {
+		DEPTH.set(DEPTH.get() + 1);
+		let output = build();
+		DEPTH.set(DEPTH.get() - 1);
+
+		if DEPTH.get() == 0 {
+			flush();
+		}
+
+		output
+	}
+
+	pub(super) fn render_late<T>(render: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
+		let mut sheets = PENDING.take();
+		let rendered = render(&mut sheets);
+		PENDING.with_borrow_mut(|pending| pending.append(&mut sheets));
+
+		if DEPTH.get() == 0 {
+			flush();
+		}
+
+		rendered
+	}
+
+	/// Adopts the scopes nodes rendered late showed.
+	fn flush() {
+		let pending = PENDING.take();
+
+		if pending.is_empty() {
+			return;
+		}
+
+		let refused = adopt(pending);
+
+		if !refused.is_empty() {
+			append_style(&refused);
+		}
 	}
 
 	pub(super) fn generation() -> u32 {
@@ -163,7 +239,7 @@ mod document {
 	}
 
 	/// A `<style>` with `css`, for CSS the browser would not adopt.
-	pub(super) fn append_style(css: &str) {
+	fn append_style(css: &str) {
 		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
 			return;
 		};
@@ -244,22 +320,36 @@ mod document {
 	}
 
 	/// Adopts a sheet of `text`, holding `scopes` scopes, after the others,
-	/// or returns `false` where the browser makes none. The last sheets merge
-	/// into it while each is no more than twice the size of what it joins
-	/// and the merged sheet stays within [`MERGED`] scopes, so a scope is
-	/// parsed again a few times at most and the document keeps a few dozen
-	/// sheets.
+	/// or returns `false` where the browser makes none. Where the sheets it
+	/// follows of its class or smaller make [`FANOUT`] with it, they merge
+	/// into it, and so on up the classes, so the document changes its sheets
+	/// once.
 	fn add(chunks: &mut Vec<Chunk>, text: String, scopes: usize) -> bool {
 		let mut merged = scopes;
 		let mut start = chunks.len();
 
-		for last in chunks.iter().rev() {
-			if last.scopes > 2 * merged || last.scopes + merged > MERGED {
+		loop {
+			let class = size_class(merged);
+
+			if class == LAST_CLASS {
 				break;
 			}
 
-			merged += last.scopes;
-			start -= 1;
+			let run = chunks[..start]
+				.iter()
+				.rev()
+				.take_while(|chunk| size_class(chunk.scopes) <= class)
+				.count();
+
+			if run + 1 < FANOUT {
+				break;
+			}
+
+			start -= run;
+			merged += chunks[start..start + run]
+				.iter()
+				.map(|chunk| chunk.scopes)
+				.sum::<usize>();
 		}
 
 		if start < chunks.len() {

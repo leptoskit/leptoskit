@@ -33,6 +33,7 @@ use leptos::tachys::view::any_view::AnyViewState;
 
 use super::Deferred;
 use super::MemoKey;
+use super::sheet;
 use crate::keyed::Slot;
 use crate::keyed::plan;
 use crate::keyed::stable;
@@ -112,20 +113,30 @@ impl Render for Children {
 	type State = ChildrenState;
 
 	fn build(self) -> Self::State {
-		let memos = self.views.iter().map(Child::key).collect();
-		ChildrenState {
-			slots: self.slots,
-			states: self
-				.views
-				.into_iter()
-				.map(|child| child.into_view().build())
-				.collect(),
-			memos,
-			marker: Rndr::create_placeholder(),
-		}
+		sheet::batch(|| {
+			let memos = self.views.iter().map(Child::key).collect();
+			ChildrenState {
+				slots: self.slots,
+				states: self
+					.views
+					.into_iter()
+					.map(|child| child.into_view().build())
+					.collect(),
+				memos,
+				marker: Rndr::create_placeholder(),
+			}
+		})
 	}
 
 	fn rebuild(self, state: &mut Self::State) {
+		sheet::batch(|| self.show(state));
+	}
+}
+
+impl Children {
+	/// Shows these children in `state`, keeping each node matched to a
+	/// child and building the rest.
+	fn show(self, state: &mut ChildrenState) {
 		let Self {
 			slots,
 			views,
@@ -314,11 +325,12 @@ impl RenderHtml for Children {
 		position: &PositionState,
 	) -> Self::State {
 		let memos = self.views.iter().map(Child::key).collect();
-		let states = self
-			.views
-			.into_iter()
-			.map(|child| child.into_view().hydrate::<FROM_SERVER>(cursor, position))
-			.collect();
+		let states = sheet::batch(|| {
+			self.views
+				.into_iter()
+				.map(|child| child.into_view().hydrate::<FROM_SERVER>(cursor, position))
+				.collect()
+		});
 		let marker = cursor.next_placeholder(position);
 		position.set(Position::NextChild);
 
