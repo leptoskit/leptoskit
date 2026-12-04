@@ -40,6 +40,7 @@ use leptoskit_db::Id;
 use leptoskit_db::Tx;
 use leptoskit_db::policy;
 use leptoskit_db::table;
+use leptoskit_idp::AccessToken;
 use leptoskit_idp::ClaimSet;
 use leptoskit_idp::Claims;
 use leptoskit_idp::ClientAuth;
@@ -66,6 +67,8 @@ use url::Url;
 pub const ORIGIN: &str = "https://notes.example";
 pub const CALLBACK: &str = "https://partner.example/callback";
 pub const SIGNED_OUT: &str = "https://partner.example/signed-out";
+/// Where the API's protected resource metadata is, which its refusals name.
+pub const API_METADATA: &str = "https://notes.example/.well-known/oauth-protected-resource";
 pub const VERIFIER: &str = "a-verifier-of-at-least-forty-three-characters-0123456789";
 
 leptoskit_idp::scopes! {
@@ -178,6 +181,12 @@ pub async fn caller(Extension(current): Extension<CurrentSession>) -> String {
 	}
 }
 
+/// Which server the token a call came with is for: what a protected
+/// resource's handlers read.
+pub async fn audience(Extension(token): Extension<AccessToken>) -> String {
+	token.audience
+}
+
 pub async fn app(db: Db) -> App {
 	app_with(db, |idp| idp).await
 }
@@ -208,6 +217,8 @@ pub async fn app_with(db: Db, configure: impl FnOnce(IdpBuilder) -> IdpBuilder) 
 		.route("/api/count_notes", post(caller))
 		.route("/api/delete_everything", post(whoami))
 		.route("/me", get(whoami))
+		.route("/mcp", post(whoami))
+		.route("/mcp/token", get(audience))
 		.merge(auth.router())
 		.merge(idp.router())
 		.layer(auth.layer())
