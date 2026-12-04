@@ -28,7 +28,7 @@ async fn eventually(done: impl Fn() -> bool) -> bool {
 
 #[tokio::test]
 async fn the_clock_advances_drives_a_timeout_and_stops_with_its_owner() {
-	let _ = leptoskit_reactive::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	let fired = Arc::new(Mutex::new(0));
 	let clock = owner.with(|| {
@@ -61,7 +61,7 @@ async fn the_clock_advances_drives_a_timeout_and_stops_with_its_owner() {
 
 #[tokio::test]
 async fn an_interval_of_zero_does_not_spin() {
-	let _ = leptoskit_reactive::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	let owner = Owner::new();
 	let clock = owner.with(|| use_clock(Duration::ZERO));
 

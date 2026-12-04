@@ -117,7 +117,7 @@ pub const fn hub() -> Option<&'static str> {
 pub fn install(app: &str) {
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	if let Some(hub) = hub() {
-		let _ = reactive::install_reactive_observer();
+		let _ = install_reactive_observer();
 		web::install(hub, app);
 
 		return;
@@ -125,7 +125,7 @@ pub fn install(app: &str) {
 
 	#[cfg(all(feature = "guest", target_arch = "wasm32"))]
 	if guest::start() {
-		let _ = reactive::install_reactive_observer();
+		let _ = install_reactive_observer();
 	}
 	let _ = app;
 }
