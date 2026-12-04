@@ -46,6 +46,10 @@ pub struct Auth {
 	pub(crate) inner: Arc<Inner>,
 }
 
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own, set by its own builder method"
+)]
 pub(crate) struct Inner {
 	/// The app's database, bypassing policies: only this crate's own
 	/// queries run on it.
@@ -80,6 +84,13 @@ pub(crate) struct Inner {
 	pub new_sign_in_notices: bool,
 	/// Whether people may delete their own account.
 	pub account_deletion: bool,
+	/// Whether a password manager may save a passkey on its own, right
+	/// after a password sign-in.
+	#[cfg_attr(
+		not(feature = "passkey"),
+		allow(dead_code, reason = "only the passkey ceremonies read it")
+	)]
+	pub automatic_passkeys: bool,
 	/// Who must have a second factor.
 	pub mfa: MfaPolicy,
 	/// The app's roles for an account, for [`MfaPolicy::required_for`].
@@ -138,6 +149,7 @@ impl Auth {
 			dev_sign_in: false,
 			new_sign_in_notices: true,
 			account_deletion: true,
+			automatic_passkeys: true,
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
@@ -183,6 +195,10 @@ impl std::fmt::Debug for Auth {
 
 /// Configures an [`Auth`].
 #[must_use]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own, set by its own builder method"
+)]
 pub struct AuthBuilder {
 	db: Db,
 	keys: Keys,
@@ -203,6 +219,7 @@ pub struct AuthBuilder {
 	dev_sign_in: bool,
 	new_sign_in_notices: bool,
 	account_deletion: bool,
+	automatic_passkeys: bool,
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
@@ -317,6 +334,17 @@ impl AuthBuilder {
 	/// still can, with [`Auth::delete_account`].
 	pub fn account_deletion(mut self, on: bool) -> Self {
 		self.account_deletion = on;
+		self
+	}
+
+	/// Whether a password manager may save a passkey on its own, right after
+	/// someone signs in with a password it filled in, so next time they
+	/// sign in with the passkey instead. On by default; the browser client
+	/// asks where the browser can, and the person sees only their password
+	/// manager's note that it saved one. Such a passkey signs in, but isn't
+	/// a second step until the account has one the person chose.
+	pub fn automatic_passkeys(mut self, on: bool) -> Self {
+		self.automatic_passkeys = on;
 		self
 	}
 
@@ -595,6 +623,7 @@ impl AuthBuilder {
 				dev_sign_in: self.dev_sign_in,
 				new_sign_in_notices: self.new_sign_in_notices,
 				account_deletion: self.account_deletion,
+				automatic_passkeys: self.automatic_passkeys,
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,

@@ -665,15 +665,28 @@ A passkey removed here stays in the person's passkey manager, which goes on offe
 
 A browser without the API isn't asked anything, so this costs the server nothing there, and native apps don't do it yet. Passkeys that came along when [two accounts merged](#connecting-disconnecting-and-merging) keep the other account's user handle, so the passkey manager hears about both. Google Password Manager hides a passkey it's told is gone, and shows it again if a later list includes it. Apple's Passwords deletes it, keeping it in Recently Deleted for 30 days, and [a reported WebKit bug](https://www.corbado.com/blog/signal-api-ios-passkey-deletion-bug) can delete another account's passkey for the same site with it.
 
+### Saved after a password sign-in
+
+Where [passwords](#passwords) are on, someone who signs in with one can come away with a passkey without being asked. Once the password, and the second step when the account has one, is done, the client asks the browser to let the password manager save a passkey quietly, with [conditional create](https://developer.chrome.com/docs/identity/webauthn-conditional-create). Google Password Manager in [Chrome on desktop](https://developer.chrome.com/blog/passkey-automatic-upgrades) and [on Android](https://developer.chrome.com/blog/automatic-passkey-creation-android), and [Apple Passwords in Safari 18 and later](https://www.corbado.com/blog/ios-18-passkeys-automatic-passkey-upgrades), do; other passkey managers decide for themselves, and a browser without it isn't asked. The password manager tells the person it saved one, and next time they can sign in with it instead.
+
+The passkey is named as any other, appears in `use_passkeys()` with `automatic: true`, and the account is emailed, as when one is added by hand. Because nobody confirmed it with a fingerprint or screen lock when it was saved, it doesn't turn on two-step verification and brings no recovery codes: the account stays as it was until the person adds an authenticator or a passkey themselves. After that, it counts as a second step like any other passkey. Signing in with it later does check the person, so it signs in at `aal2` on its own.
+
+The routes are `POST /auth/passkey/upgrade/options` and `POST /auth/passkey/upgrade`, for a session signed in within the last ten minutes. To keep password managers from saving passkeys on their own:
+
+```toml
+[auth]
+automatic_passkeys = false # the routes then answer `unsupported`
+```
+
 ### On every platform
 
-| Platform                 | Passkeys                                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Web                      | Everything above; `Autofill` where the browser offers passkeys in suggestions                                          |
-| iOS and macOS apps       | Everything above with the system's passkey sheet, once your site vouches for the app; `Autofill` answers `unsupported` |
-| Android apps             | Everything above with Credential Manager, once your site vouches for the app; `Autofill` answers `unsupported`         |
-| Windows and Linux apps   | The same functions answer `unsupported`; listing, renaming, and removing still work                                    |
-| HarmonyOS (experimental) | As Windows and Linux                                                                                                   |
+| Platform                 | Passkeys                                                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web                      | Everything above; `Autofill` where the browser offers passkeys in suggestions, and saving after a password sign-in where the browser offers it                               |
+| iOS and macOS apps       | Everything above with the system's passkey sheet, once your site vouches for the app; `Autofill` answers `unsupported`, and no passkey is saved after a password sign-in yet |
+| Android apps             | Everything above with Credential Manager, once your site vouches for the app; `Autofill` answers `unsupported`, and no passkey is saved after a password sign-in yet         |
+| Windows and Linux apps   | The same functions answer `unsupported`; listing, renaming, and removing still work                                                                                          |
+| HarmonyOS (experimental) | As Windows and Linux                                                                                                                                                         |
 
 The same passkey works on your site and in your apps, because they share the relying party: your site's host. A native app's text fields offer no passkey suggestions, so start `Autofill` anyway and let it fail quietly, as the generated screen does; the "Sign in with a passkey" button uses the sheet. [Native apps](#native-apps) says how your site vouches for its apps.
 
@@ -681,7 +694,7 @@ The same passkey works on your site and in your apps, because they share the rel
 
 - The server stores only public keys. A copy of the database signs no one in.
 - Each ceremony's challenge is kept on the server, encrypted, for five minutes, and works once, even when the answer is wrong. The browser holds only a random token in an `HttpOnly` cookie.
-- Passkeys must verify their user, and a signature counter that goes backwards, which can mean a cloned key, is refused.
+- Passkeys must verify their user when they sign in, and a signature counter that goes backwards, which can mean a cloned key, is refused. Only one a password manager saves on its own, right after a password sign-in, is accepted without the person present; it signs nobody in until it verifies them, and it isn't trusted as a second step until the person has chosen one themselves.
 - A passkey from another site, or registered to another account, is refused, and the attempt recorded. One registered to an account since merged into this one signs in as this one.
 
 ## Passwords

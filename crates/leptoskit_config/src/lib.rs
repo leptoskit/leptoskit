@@ -3220,6 +3220,9 @@ pub struct AuthConfig {
 	/// page. On by default, as app stores require; administrators can
 	/// delete accounts either way.
 	pub account_deletion: bool,
+	/// Whether a password manager may save a passkey on its own, right
+	/// after someone signs in with a password it filled in. On by default.
+	pub automatic_passkeys: bool,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3678,6 +3681,7 @@ impl Default for AuthConfig {
 			location_headers: None,
 			new_sign_in_email: true,
 			account_deletion: true,
+			automatic_passkeys: true,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,

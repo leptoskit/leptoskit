@@ -908,6 +908,123 @@ async fn the_passkey_manager_hears_which_passkeys_remain() {
 }
 
 #[tokio::test]
+async fn a_password_manager_saves_a_passkey_on_its_own() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox);
+		let me = sign_in(&auth, &mailbox, "ada@example.com")
+			.await
+			.signed_in();
+		let mut manager = SoftPasskey::new(ORIGIN);
+		manager.unattended = true;
+
+		// It asks the person nothing, so it can't be told it must verify
+		// them; it's still discoverable, and keeps away from their others.
+		let options = auth.begin_passkey_upgrade(&me).await.unwrap();
+		let json = serde_json::to_value(&options).unwrap();
+		let selection = &json["publicKey"]["authenticatorSelection"];
+		assert_eq!(selection["userVerification"], "preferred");
+		assert_eq!(selection["residentKey"], "required");
+
+		// Saved, though no one was present or verified, and named as any.
+		let saved = auth
+			.finish_passkey_upgrade(&me, &manager.register(&options), &request())
+			.await
+			.unwrap();
+		assert!(saved.automatic);
+		assert_eq!(saved.name, "Passkey on Firefox on macOS");
+		assert!(
+			mailbox
+				.latest_to("ada@example.com")
+				.unwrap()
+				.subject
+				.contains("A passkey was saved")
+		);
+		assert!(
+			events(&db, me.account)
+				.await
+				.contains(&EventKind::PasskeyAdded)
+		);
+
+		// The person didn't see it made, so two-step verification stays off,
+		// without recovery codes, and an emailed code still signs in alone.
+		let status = auth.mfa_status(me.account).await.unwrap();
+		assert!(!status.enrolled());
+		assert_eq!(status.passkeys, 0);
+		assert_eq!(status.recovery_codes, 0);
+		assert!(
+			email(&auth, &mailbox, "ada@example.com")
+				.await
+				.signed_in()
+				.is_some()
+		);
+
+		// It signs in on its own, verifying its user like any passkey.
+		let challenge = auth.begin_passkey_sign_in(&request()).await.unwrap();
+		let assertion = manager.sign(&challenge.options);
+		let signed_in = auth
+			.finish_passkey_sign_in(&challenge.token, &assertion, &request())
+			.await
+			.unwrap();
+		assert_eq!(signed_in.session.aal, Aal::Two);
+		manager.user_verified = false;
+		let challenge = auth.begin_passkey_sign_in(&request()).await.unwrap();
+		let unverified = manager.sign(&challenge.options);
+		assert!(
+			auth.finish_passkey_sign_in(&challenge.token, &unverified, &request())
+				.await
+				.is_err()
+		);
+		manager.user_verified = true;
+
+		// Each ceremony works once, and an ordinary one stays strict: a
+		// passkey added by hand must have had someone there.
+		let again = auth
+			.finish_passkey_upgrade(&me, &manager.register(&options), &request())
+			.await;
+		assert!(matches!(again, Err(AuthError::PasskeyFailed)));
+		let options = auth.begin_passkey_registration(&me).await.unwrap();
+		let unattended = manager.register(&options);
+		assert!(matches!(
+			auth.finish_passkey_registration(&me, &unattended, None, &request())
+				.await,
+			Err(AuthError::PasskeyFailed)
+		));
+
+		// An attested answer's flags are signed, so they can't be read as if
+		// someone were there.
+		manager.format = "packed";
+		let options = auth.begin_passkey_upgrade(&me).await.unwrap();
+		assert!(matches!(
+			auth.finish_passkey_upgrade(&me, &manager.register(&options), &request())
+				.await,
+			Err(AuthError::PasskeyFailed)
+		));
+
+		// Once the account has a second step the person chose, it's one too.
+		let setup = auth.begin_totp(&me).await.unwrap();
+		auth.confirm_totp(&me, &totp::totp(&setup.secret, 0), &request())
+			.await
+			.unwrap();
+		let status = auth.mfa_status(me.account).await.unwrap();
+		assert_eq!(status.passkeys, 1);
+		assert_eq!(status.default_factor, Some(Factor::Passkey));
+
+		// An app can keep password managers from saving them.
+		let off = builder(&db, &mailbox)
+			.automatic_passkeys(false)
+			.build()
+			.unwrap();
+		assert!(matches!(
+			off.begin_passkey_upgrade(&me).await,
+			Err(AuthError::Unsupported(_))
+		));
+	}
+}
+
+#[tokio::test]
 async fn the_person_chooses_which_second_factor_comes_first() {
 	let cluster = PostgresCluster::start();
 

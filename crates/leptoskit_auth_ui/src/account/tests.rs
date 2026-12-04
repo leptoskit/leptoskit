@@ -163,6 +163,7 @@ impl World {
 					"id": format!("00000000-0000-4000-8000-0000000000b{index}"),
 					"name": if index == 0 { "1Password".to_owned() } else { format!("Passkey {index}") },
 					"backed_up": index == 0,
+					"automatic": index == 1,
 					"created_at": "2026-12-01T10:00:00Z",
 					"last_used_at": (index == 0).then_some("2026-12-03T17:05:00Z"),
 				})
@@ -585,6 +586,20 @@ fn no_passkeys_says_so() {
 
 	assert!(screen.has(&Finder::text("No passkeys yet.")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Add a passkey")));
+}
+
+#[test]
+fn a_passkey_the_password_manager_saved_says_so() {
+	let world = World {
+		passkeys: 2,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	let saved =
+		Finder::text("Saved by your password manager when you signed in with your password");
+	assert_eq!(screen.tester.find_all(&saved).len(), 1, "only the second");
 }
 
 #[test]

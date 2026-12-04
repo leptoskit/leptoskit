@@ -413,6 +413,11 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+	/// A passkey the password manager saved on its own, right after a
+	/// password sign-in.
+	fn passkey_saved_automatically(&self) -> String {
+		"Saved by your password manager when you signed in with your password".to_owned()
+	}
 	fn rename(&self) -> String {
 		"Rename".to_owned()
 	}

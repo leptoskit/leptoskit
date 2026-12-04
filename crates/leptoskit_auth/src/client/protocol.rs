@@ -292,6 +292,14 @@ pub(crate) trait Platform: Send + Sync + 'static {
 	/// stop offering it. Only a browser with the Signal API listens yet.
 	fn forget_passkey(&self, _rp_id: &str, _credential_id: &str) {}
 
+	/// Asks the device's password manager, in the background, to save a
+	/// passkey on its own after a password sign-in: from the options at
+	/// `options_url`, kept at `finish_url`. A browser that can
+	/// (`conditionalCreate`) asks, and its password manager saves one only
+	/// when the person just used a password it filled in, telling them so;
+	/// everything else is quiet. Other devices don't ask yet.
+	fn upgrade_to_passkey(&self, _options_url: String, _finish_url: String) {}
+
 	/// For a native app: begins a system-browser session.
 	fn begin_browser(&self) -> BoxFuture<'static, Result<BrowserSession, ErrorResponse>> {
 		Box::pin(std::future::ready(unsupported()))
@@ -453,6 +461,9 @@ pub(crate) struct Remote<H, C> {
 	/// A native app's last provider sign-in: how it ended, and its binding
 	/// while a sign-up waits for the person's choice. In memory only.
 	provider: std::sync::Mutex<NativeProvider>,
+	/// Whether the second step waiting to finish followed a password, so
+	/// the password manager may save a passkey once it's done.
+	after_password: std::sync::atomic::AtomicBool,
 }
 
 /// Where a native app's provider sign-in got to. A browser's arrives in
@@ -473,6 +484,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: config.device_name,
 			platform: Box::new(NoPlatform),
 			provider: std::sync::Mutex::new(NativeProvider::default()),
+			after_password: std::sync::atomic::AtomicBool::new(false),
 		}
 	}
 
@@ -633,6 +645,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 			self.credentials.hold_second_factor(None);
 			self.credentials.keep(signed_in.tokens).await?;
 			self.signal_passkeys();
+			self.second_step_done();
 			Ok(signed_in.session)
 		})
 	}
@@ -734,6 +747,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				.await?;
 			let step = self.first_step(&response).await?;
 			self.remember(SignInMethod::Password).await;
+			self.password_signed_in(&step);
 			Ok(step)
 		})
 	}
@@ -772,6 +786,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				.await?;
 			let step = self.first_step(&response).await?;
 			self.remember(SignInMethod::Password).await;
+			self.password_signed_in(&step);
 			Ok(step)
 		})
 	}
@@ -1083,7 +1098,11 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	/// Keeps what a first factor's answer returned: a session, or the second
 	/// step's token.
 	async fn first_step(&self, response: &HttpResponse) -> Result<SignInStep, ErrorResponse> {
-		match decode(response)? {
+		let step = decode(response)?;
+		self.after_password
+			.store(false, std::sync::atomic::Ordering::Relaxed);
+
+		match step {
 			VerifyResponse::SignedIn(signed_in) => {
 				self.credentials.hold_second_factor(None);
 				self.credentials.keep(signed_in.tokens).await?;
@@ -1115,6 +1134,37 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	fn signal_passkeys(&self) {
 		self.platform
 			.signal_passkeys(self.server.url("/auth/passkeys/signals"));
+	}
+
+	/// After a password's first step: signed in, the password manager may
+	/// save a passkey now; with a second step to go, once it's done.
+	fn password_signed_in(&self, step: &SignInStep) {
+		match step {
+			SignInStep::SignedIn(_) => self.upgrade_to_passkey(),
+			SignInStep::SecondFactor(_) => self
+				.after_password
+				.store(true, std::sync::atomic::Ordering::Relaxed),
+		}
+	}
+
+	/// After the second step signed in: the password manager may save a
+	/// passkey when a password came first.
+	fn second_step_done(&self) {
+		if self
+			.after_password
+			.swap(false, std::sync::atomic::Ordering::Relaxed)
+		{
+			self.upgrade_to_passkey();
+		}
+	}
+
+	/// Asks the password manager, in the background, to save a passkey on
+	/// its own, right after a password sign-in.
+	fn upgrade_to_passkey(&self) {
+		self.platform.upgrade_to_passkey(
+			self.server.url("/auth/passkey/upgrade/options"),
+			self.server.url("/auth/passkey/upgrade"),
+		);
 	}
 
 	pub(crate) async fn passkey_sign_in(
@@ -1242,6 +1292,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			}
 		})?;
 		self.credentials.hold_second_factor(None);
+		self.second_step_done();
 		Ok(session)
 	}
 
@@ -1878,7 +1929,7 @@ pub(crate) fn error(code: &str, message: &str) -> ErrorResponse {
 	}
 }
 
-fn json(body: &impl Serialize) -> String {
+pub(crate) fn json(body: &impl Serialize) -> String {
 	serde_json::to_string(body).expect("request bodies are plain structs, which always serialize")
 }
 

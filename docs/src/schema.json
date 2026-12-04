@@ -582,6 +582,11 @@
 						"null"
 					]
 				},
+				"automatic_passkeys": {
+					"description": "Whether a password manager may save a passkey on its own, right\nafter someone signs in with a password it filled in. On by default.",
+					"type": "boolean",
+					"default": true
+				},
 				"client_ip_header": {
 					"description": "The header a proxy in front of the server puts the client's IP\naddress in, such as `fly-client-ip`.",
 					"type": [
