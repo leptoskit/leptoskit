@@ -1439,6 +1439,16 @@ fn auth_settings_are_checked() {
 			"only for facebook",
 		),
 		(
+			"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+			 \"B\"\nemail_trust = \"authoritative\"",
+			"only for google and apple",
+		),
+		(
+			"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+			 \"B\"\nemail_trust = \"always\"",
+			"could not parse",
+		),
+		(
 			"[auth.providers.discord]\nclient_id_env = \"A\"",
 			"needs `client_secret_env`",
 		),
@@ -1549,6 +1559,31 @@ fn built_in_providers_take_their_kind_from_their_id() {
 	)
 	.expect("store_tokens");
 	assert!(config.auth.expect("auth").providers["github"].store_tokens);
+}
+
+#[test]
+fn a_provider_says_which_of_its_addresses_count() {
+	assert_eq!(
+		leptoskit_config::AuthProviderConfig::default().email_trust,
+		None,
+		"each provider's own default"
+	);
+	let config = load(
+		"auth_email_trust",
+		"[auth.providers.github]\nclient_id_env = \"A\"\nclient_secret_env = \
+		 \"B\"\nemail_trust = \"verified\"\n\n[auth.providers.google]\nclient_id_env = \
+		 \"C\"\nclient_secret_env = \"D\"\nemail_trust = \"authoritative\"\n",
+	)
+	.expect("email_trust");
+	let providers = config.auth.expect("auth").providers;
+	assert_eq!(
+		providers["github"].email_trust,
+		Some(leptoskit_config::AuthEmailTrust::Verified)
+	);
+	assert_eq!(
+		providers["google"].email_trust,
+		Some(leptoskit_config::AuthEmailTrust::Authoritative)
+	);
 }
 
 #[test]

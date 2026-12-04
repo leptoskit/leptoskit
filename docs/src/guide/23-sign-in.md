@@ -362,7 +362,7 @@ primary.mutate(email.id);                       // send the account's mail there
 remove.mutate(email.id);
 ```
 
-Adding, choosing the primary address, and removing one need a recent sign-in or step-up, as connecting a provider does, and the primary address hears about each change. The primary address can be removed only when it's the last, and the account must keep a way to sign in. A new address becomes the primary one when the account has none, as after signing up with a provider that didn't share one.
+Adding, choosing the primary address, and removing one need a recent sign-in or step-up, as connecting a provider does, and the primary address hears about each change. The primary address can be removed only when it's the last, and the account must keep a way to sign in. A new address becomes the primary one when the account has none, as after signing up with a provider that didn't [vouch for](#which-addresses-a-provider-vouches-for) its address.
 
 When another account already has the address, the code proved the person receives its mail, which signs in to that account anyway. So `confirm_email()` answers `EmailConfirmed::Merge`, and the account can be merged into this one, as [connecting a provider](#connecting-disconnecting-and-merging) does, with that account's second factor when it has one. Where emailed codes don't sign in (`[auth] methods` leaves out `email`), it answers `email_in_use` instead.
 
@@ -676,7 +676,40 @@ The page goes to the provider's sign-in page, and comes back to `redirect_to` (a
 | `Merge`            | It belongs to another account here, which can be merged into this one                     |
 | `Failed(code)`     | It didn't work: `cancelled`, `sign_in_expired`, `provider`, `locked`, …                   |
 
-Who someone is at a provider is the provider's own ID for them, never their email address: some providers let people set any address, and trusting it is how accounts get taken over. So a provider sign-in never signs in to an account just because the email matches. When it does match, the outcome is `EmailInUse`: the person can sign in to that account with their email and connect the provider from its security screen, or `continue_provider_sign_up()` for a separate account without that address. An address is only stored as verified when the provider vouches for it. Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, and TikTok never do, so accounts made with them start without an address.
+Who someone is at a provider is the provider's own ID for them, never their email address: some providers let people set any address, and trusting it is how accounts get taken over. So a provider sign-in never signs in to an account just because the email matches. When it does match, the outcome is `EmailInUse`: the person can sign in to that account with their email and connect the provider from its security screen, or `continue_provider_sign_up()` for a separate account without that address. Only an address the provider vouches for joins the account confirmed, or can match another account.
+
+### Which addresses a provider vouches for
+
+Most providers checked an address once, when the person made their account there, and still say so after the mailbox has changed hands; some let an administrator set any address. Believing them would let someone claim an address before its owner signs up. So each provider has an `email_trust`, which says which of its addresses it vouches for:
+
+| `email_trust`     | Which addresses count                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `"authoritative"` | Only those it hosts itself and says it checked: Gmail and Google Workspace addresses at Google; iCloud and Hide My Email at Apple |
+| `"verified"`      | Any it says it checked: the ID token's `email_verified`, its API's flag, or Microsoft's `xms_edov`                                |
+| `"never"`         | None                                                                                                                              |
+
+Google and Apple are `"authoritative"`, as [Google advises](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token), and every other provider is `"never"`. To believe a provider's flag, such as your company's own sign-in or GitHub's, set it in its table, or with `Provider::email_trust(EmailTrust::Verified)` in code:
+
+```toml
+[auth.providers.github]
+client_id_env = "GITHUB_CLIENT_ID"
+client_secret_env = "GITHUB_CLIENT_SECRET"
+email_trust = "verified"
+```
+
+Only Google and Apple host the addresses they vouch for, so `"authoritative"` on any other provider is a configuration error. Microsoft's ID tokens have no `email_verified`: with `"verified"`, its `xms_edov` claim counts, which says the person's organization verified the address's domain, and which Microsoft sends only when your app registration asks for it as an optional claim.
+
+An address the provider doesn't vouch for is kept on the connected account, and the person adds it by typing a code sent to it, as in [managing addresses](#manage-their-email-addresses). `use_identities()` says which addresses are waiting: a connected account whose `email_confirmed` is false has one to offer.
+
+```rust
+let waiting = identities.iter().find(|identity| !identity.email_confirmed).and_then(|identity| identity.email.clone());
+
+if let Some(address) = waiting {
+    add.mutate(address);                        // "Add it to your account?": emails it a code
+}
+```
+
+So signing up with GitHub stays one tap, and the address joins the account once the person shows they receive its mail. Addresses already on accounts stay there.
 
 ### A fresh sign-in for a dangerous action
 
@@ -785,6 +818,7 @@ Your providers need no extra setup for apps: the provider sends the browser back
 
 - Every flow uses PKCE (`S256`), except with Notion and TikTok, whose web sign-ins don't take it, a random `state`, and, for OpenID Connect, a `nonce`. They're kept on the server, encrypted, for ten minutes, and the browser keeps only a random token in an `HttpOnly` cookie, so a sign-in only finishes in the browser that started it.
 - ID tokens must be signed by a key the provider publishes (RS256, PS256, ES256, ES384, or EdDSA; never `none` or a shared secret), for your client, from the right issuer (for Microsoft, the person's own tenant), unexpired, and with the flow's nonce. A flow that asked for a `max_age`, or a provider set to `trust_auth_time`, also needs a recent enough `auth_time`, checked against the `max_age` the server kept, not the one in the browser's address.
+- An address joins an account, or makes a sign-up ask about another account, only when the provider vouches for it by its [`email_trust`](#which-addresses-a-provider-vouches-for); by default only Google and Apple do, for the addresses they host.
 - Apple posts its answer from its own site, which `SameSite` cookies don't follow, so that post only gets a page that posts it again from your site; it never signs anyone in by itself.
 - Provider secrets come from environment variables; Apple's client secret is signed for each request from your `.p8` key, so there's nothing to rotate.
 - A native app signs in in the system browser, never a web view inside the app, so the app never sees the person's password at the provider. Your site sends the browser back to the app with the provider's answer, and the app finishes with a token that never left it: an answer intercepted on the way, or a sign-in link someone else started, signs no one in. The app's return address must be one of its own: `<package id>:/auth/native/return`, your site's `/auth/native/return`, or a loopback address on the device.

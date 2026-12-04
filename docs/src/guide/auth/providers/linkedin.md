@@ -21,6 +21,8 @@ Lets people sign in with their LinkedIn account, through "Sign In with LinkedIn 
 
 LinkedIn's ID token: a stable ID for the person, their name and picture, and their email address with LinkedIn's `email_verified` flag. leptoskit asks for the `openid`, `profile`, and `email` scopes.
 
+By default leptoskit doesn't believe that flag: LinkedIn checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe LinkedIn's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+
 LinkedIn's ID tokens leave out the nonce that other providers echo back. leptoskit accepts that for LinkedIn alone: the token comes straight from LinkedIn's token endpoint, for a code that only finishes in the browser that started the sign-in. A token that does carry a nonce must carry the right one.
 
 ## Platforms

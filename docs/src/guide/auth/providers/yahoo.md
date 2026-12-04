@@ -21,6 +21,8 @@ Lets people sign in with their Yahoo account, through Yahoo's OpenID Connect sig
 
 Yahoo's ID token: a stable ID for the person, their name and picture, and their email address with Yahoo's `email_verified` flag. leptoskit asks for the `openid`, `email`, and `profile` scopes.
 
+By default leptoskit doesn't believe that flag: Yahoo hosts its own addresses across many country domains, which leptoskit doesn't list, and checked any other address only once. So the address waits on the connected account until the person confirms it with an emailed code. To believe Yahoo's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+
 ## Platforms
 
 It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.

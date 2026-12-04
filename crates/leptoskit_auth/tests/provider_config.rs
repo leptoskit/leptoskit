@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthError;
 use leptoskit_config::AuthConfig;
+use leptoskit_config::AuthEmailTrust;
 use leptoskit_config::AuthMfa;
 use leptoskit_config::AuthPasswordsConfig;
 use leptoskit_config::AuthProviderConfig;
@@ -144,6 +145,7 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		("name", "Company SSO"),
 	]);
 	company.scopes = Some(vec!["email".into()]);
+	company.email_trust = Some(AuthEmailTrust::Verified);
 
 	providers.insert("company".to_owned(), company);
 	let mut config = LeptoskitConfig::default();

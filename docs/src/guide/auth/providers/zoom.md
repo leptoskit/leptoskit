@@ -19,7 +19,7 @@ Lets people sign in with their Zoom account. Zoom uses OAuth 2, and leptoskit re
 
 ## What sign-in gets
 
-The person's Zoom user ID, their display name, their picture, and their email address with Zoom's `verified` flag. A verified address is stored as the account's; an unverified one is kept on the connected account for display only.
+The person's Zoom user ID, their display name, their picture, and their email address with Zoom's `verified` flag. By default leptoskit doesn't believe that flag: Zoom checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Zoom's `verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 

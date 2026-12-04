@@ -2690,7 +2690,9 @@ async fn provider_server() -> (Server, fake_idp::FakeIdp) {
 				"notes-client",
 				Some(fake_idp::SECRET.into()),
 			)
-			.unwrap(),
+			.unwrap()
+			// The company's own sign-in, whose checked addresses it believes.
+			.email_trust(crate::EmailTrust::Verified),
 		)
 		.provider(crate::Provider::google("google-client", fake_idp::SECRET))
 		.provider(crate::Provider::apple("com.notes.web", "TEAM1", "KEY1", &pem).unwrap())
@@ -2888,7 +2890,7 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 
 	// Connecting, then disconnecting, refreshes the identities.
 	*phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	use_mutation_in(client.clone(), link_provider())
 		.mutate_async(provider("google"))
@@ -2924,7 +2926,8 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 	let (rival, rival_phone) = server.phone_on(&idp, false, phone.page.clone());
 	install(rival.api.clone() as Arc<dyn Api>);
 	*rival_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-2", "email": ADA, "email_verified": true,
+		// A Google Workspace account, so Google vouches for the address.
+		"sub": "g-2", "email": ADA, "email_verified": true, "hd": "example.com",
 	});
 	use_mutation_in(client.clone(), sign_in_with_provider())
 		.mutate_async(provider("google"))
@@ -2940,7 +2943,7 @@ async fn the_provider_scopes_run_their_flows_and_refresh_their_queries() {
 	// Connecting the identity another account already has offers a merge,
 	// which moving the login finishes.
 	*rival_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	use_mutation_in(client.clone(), link_provider())
 		.mutate_async(provider("google"))
@@ -3063,7 +3066,7 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 
 	// Connecting another provider, from the signed-in app.
 	*phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-1", "email": "ada@gmail.example", "email_verified": true,
+		"sub": "g-1", "email": "ada@gmail.com", "email_verified": true,
 	});
 	Api::start_provider(&**api, provider("google"), true)
 		.await
@@ -3094,7 +3097,8 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 	// A new person whose address is Ada's chooses a separate account.
 	let (other, other_phone) = server.phone(&idp, false);
 	*other_phone.claims.lock().unwrap() = serde_json::json!({
-		"sub": "g-2", "email": ADA, "email_verified": true,
+		// A Google Workspace account, so Google vouches for the address.
+		"sub": "g-2", "email": ADA, "email_verified": true, "hd": "example.com",
 	});
 	Api::start_provider(&*other.api, provider("google"), false)
 		.await

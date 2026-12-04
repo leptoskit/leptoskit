@@ -227,6 +227,8 @@ pub use mfa::SignInStep;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mfa::TotpConfirmed;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
+pub use oauth::EmailTrust;
+#[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::FACEBOOK_GRAPH_VERSION;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::GITLAB_COM;

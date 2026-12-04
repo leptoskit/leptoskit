@@ -3439,6 +3439,29 @@ pub struct AuthProviderConfig {
 	/// through your own site for an admin app. Off by default.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub userinfo: bool,
+	/// Which of its addresses count as the person's own, joining a new
+	/// account already confirmed; any other is confirmed with a code first.
+	/// Defaults to `authoritative` for Google and Apple, and `never` for
+	/// every other provider.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub email_trust: Option<AuthEmailTrust>,
+}
+
+/// Which of a sign-in provider's addresses count as the person's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthEmailTrust {
+	/// Only addresses it hosts itself and says it checked: Gmail and Google
+	/// Workspace addresses at Google, iCloud and Hide My Email addresses at
+	/// Apple. Only `google` and `apple` have this.
+	Authoritative,
+	/// Any address it says it checked, with its `email_verified` flag (or
+	/// Microsoft's `xms_edov`), even one it checked only when the account
+	/// was made.
+	Verified,
+	/// None.
+	Never,
 }
 
 impl AuthProviderConfig {
@@ -3505,6 +3528,16 @@ impl AuthProviderConfig {
 			return Some(format!(
 				"auth.providers.{id}.issuer is only for OpenID Connect providers; add kind = \
 				 \"oidc\" to sign in through that issuer instead of the built-in {kind} definition"
+			));
+		}
+
+		if self.email_trust == Some(AuthEmailTrust::Authoritative)
+			&& !matches!(kind.as_str(), "google" | "apple")
+		{
+			return Some(format!(
+				"auth.providers.{id}.email_trust = \"authoritative\" is only for google and \
+				 apple, which host the addresses they vouch for; use \"verified\" to believe \
+				 {kind}'s flag"
 			));
 		}
 

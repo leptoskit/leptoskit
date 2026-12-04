@@ -806,6 +806,12 @@ pub struct IdentityInfo {
 	pub name: Option<String>,
 	/// The address the provider gave.
 	pub email: Option<String>,
+	/// Whether that address is one of the account's confirmed addresses.
+	/// When the provider gave one it doesn't vouch for (see
+	/// [`EmailTrust`](crate::EmailTrust)), it isn't, and the app can offer
+	/// to add it: `add_email` sends it a code.
+	#[serde(default)]
+	pub email_confirmed: bool,
 	/// When it was connected.
 	pub created_at: Timestamp,
 	/// When it last signed in.
