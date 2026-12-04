@@ -225,7 +225,8 @@ impl Auth {
 	/// password, or a wrong password, without saying which;
 	/// [`AuthError::NewDevice`] as above; [`AuthError::RateLimited`] after
 	/// too many tries for the address or from the IP, or while password
-	/// sign-in for the address is paused; [`AuthError::Disabled`] or
+	/// sign-in for the address is paused; [`AuthError::NotHuman`] when the
+	/// app's bot check refuses; [`AuthError::Disabled`] or
 	/// [`AuthError::Locked`]; or [`AuthError::Unsupported`] when passwords
 	/// are off.
 	pub async fn sign_in_with_password(
@@ -236,6 +237,8 @@ impl Auth {
 	) -> Result<SignInStep> {
 		self.password_options()?;
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
+		self.check_human(crate::HumanAction::PasswordSignIn, request)
+			.await?;
 		let limits = self.inner.limits;
 
 		if let Some(ip) = request.limit_ip_text() {

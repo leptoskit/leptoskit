@@ -56,6 +56,11 @@ struct Server {
 
 impl Server {
 	async fn new() -> Self {
+		Self::with(|auth| auth).await
+	}
+
+	/// A server whose `Auth` is set up as usual, then by `change`.
+	async fn with(change: impl FnOnce(crate::AuthBuilder) -> crate::AuthBuilder) -> Self {
 		let db = leptoskit_db::testing::sqlite().await;
 		let mailbox = Mailbox::new();
 		let plenty = Limit::new(1000, Duration::from_secs(60));
@@ -77,7 +82,7 @@ impl Server {
 			});
 		#[cfg(feature = "password")]
 		let auth = auth.passwords(crate::PasswordOptions::default());
-		let auth = auth.build().unwrap();
+		let auth = change(auth).build().unwrap();
 		let router = Router::new().merge(auth.router()).layer(auth.layer());
 
 		Self {
@@ -1175,6 +1180,8 @@ fn requests_say_what_they_carry() {
 		url: "/auth/email/send".to_owned(),
 		authorization: None,
 		device: None,
+		human: None,
+		native: false,
 		body: Some("{}".to_owned()),
 	};
 	assert_eq!(
@@ -1190,6 +1197,8 @@ fn requests_say_what_they_carry() {
 		url: format!("{ORIGIN}/auth/session"),
 		authorization: Some("Bearer abc".to_owned()),
 		device: None,
+		human: None,
+		native: false,
 		body: None,
 	};
 	assert_eq!(
@@ -1200,6 +1209,25 @@ fn requests_say_what_they_carry() {
 		]
 	);
 	assert_eq!(request.method.as_str(), "GET");
+
+	let request = HttpRequest {
+		method: Method::Post,
+		url: format!("{ORIGIN}/auth/email/send"),
+		authorization: None,
+		device: Some("key".to_owned()),
+		human: Some("token".to_owned()),
+		native: true,
+		body: None,
+	};
+	assert_eq!(
+		request.headers(),
+		[
+			("accept", "application/json"),
+			("leptoskit-device", "key"),
+			("leptoskit-human", "token"),
+			("leptoskit-client", "native")
+		]
+	);
 
 	let config = ClientConfig::new().origin(ORIGIN).device_name("Desk");
 	assert_eq!(config.origin.as_deref(), Some(ORIGIN));
@@ -1584,6 +1612,8 @@ async fn server_rendering_reads_the_requests_session() {
 					url: "/auth/render".to_owned(),
 					authorization: None,
 					device: None,
+					human: None,
+					native: false,
 					body: None,
 				})
 				.await
@@ -1815,6 +1845,10 @@ struct Page {
 	forgotten: Arc<Mutex<Vec<(String, String)>>>,
 	/// Where the password manager was asked to save a passkey on its own.
 	upgrades: Arc<Mutex<Vec<(String, String)>>>,
+	/// The bot checks the page ran: the site key and the action.
+	checked: Arc<Mutex<Vec<(String, crate::HumanAction)>>>,
+	/// Whether the person fails the bot check.
+	fails_check: Arc<AtomicBool>,
 }
 
 impl Page {
@@ -1928,6 +1962,21 @@ impl protocol::Platform for Page {
 			.lock()
 			.unwrap()
 			.push((options_url, finish_url));
+	}
+
+	fn prove_human(
+		&self,
+		challenge: crate::HumanChallenge,
+		action: crate::HumanAction,
+	) -> BoxFuture<'static, Option<String>> {
+		assert_eq!(challenge.kind, "turnstile");
+		self.checked
+			.lock()
+			.unwrap()
+			.push((challenge.site_key, action));
+		let proof = (!self.fails_check.load(Ordering::SeqCst))
+			.then(|| format!("person:{}", action.as_str()));
+		Box::pin(std::future::ready(proof))
 	}
 
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {
@@ -3571,4 +3620,85 @@ async fn a_native_app_makes_and_uses_passkeys_with_the_device() {
 	assert!(stepped.mfa_at.is_some());
 	device.api.cancel_passkey();
 	assert!(phone.page.cancelled.load(Ordering::SeqCst));
+}
+
+/// A bot check that takes `person:<action>` as proof, and lets native apps
+/// through.
+struct Bouncer;
+
+impl crate::HumanCheck for Bouncer {
+	fn challenge(&self) -> crate::HumanChallenge {
+		crate::HumanChallenge {
+			kind: "turnstile".to_owned(),
+			site_key: "site-key".to_owned(),
+		}
+	}
+
+	fn check(
+		&self,
+		attempt: &crate::HumanAttempt<'_>,
+	) -> impl Future<Output = crate::Result<()>> + Send {
+		let wanted = format!("person:{}", attempt.action.as_str());
+		let person = attempt.request.native_app || attempt.proof == Some(wanted.as_str());
+		std::future::ready(if person {
+			Ok(())
+		} else {
+			Err(crate::AuthError::NotHuman)
+		})
+	}
+}
+
+#[tokio::test]
+async fn the_browser_runs_the_bot_check_when_the_server_asks() {
+	let server = Server::with(|auth| auth.human_check(Bouncer)).await;
+	let page = Page::default();
+	let browser = server.browser_on(&page);
+
+	browser.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(
+		*page.checked.lock().unwrap(),
+		[("site-key".to_owned(), crate::HumanAction::SendCode)]
+	);
+	assert_eq!(
+		browser.http.count("/auth/email/send"),
+		2,
+		"refused, then proved"
+	);
+
+	// Now it knows, so it runs the check first.
+	browser.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(page.checked.lock().unwrap().len(), 2);
+	assert_eq!(browser.http.count("/auth/email/send"), 1);
+	assert_eq!(browser.http.count("/auth/human-check"), 0);
+
+	let step = browser
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SignedIn(_)));
+
+	// Someone who doesn't pass gets the refusal.
+	page.fails_check.store(true, Ordering::SeqCst);
+	let refused = browser.api.send_code(ADA.to_owned()).await.unwrap_err();
+	assert_eq!(refused.error, "human_check");
+
+	// A native app says it's one, which this check lets through.
+	let phone = server.native();
+	phone.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(phone.http.count("/auth/human-check"), 0);
+}
+
+#[tokio::test]
+async fn a_device_that_cant_run_the_bot_check_gets_the_refusal() {
+	let server = Server::with(|auth| auth.human_check(Bouncer)).await;
+	let browser = server.browser();
+
+	let refused = browser.api.send_code(ADA.to_owned()).await.unwrap_err();
+	assert_eq!(refused.error, "human_check");
+	assert_eq!(browser.http.count("/auth/email/send"), 1);
+	assert!(server.mailbox.latest_to(ADA).is_none());
 }

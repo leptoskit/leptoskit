@@ -274,9 +274,10 @@ impl Auth {
 				.route("/auth/email/verify", post(verify_code));
 		}
 
-		// Whether passwords and wallets work here is always answered, so the
-		// pages can ask before they offer either.
+		// Whether passwords and wallets work here, and which bot check runs,
+		// is always answered, so the pages and clients can ask first.
 		router = router
+			.route("/auth/human-check", get(human_challenge))
 			.route("/auth/password/config", get(password_settings))
 			.route("/auth/wallets/config", get(wallet_settings));
 
@@ -403,6 +404,10 @@ impl Auth {
 
 			device_name: None,
 			device_key: cookie(headers, self.device_cookie_name()).or_else(|| device_key(headers)),
+			human_proof: human_proof(headers),
+			native_app: headers
+				.get(crate::CLIENT_HEADER)
+				.is_some_and(|client| client.as_bytes().eq_ignore_ascii_case(b"native")),
 		}
 	}
 
@@ -713,6 +718,18 @@ fn device_key(headers: &HeaderMap) -> Option<SessionToken> {
 	(!key.is_empty() && key.len() <= 128).then(|| SessionToken::new(key))
 }
 
+/// Proof a person made the request, from [`crate::HUMAN_PROOF_HEADER`].
+/// Turnstile's tokens are at most 2,048 characters; anything longer is
+/// ignored.
+fn human_proof(headers: &HeaderMap) -> Option<String> {
+	let proof = headers
+		.get(crate::HUMAN_PROOF_HEADER)?
+		.to_str()
+		.ok()?
+		.trim();
+	(!proof.is_empty() && proof.len() <= 2048).then(|| proof.to_owned())
+}
+
 fn cookie(headers: &HeaderMap, name: &str) -> Option<SessionToken> {
 	headers
 		.get_all(header::COOKIE)
@@ -888,6 +905,7 @@ impl AuthError {
 			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
 			Self::NewDevice => (StatusCode::FORBIDDEN, "new_device"),
+			Self::NotHuman => (StatusCode::FORBIDDEN, "human_check"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
@@ -1275,6 +1293,13 @@ async fn second_factor(
 	}
 
 	Ok(response)
+}
+
+/// The app's bot check's challenge, or `404 not_found` without one.
+async fn human_challenge(
+	State(auth): State<Auth>,
+) -> Result<Json<crate::HumanChallenge>, AuthError> {
+	auth.human_challenge().map(Json).ok_or(AuthError::NotFound)
 }
 
 async fn password_settings(State(auth): State<Auth>) -> Json<crate::PasswordSettings> {

@@ -126,6 +126,11 @@ pub(crate) struct HttpRequest {
 	/// A native app's device key, sent as [`crate::DEVICE_KEY_HEADER`]. A
 	/// browser's is in its device cookie.
 	pub device: Option<String>,
+	/// Proof a person made the request, sent as
+	/// [`crate::HUMAN_PROOF_HEADER`] after the app's bot check asked.
+	pub human: Option<String>,
+	/// Whether it's a native app's, sent as [`crate::CLIENT_HEADER`].
+	pub native: bool,
 	/// A JSON body.
 	pub body: Option<String>,
 }
@@ -145,6 +150,14 @@ impl HttpRequest {
 
 		if let Some(device) = &self.device {
 			headers.push((crate::DEVICE_KEY_HEADER, device));
+		}
+
+		if let Some(human) = &self.human {
+			headers.push((crate::HUMAN_PROOF_HEADER, human));
+		}
+
+		if self.native {
+			headers.push((crate::CLIENT_HEADER, "native"));
 		}
 
 		headers
@@ -314,6 +327,18 @@ pub(crate) trait Platform: Send + Sync + 'static {
 	/// everything else is quiet. Other devices don't ask yet.
 	fn upgrade_to_passkey(&self, _options_url: String, _finish_url: String) {}
 
+	/// Runs the app's bot check, such as Cloudflare Turnstile's widget, for
+	/// a request that does `action`: the token it gave, or `None` when the
+	/// device can't run it or the person didn't pass. A browser runs
+	/// `turnstile`; native apps can't yet.
+	fn prove_human(
+		&self,
+		_challenge: crate::HumanChallenge,
+		_action: crate::HumanAction,
+	) -> BoxFuture<'static, Option<String>> {
+		Box::pin(std::future::ready(None))
+	}
+
 	/// For a native app: begins a system-browser session.
 	fn begin_browser(&self) -> BoxFuture<'static, Result<BrowserSession, ErrorResponse>> {
 		Box::pin(std::future::ready(unsupported()))
@@ -453,6 +478,8 @@ impl<H: Http> Endpoint<H> {
 				url: self.url(path),
 				authorization,
 				device,
+				human: None,
+				native: false,
 				body,
 			})
 			.await
@@ -480,6 +507,8 @@ pub(crate) struct Remote<H, C> {
 	/// Whether the second step waiting to finish followed a password, so
 	/// the password manager may save a passkey once it's done.
 	after_password: std::sync::atomic::AtomicBool,
+	/// The app's bot check, once a request was refused with `human_check`.
+	human_check: std::sync::Mutex<Option<crate::HumanChallenge>>,
 }
 
 /// Where a native app's provider sign-in got to. A browser's arrives in
@@ -501,6 +530,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			platform: Box::new(NoPlatform),
 			provider: std::sync::Mutex::new(NativeProvider::default()),
 			after_password: std::sync::atomic::AtomicBool::new(false),
+			human_check: std::sync::Mutex::new(None),
 		}
 	}
 
@@ -551,11 +581,98 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		authorization: Option<String>,
 		body: Option<String>,
 	) -> Result<HttpResponse, ErrorResponse> {
-		let device = self.credentials.device_key().await;
-		self.server
-			.send(method, path, authorization, device, body)
+		self.send_with(method, path, authorization, None, body)
 			.await
 	}
+
+	/// [`Self::send`], with proof a person made the request.
+	async fn send_with(
+		&self,
+		method: Method,
+		path: &str,
+		authorization: Option<String>,
+		human: Option<String>,
+		body: Option<String>,
+	) -> Result<HttpResponse, ErrorResponse> {
+		let device = self.credentials.device_key().await;
+		self.server
+			.http
+			.send(HttpRequest {
+				method,
+				url: self.server.url(path),
+				authorization,
+				device,
+				human,
+				native: C::TRANSPORT == Transport::Bearer,
+				body,
+			})
+			.await
+	}
+
+	/// Sends a request the app's bot check guards. Once the device knows
+	/// the app has one, it runs it first; until then, a refusal with
+	/// `human_check` has it run the check and send the request once more
+	/// with the proof. When the device can't run it, the refusal is the
+	/// answer.
+	async fn guarded(
+		&self,
+		action: crate::HumanAction,
+		path: &str,
+		body: String,
+	) -> Result<HttpResponse, ErrorResponse> {
+		let known = self
+			.human_check
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.clone();
+
+		if let Some(challenge) = known {
+			let proof = self.platform.prove_human(challenge, action).await;
+			return self
+				.send_with(Method::Post, path, None, proof, Some(body))
+				.await;
+		}
+
+		let response = self
+			.send(Method::Post, path, None, Some(body.clone()))
+			.await?;
+
+		if !wants_proof(&response) {
+			return Ok(response);
+		}
+
+		let Some(challenge) = self.human_challenge().await else {
+			return Ok(response);
+		};
+		let Some(proof) = self.platform.prove_human(challenge, action).await else {
+			return Ok(response);
+		};
+		self.send_with(Method::Post, path, None, Some(proof), Some(body))
+			.await
+	}
+
+	/// The app's bot check, from `GET /auth/human-check`, kept for the
+	/// requests after.
+	async fn human_challenge(&self) -> Option<crate::HumanChallenge> {
+		let response = self
+			.send(Method::Get, "/auth/human-check", None, None)
+			.await
+			.ok()?;
+		let challenge: crate::HumanChallenge = decode(&response).ok()?;
+		*self
+			.human_check
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner) = Some(challenge.clone());
+		Some(challenge)
+	}
+}
+
+/// Whether the server refused a request until a person proves they made
+/// it.
+fn wants_proof(response: &HttpResponse) -> bool {
+	response.status == 403
+		&& serde_json::from_slice::<ErrorResponse>(&response.body)
+			.is_ok_and(|refusal| refusal.error == "human_check")
 }
 
 impl<H: Http, C: Credentials> Remote<H, C> {
@@ -628,7 +745,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		Box::pin(async move {
 			let body = json(&SendCode { email });
 			let response = self
-				.send(Method::Post, "/auth/email/send", None, Some(body))
+				.guarded(crate::HumanAction::SendCode, "/auth/email/send", body)
 				.await?;
 			succeeded(&response)
 		})
@@ -767,7 +884,11 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.send(Method::Post, "/auth/password/sign-in", None, Some(body))
+				.guarded(
+					crate::HumanAction::PasswordSignIn,
+					"/auth/password/sign-in",
+					body,
+				)
 				.await?;
 			let step = self.first_step(&response).await?;
 			self.remember(SignInMethod::Password).await;

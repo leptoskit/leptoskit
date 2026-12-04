@@ -3257,6 +3257,11 @@ pub struct AuthConfig {
 	/// `password` feature.
 	#[serde(skip_serializing_if = "AuthPasswordsConfig::is_default")]
 	pub passwords: AuthPasswordsConfig,
+	/// A bot check before emailing a code or checking a password, such as
+	/// Cloudflare Turnstile. None by default. Needs `leptoskit_auth`'s
+	/// `turnstile` feature.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub human_check: Option<AuthHumanCheckConfig>,
 	/// The ways people may sign in, when you'd rather they didn't have all
 	/// of them: `email` (emailed codes), `password`, `passkey`, `wallet`,
 	/// or a provider as `<kind>:<id>` or just `<id>`, such as
@@ -3472,6 +3477,56 @@ pub struct AuthProviderConfig {
 	/// every other provider.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub email_trust: Option<AuthEmailTrust>,
+}
+
+/// A bot check, `[auth.human_check]`: proof a person, not a bot, asked
+/// for an emailed code or tried a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AuthHumanCheckConfig {
+	/// Which check: `turnstile`, Cloudflare Turnstile.
+	pub kind: AuthHumanCheckKind,
+	/// The widget's site key, from the Cloudflare dashboard. It's public:
+	/// the browser runs the widget with it.
+	pub site_key: String,
+	/// The environment variable holding the secret key, which only the
+	/// server sees. Defaults to `TURNSTILE_SECRET_KEY`.
+	#[serde(default = "AuthHumanCheckConfig::default_secret_env")]
+	pub secret_env: String,
+	/// Whether requests that say they come from a native app go through
+	/// without the check, since native apps can't run the widget. Anyone
+	/// can say so, so it lets every client that does through. Off by
+	/// default: native apps' emailed codes and passwords then answer
+	/// `human_check`, and only the web signs in that way.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub native_apps: bool,
+}
+
+impl AuthHumanCheckConfig {
+	fn default_secret_env() -> String {
+		"TURNSTILE_SECRET_KEY".to_owned()
+	}
+
+	fn problem(&self) -> Option<String> {
+		if self.site_key.trim().is_empty() {
+			return Some("auth.human_check.site_key must be the widget's site key".to_owned());
+		}
+
+		self.secret_env
+			.trim()
+			.is_empty()
+			.then(|| "auth.human_check.secret_env must name an environment variable".to_owned())
+	}
+}
+
+/// A bot check leptoskit knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthHumanCheckKind {
+	/// [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/).
+	Turnstile,
 }
 
 /// An edge network whose headers say roughly where a request came from.
@@ -3698,6 +3753,7 @@ impl Default for AuthConfig {
 			solana: AuthSolanaConfig::default(),
 			idp: None,
 			passwords: AuthPasswordsConfig::default(),
+			human_check: None,
 			methods: None,
 		}
 	}
@@ -3769,6 +3825,14 @@ impl AuthConfig {
 		}
 
 		if let Some(problem) = self.passwords.problem() {
+			return Some(problem);
+		}
+
+		if let Some(problem) = self
+			.human_check
+			.as_ref()
+			.and_then(AuthHumanCheckConfig::problem)
+		{
 			return Some(problem);
 		}
 

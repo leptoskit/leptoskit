@@ -113,6 +113,8 @@ mod server;
 #[cfg(all(test, feature = "axum", feature = "sqlite"))]
 mod tests;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod turnstile;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod wallet_standard;
 
 /// Where the client finds the server, and what a native app calls its

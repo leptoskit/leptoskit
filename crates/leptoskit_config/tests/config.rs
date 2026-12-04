@@ -1666,6 +1666,40 @@ fn passwords_are_off_unless_turned_on() {
 }
 
 #[test]
+fn a_bot_check_is_off_unless_set_up() {
+	let config = load("auth_no_human_check", "[auth]\n").expect("load");
+	assert_eq!(config.auth.expect("auth").human_check, None);
+	let config = load(
+		"auth_turnstile",
+		"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"0x4AAAAAAA\"\n",
+	)
+	.expect("load");
+	let check = config.auth.expect("auth").human_check.expect("human_check");
+	assert_eq!(check.kind, leptoskit_config::AuthHumanCheckKind::Turnstile);
+	assert_eq!(check.site_key, "0x4AAAAAAA");
+	assert_eq!(check.secret_env, "TURNSTILE_SECRET_KEY");
+	assert!(!check.native_apps);
+
+	for (settings, message) in [
+		(
+			"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \" \"",
+			"site_key",
+		),
+		(
+			"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"k\"\nsecret_env = \"\"",
+			"secret_env",
+		),
+		(
+			"[auth.human_check]\nkind = \"recaptcha\"\nsite_key = \"k\"",
+			"could not parse",
+		),
+	] {
+		let error = load("auth_bad_human_check", &format!("[auth]\n{settings}\n")).unwrap_err();
+		assert!(error.to_string().contains(message), "{settings}: {error}");
+	}
+}
+
+#[test]
 fn theme_colors_and_lengths_parse_and_validate() {
 	let config = load(
 		"theme_ok",

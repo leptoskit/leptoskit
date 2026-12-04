@@ -145,6 +145,13 @@ pub enum AuthError {
 	/// signs in. A stolen password alone signs in on no new device.
 	#[error("this device is new to your account, so we emailed you a code to confirm it's you")]
 	NewDevice,
+	/// The app's bot check, such as Cloudflare Turnstile, wants proof a
+	/// person made this request, and it came without any, or with proof
+	/// that didn't pass. The client runs the check from
+	/// `GET /auth/human-check` and sends its token as
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER).
+	#[error("we need to check you're a person, not a bot, first")]
+	NotHuman,
 	/// A new password breaks a rule.
 	#[error("{0}")]
 	WeakPassword(PasswordProblem),

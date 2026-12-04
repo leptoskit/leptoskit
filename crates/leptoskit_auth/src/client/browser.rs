@@ -326,6 +326,8 @@ impl super::protocol::Platform for Browser {
 				url,
 				authorization: None,
 				device: None,
+				human: None,
+				native: false,
 				body: None,
 			};
 			let Ok(response) = fetch(request).await else {
@@ -372,6 +374,20 @@ impl super::protocol::Platform for Browser {
 		);
 	}
 
+	fn prove_human(
+		&self,
+		challenge: crate::HumanChallenge,
+		action: crate::HumanAction,
+	) -> BoxFuture<'static, Option<String>> {
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			if challenge.kind != "turnstile" {
+				return None;
+			}
+
+			super::turnstile::run(&challenge.site_key, action.as_str()).await
+		}))
+	}
+
 	fn upgrade_to_passkey(&self, options_url: String, finish_url: String) {
 		wasm_bindgen_futures::spawn_local(async move {
 			use super::protocol::HttpRequest;
@@ -387,6 +403,8 @@ impl super::protocol::Platform for Browser {
 				url: options_url,
 				authorization: None,
 				device: None,
+				human: None,
+				native: false,
 				body: None,
 			})
 			.await
@@ -417,6 +435,8 @@ impl super::protocol::Platform for Browser {
 				url: finish_url,
 				authorization: None,
 				device: None,
+				human: None,
+				native: false,
 				body: Some(body),
 			})
 			.await
