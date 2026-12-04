@@ -119,6 +119,7 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 				)
 			}),
 		)
+		.merge(linux_guest())
 		.route(
 			"/",
 			get(move || {
@@ -169,6 +170,60 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 			))?,
 		)))
 }
+
+/// The Linux guest is its own document, so its isolation headers stay off
+/// the compiler page. One CPU does not need them; workers and shared memory do.
+fn linux_guest() -> Router {
+	Router::new()
+		.route(
+			"/play/linux",
+			get(|| async { Redirect::permanent("/play/linux/") }),
+		)
+		.route(
+			"/play/linux/",
+			get(|| {
+				async {
+					(
+						[
+							(CONTENT_SECURITY_POLICY, LINUX_GUEST_POLICY),
+							(
+								axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+								"same-origin",
+							),
+							(
+								axum::http::HeaderName::from_static("cross-origin-embedder-policy"),
+								"require-corp",
+							),
+							(
+								axum::http::HeaderName::from_static("cross-origin-resource-policy"),
+								"same-origin",
+							),
+						],
+						Html(include_str!("../web/play-linux.html")),
+					)
+				}
+			}),
+		)
+		.route(
+			"/play/linux.mjs",
+			get(|| {
+				async {
+					(
+						[("content-type", "text/javascript")],
+						include_str!("../web/play-linux.mjs"),
+					)
+				}
+			}),
+		)
+}
+
+/// The Linux guest is a different document from the compiler playground.
+/// Its script may compile WebAssembly, including inside a worker, and may
+/// fetch only this origin. It does not receive the compile service.
+const LINUX_GUEST_POLICY: &str = "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; \
+                                  worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
+                                  connect-src 'self'; img-src 'self' data: blob:; frame-ancestors \
+                                  'none'; base-uri 'none'; object-src 'none'";
 
 /// Where the docs' images are hosted, outside the repository: the book's
 /// screenshots and the AppKit renders its players switch to.

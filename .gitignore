@@ -40,6 +40,10 @@ devenv.local.nix
 
 
 node_modules/
+# Opt-in unkernel playground assets. The kernel is GPL-2.0-only and is not
+# part of the site unless LEPTOSKIT_PLAY_LINUX=1 is set at package time.
+# crates/leptoskit_app/scripts/fetch-unkernel-playground.sh fills this directory.
+/crates/leptoskit_app/web/linux-vendor/
 /.bin/
 /.video_agent/
 **/.build/

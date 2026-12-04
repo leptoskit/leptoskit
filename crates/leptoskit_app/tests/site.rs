@@ -234,6 +234,18 @@ async fn assert_playground_policy(app: &Router) {
 			"content-security-policy",
 			leptoskit_app::playground::SERVICE,
 		),
+		(
+			"/play/linux/",
+			"content-security-policy",
+			"connect-src 'self'",
+		),
+		(
+			"/play/linux/",
+			"cross-origin-embedder-policy",
+			"require-corp",
+		),
+		("/play/linux/", "cross-origin-opener-policy", "same-origin"),
+		("/play/linux.mjs", "content-type", "text/javascript"),
 	] {
 		let response = app
 			.clone()
@@ -249,6 +261,60 @@ async fn assert_playground_policy(app: &Router) {
 			"{path}: {header}"
 		);
 	}
+
+	let play = app
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/play/")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert!(
+		play.headers().get("cross-origin-embedder-policy").is_none(),
+		"the compiler playground must stay embeddable beside its compile service"
+	);
+	let linux = app
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/play/linux/")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	let policy = linux.headers()["content-security-policy"].to_str().unwrap();
+	assert!(
+		!policy.contains(leptoskit_app::playground::SERVICE),
+		"the Linux guest must not be allowed to call the compile service: {policy}"
+	);
+	let body = to_bytes(linux.into_body(), 1024 * 1024).await.unwrap();
+	let html = String::from_utf8(body.to_vec()).unwrap();
+	assert!(html.contains("fetch-unkernel-playground.sh"));
+	assert!(html.contains("Boot Alpine"));
+	let redirect = app
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/play/linux")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
+	assert_eq!(redirect.headers()["location"], "/play/linux/");
+}
+
+#[test]
+fn the_playground_links_the_linux_guest() {
+	let owner = reactive_graph::owner::Owner::new();
+	let html = owner.with(|| leptoskit_app::playground::html("https://leptoskit.dev"));
+	assert!(html.contains("href=\"/play/linux/\""));
+	assert!(html.contains("Linux guest"));
 }
 
 #[tokio::test]

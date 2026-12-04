@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta
+			name="description"
+			content="Boot Alpine Linux in the browser from the LeptosKit playground. The kernel is fetched separately."
+		>
+		<title>LeptosKit Playground · Linux guest</title>
+		<link rel="icon" href="/docs/assets/mark.svg">
+		<link rel="stylesheet" href="/docs/theme/skribble.css">
+		<link rel="stylesheet" href="/landing.css">
+		<link rel="stylesheet" href="/playground.css">
+		<script type="module" src="/play/linux.mjs"></script>
+	</head>
+	<body>
+		<main id="linux-guest" data-vendor="/play/linux/vendor/">
+			<a href="/play/">← Playground</a>
+			<p class="eyebrow">EXPERIMENTAL</p>
+			<h1>A Linux guest, in the page.</h1>
+			<p>
+				Alpine on a real Linux kernel compiled to WebAssembly. This page does not
+				compile the Rust in the editor, and it is not the preview sandbox.
+			</p>
+			<div class="play-tools">
+				<button id="linux-boot" type="button">Boot Alpine</button>
+				<button id="linux-stop" type="button">Stop</button>
+				<label for="linux-command">Command</label>
+				<input id="linux-command" value="uname -a; cat /etc/alpine-release" spellcheck="false">
+				<button id="linux-run" type="button" disabled>Run</button>
+			</div>
+			<p id="linux-status" role="status" aria-live="polite">
+				The kernel is not part of this site until you opt in.
+			</p>
+			<pre id="linux-log" aria-label="Guest console"></pre>
+			<p class="play-note">
+				From a checkout, run crates/leptoskit_app/scripts/fetch-unkernel-playground.sh
+				and package the site with LEPTOSKIT_PLAY_LINUX=1. The kernel is
+				GPL-2.0-only and stays out of git. One CPU boots without cross-origin
+				isolation. Several CPUs need COOP and COEP on this document, which the
+				hosted broker sets and a static host may not.
+			</p>
+			<noscript>Enable JavaScript to boot the guest.</noscript>
+		</main>
+	</body>
+</html>

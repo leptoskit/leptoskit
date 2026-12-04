@@ -1,9 +1,9 @@
-#playground {
+#playground, #linux-guest {
 	max-width: 1440px;
 	margin: auto;
 	padding: 2rem max(1rem, 4vw);
 }
-#playground h1 {
+#playground h1, #linux-guest h1 {
 	font-size: clamp(2.5rem, 6vw, 5rem);
 	margin: 0.4em 0;
 }
@@ -17,7 +17,7 @@
 	flex-wrap: wrap;
 	gap: 0.8rem;
 }
-.play-tools button, .play-tools select {
+.play-tools button, .play-tools select, .play-tools a {
 	min-height: 44px;
 	padding: 0.5rem 1rem;
 	font: inherit;
@@ -25,6 +25,11 @@
 	background: var(--paper);
 	border: 2px solid var(--ink);
 	border-radius: 6px;
+	text-decoration: none;
+}
+.play-tools a {
+	display: inline-flex;
+	align-items: center;
 }
 #run {
 	background: var(--mint);
@@ -71,6 +76,31 @@
 #diagnostics {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+#linux-command {
+	box-sizing: border-box;
+	flex: 1;
+	min-width: 16rem;
+	min-height: 44px;
+	padding: 0.5rem 0.75rem;
+	font: 14px/1.4 ui-monospace, monospace;
+	color: var(--ink);
+	background: var(--paper);
+	border: 2px solid var(--ink);
+	border-radius: 6px;
+}
+#linux-log {
+	box-sizing: border-box;
+	min-height: 16rem;
+	max-height: 28rem;
+	margin: 1rem 0;
+	padding: 1rem;
+	overflow: auto;
+	font: 14px/1.5 ui-monospace, monospace;
+	white-space: pre-wrap;
+	color: #e7fff4;
+	background: #142820;
+	border-radius: 8px;
 }
 #diagnostics button {
 	display: block;

@@ -153,6 +153,48 @@ fn play_examples(
 	Ok(())
 }
 
+/// Copy the fetched unkernel assets when `LEPTOSKIT_PLAY_LINUX` is set.
+/// Otherwise drop a vendor directory left in a reused output folder, so a
+/// public package does not keep a GPL kernel from an earlier opt-in build.
+fn stage_linux_guest(out: &Path) -> Result<()> {
+	let staged = out.join("play/linux/vendor");
+	if std::env::var_os("LEPTOSKIT_PLAY_LINUX").is_none() {
+		return remove_dir_if_present(&staged);
+	}
+	let vendor = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web/linux-vendor");
+	ensure!(
+		vendor.join("dist/unkernel.wasm").is_file() && vendor.join("alpine.erofs").is_file(),
+		"LEPTOSKIT_PLAY_LINUX is set, but {} has no kernel and Alpine image; run \
+		 crates/leptoskit_app/scripts/fetch-unkernel-playground.sh",
+		vendor.display()
+	);
+	remove_dir_if_present(&staged)?;
+	copy_tree(&vendor, &staged)
+}
+
+fn remove_dir_if_present(path: &Path) -> Result<()> {
+	match std::fs::remove_dir_all(path) {
+		Ok(()) => Ok(()),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		Err(error) => Err(error.into()),
+	}
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+	std::fs::create_dir_all(to)?;
+	for entry in std::fs::read_dir(from)? {
+		let entry = entry?;
+		let dest = to.join(entry.file_name());
+		let kind = entry.file_type()?;
+		if kind.is_dir() {
+			copy_tree(&entry.path(), &dest)?;
+		} else if kind.is_file() {
+			std::fs::copy(entry.path(), dest)?;
+		}
+	}
+	Ok(())
+}
+
 /// Everything after the browser client builds: the pinned Rive runtime, the
 /// book, the public schema aliases, and the artifact's HTML entrypoints.
 /// Returns the finished artifact's summary line.
@@ -166,10 +208,17 @@ fn assemble(out: &Path, url: &str, mode: Mode) -> Result<&'static str> {
 		("play/playground.mjs", include_str!("../web/playground.mjs")),
 		("play/frame.html", include_str!("../web/play-frame.html")),
 		("play/frame.mjs", include_str!("../web/play-frame.mjs")),
+		("play/linux.mjs", include_str!("../web/play-linux.mjs")),
 		("playground.css", include_str!("../web/playground.css")),
 	] {
 		std::fs::write(out.join(name), contents)?;
 	}
+	std::fs::create_dir_all(out.join("play/linux"))?;
+	std::fs::write(
+		out.join("play/linux/index.html"),
+		include_str!("../web/play-linux.html"),
+	)?;
+	stage_linux_guest(out)?;
 	// The web bundler intentionally omits precompressed source files.
 	std::fs::create_dir_all(out.join("rive"))?;
 	let mut runtime = flate2::read::GzDecoder::new(&include_bytes!("../web/rive/rive.js.gz")[..]);
