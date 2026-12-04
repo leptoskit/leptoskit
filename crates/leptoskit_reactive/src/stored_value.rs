@@ -82,8 +82,8 @@ impl<T: Send + Sync + 'static> StoredValue<T> {
 
 	/// Stable node id.
 	#[must_use]
-	pub const fn id(self) -> NodeId {
-		self.key.node
+	pub fn id(self) -> NodeId {
+		crate::owner::arena_node_id(self.key)
 	}
 }
 
@@ -96,7 +96,9 @@ impl<T: Default + Send + Sync + 'static> Default for StoredValue<T> {
 
 impl<T: 'static> fmt::Debug for StoredValue<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("StoredValue").field(&self.key.node).finish()
+		f.debug_tuple("StoredValue")
+			.field(&crate::owner::arena_node_id(self.key))
+			.finish()
 	}
 }
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use reactive_graph::prelude::*;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::prelude::*;
 
 /// Logical viewport dimensions, independent of physical pixel density.
 ///

@@ -12,7 +12,7 @@
 use std::mem::MaybeUninit;
 use std::ops::Deref;
 
-use reactive_graph::traits::Get;
+use leptoskit_reactive::Get;
 
 use crate::state::MaybeRwSignal;
 

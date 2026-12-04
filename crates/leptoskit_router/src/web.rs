@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Set;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::Set;
 use send_wrapper::SendWrapper;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;

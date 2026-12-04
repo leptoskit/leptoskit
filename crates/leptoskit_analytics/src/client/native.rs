@@ -188,7 +188,7 @@ pub async fn init(options: Options) {
 		});
 	});
 	save_identity().await;
-	any_spawner::Executor::spawn_local(run());
+	leptoskit_reactive::Executor::spawn_local(run());
 }
 
 /// Records that `name` happened.
@@ -210,7 +210,7 @@ pub fn capture_screen(name: &str, mut properties: Properties) {
 /// The person signed in as `distinct_id`; see [`Client::identify`].
 pub fn identify(distinct_id: &str, set: Properties) {
 	with(|client| client.identify(distinct_id, set));
-	any_spawner::Executor::spawn_local(save_identity());
+	leptoskit_reactive::Executor::spawn_local(save_identity());
 }
 
 /// `alias` is another id for the person.
@@ -246,13 +246,13 @@ pub fn unregister(name: &str) {
 /// The person signed out: someone new from now on.
 pub fn reset() {
 	with(Client::reset);
-	any_spawner::Executor::spawn_local(save_identity());
+	leptoskit_reactive::Executor::spawn_local(save_identity());
 }
 
 /// Stops recording, drops what's waiting, and remembers the choice.
 pub fn opt_out() {
 	with(Client::opt_out);
-	any_spawner::Executor::spawn_local(async {
+	leptoskit_reactive::Executor::spawn_local(async {
 		if let Some(files) = files() {
 			let _ = files.mkdir(DIRECTORY).await;
 			let _ = files.write(OPTED_OUT, b"1").await;
@@ -264,7 +264,7 @@ pub fn opt_out() {
 /// Records again after [`opt_out`].
 pub fn opt_in() {
 	with(Client::opt_in);
-	any_spawner::Executor::spawn_local(async {
+	leptoskit_reactive::Executor::spawn_local(async {
 		if let Some(files) = files() {
 			let _ = files.remove(OPTED_OUT).await;
 		}

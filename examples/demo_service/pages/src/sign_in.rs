@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use leptos::prelude::Effect;
-use leptos::prelude::Memo;
 use leptoskit::aria::RadioGroup;
 use leptoskit::aria::Tabs;
 use leptoskit::auth::ErrorResponse;
@@ -26,6 +25,7 @@ use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutationHandle;
 use leptoskit::query::use_mutation;
+use leptoskit::reactive::Memo;
 use leptoskit::rpc::FnError;
 
 use crate::Shell;

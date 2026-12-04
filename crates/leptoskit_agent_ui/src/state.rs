@@ -9,8 +9,8 @@ use std::sync::PoisonError;
 
 use leptoskit_native::reactive::Get;
 use leptoskit_native::reactive::Set;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::GetUntracked;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::GetUntracked;
 
 use crate::expr::Budget;
 use crate::expr::Expr;
@@ -23,6 +23,7 @@ const MAX_FORMULA_CHAIN: u32 = 16;
 
 /// One variable.
 #[derive(Clone)]
+#[allow(variant_size_differences)]
 pub(crate) enum Variable {
 	/// Declared by the document with `<Var>`; inputs and buttons write it.
 	Input {

@@ -755,7 +755,8 @@ impl Worker {
 			| Command::InvalidateQuery { .. }
 			| Command::RefetchQuery { .. }
 			| Command::SetQueryData { .. }
-			| Command::SetState { .. }) => self.to_guest(command),
+			| Command::SetState { .. }
+			| Command::InspectReactiveGraph) => self.to_guest(command),
 			Command::SetClasses { .. } => {}
 		}
 	}

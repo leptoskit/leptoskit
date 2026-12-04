@@ -30,6 +30,7 @@ leptoskit_apm = { workspace = true, optional = true, features = ["server"] }
 leptoskit_codepush = { workspace = true, features = ["server"] }
 # `[native]` describes the apps whose associations the site publishes.
 leptoskit_config = { workspace = true }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 serde_json = { workspace = true }
 # Compares a service's token in constant time.
 subtle = { workspace = true }

@@ -1,11 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reactive_graph::owner::on_cleanup;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::ReadSignal;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::wrappers::read::Signal;
+use leptoskit_reactive::prelude::*;
 
 use crate::Action;
 use crate::watch_with_options;
@@ -31,10 +27,9 @@ pub type Clock = Signal<Duration>;
 /// ```no_run
 /// use std::time::Duration;
 ///
+/// use leptoskit_reactive::prelude::*;
 /// use leptoskit_use::use_clock;
 /// use leptoskit_use::use_timeout_fn;
-/// use reactive_graph::prelude::*;
-/// use reactive_graph::signal::RwSignal;
 ///
 /// let copied = RwSignal::new(true);
 /// let clock = use_clock(Duration::from_millis(100));
@@ -79,9 +74,9 @@ pub fn use_clock(interval: Duration) -> Clock {
 		let _ = ticking.await;
 	};
 	#[cfg(not(target_family = "wasm"))]
-	any_spawner::Executor::spawn(ticking);
+	leptoskit_reactive::Executor::spawn(ticking);
 	#[cfg(target_family = "wasm")]
-	any_spawner::Executor::spawn_local(ticking);
+	leptoskit_reactive::Executor::spawn_local(ticking);
 	on_cleanup(move || stop.abort());
 
 	elapsed.into()

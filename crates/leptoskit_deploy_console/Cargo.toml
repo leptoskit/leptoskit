@@ -50,7 +50,7 @@ getrandom = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 leptoskit = { workspace = true }
 leptoskit_config = { workspace = true, optional = true }
-reactive_graph = { workspace = true }
+leptoskit_reactive = { workspace = true }
 reqwest = { workspace = true, optional = true, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true, optional = true, features = ["bundled", "backup"] }
 serde = { workspace = true, features = ["derive"] }

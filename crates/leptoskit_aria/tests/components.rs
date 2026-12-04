@@ -28,10 +28,10 @@ use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_native::remember::ScreenState;
+use leptoskit_reactive::Owner;
 use leptoskit_testing::Finder;
 use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
 
 fn find_button() -> Finder {
 	Finder::aria_role(Role::Button, "Frequently asked questions")

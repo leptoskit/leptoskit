@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use leptoskit::prelude::*;
+use leptoskit::reactive::ArcTrigger;
+use leptoskit::reactive::Notify;
+use leptoskit::reactive::Track;
 use leptoskit::table::TableState;
 use parking_lot::RwLock;
-use reactive_graph::signal::ArcTrigger;
-use reactive_graph::traits::Notify;
-use reactive_graph::traits::Track;
 
 use crate::catalogue;
 use crate::log;

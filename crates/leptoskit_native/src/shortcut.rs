@@ -10,7 +10,7 @@
 //! use leptoskit_native::shortcut::Shortcut;
 //! use leptoskit_native::shortcut::use_shortcut;
 //!
-//! # reactive_graph::owner::Owner::new().with(|| {
+//! # leptoskit_native::reactive::Owner::new().with(|| {
 //! let search = FocusRequest::new();
 //! use_shortcut(Shortcut::primary("k"), move || search.request());
 //! use_shortcut(
@@ -32,7 +32,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use reactive_graph::traits::WithUntracked;
+use leptoskit_reactive::WithUntracked;
 
 use crate::KeyPress;
 use crate::remember::remember;
@@ -195,7 +195,7 @@ mod tests {
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;
 
-	use reactive_graph::owner::Owner;
+	use leptoskit_reactive::Owner;
 
 	use super::*;
 

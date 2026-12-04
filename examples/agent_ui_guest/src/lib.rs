@@ -12,10 +12,8 @@
 use leptoskit::Fragment;
 use leptoskit::components::Text;
 use leptoskit::components::View;
+use leptoskit::reactive::prelude::*;
 use leptoskit_agent_ui::AgentUi;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
 
 /// What the agent sent.
 const DOCUMENT: &str = "<Var name=\"rent\" value={1800} />

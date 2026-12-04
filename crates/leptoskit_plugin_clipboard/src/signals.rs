@@ -10,8 +10,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use leptoskit_bridge::Error;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 /// One source operation, polled by the caller's executor.
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -176,8 +176,8 @@ mod tests {
 
 	use futures::executor::block_on;
 	use leptoskit_bridge::Error;
-	use reactive_graph::owner::Owner;
-	use reactive_graph::prelude::Get;
+	use leptoskit_reactive::Get;
+	use leptoskit_reactive::Owner;
 
 	use super::Source;
 	use super::use_clipboard;

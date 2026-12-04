@@ -22,7 +22,6 @@ leptoskit = { workspace = true, features = ["table", "virtual"] }
 # renderer.
 leptoskit_testing = { workspace = true }
 parking_lot = { workspace = true }
-reactive_graph = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 
 # A real window on macOS, through the AppKit backend, and on Linux, through

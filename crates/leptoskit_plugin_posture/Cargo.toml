@@ -22,17 +22,19 @@ harmonyos-type = "PosturePlugin"
 harmonyos-context = true
 
 [features]
+default = ["web"]
 guest = ["leptoskit_bridge/guest"]
+web = ["dep:futures", "dep:gloo-events", "dep:js-sys", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
 leptoskit_bridge = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-futures = { workspace = true }
-gloo-events = "0.2"
-js-sys = "0.3"
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Window", "Navigator", "EventTarget", "DomRect"] }
+futures = { workspace = true, optional = true }
+gloo-events = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Window", "Navigator", "EventTarget", "DomRect"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

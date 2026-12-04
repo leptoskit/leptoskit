@@ -12,7 +12,6 @@ crate-type = ["cdylib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptoskit = { workspace = true, features = ["guest"] }
 leptoskit_plugin_audio = { workspace = true, features = ["guest"] }
-reactive_graph = { workspace = true }
 
 [lints]
 workspace = true

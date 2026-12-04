@@ -188,10 +188,10 @@ mod guest {
 #[cfg(all(not(target_arch = "wasm32"), test))]
 mod tests {
 	use futures::executor::block_on;
+	use leptoskit_reactive::Get;
+	use leptoskit_reactive::Owner;
 	use leptoskit_use::AsyncStorage;
 	use leptoskit_use::use_async_storage;
-	use reactive_graph::owner::Owner;
-	use reactive_graph::prelude::Get;
 
 	use super::StoreError;
 	use super::StoreStorage;

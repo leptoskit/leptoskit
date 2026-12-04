@@ -38,12 +38,12 @@ web-sys = { workspace = true, features = ["Window", "Storage", "DomException"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = "3"
 futures = { workspace = true }
-reactive_graph = { workspace = true }
+leptoskit_reactive = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 futures = { workspace = true }
 js-sys = "0.3"
-reactive_graph = { workspace = true }
+leptoskit_reactive = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 
 [lints]

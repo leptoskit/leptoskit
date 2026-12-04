@@ -4,16 +4,25 @@
 use std::rc::Rc;
 
 use leptoskit_devtools_protocol::Command;
+use leptoskit_reactive::Dispose;
+use leptoskit_reactive::ImmediateEffect;
+use leptoskit_reactive::on_cleanup;
+use leptoskit_reactive::untrack;
 use leptoskit_router::Routable;
 use leptoskit_router::Router;
-use reactive_graph::effect::ImmediateEffect;
-use reactive_graph::graph::untrack;
-use reactive_graph::owner::on_cleanup;
 
 use crate::registry;
 use crate::registry::Report;
 use crate::registry::Slot;
 use crate::registry::Source;
+
+struct EffectGuard(ImmediateEffect);
+
+impl Drop for EffectGuard {
+	fn drop(&mut self) {
+		self.0.dispose();
+	}
+}
 
 /// Report `router`'s current route to the `DevTools`, and let them navigate
 /// it.
@@ -48,11 +57,11 @@ where
 	let watched = router.clone();
 	// Reading the route subscribes to navigation; serializing it waits for
 	// the agent's flush.
-	let effect = ImmediateEffect::new_isomorphic(move || {
+	let effect = ImmediateEffect::new(move || {
 		watched.current();
 		registry::mark_dirty(id);
 	});
-	registry::keep(id, effect);
+	registry::keep(id, EffectGuard(effect));
 	on_cleanup(move || registry::unregister(id));
 }
 

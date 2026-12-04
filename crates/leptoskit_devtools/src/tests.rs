@@ -13,6 +13,12 @@ use leptoskit_devtools_protocol::Node;
 use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::Value;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 use leptoskit_router::Href;
 use leptoskit_router::NoMatch;
 use leptoskit_router::Pattern;
@@ -20,12 +26,6 @@ use leptoskit_router::Routable;
 use leptoskit_router::RouteUrl;
 use leptoskit_router::Router;
 use leptoskit_router::Segment;
-use reactive_graph::graph::untrack;
-use reactive_graph::owner::Owner;
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::traits::GetUntracked;
-use reactive_graph::traits::Set;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -48,15 +48,40 @@ impl Sink for FakeAgent {
 	}
 }
 
+struct TestOwner {
+	owner: Owner,
+	#[cfg(feature = "query")]
+	_legacy_owner: reactive_graph::owner::Owner,
+}
+
+impl TestOwner {
+	fn child(&self) -> Owner {
+		self.owner.child()
+	}
+}
+
 /// A fresh registry with a fake agent, and a root owner for the test's
 /// signals.
-fn agent() -> (Rc<FakeAgent>, Owner) {
+fn agent() -> (Rc<FakeAgent>, TestOwner) {
 	registry::reset();
 	let agent = Rc::new(FakeAgent::default());
 	registry::install(agent.clone());
 	let owner = Owner::new();
 	owner.set();
-	(agent, owner)
+	#[cfg(feature = "query")]
+	let legacy_owner = {
+		let legacy = reactive_graph::owner::Owner::new();
+		legacy.set();
+		legacy
+	};
+	(
+		agent,
+		TestOwner {
+			owner,
+			#[cfg(feature = "query")]
+			_legacy_owner: legacy_owner,
+		},
+	)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -798,4 +823,89 @@ async fn server_calls_wake_the_agent_and_ride_each_flush() {
 		"sessions say they report server calls"
 	);
 	crate::report::DRAINS_CALLS.set(false);
+}
+
+#[test]
+fn reactive_graph_snapshot_captures_causal_edges_and_disposal_forensics() {
+	use leptoskit_reactive::prelude::*;
+
+	assert!(
+		registry::capabilities().contains(&Capability::ReactiveGraph),
+		"sessions advertise reactive graph inspection"
+	);
+
+	let recorder = crate::install_reactive_observer();
+	leptoskit_reactive::flight_recorder::clear();
+
+	let owner = Owner::new();
+	let (source_id, memo_id) = owner.with(|| {
+		let count = RwSignal::new(1_u32);
+		let doubled = Memo::new(move |_| count.get() * 2);
+		assert_eq!(doubled.get(), 2);
+		count.set(5);
+		assert_eq!(doubled.get(), 10);
+		(count.id().0, doubled.id().0)
+	});
+
+	let snap = crate::reactive_graph_snapshot_from(&recorder);
+	assert!(
+		snap.nodes
+			.iter()
+			.any(|n| n.id == source_id && n.kind == "signal"),
+		"signal node present: {:?}",
+		snap.nodes
+	);
+	assert!(
+		snap.nodes
+			.iter()
+			.any(|n| n.id == memo_id && n.kind == "memo" && n.run_count >= 2),
+		"memo node present with run count: {:?}",
+		snap.nodes
+	);
+	assert!(
+		snap.edges
+			.iter()
+			.any(|e| e.source == source_id && e.subscriber == memo_id),
+		"live subscription edge recorded: {:?}",
+		snap.edges
+	);
+	assert!(
+		snap.recent_executions.iter().any(|ex| {
+			ex.node == memo_id
+				&& ex.trigger == Some(source_id)
+				&& ex
+					.trigger_location
+					.as_ref()
+					.is_some_and(|loc| loc.file.ends_with("tests.rs"))
+		}),
+		"causal execution carries trigger signal and file:line:col: {:?}",
+		snap.recent_executions
+	);
+	assert!(
+		snap.flight_events
+			.iter()
+			.any(|ev| ev.kind == "signal_set" && ev.node == Some(source_id)),
+		"zero-PII flight recorder captured write: {:?}",
+		snap.flight_events
+	);
+
+	// Disposal records provenance in the snapshot.
+	owner.cleanup();
+	let after_cleanup = crate::reactive_graph_snapshot_from(&recorder);
+	assert!(
+		after_cleanup
+			.disposals
+			.iter()
+			.any(|d| d.node == source_id && d.disposed_at.is_some()),
+		"disposal provenance captured: {:?}",
+		after_cleanup.disposals
+	);
+
+	// Event::ReactiveGraph round-trips cleanly through SessionView.
+	let event = Event::ReactiveGraph {
+		graph: Box::new(after_cleanup.clone()),
+	};
+	let mut view = leptoskit_devtools_protocol::SessionView::default();
+	view.apply(&event);
+	assert_eq!(view.reactive_graph, Some(after_cleanup));
 }

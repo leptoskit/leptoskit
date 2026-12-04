@@ -20,6 +20,7 @@ use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::helpers::Column;
 use leptoskit_native::remember::ScreenState;
+use leptoskit_reactive::Owner;
 use leptoskit_tui::Exit;
 use leptoskit_tui::Key;
 use leptoskit_tui::KeyCode;
@@ -29,7 +30,6 @@ use leptoskit_tui::TuiHost;
 use leptoskit_tui::TuiOptions;
 use leptoskit_tui::testing::Recorder;
 use leptoskit_tui::testing::Scripted;
-use reactive_graph::owner::Owner;
 
 fn plain(code: KeyCode) -> SourceEvent {
 	SourceEvent::Key(Key::plain(code))

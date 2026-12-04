@@ -16,7 +16,7 @@
 //! use sketchnote_example::Notebook;
 //! use sketchnote_example::Summary;
 //!
-//! # reactive_graph::owner::Owner::new().with(|| {
+//! # leptoskit::reactive::Owner::new().with(|| {
 //! let notebook = Notebook::open();
 //! assert_eq!(notebook.note.insert_drawing(), Ok(true));
 //! # notebook.note.dispose();

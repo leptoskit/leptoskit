@@ -3,7 +3,7 @@
 
 #![allow(unsafe_code)] // Exported C names form the native runtime's entry points.
 
-use reactive_graph::owner::Owner;
+use leptoskit_reactive::Owner;
 
 use crate::Shell;
 use crate::screen;
@@ -24,17 +24,11 @@ mod tasks {
 
 	struct Pool;
 
-	impl any_spawner::CustomExecutor for Pool {
-		fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-			self.spawn_local(task);
-		}
-
-		fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+	impl leptoskit_reactive::LocalCustomExecutor for Pool {
+		fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
 			// Only fails once the pool is gone, when nothing runs any more.
 			let _ = SPAWNER.with(|spawner| spawner.spawn_local(task));
 		}
-
-		fn poll_local(&self) {}
 	}
 
 	/// Installs the executor; the first call wins.
@@ -42,7 +36,7 @@ mod tasks {
 		// Take the spawner now: tasks spawned while the pool runs can't borrow
 		// it then.
 		SPAWNER.with(|_| ());
-		let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+		leptoskit_reactive::Executor::init_local_custom_executor(Pool);
 	}
 
 	/// Runs every task that can make progress, then renders what changed.
@@ -58,8 +52,8 @@ pub extern "C" fn leptoskit_main() {
 	tasks::start();
 	let owner = Owner::new();
 	let shell = owner.with(Shell::new);
-	any_spawner::Executor::spawn_local(async move {
-		use reactive_graph::prelude::*;
+	leptoskit_reactive::Executor::spawn_local(async move {
+		use leptoskit_reactive::prelude::*;
 		if let Some(key) = crate::client::load_key().await {
 			shell.key.set(key);
 			shell.request("/api/v1/account".into(), None);

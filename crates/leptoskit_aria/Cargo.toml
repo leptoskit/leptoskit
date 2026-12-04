@@ -17,9 +17,9 @@ leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }
 
 [dev-dependencies]
+leptoskit_reactive = { workspace = true }
 leptoskit_testing = { workspace = true }
 leptoskit_tui = { workspace = true }
-reactive_graph = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }

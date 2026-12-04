@@ -1,8 +1,8 @@
 //! The reactive scope the postcard lives in.
 
 use leptoskit::prelude::*;
+use leptoskit::reactive::Owner;
 use leptoskit_l10n::Locale;
-use reactive_graph::owner::Owner;
 
 use crate::l10n::L10n;
 use crate::screen::Screen;

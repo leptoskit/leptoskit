@@ -378,7 +378,7 @@ leptoskit_plugin_passkeys = { path = "crates/leptoskit_plugin_passkeys", version
 leptoskit_plugin_pedometer = { path = "crates/leptoskit_plugin_pedometer", version = "0.4.0" }
 leptoskit_plugin_permissions = { path = "crates/leptoskit_plugin_permissions", version = "0.4.0" }
 leptoskit_plugin_picture_in_picture = { path = "crates/leptoskit_plugin_picture_in_picture", version = "0.4.0" }
-leptoskit_plugin_posture = { path = "crates/leptoskit_plugin_posture", version = "0.4.0" }
+leptoskit_plugin_posture = { path = "crates/leptoskit_plugin_posture", version = "0.4.0", default-features = false }
 leptoskit_plugin_power_monitor = { path = "crates/leptoskit_plugin_power_monitor", version = "0.4.0" }
 leptoskit_plugin_print = { path = "crates/leptoskit_plugin_print", version = "0.4.0" }
 leptoskit_plugin_recorder = { path = "crates/leptoskit_plugin_recorder", version = "0.4.0" }

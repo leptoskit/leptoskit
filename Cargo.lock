@@ -106,7 +106,6 @@ version = "0.4.0"
 dependencies = [
  "leptoskit",
  "leptoskit_agent_ui",
- "reactive_graph",
 ]
 
 [[package]]
@@ -206,10 +205,10 @@ dependencies = [
 name = "analytics_guest_probe"
 version = "0.4.0"
 dependencies = [
- "any_spawner",
  "futures",
  "leptoskit_analytics",
  "leptoskit_bridge",
+ "leptoskit_reactive",
 ]
 
 [[package]]
@@ -3011,7 +3010,6 @@ dependencies = [
  "leptos",
  "leptoskit",
  "leptoskit_testing",
- "reactive_graph",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4380,7 +4378,6 @@ version = "0.4.0"
 dependencies = [
  "leptoskit",
  "leptoskit_router",
- "reactive_graph",
 ]
 
 [[package]]
@@ -5830,8 +5827,6 @@ dependencies = [
  "leptoskit_windows",
  "leptoskit_yoga",
  "monosecret",
- "reactive_graph",
- "reactive_stores",
  "wasm_split_helpers",
 ]
 
@@ -5887,6 +5882,7 @@ dependencies = [
  "leptoskit_deploy_console",
  "leptoskit_idp",
  "leptoskit_notifications",
+ "leptoskit_reactive",
  "leptoskit_rpc",
  "reqwest 0.12.28",
  "ring",
@@ -5929,17 +5925,16 @@ version = "0.4.0"
 dependencies = [
  "insta",
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_testing",
  "leptoskit_yoga",
  "markdown",
- "reactive_graph",
 ]
 
 [[package]]
 name = "leptoskit_analytics"
 version = "0.4.0"
 dependencies = [
- "any_spawner",
  "chrono",
  "flate2",
  "futures",
@@ -5955,6 +5950,7 @@ dependencies = [
  "leptoskit_plugin_filesystem",
  "leptoskit_plugin_http",
  "leptoskit_query",
+ "leptoskit_reactive",
  "leptoskit_rpc",
  "proptest",
  "reqwest 0.12.28",
@@ -6009,6 +6005,7 @@ version = "0.4.0"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
+ "leptoskit_reactive",
  "reqwest 0.12.28",
  "rustix",
  "serde",
@@ -6025,7 +6022,6 @@ dependencies = [
 name = "leptoskit_app"
 version = "0.4.0"
 dependencies = [
- "any_spawner",
  "anyhow",
  "axum",
  "clap",
@@ -6039,9 +6035,9 @@ dependencies = [
  "leptoskit_plugin_http",
  "leptoskit_plugin_linking",
  "leptoskit_plugin_secure_store",
+ "leptoskit_reactive",
  "leptoskit_testing",
  "proc-macro2",
- "reactive_graph",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6080,10 +6076,10 @@ dependencies = [
  "js-sys",
  "leptos",
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_testing",
  "leptoskit_tui",
  "leptoskit_yoga",
- "reactive_graph",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -6157,6 +6153,7 @@ dependencies = [
  "leptoskit_apm",
  "leptoskit_codepush",
  "leptoskit_config",
+ "leptoskit_reactive",
  "semver",
  "serde_json",
  "subtle",
@@ -6702,8 +6699,8 @@ dependencies = [
  "leptoskit",
  "leptoskit_apm",
  "leptoskit_config",
+ "leptoskit_reactive",
  "leptoskit_testing",
- "reactive_graph",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
@@ -6743,6 +6740,7 @@ dependencies = [
  "leptoskit_native",
  "leptoskit_plugin_devtools",
  "leptoskit_query",
+ "leptoskit_reactive",
  "leptoskit_router",
  "leptoskit_rpc",
  "reactive_graph",
@@ -6903,7 +6901,7 @@ dependencies = [
  "intl_pluralrules",
  "js-sys",
  "leptoskit_l10n_codegen",
- "reactive_graph",
+ "leptoskit_reactive",
  "thiserror 2.0.21",
  "unic-langid",
  "web-sys",
@@ -6948,6 +6946,7 @@ name = "leptoskit_log"
 version = "0.4.0"
 dependencies = [
  "cc",
+ "leptoskit_reactive",
  "log",
  "wasm-bindgen",
  "web-sys",
@@ -6987,11 +6986,11 @@ dependencies = [
  "leptoskit_animation",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
+ "leptoskit_macros",
  "leptoskit_plugin_linking",
+ "leptoskit_reactive",
  "leptoskit_rive",
  "leptoskit_yoga",
- "reactive_graph",
- "reactive_stores",
  "roxmltree",
  "serde",
  "serde_json",
@@ -7254,7 +7253,7 @@ dependencies = [
  "futures",
  "js-sys",
  "leptoskit_bridge",
- "reactive_graph",
+ "leptoskit_reactive",
  "starship-battery",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -7318,10 +7317,10 @@ dependencies = [
  "futures",
  "jni 0.21.1",
  "leptoskit_bridge",
+ "leptoskit_reactive",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
- "reactive_graph",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7652,7 +7651,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
- "reactive_graph",
+ "leptoskit_reactive",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -7726,7 +7725,7 @@ dependencies = [
  "if-addrs",
  "js-sys",
  "leptoskit_bridge",
- "reactive_graph",
+ "leptoskit_reactive",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
@@ -7885,9 +7884,9 @@ dependencies = [
  "futures",
  "keyring",
  "leptoskit_bridge",
+ "leptoskit_reactive",
  "leptoskit_use",
  "libc",
- "reactive_graph",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7985,9 +7984,9 @@ dependencies = [
  "js-sys",
  "leptoskit_bridge",
  "leptoskit_plugin_filesystem",
+ "leptoskit_reactive",
  "leptoskit_use",
  "parking_lot 0.12.5",
- "reactive_graph",
  "serde",
  "serde_json",
  "tempfile",
@@ -8152,6 +8151,7 @@ name = "leptoskit_reactive"
 version = "0.4.0"
 dependencies = [
  "parking_lot 0.12.5",
+ "reactive_graph",
  "serde",
  "tokio",
  "wasm-bindgen-futures",
@@ -8194,9 +8194,9 @@ dependencies = [
  "leptos_axum",
  "leptos_router",
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_router_macros",
  "leptoskit_yoga",
- "reactive_graph",
  "send_wrapper",
  "thiserror 2.0.21",
  "url",
@@ -8353,7 +8353,6 @@ dependencies = [
  "leptoskit",
  "leptoskit_native",
  "leptoskit_testing",
- "reactive_graph",
  "skribble_core",
 ]
 
@@ -8427,7 +8426,6 @@ dependencies = [
 name = "leptoskit_use"
 version = "0.4.0"
 dependencies = [
- "any_spawner",
  "blocking",
  "futures",
  "js-sys",
@@ -8435,8 +8433,8 @@ dependencies = [
  "leptoskit_native",
  "leptoskit_plugin_posture",
  "leptoskit_query",
+ "leptoskit_reactive",
  "parking_lot 0.12.5",
- "reactive_graph",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -9671,7 +9669,6 @@ dependencies = [
  "leptoskit",
  "leptoskit_testing",
  "parking_lot 0.12.5",
- "reactive_graph",
  "wasm-bindgen",
 ]
 
@@ -9738,7 +9735,6 @@ dependencies = [
  "leptoskit_native",
  "leptoskit_router",
  "leptoskit_tui",
- "reactive_stores",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -10312,7 +10308,6 @@ dependencies = [
  "leptoskit_l10n",
  "leptoskit_l10n_codegen",
  "leptoskit_testing",
- "reactive_graph",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -12298,7 +12293,6 @@ dependencies = [
  "leptoskit",
  "leptoskit_canvist",
  "leptoskit_testing",
- "reactive_graph",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -12483,7 +12477,6 @@ version = "0.4.0"
 dependencies = [
  "leptoskit",
  "leptoskit_plugin_audio",
- "reactive_graph",
 ]
 
 [[package]]

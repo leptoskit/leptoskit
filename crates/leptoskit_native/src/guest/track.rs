@@ -18,13 +18,11 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::graph::AnySource;
-use reactive_graph::graph::AnySubscriber;
-use reactive_graph::graph::ReactiveNode;
-use reactive_graph::graph::Source;
-use reactive_graph::graph::Subscriber;
-use reactive_graph::graph::ToAnySubscriber;
-use reactive_graph::graph::WithObserver;
+use leptoskit_reactive::graph::AnySource;
+use leptoskit_reactive::graph::AnySubscriber;
+use leptoskit_reactive::graph::ReactiveNode;
+use leptoskit_reactive::graph::Subscriber;
+use leptoskit_reactive::graph::ToAnySubscriber;
 
 use crate::reactive::guest_render_scope;
 
@@ -173,8 +171,8 @@ mod tests {
 	use crate::reactive::RwSignal;
 	use crate::reactive::Set;
 
-	fn owner() -> reactive_graph::owner::Owner {
-		let owner = reactive_graph::owner::Owner::new();
+	fn owner() -> leptoskit_reactive::Owner {
+		let owner = leptoskit_reactive::Owner::new();
 		owner.set();
 		owner
 	}
@@ -219,7 +217,8 @@ mod tests {
 	fn a_store_field_write_marks_only_the_fields_the_view_read() {
 		use crate::store::ArcStore;
 
-		#[derive(Default, reactive_stores::Store)]
+		#[derive(Default, crate::store::Store)]
+		#[store(crate = "leptoskit_reactive")]
 		struct Panel {
 			left: u32,
 			right: u32,
@@ -249,11 +248,10 @@ mod tests {
 	fn patching_a_store_notifies_readers_of_the_whole_store_and_only_changed_fields() {
 		use crate::reactive::GetUntracked;
 		use crate::store::ArcStore;
-		use crate::store::Patch;
 
-		#[derive(
-			Clone, Debug, Default, PartialEq, reactive_stores::Store, reactive_stores::Patch,
-		)]
+		#[derive(Clone, Debug, Default, PartialEq, crate::store::Store, crate::store::Patch)]
+		#[store(crate = "leptoskit_reactive")]
+		#[patch(crate = "leptoskit_reactive")]
 		struct Panel {
 			left: u32,
 			right: u32,

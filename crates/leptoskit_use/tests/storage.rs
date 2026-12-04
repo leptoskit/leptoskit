@@ -1,10 +1,9 @@
+use leptoskit_reactive::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use leptoskit_use::*;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
 
 #[test]
 fn storage_persists_reloads_removes_and_keeps_keys_and_requests_isolated() {

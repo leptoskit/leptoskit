@@ -29,10 +29,10 @@ use crate::observer::UseAfterDisposeReport;
 const MAX_TOMBSTONES: usize = 512;
 
 /// Generational arena key for `Copy` reactive handles (`RwSignal`, `Memo`,
-/// `StoredValue`, etc.).
+/// `StoredValue`, etc.). Kept to 8 bytes (`slot` + `generation`) so `Copy`
+/// reactive handles fit in a single machine word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ArenaKey {
-	pub(crate) node: NodeId,
 	pub(crate) slot: u32,
 	pub(crate) generation: u32,
 }
@@ -50,7 +50,7 @@ struct ArenaEntry {
 struct Arena {
 	entries: Vec<ArenaEntry>,
 	free: Vec<u32>,
-	tombstones: VecDeque<DisposalRecord>,
+	tombstones: VecDeque<(ArenaKey, DisposalRecord)>,
 }
 
 impl Arena {
@@ -85,7 +85,6 @@ impl Arena {
 			entry.owner_defined_at = owner_defined_at;
 			entry.value = Some(value);
 			return ArenaKey {
-				node,
 				slot,
 				generation: entry.generation,
 			};
@@ -102,7 +101,6 @@ impl Arena {
 			value: Some(value),
 		});
 		ArenaKey {
-			node,
 			slot,
 			generation: 1,
 		}
@@ -126,6 +124,16 @@ impl Arena {
 	fn defined_at(&self, key: ArenaKey) -> Option<&'static Location<'static>> {
 		let entry = self.entries.get(key.slot as usize)?;
 		(entry.generation == key.generation).then_some(entry.defined_at)?
+	}
+
+	fn node_id(&self, key: ArenaKey) -> NodeId {
+		if let Some(entry) = self.entries.get(key.slot as usize)
+			&& entry.generation == key.generation
+		{
+			return entry.node;
+		}
+		self.find_tombstone_by_key(key)
+			.map_or(NodeId(0), |rec| rec.node)
 	}
 
 	fn remove(
@@ -152,7 +160,7 @@ impl Arena {
 		if self.tombstones.len() >= MAX_TOMBSTONES {
 			self.tombstones.pop_front();
 		}
-		self.tombstones.push_back(record.clone());
+		self.tombstones.push_back((key, record.clone()));
 		Some((value, record))
 	}
 
@@ -160,8 +168,16 @@ impl Arena {
 		self.tombstones
 			.iter()
 			.rev()
-			.find(|rec| rec.node == node)
-			.cloned()
+			.find(|(_, rec)| rec.node == node)
+			.map(|(_, rec)| rec.clone())
+	}
+
+	fn find_tombstone_by_key(&self, key: ArenaKey) -> Option<DisposalRecord> {
+		self.tombstones
+			.iter()
+			.rev()
+			.find(|(k, _)| *k == key)
+			.map(|(_, rec)| rec.clone())
 	}
 }
 
@@ -182,6 +198,9 @@ pub(crate) fn arena_insert<T: Send + Sync + 'static>(
 		.insert(node, kind, defined_at, owner_meta, value);
 	if let Some(owner) = &owner {
 		owner.register_key(key);
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::on_cleanup(move || arena_dispose_at(key, defined_at));
 	}
 	observer::emit_created(node, kind, defined_at, owner.map(|o| o.id()));
 	key
@@ -205,6 +224,12 @@ pub(crate) fn arena_defined_at(key: ArenaKey) -> Option<&'static Location<'stati
 	ARENA.read().defined_at(key)
 }
 
+/// Stable [`NodeId`] for `key`, looking up either the live entry or a recent
+/// disposal tombstone.
+pub(crate) fn arena_node_id(key: ArenaKey) -> NodeId {
+	ARENA.read().node_id(key)
+}
+
 /// Disposes `key` from the arena, drops its stored value outside the arena
 /// lock, records a disposal tombstone, and notifies observers + flight
 /// recorder.
@@ -216,6 +241,8 @@ pub(crate) fn arena_dispose(key: ArenaKey) {
 pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Location<'static>>) {
 	let removed = ARENA.write().remove(key, disposed_at);
 	if let Some((value, record)) = removed {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::remove(record.node);
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
 		observer::emit_disposed(&record);
@@ -244,9 +271,10 @@ pub(crate) fn panic_use_after_dispose(
 	operation: &str,
 	access_at: &'static Location<'static>,
 ) -> ! {
-	let disposal = ARENA.read().find_tombstone(key.node);
+	let disposal = ARENA.read().find_tombstone_by_key(key);
+	let node = disposal.as_ref().map_or(NodeId(0), |rec| rec.node);
 	let report = UseAfterDisposeReport {
-		node: key.node,
+		node,
 		kind,
 		operation: operation.to_owned(),
 		access_at: SourceSite::from_location(access_at),
@@ -257,7 +285,7 @@ pub(crate) fn panic_use_after_dispose(
 	flight_recorder::record(
 		FlightEventKind::UseAfterDispose,
 		graph::current_tx(),
-		Some(key.node),
+		Some(node),
 		Some(access_at),
 		None,
 	);
@@ -666,6 +694,11 @@ pub fn provide_context<T: Send + Sync + 'static>(value: T) {
 			.lock()
 			.contexts
 			.insert(TypeId::of::<T>(), Arc::new(value));
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::provide_context(value);
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = value;
 	}
 }
 
@@ -682,6 +715,10 @@ pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 			return Some((*typed).clone());
 		}
 		current = node.parent.as_ref().and_then(Weak::upgrade);
+	}
+	#[cfg(feature = "leptos-bridge")]
+	if let Some(value) = crate::leptos_bridge::use_context::<T>() {
+		return Some(value);
 	}
 	None
 }
@@ -717,6 +754,11 @@ pub fn on_cleanup(fun: impl FnOnce() + Send + 'static) {
 		} else {
 			state.cleanups.push(Box::new(fun));
 		}
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		crate::leptos_bridge::on_cleanup(fun);
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = fun;
 	}
 }
 

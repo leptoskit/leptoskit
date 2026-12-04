@@ -163,6 +163,36 @@ pub struct Snapshot {
 	pub host: Option<HostSample>,
 	#[serde(default)]
 	pub export: Option<ExportHealth>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reactive: Option<ReactiveEvidence>,
+}
+
+/// One zero-PII causal breadcrumb from the in-process reactive flight recorder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveBreadcrumb {
+	pub seq: u64,
+	pub tx: u64,
+	pub kind: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub node: Option<u64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub site_id: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub location: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tag: Option<String>,
+}
+
+/// Bounded, zero-PII reactive causal evidence for the current process.
+/// Contains only static source locations, compact site ids, transaction ids,
+/// and event categories — never signal values, user input, or PII.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveEvidence {
+	pub total_events: usize,
+	pub cycles_detected: usize,
+	pub use_after_disposes: usize,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub recent: Vec<ReactiveBreadcrumb>,
 }
 
 /// Platform measurements with an explicit scope. Linux cgroup values describe
