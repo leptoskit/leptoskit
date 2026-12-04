@@ -39,16 +39,21 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 
+use crate::AddEmail;
 use crate::AddPasskey;
 use crate::Auth;
 use crate::AuthError;
+use crate::ConfirmEmail;
 use crate::ContinueProvider;
 use crate::Device;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::IdentityInfo;
 use crate::LinkWallet;
+use crate::MakeEmailPrimary;
 use crate::MergeAccounts;
 use crate::MergeOffer;
 use crate::MfaStatus;
@@ -64,6 +69,7 @@ use crate::ProviderOutcome;
 use crate::PublicSession;
 use crate::RecoveryCodes;
 use crate::RefreshTokens;
+use crate::RemoveEmail;
 use crate::RemovePasskey;
 use crate::RenamePasskey;
 use crate::RequestInfo;
@@ -162,6 +168,11 @@ impl Auth {
 	/// | `POST /auth/sessions/revoke`         | ends one of them ([`RevokeSession`])                |
 	/// | `POST /auth/sessions/revoke-others`  | ends all but the current one                       |
 	/// | `POST /auth/sessions/revoke-all`     | ends every one, the current one included           |
+	/// | `GET /auth/emails`                   | the account's addresses ([`EmailInfo`])             |
+	/// | `POST /auth/emails`                  | emails a code to add one ([`AddEmail`])             |
+	/// | `POST /auth/emails/confirm`          | adds it with the code ([`ConfirmEmail`])            |
+	/// | `POST /auth/emails/primary`          | sends the mail to another ([`MakeEmailPrimary`])    |
+	/// | `POST /auth/emails/remove`           | removes one ([`RemoveEmail`])                       |
 	/// | `POST /auth/second-factor`           | finishes signing in ([`SecondFactorCode`])          |
 	/// | `GET /auth/mfa`                      | the account's second factors ([`MfaStatus`])        |
 	/// | `POST /auth/step-up`                 | confirms it's still them ([`FactorCode`])           |
@@ -223,6 +234,10 @@ impl Auth {
 			.route("/auth/sessions/revoke", post(revoke))
 			.route("/auth/sessions/revoke-others", post(revoke_others))
 			.route("/auth/sessions/revoke-all", post(revoke_all))
+			.route("/auth/emails", get(emails).post(add_email))
+			.route("/auth/emails/confirm", post(confirm_email))
+			.route("/auth/emails/primary", post(make_email_primary))
+			.route("/auth/emails/remove", post(remove_email))
 			.route("/auth/second-factor", post(second_factor))
 			.route("/auth/mfa", get(mfa))
 			.route("/auth/step-up", post(step_up))
@@ -787,6 +802,9 @@ impl AuthError {
 			Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
 			Self::PasskeyFailed => (StatusCode::BAD_REQUEST, "passkey_failed"),
 			Self::LastSignInMethod => (StatusCode::CONFLICT, "last_sign_in_method"),
+			Self::AlreadyAdded => (StatusCode::CONFLICT, "already_added"),
+			Self::PrimaryEmail => (StatusCode::CONFLICT, "primary_email"),
+			Self::EmailInUse => (StatusCode::CONFLICT, "email_in_use"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
 			Self::UnknownProvider => (StatusCode::NOT_FOUND, "unknown_provider"),
@@ -1037,6 +1055,52 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 			.map(|current| current.request.clone())
 			.unwrap_or_default()))
 	}
+}
+
+async fn emails(State(auth): State<Auth>, me: SignedIn) -> Result<Json<Vec<EmailInfo>>, AuthError> {
+	Ok(Json(auth.emails(me.account).await?))
+}
+
+async fn add_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<AddEmail>,
+) -> Result<StatusCode, AuthError> {
+	auth.add_email(&me, &body.email, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn confirm_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<ConfirmEmail>,
+) -> Result<Json<EmailConfirmed>, AuthError> {
+	Ok(Json(
+		auth.confirm_email(&me, &body.email, &body.code, &request)
+			.await?,
+	))
+}
+
+async fn make_email_primary(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<MakeEmailPrimary>,
+) -> Result<StatusCode, AuthError> {
+	auth.make_email_primary(&me, body.id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_email(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<RemoveEmail>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_email(&me, body.id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
 }
 
 async fn send_code(
@@ -2406,6 +2470,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(clippy::too_many_lines, reason = "one row for each error")]
 	fn every_error_has_a_stable_code_and_an_http_status() {
 		use std::time::Duration;
 
@@ -2474,6 +2539,17 @@ mod tests {
 				StatusCode::CONFLICT,
 				"last_sign_in_method",
 			),
+			(
+				AuthError::AlreadyAdded,
+				StatusCode::CONFLICT,
+				"already_added",
+			),
+			(
+				AuthError::PrimaryEmail,
+				StatusCode::CONFLICT,
+				"primary_email",
+			),
+			(AuthError::EmailInUse, StatusCode::CONFLICT, "email_in_use"),
 			(AuthError::NotFound, StatusCode::NOT_FOUND, "not_found"),
 			(
 				AuthError::InvalidName,

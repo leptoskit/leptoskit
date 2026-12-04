@@ -24,6 +24,10 @@ impl EmailRenderer for CloudEmailRenderer {
 		render_sign_in_code(info)
 	}
 
+	fn confirm_email_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		render_confirm_email_code(info)
+	}
+
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		render_security_notice(info)
 	}
@@ -47,13 +51,77 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 	let app = info.app_name;
 	let code = info.code;
 	let minutes = info.expires_minutes;
-	let subject = format!("Your {app} sign-in code: {code}");
-	let text = format!(
-		"Your code to sign in to {app} is {code}.\n\nIt works once, for the next {minutes} \
-		 minutes. If you didn't ask for it, you can ignore this email."
-	);
-	let spaced_code = format_code_display(code);
-	let preheader = format!("Your {app} sign-in code is {code} — valid for {minutes} minutes.");
+	render_code(
+		info,
+		&CodeWords {
+			subject: format!("Your {app} sign-in code: {code}"),
+			text: format!(
+				"Your code to sign in to {app} is {code}.\n\nIt works once, for the next \
+				 {minutes} minutes. If you didn't ask for it, you can ignore this email."
+			),
+			preheader: format!("Your {app} sign-in code is {code} — valid for {minutes} minutes."),
+			stamp: "SIGN IN",
+			label: "ONE-TIME SIGN-IN CODE",
+			heading: "Your sign-in code",
+			lead: format!("Enter this verification code in {app} to finish signing in as "),
+			tail: ".",
+			safety: "If you didn't ask for this code, you can safely ignore this email — nobody can \
+			         sign in without it.",
+		},
+	)
+}
+
+/// Renders the `LeptosKit` Cloud code that confirms an address someone is
+/// adding to their account (HTML + plain text fallback).
+#[must_use]
+pub fn render_confirm_email_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
+	let app = info.app_name;
+	let code = info.code;
+	let minutes = info.expires_minutes;
+	render_code(
+		info,
+		&CodeWords {
+			subject: format!("Your {app} confirmation code: {code}"),
+			text: format!(
+				"Your code to add this address to your {app} account is {code}.\n\nIt works \
+				 once, for the next {minutes} minutes. If you didn't ask for it, you can ignore \
+				 this email: the address isn't added without it."
+			),
+			preheader: format!(
+				"Your {app} confirmation code is {code} — valid for {minutes} minutes."
+			),
+			stamp: "CONFIRM",
+			label: "ONE-TIME CONFIRMATION CODE",
+			heading: "Confirm your email address",
+			lead: format!("Enter this verification code in {app} to add "),
+			tail: " to your account.",
+			safety: "If you didn't ask for this code, you can safely ignore this email — the \
+			         address isn't added without it.",
+		},
+	)
+}
+
+/// What a code email says around its code.
+struct CodeWords {
+	subject: String,
+	text: String,
+	preheader: String,
+	stamp: &'static str,
+	label: &'static str,
+	heading: &'static str,
+	/// The lead-in, before the recipient's address.
+	lead: String,
+	/// What follows the address.
+	tail: &'static str,
+	safety: &'static str,
+}
+
+fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
+	let minutes = info.expires_minutes;
+	let subject = words.subject.clone();
+	let text = words.text.clone();
+	let spaced_code = format_code_display(info.code);
+	let preheader = words.preheader.clone();
 
 	let code_sheet = Section()
 		.class(
@@ -64,7 +132,7 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 		.child(
 			Section()
 				.class("px-6 pt-5 pb-6 text-center")
-				.child(Text("ONE-TIME SIGN-IN CODE").class(
+				.child(Text(words.label).class(
 					"m-0 mb-2 text-[11px] font-semibold tracking-[0.12em] text-[#6e6578] \
 					 dark:text-[#9d93a8]",
 				))
@@ -95,33 +163,28 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 				.child(meta_tile("VALIDITY", "Single use")),
 		);
 
-	let safety_note = Text(
-		"If you didn't ask for this code, you can safely ignore this email — nobody can sign in \
-		 without it.",
-	)
-	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+	let safety_note =
+		Text(words.safety).class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
 
 	let document = cloud_shell(
 		&subject,
 		&preheader,
-		"SIGN IN",
+		words.stamp,
 		StampTone::Neutral,
 		info.origin,
 		info.recipient,
 		Fragment([
-			Heading("Your sign-in code")
+			Heading(words.heading)
 				.class(
 					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
 					 dark:text-[#f4efe8]",
 				)
 				.into_node(),
-			Text(format!(
-				"Enter this verification code in {app} to finish signing in as "
-			))
-			.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
-			.child(Strong(info.recipient).class("text-[#16111f] dark:text-[#f4efe8]"))
-			.child(".")
-			.into_node(),
+			Text(&words.lead)
+				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
+				.child(Strong(info.recipient).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(words.tail)
+				.into_node(),
 			code_sheet.into_node(),
 			meta_strip.into_node(),
 			safety_note.into_node(),
@@ -1070,6 +1133,26 @@ mod tests {
 		assert!(html.contains("LeptosKit Cloud"));
 		assert!(html.contains("#faf6f0"));
 		assert!(html.contains("@media (prefers-color-scheme: dark)"));
+	}
+
+	#[test]
+	fn confirmation_code_email_says_what_the_code_adds() {
+		let rendered = render_confirm_email_code(&SignInCodeEmail {
+			app_name: "LeptosKit Cloud",
+			origin: Some("https://cloud.leptoskit.dev"),
+			recipient: "ada@example.com",
+			code: "842917",
+			expires_minutes: 10,
+		});
+		assert_eq!(
+			rendered.subject,
+			"Your LeptosKit Cloud confirmation code: 842917"
+		);
+		assert!(rendered.text.contains("add this address"));
+		let html = rendered.html.expect("HTML version");
+		assert!(html.contains("Confirm your email address"));
+		assert!(html.contains("842 917"));
+		assert!(html.contains("to your account."));
 	}
 
 	#[test]

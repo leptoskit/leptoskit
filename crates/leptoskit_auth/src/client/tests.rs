@@ -87,7 +87,12 @@ impl Server {
 	}
 
 	fn code(&self) -> String {
-		let mail = self.mailbox.latest_to(ADA).unwrap();
+		self.code_to(ADA)
+	}
+
+	/// The code in the newest email to `address`.
+	fn code_to(&self, address: &str) -> String {
+		let mail = self.mailbox.latest_to(address).unwrap();
 		mail.subject.rsplit(' ').next().unwrap().to_owned()
 	}
 
@@ -548,6 +553,84 @@ async fn steps_up_and_turns_off(phone: &Device, codes: &[String]) {
 		phone.api.disable_totp().await.unwrap_err().error,
 		"not_enrolled"
 	);
+}
+
+/// Adds an address with a code sent to it, makes it the primary one, and
+/// removes the old one, the same on every platform.
+async fn manages_email_addresses(server: &Server, device: impl Fn() -> Device) {
+	const WORK: &str = "ada@work.example";
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let emails = laptop.api.emails().await.unwrap();
+	assert_eq!(emails.len(), 1);
+	assert_eq!(emails[0].email, ADA);
+	assert!(emails[0].primary);
+
+	laptop.api.add_email(WORK.to_owned()).await.unwrap();
+	let wrong = laptop
+		.api
+		.confirm_email(ConfirmEmail {
+			email: WORK.to_owned(),
+			code: "AAAA-AAAA".to_owned(),
+		})
+		.await
+		.unwrap_err();
+	assert_eq!(wrong.error, "invalid_code");
+	let confirmed = laptop
+		.api
+		.confirm_email(ConfirmEmail {
+			email: WORK.to_owned(),
+			code: server.code_to(WORK),
+		})
+		.await
+		.unwrap();
+	let EmailConfirmed::Added(work) = confirmed else {
+		panic!("no one else has it: {confirmed:?}");
+	};
+	assert_eq!(work.email, WORK);
+	assert!(!work.primary);
+	assert!(work.verified_at.is_some());
+	assert_eq!(
+		laptop
+			.api
+			.add_email(WORK.to_owned())
+			.await
+			.unwrap_err()
+			.error,
+		"already_added"
+	);
+
+	assert_eq!(
+		laptop
+			.api
+			.remove_email(emails[0].id)
+			.await
+			.unwrap_err()
+			.error,
+		"primary_email"
+	);
+	laptop.api.make_email_primary(work.id).await.unwrap();
+	laptop.api.remove_email(emails[0].id).await.unwrap();
+	let left = laptop.api.emails().await.unwrap();
+	assert_eq!(left.len(), 1);
+	assert_eq!(left[0].email, WORK);
+	assert!(left[0].primary);
+	assert_eq!(
+		laptop.api.remove_email(work.id).await.unwrap_err().error,
+		"last_sign_in_method"
+	);
+}
+
+#[tokio::test]
+async fn a_browser_manages_email_addresses_with_its_cookies() {
+	let server = Server::new().await;
+	manages_email_addresses(&server, || server.browser()).await;
+}
+
+#[tokio::test]
+async fn a_native_app_manages_email_addresses_with_tokens() {
+	let server = Server::new().await;
+	manages_email_addresses(&server, || server.native().device()).await;
 }
 
 #[tokio::test]
@@ -1272,7 +1355,7 @@ async fn the_two_step_and_password_scopes_call_the_configured_client() {
 /// refusal.
 fn total(
 	devices: Result<Vec<crate::Device>, ErrorResponse>,
-	others: [Result<usize, ErrorResponse>; 8],
+	others: [Result<usize, ErrorResponse>; 9],
 ) -> Result<usize, ErrorResponse> {
 	let mut count = devices?.len();
 
@@ -1315,6 +1398,11 @@ async fn server_rendering_reads_the_requests_session() {
 						Rendering.passkeys().await.map(|list| list.len()),
 						Rendering.providers().await.map(|list| list.len()),
 						Rendering.identities().await.map(|list| list.len()),
+						// The signed-in person's one address.
+						Rendering
+							.emails()
+							.await
+							.map(|list| usize::from(list.len() != 1)),
 						Rendering
 							.merge_offer()
 							.await
@@ -1488,6 +1576,13 @@ async fn server_rendering_reads_the_requests_session() {
 			.await,
 		Rendering.continue_provider_sign_up().await.map(|_| ()),
 		Rendering.unlink_identity(Id::new()).await,
+		Rendering.add_email(ADA.into()).await,
+		Rendering
+			.confirm_email(ConfirmEmail::default())
+			.await
+			.map(|_| ()),
+		Rendering.make_email_primary(Id::new()).await,
+		Rendering.remove_email(Id::new()).await,
 		Rendering.merge_accounts(MergeInput::default()).await,
 		Rendering.cancel_merge().await,
 	] {
@@ -1503,6 +1598,7 @@ async fn server_rendering_reads_the_requests_session() {
 		Rendering.passkeys().await.map(|_| ()),
 		Rendering.providers().await.map(|_| ()),
 		Rendering.identities().await.map(|_| ()),
+		Rendering.emails().await.map(|_| ()),
 		Rendering.merge_offer().await.map(|_| ()),
 		Rendering.wallet_settings().await.map(|_| ()),
 		Rendering.wallets().await.map(|_| ()),

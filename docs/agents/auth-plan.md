@@ -1,6 +1,6 @@
 # Plan: `leptoskit_auth` and `leptoskit_idp`
 
-Status: **approved** (revision 2). Implementation is in progress; each phase lands as its own pull request.
+Status: **approved** (revision 2). Implementation is in progress; each phase lands as its own pull request. What comes after these phases, measured against Clerk, WorkOS, and the others, is in [auth-best-in-class.md](auth-best-in-class.md).
 
 Revision 2 records these decisions:
 
@@ -987,7 +987,7 @@ These phases interleave with the [database phases](database-plan.md#delivery). A
 - **Left for later (Auth 5):**
   - Facebook, Slack, GitHub, Dropbox, and other providers whose revocation isn't RFC 7009 (`DELETE /me/permissions`, `auth.revoke`, GitHub's grant API) only lose the stored copy on unlink, merge, and deletion.
   - Live checks of the twenty definitions against the real providers: the fixtures follow each provider's documentation as of 31 October 2026 (and the published discovery documents of LinkedIn, Slack, Twitch, Dropbox, and Yahoo), but nothing signs in to a real account.
-  - An "add an email address" flow, for accounts made with a provider that never vouches for addresses (Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, TikTok), so they can use emailed codes and passwords.
+  - ~~An "add an email address" flow, for accounts made with a provider that never vouches for addresses (Microsoft, Facebook, X, Spotify, Reddit, Amazon, Notion, TikTok), so they can use emailed codes and passwords~~: done in `src/emails.rs`. A code to the address (`Purpose::AddEmail`, its hash bound to the account and the address) adds it, as the primary one when the account has none; proving another account's address offers a merge (`via = "email"`) where emailed codes sign in, and answers `email_in_use` where they don't.
 
 **As built (Auth 6: native sign-in):**
 

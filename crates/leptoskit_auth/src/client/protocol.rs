@@ -24,16 +24,22 @@ use super::SecondFactorPrompt;
 use super::SignInStep;
 use super::TotpConfirmation;
 use super::WalletApp;
+use crate::AddEmail;
 use crate::AddPasskey;
+use crate::ConfirmEmail;
 use crate::ContinueProvider;
 use crate::CreationChallengeResponse;
 use crate::Device;
+use crate::EmailAddress;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::Identity;
 use crate::IdentityInfo;
 use crate::LinkWallet;
+use crate::MakeEmailPrimary;
 use crate::MergeAccounts;
 use crate::MergeMode;
 use crate::MergeOffer;
@@ -55,6 +61,7 @@ use crate::PublicSession;
 use crate::RecoveryCodes;
 use crate::RefreshTokens;
 use crate::RegisterPublicKeyCredential;
+use crate::RemoveEmail;
 use crate::RemovePasskey;
 use crate::RenamePasskey;
 use crate::RequestChallengeResponse;
@@ -758,6 +765,69 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 			succeeded(&response)?;
 			self.credentials.forget().await;
 			Ok(())
+		})
+	}
+
+	fn emails(&self) -> Pending<'_, Vec<EmailInfo>> {
+		Box::pin(async move {
+			let response = self
+				.call(Method::Get, "/auth/emails", None, unauthorized)
+				.await?;
+			decode(&response)
+		})
+	}
+
+	fn add_email(&self, email: String) -> Pending<'_, ()> {
+		Box::pin(async move {
+			let body = json(&AddEmail { email });
+			let response = self
+				.call(Method::Post, "/auth/emails", Some(body), unauthorized)
+				.await?;
+			succeeded(&response)
+		})
+	}
+
+	fn confirm_email(&self, input: ConfirmEmail) -> Pending<'_, EmailConfirmed> {
+		Box::pin(async move {
+			let response = self
+				.call(
+					Method::Post,
+					"/auth/emails/confirm",
+					Some(json(&input)),
+					unauthorized,
+				)
+				.await?;
+			decode(&response)
+		})
+	}
+
+	fn make_email_primary(&self, id: Id<EmailAddress>) -> Pending<'_, ()> {
+		Box::pin(async move {
+			let body = json(&MakeEmailPrimary { id });
+			let response = self
+				.call(
+					Method::Post,
+					"/auth/emails/primary",
+					Some(body),
+					unauthorized,
+				)
+				.await?;
+			succeeded(&response)
+		})
+	}
+
+	fn remove_email(&self, id: Id<EmailAddress>) -> Pending<'_, ()> {
+		Box::pin(async move {
+			let body = json(&RemoveEmail { id });
+			let response = self
+				.call(
+					Method::Post,
+					"/auth/emails/remove",
+					Some(body),
+					unauthorized,
+				)
+				.await?;
+			succeeded(&response)
 		})
 	}
 

@@ -1287,6 +1287,12 @@ impl Auth {
 		let Ok(Some(to)) = primary_email(&self.inner.db, account).await else {
 			return;
 		};
+		self.notify_address(to, subject, text).await;
+	}
+
+	/// [`Auth::notify`], to an address the account may no longer have,
+	/// such as one just removed.
+	pub(crate) async fn notify_address(&self, to: String, subject: &str, text: &str) {
 		let rendered = self
 			.inner
 			.email_renderer

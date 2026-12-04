@@ -375,7 +375,7 @@ pub(crate) fn ceremony_context<'a>(
 		Purpose::WalletProof => b"wallet-proof",
 		Purpose::WalletSignIn => b"wallet-sign-in",
 		Purpose::PasswordPause => b"password-pause",
-		Purpose::EmailCode | Purpose::SecondFactor => b"code",
+		Purpose::EmailCode | Purpose::SecondFactor | Purpose::AddEmail => b"code",
 	};
 
 	[b"ceremony", purpose, subject.as_bytes(), hash]

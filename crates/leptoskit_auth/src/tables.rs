@@ -143,6 +143,10 @@ pub enum Purpose {
 	/// account: password sign-in for it waits until this expires. Its
 	/// subject is the address.
 	PasswordPause,
+	/// A code sent to an address the signed-in account is adding. Its
+	/// subject is the account, and its secret covers the address too, so
+	/// the code proves only that address, for only that account.
+	AddEmail,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -267,6 +271,12 @@ pub enum EventKind {
 	/// a password was paused for a while, and its owner emailed. Other ways
 	/// to sign in still work.
 	PasswordPaused,
+	/// An email address was added, after a code sent to it came back.
+	EmailAdded,
+	/// An email address was removed.
+	EmailRemoved,
+	/// Another address became the one the account's mail goes to.
+	PrimaryEmailChanged,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
