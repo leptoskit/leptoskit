@@ -82,7 +82,10 @@ def parse_smtp_url(
 ) -> tuple[str, str, int, str | None, str | None, str | None]:
     if any(ch.isspace() for ch in raw_url):
         fail("smtp-url must not contain whitespace")
-    parsed = urllib.parse.urlsplit(raw_url)
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except ValueError:
+        fail("smtp-url is malformed")
     scheme = parsed.scheme.lower()
     if scheme not in ("smtps", "smtp"):
         fail("smtp-url must use smtps:// or smtp://...?tls=required")

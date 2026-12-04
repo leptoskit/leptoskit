@@ -406,6 +406,12 @@ if ! control_plan="$(
 			live_hot_s3_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] // ""),
 			pending_alert_env_vars: sanitize_env_csv(.metadata.annotations["leptoskit.dev/pending-secret-alert-env"] // ""),
 			pending_alert_at: valid_utc_timestamp(.metadata.annotations["leptoskit.dev/pending-secret-alert-at"] // ""),
+			live_pending_state: {
+				env_present: ((.metadata.annotations // {}) | has("leptoskit.dev/pending-secret-alert-env")),
+				env_raw: ((.metadata.annotations // {})["leptoskit.dev/pending-secret-alert-env"] // null),
+				at_present: ((.metadata.annotations // {}) | has("leptoskit.dev/pending-secret-alert-at")),
+				at_raw: ((.metadata.annotations // {})["leptoskit.dev/pending-secret-alert-at"] // null)
+			},
 			up_to_date: (($c.image == $new_image) and (($missing_smtp | length) == 0) and release_annotations_match($tag; $sha; $digest)),
 			patch: {
 				metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
@@ -437,6 +443,9 @@ live_hot_s3_secret_rv="$(jq -r '.live_hot_s3_secret_rv' <<<"$control_plan")"
 pending_alert_env_json="$(jq -c '.pending_alert_env_vars' <<<"$control_plan")"
 pending_alert_env_csv="$(jq -r '.pending_alert_env_vars | join(",")' <<<"$control_plan")"
 pending_alert_at="$(jq -r '.pending_alert_at' <<<"$control_plan")"
+jq -c '.live_pending_state' <<<"$control_plan" >"$work/pending-expected.json"
+chmod 600 "$work/pending-expected.json"
+marker_written_by_this_run=no
 control_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$control_plan")"
 alert_recipient="$alert_email"
 if [ -z "$alert_recipient" ] && [ -n "$bootstrap_operator_email" ]; then
@@ -836,7 +845,6 @@ alert_env_json="$(jq -nc --argjson pending "$pending_alert_env_json" --argjson c
 ')"
 alert_env_csv="$(jq -r 'join(",")' <<<"$alert_env_json")"
 alert_timestamp="${pending_alert_at:-$sync_timestamp}"
-rm -f -- "$work/control-secret.live.json" "$work/hot-secret.live.json"
 
 write_workload_patch() {
 	local dest="$1" container="$2" image="$3" digest="$4"
@@ -853,17 +861,57 @@ write_workload_patch "$work/cluster-worker.patch.json" cluster-worker "$worker_i
 [ "$build_worker_present" = yes ] && write_workload_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST"
 [ "$notifications_configured" = yes ] && write_workload_patch "$work/hub.patch.json" hub "$notifications_image" "$NOTIFICATIONS_DIGEST"
 
-patch_secret() {
+last_secret_patch_error=""
+try_patch_secret() {
 	local ns="$1" name="$2" patch_file="$3" dry_run="${4:-}"
 	local args=(--type=merge --patch-file "$patch_file")
 	[ "$dry_run" = "server" ] && args+=(--dry-run=server)
+	last_secret_patch_error=""
 	if ! kubectl -n "$ns" patch secret "$name" "${args[@]}" >/dev/null 2>"$work/secret-patch.err"; then
-		grep -q '(Forbidden)' "$work/secret-patch.err" && fail "not authorized to patch Secret/$ns/$name"
-		grep -q '(Unauthorized)' "$work/secret-patch.err" && fail "authentication failed while patching Secret/$ns/$name"
-		grep -q '(NotFound)' "$work/secret-patch.err" && fail "Secret/$ns/$name was not found while patching"
-		grep -q '(Conflict)' "$work/secret-patch.err" && fail "Secret/$ns/$name changed during patch; retry"
-		fail "kubectl rejected the patch for Secret/$ns/$name"
+		if grep -q '(Forbidden)' "$work/secret-patch.err"; then
+			last_secret_patch_error="not authorized to patch Secret/$ns/$name"
+		elif grep -q '(Unauthorized)' "$work/secret-patch.err"; then
+			last_secret_patch_error="authentication failed while patching Secret/$ns/$name"
+		elif grep -q '(NotFound)' "$work/secret-patch.err"; then
+			last_secret_patch_error="Secret/$ns/$name was not found while patching"
+		elif grep -q '(Conflict)' "$work/secret-patch.err"; then
+			last_secret_patch_error="Secret/$ns/$name changed during patch; retry"
+		else
+			last_secret_patch_error="kubectl rejected the patch for Secret/$ns/$name"
+		fi
+		return 1
 	fi
+}
+
+patch_secret() {
+	try_patch_secret "$@" || fail "$last_secret_patch_error"
+}
+
+is_patch_conflict_err() {
+	local err_file="$1"
+	if grep -qiE '\((Forbidden|Unauthorized|NotFound)\)' "$err_file"; then
+		return 1
+	fi
+	grep -qiE '\((Conflict|Invalid)\)|\b(409|422)\b|does not match|test (operation )?failed|not equal|missing path|nonexistent|object has been modified' "$err_file"
+}
+
+secret_unchanged_after_failed_patch() {
+	local ns="$1" name="$2" before_file="$3"
+	local check_file="$work/secret-verify-unchanged.json"
+	if ! kubectl -n "$ns" get secret "$name" -o json >"$check_file" 2>/dev/null; then
+		rm -f -- "$check_file"
+		return 1
+	fi
+	chmod 600 "$check_file"
+	local same=no
+	if jq -e --slurpfile before "$before_file" '
+		((.metadata.resourceVersion // "") == ($before[0].metadata.resourceVersion // ""))
+		and ((.data // {}) == ($before[0].data // {}))
+	' "$check_file" >/dev/null 2>&1; then
+		same=yes
+	fi
+	rm -f -- "$check_file"
+	[ "$same" = yes ]
 }
 
 job_state() {
@@ -899,33 +947,178 @@ verify_smtp_preflight() {
 	fi
 }
 
+# Persist an intent marker BEFORE any Secret mutation using a guarded
+# read-union-retry JSON Patch so a crash before/during Secret patching never
+# loses the alert and concurrent out-of-band runs never drop an existing marker.
 persist_pending_alert_annotations() {
-	local env_csv="$1" ts="$2"
-	local patch_file="$work/pending-alert-set.patch.json"
-	jq -nc --arg env "$env_csv" --arg ts "$ts" \
-		'{metadata:{annotations:{"leptoskit.dev/pending-secret-alert-env":$env,"leptoskit.dev/pending-secret-alert-at":$ts}}}' \
-		>"$patch_file"
-	chmod 600 "$patch_file"
-	if ! kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=merge \
-		--patch-file "$patch_file" >/dev/null 2>"$work/pending-alert-set.err"; then
+	local attempt live_file="$work/pending-live.json" plan_file="$work/pending-plan.json" patch_file="$work/pending-alert-set.patch.json"
+	for attempt in 1 2 3 4 5; do
+		read_resource "$CONTROL_NAMESPACE" deployment control "$live_file" no
+		chmod 600 "$live_file"
+		jq -e --argjson changed "$changed_env_json" --arg ts "$sync_timestamp" "$JQ_LIB"'
+			(.metadata.annotations | type == "object") as $has_ann
+			| (.metadata.annotations // {}) as $ann
+			| ($ann | has("leptoskit.dev/pending-secret-alert-env")) as $env_present
+			| ($ann["leptoskit.dev/pending-secret-alert-env"] // null) as $env_raw
+			| ($ann | has("leptoskit.dev/pending-secret-alert-at")) as $at_present
+			| ($ann["leptoskit.dev/pending-secret-alert-at"] // null) as $at_raw
+			| (.metadata.resourceVersion // "") as $rv
+			| sanitize_env_csv($env_raw // "") as $cur_vars
+			| valid_utc_timestamp($at_raw // "") as $cur_ts
+			| (($cur_vars + $changed) as $combined
+				| [allowed_env_vars[] as $v | select(($combined | index($v)) != null) | $v]) as $merged_vars
+			| ($merged_vars | join(",")) as $merged_csv
+			| (if $cur_ts != "" and $cur_ts > $ts then $cur_ts else $ts end) as $merged_ts
+			| ($env_present and $at_present and ($env_raw == $merged_csv) and ($at_raw == $merged_ts)) as $already_matches
+			| {
+				already_matches: $already_matches,
+				prior: {
+					env_present: $env_present,
+					env_raw: $env_raw,
+					at_present: $at_present,
+					at_raw: $at_raw
+				},
+				expected: {
+					env_present: true,
+					env_raw: $merged_csv,
+					at_present: true,
+					at_raw: $merged_ts
+				},
+				merged_vars: $merged_vars,
+				merged_csv: $merged_csv,
+				merged_ts: $merged_ts,
+				patch: (
+					(if $rv != "" then [{op: "test", path: "/metadata/resourceVersion", value: $rv}] else [] end)
+					+ (if $env_present then [{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env", value: $env_raw}] else [] end)
+					+ (if $at_present then [{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at", value: $at_raw}] else [] end)
+					+ (if $has_ann then
+						[
+							{op: "add", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env", value: $merged_csv},
+							{op: "add", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at", value: $merged_ts}
+						]
+					   else
+						[
+							{op: "add", path: "/metadata/annotations", value: {
+								"leptoskit.dev/pending-secret-alert-env": $merged_csv,
+								"leptoskit.dev/pending-secret-alert-at": $merged_ts
+							}}
+						]
+					   end)
+				)
+			}
+		' "$live_file" >"$plan_file" 2>"$work/pending-plan.err" || {
+			cat "$work/pending-plan.err" >&2
+			rm -f -- "$live_file" "$plan_file"
+			fail "could not compute pending secret alert patch for Deployment/$CONTROL_NAMESPACE/control"
+		}
+		chmod 600 "$plan_file"
+		rm -f -- "$live_file"
+
+		if [ "$(jq -r '.already_matches' "$plan_file")" = "true" ]; then
+			jq -c '.expected' "$plan_file" >"$work/pending-expected.json"
+			chmod 600 "$work/pending-expected.json"
+			alert_env_json="$(jq -c '.merged_vars' "$plan_file")"
+			alert_env_csv="$(jq -r '.merged_csv' "$plan_file")"
+			alert_timestamp="$(jq -r '.merged_ts' "$plan_file")"
+			marker_written_by_this_run=no
+			rm -f -- "$plan_file"
+			return 0
+		fi
+
+		jq -c '.patch' "$plan_file" >"$patch_file"
+		chmod 600 "$patch_file"
+		if kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=json \
+			--patch-file "$patch_file" >/dev/null 2>"$work/pending-alert-set.err"; then
+			jq -c '.prior' "$plan_file" >"$work/pending-prior.json"
+			jq -c '.expected' "$plan_file" >"$work/pending-expected.json"
+			chmod 600 "$work/pending-prior.json" "$work/pending-expected.json"
+			alert_env_json="$(jq -c '.merged_vars' "$plan_file")"
+			alert_env_csv="$(jq -r '.merged_csv' "$plan_file")"
+			alert_timestamp="$(jq -r '.merged_ts' "$plan_file")"
+			marker_written_by_this_run=yes
+			rm -f -- "$plan_file" "$patch_file"
+			return 0
+		fi
+		rm -f -- "$plan_file" "$patch_file"
+		if is_patch_conflict_err "$work/pending-alert-set.err" && [ "$attempt" -lt 5 ]; then
+			note "pending secret alert metadata on Deployment/$CONTROL_NAMESPACE/control changed concurrently while persisting; re-reading and retrying (attempt ${attempt}/5)"
+			continue
+		fi
 		cat "$work/pending-alert-set.err" >&2
 		fail "could not persist pending secret alert metadata on Deployment/$CONTROL_NAMESPACE/control"
+	done
+	fail "could not persist pending secret alert metadata on Deployment/$CONTROL_NAMESPACE/control after concurrent retries"
+}
+
+# Revert ONLY the intent marker written by this run after proving no Secret was
+# mutated, guarded by exact-value JSON Patch tests so a concurrent run's newer
+# marker is never erased and any pre-existing prior pending marker is restored.
+rollback_pending_alert_intent() {
+	[ "$marker_written_by_this_run" = yes ] || return 0
+	local patch_file="$work/pending-alert-rollback.patch.json"
+	jq -nc --slurpfile exp "$work/pending-expected.json" --slurpfile prior "$work/pending-prior.json" '
+		$exp[0] as $e | $prior[0] as $p
+		| [
+			{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env", value: $e.env_raw},
+			{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at", value: $e.at_raw}
+		]
+		+ (if $p.env_present then
+			[{op: "replace", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env", value: $p.env_raw}]
+		   else
+			[{op: "remove", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env"}]
+		   end)
+		+ (if $p.at_present then
+			[{op: "replace", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at", value: $p.at_raw}]
+		   else
+			[{op: "remove", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at"}]
+		   end)
+	' >"$patch_file"
+	chmod 600 "$patch_file"
+	if kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=json \
+		--patch-file "$patch_file" >/dev/null 2>"$work/pending-alert-rollback.err"; then
+		note "reverted unused pending alert intent metadata from this run after proving Secret did not change"
+	elif is_patch_conflict_err "$work/pending-alert-rollback.err"; then
+		note "WARN: pending secret alert metadata on Deployment/$CONTROL_NAMESPACE/control changed concurrently during rollback; leaving newer marker intact"
+	else
+		note "WARN: could not revert unused pending alert intent metadata after failed Secret patch; leaving pending alert for retry"
 	fi
 	rm -f -- "$patch_file"
 }
 
+# Clear pending alert metadata ONLY after successful email delivery, using a
+# guarded JSON Patch that tests exact env + timestamp values before removal.
+# On 409/422 conflict, leaves the newer marker for a later run to deliver; on
+# RBAC or other errors, fails loudly.
 clear_pending_alert_annotations() {
 	local patch_file="$work/pending-alert-clear.patch.json"
-	cat >"$patch_file" <<'EOF'
-{"metadata":{"annotations":{"leptoskit.dev/pending-secret-alert-env":null,"leptoskit.dev/pending-secret-alert-at":null}}}
-EOF
+	jq -c '
+		(if .env_present then [{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env", value: .env_raw}] else [] end)
+		+ (if .at_present then [{op: "test", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at", value: .at_raw}] else [] end)
+		+ (if .env_present then [{op: "remove", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-env"}] else [] end)
+		+ (if .at_present then [{op: "remove", path: "/metadata/annotations/leptoskit.dev~1pending-secret-alert-at"}] else [] end)
+	' "$work/pending-expected.json" >"$patch_file"
 	chmod 600 "$patch_file"
-	if ! kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=merge \
+	if [ "$(jq 'length' "$patch_file")" -eq 0 ]; then
+		rm -f -- "$patch_file"
+		return 0
+	fi
+	if kubectl -n "$CONTROL_NAMESPACE" patch deployment control --type=json \
 		--patch-file "$patch_file" >/dev/null 2>"$work/pending-alert-clear.err"; then
-		cat "$work/pending-alert-clear.err" >&2
-		fail "delivered runtime secret change alert, but could not clear pending alert metadata on Deployment/$CONTROL_NAMESPACE/control"
+		rm -f -- "$patch_file"
+		pass "cleared pending runtime secret alert metadata on Deployment/$CONTROL_NAMESPACE/control"
+		return 0
 	fi
 	rm -f -- "$patch_file"
+	if is_patch_conflict_err "$work/pending-alert-clear.err"; then
+		if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+			printf '::warning::Delivered runtime secret change alert, but pending alert metadata on Deployment/%s/control changed concurrently; leaving newer marker for a later run to deliver.\n' "$CONTROL_NAMESPACE"
+		else
+			note "WARN: delivered runtime secret change alert, but pending alert metadata on Deployment/$CONTROL_NAMESPACE/control changed concurrently; leaving newer marker for a later run to deliver"
+		fi
+		return 0
+	fi
+	cat "$work/pending-alert-clear.err" >&2
+	fail "delivered runtime secret change alert, but could not clear pending alert metadata on Deployment/$CONTROL_NAMESPACE/control"
 }
 
 # 6. Preflight mode (server-side dry-run only; zero persistence).
@@ -971,7 +1164,7 @@ if [ "$preflight" = 1 ]; then
 	if [ "$verify_smtp" = 1 ]; then
 		verify_smtp_preflight
 	fi
-	rm -f -- "$notify_auth_file"
+	rm -f -- "$notify_auth_file" "$work/control-secret.live.json" "$work/hot-secret.live.json"
 	pass "preflight succeeded; no Secret, Job, or Deployment was changed"
 	exit 0
 fi
@@ -981,24 +1174,47 @@ if [ "$verify_smtp" = 1 ] && [ "$notify_on_change" = 1 ] && [ -n "$alert_env_csv
 	verify_smtp_preflight
 fi
 
-# 7. Patch Secrets before migration (skipping unchanged Secrets to preserve
-#    Kubernetes metadata.resourceVersion), then stamp resourceVersions onto
-#    Deployment/control's pod template so Secret updates trigger a rollout.
+# 7. Persist pending-alert intent BEFORE any Secret mutation (metadata-only
+#    guarded JSON Patch, zero pod restarts) so a crash before/during Secret
+#    patching or a later stage failure never loses the alert. Then patch only
+#    changed Secrets and stamp resourceVersions onto Deployment/control's pod
+#    template so Secret updates trigger a rollout.
 stage="secrets"
+if [ "$notify_on_change" = 1 ] && [ -n "$alert_recipient" ] && [ -n "$changed_env_csv" ]; then
+	persist_pending_alert_annotations
+fi
+
+any_secret_mutated=no
 if [ "$control_secret_changed" = yes ]; then
-	patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch"
+	if try_patch_secret "$CONTROL_NAMESPACE" "$control_secret" "$control_secret_patch"; then
+		any_secret_mutated=yes
+	else
+		if [ "$marker_written_by_this_run" = yes ]; then
+			if secret_unchanged_after_failed_patch "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.live.json"; then
+				rollback_pending_alert_intent
+			else
+				note "WARN: could not prove Secret/$CONTROL_NAMESPACE/$control_secret was unchanged after patch failure; preserving pending alert metadata for retry"
+			fi
+		fi
+		fail "$last_secret_patch_error"
+	fi
 fi
 if [ "$hot_s3_secret" != "$control_secret" ] && [ "$hot_s3_secret_changed" = yes ]; then
-	patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch"
+	if try_patch_secret "$CONTROL_NAMESPACE" "$hot_s3_secret" "$hot_secret_patch"; then
+		any_secret_mutated=yes
+	else
+		if [ "$marker_written_by_this_run" = yes ]; then
+			if [ "$any_secret_mutated" = no ] && secret_unchanged_after_failed_patch "$CONTROL_NAMESPACE" "$hot_s3_secret" "$work/hot-secret.live.json"; then
+				rollback_pending_alert_intent
+			else
+				note "WARN: preserving pending alert metadata on Deployment/$CONTROL_NAMESPACE/control because Secret mutation state is non-empty or unverified"
+			fi
+		fi
+		fail "$last_secret_patch_error"
+	fi
 fi
+rm -f -- "$work/control-secret.live.json" "$work/hot-secret.live.json"
 pass "updated auth, vault, SMTP, and hot-storage Secret fields"
-
-# Persist pending alert metadata immediately after patching Secrets (metadata-only
-# patch, zero pod restarts) so retries still deliver the alert even if a later
-# stage (migration, rollout, /readyz, or notify) fails after Secret drift is gone.
-if [ "$notify_on_change" = 1 ] && [ -n "$alert_recipient" ] && [ -n "$changed_env_csv" ]; then
-	persist_pending_alert_annotations "$alert_env_csv" "$alert_timestamp"
-fi
 
 read_secret_json "$CONTROL_NAMESPACE" "$control_secret" "$work/control-secret.after.json"
 for key in "$auth_field" "$vault_field" smtp-url mail-from; do
@@ -1279,7 +1495,6 @@ if [ -n "$alert_env_csv" ]; then
 			fi
 			rm -f -- "$notify_event_file"
 			clear_pending_alert_annotations
-			pass "cleared pending runtime secret alert metadata on Deployment/$CONTROL_NAMESPACE/control"
 		fi
 	fi
 fi

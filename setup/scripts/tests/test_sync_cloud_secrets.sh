@@ -180,10 +180,12 @@ get)
 	;;
 patch)
 	kind="$1" name="$2"; shift 2
-	patch_file="" dry_run=no
+	patch_file="" dry_run=no patch_type="strategic"
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		--patch-file) patch_file="$2"; shift 2 ;;
+		--type=*) patch_type="${1#--type=}"; shift ;;
+		--type) patch_type="$2"; shift 2 ;;
 		--dry-run=server) dry_run=yes; shift ;;
 		*) shift ;;
 		esac
@@ -193,6 +195,101 @@ patch)
 	bucket="${kind}s"
 	key="$ns/$name"
 	[ "$dry_run" = "yes" ] && exit 0
+	if [ "$kind" = "secret" ] && [ "${FAKE_FAIL_SECRET_PATCH:-}" = "$name" ]; then
+		if [ "${FAKE_FAIL_SECRET_PATCH_AFTER_WRITE:-0}" = "1" ]; then
+			printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
+			tmp="$FAKE_STATE.tmp"
+			jq --arg k "$key" --slurpfile p "$patch_file" '
+				.secrets[$k].data = ((.secrets[$k].data // {}) + ($p[0].data // {}))
+				| .secrets[$k].metadata.resourceVersion = (((.secrets[$k].metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
+			' "$FAKE_STATE" >"$tmp"
+			mv "$tmp" "$FAKE_STATE"
+		fi
+		printf 'Error from server (InternalError): simulated Secret patch failure for %s\n' "$name" >&2
+		exit 1
+	fi
+	if [ "$kind" = "deployment" ] && [ "$patch_type" = "json" ]; then
+		if [ "${FAKE_DENY_CLEAR_PATCH:-0}" = "1" ] && grep -Fq '"op":"remove"' "$patch_file"; then
+			printf 'Error from server (Forbidden): deployments.apps "%s" is forbidden\n' "$name" >&2
+			exit 1
+		fi
+		if [ -n "${FAKE_CONCURRENT_SET_FILE:-}" ] && [ -f "$FAKE_CONCURRENT_SET_FILE" ]; then
+			rm -f -- "$FAKE_CONCURRENT_SET_FILE"
+			tmp="$FAKE_STATE.tmp"
+			jq --arg k "$key" --arg env "${FAKE_CONCURRENT_SET_ENV:-}" --arg at "${FAKE_CONCURRENT_SET_AT:-}" '
+				.deployments[$k].metadata.annotations = ((.deployments[$k].metadata.annotations // {}) + {
+					"leptoskit.dev/pending-secret-alert-env": $env,
+					"leptoskit.dev/pending-secret-alert-at": $at
+				})
+				| .deployments[$k].metadata.resourceVersion = (((.deployments[$k].metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
+			' "$FAKE_STATE" >"$tmp"
+			mv "$tmp" "$FAKE_STATE"
+		fi
+		python3 - "$FAKE_STATE" "$bucket" "$key" "$patch_file" <<'JSON_PATCH_PY'
+import copy, json, sys
+
+state_path, bucket, key, patch_path = sys.argv[1:5]
+with open(state_path, "r", encoding="utf-8") as fh:
+    state = json.load(fh)
+with open(patch_path, "r", encoding="utf-8") as fh:
+    ops = json.load(fh)
+
+doc = copy.deepcopy(state[bucket][key])
+
+def unescape(seg: str) -> str:
+    return seg.replace("~1", "/").replace("~0", "~")
+
+def resolve_parent(obj, path: str):
+    if not path.startswith("/"):
+        raise ValueError(f"invalid path: {path}")
+    parts = [unescape(p) for p in path[1:].split("/")]
+    cur = obj
+    for seg in parts[:-1]:
+        if not isinstance(cur, dict) or seg not in cur:
+            return None, None
+        cur = cur[seg]
+    return cur, parts[-1]
+
+for op in ops:
+    kind = op["op"]
+    path = op["path"]
+    parent, leaf = resolve_parent(doc, path)
+    if parent is None or not isinstance(parent, dict):
+        print(f'Error from server (Invalid): the server rejected our request due to an error in our request (missing path {path})', file=sys.stderr)
+        sys.exit(1)
+    if kind == "test":
+        if leaf not in parent or parent[leaf] != op["value"]:
+            if path == "/metadata/resourceVersion":
+                print('Error from server (Conflict): Operation cannot be fulfilled on deployments.apps "control": the object has been modified (409)', file=sys.stderr)
+            else:
+                print(f'Error from server (Invalid): the server rejected our request due to an error in our request (test operation failed at {path}, 422)', file=sys.stderr)
+            sys.exit(1)
+    elif kind == "add":
+        parent[leaf] = op["value"]
+    elif kind == "replace":
+        if leaf not in parent:
+            print(f'Error from server (Invalid): missing path {path} for replace (422)', file=sys.stderr)
+            sys.exit(1)
+        parent[leaf] = op["value"]
+    elif kind == "remove":
+        if leaf not in parent:
+            print(f'Error from server (Invalid): missing path {path} for remove (422)', file=sys.stderr)
+            sys.exit(1)
+        del parent[leaf]
+    else:
+        print(f'Error from server (Invalid): unsupported json patch op {kind}', file=sys.stderr)
+        sys.exit(1)
+
+meta = doc.setdefault("metadata", {})
+meta["resourceVersion"] = str(int(meta.get("resourceVersion", "1")) + 1)
+state[bucket][key] = doc
+with open(state_path + ".tmp", "w", encoding="utf-8") as fh:
+    json.dump(state, fh)
+JSON_PATCH_PY
+		mv "$FAKE_STATE.tmp" "$FAKE_STATE"
+		printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
+		exit 0
+	fi
 	printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
 	tmp="$FAKE_STATE.tmp"
 	if [ "$kind" = "secret" ]; then
@@ -213,6 +310,7 @@ patch)
 					.metadata.generation = ((.metadata.generation // 1) + 1)
 					| .status.observedGeneration = .metadata.generation
 				else . end)
+				| .metadata.resourceVersion = (((.metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
 				| .metadata.annotations = merge_annotations(.metadata.annotations; $p[0].metadata.annotations)
 				| .spec.template.metadata.annotations = merge_annotations(.spec.template.metadata.annotations; $p[0].spec.template.metadata.annotations)
 				| .spec.template.spec.containers |= (
@@ -262,6 +360,15 @@ fi
 [ "$(mode_of "$second_arg")" = "600" ] || { printf 'event file mode not 600\n' >&2; exit 97; }
 cat "$second_arg" >>"$FAKE_NOTIFY_LOG"
 printf '\n' >>"$FAKE_NOTIFY_LOG"
+if [ -n "${FAKE_NOTIFY_MUTATE_MARKER_ENV:-}" ]; then
+	tmp="$FAKE_STATE.tmp"
+	jq --arg env "$FAKE_NOTIFY_MUTATE_MARKER_ENV" --arg at "${FAKE_NOTIFY_MUTATE_MARKER_AT:-2026-12-04T23:59:59Z}" '
+		.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] = $env
+		| .deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] = $at
+		| .deployments["leptoskit-cloud-control/control"].metadata.resourceVersion = (((.deployments["leptoskit-cloud-control/control"].metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
+	' "$FAKE_STATE" >"$tmp"
+	mv "$tmp" "$FAKE_STATE"
+fi
 printf 'PASS delivered runtime secret change alert via TLS SMTP\n'
 FAKE_NOTIFIER
 chmod +x "$work/bin/fake-notifier"
@@ -312,7 +419,8 @@ setup_case() {
 	rm -rf "$case_dir"
 	mkdir -p "$case_dir"
 	jq '
-		.secrets["leptoskit-cloud-control/control-secrets"].metadata.resourceVersion = "10"
+		.deployments["leptoskit-cloud-control/control"].metadata.resourceVersion = "1"
+		| .secrets["leptoskit-cloud-control/control-secrets"].metadata.resourceVersion = "10"
 		| .secrets["leptoskit-cloud-control/object-storage"].metadata.resourceVersion = "20"
 	' "$fixture" >"$case_dir/state.json"
 	parse_rbac_yaml "$rbac_main" >"$case_dir/rbac.json"
@@ -335,6 +443,14 @@ run_sync() {
 		FAKE_MUTATION_LOG="$case_dir/mutations.log" \
 		FAKE_CURL_LOG="$case_dir/curl.log" \
 		FAKE_NOTIFY_LOG="$case_dir/notify.log" \
+		FAKE_FAIL_SECRET_PATCH="${TEST_FAIL_SECRET_PATCH:-}" \
+		FAKE_FAIL_SECRET_PATCH_AFTER_WRITE="${TEST_FAIL_SECRET_PATCH_AFTER_WRITE:-0}" \
+		FAKE_CONCURRENT_SET_FILE="${TEST_CONCURRENT_SET_FILE:-}" \
+		FAKE_CONCURRENT_SET_ENV="${TEST_CONCURRENT_SET_ENV:-}" \
+		FAKE_CONCURRENT_SET_AT="${TEST_CONCURRENT_SET_AT:-}" \
+		FAKE_DENY_CLEAR_PATCH="${TEST_DENY_CLEAR_PATCH:-0}" \
+		FAKE_NOTIFY_MUTATE_MARKER_ENV="${TEST_NOTIFY_MUTATE_MARKER_ENV:-}" \
+		FAKE_NOTIFY_MUTATE_MARKER_AT="${TEST_NOTIFY_MUTATE_MARKER_AT:-}" \
 		CLOUD_RELEASE_CURL="$work/bin/fake-curl" \
 		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$work/bin/fake-notifier}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS=2 \
@@ -370,6 +486,7 @@ gen_before_1="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.
 run_sync
 gen_after_1="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 expected_initial="$(printf '%s\n' \
+	"patch deployment leptoskit-cloud-control/control" \
 	"patch secret leptoskit-cloud-control/control-secrets" \
 	"patch secret leptoskit-cloud-control/object-storage" \
 	"patch deployment leptoskit-cloud-control/control" \
@@ -428,6 +545,7 @@ gen_before_3="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.
 TEST_MAIL="$CANARY_MAIL_V2" run_sync
 gen_after_3="$(jq -r '.deployments["leptoskit-cloud-control/control"].metadata.generation' "$case_dir/state.json")"
 expected_mail_update="$(printf '%s\n' \
+	"patch deployment leptoskit-cloud-control/control" \
 	"patch secret leptoskit-cloud-control/control-secrets" \
 	"patch deployment leptoskit-cloud-control/control" \
 	"patch deployment leptoskit-cloud-control/control")"
@@ -520,6 +638,115 @@ if [ "$rc" -eq 0 ] &&
 	pass_case "Tampered pending alert annotation is strictly allowlist-sanitized on no-drift sync"
 else
 	fail_case "Tampered pending alert sanitization on sync failed (rc=$rc): $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3d: Pre-marker intent written BEFORE Secret patch; clean Secret failure rolls back only this run's marker, crash/post-write failure preserves marker for retry ---
+# Subcase 1: Clean failure before Secret mutation (with no prior marker) -> intent marker written before Secret patch is cleanly rolled back.
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+TEST_MAIL="LeptosKit Cloud <rollback-sync@example.com>" TEST_FAIL_SECRET_PATCH="control-secrets" run_sync
+if [ "$rc" -ne 0 ] &&
+	grep -Fq "reverted unused pending alert intent metadata from this run" "$case_dir/stdout.log" &&
+	jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not) and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-at")) | not)' "$case_dir/state.json" >/dev/null; then
+	# Subcase 2: Clean failure when a PRIOR pending marker already existed -> restores ONLY the prior marker instead of wiping it.
+	jq '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] = "LEPTOSKIT_CLOUD_AUTH_KEYS"
+		| .deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] = "2026-12-03T10:00:00Z"' \
+		"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+	: >"$case_dir/mutations.log"
+	: >"$case_dir/notify.log"
+	TEST_MAIL="LeptosKit Cloud <rollback-sync@example.com>" TEST_FAIL_SECRET_PATCH="control-secrets" run_sync
+	if [ "$rc" -ne 0 ] &&
+		jq -e '
+			(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_AUTH_KEYS")
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] == "2026-12-03T10:00:00Z")
+		' "$case_dir/state.json" >/dev/null; then
+		# Clear the synthetic prior marker before subcase 3.
+		jq 'del(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"], .deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"])' \
+			"$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+		# Subcase 3: Crash/failure AT Secret patch after Secret already mutated -> intent marker survives, and no-drift retry delivers the pending alert!
+		: >"$case_dir/mutations.log"
+		: >"$case_dir/notify.log"
+		TEST_MAIL="LeptosKit Cloud <crash-window@example.com>" TEST_FAIL_SECRET_PATCH="control-secrets" TEST_FAIL_SECRET_PATCH_AFTER_WRITE=1 run_sync
+		if [ "$rc" -ne 0 ] &&
+			[ "$(head -n 1 "$case_dir/mutations.log")" = "patch deployment leptoskit-cloud-control/control" ] &&
+			jq -e '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_MAIL_FROM"' "$case_dir/state.json" >/dev/null; then
+			# Retry with identical 1Password values (Secret already has the new mail-from, so zero Secret drift remains):
+			: >"$case_dir/mutations.log"
+			: >"$case_dir/notify.log"
+			TEST_MAIL="LeptosKit Cloud <crash-window@example.com>" run_sync
+			if [ "$rc" -eq 0 ] &&
+				! grep -Fq "patch secret" "$case_dir/mutations.log" &&
+				jq -e '(.source == "sync-cloud-secrets") and (.changed_env_vars == ["LEPTOSKIT_CLOUD_MAIL_FROM"])' "$case_dir/notify.log" >/dev/null &&
+				jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)' "$case_dir/state.json" >/dev/null; then
+				pass_case "Pre-marker intent persists before Secret mutation: clean failure rolls back only this run's marker (restoring prior marker), and post-write crash retry delivers the pending alert"
+			else
+				fail_case "Post-crash retry did not deliver/clear pending alert (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
+			fi
+		else
+			fail_case "Crash-at-Secret-patch did not preserve pre-marker intent (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "Clean Secret patch failure did not restore pre-existing prior marker (rc=$rc): $(jq -c '.deployments["leptoskit-cloud-control/control"].metadata.annotations' "$case_dir/state.json")"
+	fi
+else
+	fail_case "Clean Secret patch failure did not roll back unused intent marker (rc=$rc): $(cat "$case_dir/stdout.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3e: Guarded clear preserves concurrently written newer marker (409/422) and fails loudly on RBAC 403 ---
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+TEST_MAIL="LeptosKit Cloud <concurrent-clear@example.com>" \
+	TEST_NOTIFY_MUTATE_MARKER_ENV="LEPTOSKIT_CLOUD_VAULT_KEYS" \
+	TEST_NOTIFY_MUTATE_MARKER_AT="2026-12-04T23:59:59Z" \
+	run_sync
+if [ "$rc" -eq 0 ] &&
+	grep -Fq "leaving newer marker for a later run to deliver" "$case_dir/stdout.log" &&
+	jq -e '
+		(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_VAULT_KEYS")
+		and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-at"] == "2026-12-04T23:59:59Z")
+	' "$case_dir/state.json" >/dev/null; then
+	# RBAC 403 on clear MUST fail loudly and keep the marker intact.
+	: >"$case_dir/mutations.log"
+	: >"$case_dir/notify.log"
+	TEST_MAIL="LeptosKit Cloud <concurrent-clear@example.com>" TEST_DENY_CLEAR_PATCH=1 run_sync
+	if [ "$rc" -ne 0 ] &&
+		grep -Fq "Forbidden" "$case_dir/stderr.log" &&
+		grep -Fq "FAIL [notify] delivered runtime secret change alert, but could not clear pending alert metadata" "$case_dir/stderr.log" &&
+		jq -e '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/pending-secret-alert-env"] == "LEPTOSKIT_CLOUD_VAULT_KEYS"' "$case_dir/state.json" >/dev/null; then
+		# Normal retry now delivers LEPTOSKIT_CLOUD_VAULT_KEYS and clears it cleanly!
+		: >"$case_dir/mutations.log"
+		: >"$case_dir/notify.log"
+		TEST_MAIL="LeptosKit Cloud <concurrent-clear@example.com>" run_sync
+		if [ "$rc" -eq 0 ] &&
+			jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_VAULT_KEYS"]' "$case_dir/notify.log" >/dev/null &&
+			jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)' "$case_dir/state.json" >/dev/null; then
+			pass_case "Guarded clear preserves concurrently updated newer marker (422), fails loudly on RBAC 403, and later retry delivers and clears the newer marker"
+		else
+			fail_case "Later retry did not deliver/clear surviving newer marker (rc=$rc): $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "RBAC 403 clear failure did not fail loudly (rc=$rc): $(cat "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "Guarded clear erased or failed on concurrent newer marker (rc=$rc): $(cat "$case_dir/stdout.log") $(cat "$case_dir/stderr.log")"
+fi
+
+# --- Test 3f: Concurrent set conflict (409) re-reads, unions concurrent marker with this run's change, and retries without dropping either ---
+: >"$case_dir/mutations.log"
+: >"$case_dir/notify.log"
+: >"$case_dir/concurrent-set.once"
+TEST_MAIL="LeptosKit Cloud <concurrent-set@example.com>" \
+	TEST_CONCURRENT_SET_FILE="$case_dir/concurrent-set.once" \
+	TEST_CONCURRENT_SET_ENV="LEPTOSKIT_CLOUD_AUTH_KEYS" \
+	TEST_CONCURRENT_SET_AT="2026-12-04T12:00:00Z" \
+	run_sync
+if [ "$rc" -eq 0 ] &&
+	grep -Fq "changed concurrently while persisting; re-reading and retrying" "$case_dir/stdout.log" &&
+	jq -e '.changed_env_vars == ["LEPTOSKIT_CLOUD_AUTH_KEYS", "LEPTOSKIT_CLOUD_MAIL_FROM"]' "$case_dir/notify.log" >/dev/null &&
+	jq -e '((.deployments["leptoskit-cloud-control/control"].metadata.annotations | has("leptoskit.dev/pending-secret-alert-env")) | not)' "$case_dir/state.json" >/dev/null; then
+	pass_case "Concurrent set conflict (409) re-reads, unions concurrent marker with this run's changed vars, delivers unioned alert, and clears cleanly"
+else
+	fail_case "Concurrent set retry failed (rc=$rc): $(cat "$case_dir/stdout.log") $(cat "$case_dir/notify.log") $(cat "$case_dir/stderr.log")"
 fi
 
 # --- Test 4: Dry-run performs server dry-runs with zero persisted mutations and zero alert emails ---
@@ -751,10 +978,15 @@ def write_auth(name: str, url: str) -> str:
     return path
 
 
-def run_probe(auth_path: str):
+def run_probe(auth_path: str, trust_ca: bool = True):
     import os
     env = os.environ.copy()
-    env["SSL_CERT_FILE"] = ca_crt
+    env.pop("NIX_SSL_CERT_FILE", None)
+    env.pop("SSL_CERT_DIR", None)
+    if trust_ca:
+        env["SSL_CERT_FILE"] = ca_crt
+    else:
+        env.pop("SSL_CERT_FILE", None)
     return subprocess.run(
         [notifier_script, auth_path, "--verify-connectivity"],
         env=env,
@@ -791,6 +1023,24 @@ try:
     assert f"scheme=smtps, port={p1}, code=535" in res_bad.stderr, res_bad.stderr
     assert "WRONG-PASS-CANARY" not in (res_bad.stdout + res_bad.stderr)
     assert_no_leaks(res_bad.stdout + res_bad.stderr)
+
+    # 2b. No-auth SMTP_SSL (no credentials in URL): EHLO + NOOP + QUIT, zero AUTH/MAIL/RCPT/DATA
+    noauth_start = len(smtps_cmds)
+    auth_noauth = write_auth("auth-noauth", f"smtps://127.0.0.1:{p1}")
+    res_noauth = run_probe(auth_noauth)
+    assert res_noauth.returncode == 0, f"no-auth smtps probe failed: {res_noauth.stderr}"
+    noauth_cmds = smtps_cmds[noauth_start:]
+    for required in ("EHLO", "NOOP", "QUIT"):
+        assert required in noauth_cmds, f"missing {required} in {noauth_cmds}"
+    for forbidden in ("AUTH", "MAIL", "RCPT", "DATA"):
+        assert forbidden not in noauth_cmds, f"unexpected {forbidden} in {noauth_cmds}"
+    assert_no_leaks(res_noauth.stdout + res_noauth.stderr)
+
+    # 2c. Strict TLS rejects untrusted certificate without leaking host or credentials
+    res_untrusted = run_probe(auth1, trust_ca=False)
+    assert res_untrusted.returncode != 0, "expected untrusted TLS cert to fail"
+    assert "SSLCertVerificationError" in res_untrusted.stderr, res_untrusted.stderr
+    assert_no_leaks(res_untrusted.stdout + res_untrusted.stderr)
 finally:
     stop1.set()
     s1.close()
@@ -832,6 +1082,15 @@ assert (
     f"scheme=smtps, port={closed_port}, error=ConnectionRefusedError" in res_closed.stderr
 ), res_closed.stderr
 assert_no_leaks(res_closed.stdout + res_closed.stderr)
+
+# 5. Malformed URL fails cleanly without traceback or leaking credentials/host
+auth_malformed = write_auth(
+    "auth-malformed", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@[bad-ipv6:465"
+)
+res_malformed = run_probe(auth_malformed)
+assert res_malformed.returncode != 0, "expected malformed URL to fail"
+assert "Traceback" not in (res_malformed.stdout + res_malformed.stderr)
+assert_no_leaks(res_malformed.stdout + res_malformed.stderr)
 print(f"OK {closed_port}")
 MOCK_SMTP
 
