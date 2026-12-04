@@ -9,6 +9,11 @@
 //! do ([`crate::keyed`]): a scroll by one row builds or recycles one row,
 //! moves none of the others, and rewrites nothing that did not change.
 //! Children without a key still match by position.
+//!
+//! A [memoized](crate::Element::memo) child is rendered only once it is
+//! matched: a node that last showed the same memo, under the same
+//! [`MemoKey`], is kept as it is, so a scroll that keeps a row neither
+//! renders nor compares it.
 
 use leptos::prelude::AnyView;
 use leptos::tachys::html::attribute::Attribute;
@@ -26,21 +31,59 @@ use leptos::tachys::view::RenderHtml;
 use leptos::tachys::view::add_attr::AddAnyAttr;
 use leptos::tachys::view::any_view::AnyViewState;
 
+use super::Deferred;
+use super::MemoKey;
 use crate::keyed::Slot;
 use crate::keyed::plan;
 use crate::keyed::stable;
 
+/// One child: its view, or a memoized element not rendered yet.
+pub(super) enum Child {
+	View(AnyView),
+	Deferred(Box<Deferred>),
+}
+
+impl Child {
+	fn key(&self) -> Option<MemoKey> {
+		match self {
+			Self::View(_) => None,
+			Self::Deferred(deferred) => Some(deferred.key()),
+		}
+	}
+
+	fn into_view(self) -> AnyView {
+		match self {
+			Self::View(view) => view,
+			Self::Deferred(deferred) => deferred.render(),
+		}
+	}
+
+	/// Shows the child in `state`, the node it was matched to, which last
+	/// showed the memo `shown`: left as it is when the child is the same
+	/// memo under the same key.
+	fn rebuild(self, state: &mut AnyViewState, shown: &mut Option<MemoKey>) {
+		let key = self.key();
+
+		if key.is_some() && *shown == key {
+			return;
+		}
+
+		*shown = key;
+		self.into_view().rebuild(state);
+	}
+}
+
 /// An element's children, each with the key and kind it is matched by.
 pub(super) struct Children {
 	slots: Vec<Slot>,
-	views: Vec<AnyView>,
+	views: Vec<Child>,
 	/// Whether children that left hand their nodes to children that
 	/// arrived: see [`Element::recycle_children`](crate::Element::recycle_children).
 	recycle: bool,
 }
 
 impl Children {
-	pub(super) fn new(slots: Vec<Slot>, views: Vec<AnyView>, recycle: bool) -> Self {
+	pub(super) fn new(slots: Vec<Slot>, views: Vec<Child>, recycle: bool) -> Self {
 		debug_assert_eq!(slots.len(), views.len());
 		Self {
 			slots,
@@ -48,13 +91,20 @@ impl Children {
 			recycle,
 		}
 	}
+
+	/// Every child's view, rendering any memoized child, for a render that
+	/// does not match children to nodes.
+	fn into_views(self) -> Vec<AnyView> {
+		self.views.into_iter().map(Child::into_view).collect()
+	}
 }
 
-/// The children the DOM shows, in order, and the placeholder after them that
-/// new children are placed before.
+/// The children the DOM shows, in order, the memo each last showed, and the
+/// placeholder after them that new children are placed before.
 pub(super) struct ChildrenState {
 	slots: Vec<Slot>,
 	states: Vec<AnyViewState>,
+	memos: Vec<Option<MemoKey>>,
 	marker: types::Placeholder,
 }
 
@@ -62,9 +112,15 @@ impl Render for Children {
 	type State = ChildrenState;
 
 	fn build(self) -> Self::State {
+		let memos = self.views.iter().map(Child::key).collect();
 		ChildrenState {
 			slots: self.slots,
-			states: self.views.into_iter().map(AnyView::build).collect(),
+			states: self
+				.views
+				.into_iter()
+				.map(|child| child.into_view().build())
+				.collect(),
+			memos,
 			marker: Rndr::create_placeholder(),
 		}
 	}
@@ -78,8 +134,12 @@ impl Render for Children {
 
 		// Most rebuilds keep every child where it was.
 		if slots == state.slots {
-			for (view, child) in views.into_iter().zip(&mut state.states) {
-				view.rebuild(child);
+			for ((child, node), shown) in views
+				.into_iter()
+				.zip(&mut state.states)
+				.zip(&mut state.memos)
+			{
+				child.rebuild(node, shown);
 			}
 
 			return;
@@ -90,22 +150,30 @@ impl Render for Children {
 		// previous places already increase.
 		let order: Vec<usize> = reused.iter().flatten().copied().collect();
 		let mut keep = stable(&order).into_iter();
-		let mut previous: Vec<Option<AnyViewState>> = state.states.drain(..).map(Some).collect();
+		let mut previous: Vec<Option<(AnyViewState, Option<MemoKey>)>> = state
+			.states
+			.drain(..)
+			.zip(state.memos.drain(..))
+			.map(Some)
+			.collect();
 		let mut states = Vec::with_capacity(views.len());
+		let mut memos = Vec::with_capacity(views.len());
 		let mut stays = Vec::with_capacity(views.len());
 
-		for (view, reuse) in views.into_iter().zip(reused) {
-			if let Some(mut child) = reuse.and_then(|old| previous[old].take()) {
-				view.rebuild(&mut child);
-				states.push(child);
+		for (child, reuse) in views.into_iter().zip(reused) {
+			if let Some((mut node, mut shown)) = reuse.and_then(|old| previous[old].take()) {
+				child.rebuild(&mut node, &mut shown);
+				states.push(node);
+				memos.push(shown);
 				stays.push(keep.next().unwrap_or(false));
 			} else {
-				states.push(view.build());
+				memos.push(child.key());
+				states.push(child.into_view().build());
 				stays.push(false);
 			}
 		}
 
-		for mut gone in previous.into_iter().flatten() {
+		for (mut gone, _) in previous.into_iter().flatten() {
 			gone.unmount();
 		}
 
@@ -140,6 +208,7 @@ impl Render for Children {
 
 		state.slots = slots;
 		state.states = states;
+		state.memos = memos;
 	}
 }
 
@@ -178,7 +247,7 @@ impl AddAnyAttr for Children {
 	type Output<SomeNewAttr: Attribute> = <Vec<AnyView> as AddAnyAttr>::Output<SomeNewAttr>;
 
 	fn add_any_attr<NewAttr: Attribute>(self, attr: NewAttr) -> Self::Output<NewAttr> {
-		self.views.add_any_attr(attr)
+		self.into_views().add_any_attr(attr)
 	}
 }
 
@@ -190,23 +259,31 @@ impl RenderHtml for Children {
 	const MIN_LENGTH: usize = 0;
 
 	fn dry_resolve(&mut self) {
-		for view in &mut self.views {
-			view.dry_resolve();
+		for child in &mut self.views {
+			if let Child::View(view) = child {
+				view.dry_resolve();
+			}
 		}
 	}
 
 	async fn resolve(self) -> Self::AsyncOutput {
 		let mut views = Vec::with_capacity(self.views.len());
 
-		for view in self.views {
-			views.push(view.resolve().await);
+		for child in self.views {
+			views.push(Child::View(child.into_view().resolve().await));
 		}
 
 		Self { views, ..self }
 	}
 
 	fn html_len(&self) -> usize {
-		self.views.html_len()
+		self.views
+			.iter()
+			.map(|child| match child {
+				Child::View(view) => view.html_len(),
+				Child::Deferred(_) => 0,
+			})
+			.sum()
 	}
 
 	fn to_html_with_buf(
@@ -216,7 +293,7 @@ impl RenderHtml for Children {
 		flags: RenderFlags,
 		extra_attrs: Vec<AnyAttribute>,
 	) {
-		self.views
+		self.into_views()
 			.to_html_with_buf(buf, position, flags, extra_attrs);
 	}
 
@@ -227,7 +304,7 @@ impl RenderHtml for Children {
 		flags: RenderFlags,
 		extra_attrs: Vec<AnyAttribute>,
 	) {
-		self.views
+		self.into_views()
 			.to_html_async_with_buf::<OUT_OF_ORDER>(buf, position, flags, extra_attrs);
 	}
 
@@ -236,10 +313,11 @@ impl RenderHtml for Children {
 		cursor: &Cursor,
 		position: &PositionState,
 	) -> Self::State {
+		let memos = self.views.iter().map(Child::key).collect();
 		let states = self
 			.views
 			.into_iter()
-			.map(|view| view.hydrate::<FROM_SERVER>(cursor, position))
+			.map(|child| child.into_view().hydrate::<FROM_SERVER>(cursor, position))
 			.collect();
 		let marker = cursor.next_placeholder(position);
 		position.set(Position::NextChild);
@@ -247,15 +325,17 @@ impl RenderHtml for Children {
 		ChildrenState {
 			slots: self.slots,
 			states,
+			memos,
 			marker,
 		}
 	}
 
 	async fn hydrate_async(self, cursor: &Cursor, position: &PositionState) -> Self::State {
 		let mut states = Vec::with_capacity(self.views.len());
+		let memos = self.views.iter().map(Child::key).collect();
 
-		for view in self.views {
-			states.push(view.hydrate_async(cursor, position).await);
+		for child in self.views {
+			states.push(child.into_view().hydrate_async(cursor, position).await);
 		}
 
 		let marker = cursor.next_placeholder(position);
@@ -264,6 +344,7 @@ impl RenderHtml for Children {
 		ChildrenState {
 			slots: self.slots,
 			states,
+			memos,
 			marker,
 		}
 	}

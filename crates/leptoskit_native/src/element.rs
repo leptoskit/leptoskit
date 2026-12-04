@@ -1786,8 +1786,10 @@ impl Element {
 	/// in a kept element. Elements that rebuild their own children, such as
 	/// [`For`](crate::reactive::For), are always built.
 	///
-	/// Renderers other than the native guest build the element every time,
-	/// so `memo` changes how much work a frame does, never what it shows.
+	/// The web renderer keeps the DOM nodes of an element whose dependencies
+	/// match the ones they were rendered from, and renders only the rest.
+	/// Other renderers build the element every time, so there `memo` changes
+	/// how much work a frame does, never what it shows.
 	///
 	/// ```
 	/// use leptoskit_native::Element;

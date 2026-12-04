@@ -158,6 +158,13 @@ fn closed_by_browser(event: &web_sys::Event, attribute: &str) -> bool {
 	!showing && element.get_attribute(attribute).as_deref() == Some(OPEN)
 }
 
+/// Marks the render as holding an overlay, so [`sync_after_render`] makes
+/// the browser agree with it, though its overlays were kept rather than
+/// rendered.
+pub(super) fn held() {
+	RENDERED.set(true);
+}
+
 /// Shows and hides overlays to match the last render, once its DOM is in
 /// place. Does nothing when that render held no overlay.
 pub(super) fn sync_after_render() {

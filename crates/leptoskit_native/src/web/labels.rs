@@ -42,6 +42,21 @@ impl Labels {
 		self.field(id?).map(str::to_owned)
 	}
 
+	/// A digest of every label and its field, which changes whenever one
+	/// does.
+	pub(super) fn digest(&self) -> u64 {
+		let mut bytes = Vec::new();
+
+		for (label, field) in &self.fields {
+			bytes.extend_from_slice(label.as_bytes());
+			bytes.push(0);
+			bytes.extend_from_slice(field.as_deref().unwrap_or("\u{1}").as_bytes());
+			bytes.push(0);
+		}
+
+		super::scope_hash(&bytes)
+	}
+
 	/// Records any label declared by `element`.
 	#[inline]
 	pub(super) fn record(&mut self, element: &Element) {

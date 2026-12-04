@@ -65,6 +65,33 @@ pub(super) fn begin() -> bool {
 	false
 }
 
+/// How many times the document's sheets started again: a node rendered
+/// before the last start had its scopes dropped with them.
+pub(super) fn generation() -> u32 {
+	#[cfg(target_arch = "wasm32")]
+	{
+		document::generation()
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	0
+}
+
+/// Adds the scopes of a node rendered after its render's `<style>` was
+/// written to the document's sheets. CSS the browser refuses gets a
+/// `<style>` of its own.
+pub(super) fn adopt_late(sheets: BTreeMap<String, String>) {
+	let refused = adopt(sheets);
+
+	#[cfg(target_arch = "wasm32")]
+	if !refused.is_empty() {
+		document::append_style(&refused);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	let _ = refused;
+}
+
 /// Adds the scopes a render built to the document's sheet, and returns the
 /// CSS of any the browser refused, for the render's own `<style>`.
 pub(super) fn adopt(sheets: BTreeMap<String, String>) -> String {
@@ -127,6 +154,24 @@ mod document {
 		static SHEETS: RefCell<State> = const { RefCell::new(State::Unset) };
 		/// Whether the current render adopts its scopes.
 		static ADOPTING: Cell<bool> = const { Cell::new(false) };
+		/// How many times the sheets started again.
+		static GENERATION: Cell<u32> = const { Cell::new(0) };
+	}
+
+	pub(super) fn generation() -> u32 {
+		GENERATION.get()
+	}
+
+	/// A `<style>` with `css`, for CSS the browser would not adopt.
+	pub(super) fn append_style(css: &str) {
+		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+			return;
+		};
+		let (Ok(style), Some(parent)) = (document.create_element("style"), document.body()) else {
+			return;
+		};
+		style.set_text_content(Some(css));
+		let _ = parent.append_child(&style);
 	}
 
 	pub(super) fn adopting() -> bool {
@@ -161,6 +206,7 @@ mod document {
 				replace(&sheets.chunks, None);
 				sheets.chunks.clear();
 				sheets.scopes.clear();
+				GENERATION.set(GENERATION.get().wrapping_add(1));
 			}
 
 			true

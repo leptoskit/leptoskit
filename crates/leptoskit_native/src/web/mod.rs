@@ -266,17 +266,39 @@ fn rebuilds(
 
 /// Expands every `For`/`Show` region in `element` once, subscribing the active
 /// Leptos observer to whatever signals the regions read.
-fn expand_regions(element: &mut Element) {
+///
+/// Returns whether the subtree changes with signals the screen reads while
+/// it renders: a region's, or a bound value that only a new render writes,
+/// as a switch's track colour and a field's value are. A memoized element
+/// above either is rendered every time instead of kept, as the native guest
+/// never keeps a subtree with a region.
+fn expand_regions(element: &mut Element) -> bool {
+	let bindings = element.bindings();
+	let mut live = match element.kind {
+		NativeKind::Switch => bindings.background.is_some(),
+		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
+			bindings.text.is_some()
+		}
+		_ => false,
+	};
+
 	if let Some(region) = element.region.take() {
 		element.children = crate::reactive::defer_regions_scope(|| region.render())
 			.into_iter()
 			.map(|(_, child)| child)
 			.collect();
+		live = true;
 	}
 
 	for child in &mut element.children {
-		expand_regions(child);
+		live |= expand_regions(child);
 	}
+
+	if live {
+		element.memo = None;
+	}
+
+	live
 }
 
 /// Converts a shared element tree into a Leptos view, including its stylesheet.
@@ -303,7 +325,7 @@ pub fn render(mut element: Element) -> AnyView {
 	#[cfg(target_arch = "wasm32")]
 	intern_names();
 
-	expand_regions(&mut element);
+	let _ = expand_regions(&mut element);
 
 	element
 		.validate()
@@ -313,6 +335,18 @@ pub fn render(mut element: Element) -> AnyView {
 	let mut labels = labels::Labels::default();
 	let mut scan = TreeScan::default();
 	scan_tree(&element, &mut labels, &mut scan);
+	let shared = Arc::new(Shared {
+		labels_digest: labels.digest(),
+		labels,
+		sheets: sheet::generation(),
+	});
+
+	// A kept overlay does not render, but the browser must still agree
+	// with it.
+	if scan.overlays {
+		overlay::held();
+	}
+
 	let root = render_node(
 		element,
 		Inherited {
@@ -321,7 +355,7 @@ pub fn render(mut element: Element) -> AnyView {
 		},
 		&mut sheets,
 		&NodePath::root(),
-		&labels,
+		&shared,
 	);
 	let mut css = crate::Theme::css();
 	let scope = render_root_scope(&sheets);
@@ -420,6 +454,7 @@ struct TreeScan {
 	scrolls: bool,
 	reveals: bool,
 	radios: bool,
+	overlays: bool,
 }
 
 /// Collects label targets and post-render focus/scroll/reveal flags in one
@@ -437,8 +472,10 @@ fn scan_tree(element: &Element, labels: &mut labels::Labels, scan: &mut TreeScan
 		scan.reveals = true;
 	}
 
-	if element.kind == NativeKind::Radio {
-		scan.radios = true;
+	match element.kind {
+		NativeKind::Radio => scan.radios = true,
+		NativeKind::Modal | NativeKind::Popover => scan.overlays = true,
+		_ => {}
 	}
 
 	labels.record(element);
@@ -677,6 +714,102 @@ struct NodeParts {
 	label: Option<String>,
 }
 
+/// What every node of one render reads.
+struct Shared {
+	/// Which `Text` is the label of which field.
+	labels: labels::Labels,
+	/// A digest of [`labels`](Self::labels).
+	labels_digest: u64,
+	/// The document sheets' [generation](sheet::generation).
+	sheets: u32,
+}
+
+/// A digest of a memoized node's memo and of what its markup follows
+/// besides: the facts its parent hands it, where it sits, the document
+/// sheets that hold its scopes, and the render's labels. A node built from
+/// an element with the same key shows the same markup, so it is kept as it
+/// is. One word, as every child's node records one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct MemoKey(std::num::NonZeroU64);
+
+impl MemoKey {
+	fn new(memo: u64, inherited: Inherited, path: &NodePath, shared: &Shared) -> Self {
+		let mut hasher = ScopeHasher::new();
+		hasher.update(&memo.to_le_bytes());
+		hasher.update(&[u8::from(inherited.enabled), u8::from(inherited.hidden)]);
+		hasher.update(&inherited.stagger.as_nanos().to_le_bytes());
+		hasher.update(&shared.sheets.to_le_bytes());
+		hasher.update(&shared.labels_digest.to_le_bytes());
+		#[cfg(feature = "devtools")]
+		{
+			hasher.update(path.path.as_bytes());
+			hasher.update(&path.key.to_le_bytes());
+		}
+		#[cfg(not(feature = "devtools"))]
+		let _ = path;
+
+		Self(std::num::NonZeroU64::new(hasher.finish()).unwrap_or(std::num::NonZeroU64::MIN))
+	}
+}
+
+/// A memoized element whose render waits until it is matched to the node
+/// the DOM shows for it, so a node that showed it with the same
+/// [`MemoKey`] is kept as it is and the element is never rendered. The
+/// native guest skips such an element the same way, as React skips a
+/// `memo` component whose props are unchanged.
+pub(super) struct Deferred {
+	element: Element,
+	inherited: Inherited,
+	path: NodePath,
+	shared: Arc<Shared>,
+	key: MemoKey,
+}
+
+impl Deferred {
+	pub(super) fn key(&self) -> MemoKey {
+		self.key
+	}
+
+	/// The element's view, rendered now. Its scopes go straight to the
+	/// document's sheets, as only a render that adopts them defers.
+	pub(super) fn render(self) -> AnyView {
+		let mut sheets = BTreeMap::new();
+		let view = render_node(
+			self.element,
+			self.inherited,
+			&mut sheets,
+			&self.path,
+			&self.shared,
+		);
+		sheet::adopt_late(sheets);
+		view
+	}
+}
+
+/// A child's view, or, for a memoized child where the document adopts the
+/// render's scopes, its render deferred until its node is known.
+fn child_view(
+	child: Element,
+	inherited: Inherited,
+	sheets: &mut BTreeMap<String, String>,
+	path: NodePath,
+	shared: &Arc<Shared>,
+) -> keyed::Child {
+	match child.memo {
+		Some(memo) if sheet::adopting() => {
+			let key = MemoKey::new(memo.hash(), inherited, &path, shared);
+			keyed::Child::Deferred(Box::new(Deferred {
+				element: child,
+				inherited,
+				path,
+				shared: Arc::clone(shared),
+				key,
+			}))
+		}
+		_ => keyed::Child::View(render_node(child, inherited, sheets, &path, shared)),
+	}
+}
+
 /// What a node takes from its parent while rendering.
 #[derive(Debug, Clone, Copy)]
 #[expect(
@@ -728,7 +861,7 @@ fn render_node(
 	inherited: Inherited,
 	sheets: &mut BTreeMap<String, String>,
 	path: &NodePath,
-	labels: &labels::Labels,
+	shared: &Arc<Shared>,
 ) -> AnyView {
 	let Inherited {
 		root,
@@ -856,7 +989,7 @@ fn render_node(
 	// An unnamed drawing is decoration, as an image with empty alt text is.
 	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
 	let tag = semantics::tag(kind, props.aria(), named, element.children.is_empty());
-	let label_for = labels.target(kind, tag, &props, id.as_deref());
+	let label_for = shared.labels.target(kind, tag, &props, id.as_deref());
 	let tag = if label_for.is_some() { Tag::Label } else { tag };
 	let label = props
 		.accessibility_label
@@ -918,7 +1051,7 @@ fn render_node(
 					stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
 					radios: false,
 				};
-				render_node(child, inherited, sheets, &child_path, labels)
+				child_view(child, inherited, sheets, child_path, shared)
 			})
 			.collect::<Vec<_>>()
 	};
@@ -935,7 +1068,7 @@ fn render_node(
 				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
 				radios: false,
 			};
-			render_node(child, inherited, sheets, path, labels)
+			child_view(child, inherited, sheets, NodePath::root(), shared)
 		})
 		.collect::<Vec<_>>();
 	let children = keyed::Children::new(slots, children, recycle);
@@ -2119,6 +2252,36 @@ mod screen_tests {
 		Owner::new().with(|| {
 			let html = screen(|| Element::text("Home")).into_view().to_html();
 			assert!(html.contains("Home"), "{html}");
+		});
+	}
+
+	#[test]
+	fn a_memo_above_a_region_or_a_bound_field_is_rendered_every_time() {
+		Owner::new().with(|| {
+			let mut tree = Element::view().children([
+				Element::memo(1, || Element::view().child(Element::text("Kept"))),
+				Element::memo(2, || {
+					Element::view().child(crate::reactive::For(
+						|| vec![1, 2],
+						|item| *item,
+						|item| Element::text(item.to_string()),
+					))
+				}),
+				Element::memo(3, || {
+					Element::view().child(
+						crate::components::Switch(true)
+							.aria_label("Lights")
+							.background(|| crate::Color(0x1122_33ff)),
+					)
+				}),
+			]);
+
+			assert!(expand_regions(&mut tree));
+			assert!(tree.memo.is_none());
+			assert!(tree.children[0].memo.is_some());
+			assert!(tree.children[1].memo.is_none());
+			assert_eq!(tree.children[1].children[0].children.len(), 2);
+			assert!(tree.children[2].memo.is_none());
 		});
 	}
 }
