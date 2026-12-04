@@ -39,6 +39,7 @@ async fn record_with(
 ) -> Result<()> {
 	NewEvent {
 		account_id: account,
+		actor_id: request.actor,
 		kind,
 		detail: detail.map(|detail| detail.chars().take(DETAIL_LENGTH).collect()),
 		ip: request.ip_text(),
@@ -137,8 +138,20 @@ impl Auth {
 	}
 }
 
-/// `event` as its account's owner sees it.
-fn activity(event: Event) -> Activity {
+/// `event` as its account's owner sees it. What an operator did says
+/// nothing of the operator's device or whereabouts.
+pub(crate) fn activity(mut event: Event) -> Activity {
+	let by_operator = event
+		.actor_id
+		.is_some_and(|actor| Some(actor) != event.account_id);
+
+	if by_operator {
+		event.user_agent = None;
+		event.ip = None;
+		event.city = None;
+		event.country = None;
+	}
+
 	let agent = Agent::parse(event.user_agent.as_deref().unwrap_or_default());
 	let place = (event.city.is_some() || event.country.is_some()).then_some(Place {
 		city: event.city,
@@ -148,6 +161,7 @@ fn activity(event: Event) -> Activity {
 	Activity {
 		id: event.id,
 		kind: event.kind,
+		by_operator,
 		detail: event.detail,
 		at: event.created_at,
 		browser: agent.browser.map(str::to_owned),

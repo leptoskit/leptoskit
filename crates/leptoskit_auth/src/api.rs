@@ -513,6 +513,10 @@ pub struct TotpConfirmedResponse {
 pub struct SessionResponse {
 	/// The request's session, or `None` when it's signed out.
 	pub session: Option<PublicSession>,
+	/// Whether an operator is signed in as the account, to see what its
+	/// owner sees: the pages should say so.
+	#[serde(default)]
+	pub impersonated: bool,
 }
 
 /// One of the signed-in person's sessions, as `GET /auth/sessions` lists
@@ -558,6 +562,10 @@ pub struct Activity {
 	pub id: Id<Event>,
 	/// What happened, such as `signed_in` or `passkey_added`.
 	pub kind: EventKind,
+	/// Whether an operator did it, such as support disabling the account,
+	/// rather than its owner. Their device and whereabouts aren't given.
+	#[serde(default)]
+	pub by_operator: bool,
 	/// What it concerns, such as the app that was connected.
 	#[serde(default)]
 	pub detail: Option<String>,
@@ -654,9 +662,8 @@ pub struct ErrorResponse {
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
-	/// `human_check`, `address_not_allowed`, `unsupported`, `forbidden`,
-	/// `mail`, `sign_up`, or
-	/// `server`; and from
+	/// `human_check`, `address_not_allowed`, `operator_refused`,
+	/// `unsupported`, `forbidden`, `mail`, `sign_up`, or `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure
 	/// store fails, `cancelled` when the person dismissed a passkey or wallet
@@ -1591,4 +1598,111 @@ mod tests {
 		};
 		assert_eq!(format!("{factor:?}"), "FactorCode { .. }");
 	}
+}
+
+/// The scope an access token needs for the `/auth/operator` routes, which
+/// an admin app on another site, signed in through this site, sends with
+/// the operator's own token. Only the app's first-party clients may ask
+/// for it.
+pub const OPERATE_SCOPE: &str = "operate";
+
+/// The query of `GET /auth/operator/accounts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AccountSearch {
+	/// What to look for: part of an email address, or an account's ID.
+	/// Empty lists the newest accounts.
+	#[serde(default)]
+	pub q: String,
+}
+
+/// An account, as an operator's search lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSummary {
+	/// The account.
+	pub id: Id<crate::Account>,
+	/// The address its mail goes to, if it has one.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Whether it's disabled now.
+	pub disabled: bool,
+	/// Whether too many failed attempts locked it.
+	pub locked: bool,
+}
+
+/// Why and until when an operator disabled an account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disabled {
+	/// When.
+	pub at: Timestamp,
+	/// Why, as the operator put it.
+	#[serde(default)]
+	pub reason: Option<String>,
+	/// When it may sign in again by itself, if ever.
+	#[serde(default)]
+	pub until: Option<Timestamp>,
+}
+
+/// Everything an operator sees about an account, from
+/// `GET /auth/operator/accounts/{id}`: what its owner's own account pages
+/// show, and its state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountOverview {
+	/// The account.
+	pub id: Id<crate::Account>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Whether it's disabled now, and why.
+	#[serde(default)]
+	pub disabled: Option<Disabled>,
+	/// Until when failed attempts locked it.
+	#[serde(default)]
+	pub locked_until: Option<Timestamp>,
+	/// Whether it's an operator's, which operators can't act on.
+	pub operator: bool,
+	/// Its addresses, the primary one first.
+	pub emails: Vec<EmailInfo>,
+	/// Its second factors, and whether it has a password.
+	pub mfa: MfaStatus,
+	/// Its passkeys.
+	pub passkeys: Vec<PasskeyInfo>,
+	/// Its connected accounts at providers.
+	pub identities: Vec<IdentityInfo>,
+	/// Its linked wallets.
+	pub wallets: Vec<WalletInfo>,
+	/// Its signed-in devices, with where each was last used.
+	pub devices: Vec<Device>,
+	/// What happened to it lately, newest first: the first page of
+	/// `GET /auth/operator/accounts/{id}/activity`.
+	pub activity: Vec<Activity>,
+}
+
+/// The body of `POST /auth/operator/accounts/{id}/disable`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisableAccount {
+	/// Why, for other operators: its owner isn't shown it.
+	pub reason: String,
+	/// When it may sign in again by itself. `None` keeps it disabled until
+	/// an operator enables it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub until: Option<Timestamp>,
+}
+
+/// What `POST /auth/operator/accounts/{id}/impersonate` answers: a link
+/// that signs the operator in as the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImpersonationLink {
+	/// Where to send the operator's browser: this site's
+	/// `/auth/impersonate`, with a token that works once.
+	pub url: String,
+	/// When the link stops working, a minute after it was made.
+	pub expires_at: Timestamp,
+}
+
+/// The query of `GET /auth/impersonate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImpersonationQuery {
+	/// The link's token.
+	pub token: String,
 }

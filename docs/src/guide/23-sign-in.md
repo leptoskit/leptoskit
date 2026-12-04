@@ -1142,6 +1142,32 @@ Native apps can't run the widget yet. With `native_apps = false`, their emailed 
 
 For another check, such as hCaptcha or one that only asks unfamiliar networks, implement `auth::HumanCheck` and pass it to `AuthBuilder::human_check`. Its `check` sees the action, the proof, and the request; `challenge` is what `GET /auth/human-check` serves.
 
+## Operators
+
+Support staff need to look someone up, see what that person sees, and act: disable an account, let it in again, unlock it, reset two-step verification for someone who lost their phone, or delete it. Operators do that, and the admin's Users area is built on them. An operator is anyone with one of the `[auth] operator_roles` (`["admin"]` by default), as the app's [roles hook](#require-it) says:
+
+```toml
+[auth]
+operator_roles = ["admin", "support"]
+```
+
+```rust
+let operator = auth.operator(&me).await?; // `AuthError::NotAllowed` for anyone else
+let found = operator.search("ada@").await?; // part of an address, or an account's ID
+let ada = operator.overview(found[0].id).await?; // addresses, factors, passkeys, devices, activity
+operator
+	.disable(ada.id, "chargebacks", Some(next_week), &request)
+	.await?;
+```
+
+`Operator` also enables, unlocks, resets two-step verification (`reset_two_step`), deletes (through the app's [`OnDeleteAccount`](#let-them-delete-their-account), which may still refuse), and signs in as the account (below). Reading needs only the role. Each change also needs the operator to have stepped up in the last five minutes (`auth::OPERATOR_WINDOW`), or, without a second factor, to have signed in that recently; it never touches an operator's account, the operator's own included (`AuthError::OperatorRefused`); and the audit trail names the operator as the event's actor. The account's owner sees the entry marked `by_operator` in their [recent activity](#show-what-happened-lately), without the operator's device or whereabouts. A disabled account's sessions end at once and it can't sign in; `until` lets it in again by itself, and the reason is for other operators, not shown to its owner.
+
+The same actions are routes, for an admin on another site: `GET /auth/operator/accounts?q=`, `GET /auth/operator/accounts/{id}` (and `/activity`), and `POST /auth/operator/accounts/{id}/` + `disable`, `enable`, `unlock`, `reset-two-step`, `delete`, or `impersonate`. They exist only while someone can be an operator. Called with the operator's own access token from [`leptoskit::idp`](./25-sign-in-with-your-app.md), the token needs the `operate` scope (`auth::OPERATE_SCOPE`), and a change needs its sign-in to be under five minutes old.
+
+### Sign in as someone
+
+To see exactly what a person sees, `operator.impersonate(account, &request)` (or `POST …/impersonate`) gives a link to this site's `/auth/impersonate` that works once, for a minute, in a browser already signed in here as that operator. Following it ends the operator's own session and starts one as the account that lasts an hour (`auth::IMPERSONATION_LIFETIME`) however it's used. `GET /auth/session` says `impersonated: true`, so the pages can show a banner, and every event the session causes names the operator. It never counts as a fresh sign-in or a second factor, so it can't change how the account signs in, its addresses, or delete it (`AuthError::OperatorRefused`). Signing out ends it.
+
 ## Limits
 
 Every step is rate limited, by address and by IP address:

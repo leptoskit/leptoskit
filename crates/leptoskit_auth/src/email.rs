@@ -405,6 +405,8 @@ impl Auth {
 		self.check_address(address)?;
 		let account = NewAccount {
 			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
 			locked_until: None,
 			default_factor: None,
 		}
@@ -469,9 +471,18 @@ async fn account_for(connection: &impl Connection, address: &Email) -> Result<Op
 	Ok(email.map(|email| email.account_id))
 }
 
+/// Whether `account` is disabled now: an operator disabled it, and the
+/// end they gave, if any, hasn't come.
+pub(crate) fn disabled(account: &Account) -> bool {
+	account.disabled_at.is_some()
+		&& account
+			.disabled_until
+			.is_none_or(|until| until > leptoskit_db::now())
+}
+
 /// Refuses an account that may not sign in now.
 pub(crate) fn refuse_unusable(account: &Account) -> Result<()> {
-	if account.disabled_at.is_some() {
+	if disabled(account) {
 		return Err(AuthError::Disabled);
 	}
 
@@ -506,6 +517,8 @@ pub async fn ensure_verified_email_account(
 	let tx = db.begin().await?;
 	let account = NewAccount {
 		disabled_at: None,
+		disabled_reason: None,
+		disabled_until: None,
 		locked_until: None,
 		default_factor: None,
 	}
@@ -553,6 +566,8 @@ mod tests {
 			id: Id::new(),
 			created_at: now,
 			disabled_at: disabled.then_some(now),
+			disabled_reason: None,
+			disabled_until: None,
 			locked_until: locked_for.map(|minutes| now + chrono::TimeDelta::minutes(minutes)),
 			default_factor: None,
 		}

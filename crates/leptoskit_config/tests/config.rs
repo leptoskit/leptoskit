@@ -1685,9 +1685,25 @@ fn a_bot_check_is_off_unless_set_up() {
 		"[auth.addresses]\nallow = [\"example.com\", \"*.example.org\", \"ada@gmail.com\"]\nblock_disposable = true\n",
 	)
 	.expect("load");
-	let addresses = config.auth.expect("auth").addresses;
+	let auth = config.auth.expect("auth");
+	assert_eq!(
+		auth.operator_roles,
+		["admin"],
+		"admins are operators by default"
+	);
+	let addresses = auth.addresses;
 	assert_eq!(addresses.allow.len(), 3);
 	assert!(addresses.block_disposable && !addresses.block_subaddresses);
+
+	let config = load(
+		"auth_operators",
+		"[auth]\noperator_roles = [\"support\", \"admin\"]\n",
+	)
+	.expect("load");
+	assert_eq!(
+		config.auth.expect("auth").operator_roles,
+		["support", "admin"]
+	);
 
 	for (settings, message) in [
 		(
@@ -1715,6 +1731,7 @@ fn a_bot_check_is_off_unless_set_up() {
 			"[auth.human_check]\nkind = \"recaptcha\"\nsite_key = \"k\"",
 			"could not parse",
 		),
+		("operator_roles = [\" \"]", "auth.operator_roles"),
 	] {
 		let error = load("auth_bad_human_check", &format!("[auth]\n{settings}\n")).unwrap_err();
 		assert!(error.to_string().contains(message), "{settings}: {error}");

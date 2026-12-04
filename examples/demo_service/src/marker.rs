@@ -52,9 +52,11 @@ use sha2::Sha256;
 /// that page an account's recent activity. Format 12 includes the server
 /// each sign-in-with-your-app grant's tokens are for, format 13 apps named
 /// by the URL of their metadata document, format 14 the second factor
-/// each account asks for first, and format 15 which passkeys a password
-/// manager saved on its own.
-pub const GENERATION_FORMAT: u32 = 15;
+/// each account asks for first, format 15 which passkeys a password
+/// manager saved on its own, and format 16 what operators do: why and
+/// until when an account is disabled, who did each thing to it, and who
+/// is signed in as it.
+pub const GENERATION_FORMAT: u32 = 16;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

@@ -166,6 +166,11 @@ pub enum AuthError {
 	/// others.
 	#[error("{0}")]
 	UnavailableFactor(&'static str),
+	/// An operator can't do that: the account is an operator's, or the
+	/// operator's own, or the request breaks a rule, such as disabling
+	/// without a reason. The message says which.
+	#[error("{0}")]
+	OperatorRefused(&'static str),
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]

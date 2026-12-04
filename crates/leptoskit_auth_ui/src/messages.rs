@@ -582,6 +582,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn activity(&self, kind: EventKind, detail: Option<&str>) -> String {
 		activity(kind, detail)
 	}
+	/// Beside something the app's support staff did, rather than the
+	/// account's owner.
+	fn by_operator(&self) -> String {
+		"By support".to_owned()
+	}
 
 	// Delete account.
 	fn delete_account_title(&self) -> String {
@@ -1187,5 +1192,8 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::PrimaryEmailChanged => either("Changed the primary email address", &|email| {
 			format!("Made {email} the primary address")
 		}),
+		EventKind::Disabled => "Disabled the account".to_owned(),
+		EventKind::Enabled => "Enabled the account again".to_owned(),
+		EventKind::Impersonated => "Signed in as you to help".to_owned(),
 	}
 }

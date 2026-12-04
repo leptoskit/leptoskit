@@ -116,7 +116,8 @@ fn entry(activity: &Activity) -> Element {
 		activity.os.as_deref(),
 	);
 	let from = whereabouts(activity.place.as_ref(), activity.ip_address.as_deref());
-	let detail = [Some(when), browser, from]
+	let by = activity.by_operator.then(|| messages.by_operator());
+	let detail = [Some(when), by, browser, from]
 		.into_iter()
 		.flatten()
 		.collect::<Vec<_>>()

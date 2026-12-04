@@ -1422,7 +1422,7 @@ mod tests {
 	#[test]
 	fn doctor_checks_the_bot_check() {
 		let turnstile = "[auth]\n\n[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"k\"\n";
-		let report = super::report(&doctor(&load(turnstile), env(&[]), false));
+		let report = report(&doctor(&load(turnstile), env(&[]), false));
 		assert!(
 			report.contains("ask Cloudflare Turnstile first"),
 			"{report}"
