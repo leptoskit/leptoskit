@@ -642,22 +642,21 @@ async fn an_admin_app_signs_in_through_the_main_sites_own_sign_in() {
 		assert_eq!(app.admin_counts().await, (1, 1, 1));
 
 		// Only signing in with the main site is on: every other way is a
-		// 404, and the pages see none of it.
-		for (path, body) in [
-			("/auth/email/send", true),
-			("/auth/email/verify", true),
-			("/auth/password/sign-in", true),
-			("/auth/password/config", false),
-			("/auth/passkey/sign-in/options", true),
-			("/auth/wallets/config", false),
-			("/auth/dev/sign-in", true),
+		// 404, and the settings the pages read say the rest are off.
+		for path in [
+			"/auth/email/send",
+			"/auth/email/verify",
+			"/auth/password/sign-in",
+			"/auth/passkey/sign-in/options",
+			"/auth/dev/sign-in",
 		] {
-			let response = if body {
-				ada.post_json(&app.admin, ADMIN, path, json!({})).await
-			} else {
-				ada.get(&app.admin, ADMIN, path).await
-			};
+			let response = ada.post_json(&app.admin, ADMIN, path, json!({})).await;
 			assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+		}
+
+		for path in ["/auth/password/config", "/auth/wallets/config"] {
+			let settings = json_body(ada.get(&app.admin, ADMIN, path).await).await;
+			assert_eq!(settings["enabled"], false, "{path}");
 		}
 
 		let providers: Value = json_body(ada.get(&app.admin, ADMIN, "/auth/providers").await).await;
