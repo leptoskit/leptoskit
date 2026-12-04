@@ -182,7 +182,9 @@ class LocationPlugin(
         appContext.packageManager
             .getPackageInfo(appContext.packageName, PackageManager.GET_PERMISSIONS)
             .requestedPermissions
-            .orEmpty()
+            ?.filterNotNull()
+            ?.toTypedArray()
+            ?: emptyArray()
 
     /** Whether the manifest declares every permission a prompt would ask for. */
     private fun requireDeclared(permissions: Array<String>) {
