@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "2f7f073d0a7114a4248dc4738c443430521b2ae92507a44abc3a3a6bd52e5fe9",
+  "admin_schema_json": "f7265548bf603109a4026aff6dbaaa4f0ab915d10825b8b0ed9512cadd1d9726",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -15,7 +15,9 @@ expression: snapshot
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
+      "auth_emails_account_id_idx",
       "auth_emails_address_key",
+      "auth_events_account_id_created_at_idx",
       "auth_events_created_at_idx",
       "auth_identities_account_id_idx",
       "auth_identities_provider_subject_key",
@@ -27,6 +29,7 @@ expression: snapshot
       "auth_provider_tokens_identity_id_key",
       "auth_rate_limits_key_key",
       "auth_recovery_codes_account_id_idx",
+      "auth_sessions_account_id_created_at_idx",
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
@@ -319,8 +322,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 312,
-    "sql_sha256": "a5c280e8956694bfad91ff67fd61c96c0e0f8598a4b67c094f6d1e476c7d1fbe"
+    "objects": 315,
+    "sql_sha256": "130359fd915acefa45075058ce461e9a8e1ea9ecc01ac8caeeafe13e01a3b8f5"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -401,8 +404,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "87489bdd9097083b471f12f3f2f8ce98fa596a012cebf12d45851fdf5e246a1d",
-  "format": 10,
+  "fingerprint": "4b6418c64085cc3ad60e808e53bb407a72da3df3c1530bf46e9206b2494f53a2",
+  "format": 11,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -414,7 +417,9 @@ expression: snapshot
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
+      "auth_emails_account_id_idx",
       "auth_emails_address_key",
+      "auth_events_account_id_created_at_idx",
       "auth_events_created_at_idx",
       "auth_identities_account_id_idx",
       "auth_identities_provider_subject_key",
@@ -426,6 +431,7 @@ expression: snapshot
       "auth_provider_tokens_identity_id_key",
       "auth_rate_limits_key_key",
       "auth_recovery_codes_account_id_idx",
+      "auth_sessions_account_id_created_at_idx",
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
@@ -718,7 +724,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 312,
-    "sql_sha256": "a5c280e8956694bfad91ff67fd61c96c0e0f8598a4b67c094f6d1e476c7d1fbe"
+    "objects": 315,
+    "sql_sha256": "130359fd915acefa45075058ce461e9a8e1ea9ecc01ac8caeeafe13e01a3b8f5"
   }
 }
