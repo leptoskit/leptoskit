@@ -738,8 +738,9 @@ pub struct RequestInfo {
 	/// Roughly where the request came from, when an edge network in front
 	/// of the server, or the app's [`Locate`](crate::Locate), says.
 	pub place: Option<Place>,
-	/// The browser's device key, from its device cookie: given at its first
-	/// sign-in here, it tells a browser that signed in before from a new
+	/// The device's key, from a browser's device cookie or a native app's
+	/// [`DEVICE_KEY_HEADER`](crate::DEVICE_KEY_HEADER): given at its first
+	/// sign-in here, it tells a device that signed in before from a new
 	/// one.
 	pub device_key: Option<SessionToken>,
 }

@@ -268,9 +268,9 @@ impl Http for InMemory {
 	}
 }
 
-/// A secure store in memory.
+/// A secure store in memory: the refresh token, and the device's key.
 #[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Option<String>>>);
+struct Memory(Arc<Mutex<Option<String>>>, Arc<Mutex<Option<String>>>);
 
 impl Memory {
 	fn held(&self) -> Option<String> {
@@ -290,6 +290,15 @@ impl SecretStore for Memory {
 
 	fn delete(&self) -> BoxFuture<'_, Result<(), ErrorResponse>> {
 		*self.0.lock().unwrap() = None;
+		Box::pin(std::future::ready(Ok(())))
+	}
+
+	fn device_key(&self) -> BoxFuture<'_, Result<Option<String>, ErrorResponse>> {
+		Box::pin(std::future::ready(Ok(self.1.lock().unwrap().clone())))
+	}
+
+	fn set_device_key(&self, key: String) -> BoxFuture<'_, Result<(), ErrorResponse>> {
+		*self.1.lock().unwrap() = Some(key);
 		Box::pin(std::future::ready(Ok(())))
 	}
 }
@@ -744,7 +753,7 @@ const GOOD_PASSWORD: &str = "correct horse battery staple";
 #[cfg(feature = "password")]
 async fn uses_a_password(server: &Server, device: impl Fn() -> Device) {
 	let laptop = sets_a_password(server, &device).await;
-	let phone = signs_in_with_a_password(&device).await;
+	let phone = signs_in_with_a_password(server, &device).await;
 	let tablet = device();
 	tablet.api.send_code(ADA.to_owned()).await.unwrap();
 	let reset = tablet
@@ -787,7 +796,7 @@ async fn sets_a_password(server: &Server, device: &impl Fn() -> Device) -> Devic
 }
 
 #[cfg(feature = "password")]
-async fn signs_in_with_a_password(device: &impl Fn() -> Device) -> Device {
+async fn signs_in_with_a_password(server: &Server, device: &impl Fn() -> Device) -> Device {
 	let phone = device();
 	let wrong = phone
 		.api
@@ -804,6 +813,27 @@ async fn signs_in_with_a_password(device: &impl Fn() -> Device) -> Device {
 		password: GOOD_PASSWORD.to_owned(),
 	};
 	assert!(!format!("{input:?}").contains(GOOD_PASSWORD));
+
+	// A device the account hasn't used is asked for the code the password
+	// emailed, and is known from then on, past signing out.
+	let new = phone
+		.api
+		.sign_in_with_password(input.clone())
+		.await
+		.unwrap_err();
+	assert_eq!(new.error, "new_device");
+	assert!(!(phone.held)());
+	let step = phone
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
+	phone.api.sign_out().await.unwrap();
+	assert!(!(phone.held)());
 	let step = phone.api.sign_in_with_password(input).await.unwrap();
 	assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
 	assert!((phone.held)());
@@ -1144,6 +1174,7 @@ fn requests_say_what_they_carry() {
 		method: Method::Post,
 		url: "/auth/email/send".to_owned(),
 		authorization: None,
+		device: None,
 		body: Some("{}".to_owned()),
 	};
 	assert_eq!(
@@ -1158,6 +1189,7 @@ fn requests_say_what_they_carry() {
 		method: Method::Get,
 		url: format!("{ORIGIN}/auth/session"),
 		authorization: Some("Bearer abc".to_owned()),
+		device: None,
 		body: None,
 	};
 	assert_eq!(
@@ -1551,6 +1583,7 @@ async fn server_rendering_reads_the_requests_session() {
 					method: Method::Get,
 					url: "/auth/render".to_owned(),
 					authorization: None,
+					device: None,
 					body: None,
 				})
 				.await

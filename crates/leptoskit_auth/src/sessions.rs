@@ -66,8 +66,10 @@ pub struct SignIn {
 	pub session: Session,
 	/// Whether the account was created by this sign-in.
 	pub signed_up: bool,
-	/// A browser's device key, to keep in its device cookie: the one it
-	/// sent, or a new one for a browser signing in here for the first time.
+	/// The device's key: a browser's, to keep in its device cookie, the
+	/// one it sent or a new one for a browser signing in here for the
+	/// first time; a native app's only when it's new, to keep beside its
+	/// refresh token.
 	pub device_key: Option<SessionToken>,
 }
 
@@ -86,6 +88,7 @@ impl SignIn {
 			access_token: self.token.expose().to_owned(),
 			refresh_token: refresh.expose().to_owned(),
 			expires_in: u64::try_from(left).unwrap_or_default(),
+			device_key: self.device_key.as_ref().map(|key| key.expose().to_owned()),
 		})
 	}
 }
@@ -440,7 +443,7 @@ impl Auth {
 	}
 
 	/// Starts a session for `account`, inside the transaction that signed
-	/// it in. A browser signing in here for the first time gets its device
+	/// it in. A device signing in here for the first time gets its device
 	/// key, and a sign-in from a new device on a new network emails the
 	/// account.
 	pub(crate) async fn start_session(
@@ -452,8 +455,11 @@ impl Auth {
 		mfa_at: Option<Timestamp>,
 		request: &RequestInfo,
 	) -> Result<SignIn> {
+		let unfamiliar =
+			self.inner.new_sign_in_notices && self.unfamiliar(connection, account, request).await?;
 		let keyed;
-		let request = if request.transport == Transport::Cookie && request.device_key.is_none() {
+		let new_device = request.device_key.is_none();
+		let request = if new_device {
 			keyed = RequestInfo {
 				device_key: Some(SessionToken::generate()?),
 				..request.clone()
@@ -462,13 +468,13 @@ impl Auth {
 		} else {
 			request
 		};
-		let unfamiliar =
-			self.inner.new_sign_in_notices && self.unfamiliar(connection, account, request).await?;
 		let mut sign_in = self
 			.open_session(connection, account, aal, authenticated_at, mfa_at, request)
 			.await?;
 
-		if request.transport == Transport::Cookie {
+		// A browser's cookie is set again with each sign-in; a native app
+		// keeps its key once it has one.
+		if request.transport == Transport::Cookie || new_device {
 			sign_in.device_key.clone_from(&request.device_key);
 		}
 
@@ -480,12 +486,34 @@ impl Auth {
 		Ok(sign_in)
 	}
 
+	/// Whether `request` comes from a device that has signed in to
+	/// `account` before: one of its sessions, ended or not, has the
+	/// device's key. A device without a key, such as a browser that cleared
+	/// its cookies or a private window, is new each time.
+	pub(crate) async fn known_device(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<bool> {
+		let Some(key) = &request.device_key else {
+			return Ok(false);
+		};
+		let hash = key.hash();
+		let known = Session::query()
+			.filter(|session| session.account_id.eq(account) & session.device_hash.eq(hash))
+			.first(connection)
+			.await?;
+		Ok(known.is_some())
+	}
+
 	/// Whether `request` comes from a device `account` hasn't signed in
 	/// from, on a network it hasn't used: no earlier session has its device
-	/// key (or, for a native app, its name and `User-Agent`), and none was
-	/// used from the same network or city. An account's first sign-in, and
-	/// one whose sessions all predate the noting of addresses, is never
-	/// unfamiliar, nor is a request whose address isn't known.
+	/// key (or, for a native app that sends none, its name and
+	/// `User-Agent`), and none was used from the same network or city. An
+	/// account's first sign-in, and one whose sessions all predate the
+	/// noting of addresses, is never unfamiliar, nor is a request whose
+	/// address isn't known.
 	async fn unfamiliar(
 		&self,
 		connection: &impl Connection,
@@ -511,8 +539,10 @@ impl Auth {
 		let label = request.device();
 		let known_device = earlier.iter().any(|session| match &device_hash {
 			Some(hash) => session.device_hash.as_ref() == Some(hash),
+			// A native app that keeps no key yet is known by its name and
+			// agent; a browser without its cookie is new.
 			None => {
-				session.device_hash.is_none()
+				request.transport == Transport::Bearer
 					&& session.user_agent == agent
 					&& session.device == label
 			}
@@ -705,9 +735,10 @@ fn same_network(a: IpAddr, b: IpAddr) -> bool {
 	}
 }
 
-/// The title and text of the email about a sign-in from a new device, at
-/// `at`.
-fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+/// How an email names the device `request` came from, such as "Firefox
+/// 133 on macOS" or a native app's name for it, and roughly where it was,
+/// such as "Lagos, Nigeria", when the server knew.
+pub(crate) fn device_words(request: &RequestInfo) -> (String, Option<String>) {
 	let agent = Agent::parse(request.user_agent.as_deref().unwrap_or_default());
 	let device = match (agent.browser, agent.version.as_deref(), agent.os) {
 		_ if request.transport == Transport::Bearer => request.device(),
@@ -728,6 +759,14 @@ fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String
 				.join(", ")
 		})
 		.filter(|place| !place.is_empty());
+
+	(device, place)
+}
+
+/// The title and text of the email about a sign-in from a new device, at
+/// `at`.
+fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+	let (device, place) = device_words(request);
 	let from = match (place, request.ip_text()) {
 		(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
 		(Some(place), None) => format!(" near {place}"),

@@ -684,6 +684,14 @@ pub trait Messages: Send + Sync + 'static {
 	fn check_email(&self, email: &str) -> String {
 		format!("We sent a code to {email}. It works for 10 minutes.")
 	}
+	/// Above the code a password asked for, on a device the account
+	/// hasn't used.
+	fn confirm_new_device(&self, email: &str) -> String {
+		format!(
+			"This device is new to your account, so we sent a code to {email} to confirm it's \
+			 you."
+		)
+	}
 	fn code_placeholder(&self) -> String {
 		"ABCD-EFGH".to_owned()
 	}

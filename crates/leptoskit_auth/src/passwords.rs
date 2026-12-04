@@ -61,6 +61,11 @@ pub struct PasswordOptions {
 	/// Checks new passwords against Have I Been Pwned's breached
 	/// passwords, sending only the first 5 characters of their SHA-1 hash.
 	pub breach_check: bool,
+	/// Asks for a code emailed to the address too, when a password signs
+	/// in on a device that hasn't signed in to the account before and the
+	/// account has no second step. On by default: a password stolen or
+	/// reused elsewhere then signs in on no one else's device.
+	pub confirm_new_devices: bool,
 }
 
 impl Default for PasswordOptions {
@@ -68,6 +73,7 @@ impl Default for PasswordOptions {
 		Self {
 			min_length: 15,
 			breach_check: false,
+			confirm_new_devices: true,
 		}
 	}
 }
@@ -77,6 +83,7 @@ impl std::fmt::Debug for PasswordOptions {
 		f.debug_struct("PasswordOptions")
 			.field("min_length", &self.min_length)
 			.field("breach_check", &self.breach_check)
+			.field("confirm_new_devices", &self.confirm_new_devices)
 			.finish()
 	}
 }
@@ -206,16 +213,21 @@ impl Auth {
 
 	/// Signs in with an account's email address and its password. When the
 	/// account has a second factor, it starts the second step instead, as
-	/// an emailed code does.
+	/// an emailed code does. When it has none, and this device hasn't
+	/// signed in to it before, it emails the address a code and answers
+	/// [`AuthError::NewDevice`]: [`Auth::verify_email_code`] with that code
+	/// signs in, unless the app turned
+	/// [`PasswordOptions::confirm_new_devices`] off.
 	///
 	/// # Errors
 	///
 	/// [`AuthError::InvalidPassword`] for an address without an account or
 	/// password, or a wrong password, without saying which;
-	/// [`AuthError::RateLimited`] after too many tries for the address or
-	/// from the IP, or while password sign-in for the address is paused;
-	/// [`AuthError::Disabled`] or [`AuthError::Locked`]; or
-	/// [`AuthError::Unsupported`] when passwords are off.
+	/// [`AuthError::NewDevice`] as above; [`AuthError::RateLimited`] after
+	/// too many tries for the address or from the IP, or while password
+	/// sign-in for the address is paused; [`AuthError::Disabled`] or
+	/// [`AuthError::Locked`]; or [`AuthError::Unsupported`] when passwords
+	/// are off.
 	pub async fn sign_in_with_password(
 		&self,
 		address: &str,
@@ -275,8 +287,17 @@ impl Auth {
 				subject: None,
 				claims: None,
 			};
+
+			if self.confirms_device(&tx, account, request).await? {
+				// Whoever the app turns away hears so, and isn't emailed.
+				self.check_gate(&tx, &attempt).await?;
+
+				return Ok(None);
+			}
+
 			self.after_first_factor(&tx, account, false, true, request, &attempt)
 				.await
+				.map(Some)
 		}
 		.await;
 		let step = finish(tx, result).await?;
@@ -290,7 +311,26 @@ impl Auth {
 				.await?;
 		}
 
-		Ok(step)
+		if let Some(step) = step {
+			return Ok(step);
+		}
+
+		self.send_code(&address, request, true).await?;
+		Err(AuthError::NewDevice)
+	}
+
+	/// Whether a right password for `account` must be confirmed with an
+	/// emailed code too: the app asks for that, the account has no second
+	/// step, and the device hasn't signed in to it before.
+	async fn confirms_device(
+		&self,
+		tx: &Tx,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<bool> {
+		Ok(self.password_options()?.confirm_new_devices
+			&& self.factors(tx, account).await?.is_empty()
+			&& !self.known_device(tx, account, request).await?)
 	}
 
 	/// Sets the signed-in person's password, or changes it, after a fresh

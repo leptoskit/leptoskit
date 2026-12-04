@@ -402,7 +402,7 @@ impl Auth {
 			},
 
 			device_name: None,
-			device_key: cookie(headers, self.device_cookie_name()),
+			device_key: cookie(headers, self.device_cookie_name()).or_else(|| device_key(headers)),
 		}
 	}
 
@@ -672,7 +672,8 @@ impl Auth {
 	/// the cookie.
 	fn signed_in_response(&self, sign_in: SignIn) -> Response {
 		let tokens = sign_in.tokens();
-		let device_key = sign_in.device_key.clone();
+		// A native app's device key comes in its tokens instead.
+		let device_key = sign_in.device_key.clone().filter(|_| tokens.is_none());
 		let cookie = tokens
 			.is_none()
 			.then(|| self.session_cookie(&sign_in.token));
@@ -703,6 +704,13 @@ fn bearer(headers: &HeaderMap) -> Option<SessionToken> {
 	scheme
 		.eq_ignore_ascii_case("bearer")
 		.then(|| SessionToken::new(token.trim()))
+}
+
+/// A native app's device key, from [`crate::DEVICE_KEY_HEADER`]. One no
+/// server could have made is ignored.
+fn device_key(headers: &HeaderMap) -> Option<SessionToken> {
+	let key = headers.get(crate::DEVICE_KEY_HEADER)?.to_str().ok()?.trim();
+	(!key.is_empty() && key.len() <= 128).then(|| SessionToken::new(key))
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<SessionToken> {
@@ -879,6 +887,7 @@ impl AuthError {
 			Self::MergeConflict(_) => (StatusCode::CONFLICT, "merge_conflict"),
 			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
+			Self::NewDevice => (StatusCode::FORBIDDEN, "new_device"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),

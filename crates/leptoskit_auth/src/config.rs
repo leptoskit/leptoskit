@@ -88,6 +88,7 @@ impl Auth {
 			builder = builder.passwords(crate::PasswordOptions {
 				min_length: auth.passwords.min_length,
 				breach_check: auth.passwords.breach_check,
+				confirm_new_devices: auth.passwords.confirm_new_devices,
 			});
 		}
 

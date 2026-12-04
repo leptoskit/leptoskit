@@ -148,7 +148,18 @@ pub struct Tokens {
 	pub refresh_token: String,
 	/// Seconds until the access token stops working.
 	pub expires_in: u64,
+	/// This device's key, the first time it signs in: the app keeps it
+	/// beside the refresh token, past signing out, and sends it as
+	/// [`DEVICE_KEY_HEADER`] so the server knows the device next time. A
+	/// browser's is in its device cookie instead.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub device_key: Option<String>,
 }
+
+/// The header a native app sends its device key in: what a browser's
+/// device cookie holds, so the server can tell a device that signed in
+/// before from a new one.
+pub const DEVICE_KEY_HEADER: &str = "leptoskit-device";
 
 impl std::fmt::Debug for Tokens {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

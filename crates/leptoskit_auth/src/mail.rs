@@ -70,6 +70,20 @@ pub struct SignInCodeEmail<'a> {
 	pub expires_minutes: u64,
 }
 
+/// Data for rendering the code that confirms a password sign-in on a
+/// device the account hasn't used, when it has no second step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewDeviceCodeEmail<'a> {
+	/// The code, and who it's for.
+	pub code: SignInCodeEmail<'a>,
+	/// The device that signed in, such as "Firefox 133 on Windows".
+	pub device: &'a str,
+	/// Roughly where it was, such as "Lagos, Nigeria", when the server knew.
+	pub place: Option<&'a str>,
+	/// Its IP address, when the server knew.
+	pub ip: Option<&'a str>,
+}
+
 /// Data for rendering an account security notification email.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecurityNoticeEmail<'a> {
@@ -109,6 +123,14 @@ pub trait EmailRenderer: Send + Sync + 'static {
 		code_mail(info, CodeWords::confirm_email(info))
 	}
 
+	/// Renders the code that confirms a password sign-in on a device the
+	/// account hasn't used, when it has no second step: it says which
+	/// device, so someone who didn't sign in learns their password is
+	/// known. By default, [`DefaultEmailRenderer`]'s.
+	fn new_device_code(&self, info: &NewDeviceCodeEmail<'_>) -> RenderedMail {
+		code_mail(&info.code, CodeWords::new_device(info))
+	}
+
 	/// Renders an account security notification email.
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail;
 }
@@ -136,6 +158,43 @@ impl CodeWords {
 			lead: format!(
 				"Enter this one-time code to sign in to {app}. It works once and expires in \
 				 {minutes} minutes."
+			),
+		}
+	}
+
+	fn new_device(info: &NewDeviceCodeEmail<'_>) -> Self {
+		let SignInCodeEmail {
+			app_name: app,
+			code,
+			expires_minutes: minutes,
+			..
+		} = info.code;
+		let device = info.device;
+		let from = match (info.place, info.ip) {
+			(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
+			(Some(place), None) => format!(" near {place}"),
+			(None, Some(ip)) => format!(" at IP address {ip}"),
+			(None, None) => String::new(),
+		};
+		Self {
+			subject: format!("Confirm it's you signing in to {app}: {code}"),
+			text: format!(
+				"Someone just signed in to {app} with your password on {device}{from}, which \
+				 hasn't signed in to your account before. If it was you, enter {code} to \
+				 finish. It works once, for the next {minutes} minutes.\n\nIf it wasn't you, \
+				 someone knows your password: don't share this code with anyone, and change \
+				 your password."
+			),
+			preview: format!(
+				"Enter {code} to finish signing in on {device}. If it wasn't you, change your \
+				 password."
+			),
+			heading: "Confirm it's you",
+			lead: format!(
+				"Someone just signed in to {app} with your password on {device}{from}, which \
+				 hasn't signed in to your account before. If it was you, enter this code to \
+				 finish; it works once and expires in {minutes} minutes. If it wasn't, change \
+				 your password, and don't share this code."
 			),
 		}
 	}

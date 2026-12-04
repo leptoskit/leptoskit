@@ -905,6 +905,11 @@
 					"description": "Whether new passwords are checked against Have I Been Pwned's list\nof breached passwords. Off by default, since it's a request to\nanother service; only the first 5 characters of the password's\nSHA-1 hash are sent, never the password.",
 					"type": "boolean"
 				},
+				"confirm_new_devices": {
+					"description": "Whether a password on a device that hasn't signed in to the account\nbefore also asks for a code emailed to the address, when the account\nhas no second step. On by default, so a password stolen or reused\nelsewhere signs in on no one else's device.",
+					"type": "boolean",
+					"default": true
+				},
 				"enabled": {
 					"description": "Whether people may set a password and sign in with it.",
 					"type": "boolean"

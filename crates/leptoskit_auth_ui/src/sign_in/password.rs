@@ -215,6 +215,7 @@ impl SignInState {
 		self.problem.set(None);
 		self.send.reset();
 		let this = *self;
+		let address = email.clone();
 		self.with_password.mutate_with(
 			EmailPassword { email, password },
 			MutateCallbacks::new()
@@ -228,6 +229,17 @@ impl SignInState {
 					}
 				})
 				.on_error(move |failed: ErrorArgs<ErrorResponse, EmailPassword, ()>| {
+					// The password was right on a device the account hasn't
+					// used: the code it emailed signs in.
+					if failed.error.error == "new_device" {
+						this.password.set(String::new());
+						this.code.set(String::new());
+						this.new_device.set(true);
+						this.sent_to.set(Some(address.clone()));
+						this.with_password.reset();
+						return;
+					}
+
 					this.wait.hold_off(&failed.error);
 				}),
 		);

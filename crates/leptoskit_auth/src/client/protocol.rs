@@ -123,6 +123,9 @@ pub(crate) struct HttpRequest {
 	pub url: String,
 	/// `Bearer …`, for a native app.
 	pub authorization: Option<String>,
+	/// A native app's device key, sent as [`crate::DEVICE_KEY_HEADER`]. A
+	/// browser's is in its device cookie.
+	pub device: Option<String>,
 	/// A JSON body.
 	pub body: Option<String>,
 }
@@ -138,6 +141,10 @@ impl HttpRequest {
 
 		if let Some(authorization) = &self.authorization {
 			headers.push(("authorization", authorization));
+		}
+
+		if let Some(device) = &self.device {
+			headers.push((crate::DEVICE_KEY_HEADER, device));
 		}
 
 		headers
@@ -192,6 +199,13 @@ pub(crate) trait Credentials: Send + Sync + 'static {
 
 	/// The second step's token, to send back with the code.
 	fn second_factor(&self) -> Option<String>;
+
+	/// The key the server gave this device at its first sign-in, which it
+	/// sends with each request so the server knows it next time. A
+	/// browser's is in its device cookie, so it holds none.
+	fn device_key(&self) -> BoxFuture<'_, Option<String>> {
+		Box::pin(std::future::ready(None))
+	}
 }
 
 /// A native app's system-browser session that has begun: its ID, and where
@@ -430,6 +444,7 @@ impl<H: Http> Endpoint<H> {
 		method: Method,
 		path: &str,
 		authorization: Option<String>,
+		device: Option<String>,
 		body: Option<String>,
 	) -> Result<HttpResponse, ErrorResponse> {
 		self.http
@@ -437,6 +452,7 @@ impl<H: Http> Endpoint<H> {
 				method,
 				url: self.url(path),
 				authorization,
+				device,
 				body,
 			})
 			.await
@@ -446,7 +462,7 @@ impl<H: Http> Endpoint<H> {
 	pub(crate) async fn refresh(&self, refresh_token: String) -> Result<Tokens, ErrorResponse> {
 		let body = json(&RefreshTokens { refresh_token });
 		let response = self
-			.send(Method::Post, "/auth/refresh", None, Some(body))
+			.send(Method::Post, "/auth/refresh", None, None, Some(body))
 			.await?;
 		decode(&response)
 	}
@@ -511,7 +527,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	) -> Result<HttpResponse, ErrorResponse> {
 		let authorization = self.credentials.authorization(&self.server).await?;
 		let response = self
-			.server
 			.send(method, path, authorization.clone(), body.clone())
 			.await?;
 
@@ -525,7 +540,21 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		}
 
 		let authorization = self.credentials.authorization(&self.server).await?;
-		self.server.send(method, path, authorization, body).await
+		self.send(method, path, authorization, body).await
+	}
+
+	/// Sends a request with this device's key, when it keeps one.
+	async fn send(
+		&self,
+		method: Method,
+		path: &str,
+		authorization: Option<String>,
+		body: Option<String>,
+	) -> Result<HttpResponse, ErrorResponse> {
+		let device = self.credentials.device_key().await;
+		self.server
+			.send(method, path, authorization, device, body)
+			.await
 	}
 }
 
@@ -599,7 +628,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		Box::pin(async move {
 			let body = json(&SendCode { email });
 			let response = self
-				.server
 				.send(Method::Post, "/auth/email/send", None, Some(body))
 				.await?;
 			succeeded(&response)
@@ -615,7 +643,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/email/verify", None, Some(body))
 				.await?;
 			let step = self.first_step(&response).await?;
@@ -633,7 +660,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/second-factor", None, Some(body))
 				.await?;
 			let signed_in = decode::<SignedInResponse>(&response).inspect_err(|refused| {
@@ -726,7 +752,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 	fn password_settings(&self) -> Pending<'_, crate::PasswordSettings> {
 		Box::pin(async move {
 			let response = self
-				.server
 				.send(Method::Get, "/auth/password/config", None, None)
 				.await?;
 			decode(&response)
@@ -742,7 +767,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/password/sign-in", None, Some(body))
 				.await?;
 			let step = self.first_step(&response).await?;
@@ -781,7 +805,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/password/reset", None, Some(body))
 				.await?;
 			let step = self.first_step(&response).await?;
@@ -1182,7 +1205,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/sign-in/options",
@@ -1207,7 +1229,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(Method::Post, "/auth/passkey/sign-in", None, Some(body))
 			.await?;
 		self.signed_in(&response).await.inspect_err(|refused| {
@@ -1261,7 +1282,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/second-factor/options",
@@ -1278,7 +1298,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/second-factor",
@@ -1363,7 +1382,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 
 	pub(crate) async fn providers(&self) -> Result<Vec<ProviderInfo>, ErrorResponse> {
 		let response = self
-			.server
 			.send(Method::Get, "/auth/providers", None, None)
 			.await?;
 		decode(&response)
@@ -1518,7 +1536,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		let token = finish.token.clone();
 		let provider = finish.provider.clone();
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/oauth/finish",
@@ -1582,7 +1599,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		};
 
 		let response = self
-			.server
 			.send(Method::Post, "/auth/oauth/continue", None, body)
 			.await?;
 		let session = self.signed_in(&response).await?;
@@ -1714,7 +1730,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 
 	pub(crate) async fn wallet_settings(&self) -> Result<WalletSettings, ErrorResponse> {
 		let response = self
-			.server
 			.send(Method::Get, "/auth/wallets/config", None, None)
 			.await?;
 		decode(&response)
@@ -1825,7 +1840,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/wallets/sign-in/options",
@@ -1845,7 +1859,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(Method::Post, "/auth/wallets/sign-in", None, Some(body))
 			.await?;
 		self.first_step(&response).await
