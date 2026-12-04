@@ -240,13 +240,54 @@ impl Auth {
 			.filter(|password| password.account_id.eq(account))
 			.count(db)
 			.await?;
+		let chosen = chosen_factor(db, account).await?;
 		Ok(MfaStatus {
 			totp,
 			recovery_codes: u32::try_from(left).unwrap_or(u32::MAX),
 			passkeys: u32::try_from(passkeys).unwrap_or(u32::MAX),
 			required: self.mfa_required(db, account).await?,
 			password: password > 0,
+			default_factor: first_factor(chosen, totp, passkeys > 0),
 		})
+	}
+
+	/// Makes `factor` the one the second step of signing in, and step-up,
+	/// start with: [`Factor::Passkey`] or [`Factor::Totp`], which the account
+	/// must have. The others still work; this only changes which is offered
+	/// first. Returns the account's two-step status after the change.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::UnavailableFactor`] for a factor the account doesn't
+	/// have, or for recovery codes, which stand in for the others and are
+	/// never asked for first.
+	pub async fn set_default_factor(&self, me: &SignedIn, factor: Factor) -> Result<MfaStatus> {
+		let db = &self.inner.db;
+		let missing = match factor {
+			Factor::Totp => confirmed_totp(db, me.account)
+				.await?
+				.is_none()
+				.then_some("set up an authenticator app before choosing it"),
+			Factor::Passkey => (Passkey::query()
+				.filter(|passkey| passkey.account_id.eq(me.account))
+				.count(db)
+				.await? == 0)
+				.then_some("add a passkey before choosing it"),
+			Factor::RecoveryCode => Some(
+				"backup codes stand in when the other factors are lost, so they can't come first",
+			),
+		};
+
+		if let Some(why) = missing {
+			return Err(AuthError::UnavailableFactor(why));
+		}
+
+		Account::update()
+			.filter(|row| row.id.eq(me.account))
+			.set(|row| row.default_factor, Some(factor))
+			.run(db)
+			.await?;
+		self.mfa_status(me.account).await
 	}
 
 	/// Whether `account` must have a second factor, as the [`MfaPolicy`]
@@ -271,24 +312,34 @@ impl Auth {
 		Ok(roles.iter().any(|role| policy.required_for.contains(role)))
 	}
 
-	/// The factors `account` can use as a second step, best first.
+	/// The factors `account` can use as a second step: the one the person
+	/// chose first, or a passkey, then the authenticator app, then recovery
+	/// codes.
 	pub(crate) async fn factors(
 		&self,
 		connection: &impl Connection,
 		account: Id<Account>,
 	) -> Result<Vec<Factor>> {
 		let mut factors = Vec::new();
-		let passkeys = Passkey::query()
+		let passkey = Passkey::query()
 			.filter(|passkey| passkey.account_id.eq(account))
 			.count(connection)
-			.await?;
+			.await? > 0;
+		let totp = confirmed_totp(connection, account).await?.is_some();
 
-		if passkeys > 0 {
+		if passkey {
 			factors.push(Factor::Passkey);
 		}
 
-		if confirmed_totp(connection, account).await?.is_some() {
+		if totp {
 			factors.push(Factor::Totp);
+		}
+
+		if factors.len() > 1
+			&& first_factor(chosen_factor(connection, account).await?, totp, passkey)
+				== Some(Factor::Totp)
+		{
+			factors.reverse();
 		}
 
 		if !factors.is_empty() {
@@ -1329,6 +1380,27 @@ impl Auth {
 	}
 }
 
+/// The factor the person chose to be asked for first, if they did.
+async fn chosen_factor(
+	connection: &impl Connection,
+	account: Id<Account>,
+) -> Result<Option<Factor>> {
+	Ok(Account::find(connection, account)
+		.await?
+		.and_then(|account| account.default_factor))
+}
+
+/// The factor the second step starts with: the one chosen, while the
+/// account still has it, and otherwise a passkey before the authenticator
+/// app, since a passkey can't be phished.
+fn first_factor(chosen: Option<Factor>, totp: bool, passkey: bool) -> Option<Factor> {
+	match chosen {
+		Some(Factor::Totp) if totp => Some(Factor::Totp),
+		_ if passkey => Some(Factor::Passkey),
+		_ => totp.then_some(Factor::Totp),
+	}
+}
+
 /// The account's authenticator, once confirmed.
 async fn confirmed_totp(
 	connection: &impl Connection,
@@ -1437,6 +1509,19 @@ fn normalize_recovery_code(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_chosen_factor_goes_first_while_the_account_has_it() {
+		let totp = Some(Factor::Totp);
+		let passkey = Some(Factor::Passkey);
+		assert_eq!(first_factor(None, true, true), passkey);
+		assert_eq!(first_factor(totp, true, true), totp);
+		assert_eq!(first_factor(passkey, true, true), passkey);
+		assert_eq!(first_factor(totp, false, true), passkey);
+		assert_eq!(first_factor(passkey, true, false), totp);
+		assert_eq!(first_factor(None, true, false), totp);
+		assert_eq!(first_factor(totp, false, false), None);
+	}
 
 	#[test]
 	fn a_second_step_keeps_when_the_first_happened_and_reads_older_ones() {

@@ -233,6 +233,7 @@ The routes take and return JSON:
 | `POST /auth/sessions/revoke-all`    |                       | Ends every one, this one included, and clears the cookie.   |
 | `POST /auth/second-factor`          | `{ "code" }`          | Finishes signing in with an authenticator or recovery code. |
 | `GET /auth/mfa`                     |                       | Whether an authenticator is on, and recovery codes left.    |
+| `POST /auth/mfa/default`            | `{ "factor" }`        | Which second factor is asked for first.                     |
 | `POST /auth/step-up`                | `{ "code" }`          | Confirms it's still the signed-in person.                   |
 | `POST /auth/totp`                   |                       | Starts turning an authenticator app on.                     |
 | `POST /auth/totp/confirm`           | `{ "code" }`          | Turns it on with a code from it.                            |
@@ -568,6 +569,10 @@ Step-up gives the session a new token, so one copied before stops working. In ha
 
 `disable_totp()` turns the authenticator off and deletes the recovery codes; `regenerate_recovery_codes()` replaces the codes, and the old ones stop working. Both need step-up first. Turning it off also signs out every other device and emails the account.
 
+### Choose which comes first
+
+An account with both an authenticator app and a passkey is asked for the passkey first, since a passkey can't be phished, and the screens keep the codes behind "Use another method". The person can choose the app instead: `set_default_factor()` takes `Factor::Totp` or `Factor::Passkey`, and from then on the second step and step-up start with it. The others still work. `use_mfa()` says which comes first in `default_factor`, and `Account` marks it "Default", with "Make default" on the other. Choosing a factor the account doesn't have, or recovery codes, which only stand in for the others, answers `unavailable_factor`. On the server it's `auth.set_default_factor(&me, factor)`. When the chosen factor is removed, the passkey comes first again.
+
 ### On every platform
 
 Authenticator codes and recovery codes work the same in the browser and in native apps: the same functions, the same screens, and the same error codes. The only difference is where the session lives, which the client handles.
@@ -645,7 +650,7 @@ passkey.mutate(PasskeyMode::Autofill);         // offered in the email field's s
 
 No email address is needed: the device offers the person's passkeys for your site. `Autofill` waits for them to pick one from the email field's suggestions, so start it when the screen opens, and give the field `.autocomplete("username webauthn")`. `cancel_passkey_sign_in()` stops it when they choose another way. A passkey that checks who's holding the device is two factors at once, so passkey sign-in starts an `aal2` session, with no second step.
 
-Once an account has a passkey, signing in with an emailed code asks for it as the second step, with `Factor::Passkey` first in the prompt's factors. `complete_sign_in_with_passkey()` finishes, and `step_up_with_passkey()` answers `step_up_required`. Recovery codes stand in for a lost passkey, as they do for a lost phone.
+Once an account has a passkey, signing in with an emailed code asks for it as the second step, with `Factor::Passkey` first in the prompt's factors, unless the person [chose the authenticator app](#choose-which-comes-first). `complete_sign_in_with_passkey()` finishes, and `step_up_with_passkey()` answers `step_up_required`. Recovery codes stand in for a lost passkey, as they do for a lost phone.
 
 ### Manage them
 

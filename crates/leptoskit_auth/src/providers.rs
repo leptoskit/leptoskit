@@ -576,6 +576,7 @@ impl Auth {
 		let account = NewAccount {
 			disabled_at: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(tx)
 		.await?;

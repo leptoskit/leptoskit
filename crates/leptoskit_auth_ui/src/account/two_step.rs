@@ -2,6 +2,7 @@
 //! and the backup codes that stand in for it.
 
 use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::Factor;
 use leptoskit_auth::MfaStatus;
 use leptoskit_auth::RecoveryCodes;
 use leptoskit_auth::TotpSetup;
@@ -11,6 +12,7 @@ use leptoskit_auth::client::disable_totp;
 use leptoskit_auth::client::enroll_totp;
 use leptoskit_auth::client::qr_code;
 use leptoskit_auth::client::regenerate_recovery_codes;
+use leptoskit_auth::client::set_default_factor;
 use leptoskit_native::Color;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
@@ -54,6 +56,7 @@ pub(crate) struct TwoStepState {
 	confirm: MutationHandle<String, TotpConfirmation, ErrorResponse>,
 	disable: MutationHandle<(), (), ErrorResponse>,
 	regenerate: MutationHandle<(), RecoveryCodes, ErrorResponse>,
+	default: MutationHandle<Factor, MfaStatus, ErrorResponse>,
 	/// The app being set up: its secret, until a code from it confirms it.
 	pub(super) setup: RwSignal<Option<TotpSetup>>,
 	code: RwSignal<String>,
@@ -75,6 +78,7 @@ impl TwoStepState {
 			confirm: use_mutation(confirm_totp()),
 			disable: use_mutation(disable_totp()),
 			regenerate: use_mutation(regenerate_recovery_codes()),
+			default: use_mutation(set_default_factor()),
 			setup: RwSignal::new(None),
 			code: RwSignal::new(String::new()),
 			codes,
@@ -111,9 +115,11 @@ impl TwoStepState {
 			|| self.confirm.is_pending()
 			|| self.disable.is_pending()
 			|| self.regenerate.is_pending()
+			|| self.default.is_pending()
 	}
 
-	/// The authenticator app, on or not, and the backup codes left.
+	/// The authenticator app, on or not, the passkeys when there are some,
+	/// which of them comes first, and the backup codes left.
 	fn rows(&self, status: &MfaStatus) -> Vec<Element> {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -124,14 +130,16 @@ impl TwoStepState {
 		rows.push(if status.totp {
 			row(
 				messages.authenticator_app(),
-				[],
+				Self::default_badge(status, Factor::Totp),
 				[messages.authenticator_detail()],
-				[Button(messages.turn_off())
-					.aria_label(messages.turn_off_authenticator_label())
-					.enabled(!busy)
-					.aria_busy(self.disable.is_pending())
-					.on_press(move || this.turn_off())
-					.class(appearance.class(Part::LinkButton))],
+				self.make_default(status, Factor::Totp)
+					.into_iter()
+					.chain([Button(messages.turn_off())
+						.aria_label(messages.turn_off_authenticator_label())
+						.enabled(!busy)
+						.aria_busy(self.disable.is_pending())
+						.on_press(move || this.turn_off())
+						.class(appearance.class(Part::LinkButton))]),
 			)
 		} else {
 			let starting = self.enroll.is_pending();
@@ -151,6 +159,15 @@ impl TwoStepState {
 			)
 		});
 
+		if status.passkeys > 0 {
+			rows.push(row(
+				messages.passkey_factor(),
+				Self::default_badge(status, Factor::Passkey),
+				[messages.passkey_factor_detail(status.passkeys)],
+				self.make_default(status, Factor::Passkey),
+			));
+		}
+
 		if status.totp || status.passkeys > 0 || status.recovery_codes > 0 {
 			rows.push(row(
 				messages.backup_codes(),
@@ -166,6 +183,44 @@ impl TwoStepState {
 		}
 
 		rows
+	}
+
+	/// "Default" on the factor the second step of signing in starts with.
+	fn default_badge(status: &MfaStatus, factor: Factor) -> Option<String> {
+		(status.default_factor == Some(factor)).then(|| use_messages().default_badge())
+	}
+
+	/// "Make default" on a factor the account has that isn't the default.
+	fn make_default(&self, status: &MfaStatus, factor: Factor) -> Option<Element> {
+		if status.default_factor.is_none_or(|first| first == factor) {
+			return None;
+		}
+
+		let messages = use_messages();
+		let this = *self;
+		Some(
+			Button(messages.make_default())
+				.aria_label(messages.make_default_label(factor))
+				.enabled(!self.is_busy())
+				.aria_busy(self.default.is_pending())
+				.on_press(move || this.choose(factor))
+				.class(use_appearance().class(Part::LinkButton)),
+		)
+	}
+
+	/// Asks for `factor` first from now on.
+	fn choose(&self, factor: Factor) {
+		if self.is_busy() {
+			return;
+		}
+
+		let this = *self;
+		self.problem.set(None);
+		self.default.mutate_with(
+			factor,
+			MutateCallbacks::new()
+				.on_error(move |args| this.failed(args.error, move || this.choose(factor))),
+		);
 	}
 
 	/// The code to scan or key to type into the app, and the code from it

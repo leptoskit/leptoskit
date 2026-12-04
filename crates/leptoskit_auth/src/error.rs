@@ -138,6 +138,11 @@ pub enum AuthError {
 	/// A new password breaks a rule.
 	#[error("{0}")]
 	WeakPassword(PasswordProblem),
+	/// The second factor chosen to be asked for first isn't one the
+	/// account has, or is a recovery code, which only stands in for the
+	/// others.
+	#[error("{0}")]
+	UnavailableFactor(&'static str),
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]

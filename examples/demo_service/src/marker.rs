@@ -49,8 +49,11 @@ use sha2::Sha256;
 /// changes (more email addresses, and the sessions' device details and
 /// device keys) and the notifications service's prefixed table names.
 /// Format 11 includes where each sign-in event happened, and the indexes
-/// that page an account's recent activity.
-pub const GENERATION_FORMAT: u32 = 13;
+/// that page an account's recent activity. Format 12 includes the server
+/// each sign-in-with-your-app grant's tokens are for, format 13 apps named
+/// by the URL of their metadata document, and format 14 the second factor
+/// each account asks for first.
+pub const GENERATION_FORMAT: u32 = 14;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

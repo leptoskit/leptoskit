@@ -465,6 +465,32 @@ pub trait Messages: Send + Sync + 'static {
 	fn turn_off_authenticator_label(&self) -> String {
 		"Turn off the authenticator app".to_owned()
 	}
+	/// Marks the factor the second step of signing in starts with.
+	fn default_badge(&self) -> String {
+		"Default".to_owned()
+	}
+	fn make_default(&self) -> String {
+		"Make default".to_owned()
+	}
+	/// What "Make default" does, for screen readers.
+	fn make_default_label(&self, factor: Factor) -> String {
+		match factor {
+			Factor::Passkey => "Ask for a passkey first",
+			Factor::Totp | Factor::RecoveryCode => "Ask for the authenticator app first",
+		}
+		.to_owned()
+	}
+	/// A passkey, as a second step, in two-step verification.
+	fn passkey_factor(&self) -> String {
+		"Passkey".to_owned()
+	}
+	/// Under "Passkey" in two-step verification.
+	fn passkey_factor_detail(&self, passkeys: u32) -> String {
+		match passkeys {
+			1 => "Your passkey works as the second step too.".to_owned(),
+			count => format!("Any of your {count} passkeys works as the second step too."),
+		}
+	}
 	fn backup_codes(&self) -> String {
 		"Backup codes".to_owned()
 	}
@@ -584,6 +610,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn use_passkey(&self) -> String {
 		"Use a passkey".to_owned()
+	}
+	/// Offers the codes when the second step, or "Confirm it's you", starts
+	/// with a passkey.
+	fn use_another_method(&self) -> String {
+		"Use another method".to_owned()
 	}
 	fn step_up_code_label(&self) -> String {
 		"Code from your authenticator app, or a backup code".to_owned()

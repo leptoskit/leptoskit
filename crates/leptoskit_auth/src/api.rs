@@ -225,9 +225,9 @@ impl std::fmt::Debug for SecondFactor {
 	}
 }
 
-/// A way to prove who you are a second time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// A way to prove who you are a second time. It's written in `snake_case`,
+/// in JSON and in the database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, leptoskit_db::Enum)]
 pub enum Factor {
 	/// A six-digit code from an authenticator app.
 	Totp,
@@ -377,6 +377,12 @@ pub struct MfaStatus {
 	/// emailed code, never a second one.
 	#[serde(default)]
 	pub password: bool,
+	/// The factor the second step of signing in, and step-up, start with:
+	/// [`Factor::Passkey`] or [`Factor::Totp`], whichever the person chose
+	/// with `POST /auth/mfa/default`, or a passkey when they haven't chosen.
+	/// `None` without either.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default_factor: Option<Factor>,
 }
 
 impl MfaStatus {
@@ -385,6 +391,14 @@ impl MfaStatus {
 	pub const fn enrolled(&self) -> bool {
 		self.totp || self.passkeys > 0
 	}
+}
+
+/// The body of `POST /auth/mfa/default`: the factor the second step of
+/// signing in starts with, [`Factor::Passkey`] or [`Factor::Totp`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetDefaultFactor {
+	/// The factor, which the account must have.
+	pub factor: Factor,
 }
 
 /// A new authenticator app's secret, from `POST /auth/totp`. Show `uri` as

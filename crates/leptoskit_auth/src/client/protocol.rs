@@ -37,6 +37,7 @@ use crate::EmailConfirmed;
 use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::Event;
+use crate::Factor;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::Identity;
@@ -681,6 +682,16 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		Box::pin(async move {
 			let response = self
 				.call(Method::Post, "/auth/recovery-codes", None, unauthorized)
+				.await?;
+			decode(&response)
+		})
+	}
+
+	fn set_default_factor(&self, factor: Factor) -> Pending<'_, MfaStatus> {
+		Box::pin(async move {
+			let body = json(&crate::SetDefaultFactor { factor });
+			let response = self
+				.call(Method::Post, "/auth/mfa/default", Some(body), unauthorized)
 				.await?;
 			decode(&response)
 		})

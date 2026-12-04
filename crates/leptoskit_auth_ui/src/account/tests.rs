@@ -67,6 +67,8 @@ struct World {
 	signed_in: bool,
 	passkeys: u32,
 	totp: bool,
+	/// Whether the person made the authenticator app their default.
+	default_totp: bool,
 	/// Whether the server takes passwords.
 	passwords: bool,
 	/// Whether the person has one.
@@ -86,6 +88,7 @@ impl Default for World {
 			signed_in: true,
 			passkeys: 1,
 			totp: true,
+			default_totp: false,
 			passwords: true,
 			password: false,
 			wallets: true,
@@ -120,6 +123,17 @@ impl Default for World {
 }
 
 impl World {
+	/// The factor the second step starts with, as the server says.
+	fn default_factor(&self) -> Value {
+		if self.totp && (self.default_totp || self.passkeys == 0) {
+			json!("totp")
+		} else if self.passkeys > 0 {
+			json!("passkey")
+		} else {
+			Value::Null
+		}
+	}
+
 	fn fill(&self, cache: &QueryClient) {
 		cache.set_query_data(
 			&client::session(),
@@ -135,6 +149,7 @@ impl World {
 				"passkeys": self.passkeys,
 				"required": false,
 				"password": self.password,
+				"default_factor": self.default_factor(),
 			})),
 		);
 		cache.set_query_data(
@@ -411,6 +426,34 @@ fn the_security_page_lists_devices_and_activity() {
 		"the_security_page_lists_devices_apps_and_activity",
 		screen.tester.semantics()
 	);
+}
+
+#[test]
+fn the_factor_asked_for_first_is_marked_and_can_be_changed() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	// A passkey comes first until the person chooses the app.
+	assert!(screen.has(&Finder::text("Your passkey works as the second step too.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
+	screen.tap(NativeKind::Button, "Ask for the authenticator app first");
+	assert!(
+		!screen.enabled(NativeKind::Button, "Turn off the authenticator app"),
+		"one change at a time"
+	);
+
+	// Once the app is the default, the passkey can be again.
+	let world = World {
+		default_totp: true,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
+	assert!(!screen.has(&Finder::role(
+		NativeKind::Button,
+		"Ask for the authenticator app first"
+	)));
 }
 
 #[cfg(feature = "idp")]
@@ -889,6 +932,12 @@ fn a_change_that_needs_a_step_up_asks_for_it() {
 	screen.tester.pump();
 
 	assert!(refused);
+	// The passkey comes first, with the codes one press away.
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::label(
+		"Code from your authenticator app, or a backup code"
+	)));
+	screen.tap(NativeKind::Button, "Use another method");
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
 	assert!(screen.has(&Finder::label(
 		"Code from your authenticator app, or a backup code"
@@ -923,6 +972,22 @@ fn a_step_up_offers_only_the_factors_the_account_has() {
 
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+
+	// With the app as the default, its code comes first, then the passkey.
+	let world = World {
+		default_totp: true,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Use another method")));
 
 	let world = World {
 		totp: false,

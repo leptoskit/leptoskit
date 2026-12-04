@@ -495,8 +495,17 @@ async fn turns_on(server: &Server, laptop: &Device) -> Vec<String> {
 			totp: true,
 			recovery_codes: 10,
 			password: false,
+			default_factor: Some(Factor::Totp),
 		}
 	);
+	// The authenticator can be asked for first; a missing passkey or the
+	// recovery codes can't.
+	let status = laptop.api.set_default_factor(Factor::Totp).await.unwrap();
+	assert_eq!(status.default_factor, Some(Factor::Totp));
+	for factor in [Factor::Passkey, Factor::RecoveryCode] {
+		let refused = laptop.api.set_default_factor(factor).await.unwrap_err();
+		assert_eq!(refused.error, "unavailable_factor", "{factor:?}");
+	}
 	confirmed.recovery_codes.unwrap().codes
 }
 
@@ -1530,6 +1539,7 @@ async fn server_rendering_reads_the_requests_session() {
 		Rendering.confirm_totp("123456".into()).await.map(|_| ()),
 		Rendering.disable_totp().await,
 		Rendering.regenerate_recovery_codes().await.map(|_| ()),
+		Rendering.set_default_factor(Factor::Totp).await.map(|_| ()),
 		Rendering
 			.sign_in_with_password(EmailPassword {
 				email: ADA.to_owned(),

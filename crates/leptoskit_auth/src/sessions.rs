@@ -911,6 +911,7 @@ mod tests {
 		let account = NewAccount {
 			disabled_at: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(&system)
 		.await
@@ -958,6 +959,7 @@ mod tests {
 		let account = NewAccount {
 			disabled_at: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(&system)
 		.await

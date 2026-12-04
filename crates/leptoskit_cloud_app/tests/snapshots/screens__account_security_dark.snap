@@ -26,6 +26,9 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "A second step after your email or passwo"   #c9c0d0 on #1d1726  9.92
 "Authenticator app"                          #f4efe8 on #1d1726 15.26
 "Codes from an app such as 1Password, Goo"   #c9c0d0 on #1d1726  9.92
+"Passkey"                                    #f4efe8 on #1d1726 15.26
+"Default"                                    #c9c0d0 on #1d1726  9.92
+"Any of your 2 passkeys works as the seco"   #c9c0d0 on #1d1726  9.92
 "Backup codes"                               #f4efe8 on #1d1726 15.26
 "None left. Make new ones in case you los"   #c9c0d0 on #1d1726  9.92
 "Active devices"                             #f4efe8 on #1d1726 15.26

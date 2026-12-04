@@ -923,7 +923,7 @@ fn fill_account(client: &QueryClient) {
 				{
 					"name": "cloud",
 					"description": "Act as you in the cloud: see and change your organisations, \
-					                projects, environments, and tokens.",
+									projects, environments, and tokens.",
 				},
 			],
 			"connected_at": "2026-11-18T09:05:00Z",
@@ -942,6 +942,7 @@ fn fill_account(client: &QueryClient) {
 			"passkeys": 2,
 			"required": false,
 			"password": false,
+			"default_factor": "passkey",
 		}))
 		.expect("an account fixture"),
 	);
