@@ -635,7 +635,10 @@ async fn manages_email_addresses(server: &Server, device: impl Fn() -> Device) {
 #[tokio::test]
 async fn a_browser_manages_email_addresses_with_its_cookies() {
 	let server = Server::new().await;
-	manages_email_addresses(&server, || server.browser()).await;
+	let page = Page::default();
+	manages_email_addresses(&server, || server.browser_on(&page)).await;
+	// The sign-in, then the new primary address, which its passkeys show.
+	assert_eq!(page.signalled.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1719,6 +1722,10 @@ struct Page {
 	last_sign_in: Arc<Mutex<Option<String>>>,
 	/// The provider a sign-in left the page for.
 	leaving_for: Arc<Mutex<Option<String>>>,
+	/// Where the passkey manager was asked to hear from, each time.
+	signalled: Arc<Mutex<Vec<String>>>,
+	/// The passkeys the passkey manager was told no account has.
+	forgotten: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Page {
@@ -1816,6 +1823,17 @@ impl protocol::Platform for Page {
 		self.leaving_for.lock().unwrap().clone()
 	}
 
+	fn signal_passkeys(&self, url: String) {
+		self.signalled.lock().unwrap().push(url);
+	}
+
+	fn forget_passkey(&self, rp_id: &str, credential_id: &str) {
+		self.forgotten
+			.lock()
+			.unwrap()
+			.push((rp_id.to_owned(), credential_id.to_owned()));
+	}
+
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {
 		let apps = self
 			.wallet
@@ -1891,10 +1909,14 @@ impl Server {
 async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 	let server = Server::new().await;
 	let page = Page::default();
+	let signalled = || page.signalled.lock().unwrap().len();
 	let laptop = server.browser_on(&page);
 	sign_in(&server, &laptop).await;
+	// Each sign-in tells the passkey manager which passkeys still work.
+	assert_eq!(*page.signalled.lock().unwrap(), ["/auth/passkeys/signals"]);
 
 	let added = laptop.api.add_passkey(Some("Laptop".into())).await.unwrap();
+	assert_eq!(signalled(), 2, "and each passkey added");
 	assert_eq!(added.passkey.name, "Laptop");
 	assert_eq!(added.session.aal, crate::Aal::Two);
 	assert_eq!(added.recovery_codes.unwrap().codes.len(), 10);
@@ -1937,6 +1959,17 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 		.unwrap();
 	other.api.cancel_passkey();
 	assert!(page.cancelled.load(Ordering::SeqCst));
+	assert_eq!(signalled(), 4);
+	let signals: crate::PasskeySignals = protocol::decode(
+		&other
+			.api
+			.send(Method::Get, "/auth/passkeys/signals".into(), None)
+			.await
+			.unwrap(),
+	)
+	.unwrap();
+	assert_eq!(signals.rp_id, "notes.example");
+	assert_eq!(signals.credential_ids.len(), 1);
 
 	// An emailed code now asks for the passkey second.
 	let tablet = server.browser_on(&page);
@@ -1953,26 +1986,47 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 		panic!("a second factor");
 	};
 	assert_eq!(prompt.factors[0], Factor::Passkey);
+	assert_eq!(signalled(), 4, "not until the second step");
 	let session = tablet.api.complete_sign_in_with_passkey().await.unwrap();
 	assert_eq!(session.aal, crate::Aal::Two);
+	assert_eq!(signalled(), 5);
 
 	// Step-up with the passkey, then removing it.
 	tablet.api.step_up_with_passkey().await.unwrap();
 	tablet.api.remove_passkey(listed[0].id).await.unwrap();
 	assert_eq!(tablet.api.passkeys().await.unwrap(), [] as [PasskeyInfo; 0]);
 	assert_eq!(session_id(&laptop).await, None, "other devices signed out");
+	assert_eq!(signalled(), 6, "and each one removed");
 
-	// With no passkey left, the device has nothing to offer.
-	let stranger = server.browser_on(&Page::default());
-	assert_eq!(
-		stranger
-			.api
-			.passkey_sign_in(PasskeyMode::Prompt)
-			.await
-			.unwrap_err()
-			.error,
-		"cancelled"
+	// Where the passkey manager still offers it, the server says no account
+	// has it, and the page tells the passkey manager so.
+	let returning = server.browser_on(&page);
+	let unknown = returning
+		.api
+		.passkey_sign_in(PasskeyMode::Prompt)
+		.await
+		.unwrap_err();
+	assert_eq!(unknown.error, "unknown_passkey");
+	assert!(
+		unknown.passkey_was_chosen(),
+		"worth saying from autofill too"
 	);
+	assert_eq!(
+		*page.forgotten.lock().unwrap(),
+		[(signals.rp_id, signals.credential_ids[0].clone())]
+	);
+	assert_eq!(signalled(), 6);
+
+	// A device without one has nothing to offer, which autofill keeps quiet
+	// about.
+	let stranger = server.browser_on(&Page::default());
+	let nothing = stranger
+		.api
+		.passkey_sign_in(PasskeyMode::Prompt)
+		.await
+		.unwrap_err();
+	assert_eq!(nothing.error, "cancelled");
+	assert!(!nothing.passkey_was_chosen());
 }
 
 #[tokio::test]
@@ -2119,6 +2173,7 @@ async fn a_browser_goes_to_providers_and_reads_where_it_came_back() {
 	*page.query.lock().unwrap() = Some("?auth=error&auth_error=cancelled".into());
 	browser.api.provider_outcome();
 	assert_eq!(browser.api.last_sign_in().await.unwrap(), None);
+	assert_eq!(*page.signalled.lock().unwrap(), [] as [String; 0]);
 	*page.query.lock().unwrap() = Some("?auth=signed_in".into());
 	assert_eq!(
 		browser.api.provider_outcome(),
@@ -2129,6 +2184,9 @@ async fn a_browser_goes_to_providers_and_reads_where_it_came_back() {
 		Some(SignInMethod::Provider("google".into()))
 	);
 	assert_eq!(*page.leaving_for.lock().unwrap(), None);
+	// Signed in: the passkey manager hears which passkeys still work, once.
+	browser.api.provider_outcome();
+	assert_eq!(*page.signalled.lock().unwrap(), ["/auth/passkeys/signals"]);
 }
 
 #[tokio::test]
@@ -2384,7 +2442,7 @@ async fn the_passkey_and_provider_scopes_call_the_configured_client() {
 		let signed_in = use_mutation_in(client.clone(), passkey_sign_in())
 			.mutate_async(PasskeyMode::Prompt)
 			.await;
-		assert_eq!(signed_in.unwrap_err().error, "passkey_failed");
+		assert_eq!(signed_in.unwrap_err().error, "unknown_passkey");
 		assert_eq!(
 			use_mutation_in(client.clone(), complete_sign_in_with_passkey())
 				.mutate_async(())

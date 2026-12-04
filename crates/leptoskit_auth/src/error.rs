@@ -61,10 +61,14 @@ pub enum AuthError {
 	/// set it up or used it: it may only do that, or sign out.
 	#[error("set up two-step verification to continue")]
 	MfaRequired,
-	/// The passkey was refused: unknown, cancelled, for another site, or a
-	/// signature that didn't check out.
+	/// The passkey was refused: cancelled, for another site, or a signature
+	/// that didn't check out.
 	#[error("that passkey didn't work; try again")]
 	PasskeyFailed,
+	/// No account here has that passkey anymore: it was removed, or its
+	/// account deleted. The device's passkey manager can stop offering it.
+	#[error("that passkey no longer signs in here; sign in another way")]
+	UnknownPasskey,
 	/// Removing it would leave the account with no way to sign in, or
 	/// without the second factor it must have.
 	#[error("keep at least one way to sign in, and a second factor if your account needs one")]

@@ -589,6 +589,7 @@ pub struct ErrorResponse {
 	/// `invalid_code`, `rate_limited`, `disabled`, `locked`, `signed_out`,
 	/// `sign_in_expired`, `step_up_required`, `reauthenticate`,
 	/// `already_enrolled`, `not_enrolled`, `mfa_required`, `passkey_failed`,
+	/// `unknown_passkey`, `unavailable_factor`,
 	/// `last_sign_in_method`, `already_added`, `primary_email`,
 	/// `email_in_use`, `not_found`, `invalid_name`,
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
@@ -610,6 +611,20 @@ pub struct ErrorResponse {
 	pub retry_after: Option<u64>,
 }
 
+impl ErrorResponse {
+	/// Whether a passkey sign-in failed after the person chose a passkey,
+	/// rather than being stopped or never offered: worth telling them even
+	/// when it began in the email field's autofill, since they picked one
+	/// there.
+	#[must_use]
+	pub fn passkey_was_chosen(&self) -> bool {
+		matches!(
+			self.error.as_str(),
+			"unknown_passkey" | "passkey_failed" | "disabled" | "locked"
+		)
+	}
+}
+
 /// One of the signed-in person's passkeys, as `GET /auth/passkeys` lists
 /// them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -625,6 +640,28 @@ pub struct PasskeyInfo {
 	pub created_at: Timestamp,
 	/// When it last signed in or confirmed it's them.
 	pub last_used_at: Option<Timestamp>,
+}
+
+/// What a device's passkey manager needs to keep its list of the signed-in
+/// person's passkeys for this site true, as `GET /auth/passkeys/signals`
+/// answers: the [WebAuthn Signal API]'s `signalAllAcceptedCredentials` and
+/// `signalCurrentUserDetails`, for each of `user_ids`. A passkey removed
+/// here stops being offered, and each shows the name the account has now.
+///
+/// [WebAuthn Signal API]: https://w3c.github.io/webauthn/#sctn-signal-methods
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeySignals {
+	/// The relying party: the site's host.
+	pub rp_id: String,
+	/// The user handles the account's passkeys carry, base64url: its own,
+	/// then those of accounts merged into it, whose passkeys came along.
+	pub user_ids: Vec<String>,
+	/// Every passkey the account has, base64url. One its passkey manager
+	/// holds that isn't here was removed.
+	pub credential_ids: Vec<String>,
+	/// The name its passkeys show: the primary email, or the app's name,
+	/// as when they were added.
+	pub name: String,
 }
 
 /// What a device needs to ask its passkeys for a signature: the WebAuthn

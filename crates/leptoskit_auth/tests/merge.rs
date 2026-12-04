@@ -938,8 +938,10 @@ async fn the_other_accounts_passkey_is_what_proves_it() {
 
 	let mut absorbed = Browser::default();
 	email_sign_in(&app, &mut absorbed, "old@example.com").await;
+	let old = account_of(&mut absorbed, &app).await;
 	let mut survivor = Browser::default();
 	email_sign_in(&app, &mut survivor, "ada@example.com").await;
+	let ada = account_of(&mut survivor, &app).await;
 
 	// The other account adds a passkey.
 	let mut device = passkey::SoftPasskey::new(ORIGIN);
@@ -1036,6 +1038,43 @@ async fn the_other_accounts_passkey_is_what_proves_it() {
 		.await;
 	assert_eq!(merged.status(), StatusCode::NO_CONTENT);
 	assert_eq!(survivor.offer(&app).await, None);
+
+	// The passkey came along under the other account's user handle, and
+	// signs in on its own, as the account it's part of now.
+	let mut later = Browser::default();
+	let started: leptoskit_auth::PasskeyOptions = serde_json::from_value(
+		json_body(
+			later
+				.post(&app, "/auth/passkey/sign-in/options", json!({}))
+				.await,
+		)
+		.await,
+	)
+	.unwrap();
+	let signed_in = later
+		.post(
+			&app,
+			"/auth/passkey/sign-in",
+			json!({ "credential": device.sign(&started.options) }),
+		)
+		.await;
+	assert_eq!(signed_in.status(), StatusCode::OK);
+	assert_eq!(account_of(&mut later, &app).await, ada);
+
+	// Its passkey manager hears of both handles, so the passkey shows this
+	// account's name too.
+	let signals: leptoskit_auth::PasskeySignals =
+		serde_json::from_value(json_body(later.get(&app, "/auth/passkeys/signals").await).await)
+			.unwrap();
+	let handle = |account: Id<Account>| {
+		base64::Engine::encode(
+			&base64::engine::general_purpose::URL_SAFE_NO_PAD,
+			account.uuid().as_bytes(),
+		)
+	};
+	assert_eq!(signals.user_ids, [handle(ada), handle(old)]);
+	assert_eq!(signals.credential_ids.len(), 1);
+	assert_eq!(signals.name, "ada@example.com");
 }
 
 #[tokio::test]

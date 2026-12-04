@@ -312,6 +312,100 @@ impl super::protocol::Platform for Browser {
 			super::wallet_standard::sign(&wallet, &input).await
 		}))
 	}
+
+	fn signal_passkeys(&self, url: String) {
+		// A browser without the Signal API isn't asked anything, and costs
+		// the server nothing.
+		if signal_method("signalAllAcceptedCredentials").is_none() {
+			return;
+		}
+
+		wasm_bindgen_futures::spawn_local(async move {
+			let request = super::protocol::HttpRequest {
+				method: super::protocol::Method::Get,
+				url,
+				authorization: None,
+				body: None,
+			};
+			let Ok(response) = fetch(request).await else {
+				return;
+			};
+			let Ok(signals) = super::protocol::decode::<crate::PasskeySignals>(&response) else {
+				return;
+			};
+			let accepted = signals
+				.credential_ids
+				.iter()
+				.map(|id| wasm_bindgen::JsValue::from_str(id))
+				.collect::<js_sys::Array>();
+
+			for user_id in &signals.user_ids {
+				signal(
+					"signalAllAcceptedCredentials",
+					&[
+						("rpId", signals.rp_id.as_str().into()),
+						("userId", user_id.as_str().into()),
+						("allAcceptedCredentialIds", accepted.clone().into()),
+					],
+				);
+				signal(
+					"signalCurrentUserDetails",
+					&[
+						("rpId", signals.rp_id.as_str().into()),
+						("userId", user_id.as_str().into()),
+						("name", signals.name.as_str().into()),
+						("displayName", signals.name.as_str().into()),
+					],
+				);
+			}
+		});
+	}
+
+	fn forget_passkey(&self, rp_id: &str, credential_id: &str) {
+		signal(
+			"signalUnknownCredential",
+			&[
+				("rpId", rp_id.into()),
+				("credentialId", credential_id.into()),
+			],
+		);
+	}
+}
+
+/// `PublicKeyCredential`'s Signal API method `name`, where the browser has
+/// it: Chrome and Edge 132, and Safari 26, do.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn signal_method(name: &str) -> Option<(wasm_bindgen::JsValue, js_sys::Function)> {
+	let window = web_sys::window()?;
+	let class = js_sys::Reflect::get(&window, &"PublicKeyCredential".into()).ok()?;
+	let method = js_sys::Reflect::get(&class, &name.into()).ok()?;
+	let method = wasm_bindgen::JsCast::dyn_into::<js_sys::Function>(method).ok()?;
+	Some((class, method))
+}
+
+/// Calls the Signal API method `name` with `fields`, without waiting: what
+/// the passkey manager does with it is up to it, and a refusal changes
+/// nothing here.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn signal(name: &str, fields: &[(&str, wasm_bindgen::JsValue)]) {
+	let Some((class, method)) = signal_method(name) else {
+		return;
+	};
+	let options = js_sys::Object::new();
+
+	for (key, value) in fields {
+		if js_sys::Reflect::set(&options, &(*key).into(), value).is_err() {
+			return;
+		}
+	}
+
+	if let Ok(promise) = method.call1(&class, &options)
+		&& let Ok(promise) = wasm_bindgen::JsCast::dyn_into::<js_sys::Promise>(promise)
+	{
+		wasm_bindgen_futures::spawn_local(async move {
+			drop(wasm_bindgen_futures::JsFuture::from(promise).await);
+		});
+	}
 }
 
 /// Whether the browser offers passkeys in autofill:

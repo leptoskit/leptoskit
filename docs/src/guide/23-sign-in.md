@@ -656,6 +656,15 @@ Once an account has a passkey, signing in with an emailed code asks for it as th
 
 `use_passkeys()` lists them, newest first: each one's name, whether it's synced to the person's other devices, when it was added, and when it was last used. `rename_passkey()` renames one; `remove_passkey()` removes one after step-up, and signs out every other device.
 
+### Keep the passkey manager in step
+
+A passkey removed here stays in the person's passkey manager, which goes on offering it. Where the browser has the [WebAuthn Signal API](https://developer.chrome.com/docs/identity/webauthn-signal-api) (Chrome and Edge 132 and later, and [Safari 26](https://web-platform-dx.github.io/web-features-explorer/features/webauthn-signals/)), the client keeps the two in step for you:
+
+- After each sign-in, each passkey added or removed, and each change of primary address, it asks `GET /auth/passkeys/signals` which passkeys the account still has, and tells the passkey manager. It stops offering the others, and shows the primary address on each one.
+- Signing in with a passkey no account has answers `unknown_passkey`, "That passkey no longer signs in here", and the client tells the passkey manager to forget it.
+
+A browser without the API isn't asked anything, so this costs the server nothing there, and native apps don't do it yet. Passkeys that came along when [two accounts merged](#connecting-disconnecting-and-merging) keep the other account's user handle, so the passkey manager hears about both. Google Password Manager hides a passkey it's told is gone, and shows it again if a later list includes it. Apple's Passwords deletes it, keeping it in Recently Deleted for 30 days, and [a reported WebKit bug](https://www.corbado.com/blog/signal-api-ios-passkey-deletion-bug) can delete another account's passkey for the same site with it.
+
 ### On every platform
 
 | Platform                 | Passkeys                                                                                                               |
@@ -673,7 +682,7 @@ The same passkey works on your site and in your apps, because they share the rel
 - The server stores only public keys. A copy of the database signs no one in.
 - Each ceremony's challenge is kept on the server, encrypted, for five minutes, and works once, even when the answer is wrong. The browser holds only a random token in an `HttpOnly` cookie.
 - Passkeys must verify their user, and a signature counter that goes backwards, which can mean a cloned key, is refused.
-- A passkey from another site, or registered to another account, is refused, and the attempt recorded.
+- A passkey from another site, or registered to another account, is refused, and the attempt recorded. One registered to an account since merged into this one signs in as this one.
 
 ## Passwords
 

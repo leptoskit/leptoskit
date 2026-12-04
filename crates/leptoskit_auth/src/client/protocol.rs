@@ -280,6 +280,18 @@ pub(crate) trait Platform: Send + Sync + 'static {
 		true
 	}
 
+	/// Tells the device's passkey manager, in the background, which of the
+	/// signed-in person's passkeys still work and the name they show, from
+	/// the [`PasskeySignals`](crate::PasskeySignals) at `url`, so it stops
+	/// offering removed ones. A browser with the WebAuthn Signal API asks
+	/// with its cookie; other devices don't listen yet, and do nothing.
+	fn signal_passkeys(&self, _url: String) {}
+
+	/// Tells the device's passkey manager that no account here has the
+	/// passkey `credential_id` (base64url) for `rp_id` anymore, so it can
+	/// stop offering it. Only a browser with the Signal API listens yet.
+	fn forget_passkey(&self, _rp_id: &str, _credential_id: &str) {}
+
 	/// For a native app: begins a system-browser session.
 	fn begin_browser(&self) -> BoxFuture<'static, Result<BrowserSession, ErrorResponse>> {
 		Box::pin(std::future::ready(unsupported()))
@@ -620,6 +632,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 			})?;
 			self.credentials.hold_second_factor(None);
 			self.credentials.keep(signed_in.tokens).await?;
+			self.signal_passkeys();
 			Ok(signed_in.session)
 		})
 	}
@@ -880,7 +893,10 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 					unauthorized,
 				)
 				.await?;
-			succeeded(&response)
+			succeeded(&response)?;
+			// Its passkeys show the primary address.
+			self.signal_passkeys();
+			Ok(())
 		})
 	}
 
@@ -1071,6 +1087,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			VerifyResponse::SignedIn(signed_in) => {
 				self.credentials.hold_second_factor(None);
 				self.credentials.keep(signed_in.tokens).await?;
+				self.signal_passkeys();
 				Ok(SignInStep::SignedIn(signed_in.session))
 			}
 			VerifyResponse::SecondFactor(step) => {
@@ -1088,7 +1105,16 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	async fn signed_in(&self, response: &HttpResponse) -> Result<PublicSession, ErrorResponse> {
 		let signed_in: SignedInResponse = decode(response)?;
 		self.credentials.keep(signed_in.tokens).await?;
+		self.signal_passkeys();
 		Ok(signed_in.session)
+	}
+
+	/// Asks the device's passkey manager, in the background, to offer only
+	/// the passkeys the signed-in person still has, under the name their
+	/// account has now: after each sign-in, and each change to either.
+	fn signal_passkeys(&self) {
+		self.platform
+			.signal_passkeys(self.server.url("/auth/passkeys/signals"));
 	}
 
 	pub(crate) async fn passkey_sign_in(
@@ -1121,7 +1147,9 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			started.options.mediation = None;
 		}
 
+		let rp_id = started.options.public_key.rp_id.clone();
 		let credential = self.platform.get(started.options, autofill).await?;
+		let credential_id = credential.id.clone();
 		let body = json(&PasskeyAssertion {
 			credential,
 			token: started.token,
@@ -1132,7 +1160,11 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			.server
 			.send(Method::Post, "/auth/passkey/sign-in", None, Some(body))
 			.await?;
-		self.signed_in(&response).await
+		self.signed_in(&response).await.inspect_err(|refused| {
+			if refused.error == "unknown_passkey" {
+				self.platform.forget_passkey(&rp_id, &credential_id);
+			}
+		})
 	}
 
 	pub(crate) async fn add_passkey(
@@ -1161,6 +1193,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			.await?;
 		let added: PasskeyAddedResponse = decode(&response)?;
 		self.rotated(added.tokens).await?;
+		self.signal_passkeys();
 		Ok(PasskeyAdded {
 			passkey: added.passkey,
 			session: added.session,
@@ -1272,7 +1305,9 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 				unauthorized,
 			)
 			.await?;
-		succeeded(&response)
+		succeeded(&response)?;
+		self.signal_passkeys();
+		Ok(())
 	}
 
 	pub(crate) async fn providers(&self) -> Result<Vec<ProviderInfo>, ErrorResponse> {
@@ -1452,6 +1487,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		if let Some(signed_in) = finished.signed_in {
 			self.credentials.hold_second_factor(None);
 			self.credentials.keep(signed_in.tokens).await?;
+			self.signal_passkeys();
 		}
 
 		if let Some(step) = finished.second_factor {
@@ -1532,6 +1568,10 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 				self.platform
 					.remember_sign_in(SignInMethod::Provider(provider).to_device()),
 			);
+
+			if outcome == ProviderOutcome::SignedIn {
+				self.signal_passkeys();
+			}
 		}
 
 		Some(outcome)
@@ -1595,7 +1635,10 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		let response = self
 			.call(Method::Post, "/auth/merge", Some(body), unauthorized)
 			.await?;
-		succeeded(&response)
+		succeeded(&response)?;
+		// The other account's passkeys came along, under its user handle.
+		self.signal_passkeys();
+		Ok(())
 	}
 
 	pub(crate) async fn cancel_merge(&self) -> Result<(), ErrorResponse> {
