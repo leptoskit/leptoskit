@@ -3,11 +3,9 @@
 //! Tachys's `on` removes an element's listener and adds a new one whenever
 //! the element is rebuilt, since it cannot tell one closure from another. A
 //! screen is built again for every change, a scrolled list on every frame,
-//! and every node inside a scroll view listens for scroll, because a scroll
-//! event does not bubble. Each listener therefore crossed to the browser
-//! twice per render, with a new function each time. Here the browser keeps
-//! one function per element and event, which calls the handler the latest
-//! render gave it.
+//! so each listener crossed to the browser twice per render, with a new
+//! function each time. Here the browser keeps one function per element and
+//! event, which calls the handler the latest render gave it.
 
 use std::cell::RefCell;
 use std::rc::Rc;

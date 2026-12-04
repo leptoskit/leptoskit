@@ -7,8 +7,7 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::Handlers;
-use super::dispatch;
+use super::registry;
 use crate::NativeEvent;
 use crate::SliderState;
 
@@ -177,7 +176,10 @@ pub(super) fn interactive(event: &web_sys::Event) -> bool {
 	visible
 }
 
-fn visible(element: &web_sys::Element) -> bool {
+/// Whether `element` is shown and enabled: no `disabled` or
+/// `aria-disabled="true"` on it or an ancestor, and no `display: none` or
+/// hidden visibility.
+pub(super) fn visible(element: &web_sys::Element) -> bool {
 	let window = web_sys::window().expect("browser window");
 	let mut target = Some(element.clone());
 
@@ -210,8 +212,9 @@ fn visible(element: &web_sys::Element) -> bool {
 	true
 }
 
-/// Typed input events walk the native chain once, then stop DOM bubbling.
-pub(super) fn input_event(event: &web_sys::Event, chain: &[Handlers], slider: Option<SliderState>) {
+/// Typed input events go to the control's handlers and then its ancestors'
+/// once, then stop DOM bubbling.
+pub(super) fn input_event(event: &web_sys::Event, slider: Option<SliderState>) {
 	let input = event
 		.target()
 		.and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
@@ -229,11 +232,7 @@ pub(super) fn input_event(event: &web_sys::Event, chain: &[Handlers], slider: Op
 		};
 
 		if let Some(native) = native {
-			for handlers in chain.iter().rev() {
-				if dispatch(handlers, &native, event) == crate::EventOutcome::Handled {
-					break;
-				}
-			}
+			registry::bubble(&input, &native, Some(event));
 		}
 	}
 
@@ -264,7 +263,7 @@ pub(super) fn typed_target(event: &web_sys::Event) -> bool {
 		.is_some_and(|input| matches!(input.type_().as_str(), "checkbox" | "radio" | "range"))
 }
 
-pub(super) fn text_event(event: &web_sys::Event, chain: &[Handlers]) {
+pub(super) fn text_event(event: &web_sys::Event) {
 	let target = event.target().expect("text input event has a target");
 	let field = match target.dyn_into::<web_sys::HtmlTextAreaElement>() {
 		Ok(area) => TextField::Area(area),
@@ -279,12 +278,7 @@ pub(super) fn text_event(event: &web_sys::Event, chain: &[Handlers]) {
 		let native = NativeEvent::Change {
 			value: field.value(),
 		};
-
-		for handlers in chain.iter().rev() {
-			if dispatch(handlers, &native, event) == crate::EventOutcome::Handled {
-				break;
-			}
-		}
+		registry::bubble(field.element(), &native, Some(event));
 	}
 
 	queue_microtask(move || field.restore());
@@ -299,6 +293,13 @@ enum TextField {
 }
 
 impl TextField {
+	fn element(&self) -> &web_sys::Element {
+		match self {
+			Self::Input(input) => input,
+			Self::Area(area) => area,
+		}
+	}
+
 	fn value(&self) -> String {
 		match self {
 			Self::Input(input) => input.value(),
@@ -319,7 +320,6 @@ pub(super) fn toggle(
 	enabled: bool,
 	radio: Option<String>,
 	is_switch: bool,
-	chain: Vec<Handlers>,
 ) -> impl RenderHtml {
 	html::input()
 		.r#type(if radio.is_some() { "radio" } else { "checkbox" })
@@ -329,9 +329,7 @@ pub(super) fn toggle(
 		.attr("data-lk-checked", if checked { "true" } else { "false" })
 		.attr("data-lk-radio-group", radio)
 		.directive(restore_input, ())
-		.on(leptos::ev::input, move |event| {
-			input_event(&event, &chain, None);
-		})
+		.on(leptos::ev::input, |event| input_event(&event, None))
 		.on(leptos::ev::keydown, move |event| radio_key(&event))
 }
 
@@ -385,7 +383,7 @@ fn radio_key(event: &web_sys::KeyboardEvent) {
 	next.click();
 }
 
-pub(super) fn slider(state: SliderState, enabled: bool, chain: Vec<Handlers>) -> impl RenderHtml {
+pub(super) fn slider(state: SliderState, enabled: bool) -> impl RenderHtml {
 	html::input()
 		.r#type("range")
 		.disabled(!enabled)
@@ -400,6 +398,7 @@ pub(super) fn slider(state: SliderState, enabled: bool, chain: Vec<Handlers>) ->
 		.attr("data-lk-value", state.value().to_string())
 		.directive(restore_input, ())
 		.on(leptos::ev::input, move |event| {
-			input_event(&event, &chain, Some(state));
+			input_event(&event, Some(state));
 		})
 }
+

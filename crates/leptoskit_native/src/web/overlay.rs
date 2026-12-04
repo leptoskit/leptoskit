@@ -12,7 +12,6 @@
 //! [`NativeEvent::Dismiss`] and decides.
 
 use std::cell::Cell;
-use std::sync::Arc;
 
 use leptos::ev;
 use leptos::html;
@@ -20,9 +19,8 @@ use leptos::prelude::*;
 use leptos::tachys::html::attribute::Attribute;
 use wasm_bindgen::JsCast;
 
-use super::Handlers;
-use super::dispatch;
 use super::keyed::Children;
+use super::registry;
 use crate::NativeEvent;
 use crate::NativeKind;
 use crate::Overlay;
@@ -41,22 +39,34 @@ const fn state(open: bool) -> &'static str {
 	if open { OPEN } else { "closed" }
 }
 
-/// The element of a `Modal` or `Popover`, whose own handlers are the last
-/// in `chain`.
+/// The element of a `Modal` or `Popover`.
 pub(super) fn element(
 	kind: NativeKind,
 	overlay: Option<Overlay>,
 	children: Children,
-	chain: &[Handlers],
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
 	let overlay = overlay.unwrap_or_default();
-	let handlers = chain.last().cloned().unwrap_or_default();
 
 	if kind == NativeKind::Modal {
-		modal(overlay, children, handlers, attrs)
+		modal(overlay, children, attrs)
 	} else {
-		popover(overlay, children, handlers, attrs)
+		popover(overlay, children, attrs)
+	}
+}
+
+/// Asks the app to dismiss the overlay `event` is on: its own handlers hear
+/// it, or the nearest ancestor's when it has none.
+fn dismiss(event: &web_sys::Event) {
+	let Some(element) = event
+		.current_target()
+		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+	else {
+		return;
+	};
+
+	if let Some((handlers, owner)) = registry::nearest(&element) {
+		registry::run(&handlers, owner, &NativeEvent::Dismiss, Some(event));
 	}
 }
 
@@ -65,17 +75,8 @@ pub(super) fn element(
 /// A server writes `<dialog open>` for a modal that starts open, so it is
 /// on screen before any script runs. The browser's own client never writes
 /// `open`: `showModal()` and `close()` own that attribute.
-fn modal(
-	overlay: Overlay,
-	children: Children,
-	handlers: Handlers,
-	attrs: impl Attribute + 'static,
-) -> AnyView {
+fn modal(overlay: Overlay, children: Children, attrs: impl Attribute + 'static) -> AnyView {
 	RENDERED.set(true);
-
-	let cancel = Arc::clone(&handlers);
-	let close = Arc::clone(&handlers);
-	let backdrop = handlers;
 
 	html::dialog()
 		.attr(MODAL, state(overlay.open))
@@ -88,13 +89,13 @@ fn modal(
 		// closes it.
 		.on(ev::Custom::<web_sys::Event>::new("cancel"), move |event| {
 			event.prevent_default();
-			dispatch(&cancel, &NativeEvent::Dismiss, &event);
+			dismiss(&event);
 		})
 		// A browser closes a dialog whose `cancel` was refused twice in a
 		// row. The app hears that as one more request to dismiss.
 		.on(ev::close, move |event| {
 			if closed_by_browser(&event, MODAL) {
-				dispatch(&close, &NativeEvent::Dismiss, &event);
+				dismiss(&event);
 			}
 		})
 		// Tab past the last control comes back to the first, and Shift+Tab
@@ -109,7 +110,7 @@ fn modal(
 		// not on something inside it, is a press on the backdrop.
 		.on(ev::click, move |event| {
 			if event.target() == event.current_target() {
-				dispatch(&backdrop, &NativeEvent::Dismiss, &event);
+				dismiss(&event);
 			}
 		})
 		.child(children)
@@ -119,12 +120,7 @@ fn modal(
 
 /// An element with `popover="auto"`, which the browser closes on Escape or a
 /// press outside it. The app hears either as a request to dismiss.
-fn popover(
-	overlay: Overlay,
-	children: Children,
-	handlers: Handlers,
-	attrs: impl Attribute + 'static,
-) -> AnyView {
+fn popover(overlay: Overlay, children: Children, attrs: impl Attribute + 'static) -> AnyView {
 	RENDERED.set(true);
 
 	html::div()
@@ -135,7 +131,7 @@ fn popover(
 		.attr("data-lk-initial-focus", overlay.initial_focus)
 		.on(ev::toggle, move |event| {
 			if closed_by_browser(&event, POPOVER) {
-				dispatch(&handlers, &NativeEvent::Dismiss, &event);
+				dismiss(&event);
 			}
 		})
 		.child(children)

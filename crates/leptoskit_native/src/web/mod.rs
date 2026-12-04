@@ -43,6 +43,7 @@ mod labels;
 mod listen;
 mod motion;
 mod overlay;
+mod registry;
 #[cfg(feature = "rive")]
 mod rive;
 mod semantics;
@@ -318,7 +319,6 @@ pub fn render(mut element: Element) -> AnyView {
 			radios: scan.radios,
 			..Inherited::ROOT
 		},
-		&[],
 		&mut sheets,
 		&NodePath::root(),
 		&labels,
@@ -675,8 +675,6 @@ struct NodeParts {
 	/// The target of a pressable that renders as a link.
 	href: Option<String>,
 	label: Option<String>,
-	/// The handlers of this node and its ancestors, innermost last.
-	chain: Vec<Handlers>,
 }
 
 /// What a node takes from its parent while rendering.
@@ -728,7 +726,6 @@ fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
 fn render_node(
 	mut element: Element,
 	inherited: Inherited,
-	ancestors: &[Handlers],
 	sheets: &mut BTreeMap<String, String>,
 	path: &NodePath,
 	labels: &labels::Labels,
@@ -838,13 +835,6 @@ fn render_node(
 		.unwrap_or_default();
 	let handlers: Option<Handlers> =
 		(!element.handlers().is_empty()).then(|| element.handlers().to_vec().into());
-	let owned_chain: Option<Vec<Handlers>> = handlers.as_ref().map(|current| {
-		let mut chain = Vec::with_capacity(ancestors.len() + 1);
-		chain.extend_from_slice(ancestors);
-		chain.push(Arc::clone(current));
-		chain
-	});
-	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
 	let kind = element.kind;
 	let mut props = element.props;
 	let id = props.id.take();
@@ -928,7 +918,7 @@ fn render_node(
 					stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
 					radios: false,
 				};
-				render_node(child, inherited, chain_slice, sheets, &child_path, labels)
+				render_node(child, inherited, sheets, &child_path, labels)
 			})
 			.collect::<Vec<_>>()
 	};
@@ -945,7 +935,7 @@ fn render_node(
 				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
 				radios: false,
 			};
-			render_node(child, inherited, chain_slice, sheets, path, labels)
+			render_node(child, inherited, sheets, path, labels)
 		})
 		.collect::<Vec<_>>();
 	let children = keyed::Children::new(slots, children, recycle);
@@ -955,31 +945,6 @@ fn render_node(
 	let reveal = props.reveal.map(reveal_target);
 	// Every sheet is in by now: the children's were added above.
 	let render_scope = root.then(|| render_root_scope(sheets));
-	let scroll_chain = chain_slice
-		.iter()
-		.any(|group| {
-			group
-				.iter()
-				.any(|entry| entry.event == NativeEventSlot::Scroll)
-		})
-		.then(|| chain_slice.to_vec());
-	let needs_chain = matches!(
-		kind,
-		NativeKind::TextInput
-			| NativeKind::TextArea
-			| NativeKind::PasswordInput
-			| NativeKind::Switch
-			| NativeKind::Checkbox
-			| NativeKind::Radio
-			| NativeKind::Slider
-			| NativeKind::Modal
-			| NativeKind::Popover
-	);
-	let control_chain = if needs_chain {
-		owned_chain.unwrap_or_else(|| ancestors.to_vec())
-	} else {
-		Vec::new()
-	};
 
 	let attrs = (
 		custom_attribute("data-lk-root", render_scope),
@@ -1017,7 +982,7 @@ fn render_node(
 			hidden || decorative,
 			custom_control,
 		),
-		listeners(handlers, scroll_chain, link, custom_control),
+		listeners(handlers, link, custom_control),
 	);
 	let node = typed_element(
 		NodeParts {
@@ -1030,7 +995,6 @@ fn render_node(
 			enabled,
 			href,
 			label,
-			chain: control_chain,
 		},
 		attrs,
 	);
@@ -1038,11 +1002,12 @@ fn render_node(
 	if root {
 		node.directive(
 			|element: web_sys::Element, radios: bool| {
-				// A rebuilt root keeps its scope and its touch listener, so
-				// only new radios need naming.
+				// A rebuilt root keeps its scope and its listeners, so only
+				// new radios need naming.
 				if radios || !element.has_attribute(controls::RADIO_SCOPE) {
 					controls::scope_root(&element);
 					controls::enable_touch_active(&element);
+					listen_for_scroll(&element);
 				}
 			},
 			radios,
@@ -1267,15 +1232,10 @@ fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
 }
 
 /// The DOM listeners a node carries, attached only for event slots the node
-/// (or its scroll ancestor chain) actually handles. Each stays attached while
-/// the node is rebuilt and calls the handlers of the latest render
-/// ([`listen`]).
-fn listeners(
-	handlers: Option<Handlers>,
-	scroll_chain: Option<Vec<Handlers>>,
-	link: bool,
-	custom_control: bool,
-) -> impl Attribute {
+/// handles, and the record of its handlers that scrolls and control changes
+/// below it find ([`registry`]). Each listener stays attached while the node
+/// is rebuilt and calls the handlers of the latest render ([`listen`]).
+fn listeners(handlers: Option<Handlers>, link: bool, custom_control: bool) -> impl Attribute {
 	let (has_press, listens_for_keys, has_submit, has_focus, has_blur) = match &handlers {
 		Some(handlers) => {
 			let mut press = false;
@@ -1353,7 +1313,7 @@ fn listeners(
 	};
 
 	let focusout = if has_blur {
-		let blur = handlers.expect("blur handler present");
+		let blur = Arc::clone(handlers.as_ref().expect("blur handler present"));
 		Either::Left(listen::listen("focusout", move |event| {
 			if !controls::interactive(&event) {
 				return;
@@ -1365,14 +1325,13 @@ fn listeners(
 		Either::Right(())
 	};
 
-	let scroll = match scroll_chain {
-		Some(scroll_chain) => Either::Left(listen::listen("scroll", move |event| {
-			on_scroll(&scroll_chain, &event);
-		})),
-		None => Either::Right(()),
-	};
-
-	(click, keydown, focusin, focusout, scroll)
+	(
+		registry::register(handlers),
+		click,
+		keydown,
+		focusin,
+		focusout,
+	)
 }
 
 /// The DOM element for a node's kind, with the shared attributes added.
@@ -1648,7 +1607,6 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 		enabled,
 		href,
 		label,
-		chain,
 	} = parts;
 
 	match kind {
@@ -1713,7 +1671,7 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 		NativeKind::LivePhoto => live_photo_element(props.live_photo, attrs),
 		NativeKind::CanvistEditor => canvist_editor_element(props, attrs),
 		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
-			text_input(kind, props, text, enabled, chain, attrs)
+			text_input(kind, props, text, enabled, attrs)
 		}
 		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => controls::toggle(
 			props.checked.unwrap_or(false),
@@ -1727,12 +1685,11 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 				None
 			},
 			kind == NativeKind::Switch,
-			chain,
 		)
 		.add_any_attr(attrs)
 		.into_any(),
 
-		NativeKind::Slider => controls::slider(props.slider.unwrap_or_default(), enabled, chain)
+		NativeKind::Slider => controls::slider(props.slider.unwrap_or_default(), enabled)
 			.add_any_attr(attrs)
 			.into_any(),
 		NativeKind::LinearProgressIndicator => {
@@ -1747,13 +1704,9 @@ fn typed_element(parts: NodeParts, attrs: impl Attribute + 'static) -> AnyView {
 			.child(vector::svg(props.drawing.as_ref()))
 			.add_any_attr(attrs)
 			.into_any(),
-		NativeKind::Modal | NativeKind::Popover => overlay::element(
-			kind,
-			props.rare.into_props().overlay,
-			children,
-			&chain,
-			attrs,
-		),
+		NativeKind::Modal | NativeKind::Popover => {
+			overlay::element(kind, props.rare.into_props().overlay, children, attrs)
+		}
 		NativeKind::Custom(name) => {
 			panic!(
 				"leptoskit web renderer does not support platform-specific Custom widget `{name}`"
@@ -1769,11 +1722,10 @@ fn text_input(
 	props: NativeProps,
 	text: String,
 	enabled: bool,
-	chain: Vec<Handlers>,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
 	if kind == NativeKind::TextArea {
-		return text_area(props, text, enabled, chain, attrs);
+		return text_area(props, text, enabled, attrs);
 	}
 
 	// A date or time field's bounds go to the browser's picker. A password
@@ -1844,8 +1796,8 @@ fn text_input(
 		.value(value.clone())
 		.attr("data-lk-value", value)
 		.directive(controls::restore_input, ())
-		.add_any_attr(listen::listen("input", move |event| {
-			controls::text_event(&event, &chain);
+		.add_any_attr(listen::listen("input", |event| {
+			controls::text_event(&event);
 		}))
 		.add_any_attr(attrs)
 		.into_any()
@@ -1857,7 +1809,6 @@ fn text_area(
 	props: NativeProps,
 	text: String,
 	enabled: bool,
-	chain: Vec<Handlers>,
 	attrs: impl Attribute + 'static,
 ) -> AnyView {
 	let rare = props.rare.into_props();
@@ -1881,8 +1832,8 @@ fn text_area(
 		.prop("value", value.clone())
 		.attr("data-lk-value", value.clone())
 		.directive(controls::restore_input, ())
-		.add_any_attr(listen::listen("input", move |event| {
-			controls::text_event(&event, &chain);
+		.add_any_attr(listen::listen("input", |event| {
+			controls::text_event(&event);
 		}))
 		.child(value)
 		.add_any_attr(attrs)
@@ -1911,31 +1862,69 @@ fn activity_indicator(running: bool, attrs: impl Attribute + 'static) -> AnyView
 		.into_any()
 }
 
-/// Mirrors `NativeSurface`: invoke every matching handler on the current node.
-/// Browser scroll does not bubble, so walk the native ancestor chain.
-fn on_scroll(scroll_chain: &[Handlers], event: &web_sys::Event) {
-	if !controls::interactive(event) {
+/// Hears every scroll under a render root. A scroll does not bubble, but the
+/// root hears it on the way down, and sends it to the handlers of the node
+/// that scrolled and then of each ancestor, as `NativeSurface` does.
+fn listen_for_scroll(root: &web_sys::Element) {
+	#[cfg(target_arch = "wasm32")]
+	{
+		thread_local! {
+			/// One function for every root, so adding it again does nothing.
+			static LISTENER: wasm_bindgen::closure::Closure<dyn Fn(web_sys::Event)> =
+				wasm_bindgen::closure::Closure::new(|event: web_sys::Event| on_scroll(&event));
+		}
+
+		let options = web_sys::AddEventListenerOptions::new();
+		options.set_capture(true);
+		options.set_passive(true);
+		LISTENER.with(|listener| {
+			let _ = root.add_event_listener_with_callback_and_add_event_listener_options(
+				"scroll",
+				listener.as_ref().unchecked_ref(),
+				&options,
+			);
+		});
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	let _ = root;
+}
+
+/// Sends a scroll under a render root to the nodes that hear it: only a
+/// node's own scroll, not one inside content the app placed in it from
+/// elsewhere, and only once, at the root nearest it.
+#[cfg(target_arch = "wasm32")]
+fn on_scroll(event: &web_sys::Event) {
+	let Some(target) = event
+		.target()
+		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+	else {
+		return;
+	};
+
+	if !target.has_attribute("data-lk-style") {
 		return;
 	}
 
-	let target = event
-		.target()
-		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-		.expect("scroll events from leptoskit controls target DOM elements");
+	let root = target.closest("[data-lk-root]").ok().flatten();
+	let here = event.current_target();
+	if root.as_ref().map(AsRef::<wasm_bindgen::JsValue>::as_ref)
+		!= here.as_ref().map(AsRef::<wasm_bindgen::JsValue>::as_ref)
+	{
+		return;
+	}
+
+	if !controls::visible(&target) {
+		return;
+	}
+
 	let native = NativeEvent::Scroll {
 		offset_x: target.scroll_left() as f32,
 		offset_y: target.scroll_top() as f32,
 	};
-
-	// Browser scroll does not bubble, so walk the native ancestor
-	// chain.
-	for handlers in scroll_chain.iter().rev() {
-		if dispatch(handlers, &native, event) == EventOutcome::Handled {
-			break;
-		}
-	}
-
-	event.stop_propagation();
+	// The root hears the scroll before the node that scrolled, so the
+	// event goes on to anything else listening there.
+	registry::bubble(&target, &native, None);
 }
 
 /// Key handlers hear every key inside them, typing included, before the
@@ -2010,16 +1999,24 @@ fn dispatch(
 	native: &NativeEvent,
 	event: &web_sys::Event,
 ) -> EventOutcome {
+	let outcome = run(handlers, native);
+
+	if outcome == EventOutcome::Handled {
+		event.stop_propagation();
+	}
+
+	outcome
+}
+
+/// Runs every handler that matches `native`: handled when any one handles
+/// it.
+fn run(handlers: &[HandlerEntry], native: &NativeEvent) -> EventOutcome {
 	let mut outcome = EventOutcome::Unhandled;
 
 	for entry in handlers {
 		if entry.event.matches(native) && (entry.handler)(native) == EventOutcome::Handled {
 			outcome = EventOutcome::Handled;
 		}
-	}
-
-	if outcome == EventOutcome::Handled {
-		event.stop_propagation();
 	}
 
 	outcome
