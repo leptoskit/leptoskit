@@ -1,5 +1,7 @@
 //! Sessions: starting them, recognizing their tokens, and ending them.
 
+use std::net::IpAddr;
+
 use chrono::TimeDelta;
 use leptoskit_db::Connection;
 use leptoskit_db::Id;
@@ -13,6 +15,7 @@ use crate::Auth;
 use crate::AuthError;
 use crate::Device;
 use crate::DeviceKind;
+use crate::Event;
 use crate::EventKind;
 use crate::NewSession;
 use crate::Place;
@@ -38,6 +41,10 @@ const SEEN_PRECISION: TimeDelta = TimeDelta::minutes(1);
 /// this, it means someone else holds a copy, and the session ends.
 const REFRESH_GRACE: TimeDelta = TimeDelta::seconds(30);
 
+/// How many of an account's latest sessions, and of its latest sign-ins,
+/// say which devices and networks it knows.
+const FAMILIAR_SESSIONS: u64 = 200;
+
 /// A live session, as [`Auth::resolve_session`] found it.
 pub(crate) struct Resolved {
 	/// Who it signs in.
@@ -59,6 +66,9 @@ pub struct SignIn {
 	pub session: Session,
 	/// Whether the account was created by this sign-in.
 	pub signed_up: bool,
+	/// A browser's device key, to keep in its device cookie: the one it
+	/// sent, or a new one for a browser signing in here for the first time.
+	pub device_key: Option<SessionToken>,
 }
 
 impl SignIn {
@@ -268,6 +278,7 @@ impl Auth {
 			refresh: Some(refresh),
 			session: Session::get(tx, session.id).await?,
 			signed_up: false,
+			device_key: None,
 		}))
 	}
 
@@ -402,7 +413,7 @@ impl Auth {
 				return Err(AuthError::SignedOut);
 			}
 
-			self.start_session(
+			self.open_session(
 				&tx,
 				me.account,
 				me.aal,
@@ -429,8 +440,137 @@ impl Auth {
 	}
 
 	/// Starts a session for `account`, inside the transaction that signed
-	/// it in.
+	/// it in. A browser signing in here for the first time gets its device
+	/// key, and a sign-in from a new device on a new network emails the
+	/// account.
 	pub(crate) async fn start_session(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		aal: Aal,
+		authenticated_at: Timestamp,
+		mfa_at: Option<Timestamp>,
+		request: &RequestInfo,
+	) -> Result<SignIn> {
+		let keyed;
+		let request = if request.transport == Transport::Cookie && request.device_key.is_none() {
+			keyed = RequestInfo {
+				device_key: Some(SessionToken::generate()?),
+				..request.clone()
+			};
+			&keyed
+		} else {
+			request
+		};
+		let unfamiliar =
+			self.inner.new_sign_in_notices && self.unfamiliar(connection, account, request).await?;
+		let mut sign_in = self
+			.open_session(connection, account, aal, authenticated_at, mfa_at, request)
+			.await?;
+
+		if request.transport == Transport::Cookie {
+			sign_in.device_key.clone_from(&request.device_key);
+		}
+
+		if unfamiliar {
+			self.notice_new_sign_in(connection, account, request)
+				.await?;
+		}
+
+		Ok(sign_in)
+	}
+
+	/// Whether `request` comes from a device `account` hasn't signed in
+	/// from, on a network it hasn't used: no earlier session has its device
+	/// key (or, for a native app, its name and `User-Agent`), and none was
+	/// used from the same network or city. An account's first sign-in, and
+	/// one whose sessions all predate the noting of addresses, is never
+	/// unfamiliar, nor is a request whose address isn't known.
+	async fn unfamiliar(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<bool> {
+		let Some(ip) = request.ip else {
+			return Ok(false);
+		};
+		let earlier = Session::query()
+			.filter(|session| session.account_id.eq(account))
+			.order_by(|session| session.created_at.desc())
+			.limit(FAMILIAR_SESSIONS)
+			.all(connection)
+			.await?;
+
+		if earlier.iter().all(|session| session.ip_address.is_none()) {
+			return Ok(false);
+		}
+
+		let device_hash = request.device_key.as_ref().map(SessionToken::hash);
+		let agent = request.user_agent_text();
+		let label = request.device();
+		let known_device = earlier.iter().any(|session| match &device_hash {
+			Some(hash) => session.device_hash.as_ref() == Some(hash),
+			None => {
+				session.device_hash.is_none()
+					&& session.user_agent == agent
+					&& session.device == label
+			}
+		});
+
+		if known_device {
+			return Ok(false);
+		}
+
+		// Sessions note only the address they were last used from, so the
+		// sign-ins' own addresses fill in the rest.
+		let signed_in_from = Event::query()
+			.filter(|event| event.account_id.eq(account) & event.kind.eq(EventKind::SignedIn))
+			.order_by(|event| event.created_at.desc())
+			.limit(FAMILIAR_SESSIONS)
+			.all(connection)
+			.await?;
+		let addresses = earlier
+			.iter()
+			.filter_map(|session| session.ip_address.as_deref())
+			.chain(
+				signed_in_from
+					.iter()
+					.filter_map(|event| event.ip.as_deref()),
+			)
+			.filter_map(|address| address.parse::<IpAddr>().ok());
+		let known_network = addresses
+			.into_iter()
+			.any(|address| same_network(address, ip))
+			|| request.place.as_ref().is_some_and(|place| {
+				place.city.is_some()
+					&& earlier.iter().any(|session| {
+						session.city == place.city && session.country == place.country
+					})
+			});
+
+		Ok(!known_network)
+	}
+
+	/// Emails `account` about a sign-in from a device and network it hasn't
+	/// used. Best effort, like the other notices.
+	async fn notice_new_sign_in(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<()> {
+		let Some(to) = crate::mfa::primary_email(connection, account).await? else {
+			return Ok(());
+		};
+		let (title, text) = new_sign_in_words(&self.inner.app_name, request, leptoskit_db::now());
+		self.notify_address(to, &title, &text).await;
+		Ok(())
+	}
+
+	/// Opens a session for `account`: the row, and the tokens the device
+	/// keeps.
+	pub(crate) async fn open_session(
 		&self,
 		connection: &impl Connection,
 		account: Id<Account>,
@@ -472,6 +612,7 @@ impl Auth {
 				.place
 				.as_ref()
 				.and_then(|place| place.country.clone()),
+			device_hash: request.device_key.as_ref().map(SessionToken::hash),
 			revoked_at: None,
 		}
 		.insert(connection)
@@ -482,6 +623,7 @@ impl Auth {
 			refresh,
 			session,
 			signed_up: false,
+			device_key: None,
 		})
 	}
 
@@ -550,6 +692,57 @@ impl Auth {
 	pub(crate) fn access(&self) -> Result<TimeDelta> {
 		lifetime(self.inner.sessions.access)
 	}
+}
+
+/// Whether `a` and `b` are on the same network, as far as an address
+/// says: the same /24 for IPv4, and the same /48, a site's usual
+/// allocation, for IPv6.
+fn same_network(a: IpAddr, b: IpAddr) -> bool {
+	match (a.to_canonical(), b.to_canonical()) {
+		(IpAddr::V4(a), IpAddr::V4(b)) => a.octets()[..3] == b.octets()[..3],
+		(IpAddr::V6(a), IpAddr::V6(b)) => a.segments()[..3] == b.segments()[..3],
+		_ => false,
+	}
+}
+
+/// The title and text of the email about a sign-in from a new device, at
+/// `at`.
+fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+	let agent = Agent::parse(request.user_agent.as_deref().unwrap_or_default());
+	let device = match (agent.browser, agent.version.as_deref(), agent.os) {
+		_ if request.transport == Transport::Bearer => request.device(),
+		(Some(browser), Some(version), Some(os)) => {
+			let major = version.split('.').next().unwrap_or(version);
+			format!("{browser} {major} on {os}")
+		}
+		_ => request.device(),
+	};
+	let place = request
+		.place
+		.as_ref()
+		.map(|place| {
+			[place.city.as_deref(), place.country.as_deref()]
+				.into_iter()
+				.flatten()
+				.collect::<Vec<_>>()
+				.join(", ")
+		})
+		.filter(|place| !place.is_empty());
+	let from = match (place, request.ip_text()) {
+		(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
+		(Some(place), None) => format!(" near {place}"),
+		(None, Some(ip)) => format!(" at IP address {ip}"),
+		(None, None) => String::new(),
+	};
+	let title = format!("New sign-in from {device}");
+	let text = format!(
+		"Your {app} account was just signed in to from {device}{from}, on {} UTC. If this was \
+		 you, there's nothing to do. If it wasn't, sign that device out from your list of \
+		 devices, and check that only you can read your email.",
+		at.format("%-d %B %Y at %H:%M")
+	);
+
+	(title, text)
 }
 
 /// `update`, noting whatever about `request` differs from what `session`
@@ -655,6 +848,57 @@ mod tests {
 	use crate::Keys;
 	use crate::Mailbox;
 	use crate::NewAccount;
+
+	#[test]
+	fn networks_are_a_v4_slash_24_or_a_v6_slash_48() {
+		let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+
+		assert!(same_network(ip("203.0.113.9"), ip("203.0.113.200")));
+		assert!(!same_network(ip("203.0.113.9"), ip("203.0.114.9")));
+		assert!(same_network(ip("2001:db8:1::1"), ip("2001:db8:1:ff::2")));
+		assert!(!same_network(ip("2001:db8:1::1"), ip("2001:db8:2::1")));
+		// An IPv4 address written as IPv6 is still IPv4.
+		assert!(same_network(ip("::ffff:203.0.113.9"), ip("203.0.113.10")));
+		assert!(!same_network(ip("203.0.113.9"), ip("2001:db8:1::1")));
+	}
+
+	#[test]
+	fn the_new_sign_in_email_says_what_and_where() {
+		let at = Timestamp::from_timestamp(1_796_373_060, 0).unwrap();
+		let browser = RequestInfo {
+			ip: Some("203.0.113.9".parse().unwrap()),
+			user_agent: Some(
+				"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+				 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.86"
+					.into(),
+			),
+			place: Place::new(Some("Lagos"), Some("NG")),
+			..RequestInfo::default()
+		};
+		let (title, text) = new_sign_in_words("Notes", &browser, at);
+		assert_eq!(title, "New sign-in from Edge 131 on Windows");
+		assert!(
+			text.starts_with(
+				"Your Notes account was just signed in to from Edge 131 on Windows near Lagos, \
+				 NG (203.0.113.9), on 4 December 2026 at 08:31 UTC."
+			),
+			"{text}"
+		);
+
+		let app = RequestInfo {
+			ip: Some("203.0.113.9".parse().unwrap()),
+			user_agent: Some("Notes/1.0 (iPhone; iOS 18.0)".into()),
+			transport: Transport::Bearer,
+			device_name: Some("Ada's iPhone".into()),
+			..RequestInfo::default()
+		};
+		let (title, text) = new_sign_in_words("Notes", &app, at);
+		assert_eq!(title, "New sign-in from Ada's iPhone");
+		assert!(
+			text.contains("from Ada's iPhone at IP address 203.0.113.9,"),
+			"{text}"
+		);
+	}
 
 	#[tokio::test]
 	async fn using_a_session_extends_it_at_most_once_a_minute() {
@@ -791,7 +1035,7 @@ mod tests {
 			.await
 			.unwrap();
 		assert!(session.revoked_at.is_some());
-		let events = crate::Event::query().all(&db.system("test")).await.unwrap();
+		let events = Event::query().all(&db.system("test")).await.unwrap();
 		assert_eq!(
 			events.last().map(|event| event.kind),
 			Some(EventKind::RefreshReused)
@@ -819,7 +1063,7 @@ mod tests {
 			.await
 			.unwrap();
 		assert!(session.revoked_at.is_some());
-		let events = crate::Event::query().all(&db.system("test")).await.unwrap();
+		let events = Event::query().all(&db.system("test")).await.unwrap();
 		assert_eq!(
 			events.last().map(|event| event.kind),
 			Some(EventKind::RefreshReused)

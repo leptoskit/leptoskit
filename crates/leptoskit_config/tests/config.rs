@@ -1285,6 +1285,9 @@ fn the_auth_table_names_secrets_by_variable() {
 		auth.location_headers,
 		Some(leptoskit_config::AuthLocationHeaders::Cloudflare)
 	);
+	assert!(auth.new_sign_in_email, "on unless turned off");
+	let quiet = load("auth_quiet", "[auth]\nnew_sign_in_email = false\n").expect("load");
+	assert!(!quiet.auth.expect("auth").new_sign_in_email);
 	let unknown = load("auth_edge", "[auth]\nlocation_headers = \"akamai\"\n");
 	assert!(unknown.is_err(), "only known edges are read");
 

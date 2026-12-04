@@ -114,6 +114,11 @@ pub struct Session {
 	/// That address's country, as its ISO 3166-1 alpha-2 code.
 	#[db(max_len = 2, private)]
 	pub country: Option<String>,
+	/// The browser's device key, which it keeps in a cookie across its
+	/// sign-ins, so a new browser can be told from one that signed in
+	/// before. `None` for a native app.
+	#[db(secret)]
+	pub device_hash: Option<Vec<u8>>,
 	/// When it was signed out or revoked.
 	pub revoked_at: Option<Timestamp>,
 	#[db(created_at)]
