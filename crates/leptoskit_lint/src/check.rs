@@ -53,7 +53,6 @@ pub const BUILT_IN_COMPONENTS: &[&str] = &[
 	"PasswordInput",
 	"Popover",
 	"Pressable",
-	"QueryClientProvider",
 	"Radio",
 	"Rive",
 	"Row",
