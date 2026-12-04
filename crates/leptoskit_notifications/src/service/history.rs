@@ -114,7 +114,8 @@ pub(crate) fn count_read(dialect: leptoskit_db::Dialect, filter: &SendFilter) ->
 
 	Statement::new(
 		format!(
-			"SELECT count(*) FROM (SELECT 1 FROM \"sends\" WHERE {} LIMIT {}) AS capped",
+			"SELECT count(*) FROM (SELECT 1 FROM \"notification_sends\" WHERE {} LIMIT {}) AS \
+			 capped",
 			clauses.join(" AND "),
 			super::placeholder(dialect, args.len())
 		),
@@ -153,7 +154,7 @@ pub(crate) fn inbox_counts_read(dialect: leptoskit_db::Dialect, keys: &[String])
 	Statement::new(
 		format!(
 			"SELECT \"send_key\", count(*), count(\"read_at\"), count(\"opened_at\"), \
-			 count(\"dismissed_at\"), count(\"cancelled_at\") FROM \"notifications\" WHERE \
+			 count(\"dismissed_at\"), count(\"cancelled_at\") FROM \"notification_messages\" WHERE \
 			 \"send_key\" IN ({}) GROUP BY \"send_key\"",
 			placeholders.join(", ")
 		),
@@ -392,8 +393,8 @@ pub(crate) fn reads_by_hour_read(dialect: leptoskit_db::Dialect, send_key: &str)
 
 	Statement::new(
 		format!(
-			"SELECT {hour} AS \"hour\", count(*) FROM \"notifications\" WHERE \"send_key\" = {} \
-			 AND \"read_at\" IS NOT NULL GROUP BY 1 ORDER BY 1 ASC LIMIT {MAX_REPORT_HOURS}",
+			"SELECT {hour} AS \"hour\", count(*) FROM \"notification_messages\" WHERE \"send_key\" \
+			 = {} AND \"read_at\" IS NOT NULL GROUP BY 1 ORDER BY 1 ASC LIMIT {MAX_REPORT_HOURS}",
 			super::placeholder(dialect, 1)
 		),
 		vec![leptoskit_db::Value::Text(send_key.to_owned())],

@@ -634,6 +634,277 @@ async fn rolling_message_options_back_hides_data_messages(engine: &Engine, db: &
 	assert_eq!(int(&kept[0][0]), 2, "earlier cancellations are untouched");
 }
 
+/// The four tables that had no prefix, each under its old name and the
+/// name `prefix_notification_tables` gives it.
+const PREFIXED: [(&str, &str); 4] = [
+	("notifications", "notification_messages"),
+	("sends", "notification_sends"),
+	("wakes", "notification_wakes"),
+	("category_preferences", "notification_category_preferences"),
+];
+
+/// How many rows `table` holds, or `None` when there is no such table.
+async fn count_rows(db: &Db, table: &str) -> Option<i64> {
+	db.fetch(Statement {
+		sql: format!("SELECT count(*) FROM \"{table}\""),
+		args: Vec::new(),
+	})
+	.await
+	.ok()
+	.map(|rows| int(&rows[0][0]))
+}
+
+/// The text in the first column of the first row `sql` reads.
+async fn text(db: &Db, sql: impl Into<String>) -> String {
+	match &run(db, sql).await[0][0] {
+		Value::Text(text) => text.clone(),
+		other => panic!("expected text, found {other:?}"),
+	}
+}
+
+/// The table the newest live change names: the live triggers write the
+/// table's name into the change, and a subscriber's read set matches on
+/// it, so a trigger that kept the old name would wake nobody.
+async fn last_live_change(engine: &Engine, db: &Db) -> String {
+	let changes = match engine.dialect {
+		Dialect::Sqlite => "\"live_changes\"",
+		Dialect::Postgres => "live.changes",
+	};
+
+	text(
+		db,
+		format!("SELECT table_name FROM {changes} ORDER BY seq DESC LIMIT 1"),
+	)
+	.await
+}
+
+/// How many rows [`seed_unprefixed`] writes to each table of [`PREFIXED`].
+const SEEDED: [i64; 4] = [2, 1, 1, 1];
+
+/// The SQL spelling of a boolean on `dialect`.
+fn boolean(dialect: Dialect, value: bool) -> String {
+	match dialect {
+		Dialect::Sqlite => i32::from(value).to_string(),
+		Dialect::Postgres => value.to_string(),
+	}
+}
+
+/// Rows in each of the four tables under their old names, inserted by SQL
+/// the way an older service's own writes would have left them.
+async fn seed_unprefixed(dialect: Dialect, db: &Db) {
+	let sql = Sql(dialect);
+	let at = sql.timestamp(&day(3));
+	let statements = [
+		format!(
+			"INSERT INTO notifications (id, send_key, person, category, title, body, data, \
+			 visible_at, read_at, created_at) VALUES ({}, 'kept', {}, 'news', 'Kept', 'Still \
+			 here', '{{}}', {at}, {at}, {at})",
+			sql.new_id(),
+			sql.uuid(person(1)),
+		),
+		format!(
+			"INSERT INTO notifications (id, send_key, person, category, title, body, data, \
+			 visible_at, created_at) VALUES ({}, 'kept', {}, 'news', 'Kept', '', '{{}}', {at}, \
+			 {at})",
+			sql.new_id(),
+			sql.uuid(person(2)),
+		),
+		format!(
+			"INSERT INTO sends (idempotency_key, intent, delivered, skipped_opted_out, \
+			 created_at, label, category) VALUES ('kept', '{}', 2, 1, {at}, 'spring', 'news')",
+			"a".repeat(64)
+		),
+		format!(
+			"INSERT INTO wakes (id, person, woken_at, created_at) VALUES ({}, {}, {at}, {at})",
+			sql.new_id(),
+			sql.uuid(person(1)),
+		),
+		format!(
+			"INSERT INTO category_preferences (id, person, category, opted_out, created_at) \
+			 VALUES ({}, {}, 'news', {}, {at})",
+			sql.new_id(),
+			sql.uuid(person(3)),
+			boolean(dialect, true),
+		),
+	];
+
+	for statement in statements {
+		run(db, statement).await;
+	}
+}
+
+/// Every seeded row is in its table under the new names when `renamed`,
+/// or under the old ones when not, and the other names are gone.
+async fn assert_seeded_rows_under(db: &Db, renamed: bool, context: &str) {
+	for ((old, new), rows) in PREFIXED.into_iter().zip(SEEDED) {
+		let (holds, gone) = if renamed { (new, old) } else { (old, new) };
+
+		assert_eq!(
+			count_rows(db, holds).await,
+			Some(rows),
+			"{context}: the rows are in `{holds}`"
+		);
+		assert_eq!(
+			count_rows(db, gone).await,
+			None,
+			"{context}: `{gone}` is gone"
+		);
+	}
+}
+
+/// The seeded rows kept their values under the new names, and the unique
+/// constraints came along: a second copy of a send for the same person, or
+/// a second wake row, is still refused.
+async fn assert_values_and_constraints_kept(dialect: Dialect, db: &Db) {
+	let sql = Sql(dialect);
+	let at = sql.timestamp(&day(3));
+
+	assert_eq!(
+		text(
+			db,
+			format!(
+				"SELECT body FROM notification_messages WHERE send_key = 'kept' AND person = {} \
+				 AND read_at IS NOT NULL",
+				sql.uuid(person(1))
+			),
+		)
+		.await,
+		"Still here",
+		"a row keeps its values"
+	);
+	assert_eq!(
+		text(
+			db,
+			"SELECT label FROM notification_sends WHERE idempotency_key = 'kept' AND delivered = \
+			 2 AND skipped_opted_out = 1",
+		)
+		.await,
+		"spring"
+	);
+	assert_eq!(
+		int(&run(
+			db,
+			format!(
+				"SELECT count(*) FROM notification_category_preferences WHERE person = {} AND \
+				 opted_out = {}",
+				sql.uuid(person(3)),
+				boolean(dialect, true)
+			),
+		)
+		.await[0][0]),
+		1
+	);
+
+	for duplicate in [
+		format!(
+			"INSERT INTO notification_messages (id, send_key, person, category, title, body, \
+			 data, visible_at, created_at) VALUES ({}, 'kept', {}, 'news', 'Again', '', '{{}}', \
+			 {at}, {at})",
+			sql.new_id(),
+			sql.uuid(person(1)),
+		),
+		format!(
+			"INSERT INTO notification_wakes (id, person, woken_at, created_at) VALUES ({}, {}, \
+			 {at}, {at})",
+			sql.new_id(),
+			sql.uuid(person(1)),
+		),
+	] {
+		let error = db
+			.fetch(Statement {
+				sql: duplicate.clone(),
+				args: Vec::new(),
+			})
+			.await
+			.expect_err("a duplicate is refused");
+		assert!(
+			error.to_string().to_lowercase().contains("unique"),
+			"the unique constraint refuses {duplicate}: {error}"
+		);
+	}
+}
+
+/// Writes to `table`'s row for the first seeded person and answers the
+/// table the live change it made names.
+async fn touch_wake(engine: &Engine, db: &Db, table: &str) -> String {
+	let sql = Sql(engine.dialect);
+
+	run(
+		db,
+		format!(
+			"UPDATE {table} SET woken_at = {} WHERE person = {}",
+			sql.timestamp(&day(4)),
+			sql.uuid(person(1))
+		),
+	)
+	.await;
+
+	last_live_change(engine, db).await
+}
+
+/// A database that already holds rows in `notifications`, `sends`, `wakes`
+/// and `category_preferences` keeps every one of them when
+/// `prefix_notification_tables` renames the tables: the rows, their
+/// values, the unique constraints over them, and the live triggers, which
+/// name the new table. Its rollback puts the rows back under the old
+/// names, and applying it again moves them once more.
+async fn prefixing_the_tables_keeps_their_rows(engine: &Engine, db: &Db) {
+	let sql = Sql(engine.dialect);
+	let migrations = engine.discover();
+	let index = migrations
+		.iter()
+		.position(|migration| migration.name.ends_with("_prefix_notification_tables"))
+		.expect("the registry lists prefix_notification_tables");
+	let through = &migrations[..=index];
+
+	db.migrate(&migrations[..index])
+		.await
+		.expect("the migrations before it apply");
+	seed_unprefixed(engine.dialect, db).await;
+
+	let applied = db
+		.migrate(through)
+		.await
+		.expect("prefix_notification_tables applies over existing rows");
+	assert_eq!(applied, [migrations[index].name.to_string()]);
+	assert_seeded_rows_under(db, true, "after the rename").await;
+	assert_values_and_constraints_kept(engine.dialect, db).await;
+
+	// The live triggers came along, and name the table by its new name.
+	assert_eq!(
+		touch_wake(engine, db, "notification_wakes").await,
+		"notification_wakes"
+	);
+	run(
+		db,
+		format!(
+			"UPDATE notification_messages SET dismissed_at = {} WHERE person = {}",
+			sql.timestamp(&day(4)),
+			sql.uuid(person(2))
+		),
+	)
+	.await;
+	assert_eq!(last_live_change(engine, db).await, "notification_messages");
+
+	// Rolled back, the rows and the triggers are under the old names again.
+	let reversed = db
+		.rollback(through, 1)
+		.await
+		.expect("prefix_notification_tables rolls back over rows");
+	assert_eq!(reversed, [migrations[index].name.to_string()]);
+	assert_seeded_rows_under(db, false, "after the rollback").await;
+	assert_eq!(touch_wake(engine, db, "wakes").await, "wakes");
+
+	db.migrate(through).await.expect("and it applies again");
+	assert_seeded_rows_under(db, true, "applied again").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_prefixing_the_tables_keeps_their_rows() {
+	let engine = sqlite();
+	prefixing_the_tables_keeps_their_rows(&engine, &engine.database().await).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlite_rolling_message_options_back_hides_data_messages() {
 	let engine = sqlite();
@@ -745,6 +1016,15 @@ mod on_postgres {
 			&connect(&postgres).await,
 		)
 		.await;
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn postgres_prefixing_the_tables_keeps_their_rows() {
+		let Some(postgres) = Postgres::start() else {
+			return;
+		};
+
+		prefixing_the_tables_keeps_their_rows(&postgres_engine(), &connect(&postgres).await).await;
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

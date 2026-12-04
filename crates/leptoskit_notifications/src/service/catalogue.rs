@@ -85,11 +85,15 @@ impl Names {
 	}
 
 	/// The categories of the sends in the history and of people's
-	/// preferences, as one list: `sends (category, history_id)` and
-	/// `category_preferences (category, opted_out)`.
+	/// preferences, as one list: `notification_sends (category,
+	/// history_id)` and `notification_category_preferences (category,
+	/// opted_out)`.
 	pub(crate) fn categories() -> Self {
 		Self {
-			sources: vec![("sends", "category"), ("category_preferences", "category")],
+			sources: vec![
+				("notification_sends", "category"),
+				("notification_category_preferences", "category"),
+			],
 			scope: None,
 		}
 	}
@@ -363,7 +367,7 @@ pub(crate) fn attribute_count_read(dialect: Dialect, key: &str, value: Option<&s
 pub(crate) fn opted_out_count_read(dialect: Dialect, category: &str) -> Statement {
 	capped_count_read(
 		dialect,
-		"category_preferences",
+		"notification_category_preferences",
 		&[
 			("category", Value::Text(category.to_owned())),
 			("opted_out", Value::Bool(true)),

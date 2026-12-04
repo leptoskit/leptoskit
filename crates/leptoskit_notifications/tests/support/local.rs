@@ -451,7 +451,7 @@ async fn woken(db: &Db, person: Uuid) -> bool {
 	engine::count(
 		db,
 		&format!(
-			"SELECT count(*) FROM wakes WHERE person = {}",
+			"SELECT count(*) FROM notification_wakes WHERE person = {}",
 			Sql(db.dialect()).uuid(person)
 		),
 	)
@@ -836,7 +836,7 @@ pub async fn bad_variants_and_local_times_are_refused(service: &Service) {
 	assert_eq!(
 		engine::count(
 			&service.db,
-			"SELECT count(*) FROM sends WHERE idempotency_key = 'refused'"
+			"SELECT count(*) FROM notification_sends WHERE idempotency_key = 'refused'"
 		)
 		.await,
 		0,
@@ -1224,7 +1224,7 @@ pub async fn a_fanout_wakes_once_per_batch_and_instant(service: &Service) {
 
 	// The people whose time had passed were woken by their own batch.
 	assert_eq!(
-		engine::count(db, "SELECT count(*) FROM wakes").await,
+		engine::count(db, "SELECT count(*) FROM notification_wakes").await,
 		234,
 		"only the people it is visible to"
 	);
@@ -1234,7 +1234,7 @@ pub async fn a_fanout_wakes_once_per_batch_and_instant(service: &Service) {
 	let jobs = rpc::testing::TestJobs::new(db).service(Some(SERVICE));
 	jobs.run_jobs_until_idle().await;
 	assert_eq!(
-		engine::count(db, "SELECT count(*) FROM wakes").await,
+		engine::count(db, "SELECT count(*) FROM notification_wakes").await,
 		234,
 		"no wake is due yet"
 	);
@@ -1242,7 +1242,7 @@ pub async fn a_fanout_wakes_once_per_batch_and_instant(service: &Service) {
 	jobs.advance(Duration::from_hours(2)).await;
 	jobs.run_jobs_until_idle().await;
 	assert_eq!(
-		engine::count(db, "SELECT count(*) FROM wakes").await,
+		engine::count(db, "SELECT count(*) FROM notification_wakes").await,
 		467,
 		"Tokyo's turn woke Tokyo's people, and nobody else"
 	);
@@ -1250,7 +1250,7 @@ pub async fn a_fanout_wakes_once_per_batch_and_instant(service: &Service) {
 	jobs.advance(Duration::from_hours(10)).await;
 	jobs.run_jobs_until_idle().await;
 	assert_eq!(
-		engine::count(db, "SELECT count(*) FROM wakes").await,
+		engine::count(db, "SELECT count(*) FROM notification_wakes").await,
 		700,
 		"and the default zone's turn woke the rest"
 	);
@@ -1306,8 +1306,8 @@ pub async fn a_large_local_cancel_stops_only_what_is_ahead(service: &Service) {
 	assert_eq!(progress.state, leptoskit_notifications::SendState::Complete);
 	assert_eq!(progress.delivered, 1_300);
 
-	let cancelled_rows =
-		"SELECT count(*) FROM notifications WHERE send_key = 'wide' AND cancelled_at IS NOT NULL";
+	let cancelled_rows = "SELECT count(*) FROM notification_messages WHERE send_key = 'wide' AND \
+		 cancelled_at IS NOT NULL";
 	let cancelled = ok(
 		service,
 		"cancel",

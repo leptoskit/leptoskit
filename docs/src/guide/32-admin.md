@@ -193,7 +193,7 @@ Every card has a mint **Workings** tab that opens the draft's Workings at its ow
 - **Write**: the `SendSpec`, as Rust.
 - **Address**: the `SendTarget`, and which index the service walks to find the audience: a topic's subscribers, when nobody without one of its topics can match, or every person it knows.
 - **Check**: the checks the service makes before it writes anything, the bytes each provider is sent against its limit, and the meter's count.
-- **Fan out**: the one `sends` row the send records, about how many batches of 500 the service walks the audience in, who has a device on each platform, and the jobs that run when it shows and expires.
+- **Fan out**: the one `notification_sends` row the send records, about how many batches of 500 the service walks the audience in, who has a device on each platform, and the jobs that run when it shows and expires.
 - **Deliver**: when it goes, and the `launch_campaign` call the admin makes as your app.
 
 A send's results page has the same five stations, filled with what was sent: the message the service stored, what it was addressed to, what it came to, and the call that made it. A send from your server to named people can't be written whole, since the service keeps how many people it named, not who.
