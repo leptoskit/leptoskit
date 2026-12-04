@@ -88,6 +88,7 @@ url_env = "DATABASE_URL"
 
 [auth]
 keys_env = "AUTH_ENCRYPTION_KEYS"
+new_sign_in_email = true
 idle_days = 14
 absolute_days = 90
 access_minutes = 15
