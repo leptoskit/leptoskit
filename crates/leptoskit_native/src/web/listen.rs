@@ -13,10 +13,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptos::reactive::owner::Owner;
 use leptos::tachys::html::attribute::Attribute;
 use leptos::tachys::html::attribute::NamedAttributeKey;
 use leptos::tachys::html::attribute::NextAttribute;
-use leptos::reactive::owner::Owner;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
