@@ -152,6 +152,12 @@ pub enum AuthError {
 	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER).
 	#[error("we need to check you're a person, not a bot, first")]
 	NotHuman,
+	/// The app's [`AddressRules`](crate::AddressRules) refuse this email
+	/// address: it isn't on the allow list, it's on the block list, it's a
+	/// throwaway one, or it has a `+tag`. The message says which, in
+	/// words.
+	#[error("{0}")]
+	AddressNotAllowed(&'static str),
 	/// A new password breaks a rule.
 	#[error("{0}")]
 	WeakPassword(PasswordProblem),

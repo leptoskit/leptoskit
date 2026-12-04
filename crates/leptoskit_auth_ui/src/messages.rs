@@ -777,6 +777,7 @@ pub trait Messages: Send + Sync + 'static {
 			"disabled" => "This account is disabled.",
 			"locked" => "This account is locked for a while after too many attempts.",
 			"unknown_provider" => "That sign-in isn't set up.",
+			"address_not_allowed" => "That account's email address can't be used here.",
 			_ => "Signing in with that account didn't work. Try again.",
 		}
 		.to_owned()

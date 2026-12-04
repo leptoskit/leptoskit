@@ -654,7 +654,8 @@ pub struct ErrorResponse {
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
-	/// `human_check`, `unsupported`, `forbidden`, `mail`, `sign_up`, or
+	/// `human_check`, `address_not_allowed`, `unsupported`, `forbidden`,
+	/// `mail`, `sign_up`, or
 	/// `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure

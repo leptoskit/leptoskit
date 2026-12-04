@@ -3262,6 +3262,11 @@ pub struct AuthConfig {
 	/// `turnstile` feature.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub human_check: Option<AuthHumanCheckConfig>,
+	/// Which email addresses may be used: only some domains, never some
+	/// others, no throwaway domains, no `+tag` subaddresses. Everything is
+	/// allowed by default.
+	#[serde(skip_serializing_if = "AuthAddressesConfig::is_default")]
+	pub addresses: AuthAddressesConfig,
 	/// The ways people may sign in, when you'd rather they didn't have all
 	/// of them: `email` (emailed codes), `password`, `passkey`, `wallet`,
 	/// or a provider as `<kind>:<id>` or just `<id>`, such as
@@ -3520,6 +3525,68 @@ impl AuthHumanCheckConfig {
 	}
 }
 
+/// Which email addresses may sign up, be sent codes, and be added to
+/// accounts, `[auth.addresses]`. Each entry of `allow` and `block` is a
+/// domain such as `example.com`, every domain under one as
+/// `*.example.com`, or one address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AuthAddressesConfig {
+	/// Only these may be used, when any are named.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub allow: Vec<String>,
+	/// These may never be used, even when `allow` names them.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub block: Vec<String>,
+	/// Refuses the throwaway domains of the bundled
+	/// disposable-email-domains list.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub block_disposable: bool,
+	/// Refuses addresses with a `+tag`, such as `ada+trial2@example.com`.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub block_subaddresses: bool,
+}
+
+impl AuthAddressesConfig {
+	fn is_default(&self) -> bool {
+		*self == Self::default()
+	}
+
+	fn problem(&self) -> Option<String> {
+		self.allow
+			.iter()
+			.chain(&self.block)
+			.find(|entry| !address_rule(entry))
+			.map(|entry| {
+				format!(
+					"auth.addresses entry `{entry}` must be a domain such as \"example.com\", \
+					 \"*.example.com\", or one address"
+				)
+			})
+	}
+}
+
+/// Whether `entry` is a domain, `*.` and a domain, or an address.
+fn address_rule(entry: &str) -> bool {
+	let domain = |text: &str| {
+		text.contains('.')
+			&& !text.starts_with('.')
+			&& !text.ends_with('.')
+			&& text
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+	};
+	let entry = entry.trim();
+
+	match entry.split_once('@') {
+		Some((local, host)) => {
+			!local.is_empty() && !local.contains(char::is_whitespace) && domain(host)
+		}
+		None => domain(entry.strip_prefix("*.").unwrap_or(entry)),
+	}
+}
+
 /// A bot check leptoskit knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3754,6 +3821,7 @@ impl Default for AuthConfig {
 			idp: None,
 			passwords: AuthPasswordsConfig::default(),
 			human_check: None,
+			addresses: AuthAddressesConfig::default(),
 			methods: None,
 		}
 	}
@@ -3833,6 +3901,10 @@ impl AuthConfig {
 			.as_ref()
 			.and_then(AuthHumanCheckConfig::problem)
 		{
+			return Some(problem);
+		}
+
+		if let Some(problem) = self.addresses.problem() {
 			return Some(problem);
 		}
 

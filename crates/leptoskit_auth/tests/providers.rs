@@ -28,6 +28,7 @@ use axum::http::header;
 use axum::response::Response;
 use http_body_util::BodyExt;
 use leptoskit_auth::Account;
+use leptoskit_auth::AddressRules;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthError;
 use leptoskit_auth::EmailAddress;
@@ -86,6 +87,11 @@ fn app(db: &Db) -> App {
 
 /// The app, with its GitHub and Microsoft providers changed by `adjust`.
 fn app_with(db: &Db, adjust: fn(Provider) -> Provider) -> App {
+	app_ruled(db, adjust, AddressRules::default())
+}
+
+/// The app, with `rules` for the addresses it takes.
+fn app_ruled(db: &Db, adjust: fn(Provider) -> Provider, rules: AddressRules) -> App {
 	let idp = FakeIdp::new();
 	let (pem, public) = oidc::apple_key();
 	idp.trust_apple_key(public);
@@ -115,6 +121,7 @@ fn app_with(db: &Db, adjust: fn(Provider) -> Provider) -> App {
 		)))
 		.provider(Provider::apple("com.notes.web", "TEAM1", "KEY1", &pem).unwrap())
 		.provider_http(idp.clone())
+		.addresses(rules)
 		.build()
 		.unwrap();
 	let router = Router::new().merge(auth.router()).layer(auth.layer());
@@ -864,6 +871,79 @@ async fn google_github_microsoft_and_apple_each_work_their_own_way() {
 	assert!(
 		identity.email_verified,
 		"Apple's \"true\" is a string, and it hosts its relay"
+	);
+}
+
+#[tokio::test]
+async fn address_rules_refuse_a_providers_sign_up() {
+	let db = leptoskit_db::testing::sqlite().await;
+	let rules = AddressRules {
+		allow: vec!["example.com".into()],
+		block_disposable: true,
+		..AddressRules::default()
+	};
+	let app = app_ruled(&db, |provider| provider, rules);
+	let refused = |location: &str| {
+		assert_eq!(
+			outcome(location),
+			ProviderOutcome::Failed("address_not_allowed".into()),
+			"{location}"
+		);
+	};
+
+	let mut ada = Browser::default();
+	let location = ada
+		.through(
+			&app,
+			"company",
+			false,
+			person("u-1", "ada@example.com", true),
+		)
+		.await;
+	assert_eq!(location, "/home?auth=signed_in");
+
+	// Another domain, and an address the provider didn't vouch for, which
+	// proves nothing about the domain.
+	for claims in [
+		person("u-2", "eve@elsewhere.example", true),
+		person("u-3", "eve@example.com", false),
+	] {
+		let mut eve = Browser::default();
+		refused(&eve.through(&app, "company", false, claims).await);
+		assert!(!eve.signed_in());
+	}
+
+	// Without an allow list, only the address it vouched for is checked.
+	let app = app_ruled(
+		&db,
+		|provider| provider,
+		AddressRules {
+			block: vec!["blocked.example".into()],
+			..AddressRules::default()
+		},
+	);
+	let mut eve = Browser::default();
+	refused(
+		&eve.through(
+			&app,
+			"company",
+			false,
+			person("u-4", "eve@blocked.example", true),
+		)
+		.await,
+	);
+	let mut grace = Browser::default();
+	let location = grace
+		.through(
+			&app,
+			"company",
+			false,
+			person("u-5", "grace@blocked.example", false),
+		)
+		.await;
+	assert_eq!(
+		location, "/home?auth=signed_in",
+		"an unchecked address isn't kept"
 	);
 }
 

@@ -92,6 +92,12 @@ impl Auth {
 			});
 		}
 
+		builder = builder.addresses(crate::AddressRules {
+			allow: auth.addresses.allow.clone(),
+			block: auth.addresses.block.clone(),
+			block_disposable: auth.addresses.block_disposable,
+			block_subaddresses: auth.addresses.block_subaddresses,
+		});
 		builder = human_check(builder, auth)?;
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)

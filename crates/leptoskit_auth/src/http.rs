@@ -906,6 +906,7 @@ impl AuthError {
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
 			Self::NewDevice => (StatusCode::FORBIDDEN, "new_device"),
 			Self::NotHuman => (StatusCode::FORBIDDEN, "human_check"),
+			Self::AddressNotAllowed(_) => (StatusCode::FORBIDDEN, "address_not_allowed"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),

@@ -43,10 +43,13 @@ impl Auth {
 	///
 	/// [`AuthError::InvalidEmail`], [`AuthError::RateLimited`] after too
 	/// many requests for the address or from the IP,
-	/// [`AuthError::NotHuman`] when the app's bot check refuses, or
+	/// [`AuthError::AddressNotAllowed`] when the app's address rules
+	/// refuse it, [`AuthError::NotHuman`] when the app's bot check
+	/// refuses, or
 	/// [`AuthError::Mail`] when the mailer fails.
 	pub async fn send_email_code(&self, address: &str, request: &RequestInfo) -> Result<()> {
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
+		self.check_address(&address)?;
 		self.check_human(crate::HumanAction::SendCode, request)
 			.await?;
 		self.send_code(&address, request, false).await
@@ -399,6 +402,7 @@ impl Auth {
 		address: &Email,
 		request: &RequestInfo,
 	) -> Result<Id<Account>> {
+		self.check_address(address)?;
 		let account = NewAccount {
 			disabled_at: None,
 			locked_until: None,

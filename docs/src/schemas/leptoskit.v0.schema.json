@@ -552,6 +552,35 @@
 				}
 			]
 		},
+		"AuthAddressesConfig": {
+			"description": "Which email addresses may sign up, be sent codes, and be added to\naccounts, `[auth.addresses]`. Each entry of `allow` and `block` is a\ndomain such as `example.com`, every domain under one as\n`*.example.com`, or one address.",
+			"type": "object",
+			"properties": {
+				"allow": {
+					"description": "Only these may be used, when any are named.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"block": {
+					"description": "These may never be used, even when `allow` names them.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"block_disposable": {
+					"description": "Refuses the throwaway domains of the bundled\ndisposable-email-domains list.",
+					"type": "boolean"
+				},
+				"block_subaddresses": {
+					"description": "Refuses addresses with a `+tag`, such as `ada+trial2@example.com`.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"AuthConfig": {
 			"description": "Sign-in, through `leptoskit::auth`. Secrets are never written here:\neach one is named by the environment variable that holds it.",
 			"type": "object",
@@ -574,6 +603,10 @@
 					"description": "Whether people may delete their own account, from the account\npage. On by default, as app stores require; administrators can\ndelete accounts either way.",
 					"type": "boolean",
 					"default": true
+				},
+				"addresses": {
+					"description": "Which email addresses may be used: only some domains, never some\nothers, no throwaway domains, no `+tag` subaddresses. Everything is\nallowed by default.",
+					"$ref": "#/$defs/AuthAddressesConfig"
 				},
 				"app_name": {
 					"description": "The app's name, as emails say it. Defaults to `app.name`.",

@@ -68,6 +68,7 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<()> {
 		let address = Email::parse(address).map_err(|_| AuthError::InvalidEmail)?;
+		self.check_address(&address)?;
 		let db = &self.inner.db;
 		self.require_fresh(db, me).await?;
 		let limits = self.inner.limits;
