@@ -467,6 +467,19 @@ Discovery says `client_id_metadata_document_supported`, so clients know to. The 
 - A document that can't be fetched or used stops the sign-in on the provider's own error page, saying why, rather than sending anyone back to an address the document named.
 - The provider fetches only from public addresses: it resolves the name itself and connects to its public addresses alone, so a document can't point it at your own network, including through DNS that changes its answer. It follows no redirects, uses no proxy, reads at most 5 KB of a document and 64 KB of keys, and gives up after five seconds. To fetch through your own egress proxy instead, give the builder a fetcher: `ClientDocuments::from_anywhere().fetch_with(…)`.
 
+## Sign in with it from another leptoskit app
+
+Another leptoskit app signs in with yours from your address alone, with nothing registered here, once `client_documents` is on:
+
+```toml
+[auth.providers.notes]
+kind = "leptoskit"
+issuer = "https://notes.example"
+name = "Notes"
+```
+
+It names itself by the URL of the document it serves at `/auth/client/notes`, so your consent page shows its name and host the first time each person signs in with it. `leptoskit auth provider add notes --app https://notes.example` writes the table; see [another leptoskit app](auth/providers/leptoskit.md). An app that should skip consent, or read `roles`, is one of yours: register it as below and sign in with `kind = "oidc"`.
+
 ## Use your site's sign-in for an admin app
 
 Sooner or later you build a second app of your own — a moderation panel, an internal dashboard — that only some of your people may open. It needs sessions of its own, but it shouldn't have its own passwords or its own copy of your accounts: it should send people to your main site to sign in, and only let them in if the main site says they may.

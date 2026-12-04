@@ -1126,6 +1126,14 @@ impl Auth {
 	pub fn providers(&self) -> Vec<crate::ProviderInfo> {
 		Vec::new()
 	}
+
+	/// The metadata document a `leptoskit` provider reads: none without the
+	/// `oauth` feature.
+	#[cfg(not(feature = "oauth"))]
+	pub fn client_document(&self, provider: &str) -> Option<serde_json::Value> {
+		let _ = provider;
+		None
+	}
 }
 
 /// Records a new identity.

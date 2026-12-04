@@ -3396,9 +3396,10 @@ pub const AUTH_PROVIDER_KINDS: &[&str] = &[
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct AuthProviderConfig {
-	/// What it is: one of [`AUTH_PROVIDER_KINDS`], such as `google`, or
-	/// `oidc`. Defaults to the provider's ID when that's a built-in one, and
-	/// to `oidc` otherwise.
+	/// What it is: one of [`AUTH_PROVIDER_KINDS`], such as `google`;
+	/// `oidc`; or `leptoskit`, another leptoskit app, by its `issuer` alone.
+	/// Defaults to the provider's ID when that's a built-in one, and to
+	/// `oidc` otherwise.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub kind: Option<String>,
 	/// What people see on its button, such as "Company SSO".
@@ -3409,12 +3410,17 @@ pub struct AuthProviderConfig {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub client_id_env: Option<String>,
 	/// The environment variable holding the client secret. An OpenID Connect
-	/// provider without one is a public client.
+	/// provider without one is a public client. A `leptoskit` provider
+	/// takes neither: it names this app by the URL of the metadata document
+	/// it serves, which the provider reads (it needs `client_documents` on
+	/// there). Register the app there and sign in as `oidc` to use a client
+	/// ID instead.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub client_secret_env: Option<String>,
-	/// For `oidc`: the issuer, whose discovery document names the
-	/// endpoints, such as `https://sso.example.com`. For `gitlab`: a
-	/// self-managed GitLab's address; defaults to `https://gitlab.com`.
+	/// For `oidc` and `leptoskit`: the issuer, whose discovery document
+	/// names the endpoints, such as `https://sso.example.com`. For
+	/// `gitlab`: a self-managed GitLab's address; defaults to
+	/// `https://gitlab.com`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub issuer: Option<String>,
 	/// For `microsoft`: `common`, `organizations`, `consumers`, or a tenant
@@ -3552,7 +3558,7 @@ impl AuthProviderConfig {
 				.iter()
 				.any(|prefix| issuer.starts_with(prefix));
 
-		if self.issuer.is_some() && !matches!(kind.as_str(), "oidc" | "gitlab") {
+		if self.issuer.is_some() && !matches!(kind.as_str(), "oidc" | "gitlab" | "leptoskit") {
 			return Some(format!(
 				"auth.providers.{id}.issuer is only for OpenID Connect providers; add kind = \
 				 \"oidc\" to sign in through that issuer instead of the built-in {kind} definition"
@@ -3582,6 +3588,28 @@ impl AuthProviderConfig {
 				("key_id_env", &self.key_id_env),
 				("private_key_env", &self.private_key_env),
 			]),
+			"leptoskit" => {
+				if !secure {
+					return Some(format!(
+						"auth.providers.{id}.issuer must be the other app's `https://` address, \
+						 such as \"https://myapp.com\""
+					));
+				}
+
+				[
+					("client_id_env", &self.client_id_env),
+					("client_secret_env", &self.client_secret_env),
+				]
+				.iter()
+				.find(|(_, value)| value.is_some())
+				.map(|(setting, _)| {
+					format!(
+						"auth.providers.{id} is a `leptoskit` provider, which needs no `{setting}`: \
+						 the other app reads this one's metadata document. To sign in as an app \
+						 registered there, use kind = \"oidc\""
+					)
+				})
+			}
 			"oidc" | "gitlab" => {
 				if (kind == "oidc" || self.issuer.is_some()) && !secure {
 					return Some(format!(
@@ -3621,17 +3649,18 @@ impl AuthProviderConfig {
 			]),
 
 			kind => Some(format!(
-				"auth.providers.{id}.kind `{kind}` isn't oidc or a built-in provider: {}",
+				"auth.providers.{id}.kind `{kind}` isn't oidc, leptoskit, or a built-in \
+				 provider: {}",
 				AUTH_PROVIDER_KINDS.join(", ")
 			)),
 		} {
 			return Some(problem);
 		}
 
-		if self.userinfo && kind != "oidc" {
+		if self.userinfo && !matches!(kind.as_str(), "oidc" | "leptoskit") {
 			return Some(format!(
-				"auth.providers.{id}.userinfo is for OpenID Connect providers: only `oidc` \
-				 discovers a userinfo endpoint here"
+				"auth.providers.{id}.userinfo is for OpenID Connect providers: only `oidc` and \
+				 `leptoskit` discover a userinfo endpoint here"
 			));
 		}
 
