@@ -1608,6 +1608,10 @@ async fn each_audience_saves_into_the_drafts_target() {
 			SendTarget::Condition("'news.product' in topics && user.plan == 'pro'".into()),
 		),
 		(
+			serde_json::json!({ "everyone_except": "user.plan == 'pro'" }),
+			SendTarget::EveryoneExcept("user.plan == 'pro'".into()),
+		),
+		(
 			serde_json::json!({ "recipients": [person("ada"), person("grace")] }),
 			SendTarget::Recipients(vec![person("ada"), person("grace")]),
 		),
@@ -1773,6 +1777,12 @@ async fn the_composer_shows_each_audience() {
 		(
 			"audience_people",
 			Some(SendTarget::Recipients(vec![person("ada"), person("grace")])),
+		),
+		(
+			"audience_everyone_except",
+			Some(SendTarget::EveryoneExcept(
+				"'news.muted' in topics || user.plan == 'pro'".into(),
+			)),
 		),
 	] {
 		let saved = notifications
@@ -2482,6 +2492,130 @@ async fn a_broadcast_needs_its_role_a_fresh_sign_in_and_the_count_typed() {
 		launched.detail.as_deref(),
 		Some("to everyone, as a broadcast")
 	);
+}
+
+/// Everyone except some people is a broadcast whatever it counts: the
+/// meter says so, the review asks for the count typed, and launching needs
+/// the broadcast role, a fresh sign-in and the count, as everyone does. Its
+/// row and results say who it left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn everyone_except_is_a_broadcast_whatever_it_counts() {
+	use leptoskit_notifications::SendTarget;
+
+	// Of the four people the seed knows, only Edsger isn't on the pro plan.
+	let except = SendTarget::EveryoneExcept("user.plan == 'pro'".into());
+	let (notifications, world) = launching(NotificationRoles::default()).await;
+	let mut ada = world.ada().await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_estimate",
+		serde_json::json!({ "target": except, "category": "news" }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let reach: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(reach["people"], "About 1 person", "{reach}");
+	assert_eq!(
+		reach["broadcast"],
+		"Sending to everyone except some people needs the notifications.broadcast role, which \
+		 your account doesn't have, whatever the count.",
+		"{reach}"
+	);
+
+	let draft = whole_draft(&notifications, except.clone(), None).await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_check",
+		serde_json::json!({ "id": draft.id }),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let checked: serde_json::Value = serde_json::from_str(&body).unwrap();
+	assert_eq!(checked["people"], 1, "{checked}");
+	assert_eq!(checked["broadcast"], true, "{checked}");
+	assert_eq!(checked["confirm"], "1", "{checked}");
+
+	notifications.authorizations.lock().unwrap().clear();
+	let launch = |id: uuid::Uuid, revision: u32, confirmation: &str| {
+		serde_json::json!({
+			"id": id,
+			"revision": revision,
+			"counted": 1,
+			"confirmation": confirmation,
+		})
+	};
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		launch(draft.id, draft.revision, "1"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+	assert!(
+		body.contains(
+			"Sending to everyone except some people needs the notifications.broadcast role"
+		),
+		"{body}"
+	);
+	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
+
+	// With the role: an hour-old sign-in is sent to sign in again.
+	let (notifications, world) = launching(NotificationRoles::default().broadcast(["admin"])).await;
+	let draft = whole_draft(&notifications, except, None).await;
+	let mut stale = ada_signed_in_there_ago(&world, 60).await;
+	let response = stale
+		.post_json(
+			&world.admin,
+			ADMIN,
+			&op_path("compose_launch"),
+			launch(draft.id, draft.revision, "1"),
+		)
+		.await;
+	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	assert_eq!(json_body(response).await["error"], "fresh_sign_in");
+
+	// Signed in just now, the count must be typed.
+	let mut ada = world.ada().await;
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		launch(draft.id, draft.revision, ""),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+	assert!(body.contains("type 1"), "{body}");
+	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
+
+	let (status, body) = op(
+		&world,
+		&mut ada,
+		"compose_launch",
+		launch(draft.id, draft.revision, "1"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let launched = events_of(&notifications, draft.id)
+		.await
+		.into_iter()
+		.find(|event| event.kind == leptoskit_notifications::campaign::CampaignEventKind::Launched)
+		.unwrap();
+	assert_eq!(
+		launched.detail.as_deref(),
+		Some("to everyone except user.plan == 'pro', as a broadcast")
+	);
+
+	// The list and the results say who it left out.
+	let (status, html) = page(&world, &mut ada, &tab_path("sent")).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(html.contains("Everyone except pro plan"), "{html}");
+	let results = format!("{BASE}/notifications/campaigns/{}", draft.id);
+	let (status, html) = page(&world, &mut ada, &results).await;
+	assert_eq!(status, StatusCode::OK, "{html}");
+	assert!(html.contains("Everyone except pro plan"), "{html}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

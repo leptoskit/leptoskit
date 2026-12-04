@@ -289,6 +289,10 @@ fn target_summary(target: &SendTarget) -> TargetSummary {
 			summary.text = Some(condition.clone());
 		}
 		SendTarget::Everyone => summary.kind = TargetKind::Everyone,
+		SendTarget::EveryoneExcept(condition) => {
+			summary.kind = TargetKind::EveryoneExcept;
+			summary.text = Some(condition.clone());
+		}
 	}
 
 	summary
@@ -465,12 +469,13 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 }
 
 /// The target a fanout walks, to estimate how many it will reach: only a
-/// topic, condition, or everyone send fans out as a job.
+/// topic, condition, everyone, or everyone-except send fans out as a job.
 fn estimate_target(target: &TargetSummary) -> Option<SendTarget> {
 	match target.kind {
 		TargetKind::Topic => target.text.clone().map(SendTarget::Topic),
 		TargetKind::Condition => target.text.clone().map(SendTarget::Condition),
 		TargetKind::Everyone => Some(SendTarget::Everyone),
+		TargetKind::EveryoneExcept => target.text.clone().map(SendTarget::EveryoneExcept),
 		TargetKind::Recipients => None,
 	}
 }

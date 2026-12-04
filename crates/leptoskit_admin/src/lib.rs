@@ -259,8 +259,8 @@ pub enum NotificationCapability {
 	/// Send, schedule, and cancel. A test still goes only to the admin's
 	/// own devices.
 	Send,
-	/// Send to everyone, or to an audience larger than
-	/// [`NotificationRoles::broadcast_over`]. It needs
+	/// Send to everyone (or everyone except some people), or to an audience
+	/// larger than [`NotificationRoles::broadcast_over`]. It needs
 	/// [`NotificationCapability::Send`] as well.
 	Broadcast,
 }
@@ -268,7 +268,8 @@ pub enum NotificationCapability {
 /// Who a send is for, as far as the roles it needs go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendAudience {
-	/// Everyone the service knows.
+	/// Everyone the service knows, or everyone but the people a condition
+	/// leaves out: a broadcast whatever it counts to.
 	Everyone,
 	/// An audience of this many people: a topic, a condition, or named
 	/// people, counted before the send.

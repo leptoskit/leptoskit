@@ -10,6 +10,12 @@
 //! one level of grouping, which is what the builder offers. Anything deeper
 //! is written by hand.
 //!
+//! A sentence of "unless" clauses alone is everyone except the people they
+//! name. Its text is one `!( … )` around the whole, which a condition target
+//! refuses as an everyone audience in disguise, so it is sent as
+//! [`SendTarget::EveryoneExcept`] with the condition inside. [`read`] reads
+//! either shape.
+//!
 //! Every check is the service's own: [`Condition::parse`] for a condition,
 //! with the byte offset it stopped at, and
 //! [`check_target`](leptoskit_notifications::check_target) for a target.
@@ -218,12 +224,6 @@ pub fn write(sentence: &Sentence) -> Written {
 
 	let problem = if parts.is_empty() && unless.is_empty() {
 		Some("Add a clause: who must people be to get it?".to_owned())
-	} else if parts.is_empty() {
-		Some(
-			"Start with a clause people must match before unless: “everyone except …” can't be \
-			 sent yet."
-				.to_owned(),
-		)
 	} else {
 		missing
 	};
@@ -238,18 +238,85 @@ pub fn write(sentence: &Sentence) -> Written {
 		};
 	}
 
-	match Condition::parse(&text) {
+	match read(&text) {
 		Ok(condition) => Written {
 			text: condition.to_string(),
 			problem: None,
 		},
-		Err(error) => Written {
+		Err(problem) => Written {
 			text,
-			problem: Some(Problem {
-				message: error.message,
-				offset: Some(error.offset),
-			}),
+			problem: Some(problem),
 		},
+	}
+}
+
+/// The condition inside `text`, when `text` is
+/// one `!( … )` around the whole: the `(` after the `!` is closed by the
+/// last thing in it. A bracket inside a quoted value doesn't count, and a
+/// doubled quote inside one opens and closes again, which counts the same.
+fn negated_whole(text: &str) -> Option<&str> {
+	let trimmed = text.trim_end();
+	let start = trimmed.len() - trimmed.trim_start().len();
+	let after_not = trimmed[start..].strip_prefix('!')?;
+	let open = trimmed.len() - after_not.trim_start().len();
+
+	if trimmed.as_bytes().get(open) != Some(&b'(') {
+		return None;
+	}
+
+	let (mut depth, mut quoted) = (0_usize, false);
+
+	for (at, byte) in trimmed.bytes().enumerate().skip(open) {
+		match byte {
+			b'\'' => quoted = !quoted,
+			b'(' if !quoted => depth += 1,
+			b')' if !quoted => {
+				depth -= 1;
+
+				if depth == 0 {
+					return (at + 1 == trimmed.len()).then(|| &trimmed[open + 1..at]);
+				}
+			}
+			_ => {}
+		}
+	}
+
+	None
+}
+
+/// The condition `text` says: one the service takes as a condition, or one
+/// `!( … )` around a condition it takes, which is everyone except the
+/// people that condition matches.
+///
+/// # Errors
+///
+/// The parser's complaint about the whole text, with the byte it stopped
+/// at.
+pub fn read(text: &str) -> Result<Condition, Problem> {
+	let error = match Condition::parse(text) {
+		Ok(condition) => return Ok(condition),
+		Err(error) => error,
+	};
+
+	negated_whole(text)
+		.and_then(|inner| Condition::parse(inner).ok())
+		.map(|left_out| Condition::Not(Box::new(left_out)))
+		.ok_or(Problem {
+			message: error.message,
+			offset: Some(error.offset),
+		})
+}
+
+/// The target a checked condition's text is: the condition itself, or
+/// everyone except what one `!( … )` around the whole holds.
+fn addressed(text: String) -> SendTarget {
+	if Condition::parse(&text).is_ok() {
+		return SendTarget::Condition(text);
+	}
+
+	match negated_whole(&text) {
+		Some(inner) => SendTarget::EveryoneExcept(inner.to_owned()),
+		None => SendTarget::Condition(text),
 	}
 }
 
@@ -268,12 +335,7 @@ pub fn check(text: &str) -> Result<String, Problem> {
 		});
 	}
 
-	Condition::parse(text)
-		.map(|condition| condition.to_string())
-		.map_err(|error| Problem {
-			message: error.message,
-			offset: Some(error.offset),
-		})
+	read(text).map(|condition| condition.to_string())
 }
 
 /// A numeric bound as `Display` writes it: plain digits, or exponent form
@@ -363,9 +425,20 @@ fn join_of(condition: &Condition) -> Option<Join> {
 
 /// The sentence a parsed condition reads as, or `None` when the builder
 /// can't show it: a `!` other than one "unless" at the end, brackets
-/// inside a group, or an "unless" whose clauses aren't joined by "or".
+/// inside a group, or an "unless" whose clauses aren't joined by "or". One
+/// `!` around the whole is a sentence of "unless" alone: everyone except.
 #[must_use]
 pub fn sentence_of(condition: &Condition) -> Option<Sentence> {
+	if let Condition::Not(inner) = condition {
+		return match join_of(inner) {
+			Some(Join::And) => None,
+			_ => Some(Sentence {
+				unless: clauses_of(inner, Join::Or)?,
+				..Sentence::default()
+			}),
+		};
+	}
+
 	let (main, unless) = match condition {
 		Condition::And(left, right) => match right.as_ref() {
 			Condition::Not(inner) => (left.as_ref(), Some(inner.as_ref())),
@@ -497,7 +570,7 @@ pub fn target_of(fields: &AudienceFields, most: usize) -> Result<SendTarget, Str
 			SendTarget::Topic(topic.to_owned())
 		}
 		Some(AudienceKind::Matching) => {
-			SendTarget::Condition(condition_of(fields).map_err(|problem| problem.words())?)
+			addressed(condition_of(fields).map_err(|problem| problem.words())?)
 		}
 		Some(AudienceKind::People) => SendTarget::Recipients(people_of(&fields.people, most)?),
 	};
@@ -509,7 +582,8 @@ pub fn target_of(fields: &AudienceFields, most: usize) -> Result<SendTarget, Str
 }
 
 /// What the card holds for a draft that goes to `target`. A condition the
-/// builder can show is a sentence; any other is written by hand.
+/// builder can show is a sentence; any other is written by hand. Everyone
+/// except is a sentence of "unless" alone, or `!( … )` by hand.
 #[must_use]
 pub fn fields_of(target: Option<&SendTarget>) -> AudienceFields {
 	let Some(target) = target else {
@@ -539,6 +613,23 @@ pub fn fields_of(target: Option<&SendTarget>) -> AudienceFields {
 				..AudienceFields::default()
 			}
 		}
+		SendTarget::EveryoneExcept(inner) => {
+			let left_out = Condition::parse(inner).ok();
+			let sentence = left_out
+				.clone()
+				.and_then(|condition| sentence_of(&Condition::Not(Box::new(condition))));
+
+			AudienceFields {
+				kind: Some(AudienceKind::Matching),
+				by_hand: sentence.is_none(),
+				sentence: sentence.unwrap_or_default(),
+				text: left_out.map_or_else(
+					|| format!("!({inner})"),
+					|condition| Condition::Not(Box::new(condition)).to_string(),
+				),
+				..AudienceFields::default()
+			}
+		}
 		SendTarget::Recipients(people) => AudienceFields {
 			kind: Some(AudienceKind::People),
 			people: people
@@ -558,6 +649,9 @@ pub fn words(target: Option<&SendTarget>) -> String {
 	match target {
 		None => "no audience".to_owned(),
 		Some(SendTarget::Everyone) => "everyone".to_owned(),
+		Some(SendTarget::EveryoneExcept(text)) => {
+			format!("everyone except people who match {text}")
+		}
 		Some(SendTarget::Topic(topic)) => format!("topic {topic}"),
 		Some(SendTarget::Condition(text)) => format!("people who match {text}"),
 		Some(SendTarget::Recipients(people)) if people.len() == 1 => "1 named person".to_owned(),
@@ -772,16 +866,99 @@ mod tests {
 	}
 
 	#[test]
-	fn everyone_except_is_not_possible_yet_and_says_so() {
+	fn a_sentence_that_starts_with_unless_is_everyone_except() {
 		let sentence = Sentence {
-			unless: vec![topic("news.muted")],
+			unless: vec![topic("news.muted"), attribute("plan", Op::Is, &["free"])],
 			..Sentence::default()
 		};
 		let written = write(&sentence);
-		assert_eq!(written.text, "!('news.muted' in topics)");
-		let problem = written.problem.unwrap();
-		assert!(problem.message.contains("everyone except"), "{problem:?}");
-		assert_eq!(problem.offset, None);
+		assert_eq!(written.problem, None);
+		assert_eq!(
+			written.text,
+			"!('news.muted' in topics || user.plan == 'free')"
+		);
+
+		// The text reads back as the same sentence.
+		let read_back = read(&written.text).unwrap();
+		assert_eq!(sentence_of(&read_back).as_ref(), Some(&sentence));
+
+		// It is sent as everyone except who the clauses name, and a draft
+		// saved that way opens as the same sentence.
+		let fields = AudienceFields {
+			kind: Some(AudienceKind::Matching),
+			sentence: sentence.clone(),
+			..AudienceFields::default()
+		};
+		let target = target_of(&fields, 1_000).unwrap();
+		assert_eq!(
+			target,
+			SendTarget::EveryoneExcept("'news.muted' in topics || user.plan == 'free'".into())
+		);
+		assert_eq!(
+			fields_of(Some(&target)),
+			AudienceFields {
+				text: written.text.clone(),
+				..fields
+			}
+		);
+		assert_eq!(
+			words(Some(&target)),
+			"everyone except people who match 'news.muted' in topics || user.plan == 'free'"
+		);
+
+		// An unless clause still to pick is said, as any clause is.
+		let unpicked = write(&Sentence {
+			unless: vec![Clause::new(Subject::Topic)],
+			..Sentence::default()
+		});
+		assert_eq!(unpicked.text, "!('…' in topics)");
+		assert_eq!(unpicked.problem.unwrap().message, "Pick a topic.");
+	}
+
+	#[test]
+	fn everyone_except_is_written_by_hand_as_one_negation_of_the_whole() {
+		// Spaces, and a bracket inside a quoted value, are the text's own.
+		assert_eq!(
+			check(" ! ( user.city == 'a)b' || 'news' in topics ) "),
+			Ok("!(user.city == 'a)b' || 'news' in topics)".to_owned())
+		);
+		let fields = AudienceFields {
+			kind: Some(AudienceKind::Matching),
+			by_hand: true,
+			text: "!(user.plan == 'pro' && has(user.beta))".into(),
+			..AudienceFields::default()
+		};
+		let target = target_of(&fields, 1_000).unwrap();
+		assert_eq!(
+			target,
+			SendTarget::EveryoneExcept("user.plan == 'pro' && has(user.beta)".into())
+		);
+
+		// The builder can't show an `&&` after unless, so it stays by hand.
+		assert_eq!(fields_of(Some(&target)), fields);
+
+		// Two negations aren't one of the whole: the service's refusal
+		// stands, and so does where the parser stopped in the text.
+		let problem = check("!('a' in topics) && !('b' in topics)").unwrap_err();
+		assert!(problem.message.contains("no topics"), "{problem:?}");
+		let problem = check("!('a' in topics && )").unwrap_err();
+		assert_eq!(problem.offset, Some(19), "{problem:?}");
+		let problem = check("!(!('a' in topics))").map(|text| {
+			// Already anchored: a plain condition, not everyone except.
+			target_of(
+				&AudienceFields {
+					kind: Some(AudienceKind::Matching),
+					by_hand: true,
+					text,
+					..AudienceFields::default()
+				},
+				1_000,
+			)
+		});
+		assert!(
+			matches!(problem, Ok(Ok(SendTarget::Condition(_)))),
+			"{problem:?}"
+		);
 	}
 
 	#[test]
@@ -845,6 +1022,7 @@ mod tests {
 			SendTarget::Topic("news.sports".into()),
 			SendTarget::Condition("user.plan == 'pro'".into()),
 			SendTarget::Recipients(vec![ada, grace]),
+			SendTarget::EveryoneExcept("user.plan == 'pro'".into()),
 		] {
 			assert_eq!(target_of(&fields_of(Some(&target)), 1_000), Ok(target));
 		}

@@ -10,8 +10,8 @@
 //! 1. the draft is still the revision the person reviewed;
 //! 2. it has an audience, and a schedule that hasn't passed;
 //! 3. the whole audience, counted again now as the send would count it;
-//! 4. for a broadcast (everyone, or more people than the threshold): the
-//!    broadcast role, a sign-in at the main site within
+//! 4. for a broadcast (everyone, everyone except some, or more people than
+//!    the threshold): the broadcast role, a sign-in at the main site within
 //!    [`FRESH_SIGN_IN`](crate::FRESH_SIGN_IN), and the count typed as the
 //!    review showed it;
 //! 5. an audience that grew by more than a tenth since the review is sent back
@@ -136,10 +136,22 @@ fn device_detail(device: &EndpointSummary) -> String {
 }
 
 /// What sending to `target`, counted as `result`, is: a broadcast or not.
+/// Everyone except some people is everyone, whatever it counts to.
 fn audience_of(target: &SendTarget, people: u32) -> SendAudience {
+	if target.is_broadcast() {
+		SendAudience::Everyone
+	} else {
+		SendAudience::People(u64::from(people))
+	}
+}
+
+/// Who `target` is, in a refusal's words: `everyone`, `everyone except
+/// some people`, or `48,213 people`.
+fn whom(target: Option<&SendTarget>, people: u32) -> String {
 	match target {
-		SendTarget::Everyone => SendAudience::Everyone,
-		_ => SendAudience::People(u64::from(people)),
+		Some(SendTarget::Everyone) => "everyone".to_owned(),
+		Some(SendTarget::EveryoneExcept(_)) => "everyone except some people".to_owned(),
+		_ => super::people(u64::from(people)),
 	}
 }
 
@@ -402,22 +414,23 @@ impl Composing {
 		// A second press, or a retry: this revision was launched, and the
 		// service answers the send it made, making none.
 		if campaign.state == CampaignState::Launched && campaign.send_key.as_deref() == Some(&key) {
-			let everyone = matches!(campaign.draft.target, Some(SendTarget::Everyone));
+			let target = campaign.draft.target.as_ref();
+			let whole = target.is_some_and(SendTarget::is_broadcast);
 
-			if everyone && !self.broadcasting.may {
-				return Err(self.needs_broadcast(true, 0));
+			if whole && !self.broadcasting.may {
+				return Err(self.needs_broadcast(target, 0));
 			}
 
-			return self.launch(&campaign, revision, everyone).await;
+			return self.launch(&campaign, revision, whole).await;
 		}
 
 		let (campaign, target) = self.sendable(id, Some(revision)).await?;
 		let now = self.count(&campaign, target.clone()).await?.targeted;
-		let everyone = matches!(target, SendTarget::Everyone);
+		let whole = target.is_broadcast();
 
 		if self.broadcast(&target, now) {
 			if !self.broadcasting.may {
-				return Err(self.needs_broadcast(everyone, now));
+				return Err(self.needs_broadcast(Some(&target), now));
 			}
 
 			if !self.fresh {
@@ -433,11 +446,7 @@ impl Composing {
 			if typed_number(confirmation) != Some(counted) {
 				return Err(rpc::Error::invalid(format!(
 					"To send to {}, type {}, the number of people the review counted, to confirm.",
-					if everyone {
-						"everyone".to_owned()
-					} else {
-						super::people(u64::from(counted))
-					},
+					whom(Some(&target), counted),
 					super::thousands(u64::from(counted))
 				)));
 			}
@@ -452,13 +461,13 @@ impl Composing {
 			)));
 		}
 
-		self.launch(&campaign, revision, everyone).await
+		self.launch(&campaign, revision, whole).await
 	}
 
-	/// Why someone without the broadcast role can't send this.
-	fn needs_broadcast(&self, everyone: bool, people: u32) -> rpc::Error {
-		let to = if everyone {
-			"everyone".to_owned()
+	/// Why someone without the broadcast role can't send to `target`.
+	fn needs_broadcast(&self, target: Option<&SendTarget>, people: u32) -> rpc::Error {
+		let to = if target.is_some_and(SendTarget::is_broadcast) {
+			whom(target, people)
 		} else {
 			format!(
 				"{}, more than {}",
@@ -541,6 +550,18 @@ impl Composing {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn everyone_except_is_a_broadcast_whatever_it_counts() {
+		assert_eq!(
+			audience_of(&SendTarget::EveryoneExcept("user.plan == 'pro'".into()), 3),
+			SendAudience::Everyone
+		);
+		assert_eq!(
+			audience_of(&SendTarget::Condition("user.plan == 'pro'".into()), 3),
+			SendAudience::People(3)
+		);
+	}
 
 	#[test]
 	fn a_typed_count_may_carry_separators() {

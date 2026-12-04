@@ -60,17 +60,26 @@ impl Broadcasting {
 		}
 	}
 
-	/// What sending to an audience of `people` (all of them, or at least
-	/// that many) will need, when it is a broadcast. A5 checks it again
-	/// before anything is sent.
-	fn note(&self, everyone: bool, people: u32, exact: bool) -> Option<String> {
+	/// What sending to `target`, an audience of `people` (all of them, or
+	/// at least that many), will need, when it is a broadcast. A5 checks it
+	/// again before anything is sent.
+	fn note(&self, target: &SendTarget, people: u32, exact: bool) -> Option<String> {
 		let (role, held) = (self.role(), self.held());
 		let over = super::people(self.over);
 
-		if everyone {
-			return Some(format!(
-				"Sending to everyone needs {role}{held}, whatever the count."
-			));
+		match target {
+			SendTarget::Everyone => {
+				return Some(format!(
+					"Sending to everyone needs {role}{held}, whatever the count."
+				));
+			}
+			SendTarget::EveryoneExcept(_) => {
+				return Some(format!(
+					"Sending to everyone except some people needs {role}{held}, whatever the \
+					 count."
+				));
+			}
+			_ => {}
 		}
 
 		if u64::from(people) > self.over {
@@ -99,7 +108,7 @@ fn platform_words(platform: PushPlatform) -> &'static str {
 /// `3 after opt-outs from news`, `1 with a device` on iOS and macOS.
 pub(crate) fn reach_of(
 	estimate: &AudienceEstimate,
-	everyone: bool,
+	target: &SendTarget,
 	category: &str,
 	broadcasting: &Broadcasting,
 ) -> Reach {
@@ -147,7 +156,7 @@ pub(crate) fn reach_of(
 		devices,
 		platforms,
 		exact: estimate.exact,
-		broadcast: broadcasting.note(everyone, estimate.targeted, estimate.exact),
+		broadcast: broadcasting.note(target, estimate.targeted, estimate.exact),
 	}
 }
 
@@ -272,10 +281,9 @@ pub(crate) async fn estimate(
 		leptoskit_notifications::check_category(category).map_err(|problem| refused(&problem))?;
 	}
 
-	let everyone = target == SendTarget::Everyone;
 	let estimate = connection
 		.call(leptoskit_notifications::catalogue::EstimateAudience {
-			target,
+			target: target.clone(),
 			category: (!category.is_empty()).then(|| category.to_owned()),
 		})
 		.await
@@ -284,7 +292,7 @@ pub(crate) async fn estimate(
 			error => rpc::Error::server(connection.explain(&error).0),
 		})?;
 
-	Ok(reach_of(&estimate, everyone, category, broadcasting))
+	Ok(reach_of(&estimate, &target, category, broadcasting))
 }
 
 /// The meter as the composer is first drawn: counted for who may write,
@@ -332,7 +340,8 @@ mod tests {
 			],
 		}))
 		.unwrap();
-		let reach = reach_of(&estimate, false, "marketing", &broadcasting(false));
+		let topic = SendTarget::Topic("marketing".into());
+		let reach = reach_of(&estimate, &topic, "marketing", &broadcasting(false));
 		assert_eq!(reach.people, "About 48,213 people");
 		assert_eq!(
 			reach.after_opt_outs.as_deref(),
@@ -363,7 +372,7 @@ mod tests {
 			"reach": [{ "platform": "apns", "people": 1 }],
 		}))
 		.unwrap();
-		let small = reach_of(&one, false, " ", &broadcasting(true));
+		let small = reach_of(&one, &topic, " ", &broadcasting(true));
 		assert_eq!(small.people, "At least 0 people");
 		assert_eq!(small.after_opt_outs, None);
 		assert_eq!(small.devices.as_deref(), Some("1 with a device"));
@@ -378,6 +387,33 @@ mod tests {
 	}
 
 	#[test]
+	fn everyone_except_needs_the_broadcast_role_whatever_the_count() {
+		let three: AudienceEstimate = serde_json::from_value(serde_json::json!({
+			"targeted": 3,
+			"skipped_opted_out": 0,
+			"delivered": 3,
+			"exact": true,
+			"reach": [],
+		}))
+		.unwrap();
+		let except = SendTarget::EveryoneExcept("user.plan == 'pro'".into());
+		let reach = reach_of(&three, &except, "", &broadcasting(false));
+		assert_eq!(reach.people, "About 3 people");
+		assert_eq!(
+			reach.broadcast.as_deref(),
+			Some(
+				"Sending to everyone except some people needs the notifications.broadcast role, \
+				 which your account doesn't have, whatever the count."
+			)
+		);
+		let topic = SendTarget::Topic("news".into());
+		assert_eq!(
+			reach_of(&three, &topic, "", &broadcasting(false)).broadcast,
+			None
+		);
+	}
+
+	#[test]
 	fn an_audience_counted_whole_and_empty_is_nobody() {
 		let none: AudienceEstimate = serde_json::from_value(serde_json::json!({
 			"targeted": 0,
@@ -387,7 +423,12 @@ mod tests {
 			"reach": [],
 		}))
 		.unwrap();
-		let reach = reach_of(&none, false, "news", &broadcasting(true));
+		let reach = reach_of(
+			&none,
+			&SendTarget::Topic("news".into()),
+			"news",
+			&broadcasting(true),
+		);
 		assert_eq!(reach.people, "Nobody yet");
 		assert_eq!(reach.after_opt_outs, None);
 		assert_eq!(reach.devices, None);
