@@ -2,7 +2,10 @@
 // `benchmarks/policy.json`. A metric regresses when it is worse than base by
 // BOTH the percent and the absolute threshold — percent alone chases noise on
 // sub-millisecond scenarios, absolute alone ignores real regressions on slow
-// ones.
+// ones. When the samples' spread is known, the best sample on each side has to
+// move past the same threshold as well: a slower build slows every sample,
+// while a runner whose samples split between a fast and a slow mode moves the
+// median alone.
 import type { Metric, MetricClass } from "./common.ts";
 
 export interface PolicyThreshold {
@@ -40,6 +43,12 @@ export interface Comparison {
 	status: Status;
 }
 
+/** One side's fastest and slowest samples, as `aggregate` records them. */
+export interface Spread {
+	min: number;
+	max: number;
+}
+
 export async function loadPolicy(path: string): Promise<Policy> {
 	return JSON.parse(await Deno.readTextFile(path)) as Policy;
 }
@@ -61,6 +70,7 @@ export function classify(
 	base: number | undefined,
 	head: number | undefined,
 	policy: Policy,
+	spread?: { base: Spread; head: Spread },
 ): Comparison {
 	if (base === undefined || head === undefined) {
 		return {
@@ -93,7 +103,8 @@ export function classify(
 		};
 	}
 
-	const worse = higherIsBetter(metricClass, unit) ? head < base : head > base;
+	const higher = higherIsBetter(metricClass, unit);
+	const worse = higher ? head < base : head > base;
 	const delta = head - base;
 	const percent = base === 0 ? null : (delta / base) * 100;
 	const direction: Direction = delta === 0
@@ -102,12 +113,25 @@ export function classify(
 		? "worse"
 		: "better";
 	const thresholds = policy[metricClass];
-	// The magnitude of the change, expressed as worsening or improving.
-	const magnitude = Math.abs(percent ?? 0);
+	const moved = (from: number, to: number, threshold: PolicyThreshold) => {
+		const change = to - from;
+		return from === 0
+			? Math.abs(change) >= threshold.absolute
+			: Math.abs(change / from) * 100 >= threshold.percent &&
+				Math.abs(change) >= threshold.absolute;
+	};
+	// The best sample on each side, which must move the same way as the
+	// median: a mode switch on a shared runner moves the median alone.
+	const best = spread && {
+		base: higher ? spread.base.max : spread.base.min,
+		head: higher ? spread.head.max : spread.head.min,
+	};
+	const confirmed = (threshold: PolicyThreshold) =>
+		best === undefined ||
+		((higher ? best.head < best.base : best.head > best.base) === worse &&
+			moved(best.base, best.head, threshold));
 	const crossed = (threshold: PolicyThreshold) =>
-		percent === null
-			? Math.abs(delta) >= threshold.absolute
-			: magnitude >= threshold.percent && Math.abs(delta) >= threshold.absolute;
+		moved(base, head, threshold) && confirmed(threshold);
 
 	const measured = { id, label, unit, base, head, delta, percent, direction };
 

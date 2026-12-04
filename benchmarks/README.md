@@ -54,7 +54,7 @@ Metric classes in `policy.json` decide what fails:
 | `tail`         | the slowest of many steps                  | 60% and 2 ms slower                                                                     |
 | `duration`     | a whole scenario                           | 25% and 15 ms slower                                                                    |
 
-A regression needs both the percent and the absolute threshold, so noise on a fast scenario does not fail a run. Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to report regressions without failing.
+A regression needs both the percent and the absolute threshold, so noise on a fast scenario does not fail a run. The fastest sample on each side has to move past the same threshold as the median: a slower build slows every sample, while a shared runner whose samples split between a fast and a slow mode moves the median alone. Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to report regressions without failing.
 
 Run the browser half locally with `devenv shell benchmark:screen:web`. To compare two checkouts the way CI does, pass `--base-repo <checkout> --base-out target/perf/base.json --out target/perf/head.json` to `screen_web.ts` or `native_bench.ts`, then `bash benchmarks/scripts/perf_section.sh "<title>"` writes the table to `target/perf/section.md`.
 

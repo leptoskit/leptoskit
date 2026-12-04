@@ -30,6 +30,7 @@ import {
 	fail,
 	formatMetric,
 	log,
+	type Metric,
 	optionalString,
 	parseArguments,
 	requireString,
@@ -39,6 +40,7 @@ import {
 	type Comparison,
 	directionEmoji,
 	loadPolicy,
+	type Spread,
 	statusEmoji,
 } from "./policy.ts";
 
@@ -48,6 +50,22 @@ function readRunSync(path: string): BenchmarkRun {
 	} catch (error) {
 		fail(`could not read benchmark run ${path}: ${(error as Error).message}`);
 	}
+}
+
+/** Both sides' fastest and slowest samples, when both runs recorded them. */
+function spread(
+	base: Metric | undefined,
+	head: Metric | undefined,
+): { base: Spread; head: Spread } | undefined {
+	const known = (metric: Metric | undefined): metric is Metric =>
+		Number.isFinite(metric?.min) && Number.isFinite(metric?.max);
+
+	return known(base) && known(head)
+		? {
+			base: { min: base.min, max: base.max },
+			head: { min: head.min, max: head.max },
+		}
+		: undefined;
 }
 
 function compareRuns(
@@ -73,6 +91,7 @@ function compareRuns(
 				baseMetric?.median,
 				headMetric?.median,
 				policy,
+				spread(baseMetric, headMetric),
 			),
 		);
 	}

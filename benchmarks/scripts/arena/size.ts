@@ -55,6 +55,38 @@ export interface SizeResults {
 	screens: Record<Tier, number>;
 }
 
+/**
+ * Copies the directory `from` into `to`, as `rsync -a` would, leaving out the
+ * paths in `exclude`, each relative to `from` and starting with `/`. Windows
+ * runners have no rsync, and every runner has Deno.
+ */
+export async function copyTree(
+	from: string,
+	to: string,
+	exclude: readonly string[],
+	at = "",
+): Promise<void> {
+	await Deno.mkdir(`${to}${at}`, { recursive: true });
+
+	for await (const entry of Deno.readDir(`${from}${at}`)) {
+		const path = `${at}/${entry.name}`;
+
+		if (exclude.includes(path)) continue;
+
+		if (entry.isSymlink) {
+			const target = await Deno.readLink(`${from}${path}`);
+			const info = await Deno.stat(`${from}${path}`).catch(() => null);
+			await Deno.symlink(target, `${to}${path}`, {
+				type: info?.isDirectory ? "dir" : "file",
+			});
+		} else if (entry.isDirectory) {
+			await copyTree(from, to, exclude, path);
+		} else {
+			await Deno.copyFile(`${from}${path}`, `${to}${path}`);
+		}
+	}
+}
+
 function list<T extends string>(
 	value: string | undefined,
 	all: readonly T[],
@@ -204,12 +236,7 @@ async function main(): Promise<void> {
 				"/android/build",
 				"/ios/build",
 			];
-			await shell(
-				`rsync -a ${
-					outputs.map((path) => `--exclude ${path}`).join(" ")
-				} "${shellDir}/" "${project}/"`,
-				REPO_ROOT,
-			);
+			await copyTree(shellDir, project, outputs);
 			await module.emitter.emit(expandTier(tier), project);
 
 			for (const platform of platforms) {

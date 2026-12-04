@@ -213,3 +213,66 @@ Deno.test("a sub-millisecond frame cost can still regress", () => {
 		"ok",
 	);
 });
+
+Deno.test("a regression has to move the best sample too", () => {
+	// Both sides split between a fast and a slow mode, and the head drew more
+	// slow samples: the median moved 25%, the fastest sample did not.
+	assertEquals(
+		classify(
+			"t",
+			"t",
+			"per-sec",
+			"throughput",
+			101_000_000,
+			76_000_000,
+			policy,
+			{
+				base: { min: 58_000_000, max: 103_000_000 },
+				head: { min: 42_000_000, max: 103_000_000 },
+			},
+		).status,
+		"ok",
+	);
+	// A slower build slows every sample, the fastest included.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 124, max: 140 },
+		}).status,
+		"fail",
+	);
+	// The best sample moved past warn but not fail: the regression is a
+	// warning.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 107, max: 140 },
+		}).status,
+		"warn",
+	);
+	// A best sample that improved confirms no regression.
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 130, policy, {
+			base: { min: 95, max: 110 },
+			head: { min: 60, max: 140 },
+		}).status,
+		"ok",
+	);
+});
+
+Deno.test("an improvement has to move the best sample too", () => {
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 80, policy, {
+			base: { min: 78, max: 120 },
+			head: { min: 77, max: 90 },
+		}).status,
+		"ok",
+	);
+	assertEquals(
+		classify("t", "t", "ms", "duration", 100, 80, policy, {
+			base: { min: 95, max: 120 },
+			head: { min: 76, max: 90 },
+		}).status,
+		"improved",
+	);
+});
