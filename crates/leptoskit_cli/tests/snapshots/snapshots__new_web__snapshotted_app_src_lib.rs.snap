@@ -26,29 +26,30 @@ pub fn App() -> leptoskit::web::HtmlNode {
 		leptoskit::reactive::provide_context(state.clone());
 		state
 	});
-	let navigation = leptoskit::reactive::use_context::<routes::Navigation>().unwrap_or_else(|| {
-		let navigation = {
-			#[cfg(target_arch = "wasm32")]
-			{
-				routes::Navigation::from_browser()
-					.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
-			}
-			#[cfg(not(target_arch = "wasm32"))]
-			{
-				#[cfg(feature = "ssr")]
+	let navigation =
+		leptoskit::reactive::use_context::<routes::Navigation>().unwrap_or_else(|| {
+			let navigation = {
+				#[cfg(target_arch = "wasm32")]
 				{
-					leptoskit_router::ssr::navigation_from_request::<routes::Route>()
+					routes::Navigation::from_browser()
 						.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
 				}
-				#[cfg(not(feature = "ssr"))]
+				#[cfg(not(target_arch = "wasm32"))]
 				{
-					routes::Navigation::new(routes::Route::Home)
+					#[cfg(feature = "ssr")]
+					{
+						leptoskit_router::ssr::navigation_from_request::<routes::Route>()
+							.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home))
+					}
+					#[cfg(not(feature = "ssr"))]
+					{
+						routes::Navigation::new(routes::Route::Home)
+					}
 				}
-			}
-		};
-		leptoskit::reactive::provide_context(navigation.clone());
-		navigation
-	});
+			};
+			leptoskit::reactive::provide_context(navigation.clone());
+			navigation
+		});
 
 	leptoskit::web::render(navigation.render())
 }
