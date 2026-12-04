@@ -200,6 +200,7 @@ impl Auth {
 	/// | `POST /auth/oauth/start`             | signs in with one ([`StartProviderRequest`])        |
 	/// | `POST /auth/oauth/link`              | connects one to the account, likewise              |
 	/// | `GET`/`POST /auth/callback/{id}`     | where the provider sends people back               |
+	/// | `GET /auth/client/{id}`              | this app, for a `leptoskit` provider to read       |
 	/// | `POST /auth/oauth/finish`            | a native app finishes ([`FinishProvider`])          |
 	/// | `POST /auth/oauth/continue`          | a separate account, when the address is taken      |
 	/// | `GET /auth/identities`               | connected accounts ([`IdentityInfo`])               |
@@ -342,6 +343,7 @@ impl Auth {
 				"/auth/callback/{provider}",
 				get(provider_callback_get).post(provider_callback_post),
 			)
+			.route("/auth/client/{provider}", get(client_document))
 			.route("/auth/identities", get(identities))
 			.route("/auth/identities/unlink", post(unlink_identity));
 
@@ -1746,6 +1748,19 @@ async fn remove_passkey(
 
 async fn providers(State(auth): State<Auth>) -> Json<Vec<ProviderInfo>> {
 	Json(auth.providers())
+}
+
+/// This app's metadata document, for a `leptoskit` provider to read: an
+/// hour fresh, which the provider takes as how long to keep it.
+async fn client_document(State(auth): State<Auth>, Path(provider): Path<String>) -> Response {
+	match auth.client_document(&provider) {
+		Some(document) => (
+			[(header::CACHE_CONTROL, "public, max-age=3600")],
+			Json(document),
+		)
+			.into_response(),
+		None => StatusCode::NOT_FOUND.into_response(),
+	}
 }
 
 async fn start_provider(

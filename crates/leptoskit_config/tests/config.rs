@@ -1443,7 +1443,7 @@ fn auth_settings_are_checked() {
 		),
 		(
 			"[auth.providers.x]\nkind = \"myspace\"",
-			"isn't oidc or a built-in provider: google, apple",
+			"isn't oidc, leptoskit, or a built-in provider: google, apple",
 		),
 		(
 			"[auth.providers.slack]\nissuer = \"https://slack.example\"\nclient_id_env = \"A\"",
@@ -1583,6 +1583,40 @@ fn built_in_providers_take_their_kind_from_their_id() {
 	)
 	.expect("store_tokens");
 	assert!(config.auth.expect("auth").providers["github"].store_tokens);
+}
+
+#[test]
+fn another_leptoskit_app_is_named_by_its_issuer_alone() {
+	let config = load(
+		"auth_leptoskit_provider",
+		"[auth.providers.notes]\nkind = \"leptoskit\"\nissuer = \"https://notes.example\"\nname = \
+		 \"Notes\"\nuserinfo = true\n\n[auth.providers.dev]\nkind = \"leptoskit\"\nissuer = \
+		 \"http://localhost:3000\"\n",
+	)
+	.expect("an issuer is all it takes");
+	let auth = config.auth.expect("auth");
+	assert_eq!(auth.providers["notes"].kind("notes"), "leptoskit");
+	assert!(auth.providers["notes"].env_names().is_empty(), "no secrets");
+	assert_eq!(auth.providers["dev"].kind("dev"), "leptoskit");
+
+	for (settings, message) in [
+		(
+			"[auth.providers.notes]\nkind = \"leptoskit\"",
+			"must be the other app's `https://` address",
+		),
+		(
+			"[auth.providers.notes]\nkind = \"leptoskit\"\nissuer = \"http://notes.example\"",
+			"must be the other app's `https://` address",
+		),
+		(
+			"[auth.providers.notes]\nkind = \"leptoskit\"\nissuer = \
+			 \"https://notes.example\"\nclient_id_env = \"A\"",
+			"needs no `client_id_env`",
+		),
+	] {
+		let error = load("auth_bad_leptoskit", &format!("[auth]\n{settings}\n")).unwrap_err();
+		assert!(error.to_string().contains(message), "{settings}: {error}");
+	}
 }
 
 #[test]

@@ -498,8 +498,10 @@ impl AuthBuilder {
 	/// [`AuthError::Config`] without a mailer, when roles require a second
 	/// factor but nothing reads them, when the origin can't be a passkey
 	/// relying party, when a provider trusts an `auth_time` it can't give
-	/// (`Provider::trust_auth_time` on one without ID tokens), or when one
-	/// that hosts no addresses is `EmailTrust::Authoritative`.
+	/// (`Provider::trust_auth_time` on one without ID tokens), when one
+	/// that hosts no addresses is `EmailTrust::Authoritative`, or when a
+	/// [`leptoskit`](crate::Provider::leptoskit) provider can't reach this
+	/// app's metadata document: there's no origin, or it isn't `https`.
 	pub fn build(self) -> Result<Auth> {
 		let mailer = self.mailer.ok_or_else(|| {
 			AuthError::Config("set a mailer, such as `Mailbox::new()` in development".into())
@@ -524,12 +526,16 @@ impl AuthBuilder {
 			.map(|origin| crate::passkeys::relying_party(origin, &self.app_name, &self.native))
 			.transpose()?;
 		#[cfg(feature = "oauth")]
-		for provider in &self.providers {
+		let mut list = self.providers;
+
+		#[cfg(feature = "oauth")]
+		for provider in &mut list {
+			provider.name_by_document(self.origin.as_deref())?;
 			provider.check_config()?;
 		}
 
 		#[cfg(feature = "oauth")]
-		let providers = crate::oauth::Providers::new(self.providers, self.provider_http);
+		let providers = crate::oauth::Providers::new(list, self.provider_http);
 
 		let kind_of = |id: &str| -> Option<&'static str> {
 			#[cfg(feature = "oauth")]

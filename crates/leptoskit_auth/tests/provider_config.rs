@@ -148,6 +148,14 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 	company.email_trust = Some(AuthEmailTrust::Verified);
 
 	providers.insert("company".to_owned(), company);
+	// Another leptoskit app, by its issuer alone.
+	providers.insert(
+		"main".to_owned(),
+		AuthProviderConfig {
+			kind: Some("leptoskit".into()),
+			..provider(&[("issuer", "https://main.example"), ("name", "Main")])
+		},
+	);
 	let mut config = LeptoskitConfig::default();
 
 	config.app.name = "notes".into();
@@ -184,6 +192,7 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		("gitlab-com", "GitLab"),
 		("google", "Google"),
 		("linkedin", "LinkedIn"),
+		("main", "Main"),
 		("microsoft", "Microsoft"),
 		("notion", "Notion"),
 		("reddit", "Reddit"),
@@ -199,6 +208,17 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		names,
 		expected.map(|(id, name)| (id.to_owned(), name.to_owned()))
 	);
+	// It names this app by its document's URL, which this app serves.
+	let document = auth.client_document("main").unwrap();
+	assert_eq!(
+		document["client_id"],
+		"https://notes.example/auth/client/main"
+	);
+	assert_eq!(
+		document["redirect_uris"],
+		serde_json::json!(["https://notes.example/auth/callback/main"])
+	);
+	assert!(auth.client_document("company").is_none(), "registered");
 	let settings = auth.password_settings();
 	assert!(settings.enabled);
 	assert_eq!(settings.min_length, 20);

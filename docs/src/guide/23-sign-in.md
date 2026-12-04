@@ -752,13 +752,14 @@ The new password is checked before the code is used, so a refused one leaves the
 
 ## Sign in with other sites
 
-Many people would rather "Continue with Google" than wait for an email. leptoskit has built-in definitions for Google, Apple, Microsoft, GitHub, Facebook, X, Discord, LinkedIn, GitLab, Slack, Twitch, Spotify, Reddit, Amazon, Dropbox, Bitbucket, Notion, Zoom, TikTok, and Yahoo, and signs in with any OpenID Connect provider, such as Okta, Auth0, Keycloak, or your company's Entra tenant. Each has a [setup page](auth/providers/google.md).
+Many people would rather "Continue with Google" than wait for an email. leptoskit has built-in definitions for Google, Apple, Microsoft, GitHub, Facebook, X, Discord, LinkedIn, GitLab, Slack, Twitch, Spotify, Reddit, Amazon, Dropbox, Bitbucket, Notion, Zoom, TikTok, and Yahoo, and signs in with any OpenID Connect provider, such as Okta, Auth0, Keycloak, or your company's Entra tenant, and with [another leptoskit app](auth/providers/leptoskit.md) by its address alone. Each has a [setup page](auth/providers/google.md).
 
 Add one from the command line, which writes its `[auth.providers.<id>]` table and prints its setup steps:
 
 ```sh
 leptoskit auth provider add google
 leptoskit auth provider add company --issuer https://sso.example.com
+leptoskit auth provider add myapp --app https://myapp.com
 ```
 
 ```toml

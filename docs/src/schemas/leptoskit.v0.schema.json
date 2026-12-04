@@ -933,7 +933,7 @@
 					]
 				},
 				"client_secret_env": {
-					"description": "The environment variable holding the client secret. An OpenID Connect\nprovider without one is a public client.",
+					"description": "The environment variable holding the client secret. An OpenID Connect\nprovider without one is a public client. A `leptoskit` provider\ntakes neither: it names this app by the URL of the metadata document\nit serves, which the provider reads (it needs `client_documents` on\nthere). Register the app there and sign in as `oidc` to use a client\nID instead.",
 					"type": [
 						"string",
 						"null"
@@ -951,7 +951,7 @@
 					]
 				},
 				"issuer": {
-					"description": "For `oidc`: the issuer, whose discovery document names the\nendpoints, such as `https://sso.example.com`. For `gitlab`: a\nself-managed GitLab's address; defaults to `https://gitlab.com`.",
+					"description": "For `oidc` and `leptoskit`: the issuer, whose discovery document\nnames the endpoints, such as `https://sso.example.com`. For\n`gitlab`: a self-managed GitLab's address; defaults to\n`https://gitlab.com`.",
 					"type": [
 						"string",
 						"null"
@@ -965,7 +965,7 @@
 					]
 				},
 				"kind": {
-					"description": "What it is: one of [`AUTH_PROVIDER_KINDS`], such as `google`, or\n`oidc`. Defaults to the provider's ID when that's a built-in one, and\nto `oidc` otherwise.",
+					"description": "What it is: one of [`AUTH_PROVIDER_KINDS`], such as `google`;\n`oidc`; or `leptoskit`, another leptoskit app, by its `issuer` alone.\nDefaults to the provider's ID when that's a built-in one, and to\n`oidc` otherwise.",
 					"type": [
 						"string",
 						"null"

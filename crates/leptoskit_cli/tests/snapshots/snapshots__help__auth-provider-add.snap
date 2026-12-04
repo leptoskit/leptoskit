@@ -12,5 +12,6 @@ Arguments:
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --issuer <ISSUER>    For an OpenID Connect provider: its issuer, such as `https://sso.example.com`. For `gitlab`: a self-managed GitLab's address
+      --app <APP>          Another leptoskit app, by its address, such as `https://myapp.com`, with nothing to register there
   -h, --help               Print help
   -V, --version            Print version

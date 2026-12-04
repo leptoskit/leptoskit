@@ -95,6 +95,7 @@
   - [TikTok](guide/auth/providers/tiktok.md)
   - [Yahoo](guide/auth/providers/yahoo.md)
   - [Any OpenID Connect provider](guide/auth/providers/oidc.md)
+  - [Another leptoskit app](guide/auth/providers/leptoskit.md)
   - [Solana wallets](guide/auth/wallets.md)
   - [Merging accounts](guide/auth/merging.md)
 - [Signing a release](guide/24-signing.md)
