@@ -21,6 +21,7 @@ use super::PasskeyMode;
 use super::Pending;
 use super::ProveWalletInput;
 use super::SecondFactorPrompt;
+use super::SignInMethod;
 use super::SignInStep;
 use super::TotpConfirmation;
 use super::WalletApp;
@@ -296,6 +297,29 @@ pub(crate) trait Platform: Send + Sync + 'static {
 	fn apple_id(&self, _nonce: String) -> BoxFuture<'static, Result<AppleId, ErrorResponse>> {
 		Box::pin(std::future::ready(unsupported()))
 	}
+
+	/// The way this device signed in last, as [`Self::remember_sign_in`]
+	/// kept it. It never leaves the device.
+	fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
+		Box::pin(std::future::ready(None))
+	}
+
+	/// Keeps `method` as the way this device signed in last. A device that
+	/// can keeps it before the future is first polled, as a browser does.
+	/// Failing to keep it fails nothing else.
+	fn remember_sign_in(&self, _method: String) -> BoxFuture<'static, ()> {
+		Box::pin(std::future::ready(()))
+	}
+
+	/// Keeps the provider a sign-in leaves the page for, or forgets it, so
+	/// the page it comes back to knows which one signed in. Only a browser
+	/// leaves the page; a native app's provider sign-in finishes in place.
+	fn hold_sign_in(&self, _provider: Option<&str>) {}
+
+	/// The provider [`Self::hold_sign_in`] kept.
+	fn held_sign_in(&self) -> Option<String> {
+		None
+	}
 }
 
 /// A device without passkeys or a page to send anywhere.
@@ -417,6 +441,8 @@ pub(crate) struct Remote<H, C> {
 struct NativeProvider {
 	outcome: Option<ProviderOutcome>,
 	binding: Option<String>,
+	/// The provider whose sign-up waits on the person's choice.
+	provider: Option<String>,
 }
 
 impl<H: Http, C: Credentials> Remote<H, C> {
@@ -544,7 +570,9 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				.server
 				.send(Method::Post, "/auth/email/verify", None, Some(body))
 				.await?;
-			self.first_step(&response).await
+			let step = self.first_step(&response).await?;
+			self.remember(SignInMethod::Email).await;
+			Ok(step)
 		})
 	}
 
@@ -657,7 +685,9 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				.server
 				.send(Method::Post, "/auth/password/sign-in", None, Some(body))
 				.await?;
-			self.first_step(&response).await
+			let step = self.first_step(&response).await?;
+			self.remember(SignInMethod::Password).await;
+			Ok(step)
 		})
 	}
 
@@ -693,7 +723,9 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				.server
 				.send(Method::Post, "/auth/password/reset", None, Some(body))
 				.await?;
-			self.first_step(&response).await
+			let step = self.first_step(&response).await?;
+			self.remember(SignInMethod::Password).await;
+			Ok(step)
 		})
 	}
 
@@ -856,7 +888,11 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 	}
 
 	fn passkey_sign_in(&self, mode: PasskeyMode) -> Pending<'_, PublicSession> {
-		Box::pin(Self::passkey_sign_in(self, mode))
+		Box::pin(async move {
+			let session = Self::passkey_sign_in(self, mode).await?;
+			self.remember(SignInMethod::Passkey).await;
+			Ok(session)
+		})
 	}
 
 	fn cancel_passkey(&self) {
@@ -952,7 +988,21 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 	}
 
 	fn wallet_sign_in(&self, wallet: String) -> Pending<'_, SignInStep> {
-		Box::pin(Self::wallet_sign_in(self, wallet))
+		Box::pin(async move {
+			let step = Self::wallet_sign_in(self, wallet.clone()).await?;
+			self.remember(SignInMethod::Wallet(wallet)).await;
+			Ok(step)
+		})
+	}
+
+	fn last_sign_in(&self) -> Pending<'_, Option<SignInMethod>> {
+		Box::pin(async {
+			Ok(self
+				.platform
+				.last_sign_in()
+				.await
+				.and_then(|method| SignInMethod::from_device(&method)))
+		})
 	}
 
 	fn send(
@@ -1210,6 +1260,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			"/auth/oauth/start"
 		};
 
+		let provider = input.provider.clone();
 		let body = StartProviderRequest {
 			start: input,
 			native: None,
@@ -1218,6 +1269,9 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			.call(Method::Post, path, Some(json(&body)), unauthorized)
 			.await?;
 		let redirect: ProviderRedirect = decode(&response)?;
+		// The page it comes back to reads which provider signed in.
+		self.platform
+			.hold_sign_in((!link).then_some(provider.as_str()));
 		self.platform.open(&redirect.url)
 	}
 
@@ -1338,6 +1392,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	/// Finishes a native app's provider flow, and keeps what it ended with.
 	async fn finish_native(&self, finish: FinishProvider) -> Result<(), ErrorResponse> {
 		let token = finish.token.clone();
+		let provider = finish.provider.clone();
 		let response = self
 			.server
 			.send(
@@ -1365,8 +1420,18 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			self.credentials.hold_second_factor(step.token);
 		}
 
+		if matches!(
+			finished.outcome,
+			ProviderOutcome::SignedIn | ProviderOutcome::SecondFactor(_)
+		) {
+			self.remember(SignInMethod::Provider(provider.clone()))
+				.await;
+		}
+
 		let mut state = self.native_state();
-		state.binding = (finished.outcome == ProviderOutcome::EmailInUse).then_some(token);
+		let waits = finished.outcome == ProviderOutcome::EmailInUse;
+		state.binding = waits.then_some(token);
+		state.provider = waits.then_some(provider);
 		state.outcome = Some(finished.outcome);
 		Ok(())
 	}
@@ -1396,7 +1461,17 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			.send(Method::Post, "/auth/oauth/continue", None, body)
 			.await?;
 		let session = self.signed_in(&response).await?;
-		self.native_state().binding = None;
+		let provider = {
+			let mut state = self.native_state();
+			state.binding = None;
+			state.provider.take()
+		};
+
+		if let Some(provider) = provider.or_else(|| self.platform.held_sign_in()) {
+			self.platform.hold_sign_in(None);
+			self.remember(SignInMethod::Provider(provider)).await;
+		}
+
 		Ok(session)
 	}
 
@@ -1405,7 +1480,28 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			return Some(outcome);
 		}
 
-		ProviderOutcome::from_query(&self.platform.query()?)
+		let outcome = ProviderOutcome::from_query(&self.platform.query()?)?;
+
+		// Back from the provider it left for: the browser keeps that it
+		// signed in with it at once, without waiting on the future.
+		if matches!(
+			outcome,
+			ProviderOutcome::SignedIn | ProviderOutcome::SecondFactor(_)
+		) && let Some(provider) = self.platform.held_sign_in()
+		{
+			self.platform.hold_sign_in(None);
+			drop(
+				self.platform
+					.remember_sign_in(SignInMethod::Provider(provider).to_device()),
+			);
+		}
+
+		Some(outcome)
+	}
+
+	/// Keeps how this device just signed in, on the device only.
+	async fn remember(&self, method: SignInMethod) {
+		self.platform.remember_sign_in(method.to_device()).await;
 	}
 
 	pub(crate) async fn identities(&self) -> Result<Vec<IdentityInfo>, ErrorResponse> {

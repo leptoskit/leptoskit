@@ -8,6 +8,7 @@ use leptos::prelude::Set;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::client::PasskeyMode;
+use leptoskit_auth::client::SignInMethod;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_auth::client::cancel_passkey_sign_in;
 use leptoskit_auth::client::provider_outcome;
@@ -31,6 +32,7 @@ use super::show_outcome;
 use crate::Element as Part;
 use crate::ProviderPlacement;
 use crate::marks;
+use crate::parts::badge;
 use crate::parts::on_enter;
 use crate::use_appearance;
 use crate::use_messages;
@@ -74,7 +76,15 @@ impl SignInState {
 			.child(
 				View()
 					.class(appearance.class(Part::Field))
-					.child(Text(label.clone()).class(appearance.class(Part::Label)))
+					.child(
+						View()
+							.class(appearance.class(Part::RowHeading))
+							.child(Text(label.clone()).class(appearance.class(Part::Label)))
+							.children(
+								(self.last_used() == Some(SignInMethod::Email))
+									.then(|| badge(messages.last_used())),
+							),
+					)
 					.child(
 						TextInput()
 							.id("sign-in-email")
@@ -144,23 +154,30 @@ impl SignInState {
 		let signing = self.wallet.is_pending();
 		let mut buttons = Vec::new();
 
+		let remembered = self.last_used();
+
 		for provider in providers {
 			let id = provider.id.clone();
+			let used = remembered.as_ref() == Some(&SignInMethod::Provider(provider.id.clone()));
 			let redirect_to = redirect_to.cloned();
 			let label = messages.continue_with(&provider.name);
-			buttons.push(provider_button(
-				label.clone(),
-				marks::mark(&provider.id),
-				if icons { provider.name } else { label },
-				icons,
-				!starting,
-				false,
-				move || this.continue_with(id.clone(), redirect_to.clone()),
+			buttons.push((
+				used,
+				provider_button(
+					label.clone(),
+					marks::mark(&provider.id),
+					if icons { provider.name } else { label },
+					icons,
+					!starting,
+					false,
+					move || this.continue_with(id.clone(), redirect_to.clone()),
+				),
 			));
 		}
 
 		for app in apps {
 			let name = app.name.clone();
+			let used = remembered.as_ref() == Some(&SignInMethod::Wallet(app.name.clone()));
 			let label = if signing {
 				messages.waiting_for_wallet()
 			} else {
@@ -169,16 +186,26 @@ impl SignInState {
 			// A wallet app brings its own icon, as a data URL.
 			let icon = (!app.icon.is_empty())
 				.then(|| Image(app.icon.clone()).class(appearance.class(Part::ProviderIcon)));
-			buttons.push(provider_button(
-				label.clone(),
-				icon,
-				if icons && !signing { app.name } else { label },
-				icons,
-				!signing,
-				signing,
-				move || this.sign_in_with_wallet(name.clone()),
+			buttons.push((
+				used,
+				provider_button(
+					label.clone(),
+					icon,
+					if icons && !signing { app.name } else { label },
+					icons,
+					!signing,
+					signing,
+					move || this.sign_in_with_wallet(name.clone()),
+				),
 			));
 		}
+
+		// The way this device signed in last goes first, marked.
+		buttons.sort_by_key(|(used, _)| !*used);
+		let buttons: Vec<Element> = buttons
+			.into_iter()
+			.map(|(used, button)| if used { last_used(button) } else { button })
+			.collect();
 
 		let list = if icons {
 			View().class(appearance.class(Part::Providers)).child(
@@ -204,22 +231,26 @@ impl SignInState {
 		let asked = self.asked_for_passkey.get();
 		let waiting = asked && self.passkey.is_pending();
 
-		let mut way = vec![
-			Button(if waiting {
+		let last = self.last_used();
+
+		let mut way = vec![link_way(
+			if waiting {
 				messages.waiting_for_passkey()
 			} else {
 				messages.sign_in_with_passkey()
-			})
-			.enabled(!waiting)
-			.aria_busy(waiting)
-			.on_press(move || this.sign_in_with_passkey())
-			.class(appearance.class(Part::LinkButton)),
-		];
+			},
+			last == Some(SignInMethod::Passkey),
+			!waiting,
+			move || this.sign_in_with_passkey(),
+		)];
 
 		way.extend(self.passwords().map(|_| {
-			Button(messages.sign_in_with_password())
-				.on_press(move || this.use_password(true))
-				.class(appearance.class(Part::LinkButton))
+			link_way(
+				messages.sign_in_with_password(),
+				last == Some(SignInMethod::Password),
+				true,
+				move || this.use_password(true),
+			)
 		}));
 		way.extend(self.passkey.error().filter(|_| asked).map(|error| {
 			Alert(messages.passkey_failed(&error)).class(appearance.class(Part::Alert))
@@ -368,6 +399,41 @@ fn provider_button(
 		.class(appearance.class(Part::ProviderButton))
 		.children(mark)
 		.children(words)
+}
+
+/// A way in shown as a link, such as "Sign in with a passkey", marked
+/// when it's the way this device signed in last.
+fn link_way(
+	label: String,
+	used: bool,
+	enabled: bool,
+	press: impl Fn() + Send + Sync + 'static,
+) -> Element {
+	let appearance = use_appearance();
+
+	if used {
+		last_used(
+			Pressable(label.clone())
+				.enabled(enabled)
+				.aria_busy(!enabled)
+				.on_press(press)
+				.class(appearance.class(Part::LinkButton))
+				.child(Text(label)),
+		)
+	} else {
+		Button(label)
+			.enabled(enabled)
+			.aria_busy(!enabled)
+			.on_press(press)
+			.class(appearance.class(Part::LinkButton))
+	}
+}
+
+/// Marks a way in "Last used": a badge to see, and a description to hear.
+fn last_used(way: Element) -> Element {
+	let words = use_messages().last_used();
+
+	way.aria_description(words.clone()).child(badge(words))
 }
 
 /// "or", between the providers and the address.

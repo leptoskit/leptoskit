@@ -340,6 +340,26 @@ What happens underneath depends on the platform, and none of it is yours to hand
 - **While the server renders a page**, `use_auth()` and `use_devices()` read the request's own session directly, so the first page already shows who is signed in. Signing in and out happen in the browser once the page loads.
 - **In a native app**, the client keeps the short-lived access token in memory, and the refresh token in the platform's secure store, such as the Keychain on Apple platforms, so the person stays signed in when the app restarts. When the access token runs out, the client trades the refresh token for new ones and repeats the request, one trade at a time. If the session has ended, for example because the person signed out everywhere from another device, the client forgets its tokens, and `use_auth()` reports signed out. Signing out forgets the tokens even when the server can't be reached.
 
+### Remember how they signed in
+
+People forget whether they used Google or an emailed code last time, and a second account is often the result. `use_last_sign_in()` says how this device signed in last, so the screen can put that way first and mark it "Last used":
+
+```rust
+use leptoskit::auth::client::SignInMethod;
+use leptoskit::auth::client::use_last_sign_in;
+
+let last = use_last_sign_in();
+
+match last.data().flatten() {
+	Some(SignInMethod::Provider(provider)) => { /* "google": its button goes first */ }
+	Some(SignInMethod::Email | SignInMethod::Password | SignInMethod::Passkey) => { /* … */ }
+	Some(SignInMethod::Wallet(app)) => { /* "Phantom" */ }
+	_ => { /* never signed in here */ }
+}
+```
+
+Every first step that works keeps its way: an emailed code, a password (also after resetting it), a passkey, a provider, or a wallet. Linking a provider to an account that's already signed in doesn't count. The way stays on the device, in the browser's `localStorage` or a native app's secure store, and is never sent to the server: it's a hint for this screen, and no one else learns how the person signs in. Signing out keeps it, because the next sign-in is when it helps.
+
 ### Show where they're signed in
 
 A "where you're signed in" screen lists each device, and lets the person end any of them: a lost phone, a shared computer, or everything at once after a scare. It works the same on every platform.
