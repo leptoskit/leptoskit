@@ -3,6 +3,11 @@
 //! with the counter guest built from the same components and guest runtime
 //! as a new app.
 //!
+//! The timed taps follow one untimed tap, so they measure taps on a guest
+//! that has run the tap's code before: the interpreter compiles a function
+//! the first time it runs, and the first tap in a fresh guest pays for
+//! compiling all of the tap's path. That first tap is reported on its own.
+//!
 //! Besides the comparison against the base branch, a tap has a hard budget:
 //! it must land within one 60 Hz frame, or the run fails.
 
@@ -53,7 +58,19 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) -> Result<
 		verify_count(&host, 3)?;
 	}
 
-	let taps = sample(config, started, |(host, button)| {
+	let first = sample(config, started, |(host, button)| tap(host, *button));
+	report.duration(
+		"tap.counter-first",
+		"tap: the first tap on a fresh starter counter, compiling the code it runs",
+		first,
+	);
+
+	let warmed = || {
+		let (mut host, button) = started();
+		tap(&mut host, button);
+		(host, button)
+	};
+	let taps = sample(config, warmed, |(host, button)| {
 		for _ in 0..TAPS {
 			tap(host, *button);
 		}
@@ -61,7 +78,8 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) -> Result<
 	let per_tap = median(&taps) / TAPS as f64;
 	report.duration(
 		"tap.counter-100",
-		"tap: 100 taps on the starter counter, each committed and encoded for the shell",
+		"tap: 100 taps on the starter counter after its first, each committed and encoded for \
+		 the shell",
 		taps.clone(),
 	);
 	report.throughput(
