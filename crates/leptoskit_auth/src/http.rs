@@ -84,6 +84,7 @@ use crate::SendCode;
 use crate::Session;
 use crate::SessionResponse;
 use crate::SessionToken;
+use crate::SetDefaultFactor;
 use crate::SignIn;
 use crate::SignInStep;
 use crate::SignedIn;
@@ -183,6 +184,7 @@ impl Auth {
 	/// | `POST /auth/account/delete`          | deletes the account, after step-up                 |
 	/// | `POST /auth/second-factor`           | finishes signing in ([`SecondFactorCode`])          |
 	/// | `GET /auth/mfa`                      | the account's second factors ([`MfaStatus`])        |
+	/// | `POST /auth/mfa/default`             | which is asked first ([`SetDefaultFactor`])         |
 	/// | `POST /auth/step-up`                 | confirms it's still them ([`FactorCode`])           |
 	/// | `POST /auth/totp`                    | starts an authenticator app ([`TotpSetup`])         |
 	/// | `POST /auth/totp/confirm`            | turns it on ([`FactorCode`])                        |
@@ -253,6 +255,7 @@ impl Auth {
 			.route("/auth/account/delete", post(delete_account))
 			.route("/auth/second-factor", post(second_factor))
 			.route("/auth/mfa", get(mfa))
+			.route("/auth/mfa/default", post(default_factor))
 			.route("/auth/step-up", post(step_up))
 			.route("/auth/totp", post(begin_totp))
 			.route("/auth/totp/confirm", post(confirm_totp))
@@ -867,6 +870,7 @@ impl AuthError {
 			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
+			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -1332,6 +1336,14 @@ async fn mfa(
 	Enrolling(me): Enrolling,
 ) -> Result<Json<MfaStatus>, AuthError> {
 	Ok(Json(auth.mfa_status(me.account).await?))
+}
+
+async fn default_factor(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Json(body): Json<SetDefaultFactor>,
+) -> Result<Json<MfaStatus>, AuthError> {
+	Ok(Json(auth.set_default_factor(&me, body.factor).await?))
 }
 
 async fn step_up(

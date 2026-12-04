@@ -23,9 +23,9 @@
 //! [`use_auth`] re-renders.
 //!
 //! Two-step verification is the same everywhere too: [`use_mfa`] says what's
-//! on; [`enroll_totp`], [`confirm_totp`], [`disable_totp`], and
-//! [`regenerate_recovery_codes`] change it; and [`step_up`] answers the
-//! `step_up_required` that sensitive actions return.
+//! on; [`enroll_totp`], [`confirm_totp`], [`disable_totp`],
+//! [`regenerate_recovery_codes`], and [`set_default_factor`] change it; and
+//! [`step_up`] answers the `step_up_required` that sensitive actions return.
 //!
 //! Solana wallets are the same everywhere too: [`use_wallet_apps`] lists
 //! the wallets this device offers, [`link_wallet`] and [`wallet_sign_in`]
@@ -406,6 +406,7 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn confirm_totp(&self, code: String) -> Pending<'_, TotpConfirmation>;
 	fn disable_totp(&self) -> Pending<'_, ()>;
 	fn regenerate_recovery_codes(&self) -> Pending<'_, RecoveryCodes>;
+	fn set_default_factor(&self, factor: Factor) -> Pending<'_, MfaStatus>;
 	fn password_settings(&self) -> Pending<'_, PasswordSettings>;
 	fn sign_in_with_password(&self, input: EmailPassword) -> Pending<'_, SignInStep>;
 	fn set_password(&self, password: String) -> Pending<'_, ()>;
@@ -739,6 +740,19 @@ pub fn regenerate_recovery_codes() -> MutationScope<(), RecoveryCodes, ErrorResp
 	MutationScope::new(|()| async { api().regenerate_recovery_codes().await })
 		.with_on_success_async(|args| async move {
 			args.client.invalidate_scope(&mfa()).await;
+		})
+}
+
+/// Makes a factor the one the second step of signing in, and step-up,
+/// start with: [`Factor::Passkey`] or [`Factor::Totp`]. On success, the
+/// two-step query holds the new status.
+///
+/// Fails with `unavailable_factor` when the account doesn't have that
+/// factor, or for recovery codes.
+pub fn set_default_factor() -> MutationScope<Factor, MfaStatus, ErrorResponse> {
+	MutationScope::new(|factor: Factor| async move { api().set_default_factor(factor).await })
+		.with_on_success(|args| {
+			args.client.set_query_data(&mfa(), (), args.data);
 		})
 }
 

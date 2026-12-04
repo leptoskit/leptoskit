@@ -376,6 +376,7 @@ impl Auth {
 		let account = NewAccount {
 			disabled_at: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(tx)
 		.await?;
@@ -476,6 +477,7 @@ pub async fn ensure_verified_email_account(
 	let account = NewAccount {
 		disabled_at: None,
 		locked_until: None,
+		default_factor: None,
 	}
 	.insert(&tx)
 	.await?;
@@ -522,6 +524,7 @@ mod tests {
 			created_at: now,
 			disabled_at: disabled.then_some(now),
 			locked_until: locked_for.map(|minutes| now + chrono::TimeDelta::minutes(minutes)),
+			default_factor: None,
 		}
 	}
 

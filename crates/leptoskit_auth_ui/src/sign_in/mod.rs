@@ -247,6 +247,9 @@ pub(crate) struct SignInState {
 	factor_code: RwSignal<String>,
 	/// The second step, once a first one asked for it.
 	second: RwSignal<Option<SecondFactorPrompt>>,
+	/// Whether the person asked for the codes, when the second step starts
+	/// with a passkey.
+	other_method: RwSignal<bool>,
 	problem: RwSignal<Option<Problem>>,
 	wait: Wait,
 	/// How a provider sign-in that just came back ended.
@@ -357,6 +360,7 @@ impl SignInState {
 			sent_to: RwSignal::new(None),
 			factor_code: RwSignal::new(String::new()),
 			second,
+			other_method: RwSignal::new(false),
 			problem: RwSignal::new(None),
 			wait: Wait::new(),
 			outcome,
@@ -540,7 +544,7 @@ impl SignInState {
 			Step::Second(prompt) => (
 				header(
 					messages.second_step_title(),
-					Status(messages.second_step_hint(&prompt.factors)),
+					Status(messages.second_step_hint(&self.shown_factors(&prompt))),
 				),
 				self.second_step(&prompt),
 			),
@@ -655,6 +659,7 @@ impl SignInState {
 		self.factor_code.set(String::new());
 		self.sent_to.set(None);
 		self.second.set(None);
+		self.other_method.set(false);
 		self.problem.set(None);
 		self.outcome.set(None);
 		self.wait.stop();

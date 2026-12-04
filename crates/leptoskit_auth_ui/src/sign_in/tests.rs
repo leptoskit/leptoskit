@@ -338,6 +338,38 @@ fn the_second_step_asks_for_what_the_account_has() {
 }
 
 #[test]
+fn a_passkey_first_keeps_the_codes_behind_another_method() {
+	const CODE: &str = "Code from your authenticator app, or a backup code";
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.second.set(Some(prompt(&[
+			Factor::Passkey,
+			Factor::Totp,
+			Factor::RecoveryCode,
+		])));
+	});
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(screen.has(&Finder::text("Use your passkey.")));
+	assert!(!screen.has(&Finder::label(CODE)));
+
+	screen.tap(NativeKind::Button, "Use another method");
+	assert!(screen.has(&Finder::label(CODE)));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::text("Use your passkey.")));
+
+	// The next sign-in starts with the passkey again.
+	screen.tap(NativeKind::Button, "Start again");
+	screen.change(|state| {
+		state
+			.second
+			.set(Some(prompt(&[Factor::Passkey, Factor::RecoveryCode])));
+	});
+	assert!(!screen.has(&Finder::label(CODE)));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use another method")));
+}
+
+#[test]
 fn a_passkey_alone_needs_no_code_field() {
 	let mut screen = Screen::sign_in(&World::default());
 	screen.change(|state| state.second.set(Some(prompt(&[Factor::Passkey]))));

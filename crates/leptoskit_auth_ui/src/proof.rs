@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::Factor;
 use leptoskit_auth::MfaStatus;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::client::sign_out_mutation;
@@ -57,6 +58,9 @@ pub(crate) struct Proof {
 	waiting: RwSignal<Option<Retry>>,
 	reauthenticate: RwSignal<bool>,
 	code: RwSignal<String>,
+	/// Whether the person asked for the codes, when the dialog starts with
+	/// a passkey.
+	other_method: RwSignal<bool>,
 	problem: RwSignal<Option<ErrorResponse>>,
 }
 
@@ -72,6 +76,7 @@ impl Proof {
 			waiting: RwSignal::new(None),
 			reauthenticate: RwSignal::new(false),
 			code: RwSignal::new(String::new()),
+			other_method: RwSignal::new(false),
 			problem: RwSignal::new(None),
 		}
 	}
@@ -86,6 +91,7 @@ impl Proof {
 		match error.error.as_str() {
 			"step_up_required" => {
 				self.code.set(String::new());
+				self.other_method.set(false);
 				self.problem.set(None);
 				self.waiting.set(Some(Retry(Arc::new(retry))));
 				true
@@ -152,44 +158,67 @@ impl Proof {
 			});
 		};
 
+		let codes = status.totp || status.recovery_codes > 0;
+		let passkey = status.passkeys > 0;
+		// The passkey on its own, with the codes behind "Use another
+		// method", unless the person made the authenticator app their
+		// default.
+		let passkey_first = passkey
+			&& codes && status.default_factor.unwrap_or(Factor::Passkey)
+			== Factor::Passkey
+			&& !self.other_method.get();
+		let passkey_button = |primary: bool| {
+			Button(messages.use_passkey())
+				.enabled(!checking)
+				.on_press(move || this.with_passkey())
+				.class(appearance.class(if primary {
+					Part::PrimaryButton
+				} else {
+					Part::SecondaryButton
+				}))
+		};
 		let mut form = View().class(appearance.class(Part::Form));
 
-		if status.passkeys > 0 {
-			form = form.child(
-				Button(messages.use_passkey())
-					.enabled(!checking)
-					.on_press(move || this.with_passkey())
-					.class(appearance.class(Part::SecondaryButton)),
+		if passkey_first {
+			let other = self.other_method;
+			form = form.child(passkey_button(true)).child(
+				Button(messages.use_another_method())
+					.on_press(move || other.set(true))
+					.class(appearance.class(Part::LinkButton)),
 			);
-		}
+		} else {
+			if codes {
+				let code = self.code;
+				let label = messages.step_up_code_label();
+				form = form
+					.child(field(
+						label.clone(),
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Text)
+							.autocomplete("one-time-code")
+							.value(code.get_untracked())
+							.on_change(move |text| code.set(text.to_owned()))
+							.on_key(on_enter(move || this.with_code()))
+							.class(appearance.class(Part::CodeInput)),
+					))
+					.child(
+						Button(if checking {
+							messages.working()
+						} else {
+							messages.confirm()
+						})
+						.enabled(!checking && !self.code.with(|code| code.trim().is_empty()))
+						.aria_busy(checking)
+						.on_press(move || this.with_code())
+						.class(appearance.class(Part::PrimaryButton)),
+					);
+			}
 
-		if status.totp || status.recovery_codes > 0 {
-			let code = self.code;
-			let label = messages.step_up_code_label();
-			form = form
-				.child(field(
-					label.clone(),
-					TextInput()
-						.aria_label(label)
-						.aria_required(true)
-						.keyboard(Keyboard::Text)
-						.autocomplete("one-time-code")
-						.value(code.get_untracked())
-						.on_change(move |text| code.set(text.to_owned()))
-						.on_key(on_enter(move || this.with_code()))
-						.class(appearance.class(Part::CodeInput)),
-				))
-				.child(
-					Button(if checking {
-						messages.working()
-					} else {
-						messages.confirm()
-					})
-					.enabled(!checking && !self.code.with(|code| code.trim().is_empty()))
-					.aria_busy(checking)
-					.on_press(move || this.with_code())
-					.class(appearance.class(Part::PrimaryButton)),
-				);
+			if passkey {
+				form = form.child(passkey_button(!codes));
+			}
 		}
 
 		panel.child(
@@ -279,5 +308,6 @@ impl Proof {
 		self.reauthenticate.set(false);
 		self.problem.set(None);
 		self.code.set(String::new());
+		self.other_method.set(false);
 	}
 }

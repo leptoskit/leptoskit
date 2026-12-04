@@ -121,6 +121,10 @@ impl Api for Server {
 		in_the_browser()
 	}
 
+	fn set_default_factor(&self, _factor: crate::Factor) -> Pending<'_, MfaStatus> {
+		in_the_browser()
+	}
+
 	fn sign_out(&self) -> Pending<'_, ()> {
 		in_the_browser()
 	}

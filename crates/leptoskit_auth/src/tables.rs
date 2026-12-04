@@ -24,6 +24,10 @@ pub struct Account {
 	pub disabled_at: Option<Timestamp>,
 	/// Until when sign-in is refused, after too many failed attempts.
 	pub locked_until: Option<Timestamp>,
+	/// The second factor the person chose to be asked for first, a passkey
+	/// or the authenticator app. `None` until they choose, which starts with
+	/// a passkey.
+	pub default_factor: Option<crate::Factor>,
 }
 
 /// An email address an account has proved it receives mail at.

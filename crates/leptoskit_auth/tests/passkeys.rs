@@ -824,6 +824,72 @@ async fn a_second_passkey_keeps_the_codes_and_trims_its_name() {
 }
 
 #[tokio::test]
+async fn the_person_chooses_which_second_factor_comes_first() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox);
+		let mut device = SoftPasskey::new(ORIGIN);
+		let (sign_in, _) = with_passkey(&auth, &mailbox, "ada@example.com", &mut device).await;
+		let me = sign_in.signed_in();
+		let setup = auth.begin_totp(&me).await.unwrap();
+		let me = auth
+			.confirm_totp(&me, &totp::totp(&setup.secret, 0), &request())
+			.await
+			.unwrap()
+			.sign_in
+			.signed_in();
+		let first = |step: SignInStep| match step {
+			SignInStep::SecondFactor(step) => step.factors,
+			SignInStep::SignedIn(_) => panic!("a second factor"),
+		};
+
+		// Until the person chooses, a passkey comes first.
+		let status = auth.mfa_status(me.account).await.unwrap();
+		assert_eq!(status.default_factor, Some(Factor::Passkey));
+		assert_eq!(
+			first(email(&auth, &mailbox, "ada@example.com").await),
+			[Factor::Passkey, Factor::Totp, Factor::RecoveryCode]
+		);
+
+		// Choosing the authenticator puts it first; the passkey still works.
+		let status = auth.set_default_factor(&me, Factor::Totp).await.unwrap();
+		assert_eq!(status.default_factor, Some(Factor::Totp));
+		assert_eq!(
+			first(email(&auth, &mailbox, "ada@example.com").await),
+			[Factor::Totp, Factor::Passkey, Factor::RecoveryCode]
+		);
+
+		// Recovery codes stand in for the others, so they're never first.
+		assert!(matches!(
+			auth.set_default_factor(&me, Factor::RecoveryCode).await,
+			Err(AuthError::UnavailableFactor(_))
+		));
+
+		// Without the authenticator, the passkey is first again.
+		auth.disable_totp(&me, &request()).await.unwrap();
+		let status = auth.mfa_status(me.account).await.unwrap();
+		assert_eq!(status.default_factor, Some(Factor::Passkey));
+		assert_eq!(
+			first(email(&auth, &mailbox, "ada@example.com").await),
+			[Factor::Passkey, Factor::RecoveryCode]
+		);
+
+		// A factor the account doesn't have can't be chosen.
+		let grace = sign_in_elsewhere(&db).await;
+		for factor in [Factor::Totp, Factor::Passkey] {
+			assert!(matches!(
+				auth.set_default_factor(&grace, factor).await,
+				Err(AuthError::UnavailableFactor(_))
+			));
+		}
+		let status = auth.mfa_status(grace.account).await.unwrap();
+		assert_eq!(status.default_factor, None);
+	}
+}
+
+#[tokio::test]
 async fn a_garbage_answer_fails_the_ceremony_and_is_recorded() {
 	let db = Db::connect("sqlite::memory:").await.unwrap();
 	leptoskit_db::testing::create_tables(&db).await.unwrap();
