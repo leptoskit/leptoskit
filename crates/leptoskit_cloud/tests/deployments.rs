@@ -1665,6 +1665,17 @@ async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly
 }
 
 #[tokio::test]
+async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(billing::catalogue());
+		config.shipping.hibernation_after_days = Some(14);
+	})
+	.await;
+	shipping::deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(&app).await;
+}
+
+#[tokio::test]
 async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
 	let app = support::app().await;
 	notifications::sharded_notification_tenants_partitions_cluster_without_overlap(&app).await;
