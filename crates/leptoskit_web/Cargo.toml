@@ -30,39 +30,7 @@ js-sys = { workspace = true, optional = true }
 send_wrapper = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = [
-	"AddEventListenerOptions",
-	"Comment",
-	"CssStyleDeclaration",
-	"Document",
-	"DomRect",
-	"Element",
-	"Event",
-	"EventTarget",
-	"FocusEvent",
-	"HtmlButtonElement",
-	"HtmlCanvasElement",
-	"HtmlDialogElement",
-	"HtmlElement",
-	"HtmlHeadElement",
-	"HtmlInputElement",
-	"HtmlSelectElement",
-	"HtmlTextAreaElement",
-	"InputEvent",
-	"KeyboardEvent",
-	"MediaQueryList",
-	"MouseEvent",
-	"Navigator",
-	"Node",
-	"NodeList",
-	"ScrollBehavior",
-	"ScrollIntoViewOptions",
-	"ScrollLogicalPosition",
-	"ScrollToOptions",
-	"Text",
-	"Window",
-	"console",
-] }
+web-sys = { workspace = true, optional = true, features = ["AddEventListenerOptions", "Comment", "CssStyleDeclaration", "CssStyleSheet", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlButtonElement", "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement", "HtmlHeadElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "InputEvent", "KeyboardEvent", "MediaQueryList", "MouseEvent", "Navigator", "Node", "NodeList", "ScrollBehavior", "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Text", "Window", "console"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

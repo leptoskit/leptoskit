@@ -1046,14 +1046,17 @@ mod browser {
 
 	use super::MountedHandle;
 	use super::parse_hydration_payload;
+	use crate::adopt::RootStyles;
 	use crate::ssr::HYDRATION_SCRIPT_ID;
 	use crate::vdom::AttrPatch;
 	use crate::vdom::ChildOp;
 	use crate::vdom::Handlers;
 	use crate::vdom::NodePatch;
+	use crate::vdom::ScopedTree;
 	use crate::vdom::VNode;
-	use crate::vdom::compile_element;
+	use crate::vdom::compile_scoped;
 	use crate::vdom::diff_node;
+	use crate::vdom::mark_root;
 
 	struct ListenerHandle {
 		target: web_sys::EventTarget,
@@ -1072,7 +1075,7 @@ mod browser {
 
 	struct BrowserNode {
 		dom: web_sys::Node,
-		listeners: Vec<ListenerHandle>,
+		listeners: Listeners,
 		children: Vec<BrowserNode>,
 	}
 
@@ -1109,11 +1112,28 @@ mod browser {
 		}
 	}
 
+	/// Compiles `element` for a root whose sheets `styles` keeps, adopting
+	/// the scopes it adds and marking it with the root's first scope.
+	fn scoped_root(
+		doc: &web_sys::Document,
+		styles: &RefCell<RootStyles>,
+		element: Element,
+	) -> VNode {
+		let mut styles = styles.borrow_mut();
+		styles.begin(doc);
+		let ScopedTree {
+			mut root, sheets, ..
+		} = compile_scoped(element, styles.known());
+		styles.sync(doc, &sheets);
+		mark_root(&mut root, styles.scope(&sheets));
+		root
+	}
+
 	fn create_dom_node(doc: &web_sys::Document, vnode: &VNode) -> BrowserNode {
 		match vnode {
 			VNode::Text(text) => BrowserNode {
 				dom: doc.create_text_node(text).into(),
-				listeners: Vec::new(),
+				listeners: Listeners::default(),
 				children: Vec::new(),
 			},
 			VNode::RawHtml(raw) => {
@@ -1121,7 +1141,7 @@ mod browser {
 				span.set_inner_html(raw.as_str());
 				BrowserNode {
 					dom: span.into(),
-					listeners: Vec::new(),
+					listeners: Listeners::default(),
 					children: Vec::new(),
 				}
 			}
@@ -1136,7 +1156,7 @@ mod browser {
 				}
 				BrowserNode {
 					dom: wrapper.into(),
-					listeners: Vec::new(),
+					listeners: Listeners::default(),
 					children: child_nodes,
 				}
 			}
@@ -1155,7 +1175,7 @@ mod browser {
 				}
 				BrowserNode {
 					dom: el.into(),
-					listeners: Vec::new(),
+					listeners: Listeners::default(),
 					children: child_nodes,
 				}
 			}
@@ -1172,13 +1192,10 @@ mod browser {
 				sync_element_props(&el, &ve.props);
 				let listeners = attach_element_listeners(
 					&el,
-					ve.handlers.clone(),
-					ve.control_chain.clone(),
-					ve.scroll_chain.clone(),
+					listening(ve),
 					ve.kind,
 					ve.is_link,
 					ve.is_custom_control,
-					ve.slider,
 				);
 				let mut child_nodes = Vec::with_capacity(ve.children.len());
 				for child in &ve.children {
@@ -1222,126 +1239,227 @@ mod browser {
 		}
 	}
 
-	#[expect(
-		clippy::too_many_arguments,
-		reason = "binds DOM event listeners directly from VElement metadata"
-	)]
-	fn attach_element_listeners(
-		el: &web_sys::Element,
+	/// What an element's listeners dispatch to. The listeners read it when an
+	/// event fires, so a render that brings new handlers only swaps it.
+	struct Listening {
 		handlers: Option<Handlers>,
 		control_chain: Vec<Handlers>,
 		scroll_chain: Option<Vec<Handlers>>,
+		slider: Option<SliderState>,
+	}
+
+	/// An element's DOM listeners and the handlers they dispatch to.
+	#[derive(Default)]
+	struct Listeners {
+		/// Which listeners are attached, from [`listener_shape`].
+		shape: u16,
+		state: Option<Rc<RefCell<Listening>>>,
+		handles: Vec<ListenerHandle>,
+	}
+
+	const PRESS: u16 = 1;
+	const FOCUS: u16 = 1 << 1;
+	const BLUR: u16 = 1 << 2;
+	const KEY: u16 = 1 << 3;
+	const TEXT_INPUT: u16 = 1 << 4;
+	const CONTROL_INPUT: u16 = 1 << 5;
+	const SCROLL: u16 = 1 << 6;
+	const LINK: u16 = 1 << 7;
+	const CUSTOM_CONTROL: u16 = 1 << 8;
+
+	/// The listeners an element with `listening` needs, as bits: two
+	/// renders of the same shape keep the same listeners.
+	fn listener_shape(
+		listening: &Listening,
 		kind: Option<NativeKind>,
 		is_link: bool,
 		custom_control: bool,
-		slider: Option<SliderState>,
-	) -> Vec<ListenerHandle> {
-		let mut out = Vec::new();
-		let target: web_sys::EventTarget = el.clone().into();
-
-		let register = |out: &mut Vec<ListenerHandle>,
-		                event_type: &'static str,
-		                handler: Box<dyn FnMut(web_sys::Event)>| {
-			let closure = Closure::wrap(handler);
-			let _ = target
-				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
-			out.push(ListenerHandle {
-				target: target.clone(),
-				event_type,
-				closure,
-			});
-		};
-
-		if let Some(handlers) = handlers {
-			let has_press = handlers.iter().any(|h| h.event == NativeEventSlot::Press);
-			let has_focus = handlers.iter().any(|h| h.event == NativeEventSlot::Focus);
-			let has_blur = handlers.iter().any(|h| h.event == NativeEventSlot::Blur);
-			let has_key = handlers.iter().any(|h| h.event == NativeEventSlot::Key);
-			let has_submit = handlers.iter().any(|h| h.event == NativeEventSlot::Submit);
-
-			if has_press {
-				let h = std::sync::Arc::clone(&handlers);
-				register(
-					&mut out,
-					"click",
-					Box::new(move |ev: web_sys::Event| {
-						let outcome = dispatch_native(&h, &NativeEvent::Press, &ev);
-						if is_link && outcome == EventOutcome::Handled {
-							ev.prevent_default();
-						}
-					}),
-				);
+	) -> u16 {
+		let mut shape = 0;
+		if let Some(handlers) = &listening.handlers {
+			let has = |slot| handlers.iter().any(|h| h.event == slot);
+			let press = has(NativeEventSlot::Press);
+			if press {
+				shape |= PRESS;
+				if is_link {
+					shape |= LINK;
+				}
 			}
-			if has_focus {
-				let h = std::sync::Arc::clone(&handlers);
-				register(
-					&mut out,
-					"focusin",
-					Box::new(move |ev: web_sys::Event| {
-						let _ = dispatch_native(&h, &NativeEvent::Focus, &ev);
-					}),
-				);
+			if has(NativeEventSlot::Focus) {
+				shape |= FOCUS;
 			}
-			if has_blur {
-				let h = std::sync::Arc::clone(&handlers);
-				register(
-					&mut out,
-					"focusout",
-					Box::new(move |ev: web_sys::Event| {
-						let _ = dispatch_native(&h, &NativeEvent::Blur, &ev);
-					}),
-				);
+			if has(NativeEventSlot::Blur) {
+				shape |= BLUR;
 			}
-			if has_key || has_submit || (custom_control && has_press) {
-				let h = std::sync::Arc::clone(&handlers);
-				register(
-					&mut out,
-					"keydown",
-					Box::new(move |ev: web_sys::Event| {
-						handle_browser_keydown(&h, has_key, has_submit, custom_control, ev);
-					}),
-				);
+			if has(NativeEventSlot::Key)
+				|| has(NativeEventSlot::Submit)
+				|| (custom_control && press)
+			{
+				shape |= KEY;
+				if custom_control {
+					shape |= CUSTOM_CONTROL;
+				}
 			}
 		}
-
-		if !control_chain.is_empty() {
+		if !listening.control_chain.is_empty() {
 			match kind {
 				Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput) => {
-					register(
-						&mut out,
-						"input",
-						Box::new(move |ev: web_sys::Event| {
-							handle_browser_text_input(&control_chain, &ev);
-						}),
-					);
+					shape |= TEXT_INPUT;
 				}
 				Some(
 					NativeKind::Checkbox
 					| NativeKind::Radio
 					| NativeKind::Switch
 					| NativeKind::Slider,
-				) => {
-					register(
-						&mut out,
-						"input",
-						Box::new(move |ev: web_sys::Event| {
-							handle_browser_control_input(&control_chain, slider, &ev);
-						}),
-					);
-				}
+				) => shape |= CONTROL_INPUT,
 				_ => {}
 			}
 		}
+		if listening.scroll_chain.is_some() {
+			shape |= SCROLL;
+		}
+		shape
+	}
 
-		if let Some(scroll_chain) = scroll_chain {
+	/// Points `listeners` at `listening`, attaching DOM listeners to `el`
+	/// only when it needs a different set than it has.
+	fn update_element_listeners(
+		el: &web_sys::Element,
+		listeners: &mut Listeners,
+		listening: Listening,
+		kind: Option<NativeKind>,
+		is_link: bool,
+		custom_control: bool,
+	) {
+		let shape = listener_shape(&listening, kind, is_link, custom_control);
+		if shape == listeners.shape {
+			if let Some(state) = &listeners.state {
+				*state.borrow_mut() = listening;
+			}
+			return;
+		}
+
+		listeners.handles.clear();
+		listeners.state = None;
+		*listeners = attach_element_listeners(el, listening, kind, is_link, custom_control);
+	}
+
+	fn attach_element_listeners(
+		el: &web_sys::Element,
+		listening: Listening,
+		kind: Option<NativeKind>,
+		is_link: bool,
+		custom_control: bool,
+	) -> Listeners {
+		let shape = listener_shape(&listening, kind, is_link, custom_control);
+		if shape == 0 {
+			return Listeners::default();
+		}
+
+		let state = Rc::new(RefCell::new(listening));
+		let mut attached = Vec::new();
+		let target: web_sys::EventTarget = el.clone().into();
+
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		// Each listener copies what it dispatches to out of the state before
+		// running a handler, which may render again and swap the state.
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
+		if shape & PRESS != 0 {
+			let state = Rc::clone(&state);
 			register(
-				&mut out,
+				"click",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let outcome = dispatch_native(&h, &NativeEvent::Press, &ev);
+					if is_link && outcome == EventOutcome::Handled {
+						ev.prevent_default();
+					}
+				}),
+			);
+		}
+		if shape & FOCUS != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"focusin",
+				Box::new(move |ev: web_sys::Event| {
+					if let Some(h) = handlers(&state) {
+						let _ = dispatch_native(&h, &NativeEvent::Focus, &ev);
+					}
+				}),
+			);
+		}
+		if shape & BLUR != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"focusout",
+				Box::new(move |ev: web_sys::Event| {
+					if let Some(h) = handlers(&state) {
+						let _ = dispatch_native(&h, &NativeEvent::Blur, &ev);
+					}
+				}),
+			);
+		}
+		if shape & KEY != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"keydown",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let has_key = h.iter().any(|h| h.event == NativeEventSlot::Key);
+					let has_submit = h.iter().any(|h| h.event == NativeEventSlot::Submit);
+					handle_browser_keydown(&h, has_key, has_submit, custom_control, ev);
+				}),
+			);
+		}
+		if shape & TEXT_INPUT != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"input",
+				Box::new(move |ev: web_sys::Event| {
+					let chain = state.borrow().control_chain.clone();
+					handle_browser_text_input(&chain, &ev);
+				}),
+			);
+		}
+		if shape & CONTROL_INPUT != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"input",
+				Box::new(move |ev: web_sys::Event| {
+					let (chain, slider) = {
+						let state = state.borrow();
+						(state.control_chain.clone(), state.slider)
+					};
+					handle_browser_control_input(&chain, slider, &ev);
+				}),
+			);
+		}
+		if shape & SCROLL != 0 {
+			let state = Rc::clone(&state);
+			register(
 				"scroll",
 				Box::new(move |ev: web_sys::Event| {
 					let Some(el) = ev
 						.target()
 						.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
 					else {
+						return;
+					};
+					let Some(scroll_chain) = state.borrow().scroll_chain.clone() else {
 						return;
 					};
 					let native = NativeEvent::Scroll {
@@ -1358,7 +1476,21 @@ mod browser {
 			);
 		}
 
-		out
+		Listeners {
+			shape,
+			state: Some(state),
+			handles: attached,
+		}
+	}
+
+	/// What an element's listeners dispatch to, from its virtual node.
+	fn listening(ve: &crate::vdom::VElement) -> Listening {
+		Listening {
+			handlers: ve.handlers.clone(),
+			control_chain: ve.control_chain.clone(),
+			scroll_chain: ve.scroll_chain.clone(),
+			slider: ve.slider,
+		}
 	}
 
 	fn handle_browser_keydown(
@@ -1556,15 +1688,18 @@ mod browser {
 							VNode::Element(ve) => (ve.kind, ve.is_link, ve.is_custom_control),
 							_ => (None, false, false),
 						};
-						node.listeners = attach_element_listeners(
+						update_element_listeners(
 							el,
-							new_handlers,
-							new_control_chain,
-							new_scroll_chain,
+							&mut node.listeners,
+							Listening {
+								handlers: new_handlers,
+								control_chain: new_control_chain,
+								scroll_chain: new_scroll_chain,
+								slider: new_slider,
+							},
 							kind,
 							is_link,
 							custom_control,
-							new_slider,
 						);
 					}
 				}
@@ -1590,6 +1725,11 @@ mod browser {
 		old_vnodes: &[VNode],
 		new_vnodes: &[VNode],
 	) {
+		// Keeps, removals, and in-place replacements leave the children in
+		// order; only moves and insertions need the order pass below.
+		let reorder = ops
+			.iter()
+			.any(|op| matches!(op, ChildOp::Move { .. } | ChildOp::Insert { .. }));
 		let mut pool: Vec<Option<BrowserNode>> = children.drain(..).map(Some).collect();
 		let mut next: Vec<(usize, BrowserNode)> = Vec::new();
 		let mut next_seq = 0usize;
@@ -1658,12 +1798,16 @@ mod browser {
 		}
 
 		next.sort_by_key(|(idx, _)| *idx);
-		// Ensure live DOM child order matches reconciled order with minimal moves.
 		let ordered: Vec<BrowserNode> = next.into_iter().map(|(_, n)| n).collect();
-		for (i, child) in ordered.iter().enumerate() {
-			let current = parent_dom.child_nodes().item(i as u32);
-			if current.as_ref() != Some(&child.dom) {
-				let _ = parent_dom.insert_before(&child.dom, current.as_ref());
+		if reorder {
+			// Walks back from the last child, moving a child only where its
+			// next sibling is not the one it should be.
+			let mut after: Option<web_sys::Node> = None;
+			for child in ordered.iter().rev() {
+				if child.dom.next_sibling() != after {
+					let _ = parent_dom.insert_before(&child.dom, after.as_ref());
+				}
+				after = Some(child.dom.clone());
 			}
 		}
 		*children = ordered;
@@ -1683,7 +1827,7 @@ mod browser {
 					}
 					return BrowserNode {
 						dom: existing,
-						listeners: Vec::new(),
+						listeners: Listeners::default(),
 						children: Vec::new(),
 					};
 				}
@@ -1697,13 +1841,10 @@ mod browser {
 					sync_element_props(&el, &ve.props);
 					let listeners = attach_element_listeners(
 						&el,
-						ve.handlers.clone(),
-						ve.control_chain.clone(),
-						ve.scroll_chain.clone(),
+						listening(ve),
 						ve.kind,
 						ve.is_link,
 						ve.is_custom_control,
-						ve.slider,
 					);
 					let existing_children = collect_child_nodes(&el);
 					let mut hydrated_children = Vec::with_capacity(ve.children.len());
@@ -1821,35 +1962,31 @@ mod browser {
 			let doc = SendWrapper::new(document());
 			let parent = SendWrapper::new(parent);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			let styles = SendWrapper::new(Rc::new(RefCell::new(RootStyles::new())));
 			let cleanup_state = SendWrapper::new(Rc::clone(&*state));
 			let cleanup_parent = SendWrapper::new((*parent).clone());
+			let cleanup_styles = SendWrapper::new(Rc::clone(&*styles));
+			let cleanup_doc = SendWrapper::new((*doc).clone());
 			on_cleanup(move || {
 				if let Some((_, node)) = cleanup_state.borrow_mut().take() {
 					let _ = cleanup_parent.remove_child(&node.dom);
 				}
+				cleanup_styles.borrow_mut().remove(&cleanup_doc);
 			});
 			RenderEffect::new(move |_| {
 				let element =
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
-				let compiled = compile_element(element);
-				sync_stylesheet(&doc, &compiled.stylesheet);
+				let root = scoped_root(&doc, &styles, element);
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
-					if let Some(patch) = diff_node(old_vnode, &compiled.root) {
-						apply_browser_patch(
-							&doc,
-							&parent,
-							browser_node,
-							patch,
-							old_vnode,
-							&compiled.root,
-						);
+					if let Some(patch) = diff_node(old_vnode, &root) {
+						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &root);
 					}
-					*old_vnode = compiled.root;
+					*old_vnode = root;
 				} else {
-					let built = create_dom_node(&doc, &compiled.root);
+					let built = create_dom_node(&doc, &root);
 					let _ = parent.append_child(&built.dom);
-					*slot = Some((compiled.root, built));
+					*slot = Some((root, built));
 				}
 				crate::browser::splash::lift_splash_after_render();
 				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
@@ -1958,31 +2095,23 @@ mod browser {
 			let doc = SendWrapper::new(doc);
 			let parent = SendWrapper::new(body);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
+			let styles = SendWrapper::new(Rc::new(RefCell::new(RootStyles::new())));
 			RenderEffect::new(move |_| {
 				let element =
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
-				let compiled = compile_element(element);
-				sync_stylesheet(&doc, &compiled.stylesheet);
+				let root = scoped_root(&doc, &styles, element);
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
-					if let Some(patch) = diff_node(old_vnode, &compiled.root) {
-						apply_browser_patch(
-							&doc,
-							&parent,
-							browser_node,
-							patch,
-							old_vnode,
-							&compiled.root,
-						);
+					if let Some(patch) = diff_node(old_vnode, &root) {
+						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &root);
 					}
-					*old_vnode = compiled.root;
+					*old_vnode = root;
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
 				} else {
 					let existing_first = parent.first_child();
-					let hydrated =
-						hydrate_browser_node(&doc, &parent, existing_first, &compiled.root);
+					let hydrated = hydrate_browser_node(&doc, &parent, existing_first, &root);
 					shared.set_is_hydrating(false);
-					*slot = Some((compiled.root, hydrated));
+					*slot = Some((root, hydrated));
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
 				}
 				crate::browser::splash::lift_splash_after_render();

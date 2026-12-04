@@ -209,7 +209,10 @@ async fn a_partner_app_signs_someone_in_and_calls_the_api() {
 		assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 		assert_eq!(
 			refused.headers()[header::WWW_AUTHENTICATE],
-			"Bearer error=\"insufficient_scope\", scope=\"notes:read notes:write\""
+			format!(
+				"Bearer error=\"insufficient_scope\", scope=\"notes:read notes:write\", \
+				 resource_metadata=\"{API_METADATA}\""
+			)
 		);
 
 		for path in ["/api/delete_everything", "/auth/sessions", "/oauth/grants"] {

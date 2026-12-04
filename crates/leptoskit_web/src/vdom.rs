@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -272,18 +273,51 @@ impl VElement {
 /// Panics if [`Element::validate`] fails or a platform-specific `Custom`
 /// widget is encountered.
 #[must_use]
-pub fn compile_element(mut element: Element) -> CompiledTree {
+pub fn compile_element(element: Element) -> CompiledTree {
+	let ScopedTree {
+		mut root,
+		sheets,
+		scan,
+	} = compile_scoped(element, None);
+	let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
+	mark_root(&mut root, root_scope.clone());
+
+	CompiledTree {
+		root,
+		root_scope,
+		stylesheet,
+		scan,
+	}
+}
+
+/// A compiled tree whose scoped style sheets are kept apart, one per scope,
+/// and whose root is not yet marked with a root scope.
+pub(crate) struct ScopedTree {
+	pub(crate) root: VNode,
+	/// Each scope's CSS, by scope.
+	pub(crate) sheets: BTreeMap<String, String>,
+	pub(crate) scan: TreeScan,
+}
+
+/// Compiles `element` like [`compile_element`] but leaves the scoped sheets
+/// apart, so a browser that already holds most of them adds only the new
+/// ones instead of replacing the whole document stylesheet. Scopes in
+/// `known` are left out of the sheets: their CSS is not built again.
+pub(crate) fn compile_scoped(mut element: Element, known: Option<&HashSet<String>>) -> ScopedTree {
 	element.expand_regions();
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
 
-	let mut sheets = BTreeMap::new();
+	let mut sheets = Sheets {
+		map: BTreeMap::new(),
+		known,
+	};
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
 	scan_element_tree(&element, &mut labels, &mut scan);
 
-	let mut root = compile_element_node(
+	let root = compile_element_node(
 		element,
 		Inherited::ROOT,
 		&[],
@@ -291,17 +325,33 @@ pub fn compile_element(mut element: Element) -> CompiledTree {
 		&labels,
 		&NodePath::root(),
 	);
-	let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
-	if let VNode::Element(ref mut el) = root {
-		el.set_attr("data-lk-root", root_scope.clone());
-		el.is_root = true;
-	}
 
-	CompiledTree {
+	ScopedTree {
 		root,
-		root_scope,
-		stylesheet,
+		sheets: sheets.map,
 		scan,
+	}
+}
+
+/// The scoped sheets a compile collects, by scope.
+struct Sheets<'a> {
+	map: BTreeMap<String, String>,
+	/// Scopes the caller already holds, whose CSS is not built again.
+	known: Option<&'a HashSet<String>>,
+}
+
+impl Sheets<'_> {
+	/// Whether `scope`'s CSS is still to be built.
+	fn needs(&self, scope: &str) -> bool {
+		!self.map.contains_key(scope) && !self.known.is_some_and(|known| known.contains(scope))
+	}
+}
+
+/// Marks `root` as a render root whose base defaults apply under `scope`.
+pub(crate) fn mark_root(root: &mut VNode, scope: String) {
+	if let VNode::Element(el) = root {
+		el.set_attr("data-lk-root", scope);
+		el.is_root = true;
 	}
 }
 
@@ -441,7 +491,7 @@ fn compile_element_node(
 	element: Element,
 	inherited: Inherited,
 	ancestors: &[Handlers],
-	sheets: &mut BTreeMap<String, String>,
+	sheets: &mut Sheets<'_>,
 	labels: &Labels,
 	path: &NodePath,
 ) -> VNode {
@@ -460,7 +510,7 @@ fn compile_element_node(
 		element.kind,
 		styles_active,
 	);
-	if !sheets.contains_key(&scope) {
+	if sheets.needs(&scope) {
 		let sheet = styles::scoped_sheet(
 			&scope,
 			&base,
@@ -469,26 +519,31 @@ fn compile_element_node(
 			styles_active,
 			&styles::motion_rules(&element.props),
 		);
-		sheets.insert(scope.clone(), sheet);
+		sheets.map.insert(scope.clone(), sheet);
 	}
 
 	let motion_scope = (!motion.rules.is_empty()).then(|| styles::motion_scope(&motion.rules));
 	if let Some(mscope) = &motion_scope
-		&& !sheets.contains_key(mscope)
+		&& sheets.needs(mscope)
 	{
 		let selector = format!("[data-lk-motion=\"{mscope}\"]");
-		sheets.insert(
+		sheets.map.insert(
 			mscope.clone(),
 			motion.rules.replace(styles::MOTION_SELECTOR, &selector),
 		);
 	}
-	if let Some((name, keyframes)) = motion.keyframes {
-		sheets.entry(name).or_insert(keyframes);
+	if let Some((name, keyframes)) = motion.keyframes
+		&& sheets.needs(&name)
+	{
+		sheets.map.insert(name, keyframes);
 	}
-	if element.props.draws_own_focus() || element.props.focus_indicator().is_some() {
-		sheets
-			.entry(styles::DRAWN_FOCUS_SCOPE.to_owned())
-			.or_insert_with(|| styles::DRAWN_FOCUS.to_owned());
+	if (element.props.draws_own_focus() || element.props.focus_indicator().is_some())
+		&& sheets.needs(styles::DRAWN_FOCUS_SCOPE)
+	{
+		sheets.map.insert(
+			styles::DRAWN_FOCUS_SCOPE.to_owned(),
+			styles::DRAWN_FOCUS.to_owned(),
+		);
 	}
 
 	let child_stagger = element
@@ -1359,9 +1414,9 @@ fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 
 /// Returns the set of `new_index` positions belonging to a longest strictly
 /// increasing subsequence of `old_index` values.
-fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> std::collections::HashSet<usize> {
+fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	let n = pairs.len();
-	let mut result = std::collections::HashSet::new();
+	let mut result = HashSet::new();
 	if n == 0 {
 		return result;
 	}

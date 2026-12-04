@@ -80,6 +80,11 @@ pub struct AuthorizeRequest {
 	/// appear.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub claims: Option<String>,
+	/// The server the app wants tokens for (RFC 8707), such as
+	/// `https://myapp.com/mcp`: the provider's audience or one it
+	/// registered. Without it, tokens are for the audience.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resource: Option<String>,
 	/// Not supported: push the request to `/oauth/par` instead.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub request: Option<String>,
@@ -129,6 +134,8 @@ struct Checked {
 	prompt: Prompt,
 	max_age: Option<i64>,
 	claims: RequestedClaims,
+	/// The server its tokens are for, when not the audience.
+	resource: Option<String>,
 	/// The pushed request it came from, which it uses up.
 	pushed: Option<Id<PushedRequest>>,
 }
@@ -340,6 +347,7 @@ impl Idp {
 				nonce: request.nonce.clone(),
 				id_token_claims: Json(checked.claims.id_token.clone()),
 				code_challenge: checked.code_challenge.clone(),
+				resource: checked.resource.clone(),
 				auth_time: me.authenticated_at,
 				consent_hash: None,
 				code_hash: Some(secrets::hash(&code)),
@@ -363,6 +371,7 @@ impl Idp {
 			nonce: request.nonce.clone(),
 			id_token_claims: Json(checked.claims.id_token.clone()),
 			code_challenge: checked.code_challenge.clone(),
+			resource: checked.resource.clone(),
 			auth_time: me.authenticated_at,
 			consent_hash: Some(secrets::hash(&handle)),
 			code_hash: None,
@@ -577,6 +586,7 @@ impl Idp {
 		let prompt = checked_prompt(request)?;
 		let max_age = checked_max_age(request)?;
 		let claims = requested_claims(request.claims.as_deref())?;
+		let resource = self.target(request.resource.as_deref())?;
 
 		Ok(Checked {
 			client,
@@ -586,6 +596,7 @@ impl Idp {
 			prompt,
 			max_age,
 			claims,
+			resource,
 			pushed,
 		})
 	}
@@ -875,6 +886,7 @@ fn check_request_shape(
 		&request.max_age,
 		&request.response_mode,
 		&request.request_uri,
+		&request.resource,
 	]
 	.into_iter()
 	.flatten()
