@@ -20,6 +20,7 @@ pub mod owner;
 pub mod signal;
 pub mod store;
 pub mod stored_value;
+mod sync;
 pub mod traits;
 
 #[cfg(test)]

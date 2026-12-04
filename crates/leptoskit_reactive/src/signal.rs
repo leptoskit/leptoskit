@@ -1,6 +1,6 @@
 //! Fine-grained reactive triggers and read/write signals.
 //!
-//! All signal storage uses [`parking_lot::RwLock`] with recursive reads and
+//! All signal storage uses a `RwLock` with recursive reads (see `sync`) and
 //! drop-outside-lock writes, so concurrent reads and writes across SSR worker
 //! threads block briefly rather than panicking with spurious disposal errors.
 
@@ -9,9 +9,6 @@ use std::marker::PhantomData;
 use std::mem;
 use std::panic::Location;
 use std::sync::Arc;
-
-use parking_lot::Mutex;
-use parking_lot::RwLock;
 
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
@@ -32,6 +29,8 @@ use crate::owner::arena_get;
 use crate::owner::arena_insert;
 use crate::owner::arena_is_alive;
 use crate::owner::panic_use_after_dispose;
+use crate::sync::Mutex;
+use crate::sync::RwLock;
 use crate::traits::DefinedAt;
 use crate::traits::Dispose;
 use crate::traits::Get;
@@ -154,7 +153,7 @@ impl ToAnySource for ArcTrigger {
 impl Track for ArcTrigger {
 	#[track_caller]
 	fn track(&self) {
-		graph::track_source(self.inner.as_ref(), || arc_as_any_source(&self.inner));
+		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
@@ -232,7 +231,7 @@ impl Track for Trigger {
 	#[track_caller]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<TriggerInner>(self.key) {
-			graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		}
 	}
 }
@@ -443,7 +442,7 @@ impl<T: Send + Sync + 'static> ToAnySource for ArcRwSignal<T> {
 impl<T: Send + Sync + 'static> Track for ArcRwSignal<T> {
 	#[track_caller]
 	fn track(&self) {
-		graph::track_source(self.inner.as_ref(), || arc_as_any_source(&self.inner));
+		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
@@ -606,7 +605,7 @@ impl<T: Send + Sync + 'static> DefinedAt for ArcReadSignal<T> {
 impl<T: Send + Sync + 'static> Track for ArcReadSignal<T> {
 	#[track_caller]
 	fn track(&self) {
-		graph::track_source(self.inner.as_ref(), || arc_as_any_source(&self.inner));
+		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
@@ -875,7 +874,7 @@ impl<T: Send + Sync + 'static> Track for RwSignal<T> {
 	#[track_caller]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
-			graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		}
 	}
 }
@@ -919,7 +918,7 @@ impl<T: Send + Sync + 'static> With for RwSignal<T> {
 	#[track_caller]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
 		Some(fun(&guard))
 	}
@@ -929,7 +928,7 @@ impl<T: Send + Sync + 'static> With for RwSignal<T> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(self.key, NodeKind::Signal, "with", Location::caller());
 		};
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
 		fun(&guard)
 	}
@@ -963,7 +962,7 @@ impl<T: Clone + Send + Sync + 'static> Get for RwSignal<T> {
 	#[track_caller]
 	fn try_get(&self) -> Option<Self::Value> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		Some(inner.value.read_recursive().clone())
 	}
 
@@ -972,7 +971,7 @@ impl<T: Clone + Send + Sync + 'static> Get for RwSignal<T> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(self.key, NodeKind::Signal, "get", Location::caller());
 		};
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.value.read_recursive().clone()
 	}
 }
@@ -1128,7 +1127,7 @@ impl<T: Send + Sync + 'static> Track for ReadSignal<T> {
 	#[track_caller]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
-			graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		}
 	}
 }
@@ -1163,7 +1162,7 @@ impl<T: Send + Sync + 'static> With for ReadSignal<T> {
 	#[track_caller]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
 		Some(fun(&guard))
 	}
@@ -1173,7 +1172,7 @@ impl<T: Send + Sync + 'static> With for ReadSignal<T> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(self.key, NodeKind::Signal, "with", Location::caller());
 		};
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
 		fun(&guard)
 	}
@@ -1207,7 +1206,7 @@ impl<T: Clone + Send + Sync + 'static> Get for ReadSignal<T> {
 	#[track_caller]
 	fn try_get(&self) -> Option<Self::Value> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		Some(inner.value.read_recursive().clone())
 	}
 
@@ -1216,7 +1215,7 @@ impl<T: Clone + Send + Sync + 'static> Get for ReadSignal<T> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(self.key, NodeKind::Signal, "get", Location::caller());
 		};
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.value.read_recursive().clone()
 	}
 }

@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -274,6 +275,47 @@ fn flight_recorder_and_site_registry_capture_bounded_trail() {
 	let entry = flight_recorder::lookup_site(site_id).expect("site lookup succeeds");
 	assert!(entry.line > 0);
 	owner.dispose();
+}
+
+#[test]
+fn panic_trail_formats_the_newest_events_oldest_first_after_the_ring_wraps() {
+	flight_recorder::clear();
+	for _ in 0..flight_recorder::CAPACITY {
+		flight_recorder::breadcrumb(FlightEventKind::Operation, "filler");
+	}
+	for tag in ["first", "second", "third"] {
+		flight_recorder::breadcrumb(FlightEventKind::Action, tag);
+	}
+
+	let trail = flight_recorder::format_for_panic(2);
+	let lines: Vec<&str> = trail.lines().collect();
+	assert_eq!(lines.len(), 3, "{trail}");
+	assert_eq!(lines[0], "recent causal trail:");
+	assert!(lines[1].contains(" action (second) @ "), "{trail}");
+	assert!(lines[2].contains(" action (third) @ "), "{trail}");
+
+	// The same text the snapshot's owned events describe.
+	let events = flight_recorder::snapshot();
+	let mut expected = String::from("recent causal trail:\n");
+	for event in &events[events.len() - 2..] {
+		let location = event
+			.location
+			.as_ref()
+			.expect("a breadcrumb has a location");
+		let tag = event.tag.as_deref().expect("a breadcrumb has a tag");
+		writeln!(
+			expected,
+			"  [{}] {} {} ({tag}) @ {location}",
+			event.seq,
+			event.tx,
+			event.kind.as_str()
+		)
+		.expect("writing to a String");
+	}
+	assert_eq!(trail, expected);
+
+	flight_recorder::clear();
+	assert_eq!(flight_recorder::format_for_panic(16), "");
 }
 
 #[test]

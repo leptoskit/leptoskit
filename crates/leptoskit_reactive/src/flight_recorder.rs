@@ -16,12 +16,11 @@ use std::panic::Location;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use parking_lot::RwLock;
-
 use crate::id::NodeId;
 use crate::id::SiteId;
 use crate::id::SourceSite;
 use crate::id::TxId;
+use crate::sync::RwLock;
 
 /// Fixed ring-buffer capacity: bounded memory even under sustained load.
 pub const CAPACITY: usize = 64;
@@ -168,15 +167,14 @@ impl RingBuffer {
 		self.cursor = (self.cursor + 1) % CAPACITY;
 	}
 
+	/// The retained events, oldest first.
+	fn events(&self) -> impl DoubleEndedIterator<Item = &RawFlightEvent> {
+		let (newest, oldest) = self.slots.split_at(self.cursor);
+		oldest.iter().chain(newest).flatten()
+	}
+
 	fn snapshot(&self) -> Vec<FlightEvent> {
-		let mut out = Vec::with_capacity(CAPACITY);
-		for offset in 0..CAPACITY {
-			let idx = (self.cursor + offset) % CAPACITY;
-			if let Some(event) = self.slots[idx] {
-				out.push(FlightEvent::from(event));
-			}
-		}
-		out
+		self.events().copied().map(FlightEvent::from).collect()
 	}
 
 	fn clear(&mut self) {
@@ -205,7 +203,7 @@ pub fn is_enabled() -> bool {
 /// Records one static causal breadcrumb into the current thread's ring buffer.
 ///
 /// Lock-free and allocation-free on the hot path: `SiteId` deduplication is
-/// deferred until [`snapshot`] or [`format_for_panic`] is called.
+/// deferred until [`snapshot`] is called.
 #[inline]
 pub fn record(
 	kind: FlightEventKind,
@@ -256,15 +254,27 @@ pub fn clear() {
 }
 
 /// Formats the recent causal trail for panic hooks and agent error diagnostics.
+///
+/// Reads the ring buffer directly: a panic message needs no [`SiteId`], so
+/// formatting one registers no sites.
 #[must_use]
 pub fn format_for_panic(limit: usize) -> String {
-	let events = snapshot();
-	if events.is_empty() {
+	RECORDER
+		.try_with(|cell| {
+			cell.try_borrow()
+				.map(|ring| format_events(&ring, limit))
+				.unwrap_or_default()
+		})
+		.unwrap_or_default()
+}
+
+fn format_events(ring: &RingBuffer, limit: usize) -> String {
+	let count = ring.events().count();
+	if count == 0 {
 		return String::new();
 	}
-	let start = events.len().saturating_sub(limit);
 	let mut out = String::from("recent causal trail:\n");
-	for event in &events[start..] {
+	for event in ring.events().skip(count.saturating_sub(limit)) {
 		let _ = write!(
 			out,
 			"  [{}] {} {}",
@@ -275,13 +285,11 @@ pub fn format_for_panic(limit: usize) -> String {
 		if let Some(node) = event.node {
 			let _ = write!(out, " {node}");
 		}
-		if let Some(tag) = &event.tag {
+		if let Some(tag) = event.tag {
 			let _ = write!(out, " ({tag})");
 		}
-		if let Some(loc) = &event.location {
-			let _ = write!(out, " @ {loc}");
-		} else if let Some(site_id) = event.site_id {
-			let _ = write!(out, " @ {site_id}");
+		if let Some(location) = event.location {
+			let _ = write!(out, " @ {location}");
 		}
 		out.push('\n');
 	}

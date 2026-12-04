@@ -6,9 +6,6 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
-use parking_lot::Mutex;
-use parking_lot::RwLock;
-
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::graph;
@@ -32,6 +29,8 @@ use crate::owner::arena_insert;
 use crate::owner::arena_is_alive;
 use crate::owner::panic_use_after_dispose;
 use crate::signal::Signal;
+use crate::sync::Mutex;
+use crate::sync::RwLock;
 use crate::traits::DefinedAt;
 use crate::traits::Dispose;
 use crate::traits::Get;
@@ -312,7 +311,7 @@ impl<T: PartialEq + Send + Sync + 'static> ToAnySource for ArcMemo<T> {
 impl<T: PartialEq + Send + Sync + 'static> Track for ArcMemo<T> {
 	#[track_caller]
 	fn track(&self) {
-		graph::track_source(self.inner.as_ref(), || arc_as_any_source(&self.inner));
+		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
@@ -445,7 +444,7 @@ impl<T: PartialEq + Send + Sync + 'static> Track for Memo<T> {
 	#[track_caller]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<MemoInner<T>>(self.key) {
-			graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		}
 	}
 }
@@ -482,7 +481,7 @@ impl<T: PartialEq + Send + Sync + 'static> With for Memo<T> {
 	#[track_caller]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<MemoInner<T>>(self.key)?;
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.update_if_necessary();
 		let guard = inner.value.read_recursive();
 		guard.as_ref().map(fun)
@@ -493,7 +492,7 @@ impl<T: PartialEq + Send + Sync + 'static> With for Memo<T> {
 		let Some(inner) = arena_get::<MemoInner<T>>(self.key) else {
 			panic_use_after_dispose(self.key, NodeKind::Memo, "with", Location::caller());
 		};
-		graph::track_source(inner.as_ref(), || arc_as_any_source(&inner));
+		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.update_if_necessary();
 		let guard = inner.value.read_recursive();
 		fun(guard.as_ref().expect("memo value initialized"))
