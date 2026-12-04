@@ -1,5 +1,6 @@
 package dev.leptoskit.plugins.location
 
+import android.Manifest
 import android.location.Location
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.leptoskit.bridge.PluginException
@@ -205,6 +206,45 @@ class LocationPluginTest {
         assertEquals(record.toList(), ByteArray(RECORD_BYTES).also { input.get(it) }.toList())
         assertEquals(record.toList(), ByteArray(RECORD_BYTES).also { input.get(it) }.toList())
         assertEquals(0, input.remaining())
+    }
+
+    /** A foreground-only manifest omits background permissions and refuses background calls. */
+    @Test
+    fun foregroundOnlyManifestRefusesBackgroundLocation() {
+        val foregroundOnly =
+            arrayOf(
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
+        assertTrue(!backgroundLocationDeclared(foregroundOnly))
+        expectInvalid(PluginException.UNAVAILABLE) {
+            requireBackgroundLocationDeclared(foregroundOnly)
+        }
+
+        // Declaring only one of the two background permissions is still refused.
+        val onlyBackground =
+            foregroundOnly + arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        assertTrue(!backgroundLocationDeclared(onlyBackground))
+        expectInvalid(PluginException.UNAVAILABLE) {
+            requireBackgroundLocationDeclared(onlyBackground)
+        }
+
+        val onlyForegroundService =
+            foregroundOnly + arrayOf(FOREGROUND_SERVICE_LOCATION_PERMISSION)
+        assertTrue(!backgroundLocationDeclared(onlyForegroundService))
+        expectInvalid(PluginException.UNAVAILABLE) {
+            requireBackgroundLocationDeclared(onlyForegroundService)
+        }
+
+        // Default manifest declares all four permissions.
+        val full =
+            foregroundOnly +
+                arrayOf(
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                    FOREGROUND_SERVICE_LOCATION_PERMISSION,
+                )
+        assertTrue(backgroundLocationDeclared(full))
+        requireBackgroundLocationDeclared(full)
     }
 
     private companion object {

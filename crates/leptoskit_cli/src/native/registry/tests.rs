@@ -1031,3 +1031,146 @@ fn validates_entitlements_query_packages_and_activities_before_generation() {
 		);
 	}
 }
+
+/// A plugin declaring `[package.metadata.leptoskit.runtime.background]` keeps
+/// its background requirements by default (option omitted or
+/// `foreground-only = false`) and omits them only when
+/// `[native.plugin-options.<name>]` sets `foreground-only = true`.
+#[test]
+fn background_metadata_follows_the_foreground_only_plugin_option() {
+	let manifest: toml::Table = std::fs::read_to_string(
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_location/Cargo.toml"),
+	)
+	.expect("read location manifest")
+	.parse()
+	.expect("parse location manifest");
+	let runtime =
+		serde_json::to_value(manifest["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.expect("location runtime metadata");
+
+	let location_metadata = || {
+		let mut value = metadata("Plugin");
+		value.packages[2].name = "leptoskit_plugin_location".into();
+		value.packages[2].metadata = json!({"leptoskit": {"runtime": runtime.clone()}});
+		value
+	};
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.native.plugins = vec!["location".into()];
+
+	// Setting omitted: unchanged default with both iOS strings, location
+	// background mode, and all four Android permissions.
+	let default_registry = resolve_metadata(location_metadata(), &config).unwrap();
+	let default_plugin = &default_registry.plugins[0];
+	assert_eq!(
+		default_plugin.apple_usage_descriptions,
+		[
+			"NSLocationWhenInUseUsageDescription",
+			"NSLocationAlwaysAndWhenInUseUsageDescription",
+		]
+	);
+	assert_eq!(default_plugin.apple_background_modes, ["location"]);
+	assert_eq!(
+		default_plugin.android_permissions,
+		[
+			"android.permission.ACCESS_COARSE_LOCATION",
+			"android.permission.ACCESS_FINE_LOCATION",
+			"android.permission.ACCESS_BACKGROUND_LOCATION",
+			"android.permission.FOREGROUND_SERVICE_LOCATION",
+		]
+	);
+
+	// Explicit `foreground-only = true`: only foreground requirements remain.
+	config.native.plugin_options.insert(
+		"location".into(),
+		toml::from_str("foreground-only = true").unwrap(),
+	);
+	let fg_registry = resolve_metadata(location_metadata(), &config).unwrap();
+	let fg_plugin = &fg_registry.plugins[0];
+	assert_eq!(
+		fg_plugin.apple_usage_descriptions,
+		["NSLocationWhenInUseUsageDescription"]
+	);
+	assert!(fg_plugin.apple_background_modes.is_empty());
+	assert_eq!(
+		fg_plugin.android_permissions,
+		[
+			"android.permission.ACCESS_COARSE_LOCATION",
+			"android.permission.ACCESS_FINE_LOCATION",
+		]
+	);
+
+	// Explicit `foreground-only = false` and an empty table keep background
+	// requirements identical to omitting the setting.
+	for options in ["foreground-only = false", ""] {
+		config
+			.native
+			.plugin_options
+			.insert("location".into(), toml::from_str(options).unwrap());
+		let registry = resolve_metadata(location_metadata(), &config).unwrap();
+		let plugin = &registry.plugins[0];
+		assert_eq!(
+			plugin.apple_usage_descriptions, default_plugin.apple_usage_descriptions,
+			"{options}"
+		);
+		assert_eq!(
+			plugin.apple_background_modes, default_plugin.apple_background_modes,
+			"{options}"
+		);
+		assert_eq!(
+			plugin.android_permissions, default_plugin.android_permissions,
+			"{options}"
+		);
+	}
+
+	// Unknown keys and non-boolean values are rejected clearly.
+	for (options, expected) in [
+		("background = false", "foreground-only"),
+		("foreground-only = \"yes\"", "boolean"),
+	] {
+		config
+			.native
+			.plugin_options
+			.insert("location".into(), toml::from_str(options).unwrap());
+		let error = resolve_metadata(location_metadata(), &config)
+			.err()
+			.unwrap_or_else(|| panic!("accepted {options}"))
+			.to_string();
+		assert!(error.contains(expected), "{options}: {error}");
+	}
+
+	// Invalid background metadata entries and empty background tables fail
+	// before generation.
+	config.native.plugin_options.clear();
+	for background in [
+		json!({}),
+		json!({"apple-usage-descriptions": ["CFBundleIdentifier"]}),
+		json!({"apple-background-modes": ["bad mode"]}),
+		json!({"android-permissions": ["android.permission.BAD\"XML"]}),
+	] {
+		let mut bad = location_metadata();
+		bad.packages[2].metadata["leptoskit"]["runtime"]["background"] = background.clone();
+		assert!(
+			resolve_metadata(bad, &config).is_err(),
+			"accepted {background}"
+		);
+	}
+
+	// Async plugins cannot also declare `runtime.background`.
+	let mut async_with_bg = metadata("Plugin");
+	async_with_bg.packages[2].metadata = json!({
+		"leptoskit": {"runtime": {
+			"name": "echo",
+			"rust-factory": "from_config",
+			"rust-async": true,
+			"background": {"apple-background-modes": ["location"]}
+		}}
+	});
+	config.native.plugins = vec!["echo".into()];
+	config
+		.native
+		.plugin_options
+		.insert("echo".into(), toml::Table::new());
+	assert!(resolve_metadata(async_with_bg, &config).is_err());
+}
