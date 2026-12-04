@@ -897,7 +897,7 @@ These phases interleave with the [database phases](database-plan.md#delivery). A
 - **Tests:** `tests/passkeys.rs`, `tests/providers.rs`, `tests/provider_config.rs`, new cases in `tests/mfa.rs` and `tests/http.rs`, client tests with a software passkey, `oauth.rs` unit tests, and the CLI's `auth_command` tests. The fake identity provider (`tests/support/oidc.rs`) and the software passkey (`tests/support/passkey.rs`) make their keys at test time; no key material is committed.
 - **Left for later:**
   - Auth 3: nothing in its list; the native system-browser flow is Auth 6, and "bring its data" merges are Auth 4.
-  - Passkeys named from a bundled AAGUID list. (The merge preview's data counts arrived with Auth 4, below; the plan's `use_merge()` is `use_merge_offer()` plus `merge_accounts()`.)
+  - ~~Passkeys named from a bundled AAGUID list~~: done in `src/passkey_providers.rs`. (The merge preview's data counts arrived with Auth 4, below; the plan's `use_merge()` is `use_merge_offer()` plus `merge_accounts()`.)
   - `leptoskit build --release` refusing what `doctor --release` reports.
   - Turning `auth-passkeys` and `auth-providers` on in the `--auth` scaffold.
 

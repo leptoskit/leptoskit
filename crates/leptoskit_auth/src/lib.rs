@@ -53,6 +53,7 @@ extern crate self as leptoskit_auth;
 mod api;
 #[cfg(feature = "client")]
 pub mod client;
+mod passkey_providers;
 mod signed_in;
 mod siws;
 mod tables;
@@ -131,6 +132,7 @@ mod totp;
 mod wallets;
 
 pub use api::*;
+pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::Auth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
