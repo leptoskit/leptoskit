@@ -791,7 +791,7 @@ class WidgetHost(
         var content = outer
         val control: View? =
             when (kind) {
-                "view", "form", "hidden_input" -> {
+                "view", "form", "hidden_input", "select" -> {
                     null
                 }
 

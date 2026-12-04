@@ -208,6 +208,7 @@ pub(crate) fn handle_key(backend: &mut TuiBackend, key: Key) -> Vec<Dispatch> {
 		NativeKind::Switch | NativeKind::Checkbox => toggle(focused, node.props.checked, key),
 		NativeKind::Radio => radio_key(backend, focused, key),
 		NativeKind::Slider => slider_key(backend, focused, key),
+		NativeKind::Select => select_key(backend, focused, key),
 		NativeKind::ScrollView => scroll_key(backend, focused, key),
 		_ => Vec::new(),
 	}
@@ -744,6 +745,7 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 				frame.width,
 			)
 		}),
+		NativeKind::Select => select_step(node, 1).map(|value| NativeEvent::Change { value }),
 		NativeKind::TextInput | NativeKind::PasswordInput => {
 			place_caret(backend, hit, x);
 			None
@@ -807,4 +809,47 @@ fn place_area_caret(backend: &mut TuiBackend, id: NodeId, x: f32, y: f32) {
 	let column = ((x - frame.x) / CELL_WIDTH).floor().max(0.0) as usize;
 	let caret = crate::text::area_caret(&draft.value, &layout, layout.first + row, column);
 	set_caret(backend, id, caret);
+}
+
+fn select_key(backend: &TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
+	if key.ctrl || key.alt {
+		return Vec::new();
+	}
+	let delta = match key.code {
+		KeyCode::Down | KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => 1,
+		KeyCode::Up | KeyCode::Left => -1,
+		_ => return Vec::new(),
+	};
+	let Some(node) = backend.node(id) else {
+		return Vec::new();
+	};
+	select_step(node, delta)
+		.map(|value| {
+			vec![Dispatch {
+				node: id,
+				event: NativeEvent::Change { value },
+			}]
+		})
+		.unwrap_or_default()
+}
+
+fn select_step(node: &crate::backend::Node, delta: isize) -> Option<String> {
+	let options = node.props.select_options.as_deref()?;
+	let enabled: Vec<&str> = options
+		.iter()
+		.filter(|opt| !opt.disabled)
+		.map(|opt| opt.value.as_str())
+		.collect();
+	if enabled.is_empty() {
+		return None;
+	}
+	let current = node.props.value.as_deref().unwrap_or_default();
+	let next_index = match enabled.iter().position(|val| *val == current) {
+		Some(idx) => {
+			let len = enabled.len() as isize;
+			((idx as isize + delta).rem_euclid(len)) as usize
+		}
+		None => 0,
+	};
+	Some(enabled[next_index].to_owned())
 }

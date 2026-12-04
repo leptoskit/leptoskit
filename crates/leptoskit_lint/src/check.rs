@@ -60,6 +60,7 @@ pub const BUILT_IN_COMPONENTS: &[&str] = &[
 	"Row",
 	"Scene3d",
 	"ScrollView",
+	"Select",
 	"Slider",
 	"Spacer",
 	"Status",

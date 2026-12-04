@@ -1423,3 +1423,62 @@ fn native_form_and_named_controls_render_html_for_ssr() {
 	let unsafe_form = render(Form().action("javascript:alert(1)")).to_html();
 	assert!(!unsafe_form.contains("action="), "{unsafe_form}");
 }
+
+#[test]
+fn select_renders_options_optgroups_and_label_for() {
+	use leptoskit_native::SelectOption;
+	use leptoskit_native::components::Select;
+
+	let tree = View().child(Text("Region").id("region-label")).child(
+		Select()
+			.id("region-select")
+			.name("region")
+			.required(true)
+			.placeholder("Choose a region")
+			.value("eu-west")
+			.aria_labelled_by(["region-label"])
+			.option("auto", "Automatic")
+			.option_item(SelectOption::new("us-east", "US East").group("Americas"))
+			.option_item(SelectOption::new("us-west", "US West").group("Americas"))
+			.option_item(SelectOption::new("eu-west", "EU West").group("Europe"))
+			.option_item(
+				SelectOption::new("ap-south", "AP South")
+					.group("Asia")
+					.disabled(true),
+			),
+	);
+
+	let html = render(tree).to_html();
+	assert!(html.contains("<label "), "{html}");
+	assert!(html.contains(r#"for="region-select""#), "{html}");
+	assert!(
+		html.contains(r#"<select name="region" required data-lk-value="eu-west""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<option value="" disabled>Choose a region</option>"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<option value="auto">Automatic</option>"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Americas"><option value="us-east">US East</option><option value="us-west">US West</option></optgroup>"#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Europe"><option value="eu-west" selected>EU West</option></optgroup>"#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Asia"><option value="ap-south" disabled>AP South</option></optgroup>"#
+		),
+		"{html}"
+	);
+}

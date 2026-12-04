@@ -102,7 +102,11 @@ fn form_props_and_safe_action_policy() {
 fn wire_codes_roundtrip_form_and_hidden_input() {
 	use leptoskit_native::wire;
 
-	for kind in [NativeKind::Form, NativeKind::HiddenInput] {
+	for kind in [
+		NativeKind::Form,
+		NativeKind::HiddenInput,
+		NativeKind::Select,
+	] {
 		let code = wire::kind_code(kind).expect("built-in kind has code");
 		assert_eq!(wire::kind(code), Some(kind));
 	}

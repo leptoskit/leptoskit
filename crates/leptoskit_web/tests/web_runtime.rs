@@ -769,3 +769,33 @@ fn form_submit_dispatch_and_indeterminate_prop() {
 		Some("false")
 	);
 }
+
+#[test]
+fn controlled_select_updates_value_and_dispatches_change() {
+	use leptoskit_native::components::Select;
+
+	let owner = Owner::new();
+	let selected = owner.with(|| RwSignal::new("starter".to_owned()));
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		Select()
+			.test_id("plan-select")
+			.name("plan")
+			.aria_label("Plan")
+			.value(selected.get())
+			.option("starter", "Starter")
+			.option("pro", "Pro")
+			.option("team", "Team")
+			.on_change(move |next| selected.set(next.to_owned()))
+	});
+
+	let select_id = dom.find_by_testid("plan-select").unwrap();
+	assert_eq!(
+		dom.node_prop(select_id, "value").as_deref(),
+		Some("starter")
+	);
+	assert_eq!(dom.dispatch_input(select_id, "pro"), EventOutcome::Handled);
+	assert_eq!(selected.get_untracked(), "pro");
+	assert_eq!(dom.node_prop(select_id, "value").as_deref(), Some("pro"));
+}
