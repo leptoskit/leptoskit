@@ -172,6 +172,39 @@ fn refused(error: &wasm_bindgen::JsValue) -> ErrorResponse {
 	}
 }
 
+/// Where the browser keeps how it signed in last, for the "Last used"
+/// badge. It never leaves the device.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+const LAST_SIGN_IN: &str = "leptoskit.auth.last_sign_in";
+
+/// Where the browser keeps the provider a sign-in left the page for, until
+/// the page comes back.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+const LEAVING_FOR: &str = "leptoskit.auth.leaving_for";
+
+/// The page's local storage, when the browser lets it have one.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn local_storage() -> Option<web_sys::Storage> {
+	web_sys::window()?.local_storage().ok()?
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn stored(key: &str) -> Option<String> {
+	local_storage()?.get_item(key).ok()?
+}
+
+/// Keeps `value` under `key`, or forgets it. A browser that refuses
+/// storage, such as in some private windows, just doesn't remember.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn store(key: &str, value: Option<&str>) {
+	if let Some(storage) = local_storage() {
+		let _ = match value {
+			Some(value) => storage.set_item(key, value),
+			None => storage.remove_item(key),
+		};
+	}
+}
+
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 impl super::protocol::Platform for Browser {
 	fn create(
@@ -243,6 +276,23 @@ impl super::protocol::Platform for Browser {
 
 	fn query(&self) -> Option<String> {
 		web_sys::window()?.location().search().ok()
+	}
+
+	fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
+		Box::pin(std::future::ready(stored(LAST_SIGN_IN)))
+	}
+
+	fn remember_sign_in(&self, method: String) -> BoxFuture<'static, ()> {
+		store(LAST_SIGN_IN, Some(&method));
+		Box::pin(std::future::ready(()))
+	}
+
+	fn hold_sign_in(&self, provider: Option<&str>) {
+		store(LEAVING_FOR, provider);
+	}
+
+	fn held_sign_in(&self) -> Option<String> {
+		stored(LEAVING_FOR)
 	}
 
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<super::WalletApp>, ErrorResponse>> {

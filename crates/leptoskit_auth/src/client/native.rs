@@ -361,6 +361,7 @@ pub(crate) struct System {
 mod system {
 	use leptoskit_bridge::Error;
 	use leptoskit_plugin_passkeys::guest::Passkeys;
+	use leptoskit_plugin_secure_store::guest::SecureStore;
 	use leptoskit_plugin_web_auth::guest::WebAuth;
 
 	use super::*;
@@ -539,5 +540,28 @@ mod system {
 				})
 			})
 		}
+
+		fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
+			Box::pin(async {
+				let store = SecureStore::new().ok()?;
+				let kept = store.get(last_sign_in_key()?).await.ok()??;
+				String::from_utf8(kept.to_vec()).ok()
+			})
+		}
+
+		fn remember_sign_in(&self, method: String) -> BoxFuture<'static, ()> {
+			Box::pin(async move {
+				if let (Ok(store), Some(key)) = (SecureStore::new(), last_sign_in_key()) {
+					// Only for the "Last used" badge: failing to keep it
+					// fails nothing else.
+					let _ = store.set(key, method.as_bytes()).await;
+				}
+			})
+		}
+	}
+
+	/// Where the secure store keeps how this device signed in last.
+	fn last_sign_in_key() -> Option<leptoskit_plugin_secure_store::Key<'static>> {
+		leptoskit_plugin_secure_store::Key::new("leptoskit.auth", "last_sign_in").ok()
 	}
 }

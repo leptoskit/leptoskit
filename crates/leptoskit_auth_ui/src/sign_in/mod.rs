@@ -36,11 +36,13 @@ use leptoskit_auth::client::EmailPassword;
 use leptoskit_auth::client::PasskeyMode;
 use leptoskit_auth::client::PasswordReset;
 use leptoskit_auth::client::SecondFactorPrompt;
+use leptoskit_auth::client::SignInMethod;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_auth::client::WalletApp;
 use leptoskit_auth::client::complete_sign_in;
 use leptoskit_auth::client::complete_sign_in_with_passkey;
 use leptoskit_auth::client::continue_provider_sign_up;
+use leptoskit_auth::client::last_sign_in;
 use leptoskit_auth::client::passkey_sign_in;
 use leptoskit_auth::client::password_settings;
 use leptoskit_auth::client::provider_outcome;
@@ -240,6 +242,8 @@ pub(crate) struct SignInState {
 	password_settings: QueryHandle<PasswordSettings, ErrorResponse>,
 	with_password: MutationHandle<EmailPassword, SignInStep, ErrorResponse>,
 	reset: MutationHandle<PasswordReset, SignInStep, ErrorResponse>,
+	/// How this device signed in last, which it keeps to itself.
+	last: QueryHandle<Option<SignInMethod>, ErrorResponse>,
 }
 
 impl SignInState {
@@ -324,7 +328,17 @@ impl SignInState {
 			),
 			with_password: use_mutation(sign_in_with_password()),
 			reset: use_mutation(reset_password()),
+			last: use_query_with(
+				last_sign_in(),
+				|| (),
+				QueryObserverOptions::default().with_enabled(signed_out),
+			),
 		}
+	}
+
+	/// How this device signed in last, for the "Last used" badge.
+	fn last_used(&self) -> Option<SignInMethod> {
+		self.last.data().flatten()
 	}
 
 	/// The step the person is on.

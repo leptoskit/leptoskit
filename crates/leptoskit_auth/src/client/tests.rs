@@ -1705,6 +1705,10 @@ struct Page {
 	wallet: Arc<Mutex<Option<ed25519_dalek::SigningKey>>>,
 	/// Whether the wallet app declines to sign.
 	declines: Arc<AtomicBool>,
+	/// How the device signed in last, as it keeps it.
+	last_sign_in: Arc<Mutex<Option<String>>>,
+	/// The provider a sign-in left the page for.
+	leaving_for: Arc<Mutex<Option<String>>>,
 }
 
 impl Page {
@@ -1781,6 +1785,25 @@ impl protocol::Platform for Page {
 
 	fn query(&self) -> Option<String> {
 		self.query.lock().unwrap().clone()
+	}
+
+	fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
+		Box::pin(std::future::ready(
+			self.last_sign_in.lock().unwrap().clone(),
+		))
+	}
+
+	fn remember_sign_in(&self, method: String) -> BoxFuture<'static, ()> {
+		*self.last_sign_in.lock().unwrap() = Some(method);
+		Box::pin(std::future::ready(()))
+	}
+
+	fn hold_sign_in(&self, provider: Option<&str>) {
+		*self.leaving_for.lock().unwrap() = provider.map(str::to_owned);
+	}
+
+	fn held_sign_in(&self) -> Option<String> {
+		self.leaving_for.lock().unwrap().clone()
 	}
 
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {
@@ -2078,6 +2101,75 @@ async fn a_browser_goes_to_providers_and_reads_where_it_came_back() {
 	);
 	*page.query.lock().unwrap() = Some("?auth=merge".into());
 	assert_eq!(browser.api.provider_outcome(), Some(ProviderOutcome::Merge));
+	assert_eq!(browser.api.last_sign_in().await.unwrap(), None);
+
+	// Back from a provider it left for, the page keeps that it signed in
+	// with it, once; a failure keeps nothing.
+	*page.leaving_for.lock().unwrap() = Some("google".into());
+	*page.query.lock().unwrap() = Some("?auth=error&auth_error=cancelled".into());
+	browser.api.provider_outcome();
+	assert_eq!(browser.api.last_sign_in().await.unwrap(), None);
+	*page.query.lock().unwrap() = Some("?auth=signed_in".into());
+	assert_eq!(
+		browser.api.provider_outcome(),
+		Some(ProviderOutcome::SignedIn)
+	);
+	assert_eq!(
+		browser.api.last_sign_in().await.unwrap(),
+		Some(SignInMethod::Provider("google".into()))
+	);
+	assert_eq!(*page.leaving_for.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_browser_remembers_how_it_signed_in_last_and_tells_no_one() {
+	let server = Server::new().await;
+	let page = Page::default();
+	let laptop = server.browser_on(&page);
+	assert_eq!(laptop.api.last_sign_in().await.unwrap(), None);
+
+	sign_in(&server, &laptop).await;
+	assert_eq!(
+		laptop.api.last_sign_in().await.unwrap(),
+		Some(SignInMethod::Email)
+	);
+	assert_eq!(page.last_sign_in.lock().unwrap().as_deref(), Some("email"));
+
+	// A wrong code keeps what was there.
+	laptop.api.sign_out().await.unwrap();
+	*page.last_sign_in.lock().unwrap() = Some("passkey".into());
+	laptop.api.send_code(ADA.to_owned()).await.unwrap();
+	laptop
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: "AAAA-AAAA".to_owned(),
+		})
+		.await
+		.unwrap_err();
+	assert_eq!(
+		laptop.api.last_sign_in().await.unwrap(),
+		Some(SignInMethod::Passkey)
+	);
+}
+
+#[test]
+fn a_sign_in_method_is_kept_as_plain_words() {
+	for method in [
+		SignInMethod::Email,
+		SignInMethod::Password,
+		SignInMethod::Passkey,
+		SignInMethod::Provider("google".into()),
+		SignInMethod::Wallet("Phantom".into()),
+	] {
+		assert_eq!(SignInMethod::from_device(&method.to_device()), Some(method));
+	}
+	assert_eq!(
+		SignInMethod::Provider("google".into()).to_device(),
+		"provider:google"
+	);
+	assert_eq!(SignInMethod::from_device("provider:"), None);
+	assert_eq!(SignInMethod::from_device("magic"), None);
 }
 
 #[cfg(feature = "oauth")]
@@ -2626,6 +2718,14 @@ impl protocol::Platform for Phone {
 		false
 	}
 
+	fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
+		self.page.last_sign_in()
+	}
+
+	fn remember_sign_in(&self, method: String) -> BoxFuture<'static, ()> {
+		self.page.remember_sign_in(method)
+	}
+
 	fn begin_browser(&self) -> BoxFuture<'static, Result<protocol::BrowserSession, ErrorResponse>> {
 		self.returns
 			.lock()
@@ -3101,6 +3201,10 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 		Some(ProviderOutcome::SignedIn)
 	);
 	assert!(native.store().held().is_some(), "the refresh token is kept");
+	assert_eq!(
+		Api::last_sign_in(&**api).await.unwrap(),
+		Some(SignInMethod::Provider("company".into()))
+	);
 	let session = Api::session(&**api).await.unwrap().unwrap();
 	let devices = Api::devices(&**api).await.unwrap();
 	assert_eq!(devices[0].session.id, session.id);
@@ -3151,8 +3255,13 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 		Some(ProviderOutcome::EmailInUse)
 	);
 	assert!(other.store().held().is_none());
+	assert_eq!(Api::last_sign_in(&*other.api).await.unwrap(), None);
 	let separate = Api::continue_provider_sign_up(&*other.api).await.unwrap();
 	assert_ne!(separate.account_id, session.account_id);
+	assert_eq!(
+		Api::last_sign_in(&*other.api).await.unwrap(),
+		Some(SignInMethod::Provider("google".into()))
+	);
 	assert!(other.store().held().is_some());
 	assert_eq!(
 		Api::continue_provider_sign_up(&*other.api)

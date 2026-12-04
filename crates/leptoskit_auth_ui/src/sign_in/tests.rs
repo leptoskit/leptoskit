@@ -65,6 +65,8 @@ struct World {
 	wallets: bool,
 	/// Whether the server takes passwords.
 	passwords: bool,
+	/// How this device signed in last.
+	last: Value,
 	layout: Layout,
 }
 
@@ -78,6 +80,7 @@ impl Default for World {
 			]),
 			wallets: true,
 			passwords: true,
+			last: Value::Null,
 			layout: Layout::default(),
 		}
 	}
@@ -105,6 +108,7 @@ impl World {
 			}),
 		);
 		cache.set_query_data(&client::providers(), (), from(self.providers.clone()));
+		cache.set_query_data(&client::last_sign_in(), (), from(self.last.clone()));
 		cache.set_query_data(
 			&client::password_settings(),
 			(),
@@ -598,4 +602,37 @@ fn a_forgotten_password_needs_the_address_first() {
 		"Enter an email address, such as ada@example.com."
 	)));
 	assert!(!screen.state().resetting.get_untracked());
+}
+
+#[test]
+fn the_way_this_device_signed_in_last_comes_first_and_says_so() {
+	let world = World {
+		last: json!({ "Provider": "github" }),
+		..World::default()
+	};
+	let outline = Screen::sign_in(&world).tester.semantics();
+	let at = |text: &str| outline.find(text).expect(text);
+
+	assert!(at("Continue with GitHub") < at("Continue with Google"));
+	assert!(outline.contains(r#"button "Continue with GitHub" description="Last used""#));
+	assert_eq!(outline.matches("Last used").count(), 1);
+
+	let world = World {
+		last: json!("Passkey"),
+		..World::default()
+	};
+	let screen = Screen::sign_in(&world);
+	assert!(
+		screen
+			.tester
+			.semantics()
+			.contains(r#"button "Sign in with a passkey" description="Last used""#)
+	);
+
+	let world = World {
+		last: json!("Email"),
+		..World::default()
+	};
+	let screen = Screen::sign_in(&world);
+	assert!(screen.has(&Finder::text("Last used")));
 }

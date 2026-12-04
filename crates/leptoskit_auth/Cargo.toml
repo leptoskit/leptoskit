@@ -82,7 +82,7 @@ leptoskit_plugin_secure_store = { workspace = true, optional = true, features = 
 send_wrapper = { workspace = true, optional = true, features = ["futures"] }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Headers", "Location", "Navigator", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Window"] }
+web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Headers", "Location", "Navigator", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Storage", "Window"] }
 js-sys = { workspace = true, optional = true }
 
 [dev-dependencies]

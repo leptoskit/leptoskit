@@ -784,6 +784,10 @@ pub trait Messages: Send + Sync + 'static {
 	fn back_to_sign_in(&self) -> String {
 		"Back to signing in".to_owned()
 	}
+	/// A badge on the way this device signed in last.
+	fn last_used(&self) -> String {
+		"Last used".to_owned()
+	}
 	/// A link under the card.
 	fn footer_link(&self, link: FooterLink) -> String {
 		match link {
