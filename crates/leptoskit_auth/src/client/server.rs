@@ -23,11 +23,13 @@ use super::SignInStep;
 use super::TotpConfirmation;
 use super::WalletApp;
 use super::protocol::error;
+use crate::Activity;
 use crate::ConfirmEmail;
 use crate::Device;
 use crate::EmailAddress;
 use crate::EmailConfirmed;
 use crate::EmailInfo;
+use crate::Event;
 use crate::Identity;
 use crate::IdentityInfo;
 use crate::MergeOffer;
@@ -178,6 +180,14 @@ impl Api for Server {
 	}
 
 	fn remove_email(&self, _id: Id<EmailAddress>) -> Pending<'_, ()> {
+		in_the_browser()
+	}
+
+	fn activity(&self, before: Option<Id<Event>>) -> Pending<'_, Vec<Activity>> {
+		Box::pin(reads::activity(before))
+	}
+
+	fn delete_account(&self) -> Pending<'_, ()> {
 		in_the_browser()
 	}
 
@@ -340,6 +350,14 @@ mod reads {
 		Ok(auth.emails(me.account).await?)
 	}
 
+	pub(super) async fn activity(
+		before: Option<leptoskit_db::Id<crate::Event>>,
+	) -> Result<Vec<crate::Activity>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.activity(me.account, before).await?)
+	}
+
 	pub(super) async fn merge_offer() -> Result<Option<crate::MergeOffer>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
@@ -420,6 +438,12 @@ mod reads {
 	}
 
 	pub(super) async fn emails() -> Result<Vec<crate::EmailInfo>, ErrorResponse> {
+		Err(no_database())
+	}
+
+	pub(super) async fn activity(
+		_before: Option<leptoskit_db::Id<crate::Event>>,
+	) -> Result<Vec<crate::Activity>, ErrorResponse> {
 		Err(no_database())
 	}
 

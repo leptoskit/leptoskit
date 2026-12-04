@@ -24,6 +24,7 @@ use super::SecondFactorPrompt;
 use super::SignInStep;
 use super::TotpConfirmation;
 use super::WalletApp;
+use crate::Activity;
 use crate::AddEmail;
 use crate::AddPasskey;
 use crate::ConfirmEmail;
@@ -34,6 +35,7 @@ use crate::EmailAddress;
 use crate::EmailConfirmed;
 use crate::EmailInfo;
 use crate::ErrorResponse;
+use crate::Event;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::Identity;
@@ -828,6 +830,28 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				)
 				.await?;
 			succeeded(&response)
+		})
+	}
+
+	fn activity(&self, before: Option<Id<Event>>) -> Pending<'_, Vec<Activity>> {
+		Box::pin(async move {
+			let path = match before {
+				Some(before) => format!("/auth/activity?before={before}"),
+				None => "/auth/activity".to_owned(),
+			};
+			let response = self.call(Method::Get, &path, None, unauthorized).await?;
+			decode(&response)
+		})
+	}
+
+	fn delete_account(&self) -> Pending<'_, ()> {
+		Box::pin(async move {
+			let response = self
+				.call(Method::Post, "/auth/account/delete", None, unauthorized)
+				.await?;
+			succeeded(&response)?;
+			self.credentials.forget().await;
+			Ok(())
 		})
 	}
 

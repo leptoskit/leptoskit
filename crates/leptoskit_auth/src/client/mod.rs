@@ -62,12 +62,15 @@ use serde::Serialize;
 
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
+use crate::Activity;
+use crate::ActivityQuery;
 use crate::ConfirmEmail;
 use crate::Device;
 use crate::EmailAddress;
 use crate::EmailConfirmed;
 use crate::EmailInfo;
 use crate::ErrorResponse;
+use crate::Event;
 use crate::Factor;
 use crate::Identity;
 use crate::IdentityInfo;
@@ -373,6 +376,8 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn confirm_email(&self, input: ConfirmEmail) -> Pending<'_, EmailConfirmed>;
 	fn make_email_primary(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
 	fn remove_email(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
+	fn activity(&self, before: Option<Id<Event>>) -> Pending<'_, Vec<Activity>>;
+	fn delete_account(&self) -> Pending<'_, ()>;
 	fn passkey_sign_in(&self, mode: PasskeyMode) -> Pending<'_, PublicSession>;
 	fn cancel_passkey(&self);
 	fn add_passkey(&self, name: Option<String>) -> Pending<'_, PasskeyAdded>;
@@ -853,6 +858,37 @@ pub fn remove_email() -> MutationScope<Id<EmailAddress>, (), ErrorResponse> {
 		.with_on_success_async(|args| async move {
 			args.client.invalidate_scope(&emails()).await;
 		})
+}
+
+/// The recent activity query: what happened to the signed-in person's
+/// account lately, newest first, 50 at a time, each with the browser and
+/// roughly where it came from. The default query asks for the newest; one
+/// `before` the last entry asks for the ones before it.
+///
+/// Fails with `signed_out`, or `not_found` for an entry that isn't theirs.
+pub fn activity() -> QueryScope<ActivityQuery, Vec<Activity>, ErrorResponse> {
+	QueryScope::new(|query: ActivityQuery| async move { api().activity(query.before).await })
+}
+
+/// The signed-in person's newest activity, as a query handle.
+#[track_caller]
+pub fn use_activity() -> QueryHandle<Vec<Activity>, ErrorResponse> {
+	use_query(activity(), ActivityQuery::default)
+}
+
+/// Deletes the signed-in person's account for good, after a fresh
+/// sign-in or step-up, and emails them that it's gone. On success, the
+/// session query holds `None`, and a native app forgets its tokens.
+///
+/// Fails with `reauthenticate` or `step_up_required` (sign in again, or
+/// step up, first), `delete_refused` when the app won't let the account go
+/// yet, with its reason as the message, or `unsupported` when the app
+/// doesn't let people delete their own accounts.
+pub fn delete_account() -> MutationScope<(), (), ErrorResponse> {
+	MutationScope::new(|()| async { api().delete_account().await }).with_on_success(|args| {
+		args.client.set_query_data(&session(), (), None);
+		args.client.set_query_data(&devices(), (), Vec::new());
+	})
 }
 
 /// Signs in with a passkey: in the browser's dialog or the device's own

@@ -1273,8 +1273,11 @@ fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
 	assert!(unknown.is_err(), "only known edges are read");
 
 	assert!(auth.new_sign_in_email, "on unless turned off");
+	assert!(auth.account_deletion, "on unless turned off");
 	let quiet = load("auth_quiet", "[auth]\nnew_sign_in_email = false\n").expect("load");
 	assert!(!quiet.auth.expect("auth").new_sign_in_email);
+	let kept = load("auth_kept", "[auth]\naccount_deletion = false\n").expect("load");
+	assert!(!kept.auth.expect("auth").account_deletion);
 }
 
 #[test]

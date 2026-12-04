@@ -1,6 +1,6 @@
 # Design brief: best-in-class sign-in, for apps and for LeptosKit Cloud
 
-Written 4 December 2026, against `main` at `c52b9ab2`. **Status: accepted, in progress** (steps 1 to 5 of the order of work are done). It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
+Written 4 December 2026, against `main` at `c52b9ab2`. **Status: accepted, in progress** (steps 1 to 6 of the order of work are done). It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
 
 ## What the owner asked for
 
@@ -162,9 +162,9 @@ Each step is one small pull request, merged on its own:
 3. ~~Addresses: add, confirm, make primary, remove; confirm a provider's unvouched address~~ (`src/emails.rs`).
 4. ~~`email_trust` per provider, with the defaults above~~ (`EmailTrust`; Microsoft's `verified` reads `xms_edov`; `IdentityInfo::email_confirmed` offers the confirm-by-code step).
 5. Devices: ~~browser and version, kind, IP address, place (`Locate`)~~ (`Device` gains them; `[auth] location_headers` reads Cloudflare's, Vercel's or CloudFront's headers; Cloud's control plane gets its own setting with the console's device list in step 8), ~~and a new-device email~~ (a `__Host-device` cookie names a browser; a new device on a new /24, /48 or city emails the account; `new_sign_in_email` turns it off).
-6. Delete account, and recent activity.
+6. ~~Delete account, and recent activity~~ (`Auth::delete_own_account` behind step-up, with an `OnDeleteAccount` hook that can refuse and `account_deletion` to turn it off; `Auth::activity` pages the audit trail, which now keeps the place; Cloud keeps deletion off until step 8 deals with organisations and billing).
 7. `leptoskit_auth_ui`: `Appearance`, then `Account`, then `SignIn` and `SecondStep`, then `UserButton`, each its own pull request; then `lk generate auth` mounting them, with `--eject`.
-8. Cloud's console on `Account`.
+8. Cloud's console on `Account`, with account deletion that hands over or deletes the person's organisations first.
 9. The identity provider: RFC 8414, RFC 9728 with the resource-server layer, RFC 8707, CIMD, `kind = "leptoskit"`, and `lk auth idp enable`.
 10. Second factors: default factor, Signals API, automatic passkey upgrades, device trust for passwords.
 11. Abuse protection, and the admin's Users area with impersonation.

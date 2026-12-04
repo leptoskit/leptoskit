@@ -27,7 +27,7 @@ pub struct Account {
 }
 
 /// An email address an account has proved it receives mail at.
-#[table(name = "emails", pack = "auth")]
+#[table(name = "emails", pack = "auth", index(account_id))]
 #[policy(select, |email, cx| email.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct EmailAddress {
 	pub id: Id<Self>,
@@ -63,7 +63,13 @@ pub enum Aal {
 /// A browser holds one token, in a cookie. A native app holds two: a
 /// short-lived access token it sends with each request, and a refresh token
 /// that trades for a new pair and works once.
-#[table(name = "sessions", pack = "auth", public, live)]
+#[table(
+	name = "sessions",
+	pack = "auth",
+	public,
+	live,
+	index(account_id, created_at)
+)]
 #[policy(select, |session, cx| session.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct Session {
 	pub id: Id<Self>,
@@ -299,7 +305,12 @@ pub enum EventKind {
 
 /// The audit trail: what happened to an account, and from where. Never
 /// credentials.
-#[table(name = "events", pack = "auth", index(created_at))]
+#[table(
+	name = "events",
+	pack = "auth",
+	index(created_at),
+	index(account_id, created_at)
+)]
 #[policy(select, |event, cx| event.account_id.eq(cx.setting::<crate::SignedIn>()))]
 pub struct Event {
 	pub id: Id<Self>,
@@ -314,6 +325,12 @@ pub struct Event {
 	pub ip: Option<String>,
 	#[db(max_len = 512, private)]
 	pub user_agent: Option<String>,
+	/// The city the request came from, when the server knew.
+	#[db(max_len = 100, private)]
+	pub city: Option<String>,
+	/// Its country, as its ISO 3166-1 alpha-2 code.
+	#[db(max_len = 2, private)]
+	pub country: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

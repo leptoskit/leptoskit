@@ -39,6 +39,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 
+use crate::Activity;
+use crate::ActivityQuery;
 use crate::AddEmail;
 use crate::AddPasskey;
 use crate::Auth;
@@ -177,6 +179,8 @@ impl Auth {
 	/// | `POST /auth/emails/confirm`          | adds it with the code ([`ConfirmEmail`])            |
 	/// | `POST /auth/emails/primary`          | sends the mail to another ([`MakeEmailPrimary`])    |
 	/// | `POST /auth/emails/remove`           | removes one ([`RemoveEmail`])                       |
+	/// | `GET /auth/activity`                 | what happened lately ([`Activity`])                 |
+	/// | `POST /auth/account/delete`          | deletes the account, after step-up                 |
 	/// | `POST /auth/second-factor`           | finishes signing in ([`SecondFactorCode`])          |
 	/// | `GET /auth/mfa`                      | the account's second factors ([`MfaStatus`])        |
 	/// | `POST /auth/step-up`                 | confirms it's still them ([`FactorCode`])           |
@@ -242,6 +246,8 @@ impl Auth {
 			.route("/auth/emails/confirm", post(confirm_email))
 			.route("/auth/emails/primary", post(make_email_primary))
 			.route("/auth/emails/remove", post(remove_email))
+			.route("/auth/activity", get(activity))
+			.route("/auth/account/delete", post(delete_account))
 			.route("/auth/second-factor", post(second_factor))
 			.route("/auth/mfa", get(mfa))
 			.route("/auth/step-up", post(step_up))
@@ -850,6 +856,7 @@ impl AuthError {
 			Self::UnknownWallet => (StatusCode::NOT_FOUND, "unknown_wallet"),
 			Self::ProofRequired => (StatusCode::FORBIDDEN, "proof_required"),
 			Self::MergeConflict(_) => (StatusCode::CONFLICT, "merge_conflict"),
+			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
@@ -1135,6 +1142,29 @@ async fn remove_email(
 ) -> Result<StatusCode, AuthError> {
 	auth.remove_email(&me, body.id, &request).await?;
 	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn activity(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Query(query): Query<ActivityQuery>,
+) -> Result<Json<Vec<Activity>>, AuthError> {
+	Ok(Json(auth.activity(me.account, query.before).await?))
+}
+
+/// Deletes the signed-in person's account, and forgets this browser's
+/// session cookie.
+async fn delete_account(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+) -> Result<Response, AuthError> {
+	auth.delete_own_account(&me, &request).await?;
+	let mut response = StatusCode::NO_CONTENT.into_response();
+	response
+		.headers_mut()
+		.insert(header::SET_COOKIE, auth.cleared_cookie());
+	Ok(response)
 }
 
 async fn send_code(

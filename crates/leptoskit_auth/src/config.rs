@@ -61,8 +61,9 @@ impl Auth {
 			builder = builder.client_ip_header(header);
 		}
 
-		builder =
-			locate(builder, auth.location_headers)?.new_sign_in_notices(auth.new_sign_in_email);
+		builder = locate(builder, auth.location_headers)?
+			.new_sign_in_notices(auth.new_sign_in_email)
+			.account_deletion(auth.account_deletion);
 
 		builder = builder.mfa(MfaPolicy {
 			required: auth.mfa == AuthMfa::Required,

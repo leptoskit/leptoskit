@@ -23,6 +23,7 @@ use crate::NewProviderToken;
 use crate::ProviderToken;
 use crate::RequestInfo;
 use crate::Result;
+use crate::SignedIn;
 use crate::auth::finish;
 use crate::providers::ProviderProfile;
 
@@ -192,19 +193,24 @@ impl Auth {
 	}
 
 	/// Deletes `account` for good: its sign-in methods, sessions, and
-	/// history, and the app's own rows that cascade from it, after revoking
-	/// the provider tokens it kept where providers allow that (Apple asks
-	/// apps to, when someone deletes their account). For an account's owner
-	/// deleting it themselves, or an administrator; check that the caller
-	/// may, such as with a recent step-up.
+	/// history, and the app's own rows that cascade from it, after the app's
+	/// [`OnDeleteAccount`](crate::OnDeleteAccount) deals with the rest, and
+	/// revoking the provider tokens it kept where providers allow that
+	/// (Apple asks apps to, when someone deletes their account). For an
+	/// administrator; check that the caller may. The account's owner
+	/// deletes it with [`Auth::delete_own_account`], which asks them to
+	/// prove it's them first.
 	///
 	/// # Errors
 	///
-	/// When the database fails, or the app's rows refuse to go, such as a
-	/// foreign key without `on_delete = cascade`; then nothing is deleted.
+	/// [`AuthError::DeleteRefused`](crate::AuthError::DeleteRefused) when
+	/// the app's hook refuses; when the database fails, or the app's rows
+	/// refuse to go, such as a foreign key without `on_delete = cascade`.
+	/// Then nothing is deleted.
 	pub async fn delete_account(&self, account: Id<Account>, request: &RequestInfo) -> Result<()> {
 		let tx = self.inner.db.begin().await?;
 		let result = async {
+			(self.inner.on_delete)(&tx, account).await?;
 			let ended = self.take_provider_tokens(&tx, account, None).await?;
 			Account::query()
 				.filter(|row| row.id.eq(account))
@@ -220,6 +226,47 @@ impl Auth {
 		.await;
 		let ended = finish(tx, result).await?;
 		self.revoke_provider_tokens(ended).await;
+		Ok(())
+	}
+
+	/// Deletes the signed-in person's own account, as
+	/// [`Auth::delete_account`] does, once they've proved it's them: with a
+	/// second factor when the account has one, otherwise by having signed
+	/// in within the last few minutes. Then emails the address the
+	/// account's mail went to that it's gone.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::Unsupported`](crate::AuthError::Unsupported) when the
+	/// app turned [`account_deletion`](crate::AuthBuilder::account_deletion)
+	/// off; [`AuthError::StepUpRequired`](crate::AuthError::StepUpRequired)
+	/// or [`AuthError::Reauthenticate`](crate::AuthError::Reauthenticate)
+	/// until they prove it; and as [`Auth::delete_account`].
+	pub async fn delete_own_account(&self, me: &SignedIn, request: &RequestInfo) -> Result<()> {
+		if !self.inner.account_deletion {
+			return Err(crate::AuthError::Unsupported(
+				"this app doesn't let accounts be deleted here",
+			));
+		}
+
+		self.require_fresh(&self.inner.db, me).await?;
+		let to = crate::mfa::primary_email(&self.inner.db, me.account).await?;
+		self.delete_account(me.account, request).await?;
+
+		if let Some(to) = to {
+			let app = &self.inner.app_name;
+			self.notify_address(
+				to,
+				"Your account was deleted",
+				&format!(
+					"Your {app} account was deleted, and every device signed in to it was signed \
+					 out. If you didn't delete it, someone else could sign in as you, so check \
+					 that only you can read your email."
+				),
+			)
+			.await;
+		}
+
 		Ok(())
 	}
 

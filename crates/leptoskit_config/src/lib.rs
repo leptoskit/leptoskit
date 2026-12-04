@@ -3216,6 +3216,10 @@ pub struct AuthConfig {
 	/// Whether a sign-in from a device the account hasn't used, on a
 	/// network it hasn't used, emails the account. On by default.
 	pub new_sign_in_email: bool,
+	/// Whether people may delete their own account, from the account
+	/// page. On by default, as app stores require; administrators can
+	/// delete accounts either way.
+	pub account_deletion: bool,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3644,6 +3648,7 @@ impl Default for AuthConfig {
 			client_ip_header: None,
 			location_headers: None,
 			new_sign_in_email: true,
+			account_deletion: true,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,

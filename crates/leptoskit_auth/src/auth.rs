@@ -55,6 +55,7 @@ pub(crate) struct Inner {
 	pub email_renderer: Arc<dyn EmailRenderer>,
 	pub limiter: Arc<dyn RateLimiter>,
 	pub sign_up: SignUpHook,
+	pub on_delete: DeleteHook,
 	pub app_name: String,
 	pub sessions: SessionLifetimes,
 	pub codes: CodeRules,
@@ -77,6 +78,8 @@ pub(crate) struct Inner {
 	/// Whether a sign-in from a new device on a new network emails the
 	/// account.
 	pub new_sign_in_notices: bool,
+	/// Whether people may delete their own account.
+	pub account_deletion: bool,
 	/// Who must have a second factor.
 	pub mfa: MfaPolicy,
 	/// The app's roles for an account, for [`MfaPolicy::required_for`].
@@ -122,6 +125,7 @@ impl Auth {
 			email_renderer: None,
 			limiter: None,
 			sign_up: |_, _, _| Box::pin(async { Ok(()) }),
+			on_delete: |_, _| Box::pin(async { Ok(()) }),
 			app_name: "this app".into(),
 			sessions: SessionLifetimes::default(),
 			codes: CodeRules::default(),
@@ -133,6 +137,7 @@ impl Auth {
 			dev_mailbox: None,
 			dev_sign_in: false,
 			new_sign_in_notices: true,
+			account_deletion: true,
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
@@ -185,6 +190,7 @@ pub struct AuthBuilder {
 	email_renderer: Option<Arc<dyn EmailRenderer>>,
 	limiter: Option<Arc<dyn RateLimiter>>,
 	sign_up: SignUpHook,
+	on_delete: DeleteHook,
 	app_name: String,
 	sessions: SessionLifetimes,
 	codes: CodeRules,
@@ -196,6 +202,7 @@ pub struct AuthBuilder {
 	dev_mailbox: Option<crate::Mailbox>,
 	dev_sign_in: bool,
 	new_sign_in_notices: bool,
+	account_deletion: bool,
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
@@ -300,6 +307,16 @@ impl AuthBuilder {
 	/// so its owner hears of a sign-in that wasn't them. On by default.
 	pub fn new_sign_in_notices(mut self, on: bool) -> Self {
 		self.new_sign_in_notices = on;
+		self
+	}
+
+	/// Whether people may delete their own account, with
+	/// [`Auth::delete_own_account`] or `POST /auth/account/delete`. On by
+	/// default: Apple's and Google's app stores require an app that makes
+	/// accounts to let people delete them. Turned off, an administrator
+	/// still can, with [`Auth::delete_account`].
+	pub fn account_deletion(mut self, on: bool) -> Self {
+		self.account_deletion = on;
 		self
 	}
 
@@ -466,6 +483,14 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Runs `U::on_delete_account` whenever an account is deleted, in the
+	/// transaction that deletes it, so the app can deal with what doesn't
+	/// cascade from the account, or refuse.
+	pub fn on_delete_account<U: OnDeleteAccount + 'static>(mut self) -> Self {
+		self.on_delete = |tx, account| Box::pin(U::on_delete_account(tx, account));
+		self
+	}
+
 	/// The configured service.
 	///
 	/// # Errors
@@ -551,6 +576,7 @@ impl AuthBuilder {
 				email_renderer,
 				limiter,
 				sign_up: self.sign_up,
+				on_delete: self.on_delete,
 				app_name: self.app_name,
 				sessions: self.sessions,
 				codes: self.codes,
@@ -562,6 +588,7 @@ impl AuthBuilder {
 				dev_mailbox: self.dev_mailbox,
 				dev_sign_in: self.dev_sign_in,
 				new_sign_in_notices: self.new_sign_in_notices,
+				account_deletion: self.account_deletion,
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,
@@ -785,6 +812,39 @@ pub trait OnSignUp {
 	) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// Deals with the app's own rows for an account that's being deleted, or
+/// refuses. Runs in the transaction that deletes it, before the account
+/// goes: if it fails, nothing is deleted.
+///
+/// Rows whose foreign key to the account says `on_delete = cascade` go with
+/// it, and need nothing here. This is for the rest: rows to keep but
+/// anonymise, such as posts others replied to; rows the app links to the
+/// account without a foreign key; and accounts that mustn't go yet, such as
+/// the last owner of an organization others are in.
+///
+/// ```ignore
+/// impl auth::OnDeleteAccount for User {
+/// 	async fn on_delete_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
+/// 		if Team::query().filter(|team| team.owner_id.eq(account.into())).exists(tx).await? {
+/// 			return Err(auth::AuthError::delete_refused("hand your teams to someone else first"));
+/// 		}
+/// 		Post::update()
+/// 			.filter(|post| post.author_id.eq(Some(account.into())))
+/// 			.set(|post| post.author_id, None)
+/// 			.run(tx)
+/// 			.await?;
+/// 		Ok(())
+/// 	}
+/// }
+/// ```
+///
+/// The transaction bypasses policies.
+pub trait OnDeleteAccount {
+	/// Deals with the app's rows for `account`, or refuses with
+	/// [`AuthError::delete_refused`](crate::AuthError::delete_refused).
+	fn on_delete_account(tx: &Tx, account: Id<Account>) -> impl Future<Output = Result<()>> + Send;
+}
+
 /// Who must have a second factor. The default asks no one: people turn
 /// it on themselves, and sensitive actions ask for step-up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -935,6 +995,9 @@ pub(crate) type SignUpHook = for<'a> fn(
 	Id<Account>,
 	&'a Profile,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+pub(crate) type DeleteHook =
+	for<'a> fn(&'a Tx, Id<Account>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 /// The ways an app may sign people in: emailed codes, passwords, passkeys,
 /// and wallets. Providers are named as `<kind>:<id>`, such as `oidc:main`.

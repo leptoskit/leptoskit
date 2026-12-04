@@ -4,14 +4,21 @@ use leptoskit_db::Connection;
 use leptoskit_db::Id;
 
 use crate::Account;
+use crate::Activity;
 use crate::Auth;
+use crate::Event;
 use crate::EventKind;
 use crate::NewEvent;
+use crate::Place;
 use crate::RequestInfo;
 use crate::Result;
+use crate::user_agent::Agent;
 
 /// The longest `detail` kept, in characters.
 const DETAIL_LENGTH: usize = 200;
+
+/// The most entries one page of [`Auth::activity`] holds.
+const ACTIVITY_PAGE: u64 = 50;
 
 /// Records that `kind` happened to `account`, from `request`.
 pub(crate) async fn record(
@@ -36,6 +43,11 @@ async fn record_with(
 		detail: detail.map(|detail| detail.chars().take(DETAIL_LENGTH).collect()),
 		ip: request.ip_text(),
 		user_agent: request.user_agent_text(),
+		city: request.place.as_ref().and_then(|place| place.city.clone()),
+		country: request
+			.place
+			.as_ref()
+			.and_then(|place| place.country.clone()),
 	}
 	.insert(connection)
 	.await?;
@@ -66,6 +78,44 @@ impl Auth {
 		record_with(connection, account, kind, detail, request).await
 	}
 
+	/// What happened to `account` lately, newest first, as its owner's
+	/// "recent activity" lists it: 50 entries at most, from before `before`
+	/// when it's given, the last entry of the page before.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::NotFound`](crate::AuthError::NotFound) when `before`
+	/// isn't one of the account's entries; when the database fails.
+	pub async fn activity(
+		&self,
+		account: Id<Account>,
+		before: Option<Id<Event>>,
+	) -> Result<Vec<Activity>> {
+		let db = &self.inner.db;
+		let mut query = Event::query().filter(|event| event.account_id.eq(account));
+
+		if let Some(before) = before {
+			let last = Event::query()
+				.filter(|event| event.id.eq(before) & event.account_id.eq(account))
+				.first(db)
+				.await?
+				.ok_or(crate::AuthError::NotFound)?;
+			query = query.filter(|event| {
+				event.created_at.lt(last.created_at)
+					| (event.created_at.eq(last.created_at) & event.id.lt(last.id))
+			});
+		}
+
+		let events = query
+			.order_by(|event| event.created_at.desc())
+			.order_by(|event| event.id.desc())
+			.limit(ACTIVITY_PAGE)
+			.all(db)
+			.await?;
+
+		Ok(events.into_iter().map(activity).collect())
+	}
+
 	/// Counts an attempt at `action` from `source` against `limit`, through
 	/// the same rate limiter sign-in uses, for crates that build on it, such
 	/// as `leptoskit_idp` counting guesses at device codes. The two are
@@ -84,5 +134,26 @@ impl Auth {
 	) -> Result<()> {
 		let key = crate::secrets::digest(&[b"extension", action.as_bytes(), source.as_bytes()]);
 		self.inner.limiter.hit(&key, limit).await
+	}
+}
+
+/// `event` as its account's owner sees it.
+fn activity(event: Event) -> Activity {
+	let agent = Agent::parse(event.user_agent.as_deref().unwrap_or_default());
+	let place = (event.city.is_some() || event.country.is_some()).then_some(Place {
+		city: event.city,
+		country: event.country,
+	});
+
+	Activity {
+		id: event.id,
+		kind: event.kind,
+		detail: event.detail,
+		at: event.created_at,
+		browser: agent.browser.map(str::to_owned),
+		browser_version: agent.version,
+		os: agent.os.map(str::to_owned),
+		ip_address: event.ip,
+		place,
 	}
 }

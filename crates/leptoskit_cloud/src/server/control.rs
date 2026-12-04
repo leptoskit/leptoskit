@@ -800,6 +800,11 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
+///
+/// People can't delete their own accounts here yet: organisations keep
+/// their members without a foreign key, and a personal organisation can
+/// hold projects and billing, so deleting an account must first deal with
+/// those. The console's account page brings that.
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
 	let mut methods = vec!["email", "passkey", "wallet"];
 	let mut builder = Auth::builder(db, config.keys.clone())
@@ -807,6 +812,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.origin(origin)
 		.mailer(config.mailer.clone())
 		.email_renderer(super::emails::CloudEmailRenderer)
+		.account_deletion(false)
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),
